@@ -56,4 +56,10 @@ func TestValidateJSONRecoversCommonModelMistakes(t *testing.T) {
 	if err != nil || m["title"] != "Widget" || m["desc"] != "Nice" {
 		t.Fatalf("unquoted-key recovery failed: %v %v", m, err)
 	}
+
+	// Python-style literals
+	m, err = ValidateJSON(`{"active": True, "deleted": False, "note": None}`)
+	if err != nil || m["active"] != true || m["deleted"] != false || m["note"] != nil {
+		t.Fatalf("python literal recovery failed: %v %v", m, err)
+	}
 }

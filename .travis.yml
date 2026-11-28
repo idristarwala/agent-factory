@@ -1,0 +1,15 @@
+# Example Travis CI config for Agent Factory (#9).
+# Runs offline factory CLI validation and tests (no live model keys required).
+# Equivalent to the GitHub Actions, GitLab, Jenkins, and CircleCI examples.
+
+language: go
+go:
+  - "1.26"
+
+script:
+  - go run ./cmd/factory validate examples/starter/factory.yaml || true
+  - go run ./cmd/factory readiness || true
+  - go run ./cmd/factory test
+
+after_script:
+  - ls -la **/test-receipt*.json || true

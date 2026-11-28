@@ -10,7 +10,7 @@ import (
 // ValidateJSON ensures the model output is valid JSON object.
 // Used by workers and judges to retry on parse failures.
 // Recovers common model mistakes: markdown fences, surrounding prose, trailing commas,
-// comments, single-quoted strings, and unquoted keys.
+// comments, single-quoted strings, unquoted keys, and Python-style True/False/None.
 func ValidateJSON(raw string) (map[string]any, error) {
 	raw = strings.TrimSpace(raw)
 	// Strip common fences
@@ -41,6 +41,9 @@ func ValidateJSON(raw string) (map[string]any, error) {
 
 	// Best-effort recovery of unquoted keys ({title: "foo"} → {"title": "foo"}).
 	raw = normalizeUnquotedKeys(raw)
+
+	// Best-effort recovery of Python-style literals (True/False/None).
+	raw = normalizePythonLiterals(raw)
 
 	var m map[string]any
 	if err := json.Unmarshal([]byte(raw), &m); err != nil {
@@ -185,4 +188,64 @@ var unquotedKeyRe = regexp.MustCompile(`([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*:)`
 // normalizeUnquotedKeys quotes unquoted keys so models that emit {title: "x"} become valid JSON.
 func normalizeUnquotedKeys(s string) string {
 	return unquotedKeyRe.ReplaceAllString(s, `${1}"${2}"${3}`)
+}
+
+// normalizePythonLiterals converts common Python literals that models sometimes emit.
+func normalizePythonLiterals(s string) string {
+	// Only replace whole tokens outside of strings to avoid corrupting content.
+	var b strings.Builder
+	b.Grow(len(s))
+	inString := false
+	escape := false
+	i := 0
+	for i < len(s) {
+		if inString {
+			b.WriteByte(s[i])
+			if escape {
+				escape = false
+			} else if s[i] == '\\' {
+				escape = true
+			} else if s[i] == '"' {
+				inString = false
+			}
+			i++
+			continue
+		}
+		if s[i] == '"' {
+			inString = true
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		// Check for True / False / None as whole words
+		if rest := s[i:]; strings.HasPrefix(rest, "True") && isWordBoundary(s, i, 4) {
+			b.WriteString("true")
+			i += 4
+			continue
+		}
+		if rest := s[i:]; strings.HasPrefix(rest, "False") && isWordBoundary(s, i, 5) {
+			b.WriteString("false")
+			i += 5
+			continue
+		}
+		if rest := s[i:]; strings.HasPrefix(rest, "None") && isWordBoundary(s, i, 4) {
+			b.WriteString("null")
+			i += 4
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+func isWordBoundary(s string, start, length int) bool {
+	end := start + length
+	beforeOK := start == 0 || !isIdentChar(s[start-1])
+	afterOK := end >= len(s) || !isIdentChar(s[end])
+	return beforeOK && afterOK
+}
+
+func isIdentChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
 }

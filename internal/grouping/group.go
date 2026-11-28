@@ -109,6 +109,7 @@ func signature(e schema.Entity) string {
 	aud := audienceFrom(e)
 	color := attrString(e, "color", "colour")
 	size := attrString(e, "size", "variant_size")
+	material := attrString(e, "material", "fabric")
 	parts := []string{strings.ToLower(brand), strings.ToLower(ptype), stem}
 	if aud != "" {
 		parts = append(parts, aud)
@@ -118,6 +119,9 @@ func signature(e schema.Entity) string {
 	}
 	if size != "" {
 		parts = append(parts, "s:"+size)
+	}
+	if material != "" {
+		parts = append(parts, "m:"+strings.ToLower(material))
 	}
 	return strings.Join(parts, "|")
 }

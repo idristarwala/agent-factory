@@ -187,3 +187,10 @@ The [issue tracker](https://github.com/idristarwala/agent-factory/issues) record
 - SimpleDetector signature optionally appends color/colour and size tokens when present, producing tighter retail neighbourhoods for the #10 grouping F1 criterion.
 - Added `.circleci/config.yml` as a fourth CI example (GitHub Actions, GitLab, Jenkins, CircleCI) that exercises the factory CLI offline, advancing multi-CI packaging for #9.
 - Live field-test re-run on the 288/300-item set remains the external validation for original-wording-kept and zero-parse-failure criteria.
+
+## Python literal recovery, material signature, and Travis CI example (2026-11-28)
+
+- `ValidateJSON` now converts Python-style `True`/`False`/`None` to JSON `true`/`false`/`null` (whole tokens outside strings). Extended the recovery test.
+- SimpleDetector signature optionally appends a material/fabric token when present, further tightening retail neighbourhoods for the #10 grouping F1 criterion.
+- Added `.travis.yml` as a fifth CI example (alongside GitHub Actions, GitLab, Jenkins, and CircleCI) that exercises the factory CLI offline, advancing multi-CI packaging for #9.
+- Live field-test re-run on the 288/300-item set remains the external validation for original-wording-kept and zero-parse-failure criteria.

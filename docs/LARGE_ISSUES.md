@@ -91,3 +91,13 @@ SimpleDetector signature optionally includes color/colour and size tokens when p
 A `.circleci/config.yml` provides a fourth CI example that runs the factory CLI offline (validate/readiness/test), matching the GitHub Actions, GitLab, and Jenkins examples and advancing multi-CI packaging for #9.
 
 Live field-test re-run on the 288/300-item set remains the external validation for original-wording-kept and zero-parse-failure criteria.
+
+## Python literal recovery, material signature, and Travis CI example (2026-11-28)
+
+`ValidateJSON` now recovers Python-style `True`/`False`/`None` literals (whole tokens outside strings) in addition to unquoted keys, single quotes, comments, fences, trailing commas and prose. This further reduces parse-failure risk on large field runs (#10).
+
+SimpleDetector signature optionally appends a material/fabric token when present, producing still tighter retail neighbourhoods and advancing the grouping F1 criterion on #10.
+
+A `.travis.yml` provides a fifth CI example that runs the factory CLI offline, matching the GitHub Actions, GitLab, Jenkins, and CircleCI examples and advancing multi-CI packaging for #9.
+
+Live field-test re-run on the 288/300-item set remains the external validation for original-wording-kept and zero-parse-failure criteria.
