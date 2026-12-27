@@ -48,6 +48,26 @@ class PackManifest:
         return str(self.data["version"])
 
 
+def shipped_pack_path(name: str) -> Path:
+    here = Path(__file__).resolve()
+    candidates = [
+        Path.cwd() / "packs" / name,
+        here.parents[2] / "packs" / name,
+        here.parent / "shipped_packs" / name,
+    ]
+    for path in candidates:
+        if (path / "pack.json").exists():
+            return path
+    raise Refused(f"shipped pack {name} was not found")
+
+
+def load_pack_directory(path: Path, *, in_process: bool = True) -> IsolatedPack:
+    manifest = load_manifest(path / "pack.json")
+    code_path = path / "pack.py"
+    code = code_path.read_text(encoding="utf-8") if code_path.exists() else None
+    return IsolatedPack(manifest=manifest, code=code, in_process=in_process)
+
+
 def load_manifest(path: Path) -> PackManifest:
     raw = json.loads(path.read_text(encoding="utf-8"))
     missing = [name for name in REQUIRED_PACK_FIELDS if name not in raw]
@@ -76,9 +96,7 @@ def domain_from_pack(manifest: PackManifest, domain_id: str) -> Domain:
         max_attempts=int(data.get("max_attempts", 3)),
         decision_change_runs=int(data.get("decision_change_runs", 5)),
         random_review_rate=float(data.get("random_review_rate", 0.2)),
-        require_target_state_for_preview=bool(
-            data.get("require_target_state_for_preview", True)
-        ),
+        require_target_state_for_preview=bool(data.get("require_target_state_for_preview", True)),
         high_risk_requires_two_people=bool(data.get("high_risk_requires_two_people", False)),
         words=dict(data.get("words", {})),
         examples=list(data.get("examples", [])),
@@ -108,6 +126,7 @@ class IsolatedPack:
     code: str | None = None
     timeout_seconds: float = 1.0
     disabled: bool = False
+    in_process: bool = False
     access_log: list[dict[str, Any]] = field(default_factory=list)
 
     def call(self, operation: str, payload: dict[str, Any]) -> Any:
@@ -123,6 +142,16 @@ class IsolatedPack:
         self.access_log.append({"operation": operation, "allowed": True})
         if not self.code:
             return {"operation": operation, "payload": payload, "handled": False}
+        if self.in_process:
+            namespace: dict[str, Any] = {}
+            exec(self.code, namespace, namespace)  # noqa: S102 — shipped pack, still declared
+            handler = namespace.get("handle")
+            if handler is None:
+                raise Refused(f"pack {self.manifest.id} has no handle()")
+            result = handler({"operation": operation, "payload": payload})
+            if not isinstance(result, dict):
+                raise Refused(f"pack {self.manifest.id} returned nonsense")
+            return result
         queue: mp.Queue[Any] = mp.Queue()
         process = mp.Process(
             target=_pack_worker,

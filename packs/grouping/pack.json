@@ -1,0 +1,24 @@
+{
+  "id": "grouping",
+  "version": "1",
+  "goal": "Decide which synthetic listings are versions of one product",
+  "case_definition": "listing_set",
+  "allowed_answers": ["grouped", "split", "cannot_answer", "person"],
+  "allowed_actions": ["update_group"],
+  "authorities": {
+    "expert": ["decide", "act"],
+    "owner": ["decide", "act", "policy"]
+  },
+  "risk": "medium",
+  "spending_limit": 200,
+  "h_max": 0.08,
+  "expert_time_limit": 40,
+  "cannot_answer_score": 0.0,
+  "person_must_decide_score": 1.0,
+  "sources": [{"name": "listings"}],
+  "checks": [{"name": "format"}, {"name": "allowed"}, {"name": "citations"}],
+  "examples": [{"id": "set-1"}],
+  "words": {"case": "listing set"},
+  "permissions": ["op:check", "op:observe", "op:propose"],
+  "random_review_rate": 0.2
+}
