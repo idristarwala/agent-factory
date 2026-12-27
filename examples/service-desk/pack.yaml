@@ -1,3 +1,0 @@
-name: service-desk
-node_types: [request]
-worker_roles: [triage-worker]

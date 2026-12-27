@@ -1,3 +1,0 @@
-# Paths are relative to this file. Run factory validate and factory test here.
-packs:
-  - path: packs/catalog
