@@ -109,9 +109,8 @@ def paired_gain_and_harm(
             before = baseline_kinds.get(case_id, [])
             after = candidate_kinds.get(case_id, [])
             if before and after:
-                if (
-                    all(k is not AnswerKind.CANNOT_ANSWER for k in before)
-                    and any(k is AnswerKind.CANNOT_ANSWER for k in after)
+                if all(k is not AnswerKind.CANNOT_ANSWER for k in before) and any(
+                    k is AnswerKind.CANNOT_ANSWER for k in after
                 ):
                     cannot_changes += 1
     repeats = 0

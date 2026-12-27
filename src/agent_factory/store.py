@@ -161,9 +161,7 @@ class Store:
 
     def remember(self, key: str, result: dict[str, Any]) -> dict[str, Any] | None:
         with self.tx() as conn:
-            row = conn.execute(
-                "SELECT result FROM idempotency WHERE key = ?", (key,)
-            ).fetchone()
+            row = conn.execute("SELECT result FROM idempotency WHERE key = ?", (key,)).fetchone()
             if row is not None:
                 loaded = json.loads(row["result"])
                 if not isinstance(loaded, dict):

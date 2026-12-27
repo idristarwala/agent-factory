@@ -79,8 +79,10 @@ class OfflineProvider:
                 ),
                 None,
             )
-            answer = str(hinted) if hinted is not None else (
-                safe.allowed_answers[0] if safe.allowed_answers else "cannot_answer"
+            answer = (
+                str(hinted)
+                if hinted is not None
+                else (safe.allowed_answers[0] if safe.allowed_answers else "cannot_answer")
             )
         parsed: dict[str, Any] | None
         if self.incomplete:

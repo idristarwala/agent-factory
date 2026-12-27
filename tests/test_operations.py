@@ -139,8 +139,6 @@ def test_refusals_are_recorded(factory, owner):
     with pytest.raises(Refused):
         factory.admit(domain.id, "parcel-1")
     reasons = [
-        event["body"]["reason"]
-        for event in factory.store.events()
-        if event["kind"] == "refusal"
+        event["body"]["reason"] for event in factory.store.events() if event["kind"] == "refusal"
     ]
     assert any("already" in reason for reason in reasons)

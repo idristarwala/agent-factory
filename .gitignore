@@ -13,5 +13,7 @@ build/
 *.db-wal
 *.db-shm
 .agent-factory/
+eval-data/
+eval-results/
 .env
 .DS_Store

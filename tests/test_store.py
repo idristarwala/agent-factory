@@ -94,9 +94,7 @@ def test_idempotent_decision_replay(factory, owner):
         raised = True
     assert raised
     decisions = [
-        raw
-        for raw in factory.store.all_records("decision")
-        if raw["proposal_id"] == proposal.id
+        raw for raw in factory.store.all_records("decision") if raw["proposal_id"] == proposal.id
     ]
     assert len(decisions) == 1
     assert decisions[0]["id"] == first.id
