@@ -5,44 +5,50 @@ plain language, while people keep control of real changes. A correction is a
 hypothesis about future cases. It takes effect only after it is understood,
 checked for conflicts, and supported by evidence.
 
-This repository is being built from *Agent Factory: technical design paper*
-(27 Dec 2026). Phase 1 delivers the architecture, domain model, core
-operations, durable storage, domain-pack boundary, and properties P1–P13.
-The learning loop, three shipped domains, quickstart UI, and evaluation
-harness land in Phase 2 on this same foundation.
+## Quickstart (about 15 minutes, no account or key)
 
-## Run from a clean checkout
+```bash
+git clone https://github.com/idristarwala/agent-factory.git
+cd agent-factory
+make quickstart
+```
+
+That installs the package and runs a synthetic grouping session with the
+offline provider. You should see a first proposal, a plain-language
+correction, and a later case answered with the learned lesson.
+
+A dry run of `make quickstart` on this build finished in well under a minute
+after install. The 15-minute budget is for a newcomer who also reads the
+proposal, gives the correction, and opens the explanation.
+
+```bash
+.venv/bin/agent-factory explain <proposal-id>
+.venv/bin/agent-factory serve
+```
+
+## Check the repository
 
 ```bash
 make check
+make evaluate
 ```
 
-That command creates a virtualenv, installs the package, and runs tests,
-lint, and typecheck. The runtime uses only the Python standard library.
-Tests need `pytest`, `ruff`, and `mypy` (installed by `make`).
-
-The system runs with **no account and no API key**. The default model
-provider is offline and deterministic.
-
-```bash
-.venv/bin/agent-factory --help
-```
+`make check` runs tests, lint, format, and typecheck. The 24 external
+property tests live in `tests/test_external_properties.py`.
 
 ## Open-source commitments
 
 - Anyone can run, inspect, change, and build on this code. The license is
   pending the project owner's choice; see `LICENSE.md`.
-- The system does not depend on one AI company, cloud, or employer. Model
-  providers sit behind an interface.
-- Examples and fixtures use synthetic data only. No personal information.
-- **No telemetry or usage reporting happens by default.** Optional reporting
-  stays off unless the operator sets `AGENT_FACTORY_TELEMETRY=1`. See
-  `docs/telemetry.md`.
-- Builders work from the design paper and public knowledge.
+- The system does not depend on one AI company, cloud, or employer.
+- Examples and fixtures use synthetic data only.
+- No telemetry happens by default. See `docs/telemetry.md`.
 
 ## Where to read next
 
-- `ARCHITECTURE.md` — structure, work loop, learning loop, foundation boundary
+- `ARCHITECTURE.md` — structure and foundation boundary
 - `DESIGN.md` — the 16 builder decisions
-- `docs/domain-packs.md` — how to add a field without changing the foundation
-- `docs/telemetry.md` — usage reporting is opt-in and off by default
+- `docs/domain-packs.md` — add a field without changing the foundation
+- `docs/evaluation.md` — synthetic benchmarks and the experiment
+- `docs/HANDOVER.md` — statements, limits, and outstanding people tests
+- `docs/RELEASING.md` — CI gates, branch protection, and releases
