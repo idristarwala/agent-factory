@@ -1,0 +1,26 @@
+{
+  "id": "parcels",
+  "version": "1",
+  "goal": "Decide whether a synthetic parcel record is complete",
+  "case_definition": "parcel",
+  "allowed_answers": ["complete", "incomplete", "cannot_answer"],
+  "allowed_actions": ["mark_complete"],
+  "authorities": {
+    "clerk": ["decide", "act"],
+    "owner": ["decide", "act", "policy"]
+  },
+  "risk": "low",
+  "spending_limit": 50,
+  "h_max": 0.05,
+  "expert_time_limit": 20,
+  "cannot_answer_score": 0.0,
+  "person_must_decide_score": 1.0,
+  "sources": [{"name": "weight"}, {"name": "destination"}],
+  "checks": [{"name": "format"}, {"name": "allowed"}, {"name": "citations"}],
+  "examples": [{"id": "parcel-1", "weight": 2}],
+  "words": {"case": "parcel"},
+  "permissions": ["op:check", "op:observe"],
+  "max_attempts": 3,
+  "decision_change_runs": 5,
+  "random_review_rate": 0.0
+}
