@@ -38,8 +38,8 @@ property tests live in `tests/test_external_properties.py`.
 
 ## Open-source commitments
 
-- Anyone can run, inspect, change, and build on this code. The license is
-  pending the project owner's choice; see `LICENSE.md`.
+- Anyone can run, inspect, change, and build on this code under the MIT
+  License; see `LICENSE`.
 - The system does not depend on one AI company, cloud, or employer.
 - Examples and fixtures use synthetic data only.
 - No telemetry happens by default. See `docs/telemetry.md`.

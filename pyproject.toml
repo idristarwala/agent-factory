@@ -8,8 +8,11 @@ version = "0.1.0"
 description = "Open-source system that learns from plain-language corrections while people keep control of real changes."
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "License pending project owner choice" }
+license = { text = "MIT" }
 authors = [{ name = "Agent Factory contributors" }]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+]
 dependencies = []
 
 [project.optional-dependencies]
