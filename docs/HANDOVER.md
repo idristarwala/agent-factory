@@ -37,7 +37,7 @@ See `DESIGN.md`.
 
 - Synthetic data shows the mechanism, not value on real problems.
 - The offline provider is deterministic and is not a substitute for a live model.
-- The license is pending the project owner's choice.
+- The project is licensed under the MIT License.
 - People testing has not been run.
 - The paper's claim that this beats one well-written request remains open.
 
