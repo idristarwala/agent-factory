@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
 
+from agent_factory.assess import ASSESS_REPEATS, assess_pairs, exclude_origin
 from agent_factory.canonical import content_hash
 from agent_factory.clock import Clock
 from agent_factory.codec import (
@@ -30,7 +31,10 @@ from agent_factory.codec import (
     load_work,
 )
 from agent_factory.errors import Conflict, Refused
+from agent_factory.health import classify_gap, detection_delay
 from agent_factory.ids import new_id
+from agent_factory.interpret import question_for, readings_for, scope_applies, scrub_personal
+from agent_factory.lessons import find_conflicts, settle, transition
 from agent_factory.metrics import decision_would_change, paired_gain_and_harm
 from agent_factory.model import (
     OPEN_CONDITIONS,
@@ -93,6 +97,9 @@ class Factory:
         self.people: dict[str, Person] = {}
         self.checker_stats: dict[str, dict[str, int]] = {}
         self.review_events: list[dict[str, Any]] = []
+        self.final_case_ids: set[str] = set()
+        self.case_families: dict[str, str] = {}
+        self.assessment_uses: dict[str, int] = {}
         report_usage("factory_started", {"telemetry": telemetry_opted_in()})
         self.recover()
 
@@ -483,9 +490,7 @@ class Factory:
                         (domain_id, case_kind, member),
                     ).fetchone()
                     if existing is not None:
-                        raise Refused(
-                            f"item {member} is already an open case of the same kind"
-                        )
+                        raise Refused(f"item {member} is already an open case of the same kind")
                     conn.execute(
                         "INSERT INTO open_members(domain_id, case_kind, member_id, case_id) "
                         "VALUES (?, ?, ?, ?)",
@@ -659,9 +664,7 @@ class Factory:
         config = self._get_config(pinned)
         if config.domain_id != domain.id:
             self._refuse("Propose", "configuration does not belong to this domain")
-        reservation = self.reserve_budget(
-            domain.id, float(domain.unit_costs.get("propose", 1.0))
-        )
+        reservation = self.reserve_budget(domain.id, float(domain.unit_costs.get("propose", 1.0)))
         try:
             facts = self.snapshot_facts(case.snapshot_id)
             snapshot_doc = {
@@ -685,6 +688,14 @@ class Factory:
                     lesson = load_lesson(raw)
                     if lesson.state is LessonState.ACTIVE:
                         lessons.append(lesson.statement)
+            for raw in self.store.all_records("lesson"):
+                lesson = load_lesson(raw)
+                if (
+                    lesson.state is LessonState.ON_TRIAL
+                    and case.id in lesson.trial_case_ids
+                    and lesson.statement not in lessons
+                ):
+                    lessons.append(lesson.statement)
             request = ModelRequest(
                 instructions=str(redact(config.instructions)),
                 snapshot=redact(snapshot_doc),
@@ -695,7 +706,23 @@ class Factory:
             if contains_secret(request.snapshot) or contains_secret(request.instructions):
                 self.release_budget(reservation)
                 self._refuse("Propose", "credentials must never enter model input")
-            response = self.provider.complete(request)
+            pack = self.packs.get(domain.pack_id)
+            if pack is not None and (
+                "op:propose" in pack.manifest.permissions or "op:*" in pack.manifest.permissions
+            ):
+                packed = pack.call(
+                    "propose",
+                    {
+                        "facts": snapshot_doc["facts"],
+                        "lessons": lessons,
+                        "allowed_answers": domain.allowed_answers,
+                    },
+                )
+                from agent_factory.providers import ModelResponse
+
+                response = ModelResponse(text=str(packed), parsed=packed)
+            else:
+                response = self.provider.complete(request)
             if response.failed:
                 case.attempts += 1
                 self._save("case", case)
@@ -726,6 +753,8 @@ class Factory:
             if any(item not in known_ids for item in cited):
                 self.settle_budget(reservation)
                 self._refuse("Propose", "the answer cites evidence that does not exist")
+            applied_ids: list[str] = []
+            answer, applied_ids = self._apply_lessons(case.id, config, facts, answer)
             if answer == "cannot_answer" or parsed.get("cannot_answer"):
                 kind = AnswerKind.CANNOT_ANSWER
                 reason = str(parsed.get("reason") or "cannot answer")
@@ -746,7 +775,7 @@ class Factory:
                 answer=answer,
                 reasons=list(parsed.get("reasons") or []),
                 doubt=float(parsed.get("doubt") or 0.0),
-                lesson_ids=list(config.active_lesson_ids),
+                lesson_ids=applied_ids or list(config.active_lesson_ids),
                 cited_evidence=cited,
                 complete=True,
                 truncated=False,
@@ -833,9 +862,7 @@ class Factory:
         )
         return results
 
-    def _run_check(
-        self, name: str, proposal: Proposal, domain: Domain
-    ) -> tuple[CheckFinding, str]:
+    def _run_check(self, name: str, proposal: Proposal, domain: Domain) -> tuple[CheckFinding, str]:
         if name == "format":
             if proposal.complete and not proposal.truncated:
                 return CheckFinding.PASSED, "complete"
@@ -977,8 +1004,7 @@ class Factory:
         elapsed = None
         if started_at:
             elapsed = (
-                datetime.fromisoformat(self.clock.now_iso())
-                - datetime.fromisoformat(started_at)
+                datetime.fromisoformat(self.clock.now_iso()) - datetime.fromisoformat(started_at)
             ).total_seconds()
         self.review_events.append(
             {
@@ -1079,11 +1105,7 @@ class Factory:
             raise Refused("standing permission does not cover this amount")
         if self.clock.now_iso() > permission.ends_at:
             raise Refused("standing permission expired")
-        config = (
-            self._get_config(case.configuration_id)
-            if case.configuration_id
-            else None
-        )
+        config = self._get_config(case.configuration_id) if case.configuration_id else None
         if config and not (
             permission.configuration_min <= config.version <= permission.configuration_max
         ):
@@ -1120,10 +1142,10 @@ class Factory:
         self._save("permission", permission)
         for raw in self.store.all_records("action"):
             action = load_action(raw)
-            if (
-                action.standing_permission_id == permission_id
-                and action.state in {ActionState.PROPOSED, ActionState.AUTHORIZED}
-            ):
+            if action.standing_permission_id == permission_id and action.state in {
+                ActionState.PROPOSED,
+                ActionState.AUTHORIZED,
+            }:
                 action.state = ActionState.VOID
                 self._save("action", action)
                 if action.authorization_id:
@@ -1411,9 +1433,7 @@ class Factory:
             raise Refused("no receipt")
         return receipts[-1]
 
-    def _correct_receipt(
-        self, action: Action, outcome: ReceiptOutcome, proof: str
-    ) -> Receipt:
+    def _correct_receipt(self, action: Action, outcome: ReceiptOutcome, proof: str) -> Receipt:
         previous = None
         try:
             previous = self._latest_receipt(action.id)
@@ -1540,10 +1560,9 @@ class Factory:
                 FeedbackOutcome.HELD,
                 "the speaker lacks authority; the correction was passed to someone who has it",
             )
-        return self._answer_feedback(
-            feedback,
-            FeedbackOutcome.HELD,
-            "recorded; lesson interpretation continues in the learning loop",
+        return self.interpret(
+            feedback.id,
+            context={"case_id": case_id, "correction": correction},
         )
 
     def _answer_feedback(
@@ -1575,7 +1594,7 @@ class Factory:
         lesson = Lesson(
             id=new_id("les"),
             domain_id=domain_id,
-            statement=statement,
+            statement=scrub_personal(statement),
             kind=kind,
             scope=scope or {"kind": "unknown"},
             origin_feedback_id=origin_feedback_id,
@@ -1586,6 +1605,7 @@ class Factory:
             created_at=self.clock.now_iso(),
             provenance=provenance,
             untrusted_source=untrusted_source,
+            owner=authority,
         )
         self._save("lesson", lesson)
         return lesson
@@ -1607,9 +1627,7 @@ class Factory:
             runs = candidate_runs.get(case_id, [])
             if decision_would_change(runs, settled_answer, domain.decision_change_runs):
                 changed.append(case_id)
-        paired = paired_gain_and_harm(
-            baseline_scores, candidate_scores, identical_a, identical_b
-        )
+        paired = paired_gain_and_harm(baseline_scores, candidate_scores, identical_a, identical_b)
         preview = {
             "lesson_id": lesson_id,
             "changed_settled_decisions": changed,
@@ -1658,6 +1676,16 @@ class Factory:
         if float(preview.get("harm") or 0) > domain.h_max:
             self._refuse("Activate", "measured harm is above the domain limit")
         current = self._get_config(domain.current_configuration_id or "")
+        if lesson.state is not LessonState.UNDER_ASSESSMENT:
+            self._refuse("Activate", "lesson is not ready for activation")
+        active = [
+            load_lesson(raw)
+            for raw in self.store.all_records("lesson")
+            if raw.get("state") == LessonState.ACTIVE.value
+        ]
+        conflicts = find_conflicts(lesson, active)
+        if conflicts:
+            self._refuse("Activate", "it conflicts with an active lesson")
         if lesson.evidence.get("configuration_id") not in {None, current.id}:
             self._refuse(
                 "Activate",
@@ -1670,6 +1698,7 @@ class Factory:
         new_config = self._new_configuration(domain, current, lessons)
         with self.store.tx() as conn:
             lesson.state = LessonState.ACTIVE
+            lesson.learned = True
             lesson.configuration_id = new_config.id
             domain.current_configuration_id = new_config.id
             self.store.put_tx(conn, "lesson", lesson.id, dump(lesson))
@@ -1808,8 +1837,7 @@ class Factory:
             "sent": [
                 raw
                 for raw in self.store.all_records("action")
-                if raw.get("case_id")
-                == (explained.get("proposal") or {}).get("case_id")
+                if raw.get("case_id") == (explained.get("proposal") or {}).get("case_id")
             ],
             "unable": [
                 event
@@ -1833,14 +1861,10 @@ class Factory:
                 (record_id,),
             )
         affected_lessons = [
-            raw["id"]
-            for raw in self.store.all_records("lesson")
-            if record_id in json.dumps(raw)
+            raw["id"] for raw in self.store.all_records("lesson") if record_id in json.dumps(raw)
         ]
         affected_tests = [
-            raw["id"]
-            for raw in self.store.all_records("testset")
-            if record_id in json.dumps(raw)
+            raw["id"] for raw in self.store.all_records("testset") if record_id in json.dumps(raw)
         ]
         evidence = self.store.get("evidence", record_id)
         if evidence:
@@ -1981,7 +2005,7 @@ class Factory:
         item = load_work(item_raw)
         if item.fencing_token != fencing_token:
             return
-        delay = min(60.0, 2 ** item.attempts)
+        delay = min(60.0, 2**item.attempts)
         item.status = "ready"
         item.fencing_token = None
         item.worker_id = None
@@ -2035,11 +2059,20 @@ class Factory:
     def diagnose(self, domain_id: str, failed_case_ids: list[str]) -> Gap:
         if len(failed_case_ids) < 2:
             self._refuse("Diagnose", "one failure is not a pattern")
+        signals = []
+        for case_id in failed_case_ids:
+            case = self._get_case(case_id)
+            if case.failure_reason:
+                signals.append(case.failure_reason)
+            if case.snapshot_id:
+                for fact in self.snapshot_facts(case.snapshot_id):
+                    if fact.status.value in {"unknown", "failed"}:
+                        signals.append("unknown")
         gap = Gap(
             id=new_id("gap"),
             domain_id=domain_id,
             example_case_ids=list(failed_case_ids),
-            suspected_missing="repeated failures need a specific missing piece",
+            suspected_missing=classify_gap(signals),
             created_at=self.clock.now_iso(),
         )
         self._save("gap", gap)
@@ -2073,3 +2106,261 @@ class Factory:
 
     def safe_error(self, error: Exception) -> str:
         return str(redact(str(error)))
+
+    def _apply_lessons(
+        self,
+        case_id: str,
+        config: Configuration,
+        facts: list[Evidence],
+        answer: Any,
+    ) -> tuple[Any, list[str]]:
+        applied: list[str] = []
+        current = answer
+        candidates: list[Lesson] = []
+        for lesson_id in config.active_lesson_ids:
+            raw = self.store.get("lesson", lesson_id)
+            if raw:
+                candidates.append(load_lesson(raw))
+        for raw in self.store.all_records("lesson"):
+            lesson = load_lesson(raw)
+            if lesson.state is LessonState.ON_TRIAL and case_id in lesson.trial_case_ids:
+                candidates.append(lesson)
+        for lesson in candidates:
+            if lesson.state is LessonState.ON_TRIAL:
+                lesson.learned = False
+            applicability = scope_applies(lesson.scope, facts)
+            if applicability != "applies":
+                continue
+            effect_answer = lesson.effect.get("answer")
+            if effect_answer is not None:
+                current = effect_answer
+                applied.append(lesson.id)
+        return current, applied
+
+    def interpret(self, feedback_id: str, context: dict[str, Any] | None = None) -> Feedback:
+        raw = self.store.get("feedback", feedback_id)
+        if raw is None:
+            self._refuse("Interpret", "unknown feedback")
+        assert raw is not None
+        from agent_factory.codec import load_feedback
+
+        feedback = load_feedback(raw)
+        context = context or {}
+        readings = readings_for(feedback.original_words, context)
+        if len(readings) > 1 and context.get("choice") is None:
+            question = question_for(readings, context.get("disagreeing_case"))
+            self.store.put(
+                "question",
+                feedback.id,
+                {
+                    "feedback_id": feedback.id,
+                    "question": question,
+                    "readings": [
+                        {"statement": item.statement, "scope": item.scope} for item in readings
+                    ],
+                },
+            )
+            return self._answer_feedback(feedback, FeedbackOutcome.ASKED, question)
+        chosen = readings[int(context.get("choice") or 0)]
+        if chosen.one_time:
+            return self._answer_feedback(
+                feedback,
+                FeedbackOutcome.APPLIED,
+                "one-time correction; it will not become a lesson",
+            )
+        domain_id = context.get("domain_id")
+        if not domain_id and feedback.case_id:
+            domain_id = self._get_case(feedback.case_id).domain_id
+        if not domain_id:
+            return self._answer_feedback(
+                feedback, FeedbackOutcome.HELD, "no domain context for a lesson"
+            )
+        lesson = self.capture_lesson(
+            domain_id=str(domain_id),
+            statement=chosen.statement,
+            authority="owner",
+            origin_feedback_id=feedback.id,
+            scope=chosen.scope,
+        )
+        lesson.effect = chosen.effect
+        lesson.origin_case_id = feedback.case_id
+        self._save("lesson", lesson)
+        return self._answer_feedback(
+            feedback,
+            FeedbackOutcome.HELD,
+            "lesson candidate captured; confirm the statement and scope",
+        )
+
+    def confirm_understanding(
+        self, lesson_id: str, actor_id: str, statement: str, scope: dict[str, Any]
+    ) -> Lesson:
+        lesson = load_lesson(self.store.get("lesson", lesson_id) or {})
+        person = self._person(actor_id)
+        if lesson.authority not in person.authorities and "owner" not in person.authorities:
+            self._refuse("Interpret", "only the speaker or equal authority can confirm")
+        try:
+            transition(lesson, LessonState.UNDERSTOOD)
+        except Refused as exc:
+            self._refuse("Interpret", exc.reason)
+        lesson.statement = scrub_personal(statement)
+        lesson.scope = scope
+        lesson.understood_by = actor_id
+        self._save("lesson", lesson)
+        return lesson
+
+    def classify_lesson(self, lesson_id: str, actor_id: str, kind: LessonKind) -> Lesson:
+        lesson = load_lesson(self.store.get("lesson", lesson_id) or {})
+        domain = self._get_domain(lesson.domain_id)
+        person = self._person(actor_id)
+        if not self._has_authority(person, domain, "policy") and "policy" not in person.authorities:
+            if "owner" not in person.authorities:
+                self._refuse("lesson", "calling something policy is itself a decision")
+        active = [
+            load_lesson(raw)
+            for raw in self.store.all_records("lesson")
+            if raw.get("state") == LessonState.ACTIVE.value
+        ]
+        conflicts = find_conflicts(lesson, active)
+        if conflicts:
+            settlement = settle(lesson, conflicts[0])
+            lesson.related_lesson_ids = [item.id for item in conflicts]
+            self._save("lesson", lesson)
+            self.store.put("conflict", lesson.id, settlement)
+            self._refuse("lesson", "conflict brought to the people who own the lessons")
+        try:
+            transition(lesson, LessonState.UNDER_ASSESSMENT)
+        except Refused as exc:
+            self._refuse("lesson", exc.reason)
+        lesson.kind = kind
+        lesson.policy_confirmed_by = actor_id
+        self._save("lesson", lesson)
+        return lesson
+
+    def assess_lesson(
+        self,
+        lesson_id: str,
+        baseline: dict[str, list[float]],
+        candidate: dict[str, list[float]],
+        identical_a: dict[str, list[float]] | None = None,
+        identical_b: dict[str, list[float]] | None = None,
+    ) -> dict[str, Any]:
+        lesson = load_lesson(self.store.get("lesson", lesson_id) or {})
+        if lesson.state is not LessonState.UNDER_ASSESSMENT:
+            self._refuse("Assess", "only an understood lesson under assessment can be assessed")
+        origin = lesson.origin_case_id
+        if set(baseline) <= ({origin} if origin else set()) and origin:
+            self._refuse("Assess", "the evidence includes only the case that the lesson came from")
+        kept = exclude_origin(
+            list(baseline),
+            origin,
+            self.case_families,
+            lesson.family_id or (self.case_families.get(origin) if origin else None),
+            self.final_case_ids,
+        )
+        if not kept:
+            result = {
+                "verdict": "inconclusive",
+                "reason": "cold start: no settled cases outside the origin",
+                "repeats": ASSESS_REPEATS,
+            }
+            lesson.evidence = result
+            self._save("lesson", lesson)
+            return result
+        for case_id in kept:
+            self.assessment_uses[case_id] = self.assessment_uses.get(case_id, 0) + 1
+        filtered_base = {case_id: baseline[case_id] for case_id in kept if case_id in baseline}
+        filtered_cand = {case_id: candidate[case_id] for case_id in kept if case_id in candidate}
+        result = assess_pairs(filtered_base, filtered_cand, ASSESS_REPEATS)
+        paired = paired_gain_and_harm(
+            filtered_base,
+            filtered_cand,
+            identical_a or filtered_base,
+            identical_b or filtered_base,
+        )
+        result["noise_harm"] = paired.noise_harm.estimate
+        result["configuration_id"] = self._get_domain(lesson.domain_id).current_configuration_id
+        lesson.evidence = result
+        self._save("lesson", lesson)
+        self._event("assess", {"lesson_id": lesson.id, "verdict": result["verdict"]})
+        return result
+
+    def start_trial(self, lesson_id: str, case_ids: list[str]) -> Lesson:
+        lesson = load_lesson(self.store.get("lesson", lesson_id) or {})
+        try:
+            transition(lesson, LessonState.ON_TRIAL)
+        except Refused as exc:
+            self._refuse("trial", exc.reason)
+        lesson.trial_case_ids = list(case_ids)
+        lesson.learned = False
+        self._save("lesson", lesson)
+        return lesson
+
+    def end_trial(self, lesson_id: str) -> Lesson:
+        lesson = load_lesson(self.store.get("lesson", lesson_id) or {})
+        try:
+            transition(lesson, LessonState.UNDER_ASSESSMENT)
+        except Refused as exc:
+            self._refuse("trial", exc.reason)
+        self._save("lesson", lesson)
+        return lesson
+
+    def hold_lesson(self, lesson_id: str, reason: str) -> Lesson:
+        lesson = load_lesson(self.store.get("lesson", lesson_id) or {})
+        try:
+            transition(lesson, LessonState.HELD)
+        except Refused as exc:
+            self._refuse("hold", exc.reason)
+        lesson.evidence = {**lesson.evidence, "held_reason": reason}
+        self._save("lesson", lesson)
+        return lesson
+
+    def pause_lesson(self, lesson_id: str, actor_id: str) -> dict[str, Any]:
+        lesson = load_lesson(self.store.get("lesson", lesson_id) or {})
+        domain = self._get_domain(lesson.domain_id)
+        person = self._person(actor_id)
+        if not self._has_authority(person, domain, "decide"):
+            self._refuse("Pause", "pause needs someone with authority")
+        try:
+            transition(lesson, LessonState.PAUSED)
+        except Refused as exc:
+            self._refuse("Pause", exc.reason)
+        current = self._get_config(domain.current_configuration_id or "")
+        remaining = [item for item in current.active_lesson_ids if item != lesson_id]
+        new_config = self._new_configuration(domain, current, remaining)
+        domain.current_configuration_id = new_config.id
+        lesson.learned = False
+        self._save("lesson", lesson)
+        self._save("configuration", new_config)
+        self._save("domain", domain)
+        used = [
+            raw["id"]
+            for raw in self.store.all_records("decision")
+            if any(
+                lesson_id
+                in (self.store.get("proposal", raw["proposal_id"]) or {}).get("lesson_ids", [])
+                for _ in [0]
+            )
+        ]
+        return {"configuration_id": new_config.id, "decisions_that_used_it": used}
+
+    def learned_lessons(self, domain_id: str) -> list[dict[str, Any]]:
+        return [
+            raw
+            for raw in self.store.all_records("lesson")
+            if raw.get("domain_id") == domain_id and raw.get("learned") is True
+        ]
+
+    def monitor_harm(self, domain_id: str, error_rate: float, baseline: float) -> dict[str, Any]:
+        domain = self._get_domain(domain_id)
+        delay = detection_delay(1000, domain.random_review_rate)
+        suspected = error_rate > baseline
+        return {"suspected": suspected, "delay": delay, "error_rate": error_rate}
+
+    def prepare_activation(self, lesson_id: str, actor_id: str, kind: LessonKind) -> Lesson:
+        lesson = load_lesson(self.store.get("lesson", lesson_id) or {})
+        if lesson.state is LessonState.CAPTURED:
+            self.confirm_understanding(lesson_id, actor_id, lesson.statement, lesson.scope)
+        lesson = load_lesson(self.store.get("lesson", lesson_id) or {})
+        if lesson.state is LessonState.UNDERSTOOD:
+            self.classify_lesson(lesson_id, actor_id, kind)
+        return load_lesson(self.store.get("lesson", lesson_id) or {})

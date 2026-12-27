@@ -193,6 +193,7 @@ def test_configuration_change_creates_new_version(factory, owner):
     )
     lesson.evidence = {"configuration_id": config.id}
     factory._save("lesson", lesson)
+    factory.prepare_activation(lesson.id, owner.id, LessonKind.POLICY)
     factory.preview_activation(
         lesson.id,
         settled={},

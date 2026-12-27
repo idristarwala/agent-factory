@@ -189,9 +189,7 @@ class Evidence:
         if self.status is EvidenceStatus.PRESENT and self.value is None:
             raise FactoryError("present evidence must carry a value")
         if self.status is not EvidenceStatus.PRESENT and self.value is not None:
-            raise FactoryError(
-                f"{self.status.value} evidence must not carry a substituted value"
-            )
+            raise FactoryError(f"{self.status.value} evidence must not carry a substituted value")
 
 
 @dataclass
@@ -298,6 +296,14 @@ class Lesson:
     provenance: str = "person"
     untrusted_source: bool = False
     configuration_id: str | None = None
+    owner: str = ""
+    effect: dict[str, Any] = field(default_factory=dict)
+    trial_case_ids: list[str] = field(default_factory=list)
+    origin_case_id: str | None = None
+    learned: bool = False
+    understood_by: str | None = None
+    policy_confirmed_by: str | None = None
+    family_id: str | None = None
 
 
 @dataclass

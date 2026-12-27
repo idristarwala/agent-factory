@@ -128,6 +128,7 @@ def test_activation_shows_changed_decisions_and_harm(factory, owner):
     )
     lesson.evidence = {"configuration_id": config.id}
     factory._save("lesson", lesson)
+    factory.prepare_activation(lesson.id, owner.id, LessonKind.JUDGMENT)
     preview = factory.preview_activation(
         lesson.id,
         settled={case.id: "complete"},
@@ -143,9 +144,7 @@ def test_activation_shows_changed_decisions_and_harm(factory, owner):
         factory.activate_lesson(lesson.id, owner.id)
     new_config = factory.activate_lesson(lesson.id, owner.id, consented_case_ids=[case.id])
     assert new_config.id != config.id
-    kept = [
-        raw for raw in factory.store.all_records("decision") if raw["case_id"] == case.id
-    ]
+    kept = [raw for raw in factory.store.all_records("decision") if raw["case_id"] == case.id]
     assert kept[0]["verdict"] == "accept"
 
 
@@ -200,6 +199,7 @@ def test_withdraw_lesson_flags_unfinished_work(factory, owner):
     )
     lesson.evidence = {"configuration_id": config.id}
     factory._save("lesson", lesson)
+    factory.prepare_activation(lesson.id, owner.id, LessonKind.POLICY)
     factory.preview_activation(
         lesson.id,
         settled={},

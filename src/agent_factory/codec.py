@@ -127,6 +127,14 @@ def load_lesson(data: dict[str, Any]) -> Lesson:
     payload = dict(data)
     payload["kind"] = _enum(LessonKind, payload.get("kind"))
     payload["state"] = _enum(LessonState, payload["state"])
+    payload.setdefault("owner", payload.get("authority") or "")
+    payload.setdefault("effect", {})
+    payload.setdefault("trial_case_ids", [])
+    payload.setdefault("origin_case_id", None)
+    payload.setdefault("learned", payload.get("state") == "active")
+    payload.setdefault("understood_by", None)
+    payload.setdefault("policy_confirmed_by", None)
+    payload.setdefault("family_id", None)
     return Lesson(**payload)
 
 

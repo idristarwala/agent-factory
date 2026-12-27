@@ -10,7 +10,7 @@ from tests.conftest import attach_source, define_domain
 from agent_factory.clock import FrozenClock
 from agent_factory.errors import Refused
 from agent_factory.factory import Factory
-from agent_factory.model import Reversibility
+from agent_factory.model import LessonKind, Reversibility
 from agent_factory.targets import FakeTarget
 
 
@@ -49,6 +49,7 @@ def test_property_20_proposal_pins_one_configuration(factory, owner):
     )
     lesson.evidence = {"configuration_id": config.id}
     factory._save("lesson", lesson)
+    factory.prepare_activation(lesson.id, owner.id, LessonKind.JUDGMENT)
     factory.preview_activation(
         lesson.id,
         settled={},
