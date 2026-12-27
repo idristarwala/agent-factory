@@ -1,0 +1,23 @@
+name: Evaluation
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+jobs:
+  evaluate:
+    name: evaluate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: make evaluate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-report
+          path: eval-results/
