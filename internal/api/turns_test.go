@@ -59,6 +59,10 @@ func TestCaseTurnsAPIAndTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.Close() })
+	token, _, err := f.BootstrapAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(api.New(f, nil).Handler())
 	t.Cleanup(srv.Close)
 
@@ -72,10 +76,12 @@ authorities:
 spending_limit: 20
 h_max: 0.1
 expert_time_limit: 5
+read_only_tools: [find_user, get_order]
 mcp:
   - name: retail
     transport: stdio
     command: %s
+    read_only_tools: [find_user, get_order]
 `, mcpBin)
 	if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
@@ -83,12 +89,15 @@ mcp:
 	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# Skill\nUse tools.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	loaded := post(t, srv.URL+"/api/domains/load", map[string]any{"path": dir})
-	domainID := loaded["domain"].(map[string]any)["id"].(string)
-	admitted := post(t, srv.URL+"/api/cases", map[string]any{"domain_id": domainID, "item_id": "o1", "auto_advance": false})
+	loaded, _, err := f.LoadDomain(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	domainID := loaded.ID
+	admitted := post(t, token, srv.URL+"/api/cases", map[string]any{"domain_id": domainID, "item_id": "o1", "auto_advance": false})
 	caseID := admitted["id"].(string)
 
-	turn := post(t, srv.URL+"/api/cases/"+caseID+"/turns", map[string]any{"content": "Who owns order o1?"})
+	turn := post(t, token, srv.URL+"/api/cases/"+caseID+"/turns", map[string]any{"content": "Who owns order o1?"})
 	if turn["reply"] != "Ada owns order o1." {
 		t.Fatalf("turn=%#v", turn)
 	}
@@ -101,15 +110,20 @@ mcp:
 		t.Fatalf("usage=%#v", usage)
 	}
 
-	got := getMap(t, srv.URL+"/api/cases/"+caseID)
+	got := getMap(t, token, srv.URL+"/api/cases/"+caseID)
 	if got["id"] != caseID || got["messages"] == nil || got["tool_traces"] == nil {
 		t.Fatalf("case view=%#v", got)
 	}
 }
 
-func getMap(t *testing.T, url string) map[string]any {
+func getMap(t *testing.T, token, url string) map[string]any {
 	t.Helper()
-	resp, err := http.Get(url)
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,8 +163,8 @@ func main() {
     result := map[string]any{}
     if req["method"] == "tools/list" {
       result = map[string]any{"tools": []map[string]any{
-        {"name":"find_user","description":"lookup","inputSchema": map[string]any{"type":"object"}},
-        {"name":"get_order","description":"lookup","inputSchema": map[string]any{"type":"object"}},
+        {"name":"find_user","description":"lookup","inputSchema": map[string]any{"type":"object"},"annotations": map[string]any{"readOnlyHint": true}},
+        {"name":"get_order","description":"lookup","inputSchema": map[string]any{"type":"object"},"annotations": map[string]any{"readOnlyHint": true}},
       }}
     }
     if req["method"] == "tools/call" {

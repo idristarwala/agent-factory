@@ -6,6 +6,8 @@
 .page { max-width: 960px; margin: 0 auto; padding: 1.5rem; }
 nav { display: flex; gap: 0.5rem; margin: 1rem 0; }
 button, input { font: inherit; padding: 0.4rem 0.7rem; }
+form { display: flex; flex-direction: column; gap: 0.75rem; max-width: 28rem; }
+label { display: flex; flex-direction: column; gap: 0.35rem; }
 button[aria-pressed="true"] { outline: 3px solid #0b5; }
 .evidence-present { color: #0a5; }
 .evidence-absent { color: #555; }

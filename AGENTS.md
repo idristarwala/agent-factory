@@ -43,6 +43,7 @@ go test -race ./...
 ./agent-factory serve --addr 127.0.0.1:8765
 ./agent-factory serve --addr 127.0.0.1:8765 --no-workers
 ./agent-factory answer-question <id> --choice 0
+./agent-factory issue-token --actor owner-1
 ./agent-factory evaluate
 ./agent-factory load-domain examples/product-grouping
 ./agent-factory --help
@@ -64,7 +65,10 @@ npm ci && npm run typecheck && npm run build
 
 ## HTTP surface agents should know
 
-- `POST /api/domains/load` loads a folder path or an inline domain definition.
+- Callers authenticate with `Authorization: Bearer <token>` or an `HttpOnly` `SameSite=Strict` session cookie from `POST /api/auth/login`. `GET /api/auth/me` returns the principal. `POST /api/auth/logout` ends the session. Unauthenticated data routes return `401`. Untrusted cross-origin requests return `403`. The acting principal comes from the credential; a claimed `actor_id` is ignored.
+- On first `serve`, the process issues an owner token unless `AGENT_FACTORY_BOOTSTRAP_TOKEN` is set. `issue-token` rotates a stored actor token. Tokens are stored hashed.
+- `POST /api/domains/load` loads a folder path or an inline domain definition. The HTTP API refuses any stdio MCP `command`; only the local operator may start stdio tool servers.
+- During Propose and multi-turn tool loops, workers may call only tools the operator marked `read_only: true`. Unmarked tools are mutating and blocked.
 - `POST /api/admit` and `POST /api/cases` open a case. Both accept inline `evidence` or `observations` so the snapshot is stored before any worker can claim the case. Optional `input` and `metadata` objects are stored on the case for scoped lesson matching. `auto_advance: false` skips the background queue.
 - `GET /api/cases/{id}` returns the case record, including conversation `messages`, `turns`, and `tool_traces` when a tool loop has run.
 - `POST /api/cases/{id}/turns` accepts `{"message":"..."}` or `{"content":"..."}`, appends the user turn, runs the MCP tool loop with active lessons and policies, and returns the assistant reply, tool calls, cumulative token usage, and case status.

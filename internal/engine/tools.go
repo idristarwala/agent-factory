@@ -37,6 +37,7 @@ func mcpServersFrom(in []domains.MCPServer) []model.MCPServer {
 		out = append(out, model.MCPServer{
 			Name: item.Name, Transport: item.Transport, Command: item.Command,
 			Args: append([]string{}, item.Args...), URL: item.URL,
+			ReadOnlyTools: append([]string{}, item.ReadOnlyTools...),
 		})
 	}
 	return out
@@ -73,11 +74,25 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 	f.mcpMu.Unlock()
 
 	loaded := f.Domains[d.ID]
+	if loaded.ID == "" {
+		loaded = LoadedDomain{
+			ID: d.ID, MCP: nil, Dir: d.DomainDir, MaxToolSteps: d.MaxToolSteps, MaxTurns: d.MaxTurns,
+			MCPReadOnly: d.MCPReadOnly, MutatingTools: d.MutatingTools, ReadOnlyTools: d.ReadOnlyTools,
+			ToolTimeoutSeconds: d.ToolTimeoutSeconds, OperatorLoaded: d.DomainDir != "",
+		}
+		for _, item := range d.MCP {
+			loaded.MCP = append(loaded.MCP, domains.MCPServer{
+				Name: item.Name, Transport: item.Transport, Command: item.Command, Args: item.Args, URL: item.URL,
+				ReadOnlyTools: append([]string{}, item.ReadOnlyTools...),
+			})
+		}
+	}
 	servers := loaded.MCP
 	if len(servers) == 0 {
 		for _, item := range d.MCP {
 			servers = append(servers, domains.MCPServer{
 				Name: item.Name, Transport: item.Transport, Command: item.Command, Args: item.Args, URL: item.URL,
+				ReadOnlyTools: append([]string{}, item.ReadOnlyTools...),
 			})
 		}
 	}
@@ -122,7 +137,7 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 			}
 			sess.tools = append(sess.tools, registeredTool{
 				Server: server.Name, Name: tool.Name, Description: tool.Description,
-				InputSchema: schema, ReadOnly: tool.ReadOnly(), Client: client,
+				InputSchema: schema, ReadOnly: operatorMarkedReadOnly(server, tool.Name, d, loaded), Client: client,
 			})
 		}
 	}
@@ -370,10 +385,9 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 
 func (f *Factory) guardTool(c model.Case, d model.Domain, tool registeredTool, args map[string]any, lessons []model.Lesson) error {
 	loaded := f.Domains[d.ID]
-	readOnly := d.MCPReadOnly || loaded.MCPReadOnly
 	mutating := isMutatingTool(tool, d, loaded)
-	if readOnly && mutating {
-		return fmt.Errorf("tool %s is mutating and the domain is read-only", tool.Name)
+	if mutating {
+		return fmt.Errorf("tool %s is not marked read_only and cannot run while preparing an answer", tool.Name)
 	}
 	for _, lesson := range lessons {
 		if lesson.Kind == model.LessonPolicy {
@@ -397,20 +411,63 @@ func (f *Factory) guardTool(c model.Case, d model.Domain, tool registeredTool, a
 }
 
 func isMutatingTool(tool registeredTool, d model.Domain, loaded LoadedDomain) bool {
-	if tool.ReadOnly {
-		return false
-	}
-	names := append(append([]string{}, d.MutatingTools...), loaded.MutatingTools...)
-	if contains(names, tool.Name) {
+	return !tool.ReadOnly
+}
+
+func operatorMarkedReadOnly(server domains.MCPServer, name string, d model.Domain, loaded LoadedDomain) bool {
+	if contains(envList("AGENT_FACTORY_READ_ONLY_TOOLS"), name) {
 		return true
 	}
-	lower := strings.ToLower(tool.Name)
-	for _, prefix := range []string{"cancel", "update", "delete", "create", "modify", "write", "return", "exchange", "refund", "book", "set_", "put_"} {
-		if strings.HasPrefix(lower, prefix) || strings.Contains(lower, "_"+prefix) {
+	if !loaded.OperatorLoaded {
+		return false
+	}
+	if contains(server.ReadOnlyTools, name) || contains(loaded.ReadOnlyTools, name) || contains(d.ReadOnlyTools, name) {
+		return true
+	}
+	return false
+}
+
+func refuseHTTPStdioMCP(servers []domains.MCPServer) error {
+	allow := envList("AGENT_FACTORY_MCP_COMMAND_ALLOWLIST")
+	for _, server := range servers {
+		if !server.Stdio() || strings.TrimSpace(server.Command) == "" {
+			continue
+		}
+		if commandAllowlisted(server.Command, allow) {
+			continue
+		}
+		return fmt.Errorf("HTTP API cannot choose a stdio MCP command")
+	}
+	return nil
+}
+
+func commandAllowlisted(command string, allow []string) bool {
+	command = strings.TrimSpace(command)
+	argv0 := command
+	if fields := strings.Fields(command); len(fields) > 0 {
+		argv0 = fields[0]
+	}
+	for _, item := range allow {
+		if item == command || item == argv0 {
 			return true
 		}
 	}
 	return false
+}
+
+func envList(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func (f *Factory) persistConversation(caseID string, messages []model.ChatMessage, traces []model.ToolTrace, turns []model.TurnRecord, turnCount int, usage model.TokenUsage) error {

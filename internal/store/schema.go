@@ -70,5 +70,17 @@ func schemaSQL(d Dialect) []string {
 			version INTEGER PRIMARY KEY,
 			applied_at TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS credentials (
+			actor_id TEXT PRIMARY KEY,
+			token_hash TEXT NOT NULL UNIQUE,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS sessions (
+			id TEXT PRIMARY KEY,
+			actor_id TEXT NOT NULL,
+			token_hash TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		)`,
 	}
 }

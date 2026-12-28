@@ -1,18 +1,27 @@
-import { useEffect, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 
 type Row = Record<string, unknown>;
 
+type Principal = {
+  id: string;
+  name: string;
+  role: string;
+  authorities: string[];
+};
+
 async function getJSON(path: string): Promise<unknown> {
-  const res = await fetch(path);
+  const res = await fetch(path, { credentials: "include" });
+  const data = await res.json();
   if (!res.ok) {
-    throw new Error(await res.text());
+    throw new Error(String((data as Row).error ?? res.statusText));
   }
-  return res.json();
+  return data;
 }
 
 async function postJSON(path: string, body: unknown): Promise<unknown> {
   const res = await fetch(path, {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -29,7 +38,20 @@ export function App() {
   const [rows, setRows] = useState<Row[]>([]);
   const [detail, setDetail] = useState<Row | null>(null);
   const [error, setError] = useState("");
-  const [actor, setActor] = useState("owner-1");
+  const [principal, setPrincipal] = useState<Principal | null>(null);
+  const [token, setToken] = useState("");
+  const [ready, setReady] = useState(false);
+
+  async function loadSession() {
+    try {
+      const me = (await getJSON("/api/auth/me")) as Principal;
+      setPrincipal(me);
+    } catch {
+      setPrincipal(null);
+    } finally {
+      setReady(true);
+    }
+  }
 
   async function refresh(next = tab) {
     setError("");
@@ -45,8 +67,39 @@ export function App() {
   }
 
   useEffect(() => {
-    void refresh(tab);
-  }, [tab]);
+    void loadSession();
+  }, []);
+
+  useEffect(() => {
+    if (principal) {
+      void refresh(tab);
+    }
+  }, [tab, principal]);
+
+  async function signIn(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    try {
+      const me = (await postJSON("/api/auth/login", { token })) as Principal;
+      setPrincipal(me);
+      setToken("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function signOut() {
+    setError("");
+    try {
+      await postJSON("/api/auth/logout", {});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+    setPrincipal(null);
+    setStatus(null);
+    setRows([]);
+    setDetail(null);
+  }
 
   async function openProposal(id: string) {
     setDetail((await getJSON(`/api/explain/${id}`)) as Row);
@@ -54,8 +107,40 @@ export function App() {
 
   async function lessonAction(kind: "pause" | "withdraw" | "activate", lessonId: string) {
     const path = kind === "activate" ? "/api/lessons/activate" : `/api/lessons/${kind}`;
-    await postJSON(path, { lesson_id: lessonId, LessonID: lessonId, actor_id: actor, ActorID: actor });
+    await postJSON(path, { lesson_id: lessonId, LessonID: lessonId });
     await refresh("lessons");
+  }
+
+  if (!ready) {
+    return (
+      <div className="page">
+        <p>Checking session…</p>
+      </div>
+    );
+  }
+
+  if (!principal) {
+    return (
+      <div className="page">
+        <header>
+          <h1>Agent Factory</h1>
+          <p>Sign in with an API token. Authority stays on the server.</p>
+        </header>
+        <form onSubmit={(event) => void signIn(event)}>
+          <label>
+            API token
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+            />
+          </label>
+          <button type="submit">Sign in</button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+      </div>
+    );
   }
 
   return (
@@ -63,6 +148,12 @@ export function App() {
       <header>
         <h1>Agent Factory</h1>
         <p>Review proposals, inspect evidence, and govern lessons. Authority stays on the server.</p>
+        <p>
+          Signed in as {principal.name} ({principal.id}), role {principal.role || "none"}
+        </p>
+        <button type="button" onClick={() => void signOut()}>
+          Sign out
+        </button>
       </header>
       <nav aria-label="Primary">
         {["proposals", "cases", "lessons", "actions"].map((name) => (
@@ -71,10 +162,6 @@ export function App() {
           </button>
         ))}
       </nav>
-      <label>
-        Actor id
-        <input value={actor} onChange={(e) => setActor(e.target.value)} />
-      </label>
       {status && <pre aria-live="polite">{JSON.stringify(status, null, 2)}</pre>}
       {error && <p role="alert">{error}</p>}
       <ul>

@@ -113,3 +113,25 @@ func TestClaimWorkDistinct(t *testing.T) {
 		_ = st.Close()
 	}
 }
+
+func TestCredentialsStoreHashesNotPlaintext(t *testing.T) {
+	for _, dsn := range backends(t) {
+		st, err := store.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash := "abc123hash"
+		if err := st.PutCredential("owner-1", hash, "2026-01-01T00:00:00Z"); err != nil {
+			t.Fatal(err)
+		}
+		got, err := st.ActorByTokenHash(hash)
+		if err != nil || got != "owner-1" {
+			t.Fatalf("%s lookup %#v %v", dsn, got, err)
+		}
+		plain, err := st.ActorByTokenHash("plaintext-token")
+		if err != nil || plain != "" {
+			t.Fatalf("%s plaintext leaked %#v %v", dsn, plain, err)
+		}
+		_ = st.Close()
+	}
+}

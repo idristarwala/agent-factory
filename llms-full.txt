@@ -14,6 +14,7 @@ go test -race ./...
 ./agent-factory serve --addr 127.0.0.1:8765
 ./agent-factory serve --no-workers
 ./agent-factory answer-question <id> --choice 0
+./agent-factory issue-token --actor owner-1
 python3 scripts/check_agent_docs.py
 ```
 

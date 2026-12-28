@@ -230,6 +230,7 @@ mcp:
   - name: catalog
     transport: stdio
     command: ./bin/catalog-mcp
+    read_only_tools: [lookup_item]
   - name: labels
     transport: streamable-http
     url: https://mcp.example.internal/mcp
@@ -237,7 +238,7 @@ mcp:
 
 `internal/mcp` speaks JSON-RPC 2.0 over stdio (`Content-Length` frames) or Streamable HTTP (JSON or `text/event-stream`). `Connect` sends `initialize` with protocol `2024-11-05`. `ListTools` calls `tools/list`. `CallTool` calls `tools/call`.
 
-Loading a domain connects the declared servers, discovers tools, and keeps the sessions until `Factory.Close`. Worker Propose and `POST /api/cases/{id}/turns` pass those tools to the live LLM, execute `tool_calls` through MCP, and persist the conversation. `max_tool_steps` defaults to 15. Optional `max_turns`, `mcp_read_only`, `mutating_tools`, and `tool_timeout_seconds` bound the loop. Tool errors return as tool-role messages so the model can recover.
+Loading a domain from disk through the CLI or process connects the declared servers, discovers tools, and keeps the sessions until `Factory.Close`. The HTTP API refuses a stdio MCP `command`; only the local operator may start those processes. Worker Propose and `POST /api/cases/{id}/turns` may call only tools the operator marked `read_only: true` in `read_only_tools`. Unmarked tools such as `delete_listing` or `send_price_change` are treated as mutating and blocked during proposal. Mutating changes go through Preview, Authorize, Execute, and Settle. `max_tool_steps` defaults to 15. Optional `max_turns` and `tool_timeout_seconds` bound the loop. Tool errors return as tool-role messages so the model can recover.
 
 Outside actions that change a registered target still go through Preview, Authorize, Execute, and Settle. A lost reply is `unknown`. Recovery never resends blindly. Domains without `mcp` servers keep the single-turn Propose path.
 

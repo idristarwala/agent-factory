@@ -81,6 +81,8 @@ jobs:
       - run: ./agent-factory version
       - run: ./agent-factory quickstart
       - name: serve smoke
+        env:
+          AGENT_FACTORY_BOOTSTRAP_TOKEN: ci-bootstrap-token
         run: |
           ./agent-factory serve --addr 127.0.0.1:8765 &
           for i in $(seq 1 30); do
@@ -90,7 +92,8 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:8765/ | grep -q "Agent Factory"
-          curl -fsS http://127.0.0.1:8765/api/status
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/status)" = "401"
+          curl -fsS -H "Authorization: Bearer ci-bootstrap-token" http://127.0.0.1:8765/api/status
 
   docs:
     name: agent-docs
