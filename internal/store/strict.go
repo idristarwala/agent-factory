@@ -402,6 +402,32 @@ func (s *Store) RecoverLeases(now string) error {
 	return err
 }
 
+// LiveLeasedCases returns case ids whose work lease is still unexpired.
+func (s *Store) LiveLeasedCases(now string) (map[string]bool, error) {
+	query := `SELECT case_id FROM work_queue WHERE status = 'leased' AND lease_until IS NOT NULL AND lease_until >= ?`
+	args := []any{now}
+	if clause, extra := s.tenantClause(""); clause != "" {
+		query += clause
+		args = append(args, extra...)
+	}
+	rows, err := s.reader().Query(s.q(query), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var caseID string
+		if err := rows.Scan(&caseID); err != nil {
+			return nil, err
+		}
+		if caseID != "" {
+			out[caseID] = true
+		}
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) RenewLease(workID, token, leaseUntil string) (bool, error) {
 	ok := false
 	err := s.Tx(func(tx *sql.Tx) error {

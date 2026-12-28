@@ -456,6 +456,14 @@ func validatePipelineLinks(d *Domain) error {
 		if link.MaxHopDepth < 0 {
 			return fmt.Errorf("pipeline link %s: max_hop_depth must be zero or positive", id)
 		}
+		if link.TransformMaxSteps < 0 || link.TransformTimeoutMS < 0 || link.TransformMemoryMB < 0 {
+			return fmt.Errorf("pipeline link %s: transform limits must be zero or positive", id)
+		}
+		if strings.TrimSpace(link.Transform) != "" {
+			if len(link.Transform) > 8192 {
+				return fmt.Errorf("pipeline link %s: transform exceeds 8192 bytes", id)
+			}
+		}
 	}
 	return nil
 }

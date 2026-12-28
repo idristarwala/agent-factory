@@ -68,6 +68,7 @@ type Factory struct {
 	driftCache         []model.DriftSample
 	driftCacheOK       bool
 	driftCacheTenant   string
+	runtimeReady       map[string]bool
 }
 
 type mcpOAuthPending struct {
@@ -208,7 +209,7 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		Checker: map[string]map[string]int{}, Families: map[string]string{},
 		FinalIDs: map[string]bool{}, AssessUse: map[string]int{},
 		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
-		tokenSinks: map[string]providers.TokenHandler{},
+		tokenSinks: map[string]providers.TokenHandler{}, runtimeReady: map[string]bool{},
 	}
 	f.loadGovernance()
 	f.initStreams()
@@ -225,6 +226,9 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 }
 
 func (f *Factory) rehydrateDomains() error {
+	if err := f.rehydratePeople(); err != nil {
+		return err
+	}
 	rows, err := f.Store.All("domain")
 	if err != nil {
 		return err
@@ -234,33 +238,11 @@ func (f *Factory) rehydrateDomains() error {
 		if err != nil {
 			return err
 		}
-		loaded := LoadedDomain{
-			ID: d.ID, Version: d.PackVersion, Hash: d.DomainVersion, Skill: d.Skill, Rules: d.OfflineRules,
-			Dir: d.DomainDir, MaxToolSteps: d.MaxToolSteps, MaxTurns: d.MaxTurns,
-			MCPReadOnly: d.MCPReadOnly, MutatingTools: append([]string{}, d.MutatingTools...),
-			ReadOnlyTools: append([]string{}, d.ReadOnlyTools...), ToolTimeoutSeconds: d.ToolTimeoutSeconds,
-			OperatorLoaded: d.DomainDir != "", RolePrompts: copyStringMap(d.RolePrompts),
-		}
-		for _, item := range d.MCP {
-			loaded.MCP = append(loaded.MCP, mcpServerFromModel(item))
-		}
-		if len(loaded.RolePrompts) == 0 && strings.TrimSpace(d.DomainDir) != "" {
-			if pack, loadErr := domains.Load(d.DomainDir); loadErr == nil && pack != nil {
-				loaded.RolePrompts = copyStringMap(pack.RolePrompts)
-				if loaded.Skill == "" {
-					loaded.Skill = pack.Skill
-				}
-			}
-		}
-		f.mu.Lock()
-		f.Domains[d.ID] = loaded
-		f.mu.Unlock()
-		_ = f.bindDeclarativeSources(&domains.Domain{ID: d.ID, Sources: d.Sources, MCP: loaded.MCP}, !loaded.OperatorLoaded)
-		_ = f.connectDomainMCP(d)
-		if len(d.PinnedAddons) > 0 {
-			_ = f.pinDeclaredAddons(d.ID, d.PinnedAddons, "operator")
+		if err := f.restoreDomainRuntime(d, true); err != nil {
+			return err
 		}
 	}
+	f.event("rehydrate", map[string]any{"domains": len(rows)})
 	return nil
 }
 
@@ -425,6 +407,7 @@ func (f *Factory) getDomain(id string) (model.Domain, error) {
 	if d.Disabled {
 		return d, errs.Refuse("domain " + id + " is disabled")
 	}
+	_ = f.ensureDomainRuntime(d)
 	return d, nil
 }
 
@@ -813,6 +796,8 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	if err := f.bindDeclarativeSources(&domains.Domain{ID: d.ID, Sources: in.Sources, MCP: in.MCP}, in.FromHTTP); err != nil {
 		return d, cfg, err
 	}
+	f.rememberLoadedDomain(d, in.MCP, in.RolePrompts, in.FromHTTP)
+	f.markRuntimeReady(d.ID)
 	return d, cfg, nil
 }
 
@@ -1318,7 +1303,14 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 	if err := f.bindDeclarativeSources(loaded, fromHTTP); err != nil {
 		return d, cfg, err
 	}
+	f.markRuntimeReady(d.ID)
 	if !fromHTTP {
+		if persisted := actionTargetsFromDomain(loaded.ActionTargets); len(persisted) > 0 {
+			d.ActionTargets = persisted
+			if err := f.save("domain", d.ID, d); err != nil {
+				return d, cfg, err
+			}
+		}
 		if err := f.registerDomainActionTargets(loaded.ActionTargets); err != nil {
 			return d, cfg, err
 		}
