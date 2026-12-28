@@ -1,19 +1,14 @@
-.venv/
-__pycache__/
-*.py[cod]
-*.egg-info/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-htmlcov/
-dist/
-build/
+/agent-factory
+/agent-factory.exe
 *.db
 *.db-wal
 *.db-shm
 .agent-factory/
 eval-data/
 eval-results/
+web/node_modules/
+web/dist/
+# Built UI assets are copied here before go:embed. Keep them out of git;
+# Makefile and CI copy web/dist before a release build.
 .env
 .DS_Store

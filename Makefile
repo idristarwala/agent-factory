@@ -1,37 +1,42 @@
-.PHONY: venv test lint format typecheck quickstart evaluate package check
+.PHONY: web go-build build test lint format vet typecheck quickstart evaluate check docs-check
 
-PYTHON ?= python3
-VENV := .venv
-BIN := $(VENV)/bin
+VERSION ?= 0.2.0
+COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
+LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
-venv: $(BIN)/python
+web:
+	cd web && npm ci && npm run typecheck && npm run lint && npm run build
+	mkdir -p internal/webui/dist
+	rm -rf internal/webui/dist/*
+	cp -a web/dist/. internal/webui/dist/
 
-$(BIN)/python:
-	$(PYTHON) -m venv $(VENV)
-	$(BIN)/pip install -e ".[dev]"
+go-build:
+	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o agent-factory ./cmd/agent-factory
 
-test: venv
-	$(BIN)/pytest
+build: web go-build
 
-lint: venv
-	$(BIN)/ruff check src tests
+test:
+	go test -race ./...
 
-format: venv
-	$(BIN)/ruff format --check src tests
+lint: vet
+	@test -z "$$(gofmt -l . | grep -v '^web/' || true)"
 
-typecheck: venv
-	$(BIN)/mypy src/agent_factory
+format:
+	gofmt -w $$(find . -name '*.go' -not -path './web/*')
 
-quickstart: venv
-	$(BIN)/python -m agent_factory.quickstart
+vet:
+	go vet ./...
 
-evaluate: venv
-	$(BIN)/python -m agent_factory.eval.generate
-	$(BIN)/python -m agent_factory.eval.experiment
-	$(BIN)/python -m agent_factory.eval.planted
+typecheck:
+	cd web && npm ci && npm run typecheck
 
-package: venv
-	$(BIN)/pip install build
-	$(BIN)/python -m build
+quickstart: go-build
+	./agent-factory quickstart
 
-check: test lint format typecheck
+evaluate:
+	./agent-factory evaluate
+
+docs-check:
+	python3 scripts/check_agent_docs.py
+
+check: lint vet test docs-check

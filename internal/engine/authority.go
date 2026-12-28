@@ -1,0 +1,366 @@
+package engine
+
+import (
+	"fmt"
+
+	"github.com/idristarwala/agent-factory/internal/errs"
+	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/redact"
+)
+
+func (f *Factory) GrantStanding(grantor, domainID, caseKind, action string, min, max int, amount float64, endsAt string, errorLimit float64) (model.StandingPermission, error) {
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return model.StandingPermission{}, err
+	}
+	person, err := f.person(grantor)
+	if err != nil {
+		return model.StandingPermission{}, err
+	}
+	if !hasAuthority(person, d, action) && !hasAuthority(person, d, "decide") {
+		return model.StandingPermission{}, f.refuse("standing", "granted only by a person who holds that authority")
+	}
+	perm := model.StandingPermission{
+		ID: ids.New("perm"), DomainID: domainID, GrantorID: grantor, CaseKind: caseKind, Action: action,
+		ConfigurationMin: min, ConfigurationMax: max, MaxAmount: amount, EndsAt: endsAt, ErrorLimit: errorLimit,
+		Active: true, CreatedAt: f.Clock.NowISO(),
+	}
+	_ = f.save("permission", perm.ID, perm)
+	f.event("standing_granted", map[string]any{"permission_id": perm.ID})
+	return perm, nil
+}
+
+func (f *Factory) getPermission(id string) (model.StandingPermission, error) {
+	raw, _ := f.Store.Get("permission", id)
+	if raw == nil {
+		return model.StandingPermission{}, errs.Refuse("unknown standing permission")
+	}
+	return decode[model.StandingPermission](raw)
+}
+
+func (f *Factory) matchingPermission(d model.Domain, c model.Case, action string) *model.StandingPermission {
+	all, _ := f.Store.All("permission")
+	for _, raw := range all {
+		perm, err := decode[model.StandingPermission](raw)
+		if err != nil {
+			continue
+		}
+		if f.assertPermission(perm, d, c, action, 0) == nil {
+			return &perm
+		}
+	}
+	return nil
+}
+
+func (f *Factory) assertPermission(perm model.StandingPermission, d model.Domain, c model.Case, action string, amount float64) error {
+	if perm.Withdrawn || !perm.Active {
+		return fmt.Errorf("standing permission was withdrawn or stopped")
+	}
+	if perm.DomainID != d.ID {
+		return fmt.Errorf("standing permission does not cover this domain")
+	}
+	if perm.CaseKind != c.Kind && perm.CaseKind != "*" {
+		return fmt.Errorf("standing permission does not cover this kind of case")
+	}
+	if perm.Action != action && perm.Action != "*" {
+		return fmt.Errorf("standing permission does not cover this action")
+	}
+	if amount > perm.MaxAmount {
+		return fmt.Errorf("standing permission does not cover this amount")
+	}
+	if f.Clock.NowISO() > perm.EndsAt {
+		return fmt.Errorf("standing permission expired")
+	}
+	if c.ConfigurationID != "" {
+		cfg, err := f.getConfig(c.ConfigurationID)
+		if err == nil && (cfg.Version < perm.ConfigurationMin || cfg.Version > perm.ConfigurationMax) {
+			return fmt.Errorf("configuration left the standing permission range")
+		}
+	}
+	return nil
+}
+
+func (f *Factory) RecordPermissionError(id string) (model.StandingPermission, error) {
+	perm, err := f.getPermission(id)
+	if err != nil {
+		return perm, err
+	}
+	perm.Errors++
+	if perm.Uses > 0 && float64(perm.Errors)/float64(perm.Uses) > perm.ErrorLimit {
+		perm.Active = false
+		perm.Narrowed = true
+	}
+	_ = f.save("permission", perm.ID, perm)
+	return perm, nil
+}
+
+func (f *Factory) NoteUnfamiliarCase(id string) (model.StandingPermission, error) {
+	perm, err := f.getPermission(id)
+	if err != nil {
+		return perm, err
+	}
+	perm.Active = false
+	perm.Narrowed = true
+	_ = f.save("permission", perm.ID, perm)
+	return perm, nil
+}
+
+func (f *Factory) WithdrawStanding(id string) (model.StandingPermission, error) {
+	perm, err := f.getPermission(id)
+	if err != nil {
+		return perm, err
+	}
+	perm.Withdrawn = true
+	perm.Active = false
+	_ = f.save("permission", perm.ID, perm)
+	actions, _ := f.Store.All("action")
+	for _, raw := range actions {
+		action, _ := decode[model.Action](raw)
+		if action.StandingPermissionID == id && (action.State == model.ActionProposed || action.State == model.ActionAuthorized) {
+			action.State = model.ActionVoid
+			_ = f.save("action", action.ID, action)
+			if action.AuthorizationID != "" {
+				if ar, _ := f.Store.Get("authorization", action.AuthorizationID); ar != nil {
+					auth, _ := decode[model.Authorization](ar)
+					auth.Void = true
+					auth.VoidReason = "standing permission withdrawn"
+					_ = f.save("authorization", auth.ID, auth)
+				}
+			}
+		}
+	}
+	return perm, nil
+}
+
+func (f *Factory) WidenStanding(id string) error {
+	return f.refuse("standing", "a standing permission never widens by itself")
+}
+
+func (f *Factory) ExtendFreedom(permissionID, actorID string) (model.StandingPermission, error) {
+	perm, err := f.getPermission(permissionID)
+	if err != nil {
+		return perm, err
+	}
+	d, err := f.getDomain(perm.DomainID)
+	if err != nil {
+		return perm, err
+	}
+	person, err := f.person(actorID)
+	if err != nil {
+		return perm, err
+	}
+	if !hasAuthority(person, d, "decide") {
+		return perm, f.refuse("standing", "only a person can extend freedom")
+	}
+	cases, _ := f.Store.All("case")
+	n := 0
+	for _, raw := range cases {
+		if raw["domain_id"] == d.ID && raw["review_route"] == "random" {
+			n++
+		}
+	}
+	if n < 30 {
+		return perm, f.refuse("standing", "freedom is earned from random review, not from acceptance alone")
+	}
+	perm.Active = true
+	perm.Narrowed = false
+	_ = f.save("permission", perm.ID, perm)
+	return perm, nil
+}
+
+func (f *Factory) Explain(subjectID string) map[string]any {
+	if raw, _ := f.Store.Get("proposal", subjectID); raw != nil {
+		prop, _ := decode[model.Proposal](raw)
+		return f.explainProposal(prop)
+	}
+	if raw, _ := f.Store.Get("decision", subjectID); raw != nil {
+		dec, _ := decode[model.Decision](raw)
+		prop, _ := f.getProposal(dec.ProposalID)
+		out := f.explainProposal(prop)
+		out["decision"] = raw
+		return out
+	}
+	if raw, _ := f.Store.Get("action", subjectID); raw != nil {
+		receipts := []map[string]any{}
+		all, _ := f.Store.All("receipt")
+		for _, r := range all {
+			if r["action_id"] == subjectID {
+				receipts = append(receipts, r)
+			}
+		}
+		return map[string]any{"action": raw, "receipts": receipts, "missing": []string{}}
+	}
+	if raw, _ := f.Store.Get("case", subjectID); raw != nil {
+		c, _ := decode[model.Case](raw)
+		if c.ProposalID != "" {
+			prop, _ := f.getProposal(c.ProposalID)
+			return f.explainProposal(prop)
+		}
+		return map[string]any{"case": raw, "missing": []string{"proposal"}}
+	}
+	return map[string]any{"missing": []string{"history"}, "subject_id": subjectID}
+}
+
+func (f *Factory) explainProposal(prop model.Proposal) map[string]any {
+	missing := []string{}
+	snap, _ := f.Store.Get("snapshot", prop.SnapshotID)
+	if snap == nil {
+		missing = append(missing, "snapshot")
+	}
+	cfg, _ := f.Store.Get("configuration", prop.ConfigurationID)
+	if cfg == nil {
+		missing = append(missing, "configuration")
+	}
+	var facts []map[string]any
+	if snap != nil {
+		for _, id := range stringSlice(snap["evidence_ids"]) {
+			raw, _ := f.Store.Get("evidence", id)
+			if raw == nil {
+				missing = append(missing, "evidence:"+id)
+				continue
+			}
+			removed, _ := f.Store.PersonalRemoved(id)
+			if removed || raw["removed"] == true {
+				raw = clone(raw)
+				raw["value"] = "removed"
+			}
+			facts = append(facts, raw)
+		}
+	}
+	var lessons []map[string]any
+	for _, id := range prop.LessonIDs {
+		raw, _ := f.Store.Get("lesson", id)
+		if raw == nil {
+			missing = append(missing, "lesson:"+id)
+		} else {
+			lessons = append(lessons, raw)
+		}
+	}
+	var decision map[string]any
+	all, _ := f.Store.All("decision")
+	for _, raw := range all {
+		if raw["proposal_id"] == prop.ID {
+			decision = raw
+		}
+	}
+	return map[string]any{
+		"proposal": prop, "snapshot": snap, "evidence": facts, "configuration": cfg,
+		"lessons": lessons, "decision": decision, "missing": missing, "generated_by_model": false,
+	}
+}
+
+func clone(in map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func (f *Factory) StorePersonal(id, payload string) error { return f.Store.StorePersonal(id, payload) }
+
+func (f *Factory) DeletePersonal(id, actorID string) (map[string]any, error) {
+	if _, err := f.person(actorID); err != nil {
+		return nil, f.refuse("delete", "deletion requires an authorized person")
+	}
+	_ = f.Store.DeletePersonal(id)
+	var lessons, tests []string
+	allLessons, _ := f.Store.All("lesson")
+	for _, raw := range allLessons {
+		if containsText(raw, id) {
+			lessons = append(lessons, fmt.Sprint(raw["id"]))
+		}
+	}
+	allTests, _ := f.Store.All("testset")
+	for _, raw := range allTests {
+		if containsText(raw, id) {
+			tests = append(tests, fmt.Sprint(raw["id"]))
+		}
+	}
+	if ev, _ := f.Store.Get("evidence", id); ev != nil {
+		ev["value"] = nil
+		ev["removed"] = true
+		_ = f.Store.Put("evidence", id, ev)
+	}
+	result := map[string]any{"removed": id, "history": "removed", "affected_lessons": lessons, "affected_test_sets": tests}
+	f.event("deletion", result)
+	return result, nil
+}
+
+func containsText(v any, needle string) bool {
+	return fmt.Sprint(v) != "" && (len(needle) > 0) && (stringContains(fmt.Sprint(v), needle))
+}
+
+func stringContains(s, needle string) bool {
+	return len(s) >= len(needle) && (s == needle || len(needle) == 0 || (len(s) > 0 && (indexOf(s, needle) >= 0)))
+}
+
+func indexOf(s, needle string) int {
+	for i := 0; i+len(needle) <= len(s); i++ {
+		if s[i:i+len(needle)] == needle {
+			return i
+		}
+	}
+	return -1
+}
+
+func (f *Factory) ExportRecord(clearance model.Sensitivity) []map[string]any {
+	order := []model.Sensitivity{model.SensitivityPublic, model.SensitivityInternal, model.SensitivityPrivate, model.SensitivitySecret}
+	allowed := map[model.Sensitivity]bool{}
+	for _, s := range order {
+		allowed[s] = true
+		if s == clearance {
+			break
+		}
+	}
+	var out []map[string]any
+	all, _ := f.Store.All("evidence")
+	for _, raw := range all {
+		sens := model.Sensitivity(fmt.Sprint(raw["sensitivity"]))
+		if allowed[sens] && sens != model.SensitivitySecret {
+			out = append(out, asMap(redact.Value(raw)))
+		}
+	}
+	return out
+}
+
+func (f *Factory) CaseCounts(domainID string) map[string]int {
+	all, _ := f.Store.All("case")
+	counts := map[string]int{"admitted": 0, "in_progress": 0, "waiting": 0, "completed": 0, "failed": 0, "cancelled": 0}
+	for _, raw := range all {
+		c, err := decode[model.Case](raw)
+		if err != nil {
+			continue
+		}
+		if domainID != "" && c.DomainID != domainID {
+			continue
+		}
+		counts["admitted"]++
+		switch c.Condition {
+		case model.CaseInProgress:
+			counts["in_progress"]++
+		case model.CaseWaitingForPerson, model.CaseWaitingForOutside:
+			counts["waiting"]++
+		case model.CaseCompleted:
+			counts["completed"]++
+		case model.CaseFailed:
+			counts["failed"]++
+		case model.CaseCancelled:
+			counts["cancelled"]++
+		}
+	}
+	sum := counts["in_progress"] + counts["waiting"] + counts["completed"] + counts["failed"] + counts["cancelled"]
+	counts["sum"] = sum
+	if counts["admitted"] == sum {
+		counts["holds"] = 1
+	}
+	return counts
+}
+
+func (f *Factory) SafeError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return redact.Text(err.Error())
+}

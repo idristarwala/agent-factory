@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Fail if aligned agent instruction files drift from AGENTS.md or docs name missing commands."""
+
+from __future__ import annotations
+
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+CANONICAL = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+
+ALIGNED = [
+    ROOT / "CLAUDE.md",
+    ROOT / "GEMINI.md",
+    ROOT / ".github" / "copilot-instructions.md",
+    ROOT / ".cursor" / "rules" / "agent-factory.mdc",
+    ROOT / ".agent" / "AGENTS.md",
+    ROOT / ".agents" / "AGENTS.md",
+]
+
+REQUIRED_COMMANDS = [
+    "go test -race ./...",
+    "go vet ./...",
+    "agent-factory quickstart",
+    "npm ci && npm run typecheck && npm run build",
+    "python3 scripts/check_agent_docs.py",
+]
+
+REQUIRED_INVARIANTS = [
+    "present",
+    "absent",
+    "unknown",
+    "failed",
+    "Unknown",
+    "FOR UPDATE SKIP LOCKED",
+]
+
+
+def main() -> int:
+    errors: list[str] = []
+    for path in ALIGNED:
+        if not path.exists():
+            errors.append(f"missing aligned file {path.relative_to(ROOT)}")
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "AGENTS.md" not in text and text.strip() != CANONICAL.strip():
+            errors.append(f"{path.relative_to(ROOT)} neither points to nor mirrors AGENTS.md")
+        for command in REQUIRED_COMMANDS:
+            if command not in CANONICAL:
+                errors.append(f"AGENTS.md missing command {command}")
+            if command not in text and "AGENTS.md" not in text:
+                errors.append(f"{path.relative_to(ROOT)} missing command {command}")
+        for invariant in REQUIRED_INVARIANTS:
+            if invariant not in CANONICAL:
+                errors.append(f"AGENTS.md missing invariant {invariant}")
+    for command in REQUIRED_COMMANDS:
+        if command.startswith("python3 "):
+            script = ROOT / command.split()[1]
+            if not script.exists():
+                errors.append(f"documented command path missing: {script}")
+        if command.startswith("agent-factory "):
+            if not (ROOT / "cmd" / "agent-factory" / "main.go").exists():
+                errors.append("cmd/agent-factory/main.go missing")
+    for doc in [
+        "README.md",
+        "CONTRIBUTING.md",
+        "docs/ARCHITECTURE.md",
+        "docs/DOMAIN_AUTHORING.md",
+        "docs/CUSTOMIZING.md",
+        "docs/RELEASING.md",
+        "docs/HANDOVER.md",
+        "llms.txt",
+        "llms-full.txt",
+    ]:
+        if not (ROOT / doc).exists():
+            errors.append(f"missing {doc}")
+    for skill in ["onboarding", "authoring-a-domain", "running-evals", "debugging"]:
+        skill_path = ROOT / ".agents" / "skills" / skill / "SKILL.md"
+        if not skill_path.exists():
+            errors.append(f"missing {skill_path.relative_to(ROOT)}")
+    banned = re.compile(r"python -m agent_factory|packs/.*/pack\.py|src/agent_factory")
+    for path in ROOT.rglob("*"):
+        if path.is_file() and path.suffix in {".md", ".txt"} and "web/node_modules" not in str(path):
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            if banned.search(text):
+                errors.append(f"{path.relative_to(ROOT)} still documents the removed Python workflow")
+    if errors:
+        print("\n".join(errors))
+        return 1
+    print("agent docs aligned")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,54 +1,60 @@
 # Agent Factory
 
-Agent Factory is an open-source system that learns from corrections given in
-plain language, while people keep control of real changes. A correction is a
-hypothesis about future cases. It takes effect only after it is understood,
-checked for conflicts, and supported by evidence.
+Agent Factory learns from corrections given in plain language, while people keep control of real changes.
 
-## Quickstart (about 15 minutes, no account or key)
+This repository is the Go + TypeScript rebuild: one static `agent-factory` binary, SQLite for a keyless local start, PostgreSQL for multi-node production, declarative domains, MCP tools, and an embedded operator UI.
 
-```bash
-git clone https://github.com/idristarwala/agent-factory.git
-cd agent-factory
-make quickstart
-```
+## 15-minute keyless quickstart
 
-That installs the package and runs a synthetic grouping session with the
-offline provider. You should see a first proposal, a plain-language
-correction, and a later case answered with the learned lesson.
-
-A dry run of `make quickstart` on this build finished in well under a minute
-after install. The 15-minute budget is for a newcomer who also reads the
-proposal, gives the correction, and opens the explanation.
+No account, API key, or database server is required.
 
 ```bash
-.venv/bin/agent-factory explain <proposal-id>
-.venv/bin/agent-factory serve
+cd web && npm ci && npm run typecheck && npm run build
+cd ..
+mkdir -p internal/webui/dist && cp -a web/dist/. internal/webui/dist/
+CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
+./agent-factory quickstart
 ```
 
-## Check the repository
+The demo loads `examples/product-grouping`, proposes a grouping, records a correction, activates a lesson, and shows a later case answered as `split`.
+
+To open the UI after the demo:
+
+```bash
+./agent-factory serve --addr 127.0.0.1:8765
+```
+
+Then visit `http://127.0.0.1:8765`.
+
+## Model providers
+
+With no provider configured, the offline deterministic provider is used.
+
+| Provider | Environment |
+| --- | --- |
+| OpenAI | `OPENAI_API_KEY`, optional `OPENAI_BASE_URL`, `OPENAI_MODEL` |
+| Anthropic | `ANTHROPIC_API_KEY` |
+| Google Gemini | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
+| xAI Grok | `XAI_API_KEY` |
+| OpenAI-compatible | `OPENAI_COMPATIBLE_BASE_URL` |
+| Force one | `AGENT_FACTORY_PROVIDER=openai\|anthropic\|gemini\|xai\|openai-compatible\|offline` |
+
+## Storage
+
+Default: SQLite file `.agent-factory/factory.db`.
+
+Production: `DATABASE_URL=postgres://...`
+
+## Domains and MCP
+
+Starter templates live in `examples/`. Each folder has `domain.yaml`, `schema.json`, `policies.yaml`, and `SKILL.md`. External tools connect through the MCP client over stdio or Streamable HTTP. See `docs/DOMAIN_AUTHORING.md`.
+
+## Verify
 
 ```bash
 make check
-make evaluate
 ```
 
-`make check` runs tests, lint, format, and typecheck. The 24 external
-property tests live in `tests/test_external_properties.py`.
+## License
 
-## Open-source commitments
-
-- Anyone can run, inspect, change, and build on this code under the MIT
-  License; see `LICENSE`.
-- The system does not depend on one AI company, cloud, or employer.
-- Examples and fixtures use synthetic data only.
-- No telemetry happens by default. See `docs/telemetry.md`.
-
-## Where to read next
-
-- `ARCHITECTURE.md` — structure and foundation boundary
-- `DESIGN.md` — the 16 builder decisions
-- `docs/domain-packs.md` — add a field without changing the foundation
-- `docs/evaluation.md` — synthetic benchmarks and the experiment
-- `docs/HANDOVER.md` — statements, limits, and outstanding people tests
-- `docs/RELEASING.md` — CI gates, branch protection, and releases
+MIT. See `LICENSE`.

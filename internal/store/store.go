@@ -1,0 +1,324 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/canonical"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/redact"
+)
+
+type Dialect string
+
+const (
+	SQLite   Dialect = "sqlite"
+	Postgres Dialect = "postgres"
+)
+
+type Store struct {
+	db      *sql.DB
+	dialect Dialect
+	mu      sync.Mutex
+}
+
+func Open(dsn string) (*Store, error) {
+	dialect, driver, source, err := parseDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open(driver, source)
+	if err != nil {
+		return nil, err
+	}
+	if dialect == SQLite {
+		db.SetMaxOpenConns(1)
+		if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		if _, err := db.Exec(`PRAGMA foreign_keys=ON`); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		if _, err := db.Exec(`PRAGMA busy_timeout=5000`); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+	} else {
+		db.SetMaxOpenConns(16)
+		db.SetConnMaxLifetime(time.Hour)
+	}
+	s := &Store{db: db, dialect: dialect}
+	if err := s.migrate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func parseDSN(dsn string) (Dialect, string, string, error) {
+	trimmed := strings.TrimSpace(dsn)
+	if trimmed == "" {
+		return "", "", "", fmt.Errorf("empty database dsn")
+	}
+	if strings.HasPrefix(trimmed, "postgres://") || strings.HasPrefix(trimmed, "postgresql://") {
+		return Postgres, "pgx", trimmed, nil
+	}
+	if strings.HasPrefix(trimmed, "sqlite:") {
+		path := strings.TrimPrefix(trimmed, "sqlite:")
+		return SQLite, "sqlite", path, nil
+	}
+	return SQLite, "sqlite", trimmed, nil
+}
+
+func (s *Store) Close() error     { return s.db.Close() }
+func (s *Store) Dialect() Dialect { return s.dialect }
+func (s *Store) DB() *sql.DB      { return s.db }
+
+func (s *Store) q(query string) string {
+	if s.dialect != Postgres {
+		return query
+	}
+	var b strings.Builder
+	n := 1
+	for i := 0; i < len(query); i++ {
+		if query[i] == '?' {
+			fmt.Fprintf(&b, "$%d", n)
+			n++
+			continue
+		}
+		b.WriteByte(query[i])
+	}
+	return b.String()
+}
+
+func (s *Store) migrate() error {
+	stmts := schemaSQL(s.dialect)
+	for _, stmt := range stmts {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate: %w\n%s", err, stmt)
+		}
+	}
+	_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "1")
+	return err
+}
+
+func (s *Store) Put(kind, id string, body any) error {
+	raw, err := canonical.JSON(body)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(s.q(`INSERT INTO records(kind, id, body) VALUES (?, ?, ?)
+		ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body`), kind, id, string(raw))
+	return err
+}
+
+func (s *Store) ExecTx(tx *sql.Tx, query string, args ...any) (sql.Result, error) {
+	return tx.Exec(s.q(query), args...)
+}
+
+func (s *Store) PutTx(tx *sql.Tx, kind, id string, body any) error {
+	raw, err := canonical.JSON(body)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(s.q(`INSERT INTO records(kind, id, body) VALUES (?, ?, ?)
+		ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body`), kind, id, string(raw))
+	return err
+}
+
+func (s *Store) Get(kind, id string) (map[string]any, error) {
+	var body string
+	err := s.db.QueryRow(s.q(`SELECT body FROM records WHERE kind = ? AND id = ?`), kind, id).Scan(&body)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) GetTx(tx *sql.Tx, kind, id string) (map[string]any, error) {
+	var body string
+	err := tx.QueryRow(s.q(`SELECT body FROM records WHERE kind = ? AND id = ?`), kind, id).Scan(&body)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func Decode[T any](raw map[string]any) (T, error) {
+	var out T
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return out, err
+	}
+	err = json.Unmarshal(b, &out)
+	return out, err
+}
+
+func (s *Store) All(kind string) ([]map[string]any, error) {
+	rows, err := s.db.Query(s.q(`SELECT body FROM records WHERE kind = ? ORDER BY id`), kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []map[string]any
+	for rows.Next() {
+		var body string
+		if err := rows.Scan(&body); err != nil {
+			return nil, err
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(body), &rec); err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
+	safe := redact.Value(body)
+	raw, err := canonical.JSON(safe)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(s.q(`INSERT INTO events(at, kind, body) VALUES (?, ?, ?)`), at, kind, string(raw))
+	return err
+}
+
+func (s *Store) Events() ([]model.Event, error) {
+	rows, err := s.db.Query(`SELECT seq, at, kind, body FROM events ORDER BY seq`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Event
+	for rows.Next() {
+		var ev model.Event
+		var body string
+		if err := rows.Scan(&ev.Seq, &ev.At, &ev.Kind, &body); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(body), &ev.Body); err != nil {
+			return nil, err
+		}
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Tx(fn func(*sql.Tx) error) error {
+	ctx := context.Background()
+	attempts := 1
+	if s.dialect == Postgres {
+		attempts = 8
+	} else {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	}
+	var last error
+	for i := 0; i < attempts; i++ {
+		opts := &sql.TxOptions{}
+		if s.dialect == Postgres {
+			opts.Isolation = sql.LevelSerializable
+		}
+		tx, err := s.db.BeginTx(ctx, opts)
+		if err != nil {
+			return err
+		}
+		if s.dialect == SQLite {
+			if _, err := tx.Exec(`SELECT 1`); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+		}
+		if err := fn(tx); err != nil {
+			_ = tx.Rollback()
+			if s.dialect == Postgres && isSerialization(err) {
+				last = err
+				time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
+				continue
+			}
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			if s.dialect == Postgres && isSerialization(err) {
+				last = err
+				time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
+				continue
+			}
+			return err
+		}
+		return nil
+	}
+	return last
+}
+
+func isSerialization(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "serial") || strings.Contains(msg, "40001") || strings.Contains(msg, "could not serialize")
+}
+
+func (s *Store) Remember(key string, result map[string]any) (map[string]any, error) {
+	var existing map[string]any
+	err := s.Tx(func(tx *sql.Tx) error {
+		var body string
+		err := tx.QueryRow(s.q(`SELECT result FROM idempotency WHERE key = ?`), key).Scan(&body)
+		if err == nil {
+			return json.Unmarshal([]byte(body), &existing)
+		}
+		if err != sql.ErrNoRows {
+			return err
+		}
+		raw, err := canonical.JSON(result)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(s.q(`INSERT INTO idempotency(key, result) VALUES (?, ?)`), key, string(raw))
+		return err
+	})
+	return existing, err
+}
+
+func (s *Store) StorePersonal(id, payload string) error {
+	_, err := s.db.Exec(s.q(`INSERT INTO personal(id, payload, removed) VALUES (?, ?, 0)
+		ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, removed = 0`), id, payload)
+	return err
+}
+
+func (s *Store) DeletePersonal(id string) error {
+	_, err := s.db.Exec(s.q(`UPDATE personal SET payload = NULL, removed = 1 WHERE id = ?`), id)
+	return err
+}
+
+func (s *Store) PersonalRemoved(id string) (bool, error) {
+	var removed int
+	err := s.db.QueryRow(s.q(`SELECT removed FROM personal WHERE id = ?`), id).Scan(&removed)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return removed == 1, err
+}

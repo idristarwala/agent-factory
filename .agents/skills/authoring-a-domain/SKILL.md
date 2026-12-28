@@ -1,0 +1,19 @@
+---
+name: authoring-a-domain
+description: Add a declarative domain without changing the Go foundation.
+---
+
+# Author a domain
+
+Copy `examples/product-grouping` and edit:
+
+- `domain.yaml`
+- `schema.json`
+- `policies.yaml`
+- `SKILL.md`
+
+Load it with the same loader used by the starter templates. See `docs/DOMAIN_AUTHORING.md`.
+
+```bash
+go test ./internal/domains
+```

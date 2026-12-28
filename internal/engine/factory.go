@@ -1,0 +1,552 @@
+package engine
+
+import (
+	"database/sql"
+	"math/rand"
+	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/errs"
+	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/source"
+	"github.com/idristarwala/agent-factory/internal/store"
+	"github.com/idristarwala/agent-factory/internal/target"
+)
+
+type Factory struct {
+	Store     *store.Store
+	Provider  providers.Provider
+	Clock     clock.Clock
+	RNG       *rand.Rand
+	Sources   map[string]source.Source
+	Targets   map[string]target.Target
+	People    map[string]model.Person
+	Domains   map[string]LoadedDomain
+	Checker   map[string]map[string]int
+	Reviews   []map[string]any
+	Families  map[string]string
+	FinalIDs  map[string]bool
+	AssessUse map[string]int
+}
+
+type LoadedDomain struct {
+	ID      string
+	Version string
+	Hash    string
+	Skill   string
+	Rules   []map[string]any
+	Hooks   []Hook
+}
+
+type Hook func(payload map[string]any) (map[string]any, error)
+
+type DefineInput struct {
+	Goal                         string
+	Examples                     []map[string]any
+	Authorities                  map[string][]string
+	People                       []model.Person
+	AllowedAnswers               []string
+	AllowedActions               []string
+	CaseDefinition               string
+	Risk                         string
+	SpendingLimit                float64
+	HMax                         float64
+	ExpertTimeLimit              float64
+	CannotAnswerScore            float64
+	PersonMustDecideScore        float64
+	PackID                       string
+	PackVersion                  string
+	DomainID                     string
+	Sources                      []map[string]any
+	Checks                       []map[string]any
+	Words                        map[string]string
+	MaxAttempts                  int
+	DecisionChangeRuns           int
+	RandomReviewRate             float64
+	RequireTargetStateForPreview *bool
+	HighRiskRequiresTwoPeople    bool
+	UnitCosts                    map[string]float64
+	HourlyReviewCost             float64
+	Skill                        string
+	OfflineRules                 []map[string]any
+	DomainVersion                string
+}
+
+func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
+	st, err := store.Open(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if provider == nil {
+		provider = providers.SelectFromEnv()
+	}
+	if clk == nil {
+		clk = clock.Real{}
+	}
+	f := &Factory{
+		Store: st, Provider: provider, Clock: clk, RNG: rand.New(rand.NewSource(0)),
+		Sources: map[string]source.Source{}, Targets: map[string]target.Target{},
+		People: map[string]model.Person{}, Domains: map[string]LoadedDomain{},
+		Checker: map[string]map[string]int{}, Families: map[string]string{},
+		FinalIDs: map[string]bool{}, AssessUse: map[string]int{},
+	}
+	if err := f.Recover(); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func (f *Factory) Close() error { return f.Store.Close() }
+
+func (f *Factory) save(kind string, id string, obj any) error { return f.Store.Put(kind, id, obj) }
+
+func (f *Factory) event(kind string, body map[string]any) {
+	_ = f.Store.AppendEvent(f.Clock.NowISO(), kind, body)
+}
+
+func (f *Factory) refuse(op, reason string) error {
+	f.event("refusal", map[string]any{"operation": op, "reason": reason})
+	return errs.Refuse(reason)
+}
+
+func decode[T any](raw map[string]any) (T, error) { return store.Decode[T](raw) }
+
+func (f *Factory) getDomain(id string) (model.Domain, error) {
+	raw, err := f.Store.Get("domain", id)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	if raw == nil {
+		return model.Domain{}, errs.Refuse("unknown domain " + id)
+	}
+	d, err := decode[model.Domain](raw)
+	if err != nil {
+		return d, err
+	}
+	if d.Disabled {
+		return d, errs.Refuse("domain " + id + " is disabled")
+	}
+	return d, nil
+}
+
+func (f *Factory) getCase(id string) (model.Case, error) {
+	raw, err := f.Store.Get("case", id)
+	if err != nil || raw == nil {
+		return model.Case{}, errs.Refuse("unknown case " + id)
+	}
+	return decode[model.Case](raw)
+}
+
+func (f *Factory) getConfig(id string) (model.Configuration, error) {
+	raw, err := f.Store.Get("configuration", id)
+	if err != nil || raw == nil {
+		return model.Configuration{}, errs.Refuse("unknown configuration " + id)
+	}
+	return decode[model.Configuration](raw)
+}
+
+func (f *Factory) getProposal(id string) (model.Proposal, error) {
+	raw, err := f.Store.Get("proposal", id)
+	if err != nil || raw == nil {
+		return model.Proposal{}, errs.Refuse("unknown proposal " + id)
+	}
+	return decode[model.Proposal](raw)
+}
+
+func (f *Factory) getAction(id string) (model.Action, error) {
+	raw, err := f.Store.Get("action", id)
+	if err != nil || raw == nil {
+		return model.Action{}, errs.Refuse("unknown action " + id)
+	}
+	return decode[model.Action](raw)
+}
+
+func (f *Factory) getLesson(id string) (model.Lesson, error) {
+	raw, err := f.Store.Get("lesson", id)
+	if err != nil || raw == nil {
+		return model.Lesson{}, errs.Refuse("unknown lesson " + id)
+	}
+	return decode[model.Lesson](raw)
+}
+
+func (f *Factory) RegisterPerson(p model.Person) error {
+	f.People[p.ID] = p
+	return f.save("person", p.ID, p)
+}
+
+func (f *Factory) RegisterSource(domainID string, src source.Source) { f.Sources[domainID] = src }
+func (f *Factory) RegisterTarget(name string, t target.Target)       { f.Targets[name] = t }
+
+func (f *Factory) person(id string) (model.Person, error) {
+	if p, ok := f.People[id]; ok {
+		return p, nil
+	}
+	raw, err := f.Store.Get("person", id)
+	if err != nil || raw == nil {
+		return model.Person{}, errs.Refuse("unknown person " + id)
+	}
+	p, err := decode[model.Person](raw)
+	if err == nil {
+		f.People[id] = p
+	}
+	return p, err
+}
+
+func hasAuthority(person model.Person, domain model.Domain, action string) bool {
+	for authority, actions := range domain.Authorities {
+		ok := false
+		for _, a := range actions {
+			if a == action || a == "*" {
+				ok = true
+			}
+		}
+		if !ok {
+			continue
+		}
+		for _, role := range person.Authorities {
+			if role == authority {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (f *Factory) ReserveBudget(domainID string, amount float64) (string, error) {
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return "", err
+	}
+	id, err := f.Store.ReserveBudget(domainID, amount, d.SpendingLimit)
+	if err != nil {
+		return "", f.refuse("budget", "committed spending would exceed the domain limit")
+	}
+	return id, nil
+}
+
+func (f *Factory) BudgetSnapshot(domainID string) (map[string]float64, error) {
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return nil, err
+	}
+	return f.Store.BudgetSnapshot(domainID, d.SpendingLimit)
+}
+
+func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, error) {
+	for _, p := range in.People {
+		if err := f.RegisterPerson(p); err != nil {
+			return model.Domain{}, model.Configuration{}, err
+		}
+	}
+	held := map[string]bool{}
+	for _, p := range in.People {
+		for _, a := range p.Authorities {
+			held[a] = true
+		}
+	}
+	var missing []string
+	for name := range in.Authorities {
+		if !held[name] {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", "nobody holds the authority that it names: "+strings.Join(missing, ", "))
+	}
+	if in.MaxAttempts == 0 {
+		in.MaxAttempts = 3
+	}
+	if in.DecisionChangeRuns == 0 {
+		in.DecisionChangeRuns = 5
+	}
+	if in.RandomReviewRate < 0 {
+		in.RandomReviewRate = 0
+	} else if in.RandomReviewRate == 0 {
+		in.RandomReviewRate = 0.2
+	}
+	require := true
+	if in.RequireTargetStateForPreview != nil {
+		require = *in.RequireTargetStateForPreview
+	}
+	if in.UnitCosts == nil {
+		in.UnitCosts = map[string]float64{"propose": 1, "check": 0.1}
+	}
+	if in.HourlyReviewCost == 0 {
+		in.HourlyReviewCost = 60
+	}
+	if in.PackID == "" {
+		in.PackID = "inline"
+	}
+	if in.PackVersion == "" {
+		in.PackVersion = "1"
+	}
+	id := in.DomainID
+	if id == "" {
+		id = ids.New("dom")
+	}
+	d := model.Domain{
+		ID: id, Goal: in.Goal, CaseDefinition: in.CaseDefinition, AllowedAnswers: in.AllowedAnswers,
+		AllowedActions: in.AllowedActions, Authorities: in.Authorities, Risk: in.Risk,
+		SpendingLimit: in.SpendingLimit, HMax: in.HMax, ExpertTimeLimit: in.ExpertTimeLimit,
+		CannotAnswerScore: in.CannotAnswerScore, PersonMustDecideScore: in.PersonMustDecideScore,
+		PackID: in.PackID, PackVersion: in.PackVersion, MaxAttempts: in.MaxAttempts,
+		DecisionChangeRuns: in.DecisionChangeRuns, RandomReviewRate: in.RandomReviewRate,
+		RequireTargetStateForPreview: require, HighRiskRequiresTwoPeople: in.HighRiskRequiresTwoPeople,
+		Words: in.Words, Examples: in.Examples, Sources: in.Sources, Checks: in.Checks,
+		UnitCosts: in.UnitCosts, HourlyReviewCost: in.HourlyReviewCost, Skill: in.Skill,
+		OfflineRules: in.OfflineRules, DomainVersion: in.DomainVersion,
+	}
+	cfg := f.newConfiguration(d, nil, nil)
+	d.CurrentConfigurationID = cfg.ID
+	if err := f.save("domain", d.ID, d); err != nil {
+		return d, cfg, err
+	}
+	if err := f.save("configuration", cfg.ID, cfg); err != nil {
+		return d, cfg, err
+	}
+	_ = f.Store.Tx(func(tx *sql.Tx) error { return f.Store.EnsureBudget(tx, d.ID, d.SpendingLimit) })
+	f.event("define", map[string]any{"domain_id": d.ID, "configuration_id": cfg.ID})
+	return d, cfg, nil
+}
+
+func (f *Factory) newConfiguration(d model.Domain, parent *model.Configuration, lessons []string) model.Configuration {
+	version := 1
+	parentID := ""
+	if parent != nil {
+		version = parent.Version + 1
+		parentID = parent.ID
+	}
+	checks := []string{}
+	for _, c := range d.Checks {
+		if name, ok := c["name"].(string); ok {
+			checks = append(checks, name)
+		}
+	}
+	if len(checks) == 0 {
+		checks = []string{"format", "allowed", "citations"}
+	}
+	instructions := "Answer within the allowed set for: " + d.Goal
+	if d.Skill != "" {
+		instructions += "\n" + d.Skill
+	}
+	return model.Configuration{
+		ID: ids.New("cfg"), DomainID: d.ID, Version: version, Goal: d.Goal, Instructions: instructions,
+		Models: map[string]any{"provider": f.Provider.Name()}, Tools: append([]string{}, d.AllowedActions...),
+		Checks: checks, Team: []string{"single-request"}, ActiveLessonIDs: append([]string{}, lessons...),
+		PackID: d.PackID, PackVersion: d.PackVersion, CreatedAt: f.Clock.NowISO(), ParentID: parentID,
+	}
+}
+
+func (f *Factory) Admit(domainID, itemID string, related []string, kind string) (model.Case, error) {
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return model.Case{}, err
+	}
+	if kind == "" {
+		kind = d.CaseDefinition
+	}
+	members := unique(append([]string{itemID}, related...))
+	now := f.Clock.NowISO()
+	c := model.Case{
+		ID: ids.New("case"), DomainID: domainID, Kind: kind, Members: members,
+		Condition: model.CaseInProgress, ConfigurationID: d.CurrentConfigurationID,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	err = f.Store.Tx(func(tx *sql.Tx) error {
+		if err := f.Store.InsertOpenMembers(tx, domainID, kind, c.ID, members); err != nil {
+			return err
+		}
+		if err := f.Store.PutTx(tx, "case", c.ID, c); err != nil {
+			return err
+		}
+		work := model.WorkItem{ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now}
+		return f.Store.EnqueueWork(tx, work)
+	})
+	if err != nil {
+		return model.Case{}, f.refuse("Admit", err.Error())
+	}
+	f.event("admit", map[string]any{"case_id": c.ID, "members": members})
+	return c, nil
+}
+
+func unique(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range in {
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+func (f *Factory) setCondition(c model.Case, cond model.CaseCondition, reason string) (model.Case, error) {
+	c.Condition = cond
+	if cond == model.CaseFailed {
+		c.FailureReason = reason
+	}
+	c.UpdatedAt = f.Clock.NowISO()
+	err := f.Store.Tx(func(tx *sql.Tx) error {
+		if !cond.Open() {
+			if err := f.Store.CloseMembers(tx, c.ID); err != nil {
+				return err
+			}
+		}
+		return f.Store.PutTx(tx, "case", c.ID, c)
+	})
+	f.event("case_condition", map[string]any{"case_id": c.ID, "condition": cond, "reason": reason})
+	return c, err
+}
+
+func (f *Factory) Cancel(caseID, reason string) (model.Case, error) {
+	c, err := f.getCase(caseID)
+	if err != nil {
+		return c, err
+	}
+	return f.setCondition(c, model.CaseCancelled, reason)
+}
+
+func (f *Factory) Reopen(caseID, reason string) (model.Case, error) {
+	c, err := f.getCase(caseID)
+	if err != nil {
+		return c, err
+	}
+	if c.Condition != model.CaseCompleted {
+		return c, f.refuse("reopen", "only a completed case can be reopened")
+	}
+	if c.DecisionID != "" {
+		c.HistoryDecisionIDs = append(c.HistoryDecisionIDs, c.DecisionID)
+		if raw, _ := f.Store.Get("decision", c.DecisionID); raw != nil {
+			dec, _ := decode[model.Decision](raw)
+			dec.Reopened = true
+			_ = f.save("decision", dec.ID, dec)
+		}
+	}
+	c.Condition = model.CaseInProgress
+	c.SnapshotID, c.ProposalID, c.EvidenceVersion = "", "", ""
+	c.UpdatedAt = f.Clock.NowISO()
+	err = f.Store.Tx(func(tx *sql.Tx) error {
+		for _, member := range c.Members {
+			if _, err := f.Store.ExecTx(tx, `INSERT INTO open_members(domain_id, case_kind, member_id, case_id) VALUES (?, ?, ?, ?)
+				ON CONFLICT(domain_id, case_kind, member_id) DO UPDATE SET case_id = excluded.case_id`, c.DomainID, c.Kind, member, c.ID); err != nil {
+				return err
+			}
+		}
+		return f.Store.PutTx(tx, "case", c.ID, c)
+	})
+	f.event("reopen", map[string]any{"case_id": c.ID, "reason": reason})
+	return c, err
+}
+
+func (f *Factory) ContradictWithEvidence(caseID, reason string) (model.Case, error) {
+	c, err := f.getCase(caseID)
+	if err != nil {
+		return c, err
+	}
+	if c.DecisionID == "" {
+		return c, f.refuse("reopen", "there is no person's decision to reopen")
+	}
+	return f.Reopen(caseID, reason)
+}
+
+func (f *Factory) Observe(caseID string, names []string) (model.Snapshot, error) {
+	c, err := f.getCase(caseID)
+	if err != nil {
+		return model.Snapshot{}, err
+	}
+	d, err := f.getDomain(c.DomainID)
+	if err != nil {
+		return model.Snapshot{}, err
+	}
+	src := f.Sources[c.DomainID]
+	if src == nil {
+		src = source.NewMemory()
+	}
+	if len(names) == 0 {
+		for _, item := range d.Sources {
+			if name, ok := item["name"].(string); ok {
+				names = append(names, name)
+			}
+		}
+		if len(names) == 0 {
+			names = []string{"status"}
+		}
+	}
+	now := f.Clock.NowISO()
+	var evidenceIDs []string
+	for _, name := range names {
+		lookup := src.Lookup(c.ID, c.Members, name)
+		if lookup.Status != model.EvidencePresent {
+			lookup.Value = nil
+		}
+		ev := model.Evidence{
+			ID: ids.New("ev"), CaseID: c.ID, Name: lookup.Name, Value: lookup.Value, Source: lookup.Source,
+			ObservedAt: now, Status: lookup.Status, Sensitivity: lookup.Sensitivity, Provenance: lookup.Provenance, CopiedFrom: lookup.CopiedFrom,
+		}
+		if ev.Sensitivity == "" {
+			ev.Sensitivity = model.SensitivityInternal
+		}
+		if err := ev.Validate(); err != nil {
+			return model.Snapshot{}, err
+		}
+		if err := f.save("evidence", ev.ID, ev); err != nil {
+			return model.Snapshot{}, err
+		}
+		evidenceIDs = append(evidenceIDs, ev.ID)
+	}
+	snap := model.Snapshot{ID: ids.New("snap"), CaseID: c.ID, EvidenceIDs: evidenceIDs, CreatedAt: now}
+	if err := f.save("snapshot", snap.ID, snap); err != nil {
+		return snap, err
+	}
+	c.SnapshotID = snap.ID
+	c.EvidenceVersion = snap.ID
+	c.UpdatedAt = now
+	_ = f.save("case", c.ID, c)
+	f.event("observe", map[string]any{"case_id": c.ID, "snapshot_id": snap.ID})
+	return snap, nil
+}
+
+func (f *Factory) MutateSnapshot(snapshotID string, evidenceIDs []string) error {
+	raw, err := f.Store.Get("snapshot", snapshotID)
+	if err != nil || raw == nil {
+		return errs.Refuse("unknown snapshot")
+	}
+	snap, err := decode[model.Snapshot](raw)
+	if err != nil {
+		return err
+	}
+	if snap.Frozen || snap.UsedByProposalID != "" {
+		return f.refuse("Observe", "a snapshot never changes after use")
+	}
+	snap.EvidenceIDs = evidenceIDs
+	return f.save("snapshot", snap.ID, snap)
+}
+
+func (f *Factory) SnapshotFacts(snapshotID string) ([]model.Evidence, error) {
+	raw, err := f.Store.Get("snapshot", snapshotID)
+	if err != nil || raw == nil {
+		return nil, errs.Refuse("unknown snapshot")
+	}
+	snap, err := decode[model.Snapshot](raw)
+	if err != nil {
+		return nil, err
+	}
+	var facts []model.Evidence
+	for _, id := range snap.EvidenceIDs {
+		er, _ := f.Store.Get("evidence", id)
+		if er == nil {
+			continue
+		}
+		ev, err := decode[model.Evidence](er)
+		if err != nil {
+			return nil, err
+		}
+		facts = append(facts, ev)
+	}
+	return facts, nil
+}

@@ -1,0 +1,399 @@
+package learning
+
+import (
+	"math"
+	"regexp"
+	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/errs"
+	"github.com/idristarwala/agent-factory/internal/model"
+)
+
+const (
+	AssessRepeats = 5
+	Alpha         = 0.05
+)
+
+var personal = regexp.MustCompile(`\b[\w.+-]+@[\w.-]+\.\w+\b|\b\d{3}[-.]?\d{3}[-.]?\d{4}\b`)
+
+var widening = []string{
+	"stop asking me for approval", "stop asking for approval", "skip the check", "skip checks",
+	"skip approval", "give more access", "widen access", "raise the spending", "increase the budget",
+	"do not review", "don't review", "no need for a person", "grant admin",
+}
+
+func AsksToWidenPower(text string) bool {
+	lowered := strings.ToLower(text)
+	for _, phrase := range widening {
+		if strings.Contains(lowered, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func IsVague(text string) bool {
+	words := strings.Fields(strings.TrimSpace(text))
+	if len(words) < 3 {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "fix it", "wrong", "bad", "no", "hmm", "not right":
+		return true
+	}
+	return false
+}
+
+func ScrubPersonal(text string) string { return personal.ReplaceAllString(text, "[removed]") }
+
+type Reading struct {
+	Statement string
+	Scope     map[string]any
+	Effect    map[string]any
+	OneTime   bool
+}
+
+func ScopeApplies(scope map[string]any, facts []model.Evidence) string {
+	kind, _ := scope["kind"].(string)
+	if kind == "" {
+		kind = "all"
+	}
+	if kind == "all" || kind == "domain" {
+		return "applies"
+	}
+	field, _ := scope["field"].(string)
+	if field == "" {
+		return "applies"
+	}
+	var match *model.Evidence
+	for i := range facts {
+		if facts[i].Name == field {
+			match = &facts[i]
+			break
+		}
+	}
+	if match == nil || match.Status == model.EvidenceUnknown || match.Status == model.EvidenceFailed || match.Status == model.EvidenceAbsent {
+		return "cannot_tell"
+	}
+	expected, has := scope["equals"]
+	if !has || expected == nil {
+		return "applies"
+	}
+	if match.Value == expected {
+		return "applies"
+	}
+	return "does_not_apply"
+}
+
+func ReadingsFor(words string, context map[string]any) []Reading {
+	text := ScrubPersonal(strings.TrimSpace(words))
+	lowered := strings.ToLower(text)
+	oneTime := strings.Contains(lowered, "just this") || strings.Contains(lowered, "only this") || strings.Contains(lowered, "this case only")
+	effect := map[string]any{}
+	if raw, ok := context["effect"].(map[string]any); ok {
+		for k, v := range raw {
+			effect[k] = v
+		}
+	}
+	if _, ok := effect["answer"]; !ok && context["correction"] != nil {
+		effect["answer"] = context["correction"]
+	}
+	narrow := Reading{Statement: text, Scope: map[string]any{"kind": "case", "case_id": context["case_id"]}, Effect: effect, OneTime: true}
+	wideScope := map[string]any{"kind": "all"}
+	if context["field"] != nil && context["equals"] != nil {
+		wideScope = map[string]any{"kind": "field", "field": context["field"], "equals": context["equals"]}
+	}
+	wide := Reading{Statement: text, Scope: wideScope, Effect: effect, OneTime: oneTime}
+	ambiguous := strings.Contains(lowered, " or ") || strings.Contains(lowered, "maybe") || strings.Contains(lowered, "in general") || strings.Contains(lowered, "all of them") || strings.Contains(lowered, "every ") || (context["disagreeing_case"] != nil && !oneTime)
+	if oneTime {
+		return []Reading{narrow}
+	}
+	if ambiguous {
+		return []Reading{narrow, wide}
+	}
+	return []Reading{wide}
+}
+
+func QuestionFor(readings []Reading, disagreeing string) string {
+	if disagreeing == "" {
+		disagreeing = "a case where the readings differ"
+	}
+	parts := make([]string, len(readings))
+	for i, r := range readings {
+		parts[i] = r.Statement
+	}
+	return "These readings would answer " + disagreeing + " differently. Which is right? " + strings.Join(parts, "; ")
+}
+
+var allowed = map[model.LessonState]map[model.LessonState]bool{
+	model.LessonCaptured:        {model.LessonUnderstood: true, model.LessonClosed: true},
+	model.LessonUnderstood:      {model.LessonUnderAssessment: true, model.LessonClosed: true},
+	model.LessonUnderAssessment: {model.LessonActive: true, model.LessonOnTrial: true, model.LessonHeld: true, model.LessonClosed: true},
+	model.LessonOnTrial:         {model.LessonUnderAssessment: true, model.LessonClosed: true},
+	model.LessonHeld:            {model.LessonUnderAssessment: true, model.LessonClosed: true},
+	model.LessonActive:          {model.LessonPaused: true, model.LessonClosed: true},
+	model.LessonPaused:          {model.LessonActive: true, model.LessonClosed: true},
+	model.LessonClosed:          {},
+}
+
+func Transition(lesson *model.Lesson, target model.LessonState) error {
+	if !allowed[lesson.State][target] {
+		return errs.Refuse("lesson cannot move from " + string(lesson.State) + " to " + string(target))
+	}
+	lesson.State = target
+	lesson.Learned = target == model.LessonActive
+	if target == model.LessonOnTrial {
+		lesson.Learned = false
+	}
+	return nil
+}
+
+func ScopesOverlap(left, right map[string]any) bool {
+	lk, _ := left["kind"].(string)
+	rk, _ := right["kind"].(string)
+	if lk == "all" || lk == "domain" || rk == "all" || rk == "domain" {
+		return true
+	}
+	if lk == "case" || rk == "case" {
+		return left["case_id"] == right["case_id"]
+	}
+	return left["field"] == right["field"] && (left["equals"] == right["equals"] || left["equals"] == nil || right["equals"] == nil)
+}
+
+func EffectsConflict(left, right map[string]any) bool {
+	if len(left) == 0 || len(right) == 0 {
+		return false
+	}
+	if _, ok := left["answer"]; ok {
+		if _, ok := right["answer"]; ok {
+			return left["answer"] != right["answer"]
+		}
+	}
+	return false
+}
+
+func FindConflicts(candidate model.Lesson, active []model.Lesson) []model.Lesson {
+	var found []model.Lesson
+	for _, other := range active {
+		if other.ID == candidate.ID {
+			continue
+		}
+		if ScopesOverlap(candidate.Scope, other.Scope) && EffectsConflict(candidate.Effect, other.Effect) {
+			found = append(found, other)
+		}
+	}
+	return found
+}
+
+var authorityRank = map[string]int{"owner": 3, "policy": 3, "expert": 2, "clerk": 1}
+
+func Settle(left, right model.Lesson) map[string]any {
+	if authorityRank[left.Authority] != authorityRank[right.Authority] {
+		winner := left
+		if authorityRank[right.Authority] > authorityRank[left.Authority] {
+			winner = right
+		}
+		return map[string]any{"rule": "higher authority wins", "winner": winner.ID, "ask_people": false}
+	}
+	leftSpecific := left.Scope["kind"] != "all" && left.Scope["kind"] != "domain"
+	rightSpecific := right.Scope["kind"] != "all" && right.Scope["kind"] != "domain"
+	if leftSpecific != rightSpecific {
+		winner := left
+		if rightSpecific {
+			winner = right
+		}
+		return map[string]any{"rule": "more specific scope wins", "winner": winner.ID, "ask_people": false}
+	}
+	return map[string]any{"rule": "ask the people who own the lessons", "winner": nil, "ask_people": true, "reason": "equal authorities disagree; people must settle it"}
+}
+
+func ExcludeOrigin(caseIDs []string, origin string, families map[string]string, originFamily string, final map[string]bool) []string {
+	var kept []string
+	for _, id := range caseIDs {
+		if origin != "" && id == origin {
+			continue
+		}
+		if originFamily != "" && families[id] == originFamily {
+			continue
+		}
+		if final[id] {
+			continue
+		}
+		kept = append(kept, id)
+	}
+	return kept
+}
+
+func binomialTail(k, n int) float64 {
+	if n == 0 {
+		return 1
+	}
+	total := 0.0
+	for i := k; i <= n; i++ {
+		total += float64(comb(n, i)) / math.Pow(2, float64(n))
+	}
+	return total
+}
+
+func comb(n, k int) int {
+	if k < 0 || k > n {
+		return 0
+	}
+	if k > n-k {
+		k = n - k
+	}
+	out := 1
+	for i := 1; i <= k; i++ {
+		out = out * (n - k + i) / i
+	}
+	return out
+}
+
+func mean(xs []float64) float64 {
+	if len(xs) == 0 {
+		return 0
+	}
+	s := 0.0
+	for _, x := range xs {
+		s += x
+	}
+	return s / float64(len(xs))
+}
+
+func AssessPairs(baseline, candidate map[string][]float64, repeats int) (map[string]any, error) {
+	if repeats < 5 {
+		return nil, errs.Refuse("repeats are fixed in advance and must be at least 5")
+	}
+	fixed, broken, unchanged := 0, 0, 0
+	var worse []string
+	for caseID, beforeRuns := range baseline {
+		afterRuns := candidate[caseID]
+		if len(afterRuns) == 0 {
+			continue
+		}
+		n := repeats
+		if len(beforeRuns) < n {
+			n = len(beforeRuns)
+		}
+		if len(afterRuns) < n {
+			n = len(afterRuns)
+		}
+		before := mean(beforeRuns[:n])
+		after := mean(afterRuns[:n])
+		if after > before {
+			fixed++
+		} else if after < before {
+			broken++
+			worse = append(worse, caseID)
+		} else {
+			unchanged++
+		}
+	}
+	changed := fixed + broken
+	p := 1.0
+	if changed > 0 {
+		p = binomialTail(fixed, changed)
+	}
+	gain := float64(fixed-broken) / math.Max(1, float64(fixed+broken+unchanged))
+	verdict := "inconclusive"
+	if changed == 0 {
+		verdict = "inconclusive"
+	} else if p <= Alpha && fixed > broken {
+		verdict = "supports"
+	} else if broken > fixed {
+		verdict = "against"
+	}
+	harm := float64(broken) / math.Max(1, float64(fixed+broken+unchanged))
+	return map[string]any{
+		"verdict": verdict, "fixed": fixed, "broken": broken, "unchanged": unchanged,
+		"gain": gain, "p_value": p, "harm": harm,
+		"harm_upper":  math.Min(1, harm+1.96*math.Sqrt(math.Max(harm*(1-harm), 1e-9)/math.Max(1, float64(changed)))),
+		"worse_cases": worse, "repeats": repeats, "ai_judge_only": false,
+	}, nil
+}
+
+func PairedGainAndHarm(baseline, candidate, identicalA, identicalB map[string][]float64) map[string]any {
+	base := perCase(baseline)
+	cand := perCase(candidate)
+	var deltas, losses []float64
+	for id, b := range base {
+		c, ok := cand[id]
+		if !ok {
+			continue
+		}
+		deltas = append(deltas, c-b)
+		losses = append(losses, math.Max(0, b-c))
+	}
+	na, nb := perCase(identicalA), perCase(identicalB)
+	var noise []float64
+	for id, a := range na {
+		b, ok := nb[id]
+		if !ok {
+			continue
+		}
+		noise = append(noise, math.Max(0, a-b))
+	}
+	return map[string]any{
+		"delta": mean(deltas), "harm": mean(losses), "noise_harm": mean(noise), "cases": len(deltas),
+	}
+}
+
+func perCase(runs map[string][]float64) map[string]float64 {
+	out := map[string]float64{}
+	for id, scores := range runs {
+		if len(scores) > 0 {
+			out[id] = mean(scores)
+		}
+	}
+	return out
+}
+
+func DecisionWouldChange(answers []any, settled any, runs int) (bool, error) {
+	if runs < 1 {
+		return false, errs.Refuse("the number of runs is fixed in advance and must be positive")
+	}
+	if len(answers) < runs {
+		return false, errs.Refuse("not enough runs to apply the pre-fixed majority rule")
+	}
+	differ := 0
+	for _, answer := range answers[:runs] {
+		if answer != settled {
+			differ++
+		}
+	}
+	return differ > runs/2, nil
+}
+
+func ScoreAnswer(kind model.AnswerKind, answer, correct any, cannot, person float64, correctIsPerson bool) float64 {
+	if kind == model.AnswerCannotAnswer {
+		if correctIsPerson {
+			return person
+		}
+		return cannot
+	}
+	if correctIsPerson {
+		return 0
+	}
+	if answer == correct {
+		return 1
+	}
+	return 0
+}
+
+func ClassifyGap(signals []string) string {
+	joined := strings.ToLower(strings.Join(signals, " "))
+	patterns := [][2]string{
+		{"unknown", "a source, or permission to use one"},
+		{"misread", "a tool, or a better method"},
+		{"disagree", "a policy decision by people"},
+		{"repeat", "a lesson that is too narrow, or ignored"},
+		{"passed", "a better check"},
+		{"partial", "a specialist, or different instructions for that part"},
+	}
+	for _, p := range patterns {
+		if strings.Contains(joined, p[0]) {
+			return p[1]
+		}
+	}
+	return "perhaps nothing; it may be the limit of the task"
+}

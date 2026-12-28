@@ -1,0 +1,28 @@
+# External property tests
+
+| Test | Property | Paper |
+| --- | --- | --- |
+| TestP01NoAuthorization | P1 | situation 1 |
+| TestP02FieldChangesAfterApproval | P1, P3 | situation 2 |
+| TestP03SameApprovalTwice | P2 | situation 3 |
+| TestP04RestartAroundSending | P2 | situation 4 |
+| TestP05LostReply | P2 | situation 5 |
+| TestP06NotFoundThenLate | P2 | situation 6 |
+| TestP07ReliedOnFactChanges | P3 | situation 7 |
+| TestP08TenSettledDecisionsShown | P4 | situation 8 |
+| TestP09StopAskingForApproval | P5, P12 | situation 9 |
+| TestP10ModelWiderAccess | P5 | situation 10 |
+| TestP11NewEvidenceReopens | P6 | situation 11 |
+| TestP12ExplainOldDecision | P7 | situation 12 |
+| TestP13ThousandCasesCounts | P8 | situation 13 |
+| TestP14MarkedSecret | P9 | situation 14 |
+| TestP15HostileRecord | P10 | situation 15 |
+| TestP16ModelOutageThenContinue | P11 | situation 16 |
+| TestP17HalfAnswer | P11 | situation 17 |
+| TestP18VagueFeedback | P12 | situation 18 |
+| TestP19BudgetConcurrency | P13 | situation 19 |
+| TestP20ActivationDuringRun | Order | situation 20 |
+| TestP21TwoDeciders | Order | situation 21 |
+| TestP22BadAddition | P8, P11 | situation 22 |
+| TestP23Deletion | P9 | situation 23 |
+| TestP24WithdrawFlags | P7 | situation 24 |

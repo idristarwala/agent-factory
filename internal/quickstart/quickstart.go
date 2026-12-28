@@ -1,0 +1,116 @@
+package quickstart
+
+import (
+	"path/filepath"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/domains"
+	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/source"
+)
+
+func Run(dbPath, examplesDir string) (map[string]any, error) {
+	started := time.Now()
+	if dbPath == "" {
+		dbPath = filepath.Join(".agent-factory", "quickstart.db")
+	}
+	f, err := engine.Open(dbPath, providers.NewOffline(), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	owner := model.Person{ID: "owner-1", Name: "Owner", Authorities: []string{"owner", "expert"}}
+	loaded, err := domains.Load(filepath.Join(examplesDir, "product-grouping"))
+	if err != nil {
+		return nil, err
+	}
+	d, _, err := f.Define(engine.DefineInput{
+		Goal: loaded.Goal, Examples: loaded.Examples, Authorities: loaded.Authorities, People: []model.Person{owner},
+		AllowedAnswers: loaded.AllowedAnswers, AllowedActions: loaded.AllowedActions, CaseDefinition: loaded.CaseDefinition,
+		Risk: loaded.Risk, SpendingLimit: loaded.SpendingLimit, HMax: loaded.HMax, ExpertTimeLimit: loaded.ExpertTimeLimit,
+		CannotAnswerScore: loaded.CannotAnswerScore, PersonMustDecideScore: loaded.PersonMustDecideScore,
+		PackID: loaded.ID, PackVersion: loaded.Version, Sources: loaded.Sources, Checks: loaded.Checks, Words: loaded.Words,
+		RandomReviewRate: 0, Skill: loaded.Skill, OfflineRules: loaded.OfflineRules, DomainVersion: loaded.Hash,
+	})
+	if err != nil {
+		return nil, err
+	}
+	src := source.NewMemory()
+	src.Put("set-1", source.Lookup{Name: "listings", Status: model.EvidencePresent, Value: []any{
+		map[string]any{"id": "a", "model": "M1", "width": "regular"},
+		map[string]any{"id": "b", "model": "M1", "width": "wide"},
+	}, Sensitivity: model.SensitivityInternal})
+	src.Put("set-2", source.Lookup{Name: "listings", Status: model.EvidencePresent, Value: []any{
+		map[string]any{"id": "c", "model": "M2", "width": "regular"},
+		map[string]any{"id": "d", "model": "M2", "width": "wide"},
+	}, Sensitivity: model.SensitivityInternal})
+	f.RegisterSource(d.ID, src)
+	first, err := f.Admit(d.ID, "set-1", nil, "")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Observe(first.ID, []string{"listings"}); err != nil {
+		return nil, err
+	}
+	proposal, err := f.Propose(first.ID, "")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Check(proposal.ID, nil); err != nil {
+		return nil, err
+	}
+	if _, err := f.Decide(proposal.ID, owner.ID, "accept", "looks grouped", ""); err != nil {
+		return nil, err
+	}
+	feedback, err := f.RecordFeedback(owner.ID, "Different widths are different products", map[string]any{"proposal_id": proposal.ID}, first.ID, proposal.ID, "split")
+	if err != nil {
+		return nil, err
+	}
+	lesson, err := f.CaptureLesson(d.ID, "Different widths are different products", "owner", "", map[string]any{"kind": "all"}, "")
+	if err != nil {
+		return nil, err
+	}
+	lesson.Effect = map[string]any{"answer": "split"}
+	lesson.OriginCaseID = first.ID
+	_ = f.Store.Put("lesson", lesson.ID, lesson)
+	if _, err := f.PrepareActivation(lesson.ID, owner.ID, model.LessonJudgment); err != nil {
+		return nil, err
+	}
+	if _, err := f.AssessLesson(lesson.ID, map[string][]float64{
+		"other-1": {0, 0, 0, 0, 0}, "other-2": {0, 0, 0, 0, 0}, "other-3": {1, 1, 1, 1, 1},
+	}, map[string][]float64{
+		"other-1": {1, 1, 1, 1, 1}, "other-2": {1, 1, 1, 1, 1}, "other-3": {1, 1, 1, 1, 1},
+	}, nil, nil); err != nil {
+		return nil, err
+	}
+	if _, err := f.PreviewActivation(lesson.ID, map[string]any{}, map[string][]any{}, map[string][]float64{"other-1": {0, 0, 0, 0, 0}}, map[string][]float64{"other-1": {1, 1, 1, 1, 1}}, map[string][]float64{"other-1": {0, 0, 0, 0, 0}}, map[string][]float64{"other-1": {0, 0, 0, 0, 0}}); err != nil {
+		return nil, err
+	}
+	if _, err := f.ActivateLesson(lesson.ID, owner.ID, nil); err != nil {
+		return nil, err
+	}
+	later, err := f.Admit(d.ID, "set-2", nil, "")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Observe(later.ID, []string{"listings"}); err != nil {
+		return nil, err
+	}
+	laterProposal, err := f.Propose(later.ID, "")
+	if err != nil {
+		return nil, err
+	}
+	explained := f.Explain(laterProposal.ID)
+	elapsed := time.Since(started).Seconds()
+	outcome := ""
+	if feedback.Outcome != nil {
+		outcome = string(*feedback.Outcome)
+	}
+	return map[string]any{
+		"first_answer": proposal.Answer, "feedback": outcome, "later_answer": laterProposal.Answer,
+		"reasons": laterProposal.Reasons, "explanation_has_configuration": explained["configuration"] != nil,
+		"seconds": elapsed, "within_fifteen_minutes": elapsed < 15*60, "domain_id": d.ID,
+	}, nil
+}
