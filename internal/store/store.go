@@ -130,10 +130,11 @@ func (s *Store) migrate() error {
 	if err != nil {
 		return err
 	}
-	if alreadyV13 && current == "13" {
-		// Reopening a current database should not replay every CREATE/ALTER.
-		// Windows SQLite pays a large fsync cost for that replay and can push
-		// the engine package past the default 10-minute test timeout.
+	if s.dialect == SQLite && alreadyV13 && current == "13" {
+		// Reopening a current SQLite database should not replay every CREATE/ALTER.
+		// Windows pays a large fsync cost for that replay and can push the engine
+		// package past the default 10-minute test timeout. Postgres still reruns
+		// migrate so JSONB/body repairs happen on Open.
 		return nil
 	}
 	if err := s.applySchemaStatements(); err != nil {
