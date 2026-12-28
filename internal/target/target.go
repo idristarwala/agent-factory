@@ -1,6 +1,7 @@
 package target
 
 import (
+	"context"
 	"fmt"
 	"sync"
 )
@@ -45,6 +46,11 @@ type Target interface {
 	Send(key string, content, reliedOn map[string]any) SendResult
 	Lookup(key string) *SendResult
 	Remembers(key string) bool
+}
+
+// ContextSender is implemented by targets that can propagate request context.
+type ContextSender interface {
+	SendContext(ctx context.Context, key string, content, reliedOn map[string]any) SendResult
 }
 
 func Bool(v bool) *bool { return &v }

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"time"
@@ -10,7 +11,15 @@ import (
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/target"
 )
+
+func sendTarget(ctx context.Context, tgt target.Target, key string, content, reliedOn map[string]any) target.SendResult {
+	if sender, ok := tgt.(target.ContextSender); ok {
+		return sender.SendContext(ctx, key, content, reliedOn)
+	}
+	return tgt.Send(key, content, reliedOn)
+}
 
 func (f *Factory) Preview(caseID, targetName string, content, reliedOn map[string]any, rev model.Reversibility, lessonIDs []string, undoOf string) (model.Action, model.Preview, error) {
 	c, err := f.getCase(caseID)
@@ -319,7 +328,7 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	if f.practiceDomain(d) {
 		return f.executeShadow(action, d, send)
 	}
-	result := tgt.Send(action.Key, send, action.ReliedOn)
+	result := sendTarget(f.callContext(c.ID), tgt, action.Key, send, action.ReliedOn)
 	outcome := model.ReceiptUnknown
 	proof := result.Proof
 	if result.LostReply || result.Applied == nil {

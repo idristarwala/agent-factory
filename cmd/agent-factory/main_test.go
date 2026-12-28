@@ -16,7 +16,7 @@ func TestHelpFormsExitZero(t *testing.T) {
 			t.Fatalf("%s exit %d stderr=%s", arg, code, stderr.String())
 		}
 		text := stdout.String()
-		for _, cmd := range []string{"lessons", "load-domain", "domain resolve", "quickstart", "serve", "status", "version", "explain", "evaluate", "answer-question", "issue-token", "decide"} {
+		for _, cmd := range []string{"lessons", "load-domain", "domain resolve", "domain test", "quickstart", "serve", "status", "version", "explain", "evaluate", "answer-question", "issue-token", "decide"} {
 			if !strings.Contains(text, cmd) {
 				t.Fatalf("%s usage missing %s:\n%s", arg, cmd, text)
 			}
@@ -75,6 +75,17 @@ func TestLoadDomainCLI(t *testing.T) {
 	}
 	if stderr.Len() == 0 {
 		t.Fatal("expected a validation error")
+	}
+}
+
+func TestDomainTestCLI(t *testing.T) {
+	dir := filepath.Join("..", "..", "examples", "product-grouping")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"domain", "test", dir, "--json", "--require-eval", "--min-exact-match", "0.8", "--min-check-pass", "0.8"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("domain test failed: %s %s", stderr.String(), stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "product-grouping") {
+		t.Fatalf("output=%s", stdout.String())
 	}
 }
 

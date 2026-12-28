@@ -309,7 +309,7 @@ func (f *Factory) fallbackProvider(d model.Domain) providers.Provider {
 }
 
 func (f *Factory) completeTurnWithFallback(c model.Case, d model.Domain, req providers.Request) (providers.Response, error) {
-	resp, err := f.completeTurn(d, req)
+	resp, err := f.completeTurnCase(c.ID, d, req)
 	if !IsModelRefusal(resp, err) {
 		return resp, err
 	}

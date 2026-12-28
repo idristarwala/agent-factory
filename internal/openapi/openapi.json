@@ -1,0 +1,202 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Agent Factory API",
+    "version": "1.0.0",
+    "description": "HTTP API for Agent Factory. Every /api route is also available under /api/v1. Authenticate with a bearer token or session cookie except for the public health, metrics, OpenAPI, login, and webhook routes."
+  },
+  "servers": [{ "url": "/" }],
+  "paths": {
+    "/healthz": {
+      "get": { "operationId": "healthz", "summary": "Liveness", "security": [], "responses": { "200": { "description": "Process is alive" } } }
+    },
+    "/readyz": {
+      "get": { "operationId": "readyz", "summary": "Deep readiness: database, schema version, MCP", "security": [], "responses": { "200": { "description": "Ready" }, "503": { "description": "Not ready" } } }
+    },
+    "/metrics": {
+      "get": { "operationId": "prometheusMetrics", "summary": "OpenMetrics/Prometheus scrape", "security": [], "responses": { "200": { "description": "Prometheus text exposition" } } }
+    },
+    "/api/v1/openapi.json": {
+      "get": { "operationId": "openapi", "summary": "OpenAPI 3.1 document", "security": [], "responses": { "200": { "description": "OpenAPI document" } } }
+    },
+    "/api/auth/login": {
+      "post": {
+        "operationId": "login",
+        "summary": "Exchange an API token for a session cookie",
+        "security": [],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginRequest" } } } },
+        "responses": { "200": { "description": "Authenticated principal" }, "401": { "description": "Unauthenticated" } }
+      }
+    },
+    "/api/auth/me": {
+      "get": { "operationId": "me", "summary": "Authenticated principal", "responses": { "200": { "description": "Principal" }, "401": { "description": "Unauthenticated" } } }
+    },
+    "/api/auth/logout": {
+      "post": { "operationId": "logout", "summary": "End the session", "responses": { "200": { "description": "Logged out" } } }
+    },
+    "/api/status": {
+      "get": { "operationId": "status", "summary": "Case counts, provider, token usage", "responses": { "200": { "description": "Status" } } }
+    },
+    "/api/metrics": {
+      "get": { "operationId": "jsonMetrics", "summary": "JSON metrics alias of /api/status", "responses": { "200": { "description": "Status payload" } } }
+    },
+    "/api/domains": {
+      "get": { "operationId": "listDomains", "summary": "List loaded domains", "responses": { "200": { "description": "Domains" } } }
+    },
+    "/api/domains/load": {
+      "post": {
+        "operationId": "loadDomain",
+        "summary": "Load a domain folder or inline definition",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoadDomainRequest" } } } },
+        "responses": { "200": { "description": "Loaded domain" } }
+      }
+    },
+    "/api/cases": {
+      "get": { "operationId": "listCases", "summary": "List cases", "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Offset" }], "responses": { "200": { "description": "Cases" } } },
+      "post": {
+        "operationId": "admitCase",
+        "summary": "Open a case",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdmitRequest" } } } },
+        "responses": { "200": { "description": "Case" } }
+      }
+    },
+    "/api/admit": {
+      "post": {
+        "operationId": "admit",
+        "summary": "Open a case",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdmitRequest" } } } },
+        "responses": { "200": { "description": "Case" } }
+      }
+    },
+    "/api/cases/{id}": {
+      "get": {
+        "operationId": "getCase",
+        "summary": "Get one case",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": { "200": { "description": "Case" } }
+      }
+    },
+    "/api/cases/{id}/turns": {
+      "post": {
+        "operationId": "appendTurn",
+        "summary": "Append a user turn and run the tool loop",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "message": { "type": "string" }, "content": { "type": "string" } } } } } },
+        "responses": { "200": { "description": "Turn result" } }
+      }
+    },
+    "/api/proposals": {
+      "get": { "operationId": "listProposals", "summary": "List proposals", "parameters": [{ "name": "status", "in": "query", "schema": { "type": "string" } }], "responses": { "200": { "description": "Proposals" } } }
+    },
+    "/api/propose": {
+      "post": { "operationId": "propose", "summary": "Propose an answer", "responses": { "200": { "description": "Proposal" } } }
+    },
+    "/api/check": {
+      "post": { "operationId": "check", "summary": "Run exact checks", "responses": { "200": { "description": "Check results" } } }
+    },
+    "/api/decide": {
+      "post": {
+        "operationId": "decide",
+        "summary": "Accept or reject a proposal",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DecideRequest" } } } },
+        "responses": { "200": { "description": "Decision" } }
+      }
+    },
+    "/api/lessons": {
+      "get": { "operationId": "listLessons", "summary": "List lessons", "responses": { "200": { "description": "Lessons" } } }
+    },
+    "/api/lessons/activate": {
+      "post": { "operationId": "activateLesson", "summary": "Activate a lesson after replay assessment", "responses": { "200": { "description": "Lesson" }, "409": { "description": "Assessment missing or stale" } } }
+    },
+    "/api/observe": {
+      "post": { "operationId": "observe", "summary": "Record evidence observations", "responses": { "200": { "description": "Snapshot" } } }
+    },
+    "/api/preview": {
+      "post": { "operationId": "preview", "summary": "Preview an outside action", "responses": { "200": { "description": "Preview" } } }
+    },
+    "/api/authorize": {
+      "post": { "operationId": "authorize", "summary": "Authorize an outside action", "responses": { "200": { "description": "Authorization" } } }
+    },
+    "/api/execute": {
+      "post": { "operationId": "execute", "summary": "Execute an authorized action", "responses": { "200": { "description": "Receipt" } } }
+    },
+    "/api/settle": {
+      "post": { "operationId": "settle", "summary": "Settle an unknown receipt", "responses": { "200": { "description": "Receipt" } } }
+    },
+    "/api/addons": {
+      "get": { "operationId": "listAddons", "summary": "List installed add-ons", "responses": { "200": { "description": "Add-ons" } } },
+      "post": { "operationId": "installAddon", "summary": "Install a signed or local add-on", "responses": { "200": { "description": "Installed add-on" } } }
+    },
+    "/api/domains/{id}/triggers/webhook/{trigger_id}": {
+      "post": {
+        "operationId": "ingestWebhook",
+        "summary": "Signed webhook ingestion",
+        "security": [],
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "name": "trigger_id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Trigger run" } }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer" },
+      "cookieAuth": { "type": "apiKey", "in": "cookie", "name": "agent_factory_session" }
+    },
+    "parameters": {
+      "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+      "Limit": { "name": "limit", "in": "query", "schema": { "type": "integer" } },
+      "Offset": { "name": "offset", "in": "query", "schema": { "type": "integer" } }
+    },
+    "schemas": {
+      "LoginRequest": { "type": "object", "required": ["token"], "properties": { "token": { "type": "string" } } },
+      "LoadDomainRequest": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string" },
+          "domain": { "type": "object" },
+          "people": { "type": "array", "items": { "$ref": "#/components/schemas/Person" } }
+        }
+      },
+      "Person": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "authorities": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "AdmitRequest": {
+        "type": "object",
+        "required": ["domain_id", "item_id"],
+        "properties": {
+          "domain_id": { "type": "string" },
+          "item_id": { "type": "string" },
+          "auto_advance": { "type": "boolean" },
+          "input": { "type": "object" },
+          "metadata": { "type": "object" },
+          "evidence": { "type": "array", "items": { "$ref": "#/components/schemas/Evidence" } }
+        }
+      },
+      "Evidence": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "status": { "type": "string", "enum": ["present", "absent", "unknown", "failed"] },
+          "value": {},
+          "source": { "type": "string" }
+        }
+      },
+      "DecideRequest": {
+        "type": "object",
+        "required": ["proposal_id", "verdict"],
+        "properties": {
+          "proposal_id": { "type": "string" },
+          "verdict": { "type": "string", "enum": ["accept", "reject"] },
+          "pin": { "type": "boolean" }
+        }
+      },
+      "Error": { "type": "object", "properties": { "error": { "type": "string" } } }
+    }
+  },
+  "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }]
+}

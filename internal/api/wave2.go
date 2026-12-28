@@ -251,7 +251,7 @@ func (s *Server) ingestWebhook(w http.ResponseWriter, r *http.Request, domainID,
 	if sig == "" {
 		sig = r.Header.Get(auth.HubSignatureHeader)
 	}
-	run, err := s.Factory.IngestWebhook(domainID, triggerID, sig, r.Header.Get(auth.TimestampHeader), r.Header.Get("Idempotency-Key"), body)
+	run, err := s.Factory.IngestWebhookContext(r.Context(), domainID, triggerID, sig, r.Header.Get(auth.TimestampHeader), r.Header.Get("Idempotency-Key"), body)
 	writeResult(w, run, err)
 }
 

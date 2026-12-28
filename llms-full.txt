@@ -44,6 +44,7 @@ v0.12.0 Wave B adds post-activation drift tracking per lesson and standing permi
 v0.12.0 Wave C adds field-weighted precedent memory, a Claude-compatible virtual `/memories` tool, and memory hygiene.
 v0.13.0 Wave A adds human review claiming, ExpertTimeLimit SLAs, clerk-to-expert-to-owner escalation, inter-reviewer calibration, named scoped tokens, standing-permission admin, optional OIDC/SSO, and cryptographic two-session authorize/cosign quorum.
 v0.13.0 Wave B adds ElectricSQL Durable Streams for resumable event and case tails, deferred tool pause/resume with per-turn StepPersistence, and a URL-routed operator workbench with live offsets and keyboard triage.
+v1.0.0 Wave C adds structured slog, Prometheus `/metrics`, OpenTelemetry traces, deep `/readyz`, OpenAPI 3.1, typed Go/TypeScript/Python SDKs, `agent-factory domain test`, and Ed25519/cosign supply-chain verification.
 Schema version 12 stores identity tokens, reviewer leases, OIDC state, force-override quorum rows, durable streams, deferred tool requests, and step checkpoints, plus `case_board_messages`, memory tables, fixed-width UTC timestamps, and persisted governance metadata. `serve` shuts down cleanly on SIGINT/SIGTERM. List routes apply SQL filters, labeled eval uses a scratch database, and stored JSON is RFC 8785 canonical.
 
 ## Providers

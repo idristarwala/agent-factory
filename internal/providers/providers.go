@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
@@ -373,6 +374,10 @@ func (p *httpProvider) Name() string { return p.name }
 func (p *httpProvider) Model() string { return p.model }
 
 func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, error) {
+	ctx, span := obs.Start(ctx, "llm.complete")
+	span.Set("llm.provider", p.kind)
+	span.Set("llm.model", p.model)
+	defer span.End()
 	prompt := buildPrompt(req)
 	useJSON := p.jsonObject && len(req.Tools) == 0
 	resp, err := p.completeOnce(ctx, req, prompt, useJSON)
@@ -447,12 +452,14 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 		for k, v := range headers {
 			httpReq.Header.Set(k, v)
 		}
+		obs.InjectRequest(httpReq)
 		resp, err := p.client.Do(httpReq)
 		if err != nil {
 			kind := ErrProvider
 			if os.IsTimeout(err) || strings.Contains(err.Error(), "deadline") || ctx.Err() != nil {
 				kind = ErrTimeout
 			}
+			obs.IncProviderError(p.kind)
 			lastErr = &ProviderError{Kind: kind, Message: p.sanitize(err.Error())}
 			if ctx.Err() != nil || attempt == attempts-1 {
 				return Response{}, lastErr
@@ -476,6 +483,11 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			return Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: extractUsage(raw), ToolCalls: toolCalls, FinishReason: finish}, nil
 		}
 		lastErr = p.statusError(resp.StatusCode, raw)
+		if resp.StatusCode == 429 {
+			obs.IncProvider429(p.kind)
+		} else {
+			obs.IncProviderError(p.kind)
+		}
 		if jsonObject && resp.StatusCode == 400 && looksLikeResponseFormatReject(raw) {
 			return Response{}, lastErr
 		}

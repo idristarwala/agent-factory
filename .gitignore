@@ -8,6 +8,9 @@ eval-data/
 eval-results/
 web/node_modules/
 web/dist/
+sdk/ts/node_modules/
+sdk/ts/dist/
+sdk/python/**/__pycache__/
 # Built UI assets are copied here before go:embed. Keep them out of git;
 # Makefile and CI copy web/dist before a release build.
 .env
