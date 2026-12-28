@@ -2,4 +2,4 @@
 
 Follow the canonical instructions in `AGENTS.md`. That file is the source of truth for repo map, commands, invariants, contribution rules, OpenAI-compatible provider setup, and per-role model routing.
 
-Domain packs may declare `extends` to inherit a local or pinned git base. Inspect the merged result with `agent-factory domain resolve <dir>`. Build with `make build`. Current tree features are documented through v0.10.0 in `README.md` and `AGENTS.md`, including Wave 4 storage, eval, and UI scaling. Provider defaults, truncation retry, 429 mapping, and citation repair are documented in `AGENTS.md`.
+Domain packs may declare `extends` to inherit a local or pinned git base. Inspect the merged result with `agent-factory domain resolve <dir>`. Build with `make build`. Current tree features are documented through v0.11.0 Wave A in `README.md` and `AGENTS.md`, including the case board, adversarial verifier, disjoint specialist scopes, and mid-case escalation. Provider defaults, truncation retry, 429 mapping, and citation repair are documented in `AGENTS.md`.

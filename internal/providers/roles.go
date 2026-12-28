@@ -7,17 +7,19 @@ import (
 )
 
 const (
-	RoleWorker  = "worker"
-	RoleSteward = "steward"
-	RoleJudge   = "judge"
+	RoleWorker   = "worker"
+	RoleSteward  = "steward"
+	RoleJudge    = "judge"
+	RoleVerifier = "verifier"
 )
 
 // RoleSet holds the default provider and optional per-role overrides.
 type RoleSet struct {
-	Default Provider
-	Worker  Provider
-	Steward Provider
-	Judge   Provider
+	Default  Provider
+	Worker   Provider
+	Steward  Provider
+	Judge    Provider
+	Verifier Provider
 }
 
 func (r RoleSet) For(role string) Provider {
@@ -34,6 +36,10 @@ func (r RoleSet) For(role string) Provider {
 		if r.Judge != nil {
 			return r.Judge
 		}
+	case RoleVerifier:
+		if r.Verifier != nil {
+			return r.Verifier
+		}
 	}
 	if r.Default != nil {
 		return r.Default
@@ -46,11 +52,23 @@ func BindRoles(base Provider) RoleSet {
 		base = SelectFromEnv()
 	}
 	return RoleSet{
-		Default: base,
-		Worker:  selectRole(RoleWorker, base),
-		Steward: selectRole(RoleSteward, base),
-		Judge:   selectRole(RoleJudge, base),
+		Default:  base,
+		Worker:   selectRole(RoleWorker, base),
+		Steward:  selectRole(RoleSteward, base),
+		Judge:    selectRole(RoleJudge, base),
+		Verifier: selectRole(RoleVerifier, base),
 	}
+}
+
+// SelectNamed builds a provider for an explicit kind and model.
+func SelectNamed(kind, model, baseURL, apiKey, role string) Provider {
+	if kind == "" && model == "" {
+		return nil
+	}
+	if kind == "" {
+		kind = "openai-compatible"
+	}
+	return buildNamed(kind, model, baseURL, apiKey, role)
 }
 
 func selectRole(role string, fallback Provider) Provider {

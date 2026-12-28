@@ -27,25 +27,29 @@ import (
 )
 
 type Factory struct {
-	Store           *store.Store
-	Provider        providers.Provider
-	Roles           providers.RoleSet
-	Clock           clock.Clock
-	RNG             *mathrand.Rand
-	Sources         map[string]source.Source
-	Targets         map[string]target.Target
-	People          map[string]model.Person
-	Domains         map[string]LoadedDomain
-	Checker         map[string]map[string]int
-	Reviews         []map[string]any
-	Families        map[string]string
-	FinalIDs        map[string]bool
-	AssessUse       map[string]int
-	mcpMu           sync.Mutex
-	mcpSess         map[string]*mcpSession
-	SaveHook        func(kind, id string) error
-	mu              sync.RWMutex
-	EgressAllowlist []string
+	Store              *store.Store
+	Provider           providers.Provider
+	Roles              providers.RoleSet
+	Clock              clock.Clock
+	RNG                *mathrand.Rand
+	Sources            map[string]source.Source
+	Targets            map[string]target.Target
+	People             map[string]model.Person
+	Domains            map[string]LoadedDomain
+	Checker            map[string]map[string]int
+	Reviews            []map[string]any
+	Families           map[string]string
+	FinalIDs           map[string]bool
+	AssessUse          map[string]int
+	mcpMu              sync.Mutex
+	mcpSess            map[string]*mcpSession
+	SaveHook           func(kind, id string) error
+	mu                 sync.RWMutex
+	EgressAllowlist    []string
+	VerifierProvider   providers.Provider
+	EscalationProvider providers.Provider
+	boardMu            sync.Mutex
+	boardSubs          map[string][]chan model.CaseBoardMessage
 }
 
 // EgressPolicy is the SSRF policy for add-on HTTP, MCP HTTP, and image snapshots.
@@ -139,6 +143,9 @@ type DefineInput struct {
 	TeamMode                     string
 	Specialists                  []model.SpecialistTemplate
 	SpecialistPolicy             model.SpecialistPolicy
+	AdversarialVerifier          model.AdversarialVerifier
+	Escalation                   model.EscalationConfig
+	SwarmPolicy                  model.SwarmPolicy
 	DecisionMemory               model.DecisionMemoryConfig
 	Triggers                     []model.TriggerSpec
 	DownstreamDomains            []model.PipelineLink
@@ -164,7 +171,7 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		People: map[string]model.Person{}, Domains: map[string]LoadedDomain{},
 		Checker: map[string]map[string]int{}, Families: map[string]string{},
 		FinalIDs: map[string]bool{}, AssessUse: map[string]int{},
-		mcpSess: map[string]*mcpSession{},
+		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
 	}
 	f.loadGovernance()
 	if err := f.Recover(); err != nil {
@@ -562,6 +569,9 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	if requestedTeam != model.TeamSingle && requestedTeam != model.TeamSpecialists {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", "team_mode must be single or specialists")
 	}
+	if err := validateSpecialistOwnership(in.Specialists); err != nil {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", err.Error())
+	}
 	runtimeTeam := model.TeamSingle
 	var gate *model.BaselineGate
 	overrideReason, overriddenBy := "", ""
@@ -597,6 +607,8 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		ToolTimeoutSeconds: in.ToolTimeoutSeconds, DomainDir: in.DomainDir,
 		ExecutionMode: executionMode, TeamMode: runtimeTeam, RequestedTeamMode: requestedTeam,
 		Specialists: append([]model.SpecialistTemplate{}, in.Specialists...), SpecialistPolicy: normalizeSpecialistPolicy(in.SpecialistPolicy),
+		AdversarialVerifier: normalizeVerifier(in.AdversarialVerifier), Escalation: normalizeEscalation(in.Escalation),
+		SwarmPolicy:  normalizeSwarmPolicy(in.SwarmPolicy, in.SpecialistPolicy),
 		BaselineGate: gate, TeamOverrideReason: overrideReason, TeamOverriddenBy: overriddenBy,
 		DecisionMemory: in.DecisionMemory, Triggers: append([]model.TriggerSpec{}, in.Triggers...),
 		DownstreamDomains: append([]model.PipelineLink{}, in.DownstreamDomains...),
@@ -1095,6 +1107,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		MCP: loaded.MCP, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns, MaxTokens: loaded.MaxTokens, MCPReadOnly: loaded.MCPReadOnly,
 		MutatingTools: loaded.MutatingTools, ReadOnlyTools: loaded.ReadOnlyTools, ToolTimeoutSeconds: loaded.ToolTimeoutSeconds, DomainDir: loaded.Dir,
 		ExecutionMode: loaded.ExecutionMode, TeamMode: loaded.TeamMode, Specialists: loaded.Specialists, SpecialistPolicy: loaded.SpecialistPolicy,
+		AdversarialVerifier: loaded.AdversarialVerifier, Escalation: loaded.Escalation, SwarmPolicy: loaded.SwarmPolicy,
 		DecisionMemory: loaded.DecisionMemory, Triggers: loaded.Triggers,
 		DownstreamDomains: loaded.DownstreamDomains, PipelineLinks: loaded.PipelineLinks,
 		Extends: loaded.Extends, Provenance: provenanceFrom(loaded),

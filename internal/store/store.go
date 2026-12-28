@@ -122,6 +122,7 @@ func (s *Store) migrate() error {
 	stmts = append(stmts, schemaV6SQL()...)
 	stmts = append(stmts, schemaV7SQL()...)
 	stmts = append(stmts, schemaV8SQL()...)
+	stmts = append(stmts, schemaV9SQL()...)
 	for _, stmt := range stmts {
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(stmt)
@@ -134,13 +135,13 @@ func (s *Store) migrate() error {
 		return fmt.Errorf("migrate timestamps: %w", err)
 	}
 	if err := s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "8")
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "9")
 		return err
 	}); err != nil {
 		return err
 	}
 	now := clock.Format(time.Now().UTC())
-	for _, version := range []int{4, 5, 6, 7, 8} {
+	for _, version := range []int{4, 5, 6, 7, 8, 9} {
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), version, now)
 			return err
@@ -149,6 +150,28 @@ func (s *Store) migrate() error {
 		}
 	}
 	return nil
+}
+
+// MigrateDownV9 drops the v0.11.0 case board table.
+func (s *Store) MigrateDownV9() error {
+	for _, stmt := range schemaV9DownSQL() {
+		if err := s.retryBusy(func() error {
+			_, err := s.db.Exec(stmt)
+			return err
+		}); err != nil {
+			return fmt.Errorf("migrate down: %w\n%s", err, stmt)
+		}
+	}
+	if err := s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`DELETE FROM schema_migrations WHERE version = ?`), 9)
+		return err
+	}); err != nil {
+		return err
+	}
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "8")
+		return err
+	})
 }
 
 // MigrateDownV8 drops Wave 3 governance state. Timestamp normalization is not reversed.

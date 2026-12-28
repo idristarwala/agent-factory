@@ -2,7 +2,7 @@
 
 ## State
 
-The Python implementation has been replaced by the Go core, declarative domains, MCP bridge, and embedded TypeScript UI. `main` includes v0.10.0: composable domain-pack `extends`, plus the earlier image-evidence, lineage, add-on, practice-mode, and review-governance work.
+The Python implementation has been replaced by the Go core, declarative domains, MCP bridge, and embedded TypeScript UI. `main` includes v0.11.0 Wave A swarm coordination: case board, adversarial verifier, disjoint specialist scopes, and mid-case escalation, plus v0.10.0 `extends` and the earlier image-evidence, lineage, add-on, practice-mode, and review-governance work.
 
 Architecture diagrams, request flows, the storage ER model, and state machines are in [ARCHITECTURE.md](ARCHITECTURE.md). Builder rationale is in [DESIGN.md](../DESIGN.md).
 
@@ -72,7 +72,7 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - Linked domains spawn at most one downstream case per pipeline edge and expose `GET /api/cases/{id}/lineage`.
 - Versioned add-ons package declarative checks and safe HTTP tools. Install, review, pin, and remove them without changing the core engine.
 - Domain packs may `extends` a local folder or a pinned `git+https://` base. `agent-factory domain resolve` prints the merged pack and provenance. Content hashes use slash-separated paths and skip `extends.lock.json`.
-- Schema version 8 normalizes stored timestamps to fixed-width UTC. `serve` handles SIGINT/SIGTERM with HTTP shutdown, scheduler wait, worker-pool stop, and factory close.
+- Schema version 9 stores the append-only case board and normalizes stored timestamps to fixed-width UTC. `serve` handles SIGINT/SIGTERM with HTTP shutdown, scheduler wait, worker-pool stop, and factory close.
 - List routes accept SQL `status`/`domain_id` filters. The operator UI pages pending proposals, answers clarification questions, and settles lesson conflicts.
 - Labeled evaluation runs in a scratch SQLite database and writes only the scorecard to the live store.
 

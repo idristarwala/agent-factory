@@ -248,6 +248,34 @@ specialists:
 
 Specialist-team mode stays gated by a replay against the single-agent baseline unless an owner override is recorded. Caps stop spawning cleanly and write a `budget_exhausted` event. Keep field names and specialist prompts in the domain folder.
 
+v0.11.0 Wave A swarm fields:
+
+```yaml
+swarm_policy:
+  max_board_rounds: 16
+  max_case_tokens: 16000
+adversarial_verifier:
+  enabled: true
+  provider: anthropic
+  model: claude-3-5-haiku-latest
+  max_verifier_rounds: 2
+  risk_tiers: [high]
+  confidence_threshold: 0.6
+escalation:
+  enabled: true
+  target_model: grok-2-latest
+  max_escalations: 1
+  triggers: [conflicting_evidence, repeated_tool_errors, low_confidence, verifier_rejection]
+specialists:
+  - id: matcher
+    role: matcher
+    owns: [group_id]
+    must_not_touch: [policy_flag]
+    done_criteria: [group_id is set]
+```
+
+Idle specialists park until `@mentioned` or handed off. The operator UI Case Board, Roster, and Graph tabs read `GET /api/cases/{id}/board`.
+
 ## Custom exact checks
 
 Keep the built-in `format`, `allowed`, and `citations` checks, and add deterministic checks in the same `checks` list:

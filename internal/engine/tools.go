@@ -272,6 +272,12 @@ func (f *Factory) CaseView(caseID string) (map[string]any, error) {
 		if lineage, linErr := f.CaseLineage(caseID); linErr == nil {
 			raw["lineage"] = lineage
 		}
+		if board, boardErr := f.CaseBoardView(caseID); boardErr == nil {
+			raw["board"] = board.Messages
+			raw["roster"] = board.Roster
+			raw["trajectory"] = board.Trajectory
+			raw["swarm"] = board.State
+		}
 	}
 	return raw, nil
 }
@@ -370,7 +376,14 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 		messages = append(messages, assistant)
 		for _, call := range resp.ToolCalls {
 			steps++
-			trace := f.executeToolCall(c, d, tools, call, turnIndex, applicable)
+			var trace model.ToolTrace
+			if reused, ok := preservedTrace(c, call.Function.Name, parseToolArgs(call.Function.Arguments)); ok {
+				trace = reused
+				trace.Turn = turnIndex
+				trace.ToolCallID = call.ID
+			} else {
+				trace = f.executeToolCall(c, d, tools, call, turnIndex, applicable)
+			}
 			traces = append(traces, trace)
 			messages = append(messages, model.ChatMessage{
 				Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(trace.Result),

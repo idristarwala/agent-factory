@@ -1,10 +1,13 @@
 package api
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/confine"
+	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
@@ -16,6 +19,77 @@ func (s *Server) caseLineage(w http.ResponseWriter, r *http.Request, caseID stri
 	}
 	view, err := s.Factory.CaseLineage(caseID)
 	writeResult(w, view, err)
+}
+
+func (s *Server) caseBoard(w http.ResponseWriter, r *http.Request, caseID string) {
+	switch r.Method {
+	case http.MethodGet:
+		view, err := s.Factory.CaseBoardView(caseID)
+		writeResult(w, view, err)
+	case http.MethodPost:
+		var in struct {
+			Kind         string   `json:"kind"`
+			Body         string   `json:"body"`
+			Message      string   `json:"message"`
+			Mentions     []string `json:"mentions"`
+			EvidenceRefs []string `json:"evidence_refs"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		body := in.Body
+		if body == "" {
+			body = in.Message
+		}
+		msg, err := s.Factory.PostBoardMessage(caseID, engine.BoardPostInput{
+			ActorID: actor(r).ID, AuthorRole: "operator", Kind: in.Kind, Body: body,
+			Mentions: in.Mentions, EvidenceRefs: in.EvidenceRefs,
+		})
+		writeResult(w, msg, err)
+	default:
+		writeMethod(w, "GET or POST /api/cases/{id}/board")
+	}
+}
+
+func (s *Server) caseBoardStream(w http.ResponseWriter, r *http.Request, caseID string) {
+	if r.Method != http.MethodGet {
+		writeMethod(w, "GET /api/cases/{id}/board/stream")
+		return
+	}
+	if _, err := s.Factory.CaseBoardView(caseID); err != nil {
+		writeErr(w, err)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "streaming is not supported"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	view, _ := s.Factory.CaseBoardView(caseID)
+	for _, msg := range view.Messages {
+		raw, _ := json.Marshal(msg)
+		fmt.Fprintf(w, "event: board\ndata: %s\n\n", raw)
+	}
+	flusher.Flush()
+	ch, cancel := s.Factory.SubscribeBoard(caseID)
+	defer cancel()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case msg, ok := <-ch:
+			if !ok {
+				return
+			}
+			raw, _ := json.Marshal(msg)
+			fmt.Fprintf(w, "event: board\ndata: %s\n\n", raw)
+			flusher.Flush()
+		}
+	}
 }
 
 func (s *Server) addons(w http.ResponseWriter, r *http.Request) {

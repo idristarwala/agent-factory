@@ -12,7 +12,7 @@
 - [docs/RELEASING.md](docs/RELEASING.md): tag release with -ldflags
 - Providers: `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL`, `AGENT_FACTORY_MAX_TOKENS` (default 8192; 16384 for reasoning models), `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`. Truncated completions retry once with a higher token budget. Provider 429s honor `Retry-After` and map to HTTP 429. Invalid evidence citations get one repair retry.
 - Build: `make build` (or `cd web && npm ci && npm run typecheck && npm run build`, copy to `internal/webui/dist`, then `CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory`). CI checks that `internal/webui/dist` matches `web/dist`.
-- Current docs: v0.10.0, including `extends` inheritance, schema version 8, fixed-width UTC timestamps, SQL list filters, and sandboxed labeled eval
+- Current docs: v0.11.0 Wave A, including `extends` inheritance, schema version 9, the case board, adversarial verifier, disjoint specialist scopes, and mid-case escalation
 - Load a domain: `./agent-factory load-domain examples/product-grouping`
 - Serve without workers: `./agent-factory serve --no-workers` or `AGENT_FACTORY_WORKERS=0`
 - Answer a clarification: `GET /api/questions`, `POST /api/questions/{id}/answer`, or `agent-factory answer-question <id>`
@@ -22,6 +22,8 @@
 - Action targets: `serve --targets-config`, `--http-target name=url`, or `pkg/factory.RegisterTarget`. Missing targets refuse Execute without consuming approval.
 - Practice mode: `execution_mode: practice` or `agent-factory set-mode --mode practice`. Shadow records keep the exact unsent payload.
 - Specialist teams: `team_mode: specialists` plus `specialist_policy` caps. Promote only after `baseline-gate` or an owner override.
+- Case board: `GET/POST /api/cases/{id}/board` and SSE `GET /api/cases/{id}/board/stream`. Idle specialists park until `@mentioned`.
+- Adversarial verifier: optional `adversarial_verifier` between Propose and Decide. Escalation: optional `escalation.target_model` after friction.
 - Bulk review: preview every change with `POST /api/approvals/bulk-preview`, then `POST /api/approvals/bulk-decide`.
 - Pins: `POST /api/decide` with `pin: true`, or `GET/POST /api/pins`. Release with `DELETE /api/pins/{id}`.
 - Proposal sets: `POST /api/proposal-sets` and atomic `POST /api/proposal-sets/{id}/decide`.

@@ -176,12 +176,39 @@ func (f *Factory) proposeWithSpecialistsCall(c model.Case, d model.Domain, req p
 		ID: ids.New("spc"), CaseID: c.ID, DomainID: d.ID, CreatedAt: f.Clock.NowISO(), Runs: []model.SpecialistRun{},
 	}
 	planned := f.planSpecialists(c, d, req, facts, lessons, budget, call)
+	if err := validateSpecialistOwnership(planned); err != nil {
+		return providers.Response{}, f.refuse("Propose", err.Error())
+	}
+	f.beginSwarmCase(c, d, mergeSpecialists(d.Specialists, planned), call.DryRun)
 	var outputs []model.SpecialistRun
 	for _, spec := range planned {
 		if !budget.canSpawn() {
 			break
 		}
+		if !call.DryRun {
+			mention := "@" + first(spec.ID, spec.Role)
+			if _, err := f.appendBoard(c, d, "coordinator", "coordinator", model.BoardKindHandoff, "handoff "+mention+" scoped brief", []string{first(spec.ID, spec.Role)}, nil, model.TokenUsage{}, false); err != nil {
+				budget.exhausted = true
+				budget.reason = first(budget.reason, "max_board_rounds")
+				break
+			}
+			_, _ = f.wakeSpecialist(c, spec, false)
+		}
 		run := f.runSpecialist(c, d, req, facts, lessons, spec, policy, budget, call)
+		if err := f.validateSpecialistContribution(c, d, spec, run, call.DryRun); err != nil {
+			run.Status = "failed"
+			run.Detail = err.Error()
+			trace.Runs = append(trace.Runs, run)
+			if !call.DryRun {
+				_ = f.saveSpecialistTrace(c, trace)
+			}
+			return providers.Response{}, err
+		}
+		if !call.DryRun {
+			_, _ = f.appendBoard(c, d, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindFinding, fmt.Sprintf("%s finding: %v", first(spec.Role, spec.ID), run.Answer), nil, nil, run.Usage, false)
+			_ = f.parkSpecialist(c, d, spec, false)
+			f.recordRosterUsage(c, spec, run.Usage, "idle", "parked", false)
+		}
 		trace.Runs = append(trace.Runs, run)
 		outputs = append(outputs, run)
 		budget.spawned++
@@ -361,7 +388,11 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 	scoped := filterSpecialistTools(tools, spec.Tools)
 	specialistReq := req
 	specialistReq.Purpose = "specialist"
-	specialistReq.Instructions = redact.Text(req.Instructions + "\nYou are specialist " + run.Role + ". " + spec.Prompt + " Use only the tools you are given. Return JSON with keys answer, reasons, doubt, cited_evidence.")
+	boardCtx := f.boardContextFor(c, spec)
+	specialistReq.Instructions = redact.Text(req.Instructions + "\n" + scopedBrief(spec))
+	if boardCtx != "" {
+		specialistReq.Instructions += "\nRelevant case board:\n" + boardCtx
+	}
 	specialistReq.Tools = toolDefs(scoped)
 	var usage model.TokenUsage
 	turns := 0
@@ -452,6 +483,21 @@ func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req provid
 		if run.Answer != nil && run.Status == "completed" {
 			usable = append(usable, run)
 		}
+	}
+	if merged, mergeErr := mergeOwnedAnswers(usable, d.Specialists); mergeErr != nil {
+		_, _ = f.appendBoard(c, d, "coordinator", "coordinator", model.BoardKindChallenge, "ownership conflict: "+mergeErr.Error(), nil, nil, model.TokenUsage{}, call.DryRun)
+		return nil, providers.Usage{}, f.refuse("Propose", "ownership conflict: "+mergeErr.Error())
+	} else if merged != nil {
+		budget.addUsage(providers.Usage{TotalTokens: 4}, 0)
+		parsed := map[string]any{"answer": unwrapOwnedAnswer(merged, domainHasFields(d)), "reasons": []any{"disjoint specialist merge"}, "doubt": 0.2, "cited_evidence": []any{}}
+		if domainHasFields(d) {
+			fields := []any{}
+			for name, value := range merged {
+				fields = append(fields, map[string]any{"name": name, "value": value, "reason": "owned specialist field", "cited_evidence": []any{}})
+			}
+			parsed["fields"] = fields
+		}
+		return parsed, providers.Usage{TotalTokens: 4}, nil
 	}
 	if len(usable) == 0 {
 		return nil, providers.Usage{}, nil

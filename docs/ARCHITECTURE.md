@@ -116,9 +116,9 @@ The engine exposes these operations. HTTP names match the CLI/API surface where 
 | Diagnose gaps | `Diagnose` | engine only |
 | Recover | `Recover` | runs on `engine.Open` |
 
-Public routes: `GET /healthz`, static UI assets, `POST /api/auth/login`, and webhook ingest at `POST /api/domains/{id}/triggers/webhook/{trigger_id}`. Every other `/api` route requires a bearer token or session cookie. Read routes include `/api/status`, `/api/metrics`, `/api/cases`, `/api/cases/{id}`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`, `/api/domains`, `/api/shadow`, `/api/specialists`, `/api/pins`, `/api/proposal-sets`, `/api/approvals/groups`, and `/api/auth/me`. Every `/api/...` route is also available under `/api/v1/`. `POST /api/cases` admits a case and may attach inline evidence in the same transaction. `POST /api/cases/{id}/turns` appends a user message and runs the MCP tool loop. The HTTP API refuses a stdio MCP `command` unless it is listed in `AGENT_FACTORY_MCP_COMMAND_ALLOWLIST`. Propose and turn loops call only operator-marked `read_only` tools. `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` leaves advancement to the API. Grouped route tables live in [README.md](../README.md).
+Public routes: `GET /healthz`, static UI assets, `POST /api/auth/login`, and webhook ingest at `POST /api/domains/{id}/triggers/webhook/{trigger_id}`. Every other `/api` route requires a bearer token or session cookie. Read routes include `/api/status`, `/api/metrics`, `/api/cases`, `/api/cases/{id}`, `/api/cases/{id}/board`, `/api/cases/{id}/roster`, `/api/cases/{id}/trajectory`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`, `/api/domains`, `/api/shadow`, `/api/specialists`, `/api/pins`, `/api/proposal-sets`, `/api/approvals/groups`, and `/api/auth/me`. Every `/api/...` route is also available under `/api/v1/`. `POST /api/cases` admits a case and may attach inline evidence in the same transaction. `POST /api/cases/{id}/turns` appends a user message and runs the MCP tool loop. The HTTP API refuses a stdio MCP `command` unless it is listed in `AGENT_FACTORY_MCP_COMMAND_ALLOWLIST`. Propose and turn loops call only operator-marked `read_only` tools. `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` leaves advancement to the API. Grouped route tables live in [README.md](../README.md).
 
-A domain `execution_mode` of `practice` or `shadow` keeps the same proposal and approval path, then records the payload that would have been sent. Specialist-team Propose is used only after the single-agent baseline gate passes or an owner override is stored.
+A domain `execution_mode` of `practice` or `shadow` keeps the same proposal and approval path, then records the payload that would have been sent. Specialist-team Propose is used only after the single-agent baseline gate passes or an owner override is stored. Multi-specialist cases write an append-only Case Board. An optional adversarial verifier runs after Propose and before Decide.
 
 ## Evidence states
 
@@ -319,12 +319,13 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `addons` | `id` | Installed versioned add-on packages |
 | `addon_pins` | `id` | Domain pins of `name@version` add-ons |
 | `governance_state` | `key` | Persisted lesson families, final case ids, and assessment-use counts |
+| `case_board_messages` | `id` | Append-only case board rows with monotonic `seq` per case |
 
 ### Logical `records.kind` values
 
-`domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`, `shadow_record`, `specialist_trace`, `baseline_gate`, `proposal_set`.
+`domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`, `shadow_record`, `specialist_trace`, `baseline_gate`, `proposal_set`, `swarm_state`.
 
-Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `ImageEvidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`, `DecisionPin`, `ProposalSet`, `BulkPreview`, `PipelineLink`, `LineageEdge`, `AddonPackage`, `InstalledAddon`, `AddonPin`.
+Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `ImageEvidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`, `DecisionPin`, `ProposalSet`, `BulkPreview`, `PipelineLink`, `LineageEdge`, `AddonPackage`, `InstalledAddon`, `AddonPin`, `CaseBoardMessage`, `SwarmState`.
 
 ## Diagram 4 — Storage entity-relationship diagram
 
@@ -463,6 +464,12 @@ erDiagram
   governance_state {
     TEXT key PK
     TEXT value
+  }
+  case_board_messages {
+    TEXT id PK
+    TEXT case_id
+    INTEGER seq
+    TEXT kind
   }
 
   budget ||--o{ reservations : holds

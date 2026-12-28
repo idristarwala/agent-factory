@@ -7,7 +7,7 @@ make test
 go test -race ./internal/engine -count=1
 ```
 
-These properties still apply on the v0.10.0 tree, including domains that use `extends`.
+These properties still apply on the v0.11.0 Wave A tree, including domains that use `extends`, specialist teams, and the case board.
 
 | Test | Property | Paper |
 | --- | --- | --- |
