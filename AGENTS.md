@@ -6,6 +6,8 @@ Canonical instructions for humans and coding agents. Other instruction files poi
 
 Agent Factory learns from plain-language corrections while people keep control of real changes. The core is a Go binary. Domains are declarative folders. The operator UI is TypeScript embedded in the binary.
 
+Architecture diagrams, request flows, the storage ER model, and state machines are in `docs/ARCHITECTURE.md`. Builder decisions are in `DESIGN.md`.
+
 ## Repo map
 
 - `cmd/agent-factory` — CLI and process entry
@@ -58,6 +60,16 @@ The documented web command used by CI and the drift check is:
 npm ci && npm run typecheck && npm run build
 ```
 
+## HTTP surface agents should know
+
+- `POST /api/domains/load` loads a folder path or an inline domain definition.
+- `POST /api/observe` accepts registered source names or inline evidence. Status is `present`, `absent`, `unknown`, or `failed`.
+- Lesson lifecycle: `/api/lessons/confirm-understanding`, `/classify`, `/prepare-activation`, `/assess`, `/preview-activation`, `/activate`, `/pause`, `/withdraw`.
+- Outside actions: `/api/preview`, `/api/authorize`, `/api/execute`, `/api/settle`.
+- Explain: `GET /api/explain/{id}` reads the record.
+
+Lesson states in code: `captured`, `understood`, `under_assessment`, `on_trial`, `held`, `active`, `paused`, `closed`. Withdrawal sets `closed`.
+
 ## Invariants
 
 - Evidence states stay distinct: `present`, `absent`, `unknown`, `failed`. Never treat `unknown` or `failed` as `absent`.
@@ -75,3 +87,4 @@ npm ci && npm run typecheck && npm run build
 - Do not add a proprietary domain-pack API.
 - Add tests for refusal rules and for both storage backends when you change a strict boundary.
 - Run `python3 scripts/check_agent_docs.py` after editing instruction files.
+- Keep Mermaid diagrams in `docs/ARCHITECTURE.md` aligned with `internal/store/schema.go`, `internal/model/model.go`, and `internal/learning/learning.go`.

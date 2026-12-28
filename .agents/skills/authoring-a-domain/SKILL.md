@@ -16,4 +16,7 @@ Load it with the same loader used by the starter templates. See `docs/DOMAIN_AUT
 
 ```bash
 go test ./internal/domains
+./agent-factory load-domain examples/product-grouping
 ```
+
+`POST /api/observe` accepts inline evidence. Keep `present`, `absent`, `unknown`, and `failed` distinct.
