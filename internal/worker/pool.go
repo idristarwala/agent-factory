@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"strconv"
 	"sync"
@@ -69,10 +70,16 @@ func (p *Pool) loop(ctx context.Context, n int) {
 		default:
 		}
 		item, err := p.Factory.ClaimWork(id, leaseSeconds)
-		if err != nil || item == nil {
+		if err != nil {
+			slog.Error("claim work failed", "worker_id", id, "err", err)
 			time.Sleep(20 * time.Millisecond)
 			continue
 		}
+		if item == nil {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		jobCtx, cancelJob := context.WithCancel(ctx)
 		stopHB := make(chan struct{})
 		var hb sync.WaitGroup
 		hb.Add(1)
@@ -84,19 +91,32 @@ func (p *Pool) loop(ctx context.Context, n int) {
 				select {
 				case <-stopHB:
 					return
+				case <-jobCtx.Done():
+					return
 				case <-ticker.C:
-					_, _ = p.Factory.RenewLease(workID, token, leaseSeconds)
+					ok, err := p.Factory.RenewLease(workID, token, leaseSeconds)
+					if err != nil {
+						slog.Error("renew lease failed", "work_id", workID, "err", err)
+					}
+					if err != nil || !ok {
+						cancelJob()
+						return
+					}
 				}
 			}
 		}(item.ID, item.FencingToken)
-		_, err = p.Factory.AdvanceCase(item.CaseID)
+		_, err = p.Factory.AdvanceCaseFenced(item.CaseID, item.ID, item.FencingToken)
 		close(stopHB)
 		hb.Wait()
+		cancelJob()
 		if err != nil {
+			slog.Error("advance case failed", "case_id", item.CaseID, "work_id", item.ID, "err", err)
 			_ = p.Factory.FailWork(item.ID, item.FencingToken)
 			continue
 		}
-		_, _ = p.Factory.CompleteWork(item.ID, item.FencingToken, map[string]any{"case_id": item.CaseID})
+		if _, err := p.Factory.CompleteWork(item.ID, item.FencingToken, map[string]any{"case_id": item.CaseID}); err != nil {
+			slog.Error("complete work failed", "work_id", item.ID, "err", err)
+		}
 	}
 }
 

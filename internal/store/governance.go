@@ -183,6 +183,15 @@ func (s *Store) PutProposalSetMemberTx(tx *sql.Tx, setID, proposalID, caseID str
 	return err
 }
 
+func (s *Store) ReplaceProposalSetMemberTx(tx *sql.Tx, setID, oldProposalID, newProposalID, caseID string, position int) error {
+	if oldProposalID != "" && oldProposalID != newProposalID {
+		if _, err := tx.Exec(s.q(`DELETE FROM proposal_set_members WHERE set_id = ? AND proposal_id = ?`), setID, oldProposalID); err != nil {
+			return err
+		}
+	}
+	return s.PutProposalSetMemberTx(tx, setID, newProposalID, caseID, position)
+}
+
 func (s *Store) GetProposalSet(id string) (*model.ProposalSet, error) {
 	var set model.ProposalSet
 	var found bool

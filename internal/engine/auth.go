@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/auth"
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -77,7 +78,7 @@ func (f *Factory) CreateSession(actorID string) (string, error) {
 	}
 	sessionID := ids.New("ses")
 	now := f.Clock.Now()
-	expires := now.Add(sessionTTL).UTC().Format(time.RFC3339Nano)
+	expires := clock.Format(now.Add(sessionTTL).UTC())
 	cookie := auth.SignSession(secret, sessionID)
 	if err := f.Store.PutSession(sessionID, actorID, auth.HashToken(cookie), expires, f.Clock.NowISO()); err != nil {
 		return "", err
@@ -101,7 +102,7 @@ func (f *Factory) AuthenticateSession(cookie string) (model.Person, string, erro
 	if actorID == "" || tokenHash != auth.HashToken(cookie) {
 		return model.Person{}, "", errs.Refuse("unauthenticated")
 	}
-	if expiresAt != "" && f.Clock.NowISO() > expiresAt {
+	if expiresAt != "" && clock.After(f.Clock.NowISO(), expiresAt) {
 		_ = f.Store.DeleteSession(sessionID)
 		return model.Person{}, "", errs.Refuse("unauthenticated")
 	}

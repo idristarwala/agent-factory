@@ -9,6 +9,8 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
+const memorySimilarityCutoff = 0.25
+
 func memoryTopK(d model.Domain) int {
 	if d.DecisionMemory.TopK > 0 {
 		return d.DecisionMemory.TopK
@@ -44,6 +46,33 @@ func (f *Factory) retrieveDecisionMemory(c model.Case, d model.Domain, facts []m
 	if err != nil {
 		return []model.MemoryCitation{}, []string{}
 	}
+	decisions := map[string]model.Decision{}
+	if rows, err := f.Store.All("decision"); err == nil {
+		for _, raw := range rows {
+			dec, err := decode[model.Decision](raw)
+			if err == nil && dec.ID != "" {
+				decisions[dec.ID] = dec
+			}
+		}
+	}
+	snapshots := map[string]model.Snapshot{}
+	if rows, err := f.Store.All("snapshot"); err == nil {
+		for _, raw := range rows {
+			snap, err := decode[model.Snapshot](raw)
+			if err == nil && snap.ID != "" {
+				snapshots[snap.ID] = snap
+			}
+		}
+	}
+	evidence := map[string]model.Evidence{}
+	if rows, err := f.Store.All("evidence"); err == nil {
+		for _, raw := range rows {
+			ev, err := decode[model.Evidence](raw)
+			if err == nil && ev.ID != "" {
+				evidence[ev.ID] = ev
+			}
+		}
+	}
 	type scored struct {
 		cite  model.MemoryCitation
 		score float64
@@ -54,28 +83,28 @@ func (f *Factory) retrieveDecisionMemory(c model.Case, d model.Domain, facts []m
 		if err != nil || other.ID == c.ID || other.DecisionID == "" {
 			continue
 		}
-		decRaw, err := f.Store.Get("decision", other.DecisionID)
-		if err != nil || decRaw == nil {
+		dec, ok := decisions[other.DecisionID]
+		if !ok || dec.Reopened {
 			continue
 		}
-		dec, err := decode[model.Decision](decRaw)
-		if err != nil || dec.Reopened {
+		if dec.Verdict != "accept" && dec.Verdict != "reject" {
 			continue
 		}
-		otherFacts := []model.Evidence{}
-		if other.SnapshotID != "" {
-			otherFacts, _ = f.SnapshotFacts(other.SnapshotID)
-		}
+		otherFacts := factsFromSnapshot(other.SnapshotID, snapshots, evidence)
 		score := lexicalSimilarity(query, caseMemoryText(other, otherFacts))
-		if score <= 0 {
+		if score < memorySimilarityCutoff {
 			continue
+		}
+		label := "accepted"
+		if dec.Verdict == "reject" {
+			label = "rejected"
 		}
 		summary := decisionSummary(dec)
 		ranked = append(ranked, scored{
 			score: score,
 			cite: model.MemoryCitation{
 				CaseID: other.ID, DecisionID: dec.ID, Verdict: dec.Verdict,
-				DecisionSummary: summary, Similarity: score,
+				DecisionSummary: label + ": " + summary, Similarity: score,
 			},
 		})
 	}
@@ -98,27 +127,35 @@ func (f *Factory) retrieveDecisionMemory(c model.Case, d model.Domain, facts []m
 	return cites, snippets
 }
 
+func factsFromSnapshot(snapshotID string, snapshots map[string]model.Snapshot, evidence map[string]model.Evidence) []model.Evidence {
+	if snapshotID == "" {
+		return nil
+	}
+	snap, ok := snapshots[snapshotID]
+	if !ok {
+		return nil
+	}
+	out := make([]model.Evidence, 0, len(snap.EvidenceIDs))
+	for _, id := range snap.EvidenceIDs {
+		if ev, ok := evidence[id]; ok {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
 func caseMemoryText(c model.Case, facts []model.Evidence) string {
 	var b strings.Builder
-	b.WriteString(c.Kind)
-	b.WriteByte(' ')
-	b.WriteString(strings.Join(c.Members, " "))
-	b.WriteByte(' ')
 	b.WriteString(fmt.Sprint(c.Input))
-	b.WriteByte(' ')
-	b.WriteString(fmt.Sprint(c.Metadata))
 	for _, fact := range facts {
 		if fact.Sensitivity == model.SensitivitySecret {
 			continue
 		}
-		b.WriteByte(' ')
-		b.WriteString(fact.Name)
-		b.WriteByte(' ')
-		b.WriteString(string(fact.Status))
-		if fact.Status == model.EvidencePresent {
-			b.WriteByte(' ')
-			b.WriteString(fmt.Sprint(fact.Value))
+		if fact.Status != model.EvidencePresent {
+			continue
 		}
+		b.WriteByte(' ')
+		b.WriteString(fmt.Sprint(fact.Value))
 	}
 	return b.String()
 }
@@ -169,5 +206,25 @@ func tokenSet(text string) map[string]bool {
 		flush()
 	}
 	flush()
+	return out
+}
+
+func citedCaseIDsFromModel(parsed map[string]any, candidates []model.MemoryCitation) []string {
+	allowed := map[string]bool{}
+	for _, cite := range candidates {
+		allowed[cite.CaseID] = true
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, id := range stringSlice(parsed["cited_case_ids"]) {
+		if !allowed[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	if out == nil {
+		return []string{}
+	}
 	return out
 }

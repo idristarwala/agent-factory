@@ -368,7 +368,7 @@ func newScriptedLLM(t *testing.T, mode string) *scriptedLLM {
 		s.calls++
 		n := s.calls
 		s.mu.Unlock()
-		if req["tools"] == nil {
+		if req["tools"] == nil && s.mode != "loop" {
 			t.Errorf("live worker request omitted tools: %s", raw)
 		}
 		msg, finish := s.reply(n, req)

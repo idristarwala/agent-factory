@@ -30,6 +30,17 @@ func (f *Factory) replayHeldOut(lesson model.Lesson, opts AssessOptions) (map[st
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	cost := d.UnitCosts["propose"]
+	if cost == 0 {
+		cost = 1
+	}
+	reservation, err := f.ReserveBudget(d.ID, cost)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer func() {
+		_ = f.settleModelCall(d, "worker", reservation, cost, providers.Usage{}, false)
+	}()
 	cases, _ := f.Store.All("case")
 	for _, raw := range cases {
 		c, err := decode[model.Case](raw)
@@ -77,6 +88,7 @@ func (f *Factory) replayHeldOut(lesson model.Lesson, opts AssessOptions) (map[st
 		f.mu.Lock()
 		f.AssessUse[c.ID]++
 		f.mu.Unlock()
+		f.persistGovernance()
 	}
 	return baseline, candidate, replay, nil
 }
@@ -94,15 +106,15 @@ func (f *Factory) replayAnswer(c model.Case, d model.Domain, cfg model.Configura
 	for _, item := range applicable {
 		lessons = append(lessons, item.Statement)
 	}
-	snapshotDoc := map[string]any{"facts": factDocs(facts), "input": c.Input}
+	images := f.caseImages(c)
+	snapshotDoc := map[string]any{"facts": factDocs(facts), "input": c.Input, "images": images, "tool_traces": readOnlyToolTraces(c.ToolTraces)}
 	req := providers.Request{
 		Instructions: redact.Text(cfg.Instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
 		Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
-		AnswerFields: answerFieldDocs(d),
+		AnswerFields: answerFieldDocs(d), Images: providerImages(images),
 	}
 	resp, err := f.complete(d, req, facts, lessons)
-	_ = f.settleModelCall(d, "worker", "", 0, resp.Usage, err != nil || resp.Failed)
 	if err != nil {
 		return nil, err
 	}
@@ -127,10 +139,11 @@ func (f *Factory) replayAnswer(c model.Case, d model.Domain, cfg model.Configura
 
 func (f *Factory) applyLessonList(caseID string, facts []model.Evidence, answer any, lessons []model.Lesson) (any, []string) {
 	current := answer
-	var applied []string
 	live := f.liveWorker()
 	abstain := fmt.Sprint(answer) == "cannot_answer" && incompleteEvidence(facts)
-	for _, lesson := range lessons {
+	ordered := settleLessonOrder(lessons)
+	applied := make([]string, 0, len(ordered))
+	for _, lesson := range ordered {
 		if !f.lessonApplies(lesson, caseID, facts) {
 			continue
 		}
@@ -150,6 +163,69 @@ func (f *Factory) applyLessonList(caseID string, facts []model.Evidence, answer 
 		return "cannot_answer", applied
 	}
 	return current, applied
+}
+
+func readOnlyToolTraces(traces []model.ToolTrace) []model.ToolTrace {
+	out := make([]model.ToolTrace, 0, len(traces))
+	for _, trace := range traces {
+		if trace.IsError {
+			continue
+		}
+		out = append(out, trace)
+	}
+	return out
+}
+
+func settleLessonOrder(lessons []model.Lesson) []model.Lesson {
+	out := append([]model.Lesson{}, lessons...)
+	sortLessonsByID(out)
+	kept := make([]model.Lesson, 0, len(out))
+	skip := map[string]bool{}
+	for i := 0; i < len(out); i++ {
+		if skip[out[i].ID] {
+			continue
+		}
+		winner := out[i]
+		for j := i + 1; j < len(out); j++ {
+			if skip[out[j].ID] {
+				continue
+			}
+			if !learning.ScopesOverlap(winner.Scope, out[j].Scope) {
+				continue
+			}
+			if !learning.EffectsConflict(winner.Effect, out[j].Effect) && !learning.StatementsConflict(winner.Statement, out[j].Statement) {
+				continue
+			}
+			settled := learning.Settle(winner, out[j])
+			if ask, _ := settled["ask_people"].(bool); ask {
+				skip[winner.ID] = true
+				skip[out[j].ID] = true
+				winner = model.Lesson{}
+				break
+			}
+			id, _ := settled["winner"].(string)
+			if id == out[j].ID {
+				skip[winner.ID] = true
+				winner = out[j]
+			} else {
+				skip[out[j].ID] = true
+			}
+		}
+		if winner.ID != "" && !skip[winner.ID] {
+			kept = append(kept, winner)
+		}
+	}
+	return kept
+}
+
+func sortLessonsByID(lessons []model.Lesson) {
+	for i := 0; i < len(lessons); i++ {
+		for j := i + 1; j < len(lessons); j++ {
+			if lessons[j].ID < lessons[i].ID {
+				lessons[i], lessons[j] = lessons[j], lessons[i]
+			}
+		}
+	}
 }
 
 func (f *Factory) groundTruth(c model.Case, opts AssessOptions) (any, bool) {

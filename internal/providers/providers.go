@@ -175,6 +175,7 @@ func (o *Offline) Complete(_ context.Context, req Request) (Response, error) {
 		AllowedAnswers:  append([]string{}, req.AllowedAnswers...),
 		ConfigurationID: req.ConfigurationID,
 		Images:          append([]ImagePart{}, req.Images...),
+		DecisionMemory:  append([]string{}, req.DecisionMemory...),
 	}
 	o.mu.Lock()
 	o.Calls = append(o.Calls, safe)
@@ -209,6 +210,7 @@ func (o *Offline) Complete(_ context.Context, req Request) (Response, error) {
 		"doubt":           0.2,
 		"cited_evidence":  toAny(cited),
 		"lessons_applied": toAny(safe.Lessons),
+		"cited_case_ids":  citedCasesFromMemory(req.DecisionMemory),
 	}
 	if incomplete {
 		parsed = map[string]any{"answer": answer}
@@ -237,6 +239,26 @@ func hintAnswer(facts []any, allowed []string) string {
 		return allowed[0]
 	}
 	return "cannot_answer"
+}
+
+func citedCasesFromMemory(snippets []string) []any {
+	out := []any{}
+	seen := map[string]bool{}
+	for _, snippet := range snippets {
+		fields := strings.Fields(snippet)
+		for i := 0; i < len(fields)-1; i++ {
+			if fields[i] != "case" {
+				continue
+			}
+			id := strings.Trim(fields[i+1], ":,")
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 func redactLessons(in []string) []string {

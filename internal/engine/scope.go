@@ -3,11 +3,14 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 )
+
+func sortStrings(keys []string) { sort.Strings(keys) }
 
 type scopeLookup struct {
 	CaseID   string
@@ -151,23 +154,10 @@ func resolveField(field string, lookup scopeLookup) fieldHit {
 	if field == "" {
 		return fieldHit{}
 	}
-	if hit := lookupMapField(lookup.Input, field); hit.found {
-		return hit
-	}
-	if hit := lookupMapField(lookup.Metadata, field); hit.found {
-		return hit
-	}
-
 	unknown := false
 	if strings.Contains(field, ".") {
 		parts := strings.Split(field, ".")
 		if hit := lookupObservationPath(lookup.Facts, parts); hit.found || hit.unknown {
-			return hit
-		}
-		if hit := lookupMapPath(lookup.Input, parts); hit.found {
-			return hit
-		}
-		if hit := lookupMapPath(lookup.Metadata, parts); hit.found {
 			return hit
 		}
 		for _, fact := range lookup.Facts {
@@ -185,7 +175,16 @@ func resolveField(field string, lookup scopeLookup) fieldHit {
 				return fieldHit{found: true, value: value}
 			}
 		}
-		return fieldHit{unknown: unknown}
+		if unknown {
+			return fieldHit{unknown: true}
+		}
+		if hit := lookupMapPath(lookup.Input, parts); hit.found {
+			return hit
+		}
+		if hit := lookupMapPath(lookup.Metadata, parts); hit.found {
+			return hit
+		}
+		return fieldHit{}
 	}
 
 	for _, fact := range lookup.Facts {
@@ -213,6 +212,24 @@ func resolveField(field string, lookup scopeLookup) fieldHit {
 		}
 		if value, ok := findNestedKey(fact.Value, field); ok {
 			return fieldHit{found: true, value: value}
+		}
+	}
+	if unknown {
+		return fieldHit{unknown: true}
+	}
+	if hit := lookupMapField(lookup.Input, field); hit.found {
+		return hit
+	}
+	if hit := lookupMapField(lookup.Metadata, field); hit.found {
+		return hit
+	}
+	if strings.Contains(field, ".") {
+		parts := strings.Split(field, ".")
+		if hit := lookupMapPath(lookup.Input, parts); hit.found {
+			return hit
+		}
+		if hit := lookupMapPath(lookup.Metadata, parts); hit.found {
+			return hit
 		}
 	}
 	if hit := findNestedKeyInMap(lookup.Input, field); hit.found {
@@ -345,8 +362,13 @@ func findNestedKey(v any, key string) (any, bool) {
 		if value, ok := node[key]; ok {
 			return value, true
 		}
-		for _, child := range node {
-			if value, ok := findNestedKey(child, key); ok {
+		keys := make([]string, 0, len(node))
+		for childKey := range node {
+			keys = append(keys, childKey)
+		}
+		sortStrings(keys)
+		for _, childKey := range keys {
+			if value, ok := findNestedKey(node[childKey], key); ok {
 				return value, true
 			}
 		}

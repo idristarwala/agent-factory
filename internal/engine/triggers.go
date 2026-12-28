@@ -5,10 +5,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/auth"
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
@@ -55,11 +58,12 @@ func (f *Factory) UpsertTrigger(actorID string, tr model.InboundTrigger) (model.
 		tr.HasSecret = true
 	}
 	if tr.Kind == "schedule" {
-		if _, err := nextScheduleTime(tr.Cron, tr.IntervalSeconds, f.Clock.Now()); err != nil {
+		next, err := nextScheduleTime(tr.Cron, tr.IntervalSeconds, f.Clock.Now())
+		if err != nil {
 			return model.InboundTrigger{}, f.refuse("Trigger", err.Error())
 		}
 		if tr.NextRunAt == "" {
-			tr.NextRunAt = f.Clock.NowISO()
+			tr.NextRunAt = clock.Format(next)
 		}
 	}
 	if tr.ReplayWindowSec <= 0 {
@@ -114,13 +118,14 @@ func (f *Factory) FireDueSchedules() ([]model.TriggerRun, error) {
 	for _, tr := range due {
 		run, err := f.fireTrigger(tr, "", nil, "")
 		if err != nil {
-			continue
+			slog.Error("schedule fire failed", "trigger_id", tr.ID, "err", err)
+		} else {
+			out = append(out, run)
 		}
-		out = append(out, run)
 		next, nerr := nextScheduleTime(tr.Cron, tr.IntervalSeconds, f.Clock.Now())
 		if nerr == nil {
 			tr.LastRunAt = f.Clock.NowISO()
-			tr.NextRunAt = next.Format(time.RFC3339Nano)
+			tr.NextRunAt = clock.Format(next)
 			tr.UpdatedAt = tr.LastRunAt
 			_ = f.Store.PutTrigger(tr)
 		}
@@ -219,18 +224,26 @@ func redactTrigger(tr model.InboundTrigger) model.InboundTrigger {
 }
 
 // StartScheduler runs due schedule triggers until stop is closed.
-func (f *Factory) StartScheduler(stop <-chan struct{}) {
+func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
+	var wg sync.WaitGroup
+	wg.Add(1)
 	ticker := time.NewTicker(15 * time.Second)
 	go func() {
+		defer wg.Done()
 		defer ticker.Stop()
-		_, _ = f.FireDueSchedules()
+		if _, err := f.FireDueSchedules(); err != nil {
+			slog.Error("scheduler fire failed", "err", err)
+		}
 		for {
 			select {
 			case <-stop:
 				return
 			case <-ticker.C:
-				_, _ = f.FireDueSchedules()
+				if _, err := f.FireDueSchedules(); err != nil {
+					slog.Error("scheduler fire failed", "err", err)
+				}
 			}
 		}
 	}()
+	return &wg
 }

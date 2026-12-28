@@ -318,6 +318,7 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `lineage_edges` | `id` | Durable parent-to-child hops; unique `(parent_case_id, link_id)` |
 | `addons` | `id` | Installed versioned add-on packages |
 | `addon_pins` | `id` | Domain pins of `name@version` add-ons |
+| `governance_state` | `key` | Persisted lesson families, final case ids, and assessment-use counts |
 
 ### Logical `records.kind` values
 
@@ -458,6 +459,10 @@ erDiagram
     TEXT id PK
     TEXT domain_id
     TEXT addon_name
+  }
+  governance_state {
+    TEXT key PK
+    TEXT value
   }
 
   budget ||--o{ reservations : holds

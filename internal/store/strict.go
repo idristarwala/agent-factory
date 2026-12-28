@@ -7,9 +7,27 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
+
+func (s *Store) PutGovernance(key, value string) error {
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO governance_state(key, value) VALUES (?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`), key, value)
+		return err
+	})
+}
+
+func (s *Store) GetGovernance(key string) (string, error) {
+	var value string
+	err := s.db.QueryRow(s.q(`SELECT value FROM governance_state WHERE key = ?`), key).Scan(&value)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return value, err
+}
 
 func (s *Store) EnsureBudget(tx *sql.Tx, domainID string, limit float64) error {
 	_, err := tx.Exec(s.q(`INSERT INTO budget(domain_id, spent_limit, reserved, committed) VALUES (?, ?, 0, 0)
@@ -297,6 +315,47 @@ func (s *Store) FailWork(workID, token, nextAttempt string) error {
 	})
 }
 
+func (s *Store) WorkFenceMatches(workID, token string) (bool, error) {
+	var current sql.NullString
+	var status string
+	err := s.db.QueryRow(s.q(`SELECT fencing_token, status FROM work_queue WHERE id = ?`), workID).Scan(&current, &status)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return status == "leased" && current.Valid && current.String == token, nil
+}
+
+func (s *Store) DeadLetterWork(workID, token string) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		var current sql.NullString
+		err := tx.QueryRow(s.q(`SELECT fencing_token FROM work_queue WHERE id = ?`), workID).Scan(&current)
+		if err != nil {
+			return err
+		}
+		if !current.Valid || current.String != token {
+			return nil
+		}
+		if _, err = tx.Exec(s.q(`UPDATE work_queue SET status = 'dead', fencing_token = NULL, worker_id = NULL, lease_until = NULL WHERE id = ?`), workID); err != nil {
+			return err
+		}
+		raw, err := s.GetTx(tx, "work", workID)
+		if err != nil {
+			return err
+		}
+		if raw != nil {
+			raw["status"] = "dead"
+			raw["fencing_token"] = ""
+			raw["worker_id"] = ""
+			raw["lease_until"] = ""
+			return s.PutTx(tx, "work", workID, raw)
+		}
+		return nil
+	})
+}
+
 func (s *Store) RecoverLeases(now string) error {
 	_, err := s.db.Exec(s.q(`UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL WHERE status = 'leased' AND lease_until IS NOT NULL AND lease_until < ?`), now)
 	return err
@@ -435,9 +494,9 @@ func MustJSON(v any) string {
 }
 
 func ParseTime(v string) time.Time {
-	t, err := time.Parse(time.RFC3339Nano, v)
+	t, err := clock.Parse(v)
 	if err != nil {
-		t, _ = time.Parse(time.RFC3339, v)
+		return time.Time{}
 	}
 	return t
 }

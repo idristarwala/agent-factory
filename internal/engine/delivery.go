@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
+	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/target"
 )
@@ -40,8 +41,12 @@ func (f *Factory) VerifyDelivery(actionID string) (model.Action, error) {
 		return model.Action{}, f.refuse("Verify", "only a delivered change can be verified")
 	}
 	if action.Shadow {
+		expected := action.Content
+		if action.State == model.ActionUndone {
+			expected = action.PriorState
+		}
 		verification := model.DeliveryVerification{
-			State: model.VerifyMatched, Observed: cloneMap(action.Content), VerifiedAt: f.Clock.NowISO(),
+			State: model.VerifyMatched, Observed: cloneMap(expected), VerifiedAt: f.Clock.NowISO(),
 			Note: "practice mode recorded the payload without sending",
 		}
 		action.Verification = &verification
@@ -54,7 +59,11 @@ func (f *Factory) VerifyDelivery(actionID string) (model.Action, error) {
 	if tgt == nil {
 		return model.Action{}, f.refuse("Verify", "unknown target "+action.Target)
 	}
-	read := readTarget(tgt, action.Key, action.Content)
+	expected := action.Content
+	if action.State == model.ActionUndone {
+		expected = action.PriorState
+	}
+	read := readTarget(tgt, action.Key, expected)
 	verification := model.DeliveryVerification{
 		State: read.State, Observed: read.Observed, VerifiedAt: f.Clock.NowISO(), Note: read.Note, Error: read.Err,
 	}
@@ -138,9 +147,21 @@ func (f *Factory) UndoDelivery(actionID, actorID, reason string) (model.Action, 
 	if !ok {
 		return model.Action{}, f.refuse("Undo", "this target does not support reversal; the delivered change cannot be undone automatically")
 	}
+	action.UndoReason = first(reason, "reversed by operator")
+	action.UndoneBy = actorID
+	if err := f.save("action", action.ID, action); err != nil {
+		return model.Action{}, err
+	}
+	f.event("undo_intent", map[string]any{"action_id": action.ID, "actor_id": actorID, "reason": action.UndoReason})
 	result := undoer.Undo(action.Key, action.Content, action.PriorState)
 	if result.LostReply || result.Applied == nil {
-		return model.Action{}, f.refuse("Undo", first(result.Proof, "undo outcome is unknown"))
+		action.State = model.ActionUnknown
+		if err := f.save("action", action.ID, action); err != nil {
+			return model.Action{}, err
+		}
+		receipt := model.Receipt{ID: ids.New("rcp"), ActionID: action.ID, Outcome: model.ReceiptUnknown, Proof: first(result.Proof, "undo outcome is unknown"), RecordedAt: f.Clock.NowISO()}
+		_ = f.save("receipt", receipt.ID, receipt)
+		return action, f.refuse("Undo", first(result.Proof, "undo outcome is unknown"))
 	}
 	if !*result.Applied {
 		if result.Proof == "already undone" {
