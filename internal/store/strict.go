@@ -14,8 +14,8 @@ import (
 
 func (s *Store) PutGovernance(key, value string) error {
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO governance_state(key, value) VALUES (?, ?)
-			ON CONFLICT(key) DO UPDATE SET value = excluded.value`), key, value)
+		_, err := s.db.Exec(s.q(`INSERT INTO governance_state(key, value, tenant_id) VALUES (?, ?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value, tenant_id = excluded.tenant_id`), key, value, emptyToNil(s.currentTenantID()))
 		return err
 	})
 }
@@ -24,7 +24,8 @@ func (s *Store) GetGovernance(key string) (string, error) {
 	var value string
 	err := s.retryBusy(func() error {
 		value = ""
-		scanErr := s.reader().QueryRow(s.q(`SELECT value FROM governance_state WHERE key = ?`), key).Scan(&value)
+		query, args := s.withTenant(`SELECT value FROM governance_state WHERE key = ?`, []any{key})
+		scanErr := s.reader().QueryRow(s.q(query), args...).Scan(&value)
 		if scanErr == sql.ErrNoRows {
 			return nil
 		}
@@ -35,7 +36,7 @@ func (s *Store) GetGovernance(key string) (string, error) {
 
 func (s *Store) EnsureBudget(tx *sql.Tx, domainID string, limit float64) error {
 	_, err := tx.Exec(s.q(`INSERT INTO budget(domain_id, spent_limit, reserved, committed, tenant_id) VALUES (?, ?, 0, 0, ?)
-		ON CONFLICT(domain_id) DO UPDATE SET spent_limit = excluded.spent_limit`), domainID, limit, emptyToNil(currentTenantID()))
+		ON CONFLICT(domain_id) DO UPDATE SET spent_limit = excluded.spent_limit`), domainID, limit, emptyToNil(s.currentTenantID()))
 	return err
 }
 
@@ -55,7 +56,7 @@ func (s *Store) ReserveBudget(domainID string, amount float64, limit float64) (s
 		var spentLimit, reserved, committed float64
 		lock := `SELECT spent_limit, reserved, committed FROM budget WHERE domain_id = ?`
 		args := []any{domainID}
-		if tenant := currentTenantID(); tenant != "" {
+		if tenant := s.currentTenantID(); tenant != "" {
 			lock = `SELECT spent_limit, reserved, committed FROM budget WHERE domain_id = ? AND tenant_id = ?`
 			args = append(args, tenant)
 		}
@@ -72,7 +73,7 @@ func (s *Store) ReserveBudget(domainID string, amount float64, limit float64) (s
 		if _, err := tx.Exec(s.q(`UPDATE budget SET reserved = reserved + ? WHERE domain_id = ?`), amount, domainID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(s.q(`INSERT INTO reservations(id, domain_id, amount, status, tenant_id) VALUES (?, ?, ?, ?, ?)`), id, domainID, amount, "reserved", emptyToNil(currentTenantID()))
+		_, err := tx.Exec(s.q(`INSERT INTO reservations(id, domain_id, amount, status, tenant_id) VALUES (?, ?, ?, ?, ?)`), id, domainID, amount, "reserved", emptyToNil(s.currentTenantID()))
 		return err
 	})
 	if err != nil {
@@ -174,14 +175,15 @@ func (s *Store) BudgetSnapshot(domainID string, limit float64) (map[string]float
 func (s *Store) InsertOpenMembers(tx *sql.Tx, domainID, kind, caseID string, members []string) error {
 	for _, member := range members {
 		var existing string
-		err := tx.QueryRow(s.q(`SELECT case_id FROM open_members WHERE domain_id = ? AND case_kind = ? AND member_id = ?`), domainID, kind, member).Scan(&existing)
+		query, args := s.withTenant(`SELECT case_id FROM open_members WHERE domain_id = ? AND case_kind = ? AND member_id = ?`, []any{domainID, kind, member})
+		err := tx.QueryRow(s.q(query), args...).Scan(&existing)
 		if err == nil {
 			return fmt.Errorf("item %s is already an open case of the same kind", member)
 		}
 		if err != sql.ErrNoRows {
 			return err
 		}
-		if _, err := tx.Exec(s.q(`INSERT INTO open_members(domain_id, case_kind, member_id, case_id) VALUES (?, ?, ?, ?)`), domainID, kind, member, caseID); err != nil {
+		if _, err := tx.Exec(s.q(`INSERT INTO open_members(domain_id, case_kind, member_id, case_id, tenant_id) VALUES (?, ?, ?, ?, ?)`), domainID, kind, member, caseID, emptyToNil(s.currentTenantID())); err != nil {
 			return fmt.Errorf("the same item is already an open case")
 		}
 	}
@@ -237,7 +239,7 @@ func (s *Store) UseAuthorization(tx *sql.Tx, authID, contentHash, now string) (m
 func (s *Store) EnqueueWork(tx *sql.Tx, item model.WorkItem) error {
 	_, err := tx.Exec(s.q(`INSERT INTO work_queue(id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		item.ID, item.CaseID, item.Kind, item.Status, nullIfEmpty(item.FencingToken), nullIfEmpty(item.WorkerID), nullIfEmpty(item.LeaseUntil), item.Attempts, nullIfEmpty(item.NextAttemptAt), item.CreatedAt, emptyToNil(currentTenantID()))
+		item.ID, item.CaseID, item.Kind, item.Status, nullIfEmpty(item.FencingToken), nullIfEmpty(item.WorkerID), nullIfEmpty(item.LeaseUntil), item.Attempts, nullIfEmpty(item.NextAttemptAt), item.CreatedAt, emptyToNil(s.currentTenantID()))
 	if err != nil {
 		return err
 	}
@@ -437,7 +439,7 @@ func (s *Store) RenewLease(workID, token, leaseUntil string) (bool, error) {
 func (s *Store) RecordUsage(id, domainID, role string, prompt, completion, reasoning, total int, cost float64, createdAt string) error {
 	_, err := s.db.Exec(s.q(`INSERT INTO model_usage(id, domain_id, role, prompt_tokens, completion_tokens, reasoning_tokens, total_tokens, cost, created_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO NOTHING`), id, domainID, role, prompt, completion, reasoning, total, cost, createdAt, emptyToNil(currentTenantID()))
+		ON CONFLICT(id) DO NOTHING`), id, domainID, role, prompt, completion, reasoning, total, cost, createdAt, emptyToNil(s.currentTenantID()))
 	return err
 }
 
@@ -448,7 +450,7 @@ func (s *Store) UsageTotals(domainID string) (map[string]float64, error) {
 		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
 	}
-	if tenant := currentTenantID(); tenant != "" {
+	if tenant := s.currentTenantID(); tenant != "" {
 		if len(args) == 0 {
 			query += ` WHERE tenant_id = ?`
 		} else {

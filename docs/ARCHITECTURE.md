@@ -298,7 +298,7 @@ Conflict settlement order is higher authority, then more specific scope, then as
 
 ## Storage model
 
-Physical tables live in `internal/store/schema.go`. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. Schema v13 also stores indexed hot columns `domain_id`, `state`, `case_id`, `created_at`, and optional `tenant_id` beside the body. Postgres keeps `records.body` as `JSONB` and hot `created_at` as `TIMESTAMPTZ`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
+Physical tables live in `internal/store/schema.go`. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. Schema v14 stores indexed hot columns `domain_id`, `state`, `case_id`, `created_at`, and `tenant_id` beside the body, plus `scheduler_leases` for multi-node background jobs. Postgres keeps `records.body` as `JSONB` and hot `created_at` as `TIMESTAMPTZ`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
 
 ### Physical tables
 
@@ -346,6 +346,7 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `step_checkpoints` | `id` | Per-turn LLM and tool-step checkpoints for crash recovery |
 | `encryption_keys` | `id` | Envelope key metadata for secret rotation |
 | `archive_runs` | `id` | Retention archival destinations and row counts |
+| `scheduler_leases` | `name` | Multi-node scheduler and retention leases with heartbeat and expiry |
 
 ### Logical `records.kind` values
 

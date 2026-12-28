@@ -62,7 +62,7 @@ func (f *Factory) IssueNamedToken(callerID, actorID, name string, scopes []strin
 	}
 	if err := f.Store.PutAPIToken(store.APIToken{
 		ID: tok.ID, ActorID: tok.ActorID, Name: tok.Name, TokenHash: auth.HashToken(raw),
-		Scopes: tok.Scopes, ExpiresAt: tok.ExpiresAt, CreatedAt: tok.CreatedAt,
+		Scopes: tok.Scopes, ExpiresAt: tok.ExpiresAt, CreatedAt: tok.CreatedAt, TenantID: f.Store.CurrentTenant(),
 	}); err != nil {
 		return model.APIToken{}, err
 	}
@@ -200,7 +200,7 @@ func (f *Factory) TokenAllows(tok model.APIToken, scope string) bool {
 func publicToken(row store.APIToken) model.APIToken {
 	return model.APIToken{
 		ID: row.ID, ActorID: row.ActorID, Name: row.Name, Scopes: append([]string{}, row.Scopes...),
-		ExpiresAt: row.ExpiresAt, RevokedAt: row.RevokedAt, CreatedAt: row.CreatedAt, LastUsedAt: row.LastUsedAt,
+		ExpiresAt: row.ExpiresAt, RevokedAt: row.RevokedAt, CreatedAt: row.CreatedAt, LastUsedAt: row.LastUsedAt, TenantID: row.TenantID,
 	}
 }
 

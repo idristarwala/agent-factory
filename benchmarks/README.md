@@ -141,7 +141,7 @@ v0.4.0 had no native multi-turn MCP loop, so Phase 6 has no v0.4.0 baseline.
 
 ## How to reproduce
 
-The original item files, domain packs, and drivers lived in the sweep workspace (`/workspace/benchmarks/`). This repository publishes the methodology and the completed scorecard. Rebuild the same item sets, gold labels, and domain folders before comparing a new run to these tables.
+Self-contained fixtures for the current tree live under `benchmarks/fixtures/`. Score those packs with `agent-factory domain test`. The post-fix governed-learning scorecard is [V1.1.0_POSTFIX_SCORECARD.md](V1.1.0_POSTFIX_SCORECARD.md). The original v0.9.0 item files lived outside this repository; the methodology and completed v0.9.0 scorecard remain here as the historical baseline.
 
 1. Check out the measured binary:
 

@@ -128,16 +128,24 @@ func (l *Local) Wait(ctx context.Context, id, offset string, timeout time.Durati
 			return got, nil
 		}
 		ch, cancel := l.Subscribe(id)
+		var peer <-chan store.NotifyPayload
+		var peerCancel func()
+		if l.Store != nil {
+			peer, peerCancel = l.Store.SubscribeNotify("stream")
+		}
 		timer := time.NewTimer(remain)
 		var poll *time.Ticker
 		var pollC <-chan time.Time
-		if l.Store != nil && l.Store.Dialect() == store.Postgres {
+		if l.Store == nil || l.Store.Dialect() != store.Postgres {
 			poll = time.NewTicker(150 * time.Millisecond)
 			pollC = poll.C
 		}
 		select {
 		case <-ctx.Done():
 			cancel()
+			if peerCancel != nil {
+				peerCancel()
+			}
 			timer.Stop()
 			if poll != nil {
 				poll.Stop()
@@ -145,18 +153,39 @@ func (l *Local) Wait(ctx context.Context, id, offset string, timeout time.Durati
 			return ReadResult{}, ctx.Err()
 		case <-ch:
 			cancel()
+			if peerCancel != nil {
+				peerCancel()
+			}
 			timer.Stop()
 			if poll != nil {
 				poll.Stop()
 			}
+		case payload := <-peer:
+			cancel()
+			if peerCancel != nil {
+				peerCancel()
+			}
+			timer.Stop()
+			if poll != nil {
+				poll.Stop()
+			}
+			if payload.ID != "" && payload.ID != id {
+				continue
+			}
 		case <-pollC:
 			cancel()
+			if peerCancel != nil {
+				peerCancel()
+			}
 			timer.Stop()
 			if poll != nil {
 				poll.Stop()
 			}
 		case <-timer.C:
 			cancel()
+			if peerCancel != nil {
+				peerCancel()
+			}
 			if poll != nil {
 				poll.Stop()
 			}
@@ -179,7 +208,32 @@ func (l *Local) Subscribe(id string) (<-chan struct{}, func()) {
 	l.mu.Lock()
 	l.subs[id] = append(l.subs[id], ch)
 	l.mu.Unlock()
+	stop := make(chan struct{})
+	if l.Store != nil {
+		peer, peerCancel := l.Store.SubscribeNotify("stream")
+		go func() {
+			defer peerCancel()
+			for {
+				select {
+				case <-stop:
+					return
+				case payload, ok := <-peer:
+					if !ok {
+						return
+					}
+					if payload.ID != "" && payload.ID != id {
+						continue
+					}
+					select {
+					case ch <- struct{}{}:
+					default:
+					}
+				}
+			}
+		}()
+	}
 	cancel := func() {
+		close(stop)
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		cur := l.subs[id]

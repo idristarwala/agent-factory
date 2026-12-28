@@ -129,11 +129,10 @@ jobs:
   windows:
     name: windows
     runs-on: windows-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
       - name: test
-        run: go test ./...
+        run: go test -timeout 25m ./...

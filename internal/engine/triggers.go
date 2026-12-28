@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -232,47 +233,82 @@ func redactTrigger(tr model.InboundTrigger) model.InboundTrigger {
 	return tr
 }
 
+const (
+	schedulerLeaseName = "scheduler"
+	schedulerLeaseTTL  = 30 * time.Second
+)
+
+func schedulerHolderID() string {
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "node"
+	}
+	return fmt.Sprintf("%s-%d-%d", host, os.Getpid(), time.Now().UnixNano())
+}
+
+func (f *Factory) runSchedulerTick(lastMine *time.Time) {
+	if _, err := f.FireDueSchedules(); err != nil {
+		slog.Error("scheduler fire failed", "err", err)
+	}
+	if err := f.RunAllMemoryCurators(); err != nil {
+		slog.Error("memory curator failed", "err", err)
+	}
+	if time.Since(*lastMine) >= 15*time.Minute {
+		if _, err := f.MineAllDomains("24h"); err != nil {
+			slog.Error("scheduled mine gaps failed", "err", err)
+		}
+		*lastMine = time.Now()
+	}
+	if err := f.TickReviewOps(); err != nil {
+		slog.Error("review ops tick failed", "err", err)
+	}
+}
+
 // StartScheduler runs due schedule triggers until stop is closed.
+// Only the node that holds the DB scheduler lease executes background jobs.
 func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 	var wg sync.WaitGroup
 	wg.Add(1)
 	ticker := time.NewTicker(15 * time.Second)
+	heartbeat := time.NewTicker(10 * time.Second)
+	holder := schedulerHolderID()
+	fence := ids.New("lease")
 	go func() {
 		defer wg.Done()
 		defer ticker.Stop()
-		if _, err := f.FireDueSchedules(); err != nil {
-			slog.Error("scheduler fire failed", "err", err)
+		defer heartbeat.Stop()
+		defer func() { _ = f.Store.ReleaseLease(schedulerLeaseName, holder) }()
+		lastMine := time.Time{}
+		tryLead := func(runJobs bool) {
+			_, held, err := f.Store.AcquireLease(schedulerLeaseName, holder, fence, schedulerLeaseTTL, f.Clock.Now())
+			if err != nil {
+				slog.Error("scheduler lease failed", "err", err)
+				return
+			}
+			if !held {
+				return
+			}
+			if runJobs {
+				if lastMine.IsZero() {
+					lastMine = time.Now()
+					f.runSchedulerTick(&lastMine)
+					if _, err := f.MineAllDomains("24h"); err != nil {
+						slog.Error("scheduled mine gaps failed", "err", err)
+					}
+					return
+				}
+				f.runSchedulerTick(&lastMine)
+			}
 		}
-		if err := f.RunAllMemoryCurators(); err != nil {
-			slog.Error("memory curator failed", "err", err)
-		}
-		lastMine := time.Now()
-		if _, err := f.MineAllDomains("24h"); err != nil {
-			slog.Error("scheduled mine gaps failed", "err", err)
-		}
-		if err := f.TickReviewOps(); err != nil {
-			slog.Error("review ops tick failed", "err", err)
-		}
+		tryLead(true)
 		for {
 			select {
 			case <-stop:
 				return
+			case <-heartbeat.C:
+				tryLead(false)
 			case <-ticker.C:
-				if _, err := f.FireDueSchedules(); err != nil {
-					slog.Error("scheduler fire failed", "err", err)
-				}
-				if err := f.RunAllMemoryCurators(); err != nil {
-					slog.Error("memory curator failed", "err", err)
-				}
-				if time.Since(lastMine) >= 15*time.Minute {
-					if _, err := f.MineAllDomains("24h"); err != nil {
-						slog.Error("scheduled mine gaps failed", "err", err)
-					}
-					lastMine = time.Now()
-				}
-				if err := f.TickReviewOps(); err != nil {
-					slog.Error("review ops tick failed", "err", err)
-				}
+				tryLead(true)
 			}
 		}
 	}()

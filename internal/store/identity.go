@@ -16,6 +16,7 @@ type APIToken struct {
 	RevokedAt  string
 	CreatedAt  string
 	LastUsedAt string
+	TenantID   string
 }
 
 // SessionRow is one stored browser session.
@@ -60,30 +61,48 @@ func (s *Store) PutAPIToken(tok APIToken) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(s.q(`INSERT INTO api_tokens(id, actor_id, name, token_hash, scopes, expires_at, revoked_at, created_at, last_used_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	tenant := tok.TenantID
+	if tenant == "" {
+		tenant = s.currentTenantID()
+	}
+	_, err = s.db.Exec(s.q(`INSERT INTO api_tokens(id, actor_id, name, token_hash, scopes, expires_at, revoked_at, created_at, last_used_at, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET actor_id = excluded.actor_id, name = excluded.name, token_hash = excluded.token_hash,
-		scopes = excluded.scopes, expires_at = excluded.expires_at, revoked_at = excluded.revoked_at, last_used_at = excluded.last_used_at`),
-		tok.ID, tok.ActorID, tok.Name, tok.TokenHash, string(scopes), nullIfEmpty(tok.ExpiresAt), nullIfEmpty(tok.RevokedAt), tok.CreatedAt, nullIfEmpty(tok.LastUsedAt))
+		scopes = excluded.scopes, expires_at = excluded.expires_at, revoked_at = excluded.revoked_at, last_used_at = excluded.last_used_at, tenant_id = excluded.tenant_id`),
+		tok.ID, tok.ActorID, tok.Name, tok.TokenHash, string(scopes), nullIfEmpty(tok.ExpiresAt), nullIfEmpty(tok.RevokedAt), tok.CreatedAt, nullIfEmpty(tok.LastUsedAt), emptyToNil(tenant))
 	return err
 }
 
 func (s *Store) APITokenByHash(tokenHash string) (*APIToken, error) {
-	row := s.reader().QueryRow(s.q(`SELECT id, actor_id, name, token_hash, scopes, expires_at, revoked_at, created_at, last_used_at FROM api_tokens WHERE token_hash = ?`), tokenHash)
+	row := s.reader().QueryRow(s.q(`SELECT id, actor_id, name, token_hash, scopes, expires_at, revoked_at, created_at, last_used_at, tenant_id FROM api_tokens WHERE token_hash = ?`), tokenHash)
 	return scanAPIToken(row)
 }
 
 func (s *Store) GetAPIToken(id string) (*APIToken, error) {
-	row := s.reader().QueryRow(s.q(`SELECT id, actor_id, name, token_hash, scopes, expires_at, revoked_at, created_at, last_used_at FROM api_tokens WHERE id = ?`), id)
+	query := `SELECT id, actor_id, name, token_hash, scopes, expires_at, revoked_at, created_at, last_used_at, tenant_id FROM api_tokens WHERE id = ?`
+	args := []any{id}
+	if tenant := s.currentTenantID(); tenant != "" {
+		query += ` AND tenant_id = ?`
+		args = append(args, tenant)
+	}
+	row := s.reader().QueryRow(s.q(query), args...)
 	return scanAPIToken(row)
 }
 
 func (s *Store) ListAPITokens(actorID string) ([]APIToken, error) {
-	query := `SELECT id, actor_id, name, token_hash, scopes, expires_at, revoked_at, created_at, last_used_at FROM api_tokens`
+	query := `SELECT id, actor_id, name, token_hash, scopes, expires_at, revoked_at, created_at, last_used_at, tenant_id FROM api_tokens`
 	args := []any{}
 	if actorID != "" {
 		query += ` WHERE actor_id = ?`
 		args = append(args, actorID)
+	}
+	if tenant := s.currentTenantID(); tenant != "" {
+		if len(args) == 0 {
+			query += ` WHERE tenant_id = ?`
+		} else {
+			query += ` AND tenant_id = ?`
+		}
+		args = append(args, tenant)
 	}
 	query += ` ORDER BY created_at, id`
 	rows, err := s.reader().Query(s.q(query), args...)
@@ -134,18 +153,19 @@ func (s *Store) ListSessions(actorID string) ([]SessionRow, error) {
 }
 
 func (s *Store) PutReviewClaim(claim ReviewClaim) error {
-	_, err := s.db.Exec(s.q(`INSERT INTO review_claims(case_id, claimed_by, claimed_until, claimed_at, session_id, renewed_at)
-		VALUES (?, ?, ?, ?, ?, ?)
+	_, err := s.db.Exec(s.q(`INSERT INTO review_claims(case_id, claimed_by, claimed_until, claimed_at, session_id, renewed_at, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(case_id) DO UPDATE SET claimed_by = excluded.claimed_by, claimed_until = excluded.claimed_until,
-		claimed_at = excluded.claimed_at, session_id = excluded.session_id, renewed_at = excluded.renewed_at`),
-		claim.CaseID, claim.ClaimedBy, claim.ClaimedUntil, claim.ClaimedAt, nullIfEmpty(claim.SessionID), nullIfEmpty(claim.RenewedAt))
+		claimed_at = excluded.claimed_at, session_id = excluded.session_id, renewed_at = excluded.renewed_at, tenant_id = excluded.tenant_id`),
+		claim.CaseID, claim.ClaimedBy, claim.ClaimedUntil, claim.ClaimedAt, nullIfEmpty(claim.SessionID), nullIfEmpty(claim.RenewedAt), emptyToNil(s.currentTenantID()))
 	return err
 }
 
 func (s *Store) GetReviewClaim(caseID string) (*ReviewClaim, error) {
 	var claim ReviewClaim
 	var sessionID, renewedAt sql.NullString
-	err := s.reader().QueryRow(s.q(`SELECT case_id, claimed_by, claimed_until, claimed_at, session_id, renewed_at FROM review_claims WHERE case_id = ?`), caseID).
+	query, args := s.withTenant(`SELECT case_id, claimed_by, claimed_until, claimed_at, session_id, renewed_at FROM review_claims WHERE case_id = ?`, []any{caseID})
+	err := s.reader().QueryRow(s.q(query), args...).
 		Scan(&claim.CaseID, &claim.ClaimedBy, &claim.ClaimedUntil, &claim.ClaimedAt, &sessionID, &renewedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -164,7 +184,8 @@ func (s *Store) DeleteReviewClaim(caseID string) error {
 }
 
 func (s *Store) ListReviewClaims() ([]ReviewClaim, error) {
-	rows, err := s.reader().Query(`SELECT case_id, claimed_by, claimed_until, claimed_at, session_id, renewed_at FROM review_claims`)
+	query, args := s.withTenant(`SELECT case_id, claimed_by, claimed_until, claimed_at, session_id, renewed_at FROM review_claims`, nil)
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -203,17 +224,18 @@ func (s *Store) TakeOIDCState(id string) (nonce, verifier, expiresAt string, err
 }
 
 func (s *Store) PutForceOverride(row ForceOverride) error {
-	_, err := s.db.Exec(s.q(`INSERT INTO force_overrides(id, kind, subject_id, domain_id, actor_id, session_id, signature, reason, payload, status, second_actor_id, second_session_id, second_signature, created_at, settled_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.db.Exec(s.q(`INSERT INTO force_overrides(id, kind, subject_id, domain_id, actor_id, session_id, signature, reason, payload, status, second_actor_id, second_session_id, second_signature, created_at, settled_at, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET status = excluded.status, second_actor_id = excluded.second_actor_id, second_session_id = excluded.second_session_id,
 		second_signature = excluded.second_signature, settled_at = excluded.settled_at`),
 		row.ID, row.Kind, row.SubjectID, row.DomainID, row.ActorID, nullIfEmpty(row.SessionID), row.Signature, row.Reason, row.Payload, row.Status,
-		nullIfEmpty(row.SecondActorID), nullIfEmpty(row.SecondSessionID), nullIfEmpty(row.SecondSignature), row.CreatedAt, nullIfEmpty(row.SettledAt))
+		nullIfEmpty(row.SecondActorID), nullIfEmpty(row.SecondSessionID), nullIfEmpty(row.SecondSignature), row.CreatedAt, nullIfEmpty(row.SettledAt), emptyToNil(s.currentTenantID()))
 	return err
 }
 
 func (s *Store) GetForceOverride(id string) (*ForceOverride, error) {
-	row := s.reader().QueryRow(s.q(`SELECT id, kind, subject_id, domain_id, actor_id, session_id, signature, reason, payload, status, second_actor_id, second_session_id, second_signature, created_at, settled_at FROM force_overrides WHERE id = ?`), id)
+	query, args := s.withTenant(`SELECT id, kind, subject_id, domain_id, actor_id, session_id, signature, reason, payload, status, second_actor_id, second_session_id, second_signature, created_at, settled_at FROM force_overrides WHERE id = ?`, []any{id})
+	row := s.reader().QueryRow(s.q(query), args...)
 	return scanForceOverride(row)
 }
 
@@ -224,6 +246,7 @@ func (s *Store) ListForceOverrides(status string) ([]ForceOverride, error) {
 		query += ` WHERE status = ?`
 		args = append(args, status)
 	}
+	query, args = s.withTenant(query, args)
 	query += ` ORDER BY created_at, id`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -251,7 +274,8 @@ func scanAPIToken(row scanner) (*APIToken, error) {
 	var tok APIToken
 	var scopes string
 	var expires, revoked, lastUsed sql.NullString
-	err := row.Scan(&tok.ID, &tok.ActorID, &tok.Name, &tok.TokenHash, &scopes, &expires, &revoked, &tok.CreatedAt, &lastUsed)
+	var tenant sql.NullString
+	err := row.Scan(&tok.ID, &tok.ActorID, &tok.Name, &tok.TokenHash, &scopes, &expires, &revoked, &tok.CreatedAt, &lastUsed, &tenant)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -262,6 +286,7 @@ func scanAPIToken(row scanner) (*APIToken, error) {
 	tok.ExpiresAt = expires.String
 	tok.RevokedAt = revoked.String
 	tok.LastUsedAt = lastUsed.String
+	tok.TenantID = tenant.String
 	return &tok, nil
 }
 

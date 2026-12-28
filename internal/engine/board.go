@@ -1,13 +1,17 @@
 package engine
 
 import (
+	"context"
 	"database/sql"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 const (
@@ -175,36 +179,90 @@ func (f *Factory) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, 
 	}
 	f.boardSubs[caseID] = append(f.boardSubs[caseID], ch)
 	f.boardMu.Unlock()
-	cancel := func() {
-		f.boardMu.Lock()
-		defer f.boardMu.Unlock()
-		subs := f.boardSubs[caseID]
-		kept := subs[:0]
-		for _, item := range subs {
-			if item != ch {
-				kept = append(kept, item)
+	stop := make(chan struct{})
+	if f.Store != nil {
+		scoped := f.Store
+		if tenant := f.Store.CurrentTenant(); tenant != "" {
+			scoped = f.Store.For(store.WithTenant(context.Background(), tenant))
+		}
+		peer, peerCancel := scoped.SubscribeNotify("board")
+		go func() {
+			defer peerCancel()
+			seen := 0
+			if msgs, err := scoped.ListBoardMessages(caseID); err == nil {
+				seen = len(msgs)
 			}
-		}
-		if len(kept) == 0 {
-			delete(f.boardSubs, caseID)
-		} else {
-			f.boardSubs[caseID] = kept
-		}
-		close(ch)
+			poll := time.NewTicker(200 * time.Millisecond)
+			defer poll.Stop()
+			flush := func() {
+				msgs, err := scoped.ListBoardMessages(caseID)
+				if err != nil {
+					return
+				}
+				if seen > len(msgs) {
+					seen = 0
+				}
+				for _, msg := range msgs[seen:] {
+					select {
+					case ch <- msg:
+					default:
+					}
+				}
+				seen = len(msgs)
+			}
+			for {
+				select {
+				case <-stop:
+					return
+				case payload, ok := <-peer:
+					if !ok {
+						return
+					}
+					if payload.ID != "" && payload.ID != caseID {
+						continue
+					}
+					flush()
+				case <-poll.C:
+					if scoped.Dialect() != store.Postgres {
+						flush()
+					}
+				}
+			}
+		}()
+	}
+	var once sync.Once
+	cancel := func() {
+		once.Do(func() {
+			close(stop)
+			f.boardMu.Lock()
+			defer f.boardMu.Unlock()
+			subs := f.boardSubs[caseID]
+			kept := subs[:0]
+			for _, item := range subs {
+				if item != ch {
+					kept = append(kept, item)
+				}
+			}
+			if len(kept) == 0 {
+				delete(f.boardSubs, caseID)
+			} else {
+				f.boardSubs[caseID] = kept
+			}
+			close(ch)
+		})
 	}
 	return ch, cancel
 }
 
 func (f *Factory) publishBoard(caseID string, msg model.CaseBoardMessage) {
+	if f.Store != nil {
+		f.Store.Notify("board", caseID)
+	}
 	f.boardMu.Lock()
 	subs := append([]chan model.CaseBoardMessage{}, f.boardSubs[caseID]...)
 	f.boardMu.Unlock()
-	for _, ch := range subs {
-		select {
-		case ch <- msg:
-		default:
-		}
-	}
+	_ = msg
+	_ = subs
 }
 
 func (f *Factory) loadSwarmState(c model.Case) (model.SwarmState, error) {

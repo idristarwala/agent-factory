@@ -1475,6 +1475,7 @@ type APIToken struct {
 	CreatedAt  string   `json:"created_at"`
 	LastUsedAt string   `json:"last_used_at,omitempty"`
 	Token      string   `json:"token,omitempty"`
+	TenantID   string   `json:"tenant_id,omitempty"`
 }
 
 // SessionInfo is a stored browser session without the cookie secret.

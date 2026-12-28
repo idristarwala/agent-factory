@@ -137,6 +137,9 @@ commands:
   db backup            write an online database backup [--out FILE]
   db retain            archive expired events, work, sessions, and idempotency keys
   db rotate-keys       re-wrap stored secrets under the current master key or KMS key
+  db migrate           apply pending versioned schema migrations
+  db status            print applied and pending schema migrations
+  db rollback          roll back the latest schema migration [--to VERSION]
 `
 }
 
@@ -322,11 +325,21 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 func runRetentionLoop(st *store.Store, stop <-chan struct{}) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
+	holder := fmt.Sprintf("retain-%d", os.Getpid())
+	defer func() { _ = st.ReleaseLease("retention", holder) }()
 	for {
 		select {
 		case <-stop:
 			return
 		case <-ticker.C:
+			_, held, err := st.AcquireLease("retention", holder, holder, 2*time.Minute, time.Now().UTC())
+			if err != nil {
+				slog.Error("retention lease failed", "err", err)
+				continue
+			}
+			if !held {
+				continue
+			}
 			if _, err := st.Retain(store.RetentionFromEnv(), time.Now().UTC()); err != nil {
 				slog.Error("retention failed", "err", err)
 			}
@@ -754,16 +767,64 @@ func runDrift(args []string, stdout, stderr io.Writer) int {
 
 func runDB(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || isHelp(args[0]) {
-		fmt.Fprintln(stderr, "usage: agent-factory db backup|retain|rotate-keys")
+		fmt.Fprintln(stderr, "usage: agent-factory db backup|retain|rotate-keys|migrate|status|rollback")
 		return 2
 	}
-	st, err := store.Open(dbPath())
+	open := store.Open
+	if args[0] == "status" || args[0] == "rollback" {
+		open = store.OpenRaw
+	}
+	st, err := open(dbPath())
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	defer st.Close()
 	switch args[0] {
+	case "migrate":
+		if err := st.Migrate(); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		status, err := st.MigrationStatus()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(status)
+		return 0
+	case "status":
+		status, err := st.MigrationStatus()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(status)
+		return 0
+	case "rollback":
+		fs := flag.NewFlagSet("db rollback", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		to := fs.Int("to", -1, "target schema version")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if err := st.Rollback(*to); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		status, err := st.MigrationStatus()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(status)
+		return 0
 	case "backup":
 		fs := flag.NewFlagSet("db backup", flag.ContinueOnError)
 		fs.SetOutput(stderr)

@@ -26,10 +26,16 @@ const (
 )
 
 type Store struct {
-	db      *sql.DB
-	rdb     *sql.DB
-	dialect Dialect
-	mu      sync.Mutex
+	db           *sql.DB
+	rdb          *sql.DB
+	dialect      Dialect
+	dsn          string
+	mu           *sync.Mutex
+	hub          *notifyHub
+	listenCancel context.CancelFunc
+	listenWG     *sync.WaitGroup
+	tenant       string
+	tenantBound  bool
 }
 
 // FieldFilter is one JSON field equality used by list queries.
@@ -39,10 +45,15 @@ type FieldFilter struct {
 }
 
 func Open(dsn string) (*Store, error) {
+	return openStore(dsn, true)
+}
+
+func openStore(dsn string, migrate bool) (*Store, error) {
 	dialect, driver, source, err := parseDSN(dsn)
 	if err != nil {
 		return nil, err
 	}
+	listenDSN := strings.TrimSpace(dsn)
 	if dialect == SQLite {
 		source = sqliteSource(source)
 	}
@@ -50,7 +61,7 @@ func Open(dsn string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dialect: dialect}
+	s := &Store{db: db, dialect: dialect, dsn: listenDSN, hub: newNotifyHub(), mu: &sync.Mutex{}, listenWG: &sync.WaitGroup{}}
 	if dialect == SQLite {
 		db.SetMaxOpenConns(1)
 		if err := s.retryBusy(func() error {
@@ -88,15 +99,18 @@ func Open(dsn string) (*Store, error) {
 		db.SetMaxOpenConns(16)
 		db.SetConnMaxLifetime(time.Hour)
 	}
-	if err := s.migrate(); err != nil {
-		_ = db.Close()
-		return nil, err
+	if migrate {
+		if err := s.migrate(); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		secrets.BindKeyPersister(s)
+		if err := secrets.EnsureProcessDEK(); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
 	}
-	secrets.BindKeyPersister(s)
-	if err := secrets.EnsureProcessDEK(); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
+	s.startListener()
 	return s, nil
 }
 
@@ -119,55 +133,6 @@ func sqliteReadSource(path string) string {
 func sqliteSupportsConcurrentReads(source string) bool {
 	trimmed := strings.TrimSpace(source)
 	return trimmed != "" && trimmed != ":memory:" && !strings.Contains(trimmed, "mode=memory")
-}
-
-func (s *Store) migrate() error {
-	stmts := append(schemaSQL(s.dialect), indexSQL(s.dialect)...)
-	stmts = append(stmts, schemaV5SQL()...)
-	stmts = append(stmts, schemaV6SQL()...)
-	stmts = append(stmts, schemaV7SQL()...)
-	stmts = append(stmts, schemaV8SQL()...)
-	stmts = append(stmts, schemaV9SQL()...)
-	stmts = append(stmts, schemaV10SQL()...)
-	stmts = append(stmts, schemaV11SQL()...)
-	stmts = append(stmts, schemaV12SQL()...)
-	stmts = append(stmts, schemaV13SQL()...)
-	for _, stmt := range stmts {
-		if err := s.retryBusy(func() error {
-			_, err := s.db.Exec(stmt)
-			return err
-		}); err != nil {
-			return fmt.Errorf("migrate: %w\n%s", err, stmt)
-		}
-	}
-	alreadyV13, err := s.migrationApplied(13)
-	if err != nil {
-		return err
-	}
-	if !alreadyV13 {
-		if err := s.normalizeStoredTimestamps(); err != nil {
-			return fmt.Errorf("migrate timestamps: %w", err)
-		}
-	}
-	if err := s.migrateV13(!alreadyV13); err != nil {
-		return fmt.Errorf("migrate v13: %w", err)
-	}
-	if err := s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "13")
-		return err
-	}); err != nil {
-		return err
-	}
-	now := clock.Format(time.Now().UTC())
-	for _, version := range []int{4, 5, 6, 7, 8, 9, 10, 11, 12, 13} {
-		if err := s.retryBusy(func() error {
-			_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), version, now)
-			return err
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // MigrateDownV13 drops v1.0.0 Wave B hot-column indexes and lifecycle tables.
@@ -385,6 +350,10 @@ func parseDSN(dsn string) (Dialect, string, string, error) {
 }
 
 func (s *Store) Close() error {
+	if s.listenCancel != nil {
+		s.listenCancel()
+		s.listenWG.Wait()
+	}
 	var first error
 	if s.rdb != nil && s.rdb != s.db {
 		first = s.rdb.Close()
@@ -426,7 +395,7 @@ func (s *Store) Put(kind, id string, body any) error {
 	if err != nil {
 		return err
 	}
-	hot := extractHotColumns(kind, id, raw, currentTenantID())
+	hot := extractHotColumns(kind, id, raw, s.currentTenantID())
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at, tenant_id = excluded.tenant_id`),
@@ -444,7 +413,7 @@ func (s *Store) PutTx(tx *sql.Tx, kind, id string, body any) error {
 	if err != nil {
 		return err
 	}
-	hot := extractHotColumns(kind, id, raw, currentTenantID())
+	hot := extractHotColumns(kind, id, raw, s.currentTenantID())
 	_, err = tx.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at, tenant_id = excluded.tenant_id`),
 		kind, id, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), emptyToNil(hot.TenantID))
@@ -857,8 +826,11 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 		return err
 	}
 	return s.retryBusy(func() error {
-		hot := extractHotColumns("event", "", raw, currentTenantID())
+		hot := extractHotColumns("event", "", raw, s.currentTenantID())
 		_, err := s.db.Exec(s.q(`INSERT INTO events(at, kind, body, tenant_id, domain_id) VALUES (?, ?, ?, ?, ?)`), at, kind, string(raw), emptyToNil(hot.TenantID), emptyToNil(hot.DomainID))
+		if err == nil {
+			s.Notify("event", hot.DomainID)
+		}
 		return err
 	})
 }
@@ -866,7 +838,7 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 func (s *Store) Events() ([]model.Event, error) {
 	query := `SELECT seq, at, kind, body FROM events`
 	args := []any{}
-	if tenant := currentTenantID(); tenant != "" {
+	if tenant := s.currentTenantID(); tenant != "" {
 		query += ` WHERE tenant_id = ?`
 		args = append(args, tenant)
 	}
@@ -1037,7 +1009,7 @@ func (s *Store) Remember(key string, result map[string]any) (map[string]any, err
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(s.q(`INSERT INTO idempotency(key, result, created_at, tenant_id) VALUES (?, ?, ?, ?)`), key, string(raw), clock.Format(time.Now().UTC()), emptyToNil(currentTenantID()))
+		_, err = tx.Exec(s.q(`INSERT INTO idempotency(key, result, created_at, tenant_id) VALUES (?, ?, ?, ?)`), key, string(raw), clock.Format(time.Now().UTC()), emptyToNil(s.currentTenantID()))
 		return err
 	})
 	return existing, err
@@ -1111,8 +1083,8 @@ func (s *Store) SetMeta(key, value string) error {
 }
 
 func (s *Store) PutCredential(actorID, tokenHash, createdAt string) error {
-	_, err := s.db.Exec(s.q(`INSERT INTO credentials(actor_id, token_hash, created_at) VALUES (?, ?, ?)
-		ON CONFLICT(actor_id) DO UPDATE SET token_hash = excluded.token_hash, created_at = excluded.created_at`), actorID, tokenHash, createdAt)
+	_, err := s.db.Exec(s.q(`INSERT INTO credentials(actor_id, token_hash, created_at, tenant_id) VALUES (?, ?, ?, ?)
+		ON CONFLICT(actor_id) DO UPDATE SET token_hash = excluded.token_hash, created_at = excluded.created_at, tenant_id = excluded.tenant_id`), actorID, tokenHash, createdAt, emptyToNil(s.currentTenantID()))
 	return err
 }
 
@@ -1139,12 +1111,18 @@ func (s *Store) HasCredential(actorID string) (bool, error) {
 
 func (s *Store) PutSession(id, actorID, tokenHash, expiresAt, createdAt string) error {
 	_, err := s.db.Exec(s.q(`INSERT INTO sessions(id, actor_id, token_hash, expires_at, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET actor_id = excluded.actor_id, token_hash = excluded.token_hash, expires_at = excluded.expires_at`), id, actorID, tokenHash, expiresAt, createdAt, emptyToNil(currentTenantID()))
+		ON CONFLICT(id) DO UPDATE SET actor_id = excluded.actor_id, token_hash = excluded.token_hash, expires_at = excluded.expires_at`), id, actorID, tokenHash, expiresAt, createdAt, emptyToNil(s.currentTenantID()))
 	return err
 }
 
 func (s *Store) GetSession(id string) (actorID, tokenHash, expiresAt string, err error) {
-	err = s.reader().QueryRow(s.q(`SELECT actor_id, token_hash, expires_at FROM sessions WHERE id = ?`), id).Scan(&actorID, &tokenHash, &expiresAt)
+	query := `SELECT actor_id, token_hash, expires_at FROM sessions WHERE id = ?`
+	args := []any{id}
+	if tenant := s.currentTenantID(); tenant != "" {
+		query += ` AND tenant_id = ?`
+		args = append(args, tenant)
+	}
+	err = s.reader().QueryRow(s.q(query), args...).Scan(&actorID, &tokenHash, &expiresAt)
 	if err == sql.ErrNoRows {
 		return "", "", "", nil
 	}
