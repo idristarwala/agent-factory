@@ -164,6 +164,21 @@ type Domain struct {
 	DomainVersion                string              `json:"domain_version,omitempty"`
 	Skill                        string              `json:"skill,omitempty"`
 	OfflineRules                 []map[string]any    `json:"offline_rules,omitempty"`
+	MCP                          []MCPServer         `json:"mcp,omitempty"`
+	MaxToolSteps                 int                 `json:"max_tool_steps,omitempty"`
+	MaxTurns                     int                 `json:"max_turns,omitempty"`
+	MCPReadOnly                  bool                `json:"mcp_read_only,omitempty"`
+	MutatingTools                []string            `json:"mutating_tools,omitempty"`
+	ToolTimeoutSeconds           float64             `json:"tool_timeout_seconds,omitempty"`
+	DomainDir                    string              `json:"domain_dir,omitempty"`
+}
+
+type MCPServer struct {
+	Name      string   `json:"name"`
+	Transport string   `json:"transport"`
+	Command   string   `json:"command,omitempty"`
+	Args      []string `json:"args,omitempty"`
+	URL       string   `json:"url,omitempty"`
 }
 
 type Case struct {
@@ -185,6 +200,57 @@ type Case struct {
 	HistoryDecisionIDs []string       `json:"history_decision_ids,omitempty"`
 	Input              map[string]any `json:"input,omitempty"`
 	Metadata           map[string]any `json:"metadata,omitempty"`
+	Messages           []ChatMessage  `json:"messages,omitempty"`
+	ToolTraces         []ToolTrace    `json:"tool_traces,omitempty"`
+	Turns              []TurnRecord   `json:"turns,omitempty"`
+	TurnCount          int            `json:"turn_count,omitempty"`
+	TokenUsage         TokenUsage     `json:"token_usage,omitempty"`
+}
+
+type ChatMessage struct {
+	Role       string         `json:"role"`
+	Content    string         `json:"content,omitempty"`
+	Name       string         `json:"name,omitempty"`
+	ToolCallID string         `json:"tool_call_id,omitempty"`
+	ToolCalls  []ChatToolCall `json:"tool_calls,omitempty"`
+}
+
+type ChatToolCall struct {
+	ID       string               `json:"id"`
+	Type     string               `json:"type,omitempty"`
+	Function ChatToolCallFunction `json:"function"`
+}
+
+type ChatToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type ToolTrace struct {
+	Turn       int            `json:"turn"`
+	ToolName   string         `json:"tool_name"`
+	Arguments  map[string]any `json:"arguments,omitempty"`
+	Result     any            `json:"result,omitempty"`
+	IsError    bool           `json:"is_error"`
+	DurationMS int64          `json:"duration_ms"`
+	ToolCallID string         `json:"tool_call_id,omitempty"`
+}
+
+type TurnRecord struct {
+	Index      int         `json:"index"`
+	User       string      `json:"user,omitempty"`
+	Assistant  string      `json:"assistant,omitempty"`
+	ToolCalls  []ToolTrace `json:"tool_calls,omitempty"`
+	TokenUsage TokenUsage  `json:"token_usage,omitempty"`
+	CreatedAt  string      `json:"created_at"`
+}
+
+type TokenUsage struct {
+	PromptTokens     int `json:"prompt_tokens,omitempty"`
+	CompletionTokens int `json:"completion_tokens,omitempty"`
+	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`
+	TotalTokens      int `json:"total_tokens,omitempty"`
+	Calls            int `json:"calls,omitempty"`
 }
 
 type Evidence struct {

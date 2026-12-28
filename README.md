@@ -115,10 +115,12 @@ agent-factory --help
 | GET | `/healthz` | Liveness |
 | GET | `/api/status` `/api/metrics` | Case counts, provider name, and token usage totals |
 | GET | `/api/cases` `/api/proposals` `/api/lessons` `/api/actions` `/api/conflicts` | Lists |
+| GET | `/api/cases/{id}` | One case, including conversation messages and tool-call traces |
 | GET | `/api/explain/{id}` | Record-backed explanation |
 | POST | `/api/define` | Define a domain from JSON |
 | POST | `/api/domains/load` | Load a folder path or inline domain definition |
 | POST | `/api/admit` `/api/cases` | Open a case; optional inline `evidence`/`observations`, `input`, `metadata`, and `auto_advance` |
+| POST | `/api/cases/{id}/turns` | Append a user message and run the MCP tool loop |
 | POST | `/api/observe` | Registered sources, or inline evidence with `present` `absent` `unknown` `failed` |
 | POST | `/api/propose` `/api/check` `/api/decide` | Answer, check, decide |
 | POST | `/api/preview` `/api/authorize` `/api/execute` `/api/settle` | Outside-action lifecycle |

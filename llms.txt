@@ -15,3 +15,4 @@
 - Serve without workers: `./agent-factory serve --no-workers` or `AGENT_FACTORY_WORKERS=0`
 - Answer a clarification: `POST /api/questions/{id}/answer` or `agent-factory answer-question <id>`
 - Admit with evidence: `POST /api/cases` with inline `evidence` and optional `auto_advance: false`
+- Multi-turn MCP loop: `POST /api/cases/{id}/turns` with `message` or `content`; inspect traces with `GET /api/cases/{id}`

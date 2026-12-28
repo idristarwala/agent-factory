@@ -115,7 +115,7 @@ The engine exposes these operations. HTTP names match the CLI/API surface where 
 | Diagnose gaps | `Diagnose` | engine only |
 | Recover | `Recover` | runs on `engine.Open` |
 
-Read routes: `GET /healthz`, `/api/status`, `/api/metrics`, `/api/cases`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`. `POST /api/cases` admits a case and may attach inline evidence in the same transaction. `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` leaves advancement to the API.
+Read routes: `GET /healthz`, `/api/status`, `/api/metrics`, `/api/cases`, `/api/cases/{id}`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`. `POST /api/cases` admits a case and may attach inline evidence in the same transaction. `POST /api/cases/{id}/turns` appends a user message and runs the MCP tool loop. `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` leaves advancement to the API.
 
 ## Evidence states
 
@@ -300,7 +300,7 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 
 `domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`.
 
-Go structs for the core entities live in `internal/model/model.go`: `Domain`, `Person`, `Case`, `Evidence`, `Snapshot`, `Configuration`, `Proposal`, `CheckResult`, `Decision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`.
+Go structs for the core entities live in `internal/model/model.go`: `Domain`, `Person`, `Case`, `Evidence`, `Snapshot`, `Configuration`, `Proposal`, `CheckResult`, `Decision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`.
 
 ## Diagram 4 — Storage entity-relationship diagram
 
@@ -562,7 +562,7 @@ Example split: a fast OpenRouter worker such as `google/gemini-2.5-flash-lite`, 
 
 A domain folder supplies goal, case definition, allowed answers and actions, authorities, risk, spending limit, `h_max`, expert time, sources, checks, optional `offline_rules`, optional MCP server declarations, JSON Schema, and `SKILL.md`. The foundation contains no names from one field of work.
 
-`internal/mcp` speaks JSON-RPC 2.0. Stdio uses `Content-Length` frames. Streamable HTTP accepts JSON or `text/event-stream`. Domain files may declare `mcp` servers with `transport`, `command`, or `url`. Outside tool calls still go through Preview, Authorize, Execute, and Settle. The current `serve` path registers in-memory sources for tests and the quickstart; operators attach real sources and targets in process.
+`internal/mcp` speaks JSON-RPC 2.0. Stdio uses `Content-Length` frames. Streamable HTTP accepts JSON or `text/event-stream`. Domain files may declare `mcp` servers with `transport`, `command`, or `url`. Loading a domain connects those servers, lists tools, and converts `inputSchema` into OpenAI-compatible `tools`. When tools are present, the worker runs an iterative loop: assistant `tool_calls`, MCP `tools/call`, tool observation, until a final assistant message or `max_tool_steps` (default 15). Conversation messages and tool traces persist on the case. Token usage accumulates across every LLM call in the loop. Domains without MCP servers keep the single-turn Propose path. Outside actions against a registered target still go through Preview, Authorize, Execute, and Settle.
 
 ## Operator UI
 

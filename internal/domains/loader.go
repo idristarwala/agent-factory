@@ -34,18 +34,33 @@ type Domain struct {
 	RandomReviewRate          *float64            `json:"random_review_rate" yaml:"random_review_rate"`
 	HighRiskRequiresTwoPeople bool                `json:"high_risk_requires_two_people" yaml:"high_risk_requires_two_people"`
 	MaxAttempts               int                 `json:"max_attempts" yaml:"max_attempts"`
+	MaxToolSteps              int                 `json:"max_tool_steps" yaml:"max_tool_steps"`
+	MaxTurns                  int                 `json:"max_turns" yaml:"max_turns"`
+	MCPReadOnly               bool                `json:"mcp_read_only" yaml:"mcp_read_only"`
+	MutatingTools             []string            `json:"mutating_tools" yaml:"mutating_tools"`
+	ToolTimeoutSeconds        float64             `json:"tool_timeout_seconds" yaml:"tool_timeout_seconds"`
 	Skill                     string              `json:"skill"`
 	OfflineRules              []map[string]any    `json:"offline_rules" yaml:"offline_rules"`
 	Hash                      string              `json:"hash"`
 	Schema                    map[string]any      `json:"schema"`
 	MCP                       []MCPServer         `json:"mcp" yaml:"mcp"`
+	Dir                       string              `json:"dir,omitempty"`
 }
 
 type MCPServer struct {
-	Name      string `json:"name" yaml:"name"`
-	Transport string `json:"transport" yaml:"transport"`
-	Command   string `json:"command" yaml:"command"`
-	URL       string `json:"url" yaml:"url"`
+	Name      string   `json:"name" yaml:"name"`
+	Transport string   `json:"transport" yaml:"transport"`
+	Command   string   `json:"command" yaml:"command"`
+	Args      []string `json:"args" yaml:"args"`
+	URL       string   `json:"url" yaml:"url"`
+}
+
+func (s MCPServer) Argv() []string {
+	fields := strings.Fields(s.Command)
+	if len(s.Args) > 0 {
+		return append(fields, s.Args...)
+	}
+	return fields
 }
 
 func Load(dir string) (*Domain, error) {
@@ -67,6 +82,7 @@ func Load(dir string) (*Domain, error) {
 		return nil, fmt.Errorf("SKILL.md is required: %w", err)
 	}
 	manifest.Skill = string(skill)
+	manifest.Dir = dir
 	schemaPath := filepath.Join(dir, "schema.json")
 	if raw, err := os.ReadFile(schemaPath); err == nil {
 		var schema map[string]any

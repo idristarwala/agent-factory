@@ -152,4 +152,4 @@ The SPA talks only to the HTTP API. Authority stays on the server. Explain reads
 
 ## Change checks or sources in process
 
-Default checks are `format`, `allowed`, and `citations`. A skipped check is `could_not_tell`, never `passed`. Register a `source.Source` with `Factory.RegisterSource` and a `target.Target` with `Factory.RegisterTarget` when Observe or Execute must talk to a real system. MCP clients live in `internal/mcp`; see [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md).
+Default checks are `format`, `allowed`, and `citations`. A skipped check is `could_not_tell`, never `passed`. Register a `source.Source` with `Factory.RegisterSource` and a `target.Target` with `Factory.RegisterTarget` when Observe or Execute must talk to a real system. Domain `mcp` servers are connected on load. `AGENT_FACTORY_MAX_TOOL_STEPS` (default 15) and `AGENT_FACTORY_TOOL_TIMEOUT` bound the worker tool loop. See [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md).

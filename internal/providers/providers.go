@@ -24,6 +24,38 @@ type Request struct {
 	LessonGuidance  []map[string]any `json:"lesson_guidance,omitempty"`
 	AllowedAnswers  []string         `json:"allowed_answers"`
 	ConfigurationID string           `json:"configuration_id"`
+	Tools           []ToolDef        `json:"tools,omitempty"`
+	Messages        []Message        `json:"messages,omitempty"`
+}
+
+type ToolDef struct {
+	Type     string       `json:"type"`
+	Function ToolFunction `json:"function"`
+}
+
+type ToolFunction struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Parameters  map[string]any `json:"parameters,omitempty"`
+}
+
+type Message struct {
+	Role       string     `json:"role"`
+	Content    string     `json:"content,omitempty"`
+	Name       string     `json:"name,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+}
+
+type ToolCall struct {
+	ID       string           `json:"id"`
+	Type     string           `json:"type,omitempty"`
+	Function ToolCallFunction `json:"function"`
+}
+
+type ToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
 }
 
 type Usage struct {
@@ -40,6 +72,8 @@ type Response struct {
 	Failed        bool           `json:"failed"`
 	FailureReason string         `json:"failure_reason,omitempty"`
 	Usage         Usage          `json:"usage,omitempty"`
+	ToolCalls     []ToolCall     `json:"tool_calls,omitempty"`
+	FinishReason  string         `json:"finish_reason,omitempty"`
 }
 
 type ErrorKind string
@@ -279,16 +313,16 @@ func (p *httpProvider) Model() string { return p.model }
 
 func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, error) {
 	prompt := buildPrompt(req)
-	useJSON := p.jsonObject
-	resp, err := p.completeOnce(ctx, prompt, useJSON)
+	useJSON := p.jsonObject && len(req.Tools) == 0
+	resp, err := p.completeOnce(ctx, req, prompt, useJSON)
 	if err != nil && useJSON && isResponseFormatReject(err) {
-		return p.completeOnce(ctx, prompt, false)
+		return p.completeOnce(ctx, req, prompt, false)
 	}
 	return resp, err
 }
 
-func (p *httpProvider) completeOnce(ctx context.Context, prompt string, jsonObject bool) (Response, error) {
-	url, payload, headers := p.buildCall(prompt, jsonObject)
+func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt string, jsonObject bool) (Response, error) {
+	url, payload, headers := p.buildCall(req, prompt, jsonObject)
 	body, _ := json.Marshal(payload)
 	var lastErr error
 	attempts := p.retries + 1
@@ -324,12 +358,12 @@ func (p *httpProvider) completeOnce(ctx context.Context, prompt string, jsonObje
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			text, truncated, err := extractText(p.kind, raw)
+			text, truncated, toolCalls, finish, err := extractChat(p.kind, raw)
 			if err != nil {
 				return Response{}, &ProviderError{Kind: ErrInvalid, Message: err.Error()}
 			}
 			parsed := parseJSONObject(text)
-			return Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: extractUsage(raw)}, nil
+			return Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: extractUsage(raw), ToolCalls: toolCalls, FinishReason: finish}, nil
 		}
 		lastErr = p.statusError(resp.StatusCode, raw)
 		if jsonObject && resp.StatusCode == 400 && looksLikeResponseFormatReject(raw) {
@@ -349,24 +383,31 @@ func (p *httpProvider) completeOnce(ctx context.Context, prompt string, jsonObje
 	return Response{}, &ProviderError{Kind: ErrProvider, Message: "provider request failed"}
 }
 
-func (p *httpProvider) buildCall(prompt string, jsonObject bool) (string, any, map[string]string) {
+func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (string, any, map[string]string) {
 	headers := map[string]string{"Content-Type": "application/json"}
 	switch p.kind {
 	case "anthropic":
 		payload := map[string]any{
 			"model": p.model, "max_tokens": p.maxTokens,
-			"messages": []map[string]string{{"role": "user", "content": prompt}},
+			"messages": anthropicMessages(req, prompt),
+		}
+		if tools := anthropicTools(req.Tools); len(tools) > 0 {
+			payload["tools"] = tools
 		}
 		headers["x-api-key"] = p.key
 		headers["anthropic-version"] = "2023-06-01"
 		return p.base + "/v1/messages", payload, headers
 	case "gemini":
 		payload := map[string]any{
-			"contents": []map[string]any{{"parts": []map[string]string{{"text": prompt}}}},
+			"contents": geminiContents(req, prompt),
 			"generationConfig": map[string]any{
-				"maxOutputTokens":  p.maxTokens,
-				"responseMimeType": "application/json",
+				"maxOutputTokens": p.maxTokens,
 			},
+		}
+		if len(req.Tools) == 0 {
+			payload["generationConfig"].(map[string]any)["responseMimeType"] = "application/json"
+		} else {
+			payload["tools"] = geminiTools(req.Tools)
 		}
 		url := fmt.Sprintf("%s/v1beta/models/%s:generateContent?key=%s", p.base, p.model, p.key)
 		return url, payload, headers
@@ -374,10 +415,13 @@ func (p *httpProvider) buildCall(prompt string, jsonObject bool) (string, any, m
 		payload := map[string]any{
 			"model":      p.model,
 			"max_tokens": p.maxTokens,
-			"messages":   []map[string]string{{"role": "user", "content": prompt}},
+			"messages":   openaiMessages(req, prompt),
 		}
 		if jsonObject {
 			payload["response_format"] = map[string]any{"type": "json_object"}
+		}
+		if len(req.Tools) > 0 {
+			payload["tools"] = req.Tools
 		}
 		if p.reasoningEffort != "" {
 			payload["reasoning_effort"] = p.reasoningEffort
@@ -388,6 +432,143 @@ func (p *httpProvider) buildCall(prompt string, jsonObject bool) (string, any, m
 		}
 		return p.base + "/chat/completions", payload, headers
 	}
+}
+
+func openaiMessages(req Request, prompt string) []map[string]any {
+	if len(req.Messages) == 0 {
+		return []map[string]any{{"role": "user", "content": prompt}}
+	}
+	out := make([]map[string]any, 0, len(req.Messages)+1)
+	if strings.TrimSpace(req.Instructions) != "" {
+		out = append(out, map[string]any{"role": "system", "content": req.Instructions})
+	}
+	for _, msg := range req.Messages {
+		item := map[string]any{"role": msg.Role, "content": msg.Content}
+		if msg.Name != "" {
+			item["name"] = msg.Name
+		}
+		if msg.ToolCallID != "" {
+			item["tool_call_id"] = msg.ToolCallID
+		}
+		if len(msg.ToolCalls) > 0 {
+			item["tool_calls"] = msg.ToolCalls
+			if msg.Content == "" {
+				item["content"] = nil
+			}
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func anthropicMessages(req Request, prompt string) []map[string]any {
+	if len(req.Messages) == 0 {
+		return []map[string]any{{"role": "user", "content": prompt}}
+	}
+	var out []map[string]any
+	for _, msg := range req.Messages {
+		switch msg.Role {
+		case "tool":
+			out = append(out, map[string]any{
+				"role": "user",
+				"content": []map[string]any{{
+					"type": "tool_result", "tool_use_id": msg.ToolCallID, "content": msg.Content,
+				}},
+			})
+		case "assistant":
+			if len(msg.ToolCalls) > 0 {
+				var content []map[string]any
+				if msg.Content != "" {
+					content = append(content, map[string]any{"type": "text", "text": msg.Content})
+				}
+				for _, call := range msg.ToolCalls {
+					var args any
+					_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
+					if args == nil {
+						args = map[string]any{}
+					}
+					content = append(content, map[string]any{
+						"type": "tool_use", "id": call.ID, "name": call.Function.Name, "input": args,
+					})
+				}
+				out = append(out, map[string]any{"role": "assistant", "content": content})
+				continue
+			}
+			out = append(out, map[string]any{"role": "assistant", "content": msg.Content})
+		default:
+			role := msg.Role
+			if role == "system" {
+				continue
+			}
+			out = append(out, map[string]any{"role": "user", "content": msg.Content})
+		}
+	}
+	if len(out) == 0 {
+		return []map[string]any{{"role": "user", "content": prompt}}
+	}
+	return out
+}
+
+func anthropicTools(tools []ToolDef) []map[string]any {
+	var out []map[string]any
+	for _, tool := range tools {
+		params := tool.Function.Parameters
+		if params == nil {
+			params = map[string]any{"type": "object", "properties": map[string]any{}}
+		}
+		out = append(out, map[string]any{
+			"name": tool.Function.Name, "description": tool.Function.Description, "input_schema": params,
+		})
+	}
+	return out
+}
+
+func geminiContents(req Request, prompt string) []map[string]any {
+	if len(req.Messages) == 0 {
+		return []map[string]any{{"parts": []map[string]string{{"text": prompt}}}}
+	}
+	var out []map[string]any
+	for _, msg := range req.Messages {
+		role := "user"
+		if msg.Role == "assistant" {
+			role = "model"
+		}
+		if msg.Role == "tool" {
+			out = append(out, map[string]any{
+				"role": "user",
+				"parts": []map[string]any{{
+					"functionResponse": map[string]any{"name": msg.Name, "response": map[string]any{"result": msg.Content}},
+				}},
+			})
+			continue
+		}
+		if len(msg.ToolCalls) > 0 {
+			var parts []map[string]any
+			for _, call := range msg.ToolCalls {
+				var args any
+				_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
+				parts = append(parts, map[string]any{"functionCall": map[string]any{"name": call.Function.Name, "args": args}})
+			}
+			out = append(out, map[string]any{"role": "model", "parts": parts})
+			continue
+		}
+		out = append(out, map[string]any{"role": role, "parts": []map[string]any{{"text": msg.Content}}})
+	}
+	return out
+}
+
+func geminiTools(tools []ToolDef) []map[string]any {
+	var decls []map[string]any
+	for _, tool := range tools {
+		params := tool.Function.Parameters
+		if params == nil {
+			params = map[string]any{"type": "object", "properties": map[string]any{}}
+		}
+		decls = append(decls, map[string]any{
+			"name": tool.Function.Name, "description": tool.Function.Description, "parameters": params,
+		})
+	}
+	return []map[string]any{{"functionDeclarations": decls}}
 }
 
 func (p *httpProvider) statusError(code int, raw []byte) error {
@@ -528,46 +709,113 @@ func buildPrompt(req Request) string {
 }
 
 func extractText(kind string, raw []byte) (string, bool, error) {
+	text, truncated, _, _, err := extractChat(kind, raw)
+	return text, truncated, err
+}
+
+func extractChat(kind string, raw []byte) (string, bool, []ToolCall, string, error) {
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return "", false, fmt.Errorf("invalid provider json")
+		return "", false, nil, "", fmt.Errorf("invalid provider json")
 	}
 	switch kind {
 	case "anthropic":
 		content, _ := doc["content"].([]any)
 		if len(content) == 0 {
-			return "", false, fmt.Errorf("empty anthropic content")
+			return "", false, nil, "", fmt.Errorf("empty anthropic content")
 		}
-		part, _ := content[0].(map[string]any)
-		text, _ := part["text"].(string)
+		var texts []string
+		var calls []ToolCall
+		for _, item := range content {
+			part, _ := item.(map[string]any)
+			switch part["type"] {
+			case "tool_use":
+				args, _ := json.Marshal(part["input"])
+				calls = append(calls, ToolCall{
+					ID: fmt.Sprint(part["id"]), Type: "function",
+					Function: ToolCallFunction{Name: fmt.Sprint(part["name"]), Arguments: string(args)},
+				})
+			default:
+				if text, ok := part["text"].(string); ok {
+					texts = append(texts, text)
+				}
+			}
+		}
 		stop, _ := doc["stop_reason"].(string)
-		return text, stop == "max_tokens", nil
+		return strings.Join(texts, "\n"), stop == "max_tokens", calls, stop, nil
 	case "gemini":
 		cands, _ := doc["candidates"].([]any)
 		if len(cands) == 0 {
-			return "", false, fmt.Errorf("empty gemini candidates")
+			return "", false, nil, "", fmt.Errorf("empty gemini candidates")
 		}
 		cand, _ := cands[0].(map[string]any)
 		content, _ := cand["content"].(map[string]any)
 		parts, _ := content["parts"].([]any)
 		if len(parts) == 0 {
-			return "", false, fmt.Errorf("empty gemini parts")
+			return "", false, nil, "", fmt.Errorf("empty gemini parts")
 		}
-		part, _ := parts[0].(map[string]any)
-		text, _ := part["text"].(string)
+		var texts []string
+		var calls []ToolCall
+		for i, item := range parts {
+			part, _ := item.(map[string]any)
+			if text, ok := part["text"].(string); ok {
+				texts = append(texts, text)
+			}
+			if fc, ok := part["functionCall"].(map[string]any); ok {
+				args, _ := json.Marshal(fc["args"])
+				calls = append(calls, ToolCall{
+					ID: fmt.Sprintf("gemini_%d", i), Type: "function",
+					Function: ToolCallFunction{Name: fmt.Sprint(fc["name"]), Arguments: string(args)},
+				})
+			}
+		}
 		finish, _ := cand["finishReason"].(string)
-		return text, finish == "MAX_TOKENS", nil
+		return strings.Join(texts, "\n"), finish == "MAX_TOKENS", calls, finish, nil
 	default:
 		choices, _ := doc["choices"].([]any)
 		if len(choices) == 0 {
-			return "", false, fmt.Errorf("empty choices")
+			return "", false, nil, "", fmt.Errorf("empty choices")
 		}
 		choice, _ := choices[0].(map[string]any)
 		msg, _ := choice["message"].(map[string]any)
 		text, _ := msg["content"].(string)
 		finish, _ := choice["finish_reason"].(string)
-		return text, finish == "length", nil
+		return text, finish == "length", parseOpenAIToolCalls(msg["tool_calls"]), finish, nil
 	}
+}
+
+func parseOpenAIToolCalls(raw any) []ToolCall {
+	items, _ := raw.([]any)
+	var out []ToolCall
+	for i, item := range items {
+		m, _ := item.(map[string]any)
+		if m == nil {
+			continue
+		}
+		fn, _ := m["function"].(map[string]any)
+		args := ""
+		name := ""
+		if fn != nil {
+			name, _ = fn["name"].(string)
+			switch v := fn["arguments"].(type) {
+			case string:
+				args = v
+			default:
+				b, _ := json.Marshal(v)
+				args = string(b)
+			}
+		}
+		id, _ := m["id"].(string)
+		if id == "" {
+			id = fmt.Sprintf("call_%d", i)
+		}
+		typ, _ := m["type"].(string)
+		if typ == "" {
+			typ = "function"
+		}
+		out = append(out, ToolCall{ID: id, Type: typ, Function: ToolCallFunction{Name: name, Arguments: args}})
+	}
+	return out
 }
 
 func extractUsage(raw []byte) Usage {
