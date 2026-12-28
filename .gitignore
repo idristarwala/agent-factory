@@ -8,7 +8,7 @@ eval-data/
 eval-results/
 web/node_modules/
 web/dist/
-internal/webui/dist/*
-!internal/webui/dist/index.html
+# Built UI assets are copied here before go:embed. Keep them out of git;
+# Makefile and CI copy web/dist before a release build.
 .env
 .DS_Store
