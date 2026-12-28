@@ -1,16 +1,32 @@
 import { FormEvent, useEffect, useState } from "react";
 import { asRows, getJSON, postJSON } from "./api";
 import { LessonCard } from "./LessonCard";
+import { PracticePanel } from "./PracticePanel";
 import { ReviewCard } from "./ReviewCard";
 import { SignIn } from "./SignIn";
+import { TeamPanel } from "./TeamPanel";
 import { actionStateLabel, caseConditionLabel } from "./format";
-import type { ActivationPreview, ExplainView, FieldDecision, LessonExplain, LessonView, Principal, Row } from "./types";
+import type {
+  ActivationPreview,
+  DomainView,
+  ExplainView,
+  FieldDecision,
+  LessonExplain,
+  LessonView,
+  Principal,
+  Row,
+  ShadowRecord,
+  ShadowSummary,
+  SpecialistTrace,
+} from "./types";
 
 const tabs = [
   { id: "proposals", label: "Review answers" },
   { id: "lessons", label: "Lessons" },
   { id: "cases", label: "Cases" },
   { id: "actions", label: "Actions" },
+  { id: "practice", label: "Practice" },
+  { id: "team", label: "Specialists" },
 ] as const;
 
 export function App() {
@@ -25,6 +41,10 @@ export function App() {
   const [proposalDetails, setProposalDetails] = useState<Record<string, ExplainView>>({});
   const [lessonDetails, setLessonDetails] = useState<Record<string, LessonExplain>>({});
   const [lessonPreviews, setLessonPreviews] = useState<Record<string, ActivationPreview>>({});
+  const [domains, setDomains] = useState<DomainView[]>([]);
+  const [shadowRecords, setShadowRecords] = useState<ShadowRecord[]>([]);
+  const [shadowSummary, setShadowSummary] = useState<ShadowSummary | null>(null);
+  const [traces, setTraces] = useState<SpecialistTrace[]>([]);
 
   async function loadSession() {
     try {
@@ -41,6 +61,21 @@ export function App() {
     setError("");
     try {
       setStatus((await getJSON("/api/status")) as Row);
+      const loadedDomains = (await getJSON("/api/domains")) as DomainView[];
+      setDomains(Array.isArray(loadedDomains) ? loadedDomains : []);
+      if (next === "practice") {
+        const records = asRows(await getJSON("/api/shadow"));
+        setShadowRecords(records as ShadowRecord[]);
+        setShadowSummary((await getJSON("/api/shadow/summary")) as ShadowSummary);
+        setRows(records);
+        return;
+      }
+      if (next === "team") {
+        const nextTraces = asRows(await getJSON("/api/specialists"));
+        setTraces(nextTraces as SpecialistTrace[]);
+        setRows(nextTraces);
+        return;
+      }
       const path =
         next === "cases" ? "/api/cases" : next === "lessons" ? "/api/lessons" : next === "actions" ? "/api/actions" : "/api/proposals";
       const nextRows = asRows(await getJSON(path));
@@ -325,6 +360,93 @@ export function App() {
             </article>
           ))}
         </section>
+      )}
+
+      {tab === "practice" && (
+        <PracticePanel
+          domains={domains}
+          records={shadowRecords}
+          summary={shadowSummary}
+          onToggle={(domainId, mode) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON(`/api/domains/${domainId}/mode`, { mode });
+                setNotice(mode === "practice" ? "Domain switched to practice mode." : "Domain switched to live mode.");
+                await refresh("practice");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+          onCompare={(shadowId, observed) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON("/api/shadow/outcomes", { shadow_id: shadowId, observed });
+                setNotice("Shadow proposal compared with the real outcome.");
+                await refresh("practice");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+        />
+      )}
+
+      {tab === "team" && (
+        <TeamPanel
+          domains={domains}
+          traces={traces}
+          onEvaluate={(domainId) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON("/api/specialists/baseline", { domain_id: domainId });
+                setNotice("Baseline gate report is ready.");
+                await refresh("team");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+          onPromote={(domainId) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON("/api/specialists/promote", { domain_id: domainId });
+                setNotice("Specialist-team mode promoted.");
+                await refresh("team");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+          onOverride={(domainId, reason) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON("/api/specialists/promote", { domain_id: domainId, force: true, override_reason: reason });
+                setNotice("Owner override recorded and specialists enabled.");
+                await refresh("team");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+          onDisable={(domainId) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON("/api/specialists/disable", { domain_id: domainId });
+                setNotice("Domain returned to single-agent mode.");
+                await refresh("team");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+        />
       )}
 
       {tab === "actions" && (

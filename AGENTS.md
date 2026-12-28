@@ -47,6 +47,10 @@ go test -race ./...
 ./agent-factory serve --http-target warehouse=http://127.0.0.1:9090/apply
 ./agent-factory answer-question <id> --choice 0
 ./agent-factory decide --proposal <id> --verdict accept
+./agent-factory set-mode --domain <id> --mode practice
+./agent-factory shadow-summary --domain <id>
+./agent-factory baseline-gate --domain <id>
+./agent-factory promote-specialists --domain <id>
 ./agent-factory issue-token --actor owner-1
 ./agent-factory evaluate
 ./agent-factory evaluate --live
@@ -85,6 +89,8 @@ npm ci && npm run typecheck && npm run build
 - `POST /api/decide` accepts the verdicts `accept` and `reject`. Multi-field proposals may also send `field_decisions` with per-field `accepted`, `corrected`, or `rejected` verdicts, corrected values, and rationales. The authenticated actor is stored as the reviewer.
 - Domains may declare `answer_fields` for structured multi-field answers and custom exact `checks` with `id`, `assert`, `when`, `action` (`block` or `retry`), and `message`. Single-choice `allowed_answers` domains stay compatible.
 - Outside actions: `/api/preview`, `/api/authorize`, `/api/execute`, `/api/settle`. Configure HTTP, webhook, or MCP action targets with `--targets-config`, `--http-target`, `AGENT_FACTORY_TARGETS_CONFIG`, or `pkg/factory.RegisterTarget`. A missing target at execute time refuses without consuming the approval. Preview, authorization, and execution require a current accepted decision whose answer matches the proposed action.
+- Domain execution mode defaults to `live`. `practice` or `shadow` runs the same proposal, read-only tool, exact-check, and approval pipeline, then records `shadow_records` and a receipt marked `shadow: true` with the exact payload that would have been sent. Execute never calls the target in practice mode. Toggle with `POST /api/domains/{id}/mode`, `agent-factory set-mode`, or the Practice UI. Compare recorded shadow proposals with real outcomes through `POST /api/shadow/outcomes` and `GET /api/shadow/summary`.
+- Specialist teams are declared with `team_mode`, `specialists`, and `specialist_policy` (`max_specialists`, `max_total_tokens`, `max_cost_usd`, `max_turns_per_specialist`, `max_wall_time_seconds`). Runtime spawning uses only operator-marked `read_only` tools. Hitting a cap records `budget_exhausted` and degrades without overrunning. `POST /api/specialists/baseline` replays recorded cases against the single-agent baseline. Promotion needs a passing gate or an owner `force` override with `override_reason`.
 - Explain: `GET /api/explain/{id}` reads the record.
 - `GET /api/status` and `GET /api/metrics` include token usage totals.
 - `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` disables the background pool. Workers renew a 30-second lease with heartbeats while a job is running. Transient model failures retry with backoff and re-enqueue; after the domain attempt limit the case waits for a person. Reopened cases are enqueued again.

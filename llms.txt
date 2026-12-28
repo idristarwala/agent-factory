@@ -18,3 +18,5 @@
 - Multi-turn MCP loop: `POST /api/cases/{id}/turns` with `message` or `content`; inspect traces with `GET /api/cases/{id}`
 - Authenticate with `Authorization: Bearer <token>` or `POST /api/auth/login`. HTTP cannot supply a stdio MCP command. Propose may call only operator-marked `read_only` tools.
 - Action targets: `serve --targets-config`, `--http-target name=url`, or `pkg/factory.RegisterTarget`. Missing targets refuse Execute without consuming approval.
+- Practice mode: `execution_mode: practice` or `agent-factory set-mode --mode practice`. Shadow records keep the exact unsent payload.
+- Specialist teams: `team_mode: specialists` plus `specialist_policy` caps. Promote only after `baseline-gate` or an owner override.

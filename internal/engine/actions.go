@@ -24,6 +24,9 @@ func (f *Factory) Preview(caseID, targetName string, content, reliedOn map[strin
 		return model.Action{}, model.Preview{}, err
 	}
 	tgt := f.targetFor(targetName)
+	if tgt == nil && f.practiceDomain(d) {
+		tgt = missingPracticeTarget{name: targetName}
+	}
 	if tgt == nil {
 		return model.Action{}, model.Preview{}, f.refuse("Preview", "unknown target "+targetName)
 	}
@@ -36,6 +39,14 @@ func (f *Factory) Preview(caseID, targetName string, content, reliedOn map[strin
 	}
 	if !tgt.Capabilities().ConditionalOnFacts {
 		extra := "the target cannot enforce that relied-on facts stay unchanged"
+		if warning != "" {
+			warning += "; " + extra
+		} else {
+			warning = extra
+		}
+	}
+	if f.practiceDomain(d) {
+		extra := "practice mode: execute will record a shadow delivery and will not send"
 		if warning != "" {
 			warning += "; " + extra
 		} else {
@@ -179,8 +190,11 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 		return model.Receipt{}, f.refuse("Execute", "content differs from what was authorized")
 	}
 	tgt := f.targetFor(action.Target)
-	if tgt == nil {
+	if tgt == nil && !f.practiceDomain(d) {
 		return model.Receipt{}, f.refuse("Execute", "no action target is configured for "+action.Target+"; the approval was not used")
+	}
+	if tgt == nil && f.practiceDomain(d) {
+		tgt = missingPracticeTarget{name: action.Target}
 	}
 	current := map[string]any{}
 	if state, err := tgt.ReadState(); err == nil {
@@ -211,12 +225,20 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 				return err
 			}
 		}
-		action.State = model.ActionSent
+		if f.practiceDomain(d) {
+			action.State = model.ActionShadowed
+			action.Shadow = true
+		} else {
+			action.State = model.ActionSent
+		}
 		action.SentAt = f.Clock.NowISO()
 		return f.Store.PutTx(tx, "action", action.ID, action)
 	})
 	if err != nil {
 		return model.Receipt{}, f.refuse("Execute", err.Error())
+	}
+	if f.practiceDomain(d) {
+		return f.executeShadow(action, d, send)
 	}
 	result := tgt.Send(action.Key, send, action.ReliedOn)
 	outcome := model.ReceiptUnknown

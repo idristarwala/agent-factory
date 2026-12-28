@@ -23,24 +23,25 @@ import (
 )
 
 type Factory struct {
-	Store     *store.Store
-	Provider  providers.Provider
-	Roles     providers.RoleSet
-	Clock     clock.Clock
-	RNG       *rand.Rand
-	Sources   map[string]source.Source
-	Targets   map[string]target.Target
-	People    map[string]model.Person
-	Domains   map[string]LoadedDomain
-	Checker   map[string]map[string]int
-	Reviews   []map[string]any
-	Families  map[string]string
-	FinalIDs  map[string]bool
-	AssessUse map[string]int
-	mcpMu     sync.Mutex
-	mcpSess   map[string]*mcpSession
-	SaveHook  func(kind, id string) error
-	mu        sync.RWMutex
+	Store            *store.Store
+	Provider         providers.Provider
+	Roles            providers.RoleSet
+	Clock            clock.Clock
+	RNG              *rand.Rand
+	Sources          map[string]source.Source
+	Targets          map[string]target.Target
+	People           map[string]model.Person
+	Domains          map[string]LoadedDomain
+	Checker          map[string]map[string]int
+	Reviews          []map[string]any
+	Families         map[string]string
+	FinalIDs         map[string]bool
+	AssessUse        map[string]int
+	mcpMu            sync.Mutex
+	mcpSess          map[string]*mcpSession
+	SaveHook         func(kind, id string) error
+	mu               sync.RWMutex
+	specialistDryRun bool
 }
 
 type mcpSession struct {
@@ -118,6 +119,10 @@ type DefineInput struct {
 	ReadOnlyTools                []string
 	ToolTimeoutSeconds           float64
 	DomainDir                    string
+	ExecutionMode                string
+	TeamMode                     string
+	Specialists                  []model.SpecialistTemplate
+	SpecialistPolicy             model.SpecialistPolicy
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -422,6 +427,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	}
 	var parent *model.Configuration
 	preserved := []string{}
+	var prevDomain *model.Domain
 	if raw, err := f.Store.Get("domain", id); err != nil {
 		return model.Domain{}, model.Configuration{}, err
 	} else if raw != nil {
@@ -429,12 +435,48 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		if err != nil {
 			return model.Domain{}, model.Configuration{}, err
 		}
+		prevDomain = &prev
 		if prev.CurrentConfigurationID != "" {
 			if cfg, cfgErr := f.getConfig(prev.CurrentConfigurationID); cfgErr == nil {
 				parent = &cfg
 				preserved = f.activeLessonIDsForDomain(id, cfg)
 			}
 		}
+	}
+	if !model.ValidExecutionMode(in.ExecutionMode) {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", "execution_mode must be live, practice, or shadow")
+	}
+	executionMode := model.NormalizeExecutionMode(in.ExecutionMode)
+	if in.ExecutionMode == "" && prevDomain != nil && prevDomain.ExecutionMode != "" {
+		executionMode = model.NormalizeExecutionMode(prevDomain.ExecutionMode)
+	}
+	requestedTeam := strings.TrimSpace(in.TeamMode)
+	if requestedTeam == "" && prevDomain != nil && prevDomain.RequestedTeamMode != "" {
+		requestedTeam = prevDomain.RequestedTeamMode
+	}
+	if requestedTeam == "" {
+		requestedTeam = model.TeamSingle
+	}
+	if requestedTeam != model.TeamSingle && requestedTeam != model.TeamSpecialists {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", "team_mode must be single or specialists")
+	}
+	runtimeTeam := model.TeamSingle
+	var gate *model.BaselineGate
+	overrideReason, overriddenBy := "", ""
+	if prevDomain != nil {
+		runtimeTeam = first(prevDomain.TeamMode, model.TeamSingle)
+		gate = prevDomain.BaselineGate
+		overrideReason = prevDomain.TeamOverrideReason
+		overriddenBy = prevDomain.TeamOverriddenBy
+	}
+	if requestedTeam == model.TeamSingle {
+		runtimeTeam = model.TeamSingle
+	} else if !requireBaselineGate(in.SpecialistPolicy) {
+		runtimeTeam = model.TeamSpecialists
+	} else if gate != nil && (gate.Status == model.GatePassed || gate.Status == model.GateOverridden) {
+		runtimeTeam = model.TeamSpecialists
+	} else {
+		runtimeTeam = model.TeamSingle
 	}
 	d := model.Domain{
 		ID: id, Goal: in.Goal, CaseDefinition: in.CaseDefinition, AllowedAnswers: in.AllowedAnswers,
@@ -451,6 +493,9 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		MCPReadOnly: in.MCPReadOnly, MutatingTools: append([]string{}, in.MutatingTools...),
 		ReadOnlyTools:      append([]string{}, in.ReadOnlyTools...),
 		ToolTimeoutSeconds: in.ToolTimeoutSeconds, DomainDir: in.DomainDir,
+		ExecutionMode: executionMode, TeamMode: runtimeTeam, RequestedTeamMode: requestedTeam,
+		Specialists: append([]model.SpecialistTemplate{}, in.Specialists...), SpecialistPolicy: normalizeSpecialistPolicy(in.SpecialistPolicy),
+		BaselineGate: gate, TeamOverrideReason: overrideReason, TeamOverriddenBy: overriddenBy,
 	}
 	cfg := f.newConfiguration(d, parent, preserved)
 	d.CurrentConfigurationID = cfg.ID
@@ -579,7 +624,7 @@ func (f *Factory) newConfiguration(d model.Domain, parent *model.Configuration, 
 			"steward":  providers.ModelOf(f.ProviderFor(providers.RoleSteward)),
 			"judge":    providers.ModelOf(f.ProviderFor(providers.RoleJudge)),
 		}, Tools: append([]string{}, d.AllowedActions...),
-		Checks: checks, Team: []string{"single-request"}, ActiveLessonIDs: append([]string{}, lessons...),
+		Checks: checks, Team: configurationTeam(d), ActiveLessonIDs: append([]string{}, lessons...),
 		PackID: d.PackID, PackVersion: d.PackVersion, CreatedAt: f.Clock.NowISO(), ParentID: parentID,
 	}
 }
@@ -904,6 +949,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		DomainVersion: loaded.Hash, HighRiskRequiresTwoPeople: loaded.HighRiskRequiresTwoPeople, MaxAttempts: loaded.MaxAttempts,
 		MCP: loaded.MCP, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns, MCPReadOnly: loaded.MCPReadOnly,
 		MutatingTools: loaded.MutatingTools, ReadOnlyTools: loaded.ReadOnlyTools, ToolTimeoutSeconds: loaded.ToolTimeoutSeconds, DomainDir: loaded.Dir,
+		ExecutionMode: loaded.ExecutionMode, TeamMode: loaded.TeamMode, Specialists: loaded.Specialists, SpecialistPolicy: loaded.SpecialistPolicy,
 	})
 	if err != nil {
 		return d, cfg, err

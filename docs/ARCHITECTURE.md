@@ -116,7 +116,9 @@ The engine exposes these operations. HTTP names match the CLI/API surface where 
 | Diagnose gaps | `Diagnose` | engine only |
 | Recover | `Recover` | runs on `engine.Open` |
 
-Public routes: `GET /healthz`, static UI assets, and `POST /api/auth/login`. Every other `/api` route requires a bearer token or session cookie. Read routes include `/api/status`, `/api/metrics`, `/api/cases`, `/api/cases/{id}`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`, and `/api/auth/me`. `POST /api/cases` admits a case and may attach inline evidence in the same transaction. `POST /api/cases/{id}/turns` appends a user message and runs the MCP tool loop. The HTTP API refuses a stdio MCP `command`. Propose and turn loops call only operator-marked `read_only` tools. `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` leaves advancement to the API.
+Public routes: `GET /healthz`, static UI assets, and `POST /api/auth/login`. Every other `/api` route requires a bearer token or session cookie. Read routes include `/api/status`, `/api/metrics`, `/api/cases`, `/api/cases/{id}`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`, `/api/domains`, `/api/shadow`, `/api/specialists`, and `/api/auth/me`. `POST /api/cases` admits a case and may attach inline evidence in the same transaction. `POST /api/cases/{id}/turns` appends a user message and runs the MCP tool loop. The HTTP API refuses a stdio MCP `command`. Propose and turn loops call only operator-marked `read_only` tools. `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` leaves advancement to the API.
+
+A domain `execution_mode` of `practice` or `shadow` keeps the same proposal and approval path, then records the payload that would have been sent. Specialist-team Propose is used only after the single-agent baseline gate passes or an owner override is stored.
 
 ## Evidence states
 
@@ -308,9 +310,9 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 
 ### Logical `records.kind` values
 
-`domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`.
+`domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`, `shadow_record`, `specialist_trace`, `baseline_gate`.
 
-Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`.
+Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`.
 
 ## Diagram 4 — Storage entity-relationship diagram
 
@@ -481,7 +483,7 @@ stateDiagram-v2
 
 ### Durable outside-action lifecycle
 
-`ActionState` values are `proposed`, `authorized`, `void`, `sent`, `confirmed`, `did_not_happen`, `unknown`, and `undone`. `undone` is declared on the model. Current engine paths reach the other seven states. Receipts are `confirmed`, `did_not_happen`, or `unknown`.
+`ActionState` values are `proposed`, `authorized`, `void`, `sent`, `confirmed`, `did_not_happen`, `unknown`, `shadowed`, and `undone`. `undone` is declared on the model. Practice-mode Execute records `shadowed` and never sends. Receipts are `confirmed`, `did_not_happen`, or `unknown`. A practice-mode receipt is marked `shadow: true` and stores the exact payload.
 
 ```mermaid
 stateDiagram-v2
@@ -489,6 +491,7 @@ stateDiagram-v2
   proposed --> authorized: Authorize
   proposed --> void: WithdrawAction or standing withdrawn
   authorized --> sent: Execute saves intention
+  authorized --> shadowed: Execute in practice mode records payload and does not send
   authorized --> void: relied-on facts changed or withdraw
   sent --> confirmed: target applied
   sent --> did_not_happen: target refused
@@ -501,6 +504,7 @@ stateDiagram-v2
   unknown --> unknown: Settle still unproven
   confirmed --> [*]
   did_not_happen --> [*]
+  shadowed --> [*]
   void --> [*]
 ```
 

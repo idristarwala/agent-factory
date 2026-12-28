@@ -16,40 +16,44 @@ import (
 )
 
 type Domain struct {
-	ID                        string              `json:"id" yaml:"id"`
-	Version                   string              `json:"version" yaml:"version"`
-	Goal                      string              `json:"goal" yaml:"goal"`
-	CaseDefinition            string              `json:"case_definition" yaml:"case_definition"`
-	AllowedAnswers            []string            `json:"allowed_answers" yaml:"allowed_answers"`
-	AnswerFields              []model.AnswerField `json:"answer_fields" yaml:"answer_fields"`
-	AllowedActions            []string            `json:"allowed_actions" yaml:"allowed_actions"`
-	Authorities               map[string][]string `json:"authorities" yaml:"authorities"`
-	Risk                      string              `json:"risk" yaml:"risk"`
-	SpendingLimit             float64             `json:"spending_limit" yaml:"spending_limit"`
-	HMax                      float64             `json:"h_max" yaml:"h_max"`
-	ExpertTimeLimit           float64             `json:"expert_time_limit" yaml:"expert_time_limit"`
-	CannotAnswerScore         float64             `json:"cannot_answer_score" yaml:"cannot_answer_score"`
-	PersonMustDecideScore     float64             `json:"person_must_decide_score" yaml:"person_must_decide_score"`
-	Sources                   []map[string]any    `json:"sources" yaml:"sources"`
-	Checks                    []map[string]any    `json:"checks" yaml:"checks"`
-	Examples                  []map[string]any    `json:"examples" yaml:"examples"`
-	Words                     map[string]string   `json:"words" yaml:"words"`
-	RandomReviewRate          *float64            `json:"random_review_rate" yaml:"random_review_rate"`
-	HighRiskRequiresTwoPeople bool                `json:"high_risk_requires_two_people" yaml:"high_risk_requires_two_people"`
-	MaxAttempts               int                 `json:"max_attempts" yaml:"max_attempts"`
-	MaxToolSteps              int                 `json:"max_tool_steps" yaml:"max_tool_steps"`
-	MaxTurns                  int                 `json:"max_turns" yaml:"max_turns"`
-	MCPReadOnly               bool                `json:"mcp_read_only" yaml:"mcp_read_only"`
-	MutatingTools             []string            `json:"mutating_tools" yaml:"mutating_tools"`
-	ReadOnlyTools             []string            `json:"read_only_tools" yaml:"read_only_tools"`
-	ToolTimeoutSeconds        float64             `json:"tool_timeout_seconds" yaml:"tool_timeout_seconds"`
-	Skill                     string              `json:"skill"`
-	OfflineRules              []map[string]any    `json:"offline_rules" yaml:"offline_rules"`
-	Hash                      string              `json:"hash"`
-	Schema                    map[string]any      `json:"schema"`
-	MCP                       []MCPServer         `json:"mcp" yaml:"mcp"`
-	ActionTargets             []ActionTarget      `json:"action_targets" yaml:"action_targets"`
-	Dir                       string              `json:"dir,omitempty"`
+	ID                        string                     `json:"id" yaml:"id"`
+	Version                   string                     `json:"version" yaml:"version"`
+	Goal                      string                     `json:"goal" yaml:"goal"`
+	CaseDefinition            string                     `json:"case_definition" yaml:"case_definition"`
+	AllowedAnswers            []string                   `json:"allowed_answers" yaml:"allowed_answers"`
+	AnswerFields              []model.AnswerField        `json:"answer_fields" yaml:"answer_fields"`
+	AllowedActions            []string                   `json:"allowed_actions" yaml:"allowed_actions"`
+	Authorities               map[string][]string        `json:"authorities" yaml:"authorities"`
+	Risk                      string                     `json:"risk" yaml:"risk"`
+	SpendingLimit             float64                    `json:"spending_limit" yaml:"spending_limit"`
+	HMax                      float64                    `json:"h_max" yaml:"h_max"`
+	ExpertTimeLimit           float64                    `json:"expert_time_limit" yaml:"expert_time_limit"`
+	CannotAnswerScore         float64                    `json:"cannot_answer_score" yaml:"cannot_answer_score"`
+	PersonMustDecideScore     float64                    `json:"person_must_decide_score" yaml:"person_must_decide_score"`
+	Sources                   []map[string]any           `json:"sources" yaml:"sources"`
+	Checks                    []map[string]any           `json:"checks" yaml:"checks"`
+	Examples                  []map[string]any           `json:"examples" yaml:"examples"`
+	Words                     map[string]string          `json:"words" yaml:"words"`
+	RandomReviewRate          *float64                   `json:"random_review_rate" yaml:"random_review_rate"`
+	HighRiskRequiresTwoPeople bool                       `json:"high_risk_requires_two_people" yaml:"high_risk_requires_two_people"`
+	MaxAttempts               int                        `json:"max_attempts" yaml:"max_attempts"`
+	MaxToolSteps              int                        `json:"max_tool_steps" yaml:"max_tool_steps"`
+	MaxTurns                  int                        `json:"max_turns" yaml:"max_turns"`
+	MCPReadOnly               bool                       `json:"mcp_read_only" yaml:"mcp_read_only"`
+	MutatingTools             []string                   `json:"mutating_tools" yaml:"mutating_tools"`
+	ReadOnlyTools             []string                   `json:"read_only_tools" yaml:"read_only_tools"`
+	ToolTimeoutSeconds        float64                    `json:"tool_timeout_seconds" yaml:"tool_timeout_seconds"`
+	Skill                     string                     `json:"skill"`
+	OfflineRules              []map[string]any           `json:"offline_rules" yaml:"offline_rules"`
+	Hash                      string                     `json:"hash"`
+	Schema                    map[string]any             `json:"schema"`
+	MCP                       []MCPServer                `json:"mcp" yaml:"mcp"`
+	ActionTargets             []ActionTarget             `json:"action_targets" yaml:"action_targets"`
+	ExecutionMode             string                     `json:"execution_mode" yaml:"execution_mode"`
+	TeamMode                  string                     `json:"team_mode" yaml:"team_mode"`
+	Specialists               []model.SpecialistTemplate `json:"specialists" yaml:"specialists"`
+	SpecialistPolicy          model.SpecialistPolicy     `json:"specialist_policy" yaml:"specialist_policy"`
+	Dir                       string                     `json:"dir,omitempty"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -118,6 +122,9 @@ func Load(dir string) (*Domain, error) {
 	if err := checks.ValidateAll(manifest.Checks); err != nil {
 		return nil, err
 	}
+	if err := validateWave2(manifest); err != nil {
+		return nil, err
+	}
 	skill, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	if err != nil {
 		return nil, fmt.Errorf("SKILL.md is required: %w", err)
@@ -153,6 +160,39 @@ func Load(dir string) (*Domain, error) {
 		manifest.Version = hash[:12]
 	}
 	return manifest, nil
+}
+
+func validateWave2(d *Domain) error {
+	if d.ExecutionMode != "" && !model.ValidExecutionMode(d.ExecutionMode) {
+		return fmt.Errorf("execution_mode must be live, practice, or shadow")
+	}
+	if d.ExecutionMode != "" {
+		d.ExecutionMode = model.NormalizeExecutionMode(d.ExecutionMode)
+	}
+	switch strings.TrimSpace(d.TeamMode) {
+	case "", model.TeamSingle, model.TeamSpecialists:
+	default:
+		return fmt.Errorf("team_mode must be single or specialists")
+	}
+	seen := map[string]bool{}
+	for _, spec := range d.Specialists {
+		id := strings.TrimSpace(spec.ID)
+		if id == "" {
+			id = strings.TrimSpace(spec.Role)
+		}
+		if id == "" {
+			return fmt.Errorf("specialists entries need an id or role")
+		}
+		if seen[id] {
+			return fmt.Errorf("duplicate specialist %q", id)
+		}
+		seen[id] = true
+	}
+	p := d.SpecialistPolicy
+	if p.MaxSpecialists < 0 || p.MaxTotalTokens < 0 || p.MaxCostUSD < 0 || p.MaxTurnsPerSpecialist < 0 || p.MaxWallTimeSeconds < 0 || p.MinHeldOutCases < 0 {
+		return fmt.Errorf("specialist_policy caps must be zero or positive")
+	}
+	return nil
 }
 
 func validateAnswerFields(fields []model.AnswerField) error {

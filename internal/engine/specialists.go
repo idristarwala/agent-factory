@@ -1,0 +1,696 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/redact"
+)
+
+const (
+	defaultMaxSpecialists        = 4
+	defaultMaxTotalTokens        = 16000
+	defaultMaxCostUSD            = 2.0
+	defaultMaxTurnsPerSpecialist = 4
+	defaultMaxWallTimeSeconds    = 60.0
+	defaultMinHeldOutCases       = 1
+)
+
+func normalizeSpecialistPolicy(p model.SpecialistPolicy) model.SpecialistPolicy {
+	if p.MaxSpecialists <= 0 {
+		p.MaxSpecialists = defaultMaxSpecialists
+	}
+	if p.MaxTotalTokens <= 0 {
+		p.MaxTotalTokens = defaultMaxTotalTokens
+	}
+	if p.MaxCostUSD <= 0 {
+		p.MaxCostUSD = defaultMaxCostUSD
+	}
+	if p.MaxTurnsPerSpecialist <= 0 {
+		p.MaxTurnsPerSpecialist = defaultMaxTurnsPerSpecialist
+	}
+	if p.MaxWallTimeSeconds <= 0 {
+		p.MaxWallTimeSeconds = defaultMaxWallTimeSeconds
+	}
+	if p.MinHeldOutCases <= 0 {
+		p.MinHeldOutCases = defaultMinHeldOutCases
+	}
+	if p.Synthesize == "" {
+		p.Synthesize = "coordinator"
+	}
+	return p
+}
+
+func requireBaselineGate(p model.SpecialistPolicy) bool {
+	if p.RequireBaselineGate == nil {
+		return true
+	}
+	return *p.RequireBaselineGate
+}
+
+func (f *Factory) specialistTeamActive(d model.Domain) bool {
+	if d.TeamMode != model.TeamSpecialists {
+		return false
+	}
+	if !requireBaselineGate(d.SpecialistPolicy) {
+		return true
+	}
+	if d.BaselineGate == nil {
+		return false
+	}
+	return d.BaselineGate.Status == model.GatePassed || d.BaselineGate.Status == model.GateOverridden
+}
+
+type specialistBudget struct {
+	policy    model.SpecialistPolicy
+	started   time.Time
+	tokens    int
+	cost      float64
+	spawned   int
+	exhausted bool
+	reason    string
+	capped    bool
+}
+
+func (b *specialistBudget) hitWall() bool {
+	if b.policy.MaxWallTimeSeconds <= 0 {
+		return false
+	}
+	return time.Since(b.started).Seconds() > b.policy.MaxWallTimeSeconds
+}
+
+func (b *specialistBudget) canSpawn() bool {
+	if b.exhausted {
+		return false
+	}
+	if b.spawned >= b.policy.MaxSpecialists {
+		b.exhausted = true
+		b.reason = "max_specialists"
+		return false
+	}
+	if b.tokens >= b.policy.MaxTotalTokens {
+		b.exhausted = true
+		b.reason = "max_total_tokens"
+		return false
+	}
+	if b.cost >= b.policy.MaxCostUSD {
+		b.exhausted = true
+		b.reason = "max_cost_usd"
+		return false
+	}
+	if b.hitWall() {
+		b.exhausted = true
+		b.reason = "max_wall_time"
+		return false
+	}
+	return true
+}
+
+func (b *specialistBudget) add(tokens int, cost float64) {
+	if tokens <= 0 {
+		tokens = 1
+	}
+	b.tokens += tokens
+	b.cost += cost
+	if b.tokens > b.policy.MaxTotalTokens {
+		b.exhausted = true
+		b.reason = "max_total_tokens"
+	}
+	if b.cost > b.policy.MaxCostUSD {
+		b.exhausted = true
+		b.reason = "max_cost_usd"
+	}
+	if b.hitWall() {
+		b.exhausted = true
+		b.reason = "max_wall_time"
+	}
+}
+
+func (f *Factory) proposeWithSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
+	policy := normalizeSpecialistPolicy(d.SpecialistPolicy)
+	budget := &specialistBudget{policy: policy, started: time.Now()}
+	trace := model.SpecialistTrace{
+		ID: ids.New("spc"), CaseID: c.ID, DomainID: d.ID, CreatedAt: f.Clock.NowISO(), Runs: []model.SpecialistRun{},
+	}
+	planned := f.planSpecialists(c, d, req, facts, lessons, budget)
+	var outputs []model.SpecialistRun
+	for _, spec := range planned {
+		if !budget.canSpawn() {
+			break
+		}
+		run := f.runSpecialist(c, d, req, facts, lessons, spec, policy, budget)
+		trace.Runs = append(trace.Runs, run)
+		outputs = append(outputs, run)
+		budget.spawned++
+	}
+	if budget.capped {
+		budget.exhausted = true
+		if budget.reason == "" {
+			budget.reason = "max_specialists"
+		}
+	}
+	trace.Spawned = budget.spawned
+	trace.TotalTokens = budget.tokens
+	trace.TotalCost = budget.cost
+	trace.WallTimeMS = time.Since(budget.started).Milliseconds()
+	trace.BudgetExhausted = budget.exhausted
+	trace.ExhaustedReason = budget.reason
+	if budget.exhausted {
+		f.event("budget_exhausted", map[string]any{
+			"case_id": c.ID, "domain_id": d.ID, "reason": budget.reason,
+			"spawned": budget.spawned, "tokens": budget.tokens, "cost": budget.cost,
+		})
+	}
+	parsed, usage, err := f.synthesizeSpecialists(c, d, req, facts, lessons, outputs, policy, budget)
+	if err != nil {
+		if !f.specialistDryRun {
+			_ = f.saveSpecialistTrace(c, trace)
+		}
+		return providers.Response{Usage: usage}, err
+	}
+	if parsed == nil {
+		trace.DegradedToSingle = true
+		resp, singleErr := f.proposeWithTools(c, d, req, facts, lessons)
+		trace.SynthesizedAnswer = nil
+		if resp.Parsed != nil {
+			trace.SynthesizedAnswer = resp.Parsed["answer"]
+		}
+		if !f.specialistDryRun {
+			_ = f.saveSpecialistTrace(c, trace)
+		}
+		return resp, singleErr
+	}
+	trace.SynthesizedAnswer = parsed["answer"]
+	if !f.specialistDryRun {
+		if err := f.saveSpecialistTrace(c, trace); err != nil {
+			return providers.Response{}, err
+		}
+	}
+	return providers.Response{Text: fmt.Sprint(parsed), Parsed: parsed, Usage: usage}, nil
+}
+
+func (f *Factory) saveSpecialistTrace(c model.Case, trace model.SpecialistTrace) error {
+	if err := f.save("specialist_trace", trace.ID, trace); err != nil {
+		return err
+	}
+	fresh, err := f.getCase(c.ID)
+	if err != nil {
+		return err
+	}
+	fresh.SpecialistTraceID = trace.ID
+	fresh.TeamMode = model.TeamSpecialists
+	fresh.UpdatedAt = f.Clock.NowISO()
+	return f.save("case", fresh.ID, fresh)
+}
+
+func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, budget *specialistBudget) []model.SpecialistTemplate {
+	templates := append([]model.SpecialistTemplate{}, d.Specialists...)
+	worker := f.ProviderFor("worker")
+	if worker.Name() != "offline" && budget.canSpawn() {
+		planReq := req
+		planReq.Purpose = "coordinate"
+		planReq.Instructions = redact.Text(req.Instructions + "\nYou are the coordinator. Return JSON with key specialists: an array of {id, role, prompt, tools, model_tier}. Spawn only the specialists needed for this case. Do not request mutating tools.")
+		resp, err := worker.Complete(context.Background(), planReq)
+		f.recordModelCall(d.ID, "coordinator", worker, resp)
+		tokens := resp.Usage.TotalTokens
+		if tokens == 0 {
+			tokens = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
+		}
+		budget.add(tokens, usageCost(d, resp.Usage, 0))
+		if err == nil && resp.Parsed != nil {
+			if extra := specialistsFromParsed(resp.Parsed); len(extra) > 0 {
+				templates = mergeSpecialists(templates, extra)
+			}
+		}
+	}
+	if len(templates) == 0 {
+		templates = []model.SpecialistTemplate{{
+			ID: "analyst", Role: "analyst", Prompt: "Inspect the snapshot and propose the domain answer.",
+		}}
+	}
+	if len(templates) > budget.policy.MaxSpecialists {
+		templates = templates[:budget.policy.MaxSpecialists]
+		budget.capped = true
+	}
+	return templates
+}
+
+func specialistsFromParsed(parsed map[string]any) []model.SpecialistTemplate {
+	raw, ok := parsed["specialists"]
+	if !ok {
+		return nil
+	}
+	var out []model.SpecialistTemplate
+	for _, item := range anySlice(raw) {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		spec := model.SpecialistTemplate{
+			ID: strings.TrimSpace(fmt.Sprint(m["id"])), Role: strings.TrimSpace(fmt.Sprint(m["role"])),
+			Prompt: strings.TrimSpace(fmt.Sprint(m["prompt"])), Tools: stringSlice(m["tools"]),
+			ModelTier: strings.TrimSpace(fmt.Sprint(m["model_tier"])),
+		}
+		if spec.ID == "" {
+			spec.ID = spec.Role
+		}
+		if spec.Role == "" {
+			spec.Role = spec.ID
+		}
+		if spec.ID == "" {
+			continue
+		}
+		out = append(out, spec)
+	}
+	return out
+}
+
+func mergeSpecialists(base, extra []model.SpecialistTemplate) []model.SpecialistTemplate {
+	seen := map[string]bool{}
+	var out []model.SpecialistTemplate
+	for _, spec := range append(append([]model.SpecialistTemplate{}, base...), extra...) {
+		id := first(spec.ID, spec.Role)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, spec)
+	}
+	return out
+}
+
+func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, spec model.SpecialistTemplate, policy model.SpecialistPolicy, budget *specialistBudget) model.SpecialistRun {
+	started := f.Clock.NowISO()
+	run := model.SpecialistRun{
+		ID: ids.New("spr"), Role: first(spec.Role, spec.ID), Prompt: spec.Prompt, Tools: append([]string{}, spec.Tools...),
+		ModelTier: first(spec.ModelTier, "worker"), Status: "completed", StartedAt: started,
+	}
+	if !budget.canSpawn() && budget.exhausted {
+		run.Status = "budget_exhausted"
+		run.Detail = budget.reason
+		run.FinishedAt = f.Clock.NowISO()
+		return run
+	}
+	worker := f.ProviderFor(first(spec.ModelTier, "worker"))
+	if worker.Name() == "offline" || (len(d.OfflineRules) > 0 && worker.Name() == "offline") {
+		answer, reasons := f.offlineSpecialistAnswer(d, spec, facts, lessons)
+		run.Answer = answer
+		run.Reasons = reasons
+		run.Turns = 1
+		run.Usage = model.TokenUsage{TotalTokens: 8, Calls: 1}
+		run.Cost = usageCost(d, providers.Usage{TotalTokens: 8}, 0)
+		budget.add(8, run.Cost)
+		run.FinishedAt = f.Clock.NowISO()
+		f.event("specialist_run", map[string]any{"case_id": c.ID, "role": run.Role, "status": run.Status, "offline": true})
+		return run
+	}
+	tools, _ := f.domainTools(d)
+	scoped := filterSpecialistTools(tools, spec.Tools)
+	specialistReq := req
+	specialistReq.Purpose = "specialist"
+	specialistReq.Instructions = redact.Text(req.Instructions + "\nYou are specialist " + run.Role + ". " + spec.Prompt + " Use only the tools you are given. Return JSON with keys answer, reasons, doubt, cited_evidence.")
+	specialistReq.Tools = toolDefs(scoped)
+	var usage model.TokenUsage
+	turns := 0
+	var traces []model.ToolTrace
+	parsed := map[string]any{}
+	for turns < policy.MaxTurnsPerSpecialist {
+		if budget.exhausted || budget.hitWall() {
+			budget.exhausted = true
+			if budget.reason == "" {
+				budget.reason = "max_wall_time"
+			}
+			run.Status = "budget_exhausted"
+			run.Detail = budget.reason
+			break
+		}
+		turns++
+		resp, err := worker.Complete(context.Background(), specialistReq)
+		f.recordModelCall(d.ID, "specialist", worker, resp)
+		usage = addProviderUsage(usage, resp.Usage)
+		tokens := resp.Usage.TotalTokens
+		if tokens == 0 {
+			tokens = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
+		}
+		budget.add(tokens, usageCost(d, resp.Usage, 0))
+		if err != nil || resp.Failed {
+			run.Status = "failed"
+			run.Detail = first(resp.FailureReason, "specialist model failed")
+			break
+		}
+		if len(resp.ToolCalls) == 0 {
+			parsed = resp.Parsed
+			if parsed == nil {
+				parsed = parseJSONFromText(resp.Text)
+			}
+			break
+		}
+		for _, call := range resp.ToolCalls {
+			trace := f.executeToolCall(c, d, scoped, call, turns, f.applicableLessonsFrom(c, d, facts))
+			traces = append(traces, trace)
+		}
+		specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "assistant", Content: resp.Text, ToolCalls: resp.ToolCalls})
+		for _, trace := range traces[len(traces)-len(resp.ToolCalls):] {
+			specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "tool", Name: trace.ToolName, ToolCallID: trace.ToolCallID, Content: fmt.Sprint(trace.Result)})
+		}
+	}
+	if turns >= policy.MaxTurnsPerSpecialist && parsed == nil && run.Status == "completed" {
+		run.Status = "budget_exhausted"
+		run.Detail = "max_turns_per_specialist"
+		budget.exhausted = true
+		budget.reason = "max_turns_per_specialist"
+	}
+	if parsed != nil {
+		run.Answer = parsed["answer"]
+		run.Reasons = stringSlice(parsed["reasons"])
+	}
+	run.Usage = usage
+	run.Cost = usageCost(d, toProviderUsage(usage), 0)
+	run.Turns = turns
+	run.ToolTraces = traces
+	run.FinishedAt = f.Clock.NowISO()
+	f.event("specialist_run", map[string]any{"case_id": c.ID, "role": run.Role, "status": run.Status, "turns": turns})
+	return run
+}
+
+func (f *Factory) applicableLessonsFrom(c model.Case, d model.Domain, facts []model.Evidence) []model.Lesson {
+	cfg, err := f.getConfig(first(c.ConfigurationID, d.CurrentConfigurationID))
+	if err != nil {
+		return nil
+	}
+	return f.applicableLessons(cfg, c.ID, facts)
+}
+
+func (f *Factory) offlineSpecialistAnswer(d model.Domain, spec model.SpecialistTemplate, facts []model.Evidence, lessons []string) (any, []string) {
+	if spec.OfflineAnswer != nil {
+		return spec.OfflineAnswer, []string{"specialist offline answer"}
+	}
+	rules := spec.OfflineRules
+	if len(rules) == 0 {
+		rules = d.OfflineRules
+	}
+	if domainHasFields(d) {
+		values, _, reasons := applyOfflineFieldRules(d, facts, lessons, nil)
+		return values, stringSlice(reasons)
+	}
+	answer, reasons := applyOfflineRules(rules, facts, lessons, d.AllowedAnswers)
+	return answer, stringSlice(reasons)
+}
+
+func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, outputs []model.SpecialistRun, policy model.SpecialistPolicy, budget *specialistBudget) (map[string]any, providers.Usage, error) {
+	usable := []model.SpecialistRun{}
+	for _, run := range outputs {
+		if run.Answer != nil && run.Status == "completed" {
+			usable = append(usable, run)
+		}
+	}
+	if len(usable) == 0 {
+		return nil, providers.Usage{}, nil
+	}
+	cited := []any{}
+	for _, fact := range facts {
+		if fact.Sensitivity != model.SensitivitySecret {
+			cited = append(cited, fact.ID)
+		}
+	}
+	if policy.Synthesize == "majority" || f.ProviderFor("worker").Name() == "offline" {
+		answer := majorityAnswer(usable)
+		if policy.Synthesize == "coordinator" && f.ProviderFor("worker").Name() == "offline" {
+			if domainHasFields(d) {
+				values, fields, reasons := applyOfflineFieldRules(d, facts, lessons, c.Input)
+				return map[string]any{"answer": values, "fields": fieldAnswerDocs(fields), "reasons": reasons, "doubt": 0.2, "cited_evidence": cited}, providers.Usage{TotalTokens: 4}, nil
+			}
+			if answer == nil {
+				offline, reasons := applyOfflineRules(d.OfflineRules, facts, lessons, d.AllowedAnswers)
+				answer = offline
+				return map[string]any{"answer": answer, "reasons": reasons, "doubt": 0.2, "cited_evidence": cited}, providers.Usage{TotalTokens: 4}, nil
+			}
+		}
+		reasons := []any{"specialist synthesis"}
+		parsed := map[string]any{"answer": answer, "reasons": reasons, "doubt": 0.2, "cited_evidence": cited}
+		if domainHasFields(d) {
+			if m, ok := asStructuredMap(answer); ok {
+				parsed["answer"] = m
+				fields := []any{}
+				for name, value := range m {
+					fields = append(fields, map[string]any{"name": name, "value": value, "reason": "specialist synthesis", "cited_evidence": cited})
+				}
+				parsed["fields"] = fields
+			}
+		}
+		return parsed, providers.Usage{TotalTokens: 4}, nil
+	}
+	if budget.exhausted && budget.reason != "" && len(usable) == 0 {
+		return nil, providers.Usage{}, nil
+	}
+	synthReq := req
+	synthReq.Purpose = "synthesize"
+	docs := make([]map[string]any, 0, len(usable))
+	for _, run := range usable {
+		docs = append(docs, map[string]any{"role": run.Role, "answer": run.Answer, "reasons": run.Reasons})
+	}
+	synthReq.Instructions = redact.Text(req.Instructions + "\nSynthesize the specialist outputs into one final proposal. Specialist outputs: " + fmt.Sprint(docs))
+	worker := f.ProviderFor("worker")
+	resp, err := worker.Complete(context.Background(), synthReq)
+	f.recordModelCall(d.ID, "synthesizer", worker, resp)
+	tokens := resp.Usage.TotalTokens
+	if tokens == 0 {
+		tokens = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
+	}
+	budget.add(tokens, usageCost(d, resp.Usage, 0))
+	if err != nil {
+		return nil, resp.Usage, err
+	}
+	if resp.Failed || resp.Parsed == nil || resp.Parsed["answer"] == nil {
+		answer := majorityAnswer(usable)
+		return map[string]any{"answer": answer, "reasons": []any{"specialist majority fallback"}, "doubt": 0.3, "cited_evidence": cited}, resp.Usage, nil
+	}
+	if resp.Parsed["cited_evidence"] == nil {
+		resp.Parsed["cited_evidence"] = cited
+	}
+	if resp.Parsed["reasons"] == nil {
+		resp.Parsed["reasons"] = []any{"specialist synthesis"}
+	}
+	return resp.Parsed, resp.Usage, nil
+}
+
+func majorityAnswer(runs []model.SpecialistRun) any {
+	counts := map[string]int{}
+	values := map[string]any{}
+	best, bestN := "", 0
+	for _, run := range runs {
+		key := fmt.Sprint(run.Answer)
+		counts[key]++
+		values[key] = run.Answer
+		if counts[key] > bestN {
+			best, bestN = key, counts[key]
+		}
+	}
+	return values[best]
+}
+
+func filterSpecialistTools(tools []registeredTool, allowed []string) []registeredTool {
+	var out []registeredTool
+	for _, tool := range tools {
+		if !tool.ReadOnly {
+			continue
+		}
+		if len(allowed) > 0 && !contains(allowed, tool.Name) {
+			continue
+		}
+		out = append(out, tool)
+	}
+	return out
+}
+
+func (f *Factory) ListSpecialistTraces(caseID, domainID string) ([]model.SpecialistTrace, error) {
+	rows, err := f.Store.All("specialist_trace")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.SpecialistTrace, 0, len(rows))
+	for _, raw := range rows {
+		tr, err := decode[model.SpecialistTrace](raw)
+		if err != nil {
+			return nil, err
+		}
+		if caseID != "" && tr.CaseID != caseID {
+			continue
+		}
+		if domainID != "" && tr.DomainID != domainID {
+			continue
+		}
+		out = append(out, tr)
+	}
+	return out, nil
+}
+
+func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []string) (model.BaselineGate, error) {
+	if _, err := f.requirePolicyActor(actorID, "BaselineGate"); err != nil {
+		return model.BaselineGate{}, err
+	}
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return model.BaselineGate{}, err
+	}
+	wanted := map[string]bool{}
+	for _, id := range heldOut {
+		if id != "" {
+			wanted[id] = true
+		}
+	}
+	cfg, err := f.getConfig(d.CurrentConfigurationID)
+	if err != nil {
+		return model.BaselineGate{}, err
+	}
+	policy := normalizeSpecialistPolicy(d.SpecialistPolicy)
+	f.specialistDryRun = true
+	defer func() { f.specialistDryRun = false }()
+	cases, _ := f.Store.All("case")
+	var reports []map[string]any
+	var singleScores, teamScores []float64
+	var singleCost, teamCost, singleLat, teamLat float64
+	for _, raw := range cases {
+		c, err := decode[model.Case](raw)
+		if err != nil || c.DomainID != domainID || c.SnapshotID == "" {
+			continue
+		}
+		if len(wanted) > 0 && !wanted[c.ID] {
+			continue
+		}
+		truth, ok := f.groundTruth(c, AssessOptions{IncludeProposed: true})
+		if !ok {
+			continue
+		}
+		facts, _ := f.SnapshotFacts(c.SnapshotID)
+		lessons := f.activeLessonStatements(cfg, c.ID, facts)
+		req := providers.Request{
+			Instructions: cfg.Instructions, Snapshot: map[string]any{"facts": factDocs(facts), "input": c.Input},
+			Lessons: lessons, AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
+			AnswerFields: answerFieldDocs(d),
+		}
+		start := time.Now()
+		singleResp, err := f.complete(d, req, facts, lessons)
+		singleLat += float64(time.Since(start).Milliseconds())
+		if err != nil || singleResp.Parsed == nil {
+			continue
+		}
+		singleAnswer := singleResp.Parsed["answer"]
+		singleCost += usageCost(d, singleResp.Usage, d.UnitCosts["propose"])
+		teamDomain := d
+		teamDomain.TeamMode = model.TeamSpecialists
+		start = time.Now()
+		teamResp, err := f.proposeWithSpecialists(c, teamDomain, req, facts, lessons)
+		teamLat += float64(time.Since(start).Milliseconds())
+		if err != nil || teamResp.Parsed == nil {
+			continue
+		}
+		teamAnswer := teamResp.Parsed["answer"]
+		teamCost += usageCost(d, teamResp.Usage, d.UnitCosts["propose"])
+		ss := scoreAgainstTruth(d, singleAnswer, truth)
+		ts := scoreAgainstTruth(d, teamAnswer, truth)
+		singleScores = append(singleScores, ss)
+		teamScores = append(teamScores, ts)
+		reports = append(reports, map[string]any{
+			"case_id": c.ID, "truth": truth, "single_answer": singleAnswer, "specialist_answer": teamAnswer,
+			"single_score": ss, "specialist_score": ts,
+		})
+	}
+	gate := model.BaselineGate{
+		DomainID: domainID, CaseCount: len(reports), Cases: reports, EvaluatedAt: f.Clock.NowISO(),
+		SingleCost: singleCost, SpecialistCost: teamCost, SingleLatencyMS: singleLat, SpecialistLatencyMS: teamLat,
+		Fingerprint: d.DomainVersion,
+	}
+	if len(singleScores) > 0 {
+		gate.SingleAccuracy = mean(singleScores)
+		gate.SpecialistAccuracy = mean(teamScores)
+		gate.AccuracyDelta = gate.SpecialistAccuracy - gate.SingleAccuracy
+	}
+	switch {
+	case gate.CaseCount < policy.MinHeldOutCases:
+		gate.Status = model.GateInconclusive
+	case gate.AccuracyDelta > policy.MinAccuracyDelta:
+		gate.Status = model.GatePassed
+	default:
+		gate.Status = model.GateFailed
+	}
+	d.BaselineGate = &gate
+	if err := f.save("domain", d.ID, d); err != nil {
+		return model.BaselineGate{}, err
+	}
+	if err := f.save("baseline_gate", domainID, gate); err != nil {
+		return model.BaselineGate{}, err
+	}
+	f.event("baseline_gate", map[string]any{"domain_id": domainID, "status": gate.Status, "delta": gate.AccuracyDelta, "cases": gate.CaseCount})
+	return gate, nil
+}
+
+func (f *Factory) PromoteSpecialists(domainID, actorID, overrideReason string, force bool) (model.Domain, error) {
+	person, err := f.requirePolicyActor(actorID, "PromoteSpecialists")
+	if err != nil {
+		return model.Domain{}, err
+	}
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	if d.BaselineGate == nil || d.BaselineGate.Status != model.GatePassed {
+		if !force || strings.TrimSpace(overrideReason) == "" {
+			return model.Domain{}, f.refuse("PromoteSpecialists", "specialist-team mode needs a passing single-agent baseline gate or an owner override with a reason")
+		}
+		if !contains(person.Authorities, "owner") {
+			return model.Domain{}, f.refuse("PromoteSpecialists", "only an owner can override the baseline gate")
+		}
+		gate := model.BaselineGate{Status: model.GateOverridden, DomainID: domainID, OverrideReason: overrideReason, OverriddenBy: actorID, EvaluatedAt: f.Clock.NowISO()}
+		if d.BaselineGate != nil {
+			gate = *d.BaselineGate
+			gate.Status = model.GateOverridden
+			gate.OverrideReason = overrideReason
+			gate.OverriddenBy = actorID
+		}
+		d.BaselineGate = &gate
+		d.TeamOverrideReason = overrideReason
+		d.TeamOverriddenBy = actorID
+		f.event("baseline_gate_override", map[string]any{"domain_id": domainID, "actor_id": actorID, "reason": overrideReason})
+	}
+	d.TeamMode = model.TeamSpecialists
+	d.RequestedTeamMode = model.TeamSpecialists
+	if err := f.save("domain", d.ID, d); err != nil {
+		return model.Domain{}, err
+	}
+	f.event("team_mode", map[string]any{"domain_id": domainID, "team_mode": d.TeamMode, "actor_id": actorID})
+	return d, nil
+}
+
+func (f *Factory) DisableSpecialists(domainID, actorID string) (model.Domain, error) {
+	if _, err := f.requirePolicyActor(actorID, "DisableSpecialists"); err != nil {
+		return model.Domain{}, err
+	}
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	d.TeamMode = model.TeamSingle
+	d.RequestedTeamMode = model.TeamSingle
+	if err := f.save("domain", d.ID, d); err != nil {
+		return model.Domain{}, err
+	}
+	f.event("team_mode", map[string]any{"domain_id": domainID, "team_mode": d.TeamMode, "actor_id": actorID})
+	return d, nil
+}
+
+func mean(values []float64) float64 {
+	if len(values) == 0 {
+		return 0
+	}
+	sum := 0.0
+	for _, v := range values {
+		sum += v
+	}
+	return sum / float64(len(values))
+}

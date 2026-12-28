@@ -22,3 +22,5 @@ go test ./internal/domains
 `POST /api/observe` accepts inline evidence. Keep `present`, `absent`, `unknown`, and `failed` distinct.
 
 Use `allowed_answers` for a single choice, or `answer_fields` for named structured outputs. Custom exact checks belong in domain `checks` with an `id` and `assert`; do not add field names to the Go engine.
+
+Set `execution_mode: practice` to record proposed changes without sending. Declare `specialists` and `specialist_policy` in the same folder; keep those prompts in the domain, not in the Go engine.

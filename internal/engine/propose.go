@@ -73,7 +73,14 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		_ = f.Store.ReleaseBudget(reservation)
 		return model.Proposal{}, f.refuse("Propose", "credentials must never enter model input")
 	}
-	resp, err := f.proposeWithTools(c, d, req, facts, lessons)
+	var resp providers.Response
+	var errPropose error
+	if f.specialistTeamActive(d) {
+		resp, errPropose = f.proposeWithSpecialists(c, d, req, facts, lessons)
+	} else {
+		resp, errPropose = f.proposeWithTools(c, d, req, facts, lessons)
+	}
+	err = errPropose
 	if err != nil {
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, true)
 		return model.Proposal{}, f.failModelCall(c, d, first(err.Error(), "model service failed"))
@@ -155,6 +162,10 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		AnswerKind: kind, Answer: answer, Reasons: stringSlice(parsed["reasons"]),
 		Doubt: asFloat(parsed["doubt"]), LessonIDs: applied, CitedEvidence: cited,
 		Complete: true, CreatedAt: f.Clock.NowISO(), CannotAnswerReason: reason, Fields: fields,
+		TeamMode: first(d.TeamMode, model.TeamSingle),
+	}
+	if c.SpecialistTraceID != "" {
+		prop.SpecialistTraceID = c.SpecialistTraceID
 	}
 	if prop.LessonIDs == nil {
 		prop.LessonIDs = []string{}
@@ -171,7 +182,16 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	c.ProposalID = prop.ID
 	c.ConfigurationID = cfg.ID
 	c.Attempts++
+	c.TeamMode = prop.TeamMode
 	c.UpdatedAt = f.Clock.NowISO()
+	if updated, reloadErr := f.getCase(caseID); reloadErr == nil {
+		c.SpecialistTraceID = first(updated.SpecialistTraceID, c.SpecialistTraceID)
+		c.Messages = updated.Messages
+		c.ToolTraces = updated.ToolTraces
+		c.Turns = updated.Turns
+		c.TurnCount = updated.TurnCount
+		c.TokenUsage = updated.TokenUsage
+	}
 	if err := f.save("case", c.ID, c); err != nil {
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, err
@@ -183,7 +203,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		delete(c.Metadata, "check_retry_reasons")
 		_ = f.save("case", c.ID, c)
 	}
-	f.event("propose", map[string]any{"proposal_id": prop.ID, "configuration_id": cfg.ID, "case_id": c.ID})
+	f.event("propose", map[string]any{"proposal_id": prop.ID, "configuration_id": cfg.ID, "case_id": c.ID, "team_mode": prop.TeamMode, "specialist_trace_id": prop.SpecialistTraceID})
 	return prop, nil
 }
 
@@ -726,7 +746,13 @@ func (f *Factory) DecideFields(proposalID, actorID, verdict, comment, standingID
 		} else {
 			c.Condition = model.CaseWaitingForPerson
 		}
-		return f.Store.PutTx(tx, "case", c.ID, c)
+		if err := f.Store.PutTx(tx, "case", c.ID, c); err != nil {
+			return err
+		}
+		if verdict == "accept" && model.PracticeMode(d.ExecutionMode) {
+			return f.recordShadowProposalTx(tx, d, c, prop, dec)
+		}
+		return nil
 	})
 	if err != nil {
 		if strings.Contains(err.Error(), "already decided") {
