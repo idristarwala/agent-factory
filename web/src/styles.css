@@ -21,4 +21,7 @@ button[aria-pressed="true"] { outline: 3px solid #0b5; }
 .evidence-absent { color: #555; }
 .evidence-unknown, .check-could_not_tell { color: #a60; }
 .evidence-failed, .check-failed { color: #a00; }
+.field-list, .field-review { margin: 0.5rem 0; }
+.field-review { border: 1px solid #d5dee3; border-radius: 0.4rem; padding: 0.75rem; }
+.field-review legend { font-weight: 700; }
 .state-unknown { font-weight: 700; color: #a60; }

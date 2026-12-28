@@ -97,11 +97,15 @@ func (f *Factory) applyLessons(caseID string, cfg model.Configuration, facts []m
 			continue
 		}
 		applied = append(applied, lesson.ID)
+		if live {
+			// Live LLM workers keep their own answer. Lessons are prompt guidance only.
+			continue
+		}
+		if effect, ok := lesson.Effect["fields"]; ok && effect != nil {
+			current = mergeFieldEffect(current, effect)
+			continue
+		}
 		if effect, ok := lesson.Effect["answer"]; ok && effect != nil {
-			if live {
-				// Live LLM workers keep their own answer. Lessons are prompt guidance only.
-				continue
-			}
 			current = effect
 		}
 	}

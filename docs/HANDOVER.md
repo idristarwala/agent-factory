@@ -58,7 +58,7 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - `quickstart` embeds the starter domain and runs from any working directory.
 - Loading a domain connects declared MCP servers and the worker can execute live LLM `tool_calls` through those sessions.
 - Action targets can be HTTP webhooks, MCP tools, or a custom `pkg/target.Target` registered through `pkg/factory`. A missing target refuses Execute without consuming the approval.
-- The embedded UI is a business-user review screen: sign-in, readable proposal cards, corrections, feedback, and lesson approve/reject.
+- The embedded UI is a business-user review screen: sign-in, readable proposal cards, per-field accept/correct/reject, custom exact check results, corrections, feedback, and lesson approve/reject.
 - `ActionState` includes `undone`. Current engine paths do not assign that state.
 
 ## Known limits

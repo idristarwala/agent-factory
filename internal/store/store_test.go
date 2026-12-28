@@ -22,6 +22,42 @@ func backends(t *testing.T) []string {
 	return out
 }
 
+func TestSchemaVersionAndFieldDecisionRoundTrip(t *testing.T) {
+	for _, dsn := range backends(t) {
+		st, err := store.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var version string
+		if err := st.DB().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		if version != "3" {
+			t.Fatalf("%s schema_version=%s", dsn, version)
+		}
+		id := "dec-fields-" + filepath.Base(dsn) + "-" + t.Name()
+		body := map[string]any{
+			"id": id, "proposal_id": "prop-1", "verdict": "accept",
+			"confirmed_answer": map[string]any{"sale_price": 9.5},
+			"field_decisions": []map[string]any{{
+				"field": "sale_price", "verdict": "corrected", "corrected_value": 9.5,
+				"reviewer_id": "owner-1", "rationale": "lower", "decided_at": "2026-01-01T00:00:00Z",
+			}},
+		}
+		if err := st.Put("decision", id, body); err != nil {
+			t.Fatal(err)
+		}
+		got, err := st.Get("decision", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got["confirmed_answer"] == nil || got["field_decisions"] == nil {
+			t.Fatalf("%s missing structured decision fields: %#v", dsn, got)
+		}
+		_ = st.Close()
+	}
+}
+
 func TestStoreRoundTripAndRestart(t *testing.T) {
 	for _, dsn := range backends(t) {
 		st, err := store.Open(dsn)

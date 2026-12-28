@@ -169,4 +169,68 @@ describe("business review UI", () => {
     await user.click(screen.getByRole("button", { name: "Send feedback" }));
     await waitFor(() => expect(calls.some((item) => item.includes("/api/feedback"))).toBe(true));
   });
+
+  it("reviews multi-field proposals and custom exact checks", async () => {
+    const user = userEvent.setup();
+    const bodies: unknown[] = [];
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/api/auth/me")) {
+        return jsonResponse({ id: "owner-1", name: "Owner", role: "owner", authorities: ["owner"] });
+      }
+      if (url.endsWith("/api/status")) {
+        return jsonResponse({ counts: { waiting_for_person: 1 } });
+      }
+      if (url.endsWith("/api/proposals")) {
+        return jsonResponse([
+          {
+            id: "prop-fields",
+            case_id: "case-fields",
+            answer: { sale_price: 12, category: "shoes" },
+            fields: [
+              { name: "sale_price", value: 12, reason: "listed sale", cited_evidence: ["ev-1"] },
+              { name: "category", value: "shoes", reason: "title says shoe", cited_evidence: ["ev-1"] },
+            ],
+            doubt: 0.2,
+          },
+        ]);
+      }
+      if (url.endsWith("/api/explain/prop-fields")) {
+        return jsonResponse({
+          proposal: {
+            id: "prop-fields",
+            answer: { sale_price: 12, category: "shoes" },
+            fields: [
+              { name: "sale_price", value: 12, reason: "listed sale", cited_evidence: ["ev-1"] },
+              { name: "category", value: "shoes", reason: "title says shoe", cited_evidence: ["ev-1"] },
+            ],
+          },
+          case: { members: ["sku-1"], kind: "sku", domain_id: "price-records" },
+          checks: [
+            { id: "chk-1", check_name: "price_positive", finding: "failed", detail: "sale_price must be greater than 0" },
+            { id: "chk-2", check_name: "allowed", finding: "passed", detail: "allowed" },
+          ],
+          evidence: [{ id: "ev-1", name: "sku", status: "present", value: "ABC-12" }],
+        });
+      }
+      if (url.endsWith("/api/decide") && method === "POST") {
+        bodies.push(init?.body ? JSON.parse(String(init.body)) : {});
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({ ok: true });
+    });
+
+    render(<App />);
+    expect(await screen.findByText("Proposed field values")).toBeTruthy();
+    expect(screen.getByLabelText("sale_price decision")).toBeTruthy();
+    expect(screen.getByText("price_positive: Failed — sale_price must be greater than 0")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("sale_price decision"), "corrected");
+    await user.clear(screen.getByLabelText("sale_price corrected value"));
+    await user.type(screen.getByLabelText("sale_price corrected value"), "9");
+    await user.click(screen.getByRole("button", { name: "Submit field decisions" }));
+    await waitFor(() => expect(bodies.length).toBe(1));
+    const payload = bodies[0] as { field_decisions?: Array<{ field: string; verdict: string; corrected_value?: unknown }> };
+    expect(payload.field_decisions?.some((item) => item.field === "sale_price" && item.verdict === "corrected")).toBe(true);
+  });
 });

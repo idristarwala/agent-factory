@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/checks"
+	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/santhosh-tekuri/jsonschema/v5"
 	"gopkg.in/yaml.v3"
 )
@@ -19,6 +21,7 @@ type Domain struct {
 	Goal                      string              `json:"goal" yaml:"goal"`
 	CaseDefinition            string              `json:"case_definition" yaml:"case_definition"`
 	AllowedAnswers            []string            `json:"allowed_answers" yaml:"allowed_answers"`
+	AnswerFields              []model.AnswerField `json:"answer_fields" yaml:"answer_fields"`
 	AllowedActions            []string            `json:"allowed_actions" yaml:"allowed_actions"`
 	Authorities               map[string][]string `json:"authorities" yaml:"authorities"`
 	Risk                      string              `json:"risk" yaml:"risk"`
@@ -106,8 +109,14 @@ func Load(dir string) (*Domain, error) {
 	if manifest.HMax <= 0 || manifest.SpendingLimit <= 0 || manifest.ExpertTimeLimit <= 0 {
 		return nil, fmt.Errorf("harm limit h_max, spending limit B, and expert time T must be positive")
 	}
-	if len(manifest.AllowedAnswers) == 0 {
-		return nil, fmt.Errorf("allowed_answers is required")
+	if len(manifest.AllowedAnswers) == 0 && len(manifest.AnswerFields) == 0 {
+		return nil, fmt.Errorf("allowed_answers or answer_fields is required")
+	}
+	if err := validateAnswerFields(manifest.AnswerFields); err != nil {
+		return nil, err
+	}
+	if err := checks.ValidateAll(manifest.Checks); err != nil {
+		return nil, err
 	}
 	skill, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	if err != nil {
@@ -144,6 +153,29 @@ func Load(dir string) (*Domain, error) {
 		manifest.Version = hash[:12]
 	}
 	return manifest, nil
+}
+
+func validateAnswerFields(fields []model.AnswerField) error {
+	seen := map[string]bool{}
+	for _, field := range fields {
+		name := strings.TrimSpace(field.Name)
+		if name == "" {
+			return fmt.Errorf("answer_fields entries need a name")
+		}
+		if seen[name] {
+			return fmt.Errorf("duplicate answer field %q", name)
+		}
+		seen[name] = true
+		switch strings.ToLower(strings.TrimSpace(field.Type)) {
+		case "", "string", "number", "boolean", "enum":
+		default:
+			return fmt.Errorf("answer field %s: unknown type %q", name, field.Type)
+		}
+		if strings.EqualFold(field.Type, "enum") && len(field.Enum) == 0 {
+			return fmt.Errorf("answer field %s: enum type needs enum values", name)
+		}
+	}
+	return nil
 }
 
 func ValidateRecord(d *Domain, record any) error {

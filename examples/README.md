@@ -7,6 +7,7 @@ Each folder is a declarative domain. The Go core loads them without domain-speci
 | `product-grouping/` | a set of listings | update a pretend catalog group |
 | `support-requests/` | one request | send to a pretend queue |
 | `health-wellness-claims/` | one claim and its evidence | none; wording check only |
+| `price-records/` | one SKU with named price fields | update a catalog price |
 
 ## Layout
 

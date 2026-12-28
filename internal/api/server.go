@@ -496,16 +496,17 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		ProposalID string `json:"proposal_id"`
-		ActorID    string `json:"actor_id"`
-		Verdict    string `json:"verdict"`
-		Comment    string `json:"comment"`
+		ProposalID     string                `json:"proposal_id"`
+		ActorID        string                `json:"actor_id"`
+		Verdict        string                `json:"verdict"`
+		Comment        string                `json:"comment"`
+		FieldDecisions []model.FieldDecision `json:"field_decisions"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	dec, err := s.Factory.Decide(in.ProposalID, actor(r).ID, in.Verdict, in.Comment, "")
+	dec, err := s.Factory.DecideFields(in.ProposalID, actor(r).ID, in.Verdict, in.Comment, "", in.FieldDecisions)
 	writeResult(w, dec, err)
 }
 

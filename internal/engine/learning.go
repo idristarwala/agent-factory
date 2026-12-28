@@ -64,12 +64,27 @@ func (f *Factory) RecordFeedback(speaker, words string, lookingAt map[string]any
 }
 
 func (f *Factory) applyHumanCorrection(c model.Case, d model.Domain, speaker, words string, correction any) error {
-	answer := strings.TrimSpace(fmt.Sprint(correction))
-	if answer == "" || answer == "<nil>" {
-		return f.refuse("feedback", "a correction needs the person's answer")
-	}
-	if answer != "cannot_answer" && !contains(d.AllowedAnswers, answer) {
-		return f.refuse("feedback", "the corrected answer is not allowed")
+	var answer any = strings.TrimSpace(fmt.Sprint(correction))
+	if domainHasFields(d) {
+		if m, ok := correction.(map[string]any); ok {
+			parsed := map[string]any{"answer": m, "fields": correctionFields(m)}
+			_, values, err := parseFieldProposals(d, parsed, nil)
+			if err != nil {
+				return f.refuse("feedback", err.Error())
+			}
+			answer = values
+		} else if fmt.Sprint(correction) != "cannot_answer" {
+			return f.refuse("feedback", "a multi-field correction needs a field map")
+		}
+	} else {
+		text := strings.TrimSpace(fmt.Sprint(correction))
+		if text == "" || text == "<nil>" {
+			return f.refuse("feedback", "a correction needs the person's answer")
+		}
+		if text != "cannot_answer" && !contains(d.AllowedAnswers, text) {
+			return f.refuse("feedback", "the corrected answer is not allowed")
+		}
+		answer = text
 	}
 	if c.Condition == model.CaseCompleted || (c.DecisionID != "" && c.Condition != model.CaseInProgress) {
 		if c.Condition == model.CaseCompleted {
@@ -138,13 +153,13 @@ func (f *Factory) applyHumanCorrection(c model.Case, d model.Domain, speaker, wo
 	if err != nil {
 		return err
 	}
-	if fmt.Sprint(dec.ConfirmedAnswer) != answer {
+	if !answersEqual(dec.ConfirmedAnswer, answer) {
 		return f.refuse("feedback", "the accepted answer does not match the person's correction")
 	}
 	return nil
 }
 
-func (f *Factory) recordCorrectionProposal(c model.Case, d model.Domain, answer, words string) (model.Proposal, error) {
+func (f *Factory) recordCorrectionProposal(c model.Case, d model.Domain, answer any, words string) (model.Proposal, error) {
 	if c.SnapshotID == "" {
 		return model.Proposal{}, f.refuse("feedback", "a snapshot is required")
 	}
@@ -179,15 +194,26 @@ func (f *Factory) recordCorrectionProposal(c model.Case, d model.Domain, answer,
 	}
 	kind := model.AnswerGiven
 	reason := ""
-	if answer == "cannot_answer" {
+	if fmt.Sprint(answer) == "cannot_answer" {
 		kind = model.AnswerCannotAnswer
 		reason = first(words, "cannot answer")
+	}
+	var fields []model.FieldProposal
+	if domainHasFields(d) && kind != model.AnswerCannotAnswer {
+		parsed := map[string]any{"answer": answer, "fields": correctionFields(asMap(answer))}
+		var values map[string]any
+		var err error
+		fields, values, err = parseFieldProposals(d, parsed, cited)
+		if err != nil {
+			return model.Proposal{}, f.refuse("feedback", err.Error())
+		}
+		answer = values
 	}
 	prop := model.Proposal{
 		ID: ids.New("prop"), CaseID: c.ID, SnapshotID: snap.ID, ConfigurationID: cfg.ID,
 		AnswerKind: kind, Answer: answer, Reasons: []string{"authorized human correction"},
 		Doubt: 0, LessonIDs: []string{}, CitedEvidence: cited,
-		Complete: true, CreatedAt: f.Clock.NowISO(), CannotAnswerReason: reason,
+		Complete: true, CreatedAt: f.Clock.NowISO(), CannotAnswerReason: reason, Fields: fields,
 	}
 	snap.Frozen = true
 	snap.UsedByProposalID = prop.ID

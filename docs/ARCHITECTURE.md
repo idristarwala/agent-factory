@@ -157,15 +157,15 @@ sequenceDiagram
 
   Client->>Engine: propose case_id
   Engine->>Store: reserve budget
-  Engine->>Worker: snapshot active lessons allowed answers
-  Worker-->>Engine: answer reasons doubt cited_evidence
+  Engine->>Worker: snapshot active lessons allowed answers or answer fields
+  Worker-->>Engine: answer reasons doubt cited_evidence and optional per-field values
   Engine->>Store: freeze snapshot save proposal settle budget
   Engine-->>Client: proposal
 
   Client->>Engine: check proposal_id
-  Engine->>Engine: format allowed citations
+  Engine->>Engine: format allowed citations and declarative custom exact checks
   Note over Engine: skipped or unknown check is could_not_tell never passed
-  Engine->>Store: save check results route review
+  Engine->>Store: save check results on the proposal route review or retry
   Engine-->>Client: check results
 
   Client->>Engine: decide proposal_id verdict as authenticated actor
@@ -310,7 +310,7 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 
 `domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`.
 
-Go structs for the core entities live in `internal/model/model.go`: `Domain`, `Person`, `Case`, `Evidence`, `Snapshot`, `Configuration`, `Proposal`, `CheckResult`, `Decision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`.
+Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`.
 
 ## Diagram 4 — Storage entity-relationship diagram
 
@@ -517,6 +517,7 @@ Settle has three resolution paths:
 ```mermaid
 stateDiagram-v2
   [*] --> in_progress: Admit
+  in_progress --> in_progress: custom exact check retry
   in_progress --> waiting_for_person: check failed or review routed to a person
   in_progress --> waiting_for_outside: model failed with attempts remaining or unknown receipt
   in_progress --> completed: Decide accept

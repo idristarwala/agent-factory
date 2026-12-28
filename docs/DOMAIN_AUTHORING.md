@@ -19,7 +19,7 @@ my-domain/
 ```mermaid
 flowchart TB
   Dir["Domain folder"] --> Manifest["Read domain.yaml yml or json"]
-  Manifest --> Required["Require id goal case_definition allowed_answers"]
+  Manifest --> Required["Require id goal case_definition and allowed_answers or answer_fields"]
   Required --> Limits["Require positive h_max spending_limit expert_time_limit"]
   Limits --> Skill["Read SKILL.md"]
   Skill --> Schema["Optional schema.json"]
@@ -177,7 +177,62 @@ Decide whether listings in one case are versions of the same product.
 
 ## Required limits
 
-`h_max`, `spending_limit` (B), and `expert_time_limit` (T) must be positive. `allowed_answers` must be non-empty. `id`, `goal`, and `case_definition` must be present.
+`h_max`, `spending_limit` (B), and `expert_time_limit` (T) must be positive. A domain needs either `allowed_answers` or `answer_fields`. `id`, `goal`, and `case_definition` must be present.
+
+## Multi-field answers
+
+Declare named outputs with `answer_fields`. Existing single-choice domains that only set `allowed_answers` stay unchanged.
+
+```yaml
+answer_fields:
+  - name: sale_price
+    type: number
+    required: true
+    min: 0
+  - name: category
+    type: enum
+    required: true
+    enum: [shoes, apparel]
+```
+
+The worker proposes each field with its own value, reason, and evidence citations. A reviewer can accept, correct, or reject fields independently through `POST /api/decide` `field_decisions` or the review UI. See `examples/price-records`.
+
+## Custom exact checks
+
+Keep the built-in `format`, `allowed`, and `citations` checks, and add deterministic checks in the same `checks` list:
+
+```yaml
+checks:
+  - name: format
+  - name: allowed
+  - name: citations
+  - id: price_positive
+    description: Sale price must be above zero
+    action: retry          # or block; severity is accepted as an alias
+    max_retries: 2
+    message: sale_price must be greater than 0
+    assert:
+      field: sale_price
+      op: gt
+      value: 0
+  - id: sale_lte_list
+    action: block
+    message: sale_price must be <= list_price
+    assert:
+      left: sale_price
+      op: lte
+      right: list_price
+  - id: title_when_sale
+    when:
+      field: on_sale
+      op: eq
+      value: true
+    assert:
+      field: title
+      op: required
+```
+
+Supported `op` values: `required`, `nonempty`, `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `between`, `pattern`/`regex`, `in`/`enum`. Fields resolve from proposed values, then case `input`, then present evidence. A failed `retry` check re-runs the worker with the failure reasons, up to `max_retries`. A failed `block` check leaves the proposal for a person. Check results and failure reasons are stored on the proposal.
 
 ## Observe: registered sources and inline evidence
 
@@ -269,5 +324,6 @@ Public catalogs that fit this pattern include NIH DSLD labels, openFDA NDC and S
 | `examples/product-grouping` | a set of listings | update a pretend catalog group |
 | `examples/support-requests` | one request | send to a pretend queue |
 | `examples/health-wellness-claims` | one claim and its evidence | none; wording check only |
+| `examples/price-records` | one SKU with named price fields | update a catalog price |
 
 Copy one folder, change the files, and load it with the same loader.

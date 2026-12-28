@@ -362,6 +362,8 @@ func DomainFingerprint(d model.Domain, cfg model.Configuration) string {
 		"skill":            d.Skill,
 		"offline_rules":    d.OfflineRules,
 		"allowed_answers":  d.AllowedAnswers,
+		"answer_fields":    d.AnswerFields,
+		"checks":           d.Checks,
 		"h_max":            d.HMax,
 	}
 	return fingerprint(payload)
@@ -598,10 +600,28 @@ func ScoreAnswer(kind model.AnswerKind, answer, correct any, cannot, person floa
 	if correctIsPerson {
 		return 0
 	}
-	if answer == correct {
+	if structuredEqual(answer, correct) {
 		return 1
 	}
 	return 0
+}
+
+func structuredEqual(a, b any) bool {
+	am, aok := a.(map[string]any)
+	bm, bok := b.(map[string]any)
+	if aok || bok {
+		if !aok || !bok || len(am) != len(bm) {
+			return false
+		}
+		for k, v := range am {
+			other, ok := bm[k]
+			if !ok || fmt.Sprint(v) != fmt.Sprint(other) {
+				return false
+			}
+		}
+		return true
+	}
+	return a == b
 }
 
 func ClassifyGap(signals []string) string {

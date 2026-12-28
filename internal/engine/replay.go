@@ -94,11 +94,12 @@ func (f *Factory) replayAnswer(c model.Case, d model.Domain, cfg model.Configura
 	for _, item := range applicable {
 		lessons = append(lessons, item.Statement)
 	}
-	snapshotDoc := map[string]any{"facts": factDocs(facts)}
+	snapshotDoc := map[string]any{"facts": factDocs(facts), "input": c.Input}
 	req := providers.Request{
 		Instructions: redact.Text(cfg.Instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
 		Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
+		AnswerFields: answerFieldDocs(d),
 	}
 	resp, err := f.complete(d, req, facts, lessons)
 	_ = f.settleModelCall(d, "worker", "", 0, resp.Usage, err != nil || resp.Failed)
@@ -113,6 +114,14 @@ func (f *Factory) replayAnswer(c model.Case, d model.Domain, cfg model.Configura
 	}
 	answer := resp.Parsed["answer"]
 	answer, _ = f.applyLessonList(c.ID, facts, answer, applicable)
+	if domainHasFields(d) && fmt.Sprint(answer) != "cannot_answer" {
+		resp.Parsed["answer"] = answer
+		_, values, err := parseFieldProposals(d, resp.Parsed, stringSlice(resp.Parsed["cited_evidence"]))
+		if err != nil {
+			return nil, f.refuse("Assess", err.Error())
+		}
+		return values, nil
+	}
 	return answer, nil
 }
 
@@ -126,10 +135,14 @@ func (f *Factory) applyLessonList(caseID string, facts []model.Evidence, answer 
 			continue
 		}
 		applied = append(applied, lesson.ID)
+		if live {
+			continue
+		}
+		if effect, ok := lesson.Effect["fields"]; ok && effect != nil {
+			current = mergeFieldEffect(current, effect)
+			continue
+		}
 		if effect, ok := lesson.Effect["answer"]; ok && effect != nil {
-			if live {
-				continue
-			}
 			current = effect
 		}
 	}
@@ -172,6 +185,26 @@ func scoreAgainstTruth(d model.Domain, answer, truth any) float64 {
 		kind = model.AnswerCannotAnswer
 	}
 	correctIsPerson := fmt.Sprint(truth) == "person"
+	if domainHasFields(d) {
+		if kind == model.AnswerCannotAnswer || correctIsPerson {
+			return learning.ScoreAnswer(kind, fmt.Sprint(answer), fmt.Sprint(truth), d.CannotAnswerScore, d.PersonMustDecideScore, correctIsPerson)
+		}
+		got, _ := asStructuredMap(answer)
+		want, _ := asStructuredMap(truth)
+		if len(want) == 0 {
+			if answersEqual(answer, truth) {
+				return 1
+			}
+			return 0
+		}
+		matched := 0
+		for _, field := range d.AnswerFields {
+			if scalarEqual(got[field.Name], want[field.Name]) {
+				matched++
+			}
+		}
+		return float64(matched) / float64(len(d.AnswerFields))
+	}
 	return learning.ScoreAnswer(kind, fmt.Sprint(answer), fmt.Sprint(truth), d.CannotAnswerScore, d.PersonMustDecideScore, correctIsPerson)
 }
 
