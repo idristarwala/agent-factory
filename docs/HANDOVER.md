@@ -60,6 +60,7 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - Action targets can be HTTP webhooks, MCP tools, or a custom `pkg/target.Target` registered through `pkg/factory`. A missing target refuses Execute without consuming the approval.
 - The embedded UI is a business-user review screen: sign-in, readable proposal cards, per-field accept/correct/reject, custom exact check results, corrections, feedback, and lesson approve/reject.
 - Practice mode records shadow deliveries without sending. Specialist teams stay behind hard cost caps and a single-agent baseline gate.
+- Reviewers can bulk-preview similar pending cases, pin a human decision until they release it, and approve or hold a related proposal set atomically.
 - `ActionState` includes `undone`. Current engine paths do not assign that state.
 
 ## Known limits

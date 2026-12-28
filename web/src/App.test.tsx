@@ -279,4 +279,87 @@ describe("business review UI", () => {
     expect(screen.getByText("Spawned: 2")).toBeTruthy();
     expect(screen.getByText("reader — completed — split")).toBeTruthy();
   });
+
+  it("previews bulk changes, shows pins, and reviews a proposal set", async () => {
+    const user = userEvent.setup();
+    const calls: string[] = [];
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push(`${method} ${url}`);
+      if (url.endsWith("/api/auth/me")) {
+        return jsonResponse({ id: "owner-1", name: "Owner", role: "owner", authorities: ["owner"] });
+      }
+      if (url.endsWith("/api/status")) {
+        return jsonResponse({ counts: { waiting_for_person: 2 } });
+      }
+      if (url.endsWith("/api/domains")) {
+        return jsonResponse([]);
+      }
+      if (url.endsWith("/api/approvals/groups")) {
+        return jsonResponse([{ key: "g1", domain_id: "product-grouping", kind: "listing_set", answer: "split", proposal_ids: ["prop-1", "prop-2"], count: 2 }]);
+      }
+      if (url.endsWith("/api/approvals/bulk-preview") && method === "POST") {
+        return jsonResponse({
+          id: "bpv-1",
+          content_hash: "abc",
+          items: [
+            { proposal_id: "prop-1", kind: "listing_set", members: ["set-1"], answer: "split", expected_version: "v1" },
+            { proposal_id: "prop-2", kind: "listing_set", members: ["set-2"], answer: "split", expected_version: "v2" },
+          ],
+        });
+      }
+      if (url.endsWith("/api/approvals/bulk-decide") && method === "POST") {
+        return jsonResponse({ ok: true });
+      }
+      if (url.endsWith("/api/proposal-sets") && method === "GET") {
+        return jsonResponse([{ id: "set-1", title: "related listings", domain_id: "product-grouping", state: "open", proposal_ids: ["prop-a", "prop-b"], version: 1 }]);
+      }
+      if (url.endsWith("/api/proposal-sets/set-1")) {
+        return jsonResponse({
+          set: { id: "set-1", title: "related listings", state: "open", version: 1 },
+          members: [
+            { proposal: { id: "prop-a", answer: "split" }, case: { kind: "listing_set", members: ["a"] } },
+            { proposal: { id: "prop-b", answer: "split" }, case: { kind: "listing_set", members: ["b"] } },
+          ],
+        });
+      }
+      if (url.endsWith("/api/proposal-sets/set-1/decide") && method === "POST") {
+        return jsonResponse({ id: "set-1", state: "accepted" });
+      }
+      if (url.endsWith("/api/pins") && method === "GET") {
+        return jsonResponse([{ id: "pin-1", domain_id: "product-grouping", subject_id: "set-1", field: "answer", value: "split", actor_id: "owner-1", created_at: "now", active: true }]);
+      }
+      if (url.endsWith("/api/pins/pin-1") && method === "DELETE") {
+        return jsonResponse({ id: "pin-1", active: false });
+      }
+      if (url.endsWith("/api/proposals")) {
+        return jsonResponse([]);
+      }
+      return jsonResponse({ ok: true });
+    });
+
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Bulk review" }));
+    expect(await screen.findByText("Bulk review of similar cases")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Preview this group" }));
+    const preview = await screen.findByRole("dialog", { name: "Per-change preview" });
+    expect(preview.textContent).toContain("prop-1");
+    expect(preview.textContent).toContain("prop-2");
+    await user.type(screen.getByLabelText("Bulk decision reason"), "same split");
+    await user.click(screen.getByRole("button", { name: "Approve previewed changes" }));
+    await waitFor(() => expect(calls.some((item) => item.includes("/api/approvals/bulk-decide"))).toBe(true));
+
+    await user.click(screen.getByRole("button", { name: "Sets" }));
+    expect(await screen.findByText("related listings")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Show every member change" }));
+    expect(await screen.findByRole("dialog", { name: "Set member diffs" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Approve the whole set" }));
+    await waitFor(() => expect(calls.some((item) => item.includes("/api/proposal-sets/set-1/decide"))).toBe(true));
+
+    await user.click(screen.getByRole("button", { name: "Pins" }));
+    expect(await screen.findByText("Pinned value: split")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Release pin" }));
+    await waitFor(() => expect(calls.some((item) => item.includes("DELETE") && item.includes("/api/pins/pin-1"))).toBe(true));
+  });
 });

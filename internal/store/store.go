@@ -84,6 +84,7 @@ func sqliteSource(path string) string {
 
 func (s *Store) migrate() error {
 	stmts := append(schemaSQL(s.dialect), indexSQL(s.dialect)...)
+	stmts = append(stmts, schemaV5SQL()...)
 	for _, stmt := range stmts {
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(stmt)
@@ -93,13 +94,42 @@ func (s *Store) migrate() error {
 		}
 	}
 	if err := s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "4")
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "5")
+		return err
+	}); err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), 4, now)
 		return err
 	}); err != nil {
 		return err
 	}
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), 4, time.Now().UTC().Format(time.RFC3339Nano))
+		_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), 5, now)
+		return err
+	})
+}
+
+// MigrateDownV5 drops Wave 1 governance tables. Tests use it to prove up/down parity.
+func (s *Store) MigrateDownV5() error {
+	for _, stmt := range schemaV5DownSQL() {
+		if err := s.retryBusy(func() error {
+			_, err := s.db.Exec(stmt)
+			return err
+		}); err != nil {
+			return fmt.Errorf("migrate down: %w\n%s", err, stmt)
+		}
+	}
+	if err := s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`DELETE FROM schema_migrations WHERE version = ?`), 5)
+		return err
+	}); err != nil {
+		return err
+	}
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "4")
 		return err
 	})
 }
@@ -462,6 +492,23 @@ func (s *Store) retryBusy(fn func() error) error {
 		time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
 	}
 	return last
+}
+
+func (s *Store) Lookup(key string) (map[string]any, error) {
+	var existing map[string]any
+	err := s.retryBusy(func() error {
+		var body string
+		err := s.db.QueryRow(s.q(`SELECT result FROM idempotency WHERE key = ?`), key).Scan(&body)
+		if err == sql.ErrNoRows {
+			existing = nil
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte(body), &existing)
+	})
+	return existing, err
 }
 
 func (s *Store) Remember(key string, result map[string]any) (map[string]any, error) {

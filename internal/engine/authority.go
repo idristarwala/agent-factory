@@ -311,9 +311,17 @@ func (f *Factory) explainProposal(prop model.Proposal) map[string]any {
 			"condition": c.Condition, "input": c.Input, "metadata": c.Metadata,
 		}
 	}
+	var pins []model.DecisionPin
+	if c, err := f.getCase(prop.CaseID); err == nil {
+		pins, _ = f.activePinsForCase(c)
+	}
+	if pins == nil {
+		pins = []model.DecisionPin{}
+	}
 	return map[string]any{
 		"proposal": prop, "snapshot": snap, "evidence": facts, "configuration": cfg,
 		"lessons": lessons, "decision": decision, "checks": checks, "case": caseRecord,
+		"pins": pins, "pin_conflicts": prop.PinConflicts, "proposal_set_id": prop.ProposalSetID,
 		"missing": missing, "generated_by_model": false,
 	}
 }

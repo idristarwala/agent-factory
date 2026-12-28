@@ -116,7 +116,7 @@ The engine exposes these operations. HTTP names match the CLI/API surface where 
 | Diagnose gaps | `Diagnose` | engine only |
 | Recover | `Recover` | runs on `engine.Open` |
 
-Public routes: `GET /healthz`, static UI assets, and `POST /api/auth/login`. Every other `/api` route requires a bearer token or session cookie. Read routes include `/api/status`, `/api/metrics`, `/api/cases`, `/api/cases/{id}`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`, `/api/domains`, `/api/shadow`, `/api/specialists`, and `/api/auth/me`. `POST /api/cases` admits a case and may attach inline evidence in the same transaction. `POST /api/cases/{id}/turns` appends a user message and runs the MCP tool loop. The HTTP API refuses a stdio MCP `command`. Propose and turn loops call only operator-marked `read_only` tools. `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` leaves advancement to the API.
+Public routes: `GET /healthz`, static UI assets, and `POST /api/auth/login`. Every other `/api` route requires a bearer token or session cookie. Read routes include `/api/status`, `/api/metrics`, `/api/cases`, `/api/cases/{id}`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`, `/api/domains`, `/api/shadow`, `/api/specialists`, `/api/pins`, `/api/proposal-sets`, `/api/approvals/groups`, and `/api/auth/me`. The same governance routes are available under `/api/v1/`. `POST /api/cases` admits a case and may attach inline evidence in the same transaction. `POST /api/cases/{id}/turns` appends a user message and runs the MCP tool loop. The HTTP API refuses a stdio MCP `command`. Propose and turn loops call only operator-marked `read_only` tools. `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` leaves advancement to the API.
 
 A domain `execution_mode` of `practice` or `shadow` keeps the same proposal and approval path, then records the payload that would have been sent. Specialist-team Propose is used only after the single-agent baseline gate passes or an owner override is stored.
 
@@ -307,12 +307,16 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `credentials` | `actor_id` | Hashed API tokens for stored actors |
 | `sessions` | `id` | Signed browser sessions |
 | `model_usage` | `id` | Persisted prompt/completion tokens and computed cost per model call |
+| `decision_pins` | `id` | Human-decision pins keyed by domain, subject, and field |
+| `proposal_sets` | `id` | Coherent multi-item proposal sets and their atomic state |
+| `proposal_set_members` | `(set_id, proposal_id)` | Membership of a proposal in exactly one set |
+| `bulk_previews` | `id` | Per-change bulk review previews and content hashes |
 
 ### Logical `records.kind` values
 
-`domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`, `shadow_record`, `specialist_trace`, `baseline_gate`.
+`domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`, `shadow_record`, `specialist_trace`, `baseline_gate`, `proposal_set`.
 
-Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`.
+Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`, `DecisionPin`, `ProposalSet`, `BulkPreview`.
 
 ## Diagram 4 — Storage entity-relationship diagram
 
@@ -403,8 +407,33 @@ erDiagram
     INTEGER total_tokens
     REAL cost
   }
+  decision_pins {
+    TEXT id PK
+    TEXT domain_id
+    TEXT subject_id
+    TEXT field
+    TEXT value
+    INTEGER active
+  }
+  proposal_sets {
+    TEXT id PK
+    TEXT domain_id
+    TEXT state
+    INTEGER version
+  }
+  proposal_set_members {
+    TEXT set_id PK
+    TEXT proposal_id PK
+    TEXT case_id
+  }
+  bulk_previews {
+    TEXT id PK
+    TEXT content_hash
+    INTEGER used
+  }
 
   budget ||--o{ reservations : holds
+  proposal_sets ||--o{ proposal_set_members : contains
   work_queue ||--o| records : mirrors_work
   open_members }o--|| records : points_at_case
   decisions_by_proposal }o--|| records : points_at_decision

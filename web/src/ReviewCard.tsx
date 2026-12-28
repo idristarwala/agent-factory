@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { checkLabel, confidenceLabel, displayValue, evidenceLabel } from "./format";
 import type { ExplainView, FieldDecision, FieldProposal, Proposal, Row } from "./types";
+import { displayValue as displayPinValue } from "./format";
 
 type FieldDraft = {
   verdict: "accepted" | "corrected" | "rejected";
@@ -17,6 +18,9 @@ type Props = {
   onCorrect: (answer: string, words: string) => void;
   onFieldDecide: (decisions: FieldDecision[], comment: string) => void;
   onFeedback: (words: string) => void;
+  pinOnDecide?: boolean;
+  onPinChange?: (pin: boolean) => void;
+  onReleasePin?: (id: string) => void;
 };
 
 function proposalFields(view: Proposal): FieldProposal[] {
@@ -29,7 +33,19 @@ function proposalFields(view: Proposal): FieldProposal[] {
   return [];
 }
 
-export function ReviewCard({ proposal, detail, onOpen, onAccept, onReject, onCorrect, onFieldDecide, onFeedback }: Props) {
+export function ReviewCard({
+  proposal,
+  detail,
+  onOpen,
+  onAccept,
+  onReject,
+  onCorrect,
+  onFieldDecide,
+  onFeedback,
+  pinOnDecide,
+  onPinChange,
+  onReleasePin,
+}: Props) {
   const [correction, setCorrection] = useState("");
   const [correctionWords, setCorrectionWords] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -110,6 +126,32 @@ export function ReviewCard({ proposal, detail, onOpen, onAccept, onReject, onCor
         </button>
       </header>
       {detail?.case?.domain_id && <p>Domain: {detail.case.domain_id}</p>}
+      {(detail?.pins ?? []).length > 0 && (
+        <section>
+          <h3>Pinned values</h3>
+          <ul>
+            {(detail?.pins ?? []).map((pin) => (
+              <li key={String(pin.id)}>
+                {pin.subject_id} {pin.field}: {displayPinValue(pin.value)}
+                {pin.id && onReleasePin && (
+                  <button type="button" onClick={() => onReleasePin(String(pin.id))}>
+                    Release pin
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {(detail?.pin_conflicts ?? view.pin_conflicts ?? []).length > 0 && (
+        <p role="status">This proposal is held because it would overwrite a pinned human decision.</p>
+      )}
+      {onPinChange && (
+        <label className="inline">
+          <input type="checkbox" checked={Boolean(pinOnDecide)} onChange={(event) => onPinChange(event.target.checked)} />
+          Pin this decision until I release it
+        </label>
+      )}
       {multi && (
         <section>
           <h3>Fields</h3>

@@ -212,6 +212,14 @@ func (f *Factory) getCase(id string) (model.Case, error) {
 	return decode[model.Case](raw)
 }
 
+func (f *Factory) getCaseTx(tx *sql.Tx, id string) (model.Case, error) {
+	raw, err := f.Store.GetTx(tx, "case", id)
+	if err != nil || raw == nil {
+		return model.Case{}, errs.Refuse("unknown case " + id)
+	}
+	return decode[model.Case](raw)
+}
+
 func (f *Factory) getConfig(id string) (model.Configuration, error) {
 	raw, err := f.Store.Get("configuration", id)
 	if err != nil || raw == nil {
@@ -222,6 +230,14 @@ func (f *Factory) getConfig(id string) (model.Configuration, error) {
 
 func (f *Factory) getProposal(id string) (model.Proposal, error) {
 	raw, err := f.Store.Get("proposal", id)
+	if err != nil || raw == nil {
+		return model.Proposal{}, errs.Refuse("unknown proposal " + id)
+	}
+	return decode[model.Proposal](raw)
+}
+
+func (f *Factory) getProposalTx(tx *sql.Tx, id string) (model.Proposal, error) {
+	raw, err := f.Store.GetTx(tx, "proposal", id)
 	if err != nil || raw == nil {
 		return model.Proposal{}, errs.Refuse("unknown proposal " + id)
 	}

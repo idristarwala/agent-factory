@@ -230,6 +230,11 @@ func (f *Factory) CaseView(caseID string) (map[string]any, error) {
 	if raw == nil {
 		return nil, errs.Refuse("unknown case " + caseID)
 	}
+	c, err := decode[model.Case](raw)
+	if err == nil {
+		pins, _ := f.activePinsForCase(c)
+		raw["pins"] = pins
+	}
 	return raw, nil
 }
 

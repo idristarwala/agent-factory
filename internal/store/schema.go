@@ -96,6 +96,71 @@ func schemaSQL(d Dialect) []string {
 	}
 }
 
+func schemaV5SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS decision_pins (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			subject_id TEXT NOT NULL,
+			field TEXT NOT NULL,
+			value TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			actor_id TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			released_at TEXT,
+			released_by TEXT,
+			active INTEGER NOT NULL DEFAULT 1
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_decision_pins_active
+			ON decision_pins (domain_id, subject_id, field) WHERE active = 1`,
+		`CREATE INDEX IF NOT EXISTS idx_decision_pins_domain
+			ON decision_pins (domain_id, active)`,
+		`CREATE TABLE IF NOT EXISTS proposal_sets (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			title TEXT NOT NULL,
+			state TEXT NOT NULL,
+			manifest TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			decided_at TEXT,
+			actor_id TEXT,
+			comment TEXT,
+			hold_reason TEXT,
+			version INTEGER NOT NULL DEFAULT 1
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_proposal_sets_domain
+			ON proposal_sets (domain_id, state)`,
+		`CREATE TABLE IF NOT EXISTS proposal_set_members (
+			set_id TEXT NOT NULL,
+			proposal_id TEXT NOT NULL,
+			case_id TEXT NOT NULL,
+			position INTEGER NOT NULL,
+			PRIMARY KEY (set_id, proposal_id)
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_proposal_set_member_proposal
+			ON proposal_set_members (proposal_id)`,
+		`CREATE TABLE IF NOT EXISTS bulk_previews (
+			id TEXT PRIMARY KEY,
+			actor_id TEXT NOT NULL,
+			content_hash TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			used INTEGER NOT NULL DEFAULT 0
+		)`,
+	}
+}
+
+func schemaV5DownSQL() []string {
+	return []string{
+		`DROP TABLE IF EXISTS bulk_previews`,
+		`DROP TABLE IF EXISTS proposal_set_members`,
+		`DROP TABLE IF EXISTS proposal_sets`,
+		`DROP INDEX IF EXISTS idx_decision_pins_domain`,
+		`DROP INDEX IF EXISTS idx_decision_pins_active`,
+		`DROP TABLE IF EXISTS decision_pins`,
+	}
+}
+
 func indexSQL(d Dialect) []string {
 	jsonText := func(field string) string {
 		if d == Postgres {

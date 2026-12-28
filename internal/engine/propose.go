@@ -179,6 +179,19 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, err
 	}
+	held, err := f.applyPinHold(prop, c, d)
+	if err != nil {
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
+		return model.Proposal{}, err
+	}
+	prop = held
+	if err := f.attachProposalToOpenSet(c, prop); err != nil {
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
+		return model.Proposal{}, err
+	}
+	if reloaded, reloadErr := f.getProposal(prop.ID); reloadErr == nil {
+		prop = reloaded
+	}
 	c.ProposalID = prop.ID
 	c.ConfigurationID = cfg.ID
 	c.Attempts++
@@ -191,6 +204,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		c.Turns = updated.Turns
 		c.TurnCount = updated.TurnCount
 		c.TokenUsage = updated.TokenUsage
+		c.ProposalSetID = first(updated.ProposalSetID, c.ProposalSetID)
 	}
 	if err := f.save("case", c.ID, c); err != nil {
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
@@ -465,6 +479,9 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 		}
 	} else {
 		route := f.routeReview(c, prop)
+		if prop.HeldForPin || prop.ProposalSetID != "" {
+			route = "person"
+		}
 		c.ReviewRoute = route
 		if err := f.save("case", c.ID, c); err != nil {
 			return results, err
@@ -474,7 +491,14 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 				return results, err
 			}
 		} else {
-			if _, err := f.setCondition(c, model.CaseWaitingForPerson, ""); err != nil {
+			reason := ""
+			if prop.HeldForPin {
+				reason = "a pinned human decision blocks this automated proposal"
+			}
+			if prop.ProposalSetID != "" {
+				reason = first(reason, "this proposal belongs to a set and waits for an atomic set decision")
+			}
+			if _, err := f.setCondition(c, model.CaseWaitingForPerson, reason); err != nil {
 				return results, err
 			}
 		}
@@ -650,53 +674,104 @@ func (f *Factory) Decide(proposalID, actorID, verdict, comment, standingID strin
 }
 
 func (f *Factory) DecideFields(proposalID, actorID, verdict, comment, standingID string, fieldDecisions []model.FieldDecision) (model.Decision, error) {
+	return f.DecidePinned(proposalID, actorID, verdict, comment, standingID, fieldDecisions, false, "")
+}
+
+func (f *Factory) DecidePinned(proposalID, actorID, verdict, comment, standingID string, fieldDecisions []model.FieldDecision, pin bool, pinReason string) (model.Decision, error) {
+	prepared, err := f.prepareDecision(proposalID, actorID, verdict, comment, standingID, fieldDecisions, pin, pinReason, false)
+	if err != nil {
+		return model.Decision{}, err
+	}
+	err = f.Store.Tx(func(tx *sql.Tx) error {
+		return f.decidePreparedTx(tx, prepared)
+	})
+	if err != nil {
+		if strings.Contains(err.Error(), "already decided") {
+			f.event("decide_conflict", map[string]any{"proposal_id": prepared.prop.ID, "reason": err.Error()})
+			return model.Decision{}, errs.NewConflict(err.Error())
+		}
+		return model.Decision{}, err
+	}
+	raw, err := f.Store.Get("decision", prepared.dec.ID)
+	if err != nil {
+		return prepared.dec, err
+	}
+	if raw != nil {
+		if stored, decodeErr := decode[model.Decision](raw); decodeErr == nil {
+			prepared.dec = stored
+		}
+	}
+	f.event("decide", map[string]any{"decision_id": prepared.dec.ID, "proposal_id": prepared.prop.ID, "field_decisions": prepared.dec.FieldDecisions, "confirmed_answer": prepared.dec.ConfirmedAnswer, "pinned": prepared.dec.Pinned, "pin_ids": prepared.dec.PinIDs})
+	return prepared.dec, nil
+}
+
+type preparedDecision struct {
+	prop       model.Proposal
+	c          model.Case
+	d          model.Domain
+	dec        model.Decision
+	standingID string
+	pin        bool
+	pinReason  string
+}
+
+func (f *Factory) prepareDecision(proposalID, actorID, verdict, comment, standingID string, fieldDecisions []model.FieldDecision, pin bool, pinReason string, allowSetMember bool) (preparedDecision, error) {
 	if verdict == "" && len(fieldDecisions) > 0 {
 		verdict = "accept"
 	}
 	if !validDecisionVerdict(verdict) {
-		return model.Decision{}, f.refuse("Decide", "verdict must be accept or reject")
+		return preparedDecision{}, f.refuse("Decide", "verdict must be accept or reject")
 	}
 	prop, err := f.getProposal(proposalID)
 	if err != nil {
-		return model.Decision{}, err
+		return preparedDecision{}, err
+	}
+	if !allowSetMember {
+		setID, err := f.Store.SetIDForProposal(prop.ID)
+		if err != nil {
+			return preparedDecision{}, err
+		}
+		if setID != "" {
+			return preparedDecision{}, f.refuse("Decide", "this proposal belongs to a set; decide the set atomically")
+		}
 	}
 	c, err := f.getCase(prop.CaseID)
 	if err != nil {
-		return model.Decision{}, err
+		return preparedDecision{}, err
 	}
 	d, err := f.getDomain(c.DomainID)
 	if err != nil {
-		return model.Decision{}, err
+		return preparedDecision{}, err
 	}
 	checks, _ := f.Store.Find("check", "proposal_id", prop.ID)
 	hasCheck := len(checks) > 0
 	if !hasCheck {
-		return model.Decision{}, f.refuse("Decide", "checks must run before a decision")
+		return preparedDecision{}, f.refuse("Decide", "checks must run before a decision")
 	}
 	if prop.Flagged {
-		return model.Decision{}, f.refuse("Decide", first(prop.FlagReason, "proposal is flagged"))
+		return preparedDecision{}, f.refuse("Decide", first(prop.FlagReason, "proposal is flagged"))
 	}
 	if c.SnapshotID != prop.SnapshotID {
-		return model.Decision{}, f.refuse("Decide", "the snapshot is out of date")
+		return preparedDecision{}, f.refuse("Decide", "the snapshot is out of date")
 	}
 	actorKind := "person"
 	if standingID != "" {
 		perm, err := f.getPermission(standingID)
 		if err != nil {
-			return model.Decision{}, err
+			return preparedDecision{}, err
 		}
 		if err := f.assertPermission(perm, d, c, "decide", 0); err != nil {
-			return model.Decision{}, f.refuse("Decide", err.Error())
+			return preparedDecision{}, f.refuse("Decide", err.Error())
 		}
 		actorKind = "standing_permission"
 		actorID = standingID
 	} else {
 		person, err := f.person(actorID)
 		if err != nil {
-			return model.Decision{}, err
+			return preparedDecision{}, err
 		}
 		if !hasAuthority(person, d, "decide") {
-			return model.Decision{}, f.refuse("Decide", "the person lacks authority")
+			return preparedDecision{}, f.refuse("Decide", "the person lacks authority")
 		}
 	}
 	dec := model.Decision{
@@ -705,7 +780,7 @@ func (f *Factory) DecideFields(proposalID, actorID, verdict, comment, standingID
 	}
 	normalized, fieldErr := normalizeFieldDecisions(d, prop, actorID, f.Clock.NowISO(), fieldDecisions)
 	if fieldErr != nil {
-		return model.Decision{}, f.refuse("Decide", fieldErr.Error())
+		return preparedDecision{}, f.refuse("Decide", fieldErr.Error())
 	}
 	if len(normalized) > 0 {
 		dec.FieldDecisions = normalized
@@ -724,45 +799,60 @@ func (f *Factory) DecideFields(proposalID, actorID, verdict, comment, standingID
 			dec.ConfirmedAnswer = fieldMapFromProposal(prop)
 		}
 	}
-	err = f.Store.Tx(func(tx *sql.Tx) error {
-		if standingID != "" {
-			if _, err := f.Store.ConsumeStanding(tx, standingID, 0, f.Clock.NowISO()); err != nil {
-				return err
+	if verdict == "accept" {
+		automated := standingID != ""
+		if automated || !pin {
+			if err := f.refusePinOverwrite(c, d, dec.ConfirmedAnswer, prop.Fields, automated); err != nil {
+				return preparedDecision{}, err
 			}
 		}
-		if err := f.Store.RecordDecision(tx, prop.ID, dec.ID); err != nil {
-			return err
-		}
-		if err := f.Store.PutTx(tx, "decision", dec.ID, dec); err != nil {
-			return err
-		}
-		c.DecisionID = dec.ID
-		c.UpdatedAt = f.Clock.NowISO()
-		if verdict == "accept" {
-			c.Condition = model.CaseCompleted
-			if err := f.Store.CloseMembers(tx, c.ID); err != nil {
-				return err
-			}
-		} else {
-			c.Condition = model.CaseWaitingForPerson
-		}
-		if err := f.Store.PutTx(tx, "case", c.ID, c); err != nil {
-			return err
-		}
-		if verdict == "accept" && model.PracticeMode(d.ExecutionMode) {
-			return f.recordShadowProposalTx(tx, d, c, prop, dec)
-		}
-		return nil
-	})
-	if err != nil {
-		if strings.Contains(err.Error(), "already decided") {
-			f.event("decide_conflict", map[string]any{"proposal_id": prop.ID, "reason": err.Error()})
-			return model.Decision{}, errs.NewConflict(err.Error())
-		}
-		return model.Decision{}, err
 	}
-	f.event("decide", map[string]any{"decision_id": dec.ID, "proposal_id": prop.ID, "field_decisions": dec.FieldDecisions, "confirmed_answer": dec.ConfirmedAnswer})
-	return dec, nil
+	if pin && standingID != "" {
+		return preparedDecision{}, f.refuse("Decide", "only a person can pin a decision")
+	}
+	dec.Pinned = pin && verdict == "accept"
+	return preparedDecision{prop: prop, c: c, d: d, dec: dec, standingID: standingID, pin: pin && verdict == "accept", pinReason: pinReason}, nil
+}
+
+func (f *Factory) decidePreparedTx(tx *sql.Tx, prepared preparedDecision) error {
+	prop, c, d, dec := prepared.prop, prepared.c, prepared.d, prepared.dec
+	if prepared.standingID != "" {
+		if _, err := f.Store.ConsumeStanding(tx, prepared.standingID, 0, f.Clock.NowISO()); err != nil {
+			return err
+		}
+	}
+	if err := f.Store.RecordDecision(tx, prop.ID, dec.ID); err != nil {
+		return err
+	}
+	if prepared.pin {
+		pinIDs, err := f.pinDecisionTx(tx, d, c, dec, prepared.pinReason)
+		if err != nil {
+			return err
+		}
+		dec.PinIDs = pinIDs
+		dec.Pinned = len(pinIDs) > 0
+		prepared.dec = dec
+	}
+	if err := f.Store.PutTx(tx, "decision", dec.ID, dec); err != nil {
+		return err
+	}
+	c.DecisionID = dec.ID
+	c.UpdatedAt = f.Clock.NowISO()
+	if dec.Verdict == "accept" {
+		c.Condition = model.CaseCompleted
+		if err := f.Store.CloseMembers(tx, c.ID); err != nil {
+			return err
+		}
+	} else {
+		c.Condition = model.CaseWaitingForPerson
+	}
+	if err := f.Store.PutTx(tx, "case", c.ID, c); err != nil {
+		return err
+	}
+	if dec.Verdict == "accept" && model.PracticeMode(d.ExecutionMode) {
+		return f.recordShadowProposalTx(tx, d, c, prop, dec)
+	}
+	return nil
 }
 
 func retryReasonsFrom(c model.Case) []string {

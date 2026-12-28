@@ -331,6 +331,7 @@ type Case struct {
 	TokenUsage         TokenUsage     `json:"token_usage,omitempty"`
 	SpecialistTraceID  string         `json:"specialist_trace_id,omitempty"`
 	TeamMode           string         `json:"team_mode,omitempty"`
+	ProposalSetID      string         `json:"proposal_set_id,omitempty"`
 }
 
 type ChatMessage struct {
@@ -454,6 +455,9 @@ type Proposal struct {
 	CheckResults       []CheckResult   `json:"check_results,omitempty"`
 	SpecialistTraceID  string          `json:"specialist_trace_id,omitempty"`
 	TeamMode           string          `json:"team_mode,omitempty"`
+	ProposalSetID      string          `json:"proposal_set_id,omitempty"`
+	PinConflicts       []PinConflict   `json:"pin_conflicts,omitempty"`
+	HeldForPin         bool            `json:"held_for_pin,omitempty"`
 }
 
 type CheckResult struct {
@@ -480,6 +484,8 @@ type Decision struct {
 	ReplacedBy           string          `json:"replaced_by,omitempty"`
 	ConfirmedAnswer      any             `json:"confirmed_answer,omitempty"`
 	FieldDecisions       []FieldDecision `json:"field_decisions,omitempty"`
+	Pinned               bool            `json:"pinned,omitempty"`
+	PinIDs               []string        `json:"pin_ids,omitempty"`
 }
 
 type Feedback struct {
@@ -691,4 +697,93 @@ type Event struct {
 	At   string         `json:"at"`
 	Kind string         `json:"kind"`
 	Body map[string]any `json:"body"`
+}
+
+const (
+	PinFieldAnswer = "answer"
+
+	SetOpen     = "open"
+	SetHeld     = "held"
+	SetAccepted = "accepted"
+	SetRejected = "rejected"
+)
+
+// DecisionPin keeps a human-chosen value in force until a person releases it.
+type DecisionPin struct {
+	ID         string `json:"id"`
+	DomainID   string `json:"domain_id"`
+	SubjectID  string `json:"subject_id"`
+	Field      string `json:"field"`
+	Value      any    `json:"value"`
+	Reason     string `json:"reason,omitempty"`
+	ActorID    string `json:"actor_id"`
+	CreatedAt  string `json:"created_at"`
+	ReleasedAt string `json:"released_at,omitempty"`
+	ReleasedBy string `json:"released_by,omitempty"`
+	Active     bool   `json:"active"`
+}
+
+// PinConflict records that an automated value would overwrite a pin.
+type PinConflict struct {
+	PinID     string `json:"pin_id"`
+	SubjectID string `json:"subject_id"`
+	Field     string `json:"field"`
+	Pinned    any    `json:"pinned"`
+	Proposed  any    `json:"proposed"`
+}
+
+// ProposalSet is a coherent group of related proposals decided together.
+type ProposalSet struct {
+	ID          string   `json:"id"`
+	DomainID    string   `json:"domain_id"`
+	Title       string   `json:"title,omitempty"`
+	State       string   `json:"state"`
+	ProposalIDs []string `json:"proposal_ids"`
+	CaseIDs     []string `json:"case_ids"`
+	Manifest    string   `json:"manifest,omitempty"`
+	CreatedAt   string   `json:"created_at"`
+	DecidedAt   string   `json:"decided_at,omitempty"`
+	ActorID     string   `json:"actor_id,omitempty"`
+	Comment     string   `json:"comment,omitempty"`
+	HoldReason  string   `json:"hold_reason,omitempty"`
+	Version     int      `json:"version"`
+}
+
+// BulkPreviewItem is one proposed change shown before a bulk decision.
+type BulkPreviewItem struct {
+	ProposalID      string          `json:"proposal_id"`
+	CaseID          string          `json:"case_id"`
+	DomainID        string          `json:"domain_id"`
+	SnapshotID      string          `json:"snapshot_id"`
+	ExpectedVersion string          `json:"expected_version"`
+	Answer          any             `json:"answer"`
+	Fields          []FieldProposal `json:"fields,omitempty"`
+	Members         []string        `json:"members,omitempty"`
+	Kind            string          `json:"kind,omitempty"`
+	Reasons         []string        `json:"reasons,omitempty"`
+	Checks          []CheckResult   `json:"checks,omitempty"`
+	PinConflicts    []PinConflict   `json:"pin_conflicts,omitempty"`
+	ProposalSetID   string          `json:"proposal_set_id,omitempty"`
+	CreatedAt       string          `json:"created_at"`
+}
+
+// BulkPreview is the stored per-change preview a bulk decision must cite.
+type BulkPreview struct {
+	ID          string            `json:"id"`
+	ActorID     string            `json:"actor_id"`
+	ContentHash string            `json:"content_hash"`
+	GroupKey    string            `json:"group_key,omitempty"`
+	Items       []BulkPreviewItem `json:"items"`
+	CreatedAt   string            `json:"created_at"`
+	Used        bool              `json:"used"`
+}
+
+// ReviewGroup clusters pending proposals that share review characteristics.
+type ReviewGroup struct {
+	Key         string   `json:"key"`
+	DomainID    string   `json:"domain_id"`
+	Kind        string   `json:"kind,omitempty"`
+	Answer      any      `json:"answer,omitempty"`
+	ProposalIDs []string `json:"proposal_ids"`
+	Count       int      `json:"count"`
 }

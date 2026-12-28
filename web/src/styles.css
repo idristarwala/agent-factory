@@ -25,3 +25,5 @@ button[aria-pressed="true"] { outline: 3px solid #0b5; }
 .field-review { border: 1px solid #d5dee3; border-radius: 0.4rem; padding: 0.75rem; }
 .field-review legend { font-weight: 700; }
 .state-unknown { font-weight: 700; color: #a60; }
+.inline { flex-direction: row; align-items: center; gap: 0.5rem; }
+.modal { background: #fff; border: 2px solid #123; border-radius: 0.6rem; padding: 1rem; margin: 1rem 0; }
