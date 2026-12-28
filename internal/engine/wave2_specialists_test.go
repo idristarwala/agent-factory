@@ -160,8 +160,11 @@ func TestSpecialistCapsStopCleanly(t *testing.T) {
 	if len(traces) == 0 {
 		t.Fatal("missing specialist trace")
 	}
-	if traces[0].Spawned > 1 {
-		t.Fatalf("spawned=%d", traces[0].Spawned)
+	if traces[0].Spawned != 1 {
+		t.Fatalf("cap should still run the allowed specialists, spawned=%d traces=%#v", traces[0].Spawned, traces[0])
+	}
+	if traces[0].DegradedToSingle {
+		t.Fatalf("allowed specialist should answer without degrading: %#v", traces[0])
 	}
 	if !traces[0].BudgetExhausted {
 		t.Fatalf("expected budget exhaustion: %#v", traces[0])

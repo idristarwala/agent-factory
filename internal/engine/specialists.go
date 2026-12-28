@@ -74,6 +74,7 @@ type specialistBudget struct {
 	spawned   int
 	exhausted bool
 	reason    string
+	capped    bool
 }
 
 func (b *specialistBudget) hitWall() bool {
@@ -146,6 +147,12 @@ func (f *Factory) proposeWithSpecialists(c model.Case, d model.Domain, req provi
 		trace.Runs = append(trace.Runs, run)
 		outputs = append(outputs, run)
 		budget.spawned++
+	}
+	if budget.capped {
+		budget.exhausted = true
+		if budget.reason == "" {
+			budget.reason = "max_specialists"
+		}
 	}
 	trace.Spawned = budget.spawned
 	trace.TotalTokens = budget.tokens
@@ -228,9 +235,7 @@ func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Re
 	}
 	if len(templates) > budget.policy.MaxSpecialists {
 		templates = templates[:budget.policy.MaxSpecialists]
-		budget.exhausted = true
-		budget.reason = "max_specialists"
-		f.event("budget_exhausted", map[string]any{"case_id": c.ID, "reason": "max_specialists", "limit": budget.policy.MaxSpecialists})
+		budget.capped = true
 	}
 	return templates
 }
