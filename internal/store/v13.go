@@ -4,17 +4,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 )
-
-const tenantEnv = "AGENT_FACTORY_TENANT_ID"
-
-func currentTenantID() string {
-	return strings.TrimSpace(os.Getenv(tenantEnv))
-}
 
 func (s *Store) migrationApplied(version int) (bool, error) {
 	var n int
@@ -185,7 +178,7 @@ func (s *Store) backfillRecordHotColumns() error {
 		return err
 	}
 	for _, item := range items {
-		hot := extractHotColumns(item.kind, item.id, []byte(item.body), currentTenantID())
+		hot := extractHotColumns(item.kind, item.id, []byte(item.body), s.currentTenantID())
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(s.q(`UPDATE records SET domain_id = ?, state = ?, case_id = ?, created_at = ?, tenant_id = COALESCE(NULLIF(tenant_id, ''), ?) WHERE kind = ? AND id = ?`),
 				emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), emptyToNil(hot.TenantID), item.kind, item.id)
@@ -267,7 +260,7 @@ func hotColumnName(field string) string {
 }
 
 func (s *Store) tenantClause(alias string) (string, []any) {
-	tenant := currentTenantID()
+	tenant := s.currentTenantID()
 	if tenant == "" {
 		return "", nil
 	}

@@ -20,6 +20,9 @@ func (s *Store) AppendBoardMessage(msg model.CaseBoardMessage) (model.CaseBoardM
 		out = got
 		return nil
 	})
+	if err == nil {
+		s.Notify("board", out.CaseID)
+	}
 	return out, err
 }
 
@@ -31,7 +34,13 @@ func (s *Store) AppendBoardMessageTx(tx *sql.Tx, msg model.CaseBoardMessage) (mo
 		}
 	}
 	var next int
-	if err := tx.QueryRow(s.q(`SELECT COALESCE(MAX(seq), 0) + 1 FROM case_board_messages WHERE case_id = ?`), msg.CaseID).Scan(&next); err != nil {
+	seqQuery := `SELECT COALESCE(MAX(seq), 0) + 1 FROM case_board_messages WHERE case_id = ?`
+	seqArgs := []any{msg.CaseID}
+	if tenant := s.currentTenantID(); tenant != "" {
+		seqQuery += ` AND tenant_id = ?`
+		seqArgs = append(seqArgs, tenant)
+	}
+	if err := tx.QueryRow(s.q(seqQuery), seqArgs...).Scan(&next); err != nil {
 		return model.CaseBoardMessage{}, err
 	}
 	msg.Seq = next
@@ -53,9 +62,9 @@ func (s *Store) AppendBoardMessageTx(tx *sql.Tx, msg model.CaseBoardMessage) (mo
 	if err != nil {
 		return model.CaseBoardMessage{}, err
 	}
-	_, err = tx.Exec(s.q(`INSERT INTO case_board_messages(id, case_id, seq, author_id, author_role, mentions, evidence_refs, kind, body, token_usage, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		msg.ID, msg.CaseID, msg.Seq, msg.AuthorID, msg.AuthorRole, string(mentions), string(refs), msg.Kind, msg.Body, string(usage), msg.CreatedAt)
+	_, err = tx.Exec(s.q(`INSERT INTO case_board_messages(id, case_id, seq, author_id, author_role, mentions, evidence_refs, kind, body, token_usage, created_at, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		msg.ID, msg.CaseID, msg.Seq, msg.AuthorID, msg.AuthorRole, string(mentions), string(refs), msg.Kind, msg.Body, string(usage), msg.CreatedAt, emptyToNil(s.currentTenantID()))
 	if err != nil {
 		return model.CaseBoardMessage{}, fmt.Errorf("append board message: %w", err)
 	}
@@ -63,8 +72,15 @@ func (s *Store) AppendBoardMessageTx(tx *sql.Tx, msg model.CaseBoardMessage) (mo
 }
 
 func (s *Store) ListBoardMessages(caseID string) ([]model.CaseBoardMessage, error) {
-	rows, err := s.reader().Query(s.q(`SELECT id, case_id, seq, author_id, author_role, mentions, evidence_refs, kind, body, token_usage, created_at
-		FROM case_board_messages WHERE case_id = ? ORDER BY seq ASC`), caseID)
+	query := `SELECT id, case_id, seq, author_id, author_role, mentions, evidence_refs, kind, body, token_usage, created_at
+		FROM case_board_messages WHERE case_id = ?`
+	args := []any{caseID}
+	if tenant := s.currentTenantID(); tenant != "" {
+		query += ` AND tenant_id = ?`
+		args = append(args, tenant)
+	}
+	query += ` ORDER BY seq ASC`
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +98,13 @@ func (s *Store) ListBoardMessages(caseID string) ([]model.CaseBoardMessage, erro
 
 func (s *Store) BoardMessageCount(caseID string) (int, error) {
 	var n int
-	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM case_board_messages WHERE case_id = ?`), caseID).Scan(&n)
+	query := `SELECT COUNT(*) FROM case_board_messages WHERE case_id = ?`
+	args := []any{caseID}
+	if tenant := s.currentTenantID(); tenant != "" {
+		query += ` AND tenant_id = ?`
+		args = append(args, tenant)
+	}
+	err := s.reader().QueryRow(s.q(query), args...).Scan(&n)
 	return n, err
 }
 

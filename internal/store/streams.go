@@ -38,7 +38,8 @@ func ParseStreamOffset(raw string) (kind string, seq int64, err error) {
 }
 
 func (s *Store) GetStream(id string) (*model.DurableStream, error) {
-	row := s.reader().QueryRow(s.q(`SELECT id, content_type, closed, next_seq, created_at, closed_at FROM durable_streams WHERE id = ?`), id)
+	query, args := s.withTenant(`SELECT id, content_type, closed, next_seq, created_at, closed_at FROM durable_streams WHERE id = ?`, []any{id})
+	row := s.reader().QueryRow(s.q(query), args...)
 	var rec model.DurableStream
 	var closed int
 	var closedAt sql.NullString
@@ -69,7 +70,7 @@ func (s *Store) EnsureStream(id, contentType, at string) (*model.DurableStream, 
 		return existing, false, nil
 	}
 	err = s.retryBusy(func() error {
-		_, execErr := s.db.Exec(s.q(`INSERT INTO durable_streams(id, content_type, closed, next_seq, created_at, tenant_id) VALUES (?, ?, 0, 1, ?, ?)`), id, contentType, at, emptyToNil(currentTenantID()))
+		_, execErr := s.db.Exec(s.q(`INSERT INTO durable_streams(id, content_type, closed, next_seq, created_at, tenant_id) VALUES (?, ?, 0, 1, ?, ?)`), id, contentType, at, emptyToNil(s.currentTenantID()))
 		return execErr
 	})
 	if err != nil {
@@ -122,10 +123,14 @@ func (s *Store) CloseStream(id, at string) error {
 	if at == "" {
 		at = clock.Format(clock.Real{}.Now().UTC())
 	}
-	return s.retryBusy(func() error {
+	err := s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`UPDATE durable_streams SET closed = 1, closed_at = ? WHERE id = ? AND closed = 0`), at, id)
 		return err
 	})
+	if err == nil {
+		s.Notify("stream", id)
+	}
+	return err
 }
 
 func (s *Store) ListStreamMessages(streamID string, afterSeq int64, limit int) ([]model.StreamMessage, error) {
@@ -134,7 +139,7 @@ func (s *Store) ListStreamMessages(streamID string, afterSeq int64, limit int) (
 	}
 	query := `SELECT stream_id, seq, offset_token, body, created_at, producer_id, producer_epoch, producer_seq FROM stream_messages WHERE stream_id = ? AND seq > ?`
 	args := []any{streamID, afterSeq}
-	if tenant := currentTenantID(); tenant != "" {
+	if tenant := s.currentTenantID(); tenant != "" {
 		query += ` AND tenant_id = ?`
 		args = append(args, tenant)
 	}
@@ -233,7 +238,7 @@ func (s *Store) AppendStream(streamID string, body []byte, prod model.StreamAppe
 				seq = prod.Seq
 			}
 			if _, err := tx.Exec(s.q(`INSERT INTO stream_messages(stream_id, seq, offset_token, body, created_at, producer_id, producer_epoch, producer_seq, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-				streamID, nextSeq, offset, string(body), at, producerID, epoch, seq, emptyToNil(currentTenantID())); err != nil {
+				streamID, nextSeq, offset, string(body), at, producerID, epoch, seq, emptyToNil(s.currentTenantID())); err != nil {
 				return err
 			}
 			nextSeq++
@@ -269,6 +274,10 @@ func (s *Store) AppendStream(streamID string, body []byte, prod model.StreamAppe
 		result.NextOffset = FormatStreamOffset(nextSeq - 1)
 		return nil
 	})
+	if err == nil && !result.Duplicate {
+		s.Notify("stream", streamID)
+		s.Notify("token", streamID)
+	}
 	return result, err
 }
 

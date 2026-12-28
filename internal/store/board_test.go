@@ -54,7 +54,7 @@ func TestCaseBoardAppendSeqAndParity(t *testing.T) {
 		if err := st.DB().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil {
 			t.Fatal(err)
 		}
-		if version != "13" {
+		if version != store.CurrentSchemaVersion {
 			t.Fatalf("%s schema_version=%s after reopen", dsn, version)
 		}
 		_ = st.Close()

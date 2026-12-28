@@ -129,7 +129,6 @@ jobs:
   windows:
     name: windows
     runs-on: windows-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

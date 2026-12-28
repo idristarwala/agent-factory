@@ -18,7 +18,7 @@ func (s *Store) PutEvalRun(run model.EvalRun) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO eval_runs(id, domain_id, mode, cases_path, body, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET body = excluded.body`),
-			run.ID, run.DomainID, run.Mode, emptyToNil(run.CasesPath), string(raw), run.CreatedAt, emptyToNil(currentTenantID()))
+			run.ID, run.DomainID, run.Mode, emptyToNil(run.CasesPath), string(raw), run.CreatedAt, emptyToNil(s.currentTenantID()))
 		return err
 	})
 }
@@ -30,7 +30,7 @@ func (s *Store) ListEvalRuns(domainID string) ([]model.EvalRun, error) {
 		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
 	}
-	if tenant := currentTenantID(); tenant != "" {
+	if tenant := s.currentTenantID(); tenant != "" {
 		if len(args) == 0 {
 			query += ` WHERE tenant_id = ?`
 		} else {
@@ -151,7 +151,7 @@ func (s *Store) ListTriggers(domainID string) ([]model.InboundTrigger, error) {
 		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
 	}
-	if tenant := currentTenantID(); tenant != "" {
+	if tenant := s.currentTenantID(); tenant != "" {
 		if len(args) == 0 {
 			query += ` WHERE tenant_id = ?`
 		} else {
