@@ -4,7 +4,7 @@ Agent Factory learns from corrections given in plain language, while people keep
 
 One static `agent-factory` binary serves the CLI, the HTTP API, a bounded worker pool, and an embedded operator UI. SQLite is the keyless local store. PostgreSQL is the multi-node store. Domains are folders of YAML, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. Models propose. Ordinary code checks. People decide.
 
-Current tree: **v0.11.0** features, including Wave A swarm coordination (case board, adversarial verifier, disjoint specialist scopes, mid-case escalation, Swarm UI) and Wave B harness primitives (capability bundles, tiered lossless compaction, runtime loop self-healing).
+Current tree: **v0.12.0 Wave B** on top of v0.11.0. Wave B adds a post-activation lesson drift monitor with an automatic `h_max` circuit-breaker, scheduled and on-demand `MineGaps` diagnose drafts, and policy-aware full-fidelity split-half replay. The v0.11.0 tree still includes Wave A swarm coordination (case board, adversarial verifier, disjoint specialist scopes, mid-case escalation, Swarm UI) and Wave B harness primitives (capability bundles, tiered lossless compaction, runtime loop self-healing).
 
 ## Architecture
 
@@ -163,6 +163,8 @@ agent-factory addon list
 agent-factory addon inspect --name price-checks --version 1.0.0
 agent-factory addon pin --domain <id> --name price-checks --version 1.0.0
 agent-factory addon remove --name price-checks --version 1.0.0
+agent-factory diagnose --domain <id> --window 24h
+agent-factory drift --domain <id>
 agent-factory --help
 ```
 
@@ -244,9 +246,18 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | --- | --- | --- | --- |
 | POST | `/api/lessons/confirm-understanding` | canonical | Confirm the captured lesson statement and scope |
 | POST | `/api/feedback/confirm` | alias | Same handler as `/api/lessons/confirm-understanding` |
-| POST | `/api/lessons/classify` `/prepare-activation` `/assess` `/preview-activation` `/activate` `/pause` `/withdraw` | canonical | Lesson lifecycle. Assess accepts `held_out_case_ids` and `include_proposed` and rejects caller-supplied scores. Preview figures come from the system assessment. Activate returns 409 unless a fresh replay assessment and judge verdict pass, or `force: true` with `override_reason` from an owner or policy actor |
+| POST | `/api/lessons/classify` `/prepare-activation` `/assess` `/preview-activation` `/activate` `/pause` `/withdraw` | canonical | Lesson lifecycle. Assess accepts `held_out_case_ids` and `include_proposed` and rejects caller-supplied scores. Judgment replay uses split-half noise floors, field diffs, recorded tool traces, images, and decision memory. Policy replay fails any out-of-scope regression and lists in-scope flips for sign-off. Preview figures come from the system assessment. Activate returns 409 unless a fresh replay assessment and judge verdict pass, or `force: true` with `override_reason` from an owner or policy actor |
+| GET | `/api/lessons/replay-progress` | canonical | Held-out replay progress for `lesson_id` |
 | POST | `/api/questions/{id}/answer` | canonical | Resolve an `asked` clarification and resume lesson capture |
 | GET | `/api/lessons` | canonical | List lessons |
+| POST | `/api/domains/{id}/diagnose` | canonical | On-demand `MineGaps` for a lookback `window`, or `Diagnose` when `failed` case ids are supplied |
+| GET | `/api/gaps` `/api/gaps/{id}` | canonical | Persisted mined gaps |
+| POST | `/api/gaps/{id}/draft` | canonical | Steward draft of a captured lesson or declarative check from a gap |
+| GET | `/api/check-drafts` | canonical | Steward check drafts awaiting confirmation |
+| POST | `/api/check-drafts/{id}/confirm` | canonical | Confirm a check draft into a new domain configuration |
+| GET | `/api/drift` `/api/domains/{id}/drift` | canonical | Rolling live harm per lesson and standing permission |
+| GET | `/api/circuit-breakers` | canonical | Automatic pause events after live harm breached `h_max` |
+| GET | `/api/notifications` | canonical | Owner notification events |
 
 ### Admin and health
 

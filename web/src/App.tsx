@@ -9,6 +9,7 @@ import { LessonCard } from "./LessonCard";
 import { TriggersPanel } from "./TriggersPanel";
 import { AddonsPanel } from "./AddonsPanel";
 import { DomainsPanel } from "./DomainsPanel";
+import { DriftPanel } from "./DriftPanel";
 import { ImageGallery } from "./ImageGallery";
 import { LineagePanel } from "./LineagePanel";
 import { PinsPanel } from "./PinsPanel";
@@ -59,6 +60,7 @@ const tabs = [
   { id: "triggers", label: "Triggers" },
   { id: "addons", label: "Add-ons" },
   { id: "domains", label: "Domains" },
+  { id: "drift", label: "Drift" },
 ] as const;
 
 export function App() {
@@ -99,6 +101,10 @@ export function App() {
   const [bulkItemErrors, setBulkItemErrors] = useState<Record<string, string>>({});
   const [admitDomain, setAdmitDomain] = useState("");
   const [admitItem, setAdmitItem] = useState("");
+  const [driftMetrics, setDriftMetrics] = useState<Row[]>([]);
+  const [circuitBreakers, setCircuitBreakers] = useState<Row[]>([]);
+  const [notifications, setNotifications] = useState<Row[]>([]);
+  const [gaps, setGaps] = useState<Row[]>([]);
 
   async function loadSession() {
     try {
@@ -217,6 +223,14 @@ export function App() {
       if (next === "cases") {
         const nextRows = asRows(await getJSON("/api/cases?limit=50"));
         setRows(nextRows);
+        return;
+      }
+      if (next === "drift") {
+        setDriftMetrics(asRows(await getJSON("/api/drift")));
+        setCircuitBreakers(asRows(await getJSON("/api/circuit-breakers")));
+        setNotifications(asRows(await getJSON("/api/notifications")));
+        setGaps(asRows(await getJSON("/api/gaps")));
+        setRows([]);
         return;
       }
       if (next === "actions") {
@@ -995,6 +1009,40 @@ export function App() {
       )}
 
       {tab === "domains" && <DomainsPanel domains={domains} />}
+
+      {tab === "drift" && (
+        <DriftPanel
+          metrics={driftMetrics}
+          breakers={circuitBreakers}
+          notifications={notifications}
+          gaps={gaps}
+          domains={domains}
+          onMine={(domainId) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON(`/api/domains/${domainId}/diagnose`, { window: "24h" });
+                setNotice("Failure gaps mined.");
+                await refresh("drift");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+          onDraft={(gapId, kind) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON(`/api/gaps/${gapId}/draft`, { kind });
+                setNotice(kind === "check" ? "Steward check draft captured." : "Steward lesson draft captured.");
+                await refresh("drift");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+        />
+      )}
 
       {tab === "triggers" && (
         <TriggersPanel

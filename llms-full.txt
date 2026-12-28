@@ -39,6 +39,7 @@ Image evidence, linked-domain lineage, and versioned add-ons ship in v0.9.0.
 Composable domain pack inheritance (`extends`, prompt composition, git lockfiles) ships in v0.10.0.
 v0.11.0 Wave A adds an append-only case board with `@mentions`, an optional adversarial verifier, disjoint specialist ownership briefs, mid-case model escalation, and a Swarm operator UI.
 v0.11.0 Wave B adds composable capability bundles with lazy loading, tool withdrawal, and compaction survival; tiered lossless context compaction with spill-to-store tool outputs and cache-prefix stability; and runtime loop self-healing (`DetectLoops`, `RepairToolArguments`, refusal `ModelFallback`, `WrapUpAtLimits`).
+v0.12.0 Wave B adds post-activation drift tracking per lesson and standing permission, an automatic `h_max` circuit-breaker, scheduled and on-demand `MineGaps`, steward drafts that still need human confirmation, and policy-aware split-half replay with field diffs, recorded traces, images, and decision memory.
 Schema version 9 stores `case_board_messages` plus fixed-width UTC timestamps and persisted governance metadata. `serve` shuts down cleanly on SIGINT/SIGTERM. List routes apply SQL filters, labeled eval uses a scratch database, and stored JSON is RFC 8785 canonical.
 
 ## Providers

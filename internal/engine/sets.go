@@ -316,6 +316,9 @@ func (f *Factory) DecideProposalSet(setID, actorID, verdict, comment string, exp
 		return model.ProposalSet{}, err
 	}
 	f.event("proposal_set_decided", map[string]any{"set_id": set.ID, "verdict": verdict, "actor_id": actorID, "proposal_ids": set.ProposalIDs})
+	for _, item := range prepared {
+		f.attributeDecisionDrift(item.prop, item.dec)
+	}
 	if verdict == "accept" {
 		for _, item := range prepared {
 			_ = f.spawnDownstream(item.c, item.d, item.prop, item.dec, "approved")

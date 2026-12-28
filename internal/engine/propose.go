@@ -783,6 +783,7 @@ func (f *Factory) DecidePinned(proposalID, actorID, verdict, comment, standingID
 		}
 	}
 	f.event("decide", map[string]any{"decision_id": prepared.dec.ID, "proposal_id": prepared.prop.ID, "field_decisions": prepared.dec.FieldDecisions, "confirmed_answer": prepared.dec.ConfirmedAnswer, "pinned": prepared.dec.Pinned, "pin_ids": prepared.dec.PinIDs})
+	f.attributeDecisionDrift(prepared.prop, prepared.dec)
 	if prepared.dec.Verdict == "accept" {
 		_ = f.spawnDownstream(prepared.c, prepared.d, prepared.prop, prepared.dec, "approved")
 	}

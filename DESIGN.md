@@ -57,19 +57,19 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## 8. When is a lesson good enough?
 
-**Chosen:** judgment lessons need paired runs, at least 5 repeats, gain beyond chance, and harm within `h_max`. The originating case is excluded. Policy lessons need changed decisions accepted.
+**Chosen:** judgment lessons need paired runs, at least 5 repeats, gain beyond chance, harm within `h_max`, and a true split-half noise floor from the baseline repeats. Replay is full fidelity: recorded tool traces, images, and decision memory travel with the held-out case. Field-level structural diffs are stored on each replay row. Replay reserves budget and runs under bounded worker concurrency with progress reporting. The originating case is excluded. Policy lessons verify zero out-of-scope regressions and list in-scope intentional decision flips for policy-owner sign-off.
 
 **Why:** the case that produced the correction cannot be the only evidence. The judge model may add notes; the statistical gate still runs in ordinary code.
 
 ## 9. Keeping the lessons healthy
 
-**Chosen:** pause or withdraw creates a new configuration. Withdraw also flags unfinished proposals and unsent actions, and lists earlier decisions that used the lesson.
+**Chosen:** pause or withdraw creates a new configuration. Withdraw also flags unfinished proposals and unsent actions, and lists earlier decisions that used the lesson. After activation, ordinary code attributes human rejections, per-field corrections, shadow mismatches, and delivery undos to the lessons and standing permissions that fired. When rolling live harm exceeds `h_max` past a minimum sample size, the circuit-breaker pauses the lesson into a new configuration, flags in-flight work, and emits an owner notification.
 
 **Why:** configurations are immutable. Removing a lesson is a new version, not an edit. `WithdrawLesson` sets the lesson `closed`. There is no `withdrawn` state. See Diagram 5.
 
 ## 10. Discovering what is missing
 
-**Chosen:** Diagnose refuses a single failure. A gap names example cases and a suspected missing piece.
+**Chosen:** Diagnose refuses a single failure. A gap names example cases and a suspected missing piece. `MineGaps(domainID, window)` clusters repeated rejects, field corrections, check failures, unknown or failed evidence, and shadow disagreements. The steward may draft a captured lesson or a declarative check from a gap; both still enter the human confirmation and replay assessment gate.
 
 **Why:** one failure is not a pattern. Repeated `unknown` evidence points at a missing source or permission.
 
