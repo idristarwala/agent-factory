@@ -136,17 +136,18 @@ Keep the five strict boundaries atomic when you change storage: single-use autho
 Edit `web/src`, then:
 
 ```bash
-cd web && npm ci && npm run typecheck && npm run build
+make web
 ```
 
-Copy assets and rebuild the Go binary so `go:embed` picks up the new files:
+The same steps without Make:
 
 ```bash
+cd web && npm ci && npm run typecheck && npm run build
 mkdir -p internal/webui/dist && cp -a web/dist/. internal/webui/dist/
 CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 ```
 
-`make web` does the copy. `serve` fails if the embedded UI is still the placeholder.
+`make build` rebuilds the UI and the Go binary. `serve` fails if the embedded UI is still the placeholder.
 
 The SPA talks only to the HTTP API. Sign in with an API token. Authority stays on the server. Review cards show the proposed answer, confidence, checks, and evidence in plain language. People can accept, reject, submit a corrected answer, leave feedback, inspect a candidate lesson, and approve or reject it. The Practice tab toggles shadow mode and compares recorded payloads with real outcomes. The Specialists tab shows traces, budget use, and the single-agent baseline gate. Explain reads stored evidence, including `present`, `absent`, `unknown`, and `failed`.
 

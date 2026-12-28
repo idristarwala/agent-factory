@@ -3,8 +3,11 @@
 These tests exercise the refusal rules named in Diagram 2 of [ARCHITECTURE.md](ARCHITECTURE.md). They run on SQLite by default, and on PostgreSQL when `DATABASE_URL` is set.
 
 ```bash
+make test
 go test -race ./internal/engine -count=1
 ```
+
+These properties still apply on the v0.10.0 tree, including domains that use `extends`.
 
 | Test | Property | Paper |
 | --- | --- | --- |

@@ -83,6 +83,10 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 **Chosen:** SQLite WAL for one node; PostgreSQL with serializable transactions and `FOR UPDATE SKIP LOCKED` for many nodes. Workers use fencing tokens. Restart marks in-flight sends Unknown.
 
+SQLite opens with WAL, one connection, a process mutex around each transaction, and `_txlock=immediate`. PostgreSQL uses `SERIALIZABLE` and retries serialization failures. Both backends stamp `schema_version` `7` with idempotent `CREATE TABLE/INDEX IF NOT EXISTS` migrations. Default worker leases last 30 seconds and heartbeat at one-third of the lease.
+
+Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transaction error holds the set and writes no member decisions. Bulk decide refuses the whole request when the preview hash or expected versions fail, then applies each remaining item independently and reports per-item success or error.
+
 **Why:** two nodes must not lease the same work row, and a late worker must not complete work after a new lease. Recover never resends. See Diagram 5 work-queue states.
 
 ## 13. Cost and speed
@@ -93,13 +97,13 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## 14. New domains and connections
 
-**Chosen:** a domain is a folder of YAML/JSON, JSON Schema, and `SKILL.md`. MCP connects tools, sources, and judges. Updating a domain is a configuration change.
+**Chosen:** a domain is a folder of YAML/JSON, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. The loader merges base → child, detects cycles, caps depth at 8, and records provenance. MCP connects tools, sources, and judges. Updating a domain is a configuration change.
 
-**Why:** the foundation contains no names from one field of work. `load-domain` and `POST /api/domains/load` are the registration path. See [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md).
+**Why:** the foundation contains no names from one field of work. `load-domain`, `domain resolve`, and `POST /api/domains/load` are the registration path. See [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md).
 
 ## 15. Threats
 
-**Chosen:** untrusted content may change a proposal. Permissions, checks, and recipients come from the domain record. Credentials are redacted.
+**Chosen:** untrusted content may change a proposal. Permissions, checks, and recipients come from the domain record. Credentials are redacted. `serve` binds `127.0.0.1` unless `--addr` is set. HTTP callers authenticate with a hashed bearer token or an `HttpOnly` `SameSite=Strict` session cookie. Cross-origin state-changing API calls are refused unless the Origin is allowed. Webhooks verify HMAC-SHA256. Image evidence refuses private hosts and unsafe schemes. Action-target URLs are operator-configured and checked only for `http`/`https` plus a host.
 
 **Why:** a hostile listing or label can try to widen authority. Feedback that asks to skip approval is declined.
 
