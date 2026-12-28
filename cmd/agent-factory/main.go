@@ -264,20 +264,25 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		return 1
 	}
 	n := workerCount(noWorkers)
+	sigCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 	var pool *worker.Pool
 	if n > 0 {
 		pool = worker.New(f, n)
-		pool.Start(nilContext())
+		pool.Start(sigCtx)
 	}
 	var schedWG interface{ Wait() }
 	stopSched := make(chan struct{})
 	if strings.TrimSpace(os.Getenv("AGENT_FACTORY_SCHEDULER")) != "0" {
 		schedWG = f.StartScheduler(stopSched)
 	}
+	stopRetain := make(chan struct{})
+	go runRetentionLoop(f.Store, stopRetain)
 	token, issued, err := f.BootstrapAuth()
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		close(stopSched)
+		close(stopRetain)
 		if schedWG != nil {
 			schedWG.Wait()
 		}
@@ -299,36 +304,51 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 	go func() {
 		errCh <- srv.ListenAndServe()
 	}()
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	select {
 	case err := <-errCh:
 		if err != nil && err != http.ErrServerClosed {
 			slog.Error("http serve failed", "err", err)
 			fmt.Fprintln(stderr, err)
-			shutdownRuntime(srv, stopSched, schedWG, pool, f)
+			shutdownRuntime(srv, stopSched, stopRetain, schedWG, pool, f)
 			return 1
 		}
-	case sig := <-sigCh:
-		slog.Info("shutting down", "signal", sig.String())
+	case <-sigCtx.Done():
+		slog.Info("shutting down", "signal", "interrupt")
 	}
-	shutdownRuntime(srv, stopSched, schedWG, pool, f)
+	shutdownRuntime(srv, stopSched, stopRetain, schedWG, pool, f)
 	return 0
 }
 
-func shutdownRuntime(srv *http.Server, stopSched chan struct{}, schedWG interface{ Wait() }, pool *worker.Pool, f *engine.Factory) {
+func runRetentionLoop(st *store.Store, stop <-chan struct{}) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			if _, err := st.Retain(store.RetentionFromEnv(), time.Now().UTC()); err != nil {
+				slog.Error("retention failed", "err", err)
+			}
+		}
+	}
+}
+
+func shutdownRuntime(srv *http.Server, stopSched, stopRetain chan struct{}, schedWG interface{ Wait() }, pool *worker.Pool, f *engine.Factory) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		slog.Error("http shutdown failed", "err", err)
 	}
 	close(stopSched)
+	close(stopRetain)
 	if schedWG != nil {
 		schedWG.Wait()
 	}
 	if pool != nil {
 		pool.Stop()
 	}
+	obs.Flush()
 	if err := f.Close(); err != nil {
 		slog.Error("factory close failed", "err", err)
 	}

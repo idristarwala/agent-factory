@@ -35,6 +35,16 @@ func TestMigrationV8NormalizesTimestamps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err := st.DB().Exec(`DELETE FROM schema_migrations WHERE version = 13`); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		st, err = store.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
 		got, err := st.Get("case", "case-ts-"+dsn[len(dsn)-4:])
 		if err != nil || got == nil {
 			t.Fatalf("%s get %#v %v", dsn, got, err)

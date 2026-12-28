@@ -61,8 +61,8 @@ func (s *Store) PutMemory(rec model.MemoryRecord) error {
 	_, err := s.db.Exec(s.q(`INSERT INTO memories(
 		id, domain_id, path, kind, body, trust_tier, source_case_id, evidence_hash, created_by,
 		created_at, updated_at, quarantined, archived, recalled_count, cited_count, helpful_count,
-		harmful_count, utility_score, configuration_id, policy_altering, recommended_answer
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		harmful_count, utility_score, configuration_id, policy_altering, recommended_answer, tenant_id
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET
 		domain_id = excluded.domain_id, path = excluded.path, kind = excluded.kind, body = excluded.body,
 		trust_tier = excluded.trust_tier, source_case_id = excluded.source_case_id, evidence_hash = excluded.evidence_hash,
@@ -73,7 +73,7 @@ func (s *Store) PutMemory(rec model.MemoryRecord) error {
 		recommended_answer = excluded.recommended_answer`),
 		rec.ID, rec.DomainID, rec.Path, rec.Kind, rec.Body, rec.TrustTier, rec.SourceCaseID, rec.EvidenceHash, rec.CreatedBy,
 		rec.CreatedAt, rec.UpdatedAt, boolInt(rec.Quarantined), boolInt(rec.Archived), rec.RecalledCount, rec.CitedCount,
-		rec.HelpfulCount, rec.HarmfulCount, rec.UtilityScore, rec.ConfigurationID, boolInt(rec.PolicyAltering), recommended,
+		rec.HelpfulCount, rec.HarmfulCount, rec.UtilityScore, rec.ConfigurationID, boolInt(rec.PolicyAltering), recommended, emptyToNil(currentTenantID()),
 	)
 	return err
 }
@@ -108,6 +108,10 @@ func (s *Store) GetMemoryByPath(domainID, path string) (*model.MemoryRecord, err
 func (s *Store) ListMemories(domainID, kind string, includeQuarantined, includeArchived bool) ([]model.MemoryRecord, error) {
 	query := memorySelect + ` WHERE domain_id = ?`
 	args := []any{domainID}
+	if tenant := currentTenantID(); tenant != "" {
+		query += ` AND tenant_id = ?`
+		args = append(args, tenant)
+	}
 	if kind != "" {
 		query += ` AND kind = ?`
 		args = append(args, kind)

@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
@@ -219,18 +218,7 @@ func (f *Factory) refreshRuntimeMetrics() {
 		obs.SetQueueDepth(float64(depth))
 		obs.SetLeaseAge(age.Seconds())
 	}
-	lessons, err := f.Store.List("lesson", 0, 0)
-	if err == nil {
-		counts := map[string]int{}
-		total := 0
-		for _, raw := range lessons {
-			if fmt.Sprint(raw["state"]) != string(model.LessonActive) {
-				continue
-			}
-			domainID := fmt.Sprint(raw["domain_id"])
-			counts[domainID]++
-			total++
-		}
+	if counts, total, err := f.Store.CountActiveLessons(); err == nil {
 		obs.SetActiveLessons("all", float64(total))
 		for domainID, n := range counts {
 			obs.SetActiveLessons(domainID, float64(n))

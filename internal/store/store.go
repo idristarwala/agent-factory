@@ -92,6 +92,11 @@ func Open(dsn string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	secrets.BindKeyPersister(s)
+	if err := secrets.EnsureProcessDEK(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -135,10 +140,16 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("migrate: %w\n%s", err, stmt)
 		}
 	}
-	if err := s.normalizeStoredTimestamps(); err != nil {
-		return fmt.Errorf("migrate timestamps: %w", err)
+	alreadyV13, err := s.migrationApplied(13)
+	if err != nil {
+		return err
 	}
-	if err := s.migrateV13(); err != nil {
+	if !alreadyV13 {
+		if err := s.normalizeStoredTimestamps(); err != nil {
+			return fmt.Errorf("migrate timestamps: %w", err)
+		}
+	}
+	if err := s.migrateV13(!alreadyV13); err != nil {
 		return fmt.Errorf("migrate v13: %w", err)
 	}
 	if err := s.retryBusy(func() error {
@@ -494,12 +505,25 @@ func GetTyped[T any](s *Store, kind, id string) (T, error) {
 }
 
 func (s *Store) GetTx(tx *sql.Tx, kind, id string) (map[string]any, error) {
+	return s.getTx(tx, kind, id, false)
+}
+
+// GetTxForUpdate loads a record and, on Postgres, locks the row with FOR UPDATE.
+// SQLite write transactions already serialize writers, so this falls back to GetTx.
+func (s *Store) GetTxForUpdate(tx *sql.Tx, kind, id string) (map[string]any, error) {
+	return s.getTx(tx, kind, id, s.dialect == Postgres)
+}
+
+func (s *Store) getTx(tx *sql.Tx, kind, id string, forUpdate bool) (map[string]any, error) {
 	var body string
 	query := `SELECT body FROM records WHERE kind = ? AND id = ?`
 	args := []any{kind, id}
 	if clause, extra := s.tenantClause(""); clause != "" {
 		query += clause
 		args = append(args, extra...)
+	}
+	if forUpdate {
+		query += ` FOR UPDATE`
 	}
 	err := tx.QueryRow(s.q(query), args...).Scan(&body)
 	if err == sql.ErrNoRows {
@@ -730,14 +754,23 @@ func (s *Store) GroupCount(kind, field, domainID string) (map[string]int, error)
 func (s *Store) PendingProposals(limit, offset int, cursor string) ([]map[string]any, int, error) {
 	notDecided := `NOT EXISTS (SELECT 1 FROM records d WHERE d.kind = 'decision' AND ` + s.jsonFieldEquals("d.body", "proposal_id", "p.id") + `)`
 	countQuery := `SELECT COUNT(*) FROM records p WHERE p.kind = 'proposal' AND ` + notDecided
+	countArgs := []any{}
+	if clause, extra := s.tenantClause("p"); clause != "" {
+		countQuery += clause
+		countArgs = append(countArgs, extra...)
+	}
 	var total int
 	if err := s.retryBusy(func() error {
-		return s.reader().QueryRow(s.q(countQuery)).Scan(&total)
+		return s.reader().QueryRow(s.q(countQuery), countArgs...).Scan(&total)
 	}); err != nil {
 		return nil, 0, err
 	}
 	query := `SELECT p.body FROM records p WHERE p.kind = 'proposal' AND ` + notDecided
 	args := []any{}
+	if clause, extra := s.tenantClause("p"); clause != "" {
+		query += clause
+		args = append(args, extra...)
+	}
 	if cursor != "" {
 		query += ` AND p.id > ?`
 		args = append(args, cursor)
@@ -831,7 +864,14 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 }
 
 func (s *Store) Events() ([]model.Event, error) {
-	rows, err := s.reader().Query(`SELECT seq, at, kind, body FROM events ORDER BY seq`)
+	query := `SELECT seq, at, kind, body FROM events`
+	args := []any{}
+	if tenant := currentTenantID(); tenant != "" {
+		query += ` WHERE tenant_id = ?`
+		args = append(args, tenant)
+	}
+	query += ` ORDER BY seq`
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1046,7 +1086,7 @@ func (s *Store) GetMeta(key string) (string, error) {
 		return "", nil
 	}
 	if key == "auth_session_secret" {
-		opened, openErr := secrets.Open(value)
+		opened, openErr := secrets.OpenAAD(value, "meta:auth_session_secret:value")
 		if openErr != nil {
 			return "", openErr
 		}
@@ -1060,7 +1100,7 @@ func (s *Store) GetMeta(key string) (string, error) {
 
 func (s *Store) SetMeta(key, value string) error {
 	if key == "auth_session_secret" {
-		sealed, err := secrets.Seal(value)
+		sealed, err := secrets.SealAAD(value, "meta:auth_session_secret:value")
 		if err != nil {
 			return err
 		}

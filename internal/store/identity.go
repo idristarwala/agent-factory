@@ -191,15 +191,15 @@ func (s *Store) PutOIDCState(id, nonce, verifier, createdAt, expiresAt string) e
 }
 
 func (s *Store) TakeOIDCState(id string) (nonce, verifier, expiresAt string, err error) {
-	err = s.db.QueryRow(s.q(`SELECT nonce, code_verifier, expires_at FROM oidc_states WHERE id = ?`), id).Scan(&nonce, &verifier, &expiresAt)
-	if err == sql.ErrNoRows {
-		return "", "", "", nil
-	}
-	if err != nil {
-		return "", "", "", err
-	}
-	_, _ = s.db.Exec(s.q(`DELETE FROM oidc_states WHERE id = ?`), id)
-	return nonce, verifier, expiresAt, nil
+	err = s.retryBusy(func() error {
+		nonce, verifier, expiresAt = "", "", ""
+		scanErr := s.db.QueryRow(s.q(`DELETE FROM oidc_states WHERE id = ? RETURNING nonce, code_verifier, expires_at`), id).Scan(&nonce, &verifier, &expiresAt)
+		if scanErr == sql.ErrNoRows {
+			return nil
+		}
+		return scanErr
+	})
+	return nonce, verifier, expiresAt, err
 }
 
 func (s *Store) PutForceOverride(row ForceOverride) error {

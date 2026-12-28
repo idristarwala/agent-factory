@@ -45,20 +45,7 @@ func Setup(w io.Writer) {
 // Logger returns the default logger with correlation attributes from ctx.
 func Logger(ctx context.Context) *slog.Logger {
 	ensureLog()
-	logger := slog.Default()
-	if id := RequestID(ctx); id != "" {
-		logger = logger.With("request_id", id)
-	}
-	if id := CaseID(ctx); id != "" {
-		logger = logger.With("case_id", id)
-	}
-	if id := WorkID(ctx); id != "" {
-		logger = logger.With("work_id", id)
-	}
-	if span := SpanFrom(ctx); span != nil && span.TraceID != "" {
-		logger = logger.With("trace_id", span.TraceID, "span_id", span.SpanID)
-	}
-	return logger
+	return slog.Default()
 }
 
 func ensureLog() {
@@ -81,17 +68,27 @@ func (h *correlatingHandler) Enabled(ctx context.Context, level slog.Level) bool
 }
 
 func (h *correlatingHandler) Handle(ctx context.Context, rec slog.Record) error {
-	if id := RequestID(ctx); id != "" {
+	have := map[string]bool{}
+	rec.Attrs(func(attr slog.Attr) bool {
+		have[attr.Key] = true
+		return true
+	})
+	if id := RequestID(ctx); id != "" && !have["request_id"] {
 		rec.AddAttrs(slog.String("request_id", id))
 	}
-	if id := CaseID(ctx); id != "" {
+	if id := CaseID(ctx); id != "" && !have["case_id"] {
 		rec.AddAttrs(slog.String("case_id", id))
 	}
-	if id := WorkID(ctx); id != "" {
+	if id := WorkID(ctx); id != "" && !have["work_id"] {
 		rec.AddAttrs(slog.String("work_id", id))
 	}
 	if span := SpanFrom(ctx); span != nil && span.TraceID != "" {
-		rec.AddAttrs(slog.String("trace_id", span.TraceID), slog.String("span_id", span.SpanID))
+		if !have["trace_id"] {
+			rec.AddAttrs(slog.String("trace_id", span.TraceID))
+		}
+		if !have["span_id"] {
+			rec.AddAttrs(slog.String("span_id", span.SpanID))
+		}
 	}
 	return h.inner.Handle(ctx, rec)
 }

@@ -29,6 +29,20 @@ var timestampColumns = []struct {
 	{"addons", []string{"created_at"}},
 	{"addon_pins", []string{"pinned_at"}},
 	{"case_board_messages", []string{"created_at"}},
+	{"memories", []string{"created_at", "updated_at"}},
+	{"anti_precedents", []string{"created_at"}},
+	{"memory_embeddings", []string{"created_at"}},
+	{"memory_recalls", []string{"created_at"}},
+	{"api_tokens", []string{"expires_at", "created_at", "last_used_at"}},
+	{"review_claims", []string{"claimed_until", "claimed_at", "renewed_at"}},
+	{"oidc_states", []string{"created_at", "expires_at"}},
+	{"force_overrides", []string{"created_at", "settled_at"}},
+	{"durable_streams", []string{"created_at", "closed_at"}},
+	{"stream_messages", []string{"created_at"}},
+	{"deferred_tool_requests", []string{"created_at", "resolved_at"}},
+	{"step_checkpoints", []string{"created_at"}},
+	{"encryption_keys", []string{"created_at", "retired_at"}},
+	{"archive_runs", []string{"created_at"}},
 }
 
 func schemaV8SQL() []string {
@@ -75,6 +89,12 @@ func (s *Store) normalizeTableColumns(table string, columns []string) error {
 		pk = "version"
 	case "credentials":
 		pk = "actor_id"
+	case "review_claims":
+		pk = "case_id"
+	case "durable_streams":
+		pk = "id"
+	case "stream_messages":
+		pk = "seq"
 	}
 	query := `SELECT ` + pk
 	for _, col := range columns {

@@ -69,7 +69,7 @@ func (s *Store) EnsureStream(id, contentType, at string) (*model.DurableStream, 
 		return existing, false, nil
 	}
 	err = s.retryBusy(func() error {
-		_, execErr := s.db.Exec(s.q(`INSERT INTO durable_streams(id, content_type, closed, next_seq, created_at) VALUES (?, ?, 0, 1, ?)`), id, contentType, at)
+		_, execErr := s.db.Exec(s.q(`INSERT INTO durable_streams(id, content_type, closed, next_seq, created_at, tenant_id) VALUES (?, ?, 0, 1, ?, ?)`), id, contentType, at, emptyToNil(currentTenantID()))
 		return execErr
 	})
 	if err != nil {
@@ -132,7 +132,15 @@ func (s *Store) ListStreamMessages(streamID string, afterSeq int64, limit int) (
 	if limit <= 0 {
 		limit = 1000
 	}
-	rows, err := s.reader().Query(s.q(`SELECT stream_id, seq, offset_token, body, created_at, producer_id, producer_epoch, producer_seq FROM stream_messages WHERE stream_id = ? AND seq > ? ORDER BY seq LIMIT ?`), streamID, afterSeq, limit)
+	query := `SELECT stream_id, seq, offset_token, body, created_at, producer_id, producer_epoch, producer_seq FROM stream_messages WHERE stream_id = ? AND seq > ?`
+	args := []any{streamID, afterSeq}
+	if tenant := currentTenantID(); tenant != "" {
+		query += ` AND tenant_id = ?`
+		args = append(args, tenant)
+	}
+	query += ` ORDER BY seq LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +167,11 @@ func (s *Store) AppendStream(streamID string, body []byte, prod model.StreamAppe
 		var contentType string
 		var closed int
 		var nextSeq int64
-		if err := tx.QueryRow(s.q(`SELECT content_type, closed, next_seq FROM durable_streams WHERE id = ?`), streamID).Scan(&contentType, &closed, &nextSeq); err != nil {
+		lock := `SELECT content_type, closed, next_seq FROM durable_streams WHERE id = ?`
+		if s.dialect == Postgres {
+			lock += ` FOR UPDATE`
+		}
+		if err := tx.QueryRow(s.q(lock), streamID).Scan(&contentType, &closed, &nextSeq); err != nil {
 			if err == sql.ErrNoRows {
 				return fmt.Errorf("stream not found")
 			}
@@ -220,8 +232,8 @@ func (s *Store) AppendStream(streamID string, body []byte, prod model.StreamAppe
 				epoch = prod.Epoch
 				seq = prod.Seq
 			}
-			if _, err := tx.Exec(s.q(`INSERT INTO stream_messages(stream_id, seq, offset_token, body, created_at, producer_id, producer_epoch, producer_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
-				streamID, nextSeq, offset, string(body), at, producerID, epoch, seq); err != nil {
+			if _, err := tx.Exec(s.q(`INSERT INTO stream_messages(stream_id, seq, offset_token, body, created_at, producer_id, producer_epoch, producer_seq, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+				streamID, nextSeq, offset, string(body), at, producerID, epoch, seq, emptyToNil(currentTenantID())); err != nil {
 				return err
 			}
 			nextSeq++

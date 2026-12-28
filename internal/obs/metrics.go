@@ -21,23 +21,31 @@ type Registry struct {
 	histograms map[string]*histogramVec
 }
 
+type seriesKey struct {
+	n  uint8
+	v0 string
+	v1 string
+	v2 string
+	v3 string
+}
+
 type counterVec struct {
 	help   string
 	labels []string
-	values map[string]*atomic.Uint64
+	values map[seriesKey]*atomic.Uint64
 }
 
 type gaugeVec struct {
 	help   string
 	labels []string
-	values map[string]float64
+	values map[seriesKey]float64
 }
 
 type histogramVec struct {
 	help    string
 	labels  []string
 	bounds  []float64
-	buckets map[string]*histogram
+	buckets map[seriesKey]*histogram
 }
 
 type histogram struct {
@@ -70,30 +78,50 @@ func NewRegistry() *Registry {
 func Default() *Registry { return global }
 
 func (r *Registry) counter(name, help string, labels []string) {
-	r.counters[name] = &counterVec{help: help, labels: labels, values: map[string]*atomic.Uint64{}}
+	r.counters[name] = &counterVec{help: help, labels: labels, values: map[seriesKey]*atomic.Uint64{}}
 }
 
 func (r *Registry) gauge(name, help string, labels []string) {
-	r.gauges[name] = &gaugeVec{help: help, labels: labels, values: map[string]float64{}}
+	r.gauges[name] = &gaugeVec{help: help, labels: labels, values: map[seriesKey]float64{}}
 }
 
 func (r *Registry) histogram(name, help string, labels []string, bounds []float64) {
-	r.histograms[name] = &histogramVec{help: help, labels: labels, bounds: bounds, buckets: map[string]*histogram{}}
+	r.histograms[name] = &histogramVec{help: help, labels: labels, bounds: bounds, buckets: map[seriesKey]*histogram{}}
 }
 
-func labelKey(labels []string, values []string) string {
-	if len(labels) == 0 {
-		return ""
+func makeSeriesKey(values []string) seriesKey {
+	var key seriesKey
+	if len(values) > 4 {
+		values = values[:4]
 	}
-	parts := make([]string, len(labels))
-	for i, name := range labels {
-		val := ""
-		if i < len(values) {
-			val = values[i]
-		}
-		parts[i] = name + "=" + val
+	key.n = uint8(len(values))
+	if len(values) > 0 {
+		key.v0 = values[0]
 	}
-	return strings.Join(parts, ",")
+	if len(values) > 1 {
+		key.v1 = values[1]
+	}
+	if len(values) > 2 {
+		key.v2 = values[2]
+	}
+	if len(values) > 3 {
+		key.v3 = values[3]
+	}
+	return key
+}
+
+func (k seriesKey) values() []string {
+	all := []string{k.v0, k.v1, k.v2, k.v3}
+	if int(k.n) > len(all) {
+		return all
+	}
+	return all[:k.n]
+}
+
+func (k seriesKey) less(other seriesKey) bool {
+	left := strings.Join(k.values(), "\x1f")
+	right := strings.Join(other.values(), "\x1f")
+	return left < right
 }
 
 func (r *Registry) Inc(name string, labels ...string) {
@@ -107,7 +135,7 @@ func (r *Registry) Add(name string, n uint64, labels ...string) {
 	if vec == nil {
 		return
 	}
-	key := labelKey(vec.labels, labels)
+	key := makeSeriesKey(labels)
 	r.mu.Lock()
 	c := vec.values[key]
 	if c == nil {
@@ -125,7 +153,7 @@ func (r *Registry) Set(name string, value float64, labels ...string) {
 	if vec == nil {
 		return
 	}
-	vec.values[labelKey(vec.labels, labels)] = value
+	vec.values[makeSeriesKey(labels)] = value
 }
 
 func (r *Registry) Observe(name string, value float64, labels ...string) {
@@ -135,7 +163,7 @@ func (r *Registry) Observe(name string, value float64, labels ...string) {
 	if vec == nil {
 		return
 	}
-	key := labelKey(vec.labels, labels)
+	key := makeSeriesKey(labels)
 	h := vec.buckets[key]
 	if h == nil {
 		h = &histogram{counts: make([]uint64, len(vec.bounds)+1)}
@@ -219,7 +247,7 @@ func (r *Registry) WritePrometheus(w io.Writer) error {
 				continue
 			}
 			for _, key := range keys {
-				if _, err := fmt.Fprintf(w, "%s%s %d\n", name, formatLabels(vec.labels, key), vec.values[key].Load()); err != nil {
+				if _, err := fmt.Fprintf(w, "%s%s %d\n", name, formatLabels(vec.labels, key.values()), vec.values[key].Load()); err != nil {
 					return err
 				}
 			}
@@ -237,7 +265,7 @@ func (r *Registry) WritePrometheus(w io.Writer) error {
 				continue
 			}
 			for _, key := range keys {
-				if _, err := fmt.Fprintf(w, "%s%s %s\n", name, formatLabels(vec.labels, key), formatFloat(vec.values[key])); err != nil {
+				if _, err := fmt.Fprintf(w, "%s%s %s\n", name, formatLabels(vec.labels, key.values()), formatFloat(vec.values[key])); err != nil {
 					return err
 				}
 			}
@@ -252,53 +280,41 @@ func (r *Registry) WritePrometheus(w io.Writer) error {
 		}
 		keys := sortedKeysHist(vec.buckets)
 		if len(keys) == 0 {
-			keys = []string{""}
-			vec.buckets[""] = &histogram{counts: make([]uint64, len(vec.bounds)+1)}
+			keys = []seriesKey{{}}
+			vec.buckets[seriesKey{}] = &histogram{counts: make([]uint64, len(vec.bounds)+1)}
 		}
 		for _, key := range keys {
 			h := vec.buckets[key]
 			var cumulative uint64
 			for i, bound := range vec.bounds {
 				cumulative += h.counts[i]
-				if _, err := fmt.Fprintf(w, "%s_bucket%s %d\n", name, formatLabels(append(append([]string{}, vec.labels...), "le"), joinKey(key, formatFloat(bound))), cumulative); err != nil {
+				if _, err := fmt.Fprintf(w, "%s_bucket%s %d\n", name, formatLabels(append(append([]string{}, vec.labels...), "le"), append(key.values(), formatFloat(bound))), cumulative); err != nil {
 					return err
 				}
 			}
 			cumulative += h.counts[len(vec.bounds)]
-			if _, err := fmt.Fprintf(w, "%s_bucket%s %d\n", name, formatLabels(append(append([]string{}, vec.labels...), "le"), joinKey(key, "+Inf")), cumulative); err != nil {
+			if _, err := fmt.Fprintf(w, "%s_bucket%s %d\n", name, formatLabels(append(append([]string{}, vec.labels...), "le"), append(key.values(), "+Inf")), cumulative); err != nil {
 				return err
 			}
-			if _, err := fmt.Fprintf(w, "%s_sum%s %s\n%s_count%s %d\n", name, formatLabels(vec.labels, key), formatFloat(h.sum), name, formatLabels(vec.labels, key), h.count); err != nil {
+			if _, err := fmt.Fprintf(w, "%s_sum%s %s\n%s_count%s %d\n", name, formatLabels(vec.labels, key.values()), formatFloat(h.sum), name, formatLabels(vec.labels, key.values()), h.count); err != nil {
 				return err
 			}
 		}
 	}
-	_, err := io.WriteString(w, "# EOF\n")
-	return err
+	return nil
 }
 
-func joinKey(key, extra string) string {
-	if key == "" {
-		return "le=" + extra
-	}
-	return key + ",le=" + extra
-}
-
-func formatLabels(names []string, key string) string {
-	if len(names) == 0 || key == "" {
+func formatLabels(names []string, values []string) string {
+	if len(names) == 0 {
 		return ""
 	}
-	parts := strings.Split(key, ",")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		name, val, ok := strings.Cut(part, "=")
-		if !ok {
-			continue
+	out := make([]string, 0, len(names))
+	for i, name := range names {
+		val := ""
+		if i < len(values) {
+			val = values[i]
 		}
 		out = append(out, name+`="`+escapeLabel(val)+`"`)
-	}
-	if len(out) == 0 {
-		return ""
 	}
 	return "{" + strings.Join(out, ",") + "}"
 }
@@ -313,29 +329,29 @@ func formatFloat(v float64) string {
 	return strconv.FormatFloat(v, 'g', -1, 64)
 }
 
-func sortedKeysCounter(m map[string]*atomic.Uint64) []string {
-	keys := make([]string, 0, len(m))
+func sortedKeysCounter(m map[seriesKey]*atomic.Uint64) []seriesKey {
+	keys := make([]seriesKey, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	sort.Slice(keys, func(i, j int) bool { return keys[i].less(keys[j]) })
 	return keys
 }
 
-func sortedKeysFloat(m map[string]float64) []string {
-	keys := make([]string, 0, len(m))
+func sortedKeysFloat(m map[seriesKey]float64) []seriesKey {
+	keys := make([]seriesKey, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	sort.Slice(keys, func(i, j int) bool { return keys[i].less(keys[j]) })
 	return keys
 }
 
-func sortedKeysHist(m map[string]*histogram) []string {
-	keys := make([]string, 0, len(m))
+func sortedKeysHist(m map[seriesKey]*histogram) []seriesKey {
+	keys := make([]seriesKey, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	sort.Slice(keys, func(i, j int) bool { return keys[i].less(keys[j]) })
 	return keys
 }
