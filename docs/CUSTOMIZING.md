@@ -67,7 +67,7 @@ export AGENT_FACTORY_PROVIDER=openai-compatible
 export OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1
 export OPENAI_COMPATIBLE_API_KEY=...
 export OPENAI_COMPATIBLE_MODEL=google/gemini-2.5-flash-lite
-export AGENT_FACTORY_MAX_TOKENS=4096
+export AGENT_FACTORY_MAX_TOKENS=8192
 export AGENT_FACTORY_HTTP_TIMEOUT=90s
 ```
 
@@ -91,7 +91,7 @@ export AGENT_FACTORY_WORKER_MAX_TOKENS=2048
 
 export AGENT_FACTORY_STEWARD_PROVIDER=openai-compatible
 export AGENT_FACTORY_STEWARD_MODEL=anthropic/claude-haiku-5.5
-export AGENT_FACTORY_STEWARD_MAX_TOKENS=4096
+export AGENT_FACTORY_STEWARD_MAX_TOKENS=8192
 
 export AGENT_FACTORY_JUDGE_PROVIDER=openai-compatible
 export AGENT_FACTORY_JUDGE_MODEL=anthropic/claude-haiku-5.5
@@ -109,7 +109,7 @@ export AGENT_FACTORY_JUDGE_PROVIDER=openai
 export AGENT_FACTORY_JUDGE_MODEL=gpt-4o
 ```
 
-Unset roles fall back to the global provider. `AGENT_FACTORY_MAX_TOKENS` defaults to 4096. `AGENT_FACTORY_HTTP_TIMEOUT` defaults to 90s. `AGENT_FACTORY_HTTP_RETRIES` defaults to 3. Retryable statuses are 429, 502, 503, and 504. Backoff honors `Retry-After`, otherwise exponential delay from `AGENT_FACTORY_RETRY_BASE` (default 200ms) with jitter, capped by `AGENT_FACTORY_RETRY_MAX` (default 60s). HTTP 429 without `Retry-After` starts at one second unless `AGENT_FACTORY_RETRY_BASE` is set.
+Unset roles fall back to the global provider. `AGENT_FACTORY_MAX_TOKENS` defaults to 8192, or 16384 for reasoning models. Domain `max_tokens` can override that budget. A truncated completion retries once with a doubled budget, capped at 16384 or 32768 when reasoning tokens are observed, if the case still has budget. `AGENT_FACTORY_HTTP_TIMEOUT` defaults to 90s. `AGENT_FACTORY_HTTP_RETRIES` defaults to 6. Retryable statuses are 429, 502, 503, and 504. Backoff honors `Retry-After` (delta-seconds and HTTP-date), otherwise exponential delay from `AGENT_FACTORY_RETRY_BASE` (default 200ms) with jitter, capped by `AGENT_FACTORY_RETRY_MAX` (default 60s). HTTP 429 without `Retry-After` starts at one second unless `AGENT_FACTORY_RETRY_BASE` is set. Exhausted provider rate limits map to HTTP 429.
 
 The configuration record stores the provider name and the three role model ids under `models.worker`, `models.steward`, and `models.judge`.
 
