@@ -22,6 +22,20 @@ export type CheckResult = {
   detail?: string;
 };
 
+export type FieldProposal = {
+  name?: string;
+  value?: unknown;
+  reason?: string;
+  cited_evidence?: string[];
+};
+
+export type FieldDecision = {
+  field: string;
+  verdict: "accepted" | "corrected" | "rejected" | "accept" | "correct" | "reject";
+  corrected_value?: unknown;
+  rationale?: string;
+};
+
 export type Proposal = {
   id?: string;
   case_id?: string;
@@ -30,6 +44,8 @@ export type Proposal = {
   reasons?: string[];
   doubt?: number;
   lesson_ids?: string[];
+  fields?: FieldProposal[];
+  check_results?: CheckResult[];
 };
 
 export type CaseContext = {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/errs"
@@ -84,6 +85,7 @@ type DefineInput struct {
 	Authorities                  map[string][]string
 	People                       []model.Person
 	AllowedAnswers               []string
+	AnswerFields                 []model.AnswerField `json:"answer_fields"`
 	AllowedActions               []string
 	CaseDefinition               string
 	Risk                         string
@@ -379,6 +381,12 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 			return model.Domain{}, model.Configuration{}, err
 		}
 	}
+	if len(in.AllowedAnswers) == 0 && len(in.AnswerFields) == 0 {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", "allowed_answers or answer_fields is required")
+	}
+	if err := checks.ValidateAll(in.Checks); err != nil {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", err.Error())
+	}
 	if in.MaxAttempts == 0 {
 		in.MaxAttempts = 3
 	}
@@ -430,7 +438,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	}
 	d := model.Domain{
 		ID: id, Goal: in.Goal, CaseDefinition: in.CaseDefinition, AllowedAnswers: in.AllowedAnswers,
-		AllowedActions: in.AllowedActions, Authorities: in.Authorities, Risk: in.Risk,
+		AnswerFields: in.AnswerFields, AllowedActions: in.AllowedActions, Authorities: in.Authorities, Risk: in.Risk,
 		SpendingLimit: in.SpendingLimit, HMax: in.HMax, ExpertTimeLimit: in.ExpertTimeLimit,
 		CannotAnswerScore: in.CannotAnswerScore, PersonMustDecideScore: in.PersonMustDecideScore,
 		PackID: in.PackID, PackVersion: in.PackVersion, MaxAttempts: in.MaxAttempts,
@@ -548,8 +556,12 @@ func (f *Factory) newConfiguration(d model.Domain, parent *model.Configuration, 
 	}
 	checks := []string{}
 	for _, c := range d.Checks {
-		if name, ok := c["name"].(string); ok {
+		if name, ok := c["name"].(string); ok && name != "" {
 			checks = append(checks, name)
+			continue
+		}
+		if id, ok := c["id"].(string); ok && id != "" {
+			checks = append(checks, id)
 		}
 	}
 	if len(checks) == 0 {
@@ -840,8 +852,8 @@ func (f *Factory) LoadDomainDefinitionAs(callerID string, loaded *domains.Domain
 	if loaded.HMax <= 0 || loaded.SpendingLimit <= 0 || loaded.ExpertTimeLimit <= 0 {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("harm limit h_max, spending limit B, and expert time T must be positive")
 	}
-	if len(loaded.AllowedAnswers) == 0 {
-		return model.Domain{}, model.Configuration{}, fmt.Errorf("allowed_answers is required")
+	if len(loaded.AllowedAnswers) == 0 && len(loaded.AnswerFields) == 0 {
+		return model.Domain{}, model.Configuration{}, fmt.Errorf("allowed_answers or answer_fields is required")
 	}
 	if strings.TrimSpace(loaded.Skill) == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("SKILL.md is required")
@@ -859,8 +871,8 @@ func (f *Factory) LoadDomainDefinitionFromAPI(callerID string, loaded *domains.D
 	if loaded.HMax <= 0 || loaded.SpendingLimit <= 0 || loaded.ExpertTimeLimit <= 0 {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("harm limit h_max, spending limit B, and expert time T must be positive")
 	}
-	if len(loaded.AllowedAnswers) == 0 {
-		return model.Domain{}, model.Configuration{}, fmt.Errorf("allowed_answers is required")
+	if len(loaded.AllowedAnswers) == 0 && len(loaded.AnswerFields) == 0 {
+		return model.Domain{}, model.Configuration{}, fmt.Errorf("allowed_answers or answer_fields is required")
 	}
 	if strings.TrimSpace(loaded.Skill) == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("SKILL.md is required")
@@ -884,7 +896,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 	d, cfg, err := f.Define(DefineInput{
 		CallerID: callerID, FromHTTP: fromHTTP,
 		Goal: loaded.Goal, Examples: loaded.Examples, Authorities: loaded.Authorities, People: people,
-		AllowedAnswers: loaded.AllowedAnswers, AllowedActions: loaded.AllowedActions, CaseDefinition: loaded.CaseDefinition,
+		AllowedAnswers: loaded.AllowedAnswers, AnswerFields: loaded.AnswerFields, AllowedActions: loaded.AllowedActions, CaseDefinition: loaded.CaseDefinition,
 		Risk: loaded.Risk, SpendingLimit: loaded.SpendingLimit, HMax: loaded.HMax, ExpertTimeLimit: loaded.ExpertTimeLimit,
 		CannotAnswerScore: loaded.CannotAnswerScore, PersonMustDecideScore: loaded.PersonMustDecideScore,
 		PackID: loaded.ID, PackVersion: loaded.Version, DomainID: loaded.ID, Sources: loaded.Sources, Checks: loaded.Checks,

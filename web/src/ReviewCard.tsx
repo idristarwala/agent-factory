@@ -1,6 +1,12 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { checkLabel, confidenceLabel, displayValue, evidenceLabel } from "./format";
-import type { ExplainView, Proposal, Row } from "./types";
+import type { ExplainView, FieldDecision, FieldProposal, Proposal, Row } from "./types";
+
+type FieldDraft = {
+  verdict: "accepted" | "corrected" | "rejected";
+  corrected: string;
+  rationale: string;
+};
 
 type Props = {
   proposal: Row;
@@ -9,18 +15,52 @@ type Props = {
   onAccept: () => void;
   onReject: () => void;
   onCorrect: (answer: string, words: string) => void;
+  onFieldDecide: (decisions: FieldDecision[], comment: string) => void;
   onFeedback: (words: string) => void;
 };
 
-export function ReviewCard({ proposal, detail, onOpen, onAccept, onReject, onCorrect, onFeedback }: Props) {
+function proposalFields(view: Proposal): FieldProposal[] {
+  if (Array.isArray(view.fields) && view.fields.length > 0) {
+    return view.fields;
+  }
+  if (view.answer && typeof view.answer === "object" && !Array.isArray(view.answer)) {
+    return Object.entries(view.answer as Record<string, unknown>).map(([name, value]) => ({ name, value }));
+  }
+  return [];
+}
+
+export function ReviewCard({ proposal, detail, onOpen, onAccept, onReject, onCorrect, onFieldDecide, onFeedback }: Props) {
   const [correction, setCorrection] = useState("");
   const [correctionWords, setCorrectionWords] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [fieldComment, setFieldComment] = useState("");
   const view = detail?.proposal ?? (proposal as Proposal);
   const decided = Boolean(detail?.decision);
+  const fields = proposalFields(view);
+  const multi = fields.length > 0;
   const answer = displayValue(view.answer);
   const reasons = Array.isArray(view.reasons) ? view.reasons : [];
   const members = detail?.case?.members ?? [];
+  const checks = detail?.checks?.length ? detail.checks : view.check_results ?? [];
+  const fieldKey = fields.map((field) => String(field.name ?? "")).join("|");
+  const initialDrafts = useMemo(() => {
+    const next: Record<string, FieldDraft> = {};
+    for (const field of fields) {
+      const name = String(field.name ?? "");
+      if (!name) {
+        continue;
+      }
+      next[name] = { verdict: "accepted", corrected: displayValue(field.value), rationale: "" };
+    }
+    return next;
+    // fieldKey captures the declared names; values are copied when the proposal identity changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fieldKey, view.id]);
+  const [drafts, setDrafts] = useState<Record<string, FieldDraft>>(initialDrafts);
+
+  useEffect(() => {
+    setDrafts(initialDrafts);
+  }, [initialDrafts]);
 
   function submitCorrection(event: FormEvent) {
     event.preventDefault();
@@ -41,14 +81,28 @@ export function ReviewCard({ proposal, detail, onOpen, onAccept, onReject, onCor
     setFeedback("");
   }
 
+  function submitFieldDecisions(event: FormEvent) {
+    event.preventDefault();
+    const decisions: FieldDecision[] = fields.map((field) => {
+      const name = String(field.name ?? "");
+      const draft = drafts[name] ?? { verdict: "accepted", corrected: displayValue(field.value), rationale: "" };
+      const decision: FieldDecision = { field: name, verdict: draft.verdict, rationale: draft.rationale };
+      if (draft.verdict === "corrected") {
+        decision.corrected_value = coerceValue(draft.corrected, field.value);
+      }
+      return decision;
+    });
+    onFieldDecide(decisions, fieldComment.trim() || "Reviewed each field");
+  }
+
   return (
-    <article className="card" aria-label={`Proposed answer ${answer}`}>
+    <article className="card" aria-label={multi ? "Proposed field values" : `Proposed answer ${answer}`}>
       <header className="card-header">
         <div>
           <p className="eyebrow">
             {detail?.case?.kind || "Proposed answer"} {members.length ? members.join(", ") : ""}
           </p>
-          <h2>Proposed answer: {answer}</h2>
+          <h2>{multi ? "Proposed field values" : `Proposed answer: ${answer}`}</h2>
           <p>{confidenceLabel(view.doubt)}</p>
         </div>
         <button type="button" onClick={onOpen}>
@@ -56,6 +110,22 @@ export function ReviewCard({ proposal, detail, onOpen, onAccept, onReject, onCor
         </button>
       </header>
       {detail?.case?.domain_id && <p>Domain: {detail.case.domain_id}</p>}
+      {multi && (
+        <section>
+          <h3>Fields</h3>
+          <ul className="field-list">
+            {fields.map((field) => (
+              <li key={String(field.name)}>
+                <strong>{String(field.name)}</strong>: {displayValue(field.value)}
+                {field.reason ? ` — ${field.reason}` : ""}
+                {Array.isArray(field.cited_evidence) && field.cited_evidence.length > 0
+                  ? ` (evidence: ${field.cited_evidence.join(", ")})`
+                  : ""}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {reasons.length > 0 && (
         <section>
           <h3>Why this answer</h3>
@@ -71,13 +141,13 @@ export function ReviewCard({ proposal, detail, onOpen, onAccept, onReject, onCor
           <section>
             <h3>Checks</h3>
             <ul>
-              {(detail.checks ?? []).map((check) => (
+              {checks.map((check) => (
                 <li key={String(check.id ?? check.check_name)} className={`check check-${String(check.finding)}`}>
                   {String(check.check_name)}: {checkLabel(check.finding)}
                   {check.detail && check.detail !== check.check_name && check.detail !== check.finding ? ` — ${check.detail}` : ""}
                 </li>
               ))}
-              {(detail.checks ?? []).length === 0 && <li>No checks have been recorded yet.</li>}
+              {checks.length === 0 && <li>No checks have been recorded yet.</li>}
             </ul>
           </section>
           <section>
@@ -96,6 +166,58 @@ export function ReviewCard({ proposal, detail, onOpen, onAccept, onReject, onCor
       )}
       {decided ? (
         <p>This proposal already has a decision.</p>
+      ) : multi ? (
+        <form onSubmit={submitFieldDecisions}>
+          {fields.map((field) => {
+            const name = String(field.name ?? "");
+            const draft = drafts[name] ?? { verdict: "accepted" as const, corrected: displayValue(field.value), rationale: "" };
+            return (
+              <fieldset key={name} className="field-review">
+                <legend>{name}</legend>
+                <label>
+                  Decision
+                  <select
+                    aria-label={`${name} decision`}
+                    value={draft.verdict}
+                    onChange={(e) =>
+                      setDrafts((current) => ({
+                        ...current,
+                        [name]: { ...draft, verdict: e.target.value as FieldDraft["verdict"] },
+                      }))
+                    }
+                  >
+                    <option value="accepted">Accept</option>
+                    <option value="corrected">Correct</option>
+                    <option value="rejected">Reject</option>
+                  </select>
+                </label>
+                {draft.verdict === "corrected" && (
+                  <label>
+                    Corrected value
+                    <input
+                      aria-label={`${name} corrected value`}
+                      value={draft.corrected}
+                      onChange={(e) => setDrafts((current) => ({ ...current, [name]: { ...draft, corrected: e.target.value } }))}
+                    />
+                  </label>
+                )}
+                <label>
+                  Reason
+                  <input
+                    aria-label={`${name} review reason`}
+                    value={draft.rationale}
+                    onChange={(e) => setDrafts((current) => ({ ...current, [name]: { ...draft, rationale: e.target.value } }))}
+                  />
+                </label>
+              </fieldset>
+            );
+          })}
+          <label>
+            Review comment
+            <input value={fieldComment} onChange={(e) => setFieldComment(e.target.value)} aria-label="Review comment" />
+          </label>
+          <button type="submit">Submit field decisions</button>
+        </form>
       ) : (
         <div className="actions">
           <button type="button" onClick={onAccept}>
@@ -106,17 +228,19 @@ export function ReviewCard({ proposal, detail, onOpen, onAccept, onReject, onCor
           </button>
         </div>
       )}
-      <form onSubmit={submitCorrection}>
-        <label>
-          Corrected answer
-          <input value={correction} onChange={(e) => setCorrection(e.target.value)} aria-label="Corrected answer" />
-        </label>
-        <label>
-          Why this correction
-          <input value={correctionWords} onChange={(e) => setCorrectionWords(e.target.value)} aria-label="Why this correction" />
-        </label>
-        <button type="submit">Submit corrected answer</button>
-      </form>
+      {!multi && (
+        <form onSubmit={submitCorrection}>
+          <label>
+            Corrected answer
+            <input value={correction} onChange={(e) => setCorrection(e.target.value)} aria-label="Corrected answer" />
+          </label>
+          <label>
+            Why this correction
+            <input value={correctionWords} onChange={(e) => setCorrectionWords(e.target.value)} aria-label="Why this correction" />
+          </label>
+          <button type="submit">Submit corrected answer</button>
+        </form>
+      )}
       <form onSubmit={submitFeedback}>
         <label>
           Stakeholder feedback
@@ -126,4 +250,15 @@ export function ReviewCard({ proposal, detail, onOpen, onAccept, onReject, onCor
       </form>
     </article>
   );
+}
+
+function coerceValue(raw: string, original: unknown): unknown {
+  if (typeof original === "number") {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : raw;
+  }
+  if (typeof original === "boolean") {
+    return raw === "true";
+  }
+  return raw;
 }

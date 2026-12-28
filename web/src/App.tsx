@@ -4,7 +4,7 @@ import { LessonCard } from "./LessonCard";
 import { ReviewCard } from "./ReviewCard";
 import { SignIn } from "./SignIn";
 import { actionStateLabel, caseConditionLabel } from "./format";
-import type { ActivationPreview, ExplainView, LessonExplain, LessonView, Principal, Row } from "./types";
+import type { ActivationPreview, ExplainView, FieldDecision, LessonExplain, LessonView, Principal, Row } from "./types";
 
 const tabs = [
   { id: "proposals", label: "Review answers" },
@@ -114,6 +114,23 @@ export function App() {
       }
       await postJSON("/api/decide", { proposal_id: id, verdict, comment: verdict === "accept" ? "Accepted in review" : "Rejected in review" });
       setNotice(verdict === "accept" ? "Answer accepted." : "Answer rejected.");
+      await refresh("proposals");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function decideFields(proposal: Row, decisions: FieldDecision[], comment: string) {
+    setError("");
+    setNotice("");
+    try {
+      await postJSON("/api/decide", {
+        proposal_id: proposal.id,
+        verdict: "accept",
+        comment,
+        field_decisions: decisions,
+      });
+      setNotice("Field decisions submitted.");
       await refresh("proposals");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -267,6 +284,7 @@ export function App() {
                 onAccept={() => void decide(row, "accept")}
                 onReject={() => void decide(row, "reject")}
                 onCorrect={(answer, words) => void correct(row, answer, words)}
+                onFieldDecide={(decisions, comment) => void decideFields(row, decisions, comment)}
                 onFeedback={(words) => void leaveFeedback(row, words)}
               />
             );

@@ -287,6 +287,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			Purpose: "turn", Instructions: redact.Text(cfg.Instructions),
 			Snapshot: asMap(redact.Value(snapshotDoc)), Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
 			AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
+			AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasonsFrom(c),
 			Tools: toolDefs(tools), Messages: toProviderMessages(messages),
 		}
 		resp, err := f.completeTurn(d, req)
@@ -534,16 +535,22 @@ func parseJSONFromText(text string) map[string]any {
 
 func systemPrompt(cfg model.Configuration, d model.Domain, lessons []string, snapshot map[string]any, proposalMode bool) string {
 	b, _ := json.Marshal(map[string]any{
-		"instructions": cfg.Instructions, "goal": d.Goal, "lessons": lessons, "snapshot": snapshot, "allowed": d.AllowedAnswers,
+		"instructions": cfg.Instructions, "goal": d.Goal, "lessons": lessons, "snapshot": snapshot, "allowed": d.AllowedAnswers, "answer_fields": answerFieldDocs(d),
 	})
 	if proposalMode {
+		if domainHasFields(d) {
+			return "You may call tools to gather facts. When finished, return a JSON object with keys answer (object of field values), fields (array of {name, value, reason, cited_evidence}), reasons, doubt, cited_evidence. Active lessons are scoped guidance. Input: " + string(b)
+		}
 		return "You may call tools to gather facts. When finished, return a JSON object with keys answer, reasons, doubt, cited_evidence. Active lessons are scoped guidance. Input: " + string(b)
 	}
 	return "You are a tool-using worker. Call tools when needed, recover from tool errors, and reply to the user. Active lessons are scoped guidance and never widen authority. Input: " + string(b)
 }
 
 func proposalUserPrompt(d model.Domain, snapshot map[string]any, lessons []string) string {
-	b, _ := json.Marshal(map[string]any{"snapshot": snapshot, "lessons": lessons, "allowed": d.AllowedAnswers, "goal": d.Goal})
+	b, _ := json.Marshal(map[string]any{"snapshot": snapshot, "lessons": lessons, "allowed": d.AllowedAnswers, "answer_fields": answerFieldDocs(d), "goal": d.Goal})
+	if domainHasFields(d) {
+		return "Use tools if needed, then return a JSON object with keys answer (object of field values), fields (array of {name, value, reason, cited_evidence}), reasons (array of strings), doubt (number), cited_evidence (array of evidence id strings). Input: " + string(b)
+	}
 	return "Use tools if needed, then return a JSON object with keys answer (string), reasons (array of strings), doubt (number), cited_evidence (array of evidence id strings). Input: " + string(b)
 }
 

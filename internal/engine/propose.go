@@ -7,6 +7,7 @@ import (
 
 	"database/sql"
 
+	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
@@ -54,13 +55,19 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		_ = f.Store.ReleaseBudget(reservation)
 		return model.Proposal{}, err
 	}
-	snapshotDoc := map[string]any{"facts": factDocs(facts)}
+	snapshotDoc := map[string]any{"facts": factDocs(facts), "input": c.Input}
 	applicable := f.applicableLessons(cfg, c.ID, facts)
 	lessons := f.activeLessonStatements(cfg, c.ID, facts)
+	instructions := cfg.Instructions
+	retryReasons := retryReasonsFrom(c)
+	if len(retryReasons) > 0 {
+		instructions += "\nExact check failures from the previous attempt:\n- " + strings.Join(retryReasons, "\n- ")
+	}
 	req := providers.Request{
-		Instructions: redact.Text(cfg.Instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
+		Instructions: redact.Text(instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
 		Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
+		AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons,
 	}
 	if redact.ContainsSecret(req.Snapshot, "") || redact.ContainsSecret(req.Instructions, "") {
 		_ = f.Store.ReleaseBudget(reservation)
@@ -103,9 +110,27 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	applied := lessonIDs(applicable)
 	kind := model.AnswerGiven
 	reason := ""
+	var fields []model.FieldProposal
 	if fmt.Sprint(answer) == "cannot_answer" || parsed["cannot_answer"] == true {
 		kind = model.AnswerCannotAnswer
 		reason = first(fmt.Sprint(parsed["reason"]), "cannot answer")
+	} else if domainHasFields(d) {
+		parsed["answer"] = answer
+		var values map[string]any
+		var fieldErr error
+		fields, values, fieldErr = parseFieldProposals(d, parsed, cited)
+		if fieldErr != nil {
+			_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
+			return model.Proposal{}, f.refuse("Propose", fieldErr.Error())
+		}
+		answer = values
+		cited = collectCited(fields, cited)
+		for _, id := range cited {
+			if !known[id] {
+				_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
+				return model.Proposal{}, f.refuse("Propose", "the answer cites evidence that does not exist")
+			}
+		}
 	} else if !contains(d.AllowedAnswers, fmt.Sprint(answer)) {
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, f.refuse("Propose", "the answer is not allowed")
@@ -129,7 +154,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		ID: ids.New("prop"), CaseID: c.ID, SnapshotID: snap.ID, ConfigurationID: cfg.ID,
 		AnswerKind: kind, Answer: answer, Reasons: stringSlice(parsed["reasons"]),
 		Doubt: asFloat(parsed["doubt"]), LessonIDs: applied, CitedEvidence: cited,
-		Complete: true, CreatedAt: f.Clock.NowISO(), CannotAnswerReason: reason,
+		Complete: true, CreatedAt: f.Clock.NowISO(), CannotAnswerReason: reason, Fields: fields,
 	}
 	if prop.LessonIDs == nil {
 		prop.LessonIDs = []string{}
@@ -153,6 +178,10 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	}
 	if err := f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false); err != nil {
 		return model.Proposal{}, err
+	}
+	if c.Metadata != nil {
+		delete(c.Metadata, "check_retry_reasons")
+		_ = f.save("case", c.ID, c)
 	}
 	f.event("propose", map[string]any{"proposal_id": prop.ID, "configuration_id": cfg.ID, "case_id": c.ID})
 	return prop, nil
@@ -228,14 +257,26 @@ func lessonIDs(lessons []model.Lesson) []string {
 
 func (f *Factory) complete(d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
 	worker := f.ProviderFor("worker")
-	if len(d.OfflineRules) > 0 && worker.Name() == "offline" {
-		answer, reasons := applyOfflineRules(d.OfflineRules, facts, lessons, d.AllowedAnswers)
+	if worker.Name() == "offline" && (len(d.OfflineRules) > 0 || domainHasFields(d)) {
 		cited := []any{}
 		for _, fact := range facts {
 			if fact.Sensitivity != model.SensitivitySecret {
 				cited = append(cited, fact.ID)
 			}
 		}
+		if domainHasFields(d) {
+			input := map[string]any{}
+			if req.Snapshot != nil {
+				input = asMap(req.Snapshot["input"])
+			}
+			values, fields, reasons := applyOfflineFieldRules(d, facts, lessons, input)
+			if len(retryReasonsFromRequest(req)) > 0 {
+				values, fields, reasons = applyOfflineFieldRules(d, facts, lessons, input)
+			}
+			parsed := map[string]any{"answer": values, "fields": fieldAnswerDocs(fields), "reasons": reasons, "doubt": 0.2, "cited_evidence": cited}
+			return providers.Response{Text: fmt.Sprint(parsed), Parsed: parsed}, nil
+		}
+		answer, reasons := applyOfflineRules(d.OfflineRules, facts, lessons, d.AllowedAnswers)
 		parsed := map[string]any{"answer": answer, "reasons": reasons, "doubt": 0.2, "cited_evidence": cited}
 		return providers.Response{Text: fmt.Sprint(parsed), Parsed: parsed}, nil
 	}
@@ -344,6 +385,9 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 		names = []string{"format", "allowed", "citations"}
 	}
 	var results []model.CheckResult
+	retryReasons := []string{}
+	retryLimit := 0
+	blockFailed := false
 	for _, name := range names {
 		ran := true
 		finding := model.CheckCouldNotTell
@@ -362,6 +406,20 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 			return nil, err
 		}
 		results = append(results, res)
+		if finding == model.CheckFailed {
+			if spec, ok := checks.Find(d.Checks, name); ok && spec.Action == checks.ActionRetry {
+				retryReasons = append(retryReasons, detail)
+				if spec.MaxRetries > retryLimit {
+					retryLimit = spec.MaxRetries
+				}
+			} else {
+				blockFailed = true
+			}
+		}
+	}
+	prop.CheckResults = results
+	if err := f.save("proposal", prop.ID, prop); err != nil {
+		return nil, err
 	}
 	failed, unknown := false, false
 	for _, r := range results {
@@ -372,8 +430,17 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 			unknown = true
 		}
 	}
+	if failed && !blockFailed && !unknown && len(retryReasons) > 0 {
+		retried, retryResults, retryErr := f.retryAfterChecks(c, d, retryReasons, retryLimit)
+		if retryErr != nil {
+			return results, retryErr
+		}
+		if retried {
+			return retryResults, nil
+		}
+	}
 	if failed || unknown {
-		if _, err := f.setCondition(c, model.CaseWaitingForPerson, ""); err != nil {
+		if _, err := f.setCondition(c, model.CaseWaitingForPerson, first(strings.Join(retryReasons, "; "), "")); err != nil {
 			return results, err
 		}
 	} else {
@@ -392,19 +459,80 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 			}
 		}
 	}
-	f.event("check", map[string]any{"proposal_id": prop.ID})
+	f.event("check", map[string]any{"proposal_id": prop.ID, "results": results})
 	return results, nil
+}
+
+func (f *Factory) retryAfterChecks(c model.Case, d model.Domain, reasons []string, limit int) (bool, []model.CheckResult, error) {
+	if limit <= 0 {
+		limit = 1
+	}
+	if limit > checks.MaxRetries {
+		limit = checks.MaxRetries
+	}
+	used := 0
+	if c.Metadata != nil {
+		used = int(asFloat(c.Metadata["check_retries"]))
+	}
+	if used >= limit || c.Attempts >= d.MaxAttempts {
+		return false, nil, nil
+	}
+	if c.Metadata == nil {
+		c.Metadata = map[string]any{}
+	}
+	c.Metadata["check_retries"] = used + 1
+	c.Metadata["check_retry_reasons"] = reasons
+	c.ProposalID = ""
+	c.Condition = model.CaseInProgress
+	c.UpdatedAt = f.Clock.NowISO()
+	if err := f.save("case", c.ID, c); err != nil {
+		return false, nil, err
+	}
+	f.event("check_retry", map[string]any{"case_id": c.ID, "reasons": reasons, "attempt": used + 1})
+	if err := f.refreshSnapshotForRetry(c); err != nil {
+		return false, nil, err
+	}
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		return false, nil, err
+	}
+	results, err := f.Check(prop.ID, nil)
+	return true, results, err
 }
 
 func (f *Factory) runCheck(name string, prop model.Proposal, d model.Domain) (model.CheckFinding, string) {
 	switch name {
 	case "format":
 		if prop.Complete && !prop.Truncated {
+			if domainHasFields(d) && prop.AnswerKind != model.AnswerCannotAnswer && len(prop.Fields) == 0 {
+				return model.CheckFailed, "structured fields missing"
+			}
 			return model.CheckPassed, "complete"
 		}
 		return model.CheckFailed, "incomplete"
 	case "allowed":
-		if prop.AnswerKind == model.AnswerCannotAnswer || contains(d.AllowedAnswers, fmt.Sprint(prop.Answer)) {
+		if prop.AnswerKind == model.AnswerCannotAnswer {
+			return model.CheckPassed, "allowed"
+		}
+		if domainHasFields(d) {
+			for _, spec := range d.AnswerFields {
+				found := false
+				for _, field := range prop.Fields {
+					if field.Name != spec.Name {
+						continue
+					}
+					found = true
+					if err := validateFieldValue(spec, field.Value); err != nil {
+						return model.CheckFailed, err.Error()
+					}
+				}
+				if spec.Required && !found {
+					return model.CheckFailed, "missing field " + spec.Name
+				}
+			}
+			return model.CheckPassed, "allowed"
+		}
+		if contains(d.AllowedAnswers, fmt.Sprint(prop.Answer)) {
 			return model.CheckPassed, "allowed"
 		}
 		return model.CheckFailed, "not allowed"
@@ -414,12 +542,25 @@ func (f *Factory) runCheck(name string, prop model.Proposal, d model.Domain) (mo
 		for _, fact := range facts {
 			known[fact.ID] = true
 		}
-		for _, id := range prop.CitedEvidence {
+		cited := append([]string{}, prop.CitedEvidence...)
+		for _, field := range prop.Fields {
+			cited = append(cited, field.CitedEvidence...)
+		}
+		for _, id := range cited {
 			if !known[id] {
 				return model.CheckFailed, "citation missing"
 			}
 		}
 		return model.CheckPassed, "citations exist"
+	}
+	if spec, ok := checks.Find(d.Checks, name); ok {
+		c, _ := f.getCase(prop.CaseID)
+		facts, _ := f.SnapshotFacts(prop.SnapshotID)
+		result := checks.Evaluate(spec, checkContext(prop, c, facts))
+		if result.Finding == "passed" {
+			return model.CheckPassed, result.Detail
+		}
+		return model.CheckFailed, result.Detail
 	}
 	if loaded := f.loadedDomain(d.ID); loaded.ID != "" || len(loaded.Hooks) > 0 {
 		for _, hook := range loaded.Hooks {
@@ -485,6 +626,13 @@ func validDecisionVerdict(verdict string) bool {
 }
 
 func (f *Factory) Decide(proposalID, actorID, verdict, comment, standingID string) (model.Decision, error) {
+	return f.DecideFields(proposalID, actorID, verdict, comment, standingID, nil)
+}
+
+func (f *Factory) DecideFields(proposalID, actorID, verdict, comment, standingID string, fieldDecisions []model.FieldDecision) (model.Decision, error) {
+	if verdict == "" && len(fieldDecisions) > 0 {
+		verdict = "accept"
+	}
 	if !validDecisionVerdict(verdict) {
 		return model.Decision{}, f.refuse("Decide", "verdict must be accept or reject")
 	}
@@ -535,8 +683,26 @@ func (f *Factory) Decide(proposalID, actorID, verdict, comment, standingID strin
 		ID: ids.New("dec"), ProposalID: prop.ID, CaseID: c.ID, ActorID: actorID, ActorKind: actorKind,
 		StandingPermissionID: standingID, Verdict: verdict, Comment: comment, DecidedAt: f.Clock.NowISO(),
 	}
-	if verdict == "accept" {
+	normalized, fieldErr := normalizeFieldDecisions(d, prop, actorID, f.Clock.NowISO(), fieldDecisions)
+	if fieldErr != nil {
+		return model.Decision{}, f.refuse("Decide", fieldErr.Error())
+	}
+	if len(normalized) > 0 {
+		dec.FieldDecisions = normalized
+		if anyFieldRejected(normalized, d) {
+			verdict = "reject"
+			dec.Verdict = "reject"
+		} else {
+			verdict = "accept"
+			dec.Verdict = "accept"
+			dec.ConfirmedAnswer = confirmedFieldMap(prop, normalized)
+		}
+	} else if verdict == "accept" {
 		dec.ConfirmedAnswer = prop.Answer
+		if domainHasFields(d) {
+			dec.FieldDecisions = acceptAllFields(prop, actorID, f.Clock.NowISO())
+			dec.ConfirmedAnswer = fieldMapFromProposal(prop)
+		}
 	}
 	err = f.Store.Tx(func(tx *sql.Tx) error {
 		if standingID != "" {
@@ -569,6 +735,119 @@ func (f *Factory) Decide(proposalID, actorID, verdict, comment, standingID strin
 		}
 		return model.Decision{}, err
 	}
-	f.event("decide", map[string]any{"decision_id": dec.ID, "proposal_id": prop.ID})
+	f.event("decide", map[string]any{"decision_id": dec.ID, "proposal_id": prop.ID, "field_decisions": dec.FieldDecisions, "confirmed_answer": dec.ConfirmedAnswer})
 	return dec, nil
+}
+
+func retryReasonsFrom(c model.Case) []string {
+	if c.Metadata == nil {
+		return nil
+	}
+	return stringSlice(c.Metadata["check_retry_reasons"])
+}
+
+func retryReasonsFromRequest(req providers.Request) []string {
+	return append([]string{}, req.CheckRetryReasons...)
+}
+
+func answerFieldDocs(d model.Domain) []map[string]any {
+	if len(d.AnswerFields) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(d.AnswerFields))
+	for _, field := range d.AnswerFields {
+		out = append(out, map[string]any{
+			"name": field.Name, "type": field.Type, "required": field.Required,
+			"description": field.Description, "enum": field.Enum, "pattern": field.Pattern,
+		})
+	}
+	return out
+}
+
+func normalizeFieldDecisions(d model.Domain, prop model.Proposal, actorID, at string, in []model.FieldDecision) ([]model.FieldDecision, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	if !domainHasFields(d) {
+		return nil, fmt.Errorf("field decisions require a multi-field domain")
+	}
+	proposed := fieldMapFromProposal(prop)
+	seen := map[string]bool{}
+	out := make([]model.FieldDecision, 0, len(in))
+	for _, item := range in {
+		name := strings.TrimSpace(item.Field)
+		if name == "" || !declaredField(d, name) {
+			return nil, fmt.Errorf("unknown field %s", name)
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("duplicate field decision for %s", name)
+		}
+		seen[name] = true
+		verdict := canonicalFieldVerdict(item.Verdict)
+		if verdict == "" {
+			return nil, fmt.Errorf("field %s verdict must be accepted, corrected, or rejected", name)
+		}
+		dec := model.FieldDecision{
+			Field: name, Verdict: verdict, ProposedValue: proposed[name],
+			ReviewerID: actorID, Rationale: item.Rationale, DecidedAt: at,
+		}
+		if verdict == "corrected" {
+			if item.CorrectedValue == nil {
+				return nil, fmt.Errorf("corrected field %s needs a value", name)
+			}
+			for _, spec := range d.AnswerFields {
+				if spec.Name == name {
+					if err := validateFieldValue(spec, item.CorrectedValue); err != nil {
+						return nil, err
+					}
+				}
+			}
+			dec.CorrectedValue = item.CorrectedValue
+		}
+		out = append(out, dec)
+	}
+	for _, spec := range d.AnswerFields {
+		if spec.Required && !seen[spec.Name] {
+			return nil, fmt.Errorf("missing field decision for %s", spec.Name)
+		}
+	}
+	return out, nil
+}
+
+func anyFieldRejected(decisions []model.FieldDecision, d model.Domain) bool {
+	rejected := map[string]bool{}
+	for _, item := range decisions {
+		if item.Verdict == "rejected" {
+			rejected[item.Field] = true
+		}
+	}
+	for _, spec := range d.AnswerFields {
+		if spec.Required && rejected[spec.Name] {
+			return true
+		}
+	}
+	return len(rejected) > 0 && len(decisions) > 0 && allRejected(decisions)
+}
+
+func allRejected(decisions []model.FieldDecision) bool {
+	if len(decisions) == 0 {
+		return false
+	}
+	for _, item := range decisions {
+		if item.Verdict != "rejected" {
+			return false
+		}
+	}
+	return true
+}
+
+func acceptAllFields(prop model.Proposal, actorID, at string) []model.FieldDecision {
+	out := make([]model.FieldDecision, 0, len(prop.Fields))
+	for _, field := range prop.Fields {
+		out = append(out, model.FieldDecision{
+			Field: field.Name, Verdict: "accepted", ProposedValue: field.Value,
+			ReviewerID: actorID, DecidedAt: at, Rationale: "accepted with the proposal",
+		})
+	}
+	return out
 }

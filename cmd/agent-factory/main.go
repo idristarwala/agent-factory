@@ -13,6 +13,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/api"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/eval"
+	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/quickstart"
 	"github.com/idristarwala/agent-factory/internal/webui"
@@ -64,6 +65,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runAnswerQuestion(args[1:], stdout, stderr)
 	case "issue-token":
 		return runIssueToken(args[1:], stdout, stderr)
+	case "decide":
+		return runDecide(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %s\nSee agent-factory --help\n", args[0])
 		return 2
@@ -90,6 +93,7 @@ commands:
   load-domain <dir>    load and validate a declarative domain folder
   answer-question <id> answer an asked clarification and resume lesson capture
   issue-token          issue or rotate an API token for a stored actor
+  decide               decide a proposal [--field-decisions JSON]
 `
 }
 
@@ -275,6 +279,44 @@ func runAnswerQuestion(args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(fb)
+	return 0
+}
+
+func runDecide(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("decide", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	proposal := fs.String("proposal", "", "proposal id")
+	verdict := fs.String("verdict", "", "accept or reject")
+	comment := fs.String("comment", "", "decision comment")
+	actor := fs.String("actor", "owner-1", "person deciding")
+	fields := fs.String("field-decisions", "", "JSON array of field decisions")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *proposal == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory decide --proposal ID --verdict accept|reject [--field-decisions JSON] [--actor ID]")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	var fieldDecisions []model.FieldDecision
+	if strings.TrimSpace(*fields) != "" {
+		if err := json.Unmarshal([]byte(*fields), &fieldDecisions); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	}
+	dec, err := f.DecideFields(*proposal, *actor, *verdict, *comment, "", fieldDecisions)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(dec)
 	return 0
 }
 

@@ -132,7 +132,7 @@ agent-factory --help
 | POST | `/api/admit` `/api/cases` | Open a case; optional inline `evidence`/`observations`, `input`, `metadata`, and `auto_advance` |
 | POST | `/api/cases/{id}/turns` | Append a user message and run the MCP tool loop |
 | POST | `/api/observe` | Registered sources, or inline evidence with `present` `absent` `unknown` `failed` |
-| POST | `/api/propose` `/api/check` `/api/decide` | Answer, check, decide |
+| POST | `/api/propose` `/api/check` `/api/decide` | Answer, check, decide. Multi-field proposals accept `field_decisions` |
 | POST | `/api/preview` `/api/authorize` `/api/execute` `/api/settle` | Outside-action lifecycle |
 | POST | `/api/feedback` `/api/corrections` | Record feedback; an authorized `correction` becomes the accepted answer. `domain_id` is enough when `case_id` is omitted |
 | POST | `/api/questions/{id}/answer` | Resolve an `asked` clarification and resume lesson capture |

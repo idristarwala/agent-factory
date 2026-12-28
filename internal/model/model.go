@@ -133,11 +133,43 @@ type Person struct {
 	DomainIDs   []string `json:"domain_ids,omitempty"`
 }
 
+// AnswerField declares one named output on a multi-field domain.
+type AnswerField struct {
+	Name        string   `json:"name" yaml:"name"`
+	Type        string   `json:"type" yaml:"type"`
+	Required    bool     `json:"required" yaml:"required"`
+	Description string   `json:"description,omitempty" yaml:"description"`
+	Enum        []string `json:"enum,omitempty" yaml:"enum"`
+	Min         *float64 `json:"min,omitempty" yaml:"min"`
+	Max         *float64 `json:"max,omitempty" yaml:"max"`
+	Pattern     string   `json:"pattern,omitempty" yaml:"pattern"`
+}
+
+// FieldProposal is one named value on a multi-field proposal.
+type FieldProposal struct {
+	Name          string   `json:"name"`
+	Value         any      `json:"value"`
+	Reason        string   `json:"reason"`
+	CitedEvidence []string `json:"cited_evidence"`
+}
+
+// FieldDecision is a reviewer's independent verdict on one proposed field.
+type FieldDecision struct {
+	Field          string `json:"field"`
+	Verdict        string `json:"verdict"`
+	ProposedValue  any    `json:"proposed_value,omitempty"`
+	CorrectedValue any    `json:"corrected_value,omitempty"`
+	ReviewerID     string `json:"reviewer_id"`
+	Rationale      string `json:"rationale,omitempty"`
+	DecidedAt      string `json:"decided_at"`
+}
+
 type Domain struct {
 	ID                           string              `json:"id"`
 	Goal                         string              `json:"goal"`
 	CaseDefinition               string              `json:"case_definition"`
 	AllowedAnswers               []string            `json:"allowed_answers"`
+	AnswerFields                 []AnswerField       `json:"answer_fields,omitempty"`
 	AllowedActions               []string            `json:"allowed_actions"`
 	Authorities                  map[string][]string `json:"authorities"`
 	Risk                         string              `json:"risk"`
@@ -310,22 +342,24 @@ type Configuration struct {
 }
 
 type Proposal struct {
-	ID                 string     `json:"id"`
-	CaseID             string     `json:"case_id"`
-	SnapshotID         string     `json:"snapshot_id"`
-	ConfigurationID    string     `json:"configuration_id"`
-	AnswerKind         AnswerKind `json:"answer_kind"`
-	Answer             any        `json:"answer"`
-	Reasons            []string   `json:"reasons"`
-	Doubt              float64    `json:"doubt"`
-	LessonIDs          []string   `json:"lesson_ids"`
-	CitedEvidence      []string   `json:"cited_evidence"`
-	Complete           bool       `json:"complete"`
-	Truncated          bool       `json:"truncated"`
-	CreatedAt          string     `json:"created_at"`
-	CannotAnswerReason string     `json:"cannot_answer_reason,omitempty"`
-	Flagged            bool       `json:"flagged"`
-	FlagReason         string     `json:"flag_reason,omitempty"`
+	ID                 string          `json:"id"`
+	CaseID             string          `json:"case_id"`
+	SnapshotID         string          `json:"snapshot_id"`
+	ConfigurationID    string          `json:"configuration_id"`
+	AnswerKind         AnswerKind      `json:"answer_kind"`
+	Answer             any             `json:"answer"`
+	Reasons            []string        `json:"reasons"`
+	Doubt              float64         `json:"doubt"`
+	LessonIDs          []string        `json:"lesson_ids"`
+	CitedEvidence      []string        `json:"cited_evidence"`
+	Complete           bool            `json:"complete"`
+	Truncated          bool            `json:"truncated"`
+	CreatedAt          string          `json:"created_at"`
+	CannotAnswerReason string          `json:"cannot_answer_reason,omitempty"`
+	Flagged            bool            `json:"flagged"`
+	FlagReason         string          `json:"flag_reason,omitempty"`
+	Fields             []FieldProposal `json:"fields,omitempty"`
+	CheckResults       []CheckResult   `json:"check_results,omitempty"`
 }
 
 type CheckResult struct {
@@ -339,18 +373,19 @@ type CheckResult struct {
 }
 
 type Decision struct {
-	ID                   string `json:"id"`
-	ProposalID           string `json:"proposal_id"`
-	CaseID               string `json:"case_id"`
-	ActorID              string `json:"actor_id"`
-	ActorKind            string `json:"actor_kind"`
-	StandingPermissionID string `json:"standing_permission_id,omitempty"`
-	Verdict              string `json:"verdict"`
-	Comment              string `json:"comment"`
-	DecidedAt            string `json:"decided_at"`
-	Reopened             bool   `json:"reopened"`
-	ReplacedBy           string `json:"replaced_by,omitempty"`
-	ConfirmedAnswer      any    `json:"confirmed_answer,omitempty"`
+	ID                   string          `json:"id"`
+	ProposalID           string          `json:"proposal_id"`
+	CaseID               string          `json:"case_id"`
+	ActorID              string          `json:"actor_id"`
+	ActorKind            string          `json:"actor_kind"`
+	StandingPermissionID string          `json:"standing_permission_id,omitempty"`
+	Verdict              string          `json:"verdict"`
+	Comment              string          `json:"comment"`
+	DecidedAt            string          `json:"decided_at"`
+	Reopened             bool            `json:"reopened"`
+	ReplacedBy           string          `json:"replaced_by,omitempty"`
+	ConfirmedAnswer      any             `json:"confirmed_answer,omitempty"`
+	FieldDecisions       []FieldDecision `json:"field_decisions,omitempty"`
 }
 
 type Feedback struct {

@@ -18,15 +18,17 @@ import (
 )
 
 type Request struct {
-	Purpose         string           `json:"purpose,omitempty"`
-	Instructions    string           `json:"instructions"`
-	Snapshot        map[string]any   `json:"snapshot"`
-	Lessons         []string         `json:"lessons"`
-	LessonGuidance  []map[string]any `json:"lesson_guidance,omitempty"`
-	AllowedAnswers  []string         `json:"allowed_answers"`
-	ConfigurationID string           `json:"configuration_id"`
-	Tools           []ToolDef        `json:"tools,omitempty"`
-	Messages        []Message        `json:"messages,omitempty"`
+	Purpose           string           `json:"purpose,omitempty"`
+	Instructions      string           `json:"instructions"`
+	Snapshot          map[string]any   `json:"snapshot"`
+	Lessons           []string         `json:"lessons"`
+	LessonGuidance    []map[string]any `json:"lesson_guidance,omitempty"`
+	AllowedAnswers    []string         `json:"allowed_answers"`
+	AnswerFields      []map[string]any `json:"answer_fields,omitempty"`
+	CheckRetryReasons []string         `json:"check_retry_reasons,omitempty"`
+	ConfigurationID   string           `json:"configuration_id"`
+	Tools             []ToolDef        `json:"tools,omitempty"`
+	Messages          []Message        `json:"messages,omitempty"`
 }
 
 type ToolDef struct {
@@ -699,12 +701,14 @@ func truncateRunes(s string, n int) string {
 
 func buildPrompt(req Request) string {
 	safe := redact.Value(map[string]any{
-		"purpose":         req.Purpose,
-		"instructions":    req.Instructions,
-		"snapshot":        req.Snapshot,
-		"lessons":         req.Lessons,
-		"lesson_guidance": req.LessonGuidance,
-		"allowed":         req.AllowedAnswers,
+		"purpose":             req.Purpose,
+		"instructions":        req.Instructions,
+		"snapshot":            req.Snapshot,
+		"lessons":             req.Lessons,
+		"lesson_guidance":     req.LessonGuidance,
+		"allowed":             req.AllowedAnswers,
+		"answer_fields":       req.AnswerFields,
+		"check_retry_reasons": req.CheckRetryReasons,
 	})
 	b, _ := json.Marshal(safe)
 	switch req.Purpose {
@@ -713,7 +717,10 @@ func buildPrompt(req Request) string {
 	case "assess":
 		return "Return a JSON object with keys verdict (string), notes (string). verdict must be one of supports, reject, needs_revision, undetermined, inconclusive. Input: " + string(b)
 	default:
-		return "Return a JSON object with keys answer (string), reasons (array of strings), doubt (number), cited_evidence (array of evidence id strings). Active lessons are scoped guidance, not automatic answers. Evaluate each lesson's when condition against the case evidence and apply a lesson only when that condition holds. Lessons never override evidence-abstention: when critical evidence is failed, absent, or unknown, answer cannot_answer. Input: " + string(b)
+		if len(req.AnswerFields) > 0 {
+			return "Return a JSON object with keys answer (object of field values), fields (array of {name, value, reason, cited_evidence}), reasons (array of strings), doubt (number), cited_evidence (array of evidence id strings). Propose every declared answer field. Each field needs its own reason and evidence citations. If check_retry_reasons is present, correct those exact failures. Active lessons are scoped guidance, not automatic answers. Lessons never override evidence-abstention: when critical evidence is failed, absent, or unknown, answer cannot_answer. Input: " + string(b)
+		}
+		return "Return a JSON object with keys answer (string), reasons (array of strings), doubt (number), cited_evidence (array of evidence id strings). Active lessons are scoped guidance, not automatic answers. Evaluate each lesson's when condition against the case evidence and apply a lesson only when that condition holds. Lessons never override evidence-abstention: when critical evidence is failed, absent, or unknown, answer cannot_answer. If check_retry_reasons is present, correct those exact failures. Input: " + string(b)
 	}
 }
 

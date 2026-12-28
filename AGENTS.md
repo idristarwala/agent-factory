@@ -46,6 +46,7 @@ go test -race ./...
 ./agent-factory serve --targets-config .agent-factory/targets.yaml
 ./agent-factory serve --http-target warehouse=http://127.0.0.1:9090/apply
 ./agent-factory answer-question <id> --choice 0
+./agent-factory decide --proposal <id> --verdict accept
 ./agent-factory issue-token --actor owner-1
 ./agent-factory evaluate
 ./agent-factory evaluate --live
@@ -81,7 +82,8 @@ npm ci && npm run typecheck && npm run build
 - Lesson lifecycle: `/api/lessons/confirm-understanding`, `/classify`, `/prepare-activation`, `/assess`, `/preview-activation`, `/activate`, `/pause`, `/withdraw`. `POST /api/lessons/assess` accepts optional `held_out_case_ids` and `include_proposed`. Assess and preview-activation reject caller-supplied scores or figures; the system replays held-out cases with and without the candidate lesson and scores both runs against human-confirmed answers, excluding the origin case. Activation requires a fresh replay assessment whose lesson and domain fingerprints still match. Held-out assessment that evaluates enough cases with 0 regressions returns `passed_no_regressions`. Activation returns HTTP 409 when assessment is missing, stale, `inconclusive`/`failed`, or the judge verdict is `reject`/`needs_revision`/`undetermined`, unless `force: true` with a non-empty `override_reason` from an owner or policy actor. Every activation records `activated_by` from the authenticated actor.
 - `POST /api/questions/{id}/answer` resolves an `asked` clarification and resumes lesson capture.
 - `POST /api/feedback` accepts `domain_id` when `case_id` is omitted. An authorized `correction` is recorded as the accepted answer; `POST /api/corrections` is the dedicated correction route. Callers without `decide` authority cannot apply a correction.
-- `POST /api/decide` accepts only the verdicts `accept` and `reject`.
+- `POST /api/decide` accepts the verdicts `accept` and `reject`. Multi-field proposals may also send `field_decisions` with per-field `accepted`, `corrected`, or `rejected` verdicts, corrected values, and rationales. The authenticated actor is stored as the reviewer.
+- Domains may declare `answer_fields` for structured multi-field answers and custom exact `checks` with `id`, `assert`, `when`, `action` (`block` or `retry`), and `message`. Single-choice `allowed_answers` domains stay compatible.
 - Outside actions: `/api/preview`, `/api/authorize`, `/api/execute`, `/api/settle`. Configure HTTP, webhook, or MCP action targets with `--targets-config`, `--http-target`, `AGENT_FACTORY_TARGETS_CONFIG`, or `pkg/factory.RegisterTarget`. A missing target at execute time refuses without consuming the approval. Preview, authorization, and execution require a current accepted decision whose answer matches the proposed action.
 - Explain: `GET /api/explain/{id}` reads the record.
 - `GET /api/status` and `GET /api/metrics` include token usage totals.

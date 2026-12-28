@@ -9,7 +9,7 @@ import (
 )
 
 func TestStarterTemplatesLoad(t *testing.T) {
-	for _, name := range []string{"product-grouping", "support-requests", "health-wellness-claims"} {
+	for _, name := range []string{"product-grouping", "support-requests", "health-wellness-claims", "price-records"} {
 		d, err := domains.Load(filepath.Join("..", "..", "examples", name))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)

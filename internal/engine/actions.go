@@ -293,6 +293,9 @@ func (f *Factory) requireMatchingAcceptedDecision(c model.Case, d model.Domain, 
 }
 
 func actionMatchesDecision(content map[string]any, confirmed any, d model.Domain) bool {
+	if confirmedMap, ok := confirmed.(map[string]any); ok {
+		return actionMatchesFieldMap(content, confirmedMap)
+	}
 	want := fmt.Sprint(confirmed)
 	if want == "" || want == "<nil>" {
 		return false
@@ -317,6 +320,33 @@ func actionMatchesDecision(content map[string]any, confirmed any, d model.Domain
 		return false
 	}
 	return matched
+}
+
+func actionMatchesFieldMap(content, confirmed map[string]any) bool {
+	if content == nil || len(confirmed) == 0 {
+		return false
+	}
+	candidates := []map[string]any{content}
+	if nested, ok := content["fields"].(map[string]any); ok {
+		candidates = append(candidates, nested)
+	}
+	if nested, ok := content["answer"].(map[string]any); ok {
+		candidates = append(candidates, nested)
+	}
+	for _, candidate := range candidates {
+		matched := true
+		for key, want := range confirmed {
+			got, ok := candidate[key]
+			if !ok || !scalarEqual(got, want) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *Factory) Settle(actionID string, personOutcome *model.ReceiptOutcome) (model.Receipt, error) {
