@@ -517,4 +517,4 @@ pipeline_links:
 
 ## Add-ons
 
-Package shared checks and read-only HTTP/MCP tools in `addon.yaml` with `name`, semver `version`, and optional `checksum`. Install with `agent-factory addon install --path examples/addons/price-checks`, review, then pin `name@version` to a domain. Stdio tool commands are refused.
+Package shared checks and read-only HTTP/MCP tools in `addon.yaml` with `name`, semver `version`, and optional `checksum`. Install with `agent-factory addon install --path examples/addons/price-checks`, review, then pin `name@version` to a domain. Stdio tool commands are refused. A folder may carry `signature.ed25519`, `addon.sig`, or a cosign bundle; verification uses `AGENT_FACTORY_TRUSTED_KEYS`. `agent-factory domain test <dir>` validates the pack and scores `eval-cases.jsonl` in an ephemeral database.

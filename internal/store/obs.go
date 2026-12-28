@@ -1,0 +1,90 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/clock"
+)
+
+// CurrentSchemaVersion is the stamped schema_version. Wave C keeps version 12.
+const CurrentSchemaVersion = "12"
+
+// Ping verifies database connectivity.
+func (s *Store) Ping(ctx context.Context) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("store is closed")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return s.db.PingContext(ctx)
+}
+
+// SchemaVersion reads the stamped schema_version.
+func (s *Store) SchemaVersion() (string, error) {
+	var version string
+	err := s.reader().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&version)
+	if err == sql.ErrNoRows {
+		return "", fmt.Errorf("schema_version is missing")
+	}
+	return version, err
+}
+
+// WorkQueueStats returns ready+leased depth and the age of the oldest leased item.
+func (s *Store) WorkQueueStats(now time.Time) (depth int, leaseAge time.Duration, err error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	err = s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM work_queue WHERE status IN ('ready', 'leased')`)).Scan(&depth)
+	if err != nil {
+		return 0, 0, err
+	}
+	rows, err := s.reader().Query(s.q(`SELECT created_at FROM work_queue WHERE status = 'leased'`))
+	if err != nil {
+		return depth, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var created string
+		if scanErr := rows.Scan(&created); scanErr != nil {
+			return depth, leaseAge, scanErr
+		}
+		at, parseErr := clock.Parse(created)
+		if parseErr != nil {
+			continue
+		}
+		age := now.Sub(at)
+		if age > leaseAge {
+			leaseAge = age
+		}
+	}
+	return depth, leaseAge, rows.Err()
+}
+
+// UsageByDomainRole totals tokens grouped by domain and role.
+func (s *Store) UsageByDomainRole() ([]UsageRow, error) {
+	rows, err := s.reader().Query(`SELECT domain_id, role, COALESCE(SUM(total_tokens),0) FROM model_usage GROUP BY domain_id, role`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UsageRow
+	for rows.Next() {
+		var row UsageRow
+		if err := rows.Scan(&row.DomainID, &row.Role, &row.TotalTokens); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// UsageRow is one domain/role token total.
+type UsageRow struct {
+	DomainID    string
+	Role        string
+	TotalTokens float64
+}

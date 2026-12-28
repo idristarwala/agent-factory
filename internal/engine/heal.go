@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -309,7 +308,7 @@ func (f *Factory) fallbackProvider(d model.Domain) providers.Provider {
 }
 
 func (f *Factory) completeTurnWithFallback(c model.Case, d model.Domain, req providers.Request) (providers.Response, error) {
-	resp, err := f.completeTurnForCase(d, c.ID, req)
+	resp, err := f.completeTurnCase(c.ID, d, req)
 	if !IsModelRefusal(resp, err) {
 		return resp, err
 	}
@@ -325,7 +324,7 @@ func (f *Factory) completeTurnWithFallback(c model.Case, d model.Domain, req pro
 		"case_id": c.ID, "from": providers.ModelOf(f.ProviderFor("worker")),
 		"to": providers.ModelOf(fallback), "reason": fallbackReason(resp, err),
 	})
-	next, nextErr := fallback.Complete(context.Background(), req)
+	next, nextErr := fallback.Complete(f.callContext(c.ID), req)
 	body := map[string]any{"role": "worker", "provider": fallback.Name(), "model": providers.ModelOf(fallback), "purpose": "fallback"}
 	f.event("model_call", body)
 	return next, nextErr

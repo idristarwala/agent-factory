@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -72,7 +73,9 @@ func (f *Factory) chainedProvider(d model.Domain, primary providers.Provider) pr
 
 func (f *Factory) completeProvider(ctx context.Context, d model.Domain, caseID string, provider providers.Provider, req providers.Request) (providers.Response, error) {
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = f.callContext(caseID)
+	} else if caseID != "" {
+		ctx = obs.WithCaseID(ctx, caseID)
 	}
 	chained := f.chainedProvider(d, provider)
 	if sink := f.tokenSink(caseID); sink != nil {

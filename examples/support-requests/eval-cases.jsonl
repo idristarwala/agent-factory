@@ -1,0 +1,2 @@
+{"id":"eval-bill","item_id":"eval-bill","expected":"billing:normal","evidence":[{"name":"text","status":"present","value":"please fix my bill","source":"inbox","sensitivity":"internal"}]}
+{"id":"eval-general","item_id":"eval-general","expected":"general:normal","evidence":[{"name":"text","status":"present","value":"where is my order","source":"inbox","sensitivity":"internal"}]}

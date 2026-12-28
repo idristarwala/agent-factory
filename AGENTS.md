@@ -20,8 +20,10 @@ Architecture diagrams, request flows, the storage ER model, and state machines a
 - `internal/mcp` — stdio and Streamable HTTP MCP client (`2024-11-05` newline-delimited JSON-RPC on stdio); domain `mcp` servers are connected on load and used by the worker tool loop
 - `internal/source`, `internal/predicate`, `internal/llm` — declarative evidence connectors, shared predicate algebra, and source/authority provenance
 - `internal/eval` — baselines A–F, planted-lesson gate, synthetic generator
+- `internal/obs`, `internal/openapi`, `internal/supply`, `internal/domaintest` — slog/metrics/traces, embedded OpenAPI, signature verification, and domain-pack CI tests
 - `web/` — React operator UI
 - `pkg/target`, `pkg/source`, `pkg/factory` — public action-target and evidence-source APIs for custom binaries
+- `sdk/go`, `sdk/ts`, `sdk/python` — typed HTTP clients
 - `examples/` — starter domains
 - `docs/` — architecture, domain authoring, customizing, releasing, handover
 
@@ -70,6 +72,7 @@ go test -race ./...
 ./agent-factory eval --domain <id> --cases <file.jsonl>
 ./agent-factory load-domain examples/product-grouping
 ./agent-factory domain resolve examples/product-grouping --json
+./agent-factory domain test examples/product-grouping
 ./agent-factory --help
 python3 scripts/check_agent_docs.py
 make check
@@ -132,7 +135,7 @@ npm ci && npm run typecheck && npm run build
 - Image evidence is stored on the case and `case_images`. Propose sends OpenAI-compatible multimodal `content` with `text` and `image_url` parts when images are present, and keeps plain-string `content` otherwise. Reviewers see the same images inline with a lightbox.
 - Linked domains: declare `downstream_domains` or `pipeline_links` with `domain_id`, optional `when` (`approved` or `delivered`), `field_map`, `condition`, and `max_hop_depth`. Approving a case creates at most one downstream case per link. Cycles and hop-depth overruns are refused. `GET /api/cases/{id}/lineage` returns the end-to-end graph. Practice mode still records lineage and marks the edge `shadow: true`.
 - Add-ons: `addon.yaml` / `addon.json` packages declare `name`, semver `version`, `checksum`, declarative `checks`, and safe HTTP or MCP HTTP `tools`. Stdio commands are refused. CLI: `agent-factory addon install|list|inspect|pin|remove`. HTTP: `GET/POST /api/addons`, review/pin/remove, and `GET/POST /api/domains/{id}/addons`. Pinning `name@version` merges checks and read-only tools into that domain; unpinning detaches them. Install, review, pin, and remove require owner or policy authority.
-- Domain inheritance: `extends` composes packs. `SKILL.md` uses `append`, `prepend`, or `replace`. `GET /api/domains` and `GET /api/domains/{id}` include `extends` and `provenance`. CLI: `agent-factory domain resolve <dir> [--json]`. Remote fetch requires `AGENT_FACTORY_EXTENDS_REMOTE=1` and writes a SHA lockfile.
+- Domain inheritance: `extends` composes packs. `SKILL.md` uses `append`, `prepend`, or `replace`. `GET /api/domains` and `GET /api/domains/{id}` include `extends` and `provenance`. CLI: `agent-factory domain resolve <dir> [--json]` and `agent-factory domain test <dir>`. Remote fetch requires `AGENT_FACTORY_EXTENDS_REMOTE=1` and writes a SHA lockfile. Remote packs and third-party add-ons verify Ed25519 or Sigstore cosign signatures when a signature file is present; `AGENT_FACTORY_REQUIRE_SIGNATURES=1` refuses unsigned packages. Trusted keys come from `AGENT_FACTORY_TRUSTED_KEYS` or `AGENT_FACTORY_TRUSTED_ED25519`.
 - Capabilities: domains may declare composable `capabilities` with tools, instructions, `defer_loading`, withdrawal rules, and `compaction_survival`. Deferred tools stay hidden until `search_capabilities` or `load_capability`. Withdrawn tools emit `ToolAvailabilityDelta` and later calls are refused, including after compaction. Survival keys such as the active plan, ownership brief, and case constraints are re-injected after every compaction pass.
 - Harness: optional `harness` settings control context tokens, compaction trigger/target, tool-output spill limits, loop window, and wrap-up remaining steps. Compaction escalates through clamp/clear, summarizing checkpoints, and a hard ceiling that keeps the system prompt, evidence IDs, and survival state. Oversized tool outputs spill to `artifact` records with `read_artifact` slice paging. The loop detects tool-call loops, repairs malformed arguments, falls back on refusals when a secondary model is configured, and injects a wrap-up turn near step or token limits.
 - Durable Streams: `/api/v1/streams/events`, `/api/v1/streams/domains/{id}/events`, and `/api/v1/streams/cases/{id}` implement the ElectricSQL Durable Streams protocol (`PUT` create, `POST` append, `GET ?offset=`, `live=long-poll`, `live=sse`, `Stream-Next-Offset`, `Stream-Up-To-Date`, `Stream-Closed: true`, and idempotent `Producer-Id`/`Producer-Epoch`/`Producer-Seq`). `GET /api/v1/events/stream` is the SSE alias. The default backend is local SQLite/PostgreSQL. Set `AGENT_FACTORY_DURABLE_STREAMS_URL` for an optional remote adapter.
@@ -140,6 +143,7 @@ npm ci && npm run typecheck && npm run build
 - Operator workbench: the embedded UI is URL-routed (`/domains/:id/proposals/:propId`, `/cases/:caseId`, `/lessons/:lessonId`) with filter/search, Durable Stream offsets, and keyboard triage (`j`/`k`/`a`/`r`/`e`/`p`/`?`).
 - Explain: `GET /api/explain/{id}` reads the record.
 - `GET /api/status` and `GET /api/metrics` include token usage totals.
+- Observability: structured `log/slog` records carry `request_id`, `case_id`, and `work_id`. `GET /metrics` is OpenMetrics/Prometheus (queue depth, lease age, claim-to-proposal latency, check retry/block, provider error/429, token spend by domain/role, active lessons). OpenTelemetry spans propagate W3C `traceparent` from HTTP/webhook admission through `work_queue` into LLM, MCP, and target calls. Export is a no-op unless `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set; `OTEL_SDK_DISABLED=true` forces no-op. `GET /readyz` checks DB connectivity, schema version 12, and MCP health. `GET /api/v1/openapi.json` serves the embedded OpenAPI 3.1 document.
 - `AGENT_FACTORY_MASTER_KEY` encrypts webhook secrets and the session secret at rest. Login, webhook, and synchronous LLM routes are rate-limited. `X-Forwarded-Proto` is honored only from loopback or `AGENT_FACTORY_TRUSTED_PROXIES`.
 - `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` disables the background pool. Workers renew a 30-second lease with heartbeats while a job is running. A failed `RenewLease` cancels the job context. Transient model failures retry with backoff capped at `min(attempts, 6)` and a terminal dead-letter after repeated failures; after the domain attempt limit the case waits for a person. Reopened cases are enqueued again. `serve` shuts down on `SIGINT`/`SIGTERM`.
 - Stored timestamps use fixed-width UTC `2006-01-02T15:04:05.000000000Z`. Schema version is `12`.

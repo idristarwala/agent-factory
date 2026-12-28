@@ -127,7 +127,7 @@ func (f *Factory) inspectCold(c model.Case, d model.Domain, prop model.Proposal,
 		AnswerFields:   answerFieldDocs(d),
 	}
 	_ = req
-	resp, err := f.completeProvider(context.Background(), d, c.ID, provider, coldReq)
+	resp, err := f.completeProvider(f.callContext(c.ID), d, c.ID, provider, coldReq)
 	f.recordModelCall(d.ID, "arbiter", provider, resp)
 	if err != nil {
 		return coldVerifierResult{}, err
@@ -192,7 +192,7 @@ func (f *Factory) contestColdVerifier(c model.Case, d model.Domain, prop model.P
 	contestReq := req
 	contestReq.Purpose = "contest"
 	contestReq.Instructions = redact.Text(f.withRolePrompt(d.ID, "worker", req.Instructions+"\nThe cold verifier rejected or questioned cited claims. Contest only with fresh evidence already in the snapshot. Return JSON with keys answer, reasons, doubt, cited_evidence. Notes: "+result.Notes))
-	resp, err := f.completeProvider(context.Background(), d, c.ID, author, contestReq)
+	resp, err := f.completeProvider(f.callContext(c.ID), d, c.ID, author, contestReq)
 	f.recordModelCall(d.ID, "worker", author, resp)
 	if err != nil {
 		return prop, err
@@ -369,7 +369,7 @@ func (f *Factory) inspectProposal(c model.Case, d model.Domain, prop model.Propo
 	verifyReq.Snapshot = map[string]any{
 		"proposal": prop, "facts": factDocs(facts), "tool_traces": c.ToolTraces, "cited_evidence": prop.CitedEvidence,
 	}
-	resp, err := f.completeProvider(context.Background(), d, c.ID, provider, verifyReq)
+	resp, err := f.completeProvider(f.callContext(c.ID), d, c.ID, provider, verifyReq)
 	f.recordModelCall(d.ID, "verifier", provider, resp)
 	if err != nil {
 		return verifierResult{}, err

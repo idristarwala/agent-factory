@@ -2,6 +2,7 @@ package target
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 // HTTP is a webhook action target. Send POSTs the approved change. Optional
@@ -208,6 +211,7 @@ func (h *HTTP) ReadState() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	obs.InjectRequest(req)
 	h.authorize(req)
 	resp, err := h.client().Do(req)
 	if err != nil {
@@ -229,6 +233,16 @@ func (h *HTTP) ReadState() (map[string]any, error) {
 }
 
 func (h *HTTP) Send(key string, content, reliedOn map[string]any) SendResult {
+	return h.SendContext(context.Background(), key, content, reliedOn)
+}
+
+func (h *HTTP) SendContext(ctx context.Context, key string, content, reliedOn map[string]any) SendResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, span := obs.Start(ctx, "target.send")
+	span.Set("target.name", h.N)
+	defer span.End()
 	h.mu.Lock()
 	if prev, ok := h.applied[key]; ok {
 		h.mu.Unlock()
@@ -237,11 +251,12 @@ func (h *HTTP) Send(key string, content, reliedOn map[string]any) SendResult {
 	h.mu.Unlock()
 
 	body, _ := json.Marshal(map[string]any{"key": key, "content": content, "relied_on": reliedOn})
-	req, err := http.NewRequest(http.MethodPost, h.URL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.URL, bytes.NewReader(body))
 	if err != nil {
 		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
 	}
 	req.Header.Set("Content-Type", "application/json")
+	obs.InjectRequest(req)
 	h.authorize(req)
 	resp, err := h.client().Do(req)
 	if err != nil {

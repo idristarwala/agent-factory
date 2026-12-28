@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -134,6 +135,10 @@ func (f *Factory) FireDueSchedules() ([]model.TriggerRun, error) {
 }
 
 func (f *Factory) IngestWebhook(domainID, triggerID, signature, timestamp, idempotencyKey string, body []byte) (model.TriggerRun, error) {
+	return f.IngestWebhookContext(context.Background(), domainID, triggerID, signature, timestamp, idempotencyKey, body)
+}
+
+func (f *Factory) IngestWebhookContext(ctx context.Context, domainID, triggerID, signature, timestamp, idempotencyKey string, body []byte) (model.TriggerRun, error) {
 	tr, err := f.Store.GetTrigger(triggerID)
 	if err != nil {
 		return model.TriggerRun{}, err
@@ -167,10 +172,14 @@ func (f *Factory) IngestWebhook(domainID, triggerID, signature, timestamp, idemp
 		sum := sha256.Sum256(append([]byte(timestamp+"."), body...))
 		idempotencyKey = hex.EncodeToString(sum[:])
 	}
-	return f.fireTrigger(*tr, idempotencyKey, payload, string(body))
+	return f.fireTriggerContext(ctx, *tr, idempotencyKey, payload, string(body))
 }
 
 func (f *Factory) fireTrigger(tr model.InboundTrigger, idempotencyKey string, payload map[string]any, raw string) (model.TriggerRun, error) {
+	return f.fireTriggerContext(context.Background(), tr, idempotencyKey, payload, raw)
+}
+
+func (f *Factory) fireTriggerContext(ctx context.Context, tr model.InboundTrigger, idempotencyKey string, payload map[string]any, raw string) (model.TriggerRun, error) {
 	if idempotencyKey == "" {
 		idempotencyKey = scheduleWindowKey(tr.ID, f.Clock.Now(), tr.IntervalSeconds, tr.Cron)
 	}
@@ -199,7 +208,7 @@ func (f *Factory) fireTrigger(tr model.InboundTrigger, idempotencyKey string, pa
 	auto := true
 	c, err := f.AdmitCase(AdmitOptions{
 		DomainID: tr.DomainID, ItemID: itemID, AutoAdvance: &auto, Input: input,
-		Metadata: map[string]any{"trigger_id": tr.ID, "idempotency_key": idempotencyKey},
+		Metadata: StampTrace(ctx, map[string]any{"trigger_id": tr.ID, "idempotency_key": idempotencyKey}),
 	})
 	if err != nil {
 		stored.Status = "failed"

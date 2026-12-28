@@ -621,15 +621,19 @@ func evidenceIDsFromFacts(facts []model.Evidence) []string {
 }
 
 func (f *Factory) completeTurn(d model.Domain, req providers.Request) (providers.Response, error) {
-	return f.completeTurnForCase(d, "", req)
+	return f.completeTurnCase("", d, req)
 }
 
 func (f *Factory) completeTurnForCase(d model.Domain, caseID string, req providers.Request) (providers.Response, error) {
+	return f.completeTurnCase(caseID, d, req)
+}
+
+func (f *Factory) completeTurnCase(caseID string, d model.Domain, req providers.Request) (providers.Response, error) {
 	worker := f.ProviderFor("worker")
 	if req.MaxTokens <= 0 {
 		req.MaxTokens = f.completionTokenBudget(d, providers.Usage{})
 	}
-	resp, err := f.completeProvider(context.Background(), d, caseID, worker, req)
+	resp, err := f.completeProvider(f.callContext(caseID), d, caseID, worker, req)
 	body := map[string]any{"role": "worker", "provider": worker.Name(), "model": providers.ModelOf(worker), "purpose": "turn"}
 	if usage := usageFields(resp.Usage); usage != nil {
 		for k, v := range usage {
@@ -866,7 +870,7 @@ func (f *Factory) proposeWithTools(c model.Case, d model.Domain, req providers.R
 		return providers.Response{}, err
 	}
 	if len(tools) == 0 {
-		return f.completeForCase(d, c.ID, req, facts, lessons)
+		return f.completeCase(c.ID, d, req, facts, lessons)
 	}
 	seed := ""
 	if len(c.Messages) == 0 {

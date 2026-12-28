@@ -21,6 +21,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/eval"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/quickstart"
 	"github.com/idristarwala/agent-factory/internal/webui"
@@ -42,6 +43,8 @@ var (
 )
 
 func main() {
+	obs.Setup(os.Stderr)
+	obs.ConfigureFromEnv()
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
@@ -121,6 +124,7 @@ commands:
   lessons              list stored lessons
   load-domain <dir>    load and validate a declarative domain folder
   domain resolve <dir> print the effective merged domain pack [--json]
+  domain test <dir>    validate a domain pack and score eval-cases in an ephemeral DB
   answer-question <id> answer an asked clarification and resume lesson capture
   issue-token          issue or rotate an API token for a stored actor
   decide               decide a proposal [--field-decisions JSON]

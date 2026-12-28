@@ -20,6 +20,7 @@ import (
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 
 	"github.com/idristarwala/agent-factory/internal/egress"
+	"github.com/idristarwala/agent-factory/internal/supply"
 )
 
 var (
@@ -217,6 +218,9 @@ func (st *resolveState) resolveGit(fromDir, ref string, depth int) (*mergedPack,
 	}
 	if result.Digest != "" && !strings.EqualFold(result.Digest, digest) {
 		return nil, fmt.Errorf("git extends %s digest mismatch", ref)
+	}
+	if err := supply.VerifyDir(packDir, digest); err != nil {
+		return nil, fmt.Errorf("git extends %s: %w", ref, err)
 	}
 	if entry != nil {
 		if !strings.EqualFold(entry.Commit, result.Commit) {

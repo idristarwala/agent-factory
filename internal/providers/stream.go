@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 // TokenHandler receives one streamed token or text delta.
@@ -49,6 +51,10 @@ func (c *configErrorProvider) Stream(ctx context.Context, req Request, onToken T
 }
 
 func (p *httpProvider) Stream(ctx context.Context, req Request, onToken TokenHandler) (Response, error) {
+	ctx, span := obs.Start(ctx, "llm.stream")
+	span.Set("llm.provider", p.kind)
+	span.Set("llm.model", p.model)
+	defer span.End()
 	if req.Purpose == "" || req.Purpose == "propose" {
 		AttachProposalSchema(&req)
 	}
@@ -82,6 +88,7 @@ func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt strin
 	for k, v := range headers {
 		httpReq.Header.Set(k, v)
 	}
+	obs.InjectRequest(httpReq)
 	httpReq.Header.Set("Accept", "text/event-stream")
 	resp, err := p.client.Do(httpReq)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/egress"
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 const DefaultCallTimeout = 15 * time.Second
@@ -207,6 +208,22 @@ func (c *Client) failPendingLocked(err error) {
 	}
 }
 
+// Ping checks that the MCP server still answers.
+func (c *Client) Ping(ctx context.Context) error {
+	if c == nil {
+		return fmt.Errorf("mcp client is missing")
+	}
+	_, err := c.Call(ctx, "ping", map[string]any{})
+	if err == nil {
+		return nil
+	}
+	_, listErr := c.ListTools(ctx)
+	if listErr == nil {
+		return nil
+	}
+	return err
+}
+
 func (c *Client) ListTools(ctx context.Context) ([]Tool, error) {
 	raw, err := c.Call(ctx, "tools/list", map[string]any{})
 	if err != nil {
@@ -264,6 +281,9 @@ func (c *Client) Call(ctx context.Context, method string, params map[string]any)
 	id := c.next
 	c.mu.Unlock()
 	req := map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}
+	ctx, span := obs.Start(ctx, "mcp."+method)
+	span.Set("mcp.method", method)
+	defer span.End()
 	if c.Transport == "http" || c.Transport == "streamable-http" {
 		return c.callHTTP(ctx, req)
 	}
@@ -447,6 +467,7 @@ func (c *Client) callHTTP(ctx context.Context, req map[string]any) (any, error) 
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json, text/event-stream")
+	obs.InjectRequest(httpReq)
 	c.mu.Lock()
 	sessionID := c.sessionID
 	c.mu.Unlock()
