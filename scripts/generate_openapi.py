@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Generate the embedded OpenAPI 3.1 document from the registered HTTP route catalog."""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+ROUTES_GO = (ROOT / "internal" / "api" / "routes.go").read_text(encoding="utf-8")
+OUT = ROOT / "internal" / "openapi" / "openapi.json"
+
+ROUTE_RE = re.compile(r'\{"(GET|POST|PUT|DELETE|HEAD)", "([^"]+)"\}')
+
+PUBLIC = {
+    ("GET", "/healthz"),
+    ("GET", "/readyz"),
+    ("GET", "/api/openapi.json"),
+    ("GET", "/api/v1/openapi.json"),
+    ("POST", "/api/auth/login"),
+    ("GET", "/api/auth/oidc"),
+    ("GET", "/api/auth/oidc/login"),
+    ("GET", "/api/auth/oidc/callback"),
+    ("POST", "/api/domains/{id}/triggers/webhook/{trigger_id}"),
+}
+
+SUMMARIES = {
+    ("GET", "/healthz"): "Liveness",
+    ("GET", "/readyz"): "Deep readiness: database, schema version, MCP",
+    ("GET", "/metrics"): "OpenMetrics/Prometheus scrape",
+    ("GET", "/api/openapi.json"): "OpenAPI 3.1 document",
+    ("GET", "/api/v1/openapi.json"): "OpenAPI 3.1 document",
+    ("POST", "/api/auth/login"): "Exchange an API token for a session cookie",
+    ("POST", "/api/auth/logout"): "End the session",
+    ("GET", "/api/auth/me"): "Authenticated principal",
+    ("GET", "/api/auth/oidc"): "Public OIDC SSO configuration without secrets",
+    ("GET", "/api/auth/oidc/login"): "Start the OIDC authorization-code login",
+    ("GET", "/api/auth/oidc/callback"): "Finish OIDC login and set the session cookie",
+    ("POST", "/api/cases/{id}/turns"): "Append a user turn and run the tool loop; stream=1 returns SSE tokens",
+}
+
+
+def operation_id(method: str, path: str) -> str:
+    cleaned = path.strip("/").replace("/", "_").replace("{", "").replace("}", "").replace("-", "_")
+    return f"{method.lower()}_{cleaned or 'root'}"
+
+
+def path_params(path: str) -> list[dict]:
+    params = []
+    for name in re.findall(r"\{([^}]+)\}", path):
+        params.append({"name": name, "in": "path", "required": True, "schema": {"type": "string"}})
+    return params
+
+
+def request_schema(method: str, path: str) -> dict | None:
+    if method not in {"POST", "PUT"}:
+        return None
+    if path == "/api/auth/login":
+        return {"$ref": "#/components/schemas/LoginRequest"}
+    if path == "/api/domains/load":
+        return {"$ref": "#/components/schemas/LoadDomainRequest"}
+    if path in {"/api/cases", "/api/admit"}:
+        return {"$ref": "#/components/schemas/AdmitRequest"}
+    if path == "/api/decide":
+        return {"$ref": "#/components/schemas/DecideRequest"}
+    if path == "/api/tokens" and method == "POST":
+        return {"$ref": "#/components/schemas/IssueTokenRequest"}
+    if path == "/api/actors" and method == "POST":
+        return {"$ref": "#/components/schemas/Person"}
+    if path == "/api/standing-permissions" and method == "POST":
+        return {"$ref": "#/components/schemas/GrantStandingRequest"}
+    return {"type": "object"}
+
+
+def main() -> None:
+    routes = ROUTE_RE.findall(ROUTES_GO)
+    if len(routes) < 90:
+        raise SystemExit(f"expected ~90 routes, found {len(routes)}")
+    paths: dict[str, dict] = {}
+    for method, path in routes:
+        item = paths.setdefault(path, {})
+        op: dict = {
+            "operationId": operation_id(method, path),
+            "summary": SUMMARIES.get((method, path), f"{method} {path}"),
+            "responses": {
+                "200": {"description": "Success"},
+                "401": {"description": "Unauthenticated"},
+            },
+        }
+        params = path_params(path)
+        if params:
+            op["parameters"] = params
+        schema = request_schema(method, path)
+        if schema is not None:
+            op["requestBody"] = {"required": method != "PUT", "content": {"application/json": {"schema": schema}}}
+        if (method, path) in PUBLIC:
+            op["security"] = []
+        if path.endswith("/turns"):
+            op["parameters"] = params + [
+                {"name": "stream", "in": "query", "schema": {"type": "string"}},
+            ]
+        item[method.lower()] = op
+
+    doc = {
+        "openapi": "3.1.0",
+        "info": {
+            "title": "Agent Factory API",
+            "version": "1.1.0",
+            "description": "HTTP API for Agent Factory. Every /api route is also available under /api/v1. Authenticate with a bearer token or session cookie except for the public health, OpenAPI, login, OIDC, and webhook routes.",
+        },
+        "servers": [{"url": "/"}],
+        "paths": paths,
+        "components": {
+            "securitySchemes": {
+                "bearerAuth": {"type": "http", "scheme": "bearer"},
+                "cookieAuth": {"type": "apiKey", "in": "cookie", "name": "agent_factory_session"},
+            },
+            "parameters": {
+                "Id": {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}},
+                "Limit": {"name": "limit", "in": "query", "schema": {"type": "integer"}},
+                "Offset": {"name": "offset", "in": "query", "schema": {"type": "integer"}},
+            },
+            "schemas": {
+                "LoginRequest": {"type": "object", "required": ["token"], "properties": {"token": {"type": "string"}}},
+                "LoadDomainRequest": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "domain": {"type": "object"},
+                        "people": {"type": "array", "items": {"$ref": "#/components/schemas/Person"}},
+                    },
+                },
+                "Person": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "authorities": {"type": "array", "items": {"type": "string"}},
+                        "email": {"type": "string"},
+                    },
+                },
+                "AdmitRequest": {
+                    "type": "object",
+                    "required": ["domain_id", "item_id"],
+                    "properties": {
+                        "domain_id": {"type": "string"},
+                        "item_id": {"type": "string"},
+                        "auto_advance": {"type": "boolean"},
+                        "input": {"type": "object"},
+                        "metadata": {"type": "object"},
+                        "evidence": {"type": "array", "items": {"$ref": "#/components/schemas/Evidence"}},
+                    },
+                },
+                "Evidence": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "status": {"type": "string", "enum": ["present", "absent", "unknown", "failed"]},
+                        "value": {},
+                        "source": {"type": "string"},
+                    },
+                },
+                "DecideRequest": {
+                    "type": "object",
+                    "required": ["proposal_id", "verdict"],
+                    "properties": {
+                        "proposal_id": {"type": "string"},
+                        "verdict": {"type": "string", "enum": ["accept", "reject"]},
+                        "pin": {"type": "boolean"},
+                    },
+                },
+                "IssueTokenRequest": {
+                    "type": "object",
+                    "properties": {
+                        "actor_id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "scopes": {"type": "array", "items": {"type": "string"}},
+                        "expires_at": {"type": "string"},
+                    },
+                },
+                "GrantStandingRequest": {
+                    "type": "object",
+                    "properties": {
+                        "domain_id": {"type": "string"},
+                        "case_kind": {"type": "string"},
+                        "action": {"type": "string"},
+                        "max_amount": {"type": "number"},
+                        "ends_at": {"type": "string"},
+                        "error_limit": {"type": "number"},
+                    },
+                },
+                "APIToken": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "actor_id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "scopes": {"type": "array", "items": {"type": "string"}},
+                        "token": {"type": "string"},
+                    },
+                },
+                "Error": {"type": "object", "properties": {"error": {"type": "string"}}},
+            },
+        },
+        "security": [{"bearerAuth": []}, {"cookieAuth": []}],
+    }
+    OUT.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    print(f"wrote {OUT} with {len(paths)} paths and {len(routes)} operations")
+
+
+if __name__ == "__main__":
+    main()

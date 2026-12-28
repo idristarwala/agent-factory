@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/auth"
+	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
@@ -237,6 +238,24 @@ func (s *Server) overrideByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"override": row, "result": result})
+}
+
+func (s *Server) oidcStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethod(w, "GET /api/auth/oidc")
+		return
+	}
+	cfg := engine.LoadOIDCConfig()
+	writeJSON(w, 200, map[string]any{
+		"enabled":          cfg.Enabled(),
+		"issuer":           cfg.Issuer,
+		"client_id_set":    cfg.ClientID != "",
+		"redirect_url":     cfg.RedirectURL,
+		"authority_claim":  cfg.AuthorityClaim,
+		"authority_mapped": len(cfg.AuthorityMap) > 0,
+		"login_path":       "/api/auth/oidc/login",
+		"callback_path":    "/api/auth/oidc/callback",
+	})
 }
 
 func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) {

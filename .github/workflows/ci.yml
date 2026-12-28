@@ -125,6 +125,23 @@ jobs:
       - run: go test ./sdk/go
       - run: cd sdk/ts && npm install && npm run typecheck && npm run build && npm test
       - run: PYTHONPATH=sdk/python python3 -m unittest discover -s sdk/python/tests
+      - name: live SDK integration
+        env:
+          AGENT_FACTORY_BOOTSTRAP_TOKEN: sdk-live-token
+        run: |
+          CGO_ENABLED=0 go build -o /tmp/agent-factory ./cmd/agent-factory
+          /tmp/agent-factory serve --addr 127.0.0.1:18765 --no-workers &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18765/healthz; then
+              break
+            fi
+            sleep 1
+          done
+          export AGENT_FACTORY_LIVE_URL=http://127.0.0.1:18765
+          export AGENT_FACTORY_LIVE_TOKEN=sdk-live-token
+          cd sdk/ts && npm test
+          cd ../..
+          PYTHONPATH=sdk/python python3 -m unittest discover -s sdk/python/tests
 
   windows:
     name: windows

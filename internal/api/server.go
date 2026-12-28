@@ -59,6 +59,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("POST /api/auth/logout", s.logout)
 	mux.HandleFunc("GET /api/auth/me", s.me)
+	mux.HandleFunc("GET /api/auth/oidc", s.oidcStatus)
 	mux.HandleFunc("GET /api/auth/oidc/login", s.oidcLogin)
 	mux.HandleFunc("GET /api/auth/oidc/callback", s.oidcCallback)
 	mux.HandleFunc("GET /api/actors", s.actors)
@@ -300,7 +301,7 @@ func sessionID(r *http.Request) string {
 }
 
 func publicPath(path string) bool {
-	return path == "/healthz" || path == "/readyz" || path == "/api/openapi.json" || path == "/api/auth/login" || path == "/api/auth/oidc/login" || path == "/api/auth/oidc/callback" || webhookPath(path)
+	return path == "/healthz" || path == "/readyz" || path == "/api/openapi.json" || path == "/api/auth/login" || path == "/api/auth/oidc" || path == "/api/auth/oidc/login" || path == "/api/auth/oidc/callback" || webhookPath(path)
 }
 
 func isStateChanging(method string) bool {

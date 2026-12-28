@@ -2,201 +2,4330 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Factory API",
-    "version": "1.0.0",
-    "description": "HTTP API for Agent Factory. Every /api route is also available under /api/v1. Authenticate with a bearer token or session cookie except for the public health, metrics, OpenAPI, login, and webhook routes."
+    "version": "1.1.0",
+    "description": "HTTP API for Agent Factory. Every /api route is also available under /api/v1. Authenticate with a bearer token or session cookie except for the public health, OpenAPI, login, OIDC, and webhook routes."
   },
-  "servers": [{ "url": "/" }],
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
   "paths": {
     "/healthz": {
-      "get": { "operationId": "healthz", "summary": "Liveness", "security": [], "responses": { "200": { "description": "Process is alive" } } }
+      "get": {
+        "operationId": "get_healthz",
+        "summary": "Liveness",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "security": []
+      }
     },
     "/readyz": {
-      "get": { "operationId": "readyz", "summary": "Deep readiness: database, schema version, MCP", "security": [], "responses": { "200": { "description": "Ready" }, "503": { "description": "Not ready" } } }
+      "get": {
+        "operationId": "get_readyz",
+        "summary": "Deep readiness: database, schema version, MCP",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "security": []
+      }
     },
     "/metrics": {
-      "get": { "operationId": "prometheusMetrics", "summary": "OpenMetrics/Prometheus scrape", "security": [], "responses": { "200": { "description": "Prometheus text exposition" } } }
+      "get": {
+        "operationId": "get_metrics",
+        "summary": "OpenMetrics/Prometheus scrape",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "operationId": "get_api_openapi.json",
+        "summary": "OpenAPI 3.1 document",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "security": []
+      }
     },
     "/api/v1/openapi.json": {
-      "get": { "operationId": "openapi", "summary": "OpenAPI 3.1 document", "security": [], "responses": { "200": { "description": "OpenAPI document" } } }
+      "get": {
+        "operationId": "get_api_v1_openapi.json",
+        "summary": "OpenAPI 3.1 document",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "security": []
+      }
     },
     "/api/auth/login": {
       "post": {
-        "operationId": "login",
+        "operationId": "post_api_auth_login",
         "summary": "Exchange an API token for a session cookie",
-        "security": [],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginRequest" } } } },
-        "responses": { "200": { "description": "Authenticated principal" }, "401": { "description": "Unauthenticated" } }
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "operationId": "post_api_auth_logout",
+        "summary": "End the session",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
       }
     },
     "/api/auth/me": {
-      "get": { "operationId": "me", "summary": "Authenticated principal", "responses": { "200": { "description": "Principal" }, "401": { "description": "Unauthenticated" } } }
+      "get": {
+        "operationId": "get_api_auth_me",
+        "summary": "Authenticated principal",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
     },
-    "/api/auth/logout": {
-      "post": { "operationId": "logout", "summary": "End the session", "responses": { "200": { "description": "Logged out" } } }
+    "/api/auth/oidc": {
+      "get": {
+        "operationId": "get_api_auth_oidc",
+        "summary": "Public OIDC SSO configuration without secrets",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/auth/oidc/login": {
+      "get": {
+        "operationId": "get_api_auth_oidc_login",
+        "summary": "Start the OIDC authorization-code login",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/auth/oidc/callback": {
+      "get": {
+        "operationId": "get_api_auth_oidc_callback",
+        "summary": "Finish OIDC login and set the session cookie",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/actors": {
+      "get": {
+        "operationId": "get_api_actors",
+        "summary": "GET /api/actors",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_actors",
+        "summary": "POST /api/actors",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Person"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/actors/{id}": {
+      "get": {
+        "operationId": "get_api_actors_id",
+        "summary": "GET /api/actors/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/tokens": {
+      "get": {
+        "operationId": "get_api_tokens",
+        "summary": "GET /api/tokens",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_tokens",
+        "summary": "POST /api/tokens",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueTokenRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tokens/{id}": {
+      "delete": {
+        "operationId": "delete_api_tokens_id",
+        "summary": "DELETE /api/tokens/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_api_tokens_id",
+        "summary": "POST /api/tokens/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions": {
+      "get": {
+        "operationId": "get_api_sessions",
+        "summary": "GET /api/sessions",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/sessions/{id}": {
+      "delete": {
+        "operationId": "delete_api_sessions_id",
+        "summary": "DELETE /api/sessions/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_api_sessions_id",
+        "summary": "POST /api/sessions/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/standing-permissions": {
+      "get": {
+        "operationId": "get_api_standing_permissions",
+        "summary": "GET /api/standing-permissions",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_standing_permissions",
+        "summary": "POST /api/standing-permissions",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantStandingRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/standing-permissions/{id}": {
+      "get": {
+        "operationId": "get_api_standing_permissions_id",
+        "summary": "GET /api/standing-permissions/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/standing-permissions/{id}/withdraw": {
+      "post": {
+        "operationId": "post_api_standing_permissions_id_withdraw",
+        "summary": "POST /api/standing-permissions/{id}/withdraw",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/standing-permissions/{id}/extend": {
+      "post": {
+        "operationId": "post_api_standing_permissions_id_extend",
+        "summary": "POST /api/standing-permissions/{id}/extend",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/standing-permissions/{id}/budget": {
+      "get": {
+        "operationId": "get_api_standing_permissions_id_budget",
+        "summary": "GET /api/standing-permissions/{id}/budget",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/review/queue": {
+      "get": {
+        "operationId": "get_api_review_queue",
+        "summary": "GET /api/review/queue",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/review/calibration": {
+      "get": {
+        "operationId": "get_api_review_calibration",
+        "summary": "GET /api/review/calibration",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/review/tick": {
+      "post": {
+        "operationId": "post_api_review_tick",
+        "summary": "POST /api/review/tick",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/overrides": {
+      "get": {
+        "operationId": "get_api_overrides",
+        "summary": "GET /api/overrides",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/overrides/{id}/cosign": {
+      "post": {
+        "operationId": "post_api_overrides_id_cosign",
+        "summary": "POST /api/overrides/{id}/cosign",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
     },
     "/api/status": {
-      "get": { "operationId": "status", "summary": "Case counts, provider, token usage", "responses": { "200": { "description": "Status" } } }
+      "get": {
+        "operationId": "get_api_status",
+        "summary": "GET /api/status",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
     },
     "/api/metrics": {
-      "get": { "operationId": "jsonMetrics", "summary": "JSON metrics alias of /api/status", "responses": { "200": { "description": "Status payload" } } }
-    },
-    "/api/domains": {
-      "get": { "operationId": "listDomains", "summary": "List loaded domains", "responses": { "200": { "description": "Domains" } } }
-    },
-    "/api/domains/load": {
-      "post": {
-        "operationId": "loadDomain",
-        "summary": "Load a domain folder or inline definition",
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoadDomainRequest" } } } },
-        "responses": { "200": { "description": "Loaded domain" } }
+      "get": {
+        "operationId": "get_api_metrics",
+        "summary": "GET /api/metrics",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
       }
     },
     "/api/cases": {
-      "get": { "operationId": "listCases", "summary": "List cases", "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Offset" }], "responses": { "200": { "description": "Cases" } } },
+      "get": {
+        "operationId": "get_api_cases",
+        "summary": "GET /api/cases",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
       "post": {
-        "operationId": "admitCase",
-        "summary": "Open a case",
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdmitRequest" } } } },
-        "responses": { "200": { "description": "Case" } }
-      }
-    },
-    "/api/admit": {
-      "post": {
-        "operationId": "admit",
-        "summary": "Open a case",
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdmitRequest" } } } },
-        "responses": { "200": { "description": "Case" } }
+        "operationId": "post_api_cases",
+        "summary": "POST /api/cases",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdmitRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/cases/{id}": {
       "get": {
-        "operationId": "getCase",
-        "summary": "Get one case",
-        "parameters": [{ "$ref": "#/components/parameters/Id" }],
-        "responses": { "200": { "description": "Case" } }
+        "operationId": "get_api_cases_id",
+        "summary": "GET /api/cases/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/cases/{id}/lineage": {
+      "get": {
+        "operationId": "get_api_cases_id_lineage",
+        "summary": "GET /api/cases/{id}/lineage",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/cases/{id}/board": {
+      "get": {
+        "operationId": "get_api_cases_id_board",
+        "summary": "GET /api/cases/{id}/board",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_api_cases_id_board",
+        "summary": "POST /api/cases/{id}/board",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cases/{id}/board/stream": {
+      "get": {
+        "operationId": "get_api_cases_id_board_stream",
+        "summary": "GET /api/cases/{id}/board/stream",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/cases/{id}/roster": {
+      "get": {
+        "operationId": "get_api_cases_id_roster",
+        "summary": "GET /api/cases/{id}/roster",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/cases/{id}/trajectory": {
+      "get": {
+        "operationId": "get_api_cases_id_trajectory",
+        "summary": "GET /api/cases/{id}/trajectory",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/cases/{id}/claim": {
+      "post": {
+        "operationId": "post_api_cases_id_claim",
+        "summary": "POST /api/cases/{id}/claim",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cases/{id}/claim/renew": {
+      "post": {
+        "operationId": "post_api_cases_id_claim_renew",
+        "summary": "POST /api/cases/{id}/claim/renew",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cases/{id}/claim/release": {
+      "post": {
+        "operationId": "post_api_cases_id_claim_release",
+        "summary": "POST /api/cases/{id}/claim/release",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
       }
     },
     "/api/cases/{id}/turns": {
       "post": {
-        "operationId": "appendTurn",
-        "summary": "Append a user turn and run the tool loop",
-        "parameters": [{ "$ref": "#/components/parameters/Id" }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "message": { "type": "string" }, "content": { "type": "string" } } } } } },
-        "responses": { "200": { "description": "Turn result" } }
+        "operationId": "post_api_cases_id_turns",
+        "summary": "Append a user turn and run the tool loop; stream=1 returns SSE tokens",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stream",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/questions": {
+      "get": {
+        "operationId": "get_api_questions",
+        "summary": "GET /api/questions",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/questions/{id}/answer": {
+      "post": {
+        "operationId": "post_api_questions_id_answer",
+        "summary": "POST /api/questions/{id}/answer",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
       }
     },
     "/api/proposals": {
-      "get": { "operationId": "listProposals", "summary": "List proposals", "parameters": [{ "name": "status", "in": "query", "schema": { "type": "string" } }], "responses": { "200": { "description": "Proposals" } } }
-    },
-    "/api/propose": {
-      "post": { "operationId": "propose", "summary": "Propose an answer", "responses": { "200": { "description": "Proposal" } } }
-    },
-    "/api/check": {
-      "post": { "operationId": "check", "summary": "Run exact checks", "responses": { "200": { "description": "Check results" } } }
-    },
-    "/api/decide": {
-      "post": {
-        "operationId": "decide",
-        "summary": "Accept or reject a proposal",
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DecideRequest" } } } },
-        "responses": { "200": { "description": "Decision" } }
+      "get": {
+        "operationId": "get_api_proposals",
+        "summary": "GET /api/proposals",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
       }
     },
     "/api/lessons": {
-      "get": { "operationId": "listLessons", "summary": "List lessons", "responses": { "200": { "description": "Lessons" } } }
+      "get": {
+        "operationId": "get_api_lessons",
+        "summary": "GET /api/lessons",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
     },
-    "/api/lessons/activate": {
-      "post": { "operationId": "activateLesson", "summary": "Activate a lesson after replay assessment", "responses": { "200": { "description": "Lesson" }, "409": { "description": "Assessment missing or stale" } } }
+    "/api/actions": {
+      "get": {
+        "operationId": "get_api_actions",
+        "summary": "GET /api/actions",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
     },
-    "/api/observe": {
-      "post": { "operationId": "observe", "summary": "Record evidence observations", "responses": { "200": { "description": "Snapshot" } } }
+    "/api/actions/{id}": {
+      "get": {
+        "operationId": "get_api_actions_id",
+        "summary": "GET /api/actions/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
     },
-    "/api/preview": {
-      "post": { "operationId": "preview", "summary": "Preview an outside action", "responses": { "200": { "description": "Preview" } } }
+    "/api/actions/{id}/verify": {
+      "post": {
+        "operationId": "post_api_actions_id_verify",
+        "summary": "POST /api/actions/{id}/verify",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
     },
-    "/api/authorize": {
-      "post": { "operationId": "authorize", "summary": "Authorize an outside action", "responses": { "200": { "description": "Authorization" } } }
+    "/api/actions/{id}/undo": {
+      "post": {
+        "operationId": "post_api_actions_id_undo",
+        "summary": "POST /api/actions/{id}/undo",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
     },
-    "/api/execute": {
-      "post": { "operationId": "execute", "summary": "Execute an authorized action", "responses": { "200": { "description": "Receipt" } } }
+    "/api/deliveries": {
+      "get": {
+        "operationId": "get_api_deliveries",
+        "summary": "GET /api/deliveries",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
     },
-    "/api/settle": {
-      "post": { "operationId": "settle", "summary": "Settle an unknown receipt", "responses": { "200": { "description": "Receipt" } } }
+    "/api/deliveries/{id}": {
+      "get": {
+        "operationId": "get_api_deliveries_id",
+        "summary": "GET /api/deliveries/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
     },
-    "/api/addons": {
-      "get": { "operationId": "listAddons", "summary": "List installed add-ons", "responses": { "200": { "description": "Add-ons" } } },
-      "post": { "operationId": "installAddon", "summary": "Install a signed or local add-on", "responses": { "200": { "description": "Installed add-on" } } }
+    "/api/deliveries/{id}/verify": {
+      "post": {
+        "operationId": "post_api_deliveries_id_verify",
+        "summary": "POST /api/deliveries/{id}/verify",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/deliveries/{id}/undo": {
+      "post": {
+        "operationId": "post_api_deliveries_id_undo",
+        "summary": "POST /api/deliveries/{id}/undo",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations": {
+      "get": {
+        "operationId": "get_api_evaluations",
+        "summary": "GET /api/evaluations",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_evaluations",
+        "summary": "POST /api/evaluations",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/trigger-runs": {
+      "get": {
+        "operationId": "get_api_trigger_runs",
+        "summary": "GET /api/trigger-runs",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/explain/{id}": {
+      "get": {
+        "operationId": "get_api_explain_id",
+        "summary": "GET /api/explain/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/define": {
+      "post": {
+        "operationId": "post_api_define",
+        "summary": "POST /api/define",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/load": {
+      "post": {
+        "operationId": "post_api_domains_load",
+        "summary": "POST /api/domains/load",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoadDomainRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains": {
+      "get": {
+        "operationId": "get_api_domains",
+        "summary": "GET /api/domains",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/domains/{id}": {
+      "get": {
+        "operationId": "get_api_domains_id",
+        "summary": "GET /api/domains/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/domains/{id}/mode": {
+      "post": {
+        "operationId": "post_api_domains_id_mode",
+        "summary": "POST /api/domains/{id}/mode",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/{id}/pins": {
+      "get": {
+        "operationId": "get_api_domains_id_pins",
+        "summary": "GET /api/domains/{id}/pins",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_api_domains_id_pins",
+        "summary": "POST /api/domains/{id}/pins",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/{id}/pins/{pin}": {
+      "delete": {
+        "operationId": "delete_api_domains_id_pins_pin",
+        "summary": "DELETE /api/domains/{id}/pins/{pin}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pin",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/domains/{id}/pipelines": {
+      "get": {
+        "operationId": "get_api_domains_id_pipelines",
+        "summary": "GET /api/domains/{id}/pipelines",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_api_domains_id_pipelines",
+        "summary": "POST /api/domains/{id}/pipelines",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/{id}/addons": {
+      "get": {
+        "operationId": "get_api_domains_id_addons",
+        "summary": "GET /api/domains/{id}/addons",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_api_domains_id_addons",
+        "summary": "POST /api/domains/{id}/addons",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/{id}/evaluate": {
+      "post": {
+        "operationId": "post_api_domains_id_evaluate",
+        "summary": "POST /api/domains/{id}/evaluate",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/{id}/evaluations": {
+      "get": {
+        "operationId": "get_api_domains_id_evaluations",
+        "summary": "GET /api/domains/{id}/evaluations",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/domains/{id}/decision-memory": {
+      "get": {
+        "operationId": "get_api_domains_id_decision_memory",
+        "summary": "GET /api/domains/{id}/decision-memory",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_api_domains_id_decision_memory",
+        "summary": "POST /api/domains/{id}/decision-memory",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/{id}/memory": {
+      "get": {
+        "operationId": "get_api_domains_id_memory",
+        "summary": "GET /api/domains/{id}/memory",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_api_domains_id_memory",
+        "summary": "POST /api/domains/{id}/memory",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/{id}/memory-curator": {
+      "post": {
+        "operationId": "post_api_domains_id_memory_curator",
+        "summary": "POST /api/domains/{id}/memory-curator",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/{id}/triggers": {
+      "get": {
+        "operationId": "get_api_domains_id_triggers",
+        "summary": "GET /api/domains/{id}/triggers",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_api_domains_id_triggers",
+        "summary": "POST /api/domains/{id}/triggers",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/{id}/triggers/runs": {
+      "get": {
+        "operationId": "get_api_domains_id_triggers_runs",
+        "summary": "GET /api/domains/{id}/triggers/runs",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
     },
     "/api/domains/{id}/triggers/webhook/{trigger_id}": {
       "post": {
-        "operationId": "ingestWebhook",
-        "summary": "Signed webhook ingestion",
-        "security": [],
-        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "name": "trigger_id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "Trigger run" } }
+        "operationId": "post_api_domains_id_triggers_webhook_trigger_id",
+        "summary": "POST /api/domains/{id}/triggers/webhook/{trigger_id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "trigger_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/domains/{id}/diagnose": {
+      "post": {
+        "operationId": "post_api_domains_id_diagnose",
+        "summary": "POST /api/domains/{id}/diagnose",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/{id}/drift": {
+      "get": {
+        "operationId": "get_api_domains_id_drift",
+        "summary": "GET /api/domains/{id}/drift",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/shadow": {
+      "get": {
+        "operationId": "get_api_shadow",
+        "summary": "GET /api/shadow",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_shadow",
+        "summary": "POST /api/shadow",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shadow/summary": {
+      "get": {
+        "operationId": "get_api_shadow_summary",
+        "summary": "GET /api/shadow/summary",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/shadow/outcomes": {
+      "post": {
+        "operationId": "post_api_shadow_outcomes",
+        "summary": "POST /api/shadow/outcomes",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shadow/{id}": {
+      "get": {
+        "operationId": "get_api_shadow_id",
+        "summary": "GET /api/shadow/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/specialists": {
+      "get": {
+        "operationId": "get_api_specialists",
+        "summary": "GET /api/specialists",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/specialists/baseline": {
+      "post": {
+        "operationId": "post_api_specialists_baseline",
+        "summary": "POST /api/specialists/baseline",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/specialists/gate": {
+      "post": {
+        "operationId": "post_api_specialists_gate",
+        "summary": "POST /api/specialists/gate",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/specialists/promote": {
+      "post": {
+        "operationId": "post_api_specialists_promote",
+        "summary": "POST /api/specialists/promote",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/specialists/disable": {
+      "post": {
+        "operationId": "post_api_specialists_disable",
+        "summary": "POST /api/specialists/disable",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admit": {
+      "post": {
+        "operationId": "post_api_admit",
+        "summary": "POST /api/admit",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdmitRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/observe": {
+      "post": {
+        "operationId": "post_api_observe",
+        "summary": "POST /api/observe",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/propose": {
+      "post": {
+        "operationId": "post_api_propose",
+        "summary": "POST /api/propose",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/check": {
+      "post": {
+        "operationId": "post_api_check",
+        "summary": "POST /api/check",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/decide": {
+      "post": {
+        "operationId": "post_api_decide",
+        "summary": "POST /api/decide",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/preview": {
+      "post": {
+        "operationId": "post_api_preview",
+        "summary": "POST /api/preview",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/authorize": {
+      "post": {
+        "operationId": "post_api_authorize",
+        "summary": "POST /api/authorize",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/authorizations/{id}/cosign": {
+      "post": {
+        "operationId": "post_api_authorizations_id_cosign",
+        "summary": "POST /api/authorizations/{id}/cosign",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/execute": {
+      "post": {
+        "operationId": "post_api_execute",
+        "summary": "POST /api/execute",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settle": {
+      "post": {
+        "operationId": "post_api_settle",
+        "summary": "POST /api/settle",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/feedback": {
+      "post": {
+        "operationId": "post_api_feedback",
+        "summary": "POST /api/feedback",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/corrections": {
+      "post": {
+        "operationId": "post_api_corrections",
+        "summary": "POST /api/corrections",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lessons/pause": {
+      "post": {
+        "operationId": "post_api_lessons_pause",
+        "summary": "POST /api/lessons/pause",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lessons/withdraw": {
+      "post": {
+        "operationId": "post_api_lessons_withdraw",
+        "summary": "POST /api/lessons/withdraw",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lessons/activate": {
+      "post": {
+        "operationId": "post_api_lessons_activate",
+        "summary": "POST /api/lessons/activate",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lessons/confirm-understanding": {
+      "post": {
+        "operationId": "post_api_lessons_confirm_understanding",
+        "summary": "POST /api/lessons/confirm-understanding",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/feedback/confirm": {
+      "post": {
+        "operationId": "post_api_feedback_confirm",
+        "summary": "POST /api/feedback/confirm",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lessons/classify": {
+      "post": {
+        "operationId": "post_api_lessons_classify",
+        "summary": "POST /api/lessons/classify",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lessons/prepare-activation": {
+      "post": {
+        "operationId": "post_api_lessons_prepare_activation",
+        "summary": "POST /api/lessons/prepare-activation",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lessons/assess": {
+      "post": {
+        "operationId": "post_api_lessons_assess",
+        "summary": "POST /api/lessons/assess",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lessons/preview-activation": {
+      "post": {
+        "operationId": "post_api_lessons_preview_activation",
+        "summary": "POST /api/lessons/preview-activation",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/lessons/replay-progress": {
+      "get": {
+        "operationId": "get_api_lessons_replay_progress",
+        "summary": "GET /api/lessons/replay-progress",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/conflicts": {
+      "get": {
+        "operationId": "get_api_conflicts",
+        "summary": "GET /api/conflicts",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/conflicts/{id}/settle": {
+      "post": {
+        "operationId": "post_api_conflicts_id_settle",
+        "summary": "POST /api/conflicts/{id}/settle",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pins": {
+      "get": {
+        "operationId": "get_api_pins",
+        "summary": "GET /api/pins",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_pins",
+        "summary": "POST /api/pins",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pins/{id}": {
+      "delete": {
+        "operationId": "delete_api_pins_id",
+        "summary": "DELETE /api/pins/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/pins/{id}/release": {
+      "post": {
+        "operationId": "post_api_pins_id_release",
+        "summary": "POST /api/pins/{id}/release",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/proposal-sets": {
+      "get": {
+        "operationId": "get_api_proposal_sets",
+        "summary": "GET /api/proposal-sets",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_proposal_sets",
+        "summary": "POST /api/proposal-sets",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/proposal-sets/{id}": {
+      "get": {
+        "operationId": "get_api_proposal_sets_id",
+        "summary": "GET /api/proposal-sets/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/proposal-sets/{id}/decide": {
+      "post": {
+        "operationId": "post_api_proposal_sets_id_decide",
+        "summary": "POST /api/proposal-sets/{id}/decide",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/approvals/groups": {
+      "get": {
+        "operationId": "get_api_approvals_groups",
+        "summary": "GET /api/approvals/groups",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/approvals/bulk-preview": {
+      "post": {
+        "operationId": "post_api_approvals_bulk_preview",
+        "summary": "POST /api/approvals/bulk-preview",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/approvals/bulk-decide": {
+      "post": {
+        "operationId": "post_api_approvals_bulk_decide",
+        "summary": "POST /api/approvals/bulk-decide",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addons": {
+      "get": {
+        "operationId": "get_api_addons",
+        "summary": "GET /api/addons",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_addons",
+        "summary": "POST /api/addons",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addons/{name}": {
+      "get": {
+        "operationId": "get_api_addons_name",
+        "summary": "GET /api/addons/{name}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/addons/{name}/review": {
+      "post": {
+        "operationId": "post_api_addons_name_review",
+        "summary": "POST /api/addons/{name}/review",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addons/{name}/pin": {
+      "post": {
+        "operationId": "post_api_addons_name_pin",
+        "summary": "POST /api/addons/{name}/pin",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/addons/{name}/remove": {
+      "post": {
+        "operationId": "post_api_addons_name_remove",
+        "summary": "POST /api/addons/{name}/remove",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/memories": {
+      "get": {
+        "operationId": "get_api_memories",
+        "summary": "GET /api/memories",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/memories/{id}": {
+      "get": {
+        "operationId": "get_api_memories_id",
+        "summary": "GET /api/memories/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/memories/{id}/promote": {
+      "post": {
+        "operationId": "post_api_memories_id_promote",
+        "summary": "POST /api/memories/{id}/promote",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/memories/{id}/quarantine": {
+      "post": {
+        "operationId": "post_api_memories_id_quarantine",
+        "summary": "POST /api/memories/{id}/quarantine",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mcp": {
+      "post": {
+        "operationId": "post_api_mcp",
+        "summary": "POST /api/mcp",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/drift": {
+      "get": {
+        "operationId": "get_api_drift",
+        "summary": "GET /api/drift",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/circuit-breakers": {
+      "get": {
+        "operationId": "get_api_circuit_breakers",
+        "summary": "GET /api/circuit-breakers",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/notifications": {
+      "get": {
+        "operationId": "get_api_notifications",
+        "summary": "GET /api/notifications",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/gaps": {
+      "get": {
+        "operationId": "get_api_gaps",
+        "summary": "GET /api/gaps",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/gaps/{id}": {
+      "get": {
+        "operationId": "get_api_gaps_id",
+        "summary": "GET /api/gaps/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/gaps/{id}/draft": {
+      "post": {
+        "operationId": "post_api_gaps_id_draft",
+        "summary": "POST /api/gaps/{id}/draft",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/check-drafts": {
+      "get": {
+        "operationId": "get_api_check_drafts",
+        "summary": "GET /api/check-drafts",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/check-drafts/{id}": {
+      "get": {
+        "operationId": "get_api_check_drafts_id",
+        "summary": "GET /api/check-drafts/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/check-drafts/{id}/confirm": {
+      "post": {
+        "operationId": "post_api_check_drafts_id_confirm",
+        "summary": "POST /api/check-drafts/{id}/confirm",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/streams": {
+      "get": {
+        "operationId": "get_api_streams",
+        "summary": "GET /api/streams",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/streams/events": {
+      "get": {
+        "operationId": "get_api_streams_events",
+        "summary": "GET /api/streams/events",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_api_streams_events",
+        "summary": "PUT /api/streams/events",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_streams_events",
+        "summary": "POST /api/streams/events",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "head_api_streams_events",
+        "summary": "HEAD /api/streams/events",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/streams/domains/{id}/events": {
+      "get": {
+        "operationId": "get_api_streams_domains_id_events",
+        "summary": "GET /api/streams/domains/{id}/events",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "put_api_streams_domains_id_events",
+        "summary": "PUT /api/streams/domains/{id}/events",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_streams_domains_id_events",
+        "summary": "POST /api/streams/domains/{id}/events",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "head_api_streams_domains_id_events",
+        "summary": "HEAD /api/streams/domains/{id}/events",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/streams/cases/{id}": {
+      "get": {
+        "operationId": "get_api_streams_cases_id",
+        "summary": "GET /api/streams/cases/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "put_api_streams_cases_id",
+        "summary": "PUT /api/streams/cases/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_streams_cases_id",
+        "summary": "POST /api/streams/cases/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "head_api_streams_cases_id",
+        "summary": "HEAD /api/streams/cases/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/events/stream": {
+      "get": {
+        "operationId": "get_api_events_stream",
+        "summary": "GET /api/events/stream",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/deferred": {
+      "get": {
+        "operationId": "get_api_deferred",
+        "summary": "GET /api/deferred",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/deferred/{id}": {
+      "get": {
+        "operationId": "get_api_deferred_id",
+        "summary": "GET /api/deferred/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_api_deferred_id",
+        "summary": "POST /api/deferred/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/deferred/{id}/resolve": {
+      "post": {
+        "operationId": "post_api_deferred_id_resolve",
+        "summary": "POST /api/deferred/{id}/resolve",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/deferred/{id}/webhook": {
+      "post": {
+        "operationId": "post_api_deferred_id_webhook",
+        "summary": "POST /api/deferred/{id}/webhook",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
       }
     }
   },
   "components": {
     "securitySchemes": {
-      "bearerAuth": { "type": "http", "scheme": "bearer" },
-      "cookieAuth": { "type": "apiKey", "in": "cookie", "name": "agent_factory_session" }
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "cookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "agent_factory_session"
+      }
     },
     "parameters": {
-      "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
-      "Limit": { "name": "limit", "in": "query", "schema": { "type": "integer" } },
-      "Offset": { "name": "offset", "in": "query", "schema": { "type": "integer" } }
+      "Id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "Offset": {
+        "name": "offset",
+        "in": "query",
+        "schema": {
+          "type": "integer"
+        }
+      }
     },
     "schemas": {
-      "LoginRequest": { "type": "object", "required": ["token"], "properties": { "token": { "type": "string" } } },
+      "LoginRequest": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        }
+      },
       "LoadDomainRequest": {
         "type": "object",
         "properties": {
-          "path": { "type": "string" },
-          "domain": { "type": "object" },
-          "people": { "type": "array", "items": { "$ref": "#/components/schemas/Person" } }
+          "path": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "object"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            }
+          }
         }
       },
       "Person": {
         "type": "object",
         "properties": {
-          "id": { "type": "string" },
-          "name": { "type": "string" },
-          "authorities": { "type": "array", "items": { "type": "string" } }
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "authorities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "email": {
+            "type": "string"
+          }
         }
       },
       "AdmitRequest": {
         "type": "object",
-        "required": ["domain_id", "item_id"],
+        "required": [
+          "domain_id",
+          "item_id"
+        ],
         "properties": {
-          "domain_id": { "type": "string" },
-          "item_id": { "type": "string" },
-          "auto_advance": { "type": "boolean" },
-          "input": { "type": "object" },
-          "metadata": { "type": "object" },
-          "evidence": { "type": "array", "items": { "$ref": "#/components/schemas/Evidence" } }
+          "domain_id": {
+            "type": "string"
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "auto_advance": {
+            "type": "boolean"
+          },
+          "input": {
+            "type": "object"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            }
+          }
         }
       },
       "Evidence": {
         "type": "object",
         "properties": {
-          "name": { "type": "string" },
-          "status": { "type": "string", "enum": ["present", "absent", "unknown", "failed"] },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "present",
+              "absent",
+              "unknown",
+              "failed"
+            ]
+          },
           "value": {},
-          "source": { "type": "string" }
+          "source": {
+            "type": "string"
+          }
         }
       },
       "DecideRequest": {
         "type": "object",
-        "required": ["proposal_id", "verdict"],
+        "required": [
+          "proposal_id",
+          "verdict"
+        ],
         "properties": {
-          "proposal_id": { "type": "string" },
-          "verdict": { "type": "string", "enum": ["accept", "reject"] },
-          "pin": { "type": "boolean" }
+          "proposal_id": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "accept",
+              "reject"
+            ]
+          },
+          "pin": {
+            "type": "boolean"
+          }
         }
       },
-      "Error": { "type": "object", "properties": { "error": { "type": "string" } } }
+      "IssueTokenRequest": {
+        "type": "object",
+        "properties": {
+          "actor_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expires_at": {
+            "type": "string"
+          }
+        }
+      },
+      "GrantStandingRequest": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string"
+          },
+          "case_kind": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "max_amount": {
+            "type": "number"
+          },
+          "ends_at": {
+            "type": "string"
+          },
+          "error_limit": {
+            "type": "number"
+          }
+        }
+      },
+      "APIToken": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token": {
+            "type": "string"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      }
     }
   },
-  "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }]
+  "security": [
+    {
+      "bearerAuth": []
+    },
+    {
+      "cookieAuth": []
+    }
+  ]
 }

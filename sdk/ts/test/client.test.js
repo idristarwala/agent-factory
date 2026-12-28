@@ -33,7 +33,38 @@ test("typed client reads public contracts", async () => {
     assert.equal((await client.ready()).schema_version, "12");
     assert.equal((await client.openapi()).openapi, "3.1.0");
     assert.equal((await client.status()).provider, "offline");
+    assert.equal(typeof client.listActors, "function");
+    assert.equal(typeof client.streamTurn, "function");
+    assert.equal(typeof client.cosignAuthorization, "function");
   } finally {
     server.close();
   }
+});
+
+test("typed client talks to a live Agent Factory server", async (t) => {
+  const base = process.env.AGENT_FACTORY_LIVE_URL;
+  const token = process.env.AGENT_FACTORY_LIVE_TOKEN;
+  if (!base || !token) {
+    t.skip("live server env is unset");
+    return;
+  }
+  const client = new AgentFactoryClient(base, token);
+  assert.equal((await client.health()).ok, true);
+  const spec = await client.openapi();
+  assert.equal(spec.openapi, "3.1.0");
+  assert.ok(Object.keys(spec.paths ?? {}).length >= 90);
+  assert.equal((await client.me()).id !== undefined, true);
+  assert.equal(typeof (await client.oidcStatus()).enabled, "boolean");
+  const actor = await client.upsertActor({ id: "sdk-ts", name: "SDK TS", authorities: ["decide"] });
+  assert.equal(actor.id, "sdk-ts");
+  const actors = await client.listActors();
+  assert.ok(actors === null || Array.isArray(actors) || typeof actors === "object");
+  const tokens = await client.listTokens();
+  assert.ok(tokens === null || Array.isArray(tokens) || typeof tokens === "object");
+  const standing = await client.listStandingPermissions();
+  assert.ok(standing === null || Array.isArray(standing) || typeof standing === "object");
+  const drafts = await client.listCheckDrafts();
+  assert.ok(drafts === null || Array.isArray(drafts) || typeof drafts === "object");
+  const deferred = await client.listDeferred();
+  assert.ok(deferred === null || Array.isArray(deferred) || typeof deferred === "object");
 });

@@ -57,39 +57,9 @@ func (c *Client) url(path string) (string, error) {
 }
 
 func (c *Client) do(method, path string, body any, out any) error {
-	var reader io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		reader = bytes.NewReader(raw)
-	}
-	target, err := c.url(path)
+	raw, _, err := c.doRaw(method, path, body, "application/json")
 	if err != nil {
 		return err
-	}
-	req, err := http.NewRequest(method, target, reader)
-	if err != nil {
-		return err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
-	resp, err := c.http().Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("agent-factory %s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	if out == nil || len(raw) == 0 {
 		return nil
@@ -97,66 +67,310 @@ func (c *Client) do(method, path string, body any, out any) error {
 	return json.Unmarshal(raw, out)
 }
 
+func (c *Client) doRaw(method, path string, body any, accept string) ([]byte, http.Header, error) {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, nil, err
+		}
+		reader = bytes.NewReader(raw)
+	}
+	target, err := c.url(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	req, err := http.NewRequest(method, target, reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, nil, err
+	}
+	if resp.StatusCode >= 300 {
+		return nil, resp.Header, fmt.Errorf("agent-factory %s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return raw, resp.Header, nil
+}
+
+func (c *Client) get(path string, out any) error {
+	return c.do(http.MethodGet, path, nil, out)
+}
+
+func (c *Client) post(path string, body any, out any) error {
+	return c.do(http.MethodPost, path, body, out)
+}
+
+func (c *Client) delete(path string, out any) error {
+	return c.do(http.MethodDelete, path, nil, out)
+}
+
 // Health is GET /healthz.
 func (c *Client) Health() (map[string]any, error) {
 	var out map[string]any
-	err := c.do(http.MethodGet, "/healthz", nil, &out)
+	err := c.get("/healthz", &out)
 	return out, err
 }
 
 // Ready is GET /readyz.
 func (c *Client) Ready() (map[string]any, error) {
 	var out map[string]any
-	err := c.do(http.MethodGet, "/readyz", nil, &out)
+	err := c.get("/readyz", &out)
 	return out, err
 }
 
 // OpenAPI is GET /api/v1/openapi.json.
 func (c *Client) OpenAPI() (map[string]any, error) {
 	var out map[string]any
-	err := c.do(http.MethodGet, "/api/v1/openapi.json", nil, &out)
+	err := c.get("/api/v1/openapi.json", &out)
 	return out, err
 }
 
 // Status is GET /api/v1/status.
 func (c *Client) Status() (map[string]any, error) {
 	var out map[string]any
-	err := c.do(http.MethodGet, "/api/v1/status", nil, &out)
+	err := c.get("/api/v1/status", &out)
+	return out, err
+}
+
+// Me is GET /api/v1/auth/me.
+func (c *Client) Me() (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/auth/me", &out)
+	return out, err
+}
+
+// Login is POST /api/v1/auth/login.
+func (c *Client) Login(token string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/auth/login", map[string]any{"token": token}, &out)
+	return out, err
+}
+
+// OIDCStatus is GET /api/v1/auth/oidc.
+func (c *Client) OIDCStatus() (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/auth/oidc", &out)
 	return out, err
 }
 
 // LoadDomain is POST /api/v1/domains/load.
 func (c *Client) LoadDomain(body map[string]any) (map[string]any, error) {
 	var out map[string]any
-	err := c.do(http.MethodPost, "/api/v1/domains/load", body, &out)
+	err := c.post("/api/v1/domains/load", body, &out)
 	return out, err
 }
 
 // Admit is POST /api/v1/cases.
 func (c *Client) Admit(body map[string]any) (map[string]any, error) {
 	var out map[string]any
-	err := c.do(http.MethodPost, "/api/v1/cases", body, &out)
+	err := c.post("/api/v1/cases", body, &out)
 	return out, err
 }
 
 // GetCase is GET /api/v1/cases/{id}.
 func (c *Client) GetCase(id string) (map[string]any, error) {
 	var out map[string]any
-	err := c.do(http.MethodGet, "/api/v1/cases/"+url.PathEscape(id), nil, &out)
+	err := c.get("/api/v1/cases/"+url.PathEscape(id), &out)
 	return out, err
 }
 
 // ListCases is GET /api/v1/cases.
 func (c *Client) ListCases() (any, error) {
 	var out any
-	err := c.do(http.MethodGet, "/api/v1/cases", nil, &out)
+	err := c.get("/api/v1/cases", &out)
 	return out, err
 }
 
 // Decide is POST /api/v1/decide.
 func (c *Client) Decide(proposalID, verdict string) (map[string]any, error) {
 	var out map[string]any
-	err := c.do(http.MethodPost, "/api/v1/decide", map[string]any{"proposal_id": proposalID, "verdict": verdict}, &out)
+	err := c.post("/api/v1/decide", map[string]any{"proposal_id": proposalID, "verdict": verdict}, &out)
+	return out, err
+}
+
+// Turn is POST /api/v1/cases/{id}/turns.
+func (c *Client) Turn(caseID, message string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/cases/"+url.PathEscape(caseID)+"/turns", map[string]any{"message": message}, &out)
+	return out, err
+}
+
+// StreamTurn is POST /api/v1/cases/{id}/turns?stream=1 and returns the SSE body.
+func (c *Client) StreamTurn(caseID, message string) (string, error) {
+	raw, _, err := c.doRaw(http.MethodPost, "/api/v1/cases/"+url.PathEscape(caseID)+"/turns?stream=1", map[string]any{"message": message}, "text/event-stream")
+	return string(raw), err
+}
+
+// ReadStream is GET /api/v1/streams/cases/{id}.
+func (c *Client) ReadStream(caseID, offset string) (string, error) {
+	path := "/api/v1/streams/cases/" + url.PathEscape(caseID)
+	if offset != "" {
+		path += "?offset=" + url.QueryEscape(offset)
+	}
+	raw, _, err := c.doRaw(http.MethodGet, path, nil, "application/json")
+	return string(raw), err
+}
+
+// ListActors is GET /api/v1/actors.
+func (c *Client) ListActors() (any, error) {
+	var out any
+	err := c.get("/api/v1/actors", &out)
+	return out, err
+}
+
+// UpsertActor is POST /api/v1/actors.
+func (c *Client) UpsertActor(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/actors", body, &out)
+	return out, err
+}
+
+// ListTokens is GET /api/v1/tokens.
+func (c *Client) ListTokens() (any, error) {
+	var out any
+	err := c.get("/api/v1/tokens", &out)
+	return out, err
+}
+
+// IssueToken is POST /api/v1/tokens.
+func (c *Client) IssueToken(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/tokens", body, &out)
+	return out, err
+}
+
+// RevokeToken is DELETE /api/v1/tokens/{id}.
+func (c *Client) RevokeToken(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.delete("/api/v1/tokens/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ListSessions is GET /api/v1/sessions.
+func (c *Client) ListSessions() (any, error) {
+	var out any
+	err := c.get("/api/v1/sessions", &out)
+	return out, err
+}
+
+// RevokeSession is DELETE /api/v1/sessions/{id}.
+func (c *Client) RevokeSession(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.delete("/api/v1/sessions/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ListStandingPermissions is GET /api/v1/standing-permissions.
+func (c *Client) ListStandingPermissions() (any, error) {
+	var out any
+	err := c.get("/api/v1/standing-permissions", &out)
+	return out, err
+}
+
+// GrantStanding is POST /api/v1/standing-permissions.
+func (c *Client) GrantStanding(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/standing-permissions", body, &out)
+	return out, err
+}
+
+// StandingBudget is GET /api/v1/standing-permissions/{id}/budget.
+func (c *Client) StandingBudget(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/standing-permissions/"+url.PathEscape(id)+"/budget", &out)
+	return out, err
+}
+
+// WithdrawStanding is POST /api/v1/standing-permissions/{id}/withdraw.
+func (c *Client) WithdrawStanding(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/standing-permissions/"+url.PathEscape(id)+"/withdraw", map[string]any{}, &out)
+	return out, err
+}
+
+// CosignAuthorization is POST /api/v1/authorizations/{id}/cosign.
+func (c *Client) CosignAuthorization(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/authorizations/"+url.PathEscape(id)+"/cosign", map[string]any{}, &out)
+	return out, err
+}
+
+// ListOverrides is GET /api/v1/overrides.
+func (c *Client) ListOverrides() (any, error) {
+	var out any
+	err := c.get("/api/v1/overrides", &out)
+	return out, err
+}
+
+// CosignOverride is POST /api/v1/overrides/{id}/cosign.
+func (c *Client) CosignOverride(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/overrides/"+url.PathEscape(id)+"/cosign", map[string]any{}, &out)
+	return out, err
+}
+
+// ListCheckDrafts is GET /api/v1/check-drafts.
+func (c *Client) ListCheckDrafts() (any, error) {
+	var out any
+	err := c.get("/api/v1/check-drafts", &out)
+	return out, err
+}
+
+// ConfirmCheckDraft is POST /api/v1/check-drafts/{id}/confirm.
+func (c *Client) ConfirmCheckDraft(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/check-drafts/"+url.PathEscape(id)+"/confirm", map[string]any{}, &out)
+	return out, err
+}
+
+// ListMemories is GET /api/v1/memories?domain_id=.
+func (c *Client) ListMemories(domainID string) (any, error) {
+	var out any
+	err := c.get("/api/v1/memories?domain_id="+url.QueryEscape(domainID), &out)
+	return out, err
+}
+
+// PromoteMemory is POST /api/v1/memories/{id}/promote.
+func (c *Client) PromoteMemory(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/memories/"+url.PathEscape(id)+"/promote", map[string]any{}, &out)
+	return out, err
+}
+
+// QuarantineMemory is POST /api/v1/memories/{id}/quarantine.
+func (c *Client) QuarantineMemory(id, reason string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/memories/"+url.PathEscape(id)+"/quarantine", map[string]any{"reason": reason}, &out)
+	return out, err
+}
+
+// ListDeferred is GET /api/v1/deferred.
+func (c *Client) ListDeferred() (any, error) {
+	var out any
+	err := c.get("/api/v1/deferred", &out)
+	return out, err
+}
+
+// ResolveDeferred is POST /api/v1/deferred/{id}/resolve.
+func (c *Client) ResolveDeferred(id string, approved bool) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/deferred/"+url.PathEscape(id)+"/resolve", map[string]any{"approved": approved}, &out)
 	return out, err
 }
 
@@ -169,6 +383,9 @@ func (c *Client) MetricsText() (string, error) {
 	req, err := http.NewRequest(http.MethodGet, target, nil)
 	if err != nil {
 		return "", err
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
 	resp, err := c.http().Do(req)
 	if err != nil {

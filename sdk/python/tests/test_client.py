@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -48,6 +49,31 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(self.client.ready()["schema_version"], "12")
         self.assertEqual(self.client.openapi()["openapi"], "3.1.0")
         self.assertEqual(self.client.status()["provider"], "offline")
+        self.assertTrue(callable(self.client.list_actors))
+        self.assertTrue(callable(self.client.stream_turn))
+        self.assertTrue(callable(self.client.cosign_authorization))
+
+
+@unittest.skipUnless(os.environ.get("AGENT_FACTORY_LIVE_URL") and os.environ.get("AGENT_FACTORY_LIVE_TOKEN"), "live server env is unset")
+class LiveClientTest(unittest.TestCase):
+    def test_live_admin_and_openapi(self):
+        client = AgentFactoryClient(os.environ["AGENT_FACTORY_LIVE_URL"], os.environ["AGENT_FACTORY_LIVE_TOKEN"])
+        self.assertTrue(client.health()["ok"])
+        spec = client.openapi()
+        self.assertEqual(spec["openapi"], "3.1.0")
+        self.assertGreaterEqual(len(spec.get("paths", {})), 90)
+        self.assertTrue(client.me()["id"])
+        self.assertIn("enabled", client.oidc_status())
+        actor = client.upsert_actor({"id": "sdk-py", "name": "SDK PY", "authorities": ["decide"]})
+        self.assertEqual(actor["id"], "sdk-py")
+        for payload in (
+            client.list_actors(),
+            client.list_tokens(),
+            client.list_standing_permissions(),
+            client.list_check_drafts(),
+            client.list_deferred(),
+        ):
+            self.assertTrue(payload is None or isinstance(payload, (list, dict)))
 
 
 if __name__ == "__main__":

@@ -308,6 +308,78 @@ export type BaselineGate = {
   specialist_latency_ms?: number;
 };
 
+export type ActorView = {
+  id?: string;
+  name?: string;
+  authorities?: string[];
+  domain_ids?: string[];
+  skills?: string[];
+  email?: string;
+};
+
+export type TokenView = {
+  id?: string;
+  actor_id?: string;
+  name?: string;
+  scopes?: string[];
+  expires_at?: string;
+  revoked_at?: string;
+  created_at?: string;
+  token?: string;
+};
+
+export type SessionView = {
+  id?: string;
+  actor_id?: string;
+  expires_at?: string;
+  created_at?: string;
+};
+
+export type StandingPermissionView = {
+  id?: string;
+  domain_id?: string;
+  grantor_id?: string;
+  case_kind?: string;
+  action?: string;
+  max_amount?: number;
+  ends_at?: string;
+  error_limit?: number;
+  active?: boolean;
+  withdrawn?: boolean;
+  uses?: number;
+  errors?: number;
+};
+
+export type ForceOverrideView = {
+  id?: string;
+  kind?: string;
+  subject_id?: string;
+  domain_id?: string;
+  actor_id?: string;
+  reason?: string;
+  status?: string;
+};
+
+export type CheckDraftView = {
+  id?: string;
+  domain_id?: string;
+  gap_id?: string;
+  check?: Record<string, unknown>;
+  state?: string;
+  provenance?: string;
+};
+
+export type MemoryView = {
+  id?: string;
+  domain_id?: string;
+  path?: string;
+  kind?: string;
+  body?: string;
+  trust_tier?: string;
+  quarantined?: boolean;
+  archived?: boolean;
+};
+
 export type SpecialistTrace = {
   id?: string;
   case_id?: string;

@@ -15,11 +15,12 @@ class AgentFactoryClient:
         self.token = token
         self.timeout = timeout
 
-    def _request(self, method: str, path: str, body: Any | None = None) -> Any:
+    def _request(self, method: str, path: str, body: Any | None = None, accept: str = "application/json") -> Any:
         data = None if body is None else json.dumps(body).encode("utf-8")
         req = urllib.request.Request(self.base_url + path, data=data, method=method)
         if body is not None:
             req.add_header("Content-Type", "application/json")
+        req.add_header("Accept", accept)
         if self.token:
             req.add_header("Authorization", "Bearer " + self.token)
         try:
@@ -30,7 +31,10 @@ class AgentFactoryClient:
             raise RuntimeError(f"agent-factory {method} {path}: HTTP {err.code}: {detail}") from err
         if not raw:
             return {}
-        return json.loads(raw.decode("utf-8"))
+        text = raw.decode("utf-8")
+        if "json" not in accept:
+            return text
+        return json.loads(text)
 
     def health(self) -> dict[str, Any]:
         return self._request("GET", "/healthz")
@@ -43,6 +47,15 @@ class AgentFactoryClient:
 
     def status(self) -> dict[str, Any]:
         return self._request("GET", "/api/v1/status")
+
+    def me(self) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/auth/me")
+
+    def login(self, token: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/auth/login", {"token": token})
+
+    def oidc_status(self) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/auth/oidc")
 
     def load_domain(self, body: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/api/v1/domains/load", body)
@@ -58,3 +71,82 @@ class AgentFactoryClient:
 
     def decide(self, proposal_id: str, verdict: str) -> dict[str, Any]:
         return self._request("POST", "/api/v1/decide", {"proposal_id": proposal_id, "verdict": verdict})
+
+    def turn(self, case_id: str, message: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/cases/" + urllib.parse.quote(case_id, safe="") + "/turns", {"message": message})
+
+    def stream_turn(self, case_id: str, message: str) -> str:
+        return self._request(
+            "POST",
+            "/api/v1/cases/" + urllib.parse.quote(case_id, safe="") + "/turns?stream=1",
+            {"message": message},
+            "text/event-stream",
+        )
+
+    def read_stream(self, case_id: str, offset: str = "-1") -> str:
+        return self._request(
+            "GET",
+            "/api/v1/streams/cases/" + urllib.parse.quote(case_id, safe="") + "?offset=" + urllib.parse.quote(offset, safe=""),
+            None,
+            "text/plain",
+        )
+
+    def list_actors(self) -> Any:
+        return self._request("GET", "/api/v1/actors")
+
+    def upsert_actor(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/actors", body)
+
+    def list_tokens(self) -> Any:
+        return self._request("GET", "/api/v1/tokens")
+
+    def issue_token(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/tokens", body)
+
+    def revoke_token(self, token_id: str) -> dict[str, Any]:
+        return self._request("DELETE", "/api/v1/tokens/" + urllib.parse.quote(token_id, safe=""))
+
+    def list_sessions(self) -> Any:
+        return self._request("GET", "/api/v1/sessions")
+
+    def list_standing_permissions(self) -> Any:
+        return self._request("GET", "/api/v1/standing-permissions")
+
+    def grant_standing(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/standing-permissions", body)
+
+    def standing_budget(self, permission_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/standing-permissions/" + urllib.parse.quote(permission_id, safe="") + "/budget")
+
+    def withdraw_standing(self, permission_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/standing-permissions/" + urllib.parse.quote(permission_id, safe="") + "/withdraw", {})
+
+    def cosign_authorization(self, authorization_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/authorizations/" + urllib.parse.quote(authorization_id, safe="") + "/cosign", {})
+
+    def list_overrides(self) -> Any:
+        return self._request("GET", "/api/v1/overrides")
+
+    def cosign_override(self, override_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/overrides/" + urllib.parse.quote(override_id, safe="") + "/cosign", {})
+
+    def list_check_drafts(self) -> Any:
+        return self._request("GET", "/api/v1/check-drafts")
+
+    def confirm_check_draft(self, draft_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/check-drafts/" + urllib.parse.quote(draft_id, safe="") + "/confirm", {})
+
+    def list_memories(self, domain_id: str) -> Any:
+        return self._request("GET", "/api/v1/memories?domain_id=" + urllib.parse.quote(domain_id, safe=""))
+
+    def promote_memory(self, memory_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/memories/" + urllib.parse.quote(memory_id, safe="") + "/promote", {})
+
+    def quarantine_memory(self, memory_id: str, reason: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/memories/" + urllib.parse.quote(memory_id, safe="") + "/quarantine", {"reason": reason})
+
+    def list_deferred(self) -> Any:
+        return self._request("GET", "/api/v1/deferred")
+
+    def resolve_deferred(self, deferred_id: str, approved: bool) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/deferred/" + urllib.parse.quote(deferred_id, safe="") + "/resolve", {"approved": approved})
