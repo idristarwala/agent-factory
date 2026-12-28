@@ -55,6 +55,8 @@ type Domain struct {
 	SpecialistPolicy          model.SpecialistPolicy     `json:"specialist_policy" yaml:"specialist_policy"`
 	DecisionMemory            model.DecisionMemoryConfig `json:"decision_memory" yaml:"decision_memory"`
 	Triggers                  []model.TriggerSpec        `json:"triggers" yaml:"triggers"`
+	DownstreamDomains         []model.PipelineLink       `json:"downstream_domains" yaml:"downstream_domains"`
+	PipelineLinks             []model.PipelineLink       `json:"pipeline_links" yaml:"pipeline_links"`
 	Dir                       string                     `json:"dir,omitempty"`
 }
 
@@ -104,6 +106,26 @@ func (s MCPServer) Argv() []string {
 	return fields
 }
 
+// ValidateDefinition checks optional Wave 2 and pipeline fields on an inline definition.
+func ValidateDefinition(d *Domain) error {
+	if d == nil {
+		return fmt.Errorf("domain definition is required")
+	}
+	if err := validateAnswerFields(d.AnswerFields); err != nil {
+		return err
+	}
+	if err := checks.ValidateAll(d.Checks); err != nil {
+		return err
+	}
+	if err := validateWave2(d); err != nil {
+		return err
+	}
+	if err := validateWave2Ops(d); err != nil {
+		return err
+	}
+	return validatePipelineLinks(d)
+}
+
 func Load(dir string) (*Domain, error) {
 	manifest, err := readManifest(dir)
 	if err != nil {
@@ -128,6 +150,9 @@ func Load(dir string) (*Domain, error) {
 		return nil, err
 	}
 	if err := validateWave2Ops(manifest); err != nil {
+		return nil, err
+	}
+	if err := validatePipelineLinks(manifest); err != nil {
 		return nil, err
 	}
 	skill, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
@@ -221,6 +246,35 @@ func validateWave2Ops(d *Domain) error {
 		}
 		if strings.EqualFold(trig.Kind, "schedule") && strings.TrimSpace(trig.Cron) == "" && trig.IntervalSeconds <= 0 {
 			return fmt.Errorf("trigger %s: schedule needs cron or interval_seconds", id)
+		}
+	}
+	return nil
+}
+
+func validatePipelineLinks(d *Domain) error {
+	links := append([]model.PipelineLink{}, d.PipelineLinks...)
+	links = append(links, d.DownstreamDomains...)
+	seen := map[string]bool{}
+	for i, link := range links {
+		if strings.TrimSpace(link.DomainID) == "" {
+			return fmt.Errorf("pipeline link needs domain_id")
+		}
+		id := strings.TrimSpace(link.ID)
+		if id == "" {
+			id = fmt.Sprintf("link-%d-%s", i+1, link.DomainID)
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		when := strings.ToLower(strings.TrimSpace(link.When))
+		switch when {
+		case "", "approved", "accept", "accepted", "delivered", "confirmed":
+		default:
+			return fmt.Errorf("pipeline link %s: when must be approved or delivered", id)
+		}
+		if link.MaxHopDepth < 0 {
+			return fmt.Errorf("pipeline link %s: max_hop_depth must be zero or positive", id)
 		}
 	}
 	return nil

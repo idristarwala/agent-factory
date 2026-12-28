@@ -1,5 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { checkLabel, confidenceLabel, displayValue, evidenceLabel } from "./format";
+import { ImageGallery } from "./ImageGallery";
+import { LineagePanel } from "./LineagePanel";
 import type { ExplainView, FieldDecision, FieldProposal, Proposal, Row } from "./types";
 import { displayValue as displayPinValue } from "./format";
 
@@ -21,6 +23,7 @@ type Props = {
   pinOnDecide?: boolean;
   onPinChange?: (pin: boolean) => void;
   onReleasePin?: (id: string) => void;
+  onOpenCase?: (id: string) => void;
 };
 
 function proposalFields(view: Proposal): FieldProposal[] {
@@ -45,6 +48,7 @@ export function ReviewCard({
   pinOnDecide,
   onPinChange,
   onReleasePin,
+  onOpenCase,
 }: Props) {
   const [correction, setCorrection] = useState("");
   const [correctionWords, setCorrectionWords] = useState("");
@@ -126,6 +130,8 @@ export function ReviewCard({
         </button>
       </header>
       {detail?.case?.domain_id && <p>Domain: {detail.case.domain_id}</p>}
+      <ImageGallery images={detail?.images} />
+      <LineagePanel lineage={detail?.lineage} onOpenCase={onOpenCase} />
       {(detail?.pins ?? []).length > 0 && (
         <section>
           <h3>Pinned values</h3>

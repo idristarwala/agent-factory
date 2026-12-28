@@ -1,0 +1,18 @@
+name: price-checks
+version: 1.0.0
+description: Shared exact check that a sale price stays positive
+checks:
+  - id: sale-price-positive
+    assert:
+      field: sale_price
+      op: gt
+      value: 0
+    action: block
+    message: sale_price must be positive
+tools:
+  - name: lookup-price
+    kind: http
+    url: https://tools.example/lookup-price
+    method: POST
+    read_only: true
+    description: Read-only price lookup

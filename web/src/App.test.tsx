@@ -76,6 +76,8 @@ describe("business review UI", () => {
             { id: "ev-3", name: "supplier", status: "unknown" },
             { id: "ev-4", name: "specs", status: "absent" },
           ],
+          images: [{ id: "img-1", url: "https://cdn.example/label.png", alt: "Product label", caption: "Front", source: "cdn.example" }],
+          lineage: { case_id: "case-1", root_case_id: "case-1", hop_depth: 0, nodes: [{ id: "case-1", domain_id: "product-grouping" }], edges: [] },
         });
       }
       if (url.endsWith("/api/lessons")) {
@@ -116,6 +118,8 @@ describe("business review UI", () => {
     expect(screen.getByText("supplier: Could not tell")).toBeTruthy();
     expect(screen.getByText("specs: Looked up and not there")).toBeTruthy();
     expect(screen.getByText("allowed: Passed — ok")).toBeTruthy();
+    expect(screen.getByAltText("Product label")).toBeTruthy();
+    expect(screen.getByText("End-to-end lineage")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Accept this answer" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reject this answer" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Submit corrected answer" })).toBeTruthy();

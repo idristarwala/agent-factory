@@ -86,6 +86,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/approvals/groups", s.approvalGroups)
 	mux.HandleFunc("/api/approvals/bulk-preview", s.bulkPreview)
 	mux.HandleFunc("/api/approvals/bulk-decide", s.bulkDecide)
+	mux.HandleFunc("/api/addons", s.addons)
+	mux.HandleFunc("/api/addons/", s.addonByID)
 	if s.UI != nil {
 		mux.Handle("/", spa(s.UI))
 	}
@@ -115,7 +117,7 @@ func (s *Server) Listen(addr string) error {
 
 func limit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -328,6 +330,12 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 		s.cases(w, r)
 		return
 	}
+	if strings.HasSuffix(path, "/lineage") {
+		id := strings.TrimSuffix(path, "/lineage")
+		id = strings.Trim(id, "/")
+		s.caseLineage(w, r, id)
+		return
+	}
 	if strings.HasSuffix(path, "/turns") {
 		id := strings.TrimSuffix(path, "/turns")
 		id = strings.Trim(id, "/")
@@ -412,6 +420,7 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 		AutoAdvance  *bool                   `json:"auto_advance"`
 		Input        map[string]any          `json:"input"`
 		Metadata     map[string]any          `json:"metadata"`
+		Images       []model.ImageEvidence   `json:"images"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -420,7 +429,7 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 	c, err := s.Factory.AdmitCase(engine.AdmitOptions{
 		DomainID: in.DomainID, ItemID: in.ItemID, Related: in.Related, Kind: in.Kind,
 		Evidence: in.Evidence, Observations: in.Observations, AutoAdvance: in.AutoAdvance,
-		Input: in.Input, Metadata: in.Metadata,
+		Input: in.Input, Metadata: in.Metadata, Images: in.Images,
 	})
 	writeResult(w, c, err)
 }
@@ -495,6 +504,16 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.domainWave2(w, r, path) {
+		return
+	}
+	if strings.HasSuffix(path, "/pipelines") {
+		id := strings.TrimSuffix(path, "/pipelines")
+		s.domainPipelines(w, r, strings.Trim(id, "/"))
+		return
+	}
+	if strings.HasSuffix(path, "/addons") {
+		id := strings.TrimSuffix(path, "/addons")
+		s.domainAddons(w, r, strings.Trim(id, "/"))
 		return
 	}
 	if strings.HasSuffix(path, "/mode") {
@@ -677,6 +696,7 @@ func (s *Server) observe(w http.ResponseWriter, r *http.Request) {
 		Facts    []string                `json:"facts"`
 		Evidence []engine.InlineEvidence `json:"evidence"`
 		Records  []engine.InlineEvidence `json:"records"`
+		Images   []model.ImageEvidence   `json:"images"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -694,6 +714,12 @@ func (s *Server) observe(w http.ResponseWriter, r *http.Request) {
 		snap, err = s.Factory.ObserveRecords(in.CaseID, records)
 	} else {
 		snap, err = s.Factory.Observe(in.CaseID, in.Facts)
+	}
+	if err == nil && len(in.Images) > 0 {
+		if _, imgErr := s.Factory.AttachCaseImages(in.CaseID, in.Images); imgErr != nil {
+			writeErr(w, imgErr)
+			return
+		}
 	}
 	writeResult(w, snap, err)
 }
@@ -1096,7 +1122,7 @@ func spa(ui fs.FS) http.Handler {
 
 func readJSON(r *http.Request, dest any) error {
 	defer r.Body.Close()
-	return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(dest)
+	return json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(dest)
 }
 
 func writeResult(w http.ResponseWriter, v any, err error) {

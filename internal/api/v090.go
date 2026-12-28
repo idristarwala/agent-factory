@@ -1,0 +1,197 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/errs"
+	"github.com/idristarwala/agent-factory/internal/model"
+)
+
+func (s *Server) caseLineage(w http.ResponseWriter, r *http.Request, caseID string) {
+	if r.Method != http.MethodGet {
+		writeErr(w, errs.Refuse("GET /api/cases/{id}/lineage is required"))
+		return
+	}
+	view, err := s.Factory.CaseLineage(caseID)
+	writeResult(w, view, err)
+}
+
+func (s *Server) addons(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		rows, err := s.Factory.ListAddons()
+		writeResult(w, rows, err)
+	case http.MethodPost:
+		var in struct {
+			Path    string              `json:"path"`
+			Package *model.AddonPackage `json:"package"`
+			Global  bool                `json:"global"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		var (
+			addon model.InstalledAddon
+			err   error
+		)
+		if strings.TrimSpace(in.Path) != "" {
+			addon, err = s.Factory.InstallAddonDir(actor(r).ID, in.Path, in.Global)
+		} else if in.Package != nil {
+			addon, err = s.Factory.InstallAddon(actor(r).ID, *in.Package, in.Global)
+		} else {
+			writeErr(w, errs.Refuse("path or package is required"))
+			return
+		}
+		writeResult(w, addon, err)
+	default:
+		writeErr(w, errs.Refuse("GET or POST /api/addons is required"))
+	}
+}
+
+func (s *Server) addonByID(w http.ResponseWriter, r *http.Request) {
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/addons/"), "/")
+	if path == "" {
+		s.addons(w, r)
+		return
+	}
+	parts := strings.Split(path, "/")
+	name := parts[0]
+	version := r.URL.Query().Get("version")
+	if len(parts) >= 2 && parts[1] != "review" && parts[1] != "pin" && parts[1] != "remove" {
+		version = parts[1]
+	}
+	action := ""
+	if len(parts) >= 2 {
+		action = parts[len(parts)-1]
+	}
+	switch action {
+	case "review":
+		if r.Method != http.MethodPost {
+			writeErr(w, errs.Refuse("POST /api/addons/{name}/review is required"))
+			return
+		}
+		var in struct {
+			Version string `json:"version"`
+		}
+		_ = readJSON(r, &in)
+		if in.Version != "" {
+			version = in.Version
+		}
+		addon, err := s.Factory.ReviewAddon(actor(r).ID, name, version)
+		writeResult(w, addon, err)
+	case "pin":
+		if r.Method != http.MethodPost {
+			writeErr(w, errs.Refuse("POST /api/addons/{name}/pin is required"))
+			return
+		}
+		var in struct {
+			Version  string `json:"version"`
+			DomainID string `json:"domain_id"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if in.Version != "" {
+			version = in.Version
+		}
+		pin, err := s.Factory.PinAddon(actor(r).ID, in.DomainID, name, version)
+		writeResult(w, pin, err)
+	case "remove":
+		if r.Method != http.MethodPost && r.Method != http.MethodDelete {
+			writeErr(w, errs.Refuse("POST /api/addons/{name}/remove is required"))
+			return
+		}
+		var in struct {
+			Version  string `json:"version"`
+			DomainID string `json:"domain_id"`
+		}
+		_ = readJSON(r, &in)
+		if in.Version != "" {
+			version = in.Version
+		}
+		if in.DomainID != "" {
+			err := s.Factory.UnpinAddon(actor(r).ID, in.DomainID, name)
+			writeResult(w, map[string]any{"ok": err == nil, "domain_id": in.DomainID, "name": name}, err)
+			return
+		}
+		err := s.Factory.RemoveAddon(actor(r).ID, name, version)
+		writeResult(w, map[string]any{"ok": err == nil, "name": name, "version": version}, err)
+	default:
+		if r.Method != http.MethodGet {
+			writeErr(w, errs.Refuse("GET /api/addons/{name} is required"))
+			return
+		}
+		view, err := s.Factory.InspectAddon(name, version)
+		writeResult(w, view, err)
+	}
+}
+
+func (s *Server) domainPipelines(w http.ResponseWriter, r *http.Request, domainID string) {
+	switch r.Method {
+	case http.MethodGet:
+		d, err := s.Factory.ListDomains()
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		for _, item := range d {
+			if item.ID == domainID {
+				writeJSON(w, 200, map[string]any{"domain_id": domainID, "pipeline_links": item.PipelineLinks, "downstream_domains": item.DownstreamDomains})
+				return
+			}
+		}
+		writeErr(w, errs.Refuse("unknown domain "+domainID))
+	case http.MethodPost:
+		var in struct {
+			Links             []model.PipelineLink `json:"links"`
+			PipelineLinks     []model.PipelineLink `json:"pipeline_links"`
+			DownstreamDomains []model.PipelineLink `json:"downstream_domains"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		links := in.Links
+		if len(links) == 0 {
+			links = in.PipelineLinks
+		}
+		if len(links) == 0 {
+			links = in.DownstreamDomains
+		}
+		d, err := s.Factory.SetPipelineLinks(domainID, actor(r).ID, links)
+		writeResult(w, d, err)
+	default:
+		writeErr(w, errs.Refuse("GET or POST /api/domains/{id}/pipelines is required"))
+	}
+}
+
+func (s *Server) domainAddons(w http.ResponseWriter, r *http.Request, domainID string) {
+	if r.Method == http.MethodGet {
+		pins, err := s.Factory.Store.ListAddonPins(domainID)
+		writeResult(w, pins, err)
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeErr(w, errs.Refuse("GET or POST /api/domains/{id}/addons is required"))
+		return
+	}
+	var in struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+		Action  string `json:"action"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if in.Action == "unpin" || in.Action == "remove" {
+		err := s.Factory.UnpinAddon(actor(r).ID, domainID, in.Name)
+		writeResult(w, map[string]any{"ok": err == nil}, err)
+		return
+	}
+	pin, err := s.Factory.PinAddon(actor(r).ID, domainID, in.Name, in.Version)
+	writeResult(w, pin, err)
+}

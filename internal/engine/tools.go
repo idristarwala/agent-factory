@@ -157,17 +157,21 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 }
 
 func (f *Factory) domainTools(d model.Domain) ([]registeredTool, error) {
+	if runtime, err := f.runtimeDomain(d); err == nil {
+		d = runtime
+	}
+	httpTools := f.pinnedHTTPTools(d)
 	if len(d.MCP) == 0 && len(f.loadedDomain(d.ID).MCP) == 0 {
-		return nil, nil
+		return httpTools, nil
 	}
 	sess, err := f.ensureMCP(d)
 	if err != nil {
 		return nil, err
 	}
 	if sess == nil {
-		return nil, nil
+		return httpTools, nil
 	}
-	return sess.tools, nil
+	return append(append([]registeredTool{}, sess.tools...), httpTools...), nil
 }
 
 func toolDefs(tools []registeredTool) []providers.ToolDef {
@@ -234,6 +238,10 @@ func (f *Factory) CaseView(caseID string) (map[string]any, error) {
 	if err == nil {
 		pins, _ := f.activePinsForCase(c)
 		raw["pins"] = pins
+		raw["images"] = f.caseImages(c)
+		if lineage, linErr := f.CaseLineage(caseID); linErr == nil {
+			raw["lineage"] = lineage
+		}
 	}
 	return raw, nil
 }
@@ -263,7 +271,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 	}
 	applicable := f.applicableLessons(cfg, c.ID, facts)
 	lessons := f.activeLessonStatements(cfg, c.ID, facts)
-	snapshotDoc := map[string]any{"facts": factDocs(facts)}
+	snapshotDoc := map[string]any{"facts": factDocs(facts), "images": f.caseImages(c)}
 	if redact.ContainsSecret(snapshotDoc, "") || redact.ContainsSecret(cfg.Instructions, "") {
 		return loopOutcome{}, f.refuse("Turn", "credentials must never enter model input")
 	}
@@ -294,6 +302,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 			AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasonsFrom(c),
 			Tools: toolDefs(tools), Messages: toProviderMessages(messages),
+			Images: providerImages(f.caseImages(c)),
 		}
 		resp, err := f.completeTurn(d, req)
 		usage = addProviderUsage(usage, resp.Usage)
@@ -384,6 +393,17 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 		trace.Result = err.Error()
 		trace.DurationMS = time.Since(started).Milliseconds()
 		f.event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "reason": err.Error()})
+		return trace
+	}
+	if tool.Client == nil {
+		raw, err := f.callAddonHTTPTool(d, tool.Name, args)
+		trace.DurationMS = time.Since(started).Milliseconds()
+		if err != nil {
+			trace.IsError = true
+			trace.Result = err.Error()
+			return trace
+		}
+		trace.Result = raw
 		return trace
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, f.loadedDomain(d.ID)))

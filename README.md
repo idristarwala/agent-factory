@@ -113,6 +113,11 @@ agent-factory answer-question <id> [--choice N] [--actor ID]
 agent-factory issue-token [--actor ID]
 agent-factory evaluate [--live]
 agent-factory eval --domain <id> --cases <file.jsonl|json> [--live]
+agent-factory addon install --path examples/addons/price-checks
+agent-factory addon list
+agent-factory addon inspect --name price-checks --version 1.0.0
+agent-factory addon pin --domain <id> --name price-checks --version 1.0.0
+agent-factory addon remove --name price-checks --version 1.0.0
 agent-factory --help
 ```
 
@@ -130,7 +135,8 @@ agent-factory --help
 | GET | `/api/explain/{id}` | Record-backed explanation |
 | POST | `/api/define` | Define a domain from JSON |
 | POST | `/api/domains/load` | Load a folder path or inline domain definition |
-| POST | `/api/admit` `/api/cases` | Open a case; optional inline `evidence`/`observations`, `input`, `metadata`, and `auto_advance` |
+| POST | `/api/admit` `/api/cases` | Open a case; optional inline `evidence`/`observations`, `images`, `input`, `metadata`, and `auto_advance` |
+| GET | `/api/cases/{id}/lineage` | End-to-end case lineage across linked domains |
 | POST | `/api/cases/{id}/turns` | Append a user message and run the MCP tool loop |
 | POST | `/api/observe` | Registered sources, or inline evidence with `present` `absent` `unknown` `failed` |
 | POST | `/api/propose` `/api/check` `/api/decide` | Answer, check, decide. Multi-field proposals accept `field_decisions`. `pin: true` keeps the human value pinned |
@@ -146,6 +152,9 @@ agent-factory --help
 | POST | `/api/domains/{id}/decision-memory` | Toggle similar-case decision memory |
 | GET/POST | `/api/domains/{id}/triggers` | List or save schedule and webhook triggers |
 | POST | `/api/domains/{id}/triggers/webhook/{trigger_id}` | Signed webhook ingestion with idempotency |
+| GET/POST | `/api/domains/{id}/pipelines` | Read or replace downstream pipeline links |
+| GET/POST | `/api/addons` `/api/addons/{name}` | Install, inspect, review, pin, or remove versioned add-ons |
+| GET/POST | `/api/domains/{id}/addons` | List or pin/unpin add-ons for one domain |
 | POST | `/api/feedback` `/api/corrections` | Record feedback; an authorized `correction` becomes the accepted answer. `domain_id` is enough when `case_id` is omitted |
 | POST | `/api/questions/{id}/answer` | Resolve an `asked` clarification and resume lesson capture |
 | POST | `/api/lessons/confirm-understanding` `/classify` `/prepare-activation` `/assess` `/preview-activation` `/activate` `/pause` `/withdraw` | Lesson lifecycle. Assess accepts `held_out_case_ids` and `include_proposed` and rejects caller-supplied scores. Preview figures come from the system assessment. Activate returns 409 unless a fresh replay assessment and judge verdict pass, or `force: true` with `override_reason` from an owner or policy actor |

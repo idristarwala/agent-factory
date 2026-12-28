@@ -193,6 +193,76 @@ func schemaV6SQL() []string {
 	}
 }
 
+func schemaV7SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS case_images (
+			id TEXT PRIMARY KEY,
+			case_id TEXT NOT NULL,
+			proposal_id TEXT,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_case_images_case
+			ON case_images (case_id)`,
+		`CREATE TABLE IF NOT EXISTS lineage_edges (
+			id TEXT PRIMARY KEY,
+			root_case_id TEXT NOT NULL,
+			parent_case_id TEXT NOT NULL,
+			parent_proposal_id TEXT,
+			child_case_id TEXT NOT NULL,
+			link_id TEXT NOT NULL,
+			from_domain_id TEXT NOT NULL,
+			to_domain_id TEXT NOT NULL,
+			hop_depth INTEGER NOT NULL,
+			trigger TEXT NOT NULL,
+			shadow INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_lineage_parent_link
+			ON lineage_edges (parent_case_id, link_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_lineage_root
+			ON lineage_edges (root_case_id, hop_depth)`,
+		`CREATE INDEX IF NOT EXISTS idx_lineage_child
+			ON lineage_edges (child_case_id)`,
+		`CREATE TABLE IF NOT EXISTS addons (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			version TEXT NOT NULL,
+			checksum TEXT NOT NULL,
+			body TEXT NOT NULL,
+			reviewed INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_addons_name_version
+			ON addons (name, version)`,
+		`CREATE TABLE IF NOT EXISTS addon_pins (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			addon_name TEXT NOT NULL,
+			version TEXT NOT NULL,
+			pinned_by TEXT,
+			pinned_at TEXT NOT NULL
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_addon_pins_domain_name
+			ON addon_pins (domain_id, addon_name)`,
+	}
+}
+
+func schemaV7DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_addon_pins_domain_name`,
+		`DROP TABLE IF EXISTS addon_pins`,
+		`DROP INDEX IF EXISTS idx_addons_name_version`,
+		`DROP TABLE IF EXISTS addons`,
+		`DROP INDEX IF EXISTS idx_lineage_child`,
+		`DROP INDEX IF EXISTS idx_lineage_root`,
+		`DROP INDEX IF EXISTS idx_lineage_parent_link`,
+		`DROP TABLE IF EXISTS lineage_edges`,
+		`DROP INDEX IF EXISTS idx_case_images_case`,
+		`DROP TABLE IF EXISTS case_images`,
+	}
+}
+
 func schemaV6DownSQL() []string {
 	return []string{
 		`DROP INDEX IF EXISTS idx_trigger_runs_domain`,

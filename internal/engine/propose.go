@@ -73,6 +73,15 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 		AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
+		Images: providerImages(f.caseImages(c)),
+	}
+	if imgs := f.caseImages(c); len(imgs) > 0 {
+		meta := make([]map[string]any, 0, len(imgs))
+		for _, img := range imgs {
+			meta = append(meta, map[string]any{"id": img.ID, "name": img.Name, "alt": img.Alt, "caption": img.Caption, "source": img.Source, "mime": img.MIME})
+		}
+		snapshotDoc["images"] = meta
+		req.Snapshot = asMap(redact.Value(snapshotDoc))
 	}
 	if redact.ContainsSecret(req.Snapshot, "") || redact.ContainsSecret(req.Instructions, "") {
 		_ = f.Store.ReleaseBudget(reservation)
@@ -167,7 +176,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		AnswerKind: kind, Answer: answer, Reasons: stringSlice(parsed["reasons"]),
 		Doubt: asFloat(parsed["doubt"]), LessonIDs: applied, CitedEvidence: cited,
 		Complete: true, CreatedAt: f.Clock.NowISO(), CannotAnswerReason: reason, Fields: fields,
-		TeamMode: first(d.TeamMode, model.TeamSingle),
+		TeamMode: first(d.TeamMode, model.TeamSingle), ImageIDs: imageIDs(f.caseImages(c)),
 	}
 	if len(citations) > 0 {
 		prop.MemoryCitations = citations
@@ -193,6 +202,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, err
 	}
+	_ = f.Store.BindImagesToProposal(c.ID, prop.ID)
 	held, err := f.applyPinHold(prop, c, d)
 	if err != nil {
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
@@ -423,6 +433,9 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 	d, err := f.getDomain(c.DomainID)
 	if err != nil {
 		return nil, err
+	}
+	if runtime, runErr := f.runtimeDomain(d); runErr == nil {
+		d = runtime
 	}
 	cfg, err := f.getConfig(prop.ConfigurationID)
 	if err != nil {
@@ -716,6 +729,9 @@ func (f *Factory) DecidePinned(proposalID, actorID, verdict, comment, standingID
 		}
 	}
 	f.event("decide", map[string]any{"decision_id": prepared.dec.ID, "proposal_id": prepared.prop.ID, "field_decisions": prepared.dec.FieldDecisions, "confirmed_answer": prepared.dec.ConfirmedAnswer, "pinned": prepared.dec.Pinned, "pin_ids": prepared.dec.PinIDs})
+	if prepared.dec.Verdict == "accept" {
+		_ = f.spawnDownstream(prepared.c, prepared.d, prepared.prop, prepared.dec, "approved")
+	}
 	return prepared.dec, nil
 }
 

@@ -366,3 +366,26 @@ Public catalogs that fit this pattern include NIH DSLD labels, openFDA NDC and S
 | `examples/price-records` | one SKU with named price fields | update a catalog price |
 
 Copy one folder, change the files, and load it with the same loader.
+
+## Image evidence
+
+`POST /api/cases` and `POST /api/observe` accept `images`: `{url, alt, caption, source, name}`. URLs must be `https://` to a public host, or `data:image/png|jpeg|webp|gif;base64,...` within the size limit. The worker receives the same images as multimodal `image_url` parts. The reviewer UI renders them inline.
+
+## Linked domains
+
+```yaml
+pipeline_links:
+  - id: to-price
+    domain_id: price-records
+    when: approved          # or delivered
+    field_map:
+      sku: input.sku
+    max_hop_depth: 8
+    copy_images: true
+```
+
+`downstream_domains` is accepted as the same list. Approving or delivering a case creates at most one downstream case per link. Cycles and hop-depth overruns are refused. Query `GET /api/cases/{id}/lineage`.
+
+## Add-ons
+
+Package shared checks and read-only HTTP/MCP tools in `addon.yaml` with `name`, semver `version`, and optional `checksum`. Install with `agent-factory addon install --path examples/addons/price-checks`, review, then pin `name@version` to a domain. Stdio tool commands are refused.
