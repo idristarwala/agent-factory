@@ -395,7 +395,7 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 			break
 		}
 		for _, call := range resp.ToolCalls {
-			trace := f.executeToolCall(c, d, scoped, call, turns, f.applicableLessonsFrom(c, d, facts))
+			trace := f.executeToolCall(c, d, scoped, call, turns, f.applicableLessonsFrom(c, d, facts), nil)
 			traces = append(traces, trace)
 		}
 		specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "assistant", Content: resp.Text, ToolCalls: resp.ToolCalls})

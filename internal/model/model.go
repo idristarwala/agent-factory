@@ -260,6 +260,8 @@ type Domain struct {
 	PinnedAddons                 []string             `json:"pinned_addons,omitempty"`
 	Extends                      []string             `json:"extends,omitempty"`
 	Provenance                   *DomainProvenance    `json:"provenance,omitempty"`
+	Capabilities                 []Capability         `json:"capabilities,omitempty"`
+	Harness                      HarnessConfig        `json:"harness,omitempty"`
 }
 
 // DomainProvenance records extends layers and prompt composition for operators.
@@ -364,37 +366,38 @@ type MCPServer struct {
 }
 
 type Case struct {
-	ID                 string          `json:"id"`
-	DomainID           string          `json:"domain_id"`
-	Kind               string          `json:"kind"`
-	Members            []string        `json:"members"`
-	Condition          CaseCondition   `json:"condition"`
-	EvidenceVersion    string          `json:"evidence_version,omitempty"`
-	SnapshotID         string          `json:"snapshot_id,omitempty"`
-	ProposalID         string          `json:"proposal_id,omitempty"`
-	DecisionID         string          `json:"decision_id,omitempty"`
-	Attempts           int             `json:"attempts"`
-	FailureReason      string          `json:"failure_reason,omitempty"`
-	ConfigurationID    string          `json:"configuration_id,omitempty"`
-	CreatedAt          string          `json:"created_at"`
-	UpdatedAt          string          `json:"updated_at"`
-	ReviewRoute        string          `json:"review_route,omitempty"`
-	HistoryDecisionIDs []string        `json:"history_decision_ids,omitempty"`
-	Input              map[string]any  `json:"input,omitempty"`
-	Metadata           map[string]any  `json:"metadata,omitempty"`
-	Messages           []ChatMessage   `json:"messages,omitempty"`
-	ToolTraces         []ToolTrace     `json:"tool_traces,omitempty"`
-	Turns              []TurnRecord    `json:"turns,omitempty"`
-	TurnCount          int             `json:"turn_count,omitempty"`
-	TokenUsage         TokenUsage      `json:"token_usage,omitempty"`
-	SpecialistTraceID  string          `json:"specialist_trace_id,omitempty"`
-	TeamMode           string          `json:"team_mode,omitempty"`
-	ProposalSetID      string          `json:"proposal_set_id,omitempty"`
-	Images             []ImageEvidence `json:"images,omitempty"`
-	RootCaseID         string          `json:"root_case_id,omitempty"`
-	ParentCaseID       string          `json:"parent_case_id,omitempty"`
-	ParentProposalID   string          `json:"parent_proposal_id,omitempty"`
-	HopDepth           int             `json:"hop_depth,omitempty"`
+	ID                 string            `json:"id"`
+	DomainID           string            `json:"domain_id"`
+	Kind               string            `json:"kind"`
+	Members            []string          `json:"members"`
+	Condition          CaseCondition     `json:"condition"`
+	EvidenceVersion    string            `json:"evidence_version,omitempty"`
+	SnapshotID         string            `json:"snapshot_id,omitempty"`
+	ProposalID         string            `json:"proposal_id,omitempty"`
+	DecisionID         string            `json:"decision_id,omitempty"`
+	Attempts           int               `json:"attempts"`
+	FailureReason      string            `json:"failure_reason,omitempty"`
+	ConfigurationID    string            `json:"configuration_id,omitempty"`
+	CreatedAt          string            `json:"created_at"`
+	UpdatedAt          string            `json:"updated_at"`
+	ReviewRoute        string            `json:"review_route,omitempty"`
+	HistoryDecisionIDs []string          `json:"history_decision_ids,omitempty"`
+	Input              map[string]any    `json:"input,omitempty"`
+	Metadata           map[string]any    `json:"metadata,omitempty"`
+	Messages           []ChatMessage     `json:"messages,omitempty"`
+	ToolTraces         []ToolTrace       `json:"tool_traces,omitempty"`
+	Turns              []TurnRecord      `json:"turns,omitempty"`
+	TurnCount          int               `json:"turn_count,omitempty"`
+	TokenUsage         TokenUsage        `json:"token_usage,omitempty"`
+	SpecialistTraceID  string            `json:"specialist_trace_id,omitempty"`
+	TeamMode           string            `json:"team_mode,omitempty"`
+	ProposalSetID      string            `json:"proposal_set_id,omitempty"`
+	Images             []ImageEvidence   `json:"images,omitempty"`
+	RootCaseID         string            `json:"root_case_id,omitempty"`
+	ParentCaseID       string            `json:"parent_case_id,omitempty"`
+	ParentProposalID   string            `json:"parent_proposal_id,omitempty"`
+	HopDepth           int               `json:"hop_depth,omitempty"`
+	Harness            *CaseHarnessState `json:"harness,omitempty"`
 }
 
 type ChatMessage struct {

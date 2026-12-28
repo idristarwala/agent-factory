@@ -288,8 +288,30 @@ type loopOutcome struct {
 	FinishReason string
 }
 
-func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, proposalMode bool) (loopOutcome, error) {
+func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registeredTool, error) {
 	tools, err := f.domainTools(d)
+	if err != nil {
+		return nil, err
+	}
+	if rt != nil {
+		tools = rt.visibleDomainTools(tools)
+		tools = append(tools, rt.inlineTools()...)
+		tools = append(tools, rt.builtinTools(len(tools) > 0)...)
+	} else if len(tools) > 0 {
+		tools = append(tools, builtinTool(toolReadArtifact, "Read a byte slice of a spilled tool artifact.", map[string]any{
+			"type": "object", "properties": map[string]any{
+				"artifact_id": map[string]any{"type": "string"},
+				"offset":      map[string]any{"type": "integer"},
+				"length":      map[string]any{"type": "integer"},
+			}, "required": []any{"artifact_id"},
+		}))
+	}
+	return tools, nil
+}
+
+func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, proposalMode bool) (loopOutcome, error) {
+	rt := newCapabilityRuntime(d, c)
+	tools, err := f.loopTools(d, rt)
 	if err != nil {
 		return loopOutcome{}, err
 	}
@@ -313,8 +335,13 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 		return loopOutcome{}, f.refuse("Turn", "credentials must never enter model input")
 	}
 
+	h := harnessOf(d)
 	messages := append([]model.ChatMessage{}, c.Messages...)
-	system := model.ChatMessage{Role: "system", Content: systemPrompt(cfg, d, lessons, snapshotDoc, proposalMode)}
+	systemText := systemPrompt(cfg, d, lessons, snapshotDoc, proposalMode)
+	if extra := rt.instructions(); extra != "" {
+		systemText += "\nCapability instructions:\n" + extra
+	}
+	system := model.ChatMessage{Role: "system", Content: systemText}
 	if len(messages) == 0 || messages[0].Role != "system" {
 		messages = append([]model.ChatMessage{system}, messages...)
 	} else {
@@ -326,6 +353,13 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 		messages = append(messages, model.ChatMessage{Role: "user", Content: proposalUserPrompt(d, snapshotDoc, lessons)})
 	}
 
+	evidenceIDs := evidenceIDsFromFacts(facts)
+	prevPrefix := rt.state.CachePrefix
+	if WarnOnCacheBust(prevPrefix, cachePrefix(messages)) {
+		f.event("cache_bust", map[string]any{"case_id": c.ID, "previous": prefixHash(prevPrefix), "current": prefixHash(cachePrefix(messages))})
+	}
+	rt.state.CachePrefix = cachePrefix(messages)
+
 	maxSteps := maxToolSteps(d, f.loadedDomain(d.ID))
 	turnIndex := c.TurnCount + 1
 	var traces []model.ToolTrace
@@ -336,23 +370,42 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 	parsed := map[string]any{}
 	truncated := false
 	finish := ""
+	loopNudged := rt.state.LoopNudged
+	wrapInjected := rt.state.WrapUpInjected
 
 	for {
+		var compact compactionResult
+		messages, compact = f.compactIfNeeded(c, d, messages, rt.survivalPayload(), evidenceIDs)
+		if compact.Tier > 0 {
+			rt.state.Compacted = true
+			messages = reinjectSurvival(messages, rt.survivalPayload())
+		}
+		if shouldWrapUp(steps, maxSteps, h.WrapUpRemainingSteps, addUsage(c.TokenUsage, usage), d) && !wrapInjected {
+			remainTokens := 0
+			if d.SpecialistPolicy.MaxTotalTokens > 0 {
+				remainTokens = d.SpecialistPolicy.MaxTotalTokens - c.TokenUsage.TotalTokens - usage.TotalTokens
+			}
+			messages = append(messages, remainingBudgetMessage(maxSteps-steps, remainTokens, 0))
+			messages = append(messages, wrapUpMessage(maxSteps-steps, remainTokens, 0))
+			wrapInjected = true
+		}
 		req := providers.Request{
 			Purpose: "turn", Instructions: redact.Text(cfg.Instructions),
 			Snapshot: asMap(redact.Value(snapshotDoc)), Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
 			AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 			AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
-			Tools: toolDefs(tools), Messages: toProviderMessages(messages),
+			Tools: sortedToolDefs(tools), Messages: toProviderMessages(messages),
 			Images: providerImages(f.caseImages(c)), MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
 		}
-		resp, err := f.completeTurn(d, req)
+		resp, err := f.completeTurnWithFallback(c, d, req)
 		usage = addProviderUsage(usage, resp.Usage)
 		if err != nil {
+			_ = f.persistHarness(c.ID, rt.snapshot())
 			_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
 			return loopOutcome{Usage: usage, Traces: traces}, err
 		}
 		if resp.Failed {
+			_ = f.persistHarness(c.ID, rt.snapshot())
 			return loopOutcome{Failed: true, Reason: first(resp.FailureReason, "model failed"), Usage: usage, Traces: traces}, nil
 		}
 		if len(resp.ToolCalls) == 0 {
@@ -370,13 +423,38 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 		messages = append(messages, assistant)
 		for _, call := range resp.ToolCalls {
 			steps++
-			trace := f.executeToolCall(c, d, tools, call, turnIndex, applicable)
+			trace := f.executeToolCall(c, d, tools, call, turnIndex, applicable, rt)
 			traces = append(traces, trace)
+			content := fmt.Sprint(trace.Result)
+			content = f.maybeSpill(c.ID, call.Function.Name, content, h)
 			messages = append(messages, model.ChatMessage{
-				Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(trace.Result),
+				Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: content,
 			})
+			if call.Function.Name == toolLoadCapability || call.Function.Name == toolUnloadCapability {
+				if payload, ok := trace.Result.(map[string]any); ok {
+					if delta, ok := payload["delta"].(model.ToolAvailabilityDelta); ok && (len(delta.Added) > 0 || len(delta.Withdrawn) > 0) {
+						messages = append(messages, deltaMessage(delta))
+					}
+				}
+				tools, _ = f.loopTools(d, rt)
+			}
+			if delta := rt.afterTool(call.Function.Name); len(delta.Withdrawn) > 0 {
+				messages = append(messages, deltaMessage(delta))
+				tools, _ = f.loopTools(d, rt)
+			}
+			if hit := DetectLoops(traces, h.LoopWindow, h.LoopRepeats); hit != nil {
+				if loopNudged {
+					stopped = "loop_detected"
+					reply = "stopped after repeated tool loop"
+					messages = append(messages, model.ChatMessage{Role: "assistant", Content: reply})
+					break
+				}
+				messages = append(messages, loopBreakMessage(hit))
+				loopNudged = true
+			}
 			if steps >= maxSteps {
 				stopped = "max_tool_steps"
+				messages = append(messages, wrapUpMessage(0, 0, 0))
 				synth := providers.Request{
 					Purpose: "turn", Instructions: redact.Text(cfg.Instructions),
 					Snapshot: asMap(redact.Value(snapshotDoc)), Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
@@ -385,7 +463,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 					Messages: toProviderMessages(messages), Images: providerImages(f.caseImages(c)),
 					MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
 				}
-				synthResp, synthErr := f.completeTurn(d, synth)
+				synthResp, synthErr := f.completeTurnWithFallback(c, d, synth)
 				usage = addProviderUsage(usage, synthResp.Usage)
 				if synthErr == nil && !synthResp.Failed {
 					reply = synthResp.Text
@@ -405,8 +483,13 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 		if stopped != "" {
 			break
 		}
+		tools, _ = f.loopTools(d, rt)
 	}
 
+	rt.state.LoopNudged = loopNudged
+	rt.state.WrapUpInjected = wrapInjected
+	rt.state.CachePrefix = cachePrefix(messages)
+	_ = f.persistHarness(c.ID, rt.snapshot())
 	turn := model.TurnRecord{
 		Index: turnIndex, User: userMessage, Assistant: reply, ToolCalls: traces, TokenUsage: usage, CreatedAt: f.Clock.NowISO(),
 	}
@@ -417,6 +500,16 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 		return loopOutcome{}, err
 	}
 	return loopOutcome{Reply: reply, Parsed: parsed, Traces: traces, Usage: usage, Stopped: stopped, Truncated: truncated, FinishReason: finish}, nil
+}
+
+func evidenceIDsFromFacts(facts []model.Evidence) []string {
+	var out []string
+	for _, fact := range facts {
+		if fact.ID != "" {
+			out = append(out, fact.ID)
+		}
+	}
+	return out
 }
 
 func (f *Factory) completeTurn(d model.Domain, req providers.Request) (providers.Response, error) {
@@ -447,11 +540,45 @@ func (f *Factory) chargeTurnUsage(d model.Domain, usage model.TokenUsage) {
 	}, false)
 }
 
-func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []registeredTool, call providers.ToolCall, turn int, lessons []model.Lesson) model.ToolTrace {
+func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []registeredTool, call providers.ToolCall, turn int, lessons []model.Lesson, rt *capabilityRuntime) model.ToolTrace {
 	started := time.Now()
-	args := parseToolArgs(call.Function.Arguments)
-	trace := model.ToolTrace{Turn: turn, ToolName: call.Function.Name, Arguments: args, ToolCallID: call.ID}
+	trace := model.ToolTrace{Turn: turn, ToolName: call.Function.Name, ToolCallID: call.ID}
+	if rt != nil && rt.toolWithdrawn(call.Function.Name) {
+		trace.IsError = true
+		trace.Result = "tool " + call.Function.Name + " was withdrawn"
+		trace.DurationMS = time.Since(started).Milliseconds()
+		f.event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": call.Function.Name, "reason": "withdrawn"})
+		return trace
+	}
 	tool, ok := findTool(tools, call.Function.Name)
+	schema := map[string]any{}
+	if ok {
+		schema = tool.InputSchema
+	}
+	args, _, repairErr := RepairToolArguments(call.Function.Arguments, schema)
+	if repairErr != nil {
+		trace.Arguments = parseToolArgs(call.Function.Arguments)
+		trace.IsError = true
+		trace.Result = repairPrompt(call.Function.Name, repairErr.Error())
+		trace.DurationMS = time.Since(started).Milliseconds()
+		return trace
+	}
+	trace.Arguments = args
+	if rt != nil {
+		if result, handled, err := f.handleBuiltinTool(c, rt, call.Function.Name, args); handled {
+			trace.DurationMS = time.Since(started).Milliseconds()
+			if err != nil {
+				trace.IsError = true
+				trace.Result = err.Error()
+				return trace
+			}
+			trace.Result = result
+			if call.Function.Name == toolLoadCapability || call.Function.Name == toolUnloadCapability {
+				// Caller refreshes the visible tool list after the observation is recorded.
+			}
+			return trace
+		}
+	}
 	if !ok {
 		trace.IsError = true
 		trace.Result = "unknown tool " + call.Function.Name
@@ -597,7 +724,8 @@ func (f *Factory) persistConversation(caseID string, messages []model.ChatMessag
 }
 
 func (f *Factory) proposeWithTools(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
-	tools, err := f.domainTools(d)
+	rt := newCapabilityRuntime(d, c)
+	tools, err := f.loopTools(d, rt)
 	if err != nil {
 		return providers.Response{}, err
 	}

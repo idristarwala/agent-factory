@@ -37,6 +37,7 @@ The v0.9.0 real-world benchmark sweep scored 4851/5360 (90.5%) on single-shot ph
 HTTP path loads need AGENT_FACTORY_ALLOWED_ROOT. Outbound tool and image fetches use the SSRF-safe client. Webhooks require a timestamp unless raw_hmac_compat is set.
 Image evidence, linked-domain lineage, and versioned add-ons ship in v0.9.0.
 Composable domain pack inheritance (`extends`, prompt composition, git lockfiles) ships in v0.10.0.
+v0.11.0 Wave B adds composable capability bundles with lazy loading, tool withdrawal, and compaction survival; tiered lossless context compaction with spill-to-store tool outputs and cache-prefix stability; and runtime loop self-healing (`DetectLoops`, `RepairToolArguments`, refusal `ModelFallback`, `WrapUpAtLimits`).
 Schema version 8 stores fixed-width UTC timestamps and persisted governance metadata. `serve` shuts down cleanly on SIGINT/SIGTERM. List routes apply SQL filters, labeled eval uses a scratch database, and stored JSON is RFC 8785 canonical.
 
 ## Providers

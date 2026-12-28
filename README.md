@@ -4,7 +4,7 @@ Agent Factory learns from corrections given in plain language, while people keep
 
 One static `agent-factory` binary serves the CLI, the HTTP API, a bounded worker pool, and an embedded operator UI. SQLite is the keyless local store. PostgreSQL is the multi-node store. Domains are folders of YAML, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. Models propose. Ordinary code checks. People decide.
 
-Current tree: **v0.10.0** features, including composable domain-pack inheritance, SQL list filters, sandboxed labeled evaluation, and a paginated operator UI.
+Current tree: **v0.11.0 Wave B** features, including composable capability bundles, tiered lossless context compaction, and runtime loop self-healing, plus the v0.10.0 inheritance, SQL list filters, sandboxed labeled evaluation, and paginated operator UI.
 
 ## Architecture
 
@@ -275,6 +275,12 @@ curl -sS http://127.0.0.1:8765/api/observe -H "Authorization: Bearer $AGENT_FACT
 ## Domains and MCP
 
 Starter templates live in `examples/`. Each folder has `domain.yaml`, `schema.json`, `policies.yaml`, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base; `agent-factory domain resolve <dir>` prints the merged manifest, `SKILL.md`, and provenance. External tools connect through the MCP client over stdio (`2024-11-05` newline-delimited JSON-RPC) or Streamable HTTP. See [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md).
+
+Domains may declare composable `capabilities` that bundle tools, instructions, lifecycle hooks, and `compaction_survival` keys. Capabilities with `defer_loading: true` stay out of the first tool list until the worker calls `search_capabilities` or `load_capability`. Unloading a capability emits a `ToolAvailabilityDelta` and later calls to withdrawn tools are refused, including after compaction. After a compaction pass, `CompactionSurvival` re-injects the active plan, ownership brief, and case constraints.
+
+The worker loop compacts context in three lossless tiers when fill crosses `harness.compaction_trigger` (default 0.8) toward `harness.compaction_target` (default 0.5): clamp and clear stale tool payloads, write a structured checkpoint that keeps evidence IDs and artifact handles, then enforce a hard ceiling that keeps the system prompt, citations, and survival state. Oversized tool outputs spill to durable `artifact` records; the prompt keeps a preview plus `artifact_id`, and `read_artifact` pages byte slices. Tool schemas stay sorted so the system prefix remains cache-stable; a changed prefix emits a `cache_bust` event.
+
+Runtime self-healing stays inside the same read-only tool and budget boundaries. `DetectLoops` nudges identical, oscillating, or error loops and stops if the loop continues. `RepairToolArguments` fixes minor JSON and schema mismatches, then returns the exact validation error for one bounded retry. A configured `AGENT_FACTORY_FALLBACK_MODEL` (or `AGENT_FACTORY_FALLBACK_PROVIDER`) takes over after a refusal, empty output, or unrecoverable provider error when the case still has budget. Near `max_tool_steps` or token caps, `WrapUpAtLimits` asks the worker to synthesize the best evidence-backed answer.
 
 ## Real-World Benchmarks (`v0.9.0`)
 

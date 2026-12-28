@@ -46,6 +46,7 @@ type Factory struct {
 	SaveHook        func(kind, id string) error
 	mu              sync.RWMutex
 	EgressAllowlist []string
+	Fallback        providers.Provider
 }
 
 // EgressPolicy is the SSRF policy for add-on HTTP, MCP HTTP, and image snapshots.
@@ -145,6 +146,8 @@ type DefineInput struct {
 	PipelineLinks                []model.PipelineLink
 	Extends                      []string
 	Provenance                   *model.DomainProvenance
+	Capabilities                 []model.Capability
+	Harness                      model.HarnessConfig
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -603,6 +606,8 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		PipelineLinks:     append([]model.PipelineLink{}, in.PipelineLinks...),
 		Extends:           append([]string{}, in.Extends...),
 		Provenance:        in.Provenance,
+		Capabilities:      append([]model.Capability{}, in.Capabilities...),
+		Harness:           in.Harness,
 	}
 	if links, linkErr := normalizePipelineLinks(domainLinks(d)); linkErr != nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", linkErr.Error())
@@ -1098,6 +1103,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		DecisionMemory: loaded.DecisionMemory, Triggers: loaded.Triggers,
 		DownstreamDomains: loaded.DownstreamDomains, PipelineLinks: loaded.PipelineLinks,
 		Extends: loaded.Extends, Provenance: provenanceFrom(loaded),
+		Capabilities: loaded.Capabilities, Harness: loaded.Harness,
 	})
 	if err != nil {
 		return d, cfg, err

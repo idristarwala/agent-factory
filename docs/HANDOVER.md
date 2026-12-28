@@ -2,7 +2,7 @@
 
 ## State
 
-The Python implementation has been replaced by the Go core, declarative domains, MCP bridge, and embedded TypeScript UI. `main` includes v0.10.0: composable domain-pack `extends`, plus the earlier image-evidence, lineage, add-on, practice-mode, and review-governance work.
+The Python implementation has been replaced by the Go core, declarative domains, MCP bridge, and embedded TypeScript UI. `main` includes v0.11.0 Wave B harness primitives: composable capabilities, tiered lossless compaction, and runtime loop self-healing, plus v0.10.0 domain-pack `extends` and the earlier image-evidence, lineage, add-on, practice-mode, and review-governance work.
 
 Architecture diagrams, request flows, the storage ER model, and state machines are in [ARCHITECTURE.md](ARCHITECTURE.md). Builder rationale is in [DESIGN.md](../DESIGN.md).
 
