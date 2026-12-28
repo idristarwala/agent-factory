@@ -244,6 +244,9 @@ func (f *Factory) RunTurn(caseID, message string) (TurnResult, error) {
 	loop, err := f.runToolLoop(c, d, message, false)
 	_ = f.settleModelCall(d, "worker", reservation, cost, toProviderUsage(loop.Usage), err != nil || loop.Failed)
 	if err != nil {
+		if errs.IsRateLimited(err) {
+			return TurnResult{}, errs.NewRateLimited(err.Error())
+		}
 		return TurnResult{}, err
 	}
 	c, _ = f.getCase(caseID)
@@ -274,13 +277,15 @@ func (f *Factory) CaseView(caseID string) (map[string]any, error) {
 }
 
 type loopOutcome struct {
-	Reply   string
-	Parsed  map[string]any
-	Traces  []model.ToolTrace
-	Usage   model.TokenUsage
-	Stopped string
-	Failed  bool
-	Reason  string
+	Reply        string
+	Parsed       map[string]any
+	Traces       []model.ToolTrace
+	Usage        model.TokenUsage
+	Stopped      string
+	Failed       bool
+	Reason       string
+	Truncated    bool
+	FinishReason string
 }
 
 func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, proposalMode bool) (loopOutcome, error) {
@@ -329,6 +334,8 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 	stopped := ""
 	reply := ""
 	parsed := map[string]any{}
+	truncated := false
+	finish := ""
 
 	for {
 		req := providers.Request{
@@ -337,7 +344,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 			AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
 			Tools: toolDefs(tools), Messages: toProviderMessages(messages),
-			Images: providerImages(f.caseImages(c)),
+			Images: providerImages(f.caseImages(c)), MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
 		}
 		resp, err := f.completeTurn(d, req)
 		usage = addProviderUsage(usage, resp.Usage)
@@ -354,6 +361,8 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			if parsed == nil {
 				parsed = providers.ExtractJSONObject(resp.Text)
 			}
+			truncated = resp.Truncated
+			finish = resp.FinishReason
 			messages = append(messages, model.ChatMessage{Role: "assistant", Content: reply})
 			break
 		}
@@ -374,6 +383,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 					AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 					AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
 					Messages: toProviderMessages(messages), Images: providerImages(f.caseImages(c)),
+					MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
 				}
 				synthResp, synthErr := f.completeTurn(d, synth)
 				usage = addProviderUsage(usage, synthResp.Usage)
@@ -383,6 +393,8 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 					if parsed == nil {
 						parsed = providers.ExtractJSONObject(synthResp.Text)
 					}
+					truncated = synthResp.Truncated
+					finish = synthResp.FinishReason
 				} else {
 					reply = "stopped after max_tool_steps"
 				}
@@ -404,11 +416,14 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 	if err := f.persistConversation(c.ID, messages, allTraces, turns, turnIndex, total); err != nil {
 		return loopOutcome{}, err
 	}
-	return loopOutcome{Reply: reply, Parsed: parsed, Traces: traces, Usage: usage, Stopped: stopped}, nil
+	return loopOutcome{Reply: reply, Parsed: parsed, Traces: traces, Usage: usage, Stopped: stopped, Truncated: truncated, FinishReason: finish}, nil
 }
 
 func (f *Factory) completeTurn(d model.Domain, req providers.Request) (providers.Response, error) {
 	worker := f.ProviderFor("worker")
+	if req.MaxTokens <= 0 {
+		req.MaxTokens = f.completionTokenBudget(d, providers.Usage{})
+	}
 	resp, err := worker.Complete(context.Background(), req)
 	body := map[string]any{"role": "worker", "provider": worker.Name(), "model": providers.ModelOf(worker), "purpose": "turn"}
 	if usage := usageFields(resp.Usage); usage != nil {
@@ -604,7 +619,10 @@ func (f *Factory) proposeWithTools(c model.Case, d model.Domain, req providers.R
 	if parsed == nil {
 		parsed = providers.ExtractJSONObject(loop.Reply)
 	}
-	return providers.Response{Text: loop.Reply, Parsed: parsed, Usage: toProviderUsage(loop.Usage)}, nil
+	return providers.Response{
+		Text: loop.Reply, Parsed: parsed, Usage: toProviderUsage(loop.Usage),
+		Truncated: loop.Truncated, FinishReason: loop.FinishReason,
+	}, nil
 }
 
 func systemPrompt(cfg model.Configuration, d model.Domain, lessons []string, snapshot map[string]any, proposalMode bool) string {

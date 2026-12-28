@@ -25,7 +25,7 @@ func TestDefaultMaxTokensOnCompatibleRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got["max_tokens"] != float64(4096) {
+	if got["max_tokens"] != float64(8192) {
 		t.Fatalf("max_tokens=%v", got["max_tokens"])
 	}
 	if _, ok := got["reasoning_effort"]; ok {
@@ -116,11 +116,11 @@ func TestAnthropicAndGeminiSendMaxTokens(t *testing.T) {
 	if _, err := providers.NewGemini(g.URL, "k", "mock").Complete(context.Background(), providers.Request{}); err != nil {
 		t.Fatal(err)
 	}
-	if anthropic["max_tokens"] != float64(4096) {
+	if anthropic["max_tokens"] != float64(8192) {
 		t.Fatalf("anthropic max_tokens=%v", anthropic["max_tokens"])
 	}
 	cfg, _ := gemini["generationConfig"].(map[string]any)
-	if cfg["maxOutputTokens"] != float64(4096) {
+	if cfg["maxOutputTokens"] != float64(8192) {
 		t.Fatalf("gemini maxOutputTokens=%v", cfg)
 	}
 }
@@ -163,6 +163,96 @@ func TestUsageParsedFromCompatibleResponse(t *testing.T) {
 	}
 	if resp.Usage.PromptTokens != 12 || resp.Usage.CompletionTokens != 8 || resp.Usage.TotalTokens != 20 || resp.Usage.ReasoningTokens != 5 {
 		t.Fatalf("usage=%#v", resp.Usage)
+	}
+}
+
+func TestReasoningModelUsesHigherDefaultMaxTokens(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		writeOpenAI(w, `{"answer":"complete","reasons":["ok"],"doubt":0.1,"cited_evidence":[]}`)
+	}))
+	defer srv.Close()
+	if _, err := providers.NewOpenAI(srv.URL, "k", "o3-mini").Complete(context.Background(), providers.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if got["max_tokens"] != float64(16384) {
+		t.Fatalf("reasoning max_tokens=%v", got["max_tokens"])
+	}
+}
+
+func TestTruncatedCompletionRetriesWithEscalatedMaxTokens(t *testing.T) {
+	var calls atomic.Int32
+	var second map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if calls.Add(1) == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{
+					"message":       map[string]string{"content": `{"answer":"comp`},
+					"finish_reason": "length",
+				}},
+				"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 8192, "total_tokens": 8202, "completion_tokens_details": map[string]any{"reasoning_tokens": 8000}},
+			})
+			return
+		}
+		second = body
+		writeOpenAI(w, `{"answer":"complete","reasons":["ok"],"doubt":0.1,"cited_evidence":[]}`)
+	}))
+	defer srv.Close()
+	resp, err := providers.NewOpenAI(srv.URL, "k", "mock").Complete(context.Background(), providers.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("calls=%d", calls.Load())
+	}
+	if second["max_tokens"] != float64(16384) {
+		t.Fatalf("escalated max_tokens=%v", second["max_tokens"])
+	}
+	if resp.Parsed["answer"] != "complete" || resp.Truncated {
+		t.Fatalf("retry response %#v", resp)
+	}
+}
+
+func TestRetryAfterHTTPDateThenSuccess(t *testing.T) {
+	t.Setenv("AGENT_FACTORY_RETRY_BASE", "1ms")
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", time.Now().Add(20*time.Millisecond).UTC().Format(http.TimeFormat))
+			w.WriteHeader(429)
+			_, _ = io.WriteString(w, "slow down")
+			return
+		}
+		writeOpenAI(w, `{"answer":"complete","reasons":["ok"],"doubt":0.1,"cited_evidence":[]}`)
+	}))
+	defer srv.Close()
+	if _, err := providers.NewOpenAI(srv.URL, "k", "mock").Complete(context.Background(), providers.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("calls=%d", calls.Load())
+	}
+}
+
+func TestRetryCancelDuringBackoff(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(429)
+		_, _ = io.WriteString(w, "limited")
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	_, err := providers.NewOpenAI(srv.URL, "k", "mock").Complete(ctx, providers.Request{})
+	if err == nil {
+		t.Fatal("expected cancellation during Retry-After wait")
+	}
+	if time.Since(started) > 2*time.Second {
+		t.Fatalf("backoff ignored context: %s", time.Since(started))
 	}
 }
 

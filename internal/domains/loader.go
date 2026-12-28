@@ -39,6 +39,7 @@ type Domain struct {
 	MaxAttempts               int                        `json:"max_attempts" yaml:"max_attempts"`
 	MaxToolSteps              int                        `json:"max_tool_steps" yaml:"max_tool_steps"`
 	MaxTurns                  int                        `json:"max_turns" yaml:"max_turns"`
+	MaxTokens                 int                        `json:"max_tokens" yaml:"max_tokens"`
 	MCPReadOnly               bool                       `json:"mcp_read_only" yaml:"mcp_read_only"`
 	MutatingTools             []string                   `json:"mutating_tools" yaml:"mutating_tools"`
 	ReadOnlyTools             []string                   `json:"read_only_tools" yaml:"read_only_tools"`
@@ -231,6 +232,9 @@ func validateLoadedChecks(d *Domain) error {
 }
 
 func validateWave2(d *Domain) error {
+	if d.MaxTokens < 0 {
+		return fmt.Errorf("max_tokens must be zero or positive")
+	}
 	if d.ExecutionMode != "" && !model.ValidExecutionMode(d.ExecutionMode) {
 		return fmt.Errorf("execution_mode must be live, practice, or shadow")
 	}

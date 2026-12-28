@@ -57,6 +57,19 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &missing)
 }
 
+type RateLimited struct {
+	Reason string
+}
+
+func (e *RateLimited) Error() string { return e.Reason }
+
+func NewRateLimited(reason string) error { return &RateLimited{Reason: reason} }
+
+func IsRateLimited(err error) bool {
+	var limited *RateLimited
+	return errors.As(err, &limited)
+}
+
 func Errorf(format string, args ...any) error {
 	return fmt.Errorf(format, args...)
 }

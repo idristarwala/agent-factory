@@ -632,7 +632,7 @@ flowchart LR
   WorkerRole --> Call["HTTP Complete"]
   StewardRole --> Call
   JudgeRole --> Call
-  Call --> Tokens["max_tokens default 4096"]
+  Call --> Tokens["max_tokens default 8192"]
   Call --> Effort["optional reasoning_effort"]
   Call --> Retry["retry 429 502 503 504 with backoff"]
   Call --> JSONFmt["response_format json_object"]
@@ -656,7 +656,7 @@ Global selection order when `AGENT_FACTORY_PROVIDER` is unset: `OPENAI_API_KEY`,
 
 A role override is created when any of `AGENT_FACTORY_<ROLE>_PROVIDER`, `_MODEL`, `_BASE_URL`, `_API_KEY`, `_MAX_TOKENS`, or `_REASONING_EFFORT` is set. Unset roles fall back to the global provider. `steward` also answers to `interpreter`. `judge` also answers to `assessor` and `arbiter`.
 
-HTTP defaults: timeout 90s (`AGENT_FACTORY_HTTP_TIMEOUT`), retries 3 (`AGENT_FACTORY_HTTP_RETRIES`), retry base 200ms (`AGENT_FACTORY_RETRY_BASE`) with jitter and a cap from `AGENT_FACTORY_RETRY_MAX` (default 60s). `Retry-After` is honored. OpenAI-compatible `usage` fields are stored on `model_call` events and totaled by `/api/status` and `/api/metrics`. Reasoning effort, when set, must be `low`, `medium`, `high`, `minimal`, `none`, or `xhigh`. OpenAI-style calls request `response_format: json_object` and retry once without it when the gateway rejects that field.
+HTTP defaults: timeout 90s (`AGENT_FACTORY_HTTP_TIMEOUT`), retries 6 (`AGENT_FACTORY_HTTP_RETRIES`), retry base 200ms (`AGENT_FACTORY_RETRY_BASE`) with jitter and a cap from `AGENT_FACTORY_RETRY_MAX` (default 60s). `Retry-After` is honored in delta-seconds and HTTP-date form. Exhausted provider 429s map to HTTP 429. Default `max_tokens` is 8192, or 16384 for reasoning models; truncated completions retry once with a doubled budget. OpenAI-compatible `usage` fields are stored on `model_call` events and totaled by `/api/status` and `/api/metrics`. Reasoning effort, when set, must be `low`, `medium`, `high`, `minimal`, `none`, or `xhigh`. OpenAI-style calls request `response_format: json_object` and retry once without it when the gateway rejects that field.
 
 Example split: a fast OpenRouter worker such as `google/gemini-2.5-flash-lite`, with steward and judge on a stronger model such as `anthropic/claude-haiku-5.5`. See [CUSTOMIZING.md](CUSTOMIZING.md).
 
