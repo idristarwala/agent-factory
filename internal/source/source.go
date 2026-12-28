@@ -12,8 +12,28 @@ type Lookup struct {
 	CopiedFrom  string
 }
 
+// Request is the case context a connector may template from.
+type Request struct {
+	CaseID   string
+	Members  []string
+	Fact     string
+	Input    map[string]any
+	Metadata map[string]any
+}
+
 type Source interface {
 	Lookup(caseID string, members []string, fact string) Lookup
+}
+
+// ContextualSource can bind a lookup to case input and metadata.
+type ContextualSource interface {
+	Source
+	LookupRequest(req Request) Lookup
+}
+
+// MCPCaller invokes a read-only MCP tool for a declarative source.
+type MCPCaller interface {
+	CallReadOnly(server, tool string, args map[string]any) (any, error)
 }
 
 type Memory struct {
@@ -43,14 +63,56 @@ func (m *Memory) Put(key string, lookup Lookup) {
 }
 
 func (m *Memory) Lookup(caseID string, members []string, fact string) Lookup {
-	if m.FailNames[fact] {
-		return Lookup{Name: fact, Status: model.EvidenceFailed, Source: m.Name, Provenance: m.Name, Sensitivity: model.SensitivityInternal}
+	return m.LookupRequest(Request{CaseID: caseID, Members: members, Fact: fact})
+}
+
+func (m *Memory) LookupRequest(req Request) Lookup {
+	if m.FailNames[req.Fact] {
+		return Lookup{Name: req.Fact, Status: model.EvidenceFailed, Source: m.Name, Provenance: m.Name, Sensitivity: model.SensitivityInternal}
 	}
-	keys := append([]string{caseID}, members...)
+	keys := append([]string{req.CaseID}, req.Members...)
 	for _, key := range keys {
-		if found, ok := m.Facts[key][fact]; ok {
+		if found, ok := m.Facts[key][req.Fact]; ok {
 			return found
 		}
 	}
-	return Lookup{Name: fact, Status: model.EvidenceUnknown, Source: m.Name, Provenance: m.Name, Sensitivity: model.SensitivityInternal}
+	return Lookup{Name: req.Fact, Status: model.EvidenceUnknown, Source: m.Name, Provenance: m.Name, Sensitivity: model.SensitivityInternal}
+}
+
+func lookupOrUnknown(src Source, req Request) Lookup {
+	if src == nil {
+		return unknownLookup(req.Fact, "unconfigured")
+	}
+	if ctx, ok := src.(ContextualSource); ok {
+		return ctx.LookupRequest(req)
+	}
+	return src.Lookup(req.CaseID, req.Members, req.Fact)
+}
+
+func unknownLookup(fact, provenance string) Lookup {
+	return Lookup{
+		Name: fact, Status: model.EvidenceUnknown, Source: provenance, Provenance: provenance,
+		Sensitivity: model.SensitivityInternal,
+	}
+}
+
+func failedLookup(fact, provenance string) Lookup {
+	return Lookup{
+		Name: fact, Status: model.EvidenceFailed, Source: provenance, Provenance: provenance,
+		Sensitivity: model.SensitivityInternal,
+	}
+}
+
+func absentLookup(fact, provenance string) Lookup {
+	return Lookup{
+		Name: fact, Status: model.EvidenceAbsent, Source: provenance, Provenance: provenance,
+		Sensitivity: model.SensitivityInternal,
+	}
+}
+
+func presentLookup(fact, provenance string, value any) Lookup {
+	return Lookup{
+		Name: fact, Status: model.EvidencePresent, Value: value, Source: provenance, Provenance: provenance,
+		Sensitivity: model.SensitivityInternal,
+	}
 }

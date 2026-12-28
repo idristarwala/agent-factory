@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/predicate"
 )
 
 const (
@@ -179,21 +181,34 @@ func Find(rawChecks []map[string]any, name string) (Spec, bool) {
 }
 
 func Evaluate(spec Spec, ctx Context) Result {
+	predCtx := predicate.Context{
+		Answer: ctx.Answer, Fields: ctx.Fields, Proposal: ctx.Fields,
+		Input: ctx.Input, Evidence: ctx.Evidence, Compat: true,
+	}
 	if spec.When != nil {
-		ok, detail := evalPredicate(spec.When, ctx)
-		if !ok {
-			return Result{ID: spec.ID, Finding: "passed", Detail: "when condition did not apply: " + detail, Action: spec.Action}
+		got := evalAlgebra(spec.When, predCtx)
+		if !got.OK {
+			return Result{ID: spec.ID, Finding: "passed", Detail: "when condition did not apply: " + got.Detail, Action: spec.Action}
 		}
 	}
-	ok, detail := evalPredicate(spec.Assert, ctx)
-	if ok {
+	got := evalAlgebra(spec.Assert, predCtx)
+	if got.OK {
 		return Result{ID: spec.ID, Finding: "passed", Detail: firstNonEmpty(spec.Description, "passed"), Action: spec.Action}
 	}
 	msg := spec.Message
-	if detail != "" {
-		msg = spec.Message + ": " + detail
+	if got.Detail != "" {
+		msg = spec.Message + ": " + got.Detail
 	}
 	return Result{ID: spec.ID, Finding: "failed", Detail: msg, Action: spec.Action, Retry: spec.Action == ActionRetry}
+}
+
+func evalAlgebra(raw map[string]any, ctx predicate.Context) predicate.Result {
+	expr, err := predicate.Parse(raw)
+	if err != nil {
+		ok, detail := evalPredicate(raw, Context{Answer: ctx.Answer, Fields: ctx.Fields, Input: ctx.Input, Evidence: ctx.Evidence})
+		return predicate.Result{OK: ok, Detail: detail}
+	}
+	return predicate.Eval(expr, ctx)
 }
 
 func predicateFromFlat(raw map[string]any) map[string]any {
@@ -213,12 +228,16 @@ func validatePredicate(id string, pred map[string]any) error {
 	if pred == nil {
 		return fmt.Errorf("check %s: predicate is required", id)
 	}
+	if _, err := predicate.Parse(pred); err == nil {
+		return nil
+	}
 	op := strings.ToLower(strings.TrimSpace(fmt.Sprint(zero(pred["op"]))))
 	if op == "" {
 		return fmt.Errorf("check %s: op is required", id)
 	}
 	switch op {
-	case "required", "nonempty", "eq", "neq", "gt", "gte", "lt", "lte", "between", "pattern", "regex", "in", "enum":
+	case "required", "nonempty", "eq", "neq", "gt", "gte", "lt", "lte", "between", "pattern", "regex", "in", "enum",
+		"within", "approx", "date_within", "before", "after", "missing", "absent", "present", "empty":
 	default:
 		return fmt.Errorf("check %s: unknown op %q", id, op)
 	}

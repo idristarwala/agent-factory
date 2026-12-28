@@ -2,7 +2,7 @@
 
 ## State
 
-The Python implementation has been replaced by the Go core, declarative domains, MCP bridge, and embedded TypeScript UI. `main` includes v0.11.0 Wave A swarm coordination (case board, adversarial verifier, disjoint specialist scopes, mid-case escalation) and Wave B harness primitives (composable capabilities, tiered lossless compaction, runtime loop self-healing), plus v0.10.0 `extends` and the earlier image-evidence, lineage, add-on, practice-mode, and review-governance work.
+The Python implementation has been replaced by the Go core, declarative domains, MCP bridge, and embedded TypeScript UI. `main` includes v0.12.0 Wave A declarative evidence sources, unified predicate algebra, and source/authority provenance, plus v0.11.0 swarm coordination and harness primitives, v0.10.0 `extends`, and the earlier image-evidence, lineage, add-on, practice-mode, and review-governance work.
 
 Architecture diagrams, request flows, the storage ER model, and state machines are in [ARCHITECTURE.md](ARCHITECTURE.md). Builder rationale is in [DESIGN.md](../DESIGN.md).
 
@@ -61,6 +61,8 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - `quickstart` embeds the starter domain and runs from any working directory.
 - Loading a domain connects declared MCP servers and the worker can execute live LLM `tool_calls` through those sessions. Stdio servers speak MCP `2024-11-05` newline-delimited JSON-RPC.
 - Action targets can be HTTP webhooks, MCP tools, or a custom `pkg/target.Target` registered through `pkg/factory`. A missing target refuses Execute without consuming the approval.
+- Evidence sources can be declarative `sources:` connectors or a custom `pkg/source.Source` registered through `pkg/factory.RegisterSource`. Observe keeps the four evidence states distinct.
+- Context segments carry source and authority provenance. Authority below operator cannot enter system instructions. External data taints the run.
 - The embedded UI is a business-user review screen: sign-in, readable proposal cards, per-field accept/correct/reject, custom exact check results, corrections, feedback, and lesson approve/reject.
 - Practice mode records shadow deliveries without sending. Specialist teams stay behind hard cost caps and a single-agent baseline gate.
 - Reviewers can bulk-preview similar pending cases, pin a human decision until they release it, and approve or hold a related proposal set atomically.

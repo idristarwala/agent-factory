@@ -11,6 +11,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/santhosh-tekuri/jsonschema/v5"
 	"gopkg.in/yaml.v3"
 )
@@ -71,6 +72,7 @@ type Domain struct {
 	Addons                    []string                   `json:"addons,omitempty" yaml:"addons"`
 	Capabilities              []model.Capability         `json:"capabilities,omitempty" yaml:"capabilities"`
 	Harness                   model.HarnessConfig        `json:"harness,omitempty" yaml:"harness"`
+	TaintPolicy               model.TaintPolicy          `json:"taint_policy,omitempty" yaml:"taint_policy"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -132,6 +134,12 @@ func ValidateDefinition(d *Domain) error {
 		return err
 	}
 	if err := checks.ValidateAll(d.Checks); err != nil {
+		return err
+	}
+	if err := validateSources(d.Sources); err != nil {
+		return err
+	}
+	if err := validateTaintPolicy(d); err != nil {
 		return err
 	}
 	if err := validateWave2(d); err != nil {
@@ -210,6 +218,12 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	if err := checks.ValidateAll(manifest.Checks); err != nil {
 		return nil, err
 	}
+	if err := validateSources(manifest.Sources); err != nil {
+		return nil, err
+	}
+	if err := validateTaintPolicy(manifest); err != nil {
+		return nil, err
+	}
 	if err := validateWave2(manifest); err != nil {
 		return nil, err
 	}
@@ -256,6 +270,18 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 
 func validateLoadedChecks(d *Domain) error {
 	return checks.ValidateAll(d.Checks)
+}
+
+func validateSources(raw []map[string]any) error {
+	_, err := source.ParseAll(raw)
+	return err
+}
+
+func validateTaintPolicy(d *Domain) error {
+	if d == nil {
+		return nil
+	}
+	return d.TaintPolicy.Validate()
 }
 
 func validateWave2(d *Domain) error {
