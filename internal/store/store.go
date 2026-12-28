@@ -122,34 +122,27 @@ func sqliteSupportsConcurrentReads(source string) bool {
 }
 
 func (s *Store) migrate() error {
-	stmts := append(schemaSQL(s.dialect), indexSQL(s.dialect)...)
-	stmts = append(stmts, schemaV5SQL()...)
-	stmts = append(stmts, schemaV6SQL()...)
-	stmts = append(stmts, schemaV7SQL()...)
-	stmts = append(stmts, schemaV8SQL()...)
-	stmts = append(stmts, schemaV9SQL()...)
-	stmts = append(stmts, schemaV10SQL()...)
-	stmts = append(stmts, schemaV11SQL()...)
-	stmts = append(stmts, schemaV12SQL()...)
-	stmts = append(stmts, schemaV13SQL()...)
-	for _, stmt := range stmts {
-		if err := s.retryBusy(func() error {
-			_, err := s.db.Exec(stmt)
-			return err
-		}); err != nil {
-			return fmt.Errorf("migrate: %w\n%s", err, stmt)
-		}
-	}
 	alreadyV13, err := s.migrationApplied(13)
 	if err != nil {
 		return err
 	}
-	if !alreadyV13 {
-		if err := s.normalizeStoredTimestamps(); err != nil {
-			return fmt.Errorf("migrate timestamps: %w", err)
-		}
+	current, err := s.schemaVersion()
+	if err != nil {
+		return err
 	}
-	if err := s.migrateV13(!alreadyV13); err != nil {
+	if alreadyV13 && current == "13" {
+		// Reopening a current database should not replay every CREATE/ALTER.
+		// Windows SQLite pays a large fsync cost for that replay and can push
+		// the engine package past the default 10-minute test timeout.
+		return nil
+	}
+	if err := s.applySchemaStatements(); err != nil {
+		return err
+	}
+	if err := s.normalizeStoredTimestamps(); err != nil {
+		return fmt.Errorf("migrate timestamps: %w", err)
+	}
+	if err := s.migrateV13(true); err != nil {
 		return fmt.Errorf("migrate v13: %w", err)
 	}
 	if err := s.retryBusy(func() error {
@@ -168,6 +161,35 @@ func (s *Store) migrate() error {
 		}
 	}
 	return nil
+}
+
+func (s *Store) applySchemaStatements() error {
+	stmts := append(schemaSQL(s.dialect), indexSQL(s.dialect)...)
+	stmts = append(stmts, schemaV5SQL()...)
+	stmts = append(stmts, schemaV6SQL()...)
+	stmts = append(stmts, schemaV7SQL()...)
+	stmts = append(stmts, schemaV8SQL()...)
+	stmts = append(stmts, schemaV9SQL()...)
+	stmts = append(stmts, schemaV10SQL()...)
+	stmts = append(stmts, schemaV11SQL()...)
+	stmts = append(stmts, schemaV12SQL()...)
+	stmts = append(stmts, schemaV13SQL()...)
+	return s.retryBusy(func() error {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		for _, stmt := range stmts {
+			if _, err := tx.Exec(stmt); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("migrate: %w\n%s", err, stmt)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // MigrateDownV13 drops v1.0.0 Wave B hot-column indexes and lifecycle tables.

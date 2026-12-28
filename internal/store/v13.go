@@ -16,6 +16,18 @@ func currentTenantID() string {
 	return strings.TrimSpace(os.Getenv(tenantEnv))
 }
 
+func (s *Store) schemaVersion() (string, error) {
+	var version string
+	err := s.db.QueryRow(s.q(`SELECT value FROM meta WHERE key = ?`), "schema_version").Scan(&version)
+	if err != nil {
+		if err == sql.ErrNoRows || isMissingTable(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	return version, nil
+}
+
 func (s *Store) migrationApplied(version int) (bool, error) {
 	var n int
 	err := s.db.QueryRow(s.q(`SELECT COUNT(*) FROM schema_migrations WHERE version = ?`), version).Scan(&n)

@@ -2,8 +2,8 @@ package api_test
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,22 +40,16 @@ func TestOpenAPICoversEveryRegisteredRoute(t *testing.T) {
 		}
 	}
 
-	_, srv, token := startAPI(t, "openapi-coverage.db")
+	f, _, token := startAPI(t, "openapi-coverage.db")
+	handler := api.New(f, nil).Handler()
 	for _, route := range routes {
 		path := instantiateRoute(route.Path)
-		req, err := http.NewRequest(route.Method, srv.URL+path, strings.NewReader("{}"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		req := httptest.NewRequest(route.Method, path, strings.NewReader("{}"))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusNotFound && strings.Contains(string(body), "404 page not found") {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code == http.StatusNotFound && strings.Contains(rec.Body.String(), "404 page not found") {
 			t.Errorf("mux has no handler for %s %s", route.Method, route.Path)
 		}
 	}
