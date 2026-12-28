@@ -276,6 +276,25 @@ curl -sS http://127.0.0.1:8765/api/observe -H "Authorization: Bearer $AGENT_FACT
 
 Starter templates live in `examples/`. Each folder has `domain.yaml`, `schema.json`, `policies.yaml`, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base; `agent-factory domain resolve <dir>` prints the merged manifest, `SKILL.md`, and provenance. External tools connect through the MCP client over stdio (`2024-11-05` newline-delimited JSON-RPC) or Streamable HTTP. See [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md).
 
+## Real-World Benchmarks (`v0.9.0`)
+
+The completed v0.9.0 baseline sweep scored 12 real-world phases on an 8-cell OpenRouter split-role matrix (worker vs steward/arbiter/judge). Single-shot phases 1–5 and 7–12: **4851/5360 = 90.5%**. Phase 6 τ-bench Retail multi-turn MCP: **78/80 = 97.5%**. Full methodology is in [benchmarks/README.md](benchmarks/README.md). Per-cell tables are in [benchmarks/V0.9.0_MASTER_SCORECARD.md](benchmarks/V0.9.0_MASTER_SCORECARD.md).
+
+| Phase | Domain | v0.9.0 | Accuracy |
+| --- | --- | --- | --- |
+| 1 | Retail & catalog (ESCI, OFF, WDC) | 546/640 | 85.3% |
+| 2 | Health & wellness (DSLD, openFDA, PubMedQA) | 578/600 | 96.3% |
+| 3 | Supply chain (FreshRetailNet, SupplyGraph) | 399/400 | 99.8% |
+| 4 | Cybersecurity (AgentDojo, CTI, SOC) | 598/600 | 99.7% |
+| 5 | Finance (FinQA, FinAgent) | 364/400 | 91.0% |
+| 6 | τ-bench Retail multi-turn MCP (10 tasks × 8 cells) | 78/80 | 97.5% |
+| 7 | Last-mile delivery (Amazon route, LaDe delivery, LaDe pickup) | 503/672 | 74.9% |
+| 8 | Freight routing (MCP solver tools) | 238/240 | 99.2% |
+| 9 | Ticketing & store ops (Bitext, store ops, ticket priority) | 572/672 | 85.1% |
+| 10 | LIA & store availability | 218/224 | 97.3% |
+| 11 | Assortment optimization (MCP solver tools) | 237/240 | 98.8% |
+| 12 | CID dedup, feed repair, taxonomy | 598/672 | 89.0% |
+
 ## Documentation
 
 | Doc | Contents |
@@ -286,6 +305,8 @@ Starter templates live in `examples/`. Each folder has `domain.yaml`, `schema.js
 | [docs/CUSTOMIZING.md](docs/CUSTOMIZING.md) | Providers, PostgreSQL, UI, per-role routing |
 | [docs/PROPERTIES.md](docs/PROPERTIES.md) | P1–P13 property tests |
 | [docs/evaluation.md](docs/evaluation.md) | Offline evaluation harness |
+| [benchmarks/README.md](benchmarks/README.md) | v0.9.0 12-phase real-world benchmark methodology |
+| [benchmarks/V0.9.0_MASTER_SCORECARD.md](benchmarks/V0.9.0_MASTER_SCORECARD.md) | v0.9.0 master scorecard |
 | [docs/HANDOVER.md](docs/HANDOVER.md) | Run, test, known limits |
 | [docs/RELEASING.md](docs/RELEASING.md) | Tag release with `-ldflags` |
 | [AGENTS.md](AGENTS.md) | Canonical instructions for humans and coding agents |

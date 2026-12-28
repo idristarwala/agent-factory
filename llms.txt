@@ -27,6 +27,7 @@
 - Proposal sets: `POST /api/proposal-sets` and atomic `POST /api/proposal-sets/{id}/decide`.
 - Delivery verify/undo: `POST /api/deliveries/{id}/verify` and `POST /api/deliveries/{id}/undo`.
 - Labeled eval: `agent-factory eval --domain <id> --cases <file>` or `POST /api/domains/{id}/evaluate`.
+- Real-world benchmarks (v0.9.0): [benchmarks/README.md](benchmarks/README.md). Single-shot phases 1–5 and 7–12 scored 4851/5360 (90.5%). Phase 6 τ-bench Retail scored 78/80 (97.5%). Scorecard: [benchmarks/V0.9.0_MASTER_SCORECARD.md](benchmarks/V0.9.0_MASTER_SCORECARD.md).
 - Decision memory: `POST /api/domains/{id}/decision-memory`. Citations land on the proposal.
 - Triggers: `POST /api/domains/{id}/triggers` and signed `POST /api/domains/{id}/triggers/webhook/{trigger_id}` with `X-AgentFactory-Timestamp` unless `raw_hmac_compat` is set.
 - HTTP path loads need `AGENT_FACTORY_ALLOWED_ROOT`. Egress uses `AGENT_FACTORY_EGRESS_ALLOWLIST`. Encrypt secrets with `AGENT_FACTORY_MASTER_KEY`.

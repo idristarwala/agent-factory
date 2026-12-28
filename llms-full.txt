@@ -33,6 +33,7 @@ Explain reads the record. It never asks a model to invent a reason.
 Bulk review requires a per-change preview hash. Human-decision pins stay until released. Proposal sets settle atomically.
 Delivery verify records matched, not_matched, or still_waiting. Undo is available only when the target supports reversal.
 Labeled eval, decision memory, and signed triggers are documented in AGENTS.md.
+The v0.9.0 real-world benchmark sweep scored 4851/5360 (90.5%) on single-shot phases 1-5 and 7-12, and 78/80 (97.5%) on Phase 6 tau-bench Retail. See benchmarks/README.md.
 HTTP path loads need AGENT_FACTORY_ALLOWED_ROOT. Outbound tool and image fetches use the SSRF-safe client. Webhooks require a timestamp unless raw_hmac_compat is set.
 Image evidence, linked-domain lineage, and versioned add-ons ship in v0.9.0.
 Composable domain pack inheritance (`extends`, prompt composition, git lockfiles) ships in v0.10.0.
@@ -71,3 +72,5 @@ Specialist teams use specialist_policy caps and a single-agent baseline gate.
 - DESIGN.md
 - docs/PROPERTIES.md
 - docs/evaluation.md
+- benchmarks/README.md
+- benchmarks/V0.9.0_MASTER_SCORECARD.md
