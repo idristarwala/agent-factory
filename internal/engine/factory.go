@@ -11,6 +11,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/domains"
+	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/mcp"
@@ -42,6 +43,16 @@ type Factory struct {
 	SaveHook         func(kind, id string) error
 	mu               sync.RWMutex
 	specialistDryRun bool
+	EgressAllowlist  []string
+}
+
+// EgressPolicy is the SSRF policy for add-on HTTP, MCP HTTP, and image snapshots.
+func (f *Factory) EgressPolicy() egress.Policy {
+	policy := egress.FromEnv()
+	if f != nil && len(f.EgressAllowlist) > 0 {
+		policy.AllowHosts = append(policy.AllowHosts, f.EgressAllowlist...)
+	}
+	return policy
 }
 
 type mcpSession struct {

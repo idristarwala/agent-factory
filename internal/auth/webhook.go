@@ -29,7 +29,13 @@ func SignWebhook(secret, timestamp string, body []byte) string {
 }
 
 // VerifyWebhook checks an HMAC-SHA256 signature with a constant-time compare.
+// When timestamp is present, only the timestamp-bound MAC is accepted.
 func VerifyWebhook(secret, signature, timestamp string, body []byte, window time.Duration, now time.Time) error {
+	return VerifyWebhookOpts(secret, signature, timestamp, body, window, now, false)
+}
+
+// VerifyWebhookOpts verifies a webhook. rawCompat allows a missing timestamp.
+func VerifyWebhookOpts(secret, signature, timestamp string, body []byte, window time.Duration, now time.Time, rawCompat bool) error {
 	if strings.TrimSpace(secret) == "" {
 		return fmt.Errorf("webhook trigger has no secret")
 	}
@@ -37,6 +43,10 @@ func VerifyWebhook(secret, signature, timestamp string, body []byte, window time
 	sig = strings.TrimPrefix(strings.ToLower(sig), "sha256=")
 	if sig == "" {
 		return fmt.Errorf("missing webhook signature")
+	}
+	timestamp = strings.TrimSpace(timestamp)
+	if timestamp == "" && !rawCompat {
+		return fmt.Errorf("X-AgentFactory-Timestamp is required")
 	}
 	if timestamp != "" && window > 0 {
 		unix, err := strconv.ParseInt(timestamp, 10, 64)
@@ -61,15 +71,13 @@ func VerifyWebhook(secret, signature, timestamp string, body []byte, window time
 	want := SignWebhook(secret, timestamp, body)
 	_, wantHex, _ := strings.Cut(want, "=")
 	if subtle.ConstantTimeCompare([]byte(sig), []byte(wantHex)) != 1 {
-		// Also accept signatures over the raw body when a timestamp header is present.
-		if timestamp != "" {
-			alt := SignWebhook(secret, "", body)
-			_, altHex, _ := strings.Cut(alt, "=")
-			if subtle.ConstantTimeCompare([]byte(sig), []byte(altHex)) == 1 {
-				return nil
-			}
-		}
 		return fmt.Errorf("webhook signature mismatch")
 	}
 	return nil
+}
+
+// RawIdempotencyKey is the default replay key for raw-HMAC webhooks.
+func RawIdempotencyKey(signature string, body []byte) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(signature) + "." + string(body)))
+	return hex.EncodeToString(sum[:])
 }

@@ -75,15 +75,16 @@ const (
 type ActionState string
 
 const (
-	ActionProposed     ActionState = "proposed"
-	ActionAuthorized   ActionState = "authorized"
-	ActionVoid         ActionState = "void"
-	ActionSent         ActionState = "sent"
-	ActionConfirmed    ActionState = "confirmed"
-	ActionDidNotHappen ActionState = "did_not_happen"
-	ActionUnknown      ActionState = "unknown"
-	ActionUndone       ActionState = "undone"
-	ActionShadowed     ActionState = "shadowed"
+	ActionProposed              ActionState = "proposed"
+	ActionPendingSecondApproval ActionState = "pending_second_approval"
+	ActionAuthorized            ActionState = "authorized"
+	ActionVoid                  ActionState = "void"
+	ActionSent                  ActionState = "sent"
+	ActionConfirmed             ActionState = "confirmed"
+	ActionDidNotHappen          ActionState = "did_not_happen"
+	ActionUnknown               ActionState = "unknown"
+	ActionUndone                ActionState = "undone"
+	ActionShadowed              ActionState = "shadowed"
 )
 
 const (
@@ -306,6 +307,7 @@ type TriggerSpec struct {
 	ItemID          string         `json:"item_id,omitempty" yaml:"item_id"`
 	Input           map[string]any `json:"input,omitempty" yaml:"input"`
 	ReplayWindowSec int            `json:"replay_window_seconds,omitempty" yaml:"replay_window_seconds"`
+	RawHMACCompat   bool           `json:"raw_hmac_compat,omitempty" yaml:"raw_hmac_compat"`
 }
 
 // SpecialistTemplate is a domain-declared specialist role the coordinator may spawn.
@@ -663,10 +665,11 @@ type InboundTrigger struct {
 	Cron            string         `json:"cron,omitempty"`
 	IntervalSeconds int            `json:"interval_seconds,omitempty"`
 	HasSecret       bool           `json:"has_secret"`
-	Secret          string         `json:"secret,omitempty"`
+	Secret          string         `json:"-"`
 	ItemID          string         `json:"item_id,omitempty"`
 	Input           map[string]any `json:"input,omitempty"`
 	ReplayWindowSec int            `json:"replay_window_seconds,omitempty"`
+	RawHMACCompat   bool           `json:"raw_hmac_compat,omitempty"`
 	LastRunAt       string         `json:"last_run_at,omitempty"`
 	NextRunAt       string         `json:"next_run_at,omitempty"`
 	CreatedAt       string         `json:"created_at"`
@@ -709,6 +712,8 @@ type Authorization struct {
 	Void                 bool   `json:"void"`
 	CreatedAt            string `json:"created_at"`
 	VoidReason           string `json:"void_reason,omitempty"`
+	Status               string `json:"status,omitempty"`
+	SecondActorID        string `json:"second_actor_id,omitempty"`
 }
 
 type Receipt struct {

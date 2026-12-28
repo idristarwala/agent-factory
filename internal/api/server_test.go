@@ -472,7 +472,9 @@ func startAPI(t *testing.T, dbName string) (*engine.Factory, *httptest.Server, s
 	if token == "" {
 		t.Fatal("expected bootstrap token")
 	}
-	srv := httptest.NewServer(api.New(f, nil).Handler())
+	apiSrv := api.New(f, nil)
+	apiSrv.AllowedRoot = os.TempDir()
+	srv := httptest.NewServer(apiSrv.Handler())
 	t.Cleanup(srv.Close)
 	return f, srv, token
 }

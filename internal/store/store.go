@@ -12,6 +12,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/canonical"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/redact"
+	"github.com/idristarwala/agent-factory/internal/secrets"
 )
 
 type Dialect string
@@ -616,10 +617,30 @@ func (s *Store) GetMeta(key string) (string, error) {
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
-	return value, err
+	if err != nil {
+		return "", err
+	}
+	if key == "auth_session_secret" {
+		opened, openErr := secrets.Open(value)
+		if openErr != nil {
+			return "", openErr
+		}
+		if opened != "" && secrets.MasterKey() != nil && value != "" && !strings.HasPrefix(value, "enc:v1:") {
+			_ = s.SetMeta(key, opened)
+		}
+		return opened, nil
+	}
+	return value, nil
 }
 
 func (s *Store) SetMeta(key, value string) error {
+	if key == "auth_session_secret" {
+		sealed, err := secrets.Seal(value)
+		if err != nil {
+			return err
+		}
+		value = sealed
+	}
 	_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), key, value)
 	return err
 }

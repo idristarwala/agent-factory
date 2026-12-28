@@ -183,7 +183,7 @@ sequenceDiagram
 
   Client->>Engine: authorize preview_id as authenticated actor
   Engine->>Engine: require current accepted decision matching the action
-  Engine->>Store: authorization unused action authorized
+  Engine->>Store: authorization unused action authorized or pending_second_approval
   Engine-->>Client: authorization
 
   Client->>Engine: execute action_id
@@ -540,12 +540,14 @@ stateDiagram-v2
 
 ### Durable outside-action lifecycle
 
-`ActionState` values are `proposed`, `authorized`, `void`, `sent`, `confirmed`, `did_not_happen`, `unknown`, `shadowed`, and `undone`. After a confirmed delivery the engine can read target state back and record `matched`, `not_matched`, or `still_waiting`. Undo sets `undone` when the target supports reversal. Practice-mode Execute records `shadowed` and never sends. Receipts are `confirmed`, `did_not_happen`, or `unknown`. A practice-mode receipt is marked `shadow: true` and stores the exact payload.
+`ActionState` values are `proposed`, `pending_second_approval`, `authorized`, `void`, `sent`, `confirmed`, `did_not_happen`, `unknown`, `shadowed`, and `undone`. After a confirmed delivery the engine can read target state back and record `matched`, `not_matched`, or `still_waiting`. Undo sets `undone` when the target supports reversal. Practice-mode Execute records `shadowed` and never sends. Receipts are `confirmed`, `did_not_happen`, or `unknown`. A practice-mode receipt is marked `shadow: true` and stores the exact payload.
 
 ```mermaid
 stateDiagram-v2
   [*] --> proposed: Preview
   proposed --> authorized: Authorize
+  proposed --> pending_second_approval: Authorize when two people are required
+  pending_second_approval --> authorized: Cosign by a distinct actor
   proposed --> void: WithdrawAction or standing withdrawn
   authorized --> sent: Execute saves intention
   authorized --> shadowed: Execute in practice mode records payload and does not send

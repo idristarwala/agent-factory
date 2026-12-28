@@ -4,9 +4,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/secrets"
 )
 
 func (s *Store) PutEvalRun(run model.EvalRun) error {
@@ -75,6 +77,10 @@ func (s *Store) PutTrigger(tr model.InboundTrigger) error {
 	if tr.Enabled {
 		enabled = 1
 	}
+	sealed, err := secrets.Seal(tr.Secret)
+	if err != nil {
+		return err
+	}
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO inbound_triggers(id, domain_id, kind, enabled, spec, secret, last_run_at, next_run_at, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -87,7 +93,7 @@ func (s *Store) PutTrigger(tr model.InboundTrigger) error {
 				last_run_at = excluded.last_run_at,
 				next_run_at = excluded.next_run_at,
 				updated_at = excluded.updated_at`),
-			tr.ID, tr.DomainID, tr.Kind, enabled, string(raw), emptyToNil(tr.Secret),
+			tr.ID, tr.DomainID, tr.Kind, enabled, string(raw), emptyToNil(sealed),
 			emptyToNil(tr.LastRunAt), emptyToNil(tr.NextRunAt), tr.CreatedAt, tr.UpdatedAt)
 		return err
 	})
@@ -112,8 +118,15 @@ func (s *Store) GetTrigger(id string) (*model.InboundTrigger, error) {
 	}
 	tr.Enabled = enabled == 1
 	if secret.Valid {
-		tr.Secret = secret.String
-		tr.HasSecret = secret.String != ""
+		opened, openErr := secrets.Open(secret.String)
+		if openErr != nil {
+			return nil, openErr
+		}
+		tr.Secret = opened
+		tr.HasSecret = opened != ""
+		if opened != "" && secrets.MasterKey() != nil && !strings.HasPrefix(secret.String, "enc:v1:") {
+			_ = s.PutTrigger(tr)
+		}
 	}
 	if last.Valid {
 		tr.LastRunAt = last.String
@@ -121,7 +134,6 @@ func (s *Store) GetTrigger(id string) (*model.InboundTrigger, error) {
 	if next.Valid {
 		tr.NextRunAt = next.String
 	}
-	tr.Secret = secret.String
 	return &tr, nil
 }
 

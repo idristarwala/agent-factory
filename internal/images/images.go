@@ -4,11 +4,14 @@ package images
 import (
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
@@ -150,10 +153,13 @@ func validateHTTPS(img model.ImageEvidence) (model.ImageEvidence, error) {
 	if host == "" {
 		return img, fmt.Errorf("image url host is required")
 	}
-	if blockedHost(host) {
+	if err := egress.FromEnv().ValidateURL(parsed); err != nil {
 		return img, fmt.Errorf("image url host is not allowed")
 	}
-	if ip := net.ParseIP(host); ip != nil && blockedIP(ip) {
+	if blockedHost(host) && !egress.FromEnv().AllowedHost(host) {
+		return img, fmt.Errorf("image url host is not allowed")
+	}
+	if ip := net.ParseIP(host); ip != nil && blockedIP(ip) && !egress.FromEnv().AllowedHost(host) {
 		return img, fmt.Errorf("image url must not target a private or local address")
 	}
 	if img.MIME != "" {
@@ -201,18 +207,76 @@ func blockedHost(host string) bool {
 }
 
 func blockedIP(ip net.IP) bool {
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
-		return true
+	return egress.BlockedIP(ip)
+}
+
+// Snapshot fetches an https image with the SSRF-safe client and stores a data URL.
+func Snapshot(img model.ImageEvidence, policy egress.Policy) (model.ImageEvidence, error) {
+	if strings.HasPrefix(strings.ToLower(img.URL), "data:") {
+		return img, nil
 	}
-	if ip4 := ip.To4(); ip4 != nil {
-		if ip4[0] == 169 && ip4[1] == 254 {
-			return true
-		}
-		if ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
-			return true
-		}
+	parsed, err := url.Parse(img.URL)
+	if err != nil {
+		return img, fmt.Errorf("image url is invalid")
 	}
-	return false
+	if err := policy.ValidateURL(parsed); err != nil {
+		return img, err
+	}
+	req, err := http.NewRequest(http.MethodGet, img.URL, nil)
+	if err != nil {
+		return img, err
+	}
+	resp, err := policy.Client(0).Do(req)
+	if err != nil {
+		return img, fmt.Errorf("image snapshot failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return img, fmt.Errorf("image snapshot returned %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(MaxDecoded)+1))
+	if err != nil {
+		return img, err
+	}
+	if len(raw) == 0 || len(raw) > MaxDecoded {
+		return img, fmt.Errorf("image exceeds %d decoded bytes", MaxDecoded)
+	}
+	mime := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
+	if mime == "" || mime == "application/octet-stream" {
+		mime = sniffMIME(raw)
+	}
+	kind, ok := allowedMIME[mime]
+	if !ok {
+		return img, fmt.Errorf("image mime %s is not allowed", mime)
+	}
+	if err := matchMagic(kind, raw); err != nil {
+		return img, err
+	}
+	if mime == "image/jpg" {
+		mime = "image/jpeg"
+	}
+	img.MIME = mime
+	img.ByteSize = len(raw)
+	img.URL = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw)
+	if img.Source == "" {
+		img.Source = parsed.Hostname()
+	}
+	return img, nil
+}
+
+func sniffMIME(raw []byte) string {
+	switch {
+	case strings.HasPrefix(string(raw), pngMagic):
+		return "image/png"
+	case len(raw) >= 3 && string(raw[:3]) == jpegMagic:
+		return "image/jpeg"
+	case strings.HasPrefix(string(raw), gifMagicGIF87) || strings.HasPrefix(string(raw), gifMagicGIF89):
+		return "image/gif"
+	case len(raw) >= 12 && string(raw[:4]) == "RIFF" && string(raw[8:12]) == "WEBP":
+		return "image/webp"
+	default:
+		return ""
+	}
 }
 
 func clip(s string) string {

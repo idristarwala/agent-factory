@@ -259,20 +259,20 @@ func TestWebhookAndScheduleIdempotency(t *testing.T) {
 		t.Fatal("listed trigger leaked secret")
 	}
 	body := []byte(`{"item":"hook-item"}`)
-	sig := ""
-	_ = sig
-	run1, err := f.IngestWebhook(d.ID, "hook-1", signWebhook(secret, body), "", "idem-1", body)
+	ts := "1767225600"
+	sig := authSignAt(secret, ts, body)
+	run1, err := f.IngestWebhook(d.ID, "hook-1", sig, ts, "idem-1", body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run2, err := f.IngestWebhook(d.ID, "hook-1", signWebhook(secret, body), "", "idem-1", body)
+	run2, err := f.IngestWebhook(d.ID, "hook-1", sig, ts, "idem-1", body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if run1.CaseID == "" || run1.CaseID != run2.CaseID {
 		t.Fatalf("idempotent webhook created duplicate cases: %#v %#v", run1, run2)
 	}
-	if _, err := f.IngestWebhook(d.ID, "hook-1", "sha256=deadbeef", "", "idem-2", body); err == nil {
+	if _, err := f.IngestWebhook(d.ID, "hook-1", "sha256=deadbeef", ts, "idem-2", body); err == nil {
 		t.Fatal("bad signature must refuse")
 	}
 

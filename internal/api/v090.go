@@ -4,13 +4,14 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
 func (s *Server) caseLineage(w http.ResponseWriter, r *http.Request, caseID string) {
 	if r.Method != http.MethodGet {
-		writeErr(w, errs.Refuse("GET /api/cases/{id}/lineage is required"))
+		writeMethod(w, "GET /api/cases/{id}/lineage")
 		return
 	}
 	view, err := s.Factory.CaseLineage(caseID)
@@ -37,7 +38,12 @@ func (s *Server) addons(w http.ResponseWriter, r *http.Request) {
 			err   error
 		)
 		if strings.TrimSpace(in.Path) != "" {
-			addon, err = s.Factory.InstallAddonDir(actor(r).ID, in.Path, in.Global)
+			confined, confErr := confine.Path(s.AllowedRoot, in.Path)
+			if confErr != nil {
+				writeErr(w, confErr)
+				return
+			}
+			addon, err = s.Factory.InstallAddonDir(actor(r).ID, confined, in.Global)
 		} else if in.Package != nil {
 			addon, err = s.Factory.InstallAddon(actor(r).ID, *in.Package, in.Global)
 		} else {
@@ -46,7 +52,7 @@ func (s *Server) addons(w http.ResponseWriter, r *http.Request) {
 		}
 		writeResult(w, addon, err)
 	default:
-		writeErr(w, errs.Refuse("GET or POST /api/addons is required"))
+		writeMethod(w, "GET or POST /api/addons")
 	}
 }
 
@@ -69,7 +75,7 @@ func (s *Server) addonByID(w http.ResponseWriter, r *http.Request) {
 	switch action {
 	case "review":
 		if r.Method != http.MethodPost {
-			writeErr(w, errs.Refuse("POST /api/addons/{name}/review is required"))
+			writeMethod(w, "POST /api/addons/{name}/review")
 			return
 		}
 		var in struct {
@@ -83,7 +89,7 @@ func (s *Server) addonByID(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, addon, err)
 	case "pin":
 		if r.Method != http.MethodPost {
-			writeErr(w, errs.Refuse("POST /api/addons/{name}/pin is required"))
+			writeMethod(w, "POST /api/addons/{name}/pin")
 			return
 		}
 		var in struct {
@@ -101,7 +107,7 @@ func (s *Server) addonByID(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, pin, err)
 	case "remove":
 		if r.Method != http.MethodPost && r.Method != http.MethodDelete {
-			writeErr(w, errs.Refuse("POST /api/addons/{name}/remove is required"))
+			writeMethod(w, "POST /api/addons/{name}/remove")
 			return
 		}
 		var in struct {
@@ -121,7 +127,7 @@ func (s *Server) addonByID(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, map[string]any{"ok": err == nil, "name": name, "version": version}, err)
 	default:
 		if r.Method != http.MethodGet {
-			writeErr(w, errs.Refuse("GET /api/addons/{name} is required"))
+			writeMethod(w, "GET /api/addons/{name}")
 			return
 		}
 		view, err := s.Factory.InspectAddon(name, version)
@@ -164,7 +170,7 @@ func (s *Server) domainPipelines(w http.ResponseWriter, r *http.Request, domainI
 		d, err := s.Factory.SetPipelineLinks(domainID, actor(r).ID, links)
 		writeResult(w, d, err)
 	default:
-		writeErr(w, errs.Refuse("GET or POST /api/domains/{id}/pipelines is required"))
+		writeMethod(w, "GET or POST /api/domains/{id}/pipelines")
 	}
 }
 
@@ -175,7 +181,7 @@ func (s *Server) domainAddons(w http.ResponseWriter, r *http.Request, domainID s
 		return
 	}
 	if r.Method != http.MethodPost {
-		writeErr(w, errs.Refuse("GET or POST /api/domains/{id}/addons is required"))
+		writeMethod(w, "GET or POST /api/domains/{id}/addons")
 		return
 	}
 	var in struct {

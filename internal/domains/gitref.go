@@ -15,6 +15,10 @@ import (
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	gitclient "github.com/go-git/go-git/v5/plumbing/transport/client"
+	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
+
+	"github.com/idristarwala/agent-factory/internal/egress"
 )
 
 var (
@@ -284,6 +288,10 @@ func (defaultFetcher) Fetch(req GitFetchRequest) (GitFetchResult, error) {
 		}
 		return GitFetchResult{}, fmt.Errorf("cached checkout for %s@%s is missing and remote fetch is disabled", req.Ref.Raw, req.PinnedSHA)
 	}
+	if err := egress.FromEnv().ValidateURL(mustParseURL(req.Ref.URL)); err != nil {
+		return GitFetchResult{}, fmt.Errorf("git extends host is not allowed: %w", err)
+	}
+	gitclient.InstallProtocol("https", githttp.NewClient(egress.FromEnv().Client(2*time.Minute)))
 	tmp, err := os.MkdirTemp("", "af-extends-*")
 	if err != nil {
 		return GitFetchResult{}, err
@@ -336,6 +344,11 @@ func (defaultFetcher) Fetch(req GitFetchRequest) (GitFetchResult, error) {
 	meta, _ := json.Marshal(map[string]string{"commit": commit, "digest": digest, "fetched_at": time.Now().UTC().Format(time.RFC3339)})
 	_ = os.WriteFile(dest+".meta.json", meta, 0o644)
 	return GitFetchResult{Dir: dest, Commit: commit, Digest: digest}, nil
+}
+
+func mustParseURL(raw string) *url.URL {
+	parsed, _ := url.Parse(raw)
+	return parsed
 }
 
 func cachePath(cacheDir string, ref GitRef, commit string) string {

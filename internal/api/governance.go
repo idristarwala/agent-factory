@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/engine"
-	"github.com/idristarwala/agent-factory/internal/errs"
 )
 
 func (s *Server) pins(w http.ResponseWriter, r *http.Request) {
@@ -28,7 +27,7 @@ func (s *Server) pins(w http.ResponseWriter, r *http.Request) {
 		pin, err := s.Factory.PinValue(in.DomainID, in.SubjectID, in.Field, actor(r).ID, in.Reason, in.Value)
 		writeResult(w, pin, err)
 	default:
-		writeErr(w, errs.Refuse("GET or POST /api/pins is required"))
+		writeMethod(w, "GET or POST /api/pins")
 	}
 }
 
@@ -51,13 +50,13 @@ func (s *Server) pinByID(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, pin, err)
 		return
 	}
-	writeErr(w, errs.Refuse("DELETE /api/pins/{id} or POST /api/pins/{id}/release is required"))
+	writeMethod(w, "DELETE /api/pins/{id} or POST /api/pins/{id}/release")
 }
 
 func (s *Server) domainPins(w http.ResponseWriter, r *http.Request, path string) {
 	parts := strings.Split(path, "/")
 	if len(parts) < 2 || parts[1] != "pins" {
-		writeErr(w, errs.Refuse("GET /api/domains/{id}/pins is required"))
+		writeMethod(w, "GET /api/domains/{id}/pins")
 		return
 	}
 	domainID := parts[0]
@@ -80,7 +79,7 @@ func (s *Server) domainPins(w http.ResponseWriter, r *http.Request, path string)
 			pin, err := s.Factory.PinValue(domainID, in.SubjectID, in.Field, actor(r).ID, in.Reason, in.Value)
 			writeResult(w, pin, err)
 		default:
-			writeErr(w, errs.Refuse("GET or POST /api/domains/{id}/pins is required"))
+			writeMethod(w, "GET or POST /api/domains/{id}/pins")
 		}
 		return
 	}
@@ -90,7 +89,7 @@ func (s *Server) domainPins(w http.ResponseWriter, r *http.Request, path string)
 		writeResult(w, pin, err)
 		return
 	}
-	writeErr(w, errs.Refuse("DELETE /api/domains/{id}/pins/{pin} is required"))
+	writeMethod(w, "DELETE /api/domains/{id}/pins/{pin}")
 }
 
 func (s *Server) proposalSets(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +106,7 @@ func (s *Server) proposalSets(w http.ResponseWriter, r *http.Request) {
 		set, err := s.Factory.CreateProposalSet(in)
 		writeResult(w, set, err)
 	default:
-		writeErr(w, errs.Refuse("GET or POST /api/proposal-sets is required"))
+		writeMethod(w, "GET or POST /api/proposal-sets")
 	}
 }
 
@@ -119,7 +118,7 @@ func (s *Server) proposalSetByID(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasSuffix(path, "/decide") {
 		if r.Method != http.MethodPost {
-			writeErr(w, errs.Refuse("POST /api/proposal-sets/{id}/decide is required"))
+			writeMethod(w, "POST /api/proposal-sets/{id}/decide")
 			return
 		}
 		id := strings.Trim(strings.TrimSuffix(path, "/decide"), "/")
@@ -137,7 +136,7 @@ func (s *Server) proposalSetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodGet {
-		writeErr(w, errs.Refuse("GET /api/proposal-sets/{id} is required"))
+		writeMethod(w, "GET /api/proposal-sets/{id}")
 		return
 	}
 	view, err := s.Factory.ProposalSetView(path)
@@ -146,7 +145,7 @@ func (s *Server) proposalSetByID(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) approvalGroups(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeErr(w, errs.Refuse("GET /api/approvals/groups is required"))
+		writeMethod(w, "GET /api/approvals/groups")
 		return
 	}
 	rows, err := s.Factory.ListReviewGroups(r.URL.Query().Get("domain_id"))
@@ -155,7 +154,7 @@ func (s *Server) approvalGroups(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) bulkPreview(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeErr(w, errs.Refuse("POST /api/approvals/bulk-preview is required"))
+		writeMethod(w, "POST /api/approvals/bulk-preview")
 		return
 	}
 	var in struct {
@@ -172,7 +171,7 @@ func (s *Server) bulkPreview(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) bulkDecide(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeErr(w, errs.Refuse("POST /api/approvals/bulk-decide is required"))
+		writeMethod(w, "POST /api/approvals/bulk-decide")
 		return
 	}
 	var in struct {

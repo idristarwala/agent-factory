@@ -310,13 +310,13 @@ func (f *Factory) callAddonHTTPTool(d model.Domain, name string, args map[string
 			if !tool.ReadOnly {
 				return nil, f.refuse("tool", "mutating add-on tools are blocked")
 			}
-			return invokeHTTPTool(tool, args)
+			return f.invokeHTTPTool(tool, args)
 		}
 	}
 	return nil, fmt.Errorf("unknown add-on tool %s", name)
 }
 
-func invokeHTTPTool(tool model.AddonTool, args map[string]any) (any, error) {
+func (f *Factory) invokeHTTPTool(tool model.AddonTool, args map[string]any) (any, error) {
 	method := tool.Method
 	if method == "" {
 		method = http.MethodPost
@@ -335,7 +335,7 @@ func invokeHTTPTool(tool model.AddonTool, args map[string]any) (any, error) {
 	if method != http.MethodGet {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := f.EgressPolicy().Client(15 * time.Second).Do(req)
 	if err != nil {
 		return nil, err
 	}

@@ -117,6 +117,8 @@ The configuration record stores the provider name and the three role model ids u
 
 SQLite WAL is the default. The file is `.agent-factory/factory.db` unless `AGENT_FACTORY_DB` is set.
 
+Security-related environment: `AGENT_FACTORY_ALLOWED_ROOT` confines HTTP filesystem loads, `AGENT_FACTORY_EGRESS_ALLOWLIST` permits named private MCP or add-on hosts, `AGENT_FACTORY_MASTER_KEY` encrypts webhook and session secrets, `AGENT_FACTORY_TRUSTED_PROXIES` lists proxies allowed to set `X-Forwarded-Proto`, and `AGENT_FACTORY_RATE_LIMIT_LOGIN`, `AGENT_FACTORY_RATE_LIMIT_WEBHOOK`, and `AGENT_FACTORY_RATE_LIMIT_LLM` override token-bucket limits.
+
 PostgreSQL multi-node:
 
 ```bash

@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -94,7 +96,7 @@ func (f *Factory) persistDomainTriggers(d model.Domain) error {
 		_, err := f.UpsertTrigger("local", model.InboundTrigger{
 			ID: spec.ID, DomainID: d.ID, Kind: spec.Kind, Enabled: enabled, Cron: spec.Cron,
 			IntervalSeconds: spec.IntervalSeconds, Secret: spec.Secret, ItemID: spec.ItemID,
-			Input: spec.Input, ReplayWindowSec: spec.ReplayWindowSec,
+			Input: spec.Input, ReplayWindowSec: spec.ReplayWindowSec, RawHMACCompat: spec.RawHMACCompat,
 		})
 		if err != nil {
 			return err
@@ -141,7 +143,7 @@ func (f *Factory) IngestWebhook(domainID, triggerID, signature, timestamp, idemp
 	if window <= 0 {
 		window = 5 * time.Minute
 	}
-	if err := auth.VerifyWebhook(tr.Secret, signature, timestamp, body, window, f.Clock.Now()); err != nil {
+	if err := auth.VerifyWebhookOpts(tr.Secret, signature, timestamp, body, window, f.Clock.Now(), tr.RawHMACCompat); err != nil {
 		return model.TriggerRun{}, f.refuse("Webhook", err.Error())
 	}
 	var payload map[string]any
@@ -153,8 +155,12 @@ func (f *Factory) IngestWebhook(domainID, triggerID, signature, timestamp, idemp
 			idempotencyKey = fmt.Sprint(v)
 		}
 	}
+	if idempotencyKey == "" && (tr.RawHMACCompat || strings.TrimSpace(timestamp) == "") {
+		idempotencyKey = auth.RawIdempotencyKey(signature, body)
+	}
 	if idempotencyKey == "" {
-		idempotencyKey = ids.New("wh")
+		sum := sha256.Sum256(append([]byte(timestamp+"."), body...))
+		idempotencyKey = hex.EncodeToString(sum[:])
 	}
 	return f.fireTrigger(*tr, idempotencyKey, payload, string(body))
 }
