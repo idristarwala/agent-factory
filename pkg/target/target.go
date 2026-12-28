@@ -11,6 +11,8 @@ type (
 	Capabilities = intern.Capabilities
 	// SendResult is the target's report after Send.
 	SendResult = intern.SendResult
+	// Readback is a post-delivery observation of target state.
+	Readback = intern.Readback
 	// Fake is the in-memory target used by tests and the offline demo.
 	Fake = intern.Fake
 )

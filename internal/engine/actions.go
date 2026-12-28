@@ -212,6 +212,8 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	if state, err := tgt.ReadState(); err == nil {
 		current = state
 	}
+	action.PriorState = cloneMap(current)
+	action.SupportsUndo = targetSupportsUndo(tgt)
 	for fact, expected := range action.ReliedOn {
 		if fmt.Sprint(current[fact]) != fmt.Sprint(expected) {
 			auth.Void = true
@@ -278,6 +280,9 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 		}
 	}
 	f.event("execute", map[string]any{"action_id": action.ID, "outcome": outcome})
+	if action.State == model.ActionConfirmed {
+		_ = f.autoVerify(action)
+	}
 	return receipt, nil
 }
 

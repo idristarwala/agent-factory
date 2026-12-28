@@ -44,6 +44,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/proposals", s.proposals)
 	mux.HandleFunc("/api/lessons", s.lessons)
 	mux.HandleFunc("/api/actions", s.actions)
+	mux.HandleFunc("/api/actions/", s.actionByID)
+	mux.HandleFunc("/api/deliveries", s.deliveries)
+	mux.HandleFunc("/api/deliveries/", s.deliveryByID)
+	mux.HandleFunc("/api/evaluations", s.evaluations)
+	mux.HandleFunc("/api/trigger-runs", s.triggerRuns)
 	mux.HandleFunc("/api/explain/", s.explain)
 	mux.HandleFunc("/api/define", s.define)
 	mux.HandleFunc("/api/domains/load", s.loadDomain)
@@ -128,7 +133,7 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-AgentFactory-Signature, X-AgentFactory-Timestamp, X-Hub-Signature-256")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 		}
 		if r.Method == http.MethodOptions {
@@ -137,6 +142,10 @@ func (s *Server) protect(next http.Handler) http.Handler {
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if webhookPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") && isStateChanging(r.Method) {
@@ -194,7 +203,7 @@ func sessionID(r *http.Request) string {
 }
 
 func publicPath(path string) bool {
-	return path == "/healthz" || path == "/api/auth/login"
+	return path == "/healthz" || path == "/api/auth/login" || webhookPath(path)
 }
 
 func isStateChanging(method string) bool {
@@ -483,6 +492,9 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasSuffix(path, "/pins") || strings.Contains(path, "/pins/") {
 		s.domainPins(w, r, path)
+		return
+	}
+	if s.domainWave2(w, r, path) {
 		return
 	}
 	if strings.HasSuffix(path, "/mode") {

@@ -58,16 +58,21 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	snapshotDoc := map[string]any{"facts": factDocs(facts), "input": c.Input}
 	applicable := f.applicableLessons(cfg, c.ID, facts)
 	lessons := f.activeLessonStatements(cfg, c.ID, facts)
+	citations, memorySnippets := f.retrieveDecisionMemory(c, d, facts)
 	instructions := cfg.Instructions
 	retryReasons := retryReasonsFrom(c)
 	if len(retryReasons) > 0 {
 		instructions += "\nExact check failures from the previous attempt:\n- " + strings.Join(retryReasons, "\n- ")
 	}
+	if len(memorySnippets) > 0 {
+		instructions += "\nSimilar settled cases (cite these case ids if you use them):\n- " + strings.Join(memorySnippets, "\n- ")
+		snapshotDoc["decision_memory"] = memorySnippets
+	}
 	req := providers.Request{
 		Instructions: redact.Text(instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
 		Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
-		AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons,
+		AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
 	}
 	if redact.ContainsSecret(req.Snapshot, "") || redact.ContainsSecret(req.Instructions, "") {
 		_ = f.Store.ReleaseBudget(reservation)
@@ -163,6 +168,15 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		Doubt: asFloat(parsed["doubt"]), LessonIDs: applied, CitedEvidence: cited,
 		Complete: true, CreatedAt: f.Clock.NowISO(), CannotAnswerReason: reason, Fields: fields,
 		TeamMode: first(d.TeamMode, model.TeamSingle),
+	}
+	if len(citations) > 0 {
+		prop.MemoryCitations = citations
+		for _, cite := range citations {
+			prop.CitedCaseIDs = append(prop.CitedCaseIDs, cite.CaseID)
+		}
+	} else {
+		prop.CitedCaseIDs = []string{}
+		prop.MemoryCitations = []model.MemoryCitation{}
 	}
 	if c.SpecialistTraceID != "" {
 		prop.SpecialistTraceID = c.SpecialistTraceID

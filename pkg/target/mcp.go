@@ -17,6 +17,7 @@ type MCP struct {
 	Tool       string
 	StateTool  string
 	LookupTool string
+	UndoTool   string
 	client     *mcp.Client
 	mu         sync.Mutex
 	applied    map[string]SendResult
@@ -33,6 +34,7 @@ type MCPConfig struct {
 	Tool           string
 	StateTool      string
 	LookupTool     string
+	UndoTool       string
 	TimeoutSeconds float64
 }
 
@@ -75,7 +77,7 @@ func NewMCP(cfg MCPConfig) (*MCP, error) {
 		return nil, fmt.Errorf("MCP action target %s: %w", cfg.Name, err)
 	}
 	return &MCP{
-		N: cfg.Name, Tool: cfg.Tool, StateTool: cfg.StateTool, LookupTool: cfg.LookupTool,
+		N: cfg.Name, Tool: cfg.Tool, StateTool: cfg.StateTool, LookupTool: cfg.LookupTool, UndoTool: cfg.UndoTool,
 		client: client, applied: map[string]SendResult{}, state: map[string]any{},
 	}, nil
 }
@@ -88,7 +90,49 @@ func (m *MCP) Capabilities() Capabilities {
 		CanLookup:           m.LookupTool != "",
 		ConditionalOnFacts:  true,
 		LongestDelaySeconds: 5,
+		SupportsUndo:        m.UndoTool != "",
 	}
+}
+
+func (m *MCP) SupportsUndo() bool { return m.UndoTool != "" }
+
+func (m *MCP) Verify(key string, expected map[string]any) Readback {
+	state, err := m.ReadState()
+	if err != nil {
+		return Readback{State: "still_waiting", Note: "target state cannot be read", Err: err.Error()}
+	}
+	if contentMatchesMCP(state, expected) {
+		return Readback{State: "matched", Observed: state, Note: "readback matches the delivered change"}
+	}
+	found := m.Lookup(key)
+	if found != nil && found.Applied == nil {
+		return Readback{State: "still_waiting", Observed: state, Note: firstNonEmpty(found.Proof, "not visible yet")}
+	}
+	return Readback{State: "not_matched", Observed: state, Note: "readback differs from the delivered change"}
+}
+
+func (m *MCP) Undo(key string, content, prior map[string]any) SendResult {
+	if m.UndoTool == "" {
+		return SendResult{Applied: Bool(false), Proof: "target does not support undo"}
+	}
+	raw, err := m.call(m.UndoTool, map[string]any{"key": key, "content": content, "prior_state": prior})
+	if err != nil {
+		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
+	}
+	return resultFromMCP(raw)
+}
+
+func contentMatchesMCP(observed, expected map[string]any) bool {
+	if expected == nil {
+		return true
+	}
+	for k, want := range expected {
+		got, ok := observed[k]
+		if !ok || fmt.Sprint(got) != fmt.Sprint(want) {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *MCP) ReadState() (map[string]any, error) {

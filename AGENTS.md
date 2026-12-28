@@ -54,6 +54,7 @@ go test -race ./...
 ./agent-factory issue-token --actor owner-1
 ./agent-factory evaluate
 ./agent-factory evaluate --live
+./agent-factory eval --domain <id> --cases <file.jsonl>
 ./agent-factory load-domain examples/product-grouping
 ./agent-factory --help
 python3 scripts/check_agent_docs.py
@@ -90,6 +91,10 @@ npm ci && npm run typecheck && npm run build
 - Pins: `GET/POST /api/pins`, `GET/POST /api/domains/{id}/pins`, `DELETE /api/pins/{id}`, and `POST /api/pins/{id}/release`. Later automated proposals or delivery cannot overwrite a pinned value. The same routes are available under `/api/v1/`.
 - Bulk review: `GET /api/approvals/groups`, `POST /api/approvals/bulk-preview`, and `POST /api/approvals/bulk-decide`. A bulk decision must cite a fresh per-change preview hash and the expected version of every previewed proposal.
 - Proposal sets: `GET/POST /api/proposal-sets`, `GET /api/proposal-sets/{id}`, and `POST /api/proposal-sets/{id}/decide` with `accept`, `reject`, or `hold`. A set is settled atomically; a pin conflict or failed check holds the whole set.
+- Delivery readback: `POST /api/deliveries/{id}/verify` records `matched`, `not_matched`, or `still_waiting`. `POST /api/deliveries/{id}/undo` reverses a confirmed change when the target supports undo; unsupported targets refuse with a clear explanation. Double undo returns 409.
+- Pre-launch eval: `agent-factory eval --domain <id> --cases <file>` and `POST /api/domains/{id}/evaluate` score labeled past cases and persist the run. Scorecards include exact-match, field-level accuracy, intervention precision/recall, false-positive rate, check pass rate, per-case diffs, and latency/cost.
+- Decision memory: `decision_memory.enabled` defaults off. `POST /api/domains/{id}/decision-memory` toggles retrieval of similar settled cases. Enabled proposals record `cited_case_ids` and `memory_citations`. Disabled domains skip retrieval and record empty citations.
+- Triggers: domains may declare schedule or webhook `triggers`. `POST /api/domains/{id}/triggers` manages them. `POST /api/domains/{id}/triggers/webhook/{trigger_id}` verifies HMAC-SHA256 (`X-AgentFactory-Signature`) and honors `Idempotency-Key`. Repeated keys return the existing case.
 - Domains may declare `answer_fields` for structured multi-field answers and custom exact `checks` with `id`, `assert`, `when`, `action` (`block` or `retry`), and `message`. Single-choice `allowed_answers` domains stay compatible.
 - Outside actions: `/api/preview`, `/api/authorize`, `/api/execute`, `/api/settle`. Configure HTTP, webhook, or MCP action targets with `--targets-config`, `--http-target`, `AGENT_FACTORY_TARGETS_CONFIG`, or `pkg/factory.RegisterTarget`. A missing target at execute time refuses without consuming the approval. Preview, authorization, and execution require a current accepted decision whose answer matches the proposed action.
 - Domain execution mode defaults to `live`. `practice` or `shadow` runs the same proposal, read-only tool, exact-check, and approval pipeline, then records `shadow_records` and a receipt marked `shadow: true` with the exact payload that would have been sent. Execute never calls the target in practice mode. Toggle with `POST /api/domains/{id}/mode`, `agent-factory set-mode`, or the Practice UI. Compare recorded shadow proposals with real outcomes through `POST /api/shadow/outcomes` and `GET /api/shadow/summary`.

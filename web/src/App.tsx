@@ -1,7 +1,9 @@
 import { FormEvent, useEffect, useState } from "react";
 import { asRows, deleteJSON, getJSON, postJSON } from "./api";
 import { BulkReview } from "./BulkReview";
+import { EvalPanel } from "./EvalPanel";
 import { LessonCard } from "./LessonCard";
+import { TriggersPanel } from "./TriggersPanel";
 import { PinsPanel } from "./PinsPanel";
 import { PracticePanel } from "./PracticePanel";
 import { ReviewCard } from "./ReviewCard";
@@ -26,6 +28,9 @@ import type {
   ProposalSetView,
   PinView,
   ExplainView as SetMemberView,
+  EvalRunView,
+  TriggerView,
+  TriggerRunView,
 } from "./types";
 
 const tabs = [
@@ -38,6 +43,8 @@ const tabs = [
   { id: "actions", label: "Actions" },
   { id: "practice", label: "Practice" },
   { id: "team", label: "Specialists" },
+  { id: "evaluate", label: "Evaluate" },
+  { id: "triggers", label: "Triggers" },
 ] as const;
 
 export function App() {
@@ -62,6 +69,10 @@ export function App() {
   const [setDetail, setSetDetail] = useState<{ set?: ProposalSetView; members?: SetMemberView[] } | null>(null);
   const [pins, setPins] = useState<PinView[]>([]);
   const [pinOnDecide, setPinOnDecide] = useState(false);
+  const [evalRuns, setEvalRuns] = useState<EvalRunView[]>([]);
+  const [triggers, setTriggers] = useState<TriggerView[]>([]);
+  const [triggerRuns, setTriggerRuns] = useState<TriggerRunView[]>([]);
+  const [memoryEnabled, setMemoryEnabled] = useState<Record<string, boolean>>({});
 
   async function loadSession() {
     try {
@@ -108,6 +119,39 @@ export function App() {
       if (next === "pins") {
         const nextPins = (await getJSON("/api/pins")) as PinView[];
         setPins(Array.isArray(nextPins) ? nextPins : []);
+        setRows([]);
+        return;
+      }
+      if (next === "evaluate") {
+        const nextRuns = (await getJSON("/api/evaluations")) as EvalRunView[];
+        setEvalRuns(Array.isArray(nextRuns) ? nextRuns : []);
+        setRows([]);
+        return;
+      }
+      if (next === "triggers") {
+        const loaded = (await getJSON("/api/domains")) as DomainView[];
+        const domainRows = Array.isArray(loaded) ? loaded : [];
+        const nextTriggers: TriggerView[] = [];
+        const nextRuns: TriggerRunView[] = [];
+        const memory: Record<string, boolean> = {};
+        for (const domain of domainRows) {
+          const id = String(domain.id ?? "");
+          if (!id) {
+            continue;
+          }
+          memory[id] = Boolean((domain as { decision_memory?: { enabled?: boolean } }).decision_memory?.enabled);
+          const listed = (await getJSON(`/api/domains/${id}/triggers`)) as TriggerView[];
+          if (Array.isArray(listed)) {
+            nextTriggers.push(...listed);
+          }
+          const runs = (await getJSON(`/api/domains/${id}/triggers/runs`)) as TriggerRunView[];
+          if (Array.isArray(runs)) {
+            nextRuns.push(...runs);
+          }
+        }
+        setMemoryEnabled(memory);
+        setTriggers(nextTriggers);
+        setTriggerRuns(nextRuns);
         setRows([]);
         return;
       }
@@ -585,13 +629,112 @@ export function App() {
       {tab === "actions" && (
         <section aria-label="Outside actions">
           {rows.length === 0 && <p>No approved changes have been sent yet.</p>}
-          {rows.map((row) => (
-            <article className="card" key={String(row.id)}>
-              <h2>Change for {String(row.target ?? "unconfigured target")}</h2>
-              <p>State: {actionStateLabel(row.state)}</p>
-            </article>
-          ))}
+          {rows.map((row) => {
+            const verification = row.verification as { state?: string; note?: string } | undefined;
+            return (
+              <article className="card" key={String(row.id)}>
+                <h2>Change for {String(row.target ?? "unconfigured target")}</h2>
+                <p>State: {actionStateLabel(row.state)}</p>
+                <p>Readback: {verification?.state ? String(verification.state) : "not verified yet"}</p>
+                {verification?.note && <p>{String(verification.note)}</p>}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void (async () => {
+                      setError("");
+                      try {
+                        await postJSON(`/api/deliveries/${String(row.id)}/verify`, {});
+                        setNotice("Readback verification recorded.");
+                        await refresh("actions");
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : String(err));
+                      }
+                    })();
+                  }}
+                >
+                  Verify delivery
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void (async () => {
+                      setError("");
+                      try {
+                        await postJSON(`/api/deliveries/${String(row.id)}/undo`, { reason: "operator undo" });
+                        setNotice("Delivery undone.");
+                        await refresh("actions");
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : String(err));
+                      }
+                    })();
+                  }}
+                >
+                  Undo delivery
+                </button>
+              </article>
+            );
+          })}
         </section>
+      )}
+
+      {tab === "evaluate" && (
+        <EvalPanel
+          domains={domains}
+          runs={evalRuns}
+          onRun={(domainId, casesText) => {
+            void (async () => {
+              setError("");
+              try {
+                const trimmed = casesText.trim();
+                const cases = trimmed.startsWith("[")
+                  ? (JSON.parse(trimmed) as unknown[])
+                  : trimmed
+                      .split("\n")
+                      .map((line) => line.trim())
+                      .filter(Boolean)
+                      .map((line) => JSON.parse(line) as unknown);
+                await postJSON(`/api/domains/${domainId}/evaluate`, { cases });
+                setNotice("Evaluation scorecard is ready.");
+                await refresh("evaluate");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+        />
+      )}
+
+      {tab === "triggers" && (
+        <TriggersPanel
+          domains={domains}
+          triggers={triggers}
+          runs={triggerRuns}
+          memoryEnabled={memoryEnabled}
+          onToggleMemory={(domainId, enabled) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON(`/api/domains/${domainId}/decision-memory`, { enabled });
+                setNotice(enabled ? "Decision memory enabled." : "Decision memory disabled.");
+                await refresh("triggers");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+          onCreate={(domainId, kind, extra) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON(`/api/domains/${domainId}/triggers`, { kind, ...extra });
+                setNotice("Trigger saved.");
+                await refresh("triggers");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+        />
       )}
     </div>
   );

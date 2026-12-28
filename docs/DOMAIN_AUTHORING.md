@@ -321,6 +321,23 @@ Loading a domain from disk through the CLI or process connects the declared serv
 
 Outside actions that change a registered target still go through Preview, Authorize, Execute, and Settle. A lost reply is `unknown`. Recovery never resends blindly. Domains without `mcp` servers keep the single-turn Propose path.
 
+Optional runtime fields:
+
+```yaml
+decision_memory:
+  enabled: false          # default; turn on to retrieve similar settled cases
+  top_k: 3
+triggers:
+  - id: nightly
+    kind: schedule
+    interval_seconds: 86400
+  - id: inbound
+    kind: webhook
+    secret: replace-me
+```
+
+Decision memory stays off until an operator enables it. Webhook secrets are stored and omitted from list responses.
+
 ## Health, supplement, and wellness catalogs
 
 `examples/health-wellness-claims` is a high-risk starter: it compares claim wording with supplied evidence and gives no medical advice. Empty claims go to a person. Words such as `treats` or `cures` are marked `overclaim`. Use inline observe when labels arrive as extracted text:

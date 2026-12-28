@@ -150,6 +150,61 @@ func schemaV5SQL() []string {
 	}
 }
 
+func schemaV6SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS eval_runs (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			mode TEXT NOT NULL,
+			cases_path TEXT,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_eval_runs_domain
+			ON eval_runs (domain_id, created_at)`,
+		`CREATE TABLE IF NOT EXISTS inbound_triggers (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			spec TEXT NOT NULL,
+			secret TEXT,
+			last_run_at TEXT,
+			next_run_at TEXT,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_inbound_triggers_domain
+			ON inbound_triggers (domain_id, kind, enabled)`,
+		`CREATE TABLE IF NOT EXISTS trigger_runs (
+			id TEXT PRIMARY KEY,
+			trigger_id TEXT NOT NULL,
+			domain_id TEXT NOT NULL,
+			idempotency_key TEXT NOT NULL,
+			case_id TEXT,
+			status TEXT NOT NULL,
+			detail TEXT,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_trigger_runs_idem
+			ON trigger_runs (trigger_id, idempotency_key)`,
+		`CREATE INDEX IF NOT EXISTS idx_trigger_runs_domain
+			ON trigger_runs (domain_id, created_at)`,
+	}
+}
+
+func schemaV6DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_trigger_runs_domain`,
+		`DROP INDEX IF EXISTS idx_trigger_runs_idem`,
+		`DROP TABLE IF EXISTS trigger_runs`,
+		`DROP INDEX IF EXISTS idx_inbound_triggers_domain`,
+		`DROP TABLE IF EXISTS inbound_triggers`,
+		`DROP INDEX IF EXISTS idx_eval_runs_domain`,
+		`DROP TABLE IF EXISTS eval_runs`,
+	}
+}
+
 func schemaV5DownSQL() []string {
 	return []string{
 		`DROP TABLE IF EXISTS bulk_previews`,

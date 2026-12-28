@@ -1,0 +1,230 @@
+package engine
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/auth"
+	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/model"
+)
+
+func (f *Factory) UpsertTrigger(actorID string, tr model.InboundTrigger) (model.InboundTrigger, error) {
+	if actorID != "" && actorID != "local" {
+		if _, err := f.requirePolicyActor(actorID, "UpsertTrigger"); err != nil {
+			return model.InboundTrigger{}, err
+		}
+	}
+	if _, err := f.getDomain(tr.DomainID); err != nil {
+		return model.InboundTrigger{}, err
+	}
+	kind := strings.ToLower(strings.TrimSpace(tr.Kind))
+	if kind != "schedule" && kind != "webhook" {
+		return model.InboundTrigger{}, f.refuse("Trigger", "kind must be schedule or webhook")
+	}
+	tr.Kind = kind
+	if tr.ID == "" {
+		tr.ID = ids.New("trg")
+	}
+	now := f.Clock.NowISO()
+	if existing, err := f.Store.GetTrigger(tr.ID); err != nil {
+		return model.InboundTrigger{}, err
+	} else if existing != nil {
+		tr.CreatedAt = existing.CreatedAt
+		if tr.Secret == "" {
+			tr.Secret = existing.Secret
+		}
+		if tr.LastRunAt == "" {
+			tr.LastRunAt = existing.LastRunAt
+		}
+	} else {
+		tr.CreatedAt = now
+	}
+	tr.UpdatedAt = now
+	tr.HasSecret = tr.Secret != ""
+	if tr.Kind == "webhook" && tr.Secret == "" {
+		secret, err := auth.NewSecret()
+		if err != nil {
+			return model.InboundTrigger{}, err
+		}
+		tr.Secret = secret
+		tr.HasSecret = true
+	}
+	if tr.Kind == "schedule" {
+		if _, err := nextScheduleTime(tr.Cron, tr.IntervalSeconds, f.Clock.Now()); err != nil {
+			return model.InboundTrigger{}, f.refuse("Trigger", err.Error())
+		}
+		if tr.NextRunAt == "" {
+			tr.NextRunAt = f.Clock.NowISO()
+		}
+	}
+	if tr.ReplayWindowSec <= 0 {
+		tr.ReplayWindowSec = 300
+	}
+	if err := f.Store.PutTrigger(tr); err != nil {
+		return model.InboundTrigger{}, err
+	}
+	return redactTrigger(tr), nil
+}
+
+func (f *Factory) ListTriggers(domainID string) ([]model.InboundTrigger, error) {
+	rows, err := f.Store.ListTriggers(domainID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.InboundTrigger, 0, len(rows))
+	for _, tr := range rows {
+		out = append(out, redactTrigger(tr))
+	}
+	return out, nil
+}
+
+func (f *Factory) ListTriggerRuns(domainID, triggerID string) ([]model.TriggerRun, error) {
+	return f.Store.ListTriggerRuns(domainID, triggerID, 50)
+}
+
+func (f *Factory) persistDomainTriggers(d model.Domain) error {
+	for _, spec := range d.Triggers {
+		enabled := true
+		if spec.Enabled != nil {
+			enabled = *spec.Enabled
+		}
+		_, err := f.UpsertTrigger("local", model.InboundTrigger{
+			ID: spec.ID, DomainID: d.ID, Kind: spec.Kind, Enabled: enabled, Cron: spec.Cron,
+			IntervalSeconds: spec.IntervalSeconds, Secret: spec.Secret, ItemID: spec.ItemID,
+			Input: spec.Input, ReplayWindowSec: spec.ReplayWindowSec,
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *Factory) FireDueSchedules() ([]model.TriggerRun, error) {
+	due, err := f.Store.ListDueScheduleTriggers(f.Clock.NowISO())
+	if err != nil {
+		return nil, err
+	}
+	out := []model.TriggerRun{}
+	for _, tr := range due {
+		run, err := f.fireTrigger(tr, "", nil, "")
+		if err != nil {
+			continue
+		}
+		out = append(out, run)
+		next, nerr := nextScheduleTime(tr.Cron, tr.IntervalSeconds, f.Clock.Now())
+		if nerr == nil {
+			tr.LastRunAt = f.Clock.NowISO()
+			tr.NextRunAt = next.Format(time.RFC3339Nano)
+			tr.UpdatedAt = tr.LastRunAt
+			_ = f.Store.PutTrigger(tr)
+		}
+	}
+	return out, nil
+}
+
+func (f *Factory) IngestWebhook(domainID, triggerID, signature, timestamp, idempotencyKey string, body []byte) (model.TriggerRun, error) {
+	tr, err := f.Store.GetTrigger(triggerID)
+	if err != nil {
+		return model.TriggerRun{}, err
+	}
+	if tr == nil || tr.DomainID != domainID || tr.Kind != "webhook" {
+		return model.TriggerRun{}, f.refuse("Webhook", "unknown webhook trigger")
+	}
+	if !tr.Enabled {
+		return model.TriggerRun{}, f.refuse("Webhook", "webhook trigger is disabled")
+	}
+	window := time.Duration(tr.ReplayWindowSec) * time.Second
+	if window <= 0 {
+		window = 5 * time.Minute
+	}
+	if err := auth.VerifyWebhook(tr.Secret, signature, timestamp, body, window, f.Clock.Now()); err != nil {
+		return model.TriggerRun{}, f.refuse("Webhook", err.Error())
+	}
+	var payload map[string]any
+	if len(body) > 0 {
+		_ = json.Unmarshal(body, &payload)
+	}
+	if idempotencyKey == "" && payload != nil {
+		if v, ok := payload["idempotency_key"]; ok {
+			idempotencyKey = fmt.Sprint(v)
+		}
+	}
+	if idempotencyKey == "" {
+		idempotencyKey = ids.New("wh")
+	}
+	return f.fireTrigger(*tr, idempotencyKey, payload, string(body))
+}
+
+func (f *Factory) fireTrigger(tr model.InboundTrigger, idempotencyKey string, payload map[string]any, raw string) (model.TriggerRun, error) {
+	if idempotencyKey == "" {
+		idempotencyKey = scheduleWindowKey(tr.ID, f.Clock.Now(), tr.IntervalSeconds, tr.Cron)
+	}
+	run := model.TriggerRun{
+		ID: ids.New("trun"), TriggerID: tr.ID, DomainID: tr.DomainID, IdempotencyKey: idempotencyKey,
+		Status: "started", CreatedAt: f.Clock.NowISO(),
+	}
+	stored, inserted, err := f.Store.PutTriggerRun(run)
+	if err != nil {
+		return model.TriggerRun{}, err
+	}
+	if !inserted {
+		return stored, nil
+	}
+	itemID := tr.ItemID
+	if itemID == "" {
+		itemID = tr.ID + "-" + idempotencyKey
+	}
+	input := cloneMap(tr.Input)
+	if payload != nil {
+		if input == nil {
+			input = map[string]any{}
+		}
+		input["webhook"] = payload
+	}
+	auto := true
+	c, err := f.AdmitCase(AdmitOptions{
+		DomainID: tr.DomainID, ItemID: itemID, AutoAdvance: &auto, Input: input,
+		Metadata: map[string]any{"trigger_id": tr.ID, "idempotency_key": idempotencyKey},
+	})
+	if err != nil {
+		stored.Status = "failed"
+		stored.Detail = err.Error()
+		_ = f.Store.UpdateTriggerRun(stored)
+		return stored, err
+	}
+	stored.CaseID = c.ID
+	stored.Status = "accepted"
+	stored.Detail = raw
+	if err := f.Store.UpdateTriggerRun(stored); err != nil {
+		return stored, err
+	}
+	f.event("trigger_fire", map[string]any{"trigger_id": tr.ID, "case_id": c.ID, "idempotency_key": idempotencyKey})
+	return stored, nil
+}
+
+func redactTrigger(tr model.InboundTrigger) model.InboundTrigger {
+	tr.HasSecret = tr.Secret != "" || tr.HasSecret
+	tr.Secret = ""
+	return tr
+}
+
+// StartScheduler runs due schedule triggers until stop is closed.
+func (f *Factory) StartScheduler(stop <-chan struct{}) {
+	ticker := time.NewTicker(15 * time.Second)
+	go func() {
+		defer ticker.Stop()
+		_, _ = f.FireDueSchedules()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				_, _ = f.FireDueSchedules()
+			}
+		}
+	}()
+}

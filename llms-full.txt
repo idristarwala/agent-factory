@@ -28,6 +28,8 @@ PostgreSQL job claiming uses FOR UPDATE SKIP LOCKED.
 Five strict boundaries stay atomic on SQLite and PostgreSQL.
 Explain reads the record. It never asks a model to invent a reason.
 Bulk review requires a per-change preview hash. Human-decision pins stay until released. Proposal sets settle atomically.
+Delivery verify records matched, not_matched, or still_waiting. Undo is available only when the target supports reversal.
+Labeled eval, decision memory, and signed triggers are documented in AGENTS.md.
 
 ## Providers
 

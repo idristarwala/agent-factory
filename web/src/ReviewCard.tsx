@@ -146,6 +146,19 @@ export function ReviewCard({
       {(detail?.pin_conflicts ?? view.pin_conflicts ?? []).length > 0 && (
         <p role="status">This proposal is held because it would overwrite a pinned human decision.</p>
       )}
+      {(view.memory_citations ?? []).length > 0 && (
+        <section>
+          <h3>Similar past decisions</h3>
+          <ul>
+            {(view.memory_citations ?? []).map((cite) => (
+              <li key={String(cite.case_id)}>
+                Case {String(cite.case_id)}: {String(cite.decision_summary ?? cite.verdict ?? "")} (similarity{" "}
+                {String(cite.similarity ?? "")})
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {onPinChange && (
         <label className="inline">
           <input type="checkbox" checked={Boolean(pinOnDecide)} onChange={(event) => onPinChange(event.target.checked)} />

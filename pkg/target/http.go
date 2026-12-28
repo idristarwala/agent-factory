@@ -15,17 +15,19 @@ import (
 // HTTP is a webhook action target. Send POSTs the approved change. Optional
 // state and lookup URLs let Preview and Settle read proof from the same system.
 type HTTP struct {
-	N         string
-	URL       string
-	StateURL  string
-	LookupURL string
-	Token     string
-	Headers   map[string]string
-	Client    *http.Client
-	Timeout   time.Duration
-	mu        sync.Mutex
-	applied   map[string]SendResult
-	state     map[string]any
+	N           string
+	URL         string
+	StateURL    string
+	LookupURL   string
+	UndoURL     string
+	ReadbackURL string
+	Token       string
+	Headers     map[string]string
+	Client      *http.Client
+	Timeout     time.Duration
+	mu          sync.Mutex
+	applied     map[string]SendResult
+	state       map[string]any
 }
 
 // HTTPConfig constructs an HTTP webhook target.
@@ -34,6 +36,8 @@ type HTTPConfig struct {
 	URL            string
 	StateURL       string
 	LookupURL      string
+	UndoURL        string
+	ReadbackURL    string
 	Token          string
 	Headers        map[string]string
 	TimeoutSeconds float64
@@ -57,12 +61,23 @@ func NewHTTP(cfg HTTPConfig) (*HTTP, error) {
 			return nil, fmt.Errorf("HTTP action target %s lookup_url: %w", cfg.Name, err)
 		}
 	}
+	if cfg.UndoURL != "" {
+		if err := validateHTTPURL(cfg.UndoURL); err != nil {
+			return nil, fmt.Errorf("HTTP action target %s undo_url: %w", cfg.Name, err)
+		}
+	}
+	if cfg.ReadbackURL != "" {
+		if err := validateHTTPURL(cfg.ReadbackURL); err != nil {
+			return nil, fmt.Errorf("HTTP action target %s readback_url: %w", cfg.Name, err)
+		}
+	}
 	timeout := 15 * time.Second
 	if cfg.TimeoutSeconds > 0 {
 		timeout = time.Duration(cfg.TimeoutSeconds * float64(time.Second))
 	}
 	return &HTTP{
 		N: cfg.Name, URL: cfg.URL, StateURL: cfg.StateURL, LookupURL: cfg.LookupURL,
+		UndoURL: cfg.UndoURL, ReadbackURL: cfg.ReadbackURL,
 		Token: cfg.Token, Headers: cfg.Headers, Timeout: timeout,
 		Client:  &http.Client{Timeout: timeout},
 		applied: map[string]SendResult{}, state: map[string]any{},
@@ -77,7 +92,105 @@ func (h *HTTP) Capabilities() Capabilities {
 		CanLookup:           h.LookupURL != "",
 		ConditionalOnFacts:  true,
 		LongestDelaySeconds: 5,
+		SupportsUndo:        h.UndoURL != "",
 	}
+}
+
+func (h *HTTP) SupportsUndo() bool { return h.UndoURL != "" }
+
+func (h *HTTP) Verify(key string, expected map[string]any) Readback {
+	url := h.ReadbackURL
+	if url == "" {
+		url = h.StateURL
+	}
+	if url == "" {
+		state, err := h.ReadState()
+		if err != nil {
+			return Readback{State: "still_waiting", Note: "target state cannot be read", Err: err.Error()}
+		}
+		if contentMatches(state, expected) {
+			return Readback{State: "matched", Observed: state, Note: "cached state matches the delivered change"}
+		}
+		return Readback{State: "still_waiting", Observed: state, Note: "no readback endpoint is configured"}
+	}
+	parsed, err := urlpkgParse(url, key)
+	if err != nil {
+		return Readback{State: "still_waiting", Err: err.Error()}
+	}
+	req, err := http.NewRequest(http.MethodGet, parsed, nil)
+	if err != nil {
+		return Readback{State: "still_waiting", Err: err.Error()}
+	}
+	h.authorize(req)
+	resp, err := h.client().Do(req)
+	if err != nil {
+		return Readback{State: "still_waiting", Note: "readback request failed", Err: err.Error()}
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNotFound {
+		return Readback{State: "still_waiting", Note: fmt.Sprintf("readback HTTP %d", resp.StatusCode)}
+	}
+	if resp.StatusCode >= 300 {
+		return Readback{State: "still_waiting", Note: fmt.Sprintf("readback HTTP %d", resp.StatusCode), Err: string(raw)}
+	}
+	var observed map[string]any
+	if err := json.Unmarshal(raw, &observed); err != nil {
+		return Readback{State: "not_matched", Note: "readback is not a JSON object", Err: err.Error()}
+	}
+	if nested, ok := observed["state"].(map[string]any); ok {
+		observed = nested
+	}
+	if contentMatches(observed, expected) {
+		return Readback{State: "matched", Observed: observed, Note: "readback matches the delivered change"}
+	}
+	return Readback{State: "not_matched", Observed: observed, Note: "readback differs from the delivered change"}
+}
+
+func (h *HTTP) Undo(key string, content, prior map[string]any) SendResult {
+	if h.UndoURL == "" {
+		return SendResult{Applied: Bool(false), Proof: "target does not support undo"}
+	}
+	body, _ := json.Marshal(map[string]any{"key": key, "content": content, "prior_state": prior})
+	req, err := http.NewRequest(http.MethodPost, h.UndoURL, bytes.NewReader(body))
+	if err != nil {
+		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	h.authorize(req)
+	resp, err := h.client().Do(req)
+	if err != nil {
+		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return parseSendResult(raw, resp.StatusCode)
+}
+
+func urlpkgParse(raw, key string) (string, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	q := parsed.Query()
+	if key != "" {
+		q.Set("key", key)
+	}
+	parsed.RawQuery = q.Encode()
+	return parsed.String(), nil
+}
+
+func contentMatches(observed, expected map[string]any) bool {
+	if expected == nil {
+		return true
+	}
+	for k, want := range expected {
+		got, ok := observed[k]
+		if !ok || fmt.Sprint(got) != fmt.Sprint(want) {
+			return false
+		}
+	}
+	return true
 }
 
 func (h *HTTP) ReadState() (map[string]any, error) {

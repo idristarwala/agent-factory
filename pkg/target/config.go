@@ -31,6 +31,9 @@ type Spec struct {
 	URL            string            `json:"url" yaml:"url"`
 	StateURL       string            `json:"state_url" yaml:"state_url"`
 	LookupURL      string            `json:"lookup_url" yaml:"lookup_url"`
+	UndoURL        string            `json:"undo_url" yaml:"undo_url"`
+	ReadbackURL    string            `json:"readback_url" yaml:"readback_url"`
+	Path           string            `json:"path" yaml:"path"`
 	Token          string            `json:"token" yaml:"token"`
 	Headers        map[string]string `json:"headers" yaml:"headers"`
 	TimeoutSeconds float64           `json:"timeout_seconds" yaml:"timeout_seconds"`
@@ -40,6 +43,7 @@ type Spec struct {
 	Tool           string            `json:"tool" yaml:"tool"`
 	StateTool      string            `json:"state_tool" yaml:"state_tool"`
 	LookupTool     string            `json:"lookup_tool" yaml:"lookup_tool"`
+	UndoTool       string            `json:"undo_tool" yaml:"undo_tool"`
 }
 
 // LoadFile reads a YAML or JSON target configuration.
@@ -135,13 +139,16 @@ func Open(spec Spec) (Target, error) {
 	case "http", "webhook":
 		return NewHTTP(HTTPConfig{
 			Name: spec.Name, URL: spec.URL, StateURL: spec.StateURL, LookupURL: spec.LookupURL,
+			UndoURL: spec.UndoURL, ReadbackURL: spec.ReadbackURL,
 			Token: spec.Token, Headers: spec.Headers, TimeoutSeconds: spec.TimeoutSeconds,
 		})
+	case "file", "local", "mock":
+		return NewLocalFile(FileConfig{Name: spec.Name, Path: spec.Path})
 	case "mcp":
 		return NewMCP(MCPConfig{
 			Name: spec.Name, Transport: spec.Transport, Command: spec.Command, Args: spec.Args,
 			URL: spec.URL, Tool: spec.Tool, StateTool: spec.StateTool, LookupTool: spec.LookupTool,
-			TimeoutSeconds: spec.TimeoutSeconds,
+			UndoTool: spec.UndoTool, TimeoutSeconds: spec.TimeoutSeconds,
 		})
 	default:
 		return nil, fmt.Errorf("unknown action target kind %q", spec.Kind)

@@ -85,6 +85,7 @@ func sqliteSource(path string) string {
 func (s *Store) migrate() error {
 	stmts := append(schemaSQL(s.dialect), indexSQL(s.dialect)...)
 	stmts = append(stmts, schemaV5SQL()...)
+	stmts = append(stmts, schemaV6SQL()...)
 	for _, stmt := range stmts {
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(stmt)
@@ -94,7 +95,7 @@ func (s *Store) migrate() error {
 		}
 	}
 	if err := s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "5")
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "6")
 		return err
 	}); err != nil {
 		return err
@@ -106,8 +107,36 @@ func (s *Store) migrate() error {
 	}); err != nil {
 		return err
 	}
-	return s.retryBusy(func() error {
+	if err := s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), 5, now)
+		return err
+	}); err != nil {
+		return err
+	}
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), 6, now)
+		return err
+	})
+}
+
+// MigrateDownV6 drops Wave 2 eval and trigger tables.
+func (s *Store) MigrateDownV6() error {
+	for _, stmt := range schemaV6DownSQL() {
+		if err := s.retryBusy(func() error {
+			_, err := s.db.Exec(stmt)
+			return err
+		}); err != nil {
+			return fmt.Errorf("migrate down: %w\n%s", err, stmt)
+		}
+	}
+	if err := s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`DELETE FROM schema_migrations WHERE version = ?`), 6)
+		return err
+	}); err != nil {
+		return err
+	}
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "5")
 		return err
 	})
 }

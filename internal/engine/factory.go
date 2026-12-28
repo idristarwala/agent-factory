@@ -123,6 +123,8 @@ type DefineInput struct {
 	TeamMode                     string
 	Specialists                  []model.SpecialistTemplate
 	SpecialistPolicy             model.SpecialistPolicy
+	DecisionMemory               model.DecisionMemoryConfig
+	Triggers                     []model.TriggerSpec
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -512,6 +514,10 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		ExecutionMode: executionMode, TeamMode: runtimeTeam, RequestedTeamMode: requestedTeam,
 		Specialists: append([]model.SpecialistTemplate{}, in.Specialists...), SpecialistPolicy: normalizeSpecialistPolicy(in.SpecialistPolicy),
 		BaselineGate: gate, TeamOverrideReason: overrideReason, TeamOverriddenBy: overriddenBy,
+		DecisionMemory: in.DecisionMemory, Triggers: append([]model.TriggerSpec{}, in.Triggers...),
+	}
+	if prevDomain != nil && !in.DecisionMemory.Enabled && in.DecisionMemory.TopK == 0 && prevDomain.DecisionMemory.Enabled {
+		d.DecisionMemory = prevDomain.DecisionMemory
 	}
 	cfg := f.newConfiguration(d, parent, preserved)
 	d.CurrentConfigurationID = cfg.ID
@@ -519,6 +525,9 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		return d, cfg, err
 	}
 	if err := f.save("configuration", cfg.ID, cfg); err != nil {
+		return d, cfg, err
+	}
+	if err := f.persistDomainTriggers(d); err != nil {
 		return d, cfg, err
 	}
 	for _, lessonID := range preserved {
@@ -966,6 +975,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		MCP: loaded.MCP, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns, MCPReadOnly: loaded.MCPReadOnly,
 		MutatingTools: loaded.MutatingTools, ReadOnlyTools: loaded.ReadOnlyTools, ToolTimeoutSeconds: loaded.ToolTimeoutSeconds, DomainDir: loaded.Dir,
 		ExecutionMode: loaded.ExecutionMode, TeamMode: loaded.TeamMode, Specialists: loaded.Specialists, SpecialistPolicy: loaded.SpecialistPolicy,
+		DecisionMemory: loaded.DecisionMemory, Triggers: loaded.Triggers,
 	})
 	if err != nil {
 		return d, cfg, err
