@@ -90,3 +90,16 @@ func TestScopeAppliesNestedJSONAndConditions(t *testing.T) {
 		t.Fatalf("case scope bled through nested field: %s", got)
 	}
 }
+
+func TestComposedScopeQuantifier(t *testing.T) {
+	facts := []model.Evidence{{
+		Name: "listings", Status: model.EvidencePresent,
+		Value: []any{map[string]any{"width": "regular"}, map[string]any{"width": "wide"}},
+	}}
+	scope := map[string]any{
+		"every": map[string]any{"in": "listings", "assert": map[string]any{"field": "width", "op": "required"}},
+	}
+	if got := scopeApplies(scope, facts, "case-a"); got != "applies" {
+		t.Fatalf("every scope: %s", got)
+	}
+}

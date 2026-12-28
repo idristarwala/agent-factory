@@ -239,6 +239,9 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	if err := f.refusePinOverwrite(c, d, dec.ConfirmedAnswer, nil, true); err != nil {
 		return model.Receipt{}, err
 	}
+	if c.Tainted && d.TaintPolicy.RequireApproval && dec.ID == "" {
+		return model.Receipt{}, f.refuse("Execute", "tainted run requires a recorded human approval")
+	}
 	if action.AuthorizationID == "" || action.State == model.ActionPendingSecondApproval {
 		return model.Receipt{}, f.refuse("Execute", "no authorization")
 	}

@@ -21,9 +21,9 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## 2. Evidence
 
-**Chosen:** facts are gathered into an immutable snapshot. Status is `present`, `absent`, `unknown`, or `failed`. A failed lookup never invents a value. Secret facts stay out of model input.
+**Chosen:** facts are gathered into an immutable snapshot. Status is `present`, `absent`, `unknown`, or `failed`. A failed lookup never invents a value. Secret facts stay out of model input. Domain `sources:` may bind a named fact to a read-only MCP tool, an HTTPS REST/GraphQL endpoint, or a parameterized read-only SQL query. Connectors map `200`/row to `present`, `404`/no-row to `absent`, timeout/`5xx`/schema mismatch to `failed`, and an unconfigured or skipped source to `unknown`. Custom binaries register sources through `pkg/source` and `pkg/factory.RegisterSource`.
 
-**Why:** catalog and label work fails in four different ways. Collapsing a failed barcode lookup into "absent" would let a model invent a missing fact. Inline `POST /api/observe` keeps the same four states. See the evidence table in ARCHITECTURE.md.
+**Why:** catalog and label work fails in four different ways. Collapsing a failed barcode lookup into "absent" would let a model invent a missing fact. Inline `POST /api/observe` keeps the same four states. Declarative connectors keep Observe deterministic without putting field names in the Go engine. See the evidence table in ARCHITECTURE.md.
 
 ## 3. What produces an answer?
 
@@ -33,7 +33,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## 4. Checking
 
-**Chosen:** format, allowed values, and citations run in ordinary code. A skipped or errored check is `could_not_tell`, never `passed`. Optional domain hooks that fail refuse rather than pass.
+**Chosen:** format, allowed values, and citations run in ordinary code. A skipped or errored check is `could_not_tell`, never `passed`. Optional domain hooks that fail refuse rather than pass. Exact checks and lesson scopes share one deterministic predicate algebra: boolean composition (`all`, `any`, `not`), collection quantifiers (`every`, `some`, `count`, `distinct`), numeric and date tolerances, and strict `evidence.*` / `input.*` / `proposal.*` namespaces. Existing `assert`/`when`/`scope` YAML stays valid. `ScopesOverlap` uses predicate satisfiability so disjoint rules do not collide and overlapping rules still do.
 
 **Why:** a model cannot mark its own answer checked. Diagram 2 shows check before decide.
 
@@ -45,13 +45,13 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## 6. What a lesson is
 
-**Chosen:** a plain statement plus a structured scope. Scope can apply, not apply, or be unknown when a needed fact is missing.
+**Chosen:** a plain statement plus a structured scope. Scope can apply, not apply, or be unknown when a needed fact is missing. Scopes use the same predicate algebra as exact checks, including composed `all`/`any`/`not` forms.
 
 **Why:** a lesson that cannot tell whether it applies must not silently fire. Live providers also keep `cannot_answer` when critical evidence is incomplete.
 
 ## 7. Lessons that conflict
 
-**Chosen:** overlapping scopes with incompatible effects are conflicts. Settlement order is higher authority, then more specific scope, then ask the people involved.
+**Chosen:** overlapping scopes with incompatible effects are conflicts. Settlement order is higher authority, then more specific scope, then ask the people involved. Overlap is decided by predicate satisfiability, so `sku=A` and `sku=B` stay disjoint while `sku=A` and `price>0` still overlap.
 
 **Why:** two active lessons must not give opposite answers for the same case. Classify and activate both run conflict detection. See Diagram 3.
 
@@ -97,15 +97,15 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 
 ## 14. New domains and connections
 
-**Chosen:** a domain is a folder of YAML/JSON, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. The loader merges base → child, detects cycles, caps depth at 8, and records provenance. MCP connects tools, sources, and judges over stdio newline-delimited JSON-RPC (`2024-11-05`) or Streamable HTTP. Domains may also declare composable `capabilities` with lazy loading, tool withdrawal, and compaction survival. The worker loop uses tiered lossless compaction, spill-to-store tool outputs, and self-healing guards (`DetectLoops`, `RepairToolArguments`, refusal fallback, `WrapUpAtLimits`). Updating a domain is a configuration change.
+**Chosen:** a domain is a folder of YAML/JSON, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. The loader merges base → child, detects cycles, caps depth at 8, and records provenance. MCP connects tools, sources, and judges over stdio newline-delimited JSON-RPC (`2024-11-05`) or Streamable HTTP. Domain `sources:` may also bind HTTPS, GraphQL, or read-only SQL connectors. Domains may also declare composable `capabilities` with lazy loading, tool withdrawal, and compaction survival. The worker loop uses tiered lossless compaction, spill-to-store tool outputs, and self-healing guards (`DetectLoops`, `RepairToolArguments`, refusal fallback, `WrapUpAtLimits`). Updating a domain is a configuration change.
 
 **Why:** the foundation contains no names from one field of work. `load-domain`, `domain resolve`, and `POST /api/domains/load` are the registration path. See [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md).
 
 ## 15. Threats
 
-**Chosen:** untrusted content may change a proposal. Permissions, checks, and recipients come from the domain record. Credentials are redacted. `serve` binds `127.0.0.1` unless `--addr` is set. HTTP callers authenticate with a hashed bearer token or an `HttpOnly` `SameSite=Strict` session cookie. Cross-origin state-changing API calls are refused unless the Origin is allowed. Webhooks verify HMAC-SHA256. Image evidence refuses private hosts and unsafe schemes. Action-target URLs are operator-configured and checked only for `http`/`https` plus a host.
+**Chosen:** untrusted content may change a proposal. Permissions, checks, and recipients come from the domain record. Credentials are redacted. `serve` binds `127.0.0.1` unless `--addr` is set. HTTP callers authenticate with a hashed bearer token or an `HttpOnly` `SameSite=Strict` session cookie. Cross-origin state-changing API calls are refused unless the Origin is allowed. Webhooks verify HMAC-SHA256. Image evidence refuses private hosts and unsafe schemes. Action-target URLs are operator-configured and checked only for `http`/`https` plus a host. Every context segment carries `Source` and `Authority` (`operator` | `user` | `none`). Authority below operator cannot enter system instructions. External evidence and tool results taint the run.
 
-**Why:** a hostile listing or label can try to widen authority. Feedback that asks to skip approval is declined.
+**Why:** a hostile listing or label can try to widen authority. Feedback that asks to skip approval is declined. Provenance and taint keep injected text from becoming policy.
 
 ## 16. The record
 

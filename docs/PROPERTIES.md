@@ -7,7 +7,7 @@ make test
 go test -race ./internal/engine -count=1
 ```
 
-These properties still apply on the v0.12.0 Wave B tree, including domains that use `extends`, specialist teams, the case board, harness primitives, live drift monitoring, and split-half replay.
+These properties still apply on the v0.12.0 Wave A and Wave B tree, including declarative sources, composed scopes, provenance taint tracking, domains that use `extends`, specialist teams, the case board, harness primitives, live drift monitoring, and split-half replay.
 
 | Test | Property | Paper |
 | --- | --- | --- |

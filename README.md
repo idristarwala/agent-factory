@@ -4,7 +4,7 @@ Agent Factory learns from corrections given in plain language, while people keep
 
 One static `agent-factory` binary serves the CLI, the HTTP API, a bounded worker pool, and an embedded operator UI. SQLite is the keyless local store. PostgreSQL is the multi-node store. Domains are folders of YAML, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. Models propose. Ordinary code checks. People decide.
 
-Current tree: **v0.12.0 Wave B** on top of v0.11.0. Wave B adds a post-activation lesson drift monitor with an automatic `h_max` circuit-breaker, scheduled and on-demand `MineGaps` diagnose drafts, and policy-aware full-fidelity split-half replay. The v0.11.0 tree still includes Wave A swarm coordination (case board, adversarial verifier, disjoint specialist scopes, mid-case escalation, Swarm UI) and Wave B harness primitives (capability bundles, tiered lossless compaction, runtime loop self-healing).
+Current tree: **v0.12.0 Wave A and Wave B** on top of v0.11.0. Wave A adds declarative evidence source connectors (`sources:`), a public `pkg/source` SDK, a unified predicate and scope algebra, and first-class source/authority provenance with context taint tracking. Wave B adds a post-activation lesson drift monitor with an automatic `h_max` circuit-breaker, scheduled and on-demand `MineGaps` diagnose drafts, and policy-aware full-fidelity split-half replay. v0.11.0 remains in the tree: swarm coordination (case board, adversarial verifier, disjoint specialist scopes, mid-case escalation, Swarm UI) and harness primitives (capability bundles, tiered lossless compaction, runtime loop self-healing).
 
 ## Architecture
 

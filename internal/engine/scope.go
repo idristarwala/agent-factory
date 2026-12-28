@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/predicate"
 )
 
 func sortStrings(keys []string) { sort.Strings(keys) }
@@ -50,6 +51,9 @@ func scopeApplies(scope map[string]any, facts []model.Evidence, caseID string) s
 func scopeAppliesLookup(scope map[string]any, lookup scopeLookup) string {
 	if scope == nil {
 		return "does_not_apply"
+	}
+	if composedScope(scope) {
+		return composedScopeApplies(scope, lookup)
 	}
 	kind, _ := scope["kind"].(string)
 	targetCase, _ := scope["case_id"].(string)
@@ -300,6 +304,64 @@ func findNestedKeyInMap(m map[string]any, key string) fieldHit {
 
 func skipFact(fact model.Evidence) bool {
 	return fact.Sensitivity == model.SensitivitySecret || fact.Removed
+}
+
+func composedScope(scope map[string]any) bool {
+	if scope == nil {
+		return false
+	}
+	for _, key := range []string{"all", "any", "not", "every", "some", "count", "distinct", "op"} {
+		if _, ok := scope[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func composedScopeApplies(scope map[string]any, lookup scopeLookup) string {
+	expr, err := predicate.Parse(scope)
+	if err != nil {
+		return "does_not_apply"
+	}
+	ctx := predicate.Context{
+		Input: lookup.Input, CaseID: lookup.CaseID, Compat: true, ScopeMode: true,
+		Evidence: evidenceMap(lookup.Facts), Facts: predicateFacts(lookup.Facts),
+	}
+	if listings, ok := ctx.Evidence["listings"]; ok {
+		if items, ok := listings.([]any); ok {
+			ctx.Listings = items
+		}
+	}
+	got := predicate.Eval(expr, ctx)
+	if got.Unknown {
+		return "cannot_tell"
+	}
+	if got.OK {
+		return "applies"
+	}
+	return "does_not_apply"
+}
+
+func evidenceMap(facts []model.Evidence) map[string]any {
+	out := map[string]any{}
+	for _, fact := range facts {
+		if skipFact(fact) || fact.Status != model.EvidencePresent {
+			continue
+		}
+		out[fact.Name] = fact.Value
+	}
+	return out
+}
+
+func predicateFacts(facts []model.Evidence) []predicate.Fact {
+	out := make([]predicate.Fact, 0, len(facts))
+	for _, fact := range facts {
+		out = append(out, predicate.Fact{
+			Name: fact.Name, Status: string(fact.Status), Value: fact.Value,
+			Removed: fact.Removed, Secret: fact.Sensitivity == model.SensitivitySecret,
+		})
+	}
+	return out
 }
 
 func parseJSONValue(v any) any {

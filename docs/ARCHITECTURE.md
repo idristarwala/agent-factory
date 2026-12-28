@@ -17,8 +17,10 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 | Providers | `internal/providers` | Offline, OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible; per-role routing |
 | Domains | `internal/domains` | Load `domain.yaml` / JSON, `schema.json`, `policies.yaml`, `SKILL.md` |
 | MCP | `internal/mcp` | JSON-RPC client over stdio or Streamable HTTP |
-| Sources and targets | `internal/source`, `internal/target`, `pkg/target` | Evidence lookup and outside-action send/lookup |
-| Public embedding | `pkg/factory` | Open a factory and register custom action targets |
+| Sources and targets | `internal/source`, `internal/target`, `pkg/source`, `pkg/target` | Evidence lookup and outside-action send/lookup |
+| Predicate algebra | `internal/predicate` | Shared checks and lesson-scope expressions |
+| Context provenance | `internal/llm` | Source and authority on every prompt segment |
+| Public embedding | `pkg/factory` | Open a factory and register custom sources and action targets |
 | Workers | `internal/worker` | Four goroutines by default; claim, advance, complete or fail |
 | HTTP | `internal/api` | JSON API plus SPA fallback |
 | UI | `web/` copied into `internal/webui/dist` | `go:embed` of the built operator UI |

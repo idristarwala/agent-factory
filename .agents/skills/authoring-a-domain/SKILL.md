@@ -19,7 +19,7 @@ go test ./internal/domains
 ./agent-factory load-domain examples/product-grouping
 ```
 
-`POST /api/observe` accepts inline evidence. Keep `present`, `absent`, `unknown`, and `failed` distinct.
+`POST /api/observe` accepts inline evidence. Keep `present`, `absent`, `unknown`, and `failed` distinct. Domain `sources:` may bind a fact to `kind: http`, `graphql`, `sql`, or `mcp`. SQL needs `dsn_env` and a read-only query.
 
 Use `allowed_answers` for a single choice, or `answer_fields` for named structured outputs. Custom exact checks belong in domain `checks` with an `id` and `assert`; do not add field names to the Go engine.
 
