@@ -1,6 +1,9 @@
 package target
 
-import "fmt"
+import (
+	"fmt"
+	"sync"
+)
 
 type Capabilities struct {
 	RemembersKey        bool
@@ -27,6 +30,7 @@ type Target interface {
 func Bool(v bool) *bool { return &v }
 
 type Fake struct {
+	mu             sync.Mutex
 	N              string
 	Caps           Capabilities
 	State          map[string]any
@@ -52,10 +56,16 @@ func NewFake() *Fake {
 	}
 }
 
-func (f *Fake) Name() string               { return f.N }
-func (f *Fake) Capabilities() Capabilities { return f.Caps }
+func (f *Fake) Name() string { return f.N }
+func (f *Fake) Capabilities() Capabilities {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Caps
+}
 
 func (f *Fake) ReadState() (map[string]any, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.Unreadable {
 		return nil, errUnreadable
 	}
@@ -73,6 +83,8 @@ type errString string
 func (e errString) Error() string { return string(e) }
 
 func (f *Fake) Send(key string, content, reliedOn map[string]any) SendResult {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.Caps.RemembersKey {
 		if _, ok := f.Applied[key]; ok {
 			return SendResult{Applied: Bool(true), Proof: "repeat recognized; original effect kept"}
@@ -107,6 +119,8 @@ func (f *Fake) Send(key string, content, reliedOn map[string]any) SendResult {
 }
 
 func (f *Fake) Lookup(key string) *SendResult {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if !f.Caps.CanLookup {
 		return nil
 	}
@@ -121,6 +135,8 @@ func (f *Fake) Lookup(key string) *SendResult {
 }
 
 func (f *Fake) Remembers(key string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if !f.Caps.RemembersKey {
 		return false
 	}
@@ -131,6 +147,8 @@ func (f *Fake) Remembers(key string) bool {
 }
 
 func (f *Fake) Advance(seconds float64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.Now += seconds
 	f.revealDue()
 }
@@ -155,4 +173,10 @@ func (f *Fake) revealDue() {
 			f.apply(key, content)
 		}
 	}
+}
+
+func (f *Fake) EffectCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Effects
 }

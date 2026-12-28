@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/redact"
@@ -139,6 +140,7 @@ type Offline struct {
 	CiteMissing   bool
 	DefaultAnswer string
 	Calls         []Request
+	mu            sync.Mutex
 }
 
 func NewOffline() *Offline { return &Offline{} }
@@ -157,8 +159,15 @@ func (o *Offline) Complete(_ context.Context, req Request) (Response, error) {
 		AllowedAnswers:  append([]string{}, req.AllowedAnswers...),
 		ConfigurationID: req.ConfigurationID,
 	}
+	o.mu.Lock()
 	o.Calls = append(o.Calls, safe)
-	if o.Fail {
+	fail := o.Fail
+	truncate := o.Truncate
+	incomplete := o.Incomplete
+	citeMissing := o.CiteMissing
+	defaultAnswer := o.DefaultAnswer
+	o.mu.Unlock()
+	if fail {
 		return Response{Failed: true, FailureReason: "model service unavailable"}, nil
 	}
 	facts, _ := safe.Snapshot["facts"].([]any)
@@ -170,10 +179,10 @@ func (o *Offline) Complete(_ context.Context, req Request) (Response, error) {
 			}
 		}
 	}
-	if o.CiteMissing {
+	if citeMissing {
 		cited = []string{"ev_does_not_exist"}
 	}
-	answer := o.DefaultAnswer
+	answer := defaultAnswer
 	if answer == "" {
 		answer = hintAnswer(facts, safe.AllowedAnswers)
 	}
@@ -184,11 +193,11 @@ func (o *Offline) Complete(_ context.Context, req Request) (Response, error) {
 		"cited_evidence":  toAny(cited),
 		"lessons_applied": toAny(safe.Lessons),
 	}
-	if o.Incomplete {
+	if incomplete {
 		parsed = map[string]any{"answer": answer}
 	}
 	text := fmt.Sprint(parsed)
-	if o.Truncate {
+	if truncate {
 		if len(text) > 12 {
 			text = text[:12]
 		}
@@ -347,7 +356,7 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 				kind = ErrTimeout
 			}
 			lastErr = &ProviderError{Kind: kind, Message: p.sanitize(err.Error())}
-			if kind == ErrTimeout || attempt == attempts-1 {
+			if ctx.Err() != nil || attempt == attempts-1 {
 				return Response{}, lastErr
 			}
 			if waitErr := p.sleep(ctx, backoffDuration(attempt, 0, "")); waitErr != nil {
@@ -602,7 +611,7 @@ func (p *httpProvider) sanitize(text string) string {
 }
 
 func retryableStatus(code int) bool {
-	return code == 429 || code == 502 || code == 503 || code == 504
+	return code == 429 || code >= 500
 }
 
 func backoffDuration(attempt int, status int, retryAfter string) time.Duration {

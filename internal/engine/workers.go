@@ -41,6 +41,14 @@ func (f *Factory) FailWork(workID, token string) error {
 	return f.Store.FailWork(workID, token, next)
 }
 
+func (f *Factory) RenewLease(workID, token string, leaseSeconds float64) (bool, error) {
+	if leaseSeconds == 0 {
+		leaseSeconds = 30
+	}
+	leaseUntil := f.Clock.Now().Add(time.Duration(leaseSeconds * float64(time.Second))).UTC().Format(time.RFC3339Nano)
+	return f.Store.RenewLease(workID, token, leaseUntil)
+}
+
 func (f *Factory) Recover() error {
 	actions, err := f.Store.All("action")
 	if err != nil {
@@ -78,7 +86,7 @@ func (f *Factory) AdvanceCase(caseID string) (model.Case, error) {
 		return c, nil
 	}
 	if c.Attempts >= d.MaxAttempts && c.ProposalID == "" {
-		return f.setCondition(c, model.CaseFailed, "attempt limit reached without a proposal")
+		return f.setCondition(c, model.CaseWaitingForPerson, "attempt limit reached without a proposal")
 	}
 	if c.SnapshotID == "" {
 		if _, err := f.Observe(c.ID, nil); err != nil {
@@ -89,7 +97,11 @@ func (f *Factory) AdvanceCase(caseID string) (model.Case, error) {
 	if c.ProposalID == "" {
 		prop, err := f.Propose(c.ID, "")
 		if err != nil {
-			return f.getCase(caseID)
+			updated, _ := f.getCase(caseID)
+			if updated.Condition == model.CaseWaitingForPerson || updated.Condition == model.CaseFailed || !updated.Condition.Open() {
+				return updated, nil
+			}
+			return updated, err
 		}
 		if _, err := f.Check(prop.ID, nil); err != nil {
 			return f.getCase(caseID)

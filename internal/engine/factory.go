@@ -37,6 +37,7 @@ type Factory struct {
 	mcpMu     sync.Mutex
 	mcpSess   map[string]*mcpSession
 	SaveHook  func(kind, id string) error
+	mu        sync.RWMutex
 }
 
 type mcpSession struct {
@@ -235,24 +236,57 @@ func (f *Factory) getLesson(id string) (model.Lesson, error) {
 }
 
 func (f *Factory) RegisterPerson(p model.Person) error {
+	f.mu.Lock()
 	f.People[p.ID] = p
+	f.mu.Unlock()
 	return f.save("person", p.ID, p)
 }
 
-func (f *Factory) RegisterSource(domainID string, src source.Source) { f.Sources[domainID] = src }
-func (f *Factory) RegisterTarget(name string, t target.Target)       { f.Targets[name] = t }
+func (f *Factory) RegisterSource(domainID string, src source.Source) {
+	f.mu.Lock()
+	f.Sources[domainID] = src
+	f.mu.Unlock()
+}
+func (f *Factory) RegisterTarget(name string, t target.Target) {
+	f.mu.Lock()
+	f.Targets[name] = t
+	f.mu.Unlock()
+}
+
+func (f *Factory) sourceFor(domainID string) source.Source {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.Sources[domainID]
+}
+
+func (f *Factory) targetFor(name string) target.Target {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.Targets[name]
+}
+
+func (f *Factory) loadedDomain(id string) LoadedDomain {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.Domains[id]
+}
 
 func (f *Factory) person(id string) (model.Person, error) {
+	f.mu.RLock()
 	if p, ok := f.People[id]; ok {
+		f.mu.RUnlock()
 		return p, nil
 	}
+	f.mu.RUnlock()
 	raw, err := f.Store.Get("person", id)
 	if err != nil || raw == nil {
 		return model.Person{}, errs.Refuse("unknown person " + id)
 	}
 	p, err := decode[model.Person](raw)
 	if err == nil {
+		f.mu.Lock()
 		f.People[id] = p
+		f.mu.Unlock()
 	}
 	return p, err
 }
@@ -409,7 +443,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 			return d, cfg, err
 		}
 	}
-	if err := f.Store.Tx(func(tx *sql.Tx) error { return f.Store.EnsureBudget(tx, d.ID, d.SpendingLimit) }); err != nil {
+	if err := f.Store.UpdateBudgetLimit(d.ID, d.SpendingLimit); err != nil {
 		return d, cfg, err
 	}
 	f.event("define", map[string]any{"domain_id": d.ID, "configuration_id": cfg.ID, "preserved_lessons": preserved})
@@ -433,13 +467,13 @@ func (f *Factory) activeLessonIDsForDomain(domainID string, cfg model.Configurat
 	for _, id := range cfg.ActiveLessonIDs {
 		add(id)
 	}
-	all, err := f.Store.All("lesson")
+	all, err := f.Store.Find("lesson", "domain_id", domainID)
 	if err != nil {
 		return out
 	}
 	for _, raw := range all {
 		lesson, err := decode[model.Lesson](raw)
-		if err != nil || lesson.DomainID != domainID || lesson.State != model.LessonActive {
+		if err != nil || lesson.State != model.LessonActive {
 			continue
 		}
 		add(lesson.ID)
@@ -712,6 +746,7 @@ func (f *Factory) Reopen(caseID, reason string) (model.Case, error) {
 	c.Condition = model.CaseInProgress
 	c.SnapshotID, c.ProposalID, c.EvidenceVersion = "", "", ""
 	c.UpdatedAt = f.Clock.NowISO()
+	now := c.UpdatedAt
 	err = f.Store.Tx(func(tx *sql.Tx) error {
 		for _, member := range c.Members {
 			if _, err := f.Store.ExecTx(tx, `INSERT INTO open_members(domain_id, case_kind, member_id, case_id) VALUES (?, ?, ?, ?)
@@ -719,7 +754,11 @@ func (f *Factory) Reopen(caseID, reason string) (model.Case, error) {
 				return err
 			}
 		}
-		return f.Store.PutTx(tx, "case", c.ID, c)
+		if err := f.Store.PutTx(tx, "case", c.ID, c); err != nil {
+			return err
+		}
+		work := model.WorkItem{ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now}
+		return f.Store.EnqueueWork(tx, work)
 	})
 	if err != nil {
 		return c, err
@@ -835,12 +874,14 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 	if err != nil {
 		return d, cfg, err
 	}
+	f.mu.Lock()
 	f.Domains[d.ID] = LoadedDomain{
 		ID: loaded.ID, Version: loaded.Version, Hash: loaded.Hash, Skill: loaded.Skill, Rules: loaded.OfflineRules,
 		MCP: loaded.MCP, Dir: loaded.Dir, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns,
 		MCPReadOnly: loaded.MCPReadOnly, MutatingTools: loaded.MutatingTools, ReadOnlyTools: loaded.ReadOnlyTools,
 		ToolTimeoutSeconds: loaded.ToolTimeoutSeconds, OperatorLoaded: !fromHTTP,
 	}
+	f.mu.Unlock()
 	if err := f.connectDomainMCP(d); err != nil {
 		return d, cfg, err
 	}
@@ -864,7 +905,7 @@ func (f *Factory) observe(caseID string, names []string, records []InlineEvidenc
 	if err != nil {
 		return model.Snapshot{}, err
 	}
-	src := f.Sources[c.DomainID]
+	src := f.sourceFor(c.DomainID)
 	if src == nil {
 		src = source.NewMemory()
 	}

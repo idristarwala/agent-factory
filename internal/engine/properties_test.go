@@ -95,8 +95,8 @@ func TestP03SameApprovalTwice(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if fake.Effects != 1 {
-		t.Fatalf("effects=%d", fake.Effects)
+	if fake.EffectCount() != 1 {
+		t.Fatalf("effects=%d", fake.EffectCount())
 	}
 }
 

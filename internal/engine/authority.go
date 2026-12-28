@@ -42,7 +42,7 @@ func (f *Factory) getPermission(id string) (model.StandingPermission, error) {
 }
 
 func (f *Factory) matchingPermission(d model.Domain, c model.Case, action string) *model.StandingPermission {
-	all, _ := f.Store.All("permission")
+	all, _ := f.Store.Find("permission", "domain_id", d.ID)
 	for _, raw := range all {
 		perm, err := decode[model.StandingPermission](raw)
 		if err != nil {
@@ -68,7 +68,7 @@ func (f *Factory) assertPermission(perm model.StandingPermission, d model.Domain
 	if perm.Action != action && perm.Action != "*" {
 		return fmt.Errorf("standing permission does not cover this action")
 	}
-	if amount > perm.MaxAmount {
+	if perm.MaxAmount > 0 && amount > perm.MaxAmount {
 		return fmt.Errorf("standing permission does not cover this amount")
 	}
 	if f.Clock.NowISO() > perm.EndsAt {
@@ -122,7 +122,7 @@ func (f *Factory) WithdrawStanding(id string) (model.StandingPermission, error) 
 	if err := f.save("permission", perm.ID, perm); err != nil {
 		return perm, err
 	}
-	actions, err := f.Store.All("action")
+	actions, err := f.Store.Find("action", "standing_permission_id", id)
 	if err != nil {
 		return perm, err
 	}
@@ -131,7 +131,7 @@ func (f *Factory) WithdrawStanding(id string) (model.StandingPermission, error) 
 		if err != nil {
 			return perm, err
 		}
-		if action.StandingPermissionID == id && (action.State == model.ActionProposed || action.State == model.ActionAuthorized) {
+		if action.State == model.ActionProposed || action.State == model.ActionAuthorized {
 			action.State = model.ActionVoid
 			if err := f.save("action", action.ID, action); err != nil {
 				return perm, err
@@ -209,12 +209,9 @@ func (f *Factory) Explain(subjectID string) map[string]any {
 		return out
 	}
 	if raw, _ := f.Store.Get("action", subjectID); raw != nil {
-		receipts := []map[string]any{}
-		all, _ := f.Store.All("receipt")
-		for _, r := range all {
-			if r["action_id"] == subjectID {
-				receipts = append(receipts, r)
-			}
+		receipts, _ := f.Store.Find("receipt", "action_id", subjectID)
+		if receipts == nil {
+			receipts = []map[string]any{}
 		}
 		return map[string]any{"action": raw, "receipts": receipts, "missing": []string{}}
 	}
@@ -265,11 +262,9 @@ func (f *Factory) explainProposal(prop model.Proposal) map[string]any {
 		}
 	}
 	var decision map[string]any
-	all, _ := f.Store.All("decision")
-	for _, raw := range all {
-		if raw["proposal_id"] == prop.ID {
-			decision = raw
-		}
+	all, _ := f.Store.Find("decision", "proposal_id", prop.ID)
+	if len(all) > 0 {
+		decision = all[len(all)-1]
 	}
 	return map[string]any{
 		"proposal": prop, "snapshot": snap, "evidence": facts, "configuration": cfg,
@@ -358,6 +353,14 @@ func (f *Factory) ExportRecord(clearance model.Sensitivity) []map[string]any {
 
 func (f *Factory) TokenUsage() map[string]int {
 	totals := map[string]int{"prompt_tokens": 0, "completion_tokens": 0, "reasoning_tokens": 0, "total_tokens": 0, "calls": 0}
+	if snap, err := f.Store.UsageTotals(""); err == nil && snap["calls"] > 0 {
+		totals["calls"] = int(snap["calls"])
+		totals["prompt_tokens"] = int(snap["prompt_tokens"])
+		totals["completion_tokens"] = int(snap["completion_tokens"])
+		totals["reasoning_tokens"] = int(snap["reasoning_tokens"])
+		totals["total_tokens"] = int(snap["total_tokens"])
+		return totals
+	}
 	events, err := f.Store.Events()
 	if err != nil {
 		return totals
@@ -376,14 +379,16 @@ func (f *Factory) TokenUsage() map[string]int {
 }
 
 func (f *Factory) CaseCounts(domainID string) map[string]int {
-	all, _ := f.Store.All("case")
+	var all []map[string]any
+	if domainID != "" {
+		all, _ = f.Store.Find("case", "domain_id", domainID)
+	} else {
+		all, _ = f.Store.All("case")
+	}
 	counts := map[string]int{"admitted": 0, "in_progress": 0, "waiting": 0, "completed": 0, "failed": 0, "cancelled": 0}
 	for _, raw := range all {
 		c, err := decode[model.Case](raw)
 		if err != nil {
-			continue
-		}
-		if domainID != "" && c.DomainID != domainID {
 			continue
 		}
 		counts["admitted"]++

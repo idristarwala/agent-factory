@@ -68,37 +68,23 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	}
 	resp, err := f.proposeWithTools(c, d, req, facts, lessons)
 	if err != nil {
-		_ = f.Store.ReleaseBudget(reservation)
-		return model.Proposal{}, err
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, true)
+		return model.Proposal{}, f.failModelCall(c, d, first(err.Error(), "model service failed"))
 	}
 	if updated, reloadErr := f.getCase(caseID); reloadErr == nil {
 		c = updated
 	}
 	if resp.Failed {
-		c.Attempts++
-		if err := f.save("case", c.ID, c); err != nil {
-			_ = f.Store.ReleaseBudget(reservation)
-			return model.Proposal{}, err
-		}
-		_ = f.Store.ReleaseBudget(reservation)
-		if c.Attempts >= d.MaxAttempts {
-			if _, err := f.setCondition(c, model.CaseFailed, first(resp.FailureReason, "model failed")); err != nil {
-				return model.Proposal{}, err
-			}
-		} else {
-			if _, err := f.setCondition(c, model.CaseWaitingForOutside, ""); err != nil {
-				return model.Proposal{}, err
-			}
-		}
-		return model.Proposal{}, f.refuse("Propose", first(resp.FailureReason, "model service failed"))
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, true)
+		return model.Proposal{}, f.failModelCall(c, d, first(resp.FailureReason, "model service failed"))
 	}
 	if resp.Truncated {
-		_ = f.Store.SettleBudget(reservation, nil)
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, f.refuse("Propose", "the answer is incomplete: model output was truncated")
 	}
 	parsed := resp.Parsed
 	if parsed == nil || parsed["answer"] == nil || parsed["reasons"] == nil {
-		_ = f.Store.SettleBudget(reservation, nil)
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, f.refuse("Propose", "the answer is incomplete")
 	}
 	answer := parsed["answer"]
@@ -109,7 +95,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	}
 	for _, id := range cited {
 		if !known[id] {
-			_ = f.Store.SettleBudget(reservation, nil)
+			_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 			return model.Proposal{}, f.refuse("Propose", "the answer cites evidence that does not exist")
 		}
 	}
@@ -121,21 +107,21 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		kind = model.AnswerCannotAnswer
 		reason = first(fmt.Sprint(parsed["reason"]), "cannot answer")
 	} else if !contains(d.AllowedAnswers, fmt.Sprint(answer)) {
-		_ = f.Store.SettleBudget(reservation, nil)
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, f.refuse("Propose", "the answer is not allowed")
 	}
 	rawSnap, err := f.Store.Get("snapshot", c.SnapshotID)
 	if err != nil {
-		_ = f.Store.SettleBudget(reservation, nil)
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, err
 	}
 	if rawSnap == nil {
-		_ = f.Store.SettleBudget(reservation, nil)
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, f.refuse("Propose", "a snapshot is required")
 	}
 	snap, err := decode[model.Snapshot](rawSnap)
 	if err != nil {
-		_ = f.Store.SettleBudget(reservation, nil)
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, err
 	}
 	snap.Frozen = true
@@ -150,11 +136,11 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	}
 	snap.UsedByProposalID = prop.ID
 	if err := f.save("snapshot", snap.ID, snap); err != nil {
-		_ = f.Store.SettleBudget(reservation, nil)
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, err
 	}
 	if err := f.save("proposal", prop.ID, prop); err != nil {
-		_ = f.Store.SettleBudget(reservation, nil)
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, err
 	}
 	c.ProposalID = prop.ID
@@ -162,14 +148,74 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	c.Attempts++
 	c.UpdatedAt = f.Clock.NowISO()
 	if err := f.save("case", c.ID, c); err != nil {
-		_ = f.Store.SettleBudget(reservation, nil)
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, err
 	}
-	if err := f.Store.SettleBudget(reservation, nil); err != nil {
+	if err := f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false); err != nil {
 		return model.Proposal{}, err
 	}
 	f.event("propose", map[string]any{"proposal_id": prop.ID, "configuration_id": cfg.ID, "case_id": c.ID})
 	return prop, nil
+}
+
+func (f *Factory) recordModelCall(domainID, role string, provider providers.Provider, resp providers.Response) {
+	body := map[string]any{"role": role, "provider": provider.Name(), "model": providers.ModelOf(provider)}
+	if usage := usageFields(resp.Usage); usage != nil {
+		for k, v := range usage {
+			body[k] = v
+		}
+	}
+	f.event("model_call", body)
+	total := resp.Usage.TotalTokens
+	if total == 0 {
+		total = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
+	}
+	cost := 0.0
+	if domainID != "" {
+		if d, err := f.getDomain(domainID); err == nil {
+			cost = usageCost(d, resp.Usage, 0)
+		}
+	}
+	_ = f.Store.RecordUsage(ids.New("use"), domainID, role, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, total, cost, f.Clock.NowISO())
+}
+
+func (f *Factory) settleModelCall(d model.Domain, role, reservation string, fallback float64, usage providers.Usage, failed bool) error {
+	cost := usageCost(d, usage, fallback)
+	if failed && usage.TotalTokens == 0 && usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
+		cost = 0
+	}
+	if reservation == "" {
+		if cost == 0 {
+			return nil
+		}
+		id, err := f.ReserveBudget(d.ID, cost)
+		if err != nil {
+			return err
+		}
+		return f.Store.SettleBudget(id, &cost)
+	}
+	if failed && cost == 0 {
+		return f.Store.ReleaseBudget(reservation)
+	}
+	return f.Store.SettleBudget(reservation, &cost)
+}
+
+func (f *Factory) failModelCall(c model.Case, d model.Domain, reason string) error {
+	c.Attempts++
+	c.UpdatedAt = f.Clock.NowISO()
+	if err := f.save("case", c.ID, c); err != nil {
+		return err
+	}
+	if c.Attempts >= d.MaxAttempts {
+		if _, err := f.setCondition(c, model.CaseWaitingForPerson, reason); err != nil {
+			return err
+		}
+		return f.refuse("Propose", reason)
+	}
+	if _, err := f.setCondition(c, model.CaseWaitingForOutside, reason); err != nil {
+		return err
+	}
+	return f.refuse("Propose", reason)
 }
 
 func lessonIDs(lessons []model.Lesson) []string {
@@ -194,13 +240,7 @@ func (f *Factory) complete(d model.Domain, req providers.Request, facts []model.
 		return providers.Response{Text: fmt.Sprint(parsed), Parsed: parsed}, nil
 	}
 	resp, err := worker.Complete(context.Background(), req)
-	body := map[string]any{"role": "worker", "provider": worker.Name(), "model": providers.ModelOf(worker)}
-	if usage := usageFields(resp.Usage); usage != nil {
-		for k, v := range usage {
-			body[k] = v
-		}
-	}
-	f.event("model_call", body)
+	f.recordModelCall(d.ID, "worker", worker, resp)
 	return resp, err
 }
 
@@ -381,7 +421,7 @@ func (f *Factory) runCheck(name string, prop model.Proposal, d model.Domain) (mo
 		}
 		return model.CheckPassed, "citations exist"
 	}
-	if loaded, ok := f.Domains[d.ID]; ok {
+	if loaded := f.loadedDomain(d.ID); loaded.ID != "" || len(loaded.Hooks) > 0 {
 		for _, hook := range loaded.Hooks {
 			out, err := hook(map[string]any{"name": name, "proposal_id": prop.ID})
 			if err != nil {
@@ -409,13 +449,18 @@ func (f *Factory) MeasureChecker(name string, knownWrong []model.Proposal) map[s
 	if len(knownWrong) > 0 {
 		rate = float64(slipped) / float64(len(knownWrong))
 	}
+	f.mu.Lock()
 	f.Checker[name] = map[string]int{"known_wrong": len(knownWrong), "passed_wrong": slipped}
+	f.mu.Unlock()
 	return map[string]any{"error_rate": rate, "known_wrong": len(knownWrong), "passed_wrong": slipped}
 }
 
 func (f *Factory) routeReview(c model.Case, prop model.Proposal) string {
 	d, _ := f.getDomain(c.DomainID)
-	if f.RNG.Float64() < d.RandomReviewRate {
+	f.mu.Lock()
+	sample := f.RNG.Float64()
+	f.mu.Unlock()
+	if sample < d.RandomReviewRate {
 		return "random"
 	}
 	if prop.Doubt >= 0.5 || prop.AnswerKind == model.AnswerCannotAnswer {
@@ -455,14 +500,8 @@ func (f *Factory) Decide(proposalID, actorID, verdict, comment, standingID strin
 	if err != nil {
 		return model.Decision{}, err
 	}
-	checks, _ := f.Store.All("check")
-	hasCheck := false
-	for _, raw := range checks {
-		if raw["proposal_id"] == prop.ID {
-			hasCheck = true
-			break
-		}
-	}
+	checks, _ := f.Store.Find("check", "proposal_id", prop.ID)
+	hasCheck := len(checks) > 0
 	if !hasCheck {
 		return model.Decision{}, f.refuse("Decide", "checks must run before a decision")
 	}
@@ -500,6 +539,11 @@ func (f *Factory) Decide(proposalID, actorID, verdict, comment, standingID strin
 		dec.ConfirmedAnswer = prop.Answer
 	}
 	err = f.Store.Tx(func(tx *sql.Tx) error {
+		if standingID != "" {
+			if _, err := f.Store.ConsumeStanding(tx, standingID, 0, f.Clock.NowISO()); err != nil {
+				return err
+			}
+		}
 		if err := f.Store.RecordDecision(tx, prop.ID, dec.ID); err != nil {
 			return err
 		}
@@ -524,13 +568,6 @@ func (f *Factory) Decide(proposalID, actorID, verdict, comment, standingID strin
 			return model.Decision{}, errs.NewConflict(err.Error())
 		}
 		return model.Decision{}, err
-	}
-	if standingID != "" {
-		perm, _ := f.getPermission(standingID)
-		perm.Uses++
-		if err := f.save("permission", perm.ID, perm); err != nil {
-			return dec, err
-		}
 	}
 	f.event("decide", map[string]any{"decision_id": dec.ID, "proposal_id": prop.ID})
 	return dec, nil

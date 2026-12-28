@@ -24,7 +24,7 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 | Eval | `internal/eval` | Synthetic baselines A–F, the planted-lesson gate, and optional live comparison |
 | Quickstart | `internal/quickstart`, `examples/` | Keyless demo; starter domains embedded for any working directory |
 
-`engine.Open` binds the selected provider, then `providers.BindRoles` so `worker`, `steward`, and `judge` can each use a distinct model. `Factory.Recover` runs at open: actions left in `sent` become `unknown`, and expired work leases return to `ready`.
+`engine.Open` binds the selected provider, then `providers.BindRoles` so `worker`, `steward`, and `judge` can each use a distinct model. `Factory.Recover` runs at open: actions left in `sent` become `unknown`, and expired work leases return to `ready`. Running workers heartbeat the lease so a long model call is not claimed twice.
 
 ## Diagram 1 — System architecture
 
@@ -84,7 +84,7 @@ flowchart TB
   Sources --> Facts["Evidence sources"]
 ```
 
-SQLite opens with `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`, and `MaxOpenConns=1`. PostgreSQL uses a pool of 16 connections, serializable transactions, and up to eight retries on serialization failure. Job claiming on PostgreSQL appends `FOR UPDATE SKIP LOCKED`. SQLite claims under the store write lock.
+SQLite opens with `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`, and `MaxOpenConns=1`. Transactions read and write through the same `sql.Tx` so standing-permission checks cannot deadlock the single SQLite connection. PostgreSQL uses a pool of 16 connections, serializable transactions, and up to eight retries on serialization failure. Job claiming on PostgreSQL appends `FOR UPDATE SKIP LOCKED`. SQLite claims under the store write lock. Hot-path lookups use indexes on `records` JSON fields, `work_queue` claim columns, and `events.kind`.
 
 The HTTP server caps request bodies at 1 MiB. `serve` starts the worker pool, then listens. `--no-workers` or `AGENT_FACTORY_WORKERS=0` skips the pool. Live LLM workers receive applicable lessons as scoped prompt guidance and keep their own answers. The SPA is served from the embedded filesystem; unknown paths fall back to `index.html`.
 
@@ -303,6 +303,7 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `schema_migrations` | `version` | Applied schema versions |
 | `credentials` | `actor_id` | Hashed API tokens for stored actors |
 | `sessions` | `id` | Signed browser sessions |
+| `model_usage` | `id` | Persisted prompt/completion tokens and computed cost per model call |
 
 ### Logical `records.kind` values
 
@@ -390,6 +391,15 @@ erDiagram
     TEXT expires_at
     TEXT created_at
   }
+  model_usage {
+    TEXT id PK
+    TEXT domain_id
+    TEXT role
+    INTEGER prompt_tokens
+    INTEGER completion_tokens
+    INTEGER total_tokens
+    REAL cost
+  }
 
   budget ||--o{ reservations : holds
   work_queue ||--o| records : mirrors_work
@@ -436,7 +446,7 @@ These stay atomic on SQLite and PostgreSQL:
 2. Saving the intention to send (`action.state = sent` before `Target.Send`).
 3. Activating a configuration (`ActivateConfiguration`).
 4. One decision per proposal (`decisions_by_proposal`).
-5. Reserving budget (`ReserveBudget` under `FOR UPDATE` on PostgreSQL).
+5. Reserving budget (`ReserveBudget` under `FOR UPDATE` on PostgreSQL). Settlement records actual token cost from the model response, and an authorized spending-limit update takes effect on the next reservation.
 
 ## Diagram 5 — State machines
 
@@ -534,7 +544,7 @@ stateDiagram-v2
   done --> [*]
 ```
 
-A late worker whose fencing token does not match is rejected. Fail backoff is `1 << attempts` seconds, capped at 60. The serve pool uses concurrency 4 and a 30-second lease.
+A late worker whose fencing token does not match is rejected. Fail backoff is `1 << attempts` seconds, capped at 60. The serve pool uses concurrency 4 and a 30-second lease. While `AdvanceCase` runs, the worker heartbeats `RenewLease` so a healthy long model call keeps the lease. If the worker dies, heartbeats stop, the lease expires, and another worker reclaims the job. Transient provider failures (HTTP 5xx, 429, timeouts, connection resets) retry with bounded exponential backoff; the engine then re-enqueues the case until the attempt limit, after which it waits for a person.
 
 ## Diagram 6 — Per-role model routing and domain loading
 

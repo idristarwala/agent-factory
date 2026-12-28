@@ -13,8 +13,14 @@ import (
 
 func (s *Store) EnsureBudget(tx *sql.Tx, domainID string, limit float64) error {
 	_, err := tx.Exec(s.q(`INSERT INTO budget(domain_id, spent_limit, reserved, committed) VALUES (?, ?, 0, 0)
-		ON CONFLICT(domain_id) DO NOTHING`), domainID, limit)
+		ON CONFLICT(domain_id) DO UPDATE SET spent_limit = excluded.spent_limit`), domainID, limit)
 	return err
+}
+
+func (s *Store) UpdateBudgetLimit(domainID string, limit float64) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		return s.EnsureBudget(tx, domainID, limit)
+	})
 }
 
 func (s *Store) ReserveBudget(domainID string, amount float64, limit float64) (string, error) {
@@ -63,8 +69,11 @@ func (s *Store) SettleBudget(reservationID string, actual *float64) error {
 			return err
 		}
 		spent := amount
-		if actual != nil && *actual < amount {
+		if actual != nil {
 			spent = *actual
+			if spent < 0 {
+				spent = 0
+			}
 		}
 		if _, err := tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ?, committed = committed + ? WHERE domain_id = ?`), amount, spent, domainID); err != nil {
 			return err
@@ -269,14 +278,122 @@ func (s *Store) FailWork(workID, token, nextAttempt string) error {
 		if !current.Valid || current.String != token {
 			return nil
 		}
-		_, err = tx.Exec(s.q(`UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, next_attempt_at = ? WHERE id = ?`), nextAttempt, workID)
-		return err
+		if _, err = tx.Exec(s.q(`UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = ? WHERE id = ?`), nextAttempt, workID); err != nil {
+			return err
+		}
+		raw, err := s.GetTx(tx, "work", workID)
+		if err != nil {
+			return err
+		}
+		if raw != nil {
+			raw["status"] = "ready"
+			raw["fencing_token"] = ""
+			raw["worker_id"] = ""
+			raw["lease_until"] = ""
+			raw["next_attempt_at"] = nextAttempt
+			return s.PutTx(tx, "work", workID, raw)
+		}
+		return nil
 	})
 }
 
 func (s *Store) RecoverLeases(now string) error {
 	_, err := s.db.Exec(s.q(`UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL WHERE status = 'leased' AND lease_until IS NOT NULL AND lease_until < ?`), now)
 	return err
+}
+
+func (s *Store) RenewLease(workID, token, leaseUntil string) (bool, error) {
+	ok := false
+	err := s.Tx(func(tx *sql.Tx) error {
+		var current sql.NullString
+		var status string
+		err := tx.QueryRow(s.q(`SELECT fencing_token, status FROM work_queue WHERE id = ?`), workID).Scan(&current, &status)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if status != "leased" || !current.Valid || current.String != token {
+			return nil
+		}
+		if _, err := tx.Exec(s.q(`UPDATE work_queue SET lease_until = ? WHERE id = ?`), leaseUntil, workID); err != nil {
+			return err
+		}
+		raw, err := s.GetTx(tx, "work", workID)
+		if err != nil {
+			return err
+		}
+		if raw != nil {
+			raw["lease_until"] = leaseUntil
+			if err := s.PutTx(tx, "work", workID, raw); err != nil {
+				return err
+			}
+		}
+		ok = true
+		return nil
+	})
+	return ok, err
+}
+
+func (s *Store) RecordUsage(id, domainID, role string, prompt, completion, reasoning, total int, cost float64, createdAt string) error {
+	_, err := s.db.Exec(s.q(`INSERT INTO model_usage(id, domain_id, role, prompt_tokens, completion_tokens, reasoning_tokens, total_tokens, cost, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO NOTHING`), id, domainID, role, prompt, completion, reasoning, total, cost, createdAt)
+	return err
+}
+
+func (s *Store) UsageTotals(domainID string) (map[string]float64, error) {
+	query := `SELECT COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0), COALESCE(SUM(reasoning_tokens),0), COALESCE(SUM(total_tokens),0), COALESCE(SUM(cost),0), COUNT(*) FROM model_usage`
+	args := []any{}
+	if domainID != "" {
+		query += ` WHERE domain_id = ?`
+		args = append(args, domainID)
+	}
+	var prompt, completion, reasoning, total, calls float64
+	var cost float64
+	err := s.db.QueryRow(s.q(query), args...).Scan(&prompt, &completion, &reasoning, &total, &cost, &calls)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]float64{
+		"prompt_tokens": prompt, "completion_tokens": completion, "reasoning_tokens": reasoning,
+		"total_tokens": total, "cost": cost, "calls": calls,
+	}, nil
+}
+
+func (s *Store) ConsumeStanding(tx *sql.Tx, permID string, amount float64, now string) (model.StandingPermission, error) {
+	raw, err := s.GetTx(tx, "permission", permID)
+	if err != nil {
+		return model.StandingPermission{}, err
+	}
+	if raw == nil {
+		return model.StandingPermission{}, fmt.Errorf("unknown standing permission")
+	}
+	perm, err := Decode[model.StandingPermission](raw)
+	if err != nil {
+		return perm, err
+	}
+	if perm.Withdrawn || !perm.Active {
+		return perm, fmt.Errorf("standing permission was withdrawn")
+	}
+	if perm.EndsAt != "" && now > perm.EndsAt {
+		return perm, fmt.Errorf("standing permission expired")
+	}
+	if perm.MaxAmount > 0 && amount > perm.MaxAmount {
+		return perm, fmt.Errorf("standing permission does not cover this amount")
+	}
+	perm.Uses++
+	if err := s.PutTx(tx, "permission", perm.ID, perm); err != nil {
+		return perm, err
+	}
+	return perm, nil
+}
+
+func (s *Store) HasOpenWork(caseID string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(s.q(`SELECT COUNT(*) FROM work_queue WHERE case_id = ? AND status IN ('ready', 'leased')`), caseID).Scan(&n)
+	return n > 0, err
 }
 
 func scanWork(row *sql.Row) (model.WorkItem, error) {

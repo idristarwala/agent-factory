@@ -32,13 +32,13 @@ func (f *Factory) candidateLessons(cfg model.Configuration, caseID string) []mod
 		candidates = append(candidates, lesson)
 		seen[lesson.ID] = true
 	}
-	all, _ := f.Store.All("lesson")
+	all, _ := f.Store.Find("lesson", "state", string(model.LessonOnTrial))
 	for _, raw := range all {
 		lesson, err := decode[model.Lesson](raw)
 		if err != nil || seen[lesson.ID] {
 			continue
 		}
-		if lesson.State == model.LessonOnTrial && contains(lesson.TrialCaseIDs, caseID) {
+		if contains(lesson.TrialCaseIDs, caseID) {
 			candidates = append(candidates, lesson)
 			seen[lesson.ID] = true
 		}
@@ -258,6 +258,47 @@ func distinctCount(v any, key string) int {
 		}
 	}
 	return len(seen)
+}
+
+func actionAmount(content map[string]any) float64 {
+	if content == nil {
+		return 0
+	}
+	for _, key := range []string{"amount", "value", "cost"} {
+		if v, ok := content[key]; ok {
+			if n := asFloat(v); n != 0 {
+				return n
+			}
+			if s, ok := v.(string); ok {
+				var n float64
+				_, _ = fmt.Sscanf(s, "%f", &n)
+				if n != 0 {
+					return n
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func usageCost(d model.Domain, usage providers.Usage, fallback float64) float64 {
+	total := usage.TotalTokens
+	if total == 0 {
+		total = usage.PromptTokens + usage.CompletionTokens + usage.ReasoningTokens
+	}
+	if total == 0 {
+		return fallback
+	}
+	promptRate := d.UnitCosts["prompt_token"]
+	completionRate := d.UnitCosts["completion_token"]
+	tokenRate := d.UnitCosts["token"]
+	if promptRate == 0 && completionRate == 0 && tokenRate == 0 {
+		tokenRate = 0.0001
+	}
+	if tokenRate > 0 && promptRate == 0 && completionRate == 0 {
+		return float64(total) * tokenRate
+	}
+	return float64(usage.PromptTokens)*promptRate + float64(usage.CompletionTokens+usage.ReasoningTokens)*completionRate
 }
 
 func usageFields(u providers.Usage) map[string]any {
