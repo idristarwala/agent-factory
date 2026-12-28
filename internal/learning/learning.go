@@ -698,6 +698,36 @@ func canonicalAnswer(v any) any {
 	}
 }
 
+// StructuralFieldDiffs compares two structured answers field by field.
+func StructuralFieldDiffs(got, want any) []map[string]any {
+	left, _ := got.(map[string]any)
+	right, _ := want.(map[string]any)
+	if left == nil && right == nil {
+		if AnswersEqual(got, want) {
+			return nil
+		}
+		return []map[string]any{{"field": "answer", "got": got, "want": want, "match": false}}
+	}
+	keys := map[string]bool{}
+	for k := range left {
+		keys[k] = true
+	}
+	for k := range right {
+		keys[k] = true
+	}
+	names := make([]string, 0, len(keys))
+	for k := range keys {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	var out []map[string]any
+	for _, name := range names {
+		match := AnswersEqual(left[name], right[name])
+		out = append(out, map[string]any{"field": name, "got": left[name], "want": right[name], "match": match})
+	}
+	return out
+}
+
 func ClassifyGap(signals []string) string {
 	joined := strings.ToLower(strings.Join(signals, " "))
 	patterns := [][2]string{

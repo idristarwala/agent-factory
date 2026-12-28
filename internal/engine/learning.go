@@ -68,6 +68,7 @@ func (f *Factory) RecordFeedbackPin(speaker, words string, lookingAt map[string]
 }
 
 func (f *Factory) applyHumanCorrection(c model.Case, d model.Domain, speaker, words string, correction any, pin bool, pinReason string) error {
+	originalProposalID := c.ProposalID
 	var answer any = strings.TrimSpace(fmt.Sprint(correction))
 	if domainHasFields(d) {
 		if m, ok := correction.(map[string]any); ok {
@@ -160,6 +161,7 @@ func (f *Factory) applyHumanCorrection(c model.Case, d model.Domain, speaker, wo
 	if !answersEqual(dec.ConfirmedAnswer, answer) {
 		return f.refuse("feedback", "the accepted answer does not match the person's correction")
 	}
+	f.attributeCorrectionDrift(originalProposalID)
 	return nil
 }
 
@@ -682,19 +684,19 @@ func (f *Factory) assessPolicyLesson(lesson model.Lesson, d model.Domain, cfg mo
 	}
 	verdict := "inconclusive"
 	reason := "policy assessment needs in-scope held-out cases"
-	if harm > d.HMax {
+	if outHarm > 0 {
 		verdict = "failed"
-		reason = "out-of-scope harm is above the domain limit"
+		reason = "policy replay found out-of-scope regressions"
 	} else if inScope >= minCases {
 		verdict = "passed_no_regressions"
-		reason = "policy lesson stayed within out-of-scope harm"
+		reason = "policy lesson produced no out-of-scope regressions"
 	}
 	return map[string]any{
 		"verdict": verdict, "reason": reason, "repeats": learning.AssessRepeats, "replay": true,
 		"configuration_id": cfg.ID, "lesson_fingerprint": learning.LessonFingerprint(lesson),
 		"domain_fingerprint": learning.DomainFingerprint(d, cfg), "replay_cases": replay,
 		"baseline": baseline, "candidate": candidate, "held_out": true, "held_out_cases": len(baseline),
-		"in_scope_held_out": inScope, "out_of_scope_harm": harm, "in_scope_flipped": inFlips,
+		"in_scope_held_out": inScope, "out_of_scope_harm": harm, "out_of_scope_flips": outHarm, "in_scope_flipped": inFlips,
 		"h_max": d.HMax, "kind": "policy",
 	}
 }
@@ -921,7 +923,7 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 	if asFloat(preview["harm"]) > d.HMax {
 		return model.Configuration{}, f.refuse("Activate", "measured harm is above the domain limit")
 	}
-	if lesson.Kind == model.LessonPolicy && asFloat(lesson.Evidence["out_of_scope_harm"]) > d.HMax {
+	if lesson.Kind == model.LessonPolicy && asFloat(lesson.Evidence["out_of_scope_flips"]) > 0 {
 		return model.Configuration{}, f.refuse("Activate", "out-of-scope harm is above the domain limit")
 	}
 	lessons := append(append([]string{}, current.ActiveLessonIDs...), lesson.ID)

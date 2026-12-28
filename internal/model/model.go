@@ -837,11 +837,103 @@ type SpecialistTrace struct {
 }
 
 type Gap struct {
-	ID               string   `json:"id"`
-	DomainID         string   `json:"domain_id"`
-	ExampleCaseIDs   []string `json:"example_case_ids"`
-	SuspectedMissing string   `json:"suspected_missing"`
-	CreatedAt        string   `json:"created_at"`
+	ID               string         `json:"id"`
+	DomainID         string         `json:"domain_id"`
+	ExampleCaseIDs   []string       `json:"example_case_ids"`
+	SuspectedMissing string         `json:"suspected_missing"`
+	CreatedAt        string         `json:"created_at"`
+	Kind             string         `json:"kind,omitempty"`
+	ClusterKey       string         `json:"cluster_key,omitempty"`
+	Window           string         `json:"window,omitempty"`
+	Signals          []string       `json:"signals,omitempty"`
+	DraftKind        string         `json:"draft_kind,omitempty"`
+	DraftLessonID    string         `json:"draft_lesson_id,omitempty"`
+	DraftCheckID     string         `json:"draft_check_id,omitempty"`
+	Status           string         `json:"status,omitempty"`
+	Detail           map[string]any `json:"detail,omitempty"`
+}
+
+// DriftSample is one attributed live outcome for a lesson or standing permission.
+type DriftSample struct {
+	ID                   string  `json:"id"`
+	DomainID             string  `json:"domain_id"`
+	LessonID             string  `json:"lesson_id,omitempty"`
+	StandingPermissionID string  `json:"standing_permission_id,omitempty"`
+	CaseID               string  `json:"case_id,omitempty"`
+	ProposalID           string  `json:"proposal_id,omitempty"`
+	ActionID             string  `json:"action_id,omitempty"`
+	Kind                 string  `json:"kind"`
+	Harm                 float64 `json:"harm"`
+	CreatedAt            string  `json:"created_at"`
+}
+
+// DriftMetric is the rolling live harm for one lesson or standing permission.
+type DriftMetric struct {
+	ID                   string  `json:"id"`
+	DomainID             string  `json:"domain_id"`
+	LessonID             string  `json:"lesson_id,omitempty"`
+	StandingPermissionID string  `json:"standing_permission_id,omitempty"`
+	Samples              int     `json:"samples"`
+	HarmEvents           int     `json:"harm_events"`
+	Harm                 float64 `json:"harm"`
+	HMax                 float64 `json:"h_max"`
+	MinSamples           int     `json:"min_samples"`
+	UpdatedAt            string  `json:"updated_at"`
+}
+
+// CircuitBreakerEvent records an automatic pause after live harm breached HMax.
+type CircuitBreakerEvent struct {
+	ID                   string   `json:"id"`
+	DomainID             string   `json:"domain_id"`
+	LessonID             string   `json:"lesson_id,omitempty"`
+	StandingPermissionID string   `json:"standing_permission_id,omitempty"`
+	ConfigurationID      string   `json:"configuration_id,omitempty"`
+	Harm                 float64  `json:"harm"`
+	HMax                 float64  `json:"h_max"`
+	Samples              int      `json:"samples"`
+	FlaggedProposals     []string `json:"flagged_proposals,omitempty"`
+	FlaggedActions       []string `json:"flagged_actions,omitempty"`
+	Reason               string   `json:"reason"`
+	CreatedAt            string   `json:"created_at"`
+}
+
+// OwnerNotification is an owner-visible event emitted by ordinary code.
+type OwnerNotification struct {
+	ID        string         `json:"id"`
+	DomainID  string         `json:"domain_id"`
+	Kind      string         `json:"kind"`
+	Title     string         `json:"title"`
+	Body      string         `json:"body"`
+	RefID     string         `json:"ref_id,omitempty"`
+	Payload   map[string]any `json:"payload,omitempty"`
+	CreatedAt string         `json:"created_at"`
+}
+
+// CheckDraft is a steward-proposed declarative check awaiting human confirmation.
+type CheckDraft struct {
+	ID          string         `json:"id"`
+	DomainID    string         `json:"domain_id"`
+	GapID       string         `json:"gap_id"`
+	Check       map[string]any `json:"check"`
+	State       string         `json:"state"`
+	Provenance  string         `json:"provenance"`
+	CreatedAt   string         `json:"created_at"`
+	ConfirmedBy string         `json:"confirmed_by,omitempty"`
+}
+
+// ReplayProgress reports bounded concurrent held-out replay.
+type ReplayProgress struct {
+	ID         string `json:"id"`
+	LessonID   string `json:"lesson_id"`
+	DomainID   string `json:"domain_id"`
+	Total      int    `json:"total"`
+	Completed  int    `json:"completed"`
+	Failed     int    `json:"failed"`
+	Workers    int    `json:"workers"`
+	Status     string `json:"status"`
+	UpdatedAt  string `json:"updated_at"`
+	StartedAt  string `json:"started_at"`
+	FinishedAt string `json:"finished_at,omitempty"`
 }
 
 type StandingPermission struct {

@@ -179,6 +179,7 @@ func (f *Factory) UndoDelivery(actionID, actorID, reason string) (model.Action, 
 	f.event("undo_delivery", map[string]any{
 		"action_id": action.ID, "actor_id": actorID, "reason": action.UndoReason, "proof": result.Proof,
 	})
+	f.attributeUndoDrift(action)
 	verified, err := f.VerifyDelivery(action.ID)
 	if err != nil {
 		return action, nil

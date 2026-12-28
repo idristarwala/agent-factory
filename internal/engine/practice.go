@@ -175,6 +175,7 @@ func (f *Factory) RecordShadowOutcome(shadowID, caseID, actorID string, observed
 		return model.ShadowRecord{}, err
 	}
 	f.event("shadow_compare", map[string]any{"shadow_id": rec.ID, "agreement": rec.Agreement, "actor_id": actorID})
+	f.attributeShadowDrift(rec)
 	return rec, nil
 }
 

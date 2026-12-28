@@ -114,6 +114,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/addons", s.addons)
 	mux.HandleFunc("POST /api/addons", s.addons)
 	mux.HandleFunc("/api/addons/", s.addonByID)
+	mux.HandleFunc("GET /api/drift", s.drift)
+	mux.HandleFunc("GET /api/circuit-breakers", s.circuitBreakers)
+	mux.HandleFunc("GET /api/notifications", s.notifications)
+	mux.HandleFunc("GET /api/gaps", s.gaps)
+	mux.HandleFunc("/api/gaps/", s.gapByID)
+	mux.HandleFunc("GET /api/check-drafts", s.checkDrafts)
+	mux.HandleFunc("/api/check-drafts/", s.checkDraftByID)
+	mux.HandleFunc("GET /api/lessons/replay-progress", s.replayProgress)
 	if s.UI != nil {
 		mux.Handle("/", spa(s.UI))
 	}

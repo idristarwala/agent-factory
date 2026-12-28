@@ -234,6 +234,9 @@ func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 		if _, err := f.FireDueSchedules(); err != nil {
 			slog.Error("scheduler fire failed", "err", err)
 		}
+		if _, err := f.MineAllDomains("24h"); err != nil {
+			slog.Error("scheduled mine gaps failed", "err", err)
+		}
 		for {
 			select {
 			case <-stop:
@@ -241,6 +244,9 @@ func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 			case <-ticker.C:
 				if _, err := f.FireDueSchedules(); err != nil {
 					slog.Error("scheduler fire failed", "err", err)
+				}
+				if _, err := f.MineAllDomains("24h"); err != nil {
+					slog.Error("scheduled mine gaps failed", "err", err)
 				}
 			}
 		}
