@@ -51,6 +51,11 @@ go test -race ./...
 ./agent-factory shadow-summary --domain <id>
 ./agent-factory baseline-gate --domain <id>
 ./agent-factory promote-specialists --domain <id>
+./agent-factory addon install --path examples/addons/price-checks
+./agent-factory addon list
+./agent-factory addon inspect --name price-checks --version 1.0.0
+./agent-factory addon pin --domain <id> --name price-checks --version 1.0.0
+./agent-factory addon remove --name price-checks --version 1.0.0
 ./agent-factory issue-token --actor owner-1
 ./agent-factory evaluate
 ./agent-factory evaluate --live
@@ -79,7 +84,7 @@ npm ci && npm run typecheck && npm run build
 - On first `serve`, the process issues an owner token unless `AGENT_FACTORY_BOOTSTRAP_TOKEN` is set. `issue-token` rotates a stored actor token. Tokens are stored hashed.
 - `POST /api/domains/load` loads a folder path or an inline domain definition. Reloading a domain preserves active lessons in the new configuration so displayed lesson state matches runtime use. The HTTP API refuses any stdio MCP `command`; only the local operator may start stdio tool servers.
 - During Propose and multi-turn tool loops, workers may call only tools the operator marked `read_only: true`. Unmarked tools are mutating and blocked.
-- `POST /api/admit` and `POST /api/cases` open a case. Both accept inline `evidence` or `observations` so the snapshot is stored before any worker can claim the case. Optional `input` and `metadata` objects are stored on the case for scoped lesson matching. `auto_advance: false` skips the background queue.
+- `POST /api/admit` and `POST /api/cases` open a case. Both accept inline `evidence` or `observations` so the snapshot is stored before any worker can claim the case. Optional `input` and `metadata` objects are stored on the case for scoped lesson matching. Optional `images` attachments accept safe `https://` URLs or `data:image/(png|jpeg|webp|gif);base64,...` payloads. `file://`, `javascript:`, SVG, private hosts, and oversized data URLs are refused. `auto_advance: false` skips the background queue.
 - `GET /api/cases`, `/api/proposals`, `/api/lessons`, `/api/actions`, and `/api/conflicts` return the full list by default. Pass `limit`, `offset`, or `cursor` to receive `{items, next_cursor, limit, offset, total}`.
 - `GET /api/cases/{id}` returns the case record, including conversation `messages`, `turns`, and `tool_traces` when a tool loop has run.
 - `POST /api/cases/{id}/turns` accepts `{"message":"..."}` or `{"content":"..."}`, appends the user turn, runs the MCP tool loop with active lessons and policies, and returns the assistant reply, tool calls, cumulative token usage, and case status.
@@ -99,6 +104,9 @@ npm ci && npm run typecheck && npm run build
 - Outside actions: `/api/preview`, `/api/authorize`, `/api/execute`, `/api/settle`. Configure HTTP, webhook, or MCP action targets with `--targets-config`, `--http-target`, `AGENT_FACTORY_TARGETS_CONFIG`, or `pkg/factory.RegisterTarget`. A missing target at execute time refuses without consuming the approval. Preview, authorization, and execution require a current accepted decision whose answer matches the proposed action.
 - Domain execution mode defaults to `live`. `practice` or `shadow` runs the same proposal, read-only tool, exact-check, and approval pipeline, then records `shadow_records` and a receipt marked `shadow: true` with the exact payload that would have been sent. Execute never calls the target in practice mode. Toggle with `POST /api/domains/{id}/mode`, `agent-factory set-mode`, or the Practice UI. Compare recorded shadow proposals with real outcomes through `POST /api/shadow/outcomes` and `GET /api/shadow/summary`.
 - Specialist teams are declared with `team_mode`, `specialists`, and `specialist_policy` (`max_specialists`, `max_total_tokens`, `max_cost_usd`, `max_turns_per_specialist`, `max_wall_time_seconds`). Runtime spawning uses only operator-marked `read_only` tools. Hitting a cap records `budget_exhausted` and degrades without overrunning. `POST /api/specialists/baseline` replays recorded cases against the single-agent baseline. Promotion needs a passing gate or an owner `force` override with `override_reason`.
+- Image evidence is stored on the case and `case_images`. Propose sends OpenAI-compatible multimodal `content` with `text` and `image_url` parts when images are present, and keeps plain-string `content` otherwise. Reviewers see the same images inline with a lightbox.
+- Linked domains: declare `downstream_domains` or `pipeline_links` with `domain_id`, optional `when` (`approved` or `delivered`), `field_map`, `condition`, and `max_hop_depth`. Approving a case creates at most one downstream case per link. Cycles and hop-depth overruns are refused. `GET /api/cases/{id}/lineage` returns the end-to-end graph. Practice mode still records lineage and marks the edge `shadow: true`.
+- Add-ons: `addon.yaml` / `addon.json` packages declare `name`, semver `version`, `checksum`, declarative `checks`, and safe HTTP or MCP HTTP `tools`. Stdio commands are refused. CLI: `agent-factory addon install|list|inspect|pin|remove`. HTTP: `GET/POST /api/addons`, review/pin/remove, and `GET/POST /api/domains/{id}/addons`. Pinning `name@version` merges checks and read-only tools into that domain; unpinning detaches them. Install, review, pin, and remove require owner or policy authority.
 - Explain: `GET /api/explain/{id}` reads the record.
 - `GET /api/status` and `GET /api/metrics` include token usage totals.
 - `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` disables the background pool. Workers renew a 30-second lease with heartbeats while a job is running. Transient model failures retry with backoff and re-enqueue; after the domain attempt limit the case waits for a person. Reopened cases are enqueued again.

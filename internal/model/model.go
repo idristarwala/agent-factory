@@ -253,6 +253,9 @@ type Domain struct {
 	TeamOverriddenBy             string               `json:"team_overridden_by,omitempty"`
 	DecisionMemory               DecisionMemoryConfig `json:"decision_memory,omitempty"`
 	Triggers                     []TriggerSpec        `json:"triggers,omitempty"`
+	DownstreamDomains            []PipelineLink       `json:"downstream_domains,omitempty"`
+	PipelineLinks                []PipelineLink       `json:"pipeline_links,omitempty"`
+	PinnedAddons                 []string             `json:"pinned_addons,omitempty"`
 }
 
 // DecisionMemoryConfig toggles retrieval of similar settled cases before Propose.
@@ -327,32 +330,37 @@ type MCPServer struct {
 }
 
 type Case struct {
-	ID                 string         `json:"id"`
-	DomainID           string         `json:"domain_id"`
-	Kind               string         `json:"kind"`
-	Members            []string       `json:"members"`
-	Condition          CaseCondition  `json:"condition"`
-	EvidenceVersion    string         `json:"evidence_version,omitempty"`
-	SnapshotID         string         `json:"snapshot_id,omitempty"`
-	ProposalID         string         `json:"proposal_id,omitempty"`
-	DecisionID         string         `json:"decision_id,omitempty"`
-	Attempts           int            `json:"attempts"`
-	FailureReason      string         `json:"failure_reason,omitempty"`
-	ConfigurationID    string         `json:"configuration_id,omitempty"`
-	CreatedAt          string         `json:"created_at"`
-	UpdatedAt          string         `json:"updated_at"`
-	ReviewRoute        string         `json:"review_route,omitempty"`
-	HistoryDecisionIDs []string       `json:"history_decision_ids,omitempty"`
-	Input              map[string]any `json:"input,omitempty"`
-	Metadata           map[string]any `json:"metadata,omitempty"`
-	Messages           []ChatMessage  `json:"messages,omitempty"`
-	ToolTraces         []ToolTrace    `json:"tool_traces,omitempty"`
-	Turns              []TurnRecord   `json:"turns,omitempty"`
-	TurnCount          int            `json:"turn_count,omitempty"`
-	TokenUsage         TokenUsage     `json:"token_usage,omitempty"`
-	SpecialistTraceID  string         `json:"specialist_trace_id,omitempty"`
-	TeamMode           string         `json:"team_mode,omitempty"`
-	ProposalSetID      string         `json:"proposal_set_id,omitempty"`
+	ID                 string          `json:"id"`
+	DomainID           string          `json:"domain_id"`
+	Kind               string          `json:"kind"`
+	Members            []string        `json:"members"`
+	Condition          CaseCondition   `json:"condition"`
+	EvidenceVersion    string          `json:"evidence_version,omitempty"`
+	SnapshotID         string          `json:"snapshot_id,omitempty"`
+	ProposalID         string          `json:"proposal_id,omitempty"`
+	DecisionID         string          `json:"decision_id,omitempty"`
+	Attempts           int             `json:"attempts"`
+	FailureReason      string          `json:"failure_reason,omitempty"`
+	ConfigurationID    string          `json:"configuration_id,omitempty"`
+	CreatedAt          string          `json:"created_at"`
+	UpdatedAt          string          `json:"updated_at"`
+	ReviewRoute        string          `json:"review_route,omitempty"`
+	HistoryDecisionIDs []string        `json:"history_decision_ids,omitempty"`
+	Input              map[string]any  `json:"input,omitempty"`
+	Metadata           map[string]any  `json:"metadata,omitempty"`
+	Messages           []ChatMessage   `json:"messages,omitempty"`
+	ToolTraces         []ToolTrace     `json:"tool_traces,omitempty"`
+	Turns              []TurnRecord    `json:"turns,omitempty"`
+	TurnCount          int             `json:"turn_count,omitempty"`
+	TokenUsage         TokenUsage      `json:"token_usage,omitempty"`
+	SpecialistTraceID  string          `json:"specialist_trace_id,omitempty"`
+	TeamMode           string          `json:"team_mode,omitempty"`
+	ProposalSetID      string          `json:"proposal_set_id,omitempty"`
+	Images             []ImageEvidence `json:"images,omitempty"`
+	RootCaseID         string          `json:"root_case_id,omitempty"`
+	ParentCaseID       string          `json:"parent_case_id,omitempty"`
+	ParentProposalID   string          `json:"parent_proposal_id,omitempty"`
+	HopDepth           int             `json:"hop_depth,omitempty"`
 }
 
 type ChatMessage struct {
@@ -481,6 +489,7 @@ type Proposal struct {
 	HeldForPin         bool             `json:"held_for_pin,omitempty"`
 	CitedCaseIDs       []string         `json:"cited_case_ids,omitempty"`
 	MemoryCitations    []MemoryCitation `json:"memory_citations,omitempty"`
+	ImageIDs           []string         `json:"image_ids,omitempty"`
 }
 
 // MemoryCitation records one similar settled case used as proposal context.
@@ -880,4 +889,93 @@ type ReviewGroup struct {
 	Answer      any      `json:"answer,omitempty"`
 	ProposalIDs []string `json:"proposal_ids"`
 	Count       int      `json:"count"`
+}
+
+// ImageEvidence is a validated image attachment on a case or proposal.
+type ImageEvidence struct {
+	ID       string `json:"id"`
+	CaseID   string `json:"case_id,omitempty"`
+	Name     string `json:"name,omitempty"`
+	URL      string `json:"url"`
+	MIME     string `json:"mime,omitempty"`
+	Alt      string `json:"alt,omitempty"`
+	Caption  string `json:"caption,omitempty"`
+	Source   string `json:"source,omitempty"`
+	ByteSize int    `json:"byte_size,omitempty"`
+}
+
+// PipelineLink declares that an approved or delivered output starts a downstream case.
+type PipelineLink struct {
+	ID          string            `json:"id" yaml:"id"`
+	DomainID    string            `json:"domain_id" yaml:"domain_id"`
+	When        string            `json:"when,omitempty" yaml:"when"`
+	FieldMap    map[string]string `json:"field_map,omitempty" yaml:"field_map"`
+	Condition   map[string]any    `json:"condition,omitempty" yaml:"condition"`
+	MaxHopDepth int               `json:"max_hop_depth,omitempty" yaml:"max_hop_depth"`
+	CopyImages  bool              `json:"copy_images,omitempty" yaml:"copy_images"`
+}
+
+// LineageEdge is one durable hop from a parent case to a downstream case.
+type LineageEdge struct {
+	ID               string `json:"id"`
+	RootCaseID       string `json:"root_case_id"`
+	ParentCaseID     string `json:"parent_case_id"`
+	ParentProposalID string `json:"parent_proposal_id,omitempty"`
+	ChildCaseID      string `json:"child_case_id"`
+	LinkID           string `json:"link_id"`
+	FromDomainID     string `json:"from_domain_id"`
+	ToDomainID       string `json:"to_domain_id"`
+	HopDepth         int    `json:"hop_depth"`
+	Trigger          string `json:"trigger"`
+	Shadow           bool   `json:"shadow,omitempty"`
+	CreatedAt        string `json:"created_at"`
+}
+
+// AddonTool is a safe HTTP or MCP tool packaged in an add-on. Stdio commands are refused.
+type AddonTool struct {
+	Name          string         `json:"name" yaml:"name"`
+	Kind          string         `json:"kind,omitempty" yaml:"kind"`
+	Description   string         `json:"description,omitempty" yaml:"description"`
+	URL           string         `json:"url,omitempty" yaml:"url"`
+	Method        string         `json:"method,omitempty" yaml:"method"`
+	Transport     string         `json:"transport,omitempty" yaml:"transport"`
+	ReadOnly      bool           `json:"read_only" yaml:"read_only"`
+	ReadOnlyTools []string       `json:"read_only_tools,omitempty" yaml:"read_only_tools"`
+	InputSchema   map[string]any `json:"input_schema,omitempty" yaml:"input_schema"`
+	Command       string         `json:"command,omitempty" yaml:"command"`
+}
+
+// AddonPackage is a versioned, declarative tools-and-checks bundle.
+type AddonPackage struct {
+	Name        string           `json:"name" yaml:"name"`
+	Version     string           `json:"version" yaml:"version"`
+	Description string           `json:"description,omitempty" yaml:"description"`
+	Checksum    string           `json:"checksum,omitempty" yaml:"checksum"`
+	Checks      []map[string]any `json:"checks,omitempty" yaml:"checks"`
+	Tools       []AddonTool      `json:"tools,omitempty" yaml:"tools"`
+}
+
+// InstalledAddon is a persisted add-on install record.
+type InstalledAddon struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Version     string       `json:"version"`
+	Description string       `json:"description,omitempty"`
+	Checksum    string       `json:"checksum"`
+	Package     AddonPackage `json:"package"`
+	Reviewed    bool         `json:"reviewed"`
+	ReviewedBy  string       `json:"reviewed_by,omitempty"`
+	InstalledBy string       `json:"installed_by,omitempty"`
+	InstalledAt string       `json:"installed_at"`
+	Global      bool         `json:"global,omitempty"`
+}
+
+// AddonPin binds one domain to an installed add-on version.
+type AddonPin struct {
+	ID        string `json:"id"`
+	DomainID  string `json:"domain_id"`
+	AddonName string `json:"addon_name"`
+	Version   string `json:"version"`
+	PinnedBy  string `json:"pinned_by,omitempty"`
+	PinnedAt  string `json:"pinned_at"`
 }

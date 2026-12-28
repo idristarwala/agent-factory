@@ -111,6 +111,57 @@ export type PinConflict = {
   proposed?: unknown;
 };
 
+export type ImageEvidence = {
+  id?: string;
+  case_id?: string;
+  name?: string;
+  url?: string;
+  mime?: string;
+  alt?: string;
+  caption?: string;
+  source?: string;
+};
+
+export type LineageEdge = {
+  id?: string;
+  parent_case_id?: string;
+  child_case_id?: string;
+  from_domain_id?: string;
+  to_domain_id?: string;
+  link_id?: string;
+  hop_depth?: number;
+  shadow?: boolean;
+};
+
+export type LineageView = {
+  case_id?: string;
+  root_case_id?: string;
+  parent_case_id?: string;
+  hop_depth?: number;
+  nodes?: Array<{ id?: string; domain_id?: string; condition?: string }>;
+  edges?: LineageEdge[];
+};
+
+export type InstalledAddon = {
+  id?: string;
+  name?: string;
+  version?: string;
+  description?: string;
+  checksum?: string;
+  reviewed?: boolean;
+  package?: {
+    checks?: Array<Record<string, unknown>>;
+    tools?: Array<Record<string, unknown>>;
+  };
+};
+
+export type AddonPin = {
+  id?: string;
+  domain_id?: string;
+  addon_name?: string;
+  version?: string;
+};
+
 export type ExplainView = {
   proposal?: Proposal;
   evidence?: EvidenceFact[];
@@ -122,6 +173,8 @@ export type ExplainView = {
   pins?: PinView[];
   pin_conflicts?: PinConflict[];
   proposal_set_id?: string;
+  images?: ImageEvidence[];
+  lineage?: LineageView;
 };
 
 export type ReviewGroup = {

@@ -30,6 +30,14 @@ type Request struct {
 	ConfigurationID   string           `json:"configuration_id"`
 	Tools             []ToolDef        `json:"tools,omitempty"`
 	Messages          []Message        `json:"messages,omitempty"`
+	Images            []ImagePart      `json:"images,omitempty"`
+}
+
+// ImagePart is one validated image passed to a multimodal provider.
+type ImagePart struct {
+	URL  string `json:"url"`
+	MIME string `json:"mime,omitempty"`
+	Alt  string `json:"alt,omitempty"`
 }
 
 type ToolDef struct {
@@ -161,6 +169,7 @@ func (o *Offline) Complete(_ context.Context, req Request) (Response, error) {
 		LessonGuidance:  req.LessonGuidance,
 		AllowedAnswers:  append([]string{}, req.AllowedAnswers...),
 		ConfigurationID: req.ConfigurationID,
+		Images:          append([]ImagePart{}, req.Images...),
 	}
 	o.mu.Lock()
 	o.Calls = append(o.Calls, safe)
@@ -448,14 +457,24 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 
 func openaiMessages(req Request, prompt string) []map[string]any {
 	if len(req.Messages) == 0 {
-		return []map[string]any{{"role": "user", "content": prompt}}
+		return []map[string]any{{"role": "user", "content": openaiUserContent(prompt, req.Images)}}
 	}
 	out := make([]map[string]any, 0, len(req.Messages)+1)
 	if strings.TrimSpace(req.Instructions) != "" {
 		out = append(out, map[string]any{"role": "system", "content": req.Instructions})
 	}
-	for _, msg := range req.Messages {
-		item := map[string]any{"role": msg.Role, "content": msg.Content}
+	lastUser := -1
+	for i, msg := range req.Messages {
+		if msg.Role == "user" {
+			lastUser = i
+		}
+	}
+	for i, msg := range req.Messages {
+		content := any(msg.Content)
+		if i == lastUser && len(req.Images) > 0 {
+			content = openaiUserContent(msg.Content, req.Images)
+		}
+		item := map[string]any{"role": msg.Role, "content": content}
 		if msg.Name != "" {
 			item["name"] = msg.Name
 		}
@@ -471,6 +490,22 @@ func openaiMessages(req Request, prompt string) []map[string]any {
 		out = append(out, item)
 	}
 	return out
+}
+
+func openaiUserContent(text string, images []ImagePart) any {
+	if len(images) == 0 {
+		return text
+	}
+	parts := []map[string]any{{"type": "text", "text": text}}
+	for _, img := range images {
+		if strings.TrimSpace(img.URL) == "" {
+			continue
+		}
+		parts = append(parts, map[string]any{
+			"type": "image_url", "image_url": map[string]any{"url": img.URL},
+		})
+	}
+	return parts
 }
 
 func anthropicMessages(req Request, prompt string) []map[string]any {

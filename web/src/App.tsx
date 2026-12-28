@@ -4,6 +4,9 @@ import { BulkReview } from "./BulkReview";
 import { EvalPanel } from "./EvalPanel";
 import { LessonCard } from "./LessonCard";
 import { TriggersPanel } from "./TriggersPanel";
+import { AddonsPanel } from "./AddonsPanel";
+import { ImageGallery } from "./ImageGallery";
+import { LineagePanel } from "./LineagePanel";
 import { PinsPanel } from "./PinsPanel";
 import { PracticePanel } from "./PracticePanel";
 import { ReviewCard } from "./ReviewCard";
@@ -31,6 +34,10 @@ import type {
   EvalRunView,
   TriggerView,
   TriggerRunView,
+  InstalledAddon,
+  AddonPin,
+  LineageView,
+  ImageEvidence,
 } from "./types";
 
 const tabs = [
@@ -45,6 +52,7 @@ const tabs = [
   { id: "team", label: "Specialists" },
   { id: "evaluate", label: "Evaluate" },
   { id: "triggers", label: "Triggers" },
+  { id: "addons", label: "Add-ons" },
 ] as const;
 
 export function App() {
@@ -73,6 +81,9 @@ export function App() {
   const [triggers, setTriggers] = useState<TriggerView[]>([]);
   const [triggerRuns, setTriggerRuns] = useState<TriggerRunView[]>([]);
   const [memoryEnabled, setMemoryEnabled] = useState<Record<string, boolean>>({});
+  const [addons, setAddons] = useState<InstalledAddon[]>([]);
+  const [addonPins, setAddonPins] = useState<AddonPin[]>([]);
+  const [caseLineage, setCaseLineage] = useState<Record<string, LineageView>>({});
 
   async function loadSession() {
     try {
@@ -128,6 +139,27 @@ export function App() {
         setRows([]);
         return;
       }
+      if (next === "addons") {
+        const listed = (await getJSON("/api/addons")) as InstalledAddon[];
+        setAddons(Array.isArray(listed) ? listed : []);
+        const loaded = (await getJSON("/api/domains")) as DomainView[];
+        const domainRows = Array.isArray(loaded) ? loaded : [];
+        setDomains(domainRows);
+        const pins: AddonPin[] = [];
+        for (const domain of domainRows) {
+          const id = String(domain.id ?? "");
+          if (!id) {
+            continue;
+          }
+          const nextPins = (await getJSON(`/api/domains/${id}/addons`)) as AddonPin[];
+          if (Array.isArray(nextPins)) {
+            pins.push(...nextPins);
+          }
+        }
+        setAddonPins(pins);
+        setRows([]);
+        return;
+      }
       if (next === "triggers") {
         const loaded = (await getJSON("/api/domains")) as DomainView[];
         const domainRows = Array.isArray(loaded) ? loaded : [];
@@ -159,6 +191,17 @@ export function App() {
         next === "cases" ? "/api/cases" : next === "lessons" ? "/api/lessons" : next === "actions" ? "/api/actions" : "/api/proposals";
       const nextRows = asRows(await getJSON(path));
       setRows(nextRows);
+      if (next === "cases") {
+        const lineage: Record<string, LineageView> = {};
+        for (const row of nextRows) {
+          const id = String(row.id ?? "");
+          if (!id) {
+            continue;
+          }
+          lineage[id] = (await getJSON(`/api/cases/${id}/lineage`)) as LineageView;
+        }
+        setCaseLineage(lineage);
+      }
       if (next === "proposals") {
         const details: Record<string, ExplainView> = {};
         for (const row of nextRows) {
@@ -498,6 +541,10 @@ export function App() {
                 pinOnDecide={pinOnDecide}
                 onPinChange={setPinOnDecide}
                 onReleasePin={(id) => void releasePin(id)}
+                onOpenCase={(caseId) => {
+                  setTab("cases");
+                  setNotice(`Opened lineage case ${caseId}`);
+                }}
               />
             );
           })}
@@ -534,6 +581,11 @@ export function App() {
               <h2>{String(row.kind ?? "Case")}</h2>
               <p>Status: {caseConditionLabel(row.condition)}</p>
               <p>Items: {Array.isArray(row.members) ? row.members.join(", ") : "none"}</p>
+              <ImageGallery images={row.images as ImageEvidence[] | undefined} />
+              <LineagePanel
+                lineage={caseLineage[String(row.id)] ?? (row.lineage as LineageView | undefined)}
+                onOpenCase={(caseId) => setNotice(`Opened lineage case ${caseId}`)}
+              />
             </article>
           ))}
         </section>
@@ -696,6 +748,62 @@ export function App() {
                 await postJSON(`/api/domains/${domainId}/evaluate`, { cases });
                 setNotice("Evaluation scorecard is ready.");
                 await refresh("evaluate");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+        />
+      )}
+
+      {tab === "addons" && (
+        <AddonsPanel
+          addons={addons}
+          pins={addonPins}
+          domains={domains}
+          onInstall={(path) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON("/api/addons", { path });
+                setNotice("Add-on installed. Review it before pinning.");
+                await refresh("addons");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+          onReview={(name, version) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON(`/api/addons/${name}/review`, { version });
+                setNotice("Add-on reviewed.");
+                await refresh("addons");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+          onPin={(name, version, domainId) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON(`/api/addons/${name}/pin`, { version, domain_id: domainId });
+                setNotice("Add-on pinned to the domain.");
+                await refresh("addons");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+          onRemove={(name, version, domainId) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON(`/api/addons/${name}/remove`, { version, domain_id: domainId });
+                setNotice(domainId ? "Add-on unpinned." : "Add-on removed.");
+                await refresh("addons");
               } catch (err) {
                 setError(err instanceof Error ? err.message : String(err));
               }

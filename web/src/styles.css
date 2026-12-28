@@ -27,3 +27,9 @@ button[aria-pressed="true"] { outline: 3px solid #0b5; }
 .state-unknown { font-weight: 700; color: #a60; }
 .inline { flex-direction: row; align-items: center; gap: 0.5rem; }
 .modal { background: #fff; border: 2px solid #123; border-radius: 0.6rem; padding: 1rem; margin: 1rem 0; }
+.image-grid { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.image-card { margin: 0; max-width: 12rem; }
+.image-thumb { padding: 0; border: 0; background: transparent; }
+.image-card img, .lightbox img { max-width: 100%; height: auto; border-radius: 0.35rem; }
+.lightbox { position: sticky; bottom: 0; background: #fff; border: 2px solid #123; padding: 1rem; }
+.lineage-list { padding-left: 1.2rem; }

@@ -314,12 +314,16 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `eval_runs` | `id` | Persisted pre-launch labeled-case evaluation scorecards |
 | `inbound_triggers` | `id` | Schedule and signed-webhook case starters |
 | `trigger_runs` | `id` | Durable trigger fires keyed by idempotency |
+| `case_images` | `id` | Validated image evidence references for a case or proposal |
+| `lineage_edges` | `id` | Durable parent-to-child hops; unique `(parent_case_id, link_id)` |
+| `addons` | `id` | Installed versioned add-on packages |
+| `addon_pins` | `id` | Domain pins of `name@version` add-ons |
 
 ### Logical `records.kind` values
 
 `domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`, `shadow_record`, `specialist_trace`, `baseline_gate`, `proposal_set`.
 
-Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`, `DecisionPin`, `ProposalSet`, `BulkPreview`.
+Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `ImageEvidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`, `DecisionPin`, `ProposalSet`, `BulkPreview`, `PipelineLink`, `LineageEdge`, `AddonPackage`, `InstalledAddon`, `AddonPin`.
 
 ## Diagram 4 — Storage entity-relationship diagram
 
@@ -433,6 +437,27 @@ erDiagram
     TEXT id PK
     TEXT content_hash
     INTEGER used
+  }
+  case_images {
+    TEXT id PK
+    TEXT case_id
+    TEXT proposal_id
+  }
+  lineage_edges {
+    TEXT id PK
+    TEXT parent_case_id
+    TEXT child_case_id
+    TEXT link_id
+  }
+  addons {
+    TEXT id PK
+    TEXT name
+    TEXT version
+  }
+  addon_pins {
+    TEXT id PK
+    TEXT domain_id
+    TEXT addon_name
   }
 
   budget ||--o{ reservations : holds
@@ -636,7 +661,7 @@ A domain folder supplies goal, case definition, allowed answers and actions, aut
 
 ## Operator UI
 
-`web/` is a React 18 + TypeScript SPA. It signs in with an API token, lists proposals, cases, lessons, and actions, posts lesson activate/pause/withdraw, and renders `Explain` output including the four evidence statuses. `make web` builds the UI and copies assets into `internal/webui/dist`. `serve` refuses to start when the embed is still the placeholder.
+`web/` is a React 18 + TypeScript SPA. It signs in with an API token, lists proposals, cases, lessons, and actions, posts lesson activate/pause/withdraw, and renders `Explain` output including the four evidence statuses. Review cards show validated image evidence with a lightbox, and cases show the end-to-end lineage chain. The Add-ons panel lists installed packages, review state, checks, tools, and pinned domains. `make web` builds the UI and copies assets into `internal/webui/dist`. `serve` refuses to start when the embed is still the placeholder.
 
 ## Invariants
 

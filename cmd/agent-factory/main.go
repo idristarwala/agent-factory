@@ -77,6 +77,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runBaselineGate(args[1:], stdout, stderr)
 	case "promote-specialists":
 		return runPromoteSpecialists(args[1:], stdout, stderr)
+	case "addon":
+		return runAddon(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %s\nSee agent-factory --help\n", args[0])
 		return 2
@@ -109,6 +111,7 @@ commands:
   shadow-summary       print practice-mode agreement against recorded outcomes
   baseline-gate        compare specialist-team mode with the single-agent baseline
   promote-specialists  enable specialist-team mode after a passing gate or owner override
+  addon                install, list, inspect, pin, or remove a versioned add-on
 `
 }
 

@@ -282,6 +282,15 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	f.event("execute", map[string]any{"action_id": action.ID, "outcome": outcome})
 	if action.State == model.ActionConfirmed {
 		_ = f.autoVerify(action)
+		if c, err := f.getCase(action.CaseID); err == nil {
+			if d, dErr := f.getDomain(c.DomainID); dErr == nil {
+				if prop, pErr := f.getProposal(c.ProposalID); pErr == nil {
+					if dec, decErr := f.decisionForProposal(prop.ID); decErr == nil {
+						_ = f.spawnDownstream(c, d, prop, dec, "delivered")
+					}
+				}
+			}
+		}
 	}
 	return receipt, nil
 }

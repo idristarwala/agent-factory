@@ -125,6 +125,8 @@ type DefineInput struct {
 	SpecialistPolicy             model.SpecialistPolicy
 	DecisionMemory               model.DecisionMemoryConfig
 	Triggers                     []model.TriggerSpec
+	DownstreamDomains            []model.PipelineLink
+	PipelineLinks                []model.PipelineLink
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -515,9 +517,20 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		Specialists: append([]model.SpecialistTemplate{}, in.Specialists...), SpecialistPolicy: normalizeSpecialistPolicy(in.SpecialistPolicy),
 		BaselineGate: gate, TeamOverrideReason: overrideReason, TeamOverriddenBy: overriddenBy,
 		DecisionMemory: in.DecisionMemory, Triggers: append([]model.TriggerSpec{}, in.Triggers...),
+		DownstreamDomains: append([]model.PipelineLink{}, in.DownstreamDomains...),
+		PipelineLinks:     append([]model.PipelineLink{}, in.PipelineLinks...),
+	}
+	if links, linkErr := normalizePipelineLinks(domainLinks(d)); linkErr != nil {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", linkErr.Error())
+	} else if len(links) > 0 {
+		d.PipelineLinks = links
+		d.DownstreamDomains = links
 	}
 	if prevDomain != nil && !in.DecisionMemory.Enabled && in.DecisionMemory.TopK == 0 && prevDomain.DecisionMemory.Enabled {
 		d.DecisionMemory = prevDomain.DecisionMemory
+	}
+	if prevDomain != nil && len(d.PinnedAddons) == 0 {
+		d.PinnedAddons = append([]string{}, prevDomain.PinnedAddons...)
 	}
 	cfg := f.newConfiguration(d, parent, preserved)
 	d.CurrentConfigurationID = cfg.ID
@@ -624,6 +637,9 @@ func (f *Factory) newConfiguration(d model.Domain, parent *model.Configuration, 
 		version = parent.Version + 1
 		parentID = parent.ID
 	}
+	if runtime, err := f.runtimeDomain(d); err == nil {
+		d = runtime
+	}
 	checks := []string{}
 	for _, c := range d.Checks {
 		if name, ok := c["name"].(string); ok && name != "" {
@@ -664,6 +680,7 @@ type AdmitOptions struct {
 	AutoAdvance  *bool
 	Input        map[string]any
 	Metadata     map[string]any
+	Images       []model.ImageEvidence
 }
 
 func (f *Factory) Admit(domainID, itemID string, related []string, kind string) (model.Case, error) {
@@ -685,7 +702,9 @@ func (f *Factory) AdmitCase(in AdmitOptions) (model.Case, error) {
 		ID: ids.New("case"), DomainID: in.DomainID, Kind: kind, Members: members,
 		Condition: model.CaseInProgress, ConfigurationID: d.CurrentConfigurationID,
 		CreatedAt: now, UpdatedAt: now, Input: in.Input, Metadata: in.Metadata,
+		RootCaseID: "", HopDepth: 0,
 	}
+	c.RootCaseID = c.ID
 	records := in.Evidence
 	if len(records) == 0 {
 		records = in.Observations
@@ -730,7 +749,12 @@ func (f *Factory) AdmitCase(in AdmitOptions) (model.Case, error) {
 	if err != nil {
 		return model.Case{}, f.refuse("Admit", err.Error())
 	}
-	f.event("admit", map[string]any{"case_id": c.ID, "members": members, "inline_evidence": len(records) > 0, "auto_advance": autoAdvance})
+	if len(in.Images) > 0 {
+		if err := f.attachImages(&c, in.Images); err != nil {
+			return model.Case{}, err
+		}
+	}
+	f.event("admit", map[string]any{"case_id": c.ID, "members": members, "inline_evidence": len(records) > 0, "auto_advance": autoAdvance, "images": len(c.Images)})
 	if c.SnapshotID != "" {
 		f.event("observe", map[string]any{"case_id": c.ID, "snapshot_id": c.SnapshotID})
 	}
@@ -928,6 +952,9 @@ func (f *Factory) LoadDomainDefinitionAs(callerID string, loaded *domains.Domain
 	if strings.TrimSpace(loaded.Skill) == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("SKILL.md is required")
 	}
+	if err := domains.ValidateDefinition(loaded); err != nil {
+		return model.Domain{}, model.Configuration{}, err
+	}
 	return f.defineLoaded(callerID, loaded, people, false)
 }
 
@@ -946,6 +973,9 @@ func (f *Factory) LoadDomainDefinitionFromAPI(callerID string, loaded *domains.D
 	}
 	if strings.TrimSpace(loaded.Skill) == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("SKILL.md is required")
+	}
+	if err := domains.ValidateDefinition(loaded); err != nil {
+		return model.Domain{}, model.Configuration{}, err
 	}
 	return f.defineLoaded(callerID, loaded, people, true)
 }
@@ -976,6 +1006,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		MutatingTools: loaded.MutatingTools, ReadOnlyTools: loaded.ReadOnlyTools, ToolTimeoutSeconds: loaded.ToolTimeoutSeconds, DomainDir: loaded.Dir,
 		ExecutionMode: loaded.ExecutionMode, TeamMode: loaded.TeamMode, Specialists: loaded.Specialists, SpecialistPolicy: loaded.SpecialistPolicy,
 		DecisionMemory: loaded.DecisionMemory, Triggers: loaded.Triggers,
+		DownstreamDomains: loaded.DownstreamDomains, PipelineLinks: loaded.PipelineLinks,
 	})
 	if err != nil {
 		return d, cfg, err
