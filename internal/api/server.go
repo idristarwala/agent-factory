@@ -54,6 +54,24 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("POST /api/auth/logout", s.logout)
 	mux.HandleFunc("GET /api/auth/me", s.me)
+	mux.HandleFunc("GET /api/auth/oidc/login", s.oidcLogin)
+	mux.HandleFunc("GET /api/auth/oidc/callback", s.oidcCallback)
+	mux.HandleFunc("GET /api/actors", s.actors)
+	mux.HandleFunc("POST /api/actors", s.actors)
+	mux.HandleFunc("/api/actors/", s.actorByID)
+	mux.HandleFunc("GET /api/tokens", s.tokens)
+	mux.HandleFunc("POST /api/tokens", s.tokens)
+	mux.HandleFunc("/api/tokens/", s.tokenByID)
+	mux.HandleFunc("GET /api/sessions", s.sessions)
+	mux.HandleFunc("/api/sessions/", s.sessionByID)
+	mux.HandleFunc("GET /api/standing-permissions", s.standingPermissions)
+	mux.HandleFunc("POST /api/standing-permissions", s.standingPermissions)
+	mux.HandleFunc("/api/standing-permissions/", s.standingPermissionByID)
+	mux.HandleFunc("GET /api/review/queue", s.reviewQueue)
+	mux.HandleFunc("GET /api/review/calibration", s.calibration)
+	mux.HandleFunc("POST /api/review/tick", s.reviewTick)
+	mux.HandleFunc("GET /api/overrides", s.overrides)
+	mux.HandleFunc("/api/overrides/", s.overrideByID)
 	mux.HandleFunc("GET /api/status", s.status)
 	mux.HandleFunc("GET /api/cases", s.cases)
 	mux.HandleFunc("POST /api/cases", s.admit)
@@ -205,12 +223,12 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		person, sessionID, err := s.authenticate(r)
+		person, sessionID, named, err := s.authenticateFull(r)
 		if err != nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthenticated"})
 			return
 		}
-		ctx := context.WithValue(r.Context(), principalKey, principal{Person: person, SessionID: sessionID})
+		ctx := context.WithValue(r.Context(), principalKey, principal{Person: person, SessionID: sessionID, TokenID: named.ID, Token: named})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -218,17 +236,25 @@ func (s *Server) protect(next http.Handler) http.Handler {
 type principal struct {
 	Person    model.Person
 	SessionID string
+	TokenID   string
+	Token     model.APIToken
 }
 
 func (s *Server) authenticate(r *http.Request) (model.Person, string, error) {
+	person, session, _, err := s.authenticateFull(r)
+	return person, session, err
+}
+
+func (s *Server) authenticateFull(r *http.Request) (model.Person, string, model.APIToken, error) {
 	if token := auth.BearerToken(r.Header.Get("Authorization")); token != "" {
-		person, err := s.Factory.AuthenticateToken(token)
-		return person, "", err
+		person, named, err := s.Factory.AuthenticateBearer(token)
+		return person, "", named, err
 	}
 	if c, err := r.Cookie(auth.CookieName); err == nil && c.Value != "" {
-		return s.Factory.AuthenticateSession(c.Value)
+		person, sessionID, err := s.Factory.AuthenticateSession(c.Value)
+		return person, sessionID, model.APIToken{}, err
 	}
-	return model.Person{}, "", errs.Refuse("unauthenticated")
+	return model.Person{}, "", model.APIToken{}, errs.Refuse("unauthenticated")
 }
 
 func actor(r *http.Request) model.Person {
@@ -242,7 +268,7 @@ func sessionID(r *http.Request) string {
 }
 
 func publicPath(path string) bool {
-	return path == "/healthz" || path == "/api/auth/login" || webhookPath(path)
+	return path == "/healthz" || path == "/api/auth/login" || path == "/api/auth/oidc/login" || path == "/api/auth/oidc/callback" || webhookPath(path)
 }
 
 func isStateChanging(method string) bool {
@@ -405,6 +431,38 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 		}
 		steps, err := s.Factory.CaseTrajectory(id)
 		writeResult(w, steps, err)
+		return
+	}
+	if strings.HasSuffix(path, "/claim/renew") {
+		id := strings.TrimSuffix(path, "/claim/renew")
+		id = strings.Trim(id, "/")
+		if r.Method != http.MethodPost {
+			writeMethod(w, "POST /api/cases/{id}/claim/renew")
+			return
+		}
+		claim, err := s.Factory.RenewClaim(id, actor(r).ID, sessionOrToken(r))
+		writeResult(w, claim, err)
+		return
+	}
+	if strings.HasSuffix(path, "/claim/release") {
+		id := strings.TrimSuffix(path, "/claim/release")
+		id = strings.Trim(id, "/")
+		if r.Method != http.MethodPost {
+			writeMethod(w, "POST /api/cases/{id}/claim/release")
+			return
+		}
+		writeResult(w, map[string]any{"ok": true}, s.Factory.ReleaseClaim(id, actor(r).ID))
+		return
+	}
+	if strings.HasSuffix(path, "/claim") {
+		id := strings.TrimSuffix(path, "/claim")
+		id = strings.Trim(id, "/")
+		if r.Method != http.MethodPost {
+			writeMethod(w, "POST /api/cases/{id}/claim")
+			return
+		}
+		claim, err := s.Factory.ClaimCase(id, actor(r).ID, sessionOrToken(r))
+		writeResult(w, claim, err)
 		return
 	}
 	if strings.HasSuffix(path, "/turns") {
@@ -731,6 +789,15 @@ func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path 
 			writeErr(w, err)
 			return
 		}
+		if in.Force && s.Factory.DomainNeedsForceQuorum(in.DomainID) {
+			ovr, oerr := s.Factory.RequestForceOverride("promote_specialists", in.DomainID, in.DomainID, actor(r).ID, sessionOrToken(r), in.OverrideReason, nil)
+			if oerr != nil {
+				writeErr(w, oerr)
+				return
+			}
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "force override needs a second distinct actor", "override": ovr})
+			return
+		}
 		d, err := s.Factory.PromoteSpecialists(in.DomainID, actor(r).ID, in.OverrideReason, in.Force)
 		writeResult(w, d, err)
 	case "disable":
@@ -844,6 +911,10 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if err := s.requireScope(r, "decide"); err != nil {
+		writeErr(w, err)
+		return
+	}
 	dec, err := s.Factory.DecidePinned(in.ProposalID, actor(r).ID, in.Verdict, in.Comment, "", in.FieldDecisions, in.Pin, in.PinReason)
 	writeResult(w, dec, err)
 }
@@ -883,7 +954,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	if hours == 0 {
 		hours = 1
 	}
-	authz, err := s.Factory.Authorize(in.PreviewID, actor(r).ID, hours, in.StandingPermissionID, "")
+	if err := s.requireScope(r, "act"); err != nil {
+		writeErr(w, err)
+		return
+	}
+	authz, err := s.Factory.AuthorizeSession(in.PreviewID, actor(r).ID, hours, in.StandingPermissionID, "", sessionOrToken(r))
 	writeResult(w, authz, err)
 }
 
@@ -898,7 +973,7 @@ func (s *Server) authorizationByID(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "POST required"})
 		return
 	}
-	authz, err := s.Factory.Cosign(id, actor(r).ID)
+	authz, err := s.Factory.CosignSession(id, actor(r).ID, sessionOrToken(r))
 	writeResult(w, authz, err)
 }
 
@@ -1050,6 +1125,24 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
+	}
+	if in.Force {
+		lesson := s.Factory.Explain(in.LessonID)
+		domainID := ""
+		if raw, ok := lesson["lesson"].(model.Lesson); ok {
+			domainID = raw.DomainID
+		} else if m, ok := lesson["lesson"].(map[string]any); ok {
+			domainID, _ = m["domain_id"].(string)
+		}
+		if domainID != "" && s.Factory.DomainNeedsForceQuorum(domainID) {
+			ovr, oerr := s.Factory.RequestForceOverride("activate_lesson", in.LessonID, domainID, actor(r).ID, sessionOrToken(r), in.OverrideReason, map[string]any{"consented_case_ids": in.Consent})
+			if oerr != nil {
+				writeErr(w, oerr)
+				return
+			}
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "force override needs a second distinct actor", "override": ovr})
+			return
+		}
 	}
 	cfg, err := s.Factory.ActivateLessonForceReason(in.LessonID, actor(r).ID, in.Consent, in.Force, in.OverrideReason)
 	writeResult(w, cfg, err)
