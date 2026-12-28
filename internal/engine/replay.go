@@ -5,6 +5,7 @@ import (
 
 	stdctx "context"
 
+	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -73,7 +74,9 @@ func (f *Factory) replayHeldOut(lesson model.Lesson, opts AssessOptions) (map[st
 			"ground_truth": truth, "baseline_answers": baseAnswers, "candidate_answers": candAnswers,
 			"baseline_scores": baseRuns, "candidate_scores": candRuns,
 		}
+		f.mu.Lock()
 		f.AssessUse[c.ID]++
+		f.mu.Unlock()
 	}
 	return baseline, candidate, replay, nil
 }
@@ -98,6 +101,7 @@ func (f *Factory) replayAnswer(c model.Case, d model.Domain, cfg model.Configura
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 	}
 	resp, err := f.complete(d, req, facts, lessons)
+	_ = f.settleModelCall(d, "worker", "", 0, resp.Usage, err != nil || resp.Failed)
 	if err != nil {
 		return nil, err
 	}
@@ -210,6 +214,14 @@ func (f *Factory) recordJudge(lesson model.Lesson, result map[string]any, cases 
 		}
 	}
 	f.event("model_call", body)
+	total := resp.Usage.TotalTokens
+	if total == 0 {
+		total = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
+	}
+	_ = f.Store.RecordUsage(ids.New("use"), lesson.DomainID, "judge", resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, total, 0, f.Clock.NowISO())
+	if d, derr := f.getDomain(lesson.DomainID); derr == nil {
+		_ = f.settleModelCall(d, "judge", "", d.UnitCosts["propose"], resp.Usage, err != nil)
+	}
 	result["judge_provider"] = judge.Name()
 	result["judge_model"] = providers.ModelOf(judge)
 	if err == nil && resp.Parsed != nil {

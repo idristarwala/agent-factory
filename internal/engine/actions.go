@@ -23,7 +23,7 @@ func (f *Factory) Preview(caseID, targetName string, content, reliedOn map[strin
 	if _, err := f.requireMatchingAcceptedDecision(c, d, content); err != nil {
 		return model.Action{}, model.Preview{}, err
 	}
-	tgt := f.Targets[targetName]
+	tgt := f.targetFor(targetName)
 	if tgt == nil {
 		return model.Action{}, model.Preview{}, f.refuse("Preview", "unknown target "+targetName)
 	}
@@ -104,7 +104,7 @@ func (f *Factory) Authorize(previewID, actorID string, hours float64, standingID
 		if err != nil {
 			return model.Authorization{}, err
 		}
-		if err := f.assertPermission(perm, d, c, "act", 0); err != nil {
+		if err := f.assertPermission(perm, d, c, "act", actionAmount(action.Content)); err != nil {
 			return model.Authorization{}, f.refuse("Authorize", err.Error())
 		}
 		action.StandingPermissionID = standingID
@@ -178,7 +178,7 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	if hash != auth.ContentHash {
 		return model.Receipt{}, f.refuse("Execute", "content differs from what was authorized")
 	}
-	tgt := f.Targets[action.Target]
+	tgt := f.targetFor(action.Target)
 	current := map[string]any{}
 	if tgt != nil {
 		if state, err := tgt.ReadState(); err == nil {
@@ -206,12 +206,8 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 		}
 		_ = fresh
 		if action.StandingPermissionID != "" {
-			perm, err := f.getPermission(action.StandingPermissionID)
-			if err != nil {
+			if _, err := f.Store.ConsumeStanding(tx, action.StandingPermissionID, actionAmount(send), f.Clock.NowISO()); err != nil {
 				return err
-			}
-			if perm.Withdrawn || !perm.Active {
-				return errs.Refuse("standing permission was withdrawn")
 			}
 		}
 		action.State = model.ActionSent
@@ -333,7 +329,10 @@ func (f *Factory) Settle(actionID string, personOutcome *model.ReceiptOutcome) (
 	if action.State != model.ActionUnknown {
 		return model.Receipt{}, f.refuse("Settle", "only an unknown receipt is settled")
 	}
-	tgt := f.Targets[action.Target]
+	tgt := f.targetFor(action.Target)
+	if tgt == nil {
+		return model.Receipt{}, f.refuse("Settle", "unknown target")
+	}
 	if tgt.Capabilities().RemembersKey && tgt.Remembers(action.Key) {
 		result := tgt.Send(action.Key, action.Content, action.ReliedOn)
 		if result.Applied != nil && *result.Applied {
@@ -368,21 +367,19 @@ func (f *Factory) Settle(actionID string, personOutcome *model.ReceiptOutcome) (
 }
 
 func (f *Factory) latestReceipt(actionID string) (model.Receipt, error) {
-	all, err := f.Store.All("receipt")
+	all, err := f.Store.Find("receipt", "action_id", actionID)
 	if err != nil {
 		return model.Receipt{}, err
 	}
 	var last model.Receipt
 	found := false
 	for _, raw := range all {
-		if raw["action_id"] == actionID {
-			decoded, err := decode[model.Receipt](raw)
-			if err != nil {
-				return model.Receipt{}, err
-			}
-			last = decoded
-			found = true
+		decoded, err := decode[model.Receipt](raw)
+		if err != nil {
+			return model.Receipt{}, err
 		}
+		last = decoded
+		found = true
 	}
 	if !found {
 		return last, errs.Refuse("no receipt")

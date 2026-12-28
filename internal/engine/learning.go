@@ -305,6 +305,30 @@ func (f *Factory) interpretReadings(fb model.Feedback, context map[string]any) [
 			}
 		}
 		f.event("model_call", body)
+		domainID, _ := context["domain_id"].(string)
+		if domainID == "" && fb.CaseID != "" {
+			if c, cerr := f.getCase(fb.CaseID); cerr == nil {
+				domainID = c.DomainID
+			}
+		}
+		if domainID != "" {
+			total := resp.Usage.TotalTokens
+			if total == 0 {
+				total = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
+			}
+			_ = f.Store.RecordUsage(ids.New("use"), domainID, "steward", resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, total, 0, f.Clock.NowISO())
+		}
+		if domainID, _ := context["domain_id"].(string); domainID != "" {
+			if d, derr := f.getDomain(domainID); derr == nil {
+				_ = f.settleModelCall(d, "steward", "", d.UnitCosts["propose"], resp.Usage, err != nil)
+			}
+		} else if fb.CaseID != "" {
+			if c, cerr := f.getCase(fb.CaseID); cerr == nil {
+				if d, derr := f.getDomain(c.DomainID); derr == nil {
+					_ = f.settleModelCall(d, "steward", "", d.UnitCosts["propose"], resp.Usage, err != nil)
+				}
+			}
+		}
 		if err == nil && resp.Parsed != nil {
 			if readings := learning.ReadingsFromModel(resp.Parsed, fb.OriginalWords, context); len(readings) > 0 {
 				return readings
@@ -492,9 +516,13 @@ func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, 
 	ids := keys(replayedBase)
 	family := lesson.FamilyID
 	if family == "" && origin != "" {
+		f.mu.RLock()
 		family = f.Families[origin]
+		f.mu.RUnlock()
 	}
+	f.mu.RLock()
 	kept := learning.ExcludeOrigin(ids, origin, f.Families, family, f.FinalIDs)
+	f.mu.RUnlock()
 	d, err := f.getDomain(lesson.DomainID)
 	if err != nil {
 		return nil, err

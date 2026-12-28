@@ -82,5 +82,38 @@ func schemaSQL(d Dialect) []string {
 			expires_at TEXT NOT NULL,
 			created_at TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS model_usage (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			role TEXT NOT NULL,
+			prompt_tokens INTEGER NOT NULL,
+			completion_tokens INTEGER NOT NULL,
+			reasoning_tokens INTEGER NOT NULL,
+			total_tokens INTEGER NOT NULL,
+			cost DOUBLE PRECISION NOT NULL,
+			created_at TEXT NOT NULL
+		)`,
+	}
+}
+
+func indexSQL(d Dialect) []string {
+	jsonText := func(field string) string {
+		if d == Postgres {
+			return `((body::jsonb)->>'` + field + `')`
+		}
+		return `json_extract(body, '$.` + field + `')`
+	}
+	return []string{
+		`CREATE INDEX IF NOT EXISTS idx_records_kind_id ON records (kind, id)`,
+		`CREATE INDEX IF NOT EXISTS idx_records_kind_proposal ON records (kind, ` + jsonText("proposal_id") + `)`,
+		`CREATE INDEX IF NOT EXISTS idx_records_kind_case ON records (kind, ` + jsonText("case_id") + `)`,
+		`CREATE INDEX IF NOT EXISTS idx_records_kind_domain ON records (kind, ` + jsonText("domain_id") + `)`,
+		`CREATE INDEX IF NOT EXISTS idx_records_kind_action ON records (kind, ` + jsonText("action_id") + `)`,
+		`CREATE INDEX IF NOT EXISTS idx_records_kind_state ON records (kind, ` + jsonText("state") + `)`,
+		`CREATE INDEX IF NOT EXISTS idx_events_kind ON events (kind, seq)`,
+		`CREATE INDEX IF NOT EXISTS idx_work_queue_claim ON work_queue (status, next_attempt_at, lease_until, created_at, id)`,
+		`CREATE INDEX IF NOT EXISTS idx_work_queue_case ON work_queue (case_id, status)`,
+		`CREATE INDEX IF NOT EXISTS idx_model_usage_domain ON model_usage (domain_id, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_reservations_domain ON reservations (domain_id, status)`,
 	}
 }

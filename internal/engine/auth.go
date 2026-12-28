@@ -177,10 +177,12 @@ func (f *Factory) ownerCount() int {
 func (f *Factory) allPeople() []model.Person {
 	seen := map[string]bool{}
 	var out []model.Person
+	f.mu.RLock()
 	for id, p := range f.People {
 		seen[id] = true
 		out = append(out, p)
 	}
+	f.mu.RUnlock()
 	rows, _ := f.Store.All("person")
 	for _, raw := range rows {
 		p, err := decode[model.Person](raw)
@@ -189,7 +191,9 @@ func (f *Factory) allPeople() []model.Person {
 		}
 		seen[p.ID] = true
 		out = append(out, p)
+		f.mu.Lock()
 		f.People[p.ID] = p
+		f.mu.Unlock()
 	}
 	return out
 }

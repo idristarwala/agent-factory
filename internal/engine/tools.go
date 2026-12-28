@@ -11,6 +11,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/errs"
+	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -73,7 +74,7 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 	}
 	f.mcpMu.Unlock()
 
-	loaded := f.Domains[d.ID]
+	loaded := f.loadedDomain(d.ID)
 	if loaded.ID == "" {
 		loaded = LoadedDomain{
 			ID: d.ID, MCP: nil, Dir: d.DomainDir, MaxToolSteps: d.MaxToolSteps, MaxTurns: d.MaxTurns,
@@ -156,7 +157,7 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 }
 
 func (f *Factory) domainTools(d model.Domain) ([]registeredTool, error) {
-	if len(d.MCP) == 0 && len(f.Domains[d.ID].MCP) == 0 {
+	if len(d.MCP) == 0 && len(f.loadedDomain(d.ID).MCP) == 0 {
 		return nil, nil
 	}
 	sess, err := f.ensureMCP(d)
@@ -210,6 +211,7 @@ func (f *Factory) RunTurn(caseID, message string) (TurnResult, error) {
 		c, _ = f.getCase(caseID)
 	}
 	loop, err := f.runToolLoop(c, d, message, false)
+	f.chargeTurnUsage(d, loop.Usage)
 	if err != nil {
 		return TurnResult{}, err
 	}
@@ -271,7 +273,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 		messages = append(messages, model.ChatMessage{Role: "user", Content: proposalUserPrompt(d, snapshotDoc, lessons)})
 	}
 
-	maxSteps := maxToolSteps(d, f.Domains[d.ID])
+	maxSteps := maxToolSteps(d, f.loadedDomain(d.ID))
 	turnIndex := c.TurnCount + 1
 	var traces []model.ToolTrace
 	var usage model.TokenUsage
@@ -287,7 +289,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 			Tools: toolDefs(tools), Messages: toProviderMessages(messages),
 		}
-		resp, err := f.completeTurn(req)
+		resp, err := f.completeTurn(d, req)
 		usage = addProviderUsage(usage, resp.Usage)
 		if err != nil {
 			_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
@@ -335,7 +337,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 	return loopOutcome{Reply: reply, Parsed: parsed, Traces: traces, Usage: usage, Stopped: stopped}, nil
 }
 
-func (f *Factory) completeTurn(req providers.Request) (providers.Response, error) {
+func (f *Factory) completeTurn(d model.Domain, req providers.Request) (providers.Response, error) {
 	worker := f.ProviderFor("worker")
 	resp, err := worker.Complete(context.Background(), req)
 	body := map[string]any{"role": "worker", "provider": worker.Name(), "model": providers.ModelOf(worker), "purpose": "turn"}
@@ -345,7 +347,19 @@ func (f *Factory) completeTurn(req providers.Request) (providers.Response, error
 		}
 	}
 	f.event("model_call", body)
+	total := resp.Usage.TotalTokens
+	if total == 0 {
+		total = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
+	}
+	_ = f.Store.RecordUsage(ids.New("use"), d.ID, "worker", resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, total, usageCost(d, resp.Usage, 0), f.Clock.NowISO())
 	return resp, err
+}
+
+func (f *Factory) chargeTurnUsage(d model.Domain, usage model.TokenUsage) {
+	_ = f.settleModelCall(d, "worker", "", d.UnitCosts["propose"], providers.Usage{
+		PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens,
+		ReasoningTokens: usage.ReasoningTokens, TotalTokens: usage.TotalTokens,
+	}, false)
 }
 
 func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []registeredTool, call providers.ToolCall, turn int, lessons []model.Lesson) model.ToolTrace {
@@ -366,7 +380,7 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 		f.event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "reason": err.Error()})
 		return trace
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, f.Domains[d.ID]))
+	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, f.loadedDomain(d.ID)))
 	defer cancel()
 	raw, err := tool.Client.CallTool(ctx, tool.Name, args)
 	trace.DurationMS = time.Since(started).Milliseconds()
@@ -384,7 +398,7 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 }
 
 func (f *Factory) guardTool(c model.Case, d model.Domain, tool registeredTool, args map[string]any, lessons []model.Lesson) error {
-	loaded := f.Domains[d.ID]
+	loaded := f.loadedDomain(d.ID)
 	mutating := isMutatingTool(tool, d, loaded)
 	if mutating {
 		return fmt.Errorf("tool %s is not marked read_only and cannot run while preparing an answer", tool.Name)

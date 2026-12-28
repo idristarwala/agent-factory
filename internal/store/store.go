@@ -62,6 +62,17 @@ func Open(dsn string) (*Store, error) {
 	return s, nil
 }
 
+func (s *Store) migrate() error {
+	stmts := append(schemaSQL(s.dialect), indexSQL(s.dialect)...)
+	for _, stmt := range stmts {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate: %w\n%s", err, stmt)
+		}
+	}
+	_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "2")
+	return err
+}
+
 func parseDSN(dsn string) (Dialect, string, string, error) {
 	trimmed := strings.TrimSpace(dsn)
 	if trimmed == "" {
@@ -96,17 +107,6 @@ func (s *Store) q(query string) string {
 		b.WriteByte(query[i])
 	}
 	return b.String()
-}
-
-func (s *Store) migrate() error {
-	stmts := schemaSQL(s.dialect)
-	for _, stmt := range stmts {
-		if _, err := s.db.Exec(stmt); err != nil {
-			return fmt.Errorf("migrate: %w\n%s", err, stmt)
-		}
-	}
-	_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "1")
-	return err
 }
 
 func (s *Store) Put(kind, id string, body any) error {
@@ -181,6 +181,79 @@ func (s *Store) All(kind string) ([]map[string]any, error) {
 		return nil, err
 	}
 	defer rows.Close()
+	return scanBodies(rows)
+}
+
+func (s *Store) Count(kind string) (int, error) {
+	var n int
+	err := s.db.QueryRow(s.q(`SELECT COUNT(*) FROM records WHERE kind = ?`), kind).Scan(&n)
+	return n, err
+}
+
+func (s *Store) List(kind string, limit, offset int) ([]map[string]any, error) {
+	if limit <= 0 {
+		return s.All(kind)
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := s.db.Query(s.q(`SELECT body FROM records WHERE kind = ? ORDER BY id LIMIT ? OFFSET ?`), kind, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanBodies(rows)
+}
+
+func (s *Store) ListAfter(kind, cursor string, limit int) ([]map[string]any, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.db.Query(s.q(`SELECT body FROM records WHERE kind = ? AND id > ? ORDER BY id LIMIT ?`), kind, cursor, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanBodies(rows)
+}
+
+func (s *Store) Find(kind, field, value string) ([]map[string]any, error) {
+	if !safeJSONField(field) {
+		return nil, fmt.Errorf("invalid field %q", field)
+	}
+	query := `SELECT body FROM records WHERE kind = ? AND json_extract(body, '$.` + field + `') = ? ORDER BY id`
+	args := []any{kind, value}
+	if s.dialect == Postgres {
+		query = `SELECT body FROM records WHERE kind = ? AND ((body::jsonb)->>?) = ? ORDER BY id`
+		args = []any{kind, field, value}
+	}
+	rows, err := s.db.Query(s.q(query), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanBodies(rows)
+}
+
+func (s *Store) FindTx(tx *sql.Tx, kind, field, value string) ([]map[string]any, error) {
+	if !safeJSONField(field) {
+		return nil, fmt.Errorf("invalid field %q", field)
+	}
+	query := `SELECT body FROM records WHERE kind = ? AND json_extract(body, '$.` + field + `') = ? ORDER BY id`
+	args := []any{kind, value}
+	if s.dialect == Postgres {
+		query = `SELECT body FROM records WHERE kind = ? AND ((body::jsonb)->>?) = ? ORDER BY id`
+		args = []any{kind, field, value}
+	}
+	rows, err := tx.Query(s.q(query), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanBodies(rows)
+}
+
+func scanBodies(rows *sql.Rows) ([]map[string]any, error) {
 	var out []map[string]any
 	for rows.Next() {
 		var body string
@@ -194,6 +267,19 @@ func (s *Store) All(kind string) ([]map[string]any, error) {
 		out = append(out, rec)
 	}
 	return out, rows.Err()
+}
+
+func safeJSONField(field string) bool {
+	if field == "" {
+		return false
+	}
+	for i := 0; i < len(field); i++ {
+		c := field[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Store) AppendEvent(at, kind string, body map[string]any) error {

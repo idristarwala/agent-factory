@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -278,8 +280,7 @@ func (s *Server) cases(w http.ResponseWriter, r *http.Request) {
 		s.admit(w, r)
 		return
 	}
-	rows, _ := s.Factory.Store.All("case")
-	writeJSON(w, 200, rows)
+	s.writeList(w, r, "case", nil)
 }
 
 func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
@@ -325,22 +326,20 @@ func (s *Server) proposals(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.Factory.Explain(id))
 		return
 	}
-	rows, _ := s.Factory.Store.All("proposal")
-	writeJSON(w, 200, rows)
+	s.writeList(w, r, "proposal", nil)
 }
 
-func (s *Server) lessons(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) lessons(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.Factory.LessonViews()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, 200, rows)
+	s.writePaged(w, r, rows)
 }
 
-func (s *Server) actions(w http.ResponseWriter, _ *http.Request) {
-	rows, _ := s.Factory.Store.All("action")
-	writeJSON(w, 200, rows)
+func (s *Server) actions(w http.ResponseWriter, r *http.Request) {
+	s.writeList(w, r, "action", nil)
 }
 
 func (s *Server) explain(w http.ResponseWriter, r *http.Request) {
@@ -766,9 +765,70 @@ func (s *Server) previewActivation(w http.ResponseWriter, r *http.Request) {
 	writeResult(w, result, err)
 }
 
-func (s *Server) conflicts(w http.ResponseWriter, _ *http.Request) {
-	rows, _ := s.Factory.Store.All("conflict")
-	writeJSON(w, 200, rows)
+func (s *Server) conflicts(w http.ResponseWriter, r *http.Request) {
+	s.writeList(w, r, "conflict", nil)
+}
+
+func (s *Server) writeList(w http.ResponseWriter, r *http.Request, kind string, rows []map[string]any) {
+	if rows == nil {
+		var err error
+		rows, err = s.Factory.Store.All(kind)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	s.writePaged(w, r, rows)
+}
+
+func (s *Server) writePaged(w http.ResponseWriter, r *http.Request, rows []map[string]any) {
+	q := r.URL.Query()
+	limitRaw, offsetRaw, cursor := q.Get("limit"), q.Get("offset"), q.Get("cursor")
+	if limitRaw == "" && offsetRaw == "" && cursor == "" {
+		writeJSON(w, 200, rows)
+		return
+	}
+	limit := 50
+	if limitRaw != "" {
+		if n, err := strconv.Atoi(limitRaw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	offset := 0
+	if offsetRaw != "" {
+		if n, err := strconv.Atoi(offsetRaw); err == nil && n > 0 {
+			offset = n
+		}
+	}
+	start := offset
+	if cursor != "" {
+		start = 0
+		for i, row := range rows {
+			if fmt.Sprint(row["id"]) > cursor {
+				start = i
+				break
+			}
+			start = len(rows)
+		}
+	}
+	if start > len(rows) {
+		start = len(rows)
+	}
+	end := start + limit
+	if end > len(rows) {
+		end = len(rows)
+	}
+	page := rows[start:end]
+	next := ""
+	if end < len(rows) && len(page) > 0 {
+		next = fmt.Sprint(page[len(page)-1]["id"])
+	}
+	writeJSON(w, 200, map[string]any{
+		"items": page, "next_cursor": next, "limit": limit, "offset": start, "total": len(rows),
+	})
 }
 
 func spa(ui fs.FS) http.Handler {

@@ -71,6 +71,7 @@ npm ci && npm run typecheck && npm run build
 - `POST /api/domains/load` loads a folder path or an inline domain definition. Reloading a domain preserves active lessons in the new configuration so displayed lesson state matches runtime use. The HTTP API refuses any stdio MCP `command`; only the local operator may start stdio tool servers.
 - During Propose and multi-turn tool loops, workers may call only tools the operator marked `read_only: true`. Unmarked tools are mutating and blocked.
 - `POST /api/admit` and `POST /api/cases` open a case. Both accept inline `evidence` or `observations` so the snapshot is stored before any worker can claim the case. Optional `input` and `metadata` objects are stored on the case for scoped lesson matching. `auto_advance: false` skips the background queue.
+- `GET /api/cases`, `/api/proposals`, `/api/lessons`, `/api/actions`, and `/api/conflicts` return the full list by default. Pass `limit`, `offset`, or `cursor` to receive `{items, next_cursor, limit, offset, total}`.
 - `GET /api/cases/{id}` returns the case record, including conversation `messages`, `turns`, and `tool_traces` when a tool loop has run.
 - `POST /api/cases/{id}/turns` accepts `{"message":"..."}` or `{"content":"..."}`, appends the user turn, runs the MCP tool loop with active lessons and policies, and returns the assistant reply, tool calls, cumulative token usage, and case status.
 - `POST /api/observe` accepts registered source names or inline evidence. Status is `present`, `absent`, `unknown`, or `failed`.
@@ -81,7 +82,7 @@ npm ci && npm run typecheck && npm run build
 - Outside actions: `/api/preview`, `/api/authorize`, `/api/execute`, `/api/settle`. Preview, authorization, and execution require a current accepted decision whose answer matches the proposed action.
 - Explain: `GET /api/explain/{id}` reads the record.
 - `GET /api/status` and `GET /api/metrics` include token usage totals.
-- `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` disables the background pool.
+- `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` disables the background pool. Workers renew a 30-second lease with heartbeats while a job is running. Transient model failures retry with backoff and re-enqueue; after the domain attempt limit the case waits for a person. Reopened cases are enqueued again.
 
 Lesson states in code: `captured`, `understood`, `under_assessment`, `on_trial`, `held`, `active`, `paused`, `closed`. Withdrawal sets `closed`.
 
