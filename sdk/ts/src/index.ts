@@ -52,7 +52,7 @@ export class AgentFactoryClient {
   }
 
   getCase(id: string): Promise<Json> {
-    return this.request("GET", `/api/v1/cases/${id}`);
+    return this.request("GET", `/api/v1/cases/${encodeURIComponent(id)}`);
   }
 
   listCases(): Promise<unknown> {

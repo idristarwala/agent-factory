@@ -441,6 +441,7 @@ func (f *Factory) ClassifyLesson(lessonID, actorID string, kind model.LessonKind
 		if err := f.save("lesson", lesson.ID, lesson); err != nil {
 			return lesson, err
 		}
+		settlement["id"] = lesson.ID
 		if err := f.save("conflict", lesson.ID, settlement); err != nil {
 			return lesson, err
 		}
@@ -1220,6 +1221,9 @@ func (f *Factory) SettleConflict(conflictID, actorID, winner, reason string) (ma
 	if raw == nil {
 		return nil, f.refuse("conflict", "unknown conflict")
 	}
+	if err := f.requireDecideAuthority(actorID, "conflict"); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(winner) == "" {
 		return nil, f.refuse("conflict", "a winning lesson is required")
 	}
@@ -1231,6 +1235,7 @@ func (f *Factory) SettleConflict(conflictID, actorID, winner, reason string) (ma
 	raw["settled_by"] = actorID
 	raw["settle_reason"] = reason
 	raw["status"] = "settled"
+	raw["id"] = conflictID
 	if err := f.save("conflict", conflictID, raw); err != nil {
 		return nil, err
 	}

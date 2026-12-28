@@ -179,21 +179,30 @@ func TestOIDCLoginWithMockDiscoveryAndJWKS(t *testing.T) {
 	if state == "" || nonce == "" {
 		t.Fatalf("redirect=%s", loc)
 	}
-	cb, err := http.Get(srv.URL + "/api/auth/oidc/callback?code=abc&state=" + url.QueryEscape(state))
+	var stateCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "agent_factory_oidc_state" && c.Value != "" {
+			stateCookie = c
+		}
+	}
+	if stateCookie == nil {
+		t.Fatal("missing OIDC state cookie")
+	}
+	cbReq, err := http.NewRequest(http.MethodGet, srv.URL+"/api/auth/oidc/callback?code=abc&state="+url.QueryEscape(state), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cbReq.AddCookie(stateCookie)
+	cb, err := client.Do(cbReq)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cb.Body.Close()
-	if cb.StatusCode != 200 {
+	if cb.StatusCode != http.StatusFound {
 		t.Fatalf("callback status=%d", cb.StatusCode)
 	}
-	var body map[string]any
-	_ = json.NewDecoder(cb.Body).Decode(&body)
-	if body["id"] != "oidc-sso-1" {
-		t.Fatalf("principal=%#v", body)
-	}
-	if !strings.Contains(fmtAuthorities(body["authorities"]), "expert") {
-		t.Fatalf("authorities=%#v", body["authorities"])
+	if loc := cb.Header.Get("Location"); loc != "/" {
+		t.Fatalf("callback redirect=%s", loc)
 	}
 	found := false
 	for _, c := range cb.Cookies() {
@@ -203,6 +212,26 @@ func TestOIDCLoginWithMockDiscoveryAndJWKS(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("missing session cookie")
+	}
+	meReq, err := http.NewRequest(http.MethodGet, srv.URL+"/api/auth/me", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cb.Cookies() {
+		meReq.AddCookie(c)
+	}
+	meResp, err := http.DefaultClient.Do(meReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer meResp.Body.Close()
+	var body map[string]any
+	_ = json.NewDecoder(meResp.Body).Decode(&body)
+	if body["id"] != "oidc-sso-1" {
+		t.Fatalf("principal=%#v", body)
+	}
+	if !strings.Contains(fmtAuthorities(body["authorities"]), "expert") {
+		t.Fatalf("authorities=%#v", body["authorities"])
 	}
 }
 

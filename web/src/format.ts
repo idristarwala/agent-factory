@@ -126,6 +126,8 @@ export function actionStateLabel(state: unknown): string {
   switch (String(state ?? "")) {
     case "proposed":
       return "Previewed";
+    case "pending_second_approval":
+      return "Waiting for a second person";
     case "authorized":
       return "Approved, not yet sent";
     case "void":

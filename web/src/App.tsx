@@ -356,14 +356,15 @@ export function App() {
         void decide(visibleRows[selectedIndex], "reject");
       } else if (event.key === "e") {
         event.preventDefault();
-        const field = document.querySelector<HTMLInputElement>('input[aria-label="Corrected answer"], input[name="corrected"]');
+        const selected = document.querySelector<HTMLElement>('.queue-item[aria-current="true"]');
+        const field = selected?.querySelector<HTMLInputElement>('input[aria-label="Corrected answer"], input[name="corrected"]')
+          ?? document.querySelector<HTMLInputElement>('input[aria-label="Corrected answer"], input[name="corrected"]');
         field?.focus();
-        document.getElementById("correct-answer")?.focus();
-        const labeled = Array.from(document.querySelectorAll("label")).find((item) => item.textContent?.includes("Corrected answer"));
-        labeled?.querySelector("input")?.focus();
       } else if (event.key === "p") {
         event.preventDefault();
         setPinOnDecide(true);
+        const selected = document.querySelector<HTMLElement>('.queue-item[aria-current="true"]');
+        selected?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.focus();
       }
     }
     window.addEventListener("keydown", onKey);
@@ -916,8 +917,9 @@ export function App() {
                     const id = String(row.id ?? "");
                     navigateTo(casePath(id));
                     const detail = (await getJSON(`/api/cases/${id}`)) as Row;
-                    const evidence = asRows(await getJSON(`/api/explain/${String(row.proposal_id ?? id)}`));
-                    setCaseDetail({ ...detail, evidence: (detail.evidence as unknown) ?? evidence });
+                    const explain = (await getJSON(`/api/explain/${String(row.proposal_id ?? id)}`)) as { evidence?: Row[] };
+                    const evidence = Array.isArray(detail.evidence) ? (detail.evidence as Row[]) : (explain.evidence ?? []);
+                    setCaseDetail({ ...detail, evidence });
                     if (!caseLineage[id]) {
                       const lineage = (await getJSON(`/api/cases/${id}/lineage`)) as LineageView;
                       setCaseLineage((current) => ({ ...current, [id]: lineage }));
@@ -937,6 +939,15 @@ export function App() {
               />
             </article>
           ))}
+          {caseDetail && String(caseDetail.condition ?? "") !== "waiting_for_person" && (
+            <PreviewActionForm
+              caseId={String(caseDetail.id ?? "")}
+              onDone={(notice) => {
+                setNotice(notice);
+              }}
+              onError={setError}
+            />
+          )}
           {caseDetail && (
             <CaseDetail
               detail={caseDetail}
@@ -956,8 +967,29 @@ export function App() {
                 void (async () => {
                   setError("");
                   try {
-                    await postJSON(`/api/cases/${String(caseDetail.id)}/turns`, { message });
-                    setCaseDetail((await getJSON(`/api/cases/${String(caseDetail.id)}`)) as Row);
+                    const caseId = String(caseDetail.id);
+                    const response = await fetch(`/api/cases/${caseId}/turns?stream=1`, {
+                      method: "POST",
+                      credentials: "include",
+                      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+                      body: JSON.stringify({ message }),
+                    });
+                    if (!response.ok) {
+                      throw new Error(`Turn failed (${response.status})`);
+                    }
+                    if (response.body) {
+                      const reader = response.body.getReader();
+                      const decoder = new TextDecoder();
+                      let buffer = "";
+                      while (true) {
+                        const chunk = await reader.read();
+                        if (chunk.done) {
+                          break;
+                        }
+                        buffer += decoder.decode(chunk.value, { stream: true });
+                      }
+                    }
+                    setCaseDetail((await getJSON(`/api/cases/${caseId}`)) as Row);
                   } catch (err) {
                     setError(err instanceof Error ? err.message : String(err));
                   }
@@ -1273,14 +1305,19 @@ function ActionLifecycle({
   }
   return (
     <div className="actions">
-      {(state === "" || state === "previewed" || state === "draft") && (
+      {(state === "" || state === "previewed" || state === "draft" || state === "proposed") && (
         <button type="button" onClick={() => void run("/api/preview", { case_id: action.case_id, target: action.target, content: action.content ?? {} }, "Preview recorded.")}>
           Preview
         </button>
       )}
-      {(state === "previewed" || state === "pending_authorization") && (
+      {(state === "proposed" || state === "previewed" || state === "pending_authorization") && (
         <button type="button" className="primary" onClick={() => void run("/api/authorize", { preview_id: action.preview_id ?? id }, "Authorization recorded.")}>
           Authorize
+        </button>
+      )}
+      {state === "pending_second_approval" && (
+        <button type="button" className="primary" onClick={() => void run(`/api/authorizations/${String(action.authorization_id ?? id)}/cosign`, {}, "Cosign recorded.")}>
+          Cosign
         </button>
       )}
       {(state === "authorized" || state === "approved") && (
@@ -1303,5 +1340,46 @@ function ActionLifecycle({
         Undo delivery
       </button>
     </div>
+  );
+}
+
+function PreviewActionForm({
+  caseId,
+  onDone,
+  onError,
+}: {
+  caseId: string;
+  onDone: (notice: string) => void;
+  onError: (message: string) => void;
+}) {
+  const [target, setTarget] = useState("");
+  const [content, setContent] = useState("{}");
+  return (
+    <form
+      aria-label="Preview action"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void (async () => {
+          try {
+            const parsed = JSON.parse(content) as Record<string, unknown>;
+            await postJSON("/api/preview", { case_id: caseId, target, content: parsed });
+            onDone("Preview recorded.");
+          } catch (err) {
+            onError(err instanceof Error ? err.message : String(err));
+          }
+        })();
+      }}
+    >
+      <h3>Preview action</h3>
+      <label>
+        Target
+        <input value={target} onChange={(event) => setTarget(event.target.value)} />
+      </label>
+      <label>
+        Content JSON
+        <textarea value={content} onChange={(event) => setContent(event.target.value)} rows={3} />
+      </label>
+      <button type="submit">Preview action</button>
+    </form>
   );
 }

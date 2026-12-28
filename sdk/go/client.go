@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -34,14 +35,25 @@ func (c *Client) http() *http.Client {
 	return http.DefaultClient
 }
 
-func (c *Client) url(path string) string {
+func (c *Client) url(path string) (string, error) {
 	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
-		return path
+		base, err := url.Parse(c.BaseURL)
+		if err != nil {
+			return "", err
+		}
+		abs, err := url.Parse(path)
+		if err != nil {
+			return "", err
+		}
+		if !strings.EqualFold(base.Scheme, abs.Scheme) || !strings.EqualFold(base.Host, abs.Host) {
+			return "", fmt.Errorf("refusing off-origin path")
+		}
+		return path, nil
 	}
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
-	return c.BaseURL + path
+	return c.BaseURL + path, nil
 }
 
 func (c *Client) do(method, path string, body any, out any) error {
@@ -53,7 +65,11 @@ func (c *Client) do(method, path string, body any, out any) error {
 		}
 		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(method, c.url(path), reader)
+	target, err := c.url(path)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(method, target, reader)
 	if err != nil {
 		return err
 	}
@@ -126,7 +142,7 @@ func (c *Client) Admit(body map[string]any) (map[string]any, error) {
 // GetCase is GET /api/v1/cases/{id}.
 func (c *Client) GetCase(id string) (map[string]any, error) {
 	var out map[string]any
-	err := c.do(http.MethodGet, "/api/v1/cases/"+id, nil, &out)
+	err := c.do(http.MethodGet, "/api/v1/cases/"+url.PathEscape(id), nil, &out)
 	return out, err
 }
 
@@ -146,7 +162,11 @@ func (c *Client) Decide(proposalID, verdict string) (map[string]any, error) {
 
 // MetricsText is GET /metrics.
 func (c *Client) MetricsText() (string, error) {
-	req, err := http.NewRequest(http.MethodGet, c.url("/metrics"), nil)
+	target, err := c.url("/metrics")
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequest(http.MethodGet, target, nil)
 	if err != nil {
 		return "", err
 	}

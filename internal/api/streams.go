@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/streams"
 )
@@ -72,8 +73,16 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, id string) 
 	s.Factory.EnsureStream(id)
 	switch r.Method {
 	case http.MethodPut:
+		if err := s.requireStreamMutator(r); err != nil {
+			writeErr(w, err)
+			return
+		}
 		s.createStream(w, r, id)
 	case http.MethodPost:
+		if err := s.requireStreamMutator(r); err != nil {
+			writeErr(w, err)
+			return
+		}
 		s.appendStream(w, r, id)
 	case http.MethodHead:
 		s.headStream(w, r, id)
@@ -255,6 +264,9 @@ func (s *Server) writeCatchup(w http.ResponseWriter, got streams.ReadResult, lon
 }
 
 func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset string) {
+	if last := strings.TrimSpace(r.Header.Get("Last-Event-ID")); last != "" {
+		offset = last
+	}
 	if offset == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "offset is required"})
 		return
@@ -276,7 +288,7 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 			return
 		}
 		if len(got.Body) > 0 {
-			fmt.Fprintf(w, "event: data\ndata: %s\n\n", got.Body)
+			fmt.Fprintf(w, "id: %s\nevent: data\ndata: %s\n\n", got.NextOffset, got.Body)
 		}
 		control := map[string]any{"streamNextOffset": got.NextOffset}
 		if got.UpToDate {
@@ -289,7 +301,7 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 			control["streamCursor"] = got.Cursor
 		}
 		raw, _ := json.Marshal(control)
-		fmt.Fprintf(w, "event: control\ndata: %s\n\n", raw)
+		fmt.Fprintf(w, "id: %s\nevent: control\ndata: %s\n\n", got.NextOffset, raw)
 		flusher.Flush()
 		next = got.NextOffset
 		if got.Closed {
@@ -391,4 +403,14 @@ func (s *Server) deferredByID(w http.ResponseWriter, r *http.Request) {
 		RequestID: id, Approved: in.Approved, Output: output, ActorID: actor(r).ID,
 	})
 	writeResult(w, got, err)
+}
+
+func (s *Server) requireStreamMutator(r *http.Request) error {
+	person := actor(r)
+	for _, role := range person.Authorities {
+		if role == "owner" || role == "policy" {
+			return nil
+		}
+	}
+	return errs.NewForbidden("stream writes require owner or policy authority")
 }

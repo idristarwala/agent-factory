@@ -109,7 +109,10 @@ func ParseAndVerifyIDToken(raw string, keys JWKS, issuer, clientID, nonce string
 	if !claims.AudienceContains(clientID) {
 		return IDTokenClaims{}, fmt.Errorf("id token audience mismatch")
 	}
-	if claims.Expiry > 0 && now.Unix() >= claims.Expiry {
+	if claims.Expiry <= 0 {
+		return IDTokenClaims{}, fmt.Errorf("id token missing exp")
+	}
+	if now.Unix() >= claims.Expiry {
 		return IDTokenClaims{}, fmt.Errorf("id token expired")
 	}
 	if nonce != "" && claims.Nonce != nonce {

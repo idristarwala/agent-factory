@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -9,6 +10,21 @@ import (
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
+
+const oidcStateCookieName = "agent_factory_oidc_state"
+
+func (s *Server) oidcStateCookie(r *http.Request, value string, ttl time.Duration) *http.Cookie {
+	secure := s.requestProto(r) == "https"
+	return &http.Cookie{
+		Name:     oidcStateCookieName,
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   secure,
+		MaxAge:   int(ttl.Seconds()),
+	}
+}
 
 func (s *Server) actors(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
@@ -59,6 +75,10 @@ func (s *Server) tokens(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.ActorID == "" {
 			in.ActorID = actor(r).ID
+		}
+		if err := forbidWiderScopes(r, in.Scopes); err != nil {
+			writeErr(w, err)
+			return
 		}
 		tok, err := s.Factory.IssueNamedToken(actor(r).ID, in.ActorID, in.Name, in.Scopes, in.ExpiresAt)
 		writeResult(w, tok, err)
@@ -144,7 +164,7 @@ func (s *Server) standingPermissionByID(w http.ResponseWriter, r *http.Request) 
 			writeMethod(w, "POST /api/standing-permissions/{id}/withdraw")
 			return
 		}
-		perm, err := s.Factory.WithdrawStanding(id)
+		perm, err := s.Factory.WithdrawStanding(id, actor(r).ID)
 		writeResult(w, perm, err)
 	case "extend":
 		if r.Method != http.MethodPost {
@@ -229,6 +249,11 @@ func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if parsed, parseErr := url.Parse(redirect); parseErr == nil {
+		if state := parsed.Query().Get("state"); state != "" {
+			http.SetCookie(w, s.oidcStateCookie(r, state, 10*time.Minute))
+		}
+	}
 	http.Redirect(w, r, redirect, http.StatusFound)
 }
 
@@ -237,13 +262,21 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/auth/oidc/callback")
 		return
 	}
-	person, cookie, err := s.Factory.FinishOIDCLogin(r.URL.Query().Get("code"), r.URL.Query().Get("state"))
+	state := r.URL.Query().Get("state")
+	cookie, cookieErr := r.Cookie(oidcStateCookieName)
+	if cookieErr != nil || cookie.Value == "" || cookie.Value != state {
+		writeErr(w, errs.Refuse("OIDC state is not bound to this browser"))
+		return
+	}
+	person, session, err := s.Factory.FinishOIDCLogin(r.URL.Query().Get("code"), state)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	http.SetCookie(w, s.sessionCookie(r, cookie, 12*time.Hour))
-	writeJSON(w, 200, principalBody(person))
+	http.SetCookie(w, s.oidcStateCookie(r, "", -time.Minute))
+	http.SetCookie(w, s.sessionCookie(r, session, 12*time.Hour))
+	_ = person
+	http.Redirect(w, r, "/", http.StatusFound)
 }
 
 func sessionOrToken(r *http.Request) string {
