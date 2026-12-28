@@ -350,6 +350,7 @@ func (s *Server) define(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.CallerID = actor(r).ID
+	in.FromHTTP = true
 	d, cfg, err := s.Factory.Define(in)
 	if err != nil {
 		writeErr(w, err)
@@ -403,7 +404,7 @@ func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 	)
 	switch {
 	case strings.TrimSpace(in.Path) != "":
-		d, cfg, err = s.Factory.LoadDomainAs(caller, in.Path, in.People)
+		d, cfg, err = s.Factory.LoadDomainFromAPI(caller, in.Path, in.People)
 	case in.Domain != nil:
 		if in.Skill != "" {
 			in.Domain.Skill = in.Skill
@@ -420,7 +421,7 @@ func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		d, cfg, err = s.Factory.LoadDomainDefinitionAs(caller, in.Domain, in.People)
+		d, cfg, err = s.Factory.LoadDomainDefinitionFromAPI(caller, in.Domain, in.People)
 	default:
 		writeErr(w, errs.Refuse("path or domain definition is required"))
 		return

@@ -169,16 +169,18 @@ type Domain struct {
 	MaxTurns                     int                 `json:"max_turns,omitempty"`
 	MCPReadOnly                  bool                `json:"mcp_read_only,omitempty"`
 	MutatingTools                []string            `json:"mutating_tools,omitempty"`
+	ReadOnlyTools                []string            `json:"read_only_tools,omitempty"`
 	ToolTimeoutSeconds           float64             `json:"tool_timeout_seconds,omitempty"`
 	DomainDir                    string              `json:"domain_dir,omitempty"`
 }
 
 type MCPServer struct {
-	Name      string   `json:"name"`
-	Transport string   `json:"transport"`
-	Command   string   `json:"command,omitempty"`
-	Args      []string `json:"args,omitempty"`
-	URL       string   `json:"url,omitempty"`
+	Name          string   `json:"name"`
+	Transport     string   `json:"transport"`
+	Command       string   `json:"command,omitempty"`
+	Args          []string `json:"args,omitempty"`
+	URL           string   `json:"url,omitempty"`
+	ReadOnlyTools []string `json:"read_only_tools,omitempty"`
 }
 
 type Case struct {

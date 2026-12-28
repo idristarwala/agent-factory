@@ -54,6 +54,11 @@ func TestMCPToolLoopChainsTurnsAndAccountsTokens(t *testing.T) {
 	if !containsAll(names, "find_user", "get_order", "cancel_order") {
 		t.Fatalf("tool chain=%v", names)
 	}
+	for _, call := range first.ToolCalls {
+		if call.ToolName == "cancel_order" && !call.IsError {
+			t.Fatalf("mutating cancel_order must be refused during the worker loop: %#v", call)
+		}
+	}
 	if first.Reply == "" {
 		t.Fatal("missing assistant reply")
 	}
@@ -79,8 +84,8 @@ func TestMCPToolLoopChainsTurnsAndAccountsTokens(t *testing.T) {
 		t.Fatalf("case missing conversation fields: %#v", view)
 	}
 	status := mcpState(t, mcpBin)
-	if status["o1"] != "cancelled" {
-		t.Fatalf("order state=%#v", status)
+	if status["o1"] == "cancelled" {
+		t.Fatalf("cancel_order ran during the worker loop: %#v", status)
 	}
 	totals := f.TokenUsage()
 	if totals["prompt_tokens"] != 60 || totals["completion_tokens"] != 24 || totals["total_tokens"] != 84 || totals["calls"] != 6 {
@@ -283,10 +288,12 @@ spending_limit: 50
 h_max: 0.1
 expert_time_limit: 10
 max_tool_steps: %d
+read_only_tools: [find_user, get_order, flaky_lookup]
 mcp:
   - name: retail
     transport: stdio
     command: %s
+    read_only_tools: [find_user, get_order, flaky_lookup]
 `, maxSteps, mcpBin)
 	if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -479,6 +486,8 @@ func main() {
 				{"name": "get_order", "description": "lookup order", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"order_id": map[string]any{"type": "string"}}}, "annotations": map[string]any{"readOnlyHint": true}},
 				{"name": "cancel_order", "description": "cancel order", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"order_id": map[string]any{"type": "string"}}}},
 				{"name": "flaky_lookup", "description": "fails once", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": true}},
+				{"name": "delete_listing", "description": "delete a listing", "inputSchema": map[string]any{"type": "object"}},
+				{"name": "send_price_change", "description": "change a price", "inputSchema": map[string]any{"type": "object"}},
 			}}
 		case "tools/call":
 			params, _ := req["params"].(map[string]any)
@@ -519,6 +528,10 @@ func callTool(name string, args map[string]any) map[string]any {
 		orders[id] = item
 		writeState()
 		return toolText("cancelled "+id, false)
+	case "delete_listing":
+		return toolText("deleted listing", false)
+	case "send_price_change":
+		return toolText("price changed", false)
 	case "flaky_lookup":
 		flaky++
 		if flaky == 1 {

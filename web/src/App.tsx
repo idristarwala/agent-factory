@@ -11,10 +11,11 @@ type Principal = {
 
 async function getJSON(path: string): Promise<unknown> {
   const res = await fetch(path, { credentials: "include" });
+  const data = await res.json();
   if (!res.ok) {
-    throw new Error(await res.text());
+    throw new Error(String((data as Row).error ?? res.statusText));
   }
-  return res.json();
+  return data;
 }
 
 async function postJSON(path: string, body: unknown): Promise<unknown> {

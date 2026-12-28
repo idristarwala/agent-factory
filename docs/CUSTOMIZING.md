@@ -148,7 +148,7 @@ CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 
 `make web` does the copy. `serve` fails if the embedded UI is still the placeholder.
 
-The SPA talks only to the HTTP API. Authority stays on the server. Explain reads stored evidence, including `present`, `absent`, `unknown`, and `failed`.
+The SPA talks only to the HTTP API. Sign in with an API token. Authority stays on the server. Explain reads stored evidence, including `present`, `absent`, `unknown`, and `failed`.
 
 ## Change checks or sources in process
 

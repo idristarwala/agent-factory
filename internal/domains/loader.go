@@ -38,6 +38,7 @@ type Domain struct {
 	MaxTurns                  int                 `json:"max_turns" yaml:"max_turns"`
 	MCPReadOnly               bool                `json:"mcp_read_only" yaml:"mcp_read_only"`
 	MutatingTools             []string            `json:"mutating_tools" yaml:"mutating_tools"`
+	ReadOnlyTools             []string            `json:"read_only_tools" yaml:"read_only_tools"`
 	ToolTimeoutSeconds        float64             `json:"tool_timeout_seconds" yaml:"tool_timeout_seconds"`
 	Skill                     string              `json:"skill"`
 	OfflineRules              []map[string]any    `json:"offline_rules" yaml:"offline_rules"`
@@ -48,11 +49,23 @@ type Domain struct {
 }
 
 type MCPServer struct {
-	Name      string   `json:"name" yaml:"name"`
-	Transport string   `json:"transport" yaml:"transport"`
-	Command   string   `json:"command" yaml:"command"`
-	Args      []string `json:"args" yaml:"args"`
-	URL       string   `json:"url" yaml:"url"`
+	Name          string   `json:"name" yaml:"name"`
+	Transport     string   `json:"transport" yaml:"transport"`
+	Command       string   `json:"command" yaml:"command"`
+	Args          []string `json:"args" yaml:"args"`
+	URL           string   `json:"url" yaml:"url"`
+	ReadOnlyTools []string `json:"read_only_tools" yaml:"read_only_tools"`
+}
+
+func (s MCPServer) Stdio() bool {
+	transport := strings.TrimSpace(s.Transport)
+	if transport == "" {
+		if strings.TrimSpace(s.URL) != "" {
+			return false
+		}
+		return strings.TrimSpace(s.Command) != ""
+	}
+	return transport == "stdio"
 }
 
 func (s MCPServer) Argv() []string {

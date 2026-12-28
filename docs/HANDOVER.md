@@ -41,7 +41,8 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - The keyless quickstart produces a first result. Offline `later_answer` is `split`.
 - The 24 property tests run on SQLite, and on PostgreSQL when `DATABASE_URL` is set.
 - Three starter domains load through the same loader.
-- `load-domain` and `POST /api/domains/load` register a declarative folder.
+- `load-domain` and `POST /api/domains/load` register a declarative folder. The HTTP API refuses a stdio MCP `command`.
+- HTTP callers authenticate with a bearer token or session cookie. Claimed `actor_id` values are ignored.
 - `POST /api/observe` accepts inline evidence with `present`, `absent`, `unknown`, and `failed`.
 - `POST /api/cases` and `POST /api/admit` accept inline evidence and `auto_advance: false`.
 - Lesson confirm, classify, prepare-activation, assess, preview-activation, activate, pause, and withdraw are on the HTTP API. Assess accepts optional `held_out_case_ids` and `include_proposed`. Activate returns 409 for a failed or inconclusive assessment unless `force: true`. A held-out non-regression verdict `passed_no_regressions` can activate without force.

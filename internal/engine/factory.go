@@ -65,13 +65,16 @@ type LoadedDomain struct {
 	MaxTurns           int
 	MCPReadOnly        bool
 	MutatingTools      []string
+	ReadOnlyTools      []string
 	ToolTimeoutSeconds float64
+	OperatorLoaded     bool
 }
 
 type Hook func(payload map[string]any) (map[string]any, error)
 
 type DefineInput struct {
 	CallerID                     string
+	FromHTTP                     bool
 	Goal                         string
 	Examples                     []map[string]any
 	Authorities                  map[string][]string
@@ -106,6 +109,7 @@ type DefineInput struct {
 	MaxTurns                     int
 	MCPReadOnly                  bool
 	MutatingTools                []string
+	ReadOnlyTools                []string
 	ToolTimeoutSeconds           float64
 	DomainDir                    string
 }
@@ -289,6 +293,11 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	if err := f.authorizeDefine(in.CallerID); err != nil {
 		return model.Domain{}, model.Configuration{}, err
 	}
+	if in.FromHTTP {
+		if err := refuseHTTPStdioMCP(in.MCP); err != nil {
+			return model.Domain{}, model.Configuration{}, f.refuse("Define", err.Error())
+		}
+	}
 	held := map[string]bool{}
 	for _, p := range in.People {
 		for _, a := range p.Authorities {
@@ -355,6 +364,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		OfflineRules: in.OfflineRules, DomainVersion: in.DomainVersion,
 		MCP: mcpServersFrom(in.MCP), MaxToolSteps: in.MaxToolSteps, MaxTurns: in.MaxTurns,
 		MCPReadOnly: in.MCPReadOnly, MutatingTools: append([]string{}, in.MutatingTools...),
+		ReadOnlyTools:      append([]string{}, in.ReadOnlyTools...),
 		ToolTimeoutSeconds: in.ToolTimeoutSeconds, DomainDir: in.DomainDir,
 	}
 	cfg := f.newConfiguration(d, nil, nil)
@@ -625,11 +635,19 @@ func (f *Factory) LoadDomain(dir string, people []model.Person) (model.Domain, m
 }
 
 func (f *Factory) LoadDomainAs(callerID, dir string, people []model.Person) (model.Domain, model.Configuration, error) {
+	return f.loadDomainAs(callerID, dir, people, false)
+}
+
+func (f *Factory) LoadDomainFromAPI(callerID, dir string, people []model.Person) (model.Domain, model.Configuration, error) {
+	return f.loadDomainAs(callerID, dir, people, true)
+}
+
+func (f *Factory) loadDomainAs(callerID, dir string, people []model.Person, fromHTTP bool) (model.Domain, model.Configuration, error) {
 	loaded, err := domains.Load(dir)
 	if err != nil {
 		return model.Domain{}, model.Configuration{}, err
 	}
-	return f.defineLoaded(callerID, loaded, people)
+	return f.defineLoaded(callerID, loaded, people, fromHTTP)
 }
 
 func (f *Factory) LoadDomainDefinition(loaded *domains.Domain, people []model.Person) (model.Domain, model.Configuration, error) {
@@ -652,10 +670,29 @@ func (f *Factory) LoadDomainDefinitionAs(callerID string, loaded *domains.Domain
 	if strings.TrimSpace(loaded.Skill) == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("SKILL.md is required")
 	}
-	return f.defineLoaded(callerID, loaded, people)
+	return f.defineLoaded(callerID, loaded, people, false)
 }
 
-func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people []model.Person) (model.Domain, model.Configuration, error) {
+func (f *Factory) LoadDomainDefinitionFromAPI(callerID string, loaded *domains.Domain, people []model.Person) (model.Domain, model.Configuration, error) {
+	if loaded == nil {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", "domain definition is required")
+	}
+	if loaded.ID == "" || loaded.Goal == "" || loaded.CaseDefinition == "" {
+		return model.Domain{}, model.Configuration{}, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
+	}
+	if loaded.HMax <= 0 || loaded.SpendingLimit <= 0 || loaded.ExpertTimeLimit <= 0 {
+		return model.Domain{}, model.Configuration{}, fmt.Errorf("harm limit h_max, spending limit B, and expert time T must be positive")
+	}
+	if len(loaded.AllowedAnswers) == 0 {
+		return model.Domain{}, model.Configuration{}, fmt.Errorf("allowed_answers is required")
+	}
+	if strings.TrimSpace(loaded.Skill) == "" {
+		return model.Domain{}, model.Configuration{}, fmt.Errorf("SKILL.md is required")
+	}
+	return f.defineLoaded(callerID, loaded, people, true)
+}
+
+func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people []model.Person, fromHTTP bool) (model.Domain, model.Configuration, error) {
 	if len(people) == 0 {
 		auths := []string{"owner"}
 		for name := range loaded.Authorities {
@@ -666,8 +703,8 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		people = []model.Person{{ID: "owner-1", Name: "Owner", Authorities: auths}}
 	}
 	d, cfg, err := f.Define(DefineInput{
-		CallerID: callerID,
-		Goal:     loaded.Goal, Examples: loaded.Examples, Authorities: loaded.Authorities, People: people,
+		CallerID: callerID, FromHTTP: fromHTTP,
+		Goal: loaded.Goal, Examples: loaded.Examples, Authorities: loaded.Authorities, People: people,
 		AllowedAnswers: loaded.AllowedAnswers, AllowedActions: loaded.AllowedActions, CaseDefinition: loaded.CaseDefinition,
 		Risk: loaded.Risk, SpendingLimit: loaded.SpendingLimit, HMax: loaded.HMax, ExpertTimeLimit: loaded.ExpertTimeLimit,
 		CannotAnswerScore: loaded.CannotAnswerScore, PersonMustDecideScore: loaded.PersonMustDecideScore,
@@ -675,7 +712,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		Words: loaded.Words, RandomReviewRate: loaded.RandomReviewRate, Skill: loaded.Skill, OfflineRules: loaded.OfflineRules,
 		DomainVersion: loaded.Hash, HighRiskRequiresTwoPeople: loaded.HighRiskRequiresTwoPeople, MaxAttempts: loaded.MaxAttempts,
 		MCP: loaded.MCP, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns, MCPReadOnly: loaded.MCPReadOnly,
-		MutatingTools: loaded.MutatingTools, ToolTimeoutSeconds: loaded.ToolTimeoutSeconds, DomainDir: loaded.Dir,
+		MutatingTools: loaded.MutatingTools, ReadOnlyTools: loaded.ReadOnlyTools, ToolTimeoutSeconds: loaded.ToolTimeoutSeconds, DomainDir: loaded.Dir,
 	})
 	if err != nil {
 		return d, cfg, err
@@ -683,7 +720,8 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 	f.Domains[d.ID] = LoadedDomain{
 		ID: loaded.ID, Version: loaded.Version, Hash: loaded.Hash, Skill: loaded.Skill, Rules: loaded.OfflineRules,
 		MCP: loaded.MCP, Dir: loaded.Dir, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns,
-		MCPReadOnly: loaded.MCPReadOnly, MutatingTools: loaded.MutatingTools, ToolTimeoutSeconds: loaded.ToolTimeoutSeconds,
+		MCPReadOnly: loaded.MCPReadOnly, MutatingTools: loaded.MutatingTools, ReadOnlyTools: loaded.ReadOnlyTools,
+		ToolTimeoutSeconds: loaded.ToolTimeoutSeconds, OperatorLoaded: !fromHTTP,
 	}
 	if err := f.connectDomainMCP(d); err != nil {
 		return d, cfg, err

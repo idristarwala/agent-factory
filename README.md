@@ -44,7 +44,7 @@ Load a domain and open the UI:
 ./agent-factory serve --addr 127.0.0.1:8765
 ```
 
-Then visit `http://127.0.0.1:8765`. `GET /healthz` returns `{"ok":true}`.
+Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. `GET /healthz` returns `{"ok":true}`. Data routes require that credential.
 
 `quickstart --serve` runs the demo, then serves the UI against `.agent-factory/quickstart.db`.
 
@@ -104,6 +104,7 @@ agent-factory explain <id>
 agent-factory lessons
 agent-factory load-domain <dir>
 agent-factory answer-question <id> [--choice N] [--actor ID]
+agent-factory issue-token [--actor ID]
 agent-factory evaluate
 agent-factory --help
 ```
@@ -113,7 +114,10 @@ agent-factory --help
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/healthz` | Liveness |
-| GET | `/api/status` `/api/metrics` | Case counts, provider name, and token usage totals |
+| POST | `/api/auth/login` | Exchange an API token for an `HttpOnly` `SameSite=Strict` session cookie |
+| GET | `/api/auth/me` | Authenticated principal and role |
+| POST | `/api/auth/logout` | End the session |
+| GET | `/api/status` `/api/metrics` | Case counts, provider name, and token usage totals. Requires authentication |
 | GET | `/api/cases` `/api/proposals` `/api/lessons` `/api/actions` `/api/conflicts` | Lists |
 | GET | `/api/cases/{id}` | One case, including conversation messages and tool-call traces |
 | GET | `/api/explain/{id}` | Record-backed explanation |
@@ -131,7 +135,7 @@ agent-factory --help
 Inline observe example:
 
 ```bash
-curl -sS http://127.0.0.1:8765/api/observe -H 'Content-Type: application/json' -d '{
+curl -sS http://127.0.0.1:8765/api/observe -H "Authorization: Bearer $AGENT_FACTORY_BOOTSTRAP_TOKEN" -H 'Content-Type: application/json' -d '{
   "case_id": "case_...",
   "evidence": [
     {"name": "listings", "status": "present", "value": [{"id": "a"}]},
