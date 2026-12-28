@@ -978,7 +978,7 @@ func (f *Factory) proposeWithTools(c model.Case, d model.Domain, req providers.R
 	if err != nil {
 		return providers.Response{}, err
 	}
-	if len(tools) == 0 {
+	if len(tools) == 0 || (f.workerProvider().Name() == "offline" && (len(d.OfflineRules) > 0 || domainHasFields(d))) {
 		return f.completeCase(c.ID, d, req, facts, lessons)
 	}
 	seed := ""

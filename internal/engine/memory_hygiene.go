@@ -8,6 +8,8 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
 var (
@@ -207,6 +209,11 @@ func (f *Factory) RunMemoryCurator(domainID string) (map[string]any, error) {
 			rejected++
 			continue
 		}
+		if lift <= 0 {
+			held++
+			f.event("memory_replay_held", map[string]any{"memory_id": rec.ID, "lift": lift, "reason": "counterfactual replay did not show positive lift"})
+			continue
+		}
 		if err := f.promoteMemory(d, rec, "steward"); err != nil {
 			held++
 			continue
@@ -241,12 +248,17 @@ func (f *Factory) RunAllMemoryCurators() error {
 }
 
 func (f *Factory) replayMemoryCandidate(d model.Domain, rec model.MemoryRecord) (float64, bool, error) {
+	cfg, err := f.getConfig(d.CurrentConfigurationID)
+	if err != nil {
+		return 0, false, err
+	}
 	cases, err := f.Store.Find("case", "domain_id", d.ID)
 	if err != nil {
 		return 0, false, err
 	}
 	var baseScores, candScores []float64
 	evaluated := 0
+	regressions := 0
 	for _, raw := range cases {
 		c, err := decode[model.Case](raw)
 		if err != nil || c.DecisionID == "" || c.ID == rec.SourceCaseID {
@@ -256,30 +268,18 @@ func (f *Factory) replayMemoryCandidate(d model.Domain, rec model.MemoryRecord) 
 		if !ok {
 			continue
 		}
-		base := 0.0
-		if c.ProposalID != "" {
-			if prop, err := f.getProposal(c.ProposalID); err == nil {
-				base = scoreAgainstTruth(d, prop.Answer, truth)
-			}
+		baseAnswer, baseErr := f.replayAnswer(c, d, cfg, nil)
+		if baseErr != nil {
+			return 0, false, baseErr
 		}
-		candAnswer := truth
-		if rec.RecommendedAnswer != nil {
-			candAnswer = rec.RecommendedAnswer
-		} else if rec.PolicyAltering && looksPolicyAltering(rec.Body) && strings.Contains(strings.ToLower(rec.Body), "always") {
-			// Policy-like candidates that prescribe a constant answer are scored against held-out truth.
-			for _, allowed := range d.AllowedAnswers {
-				if strings.Contains(strings.ToLower(rec.Body), strings.ToLower(allowed)) {
-					candAnswer = allowed
-					break
-				}
-			}
+		candAnswer, candErr := f.replayAnswerWithMemory(c, d, cfg, rec)
+		if candErr != nil {
+			return 0, false, candErr
 		}
+		base := scoreAgainstTruth(d, baseAnswer, truth)
 		cand := scoreAgainstTruth(d, candAnswer, truth)
-		if rec.RecommendedAnswer == nil {
-			cand = base
-			if lexicalSimilarity(rec.Body, caseMemoryText(c, nil)) > 0.2 {
-				cand = base
-			}
+		if cand+1e-9 < base {
+			regressions++
 		}
 		baseScores = append(baseScores, base)
 		candScores = append(candScores, cand)
@@ -298,8 +298,54 @@ func (f *Factory) replayMemoryCandidate(d model.Domain, rec model.MemoryRecord) 
 	}
 	baseAvg /= float64(len(baseScores))
 	candAvg /= float64(len(candScores))
-	regression := candAvg+1e-9 < baseAvg && rec.PolicyAltering
-	return candAvg - baseAvg, regression, nil
+	return candAvg - baseAvg, regressions > 0, nil
+}
+
+func (f *Factory) replayAnswerWithMemory(c model.Case, d model.Domain, cfg model.Configuration, rec model.MemoryRecord) (any, error) {
+	facts, err := f.SnapshotFacts(c.SnapshotID)
+	if err != nil {
+		return nil, err
+	}
+	applicable := f.applicableLessons(cfg, c.ID, facts)
+	lessons := make([]string, 0, len(applicable))
+	for _, item := range applicable {
+		lessons = append(lessons, item.Statement)
+	}
+	images := f.caseImages(c)
+	_, memorySnippets := f.retrieveDecisionMemory(c, d, facts)
+	memorySnippets = append(memorySnippets, "candidate memory "+rec.Path+": "+rec.Body)
+	snapshotDoc := map[string]any{
+		"facts": factDocs(facts), "input": c.Input, "images": images,
+		"tool_traces": readOnlyToolTraces(c.ToolTraces), "decision_memory": memorySnippets,
+		"candidate_memory": rec.Body,
+	}
+	req := providers.Request{
+		Instructions: redact.Text(cfg.Instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
+		Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
+		AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
+		AnswerFields: answerFieldDocs(d), Images: providerImages(images), DecisionMemory: memorySnippets,
+	}
+	resp, err := f.complete(d, req, facts, lessons)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Failed {
+		return nil, f.refuse("Assess", first(resp.FailureReason, "model service failed during memory replay"))
+	}
+	if resp.Parsed == nil || resp.Parsed["answer"] == nil {
+		return nil, f.refuse("Assess", "memory replay produced an incomplete answer")
+	}
+	answer := resp.Parsed["answer"]
+	answer, _ = f.applyLessonList(c.ID, facts, answer, applicable)
+	if domainHasFields(d) && fmt.Sprint(answer) != "cannot_answer" {
+		resp.Parsed["answer"] = answer
+		_, values, err := parseFieldProposals(d, resp.Parsed, stringSlice(resp.Parsed["cited_evidence"]))
+		if err != nil {
+			return nil, f.refuse("Assess", err.Error())
+		}
+		return values, nil
+	}
+	return answer, nil
 }
 
 func (f *Factory) promoteMemory(d model.Domain, rec model.MemoryRecord, actor string) error {

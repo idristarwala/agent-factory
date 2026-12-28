@@ -284,6 +284,10 @@ func (f *Factory) ProviderFor(role string) providers.Provider {
 	return providers.NewOffline()
 }
 
+func (f *Factory) workerProvider() providers.Provider {
+	return f.ProviderFor("worker")
+}
+
 func (f *Factory) save(kind string, id string, obj any) error {
 	if f.SaveHook != nil {
 		if err := f.SaveHook(kind, id); err != nil {

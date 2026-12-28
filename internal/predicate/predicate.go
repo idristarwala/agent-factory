@@ -679,16 +679,6 @@ func lookupEvidence(ctx Context, path string) (any, bool, bool) {
 	if unknown {
 		return nil, false, true
 	}
-	if ctx.ScopeMode {
-		for _, fact := range ctx.Facts {
-			if fact.Secret || fact.Removed {
-				continue
-			}
-			if fact.Status == "unknown" || fact.Status == "failed" {
-				return nil, false, true
-			}
-		}
-	}
 	return nil, false, false
 }
 

@@ -1,6 +1,10 @@
 package checks
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/idristarwala/agent-factory/internal/predicate"
+)
 
 func TestNumericBoundsAndCrossField(t *testing.T) {
 	price, err := Parse(map[string]any{
@@ -118,6 +122,22 @@ func TestComposedChecksAndNamespaces(t *testing.T) {
 	ctx.Fields["price"] = 12
 	if Evaluate(spec, ctx).Finding != "failed" {
 		t.Fatal("price outside tolerance should fail")
+	}
+}
+
+func TestUnknownEvidenceIsCouldNotTell(t *testing.T) {
+	spec, err := Parse(map[string]any{
+		"id": "sku_present", "assert": map[string]any{"field": "evidence.sku", "op": "present"},
+		"message": "sku required",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := Evaluate(spec, Context{
+		Facts: []predicate.Fact{{Name: "sku", Status: "unknown"}},
+	})
+	if got.Finding != "could_not_tell" {
+		t.Fatalf("unknown evidence should be could_not_tell, got %#v", got)
 	}
 }
 

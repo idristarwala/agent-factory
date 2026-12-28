@@ -150,7 +150,11 @@ func (f *Factory) ReleaseClaim(caseID, actorID string) error {
 		return err
 	}
 	if c, err := f.getCase(caseID); err == nil {
-		f.addReviewSeconds(&c, claim.ClaimedAt)
+		start := claim.RenewedAt
+		if start == "" {
+			start = claim.ClaimedAt
+		}
+		f.addReviewSeconds(&c, start)
 		c.ClaimedBy = ""
 		c.ClaimedUntil = ""
 		_ = f.saveCase(c)
@@ -306,7 +310,7 @@ func (f *Factory) assertReviewAccess(c model.Case, d model.Domain, actorID, stan
 	return nil
 }
 
-func (f *Factory) maybeCalibrationVote(proposalID, actorID, verdict, comment, standingID string) (model.Decision, bool, error) {
+func (f *Factory) maybeCalibrationVote(proposalID, actorID, verdict, comment, standingID string, fieldDecisions []model.FieldDecision) (model.Decision, bool, error) {
 	if standingID != "" {
 		return model.Decision{}, false, nil
 	}
@@ -348,6 +352,11 @@ func (f *Factory) maybeCalibrationVote(proposalID, actorID, verdict, comment, st
 	vote := model.CalibrationReview{
 		ID: ids.New("cal"), CaseID: c.ID, ProposalID: prop.ID, DomainID: d.ID,
 		ActorID: actorID, Verdict: verdict, Comment: comment, CreatedAt: f.Clock.NowISO(),
+	}
+	if prepared, prepErr := f.prepareDecision(proposalID, actorID, verdict, comment, standingID, fieldDecisions, false, "", true); prepErr == nil {
+		vote.FieldDecisions = prepared.dec.FieldDecisions
+	} else if len(fieldDecisions) > 0 {
+		vote.FieldDecisions = append([]model.FieldDecision{}, fieldDecisions...)
 	}
 	if err := f.save("calibration_review", vote.ID, vote); err != nil {
 		return model.Decision{}, true, err
