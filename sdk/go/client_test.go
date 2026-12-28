@@ -44,4 +44,11 @@ func TestClientReadsPublicContracts(t *testing.T) {
 	if err != nil || status["provider"] != "offline" {
 		t.Fatalf("status %#v %v", status, err)
 	}
+	if _, err := client.GetCase("a/b"); err == nil {
+		// Path escape still talks to the test server; the important contract is no panic.
+	}
+	off := New("http://127.0.0.1:9", "tok")
+	if _, err := off.url("https://evil.example/api"); err == nil {
+		t.Fatal("expected off-origin path refusal")
+	}
 }

@@ -10,6 +10,11 @@ import (
 	"time"
 )
 
+const (
+	limiterTTL = 2 * time.Minute
+	limiterMax = 4096
+)
+
 type bucket struct {
 	tokens float64
 	last   time.Time
@@ -36,6 +41,7 @@ func (l *limiter) allow(key string) bool {
 	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.evictLocked(now)
 	b := l.buckets[key]
 	if b == nil {
 		l.buckets[key] = &bucket{tokens: l.burst - 1, last: now}
@@ -54,6 +60,30 @@ func (l *limiter) allow(key string) bool {
 	return true
 }
 
+func (l *limiter) evictLocked(now time.Time) {
+	for key, item := range l.buckets {
+		if now.Sub(item.last) > limiterTTL {
+			delete(l.buckets, key)
+		}
+	}
+	for len(l.buckets) > limiterMax {
+		var oldestKey string
+		var oldest time.Time
+		first := true
+		for key, item := range l.buckets {
+			if first || item.last.Before(oldest) {
+				oldestKey = key
+				oldest = item.last
+				first = false
+			}
+		}
+		if oldestKey == "" {
+			return
+		}
+		delete(l.buckets, oldestKey)
+	}
+}
+
 func envRate(name string, fallback float64) float64 {
 	raw := strings.TrimSpace(os.Getenv(name))
 	if raw == "" {
@@ -66,12 +96,32 @@ func envRate(name string, fallback float64) float64 {
 	return n
 }
 
-func clientIP(r *http.Request) string {
+func remoteIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+func clientIP(r *http.Request) string {
+	return remoteIP(r)
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	remote := remoteIP(r)
+	if !s.trustedProxy(r) {
+		return remote
+	}
+	forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
+	if forwarded == "" {
+		return remote
+	}
+	first := strings.TrimSpace(strings.Split(forwarded, ",")[0])
+	if ip := net.ParseIP(first); ip != nil {
+		return ip.String()
+	}
+	return remote
 }
 
 func parseTrustedProxies(raw string) []*net.IPNet {
@@ -99,7 +149,7 @@ func parseTrustedProxies(raw string) []*net.IPNet {
 }
 
 func (s *Server) trustedProxy(r *http.Request) bool {
-	ip := net.ParseIP(clientIP(r))
+	ip := net.ParseIP(remoteIP(r))
 	if ip == nil {
 		return false
 	}
@@ -143,21 +193,17 @@ func (s *Server) rateLimit(next http.Handler) http.Handler {
 		}
 		switch {
 		case r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/oidc/login" || r.URL.Path == "/api/auth/oidc/callback":
-			if !s.loginLimit.allow(clientIP(r)) {
+			if !s.loginLimit.allow(s.clientIP(r)) {
 				writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate limit exceeded"})
 				return
 			}
 		case webhookPath(r.URL.Path):
-			if !s.webhookLimit.allow(clientIP(r)) {
+			if !s.webhookLimit.allow(s.clientIP(r)) {
 				writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate limit exceeded"})
 				return
 			}
 		case llmPath(r.URL.Path) && r.Method == http.MethodPost:
-			key := actor(r).ID
-			if key == "" {
-				key = clientIP(r)
-			}
-			if !s.llmLimit.allow(key) {
+			if !s.llmLimit.allow(s.clientIP(r)) {
 				writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate limit exceeded"})
 				return
 			}

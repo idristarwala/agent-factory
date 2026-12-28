@@ -10,6 +10,28 @@ import (
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
+func (f *Factory) requireOwnerOrPolicy(actorID, op string) error {
+	person, err := f.person(actorID)
+	if err != nil {
+		return f.refuse(op, "unknown actor")
+	}
+	if contains(person.Authorities, "owner") || contains(person.Authorities, "policy") {
+		return nil
+	}
+	return f.refuse(op, "owner or policy authority is required")
+}
+
+func (f *Factory) requireDecideAuthority(actorID, op string) error {
+	person, err := f.person(actorID)
+	if err != nil {
+		return f.refuse(op, "unknown actor")
+	}
+	if contains(person.Authorities, "owner") || contains(person.Authorities, "policy") || contains(person.Authorities, "decide") || contains(person.Authorities, "expert") {
+		return nil
+	}
+	return f.refuse(op, "decide authority is required")
+}
+
 func (f *Factory) GrantStanding(grantor, domainID, caseKind, action string, min, max int, amount float64, endsAt string, errorLimit float64) (model.StandingPermission, error) {
 	d, err := f.getDomain(domainID)
 	if err != nil {
@@ -113,9 +135,12 @@ func (f *Factory) NoteUnfamiliarCase(id string) (model.StandingPermission, error
 	return perm, nil
 }
 
-func (f *Factory) WithdrawStanding(id string) (model.StandingPermission, error) {
+func (f *Factory) WithdrawStanding(id, actorID string) (model.StandingPermission, error) {
 	perm, err := f.getPermission(id)
 	if err != nil {
+		return perm, err
+	}
+	if err := f.requireOwnerOrPolicy(actorID, "standing"); err != nil {
 		return perm, err
 	}
 	perm.Withdrawn = true

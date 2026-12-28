@@ -115,6 +115,9 @@ func (f *Factory) FinishOIDCLogin(code, state string) (model.Person, string, err
 	if err != nil {
 		return model.Person{}, "", err
 	}
+	if strings.TrimRight(disc.Issuer, "/") != strings.TrimRight(cfg.Issuer, "/") {
+		return model.Person{}, "", f.refuse("oidc", "OIDC discovery issuer mismatch")
+	}
 	claims, err := auth.ParseAndVerifyIDToken(idToken, keys, disc.Issuer, cfg.ClientID, nonce, f.Clock.Now())
 	if err != nil {
 		return model.Person{}, "", f.refuse("oidc", err.Error())
@@ -128,16 +131,44 @@ func (f *Factory) FinishOIDCLogin(code, state string) (model.Person, string, err
 }
 
 func (f *Factory) personFromOIDC(cfg OIDCConfig, claims auth.IDTokenClaims) model.Person {
+	existing := f.findOIDCPerson(claims.Subject)
 	id := "oidc-" + claims.Subject
-	if existing := f.findOIDCPerson(claims.Subject); existing.ID != "" {
+	if existing.ID != "" {
 		id = existing.ID
 	}
 	name := first(claims.Name, first(claims.Email, claims.Subject))
-	authorities := mapOIDCAuthorities(cfg, claims)
-	if len(authorities) == 0 {
-		authorities = []string{"clerk"}
+	authorities := mergeOIDCAuthorities(existing, mapOIDCAuthorities(cfg, claims))
+	person := model.Person{ID: id, Name: name, Authorities: authorities, Email: claims.Email, OIDCSubject: claims.Subject}
+	if existing.ID != "" {
+		person.DomainIDs = existing.DomainIDs
+		person.Skills = existing.Skills
 	}
-	return model.Person{ID: id, Name: name, Authorities: authorities, Email: claims.Email, OIDCSubject: claims.Subject}
+	return person
+}
+
+func mergeOIDCAuthorities(existing model.Person, mapped []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(role string) {
+		role = strings.TrimSpace(role)
+		if role == "" || seen[role] {
+			return
+		}
+		seen[role] = true
+		out = append(out, role)
+	}
+	if existing.ID != "" {
+		for _, role := range existing.Authorities {
+			add(role)
+		}
+	}
+	for _, role := range mapped {
+		add(role)
+	}
+	if len(out) == 0 {
+		return []string{"clerk"}
+	}
+	return out
 }
 
 func (f *Factory) findOIDCPerson(subject string) model.Person {
@@ -157,22 +188,18 @@ func mapOIDCAuthorities(cfg OIDCConfig, claims auth.IDTokenClaims) []string {
 	if claims.Raw != nil {
 		values = append(values, stringClaimValues(claims.Raw[cfg.AuthorityClaim])...)
 	}
+	if len(cfg.AuthorityMap) == 0 {
+		return nil
+	}
 	seen := map[string]bool{}
 	var out []string
 	for _, value := range values {
-		mapped := value
-		if cfg.AuthorityMap != nil {
-			if role, ok := cfg.AuthorityMap[value]; ok {
-				mapped = role
-			} else {
-				continue
-			}
-		}
-		if mapped == "" || seen[mapped] {
+		role, ok := cfg.AuthorityMap[value]
+		if !ok || role == "" || seen[role] {
 			continue
 		}
-		seen[mapped] = true
-		out = append(out, mapped)
+		seen[role] = true
+		out = append(out, role)
 	}
 	return out
 }
@@ -205,8 +232,8 @@ func (f *Factory) fetchOIDCDiscovery(cfg OIDCConfig) (oidcDiscovery, error) {
 	if err := f.getJSON(issuer+"/.well-known/openid-configuration", &disc); err != nil {
 		return disc, err
 	}
-	if disc.Issuer == "" {
-		disc.Issuer = issuer
+	if strings.TrimRight(disc.Issuer, "/") != issuer {
+		return disc, f.refuse("oidc", "OIDC discovery issuer mismatch")
 	}
 	return disc, nil
 }

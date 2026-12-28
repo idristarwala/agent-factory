@@ -81,7 +81,7 @@ def main() -> int:
             errors.append(f"missing {skill_path.relative_to(ROOT).as_posix()}")
     banned = re.compile(r"python -m agent_factory|packs/.*/pack\.py|src/agent_factory")
     for path in ROOT.rglob("*"):
-        if path.is_file() and path.suffix in {".md", ".txt"} and "web/node_modules" not in path.as_posix():
+        if path.is_file() and path.suffix in {".md", ".txt"} and "node_modules" not in path.parts:
             text = path.read_text(encoding="utf-8", errors="ignore")
             if banned.search(text):
                 errors.append(f"{path.relative_to(ROOT).as_posix()} still documents the removed Python workflow")

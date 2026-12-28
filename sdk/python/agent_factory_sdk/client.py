@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -50,7 +51,7 @@ class AgentFactoryClient:
         return self._request("POST", "/api/v1/cases", body)
 
     def get_case(self, case_id: str) -> dict[str, Any]:
-        return self._request("GET", "/api/v1/cases/" + case_id)
+        return self._request("GET", "/api/v1/cases/" + urllib.parse.quote(case_id, safe=""))
 
     def list_cases(self) -> Any:
         return self._request("GET", "/api/v1/cases")
