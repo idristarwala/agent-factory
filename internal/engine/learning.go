@@ -51,6 +51,11 @@ func (f *Factory) RecordFeedbackPin(speaker, words string, lookingAt map[string]
 			return fb, err
 		}
 		if hasAuthority(person, d, "decide") {
+			if c.ProposalID != "" {
+				if prop, propErr := f.getProposal(c.ProposalID); propErr == nil {
+					f.recordAntiPrecedent(d, c, prop, speaker, words, prop.Answer)
+				}
+			}
 			if err := f.applyHumanCorrection(c, d, speaker, words, correction, pin, pinReason); err != nil {
 				return fb, err
 			}

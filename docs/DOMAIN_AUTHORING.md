@@ -405,6 +405,22 @@ Optional runtime fields:
 decision_memory:
   enabled: false          # default; turn on to retrieve similar settled cases
   top_k: 3
+  min_similarity: 0.25
+  field_weights:
+    destination: 3
+    weight: 1
+  embeddings:
+    enabled: false
+    dim: 64
+  config_version_decay: 0.92
+memory:
+  enabled: false
+  governance_mode: hybrid   # autonomous | hybrid | human_governed
+  max_active: 64
+  recall_token_budget: 800
+  ttl_seconds: 0
+  promotion_rate_cap: 5
+  blast_radius_cap: 8
 triggers:
   - id: nightly
     kind: schedule
@@ -414,7 +430,7 @@ triggers:
     secret: replace-me
 ```
 
-Decision memory stays off until an operator enables it. Webhook secrets are stored and omitted from list responses.
+Decision memory stays off until an operator enables it. When it is on, Propose injects top-K precedents plus verbatim settled episodes, and the worker may call `memory` and `memory_search`. Writes stay under `/memories/proposals` and start quarantined. Memory is not permission. Webhook secrets are stored and omitted from list responses.
 
 ## Health, supplement, and wellness catalogs
 

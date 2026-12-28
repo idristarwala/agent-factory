@@ -509,6 +509,9 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 		}
 		headers["x-api-key"] = p.key
 		headers["anthropic-version"] = "2023-06-01"
+		if anthropicHasMemoryTool(req.Tools) {
+			headers["anthropic-beta"] = "memory-2025-08-18"
+		}
 		return p.base + "/v1/messages", payload, headers
 	case "gemini":
 		payload := map[string]any{
@@ -708,9 +711,22 @@ func anthropicImageBlock(img ImagePart) map[string]any {
 	}
 }
 
+func anthropicHasMemoryTool(tools []ToolDef) bool {
+	for _, tool := range tools {
+		if tool.Type == "memory_20250818" {
+			return true
+		}
+	}
+	return false
+}
+
 func anthropicTools(tools []ToolDef) []map[string]any {
 	var out []map[string]any
 	for _, tool := range tools {
+		if tool.Type == "memory_20250818" {
+			out = append(out, map[string]any{"type": "memory_20250818", "name": firstNonEmpty(tool.Function.Name, "memory")})
+			continue
+		}
 		params := tool.Function.Parameters
 		if params == nil {
 			params = map[string]any{"type": "object", "properties": map[string]any{}}
@@ -720,6 +736,15 @@ func anthropicTools(tools []ToolDef) []map[string]any {
 		})
 	}
 	return out
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func geminiContents(req Request, prompt string) []map[string]any {

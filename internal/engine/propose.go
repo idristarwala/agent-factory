@@ -77,6 +77,9 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		instructions += "\nSimilar settled cases (cite these case ids if you use them):\n- " + strings.Join(memorySnippets, "\n- ")
 		snapshotDoc["decision_memory"] = memorySnippets
 	}
+	if memoryInterfaceEnabled(d) {
+		instructions += "\n" + memoryProtocol
+	}
 	req := providers.Request{
 		Instructions: redact.Text(instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
 		Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
@@ -499,6 +502,9 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 	if len(names) == 0 {
 		names = []string{"format", "allowed", "citations"}
 	}
+	if d.DecisionMemory.Enabled && !contains(names, "case_citations") {
+		names = append(append([]string{}, names...), "case_citations")
+	}
 	var results []model.CheckResult
 	retryReasons := []string{}
 	retryLimit := 0
@@ -677,6 +683,8 @@ func (f *Factory) runCheck(name string, prop model.Proposal, d model.Domain) (mo
 			}
 		}
 		return model.CheckPassed, "citations exist"
+	case "case_citations":
+		return f.checkCaseCitations(prop, d)
 	}
 	if spec, ok := checks.Find(d.Checks, name); ok {
 		c, _ := f.getCase(prop.CaseID)
@@ -783,6 +791,20 @@ func (f *Factory) DecidePinned(proposalID, actorID, verdict, comment, standingID
 		}
 	}
 	f.event("decide", map[string]any{"decision_id": prepared.dec.ID, "proposal_id": prepared.prop.ID, "field_decisions": prepared.dec.FieldDecisions, "confirmed_answer": prepared.dec.ConfirmedAnswer, "pinned": prepared.dec.Pinned, "pin_ids": prepared.dec.PinIDs})
+	if prepared.dec.Verdict == "reject" {
+		f.recordAntiPrecedent(prepared.d, prepared.c, prepared.prop, prepared.dec.ActorID, prepared.dec.Comment, prepared.prop.Answer)
+	}
+	for _, field := range prepared.dec.FieldDecisions {
+		if field.Verdict == "corrected" || field.Verdict == "rejected" {
+			rejected := field.ProposedValue
+			if rejected == nil {
+				rejected = prepared.prop.Answer
+			}
+			f.recordAntiPrecedent(prepared.d, prepared.c, prepared.prop, prepared.dec.ActorID, first(field.Rationale, prepared.dec.Comment), rejected)
+		}
+	}
+	f.attributeMemoryOutcomes(prepared.c, prepared.d, prepared.dec, prepared.prop)
+	_ = f.syncSettledMemory(prepared.d)
 	if prepared.dec.Verdict == "accept" {
 		_ = f.spawnDownstream(prepared.c, prepared.d, prepared.prop, prepared.dec, "approved")
 	}

@@ -500,7 +500,7 @@ func intFrom(v any) int {
 
 func isBuiltinTool(name string) bool {
 	switch name {
-	case toolSearchCapabilities, toolLoadCapability, toolUnloadCapability, toolReadArtifact, toolRecordSurvival:
+	case toolSearchCapabilities, toolLoadCapability, toolUnloadCapability, toolReadArtifact, toolRecordSurvival, toolMemory, toolMemorySearch:
 		return true
 	default:
 		return false

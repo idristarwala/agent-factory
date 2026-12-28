@@ -114,6 +114,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/addons", s.addons)
 	mux.HandleFunc("POST /api/addons", s.addons)
 	mux.HandleFunc("/api/addons/", s.addonByID)
+	mux.HandleFunc("GET /api/memories", s.memories)
+	mux.HandleFunc("/api/memories/", s.memoryByID)
+	mux.HandleFunc("POST /api/mcp", s.memoryMCP)
 	if s.UI != nil {
 		mux.Handle("/", spa(s.UI))
 	}

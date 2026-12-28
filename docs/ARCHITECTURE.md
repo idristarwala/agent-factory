@@ -320,12 +320,16 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `addon_pins` | `id` | Domain pins of `name@version` add-ons |
 | `governance_state` | `key` | Persisted lesson families, final case ids, and assessment-use counts |
 | `case_board_messages` | `id` | Append-only case board rows with monotonic `seq` per case |
+| `memories` | `id` | Virtual `/memories` files with trust tier, quarantine, and utility counters |
+| `anti_precedents` | `id` | Rejected proposed values and human correction rationales |
+| `memory_embeddings` | `id` | Optional precedent vectors |
+| `memory_recalls` | `id` | Recall-to-outcome attribution log |
 
 ### Logical `records.kind` values
 
 `domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`, `shadow_record`, `specialist_trace`, `baseline_gate`, `proposal_set`, `swarm_state`.
 
-Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `ImageEvidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`, `DecisionPin`, `ProposalSet`, `BulkPreview`, `PipelineLink`, `LineageEdge`, `AddonPackage`, `InstalledAddon`, `AddonPin`, `CaseBoardMessage`, `SwarmState`.
+Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `ImageEvidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`, `DecisionPin`, `ProposalSet`, `BulkPreview`, `PipelineLink`, `LineageEdge`, `AddonPackage`, `InstalledAddon`, `AddonPin`, `CaseBoardMessage`, `SwarmState`, `MemoryRecord`, `AntiPrecedent`, `MemoryRecall`, `MemoryEmbedding`.
 
 ## Diagram 4 — Storage entity-relationship diagram
 
@@ -470,6 +474,25 @@ erDiagram
     TEXT case_id
     INTEGER seq
     TEXT kind
+  }
+  memories {
+    TEXT id PK
+    TEXT domain_id
+    TEXT path
+  }
+  anti_precedents {
+    TEXT id PK
+    TEXT domain_id
+    TEXT case_id
+  }
+  memory_embeddings {
+    TEXT id PK
+    TEXT domain_id
+  }
+  memory_recalls {
+    TEXT id PK
+    TEXT case_id
+    TEXT memory_id
   }
 
   budget ||--o{ reservations : holds

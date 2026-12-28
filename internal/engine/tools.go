@@ -312,6 +312,7 @@ func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registered
 			}, "required": []any{"artifact_id"},
 		}))
 	}
+	tools = append(tools, f.memoryBuiltinTools(d)...)
 	return tools, nil
 }
 
@@ -346,6 +347,9 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 	systemText := systemPrompt(cfg, d, lessons, snapshotDoc, proposalMode)
 	if extra := rt.instructions(); extra != "" {
 		systemText += "\nCapability instructions:\n" + extra
+	}
+	if memoryInterfaceEnabled(d) {
+		systemText += "\n" + memoryProtocol
 	}
 	system := model.ChatMessage{Role: "system", Content: systemText}
 	if len(messages) == 0 || messages[0].Role != "system" {
@@ -400,7 +404,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			Snapshot: asMap(redact.Value(snapshotDoc)), Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
 			AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 			AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
-			Tools: sortedToolDefs(tools), Messages: toProviderMessages(messages),
+			Tools: f.advertiseTools(tools), Messages: toProviderMessages(messages),
 			Images: providerImages(f.caseImages(c)), MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
 		}
 		resp, err := f.completeTurnWithFallback(c, d, req)
@@ -577,6 +581,16 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 		return trace
 	}
 	trace.Arguments = args
+	if result, handled, err := f.handleMemoryTool(c, d, call.Function.Name, args); handled {
+		trace.DurationMS = time.Since(started).Milliseconds()
+		if err != nil {
+			trace.IsError = true
+			trace.Result = err.Error()
+			return trace
+		}
+		trace.Result = result
+		return trace
+	}
 	if rt != nil {
 		if result, handled, err := f.handleBuiltinTool(c, rt, call.Function.Name, args); handled {
 			trace.DurationMS = time.Since(started).Milliseconds()

@@ -51,6 +51,7 @@ type Factory struct {
 	EscalationProvider providers.Provider
 	boardMu            sync.Mutex
 	boardSubs          map[string][]chan model.CaseBoardMessage
+	Embedder           Embedder
 }
 
 // EgressPolicy is the SSRF policy for add-on HTTP, MCP HTTP, and image snapshots.
@@ -148,6 +149,7 @@ type DefineInput struct {
 	Escalation                   model.EscalationConfig
 	SwarmPolicy                  model.SwarmPolicy
 	DecisionMemory               model.DecisionMemoryConfig
+	Memory                       model.MemoryConfig
 	Triggers                     []model.TriggerSpec
 	DownstreamDomains            []model.PipelineLink
 	PipelineLinks                []model.PipelineLink
@@ -613,7 +615,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		AdversarialVerifier: normalizeVerifier(in.AdversarialVerifier), Escalation: normalizeEscalation(in.Escalation),
 		SwarmPolicy:  normalizeSwarmPolicy(in.SwarmPolicy, in.SpecialistPolicy),
 		BaselineGate: gate, TeamOverrideReason: overrideReason, TeamOverriddenBy: overriddenBy,
-		DecisionMemory: in.DecisionMemory, Triggers: append([]model.TriggerSpec{}, in.Triggers...),
+		DecisionMemory: in.DecisionMemory, Memory: normalizeMemoryConfig(in.Memory, in.DecisionMemory), Triggers: append([]model.TriggerSpec{}, in.Triggers...),
 		DownstreamDomains: append([]model.PipelineLink{}, in.DownstreamDomains...),
 		PipelineLinks:     append([]model.PipelineLink{}, in.PipelineLinks...),
 		Extends:           append([]string{}, in.Extends...),
@@ -629,6 +631,9 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	}
 	if prevDomain != nil && !in.DecisionMemory.Enabled && in.DecisionMemory.TopK == 0 && prevDomain.DecisionMemory.Enabled {
 		d.DecisionMemory = prevDomain.DecisionMemory
+	}
+	if prevDomain != nil && !in.Memory.Enabled && in.Memory.GovernanceMode == "" && (prevDomain.Memory.Enabled || prevDomain.Memory.GovernanceMode != "") {
+		d.Memory = prevDomain.Memory
 	}
 	if prevDomain != nil && len(d.PinnedAddons) == 0 {
 		d.PinnedAddons = append([]string{}, prevDomain.PinnedAddons...)
@@ -1113,7 +1118,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		MutatingTools: loaded.MutatingTools, ReadOnlyTools: loaded.ReadOnlyTools, ToolTimeoutSeconds: loaded.ToolTimeoutSeconds, DomainDir: loaded.Dir,
 		ExecutionMode: loaded.ExecutionMode, TeamMode: loaded.TeamMode, Specialists: loaded.Specialists, SpecialistPolicy: loaded.SpecialistPolicy,
 		AdversarialVerifier: loaded.AdversarialVerifier, Escalation: loaded.Escalation, SwarmPolicy: loaded.SwarmPolicy,
-		DecisionMemory: loaded.DecisionMemory, Triggers: loaded.Triggers,
+		DecisionMemory: loaded.DecisionMemory, Memory: loaded.Memory, Triggers: loaded.Triggers,
 		DownstreamDomains: loaded.DownstreamDomains, PipelineLinks: loaded.PipelineLinks,
 		Extends: loaded.Extends, Provenance: provenanceFrom(loaded),
 		Capabilities: loaded.Capabilities, Harness: loaded.Harness,

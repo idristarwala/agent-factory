@@ -270,6 +270,87 @@ func schemaV9SQL() []string {
 	}
 }
 
+func schemaV10SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS memories (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			path TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			body TEXT NOT NULL,
+			trust_tier TEXT NOT NULL,
+			source_case_id TEXT,
+			evidence_hash TEXT,
+			created_by TEXT,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			quarantined INTEGER NOT NULL DEFAULT 0,
+			archived INTEGER NOT NULL DEFAULT 0,
+			recalled_count INTEGER NOT NULL DEFAULT 0,
+			cited_count INTEGER NOT NULL DEFAULT 0,
+			helpful_count INTEGER NOT NULL DEFAULT 0,
+			harmful_count INTEGER NOT NULL DEFAULT 0,
+			utility_score DOUBLE PRECISION NOT NULL DEFAULT 0,
+			configuration_id TEXT,
+			policy_altering INTEGER NOT NULL DEFAULT 0,
+			recommended_answer TEXT
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_memories_domain_path
+			ON memories (domain_id, path)`,
+		`CREATE INDEX IF NOT EXISTS idx_memories_domain_kind
+			ON memories (domain_id, kind, quarantined, archived)`,
+		`CREATE TABLE IF NOT EXISTS anti_precedents (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			case_id TEXT NOT NULL,
+			proposal_id TEXT,
+			rejected_value TEXT NOT NULL,
+			rationale TEXT NOT NULL,
+			actor_id TEXT,
+			created_at TEXT NOT NULL,
+			evidence_hash TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_anti_precedents_domain
+			ON anti_precedents (domain_id, case_id)`,
+		`CREATE TABLE IF NOT EXISTS memory_embeddings (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			configuration_id TEXT,
+			vector TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_embeddings_domain
+			ON memory_embeddings (domain_id)`,
+		`CREATE TABLE IF NOT EXISTS memory_recalls (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			case_id TEXT NOT NULL,
+			memory_id TEXT NOT NULL,
+			source TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_recalls_case
+			ON memory_recalls (case_id, memory_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_recalls_memory
+			ON memory_recalls (memory_id)`,
+	}
+}
+
+func schemaV10DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_memory_recalls_memory`,
+		`DROP INDEX IF EXISTS idx_memory_recalls_case`,
+		`DROP TABLE IF EXISTS memory_recalls`,
+		`DROP INDEX IF EXISTS idx_memory_embeddings_domain`,
+		`DROP TABLE IF EXISTS memory_embeddings`,
+		`DROP INDEX IF EXISTS idx_anti_precedents_domain`,
+		`DROP TABLE IF EXISTS anti_precedents`,
+		`DROP INDEX IF EXISTS idx_memories_domain_kind`,
+		`DROP INDEX IF EXISTS idx_memories_domain_path`,
+		`DROP TABLE IF EXISTS memories`,
+	}
+}
+
 func schemaV9DownSQL() []string {
 	return []string{
 		`DROP INDEX IF EXISTS idx_case_board_case`,
