@@ -97,7 +97,7 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 
 ## 14. New domains and connections
 
-**Chosen:** a domain is a folder of YAML/JSON, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. The loader merges base → child, detects cycles, caps depth at 8, and records provenance. MCP connects tools, sources, and judges. Updating a domain is a configuration change.
+**Chosen:** a domain is a folder of YAML/JSON, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. The loader merges base → child, detects cycles, caps depth at 8, and records provenance. MCP connects tools, sources, and judges over stdio newline-delimited JSON-RPC (`2024-11-05`) or Streamable HTTP. Updating a domain is a configuration change.
 
 **Why:** the foundation contains no names from one field of work. `load-domain`, `domain resolve`, and `POST /api/domains/load` are the registration path. See [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md).
 

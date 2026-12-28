@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os/exec"
 	"strings"
@@ -15,6 +16,15 @@ import (
 )
 
 const DefaultCallTimeout = 15 * time.Second
+
+const maxHTTPBody = 1 << 20
+
+const stderrRingSize = 8 << 10
+
+type rpcResult struct {
+	value any
+	err   error
+}
 
 type Client struct {
 	Transport string
@@ -26,9 +36,13 @@ type Client struct {
 	cmd       *exec.Cmd
 	stdin     io.WriteCloser
 	stdout    *bufio.Reader
+	stderr    *ringBuffer
+	writeMu   sync.Mutex
 	mu        sync.Mutex
 	next      int
 	closed    bool
+	sessionID string
+	pending   map[int64]chan rpcResult
 }
 
 type Tool struct {
@@ -94,11 +108,19 @@ func (c *Client) Connect(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		stderr, err := c.cmd.StderrPipe()
+		if err != nil {
+			return err
+		}
 		c.stdin = stdin
 		c.stdout = bufio.NewReader(stdout)
+		c.stderr = newRingBuffer(stderrRingSize)
+		c.pending = map[int64]chan rpcResult{}
 		if err := c.cmd.Start(); err != nil {
 			return err
 		}
+		go c.drainStderr(stderr)
+		go c.readStdout()
 	}
 	_, err := c.Call(ctx, "initialize", map[string]any{
 		"protocolVersion": "2024-11-05",
@@ -109,14 +131,55 @@ func (c *Client) Connect(ctx context.Context) error {
 		_ = c.Close()
 		return err
 	}
+	if err := c.Notify(ctx, "notifications/initialized", map[string]any{}); err != nil {
+		_ = c.Close()
+		return err
+	}
 	return nil
 }
 
 func (c *Client) Close() error {
+	c.deleteHTTPSession()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.closeLocked()
+	return nil
+}
+
+func (c *Client) deleteHTTPSession() {
+	if c.Transport != "http" && c.Transport != "streamable-http" {
+		return
+	}
+	c.mu.Lock()
+	sessionID := c.sessionID
+	url := c.URL
+	client := c.HTTP
+	closed := c.closed
+	c.mu.Unlock()
+	if closed || sessionID == "" || url == "" {
+		return
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), c.callTimeout())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("Mcp-Session-Id", sessionID)
+	resp, err := client.Do(req)
+	if err != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxHTTPBody))
+	_ = resp.Body.Close()
+}
+
+func (c *Client) closeLocked() {
 	if c.closed {
-		return nil
+		return
 	}
 	c.closed = true
 	if c.stdin != nil {
@@ -128,7 +191,17 @@ func (c *Client) Close() error {
 		_ = c.cmd.Wait()
 		c.cmd = nil
 	}
-	return nil
+	c.failPendingLocked(fmt.Errorf("mcp client is closed"))
+}
+
+func (c *Client) failPendingLocked(err error) {
+	for id, ch := range c.pending {
+		select {
+		case ch <- rpcResult{err: err}:
+		default:
+		}
+		delete(c.pending, id)
+	}
 }
 
 func (c *Client) ListTools(ctx context.Context) ([]Tool, error) {
@@ -154,20 +227,24 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]any)
 }
 
 func (c *Client) Notify(ctx context.Context, method string, params map[string]any) error {
-	req := map[string]any{"jsonrpc": "2.0", "method": method, "params": params}
+	req := map[string]any{"jsonrpc": "2.0", "method": method}
+	if params != nil {
+		req["params"] = params
+	}
 	if c.Transport == "http" || c.Transport == "streamable-http" {
 		_, err := c.callHTTP(ctx, req)
 		return err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed || c.stdin == nil {
+	closed := c.closed || c.stdin == nil
+	stdin := c.stdin
+	c.mu.Unlock()
+	if closed {
 		return fmt.Errorf("mcp client is closed")
 	}
-	body, _ := json.Marshal(req)
-	msg := fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(body), body)
-	_, err := io.WriteString(c.stdin, msg)
-	return err
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return writeStdioMessage(stdin, req)
 }
 
 func (c *Client) Call(ctx context.Context, method string, params map[string]any) (any, error) {
@@ -198,33 +275,165 @@ func (c *Client) callTimeout() time.Duration {
 }
 
 func (c *Client) callStdio(ctx context.Context, req map[string]any) (any, error) {
-	type result struct {
-		value any
-		err   error
+	id, ok := rpcIDInt(req["id"])
+	if !ok {
+		return nil, fmt.Errorf("mcp request id must be an integer")
 	}
-	done := make(chan result, 1)
-	go func() {
+	ch := make(chan rpcResult, 1)
+	c.mu.Lock()
+	if c.closed || c.stdin == nil {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("mcp client is closed")
+	}
+	if c.pending == nil {
+		c.pending = map[int64]chan rpcResult{}
+	}
+	c.pending[id] = ch
+	stdin := c.stdin
+	c.mu.Unlock()
+
+	c.writeMu.Lock()
+	err := writeStdioMessage(stdin, req)
+	c.writeMu.Unlock()
+	if err != nil {
 		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.closed || c.stdin == nil || c.stdout == nil {
-			done <- result{err: fmt.Errorf("mcp client is closed")}
-			return
-		}
-		body, _ := json.Marshal(req)
-		msg := fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(body), body)
-		if _, err := io.WriteString(c.stdin, msg); err != nil {
-			done <- result{err: err}
-			return
-		}
-		value, err := readRPC(c.stdout)
-		done <- result{value: value, err: err}
-	}()
+		delete(c.pending, id)
+		c.mu.Unlock()
+		return nil, err
+	}
+
 	select {
 	case <-ctx.Done():
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
 		return nil, ctx.Err()
-	case got := <-done:
+	case got := <-ch:
 		return got.value, got.err
 	}
+}
+
+func (c *Client) readStdout() {
+	for {
+		c.mu.Lock()
+		stdout := c.stdout
+		closed := c.closed
+		c.mu.Unlock()
+		if stdout == nil || closed {
+			return
+		}
+		line, err := stdout.ReadBytes('\n')
+		if err != nil && len(bytes.TrimSpace(line)) == 0 {
+			c.mu.Lock()
+			c.failPendingLocked(c.stdioReadError(err))
+			c.mu.Unlock()
+			return
+		}
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			if err != nil {
+				c.mu.Lock()
+				c.failPendingLocked(c.stdioReadError(err))
+				c.mu.Unlock()
+				return
+			}
+			continue
+		}
+		var envelope map[string]any
+		if jsonErr := json.Unmarshal(line, &envelope); jsonErr != nil {
+			log.Printf("mcp stdio: ignore invalid json: %v", jsonErr)
+			if err != nil {
+				c.mu.Lock()
+				c.failPendingLocked(c.stdioReadError(err))
+				c.mu.Unlock()
+				return
+			}
+			continue
+		}
+		method, _ := envelope["method"].(string)
+		if method == "ping" {
+			_ = c.replyPing(envelope["id"])
+			continue
+		}
+		if strings.HasPrefix(method, "notifications/") {
+			log.Printf("mcp stdio: ignore %s", method)
+			continue
+		}
+		if envelope["id"] == nil && method != "" {
+			log.Printf("mcp stdio: ignore server request %s", method)
+			continue
+		}
+		id, ok := rpcIDInt(envelope["id"])
+		if !ok {
+			continue
+		}
+		c.mu.Lock()
+		ch := c.pending[id]
+		delete(c.pending, id)
+		c.mu.Unlock()
+		if ch == nil {
+			continue
+		}
+		if envelope["error"] != nil {
+			ch <- rpcResult{err: fmt.Errorf("mcp error: %v", envelope["error"])}
+			continue
+		}
+		ch <- rpcResult{value: envelope["result"]}
+	}
+}
+
+func (c *Client) replyPing(id any) error {
+	c.mu.Lock()
+	stdin := c.stdin
+	closed := c.closed
+	c.mu.Unlock()
+	if closed || stdin == nil {
+		return fmt.Errorf("mcp client is closed")
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return writeStdioMessage(stdin, map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+}
+
+func (c *Client) drainStderr(r io.Reader) {
+	buf := make([]byte, 1024)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 && c.stderr != nil {
+			c.stderr.Write(buf[:n])
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (c *Client) stdioReadError(err error) error {
+	if c.stderr != nil {
+		if text := strings.TrimSpace(c.stderr.String()); text != "" {
+			return fmt.Errorf("%v: %s", err, text)
+		}
+	}
+	return err
+}
+
+func (c *Client) Stderr() string {
+	if c.stderr == nil {
+		return ""
+	}
+	return c.stderr.String()
+}
+
+func writeStdioMessage(w io.Writer, req map[string]any) error {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	if bytes.Contains(body, []byte{'\n'}) {
+		return fmt.Errorf("mcp stdio messages must not contain embedded newlines")
+	}
+	_, err = w.Write(append(body, '\n'))
+	return err
 }
 
 func (c *Client) callHTTP(ctx context.Context, req map[string]any) (any, error) {
@@ -235,18 +444,49 @@ func (c *Client) callHTTP(ctx context.Context, req map[string]any) (any, error) 
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json, text/event-stream")
-	resp, err := c.HTTP.Do(httpReq)
+	c.mu.Lock()
+	sessionID := c.sessionID
+	c.mu.Unlock()
+	if sessionID != "" {
+		httpReq.Header.Set("Mcp-Session-Id", sessionID)
+	}
+	client := c.HTTP
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if sid := strings.TrimSpace(resp.Header.Get("Mcp-Session-Id")); sid != "" {
+		c.mu.Lock()
+		c.sessionID = sid
+		c.mu.Unlock()
+	}
+	if resp.StatusCode >= 400 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody))
+		snippet := strings.TrimSpace(string(raw))
+		if snippet == "" {
+			return nil, fmt.Errorf("mcp http status %d", resp.StatusCode)
+		}
+		return nil, fmt.Errorf("mcp http status %d: %s", resp.StatusCode, snippet)
+	}
 	if req["id"] == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxHTTPBody))
 		return nil, nil
 	}
 	if strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
-		return parseSSE(raw)
+		return readSSE(resp.Body, req["id"])
 	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody))
+	if err != nil {
+		return nil, err
+	}
+	return parseRPCEnvelope(raw)
+}
+
+func parseRPCEnvelope(raw []byte) (any, error) {
 	var envelope map[string]any
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return nil, err
@@ -257,53 +497,143 @@ func (c *Client) callHTTP(ctx context.Context, req map[string]any) (any, error) 
 	return envelope["result"], nil
 }
 
-func readRPC(r *bufio.Reader) (any, error) {
-	var length int
+func readSSE(r io.Reader, wantID any) (any, error) {
+	reader := bufio.NewReader(io.LimitReader(r, maxHTTPBody))
+	var data strings.Builder
 	for {
-		line, err := r.ReadString('\n')
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			trimmed := strings.TrimRight(line, "\r\n")
+			if trimmed == "" {
+				if data.Len() > 0 {
+					value, matched, parseErr := parseSSEData(data.String(), wantID)
+					data.Reset()
+					if parseErr != nil {
+						return nil, parseErr
+					}
+					if matched {
+						return value, nil
+					}
+				}
+			} else if strings.HasPrefix(trimmed, "data:") {
+				payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+				if data.Len() > 0 {
+					data.WriteByte('\n')
+				}
+				data.WriteString(payload)
+			}
+		}
 		if err != nil {
+			if data.Len() > 0 {
+				value, matched, parseErr := parseSSEData(data.String(), wantID)
+				if parseErr != nil {
+					return nil, parseErr
+				}
+				if matched {
+					return value, nil
+				}
+			}
+			if err == io.EOF {
+				return nil, fmt.Errorf("empty streamable http response")
+			}
 			return nil, err
 		}
-		line = strings.TrimSpace(line)
-		if line == "" {
-			break
-		}
-		if strings.HasPrefix(strings.ToLower(line), "content-length:") {
-			fmt.Sscanf(line, "Content-Length: %d", &length)
-			fmt.Sscanf(line, "content-length: %d", &length)
-		}
 	}
-	if length <= 0 {
-		return nil, fmt.Errorf("missing content length")
-	}
-	buf := make([]byte, length)
-	if _, err := io.ReadFull(r, buf); err != nil {
-		return nil, err
-	}
-	var envelope map[string]any
-	if err := json.Unmarshal(buf, &envelope); err != nil {
-		return nil, err
-	}
-	if envelope["error"] != nil {
-		return nil, fmt.Errorf("mcp error: %v", envelope["error"])
-	}
-	return envelope["result"], nil
 }
 
-func parseSSE(raw []byte) (any, error) {
-	for _, line := range strings.Split(string(raw), "\n") {
-		if strings.HasPrefix(line, "data:") {
-			var envelope map[string]any
-			if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data:"))), &envelope); err != nil {
-				return nil, err
-			}
-			if envelope["error"] != nil {
-				return nil, fmt.Errorf("mcp error: %v", envelope["error"])
-			}
-			return envelope["result"], nil
-		}
+func parseSSEData(raw string, wantID any) (any, bool, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, false, nil
 	}
-	return nil, fmt.Errorf("empty streamable http response")
+	var envelope map[string]any
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		return nil, false, err
+	}
+	if envelope["id"] == nil && envelope["method"] != nil {
+		return nil, false, nil
+	}
+	if wantID != nil && envelope["id"] != nil && !rpcIDsEqual(envelope["id"], wantID) {
+		return nil, false, nil
+	}
+	if envelope["error"] != nil {
+		return nil, true, fmt.Errorf("mcp error: %v", envelope["error"])
+	}
+	return envelope["result"], true, nil
+}
+
+func rpcIDsEqual(a, b any) bool {
+	return fmt.Sprint(normalizeRPCID(a)) == fmt.Sprint(normalizeRPCID(b))
+}
+
+func rpcIDInt(v any) (int64, bool) {
+	switch t := normalizeRPCID(v).(type) {
+	case int64:
+		return t, true
+	case int:
+		return int64(t), true
+	default:
+		return 0, false
+	}
+}
+
+func normalizeRPCID(v any) any {
+	switch t := v.(type) {
+	case float64:
+		if t == float64(int64(t)) {
+			return int64(t)
+		}
+		return t
+	case json.Number:
+		if i, err := t.Int64(); err == nil {
+			return i
+		}
+		return t.String()
+	case int:
+		return int64(t)
+	case int64:
+		return t
+	default:
+		return v
+	}
+}
+
+type ringBuffer struct {
+	mu   sync.Mutex
+	buf  []byte
+	max  int
+	full bool
+	pos  int
+}
+
+func newRingBuffer(max int) *ringBuffer {
+	return &ringBuffer{buf: make([]byte, 0, max), max: max}
+}
+
+func (r *ringBuffer) Write(p []byte) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, b := range p {
+		if len(r.buf) < r.max {
+			r.buf = append(r.buf, b)
+			continue
+		}
+		r.full = true
+		r.buf[r.pos] = b
+		r.pos = (r.pos + 1) % r.max
+	}
+}
+
+func (r *ringBuffer) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.full {
+		return string(r.buf)
+	}
+	out := make([]byte, 0, r.max)
+	out = append(out, r.buf[r.pos:]...)
+	out = append(out, r.buf[:r.pos]...)
+	return string(out)
 }
 
 func FormatToolResult(raw any) (text string, isError bool) {

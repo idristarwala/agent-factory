@@ -595,7 +595,8 @@ func toProviderMessages(in []model.ChatMessage) []providers.Message {
 		for _, call := range msg.ToolCalls {
 			item.ToolCalls = append(item.ToolCalls, providers.ToolCall{
 				ID: call.ID, Type: first(call.Type, "function"),
-				Function: providers.ToolCallFunction{Name: call.Function.Name, Arguments: call.Function.Arguments},
+				Function:         providers.ToolCallFunction{Name: call.Function.Name, Arguments: call.Function.Arguments},
+				ThoughtSignature: call.ThoughtSignature,
 			})
 		}
 		out = append(out, item)
@@ -608,7 +609,8 @@ func toChatToolCalls(in []providers.ToolCall) []model.ChatToolCall {
 	for _, call := range in {
 		out = append(out, model.ChatToolCall{
 			ID: call.ID, Type: first(call.Type, "function"),
-			Function: model.ChatToolCallFunction{Name: call.Function.Name, Arguments: call.Function.Arguments},
+			Function:         model.ChatToolCallFunction{Name: call.Function.Name, Arguments: call.Function.Arguments},
+			ThoughtSignature: call.ThoughtSignature,
 		})
 	}
 	return out

@@ -15,7 +15,7 @@ Architecture diagrams, request flows, the storage ER model, and state machines a
 - `internal/store` — SQLite WAL and PostgreSQL
 - `internal/providers` — OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible, offline
 - `internal/domains` — YAML/JSON + `SKILL.md` loader
-- `internal/mcp` — stdio and Streamable HTTP MCP client; domain `mcp` servers are connected on load and used by the worker tool loop
+- `internal/mcp` — stdio and Streamable HTTP MCP client (`2024-11-05` newline-delimited JSON-RPC on stdio); domain `mcp` servers are connected on load and used by the worker tool loop
 - `internal/eval` — baselines A–F, planted-lesson gate, synthetic generator
 - `web/` — React operator UI
 - `pkg/target`, `pkg/factory` — public action-target API for custom binaries

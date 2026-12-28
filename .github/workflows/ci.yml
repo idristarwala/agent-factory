@@ -60,6 +60,12 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: cd web && npm ci && npm run typecheck && npm run lint && npm test && npm run build
+      - name: embedded UI matches web build
+        run: |
+          mkdir -p internal/webui/dist
+          rm -rf internal/webui/dist/*
+          cp -a web/dist/. internal/webui/dist/
+          git diff --exit-code internal/webui/dist
 
   binary:
     name: binary-quickstart

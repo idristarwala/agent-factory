@@ -403,9 +403,10 @@ type ChatMessage struct {
 }
 
 type ChatToolCall struct {
-	ID       string               `json:"id"`
-	Type     string               `json:"type,omitempty"`
-	Function ChatToolCallFunction `json:"function"`
+	ID               string               `json:"id"`
+	Type             string               `json:"type,omitempty"`
+	Function         ChatToolCallFunction `json:"function"`
+	ThoughtSignature string               `json:"thoughtSignature,omitempty"`
 }
 
 type ChatToolCallFunction struct {

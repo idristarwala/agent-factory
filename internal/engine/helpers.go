@@ -288,7 +288,8 @@ func actionAmount(content map[string]any) float64 {
 func usageCost(d model.Domain, usage providers.Usage, fallback float64) float64 {
 	total := usage.TotalTokens
 	if total == 0 {
-		total = usage.PromptTokens + usage.CompletionTokens + usage.ReasoningTokens
+		// OpenAI completion_tokens already includes reasoning_tokens.
+		total = usage.PromptTokens + usage.CompletionTokens
 	}
 	if total == 0 {
 		return fallback
@@ -302,7 +303,7 @@ func usageCost(d model.Domain, usage providers.Usage, fallback float64) float64 
 	if tokenRate > 0 && promptRate == 0 && completionRate == 0 {
 		return float64(total) * tokenRate
 	}
-	return float64(usage.PromptTokens)*promptRate + float64(usage.CompletionTokens+usage.ReasoningTokens)*completionRate
+	return float64(usage.PromptTokens)*promptRate + float64(usage.CompletionTokens)*completionRate
 }
 
 func usageFields(u providers.Usage) map[string]any {

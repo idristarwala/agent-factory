@@ -439,9 +439,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
-	"strings"
 	"sync"
 )
 
@@ -466,18 +464,11 @@ func main() {
 	writeState()
 	r := bufio.NewReader(os.Stdin)
 	for {
-		var n int
-		for {
-			line, err := r.ReadString('\n')
-			if err != nil { return }
-			line = strings.TrimSpace(line)
-			if line == "" { break }
-			fmt.Sscanf(line, "Content-Length: %d", &n)
-		}
-		buf := make([]byte, n)
-		if _, err := io.ReadFull(r, buf); err != nil { return }
+		line, err := r.ReadBytes('\n')
+		if err != nil { return }
 		var req map[string]any
-		_ = json.Unmarshal(buf, &req)
+		_ = json.Unmarshal(line, &req)
+		if req["id"] == nil { continue }
 		result := map[string]any{}
 		switch req["method"] {
 		case "tools/list":
@@ -496,7 +487,7 @@ func main() {
 			result = callTool(name, args)
 		}
 		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": result})
-		fmt.Fprintf(os.Stdout, "Content-Length: %d\r\n\r\n%s", len(body), body)
+		_, _ = os.Stdout.Write(append(body, '\n'))
 	}
 }
 
