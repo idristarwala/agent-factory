@@ -264,14 +264,14 @@ func sessionCookie(r *http.Request, value string, ttl time.Duration) *http.Cooki
 func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"counts": s.Factory.CaseCounts(""), "provider": s.Factory.Provider.Name(),
-		"token_usage": s.Factory.TokenUsage(),
+		"token_usage": s.Factory.TokenUsage(), "targets": s.Factory.ListTargetNames(),
 	})
 }
 
 func (s *Server) metrics(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"counts": s.Factory.CaseCounts(""), "provider": s.Factory.Provider.Name(),
-		"token_usage": s.Factory.TokenUsage(),
+		"token_usage": s.Factory.TokenUsage(), "targets": s.Factory.ListTargetNames(),
 	})
 }
 

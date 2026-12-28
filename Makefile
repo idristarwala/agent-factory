@@ -5,7 +5,7 @@ COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
 web:
-	cd web && npm ci && npm run typecheck && npm run lint && npm run build
+	cd web && npm ci && npm run typecheck && npm run lint && npm test && npm run build
 	mkdir -p internal/webui/dist
 	rm -rf internal/webui/dist/*
 	cp -a web/dist/. internal/webui/dist/

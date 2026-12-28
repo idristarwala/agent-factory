@@ -1,46 +1,30 @@
 import { FormEvent, useEffect, useState } from "react";
+import { asRows, getJSON, postJSON } from "./api";
+import { LessonCard } from "./LessonCard";
+import { ReviewCard } from "./ReviewCard";
+import { SignIn } from "./SignIn";
+import { actionStateLabel, caseConditionLabel } from "./format";
+import type { ActivationPreview, ExplainView, LessonExplain, LessonView, Principal, Row } from "./types";
 
-type Row = Record<string, unknown>;
-
-type Principal = {
-  id: string;
-  name: string;
-  role: string;
-  authorities: string[];
-};
-
-async function getJSON(path: string): Promise<unknown> {
-  const res = await fetch(path, { credentials: "include" });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(String((data as Row).error ?? res.statusText));
-  }
-  return data;
-}
-
-async function postJSON(path: string, body: unknown): Promise<unknown> {
-  const res = await fetch(path, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(String((data as Row).error ?? res.statusText));
-  }
-  return data;
-}
+const tabs = [
+  { id: "proposals", label: "Review answers" },
+  { id: "lessons", label: "Lessons" },
+  { id: "cases", label: "Cases" },
+  { id: "actions", label: "Actions" },
+] as const;
 
 export function App() {
-  const [tab, setTab] = useState("proposals");
+  const [tab, setTab] = useState<(typeof tabs)[number]["id"]>("proposals");
   const [status, setStatus] = useState<Row | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
-  const [detail, setDetail] = useState<Row | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [principal, setPrincipal] = useState<Principal | null>(null);
   const [token, setToken] = useState("");
   const [ready, setReady] = useState(false);
+  const [proposalDetails, setProposalDetails] = useState<Record<string, ExplainView>>({});
+  const [lessonDetails, setLessonDetails] = useState<Record<string, LessonExplain>>({});
+  const [lessonPreviews, setLessonPreviews] = useState<Record<string, ActivationPreview>>({});
 
   async function loadSession() {
     try {
@@ -59,8 +43,19 @@ export function App() {
       setStatus((await getJSON("/api/status")) as Row);
       const path =
         next === "cases" ? "/api/cases" : next === "lessons" ? "/api/lessons" : next === "actions" ? "/api/actions" : "/api/proposals";
-      const data = await getJSON(path);
-      setRows(Array.isArray(data) ? (data as Row[]) : []);
+      const nextRows = asRows(await getJSON(path));
+      setRows(nextRows);
+      if (next === "proposals") {
+        const details: Record<string, ExplainView> = {};
+        for (const row of nextRows) {
+          const id = String(row.id ?? "");
+          if (!id) {
+            continue;
+          }
+          details[id] = (await getJSON(`/api/explain/${id}`)) as ExplainView;
+        }
+        setProposalDetails(details);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -98,17 +93,120 @@ export function App() {
     setPrincipal(null);
     setStatus(null);
     setRows([]);
-    setDetail(null);
+    setProposalDetails({});
+    setLessonDetails({});
+    setLessonPreviews({});
   }
 
   async function openProposal(id: string) {
-    setDetail((await getJSON(`/api/explain/${id}`)) as Row);
+    const detail = (await getJSON(`/api/explain/${id}`)) as ExplainView;
+    setProposalDetails((current) => ({ ...current, [id]: detail }));
+    return detail;
   }
 
-  async function lessonAction(kind: "pause" | "withdraw" | "activate", lessonId: string) {
-    const path = kind === "activate" ? "/api/lessons/activate" : `/api/lessons/${kind}`;
-    await postJSON(path, { lesson_id: lessonId, LessonID: lessonId });
-    await refresh("lessons");
+  async function decide(proposal: Row, verdict: "accept" | "reject") {
+    setError("");
+    setNotice("");
+    try {
+      const id = String(proposal.id ?? "");
+      if (!proposalDetails[id]) {
+        await openProposal(id);
+      }
+      await postJSON("/api/decide", { proposal_id: id, verdict, comment: verdict === "accept" ? "Accepted in review" : "Rejected in review" });
+      setNotice(verdict === "accept" ? "Answer accepted." : "Answer rejected.");
+      await refresh("proposals");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function correct(proposal: Row, answer: string, words: string) {
+    setError("");
+    setNotice("");
+    try {
+      await postJSON("/api/corrections", {
+        case_id: proposal.case_id,
+        proposal_id: proposal.id,
+        correction: answer,
+        words,
+      });
+      setNotice("Corrected answer submitted.");
+      await refresh("proposals");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function leaveFeedback(proposal: Row, words: string) {
+    setError("");
+    setNotice("");
+    try {
+      await postJSON("/api/feedback", {
+        words,
+        case_id: proposal.case_id,
+        proposal_id: proposal.id,
+        looking_at: { proposal_id: proposal.id, case_id: proposal.case_id },
+      });
+      setNotice("Feedback recorded.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function inspectLesson(id: string) {
+    const detail = (await getJSON(`/api/explain/${id}`)) as LessonExplain;
+    setLessonDetails((current) => ({ ...current, [id]: detail }));
+  }
+
+  async function assessLesson(lesson: LessonView): Promise<ActivationPreview | null> {
+    setError("");
+    setNotice("");
+    const id = String(lesson.id ?? "");
+    try {
+      await postJSON("/api/lessons/prepare-activation", { lesson_id: id, kind: lesson.kind || "judgment" });
+      await postJSON("/api/lessons/assess", { lesson_id: id, held_out: true });
+      const preview = (await postJSON("/api/lessons/preview-activation", { lesson_id: id })) as ActivationPreview;
+      setLessonPreviews((current) => ({ ...current, [id]: preview }));
+      await inspectLesson(id);
+      setNotice("Lesson assessment is ready to review.");
+      await refresh("lessons");
+      return preview;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return null;
+    }
+  }
+
+  async function approveLesson(lesson: LessonView) {
+    setError("");
+    setNotice("");
+    const id = String(lesson.id ?? "");
+    try {
+      const preview = lessonPreviews[id] ?? (await assessLesson(lesson));
+      if (!preview) {
+        return;
+      }
+      await postJSON("/api/lessons/activate", {
+        lesson_id: id,
+        consented_case_ids: preview.changed_settled_decisions ?? [],
+      });
+      setNotice("Lesson approved and activated.");
+      await refresh("lessons");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function rejectLesson(id: string) {
+    setError("");
+    setNotice("");
+    try {
+      await postJSON("/api/lessons/withdraw", { lesson_id: id });
+      setNotice("Lesson rejected.");
+      await refresh("lessons");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   if (!ready) {
@@ -120,90 +218,106 @@ export function App() {
   }
 
   if (!principal) {
-    return (
-      <div className="page">
-        <header>
-          <h1>Agent Factory</h1>
-          <p>Sign in with an API token. Authority stays on the server.</p>
-        </header>
-        <form onSubmit={(event) => void signIn(event)}>
-          <label>
-            API token
-            <input
-              type="password"
-              autoComplete="current-password"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-            />
-          </label>
-          <button type="submit">Sign in</button>
-        </form>
-        {error && <p role="alert">{error}</p>}
-      </div>
-    );
+    return <SignIn token={token} error={error} onToken={setToken} onSubmit={(event) => void signIn(event)} />;
   }
+
+  const counts = (status?.counts ?? {}) as Row;
+  const waiting = counts.waiting_for_person ?? counts.waiting ?? "";
 
   return (
     <div className="page">
       <header>
         <h1>Agent Factory</h1>
-        <p>Review proposals, inspect evidence, and govern lessons. Authority stays on the server.</p>
+        <p>Review proposed answers in plain language, correct them, and decide which lessons to keep.</p>
         <p>
-          Signed in as {principal.name} ({principal.id}), role {principal.role || "none"}
+          Signed in as {principal.name} ({principal.role || "reviewer"})
         </p>
         <button type="button" onClick={() => void signOut()}>
           Sign out
         </button>
       </header>
       <nav aria-label="Primary">
-        {["proposals", "cases", "lessons", "actions"].map((name) => (
-          <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>
-            {name}
+        {tabs.map((item) => (
+          <button key={item.id} type="button" aria-pressed={tab === item.id} onClick={() => setTab(item.id)}>
+            {item.label}
           </button>
         ))}
       </nav>
-      {status && <pre aria-live="polite">{JSON.stringify(status, null, 2)}</pre>}
+      {status && (
+        <p className="status" aria-live="polite">
+          {waiting === ""
+            ? "Review queue loaded."
+            : `${String(waiting)} ${Number(waiting) === 1 ? "case" : "cases"} waiting for a person.`}
+        </p>
+      )}
+      {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
-      <ul>
-        {rows.map((row) => {
-          const id = String(row.id ?? "");
-          return (
-            <li key={id}>
-              <button type="button" onClick={() => void openProposal(id)}>
-                {id}
-              </button>
-              {tab === "actions" && <span className={`state state-${String(row.state)}`}>{String(row.state)}</span>}
-              {tab === "lessons" && (
-                <span>
-                  <button type="button" onClick={() => void lessonAction("activate", id)}>
-                    Approve
-                  </button>
-                  <button type="button" onClick={() => void lessonAction("pause", id)}>
-                    Pause
-                  </button>
-                  <button type="button" onClick={() => void lessonAction("withdraw", id)}>
-                    Withdraw
-                  </button>
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {detail && (
-        <section aria-label="Explanation">
-          <h2>Evidence</h2>
-          <ul>
-            {Array.isArray(detail.evidence) &&
-              (detail.evidence as Row[]).map((fact) => (
-                <li key={String(fact.id)} className={`evidence evidence-${String(fact.status)}`}>
-                  {String(fact.name)}: {String(fact.status)}
-                  {fact.status === "present" ? ` = ${JSON.stringify(fact.value)}` : ""}
-                </li>
-              ))}
-          </ul>
-          <h2>Record</h2>
-          <pre>{JSON.stringify(detail, null, 2)}</pre>
+
+      {tab === "proposals" && (
+        <section aria-label="Proposed answers">
+          {rows.length === 0 && <p>No proposed answers are waiting.</p>}
+          {rows.map((row) => {
+            const id = String(row.id ?? "");
+            return (
+              <ReviewCard
+                key={id}
+                proposal={row}
+                detail={proposalDetails[id] ?? null}
+                onOpen={() => void openProposal(id)}
+                onAccept={() => void decide(row, "accept")}
+                onReject={() => void decide(row, "reject")}
+                onCorrect={(answer, words) => void correct(row, answer, words)}
+                onFeedback={(words) => void leaveFeedback(row, words)}
+              />
+            );
+          })}
+        </section>
+      )}
+
+      {tab === "lessons" && (
+        <section aria-label="Candidate lessons">
+          {rows.length === 0 && <p>No lessons have been captured yet.</p>}
+          {rows.map((row) => {
+            const lesson = row as LessonView;
+            const id = String(lesson.id ?? "");
+            return (
+              <LessonCard
+                key={id}
+                lesson={lesson}
+                detail={lessonDetails[id] ?? null}
+                preview={lessonPreviews[id] ?? null}
+                onInspect={() => void inspectLesson(id)}
+                onAssess={() => void assessLesson(lesson)}
+                onApprove={() => void approveLesson(lesson)}
+                onReject={() => void rejectLesson(id)}
+              />
+            );
+          })}
+        </section>
+      )}
+
+      {tab === "cases" && (
+        <section aria-label="Cases">
+          {rows.length === 0 && <p>No cases are open.</p>}
+          {rows.map((row) => (
+            <article className="card" key={String(row.id)}>
+              <h2>{String(row.kind ?? "Case")}</h2>
+              <p>Status: {caseConditionLabel(row.condition)}</p>
+              <p>Items: {Array.isArray(row.members) ? row.members.join(", ") : "none"}</p>
+            </article>
+          ))}
+        </section>
+      )}
+
+      {tab === "actions" && (
+        <section aria-label="Outside actions">
+          {rows.length === 0 && <p>No approved changes have been sent yet.</p>}
+          {rows.map((row) => (
+            <article className="card" key={String(row.id)}>
+              <h2>Change for {String(row.target ?? "unconfigured target")}</h2>
+              <p>State: {actionStateLabel(row.state)}</p>
+            </article>
+          ))}
         </section>
       )}
     </div>

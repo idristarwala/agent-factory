@@ -223,7 +223,35 @@ func (f *Factory) Explain(subjectID string) map[string]any {
 		}
 		return map[string]any{"case": raw, "missing": []string{"proposal"}}
 	}
+	if raw, _ := f.Store.Get("lesson", subjectID); raw != nil {
+		return f.explainLesson(raw)
+	}
 	return map[string]any{"missing": []string{"history"}, "subject_id": subjectID}
+}
+
+func (f *Factory) explainLesson(raw map[string]any) map[string]any {
+	lesson, err := decode[model.Lesson](raw)
+	missing := []string{}
+	if err != nil {
+		return map[string]any{"missing": []string{"lesson"}, "generated_by_model": false}
+	}
+	preview, _ := f.Store.Get("activation_preview", lesson.ID)
+	if preview == nil {
+		missing = append(missing, "activation_preview")
+	}
+	assessment := map[string]any{}
+	if lesson.Evidence != nil {
+		for _, key := range []string{"assessment", "held_out", "replay_cases", "baseline", "candidate", "judge", "verdict", "shadow_gate"} {
+			if value, ok := lesson.Evidence[key]; ok {
+				assessment[key] = value
+			}
+		}
+	}
+	return map[string]any{
+		"lesson": lesson, "scope": lesson.Scope, "statement": lesson.Statement, "state": lesson.State,
+		"assessment": assessment, "activation_preview": preview, "runtime_active": f.LessonRuntimeActive(lesson),
+		"missing": missing, "generated_by_model": false,
+	}
 }
 
 func (f *Factory) explainProposal(prop model.Proposal) map[string]any {
@@ -266,9 +294,21 @@ func (f *Factory) explainProposal(prop model.Proposal) map[string]any {
 	if len(all) > 0 {
 		decision = all[len(all)-1]
 	}
+	checks, _ := f.Store.Find("check", "proposal_id", prop.ID)
+	if checks == nil {
+		checks = []map[string]any{}
+	}
+	var caseRecord map[string]any
+	if c, err := f.getCase(prop.CaseID); err == nil {
+		caseRecord = map[string]any{
+			"id": c.ID, "domain_id": c.DomainID, "kind": c.Kind, "members": c.Members,
+			"condition": c.Condition, "input": c.Input, "metadata": c.Metadata,
+		}
+	}
 	return map[string]any{
 		"proposal": prop, "snapshot": snap, "evidence": facts, "configuration": cfg,
-		"lessons": lessons, "decision": decision, "missing": missing, "generated_by_model": false,
+		"lessons": lessons, "decision": decision, "checks": checks, "case": caseRecord,
+		"missing": missing, "generated_by_model": false,
 	}
 }
 
