@@ -1,0 +1,531 @@
+package engine
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/redact"
+)
+
+const (
+	defaultContextTokens          = 128000
+	defaultCompactionTrigger      = 0.8
+	defaultCompactionTarget       = 0.5
+	defaultToolOutputMaxBytes     = 65536
+	defaultToolOutputPreviewBytes = 512
+	charsPerToken                 = 4
+)
+
+type compactionOptions struct {
+	ContextTokens int
+	Trigger       float64
+	Target        float64
+	KeepRecent    int
+	Survival      map[string]any
+	EvidenceIDs   []string
+}
+
+type compactionResult struct {
+	Messages []model.ChatMessage
+	Tier     int
+	Tokens   int
+	Notes    []string
+}
+
+func harnessOf(d model.Domain) model.HarnessConfig {
+	h := d.Harness
+	if h.ContextTokens <= 0 {
+		if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_CONTEXT_TOKENS")); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				h.ContextTokens = n
+			}
+		}
+	}
+	if h.ContextTokens <= 0 {
+		h.ContextTokens = defaultContextTokens
+	}
+	if h.CompactionTrigger <= 0 {
+		h.CompactionTrigger = defaultCompactionTrigger
+	}
+	if h.CompactionTarget <= 0 {
+		h.CompactionTarget = defaultCompactionTarget
+	}
+	if h.ToolOutputMaxBytes <= 0 {
+		h.ToolOutputMaxBytes = defaultToolOutputMaxBytes
+	}
+	if h.ToolOutputPreviewBytes <= 0 {
+		h.ToolOutputPreviewBytes = defaultToolOutputPreviewBytes
+	}
+	if h.LoopWindow <= 0 {
+		h.LoopWindow = 6
+	}
+	if h.LoopRepeats <= 0 {
+		h.LoopRepeats = 3
+	}
+	if h.WrapUpRemainingSteps <= 0 {
+		h.WrapUpRemainingSteps = 2
+	}
+	return h
+}
+
+func estimateTokens(messages []model.ChatMessage) int {
+	n := 0
+	for _, msg := range messages {
+		n += (len(msg.Content) + len(msg.Name) + len(msg.Role) + 8) / charsPerToken
+		for _, call := range msg.ToolCalls {
+			n += (len(call.Function.Name) + len(call.Function.Arguments) + 8) / charsPerToken
+		}
+	}
+	if n < 1 && len(messages) > 0 {
+		return 1
+	}
+	return n
+}
+
+func fillRatio(messages []model.ChatMessage, contextTokens int) float64 {
+	if contextTokens <= 0 {
+		contextTokens = defaultContextTokens
+	}
+	return float64(estimateTokens(messages)) / float64(contextTokens)
+}
+
+// CompactContext escalates through the three lossless compaction tiers until the target fill is met.
+func CompactContext(messages []model.ChatMessage, opt compactionOptions) compactionResult {
+	if opt.ContextTokens <= 0 {
+		opt.ContextTokens = defaultContextTokens
+	}
+	if opt.Trigger <= 0 {
+		opt.Trigger = defaultCompactionTrigger
+	}
+	if opt.Target <= 0 {
+		opt.Target = defaultCompactionTarget
+	}
+	if opt.KeepRecent <= 0 {
+		opt.KeepRecent = 4
+	}
+	out := append([]model.ChatMessage{}, messages...)
+	result := compactionResult{Messages: out, Tokens: estimateTokens(out)}
+	if fillRatio(out, opt.ContextTokens) < opt.Trigger {
+		return result
+	}
+	out = clampOversizedMessages(out, opt.KeepRecent)
+	out = deduplicateReads(out)
+	out = clearStaleToolResults(out, opt.KeepRecent)
+	result.Tier = 1
+	result.Notes = append(result.Notes, "tier1_clamp_dedupe_clear")
+	if fillRatio(out, opt.ContextTokens) > opt.Target {
+		out = summarizingCompaction(out, opt)
+		result.Tier = 2
+		result.Notes = append(result.Notes, "tier2_summarizing_checkpoint")
+	}
+	if fillRatio(out, opt.ContextTokens) > opt.Target || estimateTokens(out) > opt.ContextTokens {
+		out = enforceHardCeiling(out, opt)
+		result.Tier = 3
+		result.Notes = append(result.Notes, "tier3_hard_ceiling")
+	}
+	out = reinjectSurvival(out, opt.Survival)
+	result.Messages = out
+	result.Tokens = estimateTokens(out)
+	return result
+}
+
+func clampOversizedMessages(messages []model.ChatMessage, keepRecent int) []model.ChatMessage {
+	if keepRecent < 1 {
+		keepRecent = 4
+	}
+	cutoff := len(messages) - keepRecent
+	out := make([]model.ChatMessage, len(messages))
+	copy(out, messages)
+	for i := 0; i < cutoff; i++ {
+		if out[i].Role != "tool" && out[i].Role != "assistant" {
+			continue
+		}
+		if len(out[i].Content) <= 800 {
+			continue
+		}
+		out[i].Content = out[i].Content[:400] + fmt.Sprintf(" …[clamped %d bytes]", len(messages[i].Content))
+	}
+	return out
+}
+
+func deduplicateReads(messages []model.ChatMessage) []model.ChatMessage {
+	seen := map[string]int{}
+	out := make([]model.ChatMessage, 0, len(messages))
+	for _, msg := range messages {
+		if msg.Role != "tool" {
+			out = append(out, msg)
+			continue
+		}
+		key := msg.Name + "\n" + msg.Content
+		if prev, ok := seen[key]; ok {
+			msg.Content = fmt.Sprintf("[duplicate of earlier %s result at message %d]", msg.Name, prev)
+		} else {
+			seen[key] = len(out)
+		}
+		out = append(out, msg)
+	}
+	return out
+}
+
+func clearStaleToolResults(messages []model.ChatMessage, keepRecent int) []model.ChatMessage {
+	if keepRecent < 1 {
+		keepRecent = 4
+	}
+	cutoff := len(messages) - keepRecent
+	out := make([]model.ChatMessage, len(messages))
+	copy(out, messages)
+	for i := 0; i < cutoff; i++ {
+		if out[i].Role != "tool" {
+			continue
+		}
+		if len(out[i].Content) <= 240 {
+			continue
+		}
+		ref := artifactRefFrom(out[i].Content)
+		idHint := evidenceIDsIn(out[i].Content)
+		note := fmt.Sprintf("[stale tool result cleared; tool=%s bytes=%d", out[i].Name, len(messages[i].Content))
+		if ref != "" {
+			note += " artifact_id=" + ref
+		}
+		if len(idHint) > 0 {
+			note += " evidence_ids=" + strings.Join(idHint, ",")
+		}
+		note += "]"
+		out[i].Content = note
+	}
+	return out
+}
+
+func summarizingCompaction(messages []model.ChatMessage, opt compactionOptions) []model.ChatMessage {
+	if len(messages) == 0 {
+		return messages
+	}
+	keepRecent := opt.KeepRecent
+	if keepRecent < 2 {
+		keepRecent = 4
+	}
+	var prefix []model.ChatMessage
+	start := 0
+	if messages[0].Role == "system" {
+		prefix = append(prefix, messages[0])
+		start = 1
+	}
+	if len(messages)-start <= keepRecent {
+		return messages
+	}
+	cut := len(messages) - keepRecent
+	older := messages[start:cut]
+	recent := messages[cut:]
+	checkpoint := map[string]any{
+		"kind":          "lossless_checkpoint",
+		"older_turns":   len(older),
+		"evidence_ids":  uniqueStrings(append(opt.EvidenceIDs, collectEvidenceIDs(older)...)),
+		"artifact_ids":  collectArtifactIDs(older),
+		"tool_names":    collectToolNames(older),
+		"survival_keys": survivalKeys(opt.Survival),
+		"summary":       summarizeTurns(older),
+	}
+	body, _ := json.Marshal(checkpoint)
+	out := append([]model.ChatMessage{}, prefix...)
+	out = append(out, model.ChatMessage{Role: "system", Name: "compaction_checkpoint", Content: string(body)})
+	out = append(out, recent...)
+	return out
+}
+
+func enforceHardCeiling(messages []model.ChatMessage, opt compactionOptions) []model.ChatMessage {
+	out := summarizingCompaction(messages, opt)
+	limit := opt.ContextTokens * charsPerToken
+	if limit < 256 {
+		limit = 256
+	}
+	for estimateTokens(out) > opt.ContextTokens && len(out) > 2 {
+		// Drop the oldest non-system, non-survival, non-checkpoint message.
+		dropped := false
+		for i := 0; i < len(out)-1; i++ {
+			if out[i].Role == "system" {
+				continue
+			}
+			out = append(out[:i], out[i+1:]...)
+			dropped = true
+			break
+		}
+		if !dropped {
+			break
+		}
+	}
+	for i := range out {
+		if out[i].Role == "system" {
+			continue
+		}
+		if len(out[i].Content) > limit/2 && limit/2 > 64 {
+			out[i].Content = out[i].Content[:limit/2] + " …[ceiling]"
+		}
+	}
+	return reinjectSurvival(ensureSystemAndCitations(out, messages, opt), opt.Survival)
+}
+
+func ensureSystemAndCitations(compacted, original []model.ChatMessage, opt compactionOptions) []model.ChatMessage {
+	var out []model.ChatMessage
+	if len(original) > 0 && original[0].Role == "system" {
+		if len(compacted) == 0 || compacted[0].Role != "system" || compacted[0].Content != original[0].Content {
+			out = append(out, original[0])
+			for _, msg := range compacted {
+				if msg.Role == "system" && msg.Name == "" && msg.Content == original[0].Content {
+					continue
+				}
+				out = append(out, msg)
+			}
+		} else {
+			out = compacted
+		}
+	} else {
+		out = compacted
+	}
+	ids := uniqueStrings(append(opt.EvidenceIDs, collectEvidenceIDs(original)...))
+	if len(ids) > 0 && !containsContent(out, "evidence_ids") {
+		out = append(out, model.ChatMessage{
+			Role: "system", Name: "evidence_ids",
+			Content: "Preserved evidence IDs: " + strings.Join(ids, ","),
+		})
+	}
+	return out
+}
+
+func reinjectSurvival(messages []model.ChatMessage, survival map[string]any) []model.ChatMessage {
+	if len(survival) == 0 {
+		return messages
+	}
+	msg := survivalMessage(survival)
+	filtered := make([]model.ChatMessage, 0, len(messages)+1)
+	inserted := false
+	for _, item := range messages {
+		if item.Name == "compaction_survival" {
+			continue
+		}
+		filtered = append(filtered, item)
+		if !inserted && item.Role == "system" && item.Name == "" {
+			filtered = append(filtered, msg)
+			inserted = true
+		}
+	}
+	if !inserted {
+		filtered = append([]model.ChatMessage{msg}, filtered...)
+	}
+	return filtered
+}
+
+func summarizeTurns(messages []model.ChatMessage) string {
+	var parts []string
+	for _, msg := range messages {
+		role := msg.Role
+		text := strings.TrimSpace(msg.Content)
+		if len(text) > 160 {
+			text = text[:160] + "…"
+		}
+		if text == "" && len(msg.ToolCalls) > 0 {
+			text = "tool_calls:" + strings.Join(toolCallNames(msg.ToolCalls), ",")
+		}
+		parts = append(parts, role+": "+text)
+		if len(parts) >= 12 {
+			parts = append(parts, "…")
+			break
+		}
+	}
+	return strings.Join(parts, " | ")
+}
+
+func collectEvidenceIDs(messages []model.ChatMessage) []string {
+	var ids []string
+	for _, msg := range messages {
+		ids = append(ids, evidenceIDsIn(msg.Content)...)
+	}
+	return uniqueStrings(ids)
+}
+
+func evidenceIDsIn(text string) []string {
+	var out []string
+	for _, field := range strings.FieldsFunc(text, func(r rune) bool {
+		return r == '"' || r == '\'' || r == ' ' || r == ',' || r == '[' || r == ']' || r == '{' || r == '}' || r == ':'
+	}) {
+		if strings.HasPrefix(field, "ev_") || strings.HasPrefix(field, "evi_") {
+			out = append(out, field)
+		}
+	}
+	return uniqueStrings(out)
+}
+
+func collectArtifactIDs(messages []model.ChatMessage) []string {
+	var out []string
+	for _, msg := range messages {
+		if id := artifactRefFrom(msg.Content); id != "" {
+			out = append(out, id)
+		}
+	}
+	return uniqueStrings(out)
+}
+
+func artifactRefFrom(text string) string {
+	const key = `"artifact_id":"`
+	if i := strings.Index(text, key); i >= 0 {
+		rest := text[i+len(key):]
+		if j := strings.Index(rest, `"`); j > 0 {
+			return rest[:j]
+		}
+	}
+	const key2 = "artifact_id="
+	if i := strings.Index(text, key2); i >= 0 {
+		rest := text[i+len(key2):]
+		end := strings.IndexAny(rest, " ,]\n")
+		if end < 0 {
+			return rest
+		}
+		return rest[:end]
+	}
+	return ""
+}
+
+func collectToolNames(messages []model.ChatMessage) []string {
+	var out []string
+	for _, msg := range messages {
+		if msg.Role == "tool" && msg.Name != "" {
+			out = append(out, msg.Name)
+		}
+		out = append(out, toolCallNames(msg.ToolCalls)...)
+	}
+	return uniqueStrings(out)
+}
+
+func toolCallNames(calls []model.ChatToolCall) []string {
+	var out []string
+	for _, call := range calls {
+		out = append(out, call.Function.Name)
+	}
+	return out
+}
+
+func survivalKeys(survival map[string]any) []string {
+	var out []string
+	for k := range survival {
+		out = append(out, k)
+	}
+	return uniqueStrings(out)
+}
+
+func containsContent(messages []model.ChatMessage, needle string) bool {
+	for _, msg := range messages {
+		if strings.Contains(msg.Content, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func cachePrefix(messages []model.ChatMessage) string {
+	if len(messages) == 0 {
+		return ""
+	}
+	if messages[0].Role == "system" {
+		return messages[0].Content
+	}
+	return ""
+}
+
+func prefixHash(prefix string) string {
+	sum := sha256.Sum256([]byte(prefix))
+	return hex.EncodeToString(sum[:])
+}
+
+// WarnOnCacheBust reports whether the stable system prefix changed between turns.
+func WarnOnCacheBust(previous, current string) bool {
+	if previous == "" || current == "" {
+		return false
+	}
+	return previous != current
+}
+
+func (f *Factory) maybeSpill(caseID, toolName, content string, h model.HarnessConfig) string {
+	if len(content) <= h.ToolOutputMaxBytes {
+		return content
+	}
+	sum := sha256.Sum256([]byte(content))
+	art := model.ToolArtifact{
+		ID: ids.New("art"), CaseID: caseID, ToolName: toolName, Bytes: len(content),
+		SHA256: hex.EncodeToString(sum[:]), Body: content, CreatedAt: f.Clock.NowISO(),
+	}
+	_ = f.save("artifact", art.ID, art)
+	preview := content
+	if len(preview) > h.ToolOutputPreviewBytes {
+		preview = preview[:h.ToolOutputPreviewBytes]
+	}
+	payload := map[string]any{
+		"spilled": true, "artifact_id": art.ID, "bytes": art.Bytes, "sha256": art.SHA256,
+		"preview": preview, "next_offset": h.ToolOutputPreviewBytes, "tool": toolName,
+		"hint": "Call read_artifact with artifact_id, offset, and length to inspect slices.",
+	}
+	b, _ := json.Marshal(payload)
+	f.event("tool_output_spill", map[string]any{"case_id": caseID, "artifact_id": art.ID, "bytes": art.Bytes, "tool": toolName})
+	return string(b)
+}
+
+// ReadArtifactSlice returns a byte range of a spilled tool artifact.
+func (f *Factory) ReadArtifactSlice(artifactID string, offset, length int) (map[string]any, error) {
+	raw, err := f.Store.Get("artifact", artifactID)
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		return nil, fmt.Errorf("unknown artifact %s", artifactID)
+	}
+	art, err := decode[model.ToolArtifact](raw)
+	if err != nil {
+		return nil, err
+	}
+	body := art.Body
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(body) {
+		offset = len(body)
+	}
+	if length <= 0 {
+		length = 512
+	}
+	end := offset + length
+	if end > len(body) {
+		end = len(body)
+	}
+	return map[string]any{
+		"artifact_id": art.ID, "offset": offset, "length": end - offset, "bytes": art.Bytes,
+		"slice": body[offset:end], "eof": end >= len(body), "sha256": art.SHA256,
+	}, nil
+}
+
+func (f *Factory) compactIfNeeded(c model.Case, d model.Domain, messages []model.ChatMessage, survival map[string]any, evidenceIDs []string) ([]model.ChatMessage, compactionResult) {
+	h := harnessOf(d)
+	opt := compactionOptions{
+		ContextTokens: h.ContextTokens, Trigger: h.CompactionTrigger, Target: h.CompactionTarget,
+		KeepRecent: 4, Survival: survival, EvidenceIDs: evidenceIDs,
+	}
+	if fillRatio(messages, h.ContextTokens) < h.CompactionTrigger {
+		return messages, compactionResult{Messages: messages, Tokens: estimateTokens(messages)}
+	}
+	result := CompactContext(messages, opt)
+	f.event("context_compaction", map[string]any{"case_id": c.ID, "tier": result.Tier, "tokens": result.Tokens, "notes": result.Notes})
+	return result.Messages, result
+}
+
+func redactMessages(messages []model.ChatMessage) []model.ChatMessage {
+	out := make([]model.ChatMessage, len(messages))
+	for i, msg := range messages {
+		msg.Content = redact.Text(msg.Content)
+		out[i] = msg
+	}
+	return out
+}

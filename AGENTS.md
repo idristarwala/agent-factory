@@ -11,7 +11,7 @@ Architecture diagrams, request flows, the storage ER model, and state machines a
 ## Repo map
 
 - `cmd/agent-factory` — CLI and process entry
-- `internal/engine` — 16 operations, authority, learning, actions
+- `internal/engine` — 16 operations, authority, learning, actions, capability bundles, compaction, and loop self-healing
 - `internal/store` — SQLite WAL and PostgreSQL
 - `internal/providers` — OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible, offline
 - `internal/domains` — YAML/JSON + `SKILL.md` loader
@@ -74,7 +74,7 @@ make check
 
 With no provider environment set, the offline provider is used. OpenAI-compatible gateways such as OpenRouter use `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, and `OPENAI_COMPATIBLE_MODEL`. Cap output with `AGENT_FACTORY_MAX_TOKENS` (default 8192, or 16384 for reasoning models / when reasoning effort is set) or a provider-specific override. A domain may also set `max_tokens`. On `finish_reason=length` or truncated JSON, Propose retries once with a doubled completion budget (capped at 16384, or 32768 when reasoning tokens are observed) if the case still has budget. Optional `AGENT_FACTORY_REASONING_EFFORT` is omitted when unset. HTTP timeout defaults to 90s via `AGENT_FACTORY_HTTP_TIMEOUT`. Provider HTTP 429/503 retries honor `Retry-After` (delta-seconds and HTTP-date) with capped jittered backoff. Exhausted provider rate limits map to HTTP 429. Invalid evidence citations trigger one repair retry that lists the missing and valid evidence IDs.
 
-Per-role routing: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`, plus optional `AGENT_FACTORY_<ROLE>_PROVIDER`, `_BASE_URL`, `_API_KEY`, `_MAX_TOKENS`, and `_REASONING_EFFORT`. Unset roles fall back to the global provider.
+Per-role routing: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`, plus optional `AGENT_FACTORY_<ROLE>_PROVIDER`, `_BASE_URL`, `_API_KEY`, `_MAX_TOKENS`, and `_REASONING_EFFORT`. Unset roles fall back to the global provider. Optional refusal fallback uses `AGENT_FACTORY_FALLBACK_PROVIDER`, `AGENT_FACTORY_FALLBACK_MODEL`, `AGENT_FACTORY_FALLBACK_BASE_URL`, and `AGENT_FACTORY_FALLBACK_API_KEY`.
 
 The documented web command used by CI and the drift check is:
 
@@ -114,6 +114,8 @@ npm ci && npm run typecheck && npm run build
 - Linked domains: declare `downstream_domains` or `pipeline_links` with `domain_id`, optional `when` (`approved` or `delivered`), `field_map`, `condition`, and `max_hop_depth`. Approving a case creates at most one downstream case per link. Cycles and hop-depth overruns are refused. `GET /api/cases/{id}/lineage` returns the end-to-end graph. Practice mode still records lineage and marks the edge `shadow: true`.
 - Add-ons: `addon.yaml` / `addon.json` packages declare `name`, semver `version`, `checksum`, declarative `checks`, and safe HTTP or MCP HTTP `tools`. Stdio commands are refused. CLI: `agent-factory addon install|list|inspect|pin|remove`. HTTP: `GET/POST /api/addons`, review/pin/remove, and `GET/POST /api/domains/{id}/addons`. Pinning `name@version` merges checks and read-only tools into that domain; unpinning detaches them. Install, review, pin, and remove require owner or policy authority.
 - Domain inheritance: `extends` composes packs. `SKILL.md` uses `append`, `prepend`, or `replace`. `GET /api/domains` and `GET /api/domains/{id}` include `extends` and `provenance`. CLI: `agent-factory domain resolve <dir> [--json]`. Remote fetch requires `AGENT_FACTORY_EXTENDS_REMOTE=1` and writes a SHA lockfile.
+- Capabilities: domains may declare composable `capabilities` with tools, instructions, `defer_loading`, withdrawal rules, and `compaction_survival`. Deferred tools stay hidden until `search_capabilities` or `load_capability`. Withdrawn tools emit `ToolAvailabilityDelta` and later calls are refused, including after compaction. Survival keys such as the active plan, ownership brief, and case constraints are re-injected after every compaction pass.
+- Harness: optional `harness` settings control context tokens, compaction trigger/target, tool-output spill limits, loop window, and wrap-up remaining steps. Compaction escalates through clamp/clear, summarizing checkpoints, and a hard ceiling that keeps the system prompt, evidence IDs, and survival state. Oversized tool outputs spill to `artifact` records with `read_artifact` slice paging. The loop detects tool-call loops, repairs malformed arguments, falls back on refusals when a secondary model is configured, and injects a wrap-up turn near step or token limits.
 - Explain: `GET /api/explain/{id}` reads the record.
 - `GET /api/status` and `GET /api/metrics` include token usage totals.
 - `AGENT_FACTORY_MASTER_KEY` encrypts webhook secrets and the session secret at rest. Login, webhook, and synchronous LLM routes are rate-limited. `X-Forwarded-Proto` is honored only from loopback or `AGENT_FACTORY_TRUSTED_PROXIES`.
