@@ -2,10 +2,12 @@ package store_test
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/store"
@@ -79,7 +81,7 @@ func TestClaimWorkDistinct(t *testing.T) {
 		if _, err := st.DB().Exec(`UPDATE work_queue SET status = 'done' WHERE status IN ('ready', 'leased')`); err != nil {
 			t.Fatal(err)
 		}
-		prefix := "work-" + filepath.Base(dsn) + "-" + t.Name() + "-"
+		prefix := fmt.Sprintf("work-%s-%s-%d-", filepath.Base(dsn), t.Name(), time.Now().UnixNano())
 		for i := 0; i < 5; i++ {
 			id := prefix + string(rune('a'+i))
 			item := model.WorkItem{ID: id, CaseID: "c", Kind: "advance", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}

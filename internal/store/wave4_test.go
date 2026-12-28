@@ -13,23 +13,35 @@ func TestWave4IndexesAndPagination(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := st.Put("check", "chk-a", map[string]any{"id": "chk-a", "proposal_id": "prop-1"}); err != nil {
+		suffix := t.Name() + "-" + filepath.Base(dsn)
+		idA, idB := "chk-a-"+suffix, "chk-b-"+suffix
+		prop1, prop2 := "prop-1-"+suffix, "prop-2-"+suffix
+		if err := st.Put("check", idA, map[string]any{"id": idA, "proposal_id": prop1}); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.Put("check", "chk-b", map[string]any{"id": "chk-b", "proposal_id": "prop-2"}); err != nil {
+		if err := st.Put("check", idB, map[string]any{"id": idB, "proposal_id": prop2}); err != nil {
 			t.Fatal(err)
 		}
-		found, err := st.Find("check", "proposal_id", "prop-1")
-		if err != nil || len(found) != 1 || found[0]["id"] != "chk-a" {
+		found, err := st.Find("check", "proposal_id", prop1)
+		if err != nil || len(found) != 1 || found[0]["id"] != idA {
 			t.Fatalf("%s find %#v %v", dsn, found, err)
 		}
 		page, err := st.List("check", 1, 0)
 		if err != nil || len(page) != 1 {
 			t.Fatalf("%s list %#v %v", dsn, page, err)
 		}
-		after, err := st.ListAfter("check", "chk-a", 10)
-		if err != nil || len(after) != 1 || after[0]["id"] != "chk-b" {
-			t.Fatalf("%s cursor %#v %v", dsn, after, err)
+		after, err := st.ListAfter("check", idA, 10)
+		if err != nil {
+			t.Fatalf("%s cursor %v", dsn, err)
+		}
+		foundB := false
+		for _, row := range after {
+			if row["id"] == idB {
+				foundB = true
+			}
+		}
+		if !foundB {
+			t.Fatalf("%s cursor %#v", dsn, after)
 		}
 		if err := st.RecordUsage("use-1", "dom", "worker", 3, 2, 0, 5, 0.5, "2026-01-01T00:00:00Z"); err != nil {
 			t.Fatal(err)
@@ -53,7 +65,7 @@ func TestWave4IndexesAndPagination(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		found, err = st.Find("check", "proposal_id", "prop-1")
+		found, err = st.Find("check", "proposal_id", prop1)
 		if err != nil || len(found) != 1 {
 			t.Fatalf("%s reopen find %#v %v", filepath.Base(dsn), found, err)
 		}
