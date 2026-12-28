@@ -69,6 +69,8 @@ type Domain struct {
 	RolePrompts               map[string]string          `json:"role_prompts,omitempty"`
 	Provenance                *Provenance                `json:"provenance,omitempty"`
 	Addons                    []string                   `json:"addons,omitempty" yaml:"addons"`
+	Capabilities              []model.Capability         `json:"capabilities,omitempty" yaml:"capabilities"`
+	Harness                   model.HarnessConfig        `json:"harness,omitempty" yaml:"harness"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -138,7 +140,30 @@ func ValidateDefinition(d *Domain) error {
 	if err := validateWave2Ops(d); err != nil {
 		return err
 	}
-	return validatePipelineLinks(d)
+	if err := validatePipelineLinks(d); err != nil {
+		return err
+	}
+	return validateCapabilities(d.Capabilities)
+}
+
+func validateCapabilities(caps []model.Capability) error {
+	seen := map[string]bool{}
+	for _, cap := range caps {
+		id := strings.TrimSpace(cap.ID)
+		if id == "" {
+			return fmt.Errorf("capabilities entries need an id")
+		}
+		if seen[id] {
+			return fmt.Errorf("duplicate capability %q", id)
+		}
+		seen[id] = true
+		for _, tool := range cap.InlineTools {
+			if strings.TrimSpace(tool.Name) == "" {
+				return fmt.Errorf("capability %s inline_tools need a name", id)
+			}
+		}
+	}
+	return nil
 }
 
 func Load(dir string) (*Domain, error) {
@@ -192,6 +217,9 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 		return nil, err
 	}
 	if err := validatePipelineLinks(manifest); err != nil {
+		return nil, err
+	}
+	if err := validateCapabilities(manifest.Capabilities); err != nil {
 		return nil, err
 	}
 	if !pack.HasSkill {

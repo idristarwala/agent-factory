@@ -19,6 +19,7 @@ var namedListKeys = map[string][]string{
 	"addons":             {"name", "id"},
 	"offline_rules":      {"id", "name"},
 	"answer_fields":      {"name"},
+	"capabilities":       {"id"},
 }
 
 var replaceListKeys = map[string]bool{
@@ -294,6 +295,9 @@ func materialize(merged *mergedPack) (*Domain, error) {
 		return nil, err
 	}
 	if err := validatePipelineLinks(&d); err != nil {
+		return nil, err
+	}
+	if err := validateCapabilities(d.Capabilities); err != nil {
 		return nil, err
 	}
 	skill := strings.TrimSpace(merged.Skill)

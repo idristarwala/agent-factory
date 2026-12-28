@@ -378,6 +378,27 @@ Loading a domain from disk through the CLI or process connects the declared serv
 
 Outside actions that change a registered target still go through Preview, Authorize, Execute, and Settle. A lost reply is `unknown`. Recovery never resends blindly. Domains without `mcp` servers keep the single-turn Propose path.
 
+Optional capability and harness fields:
+
+```yaml
+capabilities:
+  - id: catalog
+    instructions: Look up catalog items and cite the sku.
+    tools: [lookup_item]
+    defer_loading: true
+    withdraw_after_tools: [lookup_item]
+    compaction_survival:
+      keep_latest_by: active_plan
+      keys: [active_plan, ownership_brief, case_constraints]
+harness:
+  context_tokens: 128000
+  compaction_trigger: 0.8
+  compaction_target: 0.5
+  tool_output_max_bytes: 65536
+```
+
+Deferred capabilities stay out of the first tool list. The worker loads them with `search_capabilities` or `load_capability`. Withdrawn tools are refused even after context compaction.
+
 Optional runtime fields:
 
 ```yaml
