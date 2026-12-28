@@ -61,6 +61,7 @@ go test -race ./...
 ./agent-factory evaluate --live
 ./agent-factory eval --domain <id> --cases <file.jsonl>
 ./agent-factory load-domain examples/product-grouping
+./agent-factory domain resolve examples/product-grouping --json
 ./agent-factory --help
 python3 scripts/check_agent_docs.py
 make check
@@ -82,7 +83,7 @@ npm ci && npm run typecheck && npm run build
 
 - Callers authenticate with `Authorization: Bearer <token>` or an `HttpOnly` `SameSite=Strict` session cookie from `POST /api/auth/login`. `GET /api/auth/me` returns the principal. `POST /api/auth/logout` ends the session. Unauthenticated data routes return `401`. Untrusted cross-origin requests return `403`. The acting principal comes from the credential; a claimed `actor_id` is ignored.
 - On first `serve`, the process issues an owner token unless `AGENT_FACTORY_BOOTSTRAP_TOKEN` is set. `issue-token` rotates a stored actor token. Tokens are stored hashed.
-- `POST /api/domains/load` loads a folder path or an inline domain definition. Reloading a domain preserves active lessons in the new configuration so displayed lesson state matches runtime use. The HTTP API refuses any stdio MCP `command`; only the local operator may start stdio tool servers.
+- `POST /api/domains/load` loads a folder path or an inline domain definition. Reloading a domain preserves active lessons in the new configuration so displayed lesson state matches runtime use. The HTTP API refuses any stdio MCP `command`; only the local operator may start stdio tool servers. Domain folders may declare `extends` as a local relative path or an ordered list of bases. The loader merges base → child, detects cycles, caps depth at 8, and records provenance on the domain. Remote `git+https://` bases stay pinned in `extends.lock.json`; unpinned HTTP fetches are refused.
 - During Propose and multi-turn tool loops, workers may call only tools the operator marked `read_only: true`. Unmarked tools are mutating and blocked.
 - `POST /api/admit` and `POST /api/cases` open a case. Both accept inline `evidence` or `observations` so the snapshot is stored before any worker can claim the case. Optional `input` and `metadata` objects are stored on the case for scoped lesson matching. Optional `images` attachments accept safe `https://` URLs or `data:image/(png|jpeg|webp|gif);base64,...` payloads. `file://`, `javascript:`, SVG, private hosts, and oversized data URLs are refused. `auto_advance: false` skips the background queue.
 - `GET /api/cases`, `/api/proposals`, `/api/lessons`, `/api/actions`, and `/api/conflicts` return the full list by default. Pass `limit`, `offset`, or `cursor` to receive `{items, next_cursor, limit, offset, total}`.
@@ -107,6 +108,7 @@ npm ci && npm run typecheck && npm run build
 - Image evidence is stored on the case and `case_images`. Propose sends OpenAI-compatible multimodal `content` with `text` and `image_url` parts when images are present, and keeps plain-string `content` otherwise. Reviewers see the same images inline with a lightbox.
 - Linked domains: declare `downstream_domains` or `pipeline_links` with `domain_id`, optional `when` (`approved` or `delivered`), `field_map`, `condition`, and `max_hop_depth`. Approving a case creates at most one downstream case per link. Cycles and hop-depth overruns are refused. `GET /api/cases/{id}/lineage` returns the end-to-end graph. Practice mode still records lineage and marks the edge `shadow: true`.
 - Add-ons: `addon.yaml` / `addon.json` packages declare `name`, semver `version`, `checksum`, declarative `checks`, and safe HTTP or MCP HTTP `tools`. Stdio commands are refused. CLI: `agent-factory addon install|list|inspect|pin|remove`. HTTP: `GET/POST /api/addons`, review/pin/remove, and `GET/POST /api/domains/{id}/addons`. Pinning `name@version` merges checks and read-only tools into that domain; unpinning detaches them. Install, review, pin, and remove require owner or policy authority.
+- Domain inheritance: `extends` composes packs. `SKILL.md` uses `append`, `prepend`, or `replace`. `GET /api/domains` and `GET /api/domains/{id}` include `extends` and `provenance`. CLI: `agent-factory domain resolve <dir> [--json]`. Remote fetch requires `AGENT_FACTORY_EXTENDS_REMOTE=1` and writes a SHA lockfile.
 - Explain: `GET /api/explain/{id}` reads the record.
 - `GET /api/status` and `GET /api/metrics` include token usage totals.
 - `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` disables the background pool. Workers renew a 30-second lease with heartbeats while a job is running. Transient model failures retry with backoff and re-enqueue; after the domain attempt limit the case waits for a person. Reopened cases are enqueued again.

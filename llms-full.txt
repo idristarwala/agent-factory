@@ -31,6 +31,7 @@ Bulk review requires a per-change preview hash. Human-decision pins stay until r
 Delivery verify records matched, not_matched, or still_waiting. Undo is available only when the target supports reversal.
 Labeled eval, decision memory, and signed triggers are documented in AGENTS.md.
 Image evidence, linked-domain lineage, and versioned add-ons ship in v0.9.0.
+Composable domain pack inheritance (`extends`, prompt composition, git lockfiles) ships in v0.10.0.
 
 ## Providers
 

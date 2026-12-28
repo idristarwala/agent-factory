@@ -68,6 +68,7 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - Cases can carry validated image evidence into the worker context and the reviewer UI.
 - Linked domains spawn at most one downstream case per pipeline edge and expose `GET /api/cases/{id}/lineage`.
 - Versioned add-ons package declarative checks and safe HTTP tools. Install, review, pin, and remove them without changing the core engine.
+- Domain packs may `extends` a local folder or a pinned `git+https://` base. `agent-factory domain resolve` prints the merged pack and provenance.
 
 ## Known limits
 

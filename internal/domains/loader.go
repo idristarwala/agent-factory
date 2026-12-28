@@ -58,6 +58,12 @@ type Domain struct {
 	DownstreamDomains         []model.PipelineLink       `json:"downstream_domains" yaml:"downstream_domains"`
 	PipelineLinks             []model.PipelineLink       `json:"pipeline_links" yaml:"pipeline_links"`
 	Dir                       string                     `json:"dir,omitempty"`
+	Extends                   ExtendsRefs                `json:"extends,omitempty" yaml:"extends"`
+	Remove                    map[string][]string        `json:"remove,omitempty" yaml:"remove"`
+	SkillMode                 string                     `json:"skill_mode,omitempty" yaml:"skill_mode"`
+	SchemaMode                string                     `json:"schema_mode,omitempty" yaml:"schema_mode"`
+	RolePrompts               map[string]string          `json:"role_prompts,omitempty"`
+	Provenance                *Provenance                `json:"provenance,omitempty"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -127,7 +133,31 @@ func ValidateDefinition(d *Domain) error {
 }
 
 func Load(dir string) (*Domain, error) {
-	manifest, err := readManifest(dir)
+	return LoadWith(dir, LoadOptions{WriteLock: true})
+}
+
+// LoadWith loads a domain folder, resolving extends when the manifest declares it.
+func LoadWith(dir string, opts LoadOptions) (*Domain, error) {
+	pack, err := readPack(dir)
+	if err != nil {
+		// Preserve the historical missing-manifest error from readManifest.
+		if _, manErr := readManifest(dir); manErr != nil {
+			return nil, manErr
+		}
+		return nil, err
+	}
+	if len(pack.Domain.Extends) == 0 {
+		return loadStandalone(pack)
+	}
+	resolved, err := ResolveWith(dir, opts)
+	if err != nil {
+		return nil, err
+	}
+	return resolved.Domain, nil
+}
+
+func loadStandalone(pack *packFiles) (*Domain, error) {
+	manifest, err := readManifest(pack.Dir)
 	if err != nil {
 		return nil, err
 	}
@@ -155,41 +185,49 @@ func Load(dir string) (*Domain, error) {
 	if err := validatePipelineLinks(manifest); err != nil {
 		return nil, err
 	}
-	skill, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
-	if err != nil {
-		return nil, fmt.Errorf("SKILL.md is required: %w", err)
+	if !pack.HasSkill {
+		return nil, fmt.Errorf("SKILL.md is required: %w", os.ErrNotExist)
 	}
-	manifest.Skill = string(skill)
-	manifest.Dir = dir
-	schemaPath := filepath.Join(dir, "schema.json")
-	if raw, err := os.ReadFile(schemaPath); err == nil {
-		var schema map[string]any
-		if err := json.Unmarshal(raw, &schema); err != nil {
-			return nil, fmt.Errorf("schema.json: %w", err)
+	if err := validateSkillMode(manifest.SkillMode); err != nil {
+		return nil, err
+	}
+	manifest.Skill = pack.Skill
+	if pack.HasSkill {
+		// Keep the original file text, including frontmatter, for packs that do not extend.
+		raw, err := os.ReadFile(filepath.Join(pack.Dir, "SKILL.md"))
+		if err != nil {
+			return nil, fmt.Errorf("SKILL.md is required: %w", err)
 		}
-		manifest.Schema = schema
+		manifest.Skill = string(raw)
 	}
-	if rules, err := readOptional(dir, "rules.yaml", "rules.json", "policies.yaml", "policies.json"); err == nil && rules != nil {
-		if offline, ok := rules["offline_rules"].([]any); ok {
+	manifest.Dir = pack.Dir
+	if pack.HasSchema {
+		manifest.Schema = pack.Schema
+	}
+	if pack.Policies != nil {
+		if offline, ok := pack.Policies["offline_rules"].([]any); ok {
 			for _, item := range offline {
 				if m, ok := item.(map[string]any); ok {
 					manifest.OfflineRules = append(manifest.OfflineRules, m)
 				}
 			}
 		}
-		if h, ok := asFloat(rules["h_max"]); ok {
+		if h, ok := asFloat(pack.Policies["h_max"]); ok {
 			manifest.HMax = h
 		}
 	}
-	hash, err := hashDir(dir)
-	if err != nil {
-		return nil, err
+	if len(pack.Prompts) > 0 {
+		manifest.RolePrompts = pack.Prompts
 	}
-	manifest.Hash = hash
+	manifest.Hash = pack.Hash
 	if manifest.Version == "" {
-		manifest.Version = hash[:12]
+		manifest.Version = pack.Hash[:12]
 	}
 	return manifest, nil
+}
+
+func validateLoadedChecks(d *Domain) error {
+	return checks.ValidateAll(d.Checks)
 }
 
 func validateWave2(d *Domain) error {

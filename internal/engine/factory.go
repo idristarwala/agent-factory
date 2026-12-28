@@ -127,6 +127,8 @@ type DefineInput struct {
 	Triggers                     []model.TriggerSpec
 	DownstreamDomains            []model.PipelineLink
 	PipelineLinks                []model.PipelineLink
+	Extends                      []string
+	Provenance                   *model.DomainProvenance
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -519,6 +521,8 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		DecisionMemory: in.DecisionMemory, Triggers: append([]model.TriggerSpec{}, in.Triggers...),
 		DownstreamDomains: append([]model.PipelineLink{}, in.DownstreamDomains...),
 		PipelineLinks:     append([]model.PipelineLink{}, in.PipelineLinks...),
+		Extends:           append([]string{}, in.Extends...),
+		Provenance:        in.Provenance,
 	}
 	if links, linkErr := normalizePipelineLinks(domainLinks(d)); linkErr != nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", linkErr.Error())
@@ -925,7 +929,7 @@ func (f *Factory) LoadDomainFromAPI(callerID, dir string, people []model.Person)
 }
 
 func (f *Factory) loadDomainAs(callerID, dir string, people []model.Person, fromHTTP bool) (model.Domain, model.Configuration, error) {
-	loaded, err := domains.Load(dir)
+	loaded, err := domains.LoadWith(dir, domains.LoadOptions{FromHTTP: fromHTTP, WriteLock: !fromHTTP})
 	if err != nil {
 		return model.Domain{}, model.Configuration{}, err
 	}
@@ -952,6 +956,9 @@ func (f *Factory) LoadDomainDefinitionAs(callerID string, loaded *domains.Domain
 	if strings.TrimSpace(loaded.Skill) == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("SKILL.md is required")
 	}
+	if len(loaded.Extends) > 0 && strings.TrimSpace(loaded.Dir) == "" {
+		return model.Domain{}, model.Configuration{}, fmt.Errorf("extends requires a domain folder path")
+	}
 	if err := domains.ValidateDefinition(loaded); err != nil {
 		return model.Domain{}, model.Configuration{}, err
 	}
@@ -973,6 +980,9 @@ func (f *Factory) LoadDomainDefinitionFromAPI(callerID string, loaded *domains.D
 	}
 	if strings.TrimSpace(loaded.Skill) == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("SKILL.md is required")
+	}
+	if len(loaded.Extends) > 0 {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", "HTTP API cannot resolve inline extends; load a domain folder path")
 	}
 	if err := domains.ValidateDefinition(loaded); err != nil {
 		return model.Domain{}, model.Configuration{}, err
@@ -1007,6 +1017,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		ExecutionMode: loaded.ExecutionMode, TeamMode: loaded.TeamMode, Specialists: loaded.Specialists, SpecialistPolicy: loaded.SpecialistPolicy,
 		DecisionMemory: loaded.DecisionMemory, Triggers: loaded.Triggers,
 		DownstreamDomains: loaded.DownstreamDomains, PipelineLinks: loaded.PipelineLinks,
+		Extends: loaded.Extends, Provenance: provenanceFrom(loaded),
 	})
 	if err != nil {
 		return d, cfg, err
@@ -1177,4 +1188,28 @@ func (f *Factory) SnapshotFacts(snapshotID string) ([]model.Evidence, error) {
 		facts = append(facts, ev)
 	}
 	return facts, nil
+}
+
+func provenanceFrom(loaded *domains.Domain) *model.DomainProvenance {
+	if loaded == nil || loaded.Provenance == nil {
+		return nil
+	}
+	out := &model.DomainProvenance{}
+	for _, layer := range loaded.Provenance.Chain {
+		out.Chain = append(out.Chain, model.DomainProvenanceLayer{
+			Ref: layer.Ref, Dir: layer.Dir, ID: layer.ID, Version: layer.Version, Hash: layer.Hash,
+			Commit: layer.Commit, Digest: layer.Digest, Depth: layer.Depth, Remote: layer.Remote,
+		})
+	}
+	for _, section := range loaded.Provenance.SkillSections {
+		out.SkillSections = append(out.SkillSections, model.DomainSkillSection{
+			Source: section.Source, Ref: section.Ref, Mode: section.Mode, Role: section.Role, Hash: section.Hash,
+		})
+	}
+	for _, section := range loaded.Provenance.RolePrompts {
+		out.RolePrompts = append(out.RolePrompts, model.DomainSkillSection{
+			Source: section.Source, Ref: section.Ref, Mode: section.Mode, Role: section.Role, Hash: section.Hash,
+		})
+	}
+	return out
 }

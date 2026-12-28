@@ -63,6 +63,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runLessons(stdout, stderr)
 	case "load-domain":
 		return runLoadDomain(args[1:], stdout, stderr)
+	case "domain":
+		return runDomain(args[1:], stdout, stderr)
 	case "answer-question":
 		return runAnswerQuestion(args[1:], stdout, stderr)
 	case "issue-token":
@@ -104,6 +106,7 @@ commands:
   eval                 score a domain against labeled past cases [--domain ID] [--cases FILE] [--live]
   lessons              list stored lessons
   load-domain <dir>    load and validate a declarative domain folder
+  domain resolve <dir> print the effective merged domain pack [--json]
   answer-question <id> answer an asked clarification and resume lesson capture
   issue-token          issue or rotate an API token for a stored actor
   decide               decide a proposal [--field-decisions JSON]
