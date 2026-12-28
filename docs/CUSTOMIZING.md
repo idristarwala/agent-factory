@@ -1,6 +1,6 @@
 # Customizing
 
-## Fork
+Fork the repository, keep the Go foundation free of field-specific names, and change domains, providers, storage, or the UI.
 
 ```bash
 git clone https://github.com/idristarwala/agent-factory
@@ -9,40 +9,127 @@ cd agent-factory
 
 ## Change a domain
 
-Copy a folder under `examples/`, edit the YAML/JSON and `SKILL.md`, and load that folder. Do not add field names to `internal/engine`.
+Copy a folder under `examples/`, edit `domain.yaml`, `schema.json`, `policies.yaml`, and `SKILL.md`, then load that folder:
+
+```bash
+./agent-factory load-domain path/to/my-domain
+```
+
+Or `POST /api/domains/load` with `{"path":"path/to/my-domain"}`. Full field notes are in [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md).
+
+Do not add field names to `internal/engine`. Offline behavior belongs in `offline_rules`. Live behavior belongs in `SKILL.md` plus active lessons.
 
 ## Change a provider
 
-Set the environment variables in `README.md`. To force the offline provider:
+Set the environment variables in [README.md](../README.md). To force the offline provider:
 
 ```bash
 AGENT_FACTORY_PROVIDER=offline ./agent-factory quickstart
 ```
 
-OpenRouter and other OpenAI-compatible gateways:
+### OpenAI
 
 ```bash
-AGENT_FACTORY_PROVIDER=openai-compatible
-OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1
-OPENAI_COMPATIBLE_API_KEY=...
-OPENAI_COMPATIBLE_MODEL=google/gemini-2.5-flash-lite
-AGENT_FACTORY_MAX_TOKENS=4096
-AGENT_FACTORY_HTTP_TIMEOUT=90s
+export OPENAI_API_KEY=...
+export OPENAI_MODEL=gpt-4o-mini
+# optional: OPENAI_BASE_URL, OPENAI_MAX_TOKENS, OPENAI_REASONING_EFFORT
 ```
 
-Route roles independently:
+### Anthropic
 
 ```bash
-AGENT_FACTORY_WORKER_MODEL=google/gemini-2.5-flash-lite
-AGENT_FACTORY_STEWARD_MODEL=anthropic/claude-haiku-5.5
-AGENT_FACTORY_JUDGE_MODEL=anthropic/claude-haiku-5.5
+export ANTHROPIC_API_KEY=...
+export ANTHROPIC_MODEL=claude-3-5-haiku-latest
 ```
+
+### Gemini
+
+```bash
+export GEMINI_API_KEY=...   # or GOOGLE_API_KEY
+export GEMINI_MODEL=gemini-2.0-flash
+```
+
+### xAI
+
+```bash
+export XAI_API_KEY=...
+export XAI_MODEL=grok-2-latest
+```
+
+### OpenRouter and other OpenAI-compatible gateways
+
+```bash
+export AGENT_FACTORY_PROVIDER=openai-compatible
+export OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1
+export OPENAI_COMPATIBLE_API_KEY=...
+export OPENAI_COMPATIBLE_MODEL=google/gemini-2.5-flash-lite
+export AGENT_FACTORY_MAX_TOKENS=4096
+export AGENT_FACTORY_HTTP_TIMEOUT=90s
+```
+
+OpenAI-style calls send `max_tokens` and `response_format: {"type":"json_object"}`. If the gateway rejects `response_format`, the client retries once without it. Optional `reasoning_effort` is sent only when configured.
+
+## Per-role providers
+
+`worker` answers Propose. `steward` interprets feedback. `judge` adds notes during Assess. Each role can override model, provider, base URL, key, max tokens, and reasoning effort.
+
+Fast worker plus stronger steward and judge, all through OpenRouter:
+
+```bash
+export AGENT_FACTORY_PROVIDER=openai-compatible
+export OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1
+export OPENAI_COMPATIBLE_API_KEY=...
+export OPENAI_COMPATIBLE_MODEL=google/gemini-2.5-flash-lite
+
+export AGENT_FACTORY_WORKER_PROVIDER=openai-compatible
+export AGENT_FACTORY_WORKER_MODEL=google/gemini-2.5-flash-lite
+export AGENT_FACTORY_WORKER_MAX_TOKENS=2048
+
+export AGENT_FACTORY_STEWARD_PROVIDER=openai-compatible
+export AGENT_FACTORY_STEWARD_MODEL=anthropic/claude-haiku-5.5
+export AGENT_FACTORY_STEWARD_MAX_TOKENS=4096
+
+export AGENT_FACTORY_JUDGE_PROVIDER=openai-compatible
+export AGENT_FACTORY_JUDGE_MODEL=anthropic/claude-haiku-5.5
+export AGENT_FACTORY_JUDGE_REASONING_EFFORT=medium
+```
+
+A role can also point at a native provider:
+
+```bash
+export AGENT_FACTORY_WORKER_PROVIDER=gemini
+export AGENT_FACTORY_WORKER_MODEL=gemini-2.0-flash
+export AGENT_FACTORY_STEWARD_PROVIDER=anthropic
+export AGENT_FACTORY_STEWARD_MODEL=claude-3-5-haiku-latest
+export AGENT_FACTORY_JUDGE_PROVIDER=openai
+export AGENT_FACTORY_JUDGE_MODEL=gpt-4o
+```
+
+Unset roles fall back to the global provider. `AGENT_FACTORY_MAX_TOKENS` defaults to 4096. `AGENT_FACTORY_HTTP_TIMEOUT` defaults to 90s. `AGENT_FACTORY_HTTP_RETRIES` defaults to 3. Retryable statuses are 429, 502, 503, and 504. Backoff honors `Retry-After`, otherwise exponential delay from `AGENT_FACTORY_RETRY_BASE` (default 200ms) with jitter, capped at 8s.
+
+The configuration record stores the provider name and the three role model ids under `models.worker`, `models.steward`, and `models.judge`.
 
 ## Change storage
 
+SQLite WAL is the default. The file is `.agent-factory/factory.db` unless `AGENT_FACTORY_DB` is set.
+
+PostgreSQL multi-node:
+
 ```bash
-DATABASE_URL=postgres://user:pass@host:5432/agent_factory ./agent-factory serve
+export DATABASE_URL=postgres://user:pass@host:5432/agent_factory?sslmode=disable
+./agent-factory serve --addr 127.0.0.1:8765
 ```
+
+Each node opens the same database. PostgreSQL transactions are serializable and retry serialization failures. Work claiming uses `FOR UPDATE SKIP LOCKED`, so two nodes do not lease the same ready row. Fencing tokens reject a late worker after a lease expires. `Recover` on process start marks in-flight `sent` actions `unknown` and returns expired leases to `ready`.
+
+Run the storage tests against Postgres:
+
+```bash
+DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable \
+  go test ./internal/store ./internal/engine
+```
+
+Keep the five strict boundaries atomic when you change storage: single-use authorizations, durable send intentions, config activation, one decision per proposal, budget reservation.
 
 ## Change the UI
 
@@ -52,4 +139,17 @@ Edit `web/src`, then:
 cd web && npm ci && npm run typecheck && npm run build
 ```
 
-Rebuild the Go binary so `go:embed` picks up the new assets.
+Copy assets and rebuild the Go binary so `go:embed` picks up the new files:
+
+```bash
+mkdir -p internal/webui/dist && cp -a web/dist/. internal/webui/dist/
+CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
+```
+
+`make web` does the copy. `serve` fails if the embedded UI is still the placeholder.
+
+The SPA talks only to the HTTP API. Authority stays on the server. Explain reads stored evidence, including `present`, `absent`, `unknown`, and `failed`.
+
+## Change checks or sources in process
+
+Default checks are `format`, `allowed`, and `citations`. A skipped check is `could_not_tell`, never `passed`. Register a `source.Source` with `Factory.RegisterSource` and a `target.Target` with `Factory.RegisterTarget` when Observe or Execute must talk to a real system. MCP clients live in `internal/mcp`; see [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md).

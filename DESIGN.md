@@ -2,68 +2,109 @@
 
 This record answers the 16 decisions every builder has to make for the Go + TypeScript + declarative/MCP architecture.
 
+Diagrams that show how these choices run in the binary live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md):
+
+- System architecture: Diagram 1
+- Case execution request flow: Diagram 2
+- Governed learning loop: Diagram 3
+- Storage entity relationships: Diagram 4
+- Lesson, action, case, and work-queue state machines: Diagram 5
+- Per-role routing and domain loading: Diagram 6
+
 ## 1. What is one case?
 
 **Chosen:** the domain file defines the case kind. `Admit` opens one case for an item and optional related members. Open membership is unique on `(domain, case kind, member)`.
 
 **Rejected:** one item per case when items depend on each other.
 
+**Why:** grouping, support, and claim work often need several members in one decision. The `open_members` table makes a second open case of the same kind for the same member a refusal. See Diagram 2 and Diagram 4.
+
 ## 2. Evidence
 
 **Chosen:** facts are gathered into an immutable snapshot. Status is `present`, `absent`, `unknown`, or `failed`. A failed lookup never invents a value. Secret facts stay out of model input.
 
+**Why:** catalog and label work fails in four different ways. Collapsing a failed barcode lookup into "absent" would let a model invent a missing fact. Inline `POST /api/observe` keeps the same four states. See the evidence table in ARCHITECTURE.md.
+
 ## 3. What produces an answer?
 
-**Chosen:** one request with the snapshot, pinned configuration, and active lessons. The default provider is offline. Remote providers share one interface. Declarative `offline_rules` in a domain folder can answer without domain-specific Go code.
+**Chosen:** one request with the snapshot, pinned configuration, and active lessons. The default provider is offline. Remote providers share one interface. Declarative `offline_rules` in a domain folder can answer without domain-specific Go code. The worker role produces the proposal. Steward and judge roles can use different models.
+
+**Why:** a proposal must name exactly one configuration. Per-role routing lets a fast model propose while a stronger model interprets feedback or comments on assessment. See Diagram 6.
 
 ## 4. Checking
 
 **Chosen:** format, allowed values, and citations run in ordinary code. A skipped or errored check is `could_not_tell`, never `passed`. Optional domain hooks that fail refuse rather than pass.
 
+**Why:** a model cannot mark its own answer checked. Diagram 2 shows check before decide.
+
 ## 5. People's attention and the system's freedom
 
 **Chosen:** review routing keeps a random sample, then sends uncertain and consequential cases to a person. Standing permissions never widen by themselves.
+
+**Why:** freedom is earned from random review. High or critical risk routes as consequential. Diagram 5 shows the case moving to `waiting_for_person`.
 
 ## 6. What a lesson is
 
 **Chosen:** a plain statement plus a structured scope. Scope can apply, not apply, or be unknown when a needed fact is missing.
 
+**Why:** a lesson that cannot tell whether it applies must not silently fire. Live providers also keep `cannot_answer` when critical evidence is incomplete.
+
 ## 7. Lessons that conflict
 
 **Chosen:** overlapping scopes with incompatible effects are conflicts. Settlement order is higher authority, then more specific scope, then ask the people involved.
+
+**Why:** two active lessons must not give opposite answers for the same case. Classify and activate both run conflict detection. See Diagram 3.
 
 ## 8. When is a lesson good enough?
 
 **Chosen:** judgment lessons need paired runs, at least 5 repeats, gain beyond chance, and harm within `h_max`. The originating case is excluded. Policy lessons need changed decisions accepted.
 
+**Why:** the case that produced the correction cannot be the only evidence. The judge model may add notes; the statistical gate still runs in ordinary code.
+
 ## 9. Keeping the lessons healthy
 
-**Chosen:** pause or withdraw creates a new configuration, flags unfinished proposals and unsent actions, and lists earlier decisions that used the lesson.
+**Chosen:** pause or withdraw creates a new configuration. Withdraw also flags unfinished proposals and unsent actions, and lists earlier decisions that used the lesson.
+
+**Why:** configurations are immutable. Removing a lesson is a new version, not an edit. `WithdrawLesson` sets the lesson `closed`. There is no `withdrawn` state. See Diagram 5.
 
 ## 10. Discovering what is missing
 
 **Chosen:** Diagnose refuses a single failure. A gap names example cases and a suspected missing piece.
 
+**Why:** one failure is not a pattern. Repeated `unknown` evidence points at a missing source or permission.
+
 ## 11. Changing the outside world
 
 **Chosen:** Preview, Authorize, Execute, Settle. The send intention is saved before anything leaves. Receipts are confirmed, did not happen, or Unknown. MCP tool calls use the same lifecycle.
+
+**Why:** a crash between send and receipt must not look like success or failure. See Diagram 2 and the action state machine.
 
 ## 12. Surviving interruption
 
 **Chosen:** SQLite WAL for one node; PostgreSQL with serializable transactions and `FOR UPDATE SKIP LOCKED` for many nodes. Workers use fencing tokens. Restart marks in-flight sends Unknown.
 
+**Why:** two nodes must not lease the same work row, and a late worker must not complete work after a new lease. Recover never resends. See Diagram 5 work-queue states.
+
 ## 13. Cost and speed
 
 **Chosen:** budget is reserved before work. Committed plus reserved never exceeds the domain limit.
+
+**Why:** concurrent Propose calls cannot overspend. Reservation is one of the five strict boundaries.
 
 ## 14. New domains and connections
 
 **Chosen:** a domain is a folder of YAML/JSON, JSON Schema, and `SKILL.md`. MCP connects tools, sources, and judges. Updating a domain is a configuration change.
 
+**Why:** the foundation contains no names from one field of work. `load-domain` and `POST /api/domains/load` are the registration path. See [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md).
+
 ## 15. Threats
 
 **Chosen:** untrusted content may change a proposal. Permissions, checks, and recipients come from the domain record. Credentials are redacted.
 
+**Why:** a hostile listing or label can try to widen authority. Feedback that asks to skip approval is declined.
+
 ## 16. The record
 
 **Chosen:** current state plus append-only events, with immutable versions. Explain reads the record. Personal payloads can be deleted; history then shows removed.
+
+**Why:** Explain never asks a model to invent a reason. Diagram 4 shows `records` plus `events`.

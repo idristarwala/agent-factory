@@ -1,6 +1,6 @@
 # Agent Factory full notes
 
-Read `AGENTS.md` first.
+Read `AGENTS.md` first. Diagrams live in `docs/ARCHITECTURE.md`.
 
 ## Commands
 
@@ -10,21 +10,37 @@ CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 go vet ./...
 go test -race ./...
 ./agent-factory quickstart
+./agent-factory load-domain examples/product-grouping
+./agent-factory serve --addr 127.0.0.1:8765
 python3 scripts/check_agent_docs.py
 ```
 
+The documented web command used by CI is `npm ci && npm run typecheck && npm run build`.
+
 ## Invariants
 
-Evidence states: present, absent, unknown, failed.
-Outside outcomes include Unknown.
+Evidence states: present, absent, unknown, failed. Never treat unknown or failed as absent.
+Outside outcomes include Unknown. Recovery never resends blindly.
 PostgreSQL job claiming uses FOR UPDATE SKIP LOCKED.
 Five strict boundaries stay atomic on SQLite and PostgreSQL.
+Explain reads the record. It never asks a model to invent a reason.
 
 ## Providers
 
 OpenRouter: `AGENT_FACTORY_PROVIDER=openai-compatible`, `OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL`.
 Defaults: `max_tokens=4096`, timeout `90s`. Override with `AGENT_FACTORY_MAX_TOKENS` and `AGENT_FACTORY_HTTP_TIMEOUT`.
 Roles: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`.
+Unset roles fall back to the global provider.
+
+## Lesson states
+
+captured, understood, under_assessment, on_trial, held, active, paused, closed.
+WithdrawLesson sets closed. There is no draft or withdrawn state.
+
+## Action states
+
+proposed, authorized, void, sent, confirmed, did_not_happen, unknown, undone.
+Recover moves sent to unknown on restart.
 
 ## Docs
 
@@ -34,3 +50,5 @@ Roles: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTO
 - docs/RELEASING.md
 - docs/HANDOVER.md
 - DESIGN.md
+- docs/PROPERTIES.md
+- docs/evaluation.md

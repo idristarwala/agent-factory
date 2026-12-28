@@ -1,5 +1,11 @@
 # External property tests
 
+These tests exercise the refusal rules named in Diagram 2 of [ARCHITECTURE.md](ARCHITECTURE.md). They run on SQLite by default, and on PostgreSQL when `DATABASE_URL` is set.
+
+```bash
+go test -race ./internal/engine -count=1
+```
+
 | Test | Property | Paper |
 | --- | --- | --- |
 | TestP01NoAuthorization | P1 | situation 1 |
@@ -26,3 +32,5 @@
 | TestP22BadAddition | P8, P11 | situation 22 |
 | TestP23Deletion | P9 | situation 23 |
 | TestP24WithdrawFlags | P7 | situation 24 |
+
+P1–P13 cover authorization, single-use send, relied-on facts, review, authority, reopen, explain, counts, secrets, hostile records, incomplete answers, feedback, and budget. Order tests cover activation during a run and two deciders on one proposal.

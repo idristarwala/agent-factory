@@ -2,17 +2,30 @@
 
 ## State
 
-The Python implementation has been replaced by the Go core, declarative domains, MCP bridge, and embedded TypeScript UI.
+The Python implementation has been replaced by the Go core, declarative domains, MCP bridge, and embedded TypeScript UI. `main` includes v0.2.0: per-role model routing, CLI and HTTP `load-domain`, inline observe evidence, the full lesson-lifecycle HTTP endpoints, `max_tokens` and reasoning config, and an embedded quickstart.
+
+Architecture diagrams, request flows, the storage ER model, and state machines are in [ARCHITECTURE.md](ARCHITECTURE.md). Builder rationale is in [DESIGN.md](../DESIGN.md).
 
 ## Run everything
 
 ```bash
 cd web && npm ci && npm run typecheck && npm run build
+mkdir -p internal/webui/dist && cp -a web/dist/. internal/webui/dist/
+CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 go vet ./...
 go test -race ./...
+./agent-factory version
 ./agent-factory quickstart
+./agent-factory load-domain examples/product-grouping
 ./agent-factory evaluate
 python3 scripts/check_agent_docs.py
+make check
+```
+
+Serve the API and UI:
+
+```bash
+./agent-factory serve --addr 127.0.0.1:8765
 ```
 
 PostgreSQL:
@@ -23,16 +36,25 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 
 ## Supported statements
 
-- The keyless quickstart produces a first result.
+- The keyless quickstart produces a first result. Offline `later_answer` is `split`.
 - The 24 property tests run on SQLite, and on PostgreSQL when `DATABASE_URL` is set.
 - Three starter domains load through the same loader.
+- `load-domain` and `POST /api/domains/load` register a declarative folder.
+- `POST /api/observe` accepts inline evidence with `present`, `absent`, `unknown`, and `failed`.
+- Lesson confirm, classify, prepare-activation, assess, preview-activation, activate, pause, and withdraw are on the HTTP API.
+- Worker, steward, and judge roles can use distinct models and fall back to the global provider.
+- Release binaries inject version and commit with `-ldflags`. See [RELEASING.md](RELEASING.md).
 
 ## Outstanding
 
 - People-testing with non-engineers is still outstanding.
 - Live provider calls are not required in CI; adapters are covered with mock HTTP.
 - `quickstart` embeds the starter domain and runs from any working directory.
+- `serve` does not auto-dial MCP servers declared in a domain file. The MCP client is implemented and tested; operators wire sources and targets in process.
+- `ActionState` includes `undone`. Current engine paths do not assign that state.
 
 ## Known limits
 
 Synthetic evaluation shows the mechanism. It does not prove value on real operational data.
+
+Evidence `unknown` and `failed` stay distinct from `absent`. An outside action with no proof is `Unknown`. Recovery never resends blindly.

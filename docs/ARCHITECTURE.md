@@ -1,37 +1,595 @@
 # Architecture
 
-## Processes
+Agent Factory is one static Go binary. The same process serves the CLI, the HTTP API, a bounded worker pool, and an embedded React operator UI. Domains are declarative folders. Models propose. Ordinary code checks. People keep authority over real changes.
 
-`agent-factory` is one static binary. It serves the CLI, the HTTP API, and the embedded UI.
+This document is derived from the Go and TypeScript sources on `main`. Diagrams use GitHub-flavored Mermaid. Every entity, state, and transition named here exists in the code.
 
-## Packages
+Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md), [CUSTOMIZING.md](CUSTOMIZING.md), [PROPERTIES.md](PROPERTIES.md), [HANDOVER.md](HANDOVER.md).
 
-- `internal/engine` owns the 16 operations and refusal rules.
-- `internal/store` persists records, events, and the five strict boundaries.
-- `internal/providers` talks to model APIs or answers offline. Requests send a default `max_tokens` of 4096, optional reasoning effort, a 90s timeout, and `response_format: json_object` on OpenAI-compatible calls. Worker, steward, and judge roles can use different models and fall back to the global provider.
-- `internal/domains` loads declarative domain folders.
-- `internal/mcp` calls external MCP servers.
-- `internal/worker` runs a bounded goroutine pool.
-- `web/` is the TypeScript UI.
+## What the binary contains
 
-## Storage
+| Layer | Package | Role |
+| --- | --- | --- |
+| Process entry | `cmd/agent-factory` | CLI commands, `serve`, version flags |
+| Engine | `internal/engine` | Sixteen operations, authority, learning, actions, recovery |
+| Learning rules | `internal/learning` | Lesson transition table, conflict settlement, paired assessment |
+| Storage | `internal/store` | SQLite WAL by default; PostgreSQL when `DATABASE_URL` is a Postgres DSN |
+| Providers | `internal/providers` | Offline, OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible; per-role routing |
+| Domains | `internal/domains` | Load `domain.yaml` / JSON, `schema.json`, `policies.yaml`, `SKILL.md` |
+| MCP | `internal/mcp` | JSON-RPC client over stdio or Streamable HTTP |
+| Sources and targets | `internal/source`, `internal/target` | Evidence lookup and outside-action send/lookup |
+| Workers | `internal/worker` | Four goroutines by default; claim, advance, complete or fail |
+| HTTP | `internal/api` | JSON API plus SPA fallback |
+| UI | `web/` copied into `internal/webui/dist` | `go:embed` of the built operator UI |
+| Eval | `internal/eval` | Synthetic baselines A–F and the planted-lesson gate |
+| Quickstart | `internal/quickstart`, `examples/` | Keyless demo; starter domains embedded for any working directory |
 
-SQLite WAL is the default. PostgreSQL is selected by `DATABASE_URL`.
+`engine.Open` binds the selected provider, then `providers.BindRoles` so `worker`, `steward`, and `judge` can each use a distinct model. `Factory.Recover` runs at open: actions left in `sent` become `unknown`, and expired work leases return to `ready`.
 
-Strict boundaries:
+## Diagram 1 — System architecture
 
-1. using an authorization
-2. saving the intention to send
-3. activating a configuration
-4. one decision per proposal
-5. reserving budget
+```mermaid
+flowchart TB
+  subgraph process ["agent-factory process"]
+    CLI["CLI commands"]
+    HTTP["HTTP API internal/api"]
+    UI["Embedded React SPA go:embed"]
+    Engine["Engine 16 operations"]
+    Pool["Worker pool 4 goroutines"]
+    Roles["Role router worker steward judge"]
+    Loader["Domain loader YAML JSON SKILL.md"]
+    MCP["MCP client stdio or Streamable HTTP"]
+    Sources["Registered sources"]
+    Targets["Registered targets"]
+  end
 
-PostgreSQL uses serializable transactions and retries serialization failures. Job claiming uses `FOR UPDATE SKIP LOCKED`.
+  Operator["Operator browser"] --> UI
+  UI --> HTTP
+  CLI --> Engine
+  HTTP --> Engine
+  Pool --> Engine
+  Engine --> Roles
+  Engine --> Loader
+  Engine --> Sources
+  Engine --> Targets
+  Engine --> Store
 
-## Domains
+  subgraph storage ["Storage adapter"]
+    Store["internal/store"]
+    SQLite["SQLite WAL write lock"]
+    Postgres["PostgreSQL serializable FOR UPDATE SKIP LOCKED"]
+  end
 
-The foundation has no field-specific names. A domain folder supplies goal, schema, limits, skill text, and optional offline rules. `agent-factory load-domain <dir>` and `POST /api/domains/load` register that folder. `POST /api/observe` accepts inline evidence with explicit `present`, `absent`, `unknown`, and `failed` states.
+  Store --> SQLite
+  Store --> Postgres
 
-## UI
+  subgraph models ["Model providers"]
+    Offline["offline"]
+    OpenAI["OpenAI"]
+    Anthropic["Anthropic"]
+    Gemini["Gemini"]
+    XAI["xAI"]
+    Compat["OpenAI-compatible gateway"]
+  end
 
-`make web` builds `web/` and copies assets into `internal/webui/dist` for `go:embed`. `agent-factory serve` fails if the embedded UI is still the placeholder.
+  Roles --> Offline
+  Roles --> OpenAI
+  Roles --> Anthropic
+  Roles --> Gemini
+  Roles --> XAI
+  Roles --> Compat
+
+  MCP --> ExtMCP["External MCP servers"]
+  Targets --> Outside["Outside systems"]
+  Sources --> Facts["Evidence sources"]
+```
+
+SQLite opens with `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`, and `MaxOpenConns=1`. PostgreSQL uses a pool of 16 connections, serializable transactions, and up to eight retries on serialization failure. Job claiming on PostgreSQL appends `FOR UPDATE SKIP LOCKED`. SQLite claims under the store write lock.
+
+The HTTP server caps request bodies at 1 MiB. `serve` starts the worker pool, then listens. The SPA is served from the embedded filesystem; unknown paths fall back to `index.html`.
+
+## Sixteen operations
+
+The engine exposes these operations. HTTP names match the CLI/API surface where a route exists.
+
+| Operation | Engine method | HTTP |
+| --- | --- | --- |
+| Define / load domain | `Define`, `LoadDomain`, `LoadDomainDefinition` | `POST /api/define`, `POST /api/domains/load` |
+| Admit | `Admit` | `POST /api/admit` |
+| Observe | `Observe`, `ObserveRecords` | `POST /api/observe` |
+| Propose | `Propose` | `POST /api/propose` |
+| Check | `Check` | `POST /api/check` |
+| Decide | `Decide` | `POST /api/decide` |
+| Preview | `Preview` | `POST /api/preview` |
+| Authorize | `Authorize` | `POST /api/authorize` |
+| Execute | `Execute` | `POST /api/execute` |
+| Settle | `Settle` | `POST /api/settle` |
+| Feedback / interpret | `RecordFeedback`, `Interpret` | `POST /api/feedback` |
+| Confirm understanding | `ConfirmUnderstanding` | `POST /api/lessons/confirm-understanding` |
+| Classify | `ClassifyLesson` | `POST /api/lessons/classify` |
+| Prepare activation | `PrepareActivation` | `POST /api/lessons/prepare-activation` |
+| Assess | `AssessLesson` | `POST /api/lessons/assess` |
+| Preview activation | `PreviewActivation` | `POST /api/lessons/preview-activation` |
+| Activate / pause / withdraw | `ActivateLesson`, `PauseLesson`, `WithdrawLesson` | `POST /api/lessons/activate`, `/pause`, `/withdraw` |
+| Explain | `Explain` | `GET /api/explain/{id}` |
+| Diagnose gaps | `Diagnose` | engine only |
+| Recover | `Recover` | runs on `engine.Open` |
+
+Read routes: `GET /healthz`, `/api/status`, `/api/cases`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`.
+
+## Evidence states
+
+Every fact carries one of four statuses. They stay distinct.
+
+| Status | Meaning | Value |
+| --- | --- | --- |
+| `present` | The source supplied a value | Required, unless the personal payload was deleted |
+| `absent` | The source confirmed the fact is not there | Must be empty |
+| `unknown` | The source did not know | Must be empty |
+| `failed` | The lookup itself failed | Must be empty |
+
+`Evidence.Known()` is true only for `present`. Inline observe with an empty status becomes `unknown`. Secret facts stay out of model input. `unknown` and `failed` are never rewritten as `absent`.
+
+## Diagram 2 — Case execution request flow
+
+A case starts at `admit`. The worker pool can advance open cases: observe if needed, propose, then check. A person or standing permission decides. Outside changes go through preview, authorize, durable execute, and settle. Restart recovery never resends.
+
+```mermaid
+sequenceDiagram
+  participant Client as CLI HTTP or worker
+  participant Engine as Engine
+  participant Store as Store
+  participant Source as Source or inline evidence
+  participant Worker as Worker model
+  participant Person as Person or standing permission
+  participant Target as Outside target
+
+  Client->>Engine: admit domain_id item_id
+  Engine->>Store: insert case open_members work_queue ready
+  Engine-->>Client: case in_progress
+
+  Client->>Engine: observe case_id facts or evidence
+  Engine->>Source: lookup or accept inline records
+  Source-->>Engine: present absent unknown or failed
+  Engine->>Store: save evidence and immutable snapshot
+  Engine-->>Client: snapshot
+
+  Client->>Engine: propose case_id
+  Engine->>Store: reserve budget
+  Engine->>Worker: snapshot active lessons allowed answers
+  Worker-->>Engine: answer reasons doubt cited_evidence
+  Engine->>Store: freeze snapshot save proposal settle budget
+  Engine-->>Client: proposal
+
+  Client->>Engine: check proposal_id
+  Engine->>Engine: format allowed citations
+  Note over Engine: skipped or unknown check is could_not_tell never passed
+  Engine->>Store: save check results route review
+  Engine-->>Client: check results
+
+  Client->>Engine: decide proposal_id actor_id verdict
+  Engine->>Person: authority P1 to P13
+  Engine->>Store: one decision per proposal
+  Engine-->>Client: decision
+
+  Client->>Engine: preview case_id target content
+  Engine->>Target: read current state
+  Engine->>Store: action proposed plus preview hash
+  Engine-->>Client: action and preview
+
+  Client->>Engine: authorize preview_id actor_id
+  Engine->>Store: authorization unused action authorized
+  Engine-->>Client: authorization
+
+  Client->>Engine: execute action_id
+  Engine->>Store: use authorization save sent intention
+  Engine->>Target: send key content relied_on
+  Target-->>Engine: confirmed did_not_happen or unknown
+  Engine->>Store: receipt and action state
+  Engine-->>Client: receipt
+
+  Client->>Engine: settle action_id
+  Engine->>Target: key memory or lookup after longest delay
+  Engine->>Store: correcting receipt
+  Engine-->>Client: settled receipt
+
+  Note over Engine,Store: Recover on restart moves sent to unknown and writes an unknown receipt
+```
+
+Authority properties P1–P13 are the refusal rules exercised by `docs/PROPERTIES.md`. Decide refuses when checks have not run, the proposal is flagged, the snapshot is stale, or the actor lacks `decide`. Execute refuses a reused, void, or expired authorization, and voids the action when relied-on facts changed. Budget reservation is atomic: committed plus reserved never exceeds the domain spending limit.
+
+Propose pins exactly one configuration. If the caller omits `configuration_id`, the domain's current configuration is used. The worker role answers. Offline domains may answer from `offline_rules` when the worker provider is offline. Active lessons and on-trial lessons scoped to the case can change the answer. Live providers keep `cannot_answer` when critical evidence is incomplete.
+
+## Diagram 3 — Governed learning loop
+
+Feedback never widens authority. Vague words ask for a clearer statement. A live steward model interprets feedback; the offline path uses deterministic readings. A captured lesson stays inactive until a person confirms the statement and scope, classifies it, and activation evidence is shown.
+
+```mermaid
+sequenceDiagram
+  participant Person as Person
+  participant Engine as Engine
+  participant Steward as Steward model
+  participant Judge as Judge model
+  participant Store as Store
+
+  Person->>Engine: feedback words looking_at
+  Engine->>Store: save feedback
+  alt asks to widen power
+    Engine-->>Person: declined
+  else vague
+    Engine-->>Person: asked for a clearer statement
+  else interpret
+    Engine->>Steward: purpose interpret
+    Steward-->>Engine: readings statement scope effect
+    alt several readings
+      Engine-->>Person: question which reading is right
+    else one-time correction
+      Engine-->>Person: applied will not become a lesson
+    else lesson candidate
+      Engine->>Store: lesson captured
+      Engine-->>Person: confirm statement and scope
+    end
+  end
+
+  Person->>Engine: confirm-understanding
+  Engine->>Store: captured to understood
+
+  Person->>Engine: classify policy or judgment
+  Engine->>Engine: FindConflicts against active lessons
+  alt overlapping incompatible effect
+    Engine->>Store: conflict record
+    Engine-->>Person: people who own the lessons must settle
+  else no conflict
+    Engine->>Store: understood to under_assessment
+  end
+
+  opt trial or hold
+    Person->>Engine: StartTrial or HoldLesson
+    Engine->>Store: on_trial or held
+    Person->>Engine: return to assessment
+    Engine->>Store: under_assessment
+  end
+
+  Person->>Engine: assess baseline and candidate repeats
+  Engine->>Engine: exclude origin case family and final cases
+  Engine->>Engine: paired AssessPairs at least 5 repeats
+  Engine->>Judge: purpose assess
+  Judge-->>Engine: notes
+  Engine->>Store: evidence on the lesson
+
+  Person->>Engine: preview-activation
+  Engine->>Store: activation_preview changed decisions and harm
+
+  Person->>Engine: activate consented_case_ids
+  Engine->>Store: atomic new configuration lesson active
+  Engine-->>Person: configuration
+
+  Person->>Engine: pause or withdraw
+  Engine->>Store: paused or closed new configuration without the lesson
+  Note over Engine,Store: WithdrawLesson flags unfinished proposals and unsent actions
+
+  Person->>Engine: Diagnose failed cases
+  Engine->>Store: gap with suspected missing piece
+```
+
+`PrepareActivation` is a convenience: from `captured` it confirms the current statement and scope, then classifies. Judgment lessons need paired runs, at least five repeats, gain beyond chance, and harm within `h_max`. Policy lessons need changed settled decisions accepted by a person. Activation refuses without an activation preview, when harm exceeds `h_max`, when evidence belongs to an older configuration, or when the lesson conflicts with an active lesson.
+
+Conflict settlement order is higher authority, then more specific scope, then ask the people involved. Diagnose refuses a single failure. A gap names example cases and a suspected missing piece.
+
+## Storage model
+
+Physical tables live in `internal/store/schema.go`. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
+
+### Physical tables
+
+| Table | Key | Purpose |
+| --- | --- | --- |
+| `records` | `(kind, id)` | Current JSON body for every logical entity |
+| `events` | `seq` | Append-only history; bodies are redacted |
+| `open_members` | `(domain_id, case_kind, member_id)` | Uniqueness of an open case membership |
+| `decisions_by_proposal` | `proposal_id` | One decision per proposal |
+| `budget` | `domain_id` | Spending limit, reserved, committed |
+| `reservations` | `id` | Budget holds with status `reserved`, `settled`, or `released` |
+| `idempotency` | `key` | Remembered results for repeated keys |
+| `personal` | `id` | Personal payloads that can be deleted |
+| `meta` | `key` | Store metadata such as `schema_version` |
+| `work_queue` | `id` | Ready, leased, or done work with fencing tokens |
+| `schema_migrations` | `version` | Applied schema versions |
+
+### Logical `records.kind` values
+
+`domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`.
+
+Go structs for the core entities live in `internal/model/model.go`: `Domain`, `Person`, `Case`, `Evidence`, `Snapshot`, `Configuration`, `Proposal`, `CheckResult`, `Decision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`.
+
+## Diagram 4 — Storage entity-relationship diagram
+
+Physical tables first, then the logical relationships stored as `records.kind` documents. `records.body` holds the JSON for each logical entity. There are no SQL foreign keys between logical kinds; the engine enforces the links.
+
+```mermaid
+erDiagram
+  records {
+    TEXT kind PK
+    TEXT id PK
+    TEXT body
+  }
+  events {
+    INTEGER seq PK
+    TEXT at
+    TEXT kind
+    TEXT body
+  }
+  open_members {
+    TEXT domain_id PK
+    TEXT case_kind PK
+    TEXT member_id PK
+    TEXT case_id
+  }
+  decisions_by_proposal {
+    TEXT proposal_id PK
+    TEXT decision_id
+  }
+  budget {
+    TEXT domain_id PK
+    REAL spent_limit
+    REAL reserved
+    REAL committed
+  }
+  reservations {
+    TEXT id PK
+    TEXT domain_id
+    REAL amount
+    TEXT status
+  }
+  idempotency {
+    TEXT key PK
+    TEXT result
+  }
+  personal {
+    TEXT id PK
+    TEXT payload
+    INTEGER removed
+  }
+  meta {
+    TEXT key PK
+    TEXT value
+  }
+  work_queue {
+    TEXT id PK
+    TEXT case_id
+    TEXT kind
+    TEXT status
+    TEXT fencing_token
+    TEXT worker_id
+    TEXT lease_until
+    INTEGER attempts
+    TEXT next_attempt_at
+    TEXT created_at
+  }
+  schema_migrations {
+    INTEGER version PK
+    TEXT applied_at
+  }
+
+  budget ||--o{ reservations : holds
+  work_queue ||--o| records : mirrors_work
+  open_members }o--|| records : points_at_case
+  decisions_by_proposal }o--|| records : points_at_decision
+```
+
+```mermaid
+erDiagram
+  DOMAIN ||--o{ PERSON : registers
+  DOMAIN ||--o{ CASE : admits
+  DOMAIN ||--o{ CONFIGURATION : versions
+  DOMAIN ||--o{ LESSON : owns
+  DOMAIN ||--o{ GAP : diagnoses
+  DOMAIN ||--o{ STANDING_PERMISSION : grants
+  DOMAIN ||--|| BUDGET : limits
+  CASE ||--o{ EVIDENCE : observes
+  CASE ||--o{ SNAPSHOT : freezes
+  CASE ||--o{ PROPOSAL : answers
+  CASE ||--o{ ACTION : changes
+  CASE ||--o{ WORK_ITEM : queues
+  SNAPSHOT }o--o{ EVIDENCE : lists
+  PROPOSAL }o--|| SNAPSHOT : names
+  PROPOSAL }o--|| CONFIGURATION : pins
+  PROPOSAL ||--o{ CHECK_RESULT : checked_by
+  PROPOSAL ||--o| DECISION : decided_once
+  FEEDBACK ||--o{ LESSON : originates
+  LESSON }o--o{ CONFIGURATION : activated_in
+  ACTION ||--o| PREVIEW : shows
+  ACTION ||--o| AUTHORIZATION : permits
+  ACTION ||--o{ RECEIPT : records
+  PREVIEW ||--o| AUTHORIZATION : hashes
+  WORK_ITEM ||--o| CASE : advances
+  EVENT }o--|| DOMAIN : logs
+```
+
+`CONFIGURATION` is immutable. Activating, pausing, or withdrawing a lesson writes a new configuration whose `parent_id` is the previous one and whose `active_lesson_ids` is the new set. `ActivateConfiguration` writes the lesson, configuration, and domain in one transaction.
+
+## Five strict boundaries
+
+These stay atomic on SQLite and PostgreSQL:
+
+1. Using an authorization (`UseAuthorization` marks it used in the same transaction that records the send intention).
+2. Saving the intention to send (`action.state = sent` before `Target.Send`).
+3. Activating a configuration (`ActivateConfiguration`).
+4. One decision per proposal (`decisions_by_proposal`).
+5. Reserving budget (`ReserveBudget` under `FOR UPDATE` on PostgreSQL).
+
+## Diagram 5 — State machines
+
+### Lesson lifecycle
+
+The transition table in `internal/learning/learning.go` is the source of truth. `CaptureLesson` starts at `captured`. `ConfirmUnderstanding` moves `captured` to `understood`. `ClassifyLesson` moves `understood` to `under_assessment`. `ActivateLesson` requires `under_assessment` and sets `active`. `StartTrial` and `HoldLesson` leave `under_assessment`. `PauseLesson` moves `active` to `paused`. `WithdrawLesson` sets `closed` from the current lesson and writes a new configuration. There is no `draft` or `withdrawn` state.
+
+```mermaid
+stateDiagram-v2
+  [*] --> captured: CaptureLesson
+  captured --> understood: ConfirmUnderstanding
+  captured --> closed: WithdrawLesson
+  understood --> under_assessment: ClassifyLesson
+  understood --> closed: WithdrawLesson
+  under_assessment --> active: ActivateLesson
+  under_assessment --> on_trial: StartTrial
+  under_assessment --> held: HoldLesson
+  under_assessment --> closed: WithdrawLesson
+  on_trial --> under_assessment: return to assessment
+  on_trial --> closed: WithdrawLesson
+  held --> under_assessment: return to assessment
+  held --> closed: WithdrawLesson
+  active --> paused: PauseLesson
+  active --> closed: WithdrawLesson
+  paused --> active: resume allowed by table
+  paused --> closed: WithdrawLesson
+  closed --> [*]
+```
+
+`Learned` is true only while the lesson is `active`. On-trial lessons apply only to listed `trial_case_ids`. Pause and withdraw both publish a new configuration that omits the lesson.
+
+### Durable outside-action lifecycle
+
+`ActionState` values are `proposed`, `authorized`, `void`, `sent`, `confirmed`, `did_not_happen`, `unknown`, and `undone`. `undone` is declared on the model. Current engine paths reach the other seven states. Receipts are `confirmed`, `did_not_happen`, or `unknown`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> proposed: Preview
+  proposed --> authorized: Authorize
+  proposed --> void: WithdrawAction or standing withdrawn
+  authorized --> sent: Execute saves intention
+  authorized --> void: relied-on facts changed or withdraw
+  sent --> confirmed: target applied
+  sent --> did_not_happen: target refused
+  sent --> unknown: lost reply or no proof
+  sent --> unknown: Recover on restart
+  unknown --> confirmed: Settle key memory or lookup
+  unknown --> did_not_happen: Settle not found after longest delay
+  unknown --> confirmed: Settle person
+  unknown --> did_not_happen: Settle person
+  unknown --> unknown: Settle still unproven
+  confirmed --> [*]
+  did_not_happen --> [*]
+  void --> [*]
+```
+
+Settle has three resolution paths:
+
+1. The target remembers the action key and a repeat send returns a proven outcome.
+2. The target supports lookup. A found application confirms. `not found` counts as `did_not_happen` only after the target's longest possible delay.
+3. Otherwise a person must supply the outcome.
+
+`Recover` never resends. An action left in `sent` becomes `unknown` with proof `restart: left as being sent`. Withdrawal works until the moment of sending. After send, the engine offers undo only when the change is not irreversible.
+
+### Case conditions
+
+```mermaid
+stateDiagram-v2
+  [*] --> in_progress: Admit
+  in_progress --> waiting_for_person: check failed or review routed to a person
+  in_progress --> waiting_for_outside: model failed with attempts remaining or unknown receipt
+  in_progress --> completed: Decide accept
+  in_progress --> failed: attempt limit or model failed at max attempts
+  in_progress --> cancelled: Cancel
+  waiting_for_person --> in_progress: standing route after checks pass
+  waiting_for_person --> completed: Decide accept
+  waiting_for_outside --> in_progress: later observe or retry
+  completed --> in_progress: Reopen
+  completed --> [*]
+  failed --> [*]
+  cancelled --> [*]
+```
+
+Open conditions are `in_progress`, `waiting_for_person`, and `waiting_for_outside`. Closing a case deletes its `open_members` rows. Reopen is allowed only from `completed`.
+
+### Work queue
+
+```mermaid
+stateDiagram-v2
+  [*] --> ready: Admit enqueues advance
+  ready --> leased: ClaimWork writes fencing token and lease
+  leased --> done: CompleteWork matching token
+  leased --> ready: FailWork matching token with backoff
+  leased --> ready: lease expired or RecoverLeases
+  done --> [*]
+```
+
+A late worker whose fencing token does not match is rejected. Fail backoff is `1 << attempts` seconds, capped at 60. The serve pool uses concurrency 4 and a 30-second lease.
+
+## Diagram 6 — Per-role model routing and domain loading
+
+```mermaid
+flowchart LR
+  Env["Environment"] --> Global["SelectFromEnv global provider"]
+  Env --> RoleEnv["AGENT_FACTORY_WORKER STEWARD JUDGE overrides"]
+  Global --> Bind["BindRoles"]
+  RoleEnv --> Bind
+  Bind --> WorkerRole["worker Propose"]
+  Bind --> StewardRole["steward Interpret"]
+  Bind --> JudgeRole["judge Assess"]
+  WorkerRole --> Call["HTTP Complete"]
+  StewardRole --> Call
+  JudgeRole --> Call
+  Call --> Tokens["max_tokens default 4096"]
+  Call --> Effort["optional reasoning_effort"]
+  Call --> Retry["retry 429 502 503 504 with backoff"]
+  Call --> JSONFmt["response_format json_object"]
+  JSONFmt --> Fallback["retry without response_format on reject"]
+  Global --> Offline["offline when no provider is configured"]
+
+  Folder["domain folder"] --> Manifest["domain.yaml or domain.json"]
+  Folder --> Schema["schema.json"]
+  Folder --> Policies["policies.yaml"]
+  Folder --> Skill["SKILL.md"]
+  Manifest --> Load["domains.Load"]
+  Schema --> Load
+  Policies --> Load
+  Skill --> Load
+  Load --> Validate["id goal case_definition allowed_answers positive h_max B T"]
+  Validate --> Define["Factory.Define configuration version 1"]
+  Define --> Pin["Propose pins one configuration"]
+```
+
+Global selection order when `AGENT_FACTORY_PROVIDER` is unset: `OPENAI_API_KEY`, then Anthropic, then Gemini or Google, then xAI, then `OPENAI_COMPATIBLE_BASE_URL`, else offline.
+
+A role override is created when any of `AGENT_FACTORY_<ROLE>_PROVIDER`, `_MODEL`, `_BASE_URL`, `_API_KEY`, `_MAX_TOKENS`, or `_REASONING_EFFORT` is set. Unset roles fall back to the global provider. `steward` also answers to `interpreter`. `judge` also answers to `assessor` and `arbiter`.
+
+HTTP defaults: timeout 90s (`AGENT_FACTORY_HTTP_TIMEOUT`), retries 3 (`AGENT_FACTORY_HTTP_RETRIES`), retry base 200ms (`AGENT_FACTORY_RETRY_BASE`) with jitter and an 8s cap. `Retry-After` is honored. Reasoning effort, when set, must be `low`, `medium`, `high`, `minimal`, `none`, or `xhigh`. OpenAI-style calls request `response_format: json_object` and retry once without it when the gateway rejects that field.
+
+Example split: a fast OpenRouter worker such as `google/gemini-2.5-flash-lite`, with steward and judge on a stronger model such as `anthropic/claude-haiku-5.5`. See [CUSTOMIZING.md](CUSTOMIZING.md).
+
+## Domains and MCP
+
+A domain folder supplies goal, case definition, allowed answers and actions, authorities, risk, spending limit, `h_max`, expert time, sources, checks, optional `offline_rules`, optional MCP server declarations, JSON Schema, and `SKILL.md`. The foundation contains no names from one field of work.
+
+`internal/mcp` speaks JSON-RPC 2.0. Stdio uses `Content-Length` frames. Streamable HTTP accepts JSON or `text/event-stream`. Domain files may declare `mcp` servers with `transport`, `command`, or `url`. Outside tool calls still go through Preview, Authorize, Execute, and Settle. The current `serve` path registers in-memory sources for tests and the quickstart; operators attach real sources and targets in process.
+
+## Operator UI
+
+`web/` is a React 18 + TypeScript SPA. It lists proposals, cases, lessons, and actions, posts lesson activate/pause/withdraw, and renders `Explain` output including the four evidence statuses. `make web` builds the UI and copies assets into `internal/webui/dist`. `serve` refuses to start when the embed is still the placeholder.
+
+## Invariants
+
+- Evidence states stay distinct: `present`, `absent`, `unknown`, `failed`.
+- Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
+- Five strict boundaries are atomic.
+- PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a write lock.
+- An outside action with no proof is `Unknown`. Recovery never resends blindly.
+- Feedback, lessons, and model output cannot widen authority.
+- Explain reads the record. It never asks a model to invent a reason.
+- The foundation contains no names from one field of work.
+
+## HTTP and process map
+
+```text
+agent-factory version
+agent-factory quickstart [--serve] [--addr]
+agent-factory serve [--addr]
+agent-factory status
+agent-factory explain <id>
+agent-factory lessons
+agent-factory load-domain <dir>
+agent-factory evaluate
+```
+
+Default listen address is `127.0.0.1:8765`. Default SQLite path is `.agent-factory/factory.db`, overridden by `AGENT_FACTORY_DB` or `DATABASE_URL`.

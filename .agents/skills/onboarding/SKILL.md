@@ -16,3 +16,5 @@ CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 ```
 
 3. Confirm `later_answer` is `split` and the run finishes in under 15 minutes.
+4. Read `docs/ARCHITECTURE.md` for the Mermaid diagrams of request flow, learning, storage, and state machines.
+5. Load a domain with `./agent-factory load-domain examples/product-grouping`.

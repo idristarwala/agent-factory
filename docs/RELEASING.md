@@ -1,13 +1,56 @@
 # Releasing
 
-1. Confirm CI is green.
-2. Tag `vX.Y.Z`.
-3. The release workflow builds the UI, embeds it, injects the tag version and short commit with `-ldflags`, checks that `./agent-factory version` matches the tag, and publishes static binaries for linux, darwin, and windows on amd64 and arm64, plus SHA-256 checksums and `LICENSE`.
+Releases are tag-driven. The workflow is `.github/workflows/release.yml`.
 
-Verify a download:
+## Tag a release
+
+1. Confirm CI is green on `main`: Go tests, PostgreSQL tests, web typecheck and build, binary quickstart, and `python3 scripts/check_agent_docs.py`.
+2. Tag `vX.Y.Z` on the commit you want to publish.
+3. Push the tag. The release workflow starts on `v*.*.*`.
+
+```bash
+git checkout main
+git pull origin main
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+## What the workflow does
+
+1. Checks out the tagged commit.
+2. Builds the operator UI with `npm ci && npm run typecheck && npm run build`.
+3. Copies `web/dist` into `internal/webui/dist` so `go:embed` includes the real SPA.
+4. Sets `VERSION` from the tag with the leading `v` stripped, and `COMMIT` from the first seven characters of `GITHUB_SHA`.
+5. Builds static binaries with:
+
+```bash
+CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build \
+  -ldflags "-X main.version=${VERSION} -X main.commit=${COMMIT}" \
+  -o dist/agent-factory-${os}-${arch} \
+  ./cmd/agent-factory
+```
+
+Targets: linux, darwin, and windows on amd64 and arm64. Windows artifacts use a `.exe` suffix.
+
+6. Runs `./dist/agent-factory-linux-amd64 version` and requires `agent-factory ${VERSION} (${COMMIT})`.
+7. Writes `SHA256SUMS`, copies `LICENSE`, and publishes the GitHub release.
+
+Local builds use the same flags through the Makefile:
+
+```bash
+make build VERSION=0.2.0
+./agent-factory version
+```
+
+Default `VERSION` is `dev` and default `COMMIT` is the short git SHA, or `none`.
+
+## Verify a download
 
 ```bash
 sha256sum -c SHA256SUMS
 ./agent-factory version
 ./agent-factory quickstart
+./agent-factory load-domain examples/product-grouping
 ```
+
+`quickstart` embeds the starter domains, so it runs from any working directory. `serve` requires the embedded UI; a binary built without copying `web/dist` into `internal/webui/dist` refuses to start.

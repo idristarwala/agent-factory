@@ -1,35 +1,270 @@
 # Domain authoring
 
-A domain is a folder. No Go code is required.
+A domain is a folder. No Go code is required. The loader in `internal/domains` reads the folder, validates required fields, hashes the files, and the engine writes an immutable configuration version 1.
 
-## Files
+Copy a starter from `examples/` and edit the four files. Do not add field names to `internal/engine`.
 
-- `domain.yaml` or `domain.json`
-- `schema.json`
-- `policies.yaml` or `policies.json`
-- `SKILL.md`
+## Folder layout
 
-## Required limits
+```text
+my-domain/
+  domain.yaml      # or domain.yml / domain.json
+  schema.json      # JSON Schema for case records
+  policies.yaml    # or policies.json / rules.yaml / rules.json
+  SKILL.md         # required rubric used in configuration instructions
+```
 
-`h_max`, `spending_limit` (B), and `expert_time_limit` (T) must be positive.
+## Load and validation flow
 
-## Load and validate
+```mermaid
+flowchart TB
+  Dir["Domain folder"] --> Manifest["Read domain.yaml yml or json"]
+  Manifest --> Required["Require id goal case_definition allowed_answers"]
+  Required --> Limits["Require positive h_max spending_limit expert_time_limit"]
+  Limits --> Skill["Read SKILL.md"]
+  Skill --> Schema["Optional schema.json"]
+  Schema --> Policies["Optional policies or rules file"]
+  Policies --> Rules["Copy offline_rules and policies h_max"]
+  Rules --> Hash["SHA-256 of folder files"]
+  Hash --> Engine["Factory.LoadDomain or POST /api/domains/load"]
+  Engine --> People["Register people or default owner-1"]
+  People --> Config["Write domain and configuration version 1"]
+  Config --> Ready["Admit observe propose"]
+```
+
+CLI:
 
 ```bash
-go test ./internal/domains
 ./agent-factory load-domain examples/product-grouping
 ```
 
-Invalid records fail JSON Schema validation with a field-level error.
+HTTP, folder path:
+
+```bash
+curl -sS http://127.0.0.1:8765/api/domains/load \
+  -H 'Content-Type: application/json' \
+  -d '{"path":"examples/product-grouping"}'
+```
+
+HTTP, inline definition: send `domain`, `skill`, optional `schema` and `policies`. `SKILL.md` text is required. Limits must be positive.
+
+Loader tests:
+
+```bash
+go test ./internal/domains
+```
+
+Invalid records fail JSON Schema validation with a field-level error through `domains.ValidateRecord`.
+
+## Annotated `domain.yaml`
+
+This is the product-grouping starter, with notes for each field the loader and engine use.
+
+```yaml
+id: product-grouping                 # stable domain id; also used as pack_id
+version: "1"                         # optional; otherwise first 12 hex chars of the folder hash
+goal: Decide which synthetic listings are versions of one product
+case_definition: listing_set         # default case kind at Admit
+allowed_answers: [grouped, split, cannot_answer, person]
+allowed_actions: [update_group]      # copied onto configuration.tools
+authorities:
+  expert: [decide, act]
+  owner: [decide, act, policy]       # policy is required to classify a lesson
+risk: medium                         # high or critical routes review as consequential
+spending_limit: 200                  # B; must be positive
+h_max: 0.08                          # harm limit; must be positive
+expert_time_limit: 40                # T; must be positive
+cannot_answer_score: 0.0
+person_must_decide_score: 1.0
+sources:
+  - name: listings                   # Observe looks these names up when facts are omitted
+checks:
+  - name: format
+  - name: allowed
+  - name: citations
+examples:
+  - id: set-1
+words:
+  case: listing set
+random_review_rate: 0.2              # Define uses 0.2 when the value is 0
+# high_risk_requires_two_people: true
+# max_attempts: 3
+offline_rules:                       # used when the worker provider is offline
+  - when: missing
+    field: listings
+    answer: person
+  - when: empty
+    field: listings
+    answer: cannot_answer
+  - when: distinct_gt
+    field: listings
+    key: model
+    n: 1
+    answer: split
+  - when: lesson_and_distinct
+    field: listings
+    key: width
+    lesson: width
+    answer: split
+  - when: default
+    answer: grouped
+```
+
+Supported offline `when` values: `missing`, `empty`, `contains`, `contains_any`, `truthy`, `truthy_and_lesson`, `distinct_gt`, `lesson_and_distinct`, `default`.
+
+If `load-domain` is called with no people, the engine registers `owner-1` with `owner` plus every authority named in the file.
+
+## Annotated `schema.json`
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["listings"],
+  "properties": {
+    "listings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": {"type": "string"},
+          "model": {"type": "string"},
+          "width": {"type": ["string", "null"]},
+          "title": {"type": "string"}
+        }
+      }
+    }
+  }
+}
+```
+
+The schema is stored on the loaded domain. Record validation is field-level. Keep required fields aligned with `sources`.
+
+## Annotated `policies.yaml`
+
+```yaml
+h_max: 0.08                 # overrides domain.yaml h_max when present
+spending_limit: 200         # operator note; the loader currently applies h_max from this file
+expert_time_limit: 40
+approval: a person with decide authority must accept a proposal before any catalog update
+offline_rules: []           # optional; same shape as domain.yaml offline_rules
+```
+
+The loader reads `offline_rules` and `h_max` from `rules.yaml`, `rules.json`, `policies.yaml`, or `policies.json`, in that order.
+
+## Annotated `SKILL.md`
+
+```markdown
+---
+name: product-grouping
+description: Group synthetic shoe listings that are versions of one product.
+---
+
+# Product grouping
+
+Decide whether listings in one case are versions of the same product.
+
+- Different model codes are different products.
+- A missing width means a person must decide.
+- After the lesson "Different widths are different products", different widths split the group.
+- Cite the listings evidence. Do not invent facts.
+```
+
+`SKILL.md` is required. Its full text is appended to configuration instructions. Propose sends those instructions with the snapshot and active lessons.
+
+## Required limits
+
+`h_max`, `spending_limit` (B), and `expert_time_limit` (T) must be positive. `allowed_answers` must be non-empty. `id`, `goal`, and `case_definition` must be present.
+
+## Observe: registered sources and inline evidence
+
+`POST /api/observe` accepts either registered source names or inline records.
+
+Registered sources:
+
+```json
+{"case_id": "case_...", "facts": ["listings"]}
+```
+
+If `facts` is empty, Observe uses the domain `sources` names, or `status` when the domain lists none.
+
+Inline evidence, also accepted as `records`:
+
+```json
+{
+  "case_id": "case_...",
+  "evidence": [
+    {
+      "name": "listings",
+      "status": "present",
+      "value": [{"id": "a", "model": "M1", "width": "regular"}],
+      "source": "inline",
+      "sensitivity": "internal",
+      "provenance": "operator upload"
+    },
+    {"name": "barcode", "status": "absent"},
+    {"name": "supplier_feed", "status": "unknown"},
+    {"name": "warehouse_api", "status": "failed"}
+  ]
+}
+```
+
+| Status | Meaning | Value rule |
+| --- | --- | --- |
+| `present` | A value was supplied | Value required unless later deleted |
+| `absent` | The source confirmed the fact is missing | Value must be empty |
+| `unknown` | The source did not know | Value must be empty |
+| `failed` | The lookup failed | Value must be empty |
+
+An empty inline status becomes `unknown`. A missing name is refused. Non-present evidence that carries a value is refused. `unknown` and `failed` are never treated as `absent`. Secret facts stay out of model input.
+
+Observe writes evidence rows and an immutable snapshot. Propose freezes that snapshot.
 
 ## MCP
 
-Declare servers in the domain file when a domain needs an external tool, source, or judge. Tool calls still go through Preview, Authorize, Execute, and Settle.
+Declare servers in the domain file when a domain needs an external tool, source, or judge:
+
+```yaml
+mcp:
+  - name: catalog
+    transport: stdio
+    command: ./bin/catalog-mcp
+  - name: labels
+    transport: streamable-http
+    url: https://mcp.example.internal/mcp
+```
+
+`internal/mcp` speaks JSON-RPC 2.0 over stdio (`Content-Length` frames) or Streamable HTTP (JSON or `text/event-stream`). `Connect` sends `initialize` with protocol `2024-11-05`. `ListTools` calls `tools/list`. `CallTool` calls `tools/call`.
+
+Tool calls that change the outside world still go through Preview, Authorize, Execute, and Settle. A lost reply is `unknown`. Recovery never resends blindly.
+
+The current `serve` process does not auto-dial declared MCP servers. Operators construct `mcp.Client` with `Transport`, `Command`, or `URL`, then register sources and targets on the factory. Domain declarations remain the contract for which servers a domain expects.
+
+## Health, supplement, and wellness catalogs
+
+`examples/health-wellness-claims` is a high-risk starter: it compares claim wording with supplied evidence and gives no medical advice. Empty claims go to a person. Words such as `treats` or `cures` are marked `overclaim`. Use inline observe when labels arrive as extracted text:
+
+```json
+{
+  "case_id": "case_...",
+  "evidence": [
+    {"name": "claim", "status": "present", "value": "supports normal sleep"},
+    {"name": "evidence", "status": "present", "value": "ingredient panel lists magnesium"}
+  ]
+}
+```
+
+Keep `cannot_answer` in `allowed_answers` when a failed barcode lookup or missing Supplement Facts panel must stay unanswered. A failed lookup stays `failed`.
+
+Public catalogs that fit this pattern include NIH DSLD labels, openFDA NDC and SPL records, and Open Beauty Facts ingredient lists. Load extracted fields as named evidence. Keep manufacturer text, OCR text, and verified measurements as separate facts so a later lesson can scope to one field.
 
 ## Starter templates
 
-Copy one of:
+| Folder | Case | Outside action |
+| --- | --- | --- |
+| `examples/product-grouping` | a set of listings | update a pretend catalog group |
+| `examples/support-requests` | one request | send to a pretend queue |
+| `examples/health-wellness-claims` | one claim and its evidence | none; wording check only |
 
-- `examples/product-grouping`
-- `examples/support-requests`
-- `examples/health-wellness-claims`
+Copy one folder, change the files, and load it with the same loader.
