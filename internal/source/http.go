@@ -19,7 +19,7 @@ const maxSourceBody = 1 << 20
 
 func (d *Declarative) lookupHTTP(spec Spec, req Request) Lookup {
 	provenance := "evidence_source:" + spec.Name
-	rendered := Render(spec.URL, req)
+	rendered := RenderURL(spec.URL, req)
 	parsed, err := url.Parse(rendered)
 	if err != nil {
 		return failedLookup(spec.Name, provenance)
@@ -36,7 +36,10 @@ func (d *Declarative) lookupHTTP(spec Spec, req Request) Lookup {
 
 	var body io.Reader
 	if spec.Kind == KindGraphQL {
-		payload := map[string]any{"query": Render(spec.Query, req), "variables": RenderMap(spec.Variables, req)}
+		if ContainsTemplate(spec.Query) {
+			return failedLookup(spec.Name, provenance)
+		}
+		payload := map[string]any{"query": spec.Query, "variables": RenderMap(spec.Variables, req)}
 		raw, err := json.Marshal(payload)
 		if err != nil {
 			return failedLookup(spec.Name, provenance)
@@ -118,5 +121,5 @@ func (d *Declarative) client(timeout time.Duration) *http.Client {
 }
 
 func cacheKey(spec Spec, req Request) string {
-	return strings.Join([]string{spec.Name, req.CaseID, Render(spec.URL, req), Render(spec.Query, req), fmt.Sprint(req.Input)}, "|")
+	return strings.Join([]string{spec.Name, req.CaseID, RenderURL(spec.URL, req), spec.Query, fmt.Sprint(req.Input)}, "|")
 }

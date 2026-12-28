@@ -12,7 +12,7 @@ import (
 )
 
 func TestBlockedIPCoversPrivateAndMappedRanges(t *testing.T) {
-	blocked := []string{"127.0.0.1", "10.0.0.8", "192.168.1.1", "172.16.0.1", "169.254.169.254", "100.64.0.1", "::1", "fc00::1", "fe80::1", "::ffff:127.0.0.1"}
+	blocked := []string{"127.0.0.1", "10.0.0.8", "192.168.1.1", "172.16.0.1", "169.254.169.254", "100.64.0.1", "::1", "fc00::1", "fe80::1", "::ffff:127.0.0.1", "0.1.2.3", "64:ff9b::808:808", "2002:c000:0201::"}
 	for _, raw := range blocked {
 		if !egress.BlockedIP(net.ParseIP(raw)) {
 			t.Fatalf("expected %s to be blocked", raw)
@@ -70,6 +70,32 @@ func TestRedirectHopIsRevalidated(t *testing.T) {
 	strict := egress.Policy{AllowHosts: []string{mustHost(t, blocked.URL)}}
 	if _, err := strict.Client(0).Get(blocked.URL); err == nil {
 		t.Fatal("redirect to a blocked hop must fail")
+	}
+}
+
+func TestCrossOriginRedirectStripsAuthHeaders(t *testing.T) {
+	var sawAuth, sawCookie string
+	dest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawAuth = r.Header.Get("Authorization")
+		sawCookie = r.Header.Get("Cookie")
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer dest.Close()
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, dest.URL, http.StatusFound)
+	}))
+	defer src.Close()
+	client := egress.Policy{AllowHosts: []string{mustHost(t, src.URL), mustHost(t, dest.URL)}}.Client(0)
+	req, _ := http.NewRequest(http.MethodGet, src.URL, nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	req.Header.Set("Cookie", "session=abc")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if sawAuth != "" || sawCookie != "" {
+		t.Fatalf("cross-origin redirect leaked auth=%q cookie=%q", sawAuth, sawCookie)
 	}
 }
 

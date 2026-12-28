@@ -99,6 +99,9 @@ func (d *Declarative) LookupRequest(req Request) Lookup {
 
 func (d *Declarative) lookupSQL(spec Spec, req Request) Lookup {
 	provenance := "evidence_source:" + spec.Name
+	if !AllowedDSNEnv(spec.DSNEnv) {
+		return failedLookup(spec.Name, provenance)
+	}
 	dsn := strings.TrimSpace(os.Getenv(spec.DSNEnv))
 	if dsn == "" {
 		return unknownLookup(spec.Name, provenance)
@@ -114,23 +117,40 @@ func (d *Declarative) lookupSQL(spec Spec, req Request) Lookup {
 	for _, arg := range spec.Args {
 		args = append(args, Render(arg, req))
 	}
-	row, found, err := querySQL(db, spec.Query, args)
+	timeout := 15 * time.Second
+	if spec.TimeoutSeconds > 0 {
+		timeout = time.Duration(spec.TimeoutSeconds * float64(time.Second))
+	}
+	rows, err := querySQL(db, spec.Query, args, timeout)
 	if err != nil {
 		return failedLookup(spec.Name, provenance)
 	}
-	if !found {
+	if len(rows) == 0 {
 		return absentLookup(spec.Name, provenance)
 	}
-	var value any = row
-	if spec.JSONPath != "" {
-		extracted, ok := ExtractJSONPath(row, spec.JSONPath)
-		if !ok {
-			return failedLookup(spec.Name, provenance)
+	var value any
+	if len(rows) == 1 {
+		row := rows[0]
+		value = row
+		if spec.JSONPath != "" {
+			extracted, ok := ExtractJSONPath(row, spec.JSONPath)
+			if !ok {
+				return failedLookup(spec.Name, provenance)
+			}
+			value = extracted
+		} else if len(row) == 1 {
+			for _, v := range row {
+				value = v
+			}
 		}
-		value = extracted
-	} else if len(row) == 1 {
-		for _, v := range row {
-			value = v
+	} else {
+		value = rows
+		if spec.JSONPath != "" {
+			extracted, ok := ExtractJSONPath(rows, spec.JSONPath)
+			if !ok {
+				return failedLookup(spec.Name, provenance)
+			}
+			value = extracted
 		}
 	}
 	if value == nil {

@@ -386,17 +386,19 @@ func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, err
 	prompt := buildPrompt(req)
 	useJSON := p.jsonObject && len(req.Tools) == 0
 	resp, err := p.completeOnce(ctx, req, prompt, useJSON)
-	if err != nil && useJSON && isResponseFormatReject(err) {
-		if req.JSONSchema != nil {
-			plain := req
-			plain.JSONSchema = nil
+	if err != nil && len(req.Tools) == 0 && req.JSONSchema != nil && isResponseFormatReject(err) {
+		plain := req
+		plain.JSONSchema = nil
+		if p.jsonObject {
 			resp, err = p.completeOnce(ctx, plain, prompt, true)
 			if err != nil && isResponseFormatReject(err) {
 				resp, err = p.completeOnce(ctx, req, prompt, false)
 			}
 		} else {
-			resp, err = p.completeOnce(ctx, req, prompt, false)
+			resp, err = p.completeOnce(ctx, plain, prompt, false)
 		}
+	} else if err != nil && useJSON && isResponseFormatReject(err) {
+		resp, err = p.completeOnce(ctx, req, prompt, false)
 	}
 	if err != nil {
 		return resp, err
@@ -557,7 +559,7 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			cfg := payload["generationConfig"].(map[string]any)
 			cfg["responseMimeType"] = "application/json"
 			if req.JSONSchema != nil {
-				cfg["responseSchema"] = req.JSONSchema
+				cfg["responseSchema"] = sanitizeGeminiSchema(req.JSONSchema)
 			}
 		} else {
 			payload["tools"] = geminiTools(req.Tools)
@@ -1046,7 +1048,10 @@ func isResponseFormatReject(err error) bool {
 
 func looksLikeResponseFormatReject(raw []byte) bool {
 	text := strings.ToLower(string(raw))
-	return strings.Contains(text, "response_format") || strings.Contains(text, "json_object") || strings.Contains(text, "json_schema")
+	return strings.Contains(text, "response_format") || strings.Contains(text, "json_object") ||
+		strings.Contains(text, "json_schema") || strings.Contains(text, "responseschema") ||
+		strings.Contains(text, "response_schema") || strings.Contains(text, "output_config") ||
+		strings.Contains(text, "schema")
 }
 
 func truncateRunes(s string, n int) string {
@@ -1258,6 +1263,9 @@ func readProviderBody(r io.Reader, cap int64) ([]byte, error) {
 func sanitizeGeminiSchema(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
+		if len(t) == 0 {
+			return map[string]any{"type": "string"}
+		}
 		out := make(map[string]any, len(t))
 		for k, item := range t {
 			if k == "$schema" || k == "additionalProperties" {
@@ -1270,6 +1278,15 @@ func sanitizeGeminiSchema(v any) any {
 				}
 			}
 			out[k] = sanitizeGeminiSchema(item)
+		}
+		if _, ok := out["type"]; !ok {
+			if _, hasProps := out["properties"]; hasProps {
+				out["type"] = "object"
+			} else if _, hasAny := out["anyOf"]; !hasAny {
+				if _, hasEnum := out["enum"]; hasEnum {
+					out["type"] = "string"
+				}
+			}
 		}
 		return out
 	case []any:

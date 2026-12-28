@@ -170,6 +170,7 @@ type DefineInput struct {
 	Arbiter                      model.ArbiterConfig
 	CodeMode                     model.CodeModeConfig
 	FallbackChain                []model.FallbackHop
+	RolePrompts                  map[string]string
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -200,7 +201,62 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		_ = st.Close()
 		return nil, err
 	}
+	if err := f.rehydrateDomains(); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	return f, nil
+}
+
+func (f *Factory) rehydrateDomains() error {
+	rows, err := f.Store.All("domain")
+	if err != nil {
+		return err
+	}
+	for _, raw := range rows {
+		d, err := decode[model.Domain](raw)
+		if err != nil {
+			return err
+		}
+		loaded := LoadedDomain{
+			ID: d.ID, Version: d.PackVersion, Hash: d.DomainVersion, Skill: d.Skill, Rules: d.OfflineRules,
+			Dir: d.DomainDir, MaxToolSteps: d.MaxToolSteps, MaxTurns: d.MaxTurns,
+			MCPReadOnly: d.MCPReadOnly, MutatingTools: append([]string{}, d.MutatingTools...),
+			ReadOnlyTools: append([]string{}, d.ReadOnlyTools...), ToolTimeoutSeconds: d.ToolTimeoutSeconds,
+			OperatorLoaded: d.DomainDir != "", RolePrompts: copyStringMap(d.RolePrompts),
+		}
+		for _, item := range d.MCP {
+			loaded.MCP = append(loaded.MCP, mcpServerFromModel(item))
+		}
+		if len(loaded.RolePrompts) == 0 && strings.TrimSpace(d.DomainDir) != "" {
+			if pack, loadErr := domains.Load(d.DomainDir); loadErr == nil && pack != nil {
+				loaded.RolePrompts = copyStringMap(pack.RolePrompts)
+				if loaded.Skill == "" {
+					loaded.Skill = pack.Skill
+				}
+			}
+		}
+		f.mu.Lock()
+		f.Domains[d.ID] = loaded
+		f.mu.Unlock()
+		_ = f.bindDeclarativeSources(&domains.Domain{ID: d.ID, Sources: d.Sources, MCP: loaded.MCP}, !loaded.OperatorLoaded)
+		_ = f.connectDomainMCP(d)
+		if len(d.PinnedAddons) > 0 {
+			_ = f.pinDeclaredAddons(d.ID, d.PinnedAddons, "operator")
+		}
+	}
+	return nil
+}
+
+func copyStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 func cryptoSeed() int64 {
@@ -532,6 +588,12 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		if err := refuseHTTPSources(in.Sources, in.MCP); err != nil {
 			return model.Domain{}, model.Configuration{}, f.refuse("Define", err.Error())
 		}
+		if err := refuseHTTPMCPEnv(in.MCP); err != nil {
+			return model.Domain{}, model.Configuration{}, f.refuse("Define", err.Error())
+		}
+		if err := refuseHTTPFallbackBaseURL(in.FallbackChain); err != nil {
+			return model.Domain{}, model.Configuration{}, f.refuse("Define", err.Error())
+		}
 	}
 	held := map[string]bool{}
 	for _, p := range in.People {
@@ -680,6 +742,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		Arbiter:           normalizeArbiter(in.Arbiter),
 		CodeMode:          normalizeCodeMode(in.CodeMode),
 		FallbackChain:     append([]model.FallbackHop{}, in.FallbackChain...),
+		RolePrompts:       copyStringMap(in.RolePrompts),
 	}
 	if links, linkErr := normalizePipelineLinks(domainLinks(d)); linkErr != nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", linkErr.Error())
@@ -1192,13 +1255,19 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		Capabilities: loaded.Capabilities, Harness: loaded.Harness, TaintPolicy: loaded.TaintPolicy,
 		ReviewOps: loaded.ReviewOps, Arbiter: loaded.Arbiter, CodeMode: loaded.CodeMode,
 		FallbackChain: loaded.FallbackChain, UnitCosts: loaded.UnitCosts,
+		RolePrompts: loaded.RolePrompts,
 	})
 	if err != nil {
 		return d, cfg, err
 	}
 	if len(loaded.Addons) > 0 {
-		d.PinnedAddons = append([]string{}, loaded.Addons...)
-		_ = f.save("domain", d.ID, d)
+		if err := f.pinDeclaredAddons(d.ID, loaded.Addons, first(callerID, "operator")); err != nil {
+			return d, cfg, err
+		}
+		if runtime, runErr := f.runtimeDomain(d); runErr == nil {
+			d = runtime
+			_ = f.save("domain", d.ID, d)
+		}
 	}
 	f.mu.Lock()
 	f.Domains[d.ID] = LoadedDomain{

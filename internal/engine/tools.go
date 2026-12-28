@@ -119,7 +119,7 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 				transport = "stdio"
 			}
 		}
-		client := mcpClientFromServer(server, timeout, dir, f.EgressPolicy())
+		client := mcpClientFromServer(server, timeout, dir, f.EgressPolicy(), !loaded.OperatorLoaded)
 		if err := client.Connect(ctx); err != nil {
 			for _, opened := range sess.clients {
 				_ = opened.Close()
@@ -869,7 +869,7 @@ func mcpServerFromModel(item model.MCPServer) domains.MCPServer {
 	return server
 }
 
-func mcpClientFromServer(server domains.MCPServer, timeout time.Duration, dir string, policy egress.Policy) *mcp.Client {
+func mcpClientFromServer(server domains.MCPServer, timeout time.Duration, dir string, policy egress.Policy, restrictEnv bool) *mcp.Client {
 	transport := server.Transport
 	if transport == "" {
 		if server.URL != "" {
@@ -881,7 +881,7 @@ func mcpClientFromServer(server domains.MCPServer, timeout time.Duration, dir st
 	client := &mcp.Client{
 		Transport: transport, Command: server.Argv(), URL: server.URL, Timeout: timeout, Dir: dir,
 		Egress: policy, Headers: server.Headers, HeadersEnv: server.HeadersEnv,
-		Token: server.Token, TokenEnv: server.TokenEnv,
+		Token: server.Token, TokenEnv: server.TokenEnv, RestrictEnv: restrictEnv,
 	}
 	if server.OAuth != nil {
 		client.OAuth = &mcp.OAuthConfig{

@@ -92,10 +92,10 @@ func TestHTTPCacheAndSecretHeaders(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 	}))
 	defer srv.Close()
-	t.Setenv("CATALOG_TOKEN", "secret-token")
+	t.Setenv("AGENT_FACTORY_SOURCE_SECRET_CATALOG_TOKEN", "secret-token")
 	decl := NewDeclarative([]Spec{{
 		Name: "item", Kind: KindHTTP, URL: srv.URL, Method: "GET", TTLSeconds: 30,
-		Headers: map[string]string{"Authorization": "Bearer ${CATALOG_TOKEN}"},
+		Headers: map[string]string{"Authorization": "Bearer ${AGENT_FACTORY_SOURCE_SECRET_CATALOG_TOKEN}"},
 	}})
 	decl.Policy = egress.LoopbackForTest()
 	req := Request{Fact: "item"}
@@ -124,11 +124,11 @@ func TestSQLRowAndNoRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = db.Close()
-	t.Setenv("STOCK_DSN", path)
+	t.Setenv("AGENT_FACTORY_SOURCE_DSN_STOCK", path)
 	decl := NewDeclarative([]Spec{
-		{Name: "qty", Kind: KindSQL, DSNEnv: "STOCK_DSN", Query: "SELECT qty FROM stock WHERE sku = ?", Args: []string{"{{input.sku}}"}},
-		{Name: "missing", Kind: KindSQL, DSNEnv: "STOCK_DSN", Query: "SELECT qty FROM stock WHERE sku = ?", Args: []string{"none"}},
-		{Name: "nodsn", Kind: KindSQL, DSNEnv: "MISSING_STOCK_DSN", Query: "SELECT 1"},
+		{Name: "qty", Kind: KindSQL, DSNEnv: "AGENT_FACTORY_SOURCE_DSN_STOCK", Query: "SELECT qty FROM stock WHERE sku = ?", Args: []string{"{{input.sku}}"}},
+		{Name: "missing", Kind: KindSQL, DSNEnv: "AGENT_FACTORY_SOURCE_DSN_STOCK", Query: "SELECT qty FROM stock WHERE sku = ?", Args: []string{"none"}},
+		{Name: "nodsn", Kind: KindSQL, DSNEnv: "AGENT_FACTORY_SOURCE_DSN_MISSING", Query: "SELECT 1"},
 	})
 	defer decl.Close()
 	got := decl.LookupRequest(Request{Fact: "qty", Input: map[string]any{"sku": "A1"}})

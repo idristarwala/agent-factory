@@ -2,9 +2,6 @@ package mcp
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -43,17 +40,30 @@ type oauthState struct {
 }
 
 func (c *OAuthConfig) resolved() (OAuthConfig, error) {
+	return c.resolvedFor(nil)
+}
+
+func (c *OAuthConfig) resolvedFor(client *Client) (OAuthConfig, error) {
 	if c == nil {
 		return OAuthConfig{}, fmt.Errorf("oauth config is required")
 	}
 	out := *c
 	if out.ClientID == "" && out.ClientIDEnv != "" {
+		if err := allowEnvName(client, out.ClientIDEnv); err != nil {
+			return OAuthConfig{}, err
+		}
 		out.ClientID = strings.TrimSpace(os.Getenv(out.ClientIDEnv))
 	}
 	if out.ClientSecret == "" && out.ClientSecretEnv != "" {
+		if err := allowEnvName(client, out.ClientSecretEnv); err != nil {
+			return OAuthConfig{}, err
+		}
 		out.ClientSecret = strings.TrimSpace(os.Getenv(out.ClientSecretEnv))
 	}
 	if out.RefreshToken == "" && out.RefreshTokenEnv != "" {
+		if err := allowEnvName(client, out.RefreshTokenEnv); err != nil {
+			return OAuthConfig{}, err
+		}
 		out.RefreshToken = strings.TrimSpace(os.Getenv(out.RefreshTokenEnv))
 	}
 	if strings.TrimSpace(out.TokenURL) == "" {
@@ -77,6 +87,9 @@ func (c *Client) bearerToken(ctx context.Context) (string, error) {
 		return c.Token, nil
 	}
 	if env := strings.TrimSpace(c.TokenEnv); env != "" {
+		if err := allowEnvName(c, env); err != nil {
+			return "", err
+		}
 		if value := strings.TrimSpace(os.Getenv(env)); value != "" {
 			return value, nil
 		}
@@ -96,7 +109,7 @@ func (c *Client) oauthAccessToken(ctx context.Context, force bool) (string, erro
 	if !force && c.oauth.token.AccessToken != "" && time.Now().Before(c.oauth.token.Expiry.Add(-30*time.Second)) {
 		return c.oauth.token.AccessToken, nil
 	}
-	cfg, err := c.OAuth.resolved()
+	cfg, err := c.OAuth.resolvedFor(c)
 	if err != nil {
 		return "", err
 	}
@@ -124,13 +137,6 @@ func (c *Client) oauthAccessToken(ctx context.Context, force bool) (string, erro
 	if cfg.Resource != "" {
 		form.Set("resource", cfg.Resource)
 	}
-	verifier, challenge, err := pkcePair()
-	if err != nil {
-		return "", err
-	}
-	form.Set("code_challenge", challenge)
-	form.Set("code_challenge_method", "S256")
-	form.Set("code_verifier", verifier)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -174,17 +180,6 @@ func (c *Client) oauthAccessToken(ctx context.Context, force bool) (string, erro
 	return parsed.AccessToken, nil
 }
 
-func pkcePair() (verifier, challenge string, err error) {
-	buf := make([]byte, 32)
-	if _, err = rand.Read(buf); err != nil {
-		return "", "", err
-	}
-	verifier = base64.RawURLEncoding.EncodeToString(buf)
-	sum := sha256.Sum256([]byte(verifier))
-	challenge = base64.RawURLEncoding.EncodeToString(sum[:])
-	return verifier, challenge, nil
-}
-
 func (c *Client) applyHTTPAuth(ctx context.Context, req *http.Request) error {
 	token, err := c.bearerToken(ctx)
 	if err != nil {
@@ -203,9 +198,23 @@ func (c *Client) applyHTTPAuth(ctx context.Context, req *http.Request) error {
 		if strings.TrimSpace(key) == "" || strings.TrimSpace(envName) == "" {
 			continue
 		}
+		if err := allowEnvName(c, envName); err != nil {
+			return err
+		}
 		if value := strings.TrimSpace(os.Getenv(envName)); value != "" {
 			req.Header.Set(key, value)
 		}
 	}
 	return nil
+}
+
+func allowEnvName(c *Client, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || c == nil || !c.RestrictEnv {
+		return nil
+	}
+	if strings.HasPrefix(name, "AGENT_FACTORY_SOURCE_SECRET_") && len(name) > len("AGENT_FACTORY_SOURCE_SECRET_") {
+		return nil
+	}
+	return fmt.Errorf("HTTP-loaded MCP env %s must use AGENT_FACTORY_SOURCE_SECRET_*", name)
 }

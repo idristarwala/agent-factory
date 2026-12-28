@@ -274,6 +274,7 @@ type Domain struct {
 	Arbiter                      ArbiterConfig        `json:"arbiter,omitempty"`
 	CodeMode                     CodeModeConfig       `json:"code_mode,omitempty"`
 	FallbackChain                []FallbackHop        `json:"fallback_chain,omitempty"`
+	RolePrompts                  map[string]string    `json:"role_prompts,omitempty"`
 }
 
 // ArbiterConfig is the optional cold skeptical verifier that runs before autonomous actions.

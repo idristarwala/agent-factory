@@ -383,3 +383,38 @@ func addonRefParts(ref string) (string, string) {
 	}
 	return name, version
 }
+
+func (f *Factory) pinDeclaredAddons(domainID string, refs []string, actorID string) error {
+	for _, ref := range refs {
+		name, version := addonRefParts(strings.TrimSpace(ref))
+		if name == "" {
+			continue
+		}
+		if version == "" {
+			all, listErr := f.Store.ListAddons()
+			if listErr != nil {
+				return listErr
+			}
+			for i := range all {
+				if all[i].Name == name {
+					version = all[i].Version
+				}
+			}
+		}
+		addon, err := f.Store.GetAddon(name, version)
+		if err != nil {
+			return err
+		}
+		if addon == nil {
+			continue
+		}
+		pin := model.AddonPin{
+			ID: ids.New("apin"), DomainID: domainID, AddonName: addon.Name, Version: addon.Version,
+			PinnedBy: actorID, PinnedAt: f.Clock.NowISO(),
+		}
+		if err := f.Store.PutAddonPin(pin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
