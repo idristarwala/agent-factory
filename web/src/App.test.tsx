@@ -62,7 +62,7 @@ describe("business review UI", () => {
       if (url.endsWith("/api/status")) {
         return jsonResponse({ counts: { waiting_for_person: 1 }, provider: "offline", targets: [] });
       }
-      if (url.endsWith("/api/proposals")) {
+      if (url.includes("/api/proposals")) {
         return jsonResponse([{ id: "prop-1", case_id: "case-1", answer: "split", doubt: 0.1, reasons: ["widths differ"] }]);
       }
       if (url.endsWith("/api/explain/prop-1")) {
@@ -80,7 +80,7 @@ describe("business review UI", () => {
           lineage: { case_id: "case-1", root_case_id: "case-1", hop_depth: 0, nodes: [{ id: "case-1", domain_id: "product-grouping" }], edges: [] },
         });
       }
-      if (url.endsWith("/api/lessons")) {
+      if (url.includes("/api/lessons")) {
         return jsonResponse([
           {
             id: "les-1",
@@ -113,6 +113,7 @@ describe("business review UI", () => {
 
     expect(await screen.findByText("Proposed answer: split")).toBeTruthy();
     expect(screen.getByText("The system is fairly sure")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Show details" }));
     expect(await screen.findByText("listings: Found = two widths")).toBeTruthy();
     expect(screen.getByText("barcode: Lookup failed")).toBeTruthy();
     expect(screen.getByText("supplier: Could not tell")).toBeTruthy();
@@ -126,7 +127,7 @@ describe("business review UI", () => {
     expect(screen.getByLabelText("Stakeholder feedback")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Lessons" }));
-    expect(await screen.findByText("Split listings when widths differ")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Split listings when widths differ" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Inspect lesson" }));
     expect(await screen.findByText("field: width")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Approve and activate" })).toBeTruthy();
@@ -146,7 +147,7 @@ describe("business review UI", () => {
       if (url.endsWith("/api/status")) {
         return jsonResponse({ counts: { waiting_for_person: 1 } });
       }
-      if (url.endsWith("/api/proposals")) {
+      if (url.includes("/api/proposals")) {
         return jsonResponse([{ id: "prop-1", case_id: "case-1", answer: "grouped", doubt: 0.4, reasons: [] }]);
       }
       if (url.endsWith("/api/explain/prop-1")) {
@@ -186,7 +187,7 @@ describe("business review UI", () => {
       if (url.endsWith("/api/status")) {
         return jsonResponse({ counts: { waiting_for_person: 1 } });
       }
-      if (url.endsWith("/api/proposals")) {
+      if (url.includes("/api/proposals")) {
         return jsonResponse([
           {
             id: "prop-fields",
@@ -228,7 +229,8 @@ describe("business review UI", () => {
     render(<App />);
     expect(await screen.findByText("Proposed field values")).toBeTruthy();
     expect(screen.getByLabelText("sale_price decision")).toBeTruthy();
-    expect(screen.getByText("price_positive: Failed — sale_price must be greater than 0")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Show details" }));
+    expect(await screen.findByText("price_positive: Failed — sale_price must be greater than 0")).toBeTruthy();
     await user.selectOptions(screen.getByLabelText("sale_price decision"), "corrected");
     await user.clear(screen.getByLabelText("sale_price corrected value"));
     await user.type(screen.getByLabelText("sale_price corrected value"), "9");
@@ -265,7 +267,7 @@ describe("business review UI", () => {
           { id: "spc-1", case_id: "case-1", spawned: 2, total_tokens: 16, total_cost: 0.01, budget_exhausted: false, synthesized_answer: "split", runs: [{ id: "spr-1", role: "reader", status: "completed", answer: "split" }] },
         ]);
       }
-      if (url.endsWith("/api/proposals")) {
+      if (url.includes("/api/proposals")) {
         return jsonResponse([]);
       }
       return jsonResponse({ ok: true });
@@ -337,7 +339,7 @@ describe("business review UI", () => {
       if (url.endsWith("/api/pins/pin-1") && method === "DELETE") {
         return jsonResponse({ id: "pin-1", active: false });
       }
-      if (url.endsWith("/api/proposals")) {
+      if (url.includes("/api/proposals")) {
         return jsonResponse([]);
       }
       return jsonResponse({ ok: true });
@@ -396,10 +398,10 @@ describe("business review UI", () => {
       if (url.endsWith("/api/domains/product-grouping/triggers/runs")) {
         return jsonResponse([{ id: "run-1", trigger_id: "hook-1", status: "accepted", case_id: "case-9", idempotency_key: "idem-1" }]);
       }
-      if (url.endsWith("/api/actions")) {
+      if (url.includes("/api/actions")) {
         return jsonResponse([{ id: "act-1", target: "warehouse", state: "confirmed", verification: { state: "matched", note: "readback matches the delivered change" } }]);
       }
-      if (url.endsWith("/api/proposals") || url.endsWith("/api/lessons") || url.endsWith("/api/cases")) {
+      if (url.includes("/api/proposals") || url.includes("/api/lessons") || url.includes("/api/cases")) {
         return jsonResponse([]);
       }
       return jsonResponse({ ok: true });
@@ -451,7 +453,7 @@ describe("business review UI", () => {
           },
         ]);
       }
-      if (url.endsWith("/api/proposals") || url.endsWith("/api/lessons") || url.endsWith("/api/cases")) {
+      if (url.includes("/api/proposals") || url.includes("/api/lessons") || url.includes("/api/cases")) {
         return jsonResponse([]);
       }
       return jsonResponse({ ok: true });

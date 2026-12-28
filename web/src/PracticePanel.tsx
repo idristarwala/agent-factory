@@ -7,7 +7,7 @@ type Props = {
   records: ShadowRecord[];
   summary: ShadowSummary | null;
   onToggle: (domainId: string, mode: "live" | "practice") => void;
-  onCompare: (shadowId: string, observed: string) => void;
+  onCompare: (shadowId: string, observed: unknown) => void;
 };
 
 export function PracticePanel({ domains, records, summary, onToggle, onCompare }: Props) {
@@ -50,11 +50,21 @@ export function PracticePanel({ domains, records, summary, onToggle, onCompare }
   );
 }
 
-function ShadowCard({ record, onCompare }: { record: ShadowRecord; onCompare: (shadowId: string, observed: string) => void }) {
+function ShadowCard({ record, onCompare }: { record: ShadowRecord; onCompare: (shadowId: string, observed: unknown) => void }) {
   const [observed, setObserved] = useState("");
   function submit(event: FormEvent) {
     event.preventDefault();
-    onCompare(String(record.id ?? ""), observed);
+    const trimmed = observed.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        onCompare(String(record.id ?? ""), JSON.parse(trimmed));
+        return;
+      } catch {
+        onCompare(String(record.id ?? ""), trimmed);
+        return;
+      }
+    }
+    onCompare(String(record.id ?? ""), trimmed);
   }
   return (
     <article className="card">

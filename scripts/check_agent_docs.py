@@ -41,16 +41,16 @@ def main() -> int:
     errors: list[str] = []
     for path in ALIGNED:
         if not path.exists():
-            errors.append(f"missing aligned file {path.relative_to(ROOT)}")
+            errors.append(f"missing aligned file {path.relative_to(ROOT).as_posix()}")
             continue
         text = path.read_text(encoding="utf-8")
         if "AGENTS.md" not in text and text.strip() != CANONICAL.strip():
-            errors.append(f"{path.relative_to(ROOT)} neither points to nor mirrors AGENTS.md")
+            errors.append(f"{path.relative_to(ROOT).as_posix()} neither points to nor mirrors AGENTS.md")
         for command in REQUIRED_COMMANDS:
             if command not in CANONICAL:
                 errors.append(f"AGENTS.md missing command {command}")
             if command not in text and "AGENTS.md" not in text:
-                errors.append(f"{path.relative_to(ROOT)} missing command {command}")
+                errors.append(f"{path.relative_to(ROOT).as_posix()} missing command {command}")
         for invariant in REQUIRED_INVARIANTS:
             if invariant not in CANONICAL:
                 errors.append(f"AGENTS.md missing invariant {invariant}")
@@ -78,13 +78,13 @@ def main() -> int:
     for skill in ["onboarding", "authoring-a-domain", "running-evals", "debugging"]:
         skill_path = ROOT / ".agents" / "skills" / skill / "SKILL.md"
         if not skill_path.exists():
-            errors.append(f"missing {skill_path.relative_to(ROOT)}")
+            errors.append(f"missing {skill_path.relative_to(ROOT).as_posix()}")
     banned = re.compile(r"python -m agent_factory|packs/.*/pack\.py|src/agent_factory")
     for path in ROOT.rglob("*"):
-        if path.is_file() and path.suffix in {".md", ".txt"} and "web/node_modules" not in str(path):
+        if path.is_file() and path.suffix in {".md", ".txt"} and "web/node_modules" not in path.as_posix():
             text = path.read_text(encoding="utf-8", errors="ignore")
             if banned.search(text):
-                errors.append(f"{path.relative_to(ROOT)} still documents the removed Python workflow")
+                errors.append(f"{path.relative_to(ROOT).as_posix()} still documents the removed Python workflow")
     if errors:
         print("\n".join(errors))
         return 1

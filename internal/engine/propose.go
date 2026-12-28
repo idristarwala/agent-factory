@@ -66,6 +66,9 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	lessons := f.activeLessonStatements(cfg, c.ID, facts)
 	citations, memorySnippets := f.retrieveDecisionMemory(c, d, facts)
 	instructions := cfg.Instructions
+	if prompt := f.rolePrompt(d.ID, "worker"); prompt != "" {
+		instructions += "\n" + prompt
+	}
 	retryReasons := retryReasonsFrom(c)
 	if len(retryReasons) > 0 {
 		instructions += "\nExact check failures from the previous attempt:\n- " + strings.Join(retryReasons, "\n- ")

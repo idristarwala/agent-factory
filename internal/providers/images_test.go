@@ -2,21 +2,38 @@ package providers_test
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
 func TestOpenAIMessagesStayStringsWithoutImages(t *testing.T) {
-	req := providers.Request{Instructions: "sys"}
-	// Complete is not required; message shaping is covered through a live-shaped request dump.
-	offline := providers.NewOffline()
-	offline.DefaultAnswer = "complete"
-	if _, err := offline.Complete(context.Background(), req); err != nil {
+	var payload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"answer\":\"complete\",\"reasons\":[\"ok\"],\"doubt\":0.1,\"cited_evidence\":[]}"}}]}`))
+	}))
+	defer srv.Close()
+	_, err := providers.NewOpenAI(srv.URL, "k", "mock").Complete(context.Background(), providers.Request{
+		Instructions: "sys",
+		Messages:     []providers.Message{{Role: "user", Content: "plain text"}},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(offline.Calls) != 1 {
-		t.Fatalf("calls=%d", len(offline.Calls))
+	messages, _ := payload["messages"].([]any)
+	if len(messages) == 0 {
+		t.Fatalf("messages=%#v", payload["messages"])
+	}
+	for _, item := range messages {
+		msg, _ := item.(map[string]any)
+		if _, isString := msg["content"].(string); !isString {
+			t.Fatalf("content should stay a string without images: %#v", msg["content"])
+		}
 	}
 }
 

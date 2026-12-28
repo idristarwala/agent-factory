@@ -6,6 +6,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 func (f *Factory) ClaimWork(workerID string, leaseSeconds float64) (*model.WorkItem, error) {
@@ -60,24 +61,21 @@ func (f *Factory) RenewLease(workID, token string, leaseSeconds float64) (bool, 
 }
 
 func (f *Factory) Recover() error {
-	actions, err := f.Store.All("action")
+	actions, err := store.FindTyped[model.Action](f.Store, "action", "state", string(model.ActionSent))
 	if err != nil {
 		return err
 	}
-	for _, raw := range actions {
-		action, err := decode[model.Action](raw)
-		if err != nil {
+	for _, action := range actions {
+		if action.State != model.ActionSent {
 			continue
 		}
-		if action.State == model.ActionSent {
-			action.State = model.ActionUnknown
-			if err := f.save("action", action.ID, action); err != nil {
-				return err
-			}
-			receipt := model.Receipt{ID: ids.New("rcp"), ActionID: action.ID, Outcome: model.ReceiptUnknown, Proof: "restart: left as being sent", RecordedAt: f.Clock.NowISO()}
-			if err := f.save("receipt", receipt.ID, receipt); err != nil {
-				return err
-			}
+		action.State = model.ActionUnknown
+		if err := f.save("action", action.ID, action); err != nil {
+			return err
+		}
+		receipt := model.Receipt{ID: ids.New("rcp"), ActionID: action.ID, Outcome: model.ReceiptUnknown, Proof: "restart: left as being sent", RecordedAt: f.Clock.NowISO()}
+		if err := f.save("receipt", receipt.ID, receipt); err != nil {
+			return err
 		}
 	}
 	return f.Store.RecoverLeases(f.Clock.NowISO())

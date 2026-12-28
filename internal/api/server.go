@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 type ctxKey int
@@ -56,6 +58,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/cases", s.cases)
 	mux.HandleFunc("POST /api/cases", s.admit)
 	mux.HandleFunc("/api/cases/", s.caseByID)
+	mux.HandleFunc("GET /api/questions", s.listQuestions)
 	mux.HandleFunc("/api/questions/", s.questions)
 	mux.HandleFunc("GET /api/metrics", s.metrics)
 	mux.HandleFunc("GET /api/proposals", s.proposals)
@@ -98,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/lessons/assess", s.assessLesson)
 	mux.HandleFunc("POST /api/lessons/preview-activation", s.previewActivation)
 	mux.HandleFunc("GET /api/conflicts", s.conflicts)
+	mux.HandleFunc("/api/conflicts/", s.conflictByID)
 	mux.HandleFunc("GET /api/pins", s.pins)
 	mux.HandleFunc("POST /api/pins", s.pins)
 	mux.HandleFunc("/api/pins/", s.pinByID)
@@ -946,6 +950,10 @@ func (s *Server) corrections(w http.ResponseWriter, r *http.Request) {
 	writeResult(w, fb, err)
 }
 
+func (s *Server) listQuestions(w http.ResponseWriter, r *http.Request) {
+	s.writeList(w, r, "question", nil)
+}
+
 func (s *Server) questions(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/questions/")
 	id := strings.TrimSuffix(path, "/answer")
@@ -1098,16 +1106,137 @@ func (s *Server) conflicts(w http.ResponseWriter, r *http.Request) {
 	s.writeList(w, r, "conflict", nil)
 }
 
+func (s *Server) conflictByID(w http.ResponseWriter, r *http.Request) {
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/conflicts/"), "/")
+	id, suffix, _ := strings.Cut(path, "/")
+	if suffix != "settle" || r.Method != http.MethodPost {
+		writeMethod(w, "POST /api/conflicts/{id}/settle")
+		return
+	}
+	var in struct {
+		Winner string `json:"winner"`
+		Reason string `json:"reason"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	result, err := s.Factory.SettleConflict(id, actor(r).ID, in.Winner, in.Reason)
+	writeResult(w, result, err)
+}
+
 func (s *Server) writeList(w http.ResponseWriter, r *http.Request, kind string, rows []map[string]any) {
+	q := r.URL.Query()
+	limitRaw, offsetRaw, cursor := q.Get("limit"), q.Get("offset"), q.Get("cursor")
+	paged := limitRaw != "" || offsetRaw != "" || cursor != ""
+	filters := listFilters(kind, r.URL.Query())
+	if rows == nil && kind == "proposal" && q.Get("status") == "pending" {
+		limit, offset := parsePage(limitRaw, offsetRaw)
+		if !paged {
+			limit, offset = 0, 0
+		}
+		pending, total, err := s.Factory.Store.PendingProposals(limit, offset, cursor)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if !paged {
+			writeJSON(w, 200, pending)
+			return
+		}
+		next := ""
+		if limit > 0 && len(pending) == limit {
+			next = fmt.Sprint(pending[len(pending)-1]["id"])
+		}
+		writeJSON(w, 200, map[string]any{"items": pending, "next_cursor": next, "limit": limit, "offset": offset, "total": total})
+		return
+	}
+	if rows == nil && paged {
+		limit, offset := parsePage(limitRaw, offsetRaw)
+		var err error
+		var total int
+		if cursor != "" {
+			rows, err = s.Factory.Store.ListAfterWhere(kind, cursor, limit, filters)
+		} else {
+			rows, err = s.Factory.Store.ListWhere(kind, filters, limit, offset)
+		}
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		total, err = s.Factory.Store.CountWhere(kind, filters)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		next := ""
+		if len(rows) == limit && len(rows) > 0 {
+			next = fmt.Sprint(rows[len(rows)-1]["id"])
+		}
+		writeJSON(w, 200, map[string]any{"items": rows, "next_cursor": next, "limit": limit, "offset": offset, "total": total})
+		return
+	}
 	if rows == nil {
 		var err error
-		rows, err = s.Factory.Store.All(kind)
+		if len(filters) > 0 {
+			rows, err = s.Factory.Store.ListWhere(kind, filters, 0, 0)
+		} else {
+			rows, err = s.Factory.Store.All(kind)
+		}
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
 	}
 	s.writePaged(w, r, rows)
+}
+
+func parsePage(limitRaw, offsetRaw string) (int, int) {
+	limit := 50
+	if limitRaw != "" {
+		if n, err := strconv.Atoi(limitRaw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	offset := 0
+	if offsetRaw != "" {
+		if n, err := strconv.Atoi(offsetRaw); err == nil && n > 0 {
+			offset = n
+		}
+	}
+	return limit, offset
+}
+
+func listFilters(kind string, q url.Values) []store.FieldFilter {
+	get := func(key string) string {
+		if vals := q[key]; len(vals) > 0 {
+			return strings.TrimSpace(vals[0])
+		}
+		return ""
+	}
+	var filters []store.FieldFilter
+	add := func(field, value string) {
+		if value != "" {
+			filters = append(filters, store.FieldFilter{Field: field, Value: value})
+		}
+	}
+	add("domain_id", get("domain_id"))
+	switch kind {
+	case "case":
+		add("condition", firstNonEmpty(get("condition"), get("status")))
+	case "action":
+		add("state", firstNonEmpty(get("state"), get("status")))
+	case "lesson":
+		add("state", firstNonEmpty(get("state"), get("status")))
+	case "proposal":
+		if status := get("status"); status != "" && status != "pending" {
+			add("answer_kind", status)
+		}
+	}
+	return filters
 }
 
 func (s *Server) writePaged(w http.ResponseWriter, r *http.Request, rows []map[string]any) {

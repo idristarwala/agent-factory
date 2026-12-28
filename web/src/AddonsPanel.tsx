@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import type { AddonPin, DomainView, InstalledAddon } from "./types";
 
 export function AddonsPanel({
@@ -20,6 +20,11 @@ export function AddonsPanel({
 }) {
   const [path, setPath] = useState("examples/addons/price-checks");
   const [domainId, setDomainId] = useState(domains[0]?.id ? String(domains[0].id) : "");
+  useEffect(() => {
+    if (!domainId && domains[0]?.id) {
+      setDomainId(String(domains[0].id));
+    }
+  }, [domainId, domains]);
 
   function submit(event: FormEvent) {
     event.preventDefault();

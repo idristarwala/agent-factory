@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -91,6 +92,83 @@ func (f *Factory) EvaluateLabeledCases(domainID, actorID, casesPath, mode string
 	if mode == "" {
 		mode = "offline"
 	}
+	scratch, cleanup, err := f.scratchEvalFactory(d)
+	if err != nil {
+		return model.EvalRun{}, err
+	}
+	defer cleanup()
+	run, err := scratch.evaluateLabeledOnFactory(d, casesPath, mode, cases)
+	if err != nil {
+		return model.EvalRun{}, err
+	}
+	if err := f.Store.PutEvalRun(run); err != nil {
+		return model.EvalRun{}, err
+	}
+	f.event("evaluate_labeled", map[string]any{"eval_run_id": run.ID, "domain_id": d.ID, "total_cases": len(cases), "exact_match_rate": run.Scorecard["exact_match_rate"]})
+	return run, nil
+}
+
+func (f *Factory) scratchEvalFactory(d model.Domain) (*Factory, func(), error) {
+	dir, err := os.MkdirTemp("", "af-eval-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup := func() {
+		_ = os.RemoveAll(dir)
+	}
+	scratch, err := Open(filepath.Join(dir, "eval.db"), f.Provider, f.Clock)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	cleanup = func() {
+		_ = scratch.Close()
+		_ = os.RemoveAll(dir)
+	}
+	if err := scratch.save("domain", d.ID, d); err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	if d.CurrentConfigurationID != "" {
+		cfg, cfgErr := f.getConfig(d.CurrentConfigurationID)
+		if cfgErr != nil {
+			cleanup()
+			return nil, nil, cfgErr
+		}
+		if err := scratch.save("configuration", cfg.ID, cfg); err != nil {
+			cleanup()
+			return nil, nil, err
+		}
+		for _, lessonID := range cfg.ActiveLessonIDs {
+			lesson, lesErr := f.getLesson(lessonID)
+			if lesErr != nil {
+				continue
+			}
+			_ = scratch.save("lesson", lesson.ID, lesson)
+		}
+	}
+	lessons, _ := f.Store.Find("lesson", "domain_id", d.ID)
+	for _, raw := range lessons {
+		lesson, lesErr := decode[model.Lesson](raw)
+		if lesErr != nil || lesson.State != model.LessonActive {
+			continue
+		}
+		_ = scratch.save("lesson", lesson.ID, lesson)
+	}
+	f.mu.RLock()
+	for id, person := range f.People {
+		_ = scratch.save("person", id, person)
+		scratch.People[id] = person
+	}
+	if loaded, ok := f.Domains[d.ID]; ok {
+		scratch.Domains[d.ID] = loaded
+	}
+	f.mu.RUnlock()
+	scratch.Roles = f.Roles
+	return scratch, cleanup, nil
+}
+
+func (f *Factory) evaluateLabeledOnFactory(d model.Domain, casesPath, mode string, cases []LabeledCase) (model.EvalRun, error) {
 	runID := ids.New("eval")
 	startUsage := f.TokenUsage()
 	started := time.Now()
@@ -242,10 +320,6 @@ func (f *Factory) EvaluateLabeledCases(domainID, actorID, casesPath, mode string
 		"mode":  mode,
 	}
 	run := model.EvalRun{ID: runID, DomainID: d.ID, Mode: mode, CasesPath: casesPath, Scorecard: scorecard, CreatedAt: f.Clock.NowISO()}
-	if err := f.Store.PutEvalRun(run); err != nil {
-		return model.EvalRun{}, err
-	}
-	f.event("evaluate_labeled", map[string]any{"eval_run_id": run.ID, "domain_id": d.ID, "total_cases": total, "exact_match_rate": exactRate})
 	return run, nil
 }
 

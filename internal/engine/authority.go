@@ -454,30 +454,24 @@ func (f *Factory) TokenUsage() map[string]int {
 }
 
 func (f *Factory) CaseCounts(domainID string) map[string]int {
-	var all []map[string]any
-	if domainID != "" {
-		all, _ = f.Store.Find("case", "domain_id", domainID)
-	} else {
-		all, _ = f.Store.All("case")
-	}
 	counts := map[string]int{"admitted": 0, "in_progress": 0, "waiting": 0, "completed": 0, "failed": 0, "cancelled": 0}
-	for _, raw := range all {
-		c, err := decode[model.Case](raw)
-		if err != nil {
-			continue
-		}
-		counts["admitted"]++
-		switch c.Condition {
+	grouped, err := f.Store.GroupCount("case", "condition", domainID)
+	if err != nil {
+		return counts
+	}
+	for condition, n := range grouped {
+		counts["admitted"] += n
+		switch model.CaseCondition(condition) {
 		case model.CaseInProgress:
-			counts["in_progress"]++
+			counts["in_progress"] += n
 		case model.CaseWaitingForPerson, model.CaseWaitingForOutside:
-			counts["waiting"]++
+			counts["waiting"] += n
 		case model.CaseCompleted:
-			counts["completed"]++
+			counts["completed"] += n
 		case model.CaseFailed:
-			counts["failed"]++
+			counts["failed"] += n
 		case model.CaseCancelled:
-			counts["cancelled"]++
+			counts["cancelled"] += n
 		}
 	}
 	sum := counts["in_progress"] + counts["waiting"] + counts["completed"] + counts["failed"] + counts["cancelled"]

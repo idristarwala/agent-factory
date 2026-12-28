@@ -1,6 +1,7 @@
 package domains
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -207,6 +208,9 @@ func (st *resolveState) resolveGit(fromDir, ref string, depth int) (*mergedPack,
 	if err := withinRoot(packDir, result.Dir); err != nil {
 		return nil, fmt.Errorf("git extends subpath escaped the checkout: %w", err)
 	}
+	prevRoot := st.root
+	st.root = result.Dir
+	defer func() { st.root = prevRoot }()
 	digest, err := hashDir(packDir)
 	if err != nil {
 		return nil, fmt.Errorf("git extends %s: %w", ref, err)
@@ -297,10 +301,26 @@ func (defaultFetcher) Fetch(req GitFetchRequest) (GitFetchResult, error) {
 		return GitFetchResult{}, err
 	}
 	defer os.RemoveAll(tmp)
-	repo, err := git.PlainClone(tmp, false, &git.CloneOptions{
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	opts := &git.CloneOptions{
 		URL:  req.Ref.URL,
 		Tags: git.AllTags,
-	})
+	}
+	if !sha1RE.MatchString(req.Ref.Rev) && req.PinnedSHA == "" {
+		opts.Depth = 1
+		opts.SingleBranch = true
+		opts.ReferenceName = plumbing.NewBranchReferenceName(req.Ref.Rev)
+	}
+	repo, err := git.PlainCloneContext(ctx, tmp, false, opts)
+	if err != nil && opts.Depth == 1 {
+		_ = os.RemoveAll(tmp)
+		if mkErr := os.MkdirAll(tmp, 0o755); mkErr != nil {
+			return GitFetchResult{}, mkErr
+		}
+		opts.ReferenceName = plumbing.NewTagReferenceName(req.Ref.Rev)
+		repo, err = git.PlainCloneContext(ctx, tmp, false, opts)
+	}
 	if err != nil {
 		return GitFetchResult{}, fmt.Errorf("fetch %s: %w", req.Ref.URL, err)
 	}
@@ -445,6 +465,9 @@ func copyDir(src, dest string) error {
 			return nil
 		}
 		target := filepath.Join(dest, rel)
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlink %s in git checkout", rel)
+		}
 		if info.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}

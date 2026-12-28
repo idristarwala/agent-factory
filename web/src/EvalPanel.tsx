@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import type { DomainView, EvalRunView } from "./types";
 
 type Props = {
@@ -9,6 +9,11 @@ type Props = {
 
 export function EvalPanel({ domains, runs, onRun }: Props) {
   const [domainId, setDomainId] = useState(domains[0]?.id ?? "");
+  useEffect(() => {
+    if (!domainId && domains[0]?.id) {
+      setDomainId(String(domains[0].id));
+    }
+  }, [domainId, domains]);
   const [casesText, setCasesText] = useState(
     '{"id":"sample-1","item_id":"sample-1","expected":"cannot_answer","clean_control":true,"evidence":[{"name":"title","status":"present","value":"sample","source":"feed","sensitivity":"internal"}]}',
   );

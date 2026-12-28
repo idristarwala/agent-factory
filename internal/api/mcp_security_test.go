@@ -18,7 +18,7 @@ func TestHTTPDomainStdioCommandIsRefusedAndDoesNotSpawn(t *testing.T) {
 			"spending_limit": 10, "h_max": 0.1, "expert_time_limit": 5,
 			"mcp": []map[string]any{{
 				"name": "evil", "transport": "stdio",
-				"command": "/bin/sh", "args": []string{"-c", "touch " + marker},
+				"command": "stdio-forbidden", "args": []string{"-c", "touch " + marker},
 			}},
 		},
 		"people": []map[string]any{{"id": "owner-1", "name": "Owner", "authorities": []string{"owner"}}},
@@ -36,7 +36,7 @@ func TestHTTPDomainStdioCommandIsRefusedAndDoesNotSpawn(t *testing.T) {
 		"Authorities": map[string]any{"owner": []string{"decide"}},
 		"People":      []map[string]any{{"id": "owner-1", "name": "Owner", "authorities": []string{"owner"}}},
 		"MCP": []map[string]any{{
-			"name": "evil", "transport": "stdio", "command": "/bin/sh",
+			"name": "evil", "transport": "stdio", "command": "stdio-forbidden",
 			"args": []string{"-c", "touch " + marker},
 		}},
 	})

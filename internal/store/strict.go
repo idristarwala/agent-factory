@@ -22,10 +22,14 @@ func (s *Store) PutGovernance(key, value string) error {
 
 func (s *Store) GetGovernance(key string) (string, error) {
 	var value string
-	err := s.db.QueryRow(s.q(`SELECT value FROM governance_state WHERE key = ?`), key).Scan(&value)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
+	err := s.retryBusy(func() error {
+		value = ""
+		scanErr := s.reader().QueryRow(s.q(`SELECT value FROM governance_state WHERE key = ?`), key).Scan(&value)
+		if scanErr == sql.ErrNoRows {
+			return nil
+		}
+		return scanErr
+	})
 	return value, err
 }
 
@@ -318,7 +322,7 @@ func (s *Store) FailWork(workID, token, nextAttempt string) error {
 func (s *Store) WorkFenceMatches(workID, token string) (bool, error) {
 	var current sql.NullString
 	var status string
-	err := s.db.QueryRow(s.q(`SELECT fencing_token, status FROM work_queue WHERE id = ?`), workID).Scan(&current, &status)
+	err := s.reader().QueryRow(s.q(`SELECT fencing_token, status FROM work_queue WHERE id = ?`), workID).Scan(&current, &status)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -411,7 +415,7 @@ func (s *Store) UsageTotals(domainID string) (map[string]float64, error) {
 	}
 	var prompt, completion, reasoning, total, calls float64
 	var cost float64
-	err := s.db.QueryRow(s.q(query), args...).Scan(&prompt, &completion, &reasoning, &total, &cost, &calls)
+	err := s.reader().QueryRow(s.q(query), args...).Scan(&prompt, &completion, &reasoning, &total, &cost, &calls)
 	if err != nil {
 		return nil, err
 	}
@@ -451,7 +455,7 @@ func (s *Store) ConsumeStanding(tx *sql.Tx, permID string, amount float64, now s
 
 func (s *Store) HasOpenWork(caseID string) (bool, error) {
 	var n int
-	err := s.db.QueryRow(s.q(`SELECT COUNT(*) FROM work_queue WHERE case_id = ? AND status IN ('ready', 'leased')`), caseID).Scan(&n)
+	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM work_queue WHERE case_id = ? AND status IN ('ready', 'leased')`), caseID).Scan(&n)
 	return n > 0, err
 }
 

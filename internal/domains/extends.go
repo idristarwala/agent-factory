@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -361,15 +362,30 @@ func realPath(path string) (string, error) {
 	return resolved, nil
 }
 
-func withinRoot(path, root string) error {
-	rootReal, err := realPath(root)
+func canonicalPath(path string) (string, error) {
+	resolved, err := realPath(path)
 	if err != nil {
-		rootReal, err = filepath.Abs(root)
+		resolved, err = filepath.Abs(path)
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
-	rel, err := filepath.Rel(rootReal, path)
+	if runtime.GOOS == "windows" {
+		resolved = strings.ToLower(resolved)
+	}
+	return resolved, nil
+}
+
+func withinRoot(path, root string) error {
+	pathReal, err := canonicalPath(path)
+	if err != nil {
+		return err
+	}
+	rootReal, err := canonicalPath(root)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(rootReal, pathReal)
 	if err != nil {
 		return err
 	}
@@ -380,7 +396,8 @@ func withinRoot(path, root string) error {
 }
 
 func hasShellMeta(s string) bool {
-	return strings.ContainsAny(s, "|&;<>()$`\\\"'\n\r\t")
+	// Backslash is a Windows path separator, so local extends refs may contain it.
+	return strings.ContainsAny(s, "|&;<>()$`\"'\n\r\t")
 }
 
 func isGitRef(ref string) bool {

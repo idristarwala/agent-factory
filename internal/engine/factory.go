@@ -88,6 +88,7 @@ type LoadedDomain struct {
 	ReadOnlyTools      []string
 	ToolTimeoutSeconds float64
 	OperatorLoaded     bool
+	RolePrompts        map[string]string
 }
 
 type Hook func(payload map[string]any) (map[string]any, error)
@@ -220,7 +221,27 @@ func (f *Factory) persistGovernance() {
 func (f *Factory) Close() error {
 	f.persistGovernance()
 	f.closeMCP()
+	f.closeTargets()
 	return f.Store.Close()
+}
+
+func (f *Factory) closeTargets() {
+	f.mu.Lock()
+	targets := make([]target.Target, 0, len(f.Targets))
+	for _, item := range f.Targets {
+		targets = append(targets, item)
+	}
+	f.Targets = map[string]target.Target{}
+	f.mu.Unlock()
+	for _, item := range targets {
+		closeTarget(item)
+	}
+}
+
+func closeTarget(t target.Target) {
+	if c, ok := t.(interface{ Close() error }); ok {
+		_ = c.Close()
+	}
 }
 
 func (f *Factory) ProviderFor(role string) providers.Provider {
@@ -254,16 +275,12 @@ func (f *Factory) refuse(op, reason string) error {
 func decode[T any](raw map[string]any) (T, error) { return store.Decode[T](raw) }
 
 func (f *Factory) getDomain(id string) (model.Domain, error) {
-	raw, err := f.Store.Get("domain", id)
+	d, err := store.GetTyped[model.Domain](f.Store, "domain", id)
 	if err != nil {
 		return model.Domain{}, err
 	}
-	if raw == nil {
+	if d.ID == "" {
 		return model.Domain{}, errs.Refuse("unknown domain " + id)
-	}
-	d, err := decode[model.Domain](raw)
-	if err != nil {
-		return d, err
 	}
 	if d.Disabled {
 		return d, errs.Refuse("domain " + id + " is disabled")
@@ -272,11 +289,11 @@ func (f *Factory) getDomain(id string) (model.Domain, error) {
 }
 
 func (f *Factory) getCase(id string) (model.Case, error) {
-	raw, err := f.Store.Get("case", id)
-	if err != nil || raw == nil {
+	c, err := store.GetTyped[model.Case](f.Store, "case", id)
+	if err != nil || c.ID == "" {
 		return model.Case{}, errs.Refuse("unknown case " + id)
 	}
-	return decode[model.Case](raw)
+	return c, nil
 }
 
 func (f *Factory) getCaseTx(tx *sql.Tx, id string) (model.Case, error) {
@@ -288,19 +305,19 @@ func (f *Factory) getCaseTx(tx *sql.Tx, id string) (model.Case, error) {
 }
 
 func (f *Factory) getConfig(id string) (model.Configuration, error) {
-	raw, err := f.Store.Get("configuration", id)
-	if err != nil || raw == nil {
+	cfg, err := store.GetTyped[model.Configuration](f.Store, "configuration", id)
+	if err != nil || cfg.ID == "" {
 		return model.Configuration{}, errs.Refuse("unknown configuration " + id)
 	}
-	return decode[model.Configuration](raw)
+	return cfg, nil
 }
 
 func (f *Factory) getProposal(id string) (model.Proposal, error) {
-	raw, err := f.Store.Get("proposal", id)
-	if err != nil || raw == nil {
+	prop, err := store.GetTyped[model.Proposal](f.Store, "proposal", id)
+	if err != nil || prop.ID == "" {
 		return model.Proposal{}, errs.Refuse("unknown proposal " + id)
 	}
-	return decode[model.Proposal](raw)
+	return prop, nil
 }
 
 func (f *Factory) getProposalTx(tx *sql.Tx, id string) (model.Proposal, error) {
@@ -312,19 +329,19 @@ func (f *Factory) getProposalTx(tx *sql.Tx, id string) (model.Proposal, error) {
 }
 
 func (f *Factory) getAction(id string) (model.Action, error) {
-	raw, err := f.Store.Get("action", id)
-	if err != nil || raw == nil {
+	action, err := store.GetTyped[model.Action](f.Store, "action", id)
+	if err != nil || action.ID == "" {
 		return model.Action{}, errs.Refuse("unknown action " + id)
 	}
-	return decode[model.Action](raw)
+	return action, nil
 }
 
 func (f *Factory) getLesson(id string) (model.Lesson, error) {
-	raw, err := f.Store.Get("lesson", id)
-	if err != nil || raw == nil {
+	lesson, err := store.GetTyped[model.Lesson](f.Store, "lesson", id)
+	if err != nil || lesson.ID == "" {
 		return model.Lesson{}, errs.Refuse("unknown lesson " + id)
 	}
-	return decode[model.Lesson](raw)
+	return lesson, nil
 }
 
 func (f *Factory) RegisterPerson(p model.Person) error {
@@ -347,8 +364,10 @@ func (f *Factory) RegisterTarget(name string, t target.Target) {
 
 func (f *Factory) UnregisterTarget(name string) {
 	f.mu.Lock()
+	item := f.Targets[name]
 	delete(f.Targets, name)
 	f.mu.Unlock()
+	closeTarget(item)
 }
 
 func (f *Factory) ListTargetNames() []string {
@@ -1083,12 +1102,17 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 	if err != nil {
 		return d, cfg, err
 	}
+	if len(loaded.Addons) > 0 {
+		d.PinnedAddons = append([]string{}, loaded.Addons...)
+		_ = f.save("domain", d.ID, d)
+	}
 	f.mu.Lock()
 	f.Domains[d.ID] = LoadedDomain{
 		ID: loaded.ID, Version: loaded.Version, Hash: loaded.Hash, Skill: loaded.Skill, Rules: loaded.OfflineRules,
 		MCP: loaded.MCP, Dir: loaded.Dir, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns,
 		MCPReadOnly: loaded.MCPReadOnly, MutatingTools: loaded.MutatingTools, ReadOnlyTools: loaded.ReadOnlyTools,
 		ToolTimeoutSeconds: loaded.ToolTimeoutSeconds, OperatorLoaded: !fromHTTP,
+		RolePrompts: loaded.RolePrompts,
 	}
 	f.mu.Unlock()
 	if err := f.connectDomainMCP(d); err != nil {
@@ -1109,6 +1133,7 @@ func (f *Factory) registerDomainActionTargets(targets []domains.ActionTarget) er
 			Name: item.Name, Kind: item.Kind, URL: item.URL, StateURL: item.StateURL, LookupURL: item.LookupURL,
 			Token: item.Token, Headers: item.Headers, TimeoutSeconds: item.TimeoutSeconds, Transport: item.Transport,
 			Command: item.Command, Args: item.Args, Tool: item.Tool, StateTool: item.StateTool, LookupTool: item.LookupTool,
+			UndoURL: item.UndoURL, ReadbackURL: item.ReadbackURL, UndoTool: item.UndoTool, Path: item.Path,
 		})
 	}
 	return publictarget.Register(specs, f.RegisterTarget)

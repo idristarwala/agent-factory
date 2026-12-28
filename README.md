@@ -4,7 +4,7 @@ Agent Factory learns from corrections given in plain language, while people keep
 
 One static `agent-factory` binary serves the CLI, the HTTP API, a bounded worker pool, and an embedded operator UI. SQLite is the keyless local store. PostgreSQL is the multi-node store. Domains are folders of YAML, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. Models propose. Ordinary code checks. People decide.
 
-Current tree: **v0.10.0** features, including composable domain-pack inheritance.
+Current tree: **v0.10.0** features, including composable domain-pack inheritance, SQL list filters, sandboxed labeled evaluation, and a paginated operator UI.
 
 ## Architecture
 

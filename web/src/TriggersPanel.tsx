@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import type { DomainView, TriggerRunView, TriggerView } from "./types";
 
 type Props = {
@@ -6,15 +6,33 @@ type Props = {
   triggers: TriggerView[];
   runs: TriggerRunView[];
   memoryEnabled: Record<string, boolean>;
+  generatedSecret: string;
   onToggleMemory: (domainId: string, enabled: boolean) => void;
   onCreate: (domainId: string, kind: string, extra: Record<string, unknown>) => void;
+  onDismissSecret: () => void;
 };
 
-export function TriggersPanel({ domains, triggers, runs, memoryEnabled, onToggleMemory, onCreate }: Props) {
+export function TriggersPanel({
+  domains,
+  triggers,
+  runs,
+  memoryEnabled,
+  generatedSecret,
+  onToggleMemory,
+  onCreate,
+  onDismissSecret,
+}: Props) {
   const [domainId, setDomainId] = useState(domains[0]?.id ?? "");
   const [kind, setKind] = useState("schedule");
   const [intervalSeconds, setIntervalSeconds] = useState("3600");
   const [secret, setSecret] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!domainId && domains[0]?.id) {
+      setDomainId(String(domains[0].id));
+    }
+  }, [domainId, domains]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -32,6 +50,27 @@ export function TriggersPanel({ domains, triggers, runs, memoryEnabled, onToggle
     <section aria-label="Automatic triggers">
       <h2>Automatic triggers</h2>
       <p>Start cases on a schedule or from a signed webhook. Repeated idempotency keys reuse the existing case.</p>
+      {generatedSecret && (
+        <div className="banner" role="status">
+          <p>Copy this webhook secret now. It is shown only once.</p>
+          <code>{generatedSecret}</code>
+          <div className="actions">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                void navigator.clipboard?.writeText(generatedSecret);
+                setCopied(true);
+              }}
+            >
+              {copied ? "Copied" : "Copy secret"}
+            </button>
+            <button type="button" onClick={onDismissSecret}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
       {domains.map((domain) => (
         <label className="inline" key={String(domain.id)}>
           <input

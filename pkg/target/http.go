@@ -87,9 +87,10 @@ func NewHTTP(cfg HTTPConfig) (*HTTP, error) {
 func (h *HTTP) Name() string { return h.N }
 
 func (h *HTTP) Capabilities() Capabilities {
+	lookup := h.LookupURL != ""
 	return Capabilities{
-		RemembersKey:        true,
-		CanLookup:           h.LookupURL != "",
+		RemembersKey:        lookup,
+		CanLookup:           lookup,
 		ConditionalOnFacts:  true,
 		LongestDelaySeconds: 5,
 		SupportsUndo:        h.UndoURL != "",
@@ -164,7 +165,20 @@ func (h *HTTP) Undo(key string, content, prior map[string]any) SendResult {
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return parseSendResult(raw, resp.StatusCode)
+	result := parseSendResult(raw, resp.StatusCode)
+	if result.Applied != nil && *result.Applied {
+		h.mu.Lock()
+		delete(h.applied, key)
+		if prior != nil {
+			h.state = cloneMap(prior)
+		} else {
+			for k := range content {
+				delete(h.state, k)
+			}
+		}
+		h.mu.Unlock()
+	}
+	return result
 }
 
 func urlpkgParse(raw, key string) (string, error) {
@@ -181,16 +195,7 @@ func urlpkgParse(raw, key string) (string, error) {
 }
 
 func contentMatches(observed, expected map[string]any) bool {
-	if expected == nil {
-		return true
-	}
-	for k, want := range expected {
-		got, ok := observed[k]
-		if !ok || fmt.Sprint(got) != fmt.Sprint(want) {
-			return false
-		}
-	}
-	return true
+	return valuesMatch(observed, expected)
 }
 
 func (h *HTTP) ReadState() (map[string]any, error) {

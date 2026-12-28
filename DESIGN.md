@@ -111,4 +111,4 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 
 **Chosen:** current state plus append-only events, with immutable versions. Explain reads the record. Personal payloads can be deleted; history then shows removed.
 
-**Why:** Explain never asks a model to invent a reason. Diagram 4 shows `records` plus `events`.
+**Why:** Explain never asks a model to invent a reason. Diagram 4 shows `records` plus `events`. Stored records use RFC 8785 canonical JSON so structs and maps hash identically. SQLite keeps one writer connection and a concurrent WAL read-only pool. PostgreSQL transactions default to `READ COMMITTED`.

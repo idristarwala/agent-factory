@@ -2,10 +2,19 @@ package engine
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
+
+func (f *Factory) rolePrompt(domainID, role string) string {
+	loaded := f.loadedDomain(domainID)
+	if loaded.RolePrompts == nil {
+		return ""
+	}
+	return strings.TrimSpace(loaded.RolePrompts[role])
+}
 
 func factDocs(facts []model.Evidence) []any {
 	var out []any

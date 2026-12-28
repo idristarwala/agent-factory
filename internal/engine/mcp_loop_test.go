@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -292,7 +293,7 @@ read_only_tools: [find_user, get_order, flaky_lookup]
 mcp:
   - name: retail
     transport: stdio
-    command: %s
+    command: %q
     read_only_tools: [find_user, get_order, flaky_lookup]
 `, maxSteps, mcpBin)
 	if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(body), 0o644); err != nil {
@@ -312,6 +313,9 @@ func buildRetailMCP(t *testing.T) string {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(dir, "retail-mcp")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	cmd := exec.Command("go", "build", "-o", bin, src)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build retail mcp: %v %s", err, out)
