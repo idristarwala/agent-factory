@@ -14,7 +14,8 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 | Engine | `internal/engine` | Sixteen operations, authority, learning, actions, recovery |
 | Learning rules | `internal/learning` | Lesson transition table, conflict settlement, paired assessment |
 | Storage | `internal/store` | SQLite WAL by default; PostgreSQL when `DATABASE_URL` is a Postgres DSN |
-| Providers | `internal/providers` | Offline, OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible; per-role routing |
+| Providers | `internal/providers` | Offline, OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible; per-role routing, strict `json_schema`, streaming, fallback chains, USD catalog |
+| CodeMode | `internal/codemode` | Isolated script sandbox for batched read-only tools |
 | Domains | `internal/domains` | Load `domain.yaml` / JSON, `schema.json`, `policies.yaml`, `SKILL.md` |
 | MCP | `internal/mcp` | JSON-RPC client over stdio or Streamable HTTP |
 | Sources and targets | `internal/source`, `internal/target`, `pkg/source`, `pkg/target` | Evidence lookup and outside-action send/lookup |
@@ -25,6 +26,9 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 | HTTP | `internal/api` | JSON API plus SPA fallback |
 | UI | `web/` copied into `internal/webui/dist` | `go:embed` of the built operator UI |
 | Eval | `internal/eval` | Synthetic baselines A–F, the planted-lesson gate, and optional live comparison |
+| Observability | `internal/obs` | slog, OpenMetrics, OpenTelemetry, and `/readyz` |
+| OpenAPI and SDKs | `internal/openapi`, `sdk/go`, `sdk/ts`, `sdk/python` | Embedded OpenAPI 3.1 and typed HTTP clients |
+| Supply chain | `internal/supply`, `internal/domaintest` | Signature checks and `agent-factory domain test` |
 | Quickstart | `internal/quickstart`, `examples/` | Keyless demo; starter domains embedded for any working directory |
 
 `engine.Open` binds the selected provider, then `providers.BindRoles` so `worker`, `steward`, and `judge` can each use a distinct model. `Factory.Recover` runs at open: actions left in `sent` become `unknown`, and expired work leases return to `ready`. Running workers heartbeat the lease so a long model call is not claimed twice.

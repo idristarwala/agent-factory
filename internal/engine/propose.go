@@ -71,10 +71,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	applicable := f.applicableLessons(cfg, c.ID, facts)
 	lessons := f.activeLessonStatements(cfg, c.ID, facts)
 	citations, memorySnippets := f.retrieveDecisionMemory(c, d, facts)
-	instructions := cfg.Instructions
-	if prompt := f.rolePrompt(d.ID, "worker"); prompt != "" {
-		instructions += "\n" + prompt
-	}
+	instructions := f.withRolePrompt(d.ID, "worker", cfg.Instructions)
 	retryReasons := retryReasonsFrom(c)
 	if len(retryReasons) > 0 {
 		instructions += "\nExact check failures from the previous attempt:\n- " + strings.Join(retryReasons, "\n- ")
@@ -92,7 +89,9 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 		AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
 		Images: providerImages(f.caseImages(c)), MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
+		Purpose: "propose",
 	}
+	providers.AttachProposalSchema(&req)
 	if imgs := f.caseImages(c); len(imgs) > 0 {
 		meta := make([]map[string]any, 0, len(imgs))
 		for _, img := range imgs {
@@ -326,14 +325,14 @@ func (f *Factory) recordModelCall(domainID, role string, provider providers.Prov
 	cost := 0.0
 	if domainID != "" {
 		if d, err := f.getDomain(domainID); err == nil {
-			cost = usageCost(d, resp.Usage, 0)
+			cost = usageCostModel(d, resp.Usage, 0, providers.ModelOf(provider))
 		}
 	}
 	_ = f.Store.RecordUsage(ids.New("use"), domainID, role, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, total, cost, f.Clock.NowISO())
 }
 
 func (f *Factory) settleModelCall(d model.Domain, role, reservation string, fallback float64, usage providers.Usage, failed bool) error {
-	cost := usageCost(d, usage, fallback)
+	cost := usageCostModel(d, usage, fallback, providers.ModelOf(f.ProviderFor(role)))
 	if failed && usage.TotalTokens == 0 && usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
 		cost = 0
 	}
@@ -393,6 +392,10 @@ func (f *Factory) complete(d model.Domain, req providers.Request, facts []model.
 	return f.completeCase("", d, req, facts, lessons)
 }
 
+func (f *Factory) completeForCase(d model.Domain, caseID string, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
+	return f.completeCase(caseID, d, req, facts, lessons)
+}
+
 func (f *Factory) completeCase(caseID string, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
 	worker := f.ProviderFor("worker")
 	if worker.Name() == "offline" && (len(d.OfflineRules) > 0 || domainHasFields(d)) {
@@ -421,7 +424,7 @@ func (f *Factory) completeCase(caseID string, d model.Domain, req providers.Requ
 	if req.MaxTokens <= 0 {
 		req.MaxTokens = f.completionTokenBudget(d, providers.Usage{})
 	}
-	resp, err := worker.Complete(f.callContext(caseID), req)
+	resp, err := f.completeProvider(f.callContext(caseID), d, caseID, worker, req)
 	f.recordModelCall(d.ID, "worker", worker, resp)
 	return resp, err
 }
@@ -598,6 +601,9 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 			route = "person"
 		}
 		if c.Tainted && d.TaintPolicy.RequireApproval {
+			route = "person"
+		}
+		if d.Arbiter.ColdVerifier && prop.ColdVerifierVerdict != "confirm" && prop.ColdVerifierVerdict != "correct" {
 			route = "person"
 		}
 		c.ReviewRoute = route
@@ -911,6 +917,9 @@ func (f *Factory) prepareDecision(proposalID, actorID, verdict, comment, standin
 		}
 		actorKind = "standing_permission"
 		actorID = standingID
+		if err := f.coldVerifierBlocksAction(d, prop, true); err != nil {
+			return preparedDecision{}, err
+		}
 	} else {
 		person, err := f.person(actorID)
 		if err != nil {

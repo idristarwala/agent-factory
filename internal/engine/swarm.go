@@ -40,6 +40,11 @@ func (f *Factory) finishProposeSwarm(c model.Case, d model.Domain, req providers
 		return prop, err
 	}
 	prop = verified
+	cold, coldErr := f.runColdVerifier(c, d, prop, facts, req)
+	if coldErr != nil {
+		return prop, coldErr
+	}
+	prop = cold
 	if c.TeamMode == model.TeamSpecialists || f.specialistTeamActive(d) {
 		_, _ = f.appendBoard(c, d, "coordinator", "coordinator", model.BoardKindFinding,
 			fmt.Sprintf("final proposal %v", prop.Answer), nil, prop.CitedEvidence, model.TokenUsage{}, false)

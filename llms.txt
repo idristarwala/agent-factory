@@ -12,14 +12,14 @@
 - [docs/RELEASING.md](docs/RELEASING.md): tag release with -ldflags
 - Providers: `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL`, `AGENT_FACTORY_MAX_TOKENS` (default 8192; 16384 for reasoning models), `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`. Truncated completions retry once with a higher token budget. Provider 429s honor `Retry-After` and map to HTTP 429. Invalid evidence citations get one repair retry.
 - Build: `make build` (or `cd web && npm ci && npm run typecheck && npm run build`, copy to `internal/webui/dist`, then `CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory`). CI checks that `internal/webui/dist` matches `web/dist`.
-- Current docs: v1.0.0 Wave C, including structured `log/slog`, OpenMetrics `/metrics`, OpenTelemetry traces with W3C `traceparent`, deep `/readyz`, OpenAPI 3.1 at `/api/v1/openapi.json`, typed SDKs in `sdk/go`, `sdk/ts`, and `sdk/python`, `agent-factory domain test`, and Ed25519/cosign signature checks; schema version 12. v0.13.0 review operations, Durable Streams, deferred tools, and the operator workbench remain in the tree.
+- Current docs: v1.0.0 Waves A and C, including strict domain-compiled `json_schema` outputs, SSE token streaming on `/turns`, role prompts, provider fallback chains, the USD pricing catalog, the cold skeptical verifier, sandboxed CodeMode, structured `log/slog`, OpenMetrics `/metrics`, OpenTelemetry traces with W3C `traceparent`, deep `/readyz`, OpenAPI 3.1 at `/api/v1/openapi.json`, typed SDKs in `sdk/go`, `sdk/ts`, and `sdk/python`, `agent-factory domain test`, and Ed25519/cosign signature checks; schema version 12. v0.13.0 review operations, identity, Durable Streams, deferred tools, and the operator workbench remain in the tree.
 - Capabilities: declare `capabilities` in `domain.yaml`. Use `defer_loading: true` and load with `search_capabilities` / `load_capability`. Withdraw with `unload_capability` or `withdraw_after_tools`. Survival state is re-injected after compaction.
 - Compaction and healing: oversized tool outputs spill to artifacts; `read_artifact` pages slices. Fallback model: `AGENT_FACTORY_FALLBACK_MODEL`. Loop detection, argument repair, and wrap-up near limits run inside the worker tool loop.
 - Load a domain: `./agent-factory load-domain examples/product-grouping`
 - Serve without workers: `./agent-factory serve --no-workers` or `AGENT_FACTORY_WORKERS=0`
 - Answer a clarification: `GET /api/questions`, `POST /api/questions/{id}/answer`, or `agent-factory answer-question <id>`
 - Admit with evidence: `POST /api/cases` with inline `evidence` and optional `auto_advance: false`
-- Multi-turn MCP loop: `POST /api/cases/{id}/turns` with `message` or `content`; inspect traces with `GET /api/cases/{id}`. Stdio MCP uses `2024-11-05` newline-delimited JSON-RPC.
+- Multi-turn MCP loop: `POST /api/cases/{id}/turns` with `message` or `content`; inspect traces with `GET /api/cases/{id}`. Pass `?stream=1` for SSE tokens. Stdio MCP uses `2024-11-05` newline-delimited JSON-RPC.
 - Authenticate with `Authorization: Bearer <token>` or `POST /api/auth/login`. Optional OIDC uses `/api/auth/oidc/login`. Named tokens live at `/api/v1/tokens`. HTTP cannot supply a stdio MCP command. Propose may call only operator-marked `read_only` tools.
 - Review queue: `GET /api/review/queue`, `POST /api/cases/{id}/claim`. Calibration: `GET /api/review/calibration`. Standing permissions: `/api/v1/standing-permissions`.
 - Action targets: `serve --targets-config`, `--http-target name=url`, or `pkg/factory.RegisterTarget`. Missing targets refuse Execute without consuming approval.
@@ -32,6 +32,7 @@
 - Durable Streams: `PUT`/`POST`/`GET` `/api/v1/streams/events`, `/api/v1/streams/domains/{id}/events`, `/api/v1/streams/cases/{id}` with `offset`, `live=long-poll`, `live=sse`, and producer headers. Alias: `GET /api/v1/events/stream`.
 - Deferred tools: `GET /api/deferred`, `POST /api/deferred/{id}/resolve`. Pause/resume events land on the case stream.
 - Adversarial verifier: optional `adversarial_verifier` between Propose and Decide. Escalation: optional `escalation.target_model` after friction.
+- Cold verifier: optional `arbiter.cold_verifier` confirms, corrects, or rejects every cited claim before autonomous actions. CodeMode: optional `code_mode.enabled` runs a sandboxed read-only tool script.
 - Bulk review: preview every change with `POST /api/approvals/bulk-preview`, then `POST /api/approvals/bulk-decide`.
 - Pins: `POST /api/decide` with `pin: true`, or `GET/POST /api/pins`. Release with `DELETE /api/pins/{id}`.
 - Proposal sets: `POST /api/proposal-sets` and atomic `POST /api/proposal-sets/{id}/decide`.

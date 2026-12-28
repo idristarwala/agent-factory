@@ -23,4 +23,12 @@ func TestUsageCostDoesNotDoubleBillOpenAIReasoningTokens(t *testing.T) {
 	if got < want-1e-12 || got > want+1e-12 {
 		t.Fatalf("fallback total cost=%v want %v", got, want)
 	}
+
+	catalog := model.Domain{}
+	usage = providers.Usage{PromptTokens: 1_000_000, CompletionTokens: 1_000_000, TotalTokens: 2_000_000}
+	got = usageCostModel(catalog, usage, 0, "gpt-4o-mini")
+	want = 0.15 + 0.60
+	if got < want-1e-9 || got > want+1e-9 {
+		t.Fatalf("catalog cost=%v want %v", got, want)
+	}
 }

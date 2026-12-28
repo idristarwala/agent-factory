@@ -7,7 +7,7 @@ make test
 go test -race ./internal/engine -count=1
 ```
 
-These properties still apply on the v0.13.0 Waves A and B tree, including human review claiming and calibration, named tokens, standing-permission admin, optional OIDC, two-session quorum, Durable Streams, deferred tool pause/resume, step checkpoints, declarative sources, composed scopes, provenance taint tracking, live drift monitoring, split-half replay, memory hygiene, domains that use `extends`, specialist teams, the case board, and harness primitives.
+These properties still apply on the v1.0.0 Waves A and C tree, including strict `json_schema` outputs, token streaming, fallback chains, the cold verifier, sandboxed CodeMode, structured slog, Prometheus metrics, OpenTelemetry traces, deep `/readyz`, OpenAPI SDKs, signed supply chain, human review claiming and calibration, named tokens, standing-permission admin, optional OIDC, two-session quorum, Durable Streams, deferred tool pause/resume, step checkpoints, declarative sources, composed scopes, provenance taint tracking, live drift monitoring, split-half replay, memory hygiene, domains that use `extends`, specialist teams, the case board, and harness primitives.
 
 | Test | Property | Paper |
 | --- | --- | --- |

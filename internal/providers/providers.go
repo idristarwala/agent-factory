@@ -34,6 +34,8 @@ type Request struct {
 	Messages          []Message        `json:"messages,omitempty"`
 	Images            []ImagePart      `json:"images,omitempty"`
 	MaxTokens         int              `json:"max_tokens,omitempty"`
+	JSONSchema        map[string]any   `json:"json_schema,omitempty"`
+	JSONSchemaName    string           `json:"json_schema_name,omitempty"`
 }
 
 // ImagePart is one validated image passed to a multimodal provider.
@@ -378,11 +380,23 @@ func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, err
 	span.Set("llm.provider", p.kind)
 	span.Set("llm.model", p.model)
 	defer span.End()
+	if req.Purpose == "" || req.Purpose == "propose" {
+		AttachProposalSchema(&req)
+	}
 	prompt := buildPrompt(req)
 	useJSON := p.jsonObject && len(req.Tools) == 0
 	resp, err := p.completeOnce(ctx, req, prompt, useJSON)
 	if err != nil && useJSON && isResponseFormatReject(err) {
-		resp, err = p.completeOnce(ctx, req, prompt, false)
+		if req.JSONSchema != nil {
+			plain := req
+			plain.JSONSchema = nil
+			resp, err = p.completeOnce(ctx, plain, prompt, true)
+			if err != nil && isResponseFormatReject(err) {
+				resp, err = p.completeOnce(ctx, req, prompt, false)
+			}
+		} else {
+			resp, err = p.completeOnce(ctx, req, prompt, false)
+		}
 	}
 	if err != nil {
 		return resp, err
@@ -518,6 +532,8 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 		}
 		if tools := anthropicTools(req.Tools); len(tools) > 0 {
 			payload["tools"] = tools
+		} else if schema := nativeJSONSchema(req); schema != nil {
+			payload["output_config"] = map[string]any{"format": map[string]any{"type": "json_schema", "schema": req.JSONSchema}}
 		}
 		headers["x-api-key"] = p.key
 		headers["anthropic-version"] = "2023-06-01"
@@ -538,7 +554,11 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			}
 		}
 		if len(req.Tools) == 0 {
-			payload["generationConfig"].(map[string]any)["responseMimeType"] = "application/json"
+			cfg := payload["generationConfig"].(map[string]any)
+			cfg["responseMimeType"] = "application/json"
+			if req.JSONSchema != nil {
+				cfg["responseSchema"] = req.JSONSchema
+			}
 		} else {
 			payload["tools"] = geminiTools(req.Tools)
 		}
@@ -554,7 +574,11 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			"messages":   openaiMessages(req, prompt),
 		}
 		if jsonObject {
-			payload["response_format"] = map[string]any{"type": "json_object"}
+			if schema := nativeJSONSchema(req); schema != nil {
+				payload["response_format"] = map[string]any{"type": "json_schema", "json_schema": schema}
+			} else {
+				payload["response_format"] = map[string]any{"type": "json_object"}
+			}
 		}
 		if len(req.Tools) > 0 {
 			payload["tools"] = req.Tools
@@ -1022,7 +1046,7 @@ func isResponseFormatReject(err error) bool {
 
 func looksLikeResponseFormatReject(raw []byte) bool {
 	text := strings.ToLower(string(raw))
-	return strings.Contains(text, "response_format") || strings.Contains(text, "json_object")
+	return strings.Contains(text, "response_format") || strings.Contains(text, "json_object") || strings.Contains(text, "json_schema")
 }
 
 func truncateRunes(s string, n int) string {

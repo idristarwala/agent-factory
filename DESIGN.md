@@ -27,7 +27,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## 3. What produces an answer?
 
-**Chosen:** one request with the snapshot, pinned configuration, and active lessons. The default provider is offline. Remote providers share one interface. Declarative `offline_rules` in a domain folder can answer without domain-specific Go code. The worker role produces the proposal. Steward and judge roles can use different models. Default completion budget is 8192 tokens, or 16384 for reasoning models. A truncated completion retries once with a doubled budget when the case still has spending room. A hallucinated evidence citation gets one repair retry that names the missing and valid IDs. Provider HTTP 429 is retried with `Retry-After` backoff and, if it still fails, is returned as HTTP 429. Multi-specialist cases coordinate on an append-only Case Board. An optional adversarial verifier reports defects between Propose and Decide. Cheap workers may escalate mid-case to a frontier model after friction.
+**Chosen:** one request with the snapshot, pinned configuration, and active lessons. The default provider is offline. Remote providers share one interface. Declarative `offline_rules` in a domain folder can answer without domain-specific Go code. The worker role produces the proposal. Steward and judge roles can use different models. Propose compiles `allowed_answers` and `answer_fields` into a strict provider-native `json_schema`. `/turns` and long reasoning calls can stream tokens. Role prompts in `prompts/<role>.md` apply to every role. Fallback chains try a secondary gateway on outage, 429, or 5xx. Token cost uses the built-in USD catalog unless `Domain.UnitCosts` overrides it. Default completion budget is 8192 tokens, or 16384 for reasoning models. A truncated completion retries once with a doubled budget when the case still has spending room. A hallucinated evidence citation gets one repair retry that names the missing and valid IDs. Provider HTTP 429 is retried with `Retry-After` backoff and, if it still fails, is returned as HTTP 429. Multi-specialist cases coordinate on an append-only Case Board. An optional adversarial verifier reports defects between Propose and Decide. An optional cold skeptical verifier re-checks cited claims without the worker chain-of-thought before autonomous actions. Optional sandboxed CodeMode batches read-only tools in one isolated script. Cheap workers may escalate mid-case to a frontier model after friction.
 
 **Why:** a proposal must name exactly one configuration. Per-role routing lets a fast model propose while a stronger model interprets feedback or comments on assessment. The Case Board keeps specialist collaboration auditable. Verifiers report and authors fix. Escalation spends frontier tokens only after a recorded trigger. See Diagram 6.
 
@@ -91,7 +91,7 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 
 ## 13. Cost and speed
 
-**Chosen:** budget is reserved before work. Committed plus reserved never exceeds the domain limit.
+**Chosen:** budget is reserved before work. Committed plus reserved never exceeds the domain limit. Live token cost uses `Domain.UnitCosts` when the pack sets prompt, completion, or token rates; otherwise the maintained USD catalog prices the active model.
 
 **Why:** concurrent Propose calls cannot overspend. Reservation is one of the five strict boundaries.
 

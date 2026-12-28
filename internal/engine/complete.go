@@ -1,0 +1,87 @@
+package engine
+
+import (
+	"context"
+
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
+	"github.com/idristarwala/agent-factory/internal/providers"
+)
+
+func (f *Factory) SetTokenSink(caseID string, sink providers.TokenHandler) {
+	f.tokenMu.Lock()
+	defer f.tokenMu.Unlock()
+	if f.tokenSinks == nil {
+		f.tokenSinks = map[string]providers.TokenHandler{}
+	}
+	if sink == nil {
+		delete(f.tokenSinks, caseID)
+		return
+	}
+	f.tokenSinks[caseID] = sink
+}
+
+func (f *Factory) tokenSink(caseID string) providers.TokenHandler {
+	f.tokenMu.Lock()
+	defer f.tokenMu.Unlock()
+	if f.tokenSinks == nil {
+		return nil
+	}
+	return f.tokenSinks[caseID]
+}
+
+func (f *Factory) publishToken(caseID, delta string) {
+	if caseID == "" || delta == "" {
+		return
+	}
+	if sink := f.tokenSink(caseID); sink != nil {
+		sink(delta)
+	}
+	f.appendStreamJSON(StreamCaseID(caseID), map[string]any{
+		"kind": "token", "case_id": caseID, "delta": delta, "at": f.Clock.NowISO(),
+	})
+}
+
+func (f *Factory) chainedProvider(d model.Domain, primary providers.Provider) providers.Provider {
+	hops := []providers.Provider{}
+	if primary != nil {
+		hops = append(hops, primary)
+	}
+	for _, hop := range d.FallbackChain {
+		if p := providers.NamedFallback(hop.Provider, hop.Model, hop.BaseURL, ""); p != nil {
+			hops = append(hops, p)
+		}
+	}
+	if chained := providers.FallbackChainFromEnv(nil); chained != nil {
+		if chain, ok := chained.(*providers.Chain); ok {
+			hops = append(hops, chain.Providers...)
+		} else {
+			hops = append(hops, chained)
+		}
+	}
+	if f.Fallback != nil {
+		hops = append(hops, f.Fallback)
+	}
+	if len(hops) <= 1 {
+		if len(hops) == 1 {
+			return hops[0]
+		}
+		return primary
+	}
+	return &providers.Chain{Providers: hops}
+}
+
+func (f *Factory) completeProvider(ctx context.Context, d model.Domain, caseID string, provider providers.Provider, req providers.Request) (providers.Response, error) {
+	if ctx == nil {
+		ctx = f.callContext(caseID)
+	} else if caseID != "" {
+		ctx = obs.WithCaseID(ctx, caseID)
+	}
+	chained := f.chainedProvider(d, provider)
+	if sink := f.tokenSink(caseID); sink != nil {
+		return providers.CompleteStreaming(ctx, chained, req, func(delta string) {
+			f.publishToken(caseID, delta)
+		})
+	}
+	return chained.Complete(ctx, req)
+}

@@ -348,6 +348,9 @@ func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registered
 		}))
 	}
 	tools = append(tools, f.memoryBuiltinTools(d)...)
+	if d.CodeMode.Enabled {
+		tools = append(tools, f.codeModeTool(d))
+	}
 	return tools, nil
 }
 
@@ -381,6 +384,9 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 	h := harnessOf(d)
 	messages := append([]model.ChatMessage{}, c.Messages...)
 	systemText := systemPrompt(cfg, d, lessons, nil, proposalMode)
+	if prompt := f.rolePrompt(d.ID, "worker"); prompt != "" {
+		systemText += "\n" + prompt
+	}
 	if extra := rt.instructions(); extra != "" {
 		systemText += "\nCapability instructions:\n" + extra
 	}
@@ -618,12 +624,16 @@ func (f *Factory) completeTurn(d model.Domain, req providers.Request) (providers
 	return f.completeTurnCase("", d, req)
 }
 
+func (f *Factory) completeTurnForCase(d model.Domain, caseID string, req providers.Request) (providers.Response, error) {
+	return f.completeTurnCase(caseID, d, req)
+}
+
 func (f *Factory) completeTurnCase(caseID string, d model.Domain, req providers.Request) (providers.Response, error) {
 	worker := f.ProviderFor("worker")
 	if req.MaxTokens <= 0 {
 		req.MaxTokens = f.completionTokenBudget(d, providers.Usage{})
 	}
-	resp, err := worker.Complete(f.callContext(caseID), req)
+	resp, err := f.completeProvider(f.callContext(caseID), d, caseID, worker, req)
 	body := map[string]any{"role": "worker", "provider": worker.Name(), "model": providers.ModelOf(worker), "purpose": "turn"}
 	if usage := usageFields(resp.Usage); usage != nil {
 		for k, v := range usage {
@@ -635,7 +645,7 @@ func (f *Factory) completeTurnCase(caseID string, d model.Domain, req providers.
 	if total == 0 {
 		total = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
 	}
-	_ = f.Store.RecordUsage(ids.New("use"), d.ID, "worker", resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, total, usageCost(d, resp.Usage, 0), f.Clock.NowISO())
+	_ = f.Store.RecordUsage(ids.New("use"), d.ID, "worker", resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, total, usageCostModel(d, resp.Usage, 0, providers.ModelOf(worker)), f.Clock.NowISO())
 	return resp, err
 }
 
@@ -670,6 +680,17 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 		return trace
 	}
 	trace.Arguments = args
+	if call.Function.Name == toolCodeMode {
+		result, err := f.runCodeMode(c, d, tools, strings.TrimSpace(fmt.Sprint(args["script"])), turn, lessons, rt)
+		trace.DurationMS = time.Since(started).Milliseconds()
+		if err != nil {
+			trace.IsError = true
+			trace.Result = err.Error()
+			return trace
+		}
+		trace.Result = result
+		return trace
+	}
 	if result, handled, err := f.handleMemoryTool(c, d, call.Function.Name, args); handled {
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
