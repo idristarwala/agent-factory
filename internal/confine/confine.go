@@ -31,9 +31,11 @@ func Path(root, candidate string) (string, error) {
 	if err != nil {
 		return "", errs.Refuse("allowed root is invalid")
 	}
-	if resolved, err := filepath.EvalSymlinks(absRoot); err == nil {
-		absRoot = resolved
+	resolvedRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", errs.Refuse("allowed root is invalid")
 	}
+	absRoot = resolvedRoot
 	joined := candidate
 	if !filepath.IsAbs(candidate) {
 		joined = filepath.Join(absRoot, candidate)
@@ -42,9 +44,11 @@ func Path(root, candidate string) (string, error) {
 	if err != nil {
 		return "", errs.Refuse("path is invalid")
 	}
-	if resolved, err := filepath.EvalSymlinks(absPath); err == nil {
-		absPath = resolved
+	resolvedPath, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return "", &errs.Forbidden{Reason: "path escapes the allowed root"}
 	}
+	absPath = resolvedPath
 	rel, err := filepath.Rel(absRoot, absPath)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return "", &errs.Forbidden{Reason: "path escapes the allowed root"}

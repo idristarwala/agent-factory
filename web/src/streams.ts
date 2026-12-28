@@ -59,28 +59,50 @@ export function subscribeStream(streamPath: string, onEvents: (events: StreamEve
     if (typeof EventSource === "undefined" || stopped) {
       return;
     }
-    source = new EventSource(`${streamPath}?offset=${encodeURIComponent(loadOffset(streamPath))}&live=sse`, { withCredentials: true });
-    source.addEventListener("data", (event) => {
-      try {
-        const parsed = JSON.parse((event as MessageEvent).data) as unknown;
-        onEvents(Array.isArray(parsed) ? (parsed as StreamEvent[]) : [parsed as StreamEvent]);
-      } catch {
-        // Ignore malformed frames and wait for the next control offset.
+    const open = () => {
+      if (stopped || typeof EventSource === "undefined") {
+        return;
       }
-    });
-    source.addEventListener("control", (event) => {
-      try {
-        const control = JSON.parse((event as MessageEvent).data) as { streamNextOffset?: string; streamClosed?: boolean };
-        if (control.streamNextOffset) {
-          saveOffset(streamPath, control.streamNextOffset);
+      source?.close();
+      const offset = loadOffset(streamPath);
+      source = new EventSource(`${streamPath}?offset=${encodeURIComponent(offset)}&live=sse`, { withCredentials: true });
+      source.addEventListener("data", (event) => {
+        const message = event as MessageEvent;
+        if (message.lastEventId) {
+          saveOffset(streamPath, message.lastEventId);
         }
-        if (control.streamClosed) {
-          source?.close();
+        try {
+          const parsed = JSON.parse(message.data) as unknown;
+          onEvents(Array.isArray(parsed) ? (parsed as StreamEvent[]) : [parsed as StreamEvent]);
+        } catch {
+          // Ignore malformed frames and wait for the next control offset.
         }
-      } catch {
-        // Keep the last saved offset.
-      }
-    });
+      });
+      source.addEventListener("control", (event) => {
+        const message = event as MessageEvent;
+        if (message.lastEventId) {
+          saveOffset(streamPath, message.lastEventId);
+        }
+        try {
+          const control = JSON.parse(message.data) as { streamNextOffset?: string; streamClosed?: boolean };
+          if (control.streamNextOffset) {
+            saveOffset(streamPath, control.streamNextOffset);
+          }
+          if (control.streamClosed) {
+            source?.close();
+          }
+        } catch {
+          // Keep the last saved offset.
+        }
+      });
+      source.onerror = () => {
+        source?.close();
+        if (!stopped) {
+          window.setTimeout(open, 250);
+        }
+      };
+    };
+    open();
   };
   void start();
   return () => {

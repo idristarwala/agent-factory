@@ -82,7 +82,6 @@ export function LessonCard({
         <select value={kind} onChange={(event) => setKind(event.target.value)}>
           <option value="judgment">Judgment</option>
           <option value="policy">Policy</option>
-          <option value="preference">Preference</option>
         </select>
       </label>
       <button type="button" onClick={() => onClassify(kind)} disabled={busy}>

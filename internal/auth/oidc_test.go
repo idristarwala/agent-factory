@@ -34,6 +34,13 @@ func TestParseAndVerifyIDToken(t *testing.T) {
 	if _, err := ParseAndVerifyIDToken(token, jwks, "https://idp.example", "factory", "wrong", now); err == nil {
 		t.Fatal("expected nonce mismatch")
 	}
+	missingExp := signTestJWT(t, key, "k1", map[string]any{
+		"iss": "https://idp.example", "sub": "user-9", "aud": "factory",
+		"nonce": "n-1", "email": "a@example",
+	})
+	if _, err := ParseAndVerifyIDToken(missingExp, jwks, "https://idp.example", "factory", "n-1", now); err == nil {
+		t.Fatal("expected missing exp refusal")
+	}
 }
 
 func rsaJWK(key *rsa.PrivateKey, kid string) JWK {

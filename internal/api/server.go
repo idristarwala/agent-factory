@@ -156,7 +156,7 @@ func (s *Server) Handler() http.Handler {
 	if s.UI != nil {
 		mux.Handle("/", spa(s.UI))
 	}
-	return obs.Middleware(limit(rewriteV1(s.protect(s.rateLimit(mux)))))
+	return obs.Middleware(limit(rewriteV1(s.rateLimit(s.protect(mux)))))
 }
 
 func rewriteV1(next http.Handler) http.Handler {
@@ -254,7 +254,14 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			return
 		}
 		ctx := context.WithValue(r.Context(), principalKey, principal{Person: person, SessionID: sessionID, TokenID: named.ID, Token: named})
-		next.ServeHTTP(w, r.WithContext(ctx))
+		req := r.WithContext(ctx)
+		if scope := requiredScope(req); scope != "" {
+			if err := s.requireScope(req, scope); err != nil {
+				writeErr(w, err)
+				return
+			}
+		}
+		next.ServeHTTP(w, req)
 	})
 }
 
@@ -359,7 +366,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	person, err := s.Factory.AuthenticateToken(in.Token)
+	person, _, err := s.Factory.AuthenticateBearer(in.Token)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthenticated"})
 		return
@@ -647,7 +654,7 @@ func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, confErr)
 			return
 		}
-		d, cfg, err = s.Factory.LoadDomainFromAPI(caller, confined, in.People)
+		d, cfg, err = s.Factory.LoadDomainFromAPIRoot(caller, confined, in.People, s.AllowedRoot)
 	case in.Domain != nil:
 		if in.Skill != "" {
 			in.Domain.Skill = in.Skill

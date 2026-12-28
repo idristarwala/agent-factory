@@ -30,3 +30,14 @@ func TestPathRequiresRootAndBlocksEscape(t *testing.T) {
 		t.Fatalf("escape should be typed forbidden, got %T %v", err, err)
 	}
 }
+
+func TestPathFailsClosedOnBrokenSymlink(t *testing.T) {
+	root := t.TempDir()
+	link := filepath.Join(root, "dangling")
+	if err := os.Symlink(filepath.Join(root, "missing-target"), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := confine.Path(root, link); err == nil {
+		t.Fatal("broken symlink must fail closed")
+	}
+}

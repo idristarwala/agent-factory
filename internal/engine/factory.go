@@ -1159,15 +1159,23 @@ func (f *Factory) LoadDomain(dir string, people []model.Person) (model.Domain, m
 }
 
 func (f *Factory) LoadDomainAs(callerID, dir string, people []model.Person) (model.Domain, model.Configuration, error) {
-	return f.loadDomainAs(callerID, dir, people, false)
+	return f.loadDomainAs(callerID, dir, people, false, "")
 }
 
 func (f *Factory) LoadDomainFromAPI(callerID, dir string, people []model.Person) (model.Domain, model.Configuration, error) {
-	return f.loadDomainAs(callerID, dir, people, true)
+	return f.LoadDomainFromAPIRoot(callerID, dir, people, "")
 }
 
-func (f *Factory) loadDomainAs(callerID, dir string, people []model.Person, fromHTTP bool) (model.Domain, model.Configuration, error) {
-	loaded, err := domains.LoadWith(dir, domains.LoadOptions{FromHTTP: fromHTTP, WriteLock: !fromHTTP})
+func (f *Factory) LoadDomainFromAPIRoot(callerID, dir string, people []model.Person, allowRoot string) (model.Domain, model.Configuration, error) {
+	return f.loadDomainAs(callerID, dir, people, true, allowRoot)
+}
+
+func (f *Factory) loadDomainAs(callerID, dir string, people []model.Person, fromHTTP bool, allowRoot string) (model.Domain, model.Configuration, error) {
+	opts := domains.LoadOptions{FromHTTP: fromHTTP, WriteLock: !fromHTTP}
+	if fromHTTP {
+		opts.AllowRoot = allowRoot
+	}
+	loaded, err := domains.LoadWith(dir, opts)
 	if err != nil {
 		return model.Domain{}, model.Configuration{}, err
 	}

@@ -118,10 +118,33 @@ func (f *Factory) ResolveDeferred(id, actorID string, result model.DeferredToolR
 	if req.Status != model.DeferredPending {
 		return TurnResult{}, f.refuse("Deferred", "deferred request is already "+req.Status)
 	}
+	if err := f.requireDecideAuthority(actorID, "Deferred"); err != nil {
+		return TurnResult{}, err
+	}
 	if result.Output == nil {
 		result.Output = map[string]any{}
 	}
 	result.Output["approved"] = result.Approved
+	if req.Kind == "quorum" && result.Approved {
+		approvals := deferredApprovals(req)
+		for _, existing := range approvals {
+			if existing == actorID {
+				return TurnResult{}, f.refuse("Deferred", "quorum needs a second distinct actor")
+			}
+		}
+		approvals = append(approvals, actorID)
+		if req.Request == nil {
+			req.Request = map[string]any{}
+		}
+		req.Request["approvals"] = approvals
+		if len(approvals) < 2 {
+			if err := f.Store.PutDeferred(req); err != nil {
+				return TurnResult{}, err
+			}
+			f.event("deferred_quorum", map[string]any{"deferred_id": req.ID, "actor_id": actorID, "approvals": len(approvals)})
+			return TurnResult{}, f.refuse("Deferred", "quorum needs a second distinct actor")
+		}
+	}
 	req.Status = model.DeferredResolved
 	req.Result = result.Output
 	req.ResolvedAt = f.Clock.NowISO()
@@ -142,6 +165,26 @@ func (f *Factory) ResolveDeferred(id, actorID string, result model.DeferredToolR
 		}
 	}
 	return f.resumeDeferredTurn(req, result)
+}
+
+func deferredApprovals(req model.DeferredToolRequest) []string {
+	if req.Request == nil {
+		return nil
+	}
+	switch typed := req.Request["approvals"].(type) {
+	case []string:
+		return append([]string{}, typed...)
+	case []any:
+		out := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func (f *Factory) resumeDeferredTurn(req model.DeferredToolRequest, result model.DeferredToolResult) (TurnResult, error) {
