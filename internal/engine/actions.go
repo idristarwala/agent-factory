@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -142,7 +143,7 @@ func (f *Factory) Authorize(previewID, actorID string, hours float64, standingID
 	}
 	auth := model.Authorization{
 		ID: ids.New("auth"), ActionID: action.ID, PreviewID: preview.ID, ContentHash: preview.ContentHash,
-		ActorID: actorID, StandingPermissionID: standingID, ExpiresAt: f.Clock.Now().Add(time.Duration(hours * float64(time.Hour))).UTC().Format(time.RFC3339Nano),
+		ActorID: actorID, StandingPermissionID: standingID, ExpiresAt: clock.Format(f.Clock.Now().Add(time.Duration(hours * float64(time.Hour))).UTC()),
 		CreatedAt: f.Clock.NowISO(), Status: "authorized",
 	}
 	if needsSecond && secondActor == "" {
@@ -390,10 +391,8 @@ func (f *Factory) requireMatchingAcceptedDecision(c model.Case, d model.Domain, 
 		return model.Decision{}, f.refuse("action", "an accepted decision is required before an outside action")
 	}
 	confirmed := dec.ConfirmedAnswer
-	if confirmed == nil && c.ProposalID != "" {
-		if prop, err := f.getProposal(c.ProposalID); err == nil {
-			confirmed = prop.Answer
-		}
+	if confirmed == nil {
+		return model.Decision{}, f.refuse("action", "the accepted decision has no confirmed answer")
 	}
 	if !actionMatchesDecision(content, confirmed, d) {
 		return model.Decision{}, f.refuse("action", "the proposed action does not match the accepted decision")
@@ -476,13 +475,30 @@ func (f *Factory) SettleAs(actorID, actionID string, personOutcome *model.Receip
 			return model.Receipt{}, f.refuse("Settle", "the person does not cover settle")
 		}
 	}
-	return f.Settle(actionID, personOutcome)
+	return f.settleAction(actorID, actionID, personOutcome, true)
 }
 
 func (f *Factory) Settle(actionID string, personOutcome *model.ReceiptOutcome) (model.Receipt, error) {
+	return f.settleAction("", actionID, personOutcome, false)
+}
+
+func (f *Factory) settleAction(actorID, actionID string, personOutcome *model.ReceiptOutcome, requireActor bool) (model.Receipt, error) {
 	action, err := f.getAction(actionID)
 	if err != nil {
 		return model.Receipt{}, err
+	}
+	if requireActor {
+		d, err := f.getDomain(action.DomainID)
+		if err != nil {
+			return model.Receipt{}, err
+		}
+		person, err := f.person(actorID)
+		if err != nil {
+			return model.Receipt{}, err
+		}
+		if !hasAuthority(person, d, "act") && !hasAuthority(person, d, "decide") {
+			return model.Receipt{}, f.refuse("Settle", "the person does not cover settle")
+		}
 	}
 	if action.State != model.ActionUnknown {
 		return model.Receipt{}, f.refuse("Settle", "only an unknown receipt is settled")
@@ -494,7 +510,7 @@ func (f *Factory) Settle(actionID string, personOutcome *model.ReceiptOutcome) (
 	if tgt.Capabilities().RemembersKey && tgt.Remembers(action.Key) {
 		result := tgt.Send(action.Key, action.Content, action.ReliedOn)
 		if result.Applied != nil && *result.Applied {
-			return f.correctReceipt(action, model.ReceiptConfirmed, result.Proof)
+			return f.confirmSettled(action, result.Proof)
 		}
 		if result.Applied != nil && !*result.Applied {
 			return f.correctReceipt(action, model.ReceiptDidNotHappen, result.Proof)
@@ -504,13 +520,16 @@ func (f *Factory) Settle(actionID string, personOutcome *model.ReceiptOutcome) (
 	if tgt.Capabilities().CanLookup {
 		found := tgt.Lookup(action.Key)
 		if found != nil && found.Applied != nil && *found.Applied {
-			return f.correctReceipt(action, model.ReceiptConfirmed, found.Proof)
+			return f.confirmSettled(action, found.Proof)
 		}
 		sentAt := action.SentAt
 		if sentAt == "" {
 			sentAt = action.CreatedAt
 		}
 		waited := f.Clock.Now().Sub(parseTime(sentAt)).Seconds()
+		if found == nil && waited >= tgt.Capabilities().LongestDelaySeconds {
+			return f.correctReceipt(action, model.ReceiptDidNotHappen, "not found after longest delay")
+		}
 		if found != nil && found.Applied == nil && waited < tgt.Capabilities().LongestDelaySeconds {
 			return model.Receipt{}, f.refuse("Settle", "not found counts only after the target's longest possible delay")
 		}
@@ -521,7 +540,31 @@ func (f *Factory) Settle(actionID string, personOutcome *model.ReceiptOutcome) (
 	if personOutcome == nil {
 		return model.Receipt{}, f.refuse("Settle", "the target supports neither repeats nor lookups; a person must settle unknown")
 	}
+	if *personOutcome == model.ReceiptConfirmed {
+		return f.confirmSettled(action, "person settled the unknown outcome")
+	}
 	return f.correctReceipt(action, *personOutcome, "person settled the unknown outcome")
+}
+
+func (f *Factory) confirmSettled(action model.Action, proof string) (model.Receipt, error) {
+	receipt, err := f.correctReceipt(action, model.ReceiptConfirmed, proof)
+	if err != nil {
+		return receipt, err
+	}
+	_ = f.autoVerify(action)
+	if c, err := f.getCase(action.CaseID); err == nil {
+		if c.Condition != model.CaseCompleted {
+			_, _ = f.setCondition(c, model.CaseCompleted, "")
+		}
+		if d, dErr := f.getDomain(c.DomainID); dErr == nil {
+			if prop, pErr := f.getProposal(c.ProposalID); pErr == nil {
+				if dec, decErr := f.decisionForProposal(prop.ID); decErr == nil {
+					_ = f.spawnDownstream(c, d, prop, dec, "delivered")
+				}
+			}
+		}
+	}
+	return receipt, nil
 }
 
 func (f *Factory) latestReceipt(actionID string) (model.Receipt, error) {
@@ -609,9 +652,9 @@ func (f *Factory) WithdrawAction(actionID string) map[string]any {
 }
 
 func parseTime(v string) time.Time {
-	t, err := time.Parse(time.RFC3339Nano, v)
+	t, err := clock.Parse(v)
 	if err != nil {
-		t, _ = time.Parse(time.RFC3339, v)
+		return time.Time{}
 	}
 	return t
 }

@@ -577,6 +577,7 @@ func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, 
 	filteredBase := map[string][]float64{}
 	filteredCand := map[string][]float64{}
 	filteredReplay := map[string]any{}
+	inScope := 0
 	for _, id := range kept {
 		if v, ok := replayedBase[id]; ok {
 			filteredBase[id] = v
@@ -587,12 +588,28 @@ func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, 
 		if v, ok := replay[id]; ok {
 			filteredReplay[id] = v
 		}
+		if c, err := f.getCase(id); err == nil {
+			facts, _ := f.SnapshotFacts(c.SnapshotID)
+			if f.lessonApplies(lesson, c.ID, facts) {
+				inScope++
+			}
+		}
+	}
+	if lesson.Kind == model.LessonPolicy {
+		result := f.assessPolicyLesson(lesson, d, cfg, filteredBase, filteredCand, filteredReplay, inScope, minHeldOutCases(opts))
+		lesson.Evidence = result
+		if err := f.save("lesson", lesson.ID, lesson); err != nil {
+			return nil, err
+		}
+		f.event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"], "replay": true, "kind": "policy"})
+		return result, nil
 	}
 	result, err := learning.AssessPairs(filteredBase, filteredCand, learning.AssessRepeats)
 	if err != nil {
 		return nil, err
 	}
-	paired := learning.PairedGainAndHarm(filteredBase, filteredCand, filteredBase, filteredBase)
+	odd, even := splitHalfRuns(filteredBase)
+	paired := learning.PairedGainAndHarm(filteredBase, filteredCand, odd, even)
 	result["noise_harm"] = paired["noise_harm"]
 	result["configuration_id"] = cfg.ID
 	result["lesson_fingerprint"] = learning.LessonFingerprint(lesson)
@@ -601,16 +618,85 @@ func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, 
 	result["replay_cases"] = filteredReplay
 	result["baseline"] = filteredBase
 	result["candidate"] = filteredCand
+	result["in_scope_held_out"] = inScope
 	f.recordJudge(lesson, result, len(filteredBase))
 	result["held_out"] = true
 	result["held_out_cases"] = len(filteredBase)
-	applyNonRegressionVerdict(result, len(filteredBase), minHeldOutCases(opts))
+	applyNonRegressionVerdict(result, inScope, minHeldOutCases(opts))
 	lesson.Evidence = result
 	if err := f.save("lesson", lesson.ID, lesson); err != nil {
 		return nil, err
 	}
 	f.event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"], "replay": true})
 	return result, nil
+}
+
+func splitHalfRuns(baseline map[string][]float64) (map[string][]float64, map[string][]float64) {
+	odd := map[string][]float64{}
+	even := map[string][]float64{}
+	for id, runs := range baseline {
+		if len(runs) < 2 {
+			continue
+		}
+		for i, score := range runs {
+			if i%2 == 0 {
+				even[id] = append(even[id], score)
+			} else {
+				odd[id] = append(odd[id], score)
+			}
+		}
+	}
+	return odd, even
+}
+
+func (f *Factory) assessPolicyLesson(lesson model.Lesson, d model.Domain, cfg model.Configuration, baseline, candidate map[string][]float64, replay map[string]any, inScope, minCases int) map[string]any {
+	outHarm, inFlips := 0.0, []string{}
+	outCases := 0
+	for id, rowRaw := range replay {
+		row := asMap(rowRaw)
+		c, err := f.getCase(id)
+		if err != nil {
+			continue
+		}
+		facts, _ := f.SnapshotFacts(c.SnapshotID)
+		baseAnswers := anySlice(row["baseline_answers"])
+		candAnswers := anySlice(row["candidate_answers"])
+		flipped := false
+		if len(baseAnswers) > 0 && len(candAnswers) > 0 && !answersEqual(baseAnswers[0], candAnswers[0]) {
+			flipped = true
+		}
+		if f.lessonApplies(lesson, c.ID, facts) {
+			if flipped {
+				inFlips = append(inFlips, id)
+			}
+			continue
+		}
+		outCases++
+		if flipped {
+			outHarm++
+		}
+	}
+	harm := 0.0
+	if outCases > 0 {
+		harm = outHarm / float64(outCases)
+	}
+	verdict := "inconclusive"
+	reason := "policy assessment needs in-scope held-out cases"
+	if harm > d.HMax {
+		verdict = "failed"
+		reason = "out-of-scope harm is above the domain limit"
+	} else if inScope >= minCases {
+		verdict = "passed_no_regressions"
+		reason = "policy lesson stayed within out-of-scope harm"
+	}
+	return map[string]any{
+		"verdict": verdict, "reason": reason, "repeats": learning.AssessRepeats, "replay": true,
+		"configuration_id": cfg.ID, "lesson_fingerprint": learning.LessonFingerprint(lesson),
+		"domain_fingerprint": learning.DomainFingerprint(d, cfg), "replay_cases": replay,
+		"baseline": baseline, "candidate": candidate, "held_out": true, "held_out_cases": len(baseline),
+		"in_scope_held_out": inScope, "out_of_scope_harm": harm, "in_scope_flipped": inFlips,
+		"h_max": d.HMax, "kind": "policy",
+	}
 }
 
 func minHeldOutCases(opts AssessOptions) int {
@@ -631,14 +717,24 @@ func applyNonRegressionVerdict(result map[string]any, evaluated, minCases int) {
 		result["reason"] = "held-out regressions"
 		return
 	}
-	if improved > 0 {
-		return
-	}
 	if evaluated < minCases {
+		if fmt.Sprint(result["verdict"]) == "supports" {
+			result["verdict"] = "inconclusive"
+			result["reason"] = "not enough in-scope held-out cases"
+		}
 		return
 	}
 	judge := judgeVerdict(result)
 	if judge == "reject" || judge == "needs_revision" {
+		return
+	}
+	if improved > 0 && degraded == 0 {
+		result["verdict"] = "passed_no_regressions"
+		result["non_regression"] = true
+		result["reason"] = "improved_without_regressions"
+		return
+	}
+	if improved > 0 {
 		return
 	}
 	result["verdict"] = "passed_no_regressions"
@@ -708,16 +804,32 @@ func (f *Factory) PreviewActivation(lessonID string, settled map[string]any, can
 		ok, err := learning.DecisionWouldChange(answers, truth, runsNeeded)
 		if err == nil && ok {
 			changed = append(changed, caseID)
+			continue
+		}
+		if lesson.Kind == model.LessonPolicy {
+			baseAnswers := anySlice(row["baseline_answers"])
+			if len(answers) > 0 && len(baseAnswers) > 0 && !answersEqual(answers[0], baseAnswers[0]) {
+				c, cerr := f.getCase(caseID)
+				if cerr == nil {
+					facts, _ := f.SnapshotFacts(c.SnapshotID)
+					if f.lessonApplies(lesson, c.ID, facts) {
+						changed = append(changed, caseID)
+					}
+				}
+			}
 		}
 	}
 	base := floatMap(lesson.Evidence["baseline"])
 	cand := floatMap(lesson.Evidence["candidate"])
-	paired := learning.PairedGainAndHarm(base, cand, base, base)
+	odd, even := splitHalfRuns(base)
+	paired := learning.PairedGainAndHarm(base, cand, odd, even)
 	preview := map[string]any{
 		"lesson_id": lessonID, "changed_settled_decisions": changed, "harm": paired["harm"],
 		"noise_harm": paired["noise_harm"], "delta": paired["delta"], "h_max": d.HMax,
 		"source": "assessment", "configuration_id": cfg.ID,
 		"lesson_fingerprint": lesson.Evidence["lesson_fingerprint"],
+		"out_of_scope_harm":  lesson.Evidence["out_of_scope_harm"],
+		"in_scope_flipped":   lesson.Evidence["in_scope_flipped"],
 	}
 	if err := f.save("activation_preview", lessonID, preview); err != nil {
 		return nil, err
@@ -748,6 +860,9 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 	}
 	if !hasAuthority(person, d, "decide") {
 		return model.Configuration{}, f.refuse("Activate", "activation needs someone with authority")
+	}
+	if lesson.Kind == model.LessonPolicy && !overrideAuthority(person) {
+		return model.Configuration{}, f.refuse("Activate", "policy lesson activation needs a policy or owner actor")
 	}
 	if learning.AsksToWidenPower(lesson.Statement) {
 		return model.Configuration{}, f.refuse("Activate", "activation cannot widen access")
@@ -800,13 +915,14 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 			return model.Configuration{}, f.refuse("Activate", "settled decisions would change and have not been accepted")
 		}
 	}
+	if len(changed) > 0 && !overrideAuthority(person) {
+		return model.Configuration{}, f.refuse("Activate", "consented_case_ids require a policy or owner actor")
+	}
 	if asFloat(preview["harm"]) > d.HMax {
 		return model.Configuration{}, f.refuse("Activate", "measured harm is above the domain limit")
 	}
-	for _, id := range changed {
-		if consent[id] {
-			_, _ = f.Reopen(id, "consent to a changed decision reopens it")
-		}
+	if lesson.Kind == model.LessonPolicy && asFloat(lesson.Evidence["out_of_scope_harm"]) > d.HMax {
+		return model.Configuration{}, f.refuse("Activate", "out-of-scope harm is above the domain limit")
 	}
 	lessons := append(append([]string{}, current.ActiveLessonIDs...), lesson.ID)
 	cfg := f.newConfiguration(d, &current, lessons)
@@ -821,6 +937,11 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 	d.CurrentConfigurationID = cfg.ID
 	if err := f.Store.ActivateConfiguration(d, lesson, cfg); err != nil {
 		return cfg, err
+	}
+	for _, id := range changed {
+		if consent[id] {
+			_, _ = f.Reopen(id, "consent to a changed decision reopens it")
+		}
 	}
 	event := map[string]any{"lesson_id": lesson.ID, "configuration_id": cfg.ID, "activated_by": actorID}
 	if force {
@@ -861,13 +982,7 @@ func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 	cfg := f.newConfiguration(d, &current, remaining)
 	lesson.State = model.LessonClosed
 	d.CurrentConfigurationID = cfg.ID
-	if err := f.save("lesson", lesson.ID, lesson); err != nil {
-		return nil, err
-	}
-	if err := f.save("configuration", cfg.ID, cfg); err != nil {
-		return nil, err
-	}
-	if err := f.save("domain", d.ID, d); err != nil {
+	if err := f.Store.ActivateConfiguration(d, lesson, cfg); err != nil {
 		return nil, err
 	}
 	var flaggedProps, flaggedActs, used []string
@@ -938,13 +1053,7 @@ func (f *Factory) PauseLesson(lessonID, actorID string) (map[string]any, error) 
 	cfg := f.newConfiguration(d, &current, remaining)
 	d.CurrentConfigurationID = cfg.ID
 	lesson.Learned = false
-	if err := f.save("lesson", lesson.ID, lesson); err != nil {
-		return nil, err
-	}
-	if err := f.save("configuration", cfg.ID, cfg); err != nil {
-		return nil, err
-	}
-	if err := f.save("domain", d.ID, d); err != nil {
+	if err := f.Store.ActivateConfiguration(d, lesson, cfg); err != nil {
 		return nil, err
 	}
 	return map[string]any{"configuration_id": cfg.ID}, nil

@@ -5,6 +5,12 @@ import (
 	"strings"
 )
 
+// ExtractJSONObject pulls the first JSON object from model text, including
+// fenced blocks and surrounding prose.
+func ExtractJSONObject(text string) map[string]any {
+	return parseJSONObject(text)
+}
+
 func parseJSONObject(text string) map[string]any {
 	text = strings.TrimSpace(text)
 	if text == "" {

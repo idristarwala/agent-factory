@@ -132,7 +132,8 @@ Production: `DATABASE_URL=postgres://...`
 | Isolation | WAL, `MaxOpenConns(1)`, process mutex around `Store.Tx`, `_txlock=immediate`, busy retry up to 12 times | `SERIALIZABLE` transactions, serialization retry up to 8 times, `MaxOpenConns(16)` |
 | Work claim | `LIMIT 1` under the SQLite write lock | `FOR UPDATE SKIP LOCKED LIMIT 1` |
 | Lease | Default 30s (`AGENT_FACTORY_LEASE_SECONDS`). Heartbeat every lease/3, default 10s (`AGENT_FACTORY_HEARTBEAT`). Expired leases return to `ready`. | Same lease and heartbeat settings |
-| Schema | Idempotent `CREATE TABLE/INDEX IF NOT EXISTS`, stamps `schema_version` `7`, records migrations 4–7 | Same statements with dialect SQL (`BIGSERIAL`, `jsonb`) |
+| Schema | Idempotent `CREATE TABLE/INDEX IF NOT EXISTS`, stamps `schema_version` `8`, records migrations 4–8, normalizes stored timestamps to fixed-width UTC | Same statements with dialect SQL (`BIGSERIAL`, `jsonb`) |
+| Shutdown | `SIGINT`/`SIGTERM` stop HTTP, the scheduler, and the worker pool, then close the factory | Same |
 
 Workers renew the lease while a job runs. Recovery never resends an outside action whose outcome is unknown.
 

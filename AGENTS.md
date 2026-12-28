@@ -117,7 +117,8 @@ npm ci && npm run typecheck && npm run build
 - Explain: `GET /api/explain/{id}` reads the record.
 - `GET /api/status` and `GET /api/metrics` include token usage totals.
 - `AGENT_FACTORY_MASTER_KEY` encrypts webhook secrets and the session secret at rest. Login, webhook, and synchronous LLM routes are rate-limited. `X-Forwarded-Proto` is honored only from loopback or `AGENT_FACTORY_TRUSTED_PROXIES`.
-- `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` disables the background pool. Workers renew a 30-second lease with heartbeats while a job is running. Transient model failures retry with backoff and re-enqueue; after the domain attempt limit the case waits for a person. Reopened cases are enqueued again.
+- `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` disables the background pool. Workers renew a 30-second lease with heartbeats while a job is running. A failed `RenewLease` cancels the job context. Transient model failures retry with backoff capped at `min(attempts, 6)` and a terminal dead-letter after repeated failures; after the domain attempt limit the case waits for a person. Reopened cases are enqueued again. `serve` shuts down on `SIGINT`/`SIGTERM`.
+- Stored timestamps use fixed-width UTC `2006-01-02T15:04:05.000000000Z`. Schema version is `8`.
 
 Lesson states in code: `captured`, `understood`, `under_assessment`, `on_trial`, `held`, `active`, `paused`, `closed`. Withdrawal sets `closed`.
 

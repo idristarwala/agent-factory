@@ -1,14 +1,20 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
+	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/api"
 	"github.com/idristarwala/agent-factory/internal/engine"
@@ -221,14 +227,15 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	defer f.Close()
 	specs, err := target.LoadFromEnv(targetsConfig, httpTargets)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
+		_ = f.Close()
 		return 1
 	}
 	if err := target.Register(specs, f.RegisterTarget); err != nil {
 		fmt.Fprintln(stderr, err)
+		_ = f.Close()
 		return 1
 	}
 	if names := f.ListTargetNames(); len(names) > 0 {
@@ -237,22 +244,31 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 	ui, err := webui.FS()
 	if err != nil || !webui.Ready() {
 		fmt.Fprintln(stderr, "embedded UI is missing; run make web before building a release binary")
+		_ = f.Close()
 		return 1
 	}
 	n := workerCount(noWorkers)
+	var pool *worker.Pool
 	if n > 0 {
-		pool := worker.New(f, n)
+		pool = worker.New(f, n)
 		pool.Start(nilContext())
-		defer pool.Stop()
 	}
+	var schedWG interface{ Wait() }
+	stopSched := make(chan struct{})
 	if strings.TrimSpace(os.Getenv("AGENT_FACTORY_SCHEDULER")) != "0" {
-		stop := make(chan struct{})
-		f.StartScheduler(stop)
-		defer close(stop)
+		schedWG = f.StartScheduler(stopSched)
 	}
 	token, issued, err := f.BootstrapAuth()
 	if err != nil {
 		fmt.Fprintln(stderr, err)
+		close(stopSched)
+		if schedWG != nil {
+			schedWG.Wait()
+		}
+		if pool != nil {
+			pool.Stop()
+		}
+		_ = f.Close()
 		return 1
 	}
 	fmt.Fprintf(stderr, "agent-factory serving on http://%s\n", addr)
@@ -262,11 +278,44 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 	} else if token != "" {
 		fmt.Fprintln(stderr, "using AGENT_FACTORY_BOOTSTRAP_TOKEN for the owner API credential")
 	}
-	if err := api.New(f, ui).Listen(addr); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+	srv := api.New(f, ui).HTTPServer(addr)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.ListenAndServe()
+	}()
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	select {
+	case err := <-errCh:
+		if err != nil && err != http.ErrServerClosed {
+			slog.Error("http serve failed", "err", err)
+			fmt.Fprintln(stderr, err)
+			shutdownRuntime(srv, stopSched, schedWG, pool, f)
+			return 1
+		}
+	case sig := <-sigCh:
+		slog.Info("shutting down", "signal", sig.String())
 	}
+	shutdownRuntime(srv, stopSched, schedWG, pool, f)
 	return 0
+}
+
+func shutdownRuntime(srv *http.Server, stopSched chan struct{}, schedWG interface{ Wait() }, pool *worker.Pool, f *engine.Factory) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		slog.Error("http shutdown failed", "err", err)
+	}
+	close(stopSched)
+	if schedWG != nil {
+		schedWG.Wait()
+	}
+	if pool != nil {
+		pool.Stop()
+	}
+	if err := f.Close(); err != nil {
+		slog.Error("factory close failed", "err", err)
+	}
 }
 
 func runStatus(stdout, stderr io.Writer) int {

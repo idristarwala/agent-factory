@@ -152,6 +152,14 @@ func (f *Factory) BulkDecide(actorID, previewID, previewHash, verdict, comment, 
 	if preview.Used {
 		return nil, f.refuse("bulk", "this preview was already used")
 	}
+	if err := f.Store.Tx(func(tx *sql.Tx) error {
+		return f.Store.MarkBulkPreviewUsedTx(tx, previewID)
+	}); err != nil {
+		if strings.Contains(err.Error(), "already used") {
+			return nil, f.refuse("bulk", "this preview was already used")
+		}
+		return nil, err
+	}
 	results := make([]map[string]any, 0, len(items))
 	commentText := first(comment, reason)
 	for _, item := range items {
@@ -165,11 +173,6 @@ func (f *Factory) BulkDecide(actorID, previewID, previewHash, verdict, comment, 
 			row["decision"] = dec
 		}
 		results = append(results, row)
-	}
-	if err := f.Store.Tx(func(tx *sql.Tx) error {
-		return f.Store.MarkBulkPreviewUsedTx(tx, previewID)
-	}); err != nil && !strings.Contains(err.Error(), "already used") {
-		return nil, err
 	}
 	out := map[string]any{"preview_id": previewID, "verdict": verdict, "reason": commentText, "results": results}
 	_, _ = f.Store.Remember(idemKey, out)

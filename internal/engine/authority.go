@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -71,7 +72,7 @@ func (f *Factory) assertPermission(perm model.StandingPermission, d model.Domain
 	if perm.MaxAmount > 0 && amount > perm.MaxAmount {
 		return fmt.Errorf("standing permission does not cover this amount")
 	}
-	if f.Clock.NowISO() > perm.EndsAt {
+	if perm.EndsAt != "" && clock.After(f.Clock.NowISO(), perm.EndsAt) {
 		return fmt.Errorf("standing permission expired")
 	}
 	if c.ConfigurationID != "" {
@@ -178,12 +179,25 @@ func (f *Factory) ExtendFreedom(permissionID, actorID string) (model.StandingPer
 	if !hasAuthority(person, d, "decide") {
 		return perm, f.refuse("standing", "only a person can extend freedom")
 	}
+	if perm.Withdrawn {
+		return perm, f.refuse("standing", "a withdrawn standing permission cannot be extended")
+	}
 	cases, _ := f.Store.All("case")
 	n := 0
 	for _, raw := range cases {
-		if raw["domain_id"] == d.ID && raw["review_route"] == "random" {
-			n++
+		c, err := decode[model.Case](raw)
+		if err != nil || c.DomainID != d.ID || c.ReviewRoute != "random" || c.DecisionID == "" {
+			continue
 		}
+		decRaw, _ := f.Store.Get("decision", c.DecisionID)
+		if decRaw == nil {
+			continue
+		}
+		dec, err := decode[model.Decision](decRaw)
+		if err != nil || dec.Verdict != "accept" || dec.Reopened {
+			continue
+		}
+		n++
 	}
 	if n < 30 {
 		return perm, f.refuse("standing", "freedom is earned from random review, not from acceptance alone")

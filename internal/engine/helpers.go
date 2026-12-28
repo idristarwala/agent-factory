@@ -92,10 +92,13 @@ func (f *Factory) applyLessons(caseID string, cfg model.Configuration, facts []m
 	var applied []string
 	live := f.liveWorker()
 	abstain := fmt.Sprint(answer) == "cannot_answer" && incompleteEvidence(facts)
+	applicable := []model.Lesson{}
 	for _, lesson := range f.candidateLessons(cfg, caseID) {
-		if !f.lessonApplies(lesson, caseID, facts) {
-			continue
+		if f.lessonApplies(lesson, caseID, facts) {
+			applicable = append(applicable, lesson)
 		}
+	}
+	for _, lesson := range settleLessonOrder(applicable) {
 		applied = append(applied, lesson.ID)
 		if live {
 			// Live LLM workers keep their own answer. Lessons are prompt guidance only.

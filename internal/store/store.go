@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/redact"
 	"github.com/idristarwala/agent-factory/internal/secrets"
@@ -88,6 +89,7 @@ func (s *Store) migrate() error {
 	stmts = append(stmts, schemaV5SQL()...)
 	stmts = append(stmts, schemaV6SQL()...)
 	stmts = append(stmts, schemaV7SQL()...)
+	stmts = append(stmts, schemaV8SQL()...)
 	for _, stmt := range stmts {
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(stmt)
@@ -96,33 +98,45 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("migrate: %w\n%s", err, stmt)
 		}
 	}
+	if err := s.normalizeStoredTimestamps(); err != nil {
+		return fmt.Errorf("migrate timestamps: %w", err)
+	}
 	if err := s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "7")
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "8")
 		return err
 	}); err != nil {
 		return err
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if err := s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), 4, now)
-		return err
-	}); err != nil {
-		return err
+	now := clock.Format(time.Now().UTC())
+	for _, version := range []int{4, 5, 6, 7, 8} {
+		if err := s.retryBusy(func() error {
+			_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), version, now)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MigrateDownV8 drops Wave 3 governance state. Timestamp normalization is not reversed.
+func (s *Store) MigrateDownV8() error {
+	for _, stmt := range schemaV8DownSQL() {
+		if err := s.retryBusy(func() error {
+			_, err := s.db.Exec(stmt)
+			return err
+		}); err != nil {
+			return fmt.Errorf("migrate down: %w\n%s", err, stmt)
+		}
 	}
 	if err := s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), 5, now)
-		return err
-	}); err != nil {
-		return err
-	}
-	if err := s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), 6, now)
+		_, err := s.db.Exec(s.q(`DELETE FROM schema_migrations WHERE version = ?`), 8)
 		return err
 	}); err != nil {
 		return err
 	}
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), 7, now)
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "7")
 		return err
 	})
 }

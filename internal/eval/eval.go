@@ -386,7 +386,7 @@ func gate(dbDir string, start int, kind, statement string) (string, error) {
 		_, _ = f.HoldLesson(lesson.ID, "scope too wide")
 		return "held", nil
 	}
-	if (evidence["verdict"] == "supports" || evidence["verdict"] == "passed") && asFloat(evidence["harm"]) <= 0.08 {
+	if (evidence["verdict"] == "supports" || evidence["verdict"] == "passed" || evidence["verdict"] == "passed_no_regressions") && asFloat(evidence["harm"]) <= 0.08 {
 		if _, err := f.PreviewActivation(lesson.ID, nil, nil, nil, nil, nil, nil); err != nil {
 			return "held", nil
 		}

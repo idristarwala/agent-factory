@@ -46,6 +46,12 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	if cost == 0 {
 		cost = 1
 	}
+	if f.specialistTeamActive(d) {
+		policy := normalizeSpecialistPolicy(d.SpecialistPolicy)
+		if policy.MaxCostUSD > cost {
+			cost = policy.MaxCostUSD
+		}
+	}
 	reservation, err := f.ReserveBudget(d.ID, cost)
 	if err != nil {
 		return model.Proposal{}, err
@@ -180,9 +186,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	}
 	if len(citations) > 0 {
 		prop.MemoryCitations = citations
-		for _, cite := range citations {
-			prop.CitedCaseIDs = append(prop.CitedCaseIDs, cite.CaseID)
-		}
+		prop.CitedCaseIDs = citedCaseIDsFromModel(parsed, citations)
 	} else {
 		prop.CitedCaseIDs = []string{}
 		prop.MemoryCitations = []model.MemoryCitation{}

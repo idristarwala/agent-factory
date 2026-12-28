@@ -3,6 +3,7 @@ package engine
 import (
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
@@ -12,7 +13,7 @@ func (f *Factory) ClaimWork(workerID string, leaseSeconds float64) (*model.WorkI
 		leaseSeconds = 30
 	}
 	token := ids.New("fence")
-	leaseUntil := f.Clock.Now().Add(time.Duration(leaseSeconds * float64(time.Second))).UTC().Format(time.RFC3339Nano)
+	leaseUntil := clock.Format(f.Clock.Now().Add(time.Duration(leaseSeconds * float64(time.Second))).UTC())
 	return f.Store.ClaimWork(workerID, token, f.Clock.NowISO(), leaseUntil)
 }
 
@@ -27,17 +28,26 @@ func (f *Factory) CompleteWork(workID, token string, result map[string]any) (boo
 	return ok, nil
 }
 
+const maxWorkAttempts = 8
+
 func (f *Factory) FailWork(workID, token string) error {
 	raw, _ := f.Store.Get("work", workID)
 	attempts := 1
 	if raw != nil {
 		attempts = int(asFloat(raw["attempts"]))
 	}
-	delay := 1 << attempts
+	if attempts >= maxWorkAttempts {
+		return f.Store.DeadLetterWork(workID, token)
+	}
+	shift := attempts
+	if shift > 6 {
+		shift = 6
+	}
+	delay := 1 << shift
 	if delay > 60 {
 		delay = 60
 	}
-	next := f.Clock.Now().Add(time.Duration(delay) * time.Second).UTC().Format(time.RFC3339Nano)
+	next := clock.Format(f.Clock.Now().Add(time.Duration(delay) * time.Second).UTC())
 	return f.Store.FailWork(workID, token, next)
 }
 
@@ -45,7 +55,7 @@ func (f *Factory) RenewLease(workID, token string, leaseSeconds float64) (bool, 
 	if leaseSeconds == 0 {
 		leaseSeconds = 30
 	}
-	leaseUntil := f.Clock.Now().Add(time.Duration(leaseSeconds * float64(time.Second))).UTC().Format(time.RFC3339Nano)
+	leaseUntil := clock.Format(f.Clock.Now().Add(time.Duration(leaseSeconds * float64(time.Second))).UTC())
 	return f.Store.RenewLease(workID, token, leaseUntil)
 }
 
@@ -74,9 +84,20 @@ func (f *Factory) Recover() error {
 }
 
 func (f *Factory) AdvanceCase(caseID string) (model.Case, error) {
+	return f.AdvanceCaseFenced(caseID, "", "")
+}
+
+func (f *Factory) AdvanceCaseFenced(caseID, workID, fencingToken string) (model.Case, error) {
 	c, err := f.getCase(caseID)
 	if err != nil {
 		return c, err
+	}
+	if workID != "" && fencingToken != "" {
+		if ok, err := f.Store.WorkFenceMatches(workID, fencingToken); err != nil {
+			return c, err
+		} else if !ok {
+			return c, f.refuse("Advance", "fencing token does not match")
+		}
 	}
 	d, err := f.getDomain(c.DomainID)
 	if err != nil {
@@ -105,6 +126,13 @@ func (f *Factory) AdvanceCase(caseID string) (model.Case, error) {
 		}
 		if _, err := f.Check(prop.ID, nil); err != nil {
 			return f.getCase(caseID)
+		}
+		if workID != "" && fencingToken != "" {
+			if ok, err := f.Store.WorkFenceMatches(workID, fencingToken); err != nil {
+				return c, err
+			} else if !ok {
+				return c, f.refuse("Advance", "fencing token does not match")
+			}
 		}
 		return f.getCase(caseID)
 	}

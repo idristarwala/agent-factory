@@ -165,15 +165,37 @@ func (f *Factory) attachProposalToOpenSet(c model.Case, prop model.Proposal) err
 		if existing != "" {
 			return fmt.Errorf("proposal %s already belongs to a set", prop.ID)
 		}
-		if err := f.Store.PutProposalSetMemberTx(tx, set.ID, prop.ID, c.ID, len(set.ProposalIDs)); err != nil {
+		replaced := false
+		position := len(set.ProposalIDs)
+		oldID := ""
+		for i, id := range set.ProposalIDs {
+			if i < len(set.CaseIDs) && set.CaseIDs[i] == c.ID {
+				oldID = id
+				position = i
+				replaced = true
+				break
+			}
+		}
+		if replaced {
+			if err := f.Store.ReplaceProposalSetMemberTx(tx, set.ID, oldID, prop.ID, c.ID, position); err != nil {
+				return err
+			}
+			set.ProposalIDs[position] = prop.ID
+		} else if err := f.Store.PutProposalSetMemberTx(tx, set.ID, prop.ID, c.ID, position); err != nil {
 			return err
+		} else {
+			set.ProposalIDs = append(set.ProposalIDs, prop.ID)
+			set.CaseIDs = append(set.CaseIDs, c.ID)
 		}
 		prop.ProposalSetID = set.ID
 		if err := f.Store.PutTx(tx, "proposal", prop.ID, prop); err != nil {
 			return err
 		}
 		c.ProposalSetID = set.ID
-		return f.Store.PutTx(tx, "case", c.ID, c)
+		if err := f.Store.PutTx(tx, "case", c.ID, c); err != nil {
+			return err
+		}
+		return f.Store.PutTx(tx, "proposal_set", set.ID, set)
 	})
 }
 
@@ -228,13 +250,22 @@ func (f *Factory) DecideProposalSet(setID, actorID, verdict, comment string, exp
 				}
 				return held, f.refuse("set", "the set was held because a member conflicts with a pin: "+err.Error())
 			}
-			for _, check := range item.prop.CheckResults {
-				if check.Finding == model.CheckFailed {
-					held, holdErr := f.holdProposalSet(*set, actorID, "exact check failed on "+item.prop.ID)
+			checks := item.prop.CheckResults
+			if len(checks) == 0 {
+				found, _ := f.Store.Find("check", "proposal_id", item.prop.ID)
+				for _, raw := range found {
+					if decoded, err := decode[model.CheckResult](raw); err == nil {
+						checks = append(checks, decoded)
+					}
+				}
+			}
+			for _, check := range checks {
+				if check.Finding != model.CheckPassed {
+					held, holdErr := f.holdProposalSet(*set, actorID, "exact check did not pass on "+item.prop.ID)
 					if holdErr != nil {
 						return model.ProposalSet{}, holdErr
 					}
-					return held, f.refuse("set", "the set was held because an exact check failed")
+					return held, f.refuse("set", "the set was held because an exact check did not pass")
 				}
 			}
 		}
@@ -282,6 +313,11 @@ func (f *Factory) DecideProposalSet(setID, actorID, verdict, comment string, exp
 		return model.ProposalSet{}, err
 	}
 	f.event("proposal_set_decided", map[string]any{"set_id": set.ID, "verdict": verdict, "actor_id": actorID, "proposal_ids": set.ProposalIDs})
+	if verdict == "accept" {
+		for _, item := range prepared {
+			_ = f.spawnDownstream(item.c, item.d, item.prop, item.dec, "approved")
+		}
+	}
 	return *updated, nil
 }
 

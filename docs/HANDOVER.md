@@ -72,6 +72,7 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - Linked domains spawn at most one downstream case per pipeline edge and expose `GET /api/cases/{id}/lineage`.
 - Versioned add-ons package declarative checks and safe HTTP tools. Install, review, pin, and remove them without changing the core engine.
 - Domain packs may `extends` a local folder or a pinned `git+https://` base. `agent-factory domain resolve` prints the merged pack and provenance.
+- Schema version 8 normalizes stored timestamps to fixed-width UTC. `serve` handles SIGINT/SIGTERM with HTTP shutdown, scheduler wait, worker-pool stop, and factory close.
 
 ## Known limits
 

@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
-	"math/rand"
+	mathrand "math/rand"
 	"sort"
 	"strings"
 	"sync"
@@ -24,26 +27,25 @@ import (
 )
 
 type Factory struct {
-	Store            *store.Store
-	Provider         providers.Provider
-	Roles            providers.RoleSet
-	Clock            clock.Clock
-	RNG              *rand.Rand
-	Sources          map[string]source.Source
-	Targets          map[string]target.Target
-	People           map[string]model.Person
-	Domains          map[string]LoadedDomain
-	Checker          map[string]map[string]int
-	Reviews          []map[string]any
-	Families         map[string]string
-	FinalIDs         map[string]bool
-	AssessUse        map[string]int
-	mcpMu            sync.Mutex
-	mcpSess          map[string]*mcpSession
-	SaveHook         func(kind, id string) error
-	mu               sync.RWMutex
-	specialistDryRun bool
-	EgressAllowlist  []string
+	Store           *store.Store
+	Provider        providers.Provider
+	Roles           providers.RoleSet
+	Clock           clock.Clock
+	RNG             *mathrand.Rand
+	Sources         map[string]source.Source
+	Targets         map[string]target.Target
+	People          map[string]model.Person
+	Domains         map[string]LoadedDomain
+	Checker         map[string]map[string]int
+	Reviews         []map[string]any
+	Families        map[string]string
+	FinalIDs        map[string]bool
+	AssessUse       map[string]int
+	mcpMu           sync.Mutex
+	mcpSess         map[string]*mcpSession
+	SaveHook        func(kind, id string) error
+	mu              sync.RWMutex
+	EgressAllowlist []string
 }
 
 // EgressPolicy is the SSRF policy for add-on HTTP, MCP HTTP, and image snapshots.
@@ -61,12 +63,13 @@ type mcpSession struct {
 }
 
 type registeredTool struct {
-	Server      string
-	Name        string
-	Description string
-	InputSchema map[string]any
-	ReadOnly    bool
-	Client      *mcp.Client
+	Server       string
+	Name         string
+	OriginalName string
+	Description  string
+	InputSchema  map[string]any
+	ReadOnly     bool
+	Client       *mcp.Client
 }
 
 type LoadedDomain struct {
@@ -154,13 +157,14 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		clk = clock.Real{}
 	}
 	f := &Factory{
-		Store: st, Provider: provider, Roles: providers.BindRoles(provider), Clock: clk, RNG: rand.New(rand.NewSource(0)),
+		Store: st, Provider: provider, Roles: providers.BindRoles(provider), Clock: clk, RNG: mathrand.New(mathrand.NewSource(cryptoSeed())),
 		Sources: map[string]source.Source{}, Targets: map[string]target.Target{},
 		People: map[string]model.Person{}, Domains: map[string]LoadedDomain{},
 		Checker: map[string]map[string]int{}, Families: map[string]string{},
 		FinalIDs: map[string]bool{}, AssessUse: map[string]int{},
 		mcpSess: map[string]*mcpSession{},
 	}
+	f.loadGovernance()
 	if err := f.Recover(); err != nil {
 		_ = st.Close()
 		return nil, err
@@ -168,7 +172,52 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 	return f, nil
 }
 
+func cryptoSeed() int64 {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return 1
+	}
+	seed := int64(binary.LittleEndian.Uint64(buf[:]))
+	if seed == 0 {
+		return 1
+	}
+	return seed
+}
+
+func (f *Factory) loadGovernance() {
+	if raw, err := f.Store.GetGovernance("families"); err == nil && raw != "" {
+		_ = json.Unmarshal([]byte(raw), &f.Families)
+	}
+	if raw, err := f.Store.GetGovernance("final_ids"); err == nil && raw != "" {
+		_ = json.Unmarshal([]byte(raw), &f.FinalIDs)
+	}
+	if raw, err := f.Store.GetGovernance("assess_use"); err == nil && raw != "" {
+		_ = json.Unmarshal([]byte(raw), &f.AssessUse)
+	}
+	if f.Families == nil {
+		f.Families = map[string]string{}
+	}
+	if f.FinalIDs == nil {
+		f.FinalIDs = map[string]bool{}
+	}
+	if f.AssessUse == nil {
+		f.AssessUse = map[string]int{}
+	}
+}
+
+func (f *Factory) persistGovernance() {
+	f.mu.RLock()
+	families, _ := json.Marshal(f.Families)
+	finals, _ := json.Marshal(f.FinalIDs)
+	assess, _ := json.Marshal(f.AssessUse)
+	f.mu.RUnlock()
+	_ = f.Store.PutGovernance("families", string(families))
+	_ = f.Store.PutGovernance("final_ids", string(finals))
+	_ = f.Store.PutGovernance("assess_use", string(assess))
+}
+
 func (f *Factory) Close() error {
+	f.persistGovernance()
 	f.closeMCP()
 	return f.Store.Close()
 }

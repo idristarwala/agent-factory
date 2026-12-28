@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -283,6 +285,9 @@ func TestWebhookAndScheduleIdempotency(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = sched
+	if frozen, ok := f.Clock.(*clock.Frozen); ok {
+		frozen.Advance(time.Minute)
+	}
 	first, err := f.FireDueSchedules()
 	if err != nil {
 		t.Fatal(err)

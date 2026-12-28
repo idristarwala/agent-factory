@@ -129,12 +129,15 @@ func rewriteV1(next http.Handler) http.Handler {
 }
 
 func (s *Server) Listen(addr string) error {
-	srv := &http.Server{
+	return s.HTTPServer(addr).ListenAndServe()
+}
+
+func (s *Server) HTTPServer(addr string) *http.Server {
+	return &http.Server{
 		Addr: addr, Handler: s.Handler(),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 5 * time.Minute, IdleTimeout: 60 * time.Second,
 	}
-	return srv.ListenAndServe()
 }
 
 func limit(next http.Handler) http.Handler {

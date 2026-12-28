@@ -2,15 +2,29 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/canonical"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
+
+type specialistCall struct {
+	DryRun bool
+	Ctx    context.Context
+}
+
+func (c specialistCall) context() context.Context {
+	if c.Ctx != nil {
+		return c.Ctx
+	}
+	return context.Background()
+}
 
 const (
 	defaultMaxSpecialists        = 4
@@ -75,6 +89,7 @@ type specialistBudget struct {
 	exhausted bool
 	reason    string
 	capped    bool
+	usage     providers.Usage
 }
 
 func (b *specialistBudget) hitWall() bool {
@@ -112,11 +127,23 @@ func (b *specialistBudget) canSpawn() bool {
 }
 
 func (b *specialistBudget) add(tokens int, cost float64) {
+	b.addUsage(providers.Usage{TotalTokens: tokens}, cost)
+}
+
+func (b *specialistBudget) addUsage(usage providers.Usage, cost float64) {
+	tokens := usage.TotalTokens
+	if tokens == 0 {
+		tokens = usage.PromptTokens + usage.CompletionTokens
+	}
 	if tokens <= 0 {
 		tokens = 1
 	}
 	b.tokens += tokens
 	b.cost += cost
+	b.usage.PromptTokens += usage.PromptTokens
+	b.usage.CompletionTokens += usage.CompletionTokens
+	b.usage.ReasoningTokens += usage.ReasoningTokens
+	b.usage.TotalTokens += tokens
 	if b.tokens > b.policy.MaxTotalTokens {
 		b.exhausted = true
 		b.reason = "max_total_tokens"
@@ -132,18 +159,29 @@ func (b *specialistBudget) add(tokens int, cost float64) {
 }
 
 func (f *Factory) proposeWithSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
+	return f.proposeWithSpecialistsCall(c, d, req, facts, lessons, specialistCall{})
+}
+
+func (f *Factory) proposeWithSpecialistsCall(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, call specialistCall) (providers.Response, error) {
 	policy := normalizeSpecialistPolicy(d.SpecialistPolicy)
+	ctx := call.context()
+	if policy.MaxWallTimeSeconds > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(policy.MaxWallTimeSeconds*float64(time.Second)))
+		defer cancel()
+	}
+	call.Ctx = ctx
 	budget := &specialistBudget{policy: policy, started: time.Now()}
 	trace := model.SpecialistTrace{
 		ID: ids.New("spc"), CaseID: c.ID, DomainID: d.ID, CreatedAt: f.Clock.NowISO(), Runs: []model.SpecialistRun{},
 	}
-	planned := f.planSpecialists(c, d, req, facts, lessons, budget)
+	planned := f.planSpecialists(c, d, req, facts, lessons, budget, call)
 	var outputs []model.SpecialistRun
 	for _, spec := range planned {
 		if !budget.canSpawn() {
 			break
 		}
-		run := f.runSpecialist(c, d, req, facts, lessons, spec, policy, budget)
+		run := f.runSpecialist(c, d, req, facts, lessons, spec, policy, budget, call)
 		trace.Runs = append(trace.Runs, run)
 		outputs = append(outputs, run)
 		budget.spawned++
@@ -166,9 +204,10 @@ func (f *Factory) proposeWithSpecialists(c model.Case, d model.Domain, req provi
 			"spawned": budget.spawned, "tokens": budget.tokens, "cost": budget.cost,
 		})
 	}
-	parsed, usage, err := f.synthesizeSpecialists(c, d, req, facts, lessons, outputs, policy, budget)
+	parsed, _, err := f.synthesizeSpecialists(c, d, req, facts, lessons, outputs, policy, budget, call)
+	usage := budget.usage
 	if err != nil {
-		if !f.specialistDryRun {
+		if !call.DryRun {
 			_ = f.saveSpecialistTrace(c, trace)
 		}
 		return providers.Response{Usage: usage}, err
@@ -180,18 +219,31 @@ func (f *Factory) proposeWithSpecialists(c model.Case, d model.Domain, req provi
 		if resp.Parsed != nil {
 			trace.SynthesizedAnswer = resp.Parsed["answer"]
 		}
-		if !f.specialistDryRun {
+		if !call.DryRun {
 			_ = f.saveSpecialistTrace(c, trace)
 		}
+		resp.Usage = addUsageToProvider(usage, resp.Usage)
 		return resp, singleErr
 	}
 	trace.SynthesizedAnswer = parsed["answer"]
-	if !f.specialistDryRun {
+	if !call.DryRun {
 		if err := f.saveSpecialistTrace(c, trace); err != nil {
 			return providers.Response{}, err
 		}
 	}
-	return providers.Response{Text: fmt.Sprint(parsed), Parsed: parsed, Usage: usage}, nil
+	text, _ := canonical.JSON(parsed)
+	return providers.Response{Text: string(text), Parsed: parsed, Usage: usage}, nil
+}
+
+func addUsageToProvider(a providers.Usage, b providers.Usage) providers.Usage {
+	total := a.TotalTokens + b.TotalTokens
+	if total == 0 {
+		total = a.PromptTokens + a.CompletionTokens + b.PromptTokens + b.CompletionTokens
+	}
+	return providers.Usage{
+		PromptTokens: a.PromptTokens + b.PromptTokens, CompletionTokens: a.CompletionTokens + b.CompletionTokens,
+		ReasoningTokens: a.ReasoningTokens + b.ReasoningTokens, TotalTokens: total,
+	}
 }
 
 func (f *Factory) saveSpecialistTrace(c model.Case, trace model.SpecialistTrace) error {
@@ -208,20 +260,16 @@ func (f *Factory) saveSpecialistTrace(c model.Case, trace model.SpecialistTrace)
 	return f.save("case", fresh.ID, fresh)
 }
 
-func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, budget *specialistBudget) []model.SpecialistTemplate {
+func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, budget *specialistBudget, call specialistCall) []model.SpecialistTemplate {
 	templates := append([]model.SpecialistTemplate{}, d.Specialists...)
 	worker := f.ProviderFor("worker")
 	if worker.Name() != "offline" && budget.canSpawn() {
 		planReq := req
 		planReq.Purpose = "coordinate"
 		planReq.Instructions = redact.Text(req.Instructions + "\nYou are the coordinator. Return JSON with key specialists: an array of {id, role, prompt, tools, model_tier}. Spawn only the specialists needed for this case. Do not request mutating tools.")
-		resp, err := worker.Complete(context.Background(), planReq)
+		resp, err := worker.Complete(call.context(), planReq)
 		f.recordModelCall(d.ID, "coordinator", worker, resp)
-		tokens := resp.Usage.TotalTokens
-		if tokens == 0 {
-			tokens = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
-		}
-		budget.add(tokens, usageCost(d, resp.Usage, 0))
+		budget.addUsage(resp.Usage, usageCost(d, resp.Usage, 0))
 		if err == nil && resp.Parsed != nil {
 			if extra := specialistsFromParsed(resp.Parsed); len(extra) > 0 {
 				templates = mergeSpecialists(templates, extra)
@@ -284,7 +332,7 @@ func mergeSpecialists(base, extra []model.SpecialistTemplate) []model.Specialist
 	return out
 }
 
-func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, spec model.SpecialistTemplate, policy model.SpecialistPolicy, budget *specialistBudget) model.SpecialistRun {
+func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, spec model.SpecialistTemplate, policy model.SpecialistPolicy, budget *specialistBudget, call specialistCall) model.SpecialistRun {
 	started := f.Clock.NowISO()
 	run := model.SpecialistRun{
 		ID: ids.New("spr"), Role: first(spec.Role, spec.ID), Prompt: spec.Prompt, Tools: append([]string{}, spec.Tools...),
@@ -304,7 +352,7 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		run.Turns = 1
 		run.Usage = model.TokenUsage{TotalTokens: 8, Calls: 1}
 		run.Cost = usageCost(d, providers.Usage{TotalTokens: 8}, 0)
-		budget.add(8, run.Cost)
+		budget.addUsage(providers.Usage{TotalTokens: 8}, run.Cost)
 		run.FinishedAt = f.Clock.NowISO()
 		f.event("specialist_run", map[string]any{"case_id": c.ID, "role": run.Role, "status": run.Status, "offline": true})
 		return run
@@ -330,14 +378,10 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 			break
 		}
 		turns++
-		resp, err := worker.Complete(context.Background(), specialistReq)
+		resp, err := worker.Complete(call.context(), specialistReq)
 		f.recordModelCall(d.ID, "specialist", worker, resp)
 		usage = addProviderUsage(usage, resp.Usage)
-		tokens := resp.Usage.TotalTokens
-		if tokens == 0 {
-			tokens = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
-		}
-		budget.add(tokens, usageCost(d, resp.Usage, 0))
+		budget.addUsage(resp.Usage, usageCost(d, resp.Usage, 0))
 		if err != nil || resp.Failed {
 			run.Status = "failed"
 			run.Detail = first(resp.FailureReason, "specialist model failed")
@@ -346,7 +390,7 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		if len(resp.ToolCalls) == 0 {
 			parsed = resp.Parsed
 			if parsed == nil {
-				parsed = parseJSONFromText(resp.Text)
+				parsed = providers.ExtractJSONObject(resp.Text)
 			}
 			break
 		}
@@ -402,7 +446,7 @@ func (f *Factory) offlineSpecialistAnswer(d model.Domain, spec model.SpecialistT
 	return answer, stringSlice(reasons)
 }
 
-func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, outputs []model.SpecialistRun, policy model.SpecialistPolicy, budget *specialistBudget) (map[string]any, providers.Usage, error) {
+func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, outputs []model.SpecialistRun, policy model.SpecialistPolicy, budget *specialistBudget, call specialistCall) (map[string]any, providers.Usage, error) {
 	usable := []model.SpecialistRun{}
 	for _, run := range outputs {
 		if run.Answer != nil && run.Status == "completed" {
@@ -413,26 +457,24 @@ func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req provid
 		return nil, providers.Usage{}, nil
 	}
 	cited := []any{}
-	for _, fact := range facts {
-		if fact.Sensitivity != model.SensitivitySecret {
-			cited = append(cited, fact.ID)
-		}
-	}
 	if policy.Synthesize == "majority" || f.ProviderFor("worker").Name() == "offline" {
 		answer := majorityAnswer(usable)
 		if policy.Synthesize == "coordinator" && f.ProviderFor("worker").Name() == "offline" {
 			if domainHasFields(d) {
 				values, fields, reasons := applyOfflineFieldRules(d, facts, lessons, c.Input)
+				budget.addUsage(providers.Usage{TotalTokens: 4}, 0)
 				return map[string]any{"answer": values, "fields": fieldAnswerDocs(fields), "reasons": reasons, "doubt": 0.2, "cited_evidence": cited}, providers.Usage{TotalTokens: 4}, nil
 			}
 			if answer == nil {
 				offline, reasons := applyOfflineRules(d.OfflineRules, facts, lessons, d.AllowedAnswers)
 				answer = offline
+				budget.addUsage(providers.Usage{TotalTokens: 4}, 0)
 				return map[string]any{"answer": answer, "reasons": reasons, "doubt": 0.2, "cited_evidence": cited}, providers.Usage{TotalTokens: 4}, nil
 			}
 		}
 		reasons := []any{"specialist synthesis"}
 		parsed := map[string]any{"answer": answer, "reasons": reasons, "doubt": 0.2, "cited_evidence": cited}
+		budget.addUsage(providers.Usage{TotalTokens: 4}, 0)
 		if domainHasFields(d) {
 			if m, ok := asStructuredMap(answer); ok {
 				parsed["answer"] = m
@@ -456,22 +498,18 @@ func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req provid
 	}
 	synthReq.Instructions = redact.Text(req.Instructions + "\nSynthesize the specialist outputs into one final proposal. Specialist outputs: " + fmt.Sprint(docs))
 	worker := f.ProviderFor("worker")
-	resp, err := worker.Complete(context.Background(), synthReq)
+	resp, err := worker.Complete(call.context(), synthReq)
 	f.recordModelCall(d.ID, "synthesizer", worker, resp)
-	tokens := resp.Usage.TotalTokens
-	if tokens == 0 {
-		tokens = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
-	}
-	budget.add(tokens, usageCost(d, resp.Usage, 0))
+	budget.addUsage(resp.Usage, usageCost(d, resp.Usage, 0))
 	if err != nil {
 		return nil, resp.Usage, err
+	}
+	if resp.Parsed == nil {
+		resp.Parsed = providers.ExtractJSONObject(resp.Text)
 	}
 	if resp.Failed || resp.Parsed == nil || resp.Parsed["answer"] == nil {
 		answer := majorityAnswer(usable)
 		return map[string]any{"answer": answer, "reasons": []any{"specialist majority fallback"}, "doubt": 0.3, "cited_evidence": cited}, resp.Usage, nil
-	}
-	if resp.Parsed["cited_evidence"] == nil {
-		resp.Parsed["cited_evidence"] = cited
 	}
 	if resp.Parsed["reasons"] == nil {
 		resp.Parsed["reasons"] = []any{"specialist synthesis"}
@@ -549,8 +587,6 @@ func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []strin
 		return model.BaselineGate{}, err
 	}
 	policy := normalizeSpecialistPolicy(d.SpecialistPolicy)
-	f.specialistDryRun = true
-	defer func() { f.specialistDryRun = false }()
 	cases, _ := f.Store.All("case")
 	var reports []map[string]any
 	var singleScores, teamScores []float64
@@ -563,7 +599,7 @@ func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []strin
 		if len(wanted) > 0 && !wanted[c.ID] {
 			continue
 		}
-		truth, ok := f.groundTruth(c, AssessOptions{IncludeProposed: true})
+		truth, ok := f.groundTruth(c, AssessOptions{IncludeProposed: false})
 		if !ok {
 			continue
 		}
@@ -585,7 +621,7 @@ func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []strin
 		teamDomain := d
 		teamDomain.TeamMode = model.TeamSpecialists
 		start = time.Now()
-		teamResp, err := f.proposeWithSpecialists(c, teamDomain, req, facts, lessons)
+		teamResp, err := f.proposeWithSpecialistsCall(c, teamDomain, req, facts, lessons, specialistCall{DryRun: true})
 		teamLat += float64(time.Since(start).Milliseconds())
 		if err != nil || teamResp.Parsed == nil {
 			continue
@@ -596,10 +632,10 @@ func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []strin
 		ts := scoreAgainstTruth(d, teamAnswer, truth)
 		singleScores = append(singleScores, ss)
 		teamScores = append(teamScores, ts)
-		reports = append(reports, map[string]any{
+		reports = append(reports, canonicalReport(map[string]any{
 			"case_id": c.ID, "truth": truth, "single_answer": singleAnswer, "specialist_answer": teamAnswer,
 			"single_score": ss, "specialist_score": ts,
-		})
+		}))
 	}
 	gate := model.BaselineGate{
 		DomainID: domainID, CaseCount: len(reports), Cases: reports, EvaluatedAt: f.Clock.NowISO(),
@@ -682,6 +718,18 @@ func (f *Factory) DisableSpecialists(domainID, actorID string) (model.Domain, er
 	}
 	f.event("team_mode", map[string]any{"domain_id": domainID, "team_mode": d.TeamMode, "actor_id": actorID})
 	return d, nil
+}
+
+func canonicalReport(row map[string]any) map[string]any {
+	raw, err := canonical.JSON(row)
+	if err != nil {
+		return row
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return row
+	}
+	return out
 }
 
 func mean(values []float64) float64 {

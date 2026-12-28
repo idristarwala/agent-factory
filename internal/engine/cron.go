@@ -8,15 +8,25 @@ import (
 )
 
 func nextScheduleTime(cronExpr string, intervalSec int, from time.Time) (time.Time, error) {
-	from = from.UTC().Truncate(time.Minute).Add(time.Minute)
+	from = from.UTC()
 	if intervalSec > 0 {
-		return from.Add(time.Duration(intervalSec)*time.Second - time.Minute).UTC(), nil
+		unix := from.Unix()
+		slot := (unix/int64(intervalSec) + 1) * int64(intervalSec)
+		next := time.Unix(slot, 0).UTC()
+		if !next.After(from) {
+			next = next.Add(time.Duration(intervalSec) * time.Second)
+		}
+		return next, nil
 	}
 	if strings.TrimSpace(cronExpr) == "" {
 		return time.Time{}, fmt.Errorf("schedule needs cron or interval_seconds")
 	}
+	if err := validateCron(cronExpr); err != nil {
+		return time.Time{}, err
+	}
+	start := from.Truncate(time.Minute).Add(time.Minute)
 	for i := 0; i < 366*24*60; i++ {
-		candidate := from.Add(time.Duration(i) * time.Minute)
+		candidate := start.Add(time.Duration(i) * time.Minute)
 		ok, err := cronMatches(cronExpr, candidate)
 		if err != nil {
 			return time.Time{}, err
@@ -28,30 +38,129 @@ func nextScheduleTime(cronExpr string, intervalSec int, from time.Time) (time.Ti
 	return time.Time{}, fmt.Errorf("cron %q has no fire time in the next year", cronExpr)
 }
 
+func validateCron(expr string) error {
+	fields := strings.Fields(expr)
+	if len(fields) != 5 {
+		return fmt.Errorf("cron must have 5 fields")
+	}
+	bounds := [][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 7}}
+	for i, field := range fields {
+		if err := validateCronField(field, bounds[i][0], bounds[i][1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateCronField(field string, min, max int) error {
+	if field == "*" {
+		return nil
+	}
+	for _, part := range strings.Split(field, ",") {
+		part = strings.TrimSpace(part)
+		base := part
+		if left, right, ok := strings.Cut(part, "/"); ok {
+			base = left
+			n, err := strconv.Atoi(right)
+			if err != nil || n <= 0 {
+				return fmt.Errorf("invalid cron step %q", part)
+			}
+		}
+		if base == "*" {
+			continue
+		}
+		start, end := min, max
+		if a, b, ok := strings.Cut(base, "-"); ok {
+			var err error
+			start, err = strconv.Atoi(a)
+			if err != nil {
+				return fmt.Errorf("invalid cron range %q", part)
+			}
+			end, err = strconv.Atoi(b)
+			if err != nil {
+				return fmt.Errorf("invalid cron range %q", part)
+			}
+		} else {
+			n, err := strconv.Atoi(base)
+			if err != nil {
+				return fmt.Errorf("invalid cron value %q", part)
+			}
+			start, end = n, n
+		}
+		if start < min || end > max || start > end {
+			return fmt.Errorf("cron value %q out of bounds %d-%d", part, min, max)
+		}
+	}
+	return nil
+}
+
 func cronMatches(expr string, t time.Time) (bool, error) {
 	fields := strings.Fields(expr)
 	if len(fields) != 5 {
 		return false, fmt.Errorf("cron must have 5 fields")
 	}
-	checks := []struct {
-		field string
-		value int
-		min   int
-		max   int
-	}{
-		{fields[0], t.Minute(), 0, 59},
-		{fields[1], t.Hour(), 0, 23},
-		{fields[2], t.Day(), 1, 31},
-		{fields[3], int(t.Month()), 1, 12},
-		{fields[4], int(t.Weekday()), 0, 6},
+	minuteOK, err := cronFieldMatches(fields[0], t.Minute(), 0, 59)
+	if err != nil || !minuteOK {
+		return minuteOK, err
 	}
-	for _, check := range checks {
-		ok, err := cronFieldMatches(check.field, check.value, check.min, check.max)
-		if err != nil || !ok {
-			return ok, err
+	hourOK, err := cronFieldMatches(fields[1], t.Hour(), 0, 23)
+	if err != nil || !hourOK {
+		return hourOK, err
+	}
+	monthOK, err := cronFieldMatches(fields[3], int(t.Month()), 1, 12)
+	if err != nil || !monthOK {
+		return monthOK, err
+	}
+	domStar := fields[2] == "*"
+	dowStar := fields[4] == "*"
+	domOK, err := cronFieldMatches(fields[2], t.Day(), 1, 31)
+	if err != nil {
+		return false, err
+	}
+	dow := int(t.Weekday())
+	dowOK, err := cronFieldMatches(normalizeDOW(fields[4]), dow, 0, 6)
+	if err != nil {
+		return false, err
+	}
+	switch {
+	case domStar && dowStar:
+		return true, nil
+	case !domStar && !dowStar:
+		return domOK || dowOK, nil
+	case !domStar:
+		return domOK, nil
+	default:
+		return dowOK, nil
+	}
+}
+
+func normalizeDOW(field string) string {
+	if field == "*" {
+		return field
+	}
+	parts := strings.Split(field, ",")
+	for i, part := range parts {
+		part = strings.TrimSpace(part)
+		step := ""
+		base := part
+		if left, right, ok := strings.Cut(part, "/"); ok {
+			base = left
+			step = "/" + right
 		}
+		if a, b, ok := strings.Cut(base, "-"); ok {
+			parts[i] = rewriteDOW(a) + "-" + rewriteDOW(b) + step
+			continue
+		}
+		parts[i] = rewriteDOW(base) + step
 	}
-	return true, nil
+	return strings.Join(parts, ",")
+}
+
+func rewriteDOW(v string) string {
+	if v == "7" {
+		return "0"
+	}
+	return v
 }
 
 func cronFieldMatches(field string, value, min, max int) (bool, error) {

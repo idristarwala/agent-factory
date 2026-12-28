@@ -163,16 +163,34 @@ func (f *Factory) domainTools(d model.Domain) ([]registeredTool, error) {
 	}
 	httpTools := f.pinnedHTTPTools(d)
 	if len(d.MCP) == 0 && len(f.loadedDomain(d.ID).MCP) == 0 {
-		return httpTools, nil
+		return namespaceCollidingTools(httpTools), nil
 	}
 	sess, err := f.ensureMCP(d)
 	if err != nil {
 		return nil, err
 	}
 	if sess == nil {
-		return httpTools, nil
+		return namespaceCollidingTools(httpTools), nil
 	}
-	return append(append([]registeredTool{}, sess.tools...), httpTools...), nil
+	return namespaceCollidingTools(append(append([]registeredTool{}, sess.tools...), httpTools...)), nil
+}
+
+func namespaceCollidingTools(tools []registeredTool) []registeredTool {
+	counts := map[string]int{}
+	for _, tool := range tools {
+		counts[tool.Name]++
+	}
+	out := make([]registeredTool, len(tools))
+	for i, tool := range tools {
+		if tool.OriginalName == "" {
+			tool.OriginalName = tool.Name
+		}
+		if counts[tool.OriginalName] > 1 && tool.Server != "" {
+			tool.Name = tool.Server + "__" + tool.OriginalName
+		}
+		out[i] = tool
+	}
+	return out
 }
 
 func toolDefs(tools []registeredTool) []providers.ToolDef {
@@ -215,8 +233,16 @@ func (f *Factory) RunTurn(caseID, message string) (TurnResult, error) {
 		}
 		c, _ = f.getCase(caseID)
 	}
+	cost := d.UnitCosts["propose"]
+	if cost == 0 {
+		cost = 1
+	}
+	reservation, err := f.ReserveBudget(d.ID, cost)
+	if err != nil {
+		return TurnResult{}, err
+	}
 	loop, err := f.runToolLoop(c, d, message, false)
-	f.chargeTurnUsage(d, loop.Usage)
+	_ = f.settleModelCall(d, "worker", reservation, cost, toProviderUsage(loop.Usage), err != nil || loop.Failed)
 	if err != nil {
 		return TurnResult{}, err
 	}
@@ -272,18 +298,26 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 	}
 	applicable := f.applicableLessons(cfg, c.ID, facts)
 	lessons := f.activeLessonStatements(cfg, c.ID, facts)
-	snapshotDoc := map[string]any{"facts": factDocs(facts), "images": f.caseImages(c)}
+	_, memorySnippets := f.retrieveDecisionMemory(c, d, facts)
+	retryReasons := retryReasonsFrom(c)
+	snapshotDoc := map[string]any{
+		"facts": factDocs(facts), "images": f.caseImages(c), "input": c.Input,
+		"configuration_id": cfg.ID, "decision_memory": memorySnippets, "check_retry_reasons": retryReasons,
+	}
 	if redact.ContainsSecret(snapshotDoc, "") || redact.ContainsSecret(cfg.Instructions, "") {
 		return loopOutcome{}, f.refuse("Turn", "credentials must never enter model input")
 	}
 
 	messages := append([]model.ChatMessage{}, c.Messages...)
-	if len(messages) == 0 {
-		messages = append(messages, model.ChatMessage{Role: "system", Content: systemPrompt(cfg, d, lessons, snapshotDoc, proposalMode)})
+	system := model.ChatMessage{Role: "system", Content: systemPrompt(cfg, d, lessons, snapshotDoc, proposalMode)}
+	if len(messages) == 0 || messages[0].Role != "system" {
+		messages = append([]model.ChatMessage{system}, messages...)
+	} else {
+		messages[0] = system
 	}
 	if userMessage != "" {
 		messages = append(messages, model.ChatMessage{Role: "user", Content: userMessage})
-	} else if proposalMode {
+	} else if proposalMode && !hasUserMessage(messages) {
 		messages = append(messages, model.ChatMessage{Role: "user", Content: proposalUserPrompt(d, snapshotDoc, lessons)})
 	}
 
@@ -301,7 +335,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			Purpose: "turn", Instructions: redact.Text(cfg.Instructions),
 			Snapshot: asMap(redact.Value(snapshotDoc)), Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
 			AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
-			AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasonsFrom(c),
+			AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
 			Tools: toolDefs(tools), Messages: toProviderMessages(messages),
 			Images: providerImages(f.caseImages(c)),
 		}
@@ -317,6 +351,9 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 		if len(resp.ToolCalls) == 0 {
 			reply = resp.Text
 			parsed = resp.Parsed
+			if parsed == nil {
+				parsed = providers.ExtractJSONObject(resp.Text)
+			}
 			messages = append(messages, model.ChatMessage{Role: "assistant", Content: reply})
 			break
 		}
@@ -331,7 +368,24 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			})
 			if steps >= maxSteps {
 				stopped = "max_tool_steps"
-				reply = "stopped after max_tool_steps"
+				synth := providers.Request{
+					Purpose: "turn", Instructions: redact.Text(cfg.Instructions),
+					Snapshot: asMap(redact.Value(snapshotDoc)), Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
+					AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
+					AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
+					Messages: toProviderMessages(messages), Images: providerImages(f.caseImages(c)),
+				}
+				synthResp, synthErr := f.completeTurn(d, synth)
+				usage = addProviderUsage(usage, synthResp.Usage)
+				if synthErr == nil && !synthResp.Failed {
+					reply = synthResp.Text
+					parsed = synthResp.Parsed
+					if parsed == nil {
+						parsed = providers.ExtractJSONObject(synthResp.Text)
+					}
+				} else {
+					reply = "stopped after max_tool_steps"
+				}
 				messages = append(messages, model.ChatMessage{Role: "assistant", Content: reply})
 				break
 			}
@@ -409,7 +463,11 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, f.loadedDomain(d.ID)))
 	defer cancel()
-	raw, err := tool.Client.CallTool(ctx, tool.Name, args)
+	callName := tool.OriginalName
+	if callName == "" {
+		callName = tool.Name
+	}
+	raw, err := tool.Client.CallTool(ctx, callName, args)
 	trace.DurationMS = time.Since(started).Milliseconds()
 	if err != nil {
 		trace.IsError = true
@@ -431,10 +489,8 @@ func (f *Factory) guardTool(c model.Case, d model.Domain, tool registeredTool, a
 		return fmt.Errorf("tool %s is not marked read_only and cannot run while preparing an answer", tool.Name)
 	}
 	for _, lesson := range lessons {
-		if lesson.Kind == model.LessonPolicy {
-			if blocked, _ := lesson.Effect["forbid_tool"].(string); blocked != "" && blocked == tool.Name {
-				return fmt.Errorf("active policy lesson forbids tool %s", tool.Name)
-			}
+		if blocked, _ := lesson.Effect["forbid_tool"].(string); blocked != "" && (blocked == tool.Name || blocked == tool.Server+"__"+tool.Name) {
+			return fmt.Errorf("active lesson forbids tool %s", tool.Name)
 		}
 	}
 	for _, hook := range loaded.Hooks {
@@ -546,17 +602,9 @@ func (f *Factory) proposeWithTools(c model.Case, d model.Domain, req providers.R
 	}
 	parsed := loop.Parsed
 	if parsed == nil {
-		parsed = parseJSONFromText(loop.Reply)
+		parsed = providers.ExtractJSONObject(loop.Reply)
 	}
 	return providers.Response{Text: loop.Reply, Parsed: parsed, Usage: toProviderUsage(loop.Usage)}, nil
-}
-
-func parseJSONFromText(text string) map[string]any {
-	var out map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(text)), &out); err == nil {
-		return out
-	}
-	return nil
 }
 
 func systemPrompt(cfg model.Configuration, d model.Domain, lessons []string, snapshot map[string]any, proposalMode bool) string {
@@ -634,7 +682,7 @@ func parseToolArgs(raw string) map[string]any {
 
 func findTool(tools []registeredTool, name string) (registeredTool, bool) {
 	for _, tool := range tools {
-		if tool.Name == name {
+		if tool.Name == name || tool.OriginalName == name {
 			return tool, true
 		}
 	}

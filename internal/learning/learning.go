@@ -895,8 +895,13 @@ func findFactKey(v any, key string) (any, bool) {
 		if value, ok := node[key]; ok {
 			return value, true
 		}
-		for _, child := range node {
-			if value, ok := findFactKey(child, key); ok {
+		keys := make([]string, 0, len(node))
+		for childKey := range node {
+			keys = append(keys, childKey)
+		}
+		sort.Strings(keys)
+		for _, childKey := range keys {
+			if value, ok := findFactKey(node[childKey], key); ok {
 				return value, true
 			}
 		}
