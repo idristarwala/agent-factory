@@ -1,6 +1,7 @@
 package learning
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"strings"
@@ -83,6 +84,70 @@ func ScopeApplies(scope map[string]any, facts []model.Evidence) string {
 		return "applies"
 	}
 	return "does_not_apply"
+}
+
+func DomainWideFeedback(words string) bool {
+	lowered := strings.ToLower(words)
+	for _, phrase := range []string{"all of them", "every ", "in general", "always", "domain-wide", "for every case"} {
+		if strings.Contains(lowered, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func ReadingsFromModel(parsed map[string]any, words string, context map[string]any) []Reading {
+	raw, _ := parsed["readings"].([]any)
+	if len(raw) == 0 {
+		if parsed["statement"] != nil || parsed["scope"] != nil {
+			raw = []any{parsed}
+		}
+	}
+	var out []Reading
+	for _, item := range raw {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		statement, _ := m["statement"].(string)
+		if strings.TrimSpace(statement) == "" {
+			statement = ScrubPersonal(strings.TrimSpace(words))
+		}
+		scope, _ := m["scope"].(map[string]any)
+		scope = constrainScope(scope, words, context)
+		effect, _ := m["effect"].(map[string]any)
+		if effect == nil {
+			effect = map[string]any{}
+		}
+		if _, ok := effect["answer"]; !ok && context["correction"] != nil {
+			effect["answer"] = context["correction"]
+		}
+		oneTime, _ := m["one_time"].(bool)
+		out = append(out, Reading{Statement: statement, Scope: scope, Effect: effect, OneTime: oneTime})
+	}
+	return out
+}
+
+func constrainScope(scope map[string]any, words string, context map[string]any) map[string]any {
+	if scope == nil {
+		scope = map[string]any{}
+	}
+	kind, _ := scope["kind"].(string)
+	if kind == "" || kind == "all" || kind == "domain" {
+		if DomainWideFeedback(words) {
+			return map[string]any{"kind": "all"}
+		}
+		if context["field"] != nil && context["equals"] != nil {
+			return map[string]any{"kind": "field", "field": context["field"], "equals": context["equals"]}
+		}
+		if context["case_id"] != nil && fmt.Sprint(context["case_id"]) != "" {
+			return map[string]any{"kind": "case", "case_id": context["case_id"]}
+		}
+		if kind == "" {
+			return map[string]any{"kind": "unknown"}
+		}
+	}
+	return scope
 }
 
 func ReadingsFor(words string, context map[string]any) []Reading {

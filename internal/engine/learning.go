@@ -1,11 +1,13 @@
 package engine
 
 import (
+	stdctx "context"
 	"fmt"
 
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
 func (f *Factory) RecordFeedback(speaker, words string, lookingAt map[string]any, caseID, proposalID string, correction any) (model.Feedback, error) {
@@ -69,7 +71,7 @@ func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Fe
 	if context == nil {
 		context = map[string]any{}
 	}
-	readings := learning.ReadingsFor(fb.OriginalWords, context)
+	readings := f.interpretReadings(fb, context)
 	if len(readings) > 1 && context["choice"] == nil {
 		q := learning.QuestionFor(readings, fmt.Sprint(context["disagreeing_case"]))
 		_ = f.Store.Put("question", fb.ID, map[string]any{"feedback_id": fb.ID, "question": q})
@@ -102,6 +104,23 @@ func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Fe
 	lesson.OriginCaseID = fb.CaseID
 	_ = f.save("lesson", lesson.ID, lesson)
 	return f.answerFeedback(fb, model.FeedbackHeld, "lesson candidate captured; confirm the statement and scope")
+}
+
+func (f *Factory) interpretReadings(fb model.Feedback, context map[string]any) []learning.Reading {
+	steward := f.ProviderFor(providers.RoleSteward)
+	if steward != nil && steward.Name() != "offline" {
+		resp, err := steward.Complete(stdctx.Background(), providers.Request{
+			Purpose: "interpret", Instructions: fb.OriginalWords,
+			Snapshot: map[string]any{"feedback": fb.OriginalWords, "context": context},
+		})
+		f.event("model_call", map[string]any{"role": "steward", "provider": steward.Name(), "model": providers.ModelOf(steward)})
+		if err == nil && resp.Parsed != nil {
+			if readings := learning.ReadingsFromModel(resp.Parsed, fb.OriginalWords, context); len(readings) > 0 {
+				return readings
+			}
+		}
+	}
+	return learning.ReadingsFor(fb.OriginalWords, context)
 }
 
 func (f *Factory) CaptureLesson(domainID, statement, authority, origin string, scope map[string]any, kind model.LessonKind) (model.Lesson, error) {
@@ -254,6 +273,19 @@ func (f *Factory) AssessLesson(lessonID string, baseline, candidate, identicalA,
 	result["noise_harm"] = paired["noise_harm"]
 	d, _ := f.getDomain(lesson.DomainID)
 	result["configuration_id"] = d.CurrentConfigurationID
+	judge := f.ProviderFor(providers.RoleJudge)
+	if judge != nil {
+		resp, err := judge.Complete(stdctx.Background(), providers.Request{
+			Purpose: "assess", Instructions: lesson.Statement,
+			Snapshot: map[string]any{"lesson_id": lesson.ID, "baseline_cases": len(filteredBase)},
+		})
+		f.event("model_call", map[string]any{"role": "judge", "provider": judge.Name(), "model": providers.ModelOf(judge)})
+		result["judge_provider"] = judge.Name()
+		result["judge_model"] = providers.ModelOf(judge)
+		if err == nil && resp.Parsed != nil {
+			result["judge_notes"] = resp.Parsed
+		}
+	}
 	lesson.Evidence = result
 	_ = f.save("lesson", lesson.ID, lesson)
 	f.event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"]})

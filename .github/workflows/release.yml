@@ -24,13 +24,19 @@ jobs:
       - name: Build binaries
         run: |
           mkdir -p dist
+          VERSION="${GITHUB_REF_NAME#v}"
+          COMMIT="${GITHUB_SHA::7}"
+          LDFLAGS="-X main.version=${VERSION} -X main.commit=${COMMIT}"
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             os=${target%/*}
             arch=${target#*/}
             out=dist/agent-factory-${os}-${arch}
             if [ "$os" = windows ]; then out="${out}.exe"; fi
-            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -o "$out" ./cmd/agent-factory
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -ldflags "$LDFLAGS" -o "$out" ./cmd/agent-factory
           done
+          reported="$(./dist/agent-factory-linux-amd64 version)"
+          echo "$reported"
+          echo "$reported" | grep -q "agent-factory ${VERSION} (${COMMIT})"
           cp LICENSE dist/LICENSE
           (cd dist && sha256sum * > SHA256SUMS)
       - uses: softprops/action-gh-release@v2

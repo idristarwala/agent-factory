@@ -17,6 +17,7 @@ A domain is a folder. No Go code is required.
 
 ```bash
 go test ./internal/domains
+./agent-factory load-domain examples/product-grouping
 ```
 
 Invalid records fail JSON Schema validation with a field-level error.

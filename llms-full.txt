@@ -20,6 +20,12 @@ Outside outcomes include Unknown.
 PostgreSQL job claiming uses FOR UPDATE SKIP LOCKED.
 Five strict boundaries stay atomic on SQLite and PostgreSQL.
 
+## Providers
+
+OpenRouter: `AGENT_FACTORY_PROVIDER=openai-compatible`, `OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL`.
+Defaults: `max_tokens=4096`, timeout `90s`. Override with `AGENT_FACTORY_MAX_TOKENS` and `AGENT_FACTORY_HTTP_TIMEOUT`.
+Roles: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`.
+
 ## Docs
 
 - docs/ARCHITECTURE.md
