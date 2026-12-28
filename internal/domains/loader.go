@@ -119,16 +119,20 @@ type MCPServer struct {
 
 // MCPOAuth is OAuth 2.1 acquisition for a Streamable HTTP MCP server.
 type MCPOAuth struct {
-	TokenURL        string   `json:"token_url" yaml:"token_url"`
-	ClientID        string   `json:"client_id,omitempty" yaml:"client_id"`
-	ClientSecret    string   `json:"client_secret,omitempty" yaml:"client_secret"`
-	ClientIDEnv     string   `json:"client_id_env,omitempty" yaml:"client_id_env"`
-	ClientSecretEnv string   `json:"client_secret_env,omitempty" yaml:"client_secret_env"`
-	RefreshToken    string   `json:"refresh_token,omitempty" yaml:"refresh_token"`
-	RefreshTokenEnv string   `json:"refresh_token_env,omitempty" yaml:"refresh_token_env"`
-	Scopes          []string `json:"scopes,omitempty" yaml:"scopes"`
-	Audience        string   `json:"audience,omitempty" yaml:"audience"`
-	Resource        string   `json:"resource,omitempty" yaml:"resource"`
+	TokenURL            string   `json:"token_url" yaml:"token_url"`
+	AuthorizationURL    string   `json:"authorization_url,omitempty" yaml:"authorization_url"`
+	RedirectURL         string   `json:"redirect_url,omitempty" yaml:"redirect_url"`
+	ResourceMetadataURL string   `json:"resource_metadata_url,omitempty" yaml:"resource_metadata_url"`
+	GrantType           string   `json:"grant_type,omitempty" yaml:"grant_type"`
+	ClientID            string   `json:"client_id,omitempty" yaml:"client_id"`
+	ClientSecret        string   `json:"client_secret,omitempty" yaml:"client_secret"`
+	ClientIDEnv         string   `json:"client_id_env,omitempty" yaml:"client_id_env"`
+	ClientSecretEnv     string   `json:"client_secret_env,omitempty" yaml:"client_secret_env"`
+	RefreshToken        string   `json:"refresh_token,omitempty" yaml:"refresh_token"`
+	RefreshTokenEnv     string   `json:"refresh_token_env,omitempty" yaml:"refresh_token_env"`
+	Scopes              []string `json:"scopes,omitempty" yaml:"scopes"`
+	Audience            string   `json:"audience,omitempty" yaml:"audience"`
+	Resource            string   `json:"resource,omitempty" yaml:"resource"`
 }
 
 func (s MCPServer) Stdio() bool {

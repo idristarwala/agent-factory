@@ -534,14 +534,18 @@ type MCPServer struct {
 // MCPOAuth is the stored OAuth 2.1 client for a Streamable HTTP MCP server.
 // Secrets stay in environment variables named by *_env fields.
 type MCPOAuth struct {
-	TokenURL        string   `json:"token_url"`
-	ClientID        string   `json:"client_id,omitempty"`
-	ClientIDEnv     string   `json:"client_id_env,omitempty"`
-	ClientSecretEnv string   `json:"client_secret_env,omitempty"`
-	RefreshTokenEnv string   `json:"refresh_token_env,omitempty"`
-	Scopes          []string `json:"scopes,omitempty"`
-	Audience        string   `json:"audience,omitempty"`
-	Resource        string   `json:"resource,omitempty"`
+	TokenURL            string   `json:"token_url"`
+	AuthorizationURL    string   `json:"authorization_url,omitempty"`
+	RedirectURL         string   `json:"redirect_url,omitempty"`
+	ResourceMetadataURL string   `json:"resource_metadata_url,omitempty"`
+	GrantType           string   `json:"grant_type,omitempty"`
+	ClientID            string   `json:"client_id,omitempty"`
+	ClientIDEnv         string   `json:"client_id_env,omitempty"`
+	ClientSecretEnv     string   `json:"client_secret_env,omitempty"`
+	RefreshTokenEnv     string   `json:"refresh_token_env,omitempty"`
+	Scopes              []string `json:"scopes,omitempty"`
+	Audience            string   `json:"audience,omitempty"`
+	Resource            string   `json:"resource,omitempty"`
 }
 
 type Case struct {
@@ -1041,16 +1045,21 @@ type Gap struct {
 
 // DriftSample is one attributed live outcome for a lesson or standing permission.
 type DriftSample struct {
-	ID                   string  `json:"id"`
-	DomainID             string  `json:"domain_id"`
-	LessonID             string  `json:"lesson_id,omitempty"`
-	StandingPermissionID string  `json:"standing_permission_id,omitempty"`
-	CaseID               string  `json:"case_id,omitempty"`
-	ProposalID           string  `json:"proposal_id,omitempty"`
-	ActionID             string  `json:"action_id,omitempty"`
-	Kind                 string  `json:"kind"`
-	Harm                 float64 `json:"harm"`
-	CreatedAt            string  `json:"created_at"`
+	ID                   string   `json:"id"`
+	DomainID             string   `json:"domain_id"`
+	LessonID             string   `json:"lesson_id,omitempty"`
+	StandingPermissionID string   `json:"standing_permission_id,omitempty"`
+	CheckID              string   `json:"check_id,omitempty"`
+	RuleID               string   `json:"rule_id,omitempty"`
+	CaseID               string   `json:"case_id,omitempty"`
+	ProposalID           string   `json:"proposal_id,omitempty"`
+	ActionID             string   `json:"action_id,omitempty"`
+	Kind                 string   `json:"kind"`
+	Harm                 float64  `json:"harm"`
+	CoActiveLessonIDs    []string `json:"co_active_lesson_ids,omitempty"`
+	CoActiveCheckIDs     []string `json:"co_active_check_ids,omitempty"`
+	CoActiveRuleIDs      []string `json:"co_active_rule_ids,omitempty"`
+	CreatedAt            string   `json:"created_at"`
 }
 
 // DriftMetric is the rolling live harm for one lesson or standing permission.
@@ -1059,12 +1068,29 @@ type DriftMetric struct {
 	DomainID             string  `json:"domain_id"`
 	LessonID             string  `json:"lesson_id,omitempty"`
 	StandingPermissionID string  `json:"standing_permission_id,omitempty"`
+	CheckID              string  `json:"check_id,omitempty"`
+	RuleID               string  `json:"rule_id,omitempty"`
 	Samples              int     `json:"samples"`
 	HarmEvents           int     `json:"harm_events"`
 	Harm                 float64 `json:"harm"`
+	RawHarm              float64 `json:"raw_harm,omitempty"`
+	LeaveOneOut          bool    `json:"leave_one_out,omitempty"`
 	HMax                 float64 `json:"h_max"`
 	MinSamples           int     `json:"min_samples"`
 	UpdatedAt            string  `json:"updated_at"`
+}
+
+// DriftAttribution is leave-one-out marginal harm for one active subject.
+type DriftAttribution struct {
+	DomainID     string   `json:"domain_id"`
+	SubjectKind  string   `json:"subject_kind"`
+	SubjectID    string   `json:"subject_id"`
+	Samples      int      `json:"samples"`
+	RawHarm      float64  `json:"raw_harm"`
+	MarginalHarm float64  `json:"marginal_harm"`
+	WithoutHarm  float64  `json:"without_harm"`
+	CoActiveIDs  []string `json:"co_active_ids,omitempty"`
+	HMax         float64  `json:"h_max"`
 }
 
 // CircuitBreakerEvent records an automatic pause after live harm breached HMax.
@@ -1105,6 +1131,40 @@ type CheckDraft struct {
 	Provenance  string         `json:"provenance"`
 	CreatedAt   string         `json:"created_at"`
 	ConfirmedBy string         `json:"confirmed_by,omitempty"`
+	Backtest    *CheckBacktest `json:"backtest,omitempty"`
+}
+
+// CheckBacktest scores a candidate check against historical human decisions.
+type CheckBacktest struct {
+	ID                 string              `json:"id"`
+	DomainID           string              `json:"domain_id"`
+	CheckDraftID       string              `json:"check_draft_id,omitempty"`
+	CheckID            string              `json:"check_id,omitempty"`
+	Cases              int                 `json:"cases"`
+	Accepted           int                 `json:"accepted"`
+	Rejected           int                 `json:"rejected"`
+	TruePositives      int                 `json:"true_positives"`
+	FalsePositives     int                 `json:"false_positives"`
+	TrueNegatives      int                 `json:"true_negatives"`
+	FalseNegatives     int                 `json:"false_negatives"`
+	CouldNotTell       int                 `json:"could_not_tell"`
+	Precision          float64             `json:"precision"`
+	Recall             float64             `json:"recall"`
+	FalsePositiveRate  float64             `json:"false_positive_rate"`
+	FalseNegativeRate  float64             `json:"false_negative_rate"`
+	FalsePositiveFlips []CheckBacktestFlip `json:"false_positive_flips,omitempty"`
+	FalseNegativeFlips []CheckBacktestFlip `json:"false_negative_flips,omitempty"`
+	CreatedAt          string              `json:"created_at"`
+}
+
+// CheckBacktestFlip is one historical case whose check outcome disagrees with the human decision.
+type CheckBacktestFlip struct {
+	CaseID     string `json:"case_id"`
+	ProposalID string `json:"proposal_id"`
+	Decision   string `json:"decision"`
+	Finding    string `json:"finding"`
+	Action     string `json:"action,omitempty"`
+	Detail     string `json:"detail,omitempty"`
 }
 
 // ReplayProgress reports bounded concurrent held-out replay.

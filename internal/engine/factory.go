@@ -61,6 +61,21 @@ type Factory struct {
 	tokenMu            sync.Mutex
 	tokenSinks         map[string]providers.TokenHandler
 	ArbiterProvider    providers.Provider
+	oauthMu            sync.Mutex
+	oauthPending       map[string]mcpOAuthPending
+	oauthClients       map[string]*mcp.Client
+	driftMu            sync.Mutex
+	driftCache         []model.DriftSample
+	driftCacheOK       bool
+	driftCacheTenant   string
+}
+
+type mcpOAuthPending struct {
+	DomainID string
+	Server   string
+	Tenant   string
+	Request  mcp.AuthorizationRequest
+	Client   *mcp.Client
 }
 
 // EgressPolicy is the SSRF policy for add-on HTTP, MCP HTTP, and image snapshots.
@@ -350,6 +365,12 @@ func (f *Factory) save(kind string, id string, obj any) error {
 		if err := f.SaveHook(kind, id); err != nil {
 			return err
 		}
+	}
+	if kind == "drift_sample" {
+		f.driftMu.Lock()
+		f.driftCacheOK = false
+		f.driftCache = nil
+		f.driftMu.Unlock()
 	}
 	return f.Store.Put(kind, id, obj)
 }

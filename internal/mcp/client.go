@@ -32,35 +32,37 @@ type rpcResult struct {
 const maxStdioRestarts = 5
 
 type Client struct {
-	Transport      string
-	Command        []string
-	URL            string
-	HTTP           *http.Client
-	Timeout        time.Duration
-	Dir            string
-	Egress         egress.Policy
-	Headers        map[string]string
-	HeadersEnv     map[string]string
-	Token          string
-	TokenEnv       string
-	RestrictEnv    bool
-	OAuth          *OAuthConfig
-	OnToolsChanged func()
-	cmd            *exec.Cmd
-	stdin          io.WriteCloser
-	stdout         *bufio.Reader
-	stderr         *ringBuffer
-	writeMu        sync.Mutex
-	mu             sync.Mutex
-	next           int
-	closed         bool
-	sessionID      string
-	pending        map[int64]chan rpcResult
-	crashed        bool
-	restarts       int
-	toolsDirty     bool
-	oauth          *oauthState
-	listenCancel   context.CancelFunc
+	Transport          string
+	Command            []string
+	URL                string
+	HTTP               *http.Client
+	Timeout            time.Duration
+	Dir                string
+	Egress             egress.Policy
+	Headers            map[string]string
+	HeadersEnv         map[string]string
+	Token              string
+	TokenEnv           string
+	RestrictEnv        bool
+	OAuth              *OAuthConfig
+	OnToolsChanged     func()
+	OnResourcesChanged func()
+	cmd                *exec.Cmd
+	stdin              io.WriteCloser
+	stdout             *bufio.Reader
+	stderr             *ringBuffer
+	writeMu            sync.Mutex
+	mu                 sync.Mutex
+	next               int
+	closed             bool
+	sessionID          string
+	pending            map[int64]chan rpcResult
+	crashed            bool
+	restarts           int
+	toolsDirty         bool
+	resourcesDirty     bool
+	oauth              *oauthState
+	listenCancel       context.CancelFunc
 }
 
 type Tool struct {
@@ -617,6 +619,10 @@ func (c *Client) readStdout() {
 			c.markToolsChanged()
 			continue
 		}
+		if method == "notifications/resources/list_changed" || method == "notifications/resources/updated" {
+			c.markResourcesChanged()
+			continue
+		}
 		if strings.HasPrefix(method, "notifications/") {
 			log.Printf("mcp stdio: ignore %s", method)
 			continue
@@ -819,6 +825,8 @@ func (c *Client) parseSSEData(raw string, wantID any) (any, bool, error) {
 	if envelope["id"] == nil && envelope["method"] != nil {
 		if method, _ := envelope["method"].(string); method == "notifications/tools/list_changed" {
 			c.markToolsChanged()
+		} else if method == "notifications/resources/list_changed" || method == "notifications/resources/updated" {
+			c.markResourcesChanged()
 		}
 		return nil, false, nil
 	}

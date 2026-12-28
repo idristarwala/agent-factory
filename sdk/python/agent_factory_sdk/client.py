@@ -136,6 +136,18 @@ class AgentFactoryClient:
     def confirm_check_draft(self, draft_id: str) -> dict[str, Any]:
         return self._request("POST", "/api/v1/check-drafts/" + urllib.parse.quote(draft_id, safe="") + "/confirm", {})
 
+    def backtest_check_draft(self, draft_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/check-drafts/" + urllib.parse.quote(draft_id, safe="") + "/backtest", {})
+
+    def backtest_check(self, domain_id: str, check: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/checks/backtest", {"domain_id": domain_id, "check": check})
+
+    def drift_attribution(self, domain_id: str) -> Any:
+        return self._request("GET", "/api/v1/drift/attribution?domain_id=" + urllib.parse.quote(domain_id, safe=""))
+
+    def start_mcp_oauth(self, domain_id: str, server: str, redirect_url: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/mcp/oauth/start", {"domain_id": domain_id, "server": server, "redirect_url": redirect_url})
+
     def list_memories(self, domain_id: str) -> Any:
         return self._request("GET", "/api/v1/memories?domain_id=" + urllib.parse.quote(domain_id, safe=""))
 

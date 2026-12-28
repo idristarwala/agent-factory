@@ -190,6 +190,17 @@ func (st *resolveState) resolveGit(fromDir, ref string, depth int) (*mergedPack,
 	if cacheDir == "" {
 		cacheDir = defaultCacheDir()
 	}
+	if st.opts.FromHTTP && strings.TrimSpace(st.opts.AllowRoot) != "" {
+		if st.opts.CacheDir == "" {
+			cacheDir = filepath.Join(st.opts.AllowRoot, ".agent-factory", "extends-cache")
+		}
+		if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+			return nil, err
+		}
+		if err := withinRoot(cacheDir, st.opts.AllowRoot); err != nil {
+			return nil, fmt.Errorf("git extends cache escaped the allowed root: %w", err)
+		}
+	}
 	pinned := ""
 	if entry != nil {
 		pinned = entry.Commit
@@ -208,6 +219,11 @@ func (st *resolveState) resolveGit(fromDir, ref string, depth int) (*mergedPack,
 	}
 	if err := withinRoot(packDir, result.Dir); err != nil {
 		return nil, fmt.Errorf("git extends subpath escaped the checkout: %w", err)
+	}
+	if st.opts.FromHTTP && strings.TrimSpace(st.opts.AllowRoot) != "" {
+		if err := withinRoot(result.Dir, st.opts.AllowRoot); err != nil {
+			return nil, fmt.Errorf("git extends checkout escaped the allowed root: %w", err)
+		}
 	}
 	prevRoot := st.root
 	st.root = result.Dir
@@ -310,6 +326,11 @@ func (defaultFetcher) Fetch(req GitFetchRequest) (GitFetchResult, error) {
 	opts := &git.CloneOptions{
 		URL:  req.Ref.URL,
 		Tags: git.AllTags,
+	}
+	if auth, authErr := gitAuthMethod(); authErr != nil {
+		return GitFetchResult{}, authErr
+	} else if auth != nil {
+		opts.Auth = auth
 	}
 	if !sha1RE.MatchString(req.Ref.Rev) && req.PinnedSHA == "" {
 		opts.Depth = 1

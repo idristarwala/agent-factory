@@ -372,6 +372,11 @@ func (f *Factory) ConfirmCheckDraft(draftID, actorID string) (model.Configuratio
 	if _, err := checks.Parse(draft.Check); err != nil {
 		return model.Configuration{}, f.refuse("Diagnose", "check draft is invalid: "+err.Error())
 	}
+	report, err := f.BacktestCheckDraft(draft.ID)
+	if err != nil {
+		return model.Configuration{}, err
+	}
+	draft.Backtest = &report
 	d.Checks = append(append([]map[string]any{}, d.Checks...), draft.Check)
 	cfg := f.newConfiguration(d, &current, current.ActiveLessonIDs)
 	d.CurrentConfigurationID = cfg.ID
@@ -386,7 +391,11 @@ func (f *Factory) ConfirmCheckDraft(draftID, actorID string) (model.Configuratio
 	if err := f.save("check_draft", draft.ID, draft); err != nil {
 		return model.Configuration{}, err
 	}
-	f.event("confirm_check_draft", map[string]any{"check_draft_id": draft.ID, "configuration_id": cfg.ID, "confirmed_by": actorID})
+	f.event("confirm_check_draft", map[string]any{
+		"check_draft_id": draft.ID, "configuration_id": cfg.ID, "confirmed_by": actorID,
+		"backtest_id": report.ID, "false_positive_rate": report.FalsePositiveRate,
+		"precision": report.Precision, "recall": report.Recall, "cases": report.Cases,
+	})
 	return cfg, nil
 }
 

@@ -339,6 +339,34 @@ func (c *Client) ConfirmCheckDraft(id string) (map[string]any, error) {
 	return out, err
 }
 
+// BacktestCheckDraft is POST /api/v1/check-drafts/{id}/backtest.
+func (c *Client) BacktestCheckDraft(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/check-drafts/"+url.PathEscape(id)+"/backtest", map[string]any{}, &out)
+	return out, err
+}
+
+// BacktestCheck is POST /api/v1/checks/backtest.
+func (c *Client) BacktestCheck(domainID string, check map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/checks/backtest", map[string]any{"domain_id": domainID, "check": check}, &out)
+	return out, err
+}
+
+// DriftAttribution is GET /api/v1/drift/attribution?domain_id=.
+func (c *Client) DriftAttribution(domainID string) (any, error) {
+	var out any
+	err := c.get("/api/v1/drift/attribution?domain_id="+url.QueryEscape(domainID), &out)
+	return out, err
+}
+
+// StartMCPOAuth is POST /api/v1/mcp/oauth/start.
+func (c *Client) StartMCPOAuth(domainID, server, redirectURL string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/mcp/oauth/start", map[string]any{"domain_id": domainID, "server": server, "redirect_url": redirectURL}, &out)
+	return out, err
+}
+
 // ListMemories is GET /api/v1/memories?domain_id=.
 func (c *Client) ListMemories(domainID string) (any, error) {
 	var out any

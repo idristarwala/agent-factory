@@ -31,6 +31,22 @@ type Prompt struct {
 	Arguments   []map[string]any `json:"arguments,omitempty"`
 }
 
+func (c *Client) SubscribeResource(ctx context.Context, uri string) error {
+	if strings.TrimSpace(uri) == "" {
+		return fmt.Errorf("resource uri is required")
+	}
+	_, err := c.Call(ctx, "resources/subscribe", map[string]any{"uri": uri})
+	return err
+}
+
+func (c *Client) UnsubscribeResource(ctx context.Context, uri string) error {
+	if strings.TrimSpace(uri) == "" {
+		return fmt.Errorf("resource uri is required")
+	}
+	_, err := c.Call(ctx, "resources/unsubscribe", map[string]any{"uri": uri})
+	return err
+}
+
 func (c *Client) ListResources(ctx context.Context) ([]Resource, error) {
 	raw, err := c.Call(ctx, "resources/list", map[string]any{})
 	if err != nil {
@@ -102,6 +118,28 @@ func ResourceText(contents []ResourceContents) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+func (c *Client) ResourcesChanged() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.resourcesDirty
+}
+
+func (c *Client) ClearResourcesChanged() {
+	c.mu.Lock()
+	c.resourcesDirty = false
+	c.mu.Unlock()
+}
+
+func (c *Client) markResourcesChanged() {
+	c.mu.Lock()
+	c.resourcesDirty = true
+	cb := c.OnResourcesChanged
+	c.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
 }
 
 func (c *Client) ToolsChanged() bool {

@@ -216,7 +216,7 @@ Merge rules:
 
 `SKILL.md` composition uses `skill_mode` in the manifest or `extends_mode` in frontmatter. `append` concatenates base then child. `prepend` puts the child first. `replace` keeps only the child text. Role prompts in `prompts/*.md` follow the same modes. Operators can audit the chain with `agent-factory domain resolve <dir>` and `GET /api/domains/{id}`.
 
-Remote bases use `git+https://host/org/repo//optional/subpath@tag-or-sha`. HTTPS is required. `file://`, credentials, IP hosts, `..` subpaths, and shell metacharacters are refused. Fetching is off until `AGENT_FACTORY_EXTENDS_REMOTE=1`. Optional `AGENT_FACTORY_EXTENDS_ALLOWLIST` restricts hosts. The first successful fetch writes `extends.lock.json` with the commit SHA and content digest, and stores the checkout under `.agent-factory/extends-cache`. Later loads reuse the lockfile. A digest mismatch is refused. The HTTP API loads local extends and pinned cache entries; it does not fetch unpinned remotes.
+Remote bases use `git+https://host/org/repo//optional/subpath@tag-or-sha`. HTTPS is required. `file://`, credentials, IP hosts, `..` subpaths, and shell metacharacters are refused. Fetching is off until `AGENT_FACTORY_EXTENDS_REMOTE=1`. Optional `AGENT_FACTORY_EXTENDS_ALLOWLIST` restricts hosts. Private repositories authenticate with `GIT_AUTH_TOKEN_ENV` (the env var that holds the token), `AGENT_FACTORY_GIT_AUTH_TOKEN`, or a GitHub App (`AGENT_FACTORY_GITHUB_APP_ID`, `AGENT_FACTORY_GITHUB_APP_INSTALLATION_ID`, `AGENT_FACTORY_GITHUB_APP_PRIVATE_KEY`). The first successful fetch writes `extends.lock.json` with the commit SHA and content digest, and stores the checkout under `.agent-factory/extends-cache`. Later loads reuse the lockfile. A digest mismatch is refused. The HTTP API loads local extends and pinned cache entries; it does not fetch unpinned remotes. HTTP Git cache and checkouts must stay inside `AGENT_FACTORY_ALLOWED_ROOT`.
 
 ## Required limits
 
@@ -407,13 +407,16 @@ mcp:
     url: https://mcp.example.internal/mcp
     token_env: AGENT_FACTORY_SOURCE_SECRET_LABELS_MCP_TOKEN
     oauth:
+      grant_type: authorization_code
       token_url: https://auth.example.internal/oauth/token
+      authorization_url: https://auth.example.internal/oauth/authorize
+      resource_metadata_url: https://mcp.example.internal/.well-known/oauth-protected-resource
       client_id_env: AGENT_FACTORY_SOURCE_SECRET_LABELS_CLIENT_ID
       client_secret_env: AGENT_FACTORY_SOURCE_SECRET_LABELS_CLIENT_SECRET
       scopes: [mcp]
 ```
 
-`internal/mcp` speaks JSON-RPC 2.0 over stdio (MCP `2024-11-05` newline-delimited JSON) or Streamable HTTP (JSON or `text/event-stream`). `Connect` sends `initialize` with protocol `2024-11-05`, then `notifications/initialized`. Streamable HTTP stores `Mcp-Session-Id` from the server and sends it on later calls. Optional `token`, `token_env`, `headers`, `headers_env`, and `oauth` authenticate HTTP servers. `ListTools` calls `tools/list`. `CallTool` calls `tools/call`. `ListResources` / `ReadResource` call `resources/list` and `resources/read`. `GetPrompt` calls `prompts/get`. `notifications/tools/list_changed` refreshes the tool list. A crashed stdio subprocess is restarted automatically.
+`internal/mcp` speaks JSON-RPC 2.0 over stdio (MCP `2024-11-05` newline-delimited JSON) or Streamable HTTP (JSON or `text/event-stream`). `Connect` sends `initialize` with protocol `2024-11-05`, then `notifications/initialized`. Streamable HTTP stores `Mcp-Session-Id` from the server and sends it on later calls. Optional `token`, `token_env`, `headers`, `headers_env`, and `oauth` authenticate HTTP servers. OAuth supports client-credentials, refresh-token, and interactive `authorization_code` + PKCE with RFC 9728 protected-resource discovery. `ListTools` calls `tools/list`. `CallTool` calls `tools/call`. `ListResources` / `ReadResource` / `SubscribeResource` call `resources/list`, `resources/read`, and `resources/subscribe`. Propose advertises `list_mcp_resources` and `read_mcp_resource`. `GetPrompt` calls `prompts/get`. `notifications/tools/list_changed` refreshes the tool list. `notifications/resources/list_changed` refreshes resources. A crashed stdio subprocess is restarted automatically.
 
 Loading a domain from disk through the CLI or process connects the declared servers, discovers tools, and keeps the sessions until `Factory.Close`. The HTTP API refuses a stdio MCP `command`; only the local operator may start those processes. Worker Propose and `POST /api/cases/{id}/turns` may call only tools the operator marked `read_only: true` in `read_only_tools`. Unmarked tools such as `delete_listing` or `send_price_change` are treated as mutating and blocked during proposal. Mutating changes go through Preview, Authorize, Execute, and Settle. `max_tool_steps` defaults to 15. Optional `max_turns` and `tool_timeout_seconds` bound the loop. Tool errors return as tool-role messages so the model can recover.
 

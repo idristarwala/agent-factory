@@ -22,6 +22,7 @@ PUBLIC = {
     ("GET", "/api/auth/oidc"),
     ("GET", "/api/auth/oidc/login"),
     ("GET", "/api/auth/oidc/callback"),
+    ("GET", "/api/mcp/oauth/callback"),
     ("POST", "/api/domains/{id}/triggers/webhook/{trigger_id}"),
 }
 
@@ -38,6 +39,12 @@ SUMMARIES = {
     ("GET", "/api/auth/oidc/login"): "Start the OIDC authorization-code login",
     ("GET", "/api/auth/oidc/callback"): "Finish OIDC login and set the session cookie",
     ("POST", "/api/cases/{id}/turns"): "Append a user turn and run the tool loop; stream=1 returns SSE tokens",
+    ("POST", "/api/checks/backtest"): "Backtest a candidate check against historical decisions",
+    ("GET", "/api/check-drafts/{id}/backtest"): "Read or recompute a check-draft backtest",
+    ("POST", "/api/check-drafts/{id}/backtest"): "Backtest a check draft against historical decisions",
+    ("GET", "/api/drift/attribution"): "Leave-one-out drift attribution across lessons, checks, and rules",
+    ("POST", "/api/mcp/oauth/start"): "Start interactive MCP OAuth 2.1 authorization-code + PKCE",
+    ("GET", "/api/mcp/oauth/callback"): "Finish the MCP OAuth callback and store tokens",
 }
 
 
