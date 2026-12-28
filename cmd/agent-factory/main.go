@@ -24,6 +24,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/quickstart"
+	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/internal/webui"
 	"github.com/idristarwala/agent-factory/internal/worker"
 	"github.com/idristarwala/agent-factory/pkg/target"
@@ -98,6 +99,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runDiagnose(args[1:], stdout, stderr)
 	case "drift":
 		return runDrift(args[1:], stdout, stderr)
+	case "db":
+		return runDB(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %s\nSee agent-factory --help\n", args[0])
 		return 2
@@ -135,6 +138,9 @@ commands:
   addon                install, list, inspect, pin, or remove a versioned add-on
   diagnose             mine repeated failure gaps for a domain [--domain ID] [--window 24h]
   drift                print live lesson and permission drift metrics [--domain ID]
+  db backup            write an online database backup [--out FILE]
+  db retain            archive expired events, work, sessions, and idempotency keys
+  db rotate-keys       re-wrap stored secrets under the current master key or KMS key
 `
 }
 
@@ -728,4 +734,53 @@ func runDrift(args []string, stdout, stderr io.Writer) int {
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(map[string]any{"metrics": metrics, "circuit_breakers": breaks})
 	return 0
+}
+
+func runDB(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || isHelp(args[0]) {
+		fmt.Fprintln(stderr, "usage: agent-factory db backup|retain|rotate-keys")
+		return 2
+	}
+	st, err := store.Open(dbPath())
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer st.Close()
+	switch args[0] {
+	case "backup":
+		fs := flag.NewFlagSet("db backup", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		out := fs.String("out", filepath.Join(".agent-factory", "backup.db"), "backup destination")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if err := st.Backup(*out); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "backed up to %s\n", *out)
+		return 0
+	case "retain":
+		results, err := st.Retain(store.RetentionFromEnv(), time.Now().UTC())
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(map[string]any{"archives": results})
+		return 0
+	case "rotate-keys":
+		n, err := st.RotateSecrets()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "rotated %d secrets\n", n)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "unknown db command %s\n", args[0])
+		return 2
+	}
 }

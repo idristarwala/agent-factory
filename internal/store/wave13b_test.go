@@ -17,7 +17,7 @@ func TestSchemaV12StreamsDeferredAndCheckpoints(t *testing.T) {
 		if err := st.DB().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil {
 			t.Fatal(err)
 		}
-		if version != "12" {
+		if version != "13" {
 			t.Fatalf("%s schema_version=%s", dsn, version)
 		}
 		streamID := "events-" + t.Name()
@@ -73,7 +73,7 @@ func TestSchemaV12StreamsDeferredAndCheckpoints(t *testing.T) {
 		if err := st.DB().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil {
 			t.Fatal(err)
 		}
-		if version != "12" {
+		if version != "13" {
 			t.Fatalf("%s schema_version=%s after reopen", dsn, version)
 		}
 		_ = st.Close()

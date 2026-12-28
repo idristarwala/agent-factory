@@ -36,6 +36,9 @@ type Spec struct {
 	Path           string            `json:"path" yaml:"path"`
 	Token          string            `json:"token" yaml:"token"`
 	Headers        map[string]string `json:"headers" yaml:"headers"`
+	HMACSecret     string            `json:"hmac_secret" yaml:"hmac_secret"`
+	HMACSecretEnv  string            `json:"hmac_secret_env" yaml:"hmac_secret_env"`
+	MaxRetries     int               `json:"max_retries" yaml:"max_retries"`
 	TimeoutSeconds float64           `json:"timeout_seconds" yaml:"timeout_seconds"`
 	Transport      string            `json:"transport" yaml:"transport"`
 	Command        string            `json:"command" yaml:"command"`
@@ -137,10 +140,15 @@ func Open(spec Spec) (Target, error) {
 	}
 	switch kind {
 	case "http", "webhook":
+		secret := spec.HMACSecret
+		if secret == "" && spec.HMACSecretEnv != "" {
+			secret = strings.TrimSpace(os.Getenv(spec.HMACSecretEnv))
+		}
 		return NewHTTP(HTTPConfig{
 			Name: spec.Name, URL: spec.URL, StateURL: spec.StateURL, LookupURL: spec.LookupURL,
 			UndoURL: spec.UndoURL, ReadbackURL: spec.ReadbackURL,
-			Token: spec.Token, Headers: spec.Headers, TimeoutSeconds: spec.TimeoutSeconds,
+			Token: spec.Token, Headers: spec.Headers, HMACSecret: secret, MaxRetries: spec.MaxRetries,
+			TimeoutSeconds: spec.TimeoutSeconds,
 		})
 	case "file", "local", "mock":
 		return NewLocalFile(FileConfig{Name: spec.Name, Path: spec.Path})

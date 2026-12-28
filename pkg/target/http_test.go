@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -69,6 +70,56 @@ func TestHTTPTargetAppliesApprovedChange(t *testing.T) {
 	found := tgt.Lookup("key-1")
 	if found == nil || found.Applied == nil || !*found.Applied {
 		t.Fatalf("lookup=%#v", found)
+	}
+}
+
+func TestHTTPTargetSignsRetriesAndSendsIdempotencyKey(t *testing.T) {
+	var mu sync.Mutex
+	var attempts int
+	var sawKey, sawSig, sawTS string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		attempts++
+		sawKey = r.Header.Get("Idempotency-Key")
+		sawSig = r.Header.Get("X-AgentFactory-Signature")
+		sawTS = r.Header.Get("X-AgentFactory-Timestamp")
+		if attempts < 3 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"applied": true, "proof": "retried"})
+	}))
+	defer srv.Close()
+	tgt, err := target.NewHTTP(target.HTTPConfig{Name: "signed", URL: srv.URL, HMACSecret: "outbound-secret", MaxRetries: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := tgt.Send("idem-1", map[string]any{"group": "new"}, nil)
+	if result.Applied == nil || !*result.Applied || result.LostReply {
+		t.Fatalf("send=%#v", result)
+	}
+	if sawKey != "idem-1" || sawTS == "" || !strings.HasPrefix(sawSig, "sha256=") {
+		t.Fatalf("headers key=%q ts=%q sig=%q", sawKey, sawTS, sawSig)
+	}
+	if attempts != 3 {
+		t.Fatalf("attempts=%d", attempts)
+	}
+}
+
+func TestHTTPTargetMarksLostReplyAfterRetryExhaustion(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	tgt, err := target.NewHTTP(target.HTTPConfig{Name: "flaky", URL: srv.URL, MaxRetries: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := tgt.Send("k", map[string]any{"a": 1}, nil)
+	if !result.LostReply {
+		t.Fatalf("expected LostReply after retries, got %#v", result)
 	}
 }
 

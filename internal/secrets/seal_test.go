@@ -12,7 +12,7 @@ func TestSealRoundTripAndPlaintextCompat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sealed == "webhook-secret" || sealed[:7] != "enc:v1:" {
+	if sealed == "webhook-secret" || !secrets.IsSealed(sealed) {
 		t.Fatalf("sealed=%s", sealed)
 	}
 	opened, err := secrets.Open(sealed)
@@ -30,5 +30,23 @@ func TestSealWithoutKeyKeepsPlaintext(t *testing.T) {
 	got, err := secrets.Seal("still-plain")
 	if err != nil || got != "still-plain" {
 		t.Fatalf("%s %v", got, err)
+	}
+}
+
+func TestEnvelopeRotateRewrapsSecret(t *testing.T) {
+	t.Setenv(secrets.MasterKeyEnv, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	sealed, err := secrets.Seal("rotate-me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(secrets.PreviousMasterKeyEnv, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	t.Setenv(secrets.MasterKeyEnv, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	rotated, err := secrets.Rotate(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := secrets.Open(rotated)
+	if err != nil || opened != "rotate-me" {
+		t.Fatalf("open rotated=%s %v", opened, err)
 	}
 }

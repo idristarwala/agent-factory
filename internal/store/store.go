@@ -126,6 +126,7 @@ func (s *Store) migrate() error {
 	stmts = append(stmts, schemaV10SQL()...)
 	stmts = append(stmts, schemaV11SQL()...)
 	stmts = append(stmts, schemaV12SQL()...)
+	stmts = append(stmts, schemaV13SQL()...)
 	for _, stmt := range stmts {
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(stmt)
@@ -137,14 +138,17 @@ func (s *Store) migrate() error {
 	if err := s.normalizeStoredTimestamps(); err != nil {
 		return fmt.Errorf("migrate timestamps: %w", err)
 	}
+	if err := s.migrateV13(); err != nil {
+		return fmt.Errorf("migrate v13: %w", err)
+	}
 	if err := s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "12")
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "13")
 		return err
 	}); err != nil {
 		return err
 	}
 	now := clock.Format(time.Now().UTC())
-	for _, version := range []int{4, 5, 6, 7, 8, 9, 10, 11, 12} {
+	for _, version := range []int{4, 5, 6, 7, 8, 9, 10, 11, 12, 13} {
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), version, now)
 			return err
@@ -153,6 +157,29 @@ func (s *Store) migrate() error {
 		}
 	}
 	return nil
+}
+
+// MigrateDownV13 drops v1.0.0 Wave B hot-column indexes and lifecycle tables.
+// Hot columns stay in place so a down/up cycle remains readable; schema_version returns to 12.
+func (s *Store) MigrateDownV13() error {
+	for _, stmt := range schemaV13DownSQL() {
+		if err := s.retryBusy(func() error {
+			_, err := s.db.Exec(stmt)
+			return err
+		}); err != nil {
+			return fmt.Errorf("migrate down: %w\n%s", err, stmt)
+		}
+	}
+	if err := s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`DELETE FROM schema_migrations WHERE version = ?`), 13)
+		return err
+	}); err != nil {
+		return err
+	}
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "12")
+		return err
+	})
 }
 
 // MigrateDownV12 drops the v0.13.0 Wave B stream, deferred-tool, and checkpoint tables.
@@ -388,9 +415,11 @@ func (s *Store) Put(kind, id string, body any) error {
 	if err != nil {
 		return err
 	}
+	hot := extractHotColumns(kind, id, raw, currentTenantID())
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO records(kind, id, body) VALUES (?, ?, ?)
-			ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body`), kind, id, string(raw))
+		_, err := s.db.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at, tenant_id = excluded.tenant_id`),
+			kind, id, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), emptyToNil(hot.TenantID))
 		return err
 	})
 }
@@ -404,8 +433,10 @@ func (s *Store) PutTx(tx *sql.Tx, kind, id string, body any) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(s.q(`INSERT INTO records(kind, id, body) VALUES (?, ?, ?)
-		ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body`), kind, id, string(raw))
+	hot := extractHotColumns(kind, id, raw, currentTenantID())
+	_, err = tx.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at, tenant_id = excluded.tenant_id`),
+		kind, id, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), emptyToNil(hot.TenantID))
 	return err
 }
 
@@ -413,7 +444,13 @@ func (s *Store) Get(kind, id string) (map[string]any, error) {
 	var out map[string]any
 	err := s.retryBusy(func() error {
 		var body string
-		err := s.reader().QueryRow(s.q(`SELECT body FROM records WHERE kind = ? AND id = ?`), kind, id).Scan(&body)
+		query := `SELECT body FROM records WHERE kind = ? AND id = ?`
+		args := []any{kind, id}
+		if clause, extra := s.tenantClause(""); clause != "" {
+			query += clause
+			args = append(args, extra...)
+		}
+		err := s.reader().QueryRow(s.q(query), args...).Scan(&body)
 		if err == sql.ErrNoRows {
 			out = nil
 			return nil
@@ -436,7 +473,13 @@ func GetTyped[T any](s *Store, kind, id string) (T, error) {
 	var out T
 	err := s.retryBusy(func() error {
 		var body string
-		err := s.reader().QueryRow(s.q(`SELECT body FROM records WHERE kind = ? AND id = ?`), kind, id).Scan(&body)
+		query := `SELECT body FROM records WHERE kind = ? AND id = ?`
+		args := []any{kind, id}
+		if clause, extra := s.tenantClause(""); clause != "" {
+			query += clause
+			args = append(args, extra...)
+		}
+		err := s.reader().QueryRow(s.q(query), args...).Scan(&body)
 		if err == sql.ErrNoRows {
 			var zero T
 			out = zero
@@ -452,7 +495,13 @@ func GetTyped[T any](s *Store, kind, id string) (T, error) {
 
 func (s *Store) GetTx(tx *sql.Tx, kind, id string) (map[string]any, error) {
 	var body string
-	err := tx.QueryRow(s.q(`SELECT body FROM records WHERE kind = ? AND id = ?`), kind, id).Scan(&body)
+	query := `SELECT body FROM records WHERE kind = ? AND id = ?`
+	args := []any{kind, id}
+	if clause, extra := s.tenantClause(""); clause != "" {
+		query += clause
+		args = append(args, extra...)
+	}
+	err := tx.QueryRow(s.q(query), args...).Scan(&body)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -535,12 +584,20 @@ func FindTyped[T any](s *Store, kind, field, value string) ([]T, error) {
 	if !safeJSONField(field) {
 		return nil, fmt.Errorf("invalid field %q", field)
 	}
-	query := `SELECT body FROM records WHERE kind = ? AND json_extract(body, '$.` + field + `') = ? ORDER BY id`
+	query := `SELECT body FROM records WHERE kind = ? AND json_extract(body, '$.` + field + `') = ?`
 	args := []any{kind, value}
-	if s.dialect == Postgres {
-		query = `SELECT body FROM records WHERE kind = ? AND ((body::jsonb)->>?) = ? ORDER BY id`
+	if hotColumnFilter(field) {
+		query = `SELECT body FROM records WHERE kind = ? AND ` + hotColumnName(field) + ` = ?`
+		args = []any{kind, value}
+	} else if s.dialect == Postgres {
+		query = `SELECT body FROM records WHERE kind = ? AND ((body::jsonb)->>?) = ?`
 		args = []any{kind, field, value}
 	}
+	if clause, extra := s.tenantClause(""); clause != "" {
+		query += clause
+		args = append(args, extra...)
+	}
+	query += ` ORDER BY id`
 	var out []T
 	err := s.retryBusy(func() error {
 		rows, err := s.reader().Query(s.q(query), args...)
@@ -590,6 +647,10 @@ func (s *Store) queryBodies(query string, args []any) ([]map[string]any, error) 
 func (s *Store) recordQuery(prefix, kind string, filters []FieldFilter, cursor string, limit, offset int, after bool) (string, []any, error) {
 	query := prefix + ` WHERE kind = ?`
 	args := []any{kind}
+	if clause, extra := s.tenantClause(""); clause != "" {
+		query += clause
+		args = append(args, extra...)
+	}
 	if after {
 		query += ` AND id > ?`
 		args = append(args, cursor)
@@ -597,6 +658,11 @@ func (s *Store) recordQuery(prefix, kind string, filters []FieldFilter, cursor s
 	for _, filter := range filters {
 		if !safeJSONField(filter.Field) {
 			return "", nil, fmt.Errorf("invalid field %q", filter.Field)
+		}
+		if hotColumnFilter(filter.Field) {
+			query += ` AND ` + hotColumnName(filter.Field) + ` = ?`
+			args = append(args, filter.Value)
+			continue
 		}
 		if s.dialect == Postgres {
 			query += ` AND ((body::jsonb)->>?) = ?`
@@ -632,12 +698,12 @@ func (s *Store) GroupCount(kind, field, domainID string) (map[string]int, error)
 		args = []any{field, kind}
 	}
 	if domainID != "" {
-		if s.dialect == Postgres {
-			query += ` AND ((body::jsonb)->>'domain_id') = ?`
-		} else {
-			query += ` AND json_extract(body, '$.domain_id') = ?`
-		}
+		query += ` AND domain_id = ?`
 		args = append(args, domainID)
+	}
+	if clause, extra := s.tenantClause(""); clause != "" {
+		query += clause
+		args = append(args, extra...)
 	}
 	query += ` GROUP BY 1`
 	out := map[string]int{}
@@ -700,12 +766,20 @@ func (s *Store) FindTx(tx *sql.Tx, kind, field, value string) ([]map[string]any,
 	if !safeJSONField(field) {
 		return nil, fmt.Errorf("invalid field %q", field)
 	}
-	query := `SELECT body FROM records WHERE kind = ? AND json_extract(body, '$.` + field + `') = ? ORDER BY id`
+	query := `SELECT body FROM records WHERE kind = ? AND json_extract(body, '$.` + field + `') = ?`
 	args := []any{kind, value}
-	if s.dialect == Postgres {
-		query = `SELECT body FROM records WHERE kind = ? AND ((body::jsonb)->>?) = ? ORDER BY id`
+	if hotColumnFilter(field) {
+		query = `SELECT body FROM records WHERE kind = ? AND ` + hotColumnName(field) + ` = ?`
+		args = []any{kind, value}
+	} else if s.dialect == Postgres {
+		query = `SELECT body FROM records WHERE kind = ? AND ((body::jsonb)->>?) = ?`
 		args = []any{kind, field, value}
 	}
+	if clause, extra := s.tenantClause(""); clause != "" {
+		query += clause
+		args = append(args, extra...)
+	}
+	query += ` ORDER BY id`
 	rows, err := tx.Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
@@ -750,7 +824,8 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 		return err
 	}
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO events(at, kind, body) VALUES (?, ?, ?)`), at, kind, string(raw))
+		hot := extractHotColumns("event", "", raw, currentTenantID())
+		_, err := s.db.Exec(s.q(`INSERT INTO events(at, kind, body, tenant_id, domain_id) VALUES (?, ?, ?, ?, ?)`), at, kind, string(raw), emptyToNil(hot.TenantID), emptyToNil(hot.DomainID))
 		return err
 	})
 }
@@ -922,7 +997,7 @@ func (s *Store) Remember(key string, result map[string]any) (map[string]any, err
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(s.q(`INSERT INTO idempotency(key, result) VALUES (?, ?)`), key, string(raw))
+		_, err = tx.Exec(s.q(`INSERT INTO idempotency(key, result, created_at, tenant_id) VALUES (?, ?, ?, ?)`), key, string(raw), clock.Format(time.Now().UTC()), emptyToNil(currentTenantID()))
 		return err
 	})
 	return existing, err
@@ -975,7 +1050,7 @@ func (s *Store) GetMeta(key string) (string, error) {
 		if openErr != nil {
 			return "", openErr
 		}
-		if opened != "" && secrets.MasterKey() != nil && value != "" && !strings.HasPrefix(value, "enc:v1:") {
+		if opened != "" && secrets.MasterKey() != nil && value != "" && !secrets.IsSealed(value) {
 			_ = s.SetMeta(key, opened)
 		}
 		return opened, nil
@@ -1023,8 +1098,8 @@ func (s *Store) HasCredential(actorID string) (bool, error) {
 }
 
 func (s *Store) PutSession(id, actorID, tokenHash, expiresAt, createdAt string) error {
-	_, err := s.db.Exec(s.q(`INSERT INTO sessions(id, actor_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET actor_id = excluded.actor_id, token_hash = excluded.token_hash, expires_at = excluded.expires_at`), id, actorID, tokenHash, expiresAt, createdAt)
+	_, err := s.db.Exec(s.q(`INSERT INTO sessions(id, actor_id, token_hash, expires_at, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET actor_id = excluded.actor_id, token_hash = excluded.token_hash, expires_at = excluded.expires_at`), id, actorID, tokenHash, expiresAt, createdAt, emptyToNil(currentTenantID()))
 	return err
 }
 

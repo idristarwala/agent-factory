@@ -2,11 +2,13 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/llm"
+	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/source"
 )
@@ -36,7 +38,7 @@ func refuseHTTPSources(raw []map[string]any, servers []domains.MCPServer) error 
 		if spec.Kind == source.KindSQL {
 			return fmt.Errorf("HTTP API cannot configure SQL evidence sources")
 		}
-		if spec.Kind == source.KindMCP && stdio[spec.Server] {
+		if (spec.Kind == source.KindMCP || spec.Kind == source.KindMCPResource || spec.Kind == source.KindMCPPrompt) && stdio[spec.Server] {
 			return fmt.Errorf("HTTP API cannot choose a stdio MCP command")
 		}
 	}
@@ -121,6 +123,67 @@ func (c domainMCPCaller) CallReadOnly(server, tool string, args map[string]any) 
 		return item.Client.CallTool(ctx, name, args)
 	}
 	return nil, fmt.Errorf("unknown mcp tool %s/%s", server, tool)
+}
+
+func (c domainMCPCaller) clientFor(server string) (*mcp.Client, model.Domain, LoadedDomain, error) {
+	d, err := c.factory.getDomain(c.domainID)
+	if err != nil {
+		return nil, model.Domain{}, LoadedDomain{}, err
+	}
+	sess, err := c.factory.ensureMCP(d)
+	if err != nil {
+		return nil, d, LoadedDomain{}, err
+	}
+	if sess == nil {
+		return nil, d, LoadedDomain{}, fmt.Errorf("mcp server %s is not connected", server)
+	}
+	loaded := c.factory.loadedDomain(d.ID)
+	for _, item := range sess.tools {
+		if item.Server == server && item.Client != nil {
+			return item.Client, d, loaded, nil
+		}
+	}
+	for i, item := range loaded.MCP {
+		if item.Name == server && i < len(sess.clients) {
+			return sess.clients[i], d, loaded, nil
+		}
+	}
+	if len(sess.clients) == 1 && sess.clients[0] != nil {
+		return sess.clients[0], d, loaded, nil
+	}
+	return nil, d, loaded, fmt.Errorf("mcp server %s is not connected", server)
+}
+
+func (c domainMCPCaller) ReadResource(server, uri string) (any, error) {
+	client, d, loaded, err := c.clientFor(server)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, loaded))
+	defer cancel()
+	contents, err := client.ReadResource(ctx, uri)
+	if err != nil {
+		return nil, err
+	}
+	text := mcp.ResourceText(contents)
+	if strings.TrimSpace(text) == "" {
+		return nil, nil
+	}
+	var parsed any
+	if json.Unmarshal([]byte(text), &parsed) == nil {
+		return parsed, nil
+	}
+	return text, nil
+}
+
+func (c domainMCPCaller) GetPrompt(server, name string, args map[string]any) (any, error) {
+	client, d, loaded, err := c.clientFor(server)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, loaded))
+	defer cancel()
+	return client.GetPrompt(ctx, name, args)
 }
 
 func evidenceProvenance(ids []string, f *Factory) []map[string]any {

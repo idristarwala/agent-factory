@@ -32,7 +32,7 @@ func TestSchemaVersionAndFieldDecisionRoundTrip(t *testing.T) {
 		if err := st.DB().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil {
 			t.Fatal(err)
 		}
-		if version != "12" {
+		if version != "13" {
 			t.Fatalf("%s schema_version=%s", dsn, version)
 		}
 		id := "dec-fields-" + filepath.Base(dsn) + "-" + t.Name()

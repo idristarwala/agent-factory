@@ -518,12 +518,29 @@ type BaselineGate struct {
 }
 
 type MCPServer struct {
-	Name          string   `json:"name"`
-	Transport     string   `json:"transport"`
-	Command       string   `json:"command,omitempty"`
-	Args          []string `json:"args,omitempty"`
-	URL           string   `json:"url,omitempty"`
-	ReadOnlyTools []string `json:"read_only_tools,omitempty"`
+	Name          string            `json:"name"`
+	Transport     string            `json:"transport"`
+	Command       string            `json:"command,omitempty"`
+	Args          []string          `json:"args,omitempty"`
+	URL           string            `json:"url,omitempty"`
+	ReadOnlyTools []string          `json:"read_only_tools,omitempty"`
+	TokenEnv      string            `json:"token_env,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	HeadersEnv    map[string]string `json:"headers_env,omitempty"`
+	OAuth         *MCPOAuth         `json:"oauth,omitempty"`
+}
+
+// MCPOAuth is the stored OAuth 2.1 client for a Streamable HTTP MCP server.
+// Secrets stay in environment variables named by *_env fields.
+type MCPOAuth struct {
+	TokenURL        string   `json:"token_url"`
+	ClientID        string   `json:"client_id,omitempty"`
+	ClientIDEnv     string   `json:"client_id_env,omitempty"`
+	ClientSecretEnv string   `json:"client_secret_env,omitempty"`
+	RefreshTokenEnv string   `json:"refresh_token_env,omitempty"`
+	Scopes          []string `json:"scopes,omitempty"`
+	Audience        string   `json:"audience,omitempty"`
+	Resource        string   `json:"resource,omitempty"`
 }
 
 type Case struct {

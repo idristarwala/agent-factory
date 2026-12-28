@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/domains"
+	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/llm"
@@ -37,11 +38,20 @@ type TurnResult struct {
 func mcpServersFrom(in []domains.MCPServer) []model.MCPServer {
 	out := make([]model.MCPServer, 0, len(in))
 	for _, item := range in {
-		out = append(out, model.MCPServer{
+		server := model.MCPServer{
 			Name: item.Name, Transport: item.Transport, Command: item.Command,
 			Args: append([]string{}, item.Args...), URL: item.URL,
 			ReadOnlyTools: append([]string{}, item.ReadOnlyTools...),
-		})
+			TokenEnv:      item.TokenEnv, Headers: item.Headers, HeadersEnv: item.HeadersEnv,
+		}
+		if item.OAuth != nil {
+			server.OAuth = &model.MCPOAuth{
+				TokenURL: item.OAuth.TokenURL, ClientID: item.OAuth.ClientID, ClientIDEnv: item.OAuth.ClientIDEnv,
+				ClientSecretEnv: item.OAuth.ClientSecretEnv, RefreshTokenEnv: item.OAuth.RefreshTokenEnv,
+				Scopes: append([]string{}, item.OAuth.Scopes...), Audience: item.OAuth.Audience, Resource: item.OAuth.Resource,
+			}
+		}
+		out = append(out, server)
 	}
 	return out
 }
@@ -84,19 +94,13 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 			ToolTimeoutSeconds: d.ToolTimeoutSeconds, OperatorLoaded: d.DomainDir != "",
 		}
 		for _, item := range d.MCP {
-			loaded.MCP = append(loaded.MCP, domains.MCPServer{
-				Name: item.Name, Transport: item.Transport, Command: item.Command, Args: item.Args, URL: item.URL,
-				ReadOnlyTools: append([]string{}, item.ReadOnlyTools...),
-			})
+			loaded.MCP = append(loaded.MCP, mcpServerFromModel(item))
 		}
 	}
 	servers := loaded.MCP
 	if len(servers) == 0 {
 		for _, item := range d.MCP {
-			servers = append(servers, domains.MCPServer{
-				Name: item.Name, Transport: item.Transport, Command: item.Command, Args: item.Args, URL: item.URL,
-				ReadOnlyTools: append([]string{}, item.ReadOnlyTools...),
-			})
+			servers = append(servers, mcpServerFromModel(item))
 		}
 	}
 	if len(servers) == 0 {
@@ -115,10 +119,7 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 				transport = "stdio"
 			}
 		}
-		client := &mcp.Client{
-			Transport: transport, Command: server.Argv(), URL: server.URL, Timeout: timeout, Dir: dir,
-			Egress: f.EgressPolicy(),
-		}
+		client := mcpClientFromServer(server, timeout, dir, f.EgressPolicy())
 		if err := client.Connect(ctx); err != nil {
 			for _, opened := range sess.clients {
 				_ = opened.Close()
@@ -174,7 +175,66 @@ func (f *Factory) domainTools(d model.Domain) ([]registeredTool, error) {
 	if sess == nil {
 		return namespaceCollidingTools(httpTools), nil
 	}
+	if err := f.refreshMCPTools(d, sess); err != nil {
+		return nil, err
+	}
 	return namespaceCollidingTools(append(append([]registeredTool{}, sess.tools...), httpTools...)), nil
+}
+
+func (f *Factory) refreshMCPTools(d model.Domain, sess *mcpSession) error {
+	if sess == nil {
+		return nil
+	}
+	dirty := false
+	for _, client := range sess.clients {
+		if client != nil && client.ToolsChanged() {
+			dirty = true
+			break
+		}
+	}
+	if !dirty {
+		return nil
+	}
+	loaded := f.loadedDomain(d.ID)
+	timeout := toolTimeout(d, loaded)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	var refreshed []registeredTool
+	servers := loaded.MCP
+	if len(servers) == 0 {
+		for _, item := range d.MCP {
+			servers = append(servers, mcpServerFromModel(item))
+		}
+	}
+	for i, client := range sess.clients {
+		if client == nil {
+			continue
+		}
+		tools, err := client.ListTools(ctx)
+		if err != nil {
+			return err
+		}
+		client.ClearToolsChanged()
+		var server domains.MCPServer
+		if i < len(servers) {
+			server = servers[i]
+		}
+		for _, tool := range tools {
+			schema := tool.InputSchema
+			if schema == nil {
+				schema = map[string]any{"type": "object", "properties": map[string]any{}}
+			}
+			refreshed = append(refreshed, registeredTool{
+				Server: server.Name, Name: tool.Name, Description: tool.Description,
+				InputSchema: schema, ReadOnly: operatorMarkedReadOnly(server, tool.Name, d, loaded), Client: client,
+			})
+		}
+	}
+	f.mcpMu.Lock()
+	sess.tools = refreshed
+	f.mcpMu.Unlock()
+	f.event("mcp_tools_refreshed", map[string]any{"domain_id": d.ID, "tools": len(refreshed)})
+	return nil
 }
 
 func namespaceCollidingTools(tools []registeredTool) []registeredTool {
@@ -793,6 +853,47 @@ func isMutatingTool(tool registeredTool, d model.Domain, loaded LoadedDomain) bo
 	return !tool.ReadOnly
 }
 
+func mcpServerFromModel(item model.MCPServer) domains.MCPServer {
+	server := domains.MCPServer{
+		Name: item.Name, Transport: item.Transport, Command: item.Command, Args: item.Args, URL: item.URL,
+		ReadOnlyTools: append([]string{}, item.ReadOnlyTools...),
+		TokenEnv:      item.TokenEnv, Headers: item.Headers, HeadersEnv: item.HeadersEnv,
+	}
+	if item.OAuth != nil {
+		server.OAuth = &domains.MCPOAuth{
+			TokenURL: item.OAuth.TokenURL, ClientID: item.OAuth.ClientID, ClientIDEnv: item.OAuth.ClientIDEnv,
+			ClientSecretEnv: item.OAuth.ClientSecretEnv, RefreshTokenEnv: item.OAuth.RefreshTokenEnv,
+			Scopes: append([]string{}, item.OAuth.Scopes...), Audience: item.OAuth.Audience, Resource: item.OAuth.Resource,
+		}
+	}
+	return server
+}
+
+func mcpClientFromServer(server domains.MCPServer, timeout time.Duration, dir string, policy egress.Policy) *mcp.Client {
+	transport := server.Transport
+	if transport == "" {
+		if server.URL != "" {
+			transport = "http"
+		} else {
+			transport = "stdio"
+		}
+	}
+	client := &mcp.Client{
+		Transport: transport, Command: server.Argv(), URL: server.URL, Timeout: timeout, Dir: dir,
+		Egress: policy, Headers: server.Headers, HeadersEnv: server.HeadersEnv,
+		Token: server.Token, TokenEnv: server.TokenEnv,
+	}
+	if server.OAuth != nil {
+		client.OAuth = &mcp.OAuthConfig{
+			TokenURL: server.OAuth.TokenURL, ClientID: server.OAuth.ClientID, ClientSecret: server.OAuth.ClientSecret,
+			ClientIDEnv: server.OAuth.ClientIDEnv, ClientSecretEnv: server.OAuth.ClientSecretEnv,
+			RefreshToken: server.OAuth.RefreshToken, RefreshTokenEnv: server.OAuth.RefreshTokenEnv,
+			Scopes: append([]string{}, server.OAuth.Scopes...), Audience: server.OAuth.Audience, Resource: server.OAuth.Resource,
+		}
+	}
+	return client
+}
+
 func operatorMarkedReadOnly(server domains.MCPServer, name string, d model.Domain, loaded LoadedDomain) bool {
 	if contains(envList("AGENT_FACTORY_READ_ONLY_TOOLS"), name) {
 		return true
@@ -816,6 +917,14 @@ func refuseHTTPStdioMCP(servers []domains.MCPServer) error {
 			continue
 		}
 		return fmt.Errorf("HTTP API cannot choose a stdio MCP command")
+	}
+	for _, server := range servers {
+		if strings.TrimSpace(server.Token) != "" {
+			return fmt.Errorf("HTTP API cannot embed an MCP bearer token; use token_env")
+		}
+		if server.OAuth != nil && (strings.TrimSpace(server.OAuth.ClientSecret) != "" || strings.TrimSpace(server.OAuth.RefreshToken) != "") {
+			return fmt.Errorf("HTTP API cannot embed MCP OAuth secrets; use client_secret_env")
+		}
 	}
 	return nil
 }
