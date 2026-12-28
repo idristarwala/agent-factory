@@ -335,12 +335,17 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `review_claims` | `case_id` | Soft reviewer leases with `claimed_by` and `claimed_until` |
 | `oidc_states` | `id` | One-time OIDC login state, nonce, and PKCE verifier |
 | `force_overrides` | `id` | Two-person force-override quorum records |
+| `durable_streams` | `id` | URL-addressable Durable Streams metadata and closure |
+| `stream_messages` | `(stream_id, seq)` | Append-only stream payloads with lexicographic offsets |
+| `stream_producers` | `(stream_id, producer_id)` | Idempotent producer epoch and sequence fencing |
+| `deferred_tool_requests` | `id` | Paused tool calls waiting for a person, quorum, or webhook |
+| `step_checkpoints` | `id` | Per-turn LLM and tool-step checkpoints for crash recovery |
 
 ### Logical `records.kind` values
 
-`domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`, `shadow_record`, `specialist_trace`, `baseline_gate`, `proposal_set`, `swarm_state`, `drift_sample`, `drift_metric`, `circuit_breaker`, `owner_notification`, `check_draft`, `replay_progress`, `calibration_review`.
+`domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`, `shadow_record`, `specialist_trace`, `baseline_gate`, `proposal_set`, `swarm_state`, `drift_sample`, `drift_metric`, `circuit_breaker`, `owner_notification`, `check_draft`, `replay_progress`, `calibration_review`, `deferred_tool`.
 
-Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `ImageEvidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`, `DecisionPin`, `ProposalSet`, `BulkPreview`, `PipelineLink`, `LineageEdge`, `AddonPackage`, `InstalledAddon`, `AddonPin`, `CaseBoardMessage`, `SwarmState`, `MemoryRecord`, `AntiPrecedent`, `MemoryRecall`, `MemoryEmbedding`, `APIToken`, `ReviewClaim`, `CalibrationReview`, `ForceOverride`.
+Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `ImageEvidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`, `DecisionPin`, `ProposalSet`, `BulkPreview`, `PipelineLink`, `LineageEdge`, `AddonPackage`, `InstalledAddon`, `AddonPin`, `CaseBoardMessage`, `SwarmState`, `MemoryRecord`, `AntiPrecedent`, `MemoryRecall`, `MemoryEmbedding`, `APIToken`, `ReviewClaim`, `CalibrationReview`, `ForceOverride`, `DurableStream`, `StreamMessage`, `DeferredToolRequest`, `StepCheckpoint`.
 
 ## Diagram 4 — Storage entity-relationship diagram
 

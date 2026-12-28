@@ -11,7 +11,8 @@ Architecture diagrams, request flows, the storage ER model, and state machines a
 ## Repo map
 
 - `cmd/agent-factory` — CLI and process entry
-- `internal/engine` — 16 operations, authority, learning, actions, capability bundles, compaction, loop self-healing, live drift monitoring, and gap mining
+- `internal/engine` — 16 operations, authority, learning, actions, capability bundles, compaction, loop self-healing, live drift monitoring, gap mining, deferred tool calls, and step checkpoints
+- `internal/streams` — Durable Streams backend (local SQLite/PostgreSQL by default, optional HTTP adapter)
 - `internal/store` — SQLite WAL and PostgreSQL
 - `internal/providers` — OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible, offline
 - `internal/domains` — YAML/JSON + `SKILL.md` loader
@@ -129,11 +130,14 @@ npm ci && npm run typecheck && npm run build
 - Domain inheritance: `extends` composes packs. `SKILL.md` uses `append`, `prepend`, or `replace`. `GET /api/domains` and `GET /api/domains/{id}` include `extends` and `provenance`. CLI: `agent-factory domain resolve <dir> [--json]`. Remote fetch requires `AGENT_FACTORY_EXTENDS_REMOTE=1` and writes a SHA lockfile.
 - Capabilities: domains may declare composable `capabilities` with tools, instructions, `defer_loading`, withdrawal rules, and `compaction_survival`. Deferred tools stay hidden until `search_capabilities` or `load_capability`. Withdrawn tools emit `ToolAvailabilityDelta` and later calls are refused, including after compaction. Survival keys such as the active plan, ownership brief, and case constraints are re-injected after every compaction pass.
 - Harness: optional `harness` settings control context tokens, compaction trigger/target, tool-output spill limits, loop window, and wrap-up remaining steps. Compaction escalates through clamp/clear, summarizing checkpoints, and a hard ceiling that keeps the system prompt, evidence IDs, and survival state. Oversized tool outputs spill to `artifact` records with `read_artifact` slice paging. The loop detects tool-call loops, repairs malformed arguments, falls back on refusals when a secondary model is configured, and injects a wrap-up turn near step or token limits.
+- Durable Streams: `/api/v1/streams/events`, `/api/v1/streams/domains/{id}/events`, and `/api/v1/streams/cases/{id}` implement the ElectricSQL Durable Streams protocol (`PUT` create, `POST` append, `GET ?offset=`, `live=long-poll`, `live=sse`, `Stream-Next-Offset`, `Stream-Up-To-Date`, `Stream-Closed: true`, and idempotent `Producer-Id`/`Producer-Epoch`/`Producer-Seq`). `GET /api/v1/events/stream` is the SSE alias. The default backend is local SQLite/PostgreSQL. Set `AGENT_FACTORY_DURABLE_STREAMS_URL` for an optional remote adapter.
+- Deferred tools: a tool may return a `DeferredToolRequest` (`human_approval`, `quorum`, or `async_webhook`). The worker persists run state, releases the goroutine, and resumes when `POST /api/deferred/{id}/resolve` or the webhook delivers a `DeferredToolResult`. Each completed LLM and tool step is checkpointed so a restart resumes without duplicate side effects. Pause/resume events are appended to `/api/v1/streams/cases/{id}`.
+- Operator workbench: the embedded UI is URL-routed (`/domains/:id/proposals/:propId`, `/cases/:caseId`, `/lessons/:lessonId`) with filter/search, Durable Stream offsets, and keyboard triage (`j`/`k`/`a`/`r`/`e`/`p`/`?`).
 - Explain: `GET /api/explain/{id}` reads the record.
 - `GET /api/status` and `GET /api/metrics` include token usage totals.
 - `AGENT_FACTORY_MASTER_KEY` encrypts webhook secrets and the session secret at rest. Login, webhook, and synchronous LLM routes are rate-limited. `X-Forwarded-Proto` is honored only from loopback or `AGENT_FACTORY_TRUSTED_PROXIES`.
 - `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` disables the background pool. Workers renew a 30-second lease with heartbeats while a job is running. A failed `RenewLease` cancels the job context. Transient model failures retry with backoff capped at `min(attempts, 6)` and a terminal dead-letter after repeated failures; after the domain attempt limit the case waits for a person. Reopened cases are enqueued again. `serve` shuts down on `SIGINT`/`SIGTERM`.
-- Stored timestamps use fixed-width UTC `2006-01-02T15:04:05.000000000Z`. Schema version is `11`.
+- Stored timestamps use fixed-width UTC `2006-01-02T15:04:05.000000000Z`. Schema version is `12`.
 
 Lesson states in code: `captured`, `understood`, `under_assessment`, `on_trial`, `held`, `active`, `paused`, `closed`. Withdrawal sets `closed`.
 

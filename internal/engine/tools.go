@@ -22,15 +22,16 @@ import (
 const defaultMaxToolSteps = 15
 
 type TurnResult struct {
-	CaseID     string              `json:"case_id"`
-	Reply      string              `json:"reply"`
-	ToolCalls  []model.ToolTrace   `json:"tool_calls"`
-	TokenUsage model.TokenUsage    `json:"token_usage"`
-	TurnUsage  model.TokenUsage    `json:"turn_usage"`
-	Status     model.CaseCondition `json:"status"`
-	Turn       int                 `json:"turn"`
-	Messages   []model.ChatMessage `json:"messages"`
-	Stopped    string              `json:"stopped,omitempty"`
+	CaseID     string                     `json:"case_id"`
+	Reply      string                     `json:"reply"`
+	ToolCalls  []model.ToolTrace          `json:"tool_calls"`
+	TokenUsage model.TokenUsage           `json:"token_usage"`
+	TurnUsage  model.TokenUsage           `json:"turn_usage"`
+	Status     model.CaseCondition        `json:"status"`
+	Turn       int                        `json:"turn"`
+	Messages   []model.ChatMessage        `json:"messages"`
+	Stopped    string                     `json:"stopped,omitempty"`
+	Deferred   *model.DeferredToolRequest `json:"deferred,omitempty"`
 }
 
 func mcpServersFrom(in []domains.MCPServer) []model.MCPServer {
@@ -242,9 +243,39 @@ func (f *Factory) RunTurn(caseID, message string) (TurnResult, error) {
 	if err != nil {
 		return TurnResult{}, err
 	}
+	if pending, _ := f.Store.PendingDeferredForCase(c.ID); pending != nil {
+		_ = f.settleModelCall(d, "worker", reservation, cost, providers.Usage{}, false)
+		return TurnResult{}, f.refuse("Turn", "case is paused for deferred tool "+pending.ID)
+	}
+	if runID, _ := f.Store.LatestRunID(c.ID); runID != "" {
+		if cps, _ := f.Store.ListCheckpoints(c.ID, runID); len(cps) > 0 && cps[len(cps)-1].Kind != "turn_complete" {
+			loop, resumeErr := f.runToolLoopResume(c.ID, d, runID, c.TurnCount+1, c.Messages)
+			_ = f.settleModelCall(d, "worker", reservation, cost, toProviderUsage(loop.Usage), resumeErr != nil || loop.Failed)
+			if resumeErr != nil {
+				if pause, ok := IsDeferredPause(resumeErr); ok {
+					c, _ = f.getCase(caseID)
+					return TurnResult{CaseID: c.ID, Status: c.Condition, Turn: c.TurnCount, Messages: c.Messages, Stopped: "deferred", Deferred: &pause.Request}, nil
+				}
+				return TurnResult{}, resumeErr
+			}
+			c, _ = f.getCase(caseID)
+			return TurnResult{
+				CaseID: c.ID, Reply: loop.Reply, ToolCalls: loop.Traces, TokenUsage: c.TokenUsage,
+				TurnUsage: loop.Usage, Status: c.Condition, Turn: c.TurnCount, Messages: c.Messages, Stopped: loop.Stopped,
+			}, nil
+		}
+	}
 	loop, err := f.runToolLoop(c, d, message, false)
 	_ = f.settleModelCall(d, "worker", reservation, cost, toProviderUsage(loop.Usage), err != nil || loop.Failed)
 	if err != nil {
+		if pause, ok := IsDeferredPause(err); ok {
+			c, _ = f.getCase(caseID)
+			return TurnResult{
+				CaseID: c.ID, Reply: loop.Reply, ToolCalls: loop.Traces, TokenUsage: c.TokenUsage,
+				TurnUsage: loop.Usage, Status: c.Condition, Turn: c.TurnCount, Messages: c.Messages,
+				Stopped: "deferred", Deferred: &pause.Request,
+			}, nil
+		}
 		if errs.IsRateLimited(err) {
 			return TurnResult{}, errs.NewRateLimited(err.Error())
 		}
@@ -278,6 +309,9 @@ func (f *Factory) CaseView(caseID string) (map[string]any, error) {
 			raw["roster"] = board.Roster
 			raw["trajectory"] = board.Trajectory
 			raw["swarm"] = board.State
+		}
+		if pending, pendErr := f.Store.PendingDeferredForCase(caseID); pendErr == nil && pending != nil {
+			raw["deferred"] = pending
 		}
 	}
 	return raw, nil
@@ -323,6 +357,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 	if err != nil {
 		return loopOutcome{}, err
 	}
+	tools = append(tools, f.builtinAwaitApproval())
 	cfg, err := f.getConfig(first(c.ConfigurationID, d.CurrentConfigurationID))
 	if err != nil {
 		return loopOutcome{}, err
@@ -387,6 +422,8 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 
 	maxSteps := maxToolSteps(d, f.loadedDomain(d.ID))
 	turnIndex := c.TurnCount + 1
+	runID := f.currentRunID(c)
+	llmStep := 0
 	var traces []model.ToolTrace
 	var usage model.TokenUsage
 	steps := 0
@@ -422,7 +459,17 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			Tools: f.advertiseTools(tools), Messages: toProviderMessages(messages),
 			Images: providerImages(f.caseImages(c)), MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
 		}
-		resp, err := f.completeTurnWithFallback(c, d, req)
+		var resp providers.Response
+		var err error
+		if cp := f.loadCheckpoint(c.ID, runID, turnIndex, llmStep, "llm"); cp != nil {
+			resp = responseFromCheckpoint(cp.Payload)
+		} else {
+			resp, err = f.completeTurnWithFallback(c, d, req)
+			if err == nil {
+				_ = f.saveCheckpoint(c.ID, runID, turnIndex, llmStep, "llm", checkpointFromResponse(resp))
+			}
+		}
+		llmStep++
 		usage = addProviderUsage(usage, resp.Usage)
 		if err != nil {
 			_ = f.persistHarness(c.ID, rt.snapshot())
@@ -449,13 +496,24 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 		for _, call := range resp.ToolCalls {
 			steps++
 			var trace model.ToolTrace
-			if reused, ok := preservedTrace(c, call.Function.Name, parseToolArgs(call.Function.Arguments)); ok {
+			if cp := f.loadCheckpoint(c.ID, runID, turnIndex, steps+1, "tool"); cp != nil {
+				trace = traceFromCheckpoint(cp.Payload, turnIndex, call)
+			} else if reused, ok := preservedTrace(c, call.Function.Name, parseToolArgs(call.Function.Arguments)); ok {
 				trace = reused
 				trace.Turn = turnIndex
 				trace.ToolCallID = call.ID
 			} else {
 				trace = f.executeToolCall(c, d, tools, call, turnIndex, applicable, rt)
 			}
+			if payload, ok := parseDeferredResult(trace.Result); ok {
+				_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
+				reqDef, pauseErr := f.pauseForDeferred(c, runID, turnIndex, call, payload)
+				if pauseErr != nil {
+					return loopOutcome{Usage: usage, Traces: traces}, pauseErr
+				}
+				return loopOutcome{Usage: usage, Traces: traces, Stopped: "deferred"}, DeferredPause{Request: reqDef}
+			}
+			_ = f.saveCheckpoint(c.ID, runID, turnIndex, steps+1, "tool", checkpointFromTrace(trace))
 			traces = append(traces, trace)
 			content := fmt.Sprint(trace.Result)
 			content = f.maybeSpill(c.ID, call.Function.Name, content, h)
@@ -467,7 +525,11 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 				c.TaintSources = append(c.TaintSources, "mcp:"+call.Function.Name)
 			}
 			_ = f.save("case", c.ID, c)
+			_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
 			f.event("tool_result", map[string]any{"case_id": c.ID, "tool_name": call.Function.Name, "source": "mcp:" + call.Function.Name, "authority": llm.AuthorityNone, "tainted": true})
+			if f.CrashAfterSteps > 0 && steps >= f.CrashAfterSteps {
+				return loopOutcome{Usage: usage, Traces: traces}, fmt.Errorf("simulated crash after step %d", steps)
+			}
 			if call.Function.Name == toolLoadCapability || call.Function.Name == toolUnloadCapability {
 				if payload, ok := trace.Result.(map[string]any); ok {
 					if delta, ok := payload["delta"].(model.ToolAvailabilityDelta); ok && (len(delta.Added) > 0 || len(delta.Withdrawn) > 0) {
@@ -537,6 +599,8 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 	if err := f.persistConversation(c.ID, messages, allTraces, turns, turnIndex, total); err != nil {
 		return loopOutcome{}, err
 	}
+	_ = f.saveCheckpoint(c.ID, runID, turnIndex, llmStep, "turn_complete", map[string]any{"reply": reply})
+	f.event("turn", map[string]any{"case_id": c.ID, "turn": turnIndex, "reply": reply})
 	return loopOutcome{Reply: reply, Parsed: parsed, Traces: traces, Usage: usage, Stopped: stopped, Truncated: truncated, FinishReason: finish}, nil
 }
 

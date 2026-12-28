@@ -39,6 +39,7 @@ describe("business review UI", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    window.history.replaceState({}, "", "/");
   });
 
   it("asks a business user to sign in with a token", async () => {
@@ -466,5 +467,42 @@ describe("business review UI", () => {
     expect(screen.getByText("Inheritance lineage")).toBeTruthy();
     expect(screen.getByText("catalog-base from ../catalog-base")).toBeTruthy();
     expect(screen.getByText("Prompt provenance")).toBeTruthy();
+  });
+
+  it("supports keyboard triage and the shortcut sheet", async () => {
+    const user = userEvent.setup();
+    const calls: string[] = [];
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push(`${method} ${url}`);
+      if (url.endsWith("/api/auth/me")) {
+        return jsonResponse({ id: "owner-1", name: "Owner", role: "owner", authorities: ["owner"] });
+      }
+      if (url.endsWith("/api/status")) {
+        return jsonResponse({ counts: { waiting_for_person: 1 } });
+      }
+      if (url.includes("/api/proposals")) {
+        return jsonResponse([
+          { id: "prop-1", case_id: "case-1", domain_id: "catalog", answer: "split", doubt: 0.1, reasons: [] },
+          { id: "prop-2", case_id: "case-2", domain_id: "catalog", answer: "merge", doubt: 0.2, reasons: [] },
+        ]);
+      }
+      if (url.includes("/api/deferred")) {
+        return jsonResponse([]);
+      }
+      return jsonResponse({ ok: true });
+    });
+
+    render(<App />);
+    expect(await screen.findByText("Proposed answer: split")).toBeTruthy();
+    await user.keyboard("?");
+    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.keyboard("j");
+    await user.keyboard("a");
+    await waitFor(() => expect(calls.some((item) => item.includes("/api/decide"))).toBe(true));
+    await user.keyboard("p");
+    expect(screen.getByLabelText("Filter and search")).toBeTruthy();
   });
 });

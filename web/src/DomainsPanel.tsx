@@ -1,3 +1,4 @@
+import { PipelineEditor } from "./PipelineEditor";
 import type { DomainView } from "./types";
 
 export function DomainsPanel({ domains }: { domains: DomainView[] }) {
@@ -5,6 +6,7 @@ export function DomainsPanel({ domains }: { domains: DomainView[] }) {
     <section aria-label="Loaded domains">
       <h2>Domains</h2>
       <p>Loaded domain packs, including inheritance lineage when a pack uses extends.</p>
+      <PipelineEditor domains={domains} />
       {domains.length === 0 && <p>No domains are loaded.</p>}
       {domains.map((domain) => {
         const id = String(domain.id ?? "");

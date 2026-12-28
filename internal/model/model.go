@@ -1500,3 +1500,99 @@ type ForceOverride struct {
 	CreatedAt       string         `json:"created_at"`
 	SettledAt       string         `json:"settled_at,omitempty"`
 }
+
+// DurableStream is one URL-addressable append-only stream.
+type DurableStream struct {
+	ID          string `json:"id"`
+	ContentType string `json:"content_type"`
+	Closed      bool   `json:"closed"`
+	NextSeq     int64  `json:"next_seq"`
+	TailOffset  string `json:"tail_offset"`
+	CreatedAt   string `json:"created_at"`
+	ClosedAt    string `json:"closed_at,omitempty"`
+}
+
+// StreamMessage is one durable stream record.
+type StreamMessage struct {
+	StreamID      string `json:"stream_id"`
+	Seq           int64  `json:"seq"`
+	Offset        string `json:"offset"`
+	Body          string `json:"body"`
+	CreatedAt     string `json:"created_at"`
+	ProducerID    string `json:"producer_id,omitempty"`
+	ProducerEpoch int64  `json:"producer_epoch,omitempty"`
+	ProducerSeq   int64  `json:"producer_seq,omitempty"`
+}
+
+// StreamAppend carries optional producer and close flags for an append.
+type StreamAppend struct {
+	ProducerID  string
+	Epoch       int64
+	Seq         int64
+	HasProducer bool
+	Close       bool
+	At          string
+}
+
+// StreamAppendResult is the durable outcome of an append or close.
+type StreamAppendResult struct {
+	NextOffset    string `json:"next_offset"`
+	Closed        bool   `json:"closed"`
+	Duplicate     bool   `json:"duplicate"`
+	StaleEpoch    bool   `json:"stale_epoch"`
+	SeqGap        bool   `json:"seq_gap"`
+	ExpectedSeq   int64  `json:"expected_seq,omitempty"`
+	ReceivedSeq   int64  `json:"received_seq,omitempty"`
+	ProducerEpoch int64  `json:"producer_epoch,omitempty"`
+	ProducerSeq   int64  `json:"producer_seq,omitempty"`
+	ContentType   string `json:"content_type,omitempty"`
+}
+
+const (
+	DeferredKindHumanApproval = "human_approval"
+	DeferredKindQuorum        = "quorum"
+	DeferredKindAsyncWebhook  = "async_webhook"
+	DeferredPending           = "pending"
+	DeferredResolved          = "resolved"
+	DeferredCancelled         = "cancelled"
+)
+
+// DeferredToolRequest pauses a run until a person, quorum, or webhook resumes it.
+type DeferredToolRequest struct {
+	ID         string         `json:"id"`
+	CaseID     string         `json:"case_id"`
+	RunID      string         `json:"run_id"`
+	Turn       int            `json:"turn"`
+	ToolName   string         `json:"tool_name"`
+	ToolCallID string         `json:"tool_call_id,omitempty"`
+	Kind       string         `json:"kind"`
+	Status     string         `json:"status"`
+	Request    map[string]any `json:"request,omitempty"`
+	Result     map[string]any `json:"result,omitempty"`
+	CreatedAt  string         `json:"created_at"`
+	ResolvedAt string         `json:"resolved_at,omitempty"`
+	ResolvedBy string         `json:"resolved_by,omitempty"`
+}
+
+// DeferredToolResult resumes a paused tool call.
+type DeferredToolResult struct {
+	RequestID string         `json:"request_id"`
+	CaseID    string         `json:"case_id"`
+	RunID     string         `json:"run_id"`
+	Approved  bool           `json:"approved"`
+	Output    map[string]any `json:"output,omitempty"`
+	ActorID   string         `json:"actor_id,omitempty"`
+}
+
+// StepCheckpoint records one completed LLM or tool step.
+type StepCheckpoint struct {
+	ID        string         `json:"id"`
+	CaseID    string         `json:"case_id"`
+	RunID     string         `json:"run_id"`
+	Turn      int            `json:"turn"`
+	Step      int            `json:"step"`
+	Kind      string         `json:"kind"`
+	Status    string         `json:"status"`
+	Payload   map[string]any `json:"payload,omitempty"`
+	CreatedAt string         `json:"created_at"`
+}
