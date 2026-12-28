@@ -57,6 +57,9 @@ type Factory struct {
 	Embedder           Embedder
 	Streams            streams.Backend
 	CrashAfterSteps    int
+	tokenMu            sync.Mutex
+	tokenSinks         map[string]providers.TokenHandler
+	ArbiterProvider    providers.Provider
 }
 
 // EgressPolicy is the SSRF policy for add-on HTTP, MCP HTTP, and image snapshots.
@@ -164,6 +167,9 @@ type DefineInput struct {
 	Harness                      model.HarnessConfig
 	TaintPolicy                  model.TaintPolicy
 	ReviewOps                    model.ReviewOpsConfig
+	Arbiter                      model.ArbiterConfig
+	CodeMode                     model.CodeModeConfig
+	FallbackChain                []model.FallbackHop
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -185,6 +191,7 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		Checker: map[string]map[string]int{}, Families: map[string]string{},
 		FinalIDs: map[string]bool{}, AssessUse: map[string]int{},
 		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
+		tokenSinks: map[string]providers.TokenHandler{},
 	}
 	f.loadGovernance()
 	f.initStreams()
@@ -666,6 +673,9 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		Harness:           in.Harness,
 		TaintPolicy:       in.TaintPolicy,
 		ReviewOps:         in.ReviewOps,
+		Arbiter:           normalizeArbiter(in.Arbiter),
+		CodeMode:          normalizeCodeMode(in.CodeMode),
+		FallbackChain:     append([]model.FallbackHop{}, in.FallbackChain...),
 	}
 	if links, linkErr := normalizePipelineLinks(domainLinks(d)); linkErr != nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", linkErr.Error())
@@ -1176,7 +1186,8 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		DownstreamDomains: loaded.DownstreamDomains, PipelineLinks: loaded.PipelineLinks,
 		Extends: loaded.Extends, Provenance: provenanceFrom(loaded),
 		Capabilities: loaded.Capabilities, Harness: loaded.Harness, TaintPolicy: loaded.TaintPolicy,
-		ReviewOps: loaded.ReviewOps,
+		ReviewOps: loaded.ReviewOps, Arbiter: loaded.Arbiter, CodeMode: loaded.CodeMode,
+		FallbackChain: loaded.FallbackChain, UnitCosts: loaded.UnitCosts,
 	})
 	if err != nil {
 		return d, cfg, err

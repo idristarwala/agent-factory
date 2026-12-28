@@ -302,7 +302,7 @@ func (f *Factory) stewardDraft(gap model.Gap, d model.Domain, kind string) (stri
 		return fallbackLesson, nil
 	}
 	resp, err := steward.Complete(context.Background(), providers.Request{
-		Purpose: "diagnose", Instructions: "Draft either a lesson statement or a declarative check from this gap. Do not widen authority.",
+		Purpose: "diagnose", Instructions: f.withRolePrompt(d.ID, "steward", "Draft either a lesson statement or a declarative check from this gap. Do not widen authority."),
 		Snapshot: map[string]any{"gap": gap, "domain_id": d.ID, "kind": kind, "goal": d.Goal},
 	})
 	f.event("model_call", map[string]any{"role": "steward", "purpose": "diagnose", "gap_id": gap.ID})

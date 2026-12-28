@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/api"
+	"github.com/idristarwala/agent-factory/internal/codemode"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/eval"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -45,6 +46,9 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "__codemode" {
+		return codemode.ChildMain()
+	}
 	if len(args) == 0 || isHelp(args[0]) {
 		fmt.Fprint(stdout, usageText())
 		return 0

@@ -242,6 +242,15 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	if c.Tainted && d.TaintPolicy.RequireApproval && dec.ID == "" {
 		return model.Receipt{}, f.refuse("Execute", "tainted run requires a recorded human approval")
 	}
+	if d.Arbiter.ColdVerifier && dec.ActorKind == "standing_permission" {
+		prop, propErr := f.latestProposal(c.ID)
+		if propErr != nil {
+			return model.Receipt{}, propErr
+		}
+		if err := f.coldVerifierBlocksAction(d, prop, true); err != nil {
+			return model.Receipt{}, err
+		}
+	}
 	if action.AuthorizationID == "" || action.State == model.ActionPendingSecondApproval {
 		return model.Receipt{}, f.refuse("Execute", "no authorization")
 	}

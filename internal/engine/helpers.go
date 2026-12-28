@@ -13,7 +13,23 @@ func (f *Factory) rolePrompt(domainID, role string) string {
 	if loaded.RolePrompts == nil {
 		return ""
 	}
-	return strings.TrimSpace(loaded.RolePrompts[role])
+	if text := strings.TrimSpace(loaded.RolePrompts[role]); text != "" {
+		return text
+	}
+	if role == "arbiter" {
+		return strings.TrimSpace(loaded.RolePrompts["verifier"])
+	}
+	return ""
+}
+
+func (f *Factory) withRolePrompt(domainID, role, instructions string) string {
+	if prompt := f.rolePrompt(domainID, role); prompt != "" {
+		if strings.TrimSpace(instructions) == "" {
+			return prompt
+		}
+		return strings.TrimSpace(instructions) + "\n" + prompt
+	}
+	return instructions
 }
 
 func factDocs(facts []model.Evidence) []any {
@@ -298,6 +314,10 @@ func actionAmount(content map[string]any) float64 {
 }
 
 func usageCost(d model.Domain, usage providers.Usage, fallback float64) float64 {
+	return usageCostModel(d, usage, fallback, "")
+}
+
+func usageCostModel(d model.Domain, usage providers.Usage, fallback float64, modelID string) float64 {
 	total := usage.TotalTokens
 	if total == 0 {
 		// OpenAI completion_tokens already includes reasoning_tokens.
@@ -310,6 +330,9 @@ func usageCost(d model.Domain, usage providers.Usage, fallback float64) float64 
 	completionRate := d.UnitCosts["completion_token"]
 	tokenRate := d.UnitCosts["token"]
 	if promptRate == 0 && completionRate == 0 && tokenRate == 0 {
+		if catalogPrompt, catalogCompletion, ok := providers.TokenRatesUSD(modelID); ok {
+			return float64(usage.PromptTokens)*catalogPrompt + float64(usage.CompletionTokens)*catalogCompletion
+		}
 		tokenRate = 0.0001
 	}
 	if tokenRate > 0 && promptRate == 0 && completionRate == 0 {

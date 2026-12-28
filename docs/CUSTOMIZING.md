@@ -71,7 +71,7 @@ export AGENT_FACTORY_MAX_TOKENS=8192
 export AGENT_FACTORY_HTTP_TIMEOUT=90s
 ```
 
-OpenAI-style calls send `max_tokens` and `response_format: {"type":"json_object"}`. If the gateway rejects `response_format`, the client retries once without it. Optional `reasoning_effort` is sent only when configured.
+OpenAI-style Propose calls send `max_tokens` and a strict `response_format.json_schema` compiled from the domain answers. If the gateway rejects the schema, the client retries with `json_object` and then without `response_format`. Optional `reasoning_effort` is sent only when configured. `AGENT_FACTORY_FALLBACK_CHAIN` lists secondary `kind` or `kind:model` hops used on outage, timeout, 429, or 5xx.
 
 ## Per-role providers
 

@@ -435,7 +435,7 @@ func (f *Factory) recordJudge(lesson model.Lesson, result map[string]any, cases 
 		return
 	}
 	resp, err := judge.Complete(stdctx.Background(), providers.Request{
-		Purpose: "assess", Instructions: lesson.Statement,
+		Purpose: "assess", Instructions: f.withRolePrompt(lesson.DomainID, "judge", lesson.Statement),
 		Snapshot: map[string]any{"lesson_id": lesson.ID, "baseline_cases": cases, "replay": result["replay_cases"]},
 	})
 	body := map[string]any{"role": "judge", "provider": judge.Name(), "model": providers.ModelOf(judge)}

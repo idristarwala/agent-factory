@@ -331,8 +331,9 @@ func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Fe
 func (f *Factory) interpretReadings(fb model.Feedback, context map[string]any) []learning.Reading {
 	steward := f.ProviderFor(providers.RoleSteward)
 	if steward != nil && steward.Name() != "offline" {
+		domainHint, _ := context["domain_id"].(string)
 		resp, err := steward.Complete(stdctx.Background(), providers.Request{
-			Purpose: "interpret", Instructions: fb.OriginalWords,
+			Purpose: "interpret", Instructions: f.withRolePrompt(domainHint, "steward", fb.OriginalWords),
 			Snapshot: map[string]any{"feedback": fb.OriginalWords, "context": context},
 		})
 		body := map[string]any{"role": "steward", "provider": steward.Name(), "model": providers.ModelOf(steward)}

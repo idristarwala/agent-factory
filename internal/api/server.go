@@ -490,6 +490,10 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 		if text == "" {
 			text = strings.TrimSpace(in.Content)
 		}
+		if wantsTurnStream(r) {
+			s.streamTurn(w, r, id, text)
+			return
+		}
 		result, err := s.Factory.RunTurn(id, text)
 		writeResult(w, result, err)
 		return

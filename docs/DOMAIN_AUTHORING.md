@@ -290,6 +290,27 @@ specialists:
 
 Idle specialists park until `@mentioned` or handed off. The operator UI Case Board, Roster, and Graph tabs read `GET /api/cases/{id}/board`.
 
+v1.0.0 Wave A fields:
+
+```yaml
+unit_costs:
+  prompt_token: 0.00000015
+  completion_token: 0.00000060
+fallback_chain:
+  - provider: openai-compatible
+    model: gpt-4o-mini
+arbiter:
+  cold_verifier: true
+  max_contest_rounds: 2
+code_mode:
+  enabled: true
+  timeout_ms: 2000
+  cpu_seconds: 1
+  memory_mb: 2048
+```
+
+Put role instructions in `prompts/worker.md`, `prompts/steward.md`, `prompts/judge.md`, `prompts/verifier.md`, or `prompts/arbiter.md`. Propose compiles `allowed_answers` and `answer_fields` into a strict provider `json_schema`.
+
 ## Custom exact checks
 
 Keep the built-in `format`, `allowed`, and `citations` checks, and add deterministic checks in the same `checks` list:

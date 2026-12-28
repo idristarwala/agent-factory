@@ -75,6 +75,10 @@ type Domain struct {
 	Harness                   model.HarnessConfig        `json:"harness,omitempty" yaml:"harness"`
 	TaintPolicy               model.TaintPolicy          `json:"taint_policy,omitempty" yaml:"taint_policy"`
 	ReviewOps                 model.ReviewOpsConfig      `json:"review_ops,omitempty" yaml:"review_ops"`
+	Arbiter                   model.ArbiterConfig        `json:"arbiter,omitempty" yaml:"arbiter"`
+	CodeMode                  model.CodeModeConfig       `json:"code_mode,omitempty" yaml:"code_mode"`
+	FallbackChain             []model.FallbackHop        `json:"fallback_chain,omitempty" yaml:"fallback_chain"`
+	UnitCosts                 map[string]float64         `json:"unit_costs,omitempty" yaml:"unit_costs"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -153,7 +157,23 @@ func ValidateDefinition(d *Domain) error {
 	if err := validatePipelineLinks(d); err != nil {
 		return err
 	}
-	return validateCapabilities(d.Capabilities)
+	if err := validateCapabilities(d.Capabilities); err != nil {
+		return err
+	}
+	return validateWaveV1(d)
+}
+
+func validateWaveV1(d *Domain) error {
+	if d == nil {
+		return nil
+	}
+	if d.Arbiter.MaxContestRounds < 0 {
+		return fmt.Errorf("arbiter.max_contest_rounds must be zero or positive")
+	}
+	if d.CodeMode.TimeoutMS < 0 || d.CodeMode.CPUSeconds < 0 || d.CodeMode.MemoryMB < 0 {
+		return fmt.Errorf("code_mode caps must be zero or positive")
+	}
+	return nil
 }
 
 func validateCapabilities(caps []model.Capability) error {
@@ -236,6 +256,9 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 		return nil, err
 	}
 	if err := validateCapabilities(manifest.Capabilities); err != nil {
+		return nil, err
+	}
+	if err := validateWaveV1(manifest); err != nil {
 		return nil, err
 	}
 	if !pack.HasSkill {

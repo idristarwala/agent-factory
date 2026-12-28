@@ -10,6 +10,244 @@ import (
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
+func normalizeArbiter(cfg model.ArbiterConfig) model.ArbiterConfig {
+	if cfg.MaxContestRounds <= 0 {
+		cfg.MaxContestRounds = 2
+	}
+	if cfg.MaxContestRounds > 4 {
+		cfg.MaxContestRounds = 4
+	}
+	return cfg
+}
+
+func (f *Factory) coldVerifierProvider(d model.Domain) providers.Provider {
+	if f.ArbiterProvider != nil {
+		return f.ArbiterProvider
+	}
+	cfg := d.Arbiter
+	if cfg.Provider != "" || cfg.Model != "" {
+		if p := providers.SelectNamed(cfg.Provider, cfg.Model, "", "", "arbiter"); p != nil {
+			return p
+		}
+	}
+	return f.ProviderFor(providers.RoleVerifier)
+}
+
+type coldVerifierResult struct {
+	Verdict string
+	Claims  []model.ColdClaim
+	Answer  any
+	Notes   string
+	Usage   providers.Usage
+}
+
+func (f *Factory) runColdVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request) (model.Proposal, error) {
+	if !d.Arbiter.ColdVerifier {
+		return prop, nil
+	}
+	cfg := normalizeArbiter(d.Arbiter)
+	for round := 1; round <= cfg.MaxContestRounds; round++ {
+		result, err := f.inspectCold(c, d, prop, facts, req, round)
+		if err != nil {
+			return prop, err
+		}
+		prop.ColdVerifierRounds = round
+		prop.ColdVerifierVerdict = result.Verdict
+		prop.ColdVerifierClaims = result.Claims
+		f.event("cold_verifier_verdict", map[string]any{
+			"case_id": c.ID, "proposal_id": prop.ID, "round": round, "verdict": result.Verdict,
+			"claims": result.Claims, "provider": f.coldVerifierProvider(d).Name(),
+		})
+		if result.Verdict == "confirm" {
+			_ = f.save("proposal", prop.ID, prop)
+			return prop, nil
+		}
+		if result.Verdict == "correct" && result.Answer != nil {
+			prop.Answer = result.Answer
+			_ = f.save("proposal", prop.ID, prop)
+			return prop, nil
+		}
+		if round == cfg.MaxContestRounds {
+			prop.ColdVerifierVerdict = "reject"
+			prop.Flagged = true
+			prop.FlagReason = first(result.Notes, "cold verifier rejected cited claims")
+			_ = f.save("proposal", prop.ID, prop)
+			return prop, nil
+		}
+		contested, contestErr := f.contestColdVerifier(c, d, prop, facts, req, result)
+		if contestErr != nil {
+			return prop, contestErr
+		}
+		prop = contested
+	}
+	return prop, nil
+}
+
+func (f *Factory) inspectCold(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int) (coldVerifierResult, error) {
+	provider := f.coldVerifierProvider(d)
+	if provider.Name() == "offline" {
+		verdict := "confirm"
+		if strings.EqualFold(d.Arbiter.OfflineVerdict, "reject") && round == 1 {
+			verdict = "reject"
+		} else if strings.EqualFold(d.Arbiter.OfflineVerdict, "correct") && round == 1 {
+			verdict = "correct"
+		}
+		claims := make([]model.ColdClaim, 0, len(prop.CitedEvidence))
+		for _, id := range prop.CitedEvidence {
+			status := "confirmed"
+			if verdict == "reject" {
+				status = "rejected"
+			}
+			claims = append(claims, model.ColdClaim{ID: id, Status: status})
+		}
+		answer := prop.Answer
+		if verdict == "correct" && len(d.AllowedAnswers) > 0 {
+			answer = d.AllowedAnswers[0]
+		}
+		return coldVerifierResult{Verdict: verdict, Claims: claims, Answer: answer, Notes: "offline cold verifier", Usage: providers.Usage{TotalTokens: 4}}, nil
+	}
+	// Cold pass: raw evidence, active policy, and the proposed decision only.
+	// Worker chain-of-thought, reasons, and tool-loop scratchpads stay out.
+	coldReq := providers.Request{
+		Purpose: "cold_verify",
+		Instructions: f.withRolePrompt(d.ID, "arbiter",
+			"You are an independent cold skeptical verifier. You receive raw case evidence, active policy, and the proposed decision. You do not receive the worker chain-of-thought. Confirm, correct, or reject every cited claim. Return JSON with keys verdict (confirm, correct, or reject), claims (array of {id, status, note} covering every cited evidence id), corrected_answer, notes."),
+		Snapshot: map[string]any{
+			"facts":           factDocs(facts),
+			"policy":          d.Skill,
+			"goal":            d.Goal,
+			"allowed_answers": d.AllowedAnswers,
+			"answer_fields":   answerFieldDocs(d),
+			"proposed_answer": prop.Answer,
+			"cited_evidence":  prop.CitedEvidence,
+			"fields":          prop.Fields,
+			"round":           round,
+		},
+		AllowedAnswers: append([]string{}, d.AllowedAnswers...),
+		AnswerFields:   answerFieldDocs(d),
+	}
+	_ = req
+	resp, err := f.completeProvider(context.Background(), d, c.ID, provider, coldReq)
+	f.recordModelCall(d.ID, "arbiter", provider, resp)
+	if err != nil {
+		return coldVerifierResult{}, err
+	}
+	parsed := resp.Parsed
+	if parsed == nil {
+		parsed = providers.ExtractJSONObject(resp.Text)
+	}
+	result := coldVerifierResult{Verdict: "confirm", Usage: resp.Usage, Answer: prop.Answer}
+	if parsed != nil {
+		if v := strings.ToLower(strings.TrimSpace(fmt.Sprint(parsed["verdict"]))); v == "reject" || v == "correct" || v == "confirm" {
+			result.Verdict = v
+		}
+		result.Notes = fmt.Sprint(parsed["notes"])
+		if parsed["corrected_answer"] != nil {
+			result.Answer = parsed["corrected_answer"]
+		}
+		result.Claims = parseColdClaims(parsed["claims"])
+	}
+	if missing := missingColdClaims(prop.CitedEvidence, result.Claims); len(missing) > 0 {
+		result.Verdict = "reject"
+		result.Notes = first(result.Notes, "cold verifier did not judge every cited claim")
+		for _, id := range missing {
+			result.Claims = append(result.Claims, model.ColdClaim{ID: id, Status: "rejected", Note: "missing from verifier output"})
+		}
+	}
+	return result, nil
+}
+
+func parseColdClaims(raw any) []model.ColdClaim {
+	items, _ := raw.([]any)
+	out := make([]model.ColdClaim, 0, len(items))
+	for _, item := range items {
+		m, _ := item.(map[string]any)
+		if m == nil {
+			continue
+		}
+		out = append(out, model.ColdClaim{
+			ID: strings.TrimSpace(fmt.Sprint(m["id"])), Status: strings.ToLower(strings.TrimSpace(fmt.Sprint(m["status"]))),
+			Note: strings.TrimSpace(fmt.Sprint(m["note"])),
+		})
+	}
+	return out
+}
+
+func missingColdClaims(cited []string, claims []model.ColdClaim) []string {
+	seen := map[string]bool{}
+	for _, claim := range claims {
+		seen[claim.ID] = true
+	}
+	var missing []string
+	for _, id := range cited {
+		if !seen[id] {
+			missing = append(missing, id)
+		}
+	}
+	return missing
+}
+
+func (f *Factory) contestColdVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, result coldVerifierResult) (model.Proposal, error) {
+	author := f.ProviderFor("worker")
+	contestReq := req
+	contestReq.Purpose = "contest"
+	contestReq.Instructions = redact.Text(f.withRolePrompt(d.ID, "worker", req.Instructions+"\nThe cold verifier rejected or questioned cited claims. Contest only with fresh evidence already in the snapshot. Return JSON with keys answer, reasons, doubt, cited_evidence. Notes: "+result.Notes))
+	resp, err := f.completeProvider(context.Background(), d, c.ID, author, contestReq)
+	f.recordModelCall(d.ID, "worker", author, resp)
+	if err != nil {
+		return prop, err
+	}
+	parsed := resp.Parsed
+	if parsed == nil {
+		parsed = providers.ExtractJSONObject(resp.Text)
+	}
+	if parsed != nil && parsed["answer"] != nil {
+		prop.Answer = parsed["answer"]
+		if cited := stringSlice(parsed["cited_evidence"]); len(cited) > 0 {
+			prop.CitedEvidence = cited
+		}
+		if reasons := stringSlice(parsed["reasons"]); len(reasons) > 0 {
+			prop.Reasons = reasons
+		}
+	}
+	f.event("cold_verifier_contest", map[string]any{"case_id": c.ID, "proposal_id": prop.ID, "answer": prop.Answer})
+	_ = f.save("proposal", prop.ID, prop)
+	return prop, nil
+}
+
+func (f *Factory) coldVerifierBlocksAction(d model.Domain, prop model.Proposal, standing bool) error {
+	if !d.Arbiter.ColdVerifier || !standing {
+		return nil
+	}
+	switch prop.ColdVerifierVerdict {
+	case "confirm", "correct":
+		return nil
+	default:
+		return f.refuse("Execute", "cold verifier has not confirmed every cited claim")
+	}
+}
+
+func (f *Factory) latestProposal(caseID string) (model.Proposal, error) {
+	raws, err := f.Store.Find("proposal", "case_id", caseID)
+	if err != nil {
+		return model.Proposal{}, err
+	}
+	var latest model.Proposal
+	for _, raw := range raws {
+		prop, decErr := decode[model.Proposal](raw)
+		if decErr != nil {
+			continue
+		}
+		if latest.ID == "" || prop.CreatedAt >= latest.CreatedAt {
+			latest = prop
+		}
+	}
+	if latest.ID == "" {
+		return model.Proposal{}, f.refuse("Execute", "no proposal for cold verifier")
+	}
+	return latest, nil
+}
+
 func normalizeVerifier(cfg model.AdversarialVerifier) model.AdversarialVerifier {
 	if cfg.MaxVerifierRounds <= 0 {
 		cfg.MaxVerifierRounds = 2
@@ -127,11 +365,11 @@ func (f *Factory) inspectProposal(c model.Case, d model.Domain, prop model.Propo
 	}
 	verifyReq := req
 	verifyReq.Purpose = "verify"
-	verifyReq.Instructions = redact.Text(req.Instructions + "\nYou are an independent adversarial verifier. Inspect the proposal, cited evidence, and tool traces. Return JSON with keys verdict (approve or reject), defects (array of citations), notes. Verifiers report; authors fix. Do not rewrite the answer.")
+	verifyReq.Instructions = redact.Text(f.withRolePrompt(d.ID, "verifier", req.Instructions+"\nYou are an independent adversarial verifier. Inspect the proposal, cited evidence, and tool traces. Return JSON with keys verdict (approve or reject), defects (array of citations), notes. Verifiers report; authors fix. Do not rewrite the answer."))
 	verifyReq.Snapshot = map[string]any{
 		"proposal": prop, "facts": factDocs(facts), "tool_traces": c.ToolTraces, "cited_evidence": prop.CitedEvidence,
 	}
-	resp, err := provider.Complete(context.Background(), verifyReq)
+	resp, err := f.completeProvider(context.Background(), d, c.ID, provider, verifyReq)
 	f.recordModelCall(d.ID, "verifier", provider, resp)
 	if err != nil {
 		return verifierResult{}, err

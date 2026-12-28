@@ -4,7 +4,7 @@ Agent Factory learns from corrections given in plain language, while people keep
 
 One static `agent-factory` binary serves the CLI, the HTTP API, a bounded worker pool, and an embedded operator UI. SQLite is the keyless local store. PostgreSQL is the multi-node store. Domains are folders of YAML, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. Models propose. Ordinary code checks. People decide.
 
-Current tree: **v0.13.0 Waves A and B** on top of v0.12.0. Wave A adds human review operations (soft claiming, `ExpertTimeLimit` SLAs, clerk→expert→owner escalation, and inter-reviewer calibration) plus first-class identity (named scoped tokens, standing-permission admin, optional OIDC/SSO, and cryptographic two-session authorize/cosign quorum). Wave B adds ElectricSQL Durable Streams (`PUT`/`POST`/`GET` catch-up, long-poll, and SSE) for resumable event and case tails, deferred tool calls with pause/resume plus per-turn `StepPersistence`, and a URL-routed operator workbench with live offsets and keyboard triage. v0.12.0 remains in the tree: declarative `sources:`, `pkg/source`, predicate algebra, provenance, live drift, `MineGaps`, split-half replay, precedent memory, virtual `/memories`, and memory hygiene. v0.11.0 remains: swarm coordination and harness primitives.
+Current tree: **v1.0.0 Wave A** on top of v0.13.0. Wave A compiles domain `allowed_answers` and `answer_fields` into strict provider-native `json_schema`, streams tokens on `/turns` and long reasoning calls, wires `prompts/<role>.md` across roles, fails over through provider fallback chains, and prices tokens from a built-in USD catalog that `Domain.UnitCosts` can override. It also adds an optional cold skeptical verifier (`arbiter.cold_verifier`) and sandboxed `code_mode` for batched read-only tool scripts. v0.13.0 remains: human review operations, first-class identity, Durable Streams, deferred tools, and the operator workbench. v0.12.0 remains: declarative `sources:`, `pkg/source`, predicate algebra, provenance, live drift, `MineGaps`, split-half replay, precedent memory, virtual `/memories`, and memory hygiene. v0.11.0 remains: swarm coordination and harness primitives.
 
 ## Architecture
 
@@ -120,6 +120,8 @@ Shared request options:
 - `AGENT_FACTORY_WORKERS` sets `serve` pool size. `0` or `serve --no-workers` disables background workers.
 
 Per-role overrides: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`, plus optional `AGENT_FACTORY_<ROLE>_PROVIDER`, `_BASE_URL`, `_API_KEY`, `_MAX_TOKENS`, and `_REASONING_EFFORT`. Unset roles fall back to the global provider.
+
+Propose compiles domain answers into a strict provider `json_schema`. `POST /api/cases/{id}/turns?stream=1` streams SSE tokens. `AGENT_FACTORY_FALLBACK_CHAIN` lists secondary gateways for outage, 429, or 5xx. Token cost uses `unit_costs` when the domain sets them, otherwise the built-in USD catalog.
 
 ## Storage
 

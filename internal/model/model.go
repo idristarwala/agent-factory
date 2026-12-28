@@ -271,6 +271,33 @@ type Domain struct {
 	Harness                      HarnessConfig        `json:"harness,omitempty"`
 	TaintPolicy                  TaintPolicy          `json:"taint_policy,omitempty"`
 	ReviewOps                    ReviewOpsConfig      `json:"review_ops,omitempty"`
+	Arbiter                      ArbiterConfig        `json:"arbiter,omitempty"`
+	CodeMode                     CodeModeConfig       `json:"code_mode,omitempty"`
+	FallbackChain                []FallbackHop        `json:"fallback_chain,omitempty"`
+}
+
+// ArbiterConfig is the optional cold skeptical verifier that runs before autonomous actions.
+type ArbiterConfig struct {
+	ColdVerifier     bool   `json:"cold_verifier,omitempty" yaml:"cold_verifier"`
+	Provider         string `json:"provider,omitempty" yaml:"provider"`
+	Model            string `json:"model,omitempty" yaml:"model"`
+	MaxContestRounds int    `json:"max_contest_rounds,omitempty" yaml:"max_contest_rounds"`
+	OfflineVerdict   string `json:"offline_verdict,omitempty" yaml:"offline_verdict"`
+}
+
+// CodeModeConfig enables a sandboxed batch tool script.
+type CodeModeConfig struct {
+	Enabled    bool `json:"enabled,omitempty" yaml:"enabled"`
+	TimeoutMS  int  `json:"timeout_ms,omitempty" yaml:"timeout_ms"`
+	CPUSeconds int  `json:"cpu_seconds,omitempty" yaml:"cpu_seconds"`
+	MemoryMB   int  `json:"memory_mb,omitempty" yaml:"memory_mb"`
+}
+
+// FallbackHop is one secondary provider in a domain fallback chain.
+type FallbackHop struct {
+	Provider string `json:"provider,omitempty" yaml:"provider"`
+	Model    string `json:"model,omitempty" yaml:"model"`
+	BaseURL  string `json:"base_url,omitempty" yaml:"base_url"`
 }
 
 // ReviewOpsConfig controls claiming, SLA escalation, calibration, and review notifications.
@@ -660,35 +687,45 @@ type Configuration struct {
 }
 
 type Proposal struct {
-	ID                 string           `json:"id"`
-	CaseID             string           `json:"case_id"`
-	SnapshotID         string           `json:"snapshot_id"`
-	ConfigurationID    string           `json:"configuration_id"`
-	AnswerKind         AnswerKind       `json:"answer_kind"`
-	Answer             any              `json:"answer"`
-	Reasons            []string         `json:"reasons"`
-	Doubt              float64          `json:"doubt"`
-	LessonIDs          []string         `json:"lesson_ids"`
-	CitedEvidence      []string         `json:"cited_evidence"`
-	Complete           bool             `json:"complete"`
-	Truncated          bool             `json:"truncated"`
-	CreatedAt          string           `json:"created_at"`
-	CannotAnswerReason string           `json:"cannot_answer_reason,omitempty"`
-	Flagged            bool             `json:"flagged"`
-	FlagReason         string           `json:"flag_reason,omitempty"`
-	Fields             []FieldProposal  `json:"fields,omitempty"`
-	CheckResults       []CheckResult    `json:"check_results,omitempty"`
-	SpecialistTraceID  string           `json:"specialist_trace_id,omitempty"`
-	TeamMode           string           `json:"team_mode,omitempty"`
-	ProposalSetID      string           `json:"proposal_set_id,omitempty"`
-	PinConflicts       []PinConflict    `json:"pin_conflicts,omitempty"`
-	HeldForPin         bool             `json:"held_for_pin,omitempty"`
-	CitedCaseIDs       []string         `json:"cited_case_ids,omitempty"`
-	MemoryCitations    []MemoryCitation `json:"memory_citations,omitempty"`
-	ImageIDs           []string         `json:"image_ids,omitempty"`
-	VerifierVerdict    string           `json:"verifier_verdict,omitempty"`
-	VerifierRounds     int              `json:"verifier_rounds,omitempty"`
-	Escalated          bool             `json:"escalated,omitempty"`
+	ID                  string           `json:"id"`
+	CaseID              string           `json:"case_id"`
+	SnapshotID          string           `json:"snapshot_id"`
+	ConfigurationID     string           `json:"configuration_id"`
+	AnswerKind          AnswerKind       `json:"answer_kind"`
+	Answer              any              `json:"answer"`
+	Reasons             []string         `json:"reasons"`
+	Doubt               float64          `json:"doubt"`
+	LessonIDs           []string         `json:"lesson_ids"`
+	CitedEvidence       []string         `json:"cited_evidence"`
+	Complete            bool             `json:"complete"`
+	Truncated           bool             `json:"truncated"`
+	CreatedAt           string           `json:"created_at"`
+	CannotAnswerReason  string           `json:"cannot_answer_reason,omitempty"`
+	Flagged             bool             `json:"flagged"`
+	FlagReason          string           `json:"flag_reason,omitempty"`
+	Fields              []FieldProposal  `json:"fields,omitempty"`
+	CheckResults        []CheckResult    `json:"check_results,omitempty"`
+	SpecialistTraceID   string           `json:"specialist_trace_id,omitempty"`
+	TeamMode            string           `json:"team_mode,omitempty"`
+	ProposalSetID       string           `json:"proposal_set_id,omitempty"`
+	PinConflicts        []PinConflict    `json:"pin_conflicts,omitempty"`
+	HeldForPin          bool             `json:"held_for_pin,omitempty"`
+	CitedCaseIDs        []string         `json:"cited_case_ids,omitempty"`
+	MemoryCitations     []MemoryCitation `json:"memory_citations,omitempty"`
+	ImageIDs            []string         `json:"image_ids,omitempty"`
+	VerifierVerdict     string           `json:"verifier_verdict,omitempty"`
+	VerifierRounds      int              `json:"verifier_rounds,omitempty"`
+	Escalated           bool             `json:"escalated,omitempty"`
+	ColdVerifierVerdict string           `json:"cold_verifier_verdict,omitempty"`
+	ColdVerifierRounds  int              `json:"cold_verifier_rounds,omitempty"`
+	ColdVerifierClaims  []ColdClaim      `json:"cold_verifier_claims,omitempty"`
+}
+
+// ColdClaim is one cited claim judged by the cold verifier.
+type ColdClaim struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Note   string `json:"note,omitempty"`
 }
 
 // MemoryCitation records one similar settled case used as proposal context.
