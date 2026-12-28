@@ -1,5 +1,8 @@
 import { FormEvent, useEffect, useState } from "react";
-import { asRows, deleteJSON, getJSON, postJSON } from "./api";
+import { asRows, deleteJSON, getJSON, pageMeta, postJSON, setUnauthorizedHandler } from "./api";
+import { CaseDetail } from "./CaseDetail";
+import { ConflictsPanel } from "./ConflictsPanel";
+import { QuestionsPanel } from "./QuestionsPanel";
 import { BulkReview } from "./BulkReview";
 import { EvalPanel } from "./EvalPanel";
 import { LessonCard } from "./LessonCard";
@@ -48,6 +51,7 @@ const tabs = [
   { id: "pins", label: "Pins" },
   { id: "lessons", label: "Lessons" },
   { id: "cases", label: "Cases" },
+  { id: "conflicts", label: "Conflicts" },
   { id: "actions", label: "Actions" },
   { id: "practice", label: "Practice" },
   { id: "team", label: "Specialists" },
@@ -86,6 +90,15 @@ export function App() {
   const [addons, setAddons] = useState<InstalledAddon[]>([]);
   const [addonPins, setAddonPins] = useState<AddonPin[]>([]);
   const [caseLineage, setCaseLineage] = useState<Record<string, LineageView>>({});
+  const [questions, setQuestions] = useState<Row[]>([]);
+  const [conflicts, setConflicts] = useState<Row[]>([]);
+  const [caseDetail, setCaseDetail] = useState<Row | null>(null);
+  const [generatedSecret, setGeneratedSecret] = useState("");
+  const [proposalCursor, setProposalCursor] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [bulkItemErrors, setBulkItemErrors] = useState<Record<string, string>>({});
+  const [admitDomain, setAdmitDomain] = useState("");
+  const [admitItem, setAdmitItem] = useState("");
 
   async function loadSession() {
     try {
@@ -189,32 +202,31 @@ export function App() {
         setRows([]);
         return;
       }
-      const path =
-        next === "cases" ? "/api/cases" : next === "lessons" ? "/api/lessons" : next === "actions" ? "/api/actions" : "/api/proposals";
-      const nextRows = asRows(await getJSON(path));
-      setRows(nextRows);
+      if (next === "lessons") {
+        const nextRows = asRows(await getJSON("/api/lessons"));
+        setRows(nextRows);
+        setQuestions(asRows(await getJSON("/api/questions?limit=50")));
+        setConflicts(asRows(await getJSON("/api/conflicts?limit=50")));
+        return;
+      }
+      if (next === "conflicts") {
+        setConflicts(asRows(await getJSON("/api/conflicts?limit=50")));
+        setRows([]);
+        return;
+      }
       if (next === "cases") {
-        const lineage: Record<string, LineageView> = {};
-        for (const row of nextRows) {
-          const id = String(row.id ?? "");
-          if (!id) {
-            continue;
-          }
-          lineage[id] = (await getJSON(`/api/cases/${id}/lineage`)) as LineageView;
-        }
-        setCaseLineage(lineage);
+        const nextRows = asRows(await getJSON("/api/cases?limit=50"));
+        setRows(nextRows);
+        return;
       }
-      if (next === "proposals") {
-        const details: Record<string, ExplainView> = {};
-        for (const row of nextRows) {
-          const id = String(row.id ?? "");
-          if (!id) {
-            continue;
-          }
-          details[id] = (await getJSON(`/api/explain/${id}`)) as ExplainView;
-        }
-        setProposalDetails(details);
+      if (next === "actions") {
+        setRows(asRows(await getJSON("/api/actions?limit=50")));
+        return;
       }
+      const payload = await getJSON("/api/proposals?status=pending&limit=50");
+      const nextRows = asRows(payload);
+      setRows(nextRows);
+      setProposalCursor(String(pageMeta(payload).next_cursor ?? ""));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -222,6 +234,15 @@ export function App() {
 
   useEffect(() => {
     void loadSession();
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setPrincipal(null);
+      setStatus(null);
+      setRows([]);
+    });
+    return () => setUnauthorizedHandler(null);
   }, []);
 
   useEffect(() => {
@@ -266,11 +287,9 @@ export function App() {
   async function decide(proposal: Row, verdict: "accept" | "reject") {
     setError("");
     setNotice("");
+    setBusy(true);
     try {
       const id = String(proposal.id ?? "");
-      if (!proposalDetails[id]) {
-        await openProposal(id);
-      }
       await postJSON("/api/decide", {
         proposal_id: id,
         verdict,
@@ -281,6 +300,8 @@ export function App() {
       await refresh("proposals");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -353,7 +374,7 @@ export function App() {
     }
     setError("");
     try {
-      await postJSON("/api/approvals/bulk-decide", {
+      const result = (await postJSON("/api/approvals/bulk-decide", {
         preview_id: bulkPreview.id,
         preview_hash: bulkPreview.content_hash,
         verdict,
@@ -362,9 +383,19 @@ export function App() {
           proposal_id: item.proposal_id,
           expected_version: item.expected_version,
         })),
-      });
+      })) as Row;
+      const errors: Record<string, string> = {};
+      const items = Array.isArray(result.items) ? (result.items as Row[]) : [];
+      for (const item of items) {
+        if (item.error) {
+          errors[String(item.proposal_id ?? "")] = String(item.error);
+        }
+      }
+      setBulkItemErrors(errors);
       setNotice(verdict === "accept" ? "Previewed changes approved." : "Previewed changes rejected.");
-      setBulkPreview(null);
+      if (Object.keys(errors).length === 0) {
+        setBulkPreview(null);
+      }
       await refresh("bulk");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -427,18 +458,20 @@ export function App() {
     }
   }
 
-  async function approveLesson(lesson: LessonView) {
+  async function approveLesson(lesson: LessonView, force = false, overrideReason = "") {
     setError("");
     setNotice("");
     const id = String(lesson.id ?? "");
     try {
       const preview = lessonPreviews[id] ?? (await assessLesson(lesson));
-      if (!preview) {
+      if (!preview && !force) {
         return;
       }
       await postJSON("/api/lessons/activate", {
         lesson_id: id,
-        consented_case_ids: preview.changed_settled_decisions ?? [],
+        consented_case_ids: preview?.changed_settled_decisions ?? [],
+        force,
+        override_reason: overrideReason,
       });
       setNotice("Lesson approved and activated.");
       await refresh("lessons");
@@ -510,6 +543,8 @@ export function App() {
           onPreviewGroup={(group) => void previewBulk(group.proposal_ids ?? [], group.key)}
           onPreviewSelected={(ids) => void previewBulk(ids)}
           onDecide={(verdict, reason) => void decideBulk(verdict, reason)}
+          itemErrors={bulkItemErrors}
+          busy={busy}
         />
       )}
 
@@ -527,6 +562,20 @@ export function App() {
       {tab === "proposals" && (
         <section aria-label="Proposed answers">
           {rows.length === 0 && <p>No proposed answers are waiting.</p>}
+          {proposalCursor && (
+            <button
+              type="button"
+              onClick={() => {
+                void (async () => {
+                  const payload = await getJSON(`/api/proposals?status=pending&limit=50&cursor=${encodeURIComponent(proposalCursor)}`);
+                  setRows((current) => [...current, ...asRows(payload)]);
+                  setProposalCursor(String(pageMeta(payload).next_cursor ?? ""));
+                })();
+              }}
+            >
+              Load more proposals
+            </button>
+          )}
           {rows.map((row) => {
             const id = String(row.id ?? "");
             return (
@@ -535,6 +584,7 @@ export function App() {
                 proposal={row}
                 detail={proposalDetails[id] ?? null}
                 onOpen={() => void openProposal(id)}
+                busy={busy}
                 onAccept={() => void decide(row, "accept")}
                 onReject={() => void decide(row, "reject")}
                 onCorrect={(answer, words) => void correct(row, answer, words)}
@@ -554,29 +604,134 @@ export function App() {
       )}
 
       {tab === "lessons" && (
-        <section aria-label="Candidate lessons">
-          {rows.length === 0 && <p>No lessons have been captured yet.</p>}
-          {rows.map((row) => {
-            const lesson = row as LessonView;
-            const id = String(lesson.id ?? "");
-            return (
-              <LessonCard
-                key={id}
-                lesson={lesson}
-                detail={lessonDetails[id] ?? null}
-                preview={lessonPreviews[id] ?? null}
-                onInspect={() => void inspectLesson(id)}
-                onAssess={() => void assessLesson(lesson)}
-                onApprove={() => void approveLesson(lesson)}
-                onReject={() => void rejectLesson(id)}
-              />
-            );
-          })}
-        </section>
+        <>
+          <QuestionsPanel
+            questions={questions}
+            onAnswer={(id, choice) => {
+              void (async () => {
+                setError("");
+                try {
+                  await postJSON(`/api/questions/${id}/answer`, { choice });
+                  setNotice("Clarification answered.");
+                  await refresh("lessons");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                }
+              })();
+            }}
+          />
+          <section aria-label="Candidate lessons">
+            {rows.length === 0 && <p>No lessons have been captured yet.</p>}
+            {rows.map((row) => {
+              const lesson = row as LessonView;
+              const id = String(lesson.id ?? "");
+              return (
+                <LessonCard
+                  key={id}
+                  lesson={lesson}
+                  detail={lessonDetails[id] ?? null}
+                  preview={lessonPreviews[id] ?? null}
+                  busy={busy}
+                  onInspect={() => void inspectLesson(id)}
+                  onAssess={() => void assessLesson(lesson)}
+                  onApprove={(force, reason) => void approveLesson(lesson, force, reason)}
+                  onReject={() => void rejectLesson(id)}
+                  onPause={() => {
+                    void (async () => {
+                      setError("");
+                      try {
+                        await postJSON("/api/lessons/pause", { lesson_id: id });
+                        setNotice("Lesson paused.");
+                        await refresh("lessons");
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : String(err));
+                      }
+                    })();
+                  }}
+                  onConfirm={(statement, scopeText) => {
+                    void (async () => {
+                      setError("");
+                      try {
+                        const scope = JSON.parse(scopeText) as Record<string, unknown>;
+                        await postJSON("/api/lessons/confirm-understanding", { lesson_id: id, statement, scope });
+                        setNotice("Lesson understanding confirmed.");
+                        await refresh("lessons");
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : String(err));
+                      }
+                    })();
+                  }}
+                  onClassify={(kind) => {
+                    void (async () => {
+                      setError("");
+                      try {
+                        await postJSON("/api/lessons/classify", { lesson_id: id, kind });
+                        setNotice("Lesson classified.");
+                        await refresh("lessons");
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : String(err));
+                      }
+                    })();
+                  }}
+                />
+              );
+            })}
+          </section>
+        </>
+      )}
+
+      {tab === "conflicts" && (
+        <ConflictsPanel
+          conflicts={conflicts}
+          onSettle={(id, winner, reason) => {
+            void (async () => {
+              setError("");
+              try {
+                await postJSON(`/api/conflicts/${id}/settle`, { winner, reason });
+                setNotice("Conflict settled.");
+                await refresh("conflicts");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+        />
       )}
 
       {tab === "cases" && (
         <section aria-label="Cases">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void (async () => {
+                setError("");
+                try {
+                  await postJSON("/api/admit", { domain_id: admitDomain || domains[0]?.id, item_id: admitItem, auto_advance: false });
+                  setNotice("Case admitted.");
+                  setAdmitItem("");
+                  await refresh("cases");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                }
+              })();
+            }}
+          >
+            <label>
+              Domain
+              <select value={admitDomain || String(domains[0]?.id ?? "")} onChange={(event) => setAdmitDomain(event.target.value)}>
+                {domains.map((domain) => (
+                  <option key={String(domain.id)} value={String(domain.id)}>
+                    {String(domain.id)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Item id
+              <input value={admitItem} onChange={(event) => setAdmitItem(event.target.value)} />
+            </label>
+            <button type="submit">Admit case</button>
+          </form>
           {rows.length === 0 && <p>No cases are open.</p>}
           {rows.map((row) => (
             <article className="card" key={String(row.id)}>
@@ -584,12 +739,63 @@ export function App() {
               <p>Status: {caseConditionLabel(row.condition)}</p>
               <p>Items: {Array.isArray(row.members) ? row.members.join(", ") : "none"}</p>
               <ImageGallery images={row.images as ImageEvidence[] | undefined} />
+              <button
+                type="button"
+                onClick={() => {
+                  void (async () => {
+                    const id = String(row.id ?? "");
+                    const detail = (await getJSON(`/api/cases/${id}`)) as Row;
+                    const evidence = asRows(await getJSON(`/api/explain/${String(row.proposal_id ?? id)}`));
+                    setCaseDetail({ ...detail, evidence: (detail.evidence as unknown) ?? evidence });
+                    if (!caseLineage[id]) {
+                      const lineage = (await getJSON(`/api/cases/${id}/lineage`)) as LineageView;
+                      setCaseLineage((current) => ({ ...current, [id]: lineage }));
+                      setCaseDetail((current) => (current ? { ...current, lineage } : current));
+                    }
+                  })();
+                }}
+              >
+                Open case detail
+              </button>
               <LineagePanel
                 lineage={caseLineage[String(row.id)] ?? (row.lineage as LineageView | undefined)}
-                onOpenCase={(caseId) => setNotice(`Opened lineage case ${caseId}`)}
+                onOpenCase={(caseId) => {
+                  setTab("cases");
+                  setNotice(`Opened lineage case ${caseId}`);
+                }}
               />
             </article>
           ))}
+          {caseDetail && (
+            <CaseDetail
+              detail={caseDetail}
+              onClose={() => setCaseDetail(null)}
+              onOpenCase={(caseId) => setNotice(`Opened lineage case ${caseId}`)}
+              onTurn={(message) => {
+                void (async () => {
+                  setError("");
+                  try {
+                    await postJSON(`/api/cases/${String(caseDetail.id)}/turns`, { message });
+                    setCaseDetail((await getJSON(`/api/cases/${String(caseDetail.id)}`)) as Row);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err));
+                  }
+                })();
+              }}
+              onObserve={() => {
+                void (async () => {
+                  setError("");
+                  try {
+                    await postJSON("/api/observe", { case_id: caseDetail.id });
+                    setCaseDetail((await getJSON(`/api/cases/${String(caseDetail.id)}`)) as Row);
+                    setNotice("Observation recorded.");
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err));
+                  }
+                })();
+              }}
+            />
+          )}
         </section>
       )}
 
@@ -691,40 +897,14 @@ export function App() {
                 <p>State: {actionStateLabel(row.state)}</p>
                 <p>Readback: {verification?.state ? String(verification.state) : "not verified yet"}</p>
                 {verification?.note && <p>{String(verification.note)}</p>}
-                <button
-                  type="button"
-                  onClick={() => {
-                    void (async () => {
-                      setError("");
-                      try {
-                        await postJSON(`/api/deliveries/${String(row.id)}/verify`, {});
-                        setNotice("Readback verification recorded.");
-                        await refresh("actions");
-                      } catch (err) {
-                        setError(err instanceof Error ? err.message : String(err));
-                      }
-                    })();
+                <ActionLifecycle
+                  action={row}
+                  onDone={async (notice) => {
+                    setNotice(notice);
+                    await refresh("actions");
                   }}
-                >
-                  Verify delivery
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void (async () => {
-                      setError("");
-                      try {
-                        await postJSON(`/api/deliveries/${String(row.id)}/undo`, { reason: "operator undo" });
-                        setNotice("Delivery undone.");
-                        await refresh("actions");
-                      } catch (err) {
-                        setError(err instanceof Error ? err.message : String(err));
-                      }
-                    })();
-                  }}
-                >
-                  Undo delivery
-                </button>
+                  onError={setError}
+                />
               </article>
             );
           })}
@@ -822,6 +1002,8 @@ export function App() {
           triggers={triggers}
           runs={triggerRuns}
           memoryEnabled={memoryEnabled}
+          generatedSecret={generatedSecret}
+          onDismissSecret={() => setGeneratedSecret("")}
           onToggleMemory={(domainId, enabled) => {
             void (async () => {
               setError("");
@@ -838,7 +1020,10 @@ export function App() {
             void (async () => {
               setError("");
               try {
-                await postJSON(`/api/domains/${domainId}/triggers`, { kind, ...extra });
+                const created = (await postJSON(`/api/domains/${domainId}/triggers`, { kind, ...extra })) as Row;
+                if (created.secret) {
+                  setGeneratedSecret(String(created.secret));
+                }
                 setNotice("Trigger saved.");
                 await refresh("triggers");
               } catch (err) {
@@ -848,6 +1033,60 @@ export function App() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+function ActionLifecycle({
+  action,
+  onDone,
+  onError,
+}: {
+  action: Row;
+  onDone: (notice: string) => Promise<void>;
+  onError: (message: string) => void;
+}) {
+  const state = String(action.state ?? "");
+  const id = String(action.id ?? "");
+  async function run(path: string, body: unknown, notice: string) {
+    try {
+      await postJSON(path, body);
+      await onDone(notice);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    }
+  }
+  return (
+    <div className="actions">
+      {(state === "" || state === "previewed" || state === "draft") && (
+        <button type="button" onClick={() => void run("/api/preview", { case_id: action.case_id, target: action.target, content: action.content ?? {} }, "Preview recorded.")}>
+          Preview
+        </button>
+      )}
+      {(state === "previewed" || state === "pending_authorization") && (
+        <button type="button" className="primary" onClick={() => void run("/api/authorize", { preview_id: action.preview_id ?? id }, "Authorization recorded.")}>
+          Authorize
+        </button>
+      )}
+      {(state === "authorized" || state === "approved") && (
+        <button type="button" className="primary" onClick={() => void run("/api/execute", { action_id: id }, "Action executed.")}>
+          Execute
+        </button>
+      )}
+      {(state === "sent" || state === "unknown" || state === "executed") && (
+        <button type="button" onClick={() => void run("/api/settle", { action_id: id, outcome: "confirmed" }, "Action settled.")}>
+          Settle
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => void run(`/api/deliveries/${id}/verify`, {}, "Readback verification recorded.")}
+      >
+        Verify delivery
+      </button>
+      <button type="button" className="danger" onClick={() => void run(`/api/deliveries/${id}/undo`, { reason: "operator undo" }, "Delivery undone.")}>
+        Undo delivery
+      </button>
     </div>
   );
 }

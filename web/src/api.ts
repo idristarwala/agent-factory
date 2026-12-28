@@ -1,5 +1,11 @@
 import type { Row } from "./types";
 
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
+
 async function readBody(res: Response): Promise<unknown> {
   const text = await res.text();
   if (!text) {
@@ -12,11 +18,18 @@ async function readBody(res: Response): Promise<unknown> {
   }
 }
 
+function fail(res: Response, data: unknown): never {
+  if (res.status === 401) {
+    unauthorizedHandler?.();
+  }
+  throw new Error(String((data as Row).error ?? res.statusText));
+}
+
 export async function getJSON(path: string): Promise<unknown> {
   const res = await fetch(path, { credentials: "include" });
   const data = await readBody(res);
   if (!res.ok) {
-    throw new Error(String((data as Row).error ?? res.statusText));
+    fail(res, data);
   }
   return data;
 }
@@ -30,7 +43,7 @@ export async function postJSON(path: string, body: unknown): Promise<unknown> {
   });
   const data = await readBody(res);
   if (!res.ok) {
-    throw new Error(String((data as Row).error ?? res.statusText));
+    fail(res, data);
   }
   return data;
 }
@@ -39,7 +52,7 @@ export async function deleteJSON(path: string): Promise<unknown> {
   const res = await fetch(path, { method: "DELETE", credentials: "include" });
   const data = await readBody(res);
   if (!res.ok) {
-    throw new Error(String((data as Row).error ?? res.statusText));
+    fail(res, data);
   }
   return data;
 }
@@ -52,4 +65,11 @@ export function asRows(data: unknown): Row[] {
     return (data as { items: Row[] }).items;
   }
   return [];
+}
+
+export function pageMeta(data: unknown): { next_cursor?: string; total?: number } {
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    return data as { next_cursor?: string; total?: number };
+  }
+  return {};
 }

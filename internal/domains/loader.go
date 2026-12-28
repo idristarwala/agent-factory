@@ -64,6 +64,7 @@ type Domain struct {
 	SchemaMode                string                     `json:"schema_mode,omitempty" yaml:"schema_mode"`
 	RolePrompts               map[string]string          `json:"role_prompts,omitempty"`
 	Provenance                *Provenance                `json:"provenance,omitempty"`
+	Addons                    []string                   `json:"addons,omitempty" yaml:"addons"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -82,6 +83,10 @@ type ActionTarget struct {
 	Tool           string            `json:"tool" yaml:"tool"`
 	StateTool      string            `json:"state_tool" yaml:"state_tool"`
 	LookupTool     string            `json:"lookup_tool" yaml:"lookup_tool"`
+	UndoURL        string            `json:"undo_url" yaml:"undo_url"`
+	ReadbackURL    string            `json:"readback_url" yaml:"readback_url"`
+	UndoTool       string            `json:"undo_tool" yaml:"undo_tool"`
+	Path           string            `json:"path" yaml:"path"`
 }
 
 type MCPServer struct {
@@ -205,16 +210,7 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 		manifest.Schema = pack.Schema
 	}
 	if pack.Policies != nil {
-		if offline, ok := pack.Policies["offline_rules"].([]any); ok {
-			for _, item := range offline {
-				if m, ok := item.(map[string]any); ok {
-					manifest.OfflineRules = append(manifest.OfflineRules, m)
-				}
-			}
-		}
-		if h, ok := asFloat(pack.Policies["h_max"]); ok {
-			manifest.HMax = h
-		}
+		applyPolicyLimits(manifest, pack.Policies)
 	}
 	if len(pack.Prompts) > 0 {
 		manifest.RolePrompts = pack.Prompts
@@ -403,19 +399,55 @@ func hashDir(dir string) (string, error) {
 		if err != nil || info.IsDir() {
 			return err
 		}
-		rel, _ := filepath.Rel(dir, path)
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		slash := filepath.ToSlash(rel)
+		if slash == "extends.lock.json" {
+			return nil
+		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		_, _ = h.Write([]byte(rel))
+		_, _ = h.Write([]byte(slash))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(fmt.Sprintf("%d", len(raw))))
+		_, _ = h.Write([]byte{0})
 		_, _ = h.Write(raw)
+		_, _ = h.Write([]byte{0})
 		return nil
 	})
 	if err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func applyPolicyLimits(d *Domain, policies map[string]any) {
+	if d == nil || policies == nil {
+		return
+	}
+	if offline, ok := policies["offline_rules"].([]any); ok {
+		for _, item := range offline {
+			if m, ok := item.(map[string]any); ok {
+				d.OfflineRules = append(d.OfflineRules, m)
+			}
+		}
+	}
+	if h, ok := asFloat(policies["h_max"]); ok {
+		d.HMax = h
+	}
+	if b, ok := asFloat(policies["spending_limit"]); ok {
+		d.SpendingLimit = b
+	}
+	if t, ok := asFloat(policies["expert_time_limit"]); ok {
+		d.ExpertTimeLimit = t
+	}
+	if v, ok := policies["high_risk_requires_two_people"].(bool); ok {
+		d.HighRiskRequiresTwoPeople = v
+	}
 }
 
 func asFloat(v any) (float64, bool) {

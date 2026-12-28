@@ -1201,6 +1201,32 @@ func (f *Factory) AnswerQuestion(questionID, actorID string, choice int) (model.
 	return fb, nil
 }
 
+func (f *Factory) SettleConflict(conflictID, actorID, winner, reason string) (map[string]any, error) {
+	raw, err := f.Store.Get("conflict", conflictID)
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		return nil, f.refuse("conflict", "unknown conflict")
+	}
+	if strings.TrimSpace(winner) == "" {
+		return nil, f.refuse("conflict", "a winning lesson is required")
+	}
+	if _, err := f.getLesson(winner); err != nil {
+		return nil, err
+	}
+	raw["winner"] = winner
+	raw["ask_people"] = false
+	raw["settled_by"] = actorID
+	raw["settle_reason"] = reason
+	raw["status"] = "settled"
+	if err := f.save("conflict", conflictID, raw); err != nil {
+		return nil, err
+	}
+	f.event("settle_conflict", map[string]any{"conflict_id": conflictID, "winner": winner, "actor_id": actorID})
+	return raw, nil
+}
+
 func storedReadings(context map[string]any) []learning.Reading {
 	if context == nil {
 		return nil

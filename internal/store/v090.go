@@ -34,7 +34,7 @@ func (s *Store) PutCaseImageTx(tx *sql.Tx, img model.ImageEvidence, proposalID, 
 }
 
 func (s *Store) ListCaseImages(caseID string) ([]model.ImageEvidence, error) {
-	rows, err := s.db.Query(s.q(`SELECT body FROM case_images WHERE case_id = ? ORDER BY id`), caseID)
+	rows, err := s.reader().Query(s.q(`SELECT body FROM case_images WHERE case_id = ? ORDER BY id`), caseID)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,7 @@ func (s *Store) PutLineageEdge(edge model.LineageEdge) (model.LineageEdge, bool,
 }
 
 func (s *Store) LineageEdgeByParentLink(parentCaseID, linkID string) (*model.LineageEdge, error) {
-	row := s.db.QueryRow(s.q(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
+	row := s.reader().QueryRow(s.q(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
 		FROM lineage_edges WHERE parent_case_id = ? AND link_id = ?`), parentCaseID, linkID)
 	edge, err := scanLineage(row)
 	if err == sql.ErrNoRows {
@@ -97,7 +97,7 @@ func (s *Store) LineageEdgeByParentLink(parentCaseID, linkID string) (*model.Lin
 }
 
 func (s *Store) ListLineageByRoot(rootCaseID string) ([]model.LineageEdge, error) {
-	rows, err := s.db.Query(s.q(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
+	rows, err := s.reader().Query(s.q(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
 		FROM lineage_edges WHERE root_case_id = ? ORDER BY hop_depth, created_at, id`), rootCaseID)
 	if err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func (s *Store) ListLineageByRoot(rootCaseID string) ([]model.LineageEdge, error
 }
 
 func (s *Store) ListLineageByCase(caseID string) ([]model.LineageEdge, error) {
-	rows, err := s.db.Query(s.q(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
+	rows, err := s.reader().Query(s.q(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
 		FROM lineage_edges WHERE parent_case_id = ? OR child_case_id = ? OR root_case_id = ? ORDER BY hop_depth, created_at, id`), caseID, caseID, caseID)
 	if err != nil {
 		return nil, err
@@ -131,7 +131,7 @@ func (s *Store) PutAddon(addon model.InstalledAddon) error {
 
 func (s *Store) GetAddon(name, version string) (*model.InstalledAddon, error) {
 	var body string
-	err := s.db.QueryRow(s.q(`SELECT body FROM addons WHERE name = ? AND version = ?`), name, version).Scan(&body)
+	err := s.reader().QueryRow(s.q(`SELECT body FROM addons WHERE name = ? AND version = ?`), name, version).Scan(&body)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -146,7 +146,7 @@ func (s *Store) GetAddon(name, version string) (*model.InstalledAddon, error) {
 }
 
 func (s *Store) ListAddons() ([]model.InstalledAddon, error) {
-	rows, err := s.db.Query(`SELECT body FROM addons ORDER BY name, version`)
+	rows, err := s.reader().Query(`SELECT body FROM addons ORDER BY name, version`)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func (s *Store) ListAddonPins(domainID string) ([]model.AddonPin, error) {
 		args = append(args, domainID)
 	}
 	query += ` ORDER BY domain_id, addon_name`
-	rows, err := s.db.Query(s.q(query), args...)
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +217,7 @@ func (s *Store) DeleteAddonPin(domainID, name string) error {
 
 func (s *Store) AddonPinCount(name, version string) (int, error) {
 	var n int
-	err := s.db.QueryRow(s.q(`SELECT COUNT(*) FROM addon_pins WHERE addon_name = ? AND version = ?`), name, version).Scan(&n)
+	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM addon_pins WHERE addon_name = ? AND version = ?`), name, version).Scan(&n)
 	return n, err
 }
 

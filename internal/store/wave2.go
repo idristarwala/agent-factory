@@ -32,7 +32,7 @@ func (s *Store) ListEvalRuns(domainID string) ([]model.EvalRun, error) {
 		args = append(args, domainID)
 	}
 	query += ` ORDER BY created_at DESC, id DESC`
-	rows, err := s.db.Query(s.q(query), args...)
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func (s *Store) ListEvalRuns(domainID string) ([]model.EvalRun, error) {
 
 func (s *Store) GetEvalRun(id string) (*model.EvalRun, error) {
 	var body string
-	err := s.db.QueryRow(s.q(`SELECT body FROM eval_runs WHERE id = ?`), id).Scan(&body)
+	err := s.reader().QueryRow(s.q(`SELECT body FROM eval_runs WHERE id = ?`), id).Scan(&body)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -104,7 +104,7 @@ func (s *Store) GetTrigger(id string) (*model.InboundTrigger, error) {
 	var last, next sql.NullString
 	var enabled int
 	var tr model.InboundTrigger
-	err := s.db.QueryRow(s.q(`SELECT id, domain_id, kind, enabled, spec, secret, last_run_at, next_run_at, created_at, updated_at
+	err := s.reader().QueryRow(s.q(`SELECT id, domain_id, kind, enabled, spec, secret, last_run_at, next_run_at, created_at, updated_at
 		FROM inbound_triggers WHERE id = ?`), id).Scan(
 		&tr.ID, &tr.DomainID, &tr.Kind, &enabled, &spec, &secret, &last, &next, &tr.CreatedAt, &tr.UpdatedAt)
 	if err == sql.ErrNoRows {
@@ -145,7 +145,7 @@ func (s *Store) ListTriggers(domainID string) ([]model.InboundTrigger, error) {
 		args = append(args, domainID)
 	}
 	query += ` ORDER BY created_at, id`
-	rows, err := s.db.Query(s.q(query), args...)
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +177,7 @@ func (s *Store) ListTriggers(domainID string) ([]model.InboundTrigger, error) {
 }
 
 func (s *Store) ListDueScheduleTriggers(now string) ([]model.InboundTrigger, error) {
-	rows, err := s.db.Query(s.q(`SELECT id FROM inbound_triggers WHERE kind = ? AND enabled = 1 AND (next_run_at IS NULL OR next_run_at <= ?) ORDER BY next_run_at, id`), "schedule", now)
+	rows, err := s.reader().Query(s.q(`SELECT id FROM inbound_triggers WHERE kind = ? AND enabled = 1 AND (next_run_at IS NULL OR next_run_at <= ?) ORDER BY next_run_at, id`), "schedule", now)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +260,7 @@ func (s *Store) ListTriggerRuns(domainID, triggerID string, limit int) ([]model.
 	}
 	query += ` ORDER BY created_at DESC, id DESC LIMIT ?`
 	args = append(args, limit)
-	rows, err := s.db.Query(s.q(query), args...)
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}

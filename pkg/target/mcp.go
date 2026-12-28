@@ -86,9 +86,10 @@ func NewMCP(cfg MCPConfig) (*MCP, error) {
 func (m *MCP) Name() string { return m.N }
 
 func (m *MCP) Capabilities() Capabilities {
+	lookup := m.LookupTool != ""
 	return Capabilities{
-		RemembersKey:        true,
-		CanLookup:           m.LookupTool != "",
+		RemembersKey:        lookup,
+		CanLookup:           lookup,
 		ConditionalOnFacts:  true,
 		LongestDelaySeconds: 5,
 		SupportsUndo:        m.UndoTool != "",
@@ -120,20 +121,24 @@ func (m *MCP) Undo(key string, content, prior map[string]any) SendResult {
 	if err != nil {
 		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
 	}
-	return resultFromMCP(raw)
+	result := resultFromMCP(raw)
+	if result.Applied != nil && *result.Applied {
+		m.mu.Lock()
+		delete(m.applied, key)
+		if prior != nil {
+			m.state = cloneMap(prior)
+		} else {
+			for k := range content {
+				delete(m.state, k)
+			}
+		}
+		m.mu.Unlock()
+	}
+	return result
 }
 
 func contentMatchesMCP(observed, expected map[string]any) bool {
-	if expected == nil {
-		return true
-	}
-	for k, want := range expected {
-		got, ok := observed[k]
-		if !ok || fmt.Sprint(got) != fmt.Sprint(want) {
-			return false
-		}
-	}
-	return true
+	return valuesMatch(observed, expected)
 }
 
 func (m *MCP) ReadState() (map[string]any, error) {

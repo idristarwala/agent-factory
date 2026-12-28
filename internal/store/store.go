@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/redact"
 	"github.com/idristarwala/agent-factory/internal/secrets"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type Dialect string
@@ -25,8 +27,15 @@ const (
 
 type Store struct {
 	db      *sql.DB
+	rdb     *sql.DB
 	dialect Dialect
 	mu      sync.Mutex
+}
+
+// FieldFilter is one JSON field equality used by list queries.
+type FieldFilter struct {
+	Field string
+	Value string
 }
 
 func Open(dsn string) (*Store, error) {
@@ -65,6 +74,16 @@ func Open(dsn string) (*Store, error) {
 			_ = db.Close()
 			return nil, err
 		}
+		if sqliteSupportsConcurrentReads(source) {
+			rdb, err := sql.Open(driver, sqliteReadSource(source))
+			if err != nil {
+				_ = db.Close()
+				return nil, err
+			}
+			rdb.SetMaxOpenConns(8)
+			rdb.SetMaxIdleConns(8)
+			s.rdb = rdb
+		}
 	} else {
 		db.SetMaxOpenConns(16)
 		db.SetConnMaxLifetime(time.Hour)
@@ -82,6 +101,19 @@ func sqliteSource(path string) string {
 		sep = "&"
 	}
 	return path + sep + "_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
+}
+
+func sqliteReadSource(path string) string {
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	return path + sep + "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=query_only(1)"
+}
+
+func sqliteSupportsConcurrentReads(source string) bool {
+	trimmed := strings.TrimSpace(source)
+	return trimmed != "" && trimmed != ":memory:" && !strings.Contains(trimmed, "mode=memory")
 }
 
 func (s *Store) migrate() error {
@@ -222,9 +254,25 @@ func parseDSN(dsn string) (Dialect, string, string, error) {
 	return SQLite, "sqlite", trimmed, nil
 }
 
-func (s *Store) Close() error     { return s.db.Close() }
+func (s *Store) Close() error {
+	var first error
+	if s.rdb != nil && s.rdb != s.db {
+		first = s.rdb.Close()
+	}
+	if err := s.db.Close(); err != nil && first == nil {
+		first = err
+	}
+	return first
+}
 func (s *Store) Dialect() Dialect { return s.dialect }
 func (s *Store) DB() *sql.DB      { return s.db }
+
+func (s *Store) reader() *sql.DB {
+	if s.rdb != nil {
+		return s.rdb
+	}
+	return s.db
+}
 
 func (s *Store) q(query string) string {
 	if s.dialect != Postgres {
@@ -273,7 +321,7 @@ func (s *Store) Get(kind, id string) (map[string]any, error) {
 	var out map[string]any
 	err := s.retryBusy(func() error {
 		var body string
-		err := s.db.QueryRow(s.q(`SELECT body FROM records WHERE kind = ? AND id = ?`), kind, id).Scan(&body)
+		err := s.reader().QueryRow(s.q(`SELECT body FROM records WHERE kind = ? AND id = ?`), kind, id).Scan(&body)
 		if err == sql.ErrNoRows {
 			out = nil
 			return nil
@@ -287,6 +335,25 @@ func (s *Store) Get(kind, id string) (map[string]any, error) {
 		}
 		out = decoded
 		return nil
+	})
+	return out, err
+}
+
+// GetTyped loads one record and decodes the stored JSON in a single pass.
+func GetTyped[T any](s *Store, kind, id string) (T, error) {
+	var out T
+	err := s.retryBusy(func() error {
+		var body string
+		err := s.reader().QueryRow(s.q(`SELECT body FROM records WHERE kind = ? AND id = ?`), kind, id).Scan(&body)
+		if err == sql.ErrNoRows {
+			var zero T
+			out = zero
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte(body), &out)
 	})
 	return out, err
 }
@@ -318,9 +385,102 @@ func Decode[T any](raw map[string]any) (T, error) {
 }
 
 func (s *Store) All(kind string) ([]map[string]any, error) {
+	return s.ListWhere(kind, nil, 0, 0)
+}
+
+func (s *Store) Count(kind string) (int, error) {
+	return s.CountWhere(kind, nil)
+}
+
+func (s *Store) List(kind string, limit, offset int) ([]map[string]any, error) {
+	return s.ListWhere(kind, nil, limit, offset)
+}
+
+func (s *Store) ListAfter(kind, cursor string, limit int) ([]map[string]any, error) {
+	return s.ListAfterWhere(kind, cursor, limit, nil)
+}
+
+func (s *Store) CountWhere(kind string, filters []FieldFilter) (int, error) {
+	query, args, err := s.recordQuery(`SELECT COUNT(*) FROM records`, kind, filters, "", 0, 0, false)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	err = s.retryBusy(func() error {
+		return s.reader().QueryRow(s.q(query), args...).Scan(&n)
+	})
+	return n, err
+}
+
+func (s *Store) ListWhere(kind string, filters []FieldFilter, limit, offset int) ([]map[string]any, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	query, args, err := s.recordQuery(`SELECT body FROM records`, kind, filters, "", limit, offset, false)
+	if err != nil {
+		return nil, err
+	}
+	return s.queryBodies(query, args)
+}
+
+func (s *Store) ListAfterWhere(kind, cursor string, limit int, filters []FieldFilter) ([]map[string]any, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	query, args, err := s.recordQuery(`SELECT body FROM records`, kind, filters, cursor, limit, 0, true)
+	if err != nil {
+		return nil, err
+	}
+	return s.queryBodies(query, args)
+}
+
+func (s *Store) Find(kind, field, value string) ([]map[string]any, error) {
+	return s.ListWhere(kind, []FieldFilter{{Field: field, Value: value}}, 0, 0)
+}
+
+// FindTyped loads matching records and decodes each body in a single pass.
+func FindTyped[T any](s *Store, kind, field, value string) ([]T, error) {
+	if !safeJSONField(field) {
+		return nil, fmt.Errorf("invalid field %q", field)
+	}
+	query := `SELECT body FROM records WHERE kind = ? AND json_extract(body, '$.` + field + `') = ? ORDER BY id`
+	args := []any{kind, value}
+	if s.dialect == Postgres {
+		query = `SELECT body FROM records WHERE kind = ? AND ((body::jsonb)->>?) = ? ORDER BY id`
+		args = []any{kind, field, value}
+	}
+	var out []T
+	err := s.retryBusy(func() error {
+		rows, err := s.reader().Query(s.q(query), args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var scanned []T
+		for rows.Next() {
+			var body string
+			if err := rows.Scan(&body); err != nil {
+				return err
+			}
+			var item T
+			if err := json.Unmarshal([]byte(body), &item); err != nil {
+				return err
+			}
+			scanned = append(scanned, item)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		out = scanned
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) queryBodies(query string, args []any) ([]map[string]any, error) {
 	var out []map[string]any
 	err := s.retryBusy(func() error {
-		rows, err := s.db.Query(s.q(`SELECT body FROM records WHERE kind = ? ORDER BY id`), kind)
+		rows, err := s.reader().Query(s.q(query), args...)
 		if err != nil {
 			return err
 		}
@@ -335,55 +495,113 @@ func (s *Store) All(kind string) ([]map[string]any, error) {
 	return out, err
 }
 
-func (s *Store) Count(kind string) (int, error) {
-	var n int
-	err := s.db.QueryRow(s.q(`SELECT COUNT(*) FROM records WHERE kind = ?`), kind).Scan(&n)
-	return n, err
+func (s *Store) recordQuery(prefix, kind string, filters []FieldFilter, cursor string, limit, offset int, after bool) (string, []any, error) {
+	query := prefix + ` WHERE kind = ?`
+	args := []any{kind}
+	if after {
+		query += ` AND id > ?`
+		args = append(args, cursor)
+	}
+	for _, filter := range filters {
+		if !safeJSONField(filter.Field) {
+			return "", nil, fmt.Errorf("invalid field %q", filter.Field)
+		}
+		if s.dialect == Postgres {
+			query += ` AND ((body::jsonb)->>?) = ?`
+			args = append(args, filter.Field, filter.Value)
+			continue
+		}
+		query += ` AND json_extract(body, '$.` + filter.Field + `') = ?`
+		args = append(args, filter.Value)
+	}
+	if strings.HasPrefix(prefix, "SELECT body") {
+		query += ` ORDER BY id`
+	}
+	if limit > 0 {
+		query += ` LIMIT ?`
+		args = append(args, limit)
+		if !after {
+			query += ` OFFSET ?`
+			args = append(args, offset)
+		}
+	}
+	return query, args, nil
 }
 
-func (s *Store) List(kind string, limit, offset int) ([]map[string]any, error) {
-	if limit <= 0 {
-		return s.All(kind)
-	}
-	if offset < 0 {
-		offset = 0
-	}
-	rows, err := s.db.Query(s.q(`SELECT body FROM records WHERE kind = ? ORDER BY id LIMIT ? OFFSET ?`), kind, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanBodies(rows)
-}
-
-func (s *Store) ListAfter(kind, cursor string, limit int) ([]map[string]any, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	rows, err := s.db.Query(s.q(`SELECT body FROM records WHERE kind = ? AND id > ? ORDER BY id LIMIT ?`), kind, cursor, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanBodies(rows)
-}
-
-func (s *Store) Find(kind, field, value string) ([]map[string]any, error) {
+// GroupCount returns SQL GROUP BY counts for one JSON field.
+func (s *Store) GroupCount(kind, field, domainID string) (map[string]int, error) {
 	if !safeJSONField(field) {
 		return nil, fmt.Errorf("invalid field %q", field)
 	}
-	query := `SELECT body FROM records WHERE kind = ? AND json_extract(body, '$.` + field + `') = ? ORDER BY id`
-	args := []any{kind, value}
+	query := `SELECT json_extract(body, '$.` + field + `'), COUNT(*) FROM records WHERE kind = ?`
+	args := []any{kind}
 	if s.dialect == Postgres {
-		query = `SELECT body FROM records WHERE kind = ? AND ((body::jsonb)->>?) = ? ORDER BY id`
-		args = []any{kind, field, value}
+		query = `SELECT ((body::jsonb)->>?), COUNT(*) FROM records WHERE kind = ?`
+		args = []any{field, kind}
 	}
-	rows, err := s.db.Query(s.q(query), args...)
-	if err != nil {
-		return nil, err
+	if domainID != "" {
+		if s.dialect == Postgres {
+			query += ` AND ((body::jsonb)->>'domain_id') = ?`
+		} else {
+			query += ` AND json_extract(body, '$.domain_id') = ?`
+		}
+		args = append(args, domainID)
 	}
-	defer rows.Close()
-	return scanBodies(rows)
+	query += ` GROUP BY 1`
+	out := map[string]int{}
+	err := s.retryBusy(func() error {
+		rows, err := s.reader().Query(s.q(query), args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var key sql.NullString
+			var n int
+			if err := rows.Scan(&key, &n); err != nil {
+				return err
+			}
+			out[key.String] = n
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// PendingProposals returns proposals that have no decision yet.
+func (s *Store) PendingProposals(limit, offset int, cursor string) ([]map[string]any, int, error) {
+	notDecided := `NOT EXISTS (SELECT 1 FROM records d WHERE d.kind = 'decision' AND ` + s.jsonFieldEquals("d.body", "proposal_id", "p.id") + `)`
+	countQuery := `SELECT COUNT(*) FROM records p WHERE p.kind = 'proposal' AND ` + notDecided
+	var total int
+	if err := s.retryBusy(func() error {
+		return s.reader().QueryRow(s.q(countQuery)).Scan(&total)
+	}); err != nil {
+		return nil, 0, err
+	}
+	query := `SELECT p.body FROM records p WHERE p.kind = 'proposal' AND ` + notDecided
+	args := []any{}
+	if cursor != "" {
+		query += ` AND p.id > ?`
+		args = append(args, cursor)
+	}
+	query += ` ORDER BY p.id`
+	if limit > 0 {
+		query += ` LIMIT ?`
+		args = append(args, limit)
+		if cursor == "" {
+			query += ` OFFSET ?`
+			args = append(args, offset)
+		}
+	}
+	rows, err := s.queryBodies(query, args)
+	return rows, total, err
+}
+
+func (s *Store) jsonFieldEquals(bodyExpr, field, idExpr string) string {
+	if s.dialect == Postgres {
+		return `( (` + bodyExpr + `)::jsonb->>'` + field + `' ) = ` + idExpr
+	}
+	return `json_extract(` + bodyExpr + `, '$.` + field + `') = ` + idExpr
 }
 
 func (s *Store) FindTx(tx *sql.Tx, kind, field, value string) ([]map[string]any, error) {
@@ -446,7 +664,7 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 }
 
 func (s *Store) Events() ([]model.Event, error) {
-	rows, err := s.db.Query(`SELECT seq, at, kind, body FROM events ORDER BY seq`)
+	rows, err := s.reader().Query(`SELECT seq, at, kind, body FROM events ORDER BY seq`)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +685,13 @@ func (s *Store) Events() ([]model.Event, error) {
 }
 
 func (s *Store) Tx(fn func(*sql.Tx) error) error {
-	ctx := context.Background()
+	return s.TxContext(context.Background(), fn)
+}
+
+func (s *Store) TxContext(ctx context.Context, fn func(*sql.Tx) error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	attempts := 1
 	if s.dialect == Postgres {
 		attempts = 8
@@ -478,9 +702,12 @@ func (s *Store) Tx(fn func(*sql.Tx) error) error {
 	}
 	var last error
 	for i := 0; i < attempts; i++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		opts := &sql.TxOptions{}
 		if s.dialect == Postgres {
-			opts.Isolation = sql.LevelSerializable
+			opts.Isolation = sql.LevelReadCommitted
 		}
 		tx, err := s.db.BeginTx(ctx, opts)
 		if err != nil {
@@ -538,8 +765,12 @@ func isSerialization(err error) bool {
 	if err == nil {
 		return false
 	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01") {
+		return true
+	}
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "serial") || strings.Contains(msg, "40001") || strings.Contains(msg, "could not serialize")
+	return strings.Contains(msg, "40001") || strings.Contains(msg, "could not serialize")
 }
 
 // IsBusy reports a SQLite lock that should be retried. busy_timeout does not
@@ -571,7 +802,7 @@ func (s *Store) Lookup(key string) (map[string]any, error) {
 	var existing map[string]any
 	err := s.retryBusy(func() error {
 		var body string
-		err := s.db.QueryRow(s.q(`SELECT result FROM idempotency WHERE key = ?`), key).Scan(&body)
+		err := s.reader().QueryRow(s.q(`SELECT result FROM idempotency WHERE key = ?`), key).Scan(&body)
 		if err == sql.ErrNoRows {
 			existing = nil
 			return nil
@@ -618,7 +849,7 @@ func (s *Store) DeletePersonal(id string) error {
 
 func (s *Store) PersonalRemoved(id string) (bool, error) {
 	var removed int
-	err := s.db.QueryRow(s.q(`SELECT removed FROM personal WHERE id = ?`), id).Scan(&removed)
+	err := s.reader().QueryRow(s.q(`SELECT removed FROM personal WHERE id = ?`), id).Scan(&removed)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -627,12 +858,25 @@ func (s *Store) PersonalRemoved(id string) (bool, error) {
 
 func (s *Store) GetMeta(key string) (string, error) {
 	var value string
-	err := s.db.QueryRow(s.q(`SELECT value FROM meta WHERE key = ?`), key).Scan(&value)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
+	found := false
+	err := s.retryBusy(func() error {
+		value = ""
+		found = false
+		scanErr := s.reader().QueryRow(s.q(`SELECT value FROM meta WHERE key = ?`), key).Scan(&value)
+		if scanErr == sql.ErrNoRows {
+			return nil
+		}
+		if scanErr != nil {
+			return scanErr
+		}
+		found = true
+		return nil
+	})
 	if err != nil {
 		return "", err
+	}
+	if !found {
+		return "", nil
 	}
 	if key == "auth_session_secret" {
 		opened, openErr := secrets.Open(value)
@@ -667,7 +911,7 @@ func (s *Store) PutCredential(actorID, tokenHash, createdAt string) error {
 
 func (s *Store) ActorByTokenHash(tokenHash string) (string, error) {
 	var actorID string
-	err := s.db.QueryRow(s.q(`SELECT actor_id FROM credentials WHERE token_hash = ?`), tokenHash).Scan(&actorID)
+	err := s.reader().QueryRow(s.q(`SELECT actor_id FROM credentials WHERE token_hash = ?`), tokenHash).Scan(&actorID)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -676,13 +920,13 @@ func (s *Store) ActorByTokenHash(tokenHash string) (string, error) {
 
 func (s *Store) CredentialCount() (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM credentials`).Scan(&n)
+	err := s.reader().QueryRow(`SELECT COUNT(*) FROM credentials`).Scan(&n)
 	return n, err
 }
 
 func (s *Store) HasCredential(actorID string) (bool, error) {
 	var n int
-	err := s.db.QueryRow(s.q(`SELECT COUNT(*) FROM credentials WHERE actor_id = ?`), actorID).Scan(&n)
+	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM credentials WHERE actor_id = ?`), actorID).Scan(&n)
 	return n > 0, err
 }
 
@@ -693,7 +937,7 @@ func (s *Store) PutSession(id, actorID, tokenHash, expiresAt, createdAt string) 
 }
 
 func (s *Store) GetSession(id string) (actorID, tokenHash, expiresAt string, err error) {
-	err = s.db.QueryRow(s.q(`SELECT actor_id, token_hash, expires_at FROM sessions WHERE id = ?`), id).Scan(&actorID, &tokenHash, &expiresAt)
+	err = s.reader().QueryRow(s.q(`SELECT actor_id, token_hash, expires_at FROM sessions WHERE id = ?`), id).Scan(&actorID, &tokenHash, &expiresAt)
 	if err == sql.ErrNoRows {
 		return "", "", "", nil
 	}

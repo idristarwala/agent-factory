@@ -8,9 +8,11 @@ type Props = {
   onPreviewGroup: (group: ReviewGroup) => void;
   onPreviewSelected: (ids: string[]) => void;
   onDecide: (verdict: "accept" | "reject", reason: string) => void;
+  itemErrors?: Record<string, string>;
+  busy?: boolean;
 };
 
-export function BulkReview({ groups, preview, onPreviewGroup, onPreviewSelected, onDecide }: Props) {
+export function BulkReview({ groups, preview, onPreviewGroup, onPreviewSelected, onDecide, itemErrors, busy }: Props) {
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [reason, setReason] = useState("");
   const selectedIds = Object.entries(selected)
@@ -53,7 +55,7 @@ export function BulkReview({ groups, preview, onPreviewGroup, onPreviewSelected,
         </button>
       </div>
       {preview && (
-        <div className="modal" role="dialog" aria-label="Per-change preview">
+        <div className="modal" role="dialog" aria-modal="true" aria-label="Per-change preview">
           <h3>Every proposed change in this group</h3>
           <ul>
             {(preview.items ?? []).map((item) => (
@@ -61,6 +63,7 @@ export function BulkReview({ groups, preview, onPreviewGroup, onPreviewSelected,
                 <strong>{item.proposal_id}</strong> · {item.kind} {(item.members ?? []).join(", ")} · proposed{" "}
                 {displayValue(item.answer)}
                 {(item.pin_conflicts ?? []).length > 0 ? " · blocked by a pin" : ""}
+                {itemErrors?.[String(item.proposal_id)] ? ` · ${itemErrors[String(item.proposal_id)]}` : ""}
               </li>
             ))}
           </ul>
@@ -69,10 +72,10 @@ export function BulkReview({ groups, preview, onPreviewGroup, onPreviewSelected,
             <input value={reason} onChange={(event) => setReason(event.target.value)} aria-label="Bulk decision reason" />
           </label>
           <div className="actions">
-            <button type="button" onClick={() => onDecide("accept", reason)} disabled={!reason.trim()}>
-              Approve previewed changes
+            <button type="button" className="primary" onClick={() => onDecide("accept", reason)} disabled={!reason.trim() || busy}>
+              {busy ? "Working…" : "Approve previewed changes"}
             </button>
-            <button type="button" onClick={() => onDecide("reject", reason)} disabled={!reason.trim()}>
+            <button type="button" className="danger" onClick={() => onDecide("reject", reason)} disabled={!reason.trim() || busy}>
               Reject previewed changes
             </button>
           </div>

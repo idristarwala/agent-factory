@@ -40,7 +40,7 @@ func (s *Store) GetPin(id string) (*model.DecisionPin, error) {
 	var pin model.DecisionPin
 	var found bool
 	err := s.retryBusy(func() error {
-		got, err := s.scanPin(s.db.QueryRow(s.q(`SELECT id, domain_id, subject_id, field, value, reason, actor_id, created_at, released_at, released_by, active FROM decision_pins WHERE id = ?`), id))
+		got, err := s.scanPin(s.reader().QueryRow(s.q(`SELECT id, domain_id, subject_id, field, value, reason, actor_id, created_at, released_at, released_by, active FROM decision_pins WHERE id = ?`), id))
 		if err == sql.ErrNoRows {
 			found = false
 			return nil
@@ -73,7 +73,7 @@ func (s *Store) activePinQuery(tx *sql.Tx, domainID, subjectID, field string) (*
 	if tx != nil {
 		row = tx.QueryRow(query, domainID, subjectID, field)
 	} else {
-		row = s.db.QueryRow(query, domainID, subjectID, field)
+		row = s.reader().QueryRow(query, domainID, subjectID, field)
 	}
 	pin, err := s.scanPin(row)
 	if err == sql.ErrNoRows {
@@ -101,7 +101,7 @@ func (s *Store) ListPins(domainID string, activeOnly bool) ([]model.DecisionPin,
 	query += ` ORDER BY created_at, id`
 	var out []model.DecisionPin
 	err := s.retryBusy(func() error {
-		rows, err := s.db.Query(s.q(query), args...)
+		rows, err := s.reader().Query(s.q(query), args...)
 		if err != nil {
 			return err
 		}
@@ -235,7 +235,7 @@ func (s *Store) loadProposalSet(tx *sql.Tx, id string) (model.ProposalSet, error
 		}
 		row = tx.QueryRow(lock, id)
 	} else {
-		row = s.db.QueryRow(query, id)
+		row = s.reader().QueryRow(query, id)
 	}
 	var set model.ProposalSet
 	var decidedAt, actorID, comment, holdReason sql.NullString
@@ -270,7 +270,7 @@ func (s *Store) listSetMembers(tx *sql.Tx, setID string) ([][2]string, error) {
 	if tx != nil {
 		rows, err = tx.Query(query, setID)
 	} else {
-		rows, err = s.db.Query(query, setID)
+		rows, err = s.reader().Query(query, setID)
 	}
 	if err != nil {
 		return nil, err
@@ -297,7 +297,7 @@ func (s *Store) ListProposalSets(domainID string) ([]model.ProposalSet, error) {
 	query += ` ORDER BY created_at, id`
 	var ids []string
 	err := s.retryBusy(func() error {
-		rows, err := s.db.Query(s.q(query), args...)
+		rows, err := s.reader().Query(s.q(query), args...)
 		if err != nil {
 			return err
 		}
@@ -332,7 +332,7 @@ func (s *Store) ListProposalSets(domainID string) ([]model.ProposalSet, error) {
 func (s *Store) SetIDForProposal(proposalID string) (string, error) {
 	var setID string
 	err := s.retryBusy(func() error {
-		err := s.db.QueryRow(s.q(`SELECT set_id FROM proposal_set_members WHERE proposal_id = ?`), proposalID).Scan(&setID)
+		err := s.reader().QueryRow(s.q(`SELECT set_id FROM proposal_set_members WHERE proposal_id = ?`), proposalID).Scan(&setID)
 		if err == sql.ErrNoRows {
 			setID = ""
 			return nil
@@ -374,7 +374,7 @@ func (s *Store) GetBulkPreview(id string) (*model.BulkPreview, error) {
 	err := s.retryBusy(func() error {
 		var body string
 		var used int
-		err := s.db.QueryRow(s.q(`SELECT body, used FROM bulk_previews WHERE id = ?`), id).Scan(&body, &used)
+		err := s.reader().QueryRow(s.q(`SELECT body, used FROM bulk_previews WHERE id = ?`), id).Scan(&body, &used)
 		if err == sql.ErrNoRows {
 			found = false
 			return nil

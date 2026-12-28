@@ -24,6 +24,7 @@ type Props = {
   onPinChange?: (pin: boolean) => void;
   onReleasePin?: (id: string) => void;
   onOpenCase?: (id: string) => void;
+  busy?: boolean;
 };
 
 function proposalFields(view: Proposal): FieldProposal[] {
@@ -49,11 +50,13 @@ export function ReviewCard({
   onPinChange,
   onReleasePin,
   onOpenCase,
+  busy,
 }: Props) {
   const [correction, setCorrection] = useState("");
   const [correctionWords, setCorrectionWords] = useState("");
   const [feedback, setFeedback] = useState("");
   const [fieldComment, setFieldComment] = useState("");
+  const [pin, setPin] = useState(Boolean(pinOnDecide));
   const view = detail?.proposal ?? (proposal as Proposal);
   const decided = Boolean(detail?.decision);
   const fields = proposalFields(view);
@@ -165,12 +168,17 @@ export function ReviewCard({
           </ul>
         </section>
       )}
-      {onPinChange && (
-        <label className="inline">
-          <input type="checkbox" checked={Boolean(pinOnDecide)} onChange={(event) => onPinChange(event.target.checked)} />
-          Pin this decision until I release it
-        </label>
-      )}
+      <label className="inline">
+        <input
+          type="checkbox"
+          checked={pin}
+          onChange={(event) => {
+            setPin(event.target.checked);
+            onPinChange?.(event.target.checked);
+          }}
+        />
+        Pin this decision until I release it
+      </label>
       {multi && (
         <section>
           <h3>Fields</h3>
@@ -281,10 +289,10 @@ export function ReviewCard({
         </form>
       ) : (
         <div className="actions">
-          <button type="button" onClick={onAccept}>
-            Accept this answer
+          <button type="button" className="primary" onClick={onAccept} disabled={busy}>
+            {busy ? "Working…" : "Accept this answer"}
           </button>
-          <button type="button" onClick={onReject}>
+          <button type="button" className="danger" onClick={onReject} disabled={busy}>
             Reject this answer
           </button>
         </div>

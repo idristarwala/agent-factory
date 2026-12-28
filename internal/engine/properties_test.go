@@ -499,9 +499,54 @@ func TestP21TwoDeciders(t *testing.T) {
 }
 
 func TestP22BadAddition(t *testing.T) {
-	hook := func(map[string]any) (map[string]any, error) { return nil, errBoom }
-	if _, err := hook(nil); err == nil {
-		t.Fatal("hook crash")
+	f := openFactory(t)
+	d, _, err := f.Define(engine.DefineInput{
+		Goal:        "Decide whether a synthetic parcel record is complete",
+		Authorities: map[string][]string{"owner": {"decide", "act", "policy"}},
+		People:      []model.Person{owner()}, AllowedAnswers: []string{"complete", "incomplete", "cannot_answer"},
+		AllowedActions: []string{"mark_complete"}, CaseDefinition: "parcel", Risk: "low",
+		SpendingLimit: 50, HMax: 0.05, ExpertTimeLimit: 20,
+		Sources: []map[string]any{{"name": "weight"}, {"name": "destination"}},
+		Checks:  []map[string]any{{"name": "domain_hook"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attach(f, d.ID)
+	loaded := f.Domains[d.ID]
+	loaded.ID = d.ID
+	loaded.Hooks = []engine.Hook{func(map[string]any) (map[string]any, error) { return nil, errBoom }}
+	f.Domains[d.ID] = loaded
+	c, err := f.Admit(d.ID, "parcel-hook", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Observe(c.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := f.Check(prop.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, result := range results {
+		if result.CheckName != "domain_hook" {
+			continue
+		}
+		found = true
+		if result.Finding == model.CheckPassed {
+			t.Fatalf("a crashing hook must not pass: %#v", result)
+		}
+		if result.Finding != model.CheckCouldNotTell {
+			t.Fatalf("crashing hook finding=%s", result.Finding)
+		}
+	}
+	if !found {
+		t.Fatalf("missing domain_hook result: %#v", results)
 	}
 }
 

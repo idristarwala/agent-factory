@@ -107,3 +107,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/check_agent_docs.py
+
+  windows:
+    name: windows
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: test
+        run: go test ./...

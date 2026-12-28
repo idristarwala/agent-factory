@@ -133,16 +133,22 @@ func (f *LocalFile) Undo(key string, content, prior map[string]any) SendResult {
 	if st.Undone[key] {
 		return SendResult{Applied: Bool(false), Proof: "already undone"}
 	}
+	touched := content
+	if applied, ok := st.Applied[key]; ok && len(applied) > 0 {
+		touched = applied
+	}
 	restore := prior
 	if restore == nil {
 		restore = st.Prior[key]
 	}
-	if restore != nil {
-		st.Values = cloneMap(restore)
-	} else {
-		for k := range content {
-			delete(st.Values, k)
+	for k := range touched {
+		if restore != nil {
+			if v, ok := restore[k]; ok {
+				st.Values[k] = v
+				continue
+			}
 		}
+		delete(st.Values, k)
 	}
 	delete(st.Applied, key)
 	st.Undone[key] = true
@@ -184,5 +190,23 @@ func (f *LocalFile) write(st fileState) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(f.Path, raw, 0o644)
+	tmp, err := os.CreateTemp(filepath.Dir(f.Path), ".target-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, f.Path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }

@@ -334,6 +334,15 @@ func applyPolicyFile(raw map[string]any, policies map[string]any) {
 	if h, ok := asFloat(policies["h_max"]); ok {
 		raw["h_max"] = h
 	}
+	if b, ok := asFloat(policies["spending_limit"]); ok {
+		raw["spending_limit"] = b
+	}
+	if t, ok := asFloat(policies["expert_time_limit"]); ok {
+		raw["expert_time_limit"] = t
+	}
+	if v, ok := policies["high_risk_requires_two_people"].(bool); ok {
+		raw["high_risk_requires_two_people"] = v
+	}
 }
 
 func asMap(v any) (map[string]any, bool) {

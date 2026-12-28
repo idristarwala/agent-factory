@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
@@ -298,6 +299,29 @@ func summarize(domain string, results map[string][]map[string]any) map[string]an
 }
 
 func RunPlanted(starts int, dbDir string) (map[string]any, error) {
+	scratch := dbDir
+	created := false
+	if strings.TrimSpace(scratch) == "" {
+		dir, err := os.MkdirTemp("", "af-planted-*")
+		if err != nil {
+			return nil, err
+		}
+		scratch = dir
+		created = true
+	} else {
+		dir, err := os.MkdirTemp(scratch, "af-planted-*")
+		if err != nil {
+			dir, err = os.MkdirTemp("", "af-planted-*")
+			if err != nil {
+				return nil, err
+			}
+			created = true
+		}
+		scratch = dir
+		created = true
+	}
+	defer os.RemoveAll(scratch)
+	_ = created
 	kinds := map[string]string{
 		"useful":       "Different widths are different products",
 		"useless":      "The catalog color of the week is blue",
@@ -311,7 +335,7 @@ func RunPlanted(starts int, dbDir string) (map[string]any, error) {
 		active := 0
 		last := ""
 		for start := 0; start < starts; start++ {
-			outcome, err := gate(dbDir, start, kind, statement)
+			outcome, err := gate(scratch, start, kind, statement)
 			if err != nil {
 				return nil, err
 			}
@@ -542,15 +566,25 @@ func runLiveAnswers(provider providers.Provider, domain string, cases []map[stri
 			Purpose: "evaluate", Instructions: label + ": " + joinNotes(notes),
 			Snapshot: caze, Lessons: notes, AllowedAnswers: allowedFor(domain),
 		})
-		answer := AnswerCase(domain, caze, notes)
-		if err == nil && resp.Parsed != nil && resp.Parsed["answer"] != nil {
+		row := map[string]any{"id": caze["id"], "family": caze["family"], "truth": caze["truth"]}
+		if err != nil {
+			row["error"] = err.Error()
+			row["answer"] = ""
+			row["score"] = 0.0
+			rows = append(rows, row)
+			continue
+		}
+		answer := ""
+		if resp.Parsed != nil && resp.Parsed["answer"] != nil {
 			answer = fmt.Sprint(resp.Parsed["answer"])
 		}
 		score := 0.0
 		if answer == caze["truth"] {
 			score = 1
 		}
-		rows = append(rows, map[string]any{"id": caze["id"], "family": caze["family"], "answer": answer, "truth": caze["truth"], "score": score})
+		row["answer"] = answer
+		row["score"] = score
+		rows = append(rows, row)
 	}
 	return rows
 }
@@ -639,7 +673,55 @@ func harm(base, cand []map[string]any) float64 {
 }
 
 func familyInterval(base, cand []map[string]any) map[string]any {
-	return map[string]any{"families": countFamilies(cand), "method": "family bootstrap placeholder", "gain": pairedGain(base, cand)}
+	gain := pairedGain(base, cand)
+	families := map[string][]float64{}
+	byBase := map[string]float64{}
+	for _, row := range base {
+		byBase[fmt.Sprint(row["id"])] = asFloat(row["score"])
+	}
+	for _, row := range cand {
+		family := fmt.Sprint(row["family"])
+		families[family] = append(families[family], asFloat(row["score"])-byBase[fmt.Sprint(row["id"])])
+	}
+	names := make([]string, 0, len(families))
+	for name := range families {
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return map[string]any{"families": 0, "method": "cluster-bootstrap", "gain": gain, "low": 0.0, "high": 0.0}
+	}
+	rng := rand.New(rand.NewSource(1))
+	const draws = 400
+	samples := make([]float64, 0, draws)
+	for i := 0; i < draws; i++ {
+		sum, n := 0.0, 0
+		for j := 0; j < len(names); j++ {
+			picked := families[names[rng.Intn(len(names))]]
+			for _, delta := range picked {
+				sum += delta
+				n++
+			}
+		}
+		if n == 0 {
+			samples = append(samples, 0)
+			continue
+		}
+		samples = append(samples, sum/float64(n))
+	}
+	sortFloats(samples)
+	low := samples[int(0.025*float64(len(samples)-1))]
+	high := samples[int(0.975*float64(len(samples)-1))]
+	return map[string]any{"families": len(names), "method": "cluster-bootstrap", "gain": gain, "low": low, "high": high, "draws": draws}
+}
+
+func sortFloats(values []float64) {
+	for i := 0; i < len(values); i++ {
+		for j := i + 1; j < len(values); j++ {
+			if values[j] < values[i] {
+				values[i], values[j] = values[j], values[i]
+			}
+		}
+	}
 }
 
 func countFamilies(rows []map[string]any) int {

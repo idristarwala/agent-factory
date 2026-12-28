@@ -71,8 +71,10 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - Cases can carry validated image evidence into the worker context and the reviewer UI.
 - Linked domains spawn at most one downstream case per pipeline edge and expose `GET /api/cases/{id}/lineage`.
 - Versioned add-ons package declarative checks and safe HTTP tools. Install, review, pin, and remove them without changing the core engine.
-- Domain packs may `extends` a local folder or a pinned `git+https://` base. `agent-factory domain resolve` prints the merged pack and provenance.
+- Domain packs may `extends` a local folder or a pinned `git+https://` base. `agent-factory domain resolve` prints the merged pack and provenance. Content hashes use slash-separated paths and skip `extends.lock.json`.
 - Schema version 8 normalizes stored timestamps to fixed-width UTC. `serve` handles SIGINT/SIGTERM with HTTP shutdown, scheduler wait, worker-pool stop, and factory close.
+- List routes accept SQL `status`/`domain_id` filters. The operator UI pages pending proposals, answers clarification questions, and settles lesson conflicts.
+- Labeled evaluation runs in a scratch SQLite database and writes only the scorecard to the live store.
 
 ## Known limits
 

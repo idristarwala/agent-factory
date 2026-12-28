@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/api"
@@ -80,7 +81,7 @@ read_only_tools: [find_user, get_order]
 mcp:
   - name: retail
     transport: stdio
-    command: %s
+    command: %q
     read_only_tools: [find_user, get_order]
 `, mcpBin)
 	if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(manifest), 0o644); err != nil {
@@ -172,6 +173,9 @@ func main() {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(dir, "mcp")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	cmd := exec.Command("go", "build", "-o", bin, src)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build mcp: %v %s", err, out)

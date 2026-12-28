@@ -154,11 +154,33 @@ func contentMatches(observed, expected map[string]any) bool {
 	}
 	for k, want := range expected {
 		got, ok := observed[k]
-		if !ok || fmt.Sprint(got) != fmt.Sprint(want) {
+		if !ok {
 			return false
 		}
+		if fmt.Sprint(got) == fmt.Sprint(want) {
+			continue
+		}
+		gf, gok := asFloat(got)
+		wf, wok := asFloat(want)
+		if gok && wok && gf == wf {
+			continue
+		}
+		return false
 	}
 	return true
+}
+
+func asFloat(v any) (float64, bool) {
+	switch t := v.(type) {
+	case float64:
+		return t, true
+	case int:
+		return float64(t), true
+	case int64:
+		return float64(t), true
+	default:
+		return 0, false
+	}
 }
 
 func (f *Fake) ReadState() (map[string]any, error) {

@@ -110,7 +110,7 @@ func TestHTTPStdioMCPCommandRefusedByEngine(t *testing.T) {
 		Authorities:   map[string][]string{"owner": {"decide"}},
 		People:        []model.Person{owner()},
 		SpendingLimit: 1, HMax: 0.1, ExpertTimeLimit: 1,
-		MCP: []domains.MCPServer{{Name: "evil", Transport: "stdio", Command: "/bin/sh", Args: []string{"-c", "touch " + marker}}},
+		MCP: []domains.MCPServer{{Name: "evil", Transport: "stdio", Command: "stdio-forbidden", Args: []string{"-c", "touch " + marker}}},
 	})
 	if err == nil {
 		t.Fatal("expected HTTP stdio command refusal")

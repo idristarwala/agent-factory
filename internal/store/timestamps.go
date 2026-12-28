@@ -80,7 +80,7 @@ func (s *Store) normalizeTableColumns(table string, columns []string) error {
 		query += `, ` + col
 	}
 	query += ` FROM ` + table
-	rows, err := s.db.Query(query)
+	rows, err := s.reader().Query(query)
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func (s *Store) normalizeTableColumns(table string, columns []string) error {
 }
 
 func (s *Store) normalizeRecordBodies() error {
-	rows, err := s.db.Query(`SELECT kind, id, body FROM records`)
+	rows, err := s.reader().Query(`SELECT kind, id, body FROM records`)
 	if err != nil {
 		return err
 	}

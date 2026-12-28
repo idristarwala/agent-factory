@@ -15,6 +15,10 @@ type (
 	Readback = intern.Readback
 	// Fake is the in-memory target used by tests and the offline demo.
 	Fake = intern.Fake
+	// Verifier confirms a delivered change by reading target state.
+	Verifier = intern.Verifier
+	// Undoer reverses a delivered change when the target supports undo.
+	Undoer = intern.Undoer
 )
 
 // Bool returns a pointer to v for SendResult.Applied.
