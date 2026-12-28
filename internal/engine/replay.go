@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"sync"
 
 	stdctx "context"
 
@@ -11,6 +12,8 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
+
+const replayWorkers = 4
 
 func (f *Factory) replayHeldOut(lesson model.Lesson, opts AssessOptions) (map[string][]float64, map[string][]float64, map[string]any, error) {
 	baseline := map[string][]float64{}
@@ -41,6 +44,8 @@ func (f *Factory) replayHeldOut(lesson model.Lesson, opts AssessOptions) (map[st
 	defer func() {
 		_ = f.settleModelCall(d, "worker", reservation, cost, providers.Usage{}, false)
 	}()
+	var eligible []model.Case
+	truths := map[string]any{}
 	cases, _ := f.Store.All("case")
 	for _, raw := range cases {
 		c, err := decode[model.Case](raw)
@@ -63,34 +68,147 @@ func (f *Factory) replayHeldOut(lesson model.Lesson, opts AssessOptions) (map[st
 		if !ok {
 			continue
 		}
-		var baseRuns, candRuns []float64
-		var baseAnswers, candAnswers []any
-		for i := 0; i < learning.AssessRepeats; i++ {
-			baseAnswer, err := f.replayAnswer(c, d, cfg, nil)
-			if err != nil {
-				return nil, nil, nil, err
+		eligible = append(eligible, c)
+		truths[c.ID] = truth
+	}
+	workers := replayWorkers
+	if workers > len(eligible) && len(eligible) > 0 {
+		workers = len(eligible)
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	progress := model.ReplayProgress{
+		ID: ids.New("rpl"), LessonID: lesson.ID, DomainID: lesson.DomainID, Total: len(eligible),
+		Workers: workers, Status: "running", StartedAt: f.Clock.NowISO(), UpdatedAt: f.Clock.NowISO(),
+	}
+	_ = f.save("replay_progress", progress.ID, progress)
+	_ = f.save("replay_progress", lesson.ID, progress)
+
+	type caseResult struct {
+		id     string
+		base   []float64
+		cand   []float64
+		replay map[string]any
+		err    error
+	}
+	jobs := make(chan model.Case)
+	results := make(chan caseResult, len(eligible))
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for c := range jobs {
+				workerRes, resErr := f.ReserveBudget(d.ID, cost)
+				if resErr != nil {
+					results <- caseResult{id: c.ID, err: resErr}
+					continue
+				}
+				truth := truths[c.ID]
+				var baseRuns, candRuns []float64
+				var baseAnswers, candAnswers []any
+				var runErr error
+				for i := 0; i < learning.AssessRepeats; i++ {
+					baseAnswer, err := f.replayAnswer(c, d, cfg, nil)
+					if err != nil {
+						runErr = err
+						break
+					}
+					candAnswer, err := f.replayAnswer(c, d, cfg, &lesson)
+					if err != nil {
+						runErr = err
+						break
+					}
+					baseAnswers = append(baseAnswers, baseAnswer)
+					candAnswers = append(candAnswers, candAnswer)
+					baseRuns = append(baseRuns, scoreAgainstTruth(d, baseAnswer, truth))
+					candRuns = append(candRuns, scoreAgainstTruth(d, candAnswer, truth))
+				}
+				_ = f.settleModelCall(d, "worker", workerRes, cost, providers.Usage{}, runErr != nil)
+				if runErr != nil {
+					results <- caseResult{id: c.ID, err: runErr}
+					continue
+				}
+				results <- caseResult{
+					id: c.ID, base: baseRuns, cand: candRuns,
+					replay: map[string]any{
+						"ground_truth": truth, "baseline_answers": baseAnswers, "candidate_answers": candAnswers,
+						"baseline_scores": baseRuns, "candidate_scores": candRuns,
+						"field_diffs": replayFieldDiffs(d, candAnswers, truth),
+						"in_scope":    f.replayCaseInScope(lesson, c),
+					},
+				}
 			}
-			candAnswer, err := f.replayAnswer(c, d, cfg, &lesson)
-			if err != nil {
-				return nil, nil, nil, err
+		}()
+	}
+	go func() {
+		for _, c := range eligible {
+			jobs <- c
+		}
+		close(jobs)
+		wg.Wait()
+		close(results)
+	}()
+	var firstErr error
+	for result := range results {
+		progress.Completed++
+		progress.UpdatedAt = f.Clock.NowISO()
+		if result.err != nil {
+			progress.Failed++
+			if firstErr == nil {
+				firstErr = result.err
 			}
-			baseAnswers = append(baseAnswers, baseAnswer)
-			candAnswers = append(candAnswers, candAnswer)
-			baseRuns = append(baseRuns, scoreAgainstTruth(d, baseAnswer, truth))
-			candRuns = append(candRuns, scoreAgainstTruth(d, candAnswer, truth))
+		} else {
+			baseline[result.id] = result.base
+			candidate[result.id] = result.cand
+			replay[result.id] = result.replay
+			f.mu.Lock()
+			f.AssessUse[result.id]++
+			f.mu.Unlock()
+			f.persistGovernance()
 		}
-		baseline[c.ID] = baseRuns
-		candidate[c.ID] = candRuns
-		replay[c.ID] = map[string]any{
-			"ground_truth": truth, "baseline_answers": baseAnswers, "candidate_answers": candAnswers,
-			"baseline_scores": baseRuns, "candidate_scores": candRuns,
-		}
-		f.mu.Lock()
-		f.AssessUse[c.ID]++
-		f.mu.Unlock()
-		f.persistGovernance()
+		_ = f.save("replay_progress", progress.ID, progress)
+		_ = f.save("replay_progress", lesson.ID, progress)
+	}
+	progress.Status = "completed"
+	if firstErr != nil {
+		progress.Status = "failed"
+	}
+	progress.FinishedAt = f.Clock.NowISO()
+	progress.UpdatedAt = progress.FinishedAt
+	_ = f.save("replay_progress", progress.ID, progress)
+	_ = f.save("replay_progress", lesson.ID, progress)
+	if firstErr != nil {
+		return nil, nil, nil, firstErr
 	}
 	return baseline, candidate, replay, nil
+}
+
+func (f *Factory) replayCaseInScope(lesson model.Lesson, c model.Case) bool {
+	facts, _ := f.SnapshotFacts(c.SnapshotID)
+	return f.lessonApplies(lesson, c.ID, facts)
+}
+
+func replayFieldDiffs(d model.Domain, answers []any, truth any) []map[string]any {
+	if len(answers) == 0 {
+		return nil
+	}
+	if domainHasFields(d) {
+		return learning.StructuralFieldDiffs(answers[len(answers)-1], truth)
+	}
+	return learning.StructuralFieldDiffs(answers[len(answers)-1], truth)
+}
+
+func (f *Factory) ReplayProgressFor(lessonID string) (model.ReplayProgress, error) {
+	raw, err := f.Store.Get("replay_progress", lessonID)
+	if err != nil {
+		return model.ReplayProgress{}, err
+	}
+	if raw == nil {
+		return model.ReplayProgress{}, f.refuse("Assess", "no replay progress is recorded for this lesson")
+	}
+	return decode[model.ReplayProgress](raw)
 }
 
 func (f *Factory) replayAnswer(c model.Case, d model.Domain, cfg model.Configuration, candidate *model.Lesson) (any, error) {
@@ -107,12 +225,16 @@ func (f *Factory) replayAnswer(c model.Case, d model.Domain, cfg model.Configura
 		lessons = append(lessons, item.Statement)
 	}
 	images := f.caseImages(c)
-	snapshotDoc := map[string]any{"facts": factDocs(facts), "input": c.Input, "images": images, "tool_traces": readOnlyToolTraces(c.ToolTraces)}
+	_, memorySnippets := f.retrieveDecisionMemory(c, d, facts)
+	snapshotDoc := map[string]any{
+		"facts": factDocs(facts), "input": c.Input, "images": images,
+		"tool_traces": readOnlyToolTraces(c.ToolTraces), "decision_memory": memorySnippets,
+	}
 	req := providers.Request{
 		Instructions: redact.Text(cfg.Instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
 		Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
-		AnswerFields: answerFieldDocs(d), Images: providerImages(images),
+		AnswerFields: answerFieldDocs(d), Images: providerImages(images), DecisionMemory: memorySnippets,
 	}
 	resp, err := f.complete(d, req, facts, lessons)
 	if err != nil {

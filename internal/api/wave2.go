@@ -110,6 +110,17 @@ func (s *Server) domainWave2(w http.ResponseWriter, r *http.Request, path string
 	case "triggers":
 		s.domainTriggers(w, r, domainID, parts[2:])
 		return true
+	case "diagnose":
+		s.domainDiagnose(w, r, domainID)
+		return true
+	case "drift":
+		if r.Method != http.MethodGet {
+			writeMethod(w, "GET /api/domains/{id}/drift")
+			return true
+		}
+		rows, err := s.Factory.ListDriftMetrics(domainID)
+		writeResult(w, rows, err)
+		return true
 	default:
 		return false
 	}

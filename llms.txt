@@ -12,7 +12,7 @@
 - [docs/RELEASING.md](docs/RELEASING.md): tag release with -ldflags
 - Providers: `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL`, `AGENT_FACTORY_MAX_TOKENS` (default 8192; 16384 for reasoning models), `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`. Truncated completions retry once with a higher token budget. Provider 429s honor `Retry-After` and map to HTTP 429. Invalid evidence citations get one repair retry.
 - Build: `make build` (or `cd web && npm ci && npm run typecheck && npm run build`, copy to `internal/webui/dist`, then `CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory`). CI checks that `internal/webui/dist` matches `web/dist`.
-- Current docs: v0.12.0 Wave A and Wave C, including declarative `sources:` connectors, `pkg/source`, unified predicate/scope algebra, source/authority provenance with taint tracking, precedent memory, virtual `/memories`, and memory hygiene; schema version 10
+- Current docs: v0.12.0 Waves A, B, and C, including declarative `sources:` connectors, `pkg/source`, unified predicate/scope algebra, source/authority provenance with taint tracking, live lesson drift and the `h_max` circuit-breaker, `MineGaps` diagnose drafts, policy-aware split-half replay, precedent memory, virtual `/memories`, and memory hygiene; schema version 10
 - Capabilities: declare `capabilities` in `domain.yaml`. Use `defer_loading: true` and load with `search_capabilities` / `load_capability`. Withdraw with `unload_capability` or `withdraw_after_tools`. Survival state is re-injected after compaction.
 - Compaction and healing: oversized tool outputs spill to artifacts; `read_artifact` pages slices. Fallback model: `AGENT_FACTORY_FALLBACK_MODEL`. Loop detection, argument repair, and wrap-up near limits run inside the worker tool loop.
 - Load a domain: `./agent-factory load-domain examples/product-grouping`
@@ -43,3 +43,5 @@
 - Case lineage: `GET /api/cases/{id}/lineage` across `pipeline_links` / `downstream_domains`.
 - Add-ons: `agent-factory addon install|list|inspect|pin|remove` and `/api/addons`.
 - Domain inheritance: `extends` in `domain.yaml`, `agent-factory domain resolve <dir>`, provenance on `GET /api/domains/{id}`.
+- Live drift: `GET /api/drift`, `GET /api/circuit-breakers`, `agent-factory drift --domain <id>`. Rolling harm above `h_max` pauses the lesson.
+- Diagnose: `POST /api/v1/domains/{id}/diagnose` or `agent-factory diagnose --domain <id> --window 24h`. Steward drafts stay captured until a person confirms them.

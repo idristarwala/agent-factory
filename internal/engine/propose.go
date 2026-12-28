@@ -829,6 +829,7 @@ func (f *Factory) DecidePinned(proposalID, actorID, verdict, comment, standingID
 	}
 	f.attributeMemoryOutcomes(prepared.c, prepared.d, prepared.dec, prepared.prop)
 	_ = f.syncSettledMemory(prepared.d)
+	f.attributeDecisionDrift(prepared.prop, prepared.dec)
 	if prepared.dec.Verdict == "accept" {
 		_ = f.spawnDownstream(prepared.c, prepared.d, prepared.prop, prepared.dec, "approved")
 	}

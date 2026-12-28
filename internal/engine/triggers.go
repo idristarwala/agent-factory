@@ -237,6 +237,9 @@ func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 		if err := f.RunAllMemoryCurators(); err != nil {
 			slog.Error("memory curator failed", "err", err)
 		}
+		if _, err := f.MineAllDomains("24h"); err != nil {
+			slog.Error("scheduled mine gaps failed", "err", err)
+		}
 		for {
 			select {
 			case <-stop:
@@ -247,6 +250,9 @@ func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 				}
 				if err := f.RunAllMemoryCurators(); err != nil {
 					slog.Error("memory curator failed", "err", err)
+				}
+				if _, err := f.MineAllDomains("24h"); err != nil {
+					slog.Error("scheduled mine gaps failed", "err", err)
 				}
 			}
 		}
