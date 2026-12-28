@@ -157,7 +157,7 @@ CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 
 `make build` rebuilds the UI and the Go binary. `serve` fails if the embedded UI is still the placeholder.
 
-The SPA talks only to the HTTP API. Sign in with an API token. Authority stays on the server. Review cards show the proposed answer, confidence, checks, and evidence in plain language. People can accept, reject, submit a corrected answer, leave feedback, inspect a candidate lesson, and approve or reject it. The Practice tab toggles shadow mode and compares recorded payloads with real outcomes. The Specialists tab shows traces, budget use, and the single-agent baseline gate. Explain reads stored evidence, including `present`, `absent`, `unknown`, and `failed`.
+The SPA talks only to the HTTP API. Sign in with an API token or Sign in with SSO. Identity, Quorum, Standing, Check drafts, Memory, and SSO tabs manage governance APIs. Authority stays on the server. Review cards show the proposed answer, confidence, checks, and evidence in plain language. People can accept, reject, submit a corrected answer, leave feedback, inspect a candidate lesson, and approve or reject it. The Practice tab toggles shadow mode and compares recorded payloads with real outcomes. The Specialists tab shows traces, budget use, and the single-agent baseline gate. Explain reads stored evidence, including `present`, `absent`, `unknown`, and `failed`.
 
 ## Connect an action target
 

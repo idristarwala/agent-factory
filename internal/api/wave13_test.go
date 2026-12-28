@@ -112,6 +112,28 @@ func TestActorsTokensStandingAndReviewQueueAPI(t *testing.T) {
 	}
 }
 
+func TestOIDCStatusIsPublicAndOmitsSecrets(t *testing.T) {
+	_, srv, _ := startAPI(t, "oidc-status.db")
+	resp, err := http.Get(srv.URL + "/api/auth/oidc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("oidc status %d", resp.StatusCode)
+	}
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["enabled"]; !ok {
+		t.Fatalf("missing enabled: %#v", body)
+	}
+	if _, leaked := body["client_secret"]; leaked {
+		t.Fatal("OIDC status leaked a secret")
+	}
+}
+
 func TestOIDCLoginWithMockDiscoveryAndJWKS(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

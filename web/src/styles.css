@@ -52,3 +52,7 @@ button:disabled { opacity: 0.6; cursor: wait; }
 .board-feed, .trajectory { padding-left: 1.2rem; }
 .mention-badge { display: inline-block; background: #e8f1f5; border-radius: 999px; padding: 0.1rem 0.5rem; margin-right: 0.35rem; }
 .board-kind-challenge { border-left: 3px solid #a60; padding-left: 0.5rem; }
+.sso-row { margin: 1rem 0; }
+.sso-button { display: inline-block; padding: 0.45rem 0.75rem; border: 1px solid #123; border-radius: 0.35rem; color: #123; text-decoration: none; background: #fff; }
+.admin-row { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; flex-wrap: wrap; }
+.draft-check { white-space: pre-wrap; background: #f4f7f8; padding: 0.75rem; border-radius: 0.35rem; }

@@ -27,7 +27,7 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 | UI | `web/` copied into `internal/webui/dist` | `go:embed` of the built operator UI |
 | Eval | `internal/eval` | Synthetic baselines A–F, the planted-lesson gate, and optional live comparison |
 | Observability | `internal/obs` | slog, Prometheus `/metrics`, OpenTelemetry, and `/readyz` |
-| OpenAPI and SDKs | `internal/openapi`, `sdk/go`, `sdk/ts`, `sdk/python` | Embedded OpenAPI 3.1 and typed HTTP clients |
+| OpenAPI and SDKs | `internal/openapi`, `sdk/go`, `sdk/ts`, `sdk/python` | Embedded OpenAPI 3.1 covering every registered route, plus typed HTTP clients |
 | Supply chain | `internal/supply`, `internal/domaintest` | Signature checks and `agent-factory domain test` |
 | Quickstart | `internal/quickstart`, `examples/` | Keyless demo; starter domains embedded for any working directory |
 
@@ -744,7 +744,7 @@ A domain folder supplies goal, case definition, allowed answers and actions, aut
 
 ## Operator UI
 
-`web/` is a React 18 + TypeScript SPA. It signs in with an API token, lists proposals, cases, lessons, and actions, posts lesson activate/pause/withdraw, and renders `Explain` output including the four evidence statuses. Review cards show validated image evidence with a lightbox, and cases show the end-to-end lineage chain. The Add-ons panel lists installed packages, review state, checks, tools, and pinned domains. The Domains panel shows inheritance lineage and prompt provenance for packs that use `extends`. Multi-specialist case detail shows the Swarm / Case Board view with Board, Roster, and Graph tabs. `make web` builds the UI and copies assets into `internal/webui/dist`. `serve` refuses to start when the embed is still the placeholder.
+`web/` is a React 18 + TypeScript SPA. It signs in with an API token or OIDC SSO, lists proposals, cases, lessons, and actions, posts lesson activate/pause/withdraw, and renders `Explain` output including the four evidence statuses. Admin tabs cover named actors and tokens, sessions, quorum cosign, standing permissions, check drafts, memory hygiene, and OIDC configuration. Review cards show validated image evidence with a lightbox, and cases show the end-to-end lineage chain. The Add-ons panel lists installed packages, review state, checks, tools, and pinned domains. The Domains panel shows inheritance lineage and prompt provenance for packs that use `extends`. Multi-specialist case detail shows the Swarm / Case Board view with Board, Roster, and Graph tabs. `make web` builds the UI and copies assets into `internal/webui/dist`. `serve` refuses to start when the embed is still the placeholder.
 
 ## Invariants
 

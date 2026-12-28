@@ -21,6 +21,12 @@ import { PracticePanel } from "./PracticePanel";
 import { ReviewCard } from "./ReviewCard";
 import { SetReview } from "./SetReview";
 import { SignIn } from "./SignIn";
+import { IdentityPanel } from "./IdentityPanel";
+import { QuorumPanel } from "./QuorumPanel";
+import { StandingPermissionsPanel } from "./StandingPermissionsPanel";
+import { CheckDraftsPanel } from "./CheckDraftsPanel";
+import { MemoryHygienePanel } from "./MemoryHygienePanel";
+import { OIDCPanel } from "./OIDCPanel";
 import { TeamPanel } from "./TeamPanel";
 import { actionStateLabel, caseConditionLabel } from "./format";
 import type {
@@ -65,6 +71,12 @@ const tabs = [
   { id: "addons", label: "Add-ons" },
   { id: "domains", label: "Domains" },
   { id: "drift", label: "Drift" },
+  { id: "identity", label: "Identity" },
+  { id: "quorum", label: "Quorum" },
+  { id: "standing", label: "Standing" },
+  { id: "drafts", label: "Check drafts" },
+  { id: "memory", label: "Memory" },
+  { id: "sso", label: "SSO" },
 ] as const;
 
 export function App() {
@@ -1242,6 +1254,13 @@ export function App() {
           }}
         />
       )}
+
+      {tab === "identity" && <IdentityPanel />}
+      {tab === "quorum" && <QuorumPanel />}
+      {tab === "standing" && <StandingPermissionsPanel domains={domains} />}
+      {tab === "drafts" && <CheckDraftsPanel />}
+      {tab === "memory" && <MemoryHygienePanel domains={domains} />}
+      {tab === "sso" && <OIDCPanel />}
 
       {tab === "triggers" && (
         <TriggersPanel

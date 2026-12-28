@@ -11,8 +11,8 @@ export class AgentFactoryClient {
     return this.baseUrl.replace(/\/$/, "") + path;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = {};
+  private async request<T>(method: string, path: string, body?: unknown, accept = "application/json"): Promise<T> {
+    const headers: Record<string, string> = { Accept: accept };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     const resp = await this.fetchImpl(this.url(path), {
@@ -23,6 +23,9 @@ export class AgentFactoryClient {
     const text = await resp.text();
     if (!resp.ok) {
       throw new Error(`agent-factory ${method} ${path}: HTTP ${resp.status}: ${text}`);
+    }
+    if (accept.includes("text/event-stream") || accept.includes("text/plain")) {
+      return text as T;
     }
     return (text ? JSON.parse(text) : {}) as T;
   }
@@ -43,6 +46,18 @@ export class AgentFactoryClient {
     return this.request("GET", "/api/v1/status");
   }
 
+  me(): Promise<Json> {
+    return this.request("GET", "/api/v1/auth/me");
+  }
+
+  login(token: string): Promise<Json> {
+    return this.request("POST", "/api/v1/auth/login", { token });
+  }
+
+  oidcStatus(): Promise<Json> {
+    return this.request("GET", "/api/v1/auth/oidc");
+  }
+
   loadDomain(body: Json): Promise<Json> {
     return this.request("POST", "/api/v1/domains/load", body);
   }
@@ -61,5 +76,97 @@ export class AgentFactoryClient {
 
   decide(proposalId: string, verdict: "accept" | "reject"): Promise<Json> {
     return this.request("POST", "/api/v1/decide", { proposal_id: proposalId, verdict });
+  }
+
+  turn(caseId: string, message: string): Promise<Json> {
+    return this.request("POST", `/api/v1/cases/${encodeURIComponent(caseId)}/turns`, { message });
+  }
+
+  streamTurn(caseId: string, message: string): Promise<string> {
+    return this.request("POST", `/api/v1/cases/${encodeURIComponent(caseId)}/turns?stream=1`, { message }, "text/event-stream");
+  }
+
+  readStream(caseId: string, offset = "-1"): Promise<string> {
+    return this.request("GET", `/api/v1/streams/cases/${encodeURIComponent(caseId)}?offset=${encodeURIComponent(offset)}`, undefined, "text/plain");
+  }
+
+  listActors(): Promise<unknown> {
+    return this.request("GET", "/api/v1/actors");
+  }
+
+  upsertActor(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/actors", body);
+  }
+
+  listTokens(): Promise<unknown> {
+    return this.request("GET", "/api/v1/tokens");
+  }
+
+  issueToken(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/tokens", body);
+  }
+
+  revokeToken(id: string): Promise<Json> {
+    return this.request("DELETE", `/api/v1/tokens/${encodeURIComponent(id)}`);
+  }
+
+  listSessions(): Promise<unknown> {
+    return this.request("GET", "/api/v1/sessions");
+  }
+
+  listStandingPermissions(): Promise<unknown> {
+    return this.request("GET", "/api/v1/standing-permissions");
+  }
+
+  grantStanding(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/standing-permissions", body);
+  }
+
+  standingBudget(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/standing-permissions/${encodeURIComponent(id)}/budget`);
+  }
+
+  withdrawStanding(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/standing-permissions/${encodeURIComponent(id)}/withdraw`, {});
+  }
+
+  cosignAuthorization(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/authorizations/${encodeURIComponent(id)}/cosign`, {});
+  }
+
+  listOverrides(): Promise<unknown> {
+    return this.request("GET", "/api/v1/overrides");
+  }
+
+  cosignOverride(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/overrides/${encodeURIComponent(id)}/cosign`, {});
+  }
+
+  listCheckDrafts(): Promise<unknown> {
+    return this.request("GET", "/api/v1/check-drafts");
+  }
+
+  confirmCheckDraft(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/check-drafts/${encodeURIComponent(id)}/confirm`, {});
+  }
+
+  listMemories(domainId: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/memories?domain_id=${encodeURIComponent(domainId)}`);
+  }
+
+  promoteMemory(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/memories/${encodeURIComponent(id)}/promote`, {});
+  }
+
+  quarantineMemory(id: string, reason: string): Promise<Json> {
+    return this.request("POST", `/api/v1/memories/${encodeURIComponent(id)}/quarantine`, { reason });
+  }
+
+  listDeferred(): Promise<unknown> {
+    return this.request("GET", "/api/v1/deferred");
+  }
+
+  resolveDeferred(id: string, approved: boolean): Promise<Json> {
+    return this.request("POST", `/api/v1/deferred/${encodeURIComponent(id)}/resolve`, { approved });
   }
 }
