@@ -20,7 +20,11 @@ func (f *Factory) Preview(caseID, targetName string, content, reliedOn map[strin
 	if err != nil {
 		return model.Action{}, model.Preview{}, err
 	}
-	if _, err := f.requireMatchingAcceptedDecision(c, d, content); err != nil {
+	dec, err := f.requireMatchingAcceptedDecision(c, d, content)
+	if err != nil {
+		return model.Action{}, model.Preview{}, err
+	}
+	if err := f.refusePinOverwrite(c, d, dec.ConfirmedAnswer, nil, false); err != nil {
 		return model.Action{}, model.Preview{}, err
 	}
 	tgt := f.targetFor(targetName)
@@ -101,7 +105,11 @@ func (f *Factory) Authorize(previewID, actorID string, hours float64, standingID
 	if err != nil {
 		return model.Authorization{}, err
 	}
-	if _, err := f.requireMatchingAcceptedDecision(c, d, action.Content); err != nil {
+	dec, err := f.requireMatchingAcceptedDecision(c, d, action.Content)
+	if err != nil {
+		return model.Authorization{}, err
+	}
+	if err := f.refusePinOverwrite(c, d, dec.ConfirmedAnswer, nil, false); err != nil {
 		return model.Authorization{}, err
 	}
 	if action.Flagged {
@@ -165,7 +173,11 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	if send == nil {
 		send = action.Content
 	}
-	if _, err := f.requireMatchingAcceptedDecision(c, d, send); err != nil {
+	dec, err := f.requireMatchingAcceptedDecision(c, d, send)
+	if err != nil {
+		return model.Receipt{}, err
+	}
+	if err := f.refusePinOverwrite(c, d, dec.ConfirmedAnswer, nil, true); err != nil {
 		return model.Receipt{}, err
 	}
 	if action.AuthorizationID == "" {

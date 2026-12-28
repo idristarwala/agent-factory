@@ -35,6 +35,15 @@ export async function postJSON(path: string, body: unknown): Promise<unknown> {
   return data;
 }
 
+export async function deleteJSON(path: string): Promise<unknown> {
+  const res = await fetch(path, { method: "DELETE", credentials: "include" });
+  const data = await readBody(res);
+  if (!res.ok) {
+    throw new Error(String((data as Row).error ?? res.statusText));
+  }
+  return data;
+}
+
 export function asRows(data: unknown): Row[] {
   if (Array.isArray(data)) {
     return data as Row[];

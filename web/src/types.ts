@@ -46,6 +46,9 @@ export type Proposal = {
   lesson_ids?: string[];
   fields?: FieldProposal[];
   check_results?: CheckResult[];
+  pin_conflicts?: PinConflict[];
+  held_for_pin?: boolean;
+  proposal_set_id?: string;
 };
 
 export type CaseContext = {
@@ -57,6 +60,26 @@ export type CaseContext = {
   input?: Record<string, unknown>;
 };
 
+export type PinView = {
+  id?: string;
+  domain_id?: string;
+  subject_id?: string;
+  field?: string;
+  value?: unknown;
+  reason?: string;
+  actor_id?: string;
+  created_at?: string;
+  active?: boolean;
+};
+
+export type PinConflict = {
+  pin_id?: string;
+  subject_id?: string;
+  field?: string;
+  pinned?: unknown;
+  proposed?: unknown;
+};
+
 export type ExplainView = {
   proposal?: Proposal;
   evidence?: EvidenceFact[];
@@ -65,6 +88,48 @@ export type ExplainView = {
   decision?: Row | null;
   lessons?: Row[];
   missing?: string[];
+  pins?: PinView[];
+  pin_conflicts?: PinConflict[];
+  proposal_set_id?: string;
+};
+
+export type ReviewGroup = {
+  key?: string;
+  domain_id?: string;
+  kind?: string;
+  answer?: unknown;
+  proposal_ids?: string[];
+  count?: number;
+};
+
+export type BulkPreviewItem = {
+  proposal_id?: string;
+  case_id?: string;
+  domain_id?: string;
+  expected_version?: string;
+  answer?: unknown;
+  members?: string[];
+  kind?: string;
+  reasons?: string[];
+  pin_conflicts?: PinConflict[];
+};
+
+export type BulkPreview = {
+  id?: string;
+  content_hash?: string;
+  items?: BulkPreviewItem[];
+};
+
+export type ProposalSetView = {
+  id?: string;
+  domain_id?: string;
+  title?: string;
+  state?: string;
+  proposal_ids?: string[];
+  case_ids?: string[];
+  hold_reason?: string;
+  version?: number;
+  comment?: string;
 };
 
 export type LessonView = {

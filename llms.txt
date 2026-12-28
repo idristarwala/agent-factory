@@ -20,3 +20,6 @@
 - Action targets: `serve --targets-config`, `--http-target name=url`, or `pkg/factory.RegisterTarget`. Missing targets refuse Execute without consuming approval.
 - Practice mode: `execution_mode: practice` or `agent-factory set-mode --mode practice`. Shadow records keep the exact unsent payload.
 - Specialist teams: `team_mode: specialists` plus `specialist_policy` caps. Promote only after `baseline-gate` or an owner override.
+- Bulk review: preview every change with `POST /api/approvals/bulk-preview`, then `POST /api/approvals/bulk-decide`.
+- Pins: `POST /api/decide` with `pin: true`, or `GET/POST /api/pins`. Release with `DELETE /api/pins/{id}`.
+- Proposal sets: `POST /api/proposal-sets` and atomic `POST /api/proposal-sets/{id}/decide`.

@@ -13,6 +13,10 @@ import (
 )
 
 func (f *Factory) RecordFeedback(speaker, words string, lookingAt map[string]any, caseID, proposalID string, correction any) (model.Feedback, error) {
+	return f.RecordFeedbackPin(speaker, words, lookingAt, caseID, proposalID, correction, false, "")
+}
+
+func (f *Factory) RecordFeedbackPin(speaker, words string, lookingAt map[string]any, caseID, proposalID string, correction any, pin bool, pinReason string) (model.Feedback, error) {
 	person, err := f.person(speaker)
 	if err != nil {
 		return model.Feedback{}, f.refuse("feedback", "unknown speaker")
@@ -47,7 +51,7 @@ func (f *Factory) RecordFeedback(speaker, words string, lookingAt map[string]any
 			return fb, err
 		}
 		if hasAuthority(person, d, "decide") {
-			if err := f.applyHumanCorrection(c, d, speaker, words, correction); err != nil {
+			if err := f.applyHumanCorrection(c, d, speaker, words, correction, pin, pinReason); err != nil {
 				return fb, err
 			}
 			return f.answerFeedback(fb, model.FeedbackApplied, "authorized correction recorded as the accepted answer")
@@ -63,7 +67,7 @@ func (f *Factory) RecordFeedback(speaker, words string, lookingAt map[string]any
 	return f.Interpret(fb.ID, context)
 }
 
-func (f *Factory) applyHumanCorrection(c model.Case, d model.Domain, speaker, words string, correction any) error {
+func (f *Factory) applyHumanCorrection(c model.Case, d model.Domain, speaker, words string, correction any, pin bool, pinReason string) error {
 	var answer any = strings.TrimSpace(fmt.Sprint(correction))
 	if domainHasFields(d) {
 		if m, ok := correction.(map[string]any); ok {
@@ -132,7 +136,7 @@ func (f *Factory) applyHumanCorrection(c model.Case, d model.Domain, speaker, wo
 	if _, err := f.Check(prop.ID, nil); err != nil {
 		return err
 	}
-	if _, err := f.Decide(prop.ID, speaker, "accept", words, ""); err != nil {
+	if _, err := f.DecidePinned(prop.ID, speaker, "accept", words, "", nil, pin, first(pinReason, words)); err != nil {
 		return err
 	}
 	got, err := f.getCase(c.ID)

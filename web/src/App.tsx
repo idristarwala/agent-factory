@@ -1,8 +1,11 @@
 import { FormEvent, useEffect, useState } from "react";
-import { asRows, getJSON, postJSON } from "./api";
+import { asRows, deleteJSON, getJSON, postJSON } from "./api";
+import { BulkReview } from "./BulkReview";
 import { LessonCard } from "./LessonCard";
+import { PinsPanel } from "./PinsPanel";
 import { PracticePanel } from "./PracticePanel";
 import { ReviewCard } from "./ReviewCard";
+import { SetReview } from "./SetReview";
 import { SignIn } from "./SignIn";
 import { TeamPanel } from "./TeamPanel";
 import { actionStateLabel, caseConditionLabel } from "./format";
@@ -18,10 +21,18 @@ import type {
   ShadowRecord,
   ShadowSummary,
   SpecialistTrace,
+  ReviewGroup,
+  BulkPreview,
+  ProposalSetView,
+  PinView,
+  ExplainView as SetMemberView,
 } from "./types";
 
 const tabs = [
   { id: "proposals", label: "Review answers" },
+  { id: "bulk", label: "Bulk review" },
+  { id: "sets", label: "Sets" },
+  { id: "pins", label: "Pins" },
   { id: "lessons", label: "Lessons" },
   { id: "cases", label: "Cases" },
   { id: "actions", label: "Actions" },
@@ -45,6 +56,12 @@ export function App() {
   const [shadowRecords, setShadowRecords] = useState<ShadowRecord[]>([]);
   const [shadowSummary, setShadowSummary] = useState<ShadowSummary | null>(null);
   const [traces, setTraces] = useState<SpecialistTrace[]>([]);
+  const [groups, setGroups] = useState<ReviewGroup[]>([]);
+  const [bulkPreview, setBulkPreview] = useState<BulkPreview | null>(null);
+  const [sets, setSets] = useState<ProposalSetView[]>([]);
+  const [setDetail, setSetDetail] = useState<{ set?: ProposalSetView; members?: SetMemberView[] } | null>(null);
+  const [pins, setPins] = useState<PinView[]>([]);
+  const [pinOnDecide, setPinOnDecide] = useState(false);
 
   async function loadSession() {
     try {
@@ -74,6 +91,24 @@ export function App() {
         const nextTraces = asRows(await getJSON("/api/specialists"));
         setTraces(nextTraces as SpecialistTrace[]);
         setRows(nextTraces);
+        return;
+      }
+      if (next === "bulk") {
+        const nextGroups = (await getJSON("/api/approvals/groups")) as ReviewGroup[];
+        setGroups(Array.isArray(nextGroups) ? nextGroups : []);
+        setRows([]);
+        return;
+      }
+      if (next === "sets") {
+        const nextSets = (await getJSON("/api/proposal-sets")) as ProposalSetView[];
+        setSets(Array.isArray(nextSets) ? nextSets : []);
+        setRows([]);
+        return;
+      }
+      if (next === "pins") {
+        const nextPins = (await getJSON("/api/pins")) as PinView[];
+        setPins(Array.isArray(nextPins) ? nextPins : []);
+        setRows([]);
         return;
       }
       const path =
@@ -147,7 +182,12 @@ export function App() {
       if (!proposalDetails[id]) {
         await openProposal(id);
       }
-      await postJSON("/api/decide", { proposal_id: id, verdict, comment: verdict === "accept" ? "Accepted in review" : "Rejected in review" });
+      await postJSON("/api/decide", {
+        proposal_id: id,
+        verdict,
+        comment: verdict === "accept" ? "Accepted in review" : "Rejected in review",
+        pin: pinOnDecide && verdict === "accept",
+      });
       setNotice(verdict === "accept" ? "Answer accepted." : "Answer rejected.");
       await refresh("proposals");
     } catch (err) {
@@ -164,6 +204,7 @@ export function App() {
         verdict: "accept",
         comment,
         field_decisions: decisions,
+        pin: pinOnDecide,
       });
       setNotice("Field decisions submitted.");
       await refresh("proposals");
@@ -181,6 +222,7 @@ export function App() {
         proposal_id: proposal.id,
         correction: answer,
         words,
+        pin: pinOnDecide,
       });
       setNotice("Corrected answer submitted.");
       await refresh("proposals");
@@ -200,6 +242,73 @@ export function App() {
         looking_at: { proposal_id: proposal.id, case_id: proposal.case_id },
       });
       setNotice("Feedback recorded.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function previewBulk(ids: string[], groupKey?: string) {
+    setError("");
+    try {
+      const preview = (await postJSON("/api/approvals/bulk-preview", { proposal_ids: ids, group_key: groupKey })) as BulkPreview;
+      setBulkPreview(preview);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function decideBulk(verdict: "accept" | "reject", reason: string) {
+    if (!bulkPreview) {
+      setError("Preview every change before a bulk decision.");
+      return;
+    }
+    setError("");
+    try {
+      await postJSON("/api/approvals/bulk-decide", {
+        preview_id: bulkPreview.id,
+        preview_hash: bulkPreview.content_hash,
+        verdict,
+        reason,
+        items: (bulkPreview.items ?? []).map((item) => ({
+          proposal_id: item.proposal_id,
+          expected_version: item.expected_version,
+        })),
+      });
+      setNotice(verdict === "accept" ? "Previewed changes approved." : "Previewed changes rejected.");
+      setBulkPreview(null);
+      await refresh("bulk");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function openSet(id: string) {
+    setError("");
+    try {
+      setSetDetail((await getJSON(`/api/proposal-sets/${id}`)) as { set?: ProposalSetView; members?: SetMemberView[] });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function decideSet(id: string, verdict: "accept" | "reject" | "hold", version?: number) {
+    setError("");
+    try {
+      await postJSON(`/api/proposal-sets/${id}/decide`, { verdict, comment: `${verdict} the set`, expected_version: version });
+      setNotice(`Set ${verdict} recorded.`);
+      setSetDetail(null);
+      await refresh("sets");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function releasePin(id: string) {
+    setError("");
+    try {
+      await deleteJSON(`/api/pins/${id}`);
+      setNotice("Pin released.");
+      await refresh(tab);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -305,6 +414,27 @@ export function App() {
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
 
+      {tab === "bulk" && (
+        <BulkReview
+          groups={groups}
+          preview={bulkPreview}
+          onPreviewGroup={(group) => void previewBulk(group.proposal_ids ?? [], group.key)}
+          onPreviewSelected={(ids) => void previewBulk(ids)}
+          onDecide={(verdict, reason) => void decideBulk(verdict, reason)}
+        />
+      )}
+
+      {tab === "sets" && (
+        <SetReview
+          sets={sets}
+          detail={setDetail}
+          onOpen={(id) => void openSet(id)}
+          onDecide={(id, verdict, version) => void decideSet(id, verdict, version)}
+        />
+      )}
+
+      {tab === "pins" && <PinsPanel pins={pins} onRelease={(id) => void releasePin(id)} />}
+
       {tab === "proposals" && (
         <section aria-label="Proposed answers">
           {rows.length === 0 && <p>No proposed answers are waiting.</p>}
@@ -321,6 +451,9 @@ export function App() {
                 onCorrect={(answer, words) => void correct(row, answer, words)}
                 onFieldDecide={(decisions, comment) => void decideFields(row, decisions, comment)}
                 onFeedback={(words) => void leaveFeedback(row, words)}
+                pinOnDecide={pinOnDecide}
+                onPinChange={setPinOnDecide}
+                onReleasePin={(id) => void releasePin(id)}
               />
             );
           })}

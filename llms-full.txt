@@ -27,6 +27,7 @@ Outside outcomes include Unknown. Recovery never resends blindly.
 PostgreSQL job claiming uses FOR UPDATE SKIP LOCKED.
 Five strict boundaries stay atomic on SQLite and PostgreSQL.
 Explain reads the record. It never asks a model to invent a reason.
+Bulk review requires a per-change preview hash. Human-decision pins stay until released. Proposal sets settle atomically.
 
 ## Providers
 

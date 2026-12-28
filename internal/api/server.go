@@ -74,10 +74,29 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/lessons/assess", s.assessLesson)
 	mux.HandleFunc("/api/lessons/preview-activation", s.previewActivation)
 	mux.HandleFunc("/api/conflicts", s.conflicts)
+	mux.HandleFunc("/api/pins", s.pins)
+	mux.HandleFunc("/api/pins/", s.pinByID)
+	mux.HandleFunc("/api/proposal-sets", s.proposalSets)
+	mux.HandleFunc("/api/proposal-sets/", s.proposalSetByID)
+	mux.HandleFunc("/api/approvals/groups", s.approvalGroups)
+	mux.HandleFunc("/api/approvals/bulk-preview", s.bulkPreview)
+	mux.HandleFunc("/api/approvals/bulk-decide", s.bulkDecide)
 	if s.UI != nil {
 		mux.Handle("/", spa(s.UI))
 	}
-	return limit(s.protect(mux))
+	return limit(rewriteV1(s.protect(mux)))
+}
+
+func rewriteV1(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			cloned := r.Clone(r.Context())
+			cloned.URL.Path = "/api/" + strings.TrimPrefix(r.URL.Path, "/api/v1/")
+			next.ServeHTTP(w, cloned)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) Listen(addr string) error {
@@ -110,7 +129,7 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 		}
 		if r.Method == http.MethodOptions {
 			if origin != "" && !originOK {
@@ -462,6 +481,10 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 		s.domains(w, r)
 		return
 	}
+	if strings.HasSuffix(path, "/pins") || strings.Contains(path, "/pins/") {
+		s.domainPins(w, r, path)
+		return
+	}
 	if strings.HasSuffix(path, "/mode") {
 		if r.Method != http.MethodPost {
 			writeErr(w, errs.Refuse("POST /api/domains/{id}/mode is required"))
@@ -700,12 +723,14 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 		Verdict        string                `json:"verdict"`
 		Comment        string                `json:"comment"`
 		FieldDecisions []model.FieldDecision `json:"field_decisions"`
+		Pin            bool                  `json:"pin"`
+		PinReason      string                `json:"pin_reason"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	dec, err := s.Factory.DecideFields(in.ProposalID, actor(r).ID, in.Verdict, in.Comment, "", in.FieldDecisions)
+	dec, err := s.Factory.DecidePinned(in.ProposalID, actor(r).ID, in.Verdict, in.Comment, "", in.FieldDecisions, in.Pin, in.PinReason)
 	writeResult(w, dec, err)
 }
 
@@ -775,6 +800,8 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 		ProposalID string         `json:"proposal_id"`
 		DomainID   string         `json:"domain_id"`
 		Correction any            `json:"correction"`
+		Pin        bool           `json:"pin"`
+		PinReason  string         `json:"pin_reason"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -786,7 +813,7 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 		}
 		in.LookingAt["domain_id"] = in.DomainID
 	}
-	fb, err := s.Factory.RecordFeedback(actor(r).ID, in.Words, in.LookingAt, in.CaseID, in.ProposalID, in.Correction)
+	fb, err := s.Factory.RecordFeedbackPin(actor(r).ID, in.Words, in.LookingAt, in.CaseID, in.ProposalID, in.Correction, in.Pin, in.PinReason)
 	writeResult(w, fb, err)
 }
 
@@ -800,6 +827,8 @@ func (s *Server) corrections(w http.ResponseWriter, r *http.Request) {
 		ProposalID string `json:"proposal_id"`
 		Words      string `json:"words"`
 		Correction any    `json:"correction"`
+		Pin        bool   `json:"pin"`
+		PinReason  string `json:"pin_reason"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -813,7 +842,7 @@ func (s *Server) corrections(w http.ResponseWriter, r *http.Request) {
 	if words == "" {
 		words = "authorized correction"
 	}
-	fb, err := s.Factory.RecordFeedback(actor(r).ID, words, nil, in.CaseID, in.ProposalID, in.Correction)
+	fb, err := s.Factory.RecordFeedbackPin(actor(r).ID, words, nil, in.CaseID, in.ProposalID, in.Correction, in.Pin, in.PinReason)
 	writeResult(w, fb, err)
 }
 
