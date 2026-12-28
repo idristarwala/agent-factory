@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -11,6 +12,16 @@ var templatePattern = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}`)
 var envPattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
 func Render(text string, req Request) string {
+	return render(text, req, false)
+}
+
+// RenderURL substitutes {{...}} values and URL-escapes each replacement so case
+// input cannot break out of a path segment or query value.
+func RenderURL(text string, req Request) string {
+	return render(text, req, true)
+}
+
+func render(text string, req Request, escapeURL bool) string {
 	if text == "" {
 		return ""
 	}
@@ -23,7 +34,11 @@ func Render(text string, req Request) string {
 		if !ok || value == nil {
 			return ""
 		}
-		return fmt.Sprint(value)
+		out := fmt.Sprint(value)
+		if escapeURL {
+			return url.QueryEscape(out)
+		}
+		return out
 	})
 }
 
@@ -109,6 +124,7 @@ func mapPath(m map[string]any, path string) (any, bool) {
 }
 
 // ExpandEnv replaces ${NAME} with the process environment. Missing names become empty.
+// Callers that interpolate untrusted input must use ExpandAllowedEnv instead.
 func ExpandEnv(text string) string {
 	if text == "" {
 		return ""
@@ -128,7 +144,9 @@ func ExpandHeaders(headers map[string]string, req Request) map[string]string {
 	}
 	out := make(map[string]string, len(headers))
 	for k, v := range headers {
-		out[k] = ExpandEnv(Render(v, req))
+		// Expand only static config, and only allowlisted prefixes. Never expand
+		// Render output: case input such as ${OPENAI_API_KEY} must stay inert.
+		out[k] = Render(ExpandAllowedEnv(v), req)
 	}
 	return out
 }

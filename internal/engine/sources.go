@@ -41,6 +41,57 @@ func refuseHTTPSources(raw []map[string]any, servers []domains.MCPServer) error 
 		if (spec.Kind == source.KindMCP || spec.Kind == source.KindMCPResource || spec.Kind == source.KindMCPPrompt) && stdio[spec.Server] {
 			return fmt.Errorf("HTTP API cannot choose a stdio MCP command")
 		}
+		for _, header := range spec.Headers {
+			for _, name := range source.EnvRefs(header) {
+				if !source.AllowedSourceEnv(name) {
+					return fmt.Errorf("HTTP API source headers may only expand AGENT_FACTORY_SOURCE_SECRET_* or AGENT_FACTORY_SOURCE_DSN_*")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func refuseHTTPMCPEnv(servers []domains.MCPServer) error {
+	check := func(name string) error {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return nil
+		}
+		if source.AllowedSecretEnv(name) {
+			return nil
+		}
+		return fmt.Errorf("HTTP API MCP token_env/client_secret_env/headers_env must use AGENT_FACTORY_SOURCE_SECRET_*")
+	}
+	for _, server := range servers {
+		if err := check(server.TokenEnv); err != nil {
+			return err
+		}
+		for _, envName := range server.HeadersEnv {
+			if err := check(envName); err != nil {
+				return err
+			}
+		}
+		if server.OAuth != nil {
+			if err := check(server.OAuth.ClientIDEnv); err != nil {
+				return err
+			}
+			if err := check(server.OAuth.ClientSecretEnv); err != nil {
+				return err
+			}
+			if err := check(server.OAuth.RefreshTokenEnv); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func refuseHTTPFallbackBaseURL(hops []model.FallbackHop) error {
+	for _, hop := range hops {
+		if strings.TrimSpace(hop.BaseURL) != "" {
+			return fmt.Errorf("HTTP API cannot set fallback_chain base_url")
+		}
 	}
 	return nil
 }

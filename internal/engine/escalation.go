@@ -180,7 +180,7 @@ func (f *Factory) maybeEscalate(c model.Case, d model.Domain, req providers.Requ
 		return prop, err
 	}
 	usage := tokenUsageFrom(resp.Usage)
-	cost := usageCost(d, resp.Usage, 0)
+	cost := f.usageCostFor(d, resp.Usage, 0, target)
 	state, _ = f.loadSwarmState(c)
 	if state.Telemetry.ModelUsage == nil {
 		state.Telemetry.ModelUsage = map[string]model.TokenUsage{}

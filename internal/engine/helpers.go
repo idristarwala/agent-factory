@@ -317,6 +317,10 @@ func usageCost(d model.Domain, usage providers.Usage, fallback float64) float64 
 	return usageCostModel(d, usage, fallback, "")
 }
 
+func (f *Factory) usageCostFor(d model.Domain, usage providers.Usage, fallback float64, provider providers.Provider) float64 {
+	return usageCostModel(d, usage, fallback, providers.ModelOf(provider))
+}
+
 func usageCostModel(d model.Domain, usage providers.Usage, fallback float64, modelID string) float64 {
 	total := usage.TotalTokens
 	if total == 0 {

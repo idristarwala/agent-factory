@@ -6,6 +6,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -194,16 +195,11 @@ func signatureFromBundle(raw []byte) ([]byte, error) {
 }
 
 func payloadsFor(dir, digest string) [][]byte {
+	_ = dir
 	digest = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(digest)), "sha256:")
 	out := [][]byte{[]byte(digest), []byte("sha256:" + digest)}
 	if decoded, err := hex.DecodeString(digest); err == nil {
 		out = append(out, decoded)
-	}
-	if raw, err := os.ReadFile(filepath.Join(dir, "addon.yaml")); err == nil {
-		out = append(out, raw)
-	}
-	if raw, err := os.ReadFile(filepath.Join(dir, "domain.yaml")); err == nil {
-		out = append(out, raw)
 	}
 	return out
 }
@@ -222,6 +218,14 @@ func verifyAny(key crypto.PublicKey, payload, sig []byte) bool {
 			return true
 		}
 		return ecdsa.VerifyASN1(pub, payload, sig)
+	case *rsa.PublicKey:
+		sum := sha256.Sum256(payload)
+		if rsa.VerifyPKCS1v15(pub, crypto.SHA256, sum[:], sig) == nil {
+			return true
+		}
+		return rsa.VerifyPKCS1v15(pub, crypto.SHA256, payload, sig) == nil
+	case rsa.PublicKey:
+		return verifyAny(&pub, payload, sig)
 	default:
 		return false
 	}

@@ -134,11 +134,11 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		return model.Proposal{}, f.refuse("Propose", "the answer is incomplete: model output was truncated")
 	}
 	parsed := resp.Parsed
-	if parsed == nil || parsed["answer"] == nil || parsed["reasons"] == nil {
+	if proposalIncomplete(parsed) {
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, f.refuse("Propose", "the answer is incomplete")
 	}
-	answer := parsed["answer"]
+	answer := parsedAnswer(parsed)
 	cited := stringSlice(parsed["cited_evidence"])
 	known := knownEvidenceIDs(facts)
 	if missing := missingCitations(cited, known); len(missing) > 0 {
@@ -156,11 +156,11 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 			return model.Proposal{}, f.refuse("Propose", "the answer is incomplete: model output was truncated")
 		}
 		parsed = resp.Parsed
-		if parsed == nil || parsed["answer"] == nil || parsed["reasons"] == nil {
+		if proposalIncomplete(parsed) {
 			_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 			return model.Proposal{}, f.refuse("Propose", "the answer is incomplete")
 		}
-		answer = parsed["answer"]
+		answer = parsedAnswer(parsed)
 		cited = stringSlice(parsed["cited_evidence"])
 		if missing = missingCitations(cited, known); len(missing) > 0 {
 			_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
@@ -172,7 +172,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	kind := model.AnswerGiven
 	reason := ""
 	var fields []model.FieldProposal
-	if fmt.Sprint(answer) == "cannot_answer" || parsed["cannot_answer"] == true {
+	if fmt.Sprint(answer) == "cannot_answer" || parsed["cannot_answer"] == true || fmt.Sprint(parsed["answer_kind"]) == "cannot_answer" {
 		kind = model.AnswerCannotAnswer
 		reason = first(fmt.Sprint(parsed["reason"]), "cannot answer")
 	} else if domainHasFields(d) {
@@ -194,11 +194,11 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 			resp = repaired
 			reservation = nextReservation
 			parsed = resp.Parsed
-			if parsed == nil || parsed["answer"] == nil || parsed["reasons"] == nil {
+			if proposalIncomplete(parsed) {
 				_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 				return model.Proposal{}, f.refuse("Propose", "the answer is incomplete")
 			}
-			answer = parsed["answer"]
+			answer = parsedAnswer(parsed)
 			cited = stringSlice(parsed["cited_evidence"])
 			parsed["answer"] = answer
 			fields, values, fieldErr = parseFieldProposals(d, parsed, cited)
@@ -1113,6 +1113,28 @@ func allRejected(decisions []model.FieldDecision) bool {
 		}
 	}
 	return true
+}
+
+func proposalIncomplete(parsed map[string]any) bool {
+	if parsed == nil || parsed["reasons"] == nil {
+		return true
+	}
+	if fmt.Sprint(parsed["answer_kind"]) == "cannot_answer" || parsed["cannot_answer"] == true {
+		return false
+	}
+	return parsed["answer"] == nil
+}
+
+func parsedAnswer(parsed map[string]any) any {
+	if parsed == nil {
+		return nil
+	}
+	if fmt.Sprint(parsed["answer_kind"]) == "cannot_answer" || parsed["cannot_answer"] == true {
+		if parsed["answer"] == nil || fmt.Sprint(parsed["answer"]) == "" {
+			return "cannot_answer"
+		}
+	}
+	return parsed["answer"]
 }
 
 func acceptAllFields(prop model.Proposal, actorID, at string) []model.FieldDecision {
