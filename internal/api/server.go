@@ -141,7 +141,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/memories", s.memories)
 	mux.HandleFunc("/api/memories/", s.memoryByID)
 	mux.HandleFunc("POST /api/mcp", s.memoryMCP)
+	mux.HandleFunc("POST /api/mcp/oauth/start", s.mcpOAuthStart)
+	mux.HandleFunc("GET /api/mcp/oauth/callback", s.mcpOAuthCallback)
 	mux.HandleFunc("GET /api/drift", s.drift)
+	mux.HandleFunc("GET /api/drift/attribution", s.driftAttribution)
+	mux.HandleFunc("POST /api/checks/backtest", s.checkBacktest)
 	mux.HandleFunc("GET /api/circuit-breakers", s.circuitBreakers)
 	mux.HandleFunc("GET /api/notifications", s.notifications)
 	mux.HandleFunc("GET /api/gaps", s.gaps)
@@ -314,7 +318,7 @@ func sessionID(r *http.Request) string {
 }
 
 func publicPath(path string) bool {
-	return path == "/healthz" || path == "/readyz" || path == "/api/openapi.json" || path == "/api/auth/login" || path == "/api/auth/oidc" || path == "/api/auth/oidc/login" || path == "/api/auth/oidc/callback" || webhookPath(path)
+	return path == "/healthz" || path == "/readyz" || path == "/api/openapi.json" || path == "/api/auth/login" || path == "/api/auth/oidc" || path == "/api/auth/oidc/login" || path == "/api/auth/oidc/callback" || path == "/api/mcp/oauth/callback" || webhookPath(path)
 }
 
 func isStateChanging(method string) bool {

@@ -95,6 +95,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runDiagnose(args[1:], stdout, stderr)
 	case "drift":
 		return runDrift(args[1:], stdout, stderr)
+	case "backtest-check":
+		return runBacktestCheck(args[1:], stdout, stderr)
+	case "mcp":
+		return runMCP(args[1:], stdout, stderr)
 	case "db":
 		return runDB(args[1:], stdout, stderr)
 	default:
@@ -133,7 +137,9 @@ commands:
   promote-specialists  enable specialist-team mode after a passing gate or owner override
   addon                install, list, inspect, pin, or remove a versioned add-on
   diagnose             mine repeated failure gaps for a domain [--domain ID] [--window 24h]
-  drift                print live lesson and permission drift metrics [--domain ID]
+  drift                print live lesson and permission drift metrics [--domain ID] [--attribution]
+  backtest-check       backtest a candidate check against historical decisions [--domain ID] [--draft ID]
+  mcp oauth            start interactive OAuth 2.1 PKCE for a domain MCP server [--domain ID] [--server NAME]
   db backup            write an online database backup [--out FILE]
   db retain            archive expired events, work, sessions, and idempotency keys
   db rotate-keys       re-wrap stored secrets under the current master key or KMS key
@@ -741,6 +747,7 @@ func runDrift(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("drift", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	domainID := fs.String("domain", "", "domain id")
+	attribution := fs.Bool("attribution", false, "include leave-one-out attribution")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -759,9 +766,99 @@ func runDrift(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	payload := map[string]any{"metrics": metrics, "circuit_breakers": breaks}
+	if *attribution {
+		if strings.TrimSpace(*domainID) == "" {
+			fmt.Fprintln(stderr, "usage: agent-factory drift --domain ID --attribution")
+			return 2
+		}
+		rows, attrErr := f.LeaveOneOutDrift(*domainID)
+		if attrErr != nil {
+			fmt.Fprintln(stderr, attrErr)
+			return 1
+		}
+		payload["attribution"] = rows
+	}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
-	_ = enc.Encode(map[string]any{"metrics": metrics, "circuit_breakers": breaks})
+	_ = enc.Encode(payload)
+	return 0
+}
+
+func runBacktestCheck(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("backtest-check", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domainID := fs.String("domain", "", "domain id")
+	draftID := fs.String("draft", "", "check draft id")
+	checkJSON := fs.String("check", "", "candidate check JSON")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	var (
+		report model.CheckBacktest
+		err    error
+	)
+	switch {
+	case strings.TrimSpace(*draftID) != "":
+		report, err = f.BacktestCheckDraft(*draftID)
+	case strings.TrimSpace(*domainID) != "" && strings.TrimSpace(*checkJSON) != "":
+		var check map[string]any
+		if unmarshalErr := json.Unmarshal([]byte(*checkJSON), &check); unmarshalErr != nil {
+			fmt.Fprintln(stderr, unmarshalErr)
+			return 2
+		}
+		report, err = f.BacktestCheck(*domainID, check)
+	default:
+		fmt.Fprintln(stderr, "usage: agent-factory backtest-check --draft ID | --domain ID --check JSON")
+		return 2
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(report)
+	return 0
+}
+
+func runMCP(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || isHelp(args[0]) {
+		fmt.Fprintln(stderr, "usage: agent-factory mcp oauth --domain ID [--server NAME] [--redirect URL]")
+		return 2
+	}
+	if args[0] != "oauth" {
+		fmt.Fprintln(stderr, "usage: agent-factory mcp oauth --domain ID [--server NAME] [--redirect URL]")
+		return 2
+	}
+	fs := flag.NewFlagSet("mcp oauth", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domainID := fs.String("domain", "", "domain id")
+	server := fs.String("server", "", "MCP server name")
+	redirect := fs.String("redirect", "http://127.0.0.1:8766/oauth/callback", "OAuth redirect URL")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*domainID) == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory mcp oauth --domain ID [--server NAME] [--redirect URL]")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	started, err := f.StartMCPOAuth(*domainID, *server, *redirect)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Open this URL to authorize MCP access:\n%s\n", started["authorization_url"])
 	return 0
 }
 

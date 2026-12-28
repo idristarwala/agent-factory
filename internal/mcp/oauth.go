@@ -13,19 +13,23 @@ import (
 	"time"
 )
 
-// OAuthConfig is OAuth 2.1 client-credentials or refresh-token acquisition
-// for a Streamable HTTP MCP server.
+// OAuthConfig is OAuth 2.1 client-credentials, refresh-token, or
+// authorization-code + PKCE acquisition for a Streamable HTTP MCP server.
 type OAuthConfig struct {
-	TokenURL        string
-	ClientID        string
-	ClientSecret    string
-	ClientIDEnv     string
-	ClientSecretEnv string
-	RefreshToken    string
-	RefreshTokenEnv string
-	Scopes          []string
-	Audience        string
-	Resource        string
+	TokenURL            string
+	AuthorizationURL    string
+	RedirectURL         string
+	ResourceMetadataURL string
+	GrantType           string
+	ClientID            string
+	ClientSecret        string
+	ClientIDEnv         string
+	ClientSecretEnv     string
+	RefreshToken        string
+	RefreshTokenEnv     string
+	Scopes              []string
+	Audience            string
+	Resource            string
 }
 
 type oauthToken struct {
@@ -66,11 +70,14 @@ func (c *OAuthConfig) resolvedFor(client *Client) (OAuthConfig, error) {
 		}
 		out.RefreshToken = strings.TrimSpace(os.Getenv(out.RefreshTokenEnv))
 	}
-	if strings.TrimSpace(out.TokenURL) == "" {
-		return OAuthConfig{}, fmt.Errorf("oauth token_url is required")
-	}
 	if strings.TrimSpace(out.ClientID) == "" {
 		return OAuthConfig{}, fmt.Errorf("oauth client_id is required")
+	}
+	if strings.TrimSpace(out.TokenURL) == "" && !strings.EqualFold(out.GrantType, "authorization_code") && out.ResourceMetadataURL == "" && out.Resource == "" {
+		return OAuthConfig{}, fmt.Errorf("oauth token_url is required")
+	}
+	if strings.TrimSpace(out.TokenURL) == "" {
+		return out, nil
 	}
 	parsed, err := url.Parse(out.TokenURL)
 	if err != nil || parsed.Host == "" {
@@ -113,6 +120,12 @@ func (c *Client) oauthAccessToken(ctx context.Context, force bool) (string, erro
 	if err != nil {
 		return "", err
 	}
+	if cfg.TokenURL == "" {
+		cfg, err = c.OAuth.discover(ctx, c, c.URL)
+		if err != nil {
+			return "", err
+		}
+	}
 	refresh := c.oauth.token.RefreshToken
 	if refresh == "" {
 		refresh = cfg.RefreshToken
@@ -125,6 +138,8 @@ func (c *Client) oauthAccessToken(ctx context.Context, force bool) (string, erro
 	if refresh != "" {
 		form.Set("grant_type", "refresh_token")
 		form.Set("refresh_token", refresh)
+	} else if strings.EqualFold(cfg.GrantType, "authorization_code") {
+		return "", fmt.Errorf("oauth authorization_code login is required")
 	} else {
 		form.Set("grant_type", "client_credentials")
 	}

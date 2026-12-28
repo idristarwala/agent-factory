@@ -41,6 +41,9 @@ func VerifyDir(dir, digest string) error {
 		}
 		return nil
 	}
+	if raw, err := os.ReadFile(sigPath); err == nil && bundleHasCertificate(raw) {
+		return VerifyKeylessBundle(raw, digest)
+	}
 	keys, err := TrustedKeys()
 	if err != nil {
 		return err

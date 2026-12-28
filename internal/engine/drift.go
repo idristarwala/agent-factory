@@ -100,11 +100,12 @@ func (f *Factory) attributeUndoDrift(action model.Action) {
 			return
 		}
 	}
+	subjects := driftSubjectSet{lessons: append([]string{}, action.LessonIDs...)}
 	for _, lessonID := range action.LessonIDs {
-		f.recordDriftSample(action.DomainID, lessonID, action.StandingPermissionID, action.CaseID, "", action.ID, driftKindUndo, 1)
+		f.recordDriftSample(action.DomainID, lessonID, action.StandingPermissionID, "", "", action.CaseID, "", action.ID, driftKindUndo, 1, subjects)
 	}
 	if len(action.LessonIDs) == 0 && action.StandingPermissionID != "" {
-		f.recordDriftSample(action.DomainID, "", action.StandingPermissionID, action.CaseID, "", action.ID, driftKindUndo, 1)
+		f.recordDriftSample(action.DomainID, "", action.StandingPermissionID, "", "", action.CaseID, "", action.ID, driftKindUndo, 1, subjects)
 	}
 }
 
@@ -113,26 +114,49 @@ func (f *Factory) recordDriftForProposal(prop model.Proposal, standingID, kind s
 	if err != nil {
 		return
 	}
-	if len(prop.LessonIDs) == 0 && standingID == "" {
+	subjects := f.driftSubjects(prop, c)
+	if len(prop.LessonIDs) == 0 && standingID == "" && len(subjects.checks) == 0 && len(subjects.rules) == 0 {
 		return
 	}
 	for _, lessonID := range prop.LessonIDs {
-		f.recordDriftSample(c.DomainID, lessonID, standingID, c.ID, prop.ID, actionID, kind, harm)
+		f.recordDriftSample(c.DomainID, lessonID, standingID, "", "", c.ID, prop.ID, actionID, kind, harm, subjects)
 	}
 	if len(prop.LessonIDs) == 0 && standingID != "" {
-		f.recordDriftSample(c.DomainID, "", standingID, c.ID, prop.ID, actionID, kind, harm)
+		f.recordDriftSample(c.DomainID, "", standingID, "", "", c.ID, prop.ID, actionID, kind, harm, subjects)
+	}
+	if len(prop.LessonIDs) == 0 && standingID == "" {
+		f.recordDriftSample(c.DomainID, "", "", "", "", c.ID, prop.ID, actionID, kind, harm, subjects)
 	}
 }
 
-func (f *Factory) recordDriftSample(domainID, lessonID, standingID, caseID, proposalID, actionID, kind string, harm float64) {
+type driftSubjectSet struct {
+	lessons []string
+	checks  []string
+	rules   []string
+}
+
+func (f *Factory) driftSubjects(prop model.Proposal, c model.Case) driftSubjectSet {
+	out := driftSubjectSet{lessons: append([]string{}, prop.LessonIDs...)}
+	for _, result := range prop.CheckResults {
+		if result.CheckName != "" {
+			out.checks = append(out.checks, result.CheckName)
+		}
+	}
+	return out
+}
+
+func (f *Factory) recordDriftSample(domainID, lessonID, standingID, checkID, ruleID, caseID, proposalID, actionID, kind string, harm float64, subjects driftSubjectSet) {
 	sample := model.DriftSample{
 		ID: ids.New("dft"), DomainID: domainID, LessonID: lessonID, StandingPermissionID: standingID,
-		CaseID: caseID, ProposalID: proposalID, ActionID: actionID, Kind: kind, Harm: harm, CreatedAt: f.Clock.NowISO(),
+		CheckID: checkID, RuleID: ruleID, CaseID: caseID, ProposalID: proposalID, ActionID: actionID,
+		Kind: kind, Harm: harm, CoActiveLessonIDs: append([]string{}, subjects.lessons...),
+		CoActiveCheckIDs: append([]string{}, subjects.checks...), CoActiveRuleIDs: append([]string{}, subjects.rules...),
+		CreatedAt: f.Clock.NowISO(),
 	}
 	if err := f.save("drift_sample", sample.ID, sample); err != nil {
 		return
 	}
-	f.event("drift_sample", map[string]any{"id": sample.ID, "lesson_id": lessonID, "standing_permission_id": standingID, "kind": kind, "harm": harm})
+	f.event("drift_sample", map[string]any{"id": sample.ID, "lesson_id": lessonID, "standing_permission_id": standingID, "check_id": checkID, "rule_id": ruleID, "kind": kind, "harm": harm})
 	if lessonID != "" {
 		_ = f.refreshDriftMetric(domainID, lessonID, "")
 		_ = f.maybeTripLessonBreaker(domainID, lessonID)
@@ -151,35 +175,73 @@ func driftMetricID(domainID, lessonID, standingID string) string {
 }
 
 func (f *Factory) refreshDriftMetric(domainID, lessonID, standingID string) model.DriftMetric {
-	samples := f.recentDriftSamples(domainID, lessonID, standingID)
+	all := f.loadDriftSamples()
+	samples := filterRecentDriftSamples(all, domainID, lessonID, standingID, "", "")
 	harmEvents := 0
-	harmSum := 0.0
+	rawSum := 0.0
 	for _, sample := range samples {
-		harmSum += sample.Harm
+		rawSum += sample.Harm
 		if sample.Harm > 0 {
 			harmEvents++
 		}
 	}
-	harm := 0.0
+	rawHarm := 0.0
 	if len(samples) > 0 {
-		harm = harmSum / float64(len(samples))
+		rawHarm = rawSum / float64(len(samples))
+	}
+	harm := rawHarm
+	loo := false
+	if lessonID != "" && coActiveLessonCount(samples) > 1 {
+		harm = leaveOneOutHarmFrom(all, domainID, "lesson", lessonID, samples)
+		loo = true
 	}
 	d, _ := f.getDomain(domainID)
 	metric := model.DriftMetric{
 		ID: driftMetricID(domainID, lessonID, standingID), DomainID: domainID, LessonID: lessonID,
 		StandingPermissionID: standingID, Samples: len(samples), HarmEvents: harmEvents, Harm: harm,
-		HMax: d.HMax, MinSamples: driftMinSamples, UpdatedAt: f.Clock.NowISO(),
+		RawHarm: rawHarm, LeaveOneOut: loo, HMax: d.HMax, MinSamples: driftMinSamples, UpdatedAt: f.Clock.NowISO(),
 	}
 	_ = f.save("drift_metric", metric.ID, metric)
 	return metric
 }
 
-func (f *Factory) recentDriftSamples(domainID, lessonID, standingID string) []model.DriftSample {
+func (f *Factory) loadDriftSamples() []model.DriftSample {
+	tenant := ""
+	if f.Store != nil {
+		tenant = f.Store.CurrentTenant()
+	}
+	f.driftMu.Lock()
+	if f.driftCacheOK && f.driftCacheTenant == tenant {
+		out := append([]model.DriftSample{}, f.driftCache...)
+		f.driftMu.Unlock()
+		return out
+	}
+	f.driftMu.Unlock()
 	all, _ := f.Store.All("drift_sample")
-	var matched []model.DriftSample
+	out := make([]model.DriftSample, 0, len(all))
 	for _, raw := range all {
 		sample, err := decode[model.DriftSample](raw)
-		if err != nil || sample.DomainID != domainID {
+		if err != nil {
+			continue
+		}
+		out = append(out, sample)
+	}
+	f.driftMu.Lock()
+	f.driftCache = append([]model.DriftSample{}, out...)
+	f.driftCacheOK = true
+	f.driftCacheTenant = tenant
+	f.driftMu.Unlock()
+	return out
+}
+
+func (f *Factory) recentDriftSamples(domainID, lessonID, standingID, checkID, ruleID string) []model.DriftSample {
+	return filterRecentDriftSamples(f.loadDriftSamples(), domainID, lessonID, standingID, checkID, ruleID)
+}
+
+func filterRecentDriftSamples(all []model.DriftSample, domainID, lessonID, standingID, checkID, ruleID string) []model.DriftSample {
+	var matched []model.DriftSample
+	for _, sample := range all {
+		if sample.DomainID != domainID {
 			continue
 		}
 		if lessonID != "" && sample.LessonID != lessonID {
@@ -188,8 +250,27 @@ func (f *Factory) recentDriftSamples(domainID, lessonID, standingID string) []mo
 		if standingID != "" && sample.StandingPermissionID != standingID {
 			continue
 		}
-		if lessonID == "" && standingID == "" {
+		if checkID != "" && sample.CheckID != checkID && !contains(sample.CoActiveCheckIDs, checkID) {
 			continue
+		}
+		if ruleID != "" && sample.RuleID != ruleID && !contains(sample.CoActiveRuleIDs, ruleID) {
+			continue
+		}
+		if lessonID == "" && standingID == "" && checkID == "" && ruleID == "" {
+			continue
+		}
+		if (checkID != "" || ruleID != "") && sample.LessonID != "" {
+			key := sample.CaseID + ":" + sample.ProposalID + ":" + sample.Kind
+			dup := false
+			for _, existing := range matched {
+				if existing.CaseID+":"+existing.ProposalID+":"+existing.Kind == key {
+					dup = true
+					break
+				}
+			}
+			if dup {
+				continue
+			}
 		}
 		matched = append(matched, sample)
 	}
@@ -198,6 +279,242 @@ func (f *Factory) recentDriftSamples(domainID, lessonID, standingID string) []mo
 		matched = matched[len(matched)-driftWindowSize:]
 	}
 	return matched
+}
+
+func (f *Factory) leaveOneOutHarm(domainID, kind, subjectID string, subjectSamples []model.DriftSample) float64 {
+	return leaveOneOutHarmFrom(f.loadDriftSamples(), domainID, kind, subjectID, subjectSamples)
+}
+
+func leaveOneOutHarmFrom(all []model.DriftSample, domainID, kind, subjectID string, subjectSamples []model.DriftSample) float64 {
+	if len(subjectSamples) == 0 {
+		return 0
+	}
+	without := samplesWithoutSubjectFrom(all, domainID, kind, subjectID)
+	raw := meanHarm(subjectSamples)
+	if len(without) == 0 {
+		isolated := isolatedSubjectSamples(kind, subjectID, subjectSamples)
+		if len(isolated) > 0 && len(isolated) < len(subjectSamples) {
+			return meanHarm(isolated)
+		}
+		return raw
+	}
+	marginal := raw - meanHarm(without)
+	if marginal < 0 {
+		return 0
+	}
+	return marginal
+}
+
+func isolatedSubjectSamples(kind, subjectID string, samples []model.DriftSample) []model.DriftSample {
+	var out []model.DriftSample
+	for _, sample := range samples {
+		co := coActiveFor(kind, sample)
+		if len(co) <= 1 {
+			out = append(out, sample)
+			continue
+		}
+		onlySelf := true
+		for _, id := range co {
+			if id != subjectID {
+				onlySelf = false
+				break
+			}
+		}
+		if onlySelf {
+			out = append(out, sample)
+		}
+	}
+	return out
+}
+
+func coActiveFor(kind string, sample model.DriftSample) []string {
+	switch kind {
+	case "check":
+		return sample.CoActiveCheckIDs
+	case "rule":
+		return sample.CoActiveRuleIDs
+	default:
+		if len(sample.CoActiveLessonIDs) > 0 {
+			return sample.CoActiveLessonIDs
+		}
+		if sample.LessonID != "" {
+			return []string{sample.LessonID}
+		}
+		return nil
+	}
+}
+
+func (f *Factory) samplesWithoutSubject(domainID, kind, subjectID string) []model.DriftSample {
+	return samplesWithoutSubjectFrom(f.loadDriftSamples(), domainID, kind, subjectID)
+}
+
+func samplesWithoutSubjectFrom(all []model.DriftSample, domainID, kind, subjectID string) []model.DriftSample {
+	seen := map[string]bool{}
+	var matched []model.DriftSample
+	for _, sample := range all {
+		if sample.DomainID != domainID {
+			continue
+		}
+		key := sample.CaseID + ":" + sample.ProposalID + ":" + sample.Kind + ":" + sample.CreatedAt
+		if seen[key] {
+			continue
+		}
+		if !sampleHasKind(kind, sample) {
+			continue
+		}
+		if subjectFired(kind, subjectID, sample) {
+			continue
+		}
+		seen[key] = true
+		matched = append(matched, sample)
+	}
+	sort.Slice(matched, func(i, j int) bool { return matched[i].CreatedAt < matched[j].CreatedAt })
+	if len(matched) > driftWindowSize {
+		matched = matched[len(matched)-driftWindowSize:]
+	}
+	return matched
+}
+
+func subjectFired(kind, subjectID string, sample model.DriftSample) bool {
+	switch kind {
+	case "check":
+		return sample.CheckID == subjectID || contains(sample.CoActiveCheckIDs, subjectID)
+	case "rule":
+		return sample.RuleID == subjectID || contains(sample.CoActiveRuleIDs, subjectID)
+	case "permission":
+		return sample.StandingPermissionID == subjectID
+	default:
+		return sample.LessonID == subjectID || contains(sample.CoActiveLessonIDs, subjectID)
+	}
+}
+
+func sampleHasKind(kind string, sample model.DriftSample) bool {
+	switch kind {
+	case "check":
+		return sample.CheckID != "" || len(sample.CoActiveCheckIDs) > 0
+	case "rule":
+		return sample.RuleID != "" || len(sample.CoActiveRuleIDs) > 0
+	case "permission":
+		return sample.StandingPermissionID != ""
+	default:
+		return sample.LessonID != ""
+	}
+}
+
+func meanHarm(samples []model.DriftSample) float64 {
+	if len(samples) == 0 {
+		return 0
+	}
+	sum := 0.0
+	for _, sample := range samples {
+		sum += sample.Harm
+	}
+	return sum / float64(len(samples))
+}
+
+// LeaveOneOutDrift returns marginal harm for active lessons, checks, and rules.
+func (f *Factory) LeaveOneOutDrift(domainID string) ([]model.DriftAttribution, error) {
+	if strings.TrimSpace(domainID) == "" {
+		return nil, f.refuse("Pause", "domain_id is required")
+	}
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := f.getConfig(d.CurrentConfigurationID)
+	if err != nil {
+		return nil, err
+	}
+	all := f.loadDriftSamples()
+	var out []model.DriftAttribution
+	for _, lessonID := range cfg.ActiveLessonIDs {
+		samples := filterRecentDriftSamples(all, domainID, lessonID, "", "", "")
+		without := samplesWithoutSubjectFrom(all, domainID, "lesson", lessonID)
+		out = append(out, model.DriftAttribution{
+			DomainID: domainID, SubjectKind: "lesson", SubjectID: lessonID, Samples: len(samples),
+			RawHarm: meanHarm(samples), MarginalHarm: leaveOneOutHarmFrom(all, domainID, "lesson", lessonID, samples),
+			WithoutHarm: meanHarm(without), CoActiveIDs: coActiveUnion("lesson", samples), HMax: d.HMax,
+		})
+	}
+	for _, raw := range d.Checks {
+		id := checksID(raw)
+		if id == "" {
+			continue
+		}
+		samples := filterRecentDriftSamples(all, domainID, "", "", id, "")
+		without := samplesWithoutSubjectFrom(all, domainID, "check", id)
+		out = append(out, model.DriftAttribution{
+			DomainID: domainID, SubjectKind: "check", SubjectID: id, Samples: len(samples),
+			RawHarm: meanHarm(samples), MarginalHarm: leaveOneOutHarmFrom(all, domainID, "check", id, samples),
+			WithoutHarm: meanHarm(without), CoActiveIDs: coActiveUnion("check", samples), HMax: d.HMax,
+		})
+	}
+	for i, rule := range d.OfflineRules {
+		id := strings.TrimSpace(fmt.Sprint(rule["id"]))
+		if id == "" || id == "<nil>" {
+			id = strings.TrimSpace(fmt.Sprint(rule["name"]))
+		}
+		if id == "" || id == "<nil>" {
+			id = fmt.Sprintf("rule-%d", i)
+		}
+		samples := filterRecentDriftSamples(all, domainID, "", "", "", id)
+		without := samplesWithoutSubjectFrom(all, domainID, "rule", id)
+		out = append(out, model.DriftAttribution{
+			DomainID: domainID, SubjectKind: "rule", SubjectID: id, Samples: len(samples),
+			RawHarm: meanHarm(samples), MarginalHarm: leaveOneOutHarmFrom(all, domainID, "rule", id, samples),
+			WithoutHarm: meanHarm(without), CoActiveIDs: coActiveUnion("rule", samples), HMax: d.HMax,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].SubjectKind == out[j].SubjectKind {
+			return out[i].SubjectID < out[j].SubjectID
+		}
+		return out[i].SubjectKind < out[j].SubjectKind
+	})
+	return out, nil
+}
+
+func coActiveUnion(kind string, samples []model.DriftSample) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, sample := range samples {
+		for _, id := range coActiveFor(kind, sample) {
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func coActiveLessonCount(samples []model.DriftSample) int {
+	max := 0
+	for _, sample := range samples {
+		n := len(sample.CoActiveLessonIDs)
+		if n == 0 && sample.LessonID != "" {
+			n = 1
+		}
+		if n > max {
+			max = n
+		}
+	}
+	return max
+}
+
+func checksID(raw map[string]any) string {
+	if raw == nil {
+		return ""
+	}
+	if id, _ := raw["id"].(string); strings.TrimSpace(id) != "" {
+		return strings.TrimSpace(id)
+	}
+	if name, _ := raw["name"].(string); strings.TrimSpace(name) != "" {
+		return strings.TrimSpace(name)
+	}
+	return ""
 }
 
 func (f *Factory) maybeTripLessonBreaker(domainID, lessonID string) error {

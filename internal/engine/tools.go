@@ -46,7 +46,9 @@ func mcpServersFrom(in []domains.MCPServer) []model.MCPServer {
 		}
 		if item.OAuth != nil {
 			server.OAuth = &model.MCPOAuth{
-				TokenURL: item.OAuth.TokenURL, ClientID: item.OAuth.ClientID, ClientIDEnv: item.OAuth.ClientIDEnv,
+				TokenURL: item.OAuth.TokenURL, AuthorizationURL: item.OAuth.AuthorizationURL, RedirectURL: item.OAuth.RedirectURL,
+				ResourceMetadataURL: item.OAuth.ResourceMetadataURL, GrantType: item.OAuth.GrantType,
+				ClientID: item.OAuth.ClientID, ClientIDEnv: item.OAuth.ClientIDEnv,
 				ClientSecretEnv: item.OAuth.ClientSecretEnv, RefreshTokenEnv: item.OAuth.RefreshTokenEnv,
 				Scopes: append([]string{}, item.OAuth.Scopes...), Audience: item.OAuth.Audience, Resource: item.OAuth.Resource,
 			}
@@ -120,6 +122,7 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 			}
 		}
 		client := mcpClientFromServer(server, timeout, dir, f.EgressPolicy(), !loaded.OperatorLoaded)
+		f.attachStoredOAuth(d.ID, server.Name, client)
 		if err := client.Connect(ctx); err != nil {
 			for _, opened := range sess.clients {
 				_ = opened.Close()
@@ -408,6 +411,7 @@ func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registered
 		}))
 	}
 	tools = append(tools, f.memoryBuiltinTools(d)...)
+	tools = append(tools, f.mcpResourceTools(d)...)
 	if d.CodeMode.Enabled {
 		tools = append(tools, f.codeModeTool(d))
 	}
@@ -751,6 +755,16 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 		trace.Result = result
 		return trace
 	}
+	if result, handled, err := f.handleMCPResourceTool(d, call.Function.Name, args); handled {
+		trace.DurationMS = time.Since(started).Milliseconds()
+		if err != nil {
+			trace.IsError = true
+			trace.Result = err.Error()
+			return trace
+		}
+		trace.Result = result
+		return trace
+	}
 	if result, handled, err := f.handleMemoryTool(c, d, call.Function.Name, args); handled {
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
@@ -861,7 +875,9 @@ func mcpServerFromModel(item model.MCPServer) domains.MCPServer {
 	}
 	if item.OAuth != nil {
 		server.OAuth = &domains.MCPOAuth{
-			TokenURL: item.OAuth.TokenURL, ClientID: item.OAuth.ClientID, ClientIDEnv: item.OAuth.ClientIDEnv,
+			TokenURL: item.OAuth.TokenURL, AuthorizationURL: item.OAuth.AuthorizationURL, RedirectURL: item.OAuth.RedirectURL,
+			ResourceMetadataURL: item.OAuth.ResourceMetadataURL, GrantType: item.OAuth.GrantType,
+			ClientID: item.OAuth.ClientID, ClientIDEnv: item.OAuth.ClientIDEnv,
 			ClientSecretEnv: item.OAuth.ClientSecretEnv, RefreshTokenEnv: item.OAuth.RefreshTokenEnv,
 			Scopes: append([]string{}, item.OAuth.Scopes...), Audience: item.OAuth.Audience, Resource: item.OAuth.Resource,
 		}
@@ -885,7 +901,9 @@ func mcpClientFromServer(server domains.MCPServer, timeout time.Duration, dir st
 	}
 	if server.OAuth != nil {
 		client.OAuth = &mcp.OAuthConfig{
-			TokenURL: server.OAuth.TokenURL, ClientID: server.OAuth.ClientID, ClientSecret: server.OAuth.ClientSecret,
+			TokenURL: server.OAuth.TokenURL, AuthorizationURL: server.OAuth.AuthorizationURL, RedirectURL: server.OAuth.RedirectURL,
+			ResourceMetadataURL: server.OAuth.ResourceMetadataURL, GrantType: server.OAuth.GrantType,
+			ClientID: server.OAuth.ClientID, ClientSecret: server.OAuth.ClientSecret,
 			ClientIDEnv: server.OAuth.ClientIDEnv, ClientSecretEnv: server.OAuth.ClientSecretEnv,
 			RefreshToken: server.OAuth.RefreshToken, RefreshTokenEnv: server.OAuth.RefreshTokenEnv,
 			Scopes: append([]string{}, server.OAuth.Scopes...), Audience: server.OAuth.Audience, Resource: server.OAuth.Resource,

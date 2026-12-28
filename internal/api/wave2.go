@@ -118,6 +118,11 @@ func (s *Server) domainWave2(w http.ResponseWriter, r *http.Request, path string
 			writeMethod(w, "GET /api/domains/{id}/drift")
 			return true
 		}
+		if r.URL.Query().Get("attribution") == "1" || r.URL.Query().Get("leave_one_out") == "1" {
+			rows, err := s.Factory.LeaveOneOutDrift(domainID)
+			writeResult(w, rows, err)
+			return true
+		}
 		rows, err := s.Factory.ListDriftMetrics(domainID)
 		writeResult(w, rows, err)
 		return true

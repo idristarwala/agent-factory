@@ -3443,6 +3443,45 @@
         }
       }
     },
+    "/api/mcp/oauth/start": {
+      "post": {
+        "operationId": "post_api_mcp_oauth_start",
+        "summary": "Start interactive MCP OAuth 2.1 authorization-code + PKCE",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mcp/oauth/callback": {
+      "get": {
+        "operationId": "get_api_mcp_oauth_callback",
+        "summary": "Finish the MCP OAuth callback and store tokens",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "security": []
+      }
+    },
     "/api/drift": {
       "get": {
         "operationId": "get_api_drift",
@@ -3453,6 +3492,44 @@
           },
           "401": {
             "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/drift/attribution": {
+      "get": {
+        "operationId": "get_api_drift_attribution",
+        "summary": "Leave-one-out drift attribution across lessons, checks, and rules",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/checks/backtest": {
+      "post": {
+        "operationId": "post_api_checks_backtest",
+        "summary": "Backtest a candidate check against historical decisions",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
           }
         }
       }
@@ -3599,6 +3676,62 @@
       "post": {
         "operationId": "post_api_check_drafts_id_confirm",
         "summary": "POST /api/check-drafts/{id}/confirm",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/check-drafts/{id}/backtest": {
+      "get": {
+        "operationId": "get_api_check_drafts_id_backtest",
+        "summary": "Read or recompute a check-draft backtest",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_api_check_drafts_id_backtest",
+        "summary": "Backtest a check draft against historical decisions",
         "responses": {
           "200": {
             "description": "Success"

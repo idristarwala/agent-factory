@@ -17,7 +17,7 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 | Providers | `internal/providers` | Offline, OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible; per-role routing, strict `json_schema`, streaming, fallback chains, USD catalog |
 | CodeMode | `internal/codemode` | In-process Starlark evaluator for batched read-only tools |
 | Domains | `internal/domains` | Load `domain.yaml` / JSON, `schema.json`, `policies.yaml`, `SKILL.md` |
-| MCP | `internal/mcp` | JSON-RPC client over stdio or Streamable HTTP |
+| MCP | `internal/mcp` | JSON-RPC client over stdio or Streamable HTTP, including OAuth 2.1 PKCE and dynamic resources |
 | Sources and targets | `internal/source`, `internal/target`, `pkg/source`, `pkg/target` | Evidence lookup and outside-action send/lookup |
 | Predicate algebra | `internal/predicate` | Shared checks and lesson-scope expressions |
 | Context provenance | `internal/llm` | Source and authority on every prompt segment |

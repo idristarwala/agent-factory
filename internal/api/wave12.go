@@ -12,7 +12,25 @@ func (s *Server) drift(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/drift")
 		return
 	}
+	if r.URL.Query().Get("attribution") == "1" || r.URL.Query().Get("leave_one_out") == "1" {
+		s.driftAttribution(w, r)
+		return
+	}
 	rows, err := s.Factory.ListDriftMetrics(r.URL.Query().Get("domain_id"))
+	writeResult(w, rows, err)
+}
+
+func (s *Server) driftAttribution(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethod(w, "GET /api/drift/attribution")
+		return
+	}
+	domainID := r.URL.Query().Get("domain_id")
+	if domainID == "" {
+		writeErr(w, errs.Refuse("domain_id is required"))
+		return
+	}
+	rows, err := s.Factory.LeaveOneOutDrift(domainID)
 	writeResult(w, rows, err)
 }
 
@@ -66,6 +84,29 @@ func (s *Server) gapByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.Factory.Explain(id))
 }
 
+func (s *Server) checkBacktest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethod(w, "POST /api/checks/backtest")
+		return
+	}
+	var in struct {
+		DomainID string         `json:"domain_id"`
+		DraftID  string         `json:"check_draft_id"`
+		Check    map[string]any `json:"check"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if in.DraftID != "" {
+		report, err := s.Factory.BacktestCheckDraft(in.DraftID)
+		writeResult(w, report, err)
+		return
+	}
+	report, err := s.Factory.BacktestCheck(in.DomainID, in.Check)
+	writeResult(w, report, err)
+}
+
 func (s *Server) checkDrafts(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeMethod(w, "GET /api/check-drafts")
@@ -87,6 +128,15 @@ func (s *Server) checkDraftByID(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, cfg, err)
 		return
 	}
+	if suffix == "backtest" {
+		if r.Method != http.MethodPost && r.Method != http.MethodGet {
+			writeMethod(w, "POST /api/check-drafts/{id}/backtest")
+			return
+		}
+		report, err := s.Factory.BacktestCheckDraft(id)
+		writeResult(w, report, err)
+		return
+	}
 	writeJSON(w, 200, s.Factory.Explain(id))
 }
 
@@ -102,6 +152,33 @@ func (s *Server) replayProgress(w http.ResponseWriter, r *http.Request) {
 	}
 	progress, err := s.Factory.ReplayProgressFor(lessonID)
 	writeResult(w, progress, err)
+}
+
+func (s *Server) mcpOAuthStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethod(w, "POST /api/mcp/oauth/start")
+		return
+	}
+	var in struct {
+		DomainID    string `json:"domain_id"`
+		Server      string `json:"server"`
+		RedirectURL string `json:"redirect_url"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	result, err := s.Factory.StartMCPOAuth(in.DomainID, in.Server, in.RedirectURL)
+	writeResult(w, result, err)
+}
+
+func (s *Server) mcpOAuthCallback(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethod(w, "GET /api/mcp/oauth/callback")
+		return
+	}
+	result, err := s.Factory.FinishMCPOAuth(r.URL.Query().Get("state"), r.URL.Query().Get("code"))
+	writeResult(w, result, err)
 }
 
 func (s *Server) domainDiagnose(w http.ResponseWriter, r *http.Request, domainID string) {

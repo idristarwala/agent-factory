@@ -150,6 +150,22 @@ export class AgentFactoryClient {
     return this.request("POST", `/api/v1/check-drafts/${encodeURIComponent(id)}/confirm`, {});
   }
 
+  backtestCheckDraft(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/check-drafts/${encodeURIComponent(id)}/backtest`, {});
+  }
+
+  backtestCheck(domainId: string, check: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/checks/backtest", { domain_id: domainId, check });
+  }
+
+  driftAttribution(domainId: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/drift/attribution?domain_id=${encodeURIComponent(domainId)}`);
+  }
+
+  startMcpOauth(domainId: string, server: string, redirectUrl: string): Promise<Json> {
+    return this.request("POST", "/api/v1/mcp/oauth/start", { domain_id: domainId, server, redirect_url: redirectUrl });
+  }
+
   listMemories(domainId: string): Promise<unknown> {
     return this.request("GET", `/api/v1/memories?domain_id=${encodeURIComponent(domainId)}`);
   }
