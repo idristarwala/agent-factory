@@ -19,7 +19,8 @@ my-domain/
 ```mermaid
 flowchart TB
   Dir["Domain folder"] --> Manifest["Read domain.yaml yml or json"]
-  Manifest --> Required["Require id goal case_definition and allowed_answers or answer_fields"]
+  Manifest --> Extends["Resolve extends bases if declared"]
+  Extends --> Required["Require id goal case_definition and allowed_answers or answer_fields"]
   Required --> Limits["Require positive h_max spending_limit expert_time_limit"]
   Limits --> Skill["Read SKILL.md"]
   Skill --> Schema["Optional schema.json"]
@@ -173,7 +174,35 @@ Decide whether listings in one case are versions of the same product.
 - Cite the listings evidence. Do not invent facts.
 ```
 
-`SKILL.md` is required. Its full text is appended to configuration instructions. Propose sends those instructions with the snapshot and active lessons.
+`SKILL.md` is required unless the pack `extends` a base that already supplies one. Its full text is appended to configuration instructions. Propose sends those instructions with the snapshot and active lessons.
+
+## Extends inheritance
+
+A pack may inherit another domain folder or a pinned git base:
+
+```yaml
+extends: ../catalog-base
+# or
+extends:
+  - ../catalog-base
+  - ../policy-base
+skill_mode: append          # append (default), prepend, or replace
+schema_mode: merge          # omit to replace when the child has schema.json
+```
+
+Resolution walks bases first, then the child. Cycles and chains deeper than 8 are refused. Local refs stay inside the allowed root (the parent of the loaded folder, or `AGENT_FACTORY_EXTENDS_ROOT`). Path traversal is rejected.
+
+Merge rules:
+
+- Scalars: the child wins only when the child manifest sets the key.
+- Maps such as `authorities`, `words`, and `specialist_policy`: deep merge, child keys win.
+- Named lists (`checks`, `mcp`, `specialists`, `triggers`, `sources`, `answer_fields`, add-ons): merge by `id` or `name`. A matching child entry overrides the base. `disabled: true` or a top-level `remove` list drops an inherited entry.
+- Unnamed lists such as `allowed_answers`: the child list replaces the base when the child sets it.
+- `schema.json`: inherited when the child omits it. A child schema replaces the base unless `schema_mode: merge`.
+
+`SKILL.md` composition uses `skill_mode` in the manifest or `extends_mode` in frontmatter. `append` concatenates base then child. `prepend` puts the child first. `replace` keeps only the child text. Role prompts in `prompts/*.md` follow the same modes. Operators can audit the chain with `agent-factory domain resolve <dir>` and `GET /api/domains/{id}`.
+
+Remote bases use `git+https://host/org/repo//optional/subpath@tag-or-sha`. HTTPS is required. `file://`, credentials, IP hosts, `..` subpaths, and shell metacharacters are refused. Fetching is off until `AGENT_FACTORY_EXTENDS_REMOTE=1`. Optional `AGENT_FACTORY_EXTENDS_ALLOWLIST` restricts hosts. The first successful fetch writes `extends.lock.json` with the commit SHA and content digest, and stores the checkout under `.agent-factory/extends-cache`. Later loads reuse the lockfile. A digest mismatch is refused. The HTTP API loads local extends and pinned cache entries; it does not fetch unpinned remotes.
 
 ## Required limits
 

@@ -5,6 +5,7 @@ import { EvalPanel } from "./EvalPanel";
 import { LessonCard } from "./LessonCard";
 import { TriggersPanel } from "./TriggersPanel";
 import { AddonsPanel } from "./AddonsPanel";
+import { DomainsPanel } from "./DomainsPanel";
 import { ImageGallery } from "./ImageGallery";
 import { LineagePanel } from "./LineagePanel";
 import { PinsPanel } from "./PinsPanel";
@@ -53,6 +54,7 @@ const tabs = [
   { id: "evaluate", label: "Evaluate" },
   { id: "triggers", label: "Triggers" },
   { id: "addons", label: "Add-ons" },
+  { id: "domains", label: "Domains" },
 ] as const;
 
 export function App() {
@@ -811,6 +813,8 @@ export function App() {
           }}
         />
       )}
+
+      {tab === "domains" && <DomainsPanel domains={domains} />}
 
       {tab === "triggers" && (
         <TriggersPanel

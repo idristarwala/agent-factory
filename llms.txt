@@ -30,3 +30,4 @@
 - Image evidence: `POST /api/cases` with `images` using `https://` or `data:image/(png|jpeg|webp|gif);base64,...`.
 - Case lineage: `GET /api/cases/{id}/lineage` across `pipeline_links` / `downstream_domains`.
 - Add-ons: `agent-factory addon install|list|inspect|pin|remove` and `/api/addons`.
+- Domain inheritance: `extends` in `domain.yaml`, `agent-factory domain resolve <dir>`, provenance on `GET /api/domains/{id}`.

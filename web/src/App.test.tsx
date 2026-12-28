@@ -420,4 +420,49 @@ describe("business review UI", () => {
     expect(screen.getByRole("button", { name: "Verify delivery" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Undo delivery" })).toBeTruthy();
   });
+
+  it("shows domain inheritance lineage for packs that extend a base", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/auth/me")) {
+        return jsonResponse({ id: "owner-1", name: "Owner", role: "owner", authorities: ["owner"] });
+      }
+      if (url.endsWith("/api/status")) {
+        return jsonResponse({ counts: { waiting_for_person: 0 } });
+      }
+      if (url.endsWith("/api/domains")) {
+        return jsonResponse([
+          {
+            id: "catalog-child",
+            goal: "Child catalog",
+            execution_mode: "live",
+            extends: ["../catalog-base"],
+            provenance: {
+              chain: [
+                { id: "catalog-base", ref: "../catalog-base", depth: 1 },
+                { id: "catalog-child", depth: 0 },
+              ],
+              skill_sections: [
+                { mode: "append", ref: "../catalog-base", source: "/packs/catalog-base" },
+                { mode: "append", source: "/packs/catalog-child" },
+              ],
+            },
+          },
+        ]);
+      }
+      if (url.endsWith("/api/proposals") || url.endsWith("/api/lessons") || url.endsWith("/api/cases")) {
+        return jsonResponse([]);
+      }
+      return jsonResponse({ ok: true });
+    });
+
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Domains" }));
+    expect(await screen.findByRole("heading", { name: "Domains" })).toBeTruthy();
+    expect(screen.getByText("Extends: ../catalog-base")).toBeTruthy();
+    expect(screen.getByText("Inheritance lineage")).toBeTruthy();
+    expect(screen.getByText("catalog-base from ../catalog-base")).toBeTruthy();
+    expect(screen.getByText("Prompt provenance")).toBeTruthy();
+  });
 });

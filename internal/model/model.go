@@ -256,6 +256,37 @@ type Domain struct {
 	DownstreamDomains            []PipelineLink       `json:"downstream_domains,omitempty"`
 	PipelineLinks                []PipelineLink       `json:"pipeline_links,omitempty"`
 	PinnedAddons                 []string             `json:"pinned_addons,omitempty"`
+	Extends                      []string             `json:"extends,omitempty"`
+	Provenance                   *DomainProvenance    `json:"provenance,omitempty"`
+}
+
+// DomainProvenance records extends layers and prompt composition for operators.
+type DomainProvenance struct {
+	Chain         []DomainProvenanceLayer `json:"chain,omitempty"`
+	SkillSections []DomainSkillSection    `json:"skill_sections,omitempty"`
+	RolePrompts   []DomainSkillSection    `json:"role_prompts,omitempty"`
+}
+
+// DomainProvenanceLayer is one pack that contributed to the loaded domain.
+type DomainProvenanceLayer struct {
+	Ref     string `json:"ref,omitempty"`
+	Dir     string `json:"dir,omitempty"`
+	ID      string `json:"id,omitempty"`
+	Version string `json:"version,omitempty"`
+	Hash    string `json:"hash,omitempty"`
+	Commit  string `json:"commit,omitempty"`
+	Digest  string `json:"digest,omitempty"`
+	Depth   int    `json:"depth"`
+	Remote  bool   `json:"remote,omitempty"`
+}
+
+// DomainSkillSection records which pack contributed a prompt fragment.
+type DomainSkillSection struct {
+	Source string `json:"source,omitempty"`
+	Ref    string `json:"ref,omitempty"`
+	Mode   string `json:"mode,omitempty"`
+	Role   string `json:"role,omitempty"`
+	Hash   string `json:"hash,omitempty"`
 }
 
 // DecisionMemoryConfig toggles retrieval of similar settled cases before Propose.

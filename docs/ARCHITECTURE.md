@@ -655,13 +655,13 @@ Example split: a fast OpenRouter worker such as `google/gemini-2.5-flash-lite`, 
 
 ## Domains and MCP
 
-A domain folder supplies goal, case definition, allowed answers and actions, authorities, risk, spending limit, `h_max`, expert time, sources, checks, optional `offline_rules`, optional MCP server declarations, JSON Schema, and `SKILL.md`. The foundation contains no names from one field of work.
+A domain folder supplies goal, case definition, allowed answers and actions, authorities, risk, spending limit, `h_max`, expert time, sources, checks, optional `offline_rules`, optional MCP server declarations, JSON Schema, and `SKILL.md`. A pack may `extends` one or more bases; the loader merges them deterministically and stores provenance on the domain. The foundation contains no names from one field of work.
 
 `internal/mcp` speaks JSON-RPC 2.0. Stdio uses `Content-Length` frames. Streamable HTTP accepts JSON or `text/event-stream`. Domain files may declare `mcp` servers with `transport`, `command`, or `url`. The local operator loads those files from disk. The HTTP API refuses a stdio MCP `command`. Loading a domain connects approved servers, lists tools, and converts `inputSchema` into OpenAI-compatible `tools`. When tools are present, the worker runs an iterative loop: assistant `tool_calls`, MCP `tools/call`, tool observation, until a final assistant message or `max_tool_steps` (default 15). During that loop the worker may call only tools the operator marked `read_only: true`. Conversation messages and tool traces persist on the case. Token usage accumulates across every LLM call in the loop. Domains without MCP servers keep the single-turn Propose path. Outside actions against a registered target still go through Preview, Authorize, Execute, and Settle.
 
 ## Operator UI
 
-`web/` is a React 18 + TypeScript SPA. It signs in with an API token, lists proposals, cases, lessons, and actions, posts lesson activate/pause/withdraw, and renders `Explain` output including the four evidence statuses. Review cards show validated image evidence with a lightbox, and cases show the end-to-end lineage chain. The Add-ons panel lists installed packages, review state, checks, tools, and pinned domains. `make web` builds the UI and copies assets into `internal/webui/dist`. `serve` refuses to start when the embed is still the placeholder.
+`web/` is a React 18 + TypeScript SPA. It signs in with an API token, lists proposals, cases, lessons, and actions, posts lesson activate/pause/withdraw, and renders `Explain` output including the four evidence statuses. Review cards show validated image evidence with a lightbox, and cases show the end-to-end lineage chain. The Add-ons panel lists installed packages, review state, checks, tools, and pinned domains. The Domains panel shows inheritance lineage and prompt provenance for packs that use `extends`. `make web` builds the UI and copies assets into `internal/webui/dist`. `serve` refuses to start when the embed is still the placeholder.
 
 ## Invariants
 

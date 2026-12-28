@@ -250,10 +250,32 @@ export type ActivationPreview = {
 
 export type DomainView = {
   id?: string;
+  goal?: string;
   execution_mode?: string;
   team_mode?: string;
   requested_team_mode?: string;
   baseline_gate?: BaselineGate | null;
+  extends?: string[];
+  provenance?: {
+    chain?: Array<{
+      ref?: string;
+      dir?: string;
+      id?: string;
+      version?: string;
+      hash?: string;
+      commit?: string;
+      digest?: string;
+      depth?: number;
+      remote?: boolean;
+    }>;
+    skill_sections?: Array<{
+      source?: string;
+      ref?: string;
+      mode?: string;
+      role?: string;
+      hash?: string;
+    }>;
+  };
 };
 
 export type ShadowRecord = {

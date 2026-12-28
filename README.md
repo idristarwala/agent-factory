@@ -109,6 +109,7 @@ agent-factory status
 agent-factory explain <id>
 agent-factory lessons
 agent-factory load-domain <dir>
+agent-factory domain resolve <dir> [--json]
 agent-factory answer-question <id> [--choice N] [--actor ID]
 agent-factory issue-token [--actor ID]
 agent-factory evaluate [--live]
@@ -135,6 +136,7 @@ agent-factory --help
 | GET | `/api/explain/{id}` | Record-backed explanation |
 | POST | `/api/define` | Define a domain from JSON |
 | POST | `/api/domains/load` | Load a folder path or inline domain definition |
+| GET | `/api/domains` `/api/domains/{id}` | Loaded domains, including `extends` provenance when present |
 | POST | `/api/admit` `/api/cases` | Open a case; optional inline `evidence`/`observations`, `images`, `input`, `metadata`, and `auto_advance` |
 | GET | `/api/cases/{id}/lineage` | End-to-end case lineage across linked domains |
 | POST | `/api/cases/{id}/turns` | Append a user message and run the MCP tool loop |
@@ -175,7 +177,7 @@ curl -sS http://127.0.0.1:8765/api/observe -H "Authorization: Bearer $AGENT_FACT
 
 ## Domains and MCP
 
-Starter templates live in `examples/`. Each folder has `domain.yaml`, `schema.json`, `policies.yaml`, and `SKILL.md`. External tools connect through the MCP client over stdio or Streamable HTTP. See [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md).
+Starter templates live in `examples/`. Each folder has `domain.yaml`, `schema.json`, `policies.yaml`, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base; `agent-factory domain resolve <dir>` prints the merged manifest, `SKILL.md`, and provenance. External tools connect through the MCP client over stdio or Streamable HTTP. See [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md).
 
 ## Documentation
 
