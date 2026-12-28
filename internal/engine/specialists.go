@@ -296,7 +296,7 @@ func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Re
 		planReq.Instructions = redact.Text(req.Instructions + "\nYou are the coordinator. Return JSON with key specialists: an array of {id, role, prompt, tools, model_tier}. Spawn only the specialists needed for this case. Do not request mutating tools.")
 		resp, err := worker.Complete(call.context(), planReq)
 		f.recordModelCall(d.ID, "coordinator", worker, resp)
-		budget.addUsage(resp.Usage, usageCost(d, resp.Usage, 0))
+		budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, worker))
 		if err == nil && resp.Parsed != nil {
 			if extra := specialistsFromParsed(resp.Parsed); len(extra) > 0 {
 				templates = mergeSpecialists(templates, extra)
@@ -378,7 +378,7 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		run.Reasons = reasons
 		run.Turns = 1
 		run.Usage = model.TokenUsage{TotalTokens: 8, Calls: 1}
-		run.Cost = usageCost(d, providers.Usage{TotalTokens: 8}, 0)
+		run.Cost = f.usageCostFor(d, providers.Usage{TotalTokens: 8}, 0, worker)
 		budget.addUsage(providers.Usage{TotalTokens: 8}, run.Cost)
 		run.FinishedAt = f.Clock.NowISO()
 		f.event("specialist_run", map[string]any{"case_id": c.ID, "role": run.Role, "status": run.Status, "offline": true})
@@ -412,7 +412,7 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		resp, err := worker.Complete(call.context(), specialistReq)
 		f.recordModelCall(d.ID, "specialist", worker, resp)
 		usage = addProviderUsage(usage, resp.Usage)
-		budget.addUsage(resp.Usage, usageCost(d, resp.Usage, 0))
+		budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, worker))
 		if err != nil || resp.Failed {
 			run.Status = "failed"
 			run.Detail = first(resp.FailureReason, "specialist model failed")
@@ -445,7 +445,7 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		run.Reasons = stringSlice(parsed["reasons"])
 	}
 	run.Usage = usage
-	run.Cost = usageCost(d, toProviderUsage(usage), 0)
+	run.Cost = f.usageCostFor(d, toProviderUsage(usage), 0, worker)
 	run.Turns = turns
 	run.ToolTraces = traces
 	run.FinishedAt = f.Clock.NowISO()
@@ -546,7 +546,7 @@ func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req provid
 	worker := f.ProviderFor("worker")
 	resp, err := worker.Complete(call.context(), synthReq)
 	f.recordModelCall(d.ID, "synthesizer", worker, resp)
-	budget.addUsage(resp.Usage, usageCost(d, resp.Usage, 0))
+	budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, worker))
 	if err != nil {
 		return nil, resp.Usage, err
 	}
@@ -663,7 +663,7 @@ func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []strin
 			continue
 		}
 		singleAnswer := singleResp.Parsed["answer"]
-		singleCost += usageCost(d, singleResp.Usage, d.UnitCosts["propose"])
+		singleCost += f.usageCostFor(d, singleResp.Usage, d.UnitCosts["propose"], f.ProviderFor("worker"))
 		teamDomain := d
 		teamDomain.TeamMode = model.TeamSpecialists
 		start = time.Now()
@@ -673,7 +673,7 @@ func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []strin
 			continue
 		}
 		teamAnswer := teamResp.Parsed["answer"]
-		teamCost += usageCost(d, teamResp.Usage, d.UnitCosts["propose"])
+		teamCost += f.usageCostFor(d, teamResp.Usage, d.UnitCosts["propose"], f.ProviderFor("worker"))
 		ss := scoreAgainstTruth(d, singleAnswer, truth)
 		ts := scoreAgainstTruth(d, teamAnswer, truth)
 		singleScores = append(singleScores, ss)
