@@ -11,6 +11,8 @@
 - [docs/HANDOVER.md](docs/HANDOVER.md): run, test, known limits
 - [docs/RELEASING.md](docs/RELEASING.md): tag release with -ldflags
 - Providers: `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL`, `AGENT_FACTORY_MAX_TOKENS`, `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`
+- Build: `make build` (or `cd web && npm ci && npm run typecheck && npm run build`, copy to `internal/webui/dist`, then `CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory`)
+- Current docs: v0.10.0, including `extends` inheritance
 - Load a domain: `./agent-factory load-domain examples/product-grouping`
 - Serve without workers: `./agent-factory serve --no-workers` or `AGENT_FACTORY_WORKERS=0`
 - Answer a clarification: `POST /api/questions/{id}/answer` or `agent-factory answer-question <id>`

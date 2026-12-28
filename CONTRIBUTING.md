@@ -5,6 +5,9 @@ Read `AGENTS.md` first.
 ## Build and test
 
 ```bash
+make build
+make test
+make check-docs
 cd web && npm ci && npm run typecheck && npm run build
 go vet ./...
 go test -race ./...

@@ -5,10 +5,13 @@ Read `AGENTS.md` first. Diagrams live in `docs/ARCHITECTURE.md`.
 ## Commands
 
 ```bash
+make build
 cd web && npm ci && npm run typecheck && npm run build
 CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 go vet ./...
 go test -race ./...
+make test
+make check-docs
 ./agent-factory quickstart
 ./agent-factory load-domain examples/product-grouping
 ./agent-factory serve --addr 127.0.0.1:8765

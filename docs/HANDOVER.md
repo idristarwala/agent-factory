@@ -2,18 +2,21 @@
 
 ## State
 
-The Python implementation has been replaced by the Go core, declarative domains, MCP bridge, and embedded TypeScript UI. `main` includes v0.2.0: per-role model routing, CLI and HTTP `load-domain`, inline observe evidence, the full lesson-lifecycle HTTP endpoints, `max_tokens` and reasoning config, and an embedded quickstart.
+The Python implementation has been replaced by the Go core, declarative domains, MCP bridge, and embedded TypeScript UI. `main` includes v0.10.0: composable domain-pack `extends`, plus the earlier image-evidence, lineage, add-on, practice-mode, and review-governance work.
 
 Architecture diagrams, request flows, the storage ER model, and state machines are in [ARCHITECTURE.md](ARCHITECTURE.md). Builder rationale is in [DESIGN.md](../DESIGN.md).
 
 ## Run everything
 
 ```bash
+make build
 cd web && npm ci && npm run typecheck && npm run build
 mkdir -p internal/webui/dist && cp -a web/dist/. internal/webui/dist/
 CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 go vet ./...
 go test -race ./...
+make test
+make check-docs
 ./agent-factory version
 ./agent-factory quickstart
 ./agent-factory load-domain examples/product-grouping

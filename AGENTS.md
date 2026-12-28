@@ -34,6 +34,9 @@ Need Go 1.22+ and Node 22+. PostgreSQL is optional. Set `DATABASE_URL` for Postg
 ## Exact commands
 
 ```bash
+make build
+make test
+make check-docs
 cd web && npm ci && npm run typecheck && npm run build
 CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 gofmt -l .
@@ -78,6 +81,8 @@ The documented web command used by CI and the drift check is:
 ```bash
 npm ci && npm run typecheck && npm run build
 ```
+
+`make build` runs that web build, copies `web/dist` into `internal/webui/dist`, and compiles `./cmd/agent-factory`. `make test` runs `go test -race ./...`. `make check-docs` runs `python3 scripts/check_agent_docs.py`.
 
 ## HTTP surface agents should know
 

@@ -9,6 +9,13 @@ description: Orient on Agent Factory and get a first keyless result.
 2. Build and run the keyless quickstart:
 
 ```bash
+make build
+./agent-factory quickstart
+```
+
+The same build without Make:
+
+```bash
 cd web && npm ci && npm run typecheck && npm run build
 cd ../ && mkdir -p internal/webui/dist && cp -a web/dist/. internal/webui/dist/
 CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory

@@ -2,7 +2,9 @@
 
 Agent Factory learns from corrections given in plain language, while people keep control of real changes.
 
-One static `agent-factory` binary serves the CLI, the HTTP API, a bounded worker pool, and an embedded operator UI. SQLite is the keyless local store. PostgreSQL is the multi-node store. Domains are folders of YAML, JSON Schema, and `SKILL.md`. Models propose. Ordinary code checks. People decide.
+One static `agent-factory` binary serves the CLI, the HTTP API, a bounded worker pool, and an embedded operator UI. SQLite is the keyless local store. PostgreSQL is the multi-node store. Domains are folders of YAML, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. Models propose. Ordinary code checks. People decide.
+
+Current tree: **v0.10.0** features, including composable domain-pack inheritance.
 
 ## Architecture
 
@@ -28,6 +30,13 @@ Deep diagrams for request flow, learning, storage, and state machines live in [d
 No account, API key, or database server is required. The standalone binary embeds the starter domain, so `quickstart` runs from any working directory. Set `AGENT_FACTORY_EXAMPLES` to load a different examples folder.
 
 ```bash
+make build
+./agent-factory quickstart
+```
+
+`make build` installs and builds `web/`, copies the UI into `internal/webui/dist`, then compiles the Go binary. The same steps without Make:
+
+```bash
 cd web && npm ci && npm run typecheck && npm run build
 cd ..
 mkdir -p internal/webui/dist && cp -a web/dist/. internal/webui/dist/
@@ -35,7 +44,7 @@ CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 ./agent-factory quickstart
 ```
 
-The demo loads `examples/product-grouping`, proposes a grouping, records a correction, replays held-out cases to assess the lesson, activates it, and shows a later case answered as `split`. Confirm `later_answer` is `split` and `within_fifteen_minutes` is true. Offline runs are labelled `scripted_demo`.
+The demo loads `examples/product-grouping`, proposes a grouping, records a correction, replays held-out cases to assess the lesson, activates it, and shows a later case answered as `split`. Confirm `later_answer` is `split` and `within_fifteen_minutes` is true. Offline quickstart JSON sets `mode` to `scripted_demo`. A configured live provider sets `mode` to `live`.
 
 Load a domain and open the UI:
 
@@ -53,6 +62,23 @@ Connect an approved-change target before Execute:
 ```
 
 `quickstart --serve` runs the demo, then serves the UI against `.agent-factory/quickstart.db`.
+
+## Trust and failure boundaries
+
+These are the guards the current binary actually enforces.
+
+| Boundary | What the code does |
+| --- | --- |
+| Bind address | `serve` and `quickstart --serve` default to `127.0.0.1:8765`. Any other bind, including `0.0.0.0`, requires an explicit `--addr`. |
+| Auth | Callers send `Authorization: Bearer <token>` or the `agent_factory_session` cookie from `POST /api/auth/login`. Tokens and session cookies are stored as SHA-256 hashes. Sessions last 12 hours. Unauthenticated `/api` data routes return `401`. Public paths are `/healthz`, `/api/auth/login`, and webhook ingest. A claimed `actor_id` is ignored. |
+| Session cookie | `HttpOnly`, `SameSite=Strict`, `Path=/`. `Secure` is set when the request is TLS or `X-Forwarded-Proto: https`. |
+| CSRF / Origin | State-changing `/api` requests with a disallowed `Origin`, or with `Sec-Fetch-Site: cross-site` unless that Origin is listed in `AGENT_FACTORY_ALLOWED_ORIGINS`, return `403`. An empty `Origin` is allowed so non-browser clients can call the API. Webhook ingest skips session auth and this Origin check; it relies on HMAC. |
+| Roles | Ranked person authorities are `owner` and `policy` (rank 3), `expert` (2), and `clerk` (1). Domain maps grant actions such as `decide`, `act`, and `policy`. Loading or defining a domain over HTTP needs `owner` once an owner exists. Force-activating a lesson needs `owner` or `policy` plus a non-empty `override_reason`. Authorizing an outside action needs domain `act` or `decide`, or a standing `act` permission. `/api/execute` consumes that stored single-use authorization and does not re-check the caller’s role. Undo needs `act` or `decide`. Add-on install, review, pin, and remove need `owner` or `policy`; a domain-scoped pin also accepts the domain `policy` action. Mode, decision memory, triggers, evaluate, and specialist baseline/promote/disable need `owner` or `policy`. Overriding a failed specialist baseline gate needs `owner`. |
+| Webhooks | `POST /api/domains/{id}/triggers/webhook/{trigger_id}` verifies HMAC-SHA256 from `X-AgentFactory-Signature` or `X-Hub-Signature-256`. Optional `X-AgentFactory-Timestamp` (unix seconds or RFC3339) is checked against `replay_window_sec` (default 300). The window is enforced only when the timestamp header is present. `Idempotency-Key`, or body `idempotency_key`, returns the existing trigger run on repeat. |
+| Image evidence | Attachments must be `https://` or `data:image/(png\|jpeg\|webp\|gif);base64,...`. `file://`, `javascript:`, SVG, credentials in the URL, private/local hosts, and oversized data URLs are refused. |
+| Outside-action HTTP targets | Operator-configured URLs must use `http` or `https` and include a host. Private and loopback hosts are allowed so local `--http-target` URLs work. The HTTP API cannot register action targets. Optional target `Authorization: Bearer` and extra headers come from operator config. Outbound calls are not HMAC-signed. Targets are process-global by name. Default send timeout is 15s. A missing target at execute refuses without consuming the approval. Practice mode never calls the target. Undo runs only for a confirmed, non-shadow delivery whose target implements undo; a second undo returns `409`. |
+| MCP | Propose and turn loops may call only tools marked read-only by the operator. A locally loaded domain can mark tools in `read_only_tools`. An HTTP-loaded domain marks a tool read-only only when it is listed in `AGENT_FACTORY_READ_ONLY_TOOLS`. Unmarked tools are blocked during proposal. HTTP domain load refuses a stdio `command` unless it is listed in `AGENT_FACTORY_MCP_COMMAND_ALLOWLIST`. Local operator load may start stdio servers; those processes inherit the process environment. Default tool timeout is 15s (`tool_timeout_seconds` or `AGENT_FACTORY_TOOL_TIMEOUT`). MCP HTTP clients have no private-host or egress allowlist. Add-on tools must be HTTP and read-only; add-on stdio is refused. |
+| Provider labeling | With no provider configured, the offline provider is used. Offline `quickstart` JSON includes `"mode":"scripted_demo"`. A live provider sets `"mode":"live"`. `GET /api/status` reports the raw provider name, such as `offline`. |
 
 ## Live models and per-role routing
 
@@ -97,7 +123,20 @@ Default: SQLite file `.agent-factory/factory.db`. Override with `AGENT_FACTORY_D
 
 Production: `DATABASE_URL=postgres://...`
 
-PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a write lock.
+| Concern | SQLite | PostgreSQL |
+| --- | --- | --- |
+| Isolation | WAL, `MaxOpenConns(1)`, process mutex around `Store.Tx`, `_txlock=immediate`, busy retry up to 12 times | `SERIALIZABLE` transactions, serialization retry up to 8 times, `MaxOpenConns(16)` |
+| Work claim | `LIMIT 1` under the SQLite write lock | `FOR UPDATE SKIP LOCKED LIMIT 1` |
+| Lease | Default 30s (`AGENT_FACTORY_LEASE_SECONDS`). Heartbeat every lease/3, default 10s (`AGENT_FACTORY_HEARTBEAT`). Expired leases return to `ready`. | Same lease and heartbeat settings |
+| Schema | Idempotent `CREATE TABLE/INDEX IF NOT EXISTS`, stamps `schema_version` `7`, records migrations 4–7 | Same statements with dialect SQL (`BIGSERIAL`, `jsonb`) |
+
+Workers renew the lease while a job runs. Recovery never resends an outside action whose outcome is unknown.
+
+### Partial-failure semantics
+
+**Proposal sets** (`POST /api/proposal-sets/{id}/decide`) settle as one unit. `accept` or `reject` prepares every member first. A pin conflict, failed exact check, or other member refusal holds the whole set and writes no member decisions. The settle itself runs in one store transaction; if that transaction fails, the set is held and no member decision remains. `hold` records the hold without deciding members. One verdict applies to the whole set.
+
+**Bulk decide** (`POST /api/approvals/bulk-decide`) is gated, then applied per proposal. A missing preview, hash mismatch, stale `expected_version`, or incomplete item list refuses the request and applies nothing. After those gates pass, each item is decided on its own. Earlier successes stay applied if a later item fails; the response lists `ok` or `error` per proposal. The preview is then marked used.
 
 ## CLI
 
@@ -124,42 +163,94 @@ agent-factory --help
 
 ## HTTP API
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/healthz` | Liveness |
-| POST | `/api/auth/login` | Exchange an API token for an `HttpOnly` `SameSite=Strict` session cookie |
-| GET | `/api/auth/me` | Authenticated principal and role |
-| POST | `/api/auth/logout` | End the session |
-| GET | `/api/status` `/api/metrics` | Case counts, provider name, and token usage totals. Requires authentication |
-| GET | `/api/cases` `/api/proposals` `/api/lessons` `/api/actions` `/api/conflicts` | Lists |
-| GET | `/api/cases/{id}` | One case, including conversation messages and tool-call traces |
-| GET | `/api/explain/{id}` | Record-backed explanation |
-| POST | `/api/define` | Define a domain from JSON |
-| POST | `/api/domains/load` | Load a folder path or inline domain definition |
-| GET | `/api/domains` `/api/domains/{id}` | Loaded domains, including `extends` provenance when present |
-| POST | `/api/admit` `/api/cases` | Open a case; optional inline `evidence`/`observations`, `images`, `input`, `metadata`, and `auto_advance` |
-| GET | `/api/cases/{id}/lineage` | End-to-end case lineage across linked domains |
-| POST | `/api/cases/{id}/turns` | Append a user message and run the MCP tool loop |
-| POST | `/api/observe` | Registered sources, or inline evidence with `present` `absent` `unknown` `failed` |
-| POST | `/api/propose` `/api/check` `/api/decide` | Answer, check, decide. Multi-field proposals accept `field_decisions`. `pin: true` keeps the human value pinned |
-| GET/POST | `/api/pins` `/api/domains/{id}/pins` | List or create human-decision pins |
-| DELETE | `/api/pins/{id}` | Release a pin |
-| GET | `/api/approvals/groups` | Group similar pending proposals |
-| POST | `/api/approvals/bulk-preview` `/api/approvals/bulk-decide` | Preview every change, then settle the group |
-| GET/POST | `/api/proposal-sets` | List or create a coherent multi-item set |
-| POST | `/api/proposal-sets/{id}/decide` | Approve, reject, or hold the set atomically |
-| POST | `/api/preview` `/api/authorize` `/api/execute` `/api/settle` | Outside-action lifecycle |
-| POST | `/api/deliveries/{id}/verify` `/undo` | Read back a delivered change or reverse it when the target supports undo |
-| POST | `/api/domains/{id}/evaluate` | Score labeled past cases and persist the run |
-| POST | `/api/domains/{id}/decision-memory` | Toggle similar-case decision memory |
-| GET/POST | `/api/domains/{id}/triggers` | List or save schedule and webhook triggers |
-| POST | `/api/domains/{id}/triggers/webhook/{trigger_id}` | Signed webhook ingestion with idempotency |
-| GET/POST | `/api/domains/{id}/pipelines` | Read or replace downstream pipeline links |
-| GET/POST | `/api/addons` `/api/addons/{name}` | Install, inspect, review, pin, or remove versioned add-ons |
-| GET/POST | `/api/domains/{id}/addons` | List or pin/unpin add-ons for one domain |
-| POST | `/api/feedback` `/api/corrections` | Record feedback; an authorized `correction` becomes the accepted answer. `domain_id` is enough when `case_id` is omitted |
-| POST | `/api/questions/{id}/answer` | Resolve an `asked` clarification and resume lesson capture |
-| POST | `/api/lessons/confirm-understanding` `/classify` `/prepare-activation` `/assess` `/preview-activation` `/activate` `/pause` `/withdraw` | Lesson lifecycle. Assess accepts `held_out_case_ids` and `include_proposed` and rejects caller-supplied scores. Preview figures come from the system assessment. Activate returns 409 unless a fresh replay assessment and judge verdict pass, or `force: true` with `override_reason` from an owner or policy actor |
+Every `/api/...` route is also available as `/api/v1/...`. The tables mark true aliases separately from related routes that use different request bodies.
+
+### Auth and sessions
+
+| Method | Path | Kind | Purpose |
+| --- | --- | --- | --- |
+| GET | `/healthz` | canonical | Liveness |
+| POST | `/api/auth/login` | canonical | Exchange an API token for an `HttpOnly` `SameSite=Strict` session cookie |
+| GET | `/api/auth/me` | canonical | Authenticated principal and role |
+| POST | `/api/auth/logout` | canonical | End the session |
+
+### Domains and add-ons
+
+| Method | Path | Kind | Purpose |
+| --- | --- | --- | --- |
+| POST | `/api/domains/load` | canonical | Load a folder path or an inline domain definition. Resolves `extends` for a folder path. Inline `extends` is refused. |
+| POST | `/api/define` | related | Define a domain from a `DefineInput` JSON body. Same owner gate and HTTP stdio refusal as load; not a path-load alias. |
+| GET | `/api/domains` `/api/domains/{id}` | canonical | Loaded domains, including `extends` and `provenance` when present |
+| POST | `/api/domains/{id}/mode` | canonical | Set `live` or `practice` (`shadow` maps to `practice`) |
+| POST | `/api/domains/{id}/evaluate` | canonical | Score labeled past cases and persist the run |
+| POST | `/api/domains/{id}/decision-memory` | canonical | Toggle similar-case decision memory |
+| GET/POST | `/api/domains/{id}/triggers` | canonical | List or save schedule and webhook triggers |
+| GET/POST | `/api/domains/{id}/pipelines` | canonical | Read or replace downstream pipeline links |
+| GET/POST | `/api/addons` `/api/addons/{name}` | canonical | Install, inspect, review, pin, or remove versioned add-ons |
+| GET/POST | `/api/domains/{id}/addons` | canonical | List or pin/unpin add-ons for one domain |
+
+### Cases and evidence
+
+| Method | Path | Kind | Purpose |
+| --- | --- | --- | --- |
+| POST | `/api/admit` | canonical | Open a case; optional inline `evidence`/`observations`, `images`, `input`, `metadata`, and `auto_advance` |
+| POST | `/api/cases` | alias | Same admit handler as `POST /api/admit` |
+| GET | `/api/cases` | canonical | List cases |
+| GET | `/api/cases/{id}` | canonical | One case, including conversation messages and tool-call traces |
+| GET | `/api/cases/{id}/lineage` | canonical | End-to-end case lineage across linked domains |
+| POST | `/api/cases/{id}/turns` | canonical | Append a user message and run the MCP tool loop |
+| POST | `/api/observe` | canonical | Registered sources, or inline evidence with `present` `absent` `unknown` `failed` |
+| GET | `/api/explain/{id}` | canonical | Record-backed explanation |
+
+### Decisions and pins
+
+| Method | Path | Kind | Purpose |
+| --- | --- | --- | --- |
+| POST | `/api/propose` `/api/check` `/api/decide` | canonical | Answer, check, decide. Multi-field proposals accept `field_decisions`. `pin: true` keeps the human value pinned |
+| GET | `/api/proposals` `/api/conflicts` | canonical | Lists |
+| GET/POST | `/api/pins` `/api/domains/{id}/pins` | canonical | List or create human-decision pins |
+| DELETE | `/api/pins/{id}` | canonical | Release a pin |
+| POST | `/api/pins/{id}/release` | alias | Release a pin |
+| GET | `/api/approvals/groups` | canonical | Group similar pending proposals |
+| POST | `/api/approvals/bulk-preview` `/api/approvals/bulk-decide` | canonical | Preview every change, then settle the group |
+| GET/POST | `/api/proposal-sets` | canonical | List or create a coherent multi-item set |
+| POST | `/api/proposal-sets/{id}/decide` | canonical | Approve, reject, or hold the set atomically |
+| POST | `/api/feedback` | canonical | Record feedback. `domain_id` is enough when `case_id` is omitted. An authorized `correction` becomes the accepted answer. |
+| POST | `/api/corrections` | related | Dedicated correction route. Requires `correction`. Defaults empty `words` to `authorized correction`. |
+
+### Outside actions and webhooks
+
+| Method | Path | Kind | Purpose |
+| --- | --- | --- | --- |
+| POST | `/api/preview` `/api/authorize` `/api/execute` `/api/settle` | canonical | Outside-action lifecycle |
+| GET | `/api/actions` | canonical | List actions |
+| GET | `/api/deliveries` | alias | Same list handler as `GET /api/actions` |
+| POST | `/api/deliveries/{id}/verify` `/undo` | canonical | Read back a delivered change or reverse it when the target supports undo |
+| POST | `/api/actions/{id}/verify` `/undo` | alias | Rewritten to the matching `/api/deliveries/{id}/...` handler |
+| POST | `/api/domains/{id}/triggers/webhook/{trigger_id}` | canonical | Signed webhook ingestion with idempotency |
+
+### Lessons and replay
+
+| Method | Path | Kind | Purpose |
+| --- | --- | --- | --- |
+| POST | `/api/lessons/confirm-understanding` | canonical | Confirm the captured lesson statement and scope |
+| POST | `/api/feedback/confirm` | alias | Same handler as `/api/lessons/confirm-understanding` |
+| POST | `/api/lessons/classify` `/prepare-activation` `/assess` `/preview-activation` `/activate` `/pause` `/withdraw` | canonical | Lesson lifecycle. Assess accepts `held_out_case_ids` and `include_proposed` and rejects caller-supplied scores. Preview figures come from the system assessment. Activate returns 409 unless a fresh replay assessment and judge verdict pass, or `force: true` with `override_reason` from an owner or policy actor |
+| POST | `/api/questions/{id}/answer` | canonical | Resolve an `asked` clarification and resume lesson capture |
+| GET | `/api/lessons` | canonical | List lessons |
+
+### Admin and health
+
+| Method | Path | Kind | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/status` | canonical | Case counts, provider name, and token usage totals. Requires authentication |
+| GET | `/api/metrics` | alias | Same payload as `GET /api/status` |
+| GET | `/api/shadow` `/api/shadow/summary` | canonical | Practice-mode shadow records and comparison summary |
+| POST | `/api/shadow/outcomes` | canonical | Record real outcomes for shadow comparison |
+| GET | `/api/specialists` | canonical | Specialist-team status |
+| POST | `/api/specialists/baseline` | canonical | Replay recorded cases against the single-agent baseline |
+| POST | `/api/specialists/gate` | alias | Same handler as `/api/specialists/baseline` |
+| POST | `/api/specialists/promote` `/disable` | canonical | Promote or disable specialist teams |
 
 Inline observe example:
 
@@ -185,7 +276,7 @@ Starter templates live in `examples/`. Each folder has `domain.yaml`, `schema.js
 | --- | --- |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System, request-flow, learning, ER, and state-machine diagrams |
 | [DESIGN.md](DESIGN.md) | Sixteen builder decisions and why they were chosen |
-| [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md) | Annotated domain files, inline evidence, MCP |
+| [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md) | Annotated domain files, `extends`, inline evidence, MCP |
 | [docs/CUSTOMIZING.md](docs/CUSTOMIZING.md) | Providers, PostgreSQL, UI, per-role routing |
 | [docs/PROPERTIES.md](docs/PROPERTIES.md) | P1–P13 property tests |
 | [docs/evaluation.md](docs/evaluation.md) | Offline evaluation harness |
@@ -197,9 +288,10 @@ Starter templates live in `examples/`. Each folder has `domain.yaml`, `schema.js
 ## Verify
 
 ```bash
+make build
+make test
+make check-docs
 make check
-python3 scripts/check_agent_docs.py
-go test -race ./...
 ```
 
 The documented web command used by CI is:
@@ -207,6 +299,8 @@ The documented web command used by CI is:
 ```bash
 npm ci && npm run typecheck && npm run build
 ```
+
+`python3 scripts/check_agent_docs.py` is the same check as `make check-docs`. `go test -race ./...` is the same suite as `make test`.
 
 ## License
 
