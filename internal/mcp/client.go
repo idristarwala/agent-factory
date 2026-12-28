@@ -43,6 +43,7 @@ type Client struct {
 	HeadersEnv     map[string]string
 	Token          string
 	TokenEnv       string
+	RestrictEnv    bool
 	OAuth          *OAuthConfig
 	OnToolsChanged func()
 	cmd            *exec.Cmd
@@ -323,7 +324,9 @@ func (c *Client) listenHTTPNotifications(ctx context.Context) {
 			return
 		}
 		if client == nil {
-			client = c.Egress.Client(c.callTimeout())
+			client = c.streamClient()
+		} else if client.Timeout > 0 {
+			client = c.streamClient()
 		}
 		resp, err := client.Do(req)
 		if err != nil {
@@ -518,6 +521,12 @@ func (c *Client) callTimeout() time.Duration {
 		return c.Timeout
 	}
 	return DefaultCallTimeout
+}
+
+func (c *Client) streamClient() *http.Client {
+	client := c.Egress.Client(c.callTimeout())
+	client.Timeout = 0
+	return client
 }
 
 func (c *Client) callStdio(ctx context.Context, req map[string]any) (any, error) {

@@ -96,6 +96,9 @@ func ParseSpec(raw map[string]any) (Spec, error) {
 		if spec.DSNEnv == "" {
 			return Spec{}, fmt.Errorf("source %s: dsn_env is required", spec.Name)
 		}
+		if !AllowedDSNEnv(spec.DSNEnv) {
+			return Spec{}, fmt.Errorf("source %s: dsn_env must use %s* (not DATABASE_URL or AGENT_FACTORY_DB)", spec.Name, SourceDSNEnvPrefix)
+		}
 		if err := ReadOnlySQL(spec.Query); err != nil {
 			return Spec{}, fmt.Errorf("source %s: %w", spec.Name, err)
 		}
