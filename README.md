@@ -35,7 +35,7 @@ CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 ./agent-factory quickstart
 ```
 
-The demo loads `examples/product-grouping`, proposes a grouping, records a correction, activates a lesson, and shows a later case answered as `split`. Confirm `later_answer` is `split` and `within_fifteen_minutes` is true.
+The demo loads `examples/product-grouping`, proposes a grouping, records a correction, replays held-out cases to assess the lesson, activates it, and shows a later case answered as `split`. Confirm `later_answer` is `split` and `within_fifteen_minutes` is true. Offline runs are labelled `scripted_demo`.
 
 Load a domain and open the UI:
 
@@ -105,7 +105,7 @@ agent-factory lessons
 agent-factory load-domain <dir>
 agent-factory answer-question <id> [--choice N] [--actor ID]
 agent-factory issue-token [--actor ID]
-agent-factory evaluate
+agent-factory evaluate [--live]
 agent-factory --help
 ```
 
@@ -130,7 +130,7 @@ agent-factory --help
 | POST | `/api/preview` `/api/authorize` `/api/execute` `/api/settle` | Outside-action lifecycle |
 | POST | `/api/feedback` | Record a correction; `domain_id` is enough when `case_id` is omitted |
 | POST | `/api/questions/{id}/answer` | Resolve an `asked` clarification and resume lesson capture |
-| POST | `/api/lessons/confirm-understanding` `/classify` `/prepare-activation` `/assess` `/preview-activation` `/activate` `/pause` `/withdraw` | Lesson lifecycle. Assess accepts `held_out_case_ids` and `include_proposed`. Activate returns 409 unless assessment and judge verdict pass, or `force: true` |
+| POST | `/api/lessons/confirm-understanding` `/classify` `/prepare-activation` `/assess` `/preview-activation` `/activate` `/pause` `/withdraw` | Lesson lifecycle. Assess accepts `held_out_case_ids` and `include_proposed` and rejects caller-supplied scores. Preview figures come from the system assessment. Activate returns 409 unless a fresh replay assessment and judge verdict pass, or `force: true` with `override_reason` from an owner or policy actor |
 
 Inline observe example:
 

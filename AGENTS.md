@@ -45,6 +45,7 @@ go test -race ./...
 ./agent-factory answer-question <id> --choice 0
 ./agent-factory issue-token --actor owner-1
 ./agent-factory evaluate
+./agent-factory evaluate --live
 ./agent-factory load-domain examples/product-grouping
 ./agent-factory --help
 python3 scripts/check_agent_docs.py
@@ -73,7 +74,7 @@ npm ci && npm run typecheck && npm run build
 - `GET /api/cases/{id}` returns the case record, including conversation `messages`, `turns`, and `tool_traces` when a tool loop has run.
 - `POST /api/cases/{id}/turns` accepts `{"message":"..."}` or `{"content":"..."}`, appends the user turn, runs the MCP tool loop with active lessons and policies, and returns the assistant reply, tool calls, cumulative token usage, and case status.
 - `POST /api/observe` accepts registered source names or inline evidence. Status is `present`, `absent`, `unknown`, or `failed`.
-- Lesson lifecycle: `/api/lessons/confirm-understanding`, `/classify`, `/prepare-activation`, `/assess`, `/preview-activation`, `/activate`, `/pause`, `/withdraw`. `POST /api/lessons/assess` accepts optional `held_out_case_ids` and `include_proposed`. Held-out assessment that evaluates enough cases with 0 regressions returns `passed_no_regressions`. Activation returns HTTP 409 when assessment is `inconclusive`/`failed` or the judge verdict is `reject`/`needs_revision`/`undetermined`, unless `force: true`.
+- Lesson lifecycle: `/api/lessons/confirm-understanding`, `/classify`, `/prepare-activation`, `/assess`, `/preview-activation`, `/activate`, `/pause`, `/withdraw`. `POST /api/lessons/assess` accepts optional `held_out_case_ids` and `include_proposed`. Assess and preview-activation reject caller-supplied scores or figures; the system replays held-out cases with and without the candidate lesson and scores both runs against human-confirmed answers, excluding the origin case. Activation requires a fresh replay assessment whose lesson and domain fingerprints still match. Held-out assessment that evaluates enough cases with 0 regressions returns `passed_no_regressions`. Activation returns HTTP 409 when assessment is missing, stale, `inconclusive`/`failed`, or the judge verdict is `reject`/`needs_revision`/`undetermined`, unless `force: true` with a non-empty `override_reason` from an owner or policy actor. Every activation records `activated_by` from the authenticated actor.
 - `POST /api/questions/{id}/answer` resolves an `asked` clarification and resumes lesson capture.
 - `POST /api/feedback` accepts `domain_id` when `case_id` is omitted.
 - Outside actions: `/api/preview`, `/api/authorize`, `/api/execute`, `/api/settle`.

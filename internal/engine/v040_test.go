@@ -139,8 +139,8 @@ func TestNonRegressionAssessmentActivatesWithoutForce(t *testing.T) {
 	if result["verdict"] != "passed_no_regressions" || result["non_regression"] != true {
 		t.Fatalf("assess=%#v held=%v", result, held)
 	}
-	_, _ = f.PreviewActivation(lesson.ID, map[string]any{}, map[string][]any{}, map[string][]float64{held[0]: {1, 1, 1, 1, 1}}, map[string][]float64{held[0]: {1, 1, 1, 1, 1}}, map[string][]float64{held[0]: {1, 1, 1, 1, 1}}, map[string][]float64{held[0]: {1, 1, 1, 1, 1}})
-	if _, err := f.ActivateLesson(lesson.ID, owner().ID, nil); err != nil {
+	consent := assessAndPreview(t, f, lesson.ID)
+	if _, err := f.ActivateLesson(lesson.ID, owner().ID, consent); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -163,7 +163,7 @@ func TestRegressionAndColdStartStillBlockActivation(t *testing.T) {
 	if result["verdict"] != "failed" {
 		t.Fatalf("expected failed regression, got %#v", result)
 	}
-	_, _ = f.PreviewActivation(lesson.ID, map[string]any{}, map[string][]any{}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}})
+	_, _ = f.PreviewActivation(lesson.ID, nil, nil, nil, nil, nil, nil)
 	if _, err := f.ActivateLesson(lesson.ID, owner().ID, nil); err == nil || !errs.IsConflict(err) {
 		t.Fatalf("regression should conflict, got %v", err)
 	}
@@ -179,7 +179,7 @@ func TestRegressionAndColdStartStillBlockActivation(t *testing.T) {
 	if empty["verdict"] != "inconclusive" {
 		t.Fatalf("cold start=%#v", empty)
 	}
-	_, _ = f.PreviewActivation(cold.ID, map[string]any{}, map[string][]any{}, map[string][]float64{"z": {1}}, map[string][]float64{"z": {1}}, map[string][]float64{"z": {1}}, map[string][]float64{"z": {1}})
+	_, _ = f.PreviewActivation(cold.ID, nil, nil, nil, nil, nil, nil)
 	if _, err := f.ActivateLesson(cold.ID, owner().ID, nil); err == nil || !errs.IsConflict(err) {
 		t.Fatalf("cold start should conflict, got %v", err)
 	}

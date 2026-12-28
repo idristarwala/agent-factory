@@ -166,6 +166,49 @@ func asMap(v any) map[string]any {
 	return map[string]any{}
 }
 
+func anySlice(v any) []any {
+	switch t := v.(type) {
+	case []any:
+		return append([]any{}, t...)
+	case []string:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = item
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func floatMap(v any) map[string][]float64 {
+	out := map[string][]float64{}
+	switch t := v.(type) {
+	case map[string][]float64:
+		return t
+	case map[string]any:
+		for id, raw := range t {
+			out[id] = floatSlice(raw)
+		}
+	}
+	return out
+}
+
+func floatSlice(v any) []float64 {
+	switch t := v.(type) {
+	case []float64:
+		return append([]float64{}, t...)
+	case []any:
+		out := make([]float64, 0, len(t))
+		for _, item := range t {
+			out = append(out, asFloat(item))
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
 func first(v, fallback string) string {
 	if v == "" || v == "<nil>" {
 		return fallback

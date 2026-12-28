@@ -39,6 +39,41 @@ func TestExperimentAndPlanted(t *testing.T) {
 	if over["last_outcome"] != "declined" {
 		t.Fatalf("overreaching %#v", over)
 	}
+	if useful["assessment_source"] != "replay" {
+		t.Fatalf("useful planted lesson skipped real assessment: %#v", useful)
+	}
+	if harmful["assessment_source"] != "replay" {
+		t.Fatalf("harmful planted lesson skipped real assessment: %#v", harmful)
+	}
+}
+
+func TestPlantedLessonsUseRealAssessment(t *testing.T) {
+	planted, err := eval.RunPlanted(1, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"useful", "harmful", "useless"} {
+		row := planted[kind].(map[string]any)
+		if row["assessment_source"] != "replay" {
+			t.Fatalf("%s assessment_source=%v row=%#v", kind, row["assessment_source"], row)
+		}
+		if row["hardcoded_scores"] == true {
+			t.Fatalf("%s used hardcoded scores: %#v", kind, row)
+		}
+	}
+}
+
+func TestLiveEvalModeComparesSinglePromptBaseline(t *testing.T) {
+	report, err := eval.RunLiveComparison(7, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report["mode"] != "live" && report["mode"] != "offline_unavailable" && report["mode"] != "scripted" {
+		t.Fatalf("live eval mode=%v report=%#v", report["mode"], report)
+	}
+	if report["baseline"] == nil || report["agent_factory"] == nil {
+		t.Fatalf("live eval missing comparison: %#v", report)
+	}
 }
 
 func TestPairedHarmKnownValues(t *testing.T) {

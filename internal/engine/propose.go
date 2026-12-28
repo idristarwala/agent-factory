@@ -9,6 +9,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
@@ -193,6 +194,21 @@ func applyOfflineRules(rules []map[string]any, facts []model.Evidence, lessons [
 			if fact.Status != model.EvidencePresent || isEmpty(fact.Value) {
 				return answer, []any{"offline rule: empty " + field}
 			}
+		}
+	}
+	if inferred, ok := learning.InferredAnswer(lessonText); ok && contains(allowed, inferred) {
+		if inferred == "grouped" || strings.Contains(lessonText, "never split") || strings.Contains(lessonText, "same group") || strings.Contains(lessonText, "one group") {
+			return inferred, []any{"offline rule: lesson statement"}
+		}
+	}
+	for _, rule := range rules {
+		when, _ := rule["when"].(string)
+		answer, _ := rule["answer"].(string)
+		field, _ := rule["field"].(string)
+		fact := byName[field]
+		switch when {
+		case "missing", "empty":
+			continue
 		case "contains":
 			needle, _ := rule["value"].(string)
 			if fact.Status == model.EvidencePresent && strings.Contains(strings.ToLower(fmt.Sprint(fact.Value)), strings.ToLower(needle)) {
@@ -427,6 +443,9 @@ func (f *Factory) Decide(proposalID, actorID, verdict, comment, standingID strin
 	dec := model.Decision{
 		ID: ids.New("dec"), ProposalID: prop.ID, CaseID: c.ID, ActorID: actorID, ActorKind: actorKind,
 		StandingPermissionID: standingID, Verdict: verdict, Comment: comment, DecidedAt: f.Clock.NowISO(),
+	}
+	if verdict == "accept" {
+		dec.ConfirmedAnswer = prop.Answer
 	}
 	err = f.Store.Tx(func(tx *sql.Tx) error {
 		if err := f.Store.RecordDecision(tx, prop.ID, dec.ID); err != nil {

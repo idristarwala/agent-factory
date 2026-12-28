@@ -272,7 +272,7 @@ func TestRoleProvidersAreDispatched(t *testing.T) {
 	}
 	lesson, _ := f.CaptureLesson(d.ID, "Keep incomplete parcels incomplete", "owner", "", map[string]any{"kind": "all"}, model.LessonJudgment)
 	_, _ = f.PrepareActivation(lesson.ID, owner().ID, model.LessonJudgment)
-	result, err := f.AssessLesson(lesson.ID, map[string][]float64{"other-1": {0, 0, 0, 0, 0}}, map[string][]float64{"other-1": {1, 1, 1, 1, 1}}, nil, nil)
+	result, err := f.AssessLesson(lesson.ID, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

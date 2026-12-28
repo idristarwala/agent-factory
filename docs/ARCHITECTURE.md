@@ -21,7 +21,7 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 | Workers | `internal/worker` | Four goroutines by default; claim, advance, complete or fail |
 | HTTP | `internal/api` | JSON API plus SPA fallback |
 | UI | `web/` copied into `internal/webui/dist` | `go:embed` of the built operator UI |
-| Eval | `internal/eval` | Synthetic baselines A–F and the planted-lesson gate |
+| Eval | `internal/eval` | Synthetic baselines A–F, the planted-lesson gate, and optional live comparison |
 | Quickstart | `internal/quickstart`, `examples/` | Keyless demo; starter domains embedded for any working directory |
 
 `engine.Open` binds the selected provider, then `providers.BindRoles` so `worker`, `steward`, and `judge` can each use a distinct model. `Factory.Recover` runs at open: actions left in `sent` become `unknown`, and expired work leases return to `ready`.
@@ -250,8 +250,10 @@ sequenceDiagram
     Engine->>Store: under_assessment
   end
 
-  Person->>Engine: assess baseline and candidate repeats
+  Person->>Engine: assess held-out cases
+  Engine->>Engine: replay each case with and without the lesson
   Engine->>Engine: exclude origin case family and final cases
+  Engine->>Engine: score both runs against human-confirmed answers
   Engine->>Engine: paired AssessPairs at least 5 repeats
   Engine->>Judge: purpose assess
   Judge-->>Engine: notes
@@ -272,7 +274,7 @@ sequenceDiagram
   Engine->>Store: gap with suspected missing piece
 ```
 
-`PrepareActivation` is a convenience: from `captured` it confirms the current statement and scope, then classifies. Judgment lessons need paired runs, at least five repeats, gain beyond chance, and harm within `h_max`. Held-out assessment that evaluates enough cases outside the origin and finds 0 regressions returns `passed_no_regressions` when the judge does not reject the lesson. Policy lessons need changed settled decisions accepted by a person. Activation refuses without an activation preview, when harm exceeds `h_max`, when evidence belongs to an older configuration, or when the lesson conflicts with an active lesson. Field, `field_equals`, and `condition` scopes match top-level case input and metadata, observation keys, dotted JSON paths, and nested JSON keys.
+`PrepareActivation` is a convenience: from `captured` it confirms the current statement and scope, then classifies. Assessment replays held-out cases through the configured worker with and without the candidate lesson, compares both answers with human-confirmed ground truth, and ignores caller-supplied scores. Judgment lessons need paired runs, at least five repeats, gain beyond chance, and harm within `h_max`. Held-out assessment that evaluates enough cases outside the origin and finds 0 regressions returns `passed_no_regressions` when the judge does not reject the lesson. Policy lessons need changed settled decisions accepted by a person. Activation refuses without a fresh replay assessment, without an activation preview computed from that assessment, when harm exceeds `h_max`, when lesson or domain fingerprints are stale, or when the lesson conflicts with an active lesson. Plain-language opposites such as "always split" and "never split" conflict even without attached answer pairs. Every activation records `activated_by`. Override activation needs `force: true`, a non-empty `override_reason`, and owner or policy authority. Field, `field_equals`, and `condition` scopes match top-level case input and metadata, observation keys, dotted JSON paths, and nested JSON keys.
 
 Conflict settlement order is higher authority, then more specific scope, then ask the people involved. Diagnose refuses a single failure. A gap names example cases and a suspected missing piece.
 
@@ -436,7 +438,7 @@ These stay atomic on SQLite and PostgreSQL:
 
 ### Lesson lifecycle
 
-The transition table in `internal/learning/learning.go` is the source of truth. `CaptureLesson` starts at `captured`. `ConfirmUnderstanding` moves `captured` to `understood`. `ClassifyLesson` moves `understood` to `under_assessment`. `ActivateLesson` requires `under_assessment`, a passing assessment, and a passing judge verdict unless `force` is set, then sets `active`. `StartTrial` and `HoldLesson` leave `under_assessment`. `PauseLesson` moves `active` to `paused`. `WithdrawLesson` sets `closed` from the current lesson and writes a new configuration. There is no `draft` or `withdrawn` state.
+The transition table in `internal/learning/learning.go` is the source of truth. `CaptureLesson` starts at `captured`. `ConfirmUnderstanding` moves `captured` to `understood`. `ClassifyLesson` moves `understood` to `under_assessment`. `ActivateLesson` requires `under_assessment`, a fresh replay assessment, and a passing judge verdict unless `force` is set with an override reason, then sets `active`. `StartTrial` and `HoldLesson` leave `under_assessment`. `PauseLesson` moves `active` to `paused`. `WithdrawLesson` sets `closed` from the current lesson and writes a new configuration. There is no `draft` or `withdrawn` state.
 
 ```mermaid
 stateDiagram-v2
@@ -603,7 +605,7 @@ agent-factory status
 agent-factory explain <id>
 agent-factory lessons
 agent-factory load-domain <dir>
-agent-factory evaluate
+agent-factory evaluate [--live]
 ```
 
 Default listen address is `127.0.0.1:8765`. Default SQLite path is `.agent-factory/factory.db`, overridden by `AGENT_FACTORY_DB` or `DATABASE_URL`.

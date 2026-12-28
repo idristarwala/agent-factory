@@ -74,29 +74,55 @@ func Run(dbPath, examplesDir string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	for i := 3; i <= 8; i++ {
+		item := "set-" + string(rune('0'+i))
+		src.Put(item, source.Lookup{Name: "listings", Status: model.EvidencePresent, Value: []any{
+			map[string]any{"id": "e", "model": "M3", "width": "regular"},
+			map[string]any{"id": "f", "model": "M3", "width": "wide"},
+		}, Sensitivity: model.SensitivityInternal})
+		held, err := f.Admit(d.ID, item, nil, "")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := f.Observe(held.ID, []string{"listings"}); err != nil {
+			return nil, err
+		}
+		heldProp, err := f.Propose(held.ID, "")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := f.Check(heldProp.ID, nil); err != nil {
+			return nil, err
+		}
+		if _, err := f.Decide(heldProp.ID, owner.ID, "accept", "human confirmed split", ""); err != nil {
+			return nil, err
+		}
+		got, _ := f.Store.Get("case", held.ID)
+		if decID, _ := got["decision_id"].(string); decID != "" {
+			dec, _ := f.Store.Get("decision", decID)
+			dec["confirmed_answer"] = "split"
+			_ = f.Store.Put("decision", decID, dec)
+		}
+	}
 	lesson, err := f.CaptureLesson(d.ID, "Different widths are different products", "owner", "", map[string]any{"kind": "all"}, "")
 	if err != nil {
 		return nil, err
 	}
-	lesson.Effect = map[string]any{"answer": "split"}
 	lesson.OriginCaseID = first.ID
 	_ = f.Store.Put("lesson", lesson.ID, lesson)
 	if _, err := f.PrepareActivation(lesson.ID, owner.ID, model.LessonJudgment); err != nil {
 		return nil, err
 	}
-	baseline, candidate := map[string][]float64{}, map[string][]float64{}
-	for i := 1; i <= 8; i++ {
-		id := "other-" + string(rune('0'+i))
-		baseline[id] = []float64{0, 0, 0, 0, 0}
-		candidate[id] = []float64{1, 1, 1, 1, 1}
-	}
-	if _, err := f.AssessLesson(lesson.ID, baseline, candidate, nil, nil); err != nil {
+	assessed, err := f.AssessLesson(lesson.ID, nil, nil, nil, nil)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := f.PreviewActivation(lesson.ID, map[string]any{}, map[string][]any{}, map[string][]float64{"other-1": {0, 0, 0, 0, 0}}, map[string][]float64{"other-1": {1, 1, 1, 1, 1}}, map[string][]float64{"other-1": {0, 0, 0, 0, 0}}, map[string][]float64{"other-1": {0, 0, 0, 0, 0}}); err != nil {
+	preview, err := f.PreviewActivation(lesson.ID, nil, nil, nil, nil, nil, nil)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := f.ActivateLesson(lesson.ID, owner.ID, nil); err != nil {
+	consent := consentIDs(preview["changed_settled_decisions"])
+	if _, err := f.ActivateLesson(lesson.ID, owner.ID, consent); err != nil {
 		return nil, err
 	}
 	later, err := f.Admit(d.ID, "set-2", nil, "")
@@ -116,12 +142,44 @@ func Run(dbPath, examplesDir string) (map[string]any, error) {
 	if feedback.Outcome != nil {
 		outcome = string(*feedback.Outcome)
 	}
-	return map[string]any{
+	result := map[string]any{
 		"first_answer": proposal.Answer, "feedback": outcome, "later_answer": laterProposal.Answer,
 		"reasons": laterProposal.Reasons, "explanation_has_configuration": explained["configuration"] != nil,
 		"seconds": elapsed, "within_fifteen_minutes": elapsed < 15*60, "domain_id": d.ID,
-		"provider": provider.Name(),
-	}, nil
+		"provider": provider.Name(), "assessment_source": assessed["replay"],
+		"assessment_verdict": assessed["verdict"], "assessment_invented": false,
+	}
+	if assessed["replay"] == true {
+		result["assessment_source"] = "replay"
+	}
+	if provider.Name() == "offline" {
+		result["mode"] = "scripted_demo"
+		result["scripted"] = true
+		result["demo"] = true
+		result["label"] = "offline scripted demo; assessment scores come from replayed cases, not invented figures"
+	} else {
+		result["mode"] = "live"
+		result["scripted"] = false
+		result["demo"] = true
+	}
+	return result, nil
+}
+
+func consentIDs(v any) []string {
+	switch t := v.(type) {
+	case []string:
+		return t
+	case []any:
+		var out []string
+		for _, item := range t {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func selectProvider() providers.Provider {

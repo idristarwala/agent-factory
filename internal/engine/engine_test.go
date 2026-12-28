@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -53,6 +54,33 @@ func define(t *testing.T, f *engine.Factory) model.Domain {
 		t.Fatal(err)
 	}
 	return d
+}
+
+func assessAndPreview(t *testing.T, f *engine.Factory, lessonID string) []string {
+	t.Helper()
+	if _, err := f.AssessLesson(lessonID, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := f.PreviewActivation(lessonID, nil, nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return consentFromPreview(preview)
+}
+
+func consentFromPreview(preview map[string]any) []string {
+	switch t := preview["changed_settled_decisions"].(type) {
+	case []string:
+		return t
+	case []any:
+		var out []string
+		for _, item := range t {
+			out = append(out, fmt.Sprint(item))
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func attach(f *engine.Factory, domainID string) {
