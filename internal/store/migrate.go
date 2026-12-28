@@ -43,6 +43,27 @@ func allMigrations() []migration {
 }
 
 func (s *Store) execAll(stmts []string) error {
+	if len(stmts) == 0 {
+		return nil
+	}
+	if s.dialect == SQLite {
+		return s.retryBusy(func() error {
+			tx, err := s.db.Begin()
+			if err != nil {
+				return err
+			}
+			for _, stmt := range stmts {
+				if _, err := tx.Exec(stmt); err != nil {
+					_ = tx.Rollback()
+					return fmt.Errorf("migrate: %w\n%s", err, stmt)
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				return err
+			}
+			return nil
+		})
+	}
 	for _, stmt := range stmts {
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(stmt)
@@ -76,22 +97,24 @@ func (s *Store) applySchemaV13() error {
 }
 
 func (s *Store) applySchemaV14() error {
-	if err := s.execAll(schemaV14SQL()); err != nil {
-		return err
-	}
+	stmts := append([]string{}, schemaV14SQL()...)
 	for _, table := range tenantTables() {
-		if err := s.addColumn(table, "tenant_id", "TEXT"); err != nil {
+		has, err := s.hasColumn(table, "tenant_id")
+		if err != nil {
 			return err
 		}
+		if !has {
+			stmts = append(stmts, `ALTER TABLE `+table+` ADD COLUMN tenant_id TEXT`)
+		}
 	}
-	indexes := []string{
+	stmts = append(stmts,
 		`CREATE INDEX IF NOT EXISTS idx_scheduler_leases_expires ON scheduler_leases (expires_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_open_members_tenant ON open_members (tenant_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_case_board_tenant ON case_board_messages (tenant_id, case_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_api_tokens_tenant ON api_tokens (tenant_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_credentials_tenant ON credentials (tenant_id)`,
-	}
-	return s.execAll(indexes)
+	)
+	return s.execAll(stmts)
 }
 
 // Migrate applies every pending version under an advisory lock.

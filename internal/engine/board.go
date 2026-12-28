@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
@@ -229,23 +230,26 @@ func (f *Factory) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, 
 			}
 		}()
 	}
+	var once sync.Once
 	cancel := func() {
-		close(stop)
-		f.boardMu.Lock()
-		defer f.boardMu.Unlock()
-		subs := f.boardSubs[caseID]
-		kept := subs[:0]
-		for _, item := range subs {
-			if item != ch {
-				kept = append(kept, item)
+		once.Do(func() {
+			close(stop)
+			f.boardMu.Lock()
+			defer f.boardMu.Unlock()
+			subs := f.boardSubs[caseID]
+			kept := subs[:0]
+			for _, item := range subs {
+				if item != ch {
+					kept = append(kept, item)
+				}
 			}
-		}
-		if len(kept) == 0 {
-			delete(f.boardSubs, caseID)
-		} else {
-			f.boardSubs[caseID] = kept
-		}
-		close(ch)
+			if len(kept) == 0 {
+				delete(f.boardSubs, caseID)
+			} else {
+				f.boardSubs[caseID] = kept
+			}
+			close(ch)
+		})
 	}
 	return ch, cancel
 }
