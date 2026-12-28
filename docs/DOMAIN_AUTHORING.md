@@ -79,6 +79,13 @@ cannot_answer_score: 0.0
 person_must_decide_score: 1.0
 sources:
   - name: listings                   # Observe looks these names up when facts are omitted
+  # Optional connectors (v0.12.0 Wave A):
+  # - name: catalog_price
+  #   kind: http                     # or graphql, sql, mcp
+  #   url: https://catalog.example/items/{{input.sku}}
+  #   jsonpath: $.price
+  #   ttl_seconds: 60
+  #   headers: { Authorization: "Bearer ${CATALOG_TOKEN}" }
 checks:
   - name: format
   - name: allowed
@@ -311,7 +318,7 @@ checks:
       op: required
 ```
 
-Supported `op` values: `required`, `nonempty`, `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `between`, `pattern`/`regex`, `in`/`enum`. Fields resolve from proposed values, then case `input`, then present evidence. A failed `retry` check re-runs the worker with the failure reasons, up to `max_retries`. A failed `block` check leaves the proposal for a person. Check results and failure reasons are stored on the proposal.
+Supported `op` values: `required`, `nonempty`, `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `between`, `pattern`/`regex`, `in`/`enum`, `within`/`approx`, `before`/`after`/`date_within`. Checks may also compose with `all`, `any`, and `not`, and may quantify collections with `every`, `some`, `count`, and `distinct`. Unqualified fields still resolve from proposed values, then case `input`, then present evidence. Strict namespaces `proposal.*`, `input.*`, and `evidence.*` read only that namespace. A failed `retry` check re-runs the worker with the failure reasons, up to `max_retries`. A failed `block` check leaves the proposal for a person. Check results and failure reasons are stored on the proposal.
 
 ## Observe: registered sources and inline evidence
 
@@ -323,7 +330,7 @@ Registered sources:
 {"case_id": "case_...", "facts": ["listings"]}
 ```
 
-If `facts` is empty, Observe uses the domain `sources` names, or `status` when the domain lists none.
+If `facts` is empty, Observe uses the domain `sources` names, or `status` when the domain lists none. A source with `kind: http`, `graphql`, `sql`, or `mcp` is looked up through that connector. `200` or a SQL row is `present`. `404` or no row is `absent`. Timeout, `5xx`, or schema mismatch is `failed`. A name-only or skipped source stays `unknown` unless a registered `source.Source` supplies the fact. HTTP(S) calls use the SSRF-safe client. SQL queries must be parameterized `SELECT`/`WITH` statements and read the DSN from `dsn_env`. MCP sources may call only operator-marked `read_only` tools.
 
 Inline evidence, also accepted as `records`:
 

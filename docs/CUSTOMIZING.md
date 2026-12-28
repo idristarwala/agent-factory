@@ -186,7 +186,7 @@ targets:
 
 Environment: `AGENT_FACTORY_TARGETS_CONFIG`, `AGENT_FACTORY_HTTP_TARGET=name=url`, `AGENT_FACTORY_HTTP_TARGET_URL`. Operator-loaded domain folders may declare `action_targets`. The HTTP API refuses `action_targets` so a caller cannot point the process at an arbitrary URL.
 
-Custom Go binaries import `github.com/idristarwala/agent-factory/pkg/factory` and `pkg/target`, then call `RegisterTarget`.
+Custom Go binaries import `github.com/idristarwala/agent-factory/pkg/factory`, `pkg/target`, and `pkg/source`, then call `RegisterTarget` and `RegisterSource`.
 
 If execute runs with no target registered, the engine refuses and leaves the approval unused so the send can be retried after a target is configured.
 
@@ -196,4 +196,4 @@ On a multi-specialist case, open case detail to use the Swarm / Case Board view.
 
 ## Change checks or sources in process
 
-Default checks are `format`, `allowed`, and `citations`. A skipped check is `could_not_tell`, never `passed`. Register a `source.Source` with `Factory.RegisterSource` and a `target.Target` with `Factory.RegisterTarget` or `pkg/factory.RegisterTarget` when Observe or Execute must talk to a real system. Domain `mcp` servers are connected on load. `AGENT_FACTORY_MAX_TOOL_STEPS` (default 15) and `AGENT_FACTORY_TOOL_TIMEOUT` bound the worker tool loop. Shared checks and read-only HTTP tools can also be installed as versioned add-ons and pinned to a domain. See [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md).
+Default checks are `format`, `allowed`, and `citations`. A skipped check is `could_not_tell`, never `passed`. Register a `source.Source` with `Factory.RegisterSource` or `pkg/factory.RegisterSource`, and a `target.Target` with `Factory.RegisterTarget` or `pkg/factory.RegisterTarget`, when Observe or Execute must talk to a real system. Domain folders may also declare connector `sources:` without Go code. Domain `mcp` servers are connected on load. `AGENT_FACTORY_MAX_TOOL_STEPS` (default 15) and `AGENT_FACTORY_TOOL_TIMEOUT` bound the worker tool loop. Shared checks and read-only HTTP tools can also be installed as versioned add-ons and pinned to a domain. See [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md).

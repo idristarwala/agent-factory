@@ -6,6 +6,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/pkg/source"
 	"github.com/idristarwala/agent-factory/pkg/target"
 )
 
@@ -29,6 +30,11 @@ func (f *Factory) Close() error {
 		return nil
 	}
 	return f.inner.Close()
+}
+
+// RegisterSource connects an evidence source for one domain.
+func (f *Factory) RegisterSource(domainID string, src source.Source) {
+	f.inner.RegisterSource(domainID, src)
 }
 
 // RegisterTarget connects an action target by name.

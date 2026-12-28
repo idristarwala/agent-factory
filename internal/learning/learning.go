@@ -15,6 +15,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/predicate"
 )
 
 const (
@@ -223,15 +224,7 @@ func Transition(lesson *model.Lesson, target model.LessonState) error {
 }
 
 func ScopesOverlap(left, right map[string]any) bool {
-	lk, _ := left["kind"].(string)
-	rk, _ := right["kind"].(string)
-	if lk == "all" || lk == "domain" || rk == "all" || rk == "domain" {
-		return true
-	}
-	if lk == "case" || rk == "case" {
-		return canonicalEqual(left["case_id"], right["case_id"])
-	}
-	return canonicalEqual(left["field"], right["field"]) && (canonicalEqual(left["equals"], right["equals"]) || left["equals"] == nil || right["equals"] == nil)
+	return predicate.ScopeOverlap(left, right)
 }
 
 func EffectsConflict(left, right map[string]any) bool {

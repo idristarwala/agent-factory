@@ -1,0 +1,228 @@
+package source
+
+import (
+	"database/sql"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/egress"
+	"github.com/idristarwala/agent-factory/internal/model"
+)
+
+// Declarative binds named facts to HTTP, GraphQL, SQL, or MCP connectors.
+type Declarative struct {
+	Specs    map[string]Spec
+	Fallback Source
+	HTTP     *http.Client
+	Policy   egress.Policy
+	MCP      MCPCaller
+	cache    *ttlCache
+	mu       sync.Mutex
+	dbs      map[string]*sql.DB
+}
+
+func NewDeclarative(specs []Spec) *Declarative {
+	out := &Declarative{Specs: map[string]Spec{}, cache: newTTLCache(), dbs: map[string]*sql.DB{}}
+	for _, spec := range specs {
+		out.Specs[spec.Name] = spec
+	}
+	return out
+}
+
+func NewDeclarativeFromRaw(raw []map[string]any) (*Declarative, error) {
+	specs, err := ParseAll(raw)
+	if err != nil {
+		return nil, err
+	}
+	return NewDeclarative(specs), nil
+}
+
+func (d *Declarative) Close() error {
+	if d == nil {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var first error
+	for name, db := range d.dbs {
+		if err := db.Close(); err != nil && first == nil {
+			first = err
+		}
+		delete(d.dbs, name)
+	}
+	return first
+}
+
+func (d *Declarative) Lookup(caseID string, members []string, fact string) Lookup {
+	return d.LookupRequest(Request{CaseID: caseID, Members: members, Fact: fact})
+}
+
+func (d *Declarative) LookupRequest(req Request) Lookup {
+	if d == nil {
+		return unknownLookup(req.Fact, "unconfigured")
+	}
+	spec, ok := d.Specs[req.Fact]
+	if !ok || !spec.Connector() {
+		if d.Fallback != nil {
+			return lookupOrUnknown(d.Fallback, req)
+		}
+		return unknownLookup(req.Fact, "unconfigured")
+	}
+	key := cacheKey(spec, req)
+	if cached, hit := d.cache.get(key); hit {
+		return cached
+	}
+	var lookup Lookup
+	switch spec.Kind {
+	case KindHTTP, KindGraphQL:
+		lookup = d.lookupHTTP(spec, req)
+	case KindSQL:
+		lookup = d.lookupSQL(spec, req)
+	case KindMCP:
+		lookup = d.lookupMCP(spec, req)
+	default:
+		lookup = unknownLookup(req.Fact, "unconfigured")
+	}
+	if spec.TTLSeconds > 0 && lookup.Status != model.EvidenceFailed {
+		d.cache.put(key, lookup, time.Duration(spec.TTLSeconds*float64(time.Second)))
+	}
+	return lookup
+}
+
+func (d *Declarative) lookupSQL(spec Spec, req Request) Lookup {
+	provenance := "evidence_source:" + spec.Name
+	dsn := strings.TrimSpace(os.Getenv(spec.DSNEnv))
+	if dsn == "" {
+		return unknownLookup(spec.Name, provenance)
+	}
+	if err := ReadOnlySQL(spec.Query); err != nil {
+		return failedLookup(spec.Name, provenance)
+	}
+	db, err := d.db(spec.DSNEnv, dsn)
+	if err != nil {
+		return failedLookup(spec.Name, provenance)
+	}
+	args := make([]any, 0, len(spec.Args))
+	for _, arg := range spec.Args {
+		args = append(args, Render(arg, req))
+	}
+	row, found, err := querySQL(db, spec.Query, args)
+	if err != nil {
+		return failedLookup(spec.Name, provenance)
+	}
+	if !found {
+		return absentLookup(spec.Name, provenance)
+	}
+	var value any = row
+	if spec.JSONPath != "" {
+		extracted, ok := ExtractJSONPath(row, spec.JSONPath)
+		if !ok {
+			return failedLookup(spec.Name, provenance)
+		}
+		value = extracted
+	} else if len(row) == 1 {
+		for _, v := range row {
+			value = v
+		}
+	}
+	if value == nil {
+		return absentLookup(spec.Name, provenance)
+	}
+	if !matchesSchema(value, spec.Schema) {
+		return failedLookup(spec.Name, provenance)
+	}
+	return presentLookup(spec.Name, provenance, value)
+}
+
+func (d *Declarative) lookupMCP(spec Spec, req Request) Lookup {
+	provenance := "evidence_source:" + spec.Name
+	if d.MCP == nil {
+		return unknownLookup(spec.Name, provenance)
+	}
+	args := RenderMap(spec.Arguments, req)
+	if args == nil {
+		args = map[string]any{}
+	}
+	raw, err := d.MCP.CallReadOnly(spec.Server, spec.Tool, args)
+	if err != nil {
+		return failedLookup(spec.Name, provenance)
+	}
+	if raw == nil {
+		return absentLookup(spec.Name, provenance)
+	}
+	value := raw
+	if spec.JSONPath != "" {
+		extracted, ok := ExtractJSONPath(raw, spec.JSONPath)
+		if !ok {
+			if text, ok := raw.(string); ok {
+				extracted, ok = extractFromJSONText(text, spec.JSONPath)
+			}
+			if !ok {
+				return failedLookup(spec.Name, provenance)
+			}
+		}
+		value = extracted
+	}
+	if value == nil {
+		return absentLookup(spec.Name, provenance)
+	}
+	if !matchesSchema(value, spec.Schema) {
+		return failedLookup(spec.Name, provenance)
+	}
+	return presentLookup(spec.Name, provenance, value)
+}
+
+func (d *Declarative) db(envName, dsn string) (*sql.DB, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if db := d.dbs[envName]; db != nil {
+		return db, nil
+	}
+	driver := sqlDriver(dsn)
+	openDSN := dsn
+	if driver == "sqlite" && !strings.Contains(dsn, "query_only") {
+		sep := "?"
+		if strings.Contains(dsn, "?") {
+			sep = "&"
+		}
+		openDSN = dsn + sep + "_pragma=query_only(1)"
+	}
+	db, err := sql.Open(driver, openDSN)
+	if err != nil {
+		return nil, err
+	}
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	d.dbs[envName] = db
+	return db, nil
+}
+
+func extractFromJSONText(text, path string) (any, bool) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, false
+	}
+	var doc any
+	if err := jsonUnmarshal([]byte(text), &doc); err != nil {
+		return nil, false
+	}
+	return ExtractJSONPath(doc, path)
+}
+
+func HasConnector(specs map[string]Spec, fact string) bool {
+	spec, ok := specs[fact]
+	return ok && spec.Connector()
+}
+
+func Describe(spec Spec) string {
+	if !spec.Connector() {
+		return spec.Name
+	}
+	return fmt.Sprintf("%s:%s", spec.Kind, spec.Name)
+}

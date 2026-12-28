@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/idristarwala/agent-factory/pkg/factory"
+	"github.com/idristarwala/agent-factory/pkg/source"
 	"github.com/idristarwala/agent-factory/pkg/target"
 )
 
@@ -31,6 +32,7 @@ func TestPublicFactoryRegistersCustomTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
+	f.RegisterSource("domain-1", source.NewMemory())
 	f.RegisterTarget("custom", customTarget{name: "custom"})
 	names := f.ListTargetNames()
 	if len(names) != 1 || names[0] != "custom" {
