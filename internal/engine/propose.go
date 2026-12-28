@@ -78,6 +78,9 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		instructions += "\nSimilar settled cases (cite these case ids if you use them):\n- " + strings.Join(memorySnippets, "\n- ")
 		snapshotDoc["decision_memory"] = memorySnippets
 	}
+	if memoryInterfaceEnabled(d) {
+		instructions += "\n" + memoryProtocol
+	}
 	req := providers.Request{
 		Instructions: redact.Text(instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
 		Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
@@ -281,8 +284,9 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		c.TurnCount = updated.TurnCount
 		c.TokenUsage = updated.TokenUsage
 		c.ProposalSetID = first(updated.ProposalSetID, c.ProposalSetID)
+		c = f.preserveSettledCase(c)
 	}
-	if err := f.save("case", c.ID, c); err != nil {
+	if err := f.saveCase(c); err != nil {
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, err
 	}
@@ -291,7 +295,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	}
 	if c.Metadata != nil {
 		delete(c.Metadata, "check_retry_reasons")
-		_ = f.save("case", c.ID, c)
+		_ = f.saveCase(c)
 	}
 	f.event("propose", map[string]any{"proposal_id": prop.ID, "configuration_id": cfg.ID, "case_id": c.ID, "team_mode": prop.TeamMode, "specialist_trace_id": prop.SpecialistTraceID})
 	finished, finishErr := f.finishProposeSwarm(c, d, req, facts, lessons, prop)
@@ -350,7 +354,7 @@ func (f *Factory) failModelCall(c model.Case, d model.Domain, reason string) err
 func (f *Factory) failModelCallErr(c model.Case, d model.Domain, reason string, cause error) error {
 	c.Attempts++
 	c.UpdatedAt = f.Clock.NowISO()
-	if err := f.save("case", c.ID, c); err != nil {
+	if err := f.saveCase(c); err != nil {
 		return err
 	}
 	if c.Attempts >= d.MaxAttempts {
@@ -514,6 +518,9 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 	if len(names) == 0 {
 		names = []string{"format", "allowed", "citations"}
 	}
+	if d.DecisionMemory.Enabled && !contains(names, "case_citations") {
+		names = append(append([]string{}, names...), "case_citations")
+	}
 	var results []model.CheckResult
 	retryReasons := []string{}
 	retryLimit := 0
@@ -582,7 +589,8 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 			route = "person"
 		}
 		c.ReviewRoute = route
-		if err := f.save("case", c.ID, c); err != nil {
+		c = f.preserveSettledCase(c)
+		if err := f.saveCase(c); err != nil {
 			return results, err
 		}
 		if route == "standing" {
@@ -628,7 +636,11 @@ func (f *Factory) retryAfterChecks(c model.Case, d model.Domain, reasons []strin
 	c.ProposalID = ""
 	c.Condition = model.CaseInProgress
 	c.UpdatedAt = f.Clock.NowISO()
-	if err := f.save("case", c.ID, c); err != nil {
+	c = f.preserveSettledCase(c)
+	if !c.Condition.Open() {
+		return false, nil, nil
+	}
+	if err := f.saveCase(c); err != nil {
 		return false, nil, err
 	}
 	f.event("check_retry", map[string]any{"case_id": c.ID, "reasons": reasons, "attempt": used + 1})
@@ -695,6 +707,8 @@ func (f *Factory) runCheck(name string, prop model.Proposal, d model.Domain) (mo
 			}
 		}
 		return model.CheckPassed, "citations exist"
+	case "case_citations":
+		return f.checkCaseCitations(prop, d)
 	}
 	if spec, ok := checks.Find(d.Checks, name); ok {
 		c, _ := f.getCase(prop.CaseID)
@@ -801,6 +815,20 @@ func (f *Factory) DecidePinned(proposalID, actorID, verdict, comment, standingID
 		}
 	}
 	f.event("decide", map[string]any{"decision_id": prepared.dec.ID, "proposal_id": prepared.prop.ID, "field_decisions": prepared.dec.FieldDecisions, "confirmed_answer": prepared.dec.ConfirmedAnswer, "pinned": prepared.dec.Pinned, "pin_ids": prepared.dec.PinIDs})
+	if prepared.dec.Verdict == "reject" {
+		f.recordAntiPrecedent(prepared.d, prepared.c, prepared.prop, prepared.dec.ActorID, prepared.dec.Comment, prepared.prop.Answer)
+	}
+	for _, field := range prepared.dec.FieldDecisions {
+		if field.Verdict == "corrected" || field.Verdict == "rejected" {
+			rejected := field.ProposedValue
+			if rejected == nil {
+				rejected = prepared.prop.Answer
+			}
+			f.recordAntiPrecedent(prepared.d, prepared.c, prepared.prop, prepared.dec.ActorID, first(field.Rationale, prepared.dec.Comment), rejected)
+		}
+	}
+	f.attributeMemoryOutcomes(prepared.c, prepared.d, prepared.dec, prepared.prop)
+	_ = f.syncSettledMemory(prepared.d)
 	f.attributeDecisionDrift(prepared.prop, prepared.dec)
 	if prepared.dec.Verdict == "accept" {
 		_ = f.spawnDownstream(prepared.c, prepared.d, prepared.prop, prepared.dec, "approved")

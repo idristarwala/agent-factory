@@ -52,6 +52,7 @@ Unset roles fall back to the global provider.
 Retries honor `Retry-After` (delta-seconds and HTTP-date) with capped jittered backoff. `AGENT_FACTORY_HTTP_RETRIES` defaults to 6. Exhausted provider 429s map to HTTP 429. Token usage is stored on model-call events. Invalid evidence citations trigger one repair retry.
 Live workers receive scoped lesson guidance and keep their own answers.
 Domains that declare MCP servers connect on load. The worker tool loop executes LLM tool_calls, persists messages and traces, and accumulates tokens across calls. Drive a turn with `POST /api/cases/{id}/turns`.
+When memory is enabled, the worker also receives the Memory Protocol block and may call `memory` and `memory_search` against SQLite/PostgreSQL-backed `/memories`. Agent writes land in `/memories/proposals` quarantined until the curator or a person promotes them.
 
 ## Lesson states
 

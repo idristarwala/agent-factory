@@ -96,6 +96,17 @@ func (s *Server) domainWave2(w http.ResponseWriter, r *http.Request, path string
 	case "decision-memory":
 		s.domainDecisionMemory(w, r, domainID)
 		return true
+	case "memory":
+		s.domainMemory(w, r, domainID)
+		return true
+	case "memory-curator":
+		if r.Method != http.MethodPost {
+			writeMethod(w, "POST /api/domains/{id}/memory-curator")
+			return true
+		}
+		out, err := s.Factory.RunMemoryCurator(domainID)
+		writeResult(w, out, err)
+		return true
 	case "triggers":
 		s.domainTriggers(w, r, domainID, parts[2:])
 		return true

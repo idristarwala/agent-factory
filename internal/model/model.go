@@ -257,6 +257,7 @@ type Domain struct {
 	TeamOverrideReason           string               `json:"team_override_reason,omitempty"`
 	TeamOverriddenBy             string               `json:"team_overridden_by,omitempty"`
 	DecisionMemory               DecisionMemoryConfig `json:"decision_memory,omitempty"`
+	Memory                       MemoryConfig         `json:"memory,omitempty"`
 	Triggers                     []TriggerSpec        `json:"triggers,omitempty"`
 	DownstreamDomains            []PipelineLink       `json:"downstream_domains,omitempty"`
 	PipelineLinks                []PipelineLink       `json:"pipeline_links,omitempty"`
@@ -313,8 +314,106 @@ type DomainSkillSection struct {
 
 // DecisionMemoryConfig toggles retrieval of similar settled cases before Propose.
 type DecisionMemoryConfig struct {
-	Enabled bool `json:"enabled"`
-	TopK    int  `json:"top_k,omitempty"`
+	Enabled            bool               `json:"enabled" yaml:"enabled"`
+	TopK               int                `json:"top_k,omitempty" yaml:"top_k"`
+	MinSimilarity      float64            `json:"min_similarity,omitempty" yaml:"min_similarity"`
+	FieldWeights       map[string]float64 `json:"field_weights,omitempty" yaml:"field_weights"`
+	Embeddings         EmbeddingConfig    `json:"embeddings,omitempty" yaml:"embeddings"`
+	ConfigVersionDecay float64            `json:"config_version_decay,omitempty" yaml:"config_version_decay"`
+}
+
+// EmbeddingConfig optionally blends pluggable vector similarity into precedent retrieval.
+type EmbeddingConfig struct {
+	Enabled bool   `json:"enabled" yaml:"enabled"`
+	Dim     int    `json:"dim,omitempty" yaml:"dim"`
+	Model   string `json:"model,omitempty" yaml:"model"`
+}
+
+// MemoryConfig governs the virtual /memories interface and hygiene loop.
+type MemoryConfig struct {
+	Enabled           bool    `json:"enabled" yaml:"enabled"`
+	GovernanceMode    string  `json:"governance_mode,omitempty" yaml:"governance_mode"`
+	MaxActive         int     `json:"max_active,omitempty" yaml:"max_active"`
+	RecallTokenBudget int     `json:"recall_token_budget,omitempty" yaml:"recall_token_budget"`
+	TTLSeconds        int     `json:"ttl_seconds,omitempty" yaml:"ttl_seconds"`
+	UnusedCiteLimit   int     `json:"unused_cite_limit,omitempty" yaml:"unused_cite_limit"`
+	PromotionRateCap  int     `json:"promotion_rate_cap,omitempty" yaml:"promotion_rate_cap"`
+	BlastRadiusCap    int     `json:"blast_radius_cap,omitempty" yaml:"blast_radius_cap"`
+	HarmRateThreshold float64 `json:"harm_rate_threshold,omitempty" yaml:"harm_rate_threshold"`
+	MinRecallForHarm  int     `json:"min_recall_for_harm,omitempty" yaml:"min_recall_for_harm"`
+}
+
+const (
+	GovernanceAutonomous    = "autonomous"
+	GovernanceHybrid        = "hybrid"
+	GovernanceHumanGoverned = "human_governed"
+
+	TrustHumanSettled   = "human_settled"
+	TrustReplayVerified = "replay_verified"
+	TrustAgentProposed  = "agent_proposed"
+
+	MemoryKindLesson        = "lesson"
+	MemoryKindPrecedent     = "precedent"
+	MemoryKindAntiPrecedent = "anti_precedent"
+	MemoryKindProposal      = "proposal"
+	MemoryKindArchive       = "archive"
+)
+
+// MemoryRecord is one virtual /memories file backed by SQLite or PostgreSQL.
+type MemoryRecord struct {
+	ID                string  `json:"id"`
+	DomainID          string  `json:"domain_id"`
+	Path              string  `json:"path"`
+	Kind              string  `json:"kind"`
+	Body              string  `json:"body"`
+	TrustTier         string  `json:"trust_tier"`
+	SourceCaseID      string  `json:"source_case_id,omitempty"`
+	EvidenceHash      string  `json:"evidence_hash,omitempty"`
+	CreatedBy         string  `json:"created_by,omitempty"`
+	CreatedAt         string  `json:"created_at"`
+	UpdatedAt         string  `json:"updated_at"`
+	Quarantined       bool    `json:"quarantined"`
+	Archived          bool    `json:"archived"`
+	RecalledCount     int     `json:"recalled_count"`
+	CitedCount        int     `json:"cited_count"`
+	HelpfulCount      int     `json:"helpful_count"`
+	HarmfulCount      int     `json:"harmful_count"`
+	UtilityScore      float64 `json:"utility_score"`
+	ConfigurationID   string  `json:"configuration_id,omitempty"`
+	PolicyAltering    bool    `json:"policy_altering,omitempty"`
+	RecommendedAnswer any     `json:"recommended_answer,omitempty"`
+}
+
+// AntiPrecedent records a rejected proposed value and the human correction rationale.
+type AntiPrecedent struct {
+	ID            string `json:"id"`
+	DomainID      string `json:"domain_id"`
+	CaseID        string `json:"case_id"`
+	ProposalID    string `json:"proposal_id,omitempty"`
+	RejectedValue any    `json:"rejected_value"`
+	Rationale     string `json:"rationale"`
+	ActorID       string `json:"actor_id,omitempty"`
+	CreatedAt     string `json:"created_at"`
+	EvidenceHash  string `json:"evidence_hash,omitempty"`
+}
+
+// MemoryRecall is one injection or tool fetch of a memory on a case.
+type MemoryRecall struct {
+	ID        string `json:"id"`
+	DomainID  string `json:"domain_id"`
+	CaseID    string `json:"case_id"`
+	MemoryID  string `json:"memory_id"`
+	Source    string `json:"source"`
+	CreatedAt string `json:"created_at"`
+}
+
+// MemoryEmbedding stores a vector for one memory or settled case.
+type MemoryEmbedding struct {
+	ID              string    `json:"id"`
+	DomainID        string    `json:"domain_id"`
+	ConfigurationID string    `json:"configuration_id,omitempty"`
+	Vector          []float64 `json:"vector"`
+	CreatedAt       string    `json:"created_at"`
 }
 
 // TriggerSpec is a domain-declared schedule or signed webhook.
@@ -577,6 +676,9 @@ type MemoryCitation struct {
 	Verdict         string  `json:"verdict,omitempty"`
 	DecisionSummary string  `json:"decision_summary"`
 	Similarity      float64 `json:"similarity"`
+	Kind            string  `json:"kind,omitempty"`
+	Verbatim        string  `json:"verbatim,omitempty"`
+	AntiPrecedent   bool    `json:"anti_precedent,omitempty"`
 }
 
 type CheckResult struct {

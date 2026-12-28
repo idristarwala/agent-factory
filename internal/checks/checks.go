@@ -49,7 +49,7 @@ type Result struct {
 
 func Builtin(name string) bool {
 	switch name {
-	case "format", "allowed", "citations":
+	case "format", "allowed", "citations", "case_citations":
 		return true
 	default:
 		return false

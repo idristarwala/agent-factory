@@ -4,7 +4,7 @@ Agent Factory learns from corrections given in plain language, while people keep
 
 One static `agent-factory` binary serves the CLI, the HTTP API, a bounded worker pool, and an embedded operator UI. SQLite is the keyless local store. PostgreSQL is the multi-node store. Domains are folders of YAML, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. Models propose. Ordinary code checks. People decide.
 
-Current tree: **v0.12.0 Wave A and Wave B** on top of v0.11.0. Wave A adds declarative evidence source connectors (`sources:`), a public `pkg/source` SDK, a unified predicate and scope algebra, and first-class source/authority provenance with context taint tracking. Wave B adds a post-activation lesson drift monitor with an automatic `h_max` circuit-breaker, scheduled and on-demand `MineGaps` diagnose drafts, and policy-aware full-fidelity split-half replay. v0.11.0 remains in the tree: swarm coordination (case board, adversarial verifier, disjoint specialist scopes, mid-case escalation, Swarm UI) and harness primitives (capability bundles, tiered lossless compaction, runtime loop self-healing).
+Current tree: **v0.12.0 Waves A, B, and C** on top of v0.11.0. Wave A adds declarative evidence source connectors (`sources:`), a public `pkg/source` SDK, a unified predicate and scope algebra, and first-class source/authority provenance with context taint tracking. Wave B adds a post-activation lesson drift monitor with an automatic `h_max` circuit-breaker, scheduled and on-demand `MineGaps` diagnose drafts, and policy-aware full-fidelity split-half replay. Wave C adds field-weighted precedent memory, a Claude-compatible virtual `/memories` tool, and memory hygiene. v0.11.0 remains in the tree: swarm coordination (case board, adversarial verifier, disjoint specialist scopes, mid-case escalation, Swarm UI) and harness primitives (capability bundles, tiered lossless compaction, runtime loop self-healing).
 
 ## Architecture
 
@@ -132,7 +132,7 @@ Production: `DATABASE_URL=postgres://...`
 | Isolation | WAL, `MaxOpenConns(1)`, process mutex around `Store.Tx`, `_txlock=immediate`, busy retry up to 12 times | `SERIALIZABLE` transactions, serialization retry up to 8 times, `MaxOpenConns(16)` |
 | Work claim | `LIMIT 1` under the SQLite write lock | `FOR UPDATE SKIP LOCKED LIMIT 1` |
 | Lease | Default 30s (`AGENT_FACTORY_LEASE_SECONDS`). Heartbeat every lease/3, default 10s (`AGENT_FACTORY_HEARTBEAT`). Expired leases return to `ready`. | Same lease and heartbeat settings |
-| Schema | Idempotent `CREATE TABLE/INDEX IF NOT EXISTS`, stamps `schema_version` `9`, records migrations 4–9, normalizes stored timestamps to fixed-width UTC | Same statements with dialect SQL (`BIGSERIAL`, `jsonb`) |
+| Schema | Idempotent `CREATE TABLE/INDEX IF NOT EXISTS`, stamps `schema_version` `10`, records migrations 4–10, normalizes stored timestamps to fixed-width UTC | Same statements with dialect SQL (`BIGSERIAL`, `jsonb`) |
 | Shutdown | `SIGINT`/`SIGTERM` stop HTTP, the scheduler, and the worker pool, then close the factory | Same |
 
 Workers renew the lease while a job runs. Recovery never resends an outside action whose outcome is unknown.
@@ -191,6 +191,9 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | POST | `/api/domains/{id}/mode` | canonical | Set `live` or `practice` (`shadow` maps to `practice`) |
 | POST | `/api/domains/{id}/evaluate` | canonical | Score labeled past cases and persist the run |
 | POST | `/api/domains/{id}/decision-memory` | canonical | Toggle similar-case decision memory |
+| GET/POST | `/api/domains/{id}/memory` | canonical | Read or set virtual `/memories` and `governance_mode` |
+| GET | `/api/memories` `/api/memories/{id}` | canonical | List or inspect governed memory records |
+| POST | `/api/mcp` | canonical | JSON-RPC `resources/list` and `resources/read` for `memory://` URIs |
 | GET/POST | `/api/domains/{id}/triggers` | canonical | List or save schedule and webhook triggers |
 | GET/POST | `/api/domains/{id}/pipelines` | canonical | Read or replace downstream pipeline links |
 | GET/POST | `/api/addons` `/api/addons/{name}` | canonical | Install, inspect, review, pin, or remove versioned add-ons |

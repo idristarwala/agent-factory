@@ -17,6 +17,7 @@ type Pool struct {
 	Lease       time.Duration
 	Heartbeat   time.Duration
 	stop        chan struct{}
+	stopOnce    sync.Once
 	wg          sync.WaitGroup
 }
 
@@ -50,7 +51,7 @@ func (p *Pool) Start(ctx context.Context) {
 }
 
 func (p *Pool) Stop() {
-	close(p.stop)
+	p.stopOnce.Do(func() { close(p.stop) })
 	p.wg.Wait()
 }
 

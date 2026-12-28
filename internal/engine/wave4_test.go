@@ -208,7 +208,7 @@ func TestModelOutageRetriesAndReopenRequeues(t *testing.T) {
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		got, _ := f.Store.Get("case", c.ID)
-		if got != nil && got["proposal_id"] != nil && fmt.Sprint(got["proposal_id"]) != "" {
+		if got != nil && got["proposal_id"] != nil && fmt.Sprint(got["proposal_id"]) != "" && fmt.Sprint(got["condition"]) == string(model.CaseWaitingForPerson) {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -220,12 +220,20 @@ func TestModelOutageRetriesAndReopenRequeues(t *testing.T) {
 	if live.calls < 3 {
 		t.Fatalf("expected retries after outage, calls=%d", live.calls)
 	}
+	pool.Stop()
 
 	if _, err := f.Check(fmt.Sprint(got["proposal_id"]), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Decide(fmt.Sprint(got["proposal_id"]), owner().ID, "accept", "", ""); err != nil {
 		t.Fatal(err)
+	}
+	settled, err := f.Store.Get("case", c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(settled["condition"]) != string(model.CaseCompleted) {
+		t.Fatalf("accepted case condition=%v", settled["condition"])
 	}
 	reopened, err := f.Reopen(c.ID, "need another look")
 	if err != nil {
@@ -237,6 +245,42 @@ func TestModelOutageRetriesAndReopenRequeues(t *testing.T) {
 	open, err := f.Store.HasOpenWork(c.ID)
 	if err != nil || !open {
 		t.Fatalf("reopened case was not re-enqueued: open=%v err=%v", open, err)
+	}
+}
+
+func TestLateCheckDoesNotUndoCompletedDecision(t *testing.T) {
+	f := openFactory(t)
+	d := define(t, f)
+	attach(f, d.ID)
+	c, err := f.Admit(d.ID, "parcel-late-check", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Observe(c.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.Propose(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Check(p.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Decide(p.ID, owner().ID, "accept", "ok", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Check(p.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.Store.Get("case", c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(got["condition"]) != string(model.CaseCompleted) {
+		t.Fatalf("late check reopened a completed case: %#v", got)
+	}
+	if _, err := f.Reopen(c.ID, "need another look"); err != nil {
+		t.Fatal(err)
 	}
 }
 

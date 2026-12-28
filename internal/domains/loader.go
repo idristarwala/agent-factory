@@ -59,6 +59,7 @@ type Domain struct {
 	Escalation                model.EscalationConfig     `json:"escalation" yaml:"escalation"`
 	SwarmPolicy               model.SwarmPolicy          `json:"swarm_policy" yaml:"swarm_policy"`
 	DecisionMemory            model.DecisionMemoryConfig `json:"decision_memory" yaml:"decision_memory"`
+	Memory                    model.MemoryConfig         `json:"memory" yaml:"memory"`
 	Triggers                  []model.TriggerSpec        `json:"triggers" yaml:"triggers"`
 	DownstreamDomains         []model.PipelineLink       `json:"downstream_domains" yaml:"downstream_domains"`
 	PipelineLinks             []model.PipelineLink       `json:"pipeline_links" yaml:"pipeline_links"`
@@ -349,6 +350,17 @@ func validateWave2(d *Domain) error {
 func validateWave2Ops(d *Domain) error {
 	if d.DecisionMemory.TopK < 0 {
 		return fmt.Errorf("decision_memory.top_k must be zero or positive")
+	}
+	if d.DecisionMemory.MinSimilarity < 0 || d.DecisionMemory.MinSimilarity > 1 {
+		return fmt.Errorf("decision_memory.min_similarity must be between 0 and 1")
+	}
+	if d.DecisionMemory.ConfigVersionDecay < 0 || d.DecisionMemory.ConfigVersionDecay > 1 {
+		return fmt.Errorf("decision_memory.config_version_decay must be between 0 and 1")
+	}
+	switch strings.TrimSpace(d.Memory.GovernanceMode) {
+	case "", model.GovernanceAutonomous, model.GovernanceHybrid, model.GovernanceHumanGoverned:
+	default:
+		return fmt.Errorf("memory.governance_mode must be autonomous, hybrid, or human_governed")
 	}
 	seen := map[string]bool{}
 	for _, trig := range d.Triggers {
