@@ -1,22 +1,22 @@
 name: Evaluation
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
-  workflow_dispatch:
   schedule:
     - cron: "0 6 * * 1"
 
 jobs:
   evaluate:
-    name: evaluate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         with:
-          python-version: "3.12"
-      - run: make evaluate
+          go-version: "1.26.x"
+      - run: CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
+      - run: ./agent-factory evaluate
       - uses: actions/upload-artifact@v4
         with:
           name: evaluation-report

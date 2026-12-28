@@ -1,0 +1,69 @@
+# Agent Factory
+
+Canonical instructions for humans and coding agents. Other instruction files point here.
+
+## What this repository is
+
+Agent Factory learns from plain-language corrections while people keep control of real changes. The core is a Go binary. Domains are declarative folders. The operator UI is TypeScript embedded in the binary.
+
+## Repo map
+
+- `cmd/agent-factory` — CLI and process entry
+- `internal/engine` — 16 operations, authority, learning, actions
+- `internal/store` — SQLite WAL and PostgreSQL
+- `internal/providers` — OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible, offline
+- `internal/domains` — YAML/JSON + `SKILL.md` loader
+- `internal/mcp` — stdio and Streamable HTTP MCP client
+- `internal/eval` — baselines A–F, planted-lesson gate, synthetic generator
+- `web/` — React operator UI
+- `examples/` — starter domains
+- `docs/` — architecture, domain authoring, customizing, releasing, handover
+
+## Setup
+
+```bash
+go version
+node --version
+```
+
+Need Go 1.22+ and Node 22+. PostgreSQL is optional. Set `DATABASE_URL` for Postgres.
+
+## Exact commands
+
+```bash
+cd web && npm ci && npm run typecheck && npm run build
+CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
+gofmt -l .
+go vet ./...
+go test -race ./...
+./agent-factory version
+./agent-factory quickstart
+./agent-factory serve --addr 127.0.0.1:8765
+./agent-factory evaluate
+python3 scripts/check_agent_docs.py
+make check
+```
+
+The documented web command used by CI and the drift check is:
+
+```bash
+npm ci && npm run typecheck && npm run build
+```
+
+## Invariants
+
+- Evidence states stay distinct: `present`, `absent`, `unknown`, `failed`. Never treat `unknown` or `failed` as `absent`.
+- Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
+- Five strict boundaries are atomic: single-use authorizations, durable send intentions, config activation, one decision per proposal, budget reservation.
+- PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a write lock.
+- An outside action with no proof is `Unknown`. Recovery never resends blindly.
+- Feedback, lessons, and model output cannot widen authority.
+- Explain reads the record. It never asks a model to invent a reason.
+- The foundation contains no names from one field of work. New domains are folders under `examples/` or a copy of one.
+
+## Contribution rules
+
+- Keep `LICENSE` as MIT, Copyright (c) 2026 Idris Tarwala.
+- Do not add a proprietary domain-pack API.
+- Add tests for refusal rules and for both storage backends when you change a strict boundary.
+- Run `python3 scripts/check_agent_docs.py` after editing instruction files.

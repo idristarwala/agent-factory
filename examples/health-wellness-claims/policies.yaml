@@ -1,0 +1,4 @@
+h_max: 0.05
+spending_limit: 200
+expert_time_limit: 40
+high_risk_requires_two_people: true

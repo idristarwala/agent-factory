@@ -1,0 +1,115 @@
+package store_test
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/store"
+)
+
+func backends(t *testing.T) []string {
+	t.Helper()
+	out := []string{filepath.Join(t.TempDir(), "store.db")}
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		out = append(out, dsn)
+	}
+	return out
+}
+
+func TestStoreRoundTripAndRestart(t *testing.T) {
+	for _, dsn := range backends(t) {
+		st, err := store.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := "c1-" + filepath.Base(dsn) + "-" + t.Name()
+		if err := st.Put("case", id, map[string]any{"id": id, "condition": "in_progress"}); err != nil {
+			t.Fatal(err)
+		}
+		_ = st.Close()
+		st, err = store.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := st.Get("case", id)
+		if err != nil || got["id"] != id {
+			t.Fatalf("%s restart %#v %v", dsn, got, err)
+		}
+		_ = st.Close()
+	}
+}
+
+func TestBudgetNeverExceedsLimit(t *testing.T) {
+	for _, dsn := range backends(t) {
+		st, err := store.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		domainID := "dom-" + filepath.Base(dsn) + "-" + t.Name()
+		var wg sync.WaitGroup
+		for i := 0; i < 12; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, _ = st.ReserveBudget(domainID, 1, 5)
+			}()
+		}
+		wg.Wait()
+		snap, err := st.BudgetSnapshot(domainID, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snap["used"] > 5 {
+			t.Fatalf("%s used %v", dsn, snap["used"])
+		}
+		_ = st.Close()
+	}
+}
+
+func TestClaimWorkDistinct(t *testing.T) {
+	for _, dsn := range backends(t) {
+		st, err := store.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.DB().Exec(`UPDATE work_queue SET status = 'done' WHERE status IN ('ready', 'leased')`); err != nil {
+			t.Fatal(err)
+		}
+		prefix := "work-" + filepath.Base(dsn) + "-" + t.Name() + "-"
+		for i := 0; i < 5; i++ {
+			id := prefix + string(rune('a'+i))
+			item := model.WorkItem{ID: id, CaseID: "c", Kind: "advance", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}
+			if err := st.Tx(func(tx *sql.Tx) error { return st.EnqueueWork(tx, item) }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		seen := map[string]bool{}
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		for i := 0; i < 5; i++ {
+			wg.Add(1)
+			go func(n int) {
+				defer wg.Done()
+				item, err := st.ClaimWork("w", "tok-"+string(rune('a'+n)), "2026-01-01T00:00:01Z", "2026-01-01T00:01:00Z")
+				if err != nil || item == nil {
+					return
+				}
+				mu.Lock()
+				if seen[item.ID] {
+					t.Errorf("job %s claimed twice", item.ID)
+				}
+				seen[item.ID] = true
+				mu.Unlock()
+			}(i)
+		}
+		wg.Wait()
+		if len(seen) != 5 {
+			t.Fatalf("%s claimed %d", dsn, len(seen))
+		}
+		_ = st.Close()
+	}
+}

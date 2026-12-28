@@ -1,0 +1,332 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/canonical"
+	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/model"
+)
+
+func (s *Store) EnsureBudget(tx *sql.Tx, domainID string, limit float64) error {
+	_, err := tx.Exec(s.q(`INSERT INTO budget(domain_id, spent_limit, reserved, committed) VALUES (?, ?, 0, 0)
+		ON CONFLICT(domain_id) DO NOTHING`), domainID, limit)
+	return err
+}
+
+func (s *Store) ReserveBudget(domainID string, amount float64, limit float64) (string, error) {
+	id := ids.New("rsv")
+	over := false
+	err := s.Tx(func(tx *sql.Tx) error {
+		if err := s.EnsureBudget(tx, domainID, limit); err != nil {
+			return err
+		}
+		var spentLimit, reserved, committed float64
+		lock := `SELECT spent_limit, reserved, committed FROM budget WHERE domain_id = ?`
+		if s.dialect == Postgres {
+			lock += ` FOR UPDATE`
+		}
+		if err := tx.QueryRow(s.q(lock), domainID).Scan(&spentLimit, &reserved, &committed); err != nil {
+			return err
+		}
+		if reserved+committed+amount > spentLimit+1e-12 {
+			over = true
+			return nil
+		}
+		if _, err := tx.Exec(s.q(`UPDATE budget SET reserved = reserved + ? WHERE domain_id = ?`), amount, domainID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(s.q(`INSERT INTO reservations(id, domain_id, amount, status) VALUES (?, ?, ?, ?)`), id, domainID, amount, "reserved")
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	if over {
+		return "", fmt.Errorf("committed spending would exceed the domain limit")
+	}
+	return id, nil
+}
+
+func (s *Store) SettleBudget(reservationID string, actual *float64) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		var domainID, status string
+		var amount float64
+		err := tx.QueryRow(s.q(`SELECT domain_id, amount, status FROM reservations WHERE id = ?`), reservationID).Scan(&domainID, &amount, &status)
+		if err == sql.ErrNoRows || status != "reserved" {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		spent := amount
+		if actual != nil && *actual < amount {
+			spent = *actual
+		}
+		if _, err := tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ?, committed = committed + ? WHERE domain_id = ?`), amount, spent, domainID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(s.q(`UPDATE reservations SET status = ? WHERE id = ?`), "settled", reservationID)
+		return err
+	})
+}
+
+func (s *Store) ReleaseBudget(reservationID string) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		var domainID, status string
+		var amount float64
+		err := tx.QueryRow(s.q(`SELECT domain_id, amount, status FROM reservations WHERE id = ?`), reservationID).Scan(&domainID, &amount, &status)
+		if err == sql.ErrNoRows || status != "reserved" {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ? WHERE domain_id = ?`), amount, domainID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(s.q(`UPDATE reservations SET status = ? WHERE id = ?`), "released", reservationID)
+		return err
+	})
+}
+
+func (s *Store) BudgetSnapshot(domainID string, limit float64) (map[string]float64, error) {
+	var out map[string]float64
+	err := s.Tx(func(tx *sql.Tx) error {
+		if err := s.EnsureBudget(tx, domainID, limit); err != nil {
+			return err
+		}
+		var spentLimit, reserved, committed float64
+		if err := tx.QueryRow(s.q(`SELECT spent_limit, reserved, committed FROM budget WHERE domain_id = ?`), domainID).Scan(&spentLimit, &reserved, &committed); err != nil {
+			return err
+		}
+		out = map[string]float64{
+			"limit": spentLimit, "reserved": reserved, "committed": committed, "used": reserved + committed,
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) InsertOpenMembers(tx *sql.Tx, domainID, kind, caseID string, members []string) error {
+	for _, member := range members {
+		var existing string
+		err := tx.QueryRow(s.q(`SELECT case_id FROM open_members WHERE domain_id = ? AND case_kind = ? AND member_id = ?`), domainID, kind, member).Scan(&existing)
+		if err == nil {
+			return fmt.Errorf("item %s is already an open case of the same kind", member)
+		}
+		if err != sql.ErrNoRows {
+			return err
+		}
+		if _, err := tx.Exec(s.q(`INSERT INTO open_members(domain_id, case_kind, member_id, case_id) VALUES (?, ?, ?, ?)`), domainID, kind, member, caseID); err != nil {
+			return fmt.Errorf("the same item is already an open case")
+		}
+	}
+	return nil
+}
+
+func (s *Store) CloseMembers(tx *sql.Tx, caseID string) error {
+	_, err := tx.Exec(s.q(`DELETE FROM open_members WHERE case_id = ?`), caseID)
+	return err
+}
+
+func (s *Store) RecordDecision(tx *sql.Tx, proposalID, decisionID string) error {
+	var existing string
+	err := tx.QueryRow(s.q(`SELECT decision_id FROM decisions_by_proposal WHERE proposal_id = ?`), proposalID).Scan(&existing)
+	if err == nil {
+		return fmt.Errorf("another person already decided this proposal; their decision stands")
+	}
+	if err != sql.ErrNoRows {
+		return err
+	}
+	_, err = tx.Exec(s.q(`INSERT INTO decisions_by_proposal(proposal_id, decision_id) VALUES (?, ?)`), proposalID, decisionID)
+	return err
+}
+
+func (s *Store) UseAuthorization(tx *sql.Tx, authID, contentHash, now string) (model.Authorization, error) {
+	raw, err := s.GetTx(tx, "authorization", authID)
+	if err != nil {
+		return model.Authorization{}, err
+	}
+	if raw == nil {
+		return model.Authorization{}, fmt.Errorf("no authorization")
+	}
+	auth, err := Decode[model.Authorization](raw)
+	if err != nil {
+		return auth, err
+	}
+	if auth.Void || auth.Used {
+		return auth, fmt.Errorf("authorization is void or already used")
+	}
+	if now > auth.ExpiresAt {
+		return auth, fmt.Errorf("authorization expired")
+	}
+	if auth.ContentHash != contentHash {
+		return auth, fmt.Errorf("content differs from what was authorized")
+	}
+	auth.Used = true
+	if err := s.PutTx(tx, "authorization", auth.ID, auth); err != nil {
+		return auth, err
+	}
+	return auth, nil
+}
+
+func (s *Store) EnqueueWork(tx *sql.Tx, item model.WorkItem) error {
+	_, err := tx.Exec(s.q(`INSERT INTO work_queue(id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		item.ID, item.CaseID, item.Kind, item.Status, nullIfEmpty(item.FencingToken), nullIfEmpty(item.WorkerID), nullIfEmpty(item.LeaseUntil), item.Attempts, nullIfEmpty(item.NextAttemptAt), item.CreatedAt)
+	if err != nil {
+		return err
+	}
+	return s.PutTx(tx, "work", item.ID, item)
+}
+
+func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkItem, error) {
+	var claimed *model.WorkItem
+	err := s.Tx(func(tx *sql.Tx) error {
+		query := `SELECT id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at
+			FROM work_queue
+			WHERE (status = 'ready' OR (status = 'leased' AND lease_until IS NOT NULL AND lease_until < ?))
+			AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+			ORDER BY created_at, id`
+		if s.dialect == Postgres {
+			query += ` FOR UPDATE SKIP LOCKED LIMIT 1`
+		} else {
+			query += ` LIMIT 1`
+		}
+		row := tx.QueryRow(s.q(query), now, now)
+		item, err := scanWork(row)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		item.Status = "leased"
+		item.WorkerID = workerID
+		item.FencingToken = token
+		item.LeaseUntil = leaseUntil
+		item.Attempts++
+		if _, err := tx.Exec(s.q(`UPDATE work_queue SET status = ?, worker_id = ?, fencing_token = ?, lease_until = ?, attempts = ? WHERE id = ?`),
+			item.Status, item.WorkerID, item.FencingToken, item.LeaseUntil, item.Attempts, item.ID); err != nil {
+			return err
+		}
+		if err := s.PutTx(tx, "work", item.ID, item); err != nil {
+			return err
+		}
+		claimed = &item
+		return nil
+	})
+	return claimed, err
+}
+
+func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool, error) {
+	ok := false
+	err := s.Tx(func(tx *sql.Tx) error {
+		var current sql.NullString
+		err := tx.QueryRow(s.q(`SELECT fencing_token FROM work_queue WHERE id = ?`), workID).Scan(&current)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !current.Valid || current.String != token {
+			return nil
+		}
+		if _, err := tx.Exec(s.q(`UPDATE work_queue SET status = 'done' WHERE id = ?`), workID); err != nil {
+			return err
+		}
+		raw, err := s.GetTx(tx, "work", workID)
+		if err != nil {
+			return err
+		}
+		if raw != nil {
+			raw["status"] = "done"
+			if err := s.PutTx(tx, "work", workID, raw); err != nil {
+				return err
+			}
+		}
+		if err := s.PutTx(tx, "work_result", workID, result); err != nil {
+			return err
+		}
+		ok = true
+		return nil
+	})
+	return ok, err
+}
+
+func (s *Store) FailWork(workID, token, nextAttempt string) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		var current sql.NullString
+		err := tx.QueryRow(s.q(`SELECT fencing_token FROM work_queue WHERE id = ?`), workID).Scan(&current)
+		if err != nil {
+			return err
+		}
+		if !current.Valid || current.String != token {
+			return nil
+		}
+		_, err = tx.Exec(s.q(`UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, next_attempt_at = ? WHERE id = ?`), nextAttempt, workID)
+		return err
+	})
+}
+
+func (s *Store) RecoverLeases(now string) error {
+	_, err := s.db.Exec(s.q(`UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL WHERE status = 'leased' AND lease_until IS NOT NULL AND lease_until < ?`), now)
+	return err
+}
+
+func scanWork(row *sql.Row) (model.WorkItem, error) {
+	var item model.WorkItem
+	var fence, worker, lease, next sql.NullString
+	err := row.Scan(&item.ID, &item.CaseID, &item.Kind, &item.Status, &fence, &worker, &lease, &item.Attempts, &next, &item.CreatedAt)
+	item.FencingToken = fence.String
+	item.WorkerID = worker.String
+	item.LeaseUntil = lease.String
+	item.NextAttemptAt = next.String
+	return item, err
+}
+
+func nullIfEmpty(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+
+func (s *Store) ActivateConfiguration(domain model.Domain, lesson model.Lesson, config model.Configuration) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		if err := s.PutTx(tx, "lesson", lesson.ID, lesson); err != nil {
+			return err
+		}
+		if err := s.PutTx(tx, "configuration", config.ID, config); err != nil {
+			return err
+		}
+		return s.PutTx(tx, "domain", domain.ID, domain)
+	})
+}
+
+func MustJSON(v any) string {
+	b, err := canonical.JSON(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+func ParseTime(v string) time.Time {
+	t, err := time.Parse(time.RFC3339Nano, v)
+	if err != nil {
+		t, _ = time.Parse(time.RFC3339, v)
+	}
+	return t
+}
+
+func UnmarshalMap(raw string) map[string]any {
+	var out map[string]any
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}

@@ -1,37 +1,13 @@
 # Releasing
 
-## CI gates
+1. Confirm CI is green.
+2. Tag `vX.Y.Z`.
+3. The release workflow builds the UI, embeds it, and publishes static binaries for linux, darwin, and windows on amd64 and arm64, plus SHA-256 checksums and `LICENSE`.
 
-Pull requests and pushes to `main` run these stable check names:
+Verify a download:
 
-- `lint` — `ruff check`
-- `format` — `ruff format --check`
-- `typecheck` — `mypy`
-- `test` — unit and integration tests, including the 24 property tests
-- `property-tests` — the external property suite on its own
-- `quickstart` — keyless synthetic smoke test
-- `package` — build sdist and wheel, then install each in a clean environment
-
-Recommended branch protection requires all of those checks.
-
-## Evaluation
-
-`.github/workflows/evaluation.yml` runs on `main`, weekly, and on demand.
-It writes `eval-results/` and uploads that directory as the
-`evaluation-report` artifact.
-
-## Release
-
-Tag a version as `vMAJOR.MINOR.PATCH`. The release workflow:
-
-1. Runs the full gate.
-2. Builds wheel and sdist.
-3. Writes SHA-256 checksums.
-4. Installs the wheel in a clean environment.
-5. Creates a GitHub Release with generated notes and the build artifacts.
-
-Publishing to an external package registry is optional and is not enabled.
-A tag release succeeds with `GITHUB_TOKEN` alone.
-
-`workflow_dispatch` builds and checks artifacts without creating a release
-unless the run is on a version tag.
+```bash
+sha256sum -c SHA256SUMS
+./agent-factory version
+./agent-factory quickstart
+```

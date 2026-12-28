@@ -1,0 +1,30 @@
+# Agent Factory full notes
+
+Read `AGENTS.md` first.
+
+## Commands
+
+```bash
+cd web && npm ci && npm run typecheck && npm run build
+CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
+go vet ./...
+go test -race ./...
+./agent-factory quickstart
+python3 scripts/check_agent_docs.py
+```
+
+## Invariants
+
+Evidence states: present, absent, unknown, failed.
+Outside outcomes include Unknown.
+PostgreSQL job claiming uses FOR UPDATE SKIP LOCKED.
+Five strict boundaries stay atomic on SQLite and PostgreSQL.
+
+## Docs
+
+- docs/ARCHITECTURE.md
+- docs/DOMAIN_AUTHORING.md
+- docs/CUSTOMIZING.md
+- docs/RELEASING.md
+- docs/HANDOVER.md
+- DESIGN.md

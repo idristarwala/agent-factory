@@ -1,0 +1,187 @@
+package domains
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/santhosh-tekuri/jsonschema/v5"
+	"gopkg.in/yaml.v3"
+)
+
+type Domain struct {
+	ID                        string              `json:"id" yaml:"id"`
+	Version                   string              `json:"version" yaml:"version"`
+	Goal                      string              `json:"goal" yaml:"goal"`
+	CaseDefinition            string              `json:"case_definition" yaml:"case_definition"`
+	AllowedAnswers            []string            `json:"allowed_answers" yaml:"allowed_answers"`
+	AllowedActions            []string            `json:"allowed_actions" yaml:"allowed_actions"`
+	Authorities               map[string][]string `json:"authorities" yaml:"authorities"`
+	Risk                      string              `json:"risk" yaml:"risk"`
+	SpendingLimit             float64             `json:"spending_limit" yaml:"spending_limit"`
+	HMax                      float64             `json:"h_max" yaml:"h_max"`
+	ExpertTimeLimit           float64             `json:"expert_time_limit" yaml:"expert_time_limit"`
+	CannotAnswerScore         float64             `json:"cannot_answer_score" yaml:"cannot_answer_score"`
+	PersonMustDecideScore     float64             `json:"person_must_decide_score" yaml:"person_must_decide_score"`
+	Sources                   []map[string]any    `json:"sources" yaml:"sources"`
+	Checks                    []map[string]any    `json:"checks" yaml:"checks"`
+	Examples                  []map[string]any    `json:"examples" yaml:"examples"`
+	Words                     map[string]string   `json:"words" yaml:"words"`
+	RandomReviewRate          float64             `json:"random_review_rate" yaml:"random_review_rate"`
+	HighRiskRequiresTwoPeople bool                `json:"high_risk_requires_two_people" yaml:"high_risk_requires_two_people"`
+	MaxAttempts               int                 `json:"max_attempts" yaml:"max_attempts"`
+	Skill                     string              `json:"skill"`
+	OfflineRules              []map[string]any    `json:"offline_rules" yaml:"offline_rules"`
+	Hash                      string              `json:"hash"`
+	Schema                    map[string]any      `json:"schema"`
+	MCP                       []MCPServer         `json:"mcp" yaml:"mcp"`
+}
+
+type MCPServer struct {
+	Name      string `json:"name" yaml:"name"`
+	Transport string `json:"transport" yaml:"transport"`
+	Command   string `json:"command" yaml:"command"`
+	URL       string `json:"url" yaml:"url"`
+}
+
+func Load(dir string) (*Domain, error) {
+	manifest, err := readManifest(dir)
+	if err != nil {
+		return nil, err
+	}
+	if manifest.ID == "" || manifest.Goal == "" || manifest.CaseDefinition == "" {
+		return nil, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
+	}
+	if manifest.HMax <= 0 || manifest.SpendingLimit <= 0 || manifest.ExpertTimeLimit <= 0 {
+		return nil, fmt.Errorf("harm limit h_max, spending limit B, and expert time T must be positive")
+	}
+	if len(manifest.AllowedAnswers) == 0 {
+		return nil, fmt.Errorf("allowed_answers is required")
+	}
+	skill, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	if err != nil {
+		return nil, fmt.Errorf("SKILL.md is required: %w", err)
+	}
+	manifest.Skill = string(skill)
+	schemaPath := filepath.Join(dir, "schema.json")
+	if raw, err := os.ReadFile(schemaPath); err == nil {
+		var schema map[string]any
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			return nil, fmt.Errorf("schema.json: %w", err)
+		}
+		manifest.Schema = schema
+	}
+	if rules, err := readOptional(dir, "rules.yaml", "rules.json", "policies.yaml", "policies.json"); err == nil && rules != nil {
+		if offline, ok := rules["offline_rules"].([]any); ok {
+			for _, item := range offline {
+				if m, ok := item.(map[string]any); ok {
+					manifest.OfflineRules = append(manifest.OfflineRules, m)
+				}
+			}
+		}
+		if h, ok := asFloat(rules["h_max"]); ok {
+			manifest.HMax = h
+		}
+	}
+	hash, err := hashDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	manifest.Hash = hash
+	if manifest.Version == "" {
+		manifest.Version = hash[:12]
+	}
+	return manifest, nil
+}
+
+func ValidateRecord(d *Domain, record any) error {
+	if d.Schema == nil {
+		return nil
+	}
+	compiler := jsonschema.NewCompiler()
+	raw, _ := json.Marshal(d.Schema)
+	if err := compiler.AddResource("schema.json", strings.NewReader(string(raw))); err != nil {
+		return err
+	}
+	schema, err := compiler.Compile("schema.json")
+	if err != nil {
+		return err
+	}
+	if err := schema.Validate(record); err != nil {
+		return fmt.Errorf("record failed schema: %w", err)
+	}
+	return nil
+}
+
+func readManifest(dir string) (*Domain, error) {
+	for _, name := range []string{"domain.yaml", "domain.yml", "domain.json"} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		var d Domain
+		if strings.HasSuffix(name, ".json") {
+			err = json.Unmarshal(raw, &d)
+		} else {
+			err = yaml.Unmarshal(raw, &d)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		return &d, nil
+	}
+	return nil, fmt.Errorf("domain.yaml or domain.json is required in %s", dir)
+}
+
+func readOptional(dir string, names ...string) (map[string]any, error) {
+	for _, name := range names {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		var out map[string]any
+		if strings.HasSuffix(name, ".json") {
+			err = json.Unmarshal(raw, &out)
+		} else {
+			err = yaml.Unmarshal(raw, &out)
+		}
+		return out, err
+	}
+	return nil, os.ErrNotExist
+}
+
+func hashDir(dir string) (string, error) {
+	h := sha256.New()
+	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		_, _ = h.Write([]byte(rel))
+		_, _ = h.Write(raw)
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func asFloat(v any) (float64, bool) {
+	switch t := v.(type) {
+	case float64:
+		return t, true
+	case int:
+		return float64(t), true
+	default:
+		return 0, false
+	}
+}

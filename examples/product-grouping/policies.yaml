@@ -1,0 +1,4 @@
+h_max: 0.08
+spending_limit: 200
+expert_time_limit: 40
+approval: a person with decide authority must accept a proposal before any catalog update

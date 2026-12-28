@@ -6,81 +6,95 @@ on:
     branches: [main]
 
 jobs:
-  lint:
-    name: lint
+  go:
+    name: go
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         with:
-          python-version: "3.12"
-      - run: make lint
+          go-version: "1.26.x"
+      - name: gofmt
+        run: test -z "$(gofmt -l . | grep -v '^web/' || true)"
+      - name: vet
+        run: go vet ./...
+      - name: lint
+        run: go vet ./...
+      - name: test
+        run: go test -race ./...
 
-  format:
-    name: format
+  postgres:
+    name: postgres
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: agent
+          POSTGRES_PASSWORD: agent
+          POSTGRES_DB: agent_factory
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U agent -d agent_factory"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         with:
-          python-version: "3.12"
-      - run: make format
+          go-version: "1.26.x"
+      - run: go test -race ./internal/store ./internal/engine
 
-  typecheck:
-    name: typecheck
+  web:
+    name: web
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
-      - run: make typecheck
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: cd web && npm ci && npm run typecheck && npm run lint && npm run build
 
-  test:
-    name: test
+  binary:
+    name: binary-quickstart
     runs-on: ubuntu-latest
+    needs: [web]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         with:
-          python-version: "3.12"
-      - run: make test
-
-  property-tests:
-    name: property-tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+          go-version: "1.26.x"
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
-      - run: make venv
-      - run: .venv/bin/pytest tests/test_external_properties.py
-
-  quickstart:
-    name: quickstart
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: make quickstart
-
-  package:
-    name: package
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: make package
-      - name: Clean install smoke test
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: cd web && npm ci && npm run typecheck && npm run build
+      - run: mkdir -p internal/webui/dist && cp -a web/dist/. internal/webui/dist/
+      - run: CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
+      - run: ./agent-factory version
+      - run: ./agent-factory quickstart
+      - name: serve smoke
         run: |
-          python3 -m venv /tmp/af-wheel
-          /tmp/af-wheel/bin/pip install dist/*.whl
-          /tmp/af-wheel/bin/agent-factory --help
-          python3 -m venv /tmp/af-sdist
-          /tmp/af-sdist/bin/pip install dist/*.tar.gz
-          /tmp/af-sdist/bin/python -c "import agent_factory; print(agent_factory.__version__)"
+          ./agent-factory serve --addr 127.0.0.1:8765 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/healthz; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8765/ | grep -q "Agent Factory"
+          curl -fsS http://127.0.0.1:8765/api/status
+
+  docs:
+    name: agent-docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check_agent_docs.py

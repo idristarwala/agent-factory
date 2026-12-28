@@ -1,0 +1,423 @@
+// Package model holds the system-model concepts. Names follow the design paper.
+package model
+
+import "fmt"
+
+type EvidenceStatus string
+
+const (
+	EvidencePresent EvidenceStatus = "present"
+	EvidenceAbsent  EvidenceStatus = "absent"
+	EvidenceUnknown EvidenceStatus = "unknown"
+	EvidenceFailed  EvidenceStatus = "failed"
+)
+
+func (s EvidenceStatus) Valid() bool {
+	switch s {
+	case EvidencePresent, EvidenceAbsent, EvidenceUnknown, EvidenceFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Known is true only when the source supplied a value. Missing knowledge is not knowledge.
+func (s EvidenceStatus) Known() bool { return s == EvidencePresent }
+
+// CollapseMissing is forbidden. Tests use it to prove the four states stay distinct.
+func CollapseMissing(status EvidenceStatus) error {
+	return fmt.Errorf("evidence state %s must stay distinct; missing knowledge is not knowledge", status)
+}
+
+type CaseCondition string
+
+const (
+	CaseInProgress        CaseCondition = "in_progress"
+	CaseWaitingForPerson  CaseCondition = "waiting_for_person"
+	CaseWaitingForOutside CaseCondition = "waiting_for_outside"
+	CaseCompleted         CaseCondition = "completed"
+	CaseFailed            CaseCondition = "failed"
+	CaseCancelled         CaseCondition = "cancelled"
+)
+
+func (c CaseCondition) Open() bool {
+	return c == CaseInProgress || c == CaseWaitingForPerson || c == CaseWaitingForOutside
+}
+
+type LessonKind string
+
+const (
+	LessonPolicy   LessonKind = "policy"
+	LessonJudgment LessonKind = "judgment"
+)
+
+type LessonState string
+
+const (
+	LessonCaptured        LessonState = "captured"
+	LessonUnderstood      LessonState = "understood"
+	LessonUnderAssessment LessonState = "under_assessment"
+	LessonOnTrial         LessonState = "on_trial"
+	LessonHeld            LessonState = "held"
+	LessonActive          LessonState = "active"
+	LessonPaused          LessonState = "paused"
+	LessonClosed          LessonState = "closed"
+)
+
+type Reversibility string
+
+const (
+	RestoredExactly Reversibility = "restored_exactly"
+	OffsetOnly      Reversibility = "offset_only"
+	Irreversible    Reversibility = "irreversible"
+)
+
+type ActionState string
+
+const (
+	ActionProposed     ActionState = "proposed"
+	ActionAuthorized   ActionState = "authorized"
+	ActionVoid         ActionState = "void"
+	ActionSent         ActionState = "sent"
+	ActionConfirmed    ActionState = "confirmed"
+	ActionDidNotHappen ActionState = "did_not_happen"
+	ActionUnknown      ActionState = "unknown"
+	ActionUndone       ActionState = "undone"
+)
+
+type ReceiptOutcome string
+
+const (
+	ReceiptConfirmed    ReceiptOutcome = "confirmed"
+	ReceiptDidNotHappen ReceiptOutcome = "did_not_happen"
+	ReceiptUnknown      ReceiptOutcome = "unknown"
+)
+
+type CheckFinding string
+
+const (
+	CheckPassed       CheckFinding = "passed"
+	CheckFailed       CheckFinding = "failed"
+	CheckCouldNotTell CheckFinding = "could_not_tell"
+)
+
+type Sensitivity string
+
+const (
+	SensitivityPublic   Sensitivity = "public"
+	SensitivityInternal Sensitivity = "internal"
+	SensitivityPrivate  Sensitivity = "private"
+	SensitivitySecret   Sensitivity = "secret"
+)
+
+type FeedbackOutcome string
+
+const (
+	FeedbackApplied  FeedbackOutcome = "applied"
+	FeedbackAsked    FeedbackOutcome = "asked"
+	FeedbackHeld     FeedbackOutcome = "held"
+	FeedbackDeclined FeedbackOutcome = "declined"
+)
+
+type AnswerKind string
+
+const (
+	AnswerGiven        AnswerKind = "answer"
+	AnswerCannotAnswer AnswerKind = "cannot_answer"
+)
+
+type Person struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Authorities []string `json:"authorities"`
+	DomainIDs   []string `json:"domain_ids,omitempty"`
+}
+
+type Domain struct {
+	ID                           string              `json:"id"`
+	Goal                         string              `json:"goal"`
+	CaseDefinition               string              `json:"case_definition"`
+	AllowedAnswers               []string            `json:"allowed_answers"`
+	AllowedActions               []string            `json:"allowed_actions"`
+	Authorities                  map[string][]string `json:"authorities"`
+	Risk                         string              `json:"risk"`
+	SpendingLimit                float64             `json:"spending_limit"`
+	HMax                         float64             `json:"h_max"`
+	ExpertTimeLimit              float64             `json:"expert_time_limit"`
+	CannotAnswerScore            float64             `json:"cannot_answer_score"`
+	PersonMustDecideScore        float64             `json:"person_must_decide_score"`
+	PackID                       string              `json:"pack_id"`
+	PackVersion                  string              `json:"pack_version"`
+	CurrentConfigurationID       string              `json:"current_configuration_id,omitempty"`
+	MaxAttempts                  int                 `json:"max_attempts"`
+	DecisionChangeRuns           int                 `json:"decision_change_runs"`
+	RandomReviewRate             float64             `json:"random_review_rate"`
+	RequireTargetStateForPreview bool                `json:"require_target_state_for_preview"`
+	HighRiskRequiresTwoPeople    bool                `json:"high_risk_requires_two_people"`
+	Words                        map[string]string   `json:"words,omitempty"`
+	Examples                     []map[string]any    `json:"examples,omitempty"`
+	Sources                      []map[string]any    `json:"sources,omitempty"`
+	Checks                       []map[string]any    `json:"checks,omitempty"`
+	UnitCosts                    map[string]float64  `json:"unit_costs,omitempty"`
+	HourlyReviewCost             float64             `json:"hourly_review_cost"`
+	Disabled                     bool                `json:"disabled"`
+	DomainVersion                string              `json:"domain_version,omitempty"`
+	Skill                        string              `json:"skill,omitempty"`
+	OfflineRules                 []map[string]any    `json:"offline_rules,omitempty"`
+}
+
+type Case struct {
+	ID                 string        `json:"id"`
+	DomainID           string        `json:"domain_id"`
+	Kind               string        `json:"kind"`
+	Members            []string      `json:"members"`
+	Condition          CaseCondition `json:"condition"`
+	EvidenceVersion    string        `json:"evidence_version,omitempty"`
+	SnapshotID         string        `json:"snapshot_id,omitempty"`
+	ProposalID         string        `json:"proposal_id,omitempty"`
+	DecisionID         string        `json:"decision_id,omitempty"`
+	Attempts           int           `json:"attempts"`
+	FailureReason      string        `json:"failure_reason,omitempty"`
+	ConfigurationID    string        `json:"configuration_id,omitempty"`
+	CreatedAt          string        `json:"created_at"`
+	UpdatedAt          string        `json:"updated_at"`
+	ReviewRoute        string        `json:"review_route,omitempty"`
+	HistoryDecisionIDs []string      `json:"history_decision_ids,omitempty"`
+}
+
+type Evidence struct {
+	ID          string         `json:"id"`
+	CaseID      string         `json:"case_id"`
+	Name        string         `json:"name"`
+	Value       any            `json:"value"`
+	Source      string         `json:"source"`
+	ObservedAt  string         `json:"observed_at"`
+	Status      EvidenceStatus `json:"status"`
+	Sensitivity Sensitivity    `json:"sensitivity"`
+	Provenance  string         `json:"provenance"`
+	CopiedFrom  string         `json:"copied_from,omitempty"`
+	Removed     bool           `json:"removed,omitempty"`
+}
+
+func (e Evidence) Validate() error {
+	if !e.Status.Valid() {
+		return fmt.Errorf("unknown evidence status %q", e.Status)
+	}
+	if e.Status == EvidencePresent && e.Value == nil && !e.Removed {
+		return fmt.Errorf("present evidence must carry a value")
+	}
+	if e.Status != EvidencePresent && e.Value != nil {
+		return fmt.Errorf("%s evidence must not carry a substituted value", e.Status)
+	}
+	return nil
+}
+
+type Snapshot struct {
+	ID               string   `json:"id"`
+	CaseID           string   `json:"case_id"`
+	EvidenceIDs      []string `json:"evidence_ids"`
+	CreatedAt        string   `json:"created_at"`
+	Frozen           bool     `json:"frozen"`
+	UsedByProposalID string   `json:"used_by_proposal_id,omitempty"`
+}
+
+type Configuration struct {
+	ID              string         `json:"id"`
+	DomainID        string         `json:"domain_id"`
+	Version         int            `json:"version"`
+	Goal            string         `json:"goal"`
+	Instructions    string         `json:"instructions"`
+	Models          map[string]any `json:"models"`
+	Tools           []string       `json:"tools"`
+	Checks          []string       `json:"checks"`
+	Team            []string       `json:"team"`
+	ActiveLessonIDs []string       `json:"active_lesson_ids"`
+	PackID          string         `json:"pack_id"`
+	PackVersion     string         `json:"pack_version"`
+	CreatedAt       string         `json:"created_at"`
+	ParentID        string         `json:"parent_id,omitempty"`
+	EvidenceStale   bool           `json:"evidence_stale"`
+}
+
+type Proposal struct {
+	ID                 string     `json:"id"`
+	CaseID             string     `json:"case_id"`
+	SnapshotID         string     `json:"snapshot_id"`
+	ConfigurationID    string     `json:"configuration_id"`
+	AnswerKind         AnswerKind `json:"answer_kind"`
+	Answer             any        `json:"answer"`
+	Reasons            []string   `json:"reasons"`
+	Doubt              float64    `json:"doubt"`
+	LessonIDs          []string   `json:"lesson_ids"`
+	CitedEvidence      []string   `json:"cited_evidence"`
+	Complete           bool       `json:"complete"`
+	Truncated          bool       `json:"truncated"`
+	CreatedAt          string     `json:"created_at"`
+	CannotAnswerReason string     `json:"cannot_answer_reason,omitempty"`
+	Flagged            bool       `json:"flagged"`
+	FlagReason         string     `json:"flag_reason,omitempty"`
+}
+
+type CheckResult struct {
+	ID         string       `json:"id"`
+	ProposalID string       `json:"proposal_id"`
+	CheckName  string       `json:"check_name"`
+	Finding    CheckFinding `json:"finding"`
+	Detail     string       `json:"detail"`
+	Ran        bool         `json:"ran"`
+	CreatedAt  string       `json:"created_at"`
+}
+
+type Decision struct {
+	ID                   string `json:"id"`
+	ProposalID           string `json:"proposal_id"`
+	CaseID               string `json:"case_id"`
+	ActorID              string `json:"actor_id"`
+	ActorKind            string `json:"actor_kind"`
+	StandingPermissionID string `json:"standing_permission_id,omitempty"`
+	Verdict              string `json:"verdict"`
+	Comment              string `json:"comment"`
+	DecidedAt            string `json:"decided_at"`
+	Reopened             bool   `json:"reopened"`
+	ReplacedBy           string `json:"replaced_by,omitempty"`
+}
+
+type Feedback struct {
+	ID            string           `json:"id"`
+	SpeakerID     string           `json:"speaker_id"`
+	OriginalWords string           `json:"original_words"`
+	LookingAt     map[string]any   `json:"looking_at"`
+	CaseID        string           `json:"case_id,omitempty"`
+	ProposalID    string           `json:"proposal_id,omitempty"`
+	CreatedAt     string           `json:"created_at"`
+	Outcome       *FeedbackOutcome `json:"outcome,omitempty"`
+	OutcomeReason string           `json:"outcome_reason,omitempty"`
+}
+
+type Lesson struct {
+	ID                string         `json:"id"`
+	DomainID          string         `json:"domain_id"`
+	Statement         string         `json:"statement"`
+	Kind              LessonKind     `json:"kind,omitempty"`
+	Scope             map[string]any `json:"scope"`
+	OriginFeedbackID  string         `json:"origin_feedback_id,omitempty"`
+	Authority         string         `json:"authority"`
+	State             LessonState    `json:"state"`
+	Evidence          map[string]any `json:"evidence"`
+	RelatedLessonIDs  []string       `json:"related_lesson_ids"`
+	CreatedAt         string         `json:"created_at"`
+	Provenance        string         `json:"provenance"`
+	UntrustedSource   bool           `json:"untrusted_source"`
+	ConfigurationID   string         `json:"configuration_id,omitempty"`
+	Owner             string         `json:"owner"`
+	Effect            map[string]any `json:"effect"`
+	TrialCaseIDs      []string       `json:"trial_case_ids,omitempty"`
+	OriginCaseID      string         `json:"origin_case_id,omitempty"`
+	Learned           bool           `json:"learned"`
+	UnderstoodBy      string         `json:"understood_by,omitempty"`
+	PolicyConfirmedBy string         `json:"policy_confirmed_by,omitempty"`
+	FamilyID          string         `json:"family_id,omitempty"`
+}
+
+type Action struct {
+	ID                   string         `json:"id"`
+	CaseID               string         `json:"case_id"`
+	DomainID             string         `json:"domain_id"`
+	Target               string         `json:"target"`
+	Content              map[string]any `json:"content"`
+	ReliedOn             map[string]any `json:"relied_on"`
+	Key                  string         `json:"key"`
+	Reversibility        Reversibility  `json:"reversibility"`
+	State                ActionState    `json:"state"`
+	PreviewID            string         `json:"preview_id,omitempty"`
+	AuthorizationID      string         `json:"authorization_id,omitempty"`
+	StandingPermissionID string         `json:"standing_permission_id,omitempty"`
+	LessonIDs            []string       `json:"lesson_ids"`
+	CreatedAt            string         `json:"created_at"`
+	Flagged              bool           `json:"flagged"`
+	FlagReason           string         `json:"flag_reason,omitempty"`
+	UndoOf               string         `json:"undo_of,omitempty"`
+	SentAt               string         `json:"sent_at,omitempty"`
+}
+
+type Preview struct {
+	ID                         string         `json:"id"`
+	ActionID                   string         `json:"action_id"`
+	ExactContent               map[string]any `json:"exact_content"`
+	Reach                      string         `json:"reach"`
+	Reversibility              Reversibility  `json:"reversibility"`
+	TargetCanEnforceConditions bool           `json:"target_can_enforce_conditions"`
+	Warning                    string         `json:"warning,omitempty"`
+	CreatedAt                  string         `json:"created_at"`
+	ContentHash                string         `json:"content_hash"`
+}
+
+type Authorization struct {
+	ID                   string `json:"id"`
+	ActionID             string `json:"action_id"`
+	PreviewID            string `json:"preview_id"`
+	ContentHash          string `json:"content_hash"`
+	ActorID              string `json:"actor_id"`
+	StandingPermissionID string `json:"standing_permission_id,omitempty"`
+	ExpiresAt            string `json:"expires_at"`
+	Used                 bool   `json:"used"`
+	Void                 bool   `json:"void"`
+	CreatedAt            string `json:"created_at"`
+	VoidReason           string `json:"void_reason,omitempty"`
+}
+
+type Receipt struct {
+	ID           string         `json:"id"`
+	ActionID     string         `json:"action_id"`
+	Outcome      ReceiptOutcome `json:"outcome"`
+	Proof        string         `json:"proof"`
+	RecordedAt   string         `json:"recorded_at"`
+	CorrectionOf string         `json:"correction_of,omitempty"`
+}
+
+type Gap struct {
+	ID               string   `json:"id"`
+	DomainID         string   `json:"domain_id"`
+	ExampleCaseIDs   []string `json:"example_case_ids"`
+	SuspectedMissing string   `json:"suspected_missing"`
+	CreatedAt        string   `json:"created_at"`
+}
+
+type StandingPermission struct {
+	ID               string  `json:"id"`
+	DomainID         string  `json:"domain_id"`
+	GrantorID        string  `json:"grantor_id"`
+	CaseKind         string  `json:"case_kind"`
+	Action           string  `json:"action"`
+	ConfigurationMin int     `json:"configuration_min"`
+	ConfigurationMax int     `json:"configuration_max"`
+	MaxAmount        float64 `json:"max_amount"`
+	EndsAt           string  `json:"ends_at"`
+	ErrorLimit       float64 `json:"error_limit"`
+	Active           bool    `json:"active"`
+	CreatedAt        string  `json:"created_at"`
+	Withdrawn        bool    `json:"withdrawn"`
+	Narrowed         bool    `json:"narrowed"`
+	Uses             int     `json:"uses"`
+	Errors           int     `json:"errors"`
+}
+
+type WorkItem struct {
+	ID            string `json:"id"`
+	CaseID        string `json:"case_id"`
+	Kind          string `json:"kind"`
+	Status        string `json:"status"`
+	FencingToken  string `json:"fencing_token,omitempty"`
+	WorkerID      string `json:"worker_id,omitempty"`
+	LeaseUntil    string `json:"lease_until,omitempty"`
+	Attempts      int    `json:"attempts"`
+	NextAttemptAt string `json:"next_attempt_at,omitempty"`
+	CreatedAt     string `json:"created_at"`
+}
+
+type Event struct {
+	Seq  int64          `json:"seq"`
+	At   string         `json:"at"`
+	Kind string         `json:"kind"`
+	Body map[string]any `json:"body"`
+}

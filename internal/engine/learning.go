@@ -1,0 +1,535 @@
+package engine
+
+import (
+	"fmt"
+
+	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/learning"
+	"github.com/idristarwala/agent-factory/internal/model"
+)
+
+func (f *Factory) RecordFeedback(speaker, words string, lookingAt map[string]any, caseID, proposalID string, correction any) (model.Feedback, error) {
+	fb := model.Feedback{
+		ID: ids.New("fb"), SpeakerID: speaker, OriginalWords: words, LookingAt: lookingAt,
+		CaseID: caseID, ProposalID: proposalID, CreatedAt: f.Clock.NowISO(),
+	}
+	_ = f.save("feedback", fb.ID, fb)
+	if learning.AsksToWidenPower(words) {
+		return f.answerFeedback(fb, model.FeedbackDeclined, "feedback cannot increase access, authority, spending, or freedom from review")
+	}
+	if learning.IsVague(words) {
+		return f.answerFeedback(fb, model.FeedbackAsked, "the feedback is vague; a clearer statement is needed")
+	}
+	if caseID != "" && correction != nil {
+		c, err := f.getCase(caseID)
+		if err != nil {
+			return fb, err
+		}
+		d, err := f.getDomain(c.DomainID)
+		if err != nil {
+			return fb, err
+		}
+		person, err := f.person(speaker)
+		if err == nil && hasAuthority(person, d, "decide") {
+			if c.ProposalID != "" {
+				if c.DecisionID != "" {
+					_, _ = f.Reopen(c.ID, "authorized correction")
+					c, _ = f.getCase(caseID)
+				}
+				if c.SnapshotID == "" {
+					_, _ = f.Observe(c.ID, nil)
+				}
+				prop, err := f.Propose(c.ID, "")
+				if err == nil {
+					_, _ = f.Check(prop.ID, nil)
+					_, _ = f.Decide(prop.ID, speaker, "accept", words, "")
+				}
+			}
+			return f.answerFeedback(fb, model.FeedbackApplied, "authorized correction applied at once")
+		}
+		return f.answerFeedback(fb, model.FeedbackHeld, "the speaker lacks authority; the correction was passed to someone who has it")
+	}
+	return f.Interpret(fb.ID, map[string]any{"case_id": caseID, "correction": correction})
+}
+
+func (f *Factory) answerFeedback(fb model.Feedback, outcome model.FeedbackOutcome, reason string) (model.Feedback, error) {
+	fb.Outcome = &outcome
+	fb.OutcomeReason = reason
+	_ = f.save("feedback", fb.ID, fb)
+	f.event("feedback", map[string]any{"feedback_id": fb.ID, "outcome": outcome, "reason": reason})
+	return fb, nil
+}
+
+func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Feedback, error) {
+	raw, _ := f.Store.Get("feedback", feedbackID)
+	if raw == nil {
+		return model.Feedback{}, f.refuse("Interpret", "unknown feedback")
+	}
+	fb, _ := decode[model.Feedback](raw)
+	if context == nil {
+		context = map[string]any{}
+	}
+	readings := learning.ReadingsFor(fb.OriginalWords, context)
+	if len(readings) > 1 && context["choice"] == nil {
+		q := learning.QuestionFor(readings, fmt.Sprint(context["disagreeing_case"]))
+		_ = f.Store.Put("question", fb.ID, map[string]any{"feedback_id": fb.ID, "question": q})
+		return f.answerFeedback(fb, model.FeedbackAsked, q)
+	}
+	idx := 0
+	if v, ok := context["choice"].(float64); ok {
+		idx = int(v)
+	}
+	if idx >= len(readings) {
+		idx = 0
+	}
+	chosen := readings[idx]
+	if chosen.OneTime {
+		return f.answerFeedback(fb, model.FeedbackApplied, "one-time correction; it will not become a lesson")
+	}
+	domainID, _ := context["domain_id"].(string)
+	if domainID == "" && fb.CaseID != "" {
+		c, _ := f.getCase(fb.CaseID)
+		domainID = c.DomainID
+	}
+	if domainID == "" {
+		return f.answerFeedback(fb, model.FeedbackHeld, "no domain context for a lesson")
+	}
+	lesson, err := f.CaptureLesson(domainID, chosen.Statement, "owner", fb.ID, chosen.Scope, "")
+	if err != nil {
+		return fb, err
+	}
+	lesson.Effect = chosen.Effect
+	lesson.OriginCaseID = fb.CaseID
+	_ = f.save("lesson", lesson.ID, lesson)
+	return f.answerFeedback(fb, model.FeedbackHeld, "lesson candidate captured; confirm the statement and scope")
+}
+
+func (f *Factory) CaptureLesson(domainID, statement, authority, origin string, scope map[string]any, kind model.LessonKind) (model.Lesson, error) {
+	if learning.AsksToWidenPower(statement) {
+		return model.Lesson{}, f.refuse("lesson", "a lesson cannot widen access or skip safeguards")
+	}
+	if scope == nil {
+		scope = map[string]any{"kind": "unknown"}
+	}
+	lesson := model.Lesson{
+		ID: ids.New("les"), DomainID: domainID, Statement: learning.ScrubPersonal(statement), Kind: kind, Scope: scope,
+		OriginFeedbackID: origin, Authority: authority, State: model.LessonCaptured, Evidence: map[string]any{},
+		RelatedLessonIDs: []string{}, CreatedAt: f.Clock.NowISO(), Provenance: "person", Owner: authority, Effect: map[string]any{},
+	}
+	_ = f.save("lesson", lesson.ID, lesson)
+	return lesson, nil
+}
+
+func (f *Factory) ConfirmUnderstanding(lessonID, actorID, statement string, scope map[string]any) (model.Lesson, error) {
+	lesson, err := f.getLesson(lessonID)
+	if err != nil {
+		return lesson, err
+	}
+	person, err := f.person(actorID)
+	if err != nil {
+		return lesson, err
+	}
+	if !contains(person.Authorities, lesson.Authority) && !contains(person.Authorities, "owner") {
+		return lesson, f.refuse("Interpret", "only the speaker or equal authority can confirm")
+	}
+	if err := learning.Transition(&lesson, model.LessonUnderstood); err != nil {
+		return lesson, f.refuse("Interpret", err.Error())
+	}
+	lesson.Statement = learning.ScrubPersonal(statement)
+	lesson.Scope = scope
+	lesson.UnderstoodBy = actorID
+	_ = f.save("lesson", lesson.ID, lesson)
+	return lesson, nil
+}
+
+func (f *Factory) ClassifyLesson(lessonID, actorID string, kind model.LessonKind) (model.Lesson, error) {
+	lesson, err := f.getLesson(lessonID)
+	if err != nil {
+		return lesson, err
+	}
+	d, err := f.getDomain(lesson.DomainID)
+	if err != nil {
+		return lesson, err
+	}
+	person, err := f.person(actorID)
+	if err != nil {
+		return lesson, err
+	}
+	if !hasAuthority(person, d, "policy") && !contains(person.Authorities, "policy") && !contains(person.Authorities, "owner") {
+		return lesson, f.refuse("lesson", "calling something policy is itself a decision")
+	}
+	active := f.activeLessons()
+	conflicts := learning.FindConflicts(lesson, active)
+	if len(conflicts) > 0 {
+		settlement := learning.Settle(lesson, conflicts[0])
+		lesson.RelatedLessonIDs = []string{conflicts[0].ID}
+		_ = f.save("lesson", lesson.ID, lesson)
+		_ = f.Store.Put("conflict", lesson.ID, settlement)
+		return lesson, f.refuse("lesson", "conflict brought to the people who own the lessons")
+	}
+	if err := learning.Transition(&lesson, model.LessonUnderAssessment); err != nil {
+		return lesson, f.refuse("lesson", err.Error())
+	}
+	lesson.Kind = kind
+	lesson.PolicyConfirmedBy = actorID
+	_ = f.save("lesson", lesson.ID, lesson)
+	return lesson, nil
+}
+
+func (f *Factory) activeLessons() []model.Lesson {
+	all, _ := f.Store.All("lesson")
+	var out []model.Lesson
+	for _, raw := range all {
+		lesson, err := decode[model.Lesson](raw)
+		if err == nil && lesson.State == model.LessonActive {
+			out = append(out, lesson)
+		}
+	}
+	return out
+}
+
+func (f *Factory) PrepareActivation(lessonID, actorID string, kind model.LessonKind) (model.Lesson, error) {
+	lesson, err := f.getLesson(lessonID)
+	if err != nil {
+		return lesson, err
+	}
+	if lesson.State == model.LessonCaptured {
+		if _, err := f.ConfirmUnderstanding(lessonID, actorID, lesson.Statement, lesson.Scope); err != nil {
+			return lesson, err
+		}
+	}
+	lesson, _ = f.getLesson(lessonID)
+	if lesson.State == model.LessonUnderstood {
+		return f.ClassifyLesson(lessonID, actorID, kind)
+	}
+	return lesson, nil
+}
+
+func (f *Factory) AssessLesson(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
+	lesson, err := f.getLesson(lessonID)
+	if err != nil {
+		return nil, err
+	}
+	if lesson.State != model.LessonUnderAssessment {
+		return nil, f.refuse("Assess", "only an understood lesson under assessment can be assessed")
+	}
+	origin := lesson.OriginCaseID
+	if origin != "" && onlyOrigin(baseline, origin) {
+		return nil, f.refuse("Assess", "the evidence includes only the case that the lesson came from")
+	}
+	ids := keys(baseline)
+	family := lesson.FamilyID
+	if family == "" && origin != "" {
+		family = f.Families[origin]
+	}
+	kept := learning.ExcludeOrigin(ids, origin, f.Families, family, f.FinalIDs)
+	if len(kept) == 0 {
+		result := map[string]any{"verdict": "inconclusive", "reason": "cold start: no settled cases outside the origin", "repeats": learning.AssessRepeats}
+		lesson.Evidence = result
+		_ = f.save("lesson", lesson.ID, lesson)
+		return result, nil
+	}
+	filteredBase := map[string][]float64{}
+	filteredCand := map[string][]float64{}
+	for _, id := range kept {
+		if v, ok := baseline[id]; ok {
+			filteredBase[id] = v
+		}
+		if v, ok := candidate[id]; ok {
+			filteredCand[id] = v
+		}
+		f.AssessUse[id]++
+	}
+	result, err := learning.AssessPairs(filteredBase, filteredCand, learning.AssessRepeats)
+	if err != nil {
+		return nil, err
+	}
+	if identicalA == nil {
+		identicalA = filteredBase
+	}
+	if identicalB == nil {
+		identicalB = filteredBase
+	}
+	paired := learning.PairedGainAndHarm(filteredBase, filteredCand, identicalA, identicalB)
+	result["noise_harm"] = paired["noise_harm"]
+	d, _ := f.getDomain(lesson.DomainID)
+	result["configuration_id"] = d.CurrentConfigurationID
+	lesson.Evidence = result
+	_ = f.save("lesson", lesson.ID, lesson)
+	f.event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"]})
+	return result, nil
+}
+
+func (f *Factory) PreviewActivation(lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
+	lesson, err := f.getLesson(lessonID)
+	if err != nil {
+		return nil, err
+	}
+	d, err := f.getDomain(lesson.DomainID)
+	if err != nil {
+		return nil, err
+	}
+	var changed []string
+	for caseID, settledAnswer := range settled {
+		ok, err := learning.DecisionWouldChange(candidateRuns[caseID], settledAnswer, d.DecisionChangeRuns)
+		if err == nil && ok {
+			changed = append(changed, caseID)
+		}
+	}
+	paired := learning.PairedGainAndHarm(baseline, candidate, identicalA, identicalB)
+	preview := map[string]any{
+		"lesson_id": lessonID, "changed_settled_decisions": changed, "harm": paired["harm"],
+		"noise_harm": paired["noise_harm"], "delta": paired["delta"], "h_max": d.HMax,
+	}
+	_ = f.Store.Put("activation_preview", lessonID, preview)
+	return preview, nil
+}
+
+func (f *Factory) ActivateLesson(lessonID, actorID string, consented []string) (model.Configuration, error) {
+	lesson, err := f.getLesson(lessonID)
+	if err != nil {
+		return model.Configuration{}, f.refuse("Activate", "unknown lesson")
+	}
+	d, err := f.getDomain(lesson.DomainID)
+	if err != nil {
+		return model.Configuration{}, err
+	}
+	person, err := f.person(actorID)
+	if err != nil {
+		return model.Configuration{}, err
+	}
+	if !hasAuthority(person, d, "decide") {
+		return model.Configuration{}, f.refuse("Activate", "activation needs someone with authority")
+	}
+	if learning.AsksToWidenPower(lesson.Statement) {
+		return model.Configuration{}, f.refuse("Activate", "activation cannot widen access")
+	}
+	preview, _ := f.Store.Get("activation_preview", lessonID)
+	if preview == nil {
+		return model.Configuration{}, f.refuse("Activate", "before activation, changed settled decisions and measured harm must be shown")
+	}
+	changed := stringSlice(preview["changed_settled_decisions"])
+	consent := map[string]bool{}
+	for _, id := range consented {
+		consent[id] = true
+	}
+	for _, id := range changed {
+		if !consent[id] {
+			return model.Configuration{}, f.refuse("Activate", "settled decisions would change and have not been accepted")
+		}
+	}
+	if asFloat(preview["harm"]) > d.HMax {
+		return model.Configuration{}, f.refuse("Activate", "measured harm is above the domain limit")
+	}
+	current, err := f.getConfig(d.CurrentConfigurationID)
+	if err != nil {
+		return model.Configuration{}, err
+	}
+	if lesson.State != model.LessonUnderAssessment {
+		return model.Configuration{}, f.refuse("Activate", "lesson is not ready for activation")
+	}
+	if conflicts := learning.FindConflicts(lesson, f.activeLessons()); len(conflicts) > 0 {
+		return model.Configuration{}, f.refuse("Activate", "it conflicts with an active lesson")
+	}
+	if assessed, _ := lesson.Evidence["configuration_id"].(string); assessed != "" && assessed != current.ID {
+		return model.Configuration{}, f.refuse("Activate", "evidence belongs to a configuration; reassess after the configuration changed")
+	}
+	for _, id := range changed {
+		if consent[id] {
+			_, _ = f.Reopen(id, "consent to a changed decision reopens it")
+		}
+	}
+	lessons := append(append([]string{}, current.ActiveLessonIDs...), lesson.ID)
+	cfg := f.newConfiguration(d, &current, lessons)
+	lesson.State = model.LessonActive
+	lesson.Learned = true
+	lesson.ConfigurationID = cfg.ID
+	d.CurrentConfigurationID = cfg.ID
+	if err := f.Store.ActivateConfiguration(d, lesson, cfg); err != nil {
+		return cfg, err
+	}
+	f.event("activate", map[string]any{"lesson_id": lesson.ID, "configuration_id": cfg.ID})
+	return cfg, nil
+}
+
+func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, error) {
+	lesson, err := f.getLesson(lessonID)
+	if err != nil {
+		return nil, err
+	}
+	d, err := f.getDomain(lesson.DomainID)
+	if err != nil {
+		return nil, err
+	}
+	person, err := f.person(actorID)
+	if err != nil {
+		return nil, err
+	}
+	if !hasAuthority(person, d, "decide") {
+		return nil, f.refuse("withdraw", "withdrawal needs someone with authority")
+	}
+	current, _ := f.getConfig(d.CurrentConfigurationID)
+	var remaining []string
+	for _, id := range current.ActiveLessonIDs {
+		if id != lessonID {
+			remaining = append(remaining, id)
+		}
+	}
+	cfg := f.newConfiguration(d, &current, remaining)
+	lesson.State = model.LessonClosed
+	d.CurrentConfigurationID = cfg.ID
+	_ = f.save("lesson", lesson.ID, lesson)
+	_ = f.save("configuration", cfg.ID, cfg)
+	_ = f.save("domain", d.ID, d)
+	var flaggedProps, flaggedActs, used []string
+	props, _ := f.Store.All("proposal")
+	for _, raw := range props {
+		prop, _ := decode[model.Proposal](raw)
+		if contains(prop.LessonIDs, lessonID) {
+			c, _ := f.getCase(prop.CaseID)
+			if c.DecisionID != "" {
+				used = append(used, c.DecisionID)
+			}
+			if c.Condition.Open() {
+				prop.Flagged = true
+				prop.FlagReason = "a lesson it used was withdrawn"
+				_ = f.save("proposal", prop.ID, prop)
+				flaggedProps = append(flaggedProps, prop.ID)
+			}
+		}
+	}
+	acts, _ := f.Store.All("action")
+	for _, raw := range acts {
+		action, _ := decode[model.Action](raw)
+		if contains(action.LessonIDs, lessonID) && (action.State == model.ActionProposed || action.State == model.ActionAuthorized) {
+			action.Flagged = true
+			action.FlagReason = "a lesson it used was withdrawn"
+			_ = f.save("action", action.ID, action)
+			flaggedActs = append(flaggedActs, action.ID)
+		}
+	}
+	result := map[string]any{"configuration_id": cfg.ID, "flagged_proposals": flaggedProps, "flagged_actions": flaggedActs, "decisions_that_used_it": used}
+	f.event("withdraw_lesson", result)
+	return result, nil
+}
+
+func (f *Factory) PauseLesson(lessonID, actorID string) (map[string]any, error) {
+	lesson, err := f.getLesson(lessonID)
+	if err != nil {
+		return nil, err
+	}
+	d, err := f.getDomain(lesson.DomainID)
+	if err != nil {
+		return nil, err
+	}
+	person, err := f.person(actorID)
+	if err != nil {
+		return nil, err
+	}
+	if !hasAuthority(person, d, "decide") {
+		return nil, f.refuse("Pause", "pause needs someone with authority")
+	}
+	if err := learning.Transition(&lesson, model.LessonPaused); err != nil {
+		return nil, f.refuse("Pause", err.Error())
+	}
+	current, _ := f.getConfig(d.CurrentConfigurationID)
+	var remaining []string
+	for _, id := range current.ActiveLessonIDs {
+		if id != lessonID {
+			remaining = append(remaining, id)
+		}
+	}
+	cfg := f.newConfiguration(d, &current, remaining)
+	d.CurrentConfigurationID = cfg.ID
+	lesson.Learned = false
+	_ = f.save("lesson", lesson.ID, lesson)
+	_ = f.save("configuration", cfg.ID, cfg)
+	_ = f.save("domain", d.ID, d)
+	return map[string]any{"configuration_id": cfg.ID}, nil
+}
+
+func (f *Factory) StartTrial(lessonID string, caseIDs []string) (model.Lesson, error) {
+	lesson, err := f.getLesson(lessonID)
+	if err != nil {
+		return lesson, err
+	}
+	if err := learning.Transition(&lesson, model.LessonOnTrial); err != nil {
+		return lesson, f.refuse("trial", err.Error())
+	}
+	lesson.TrialCaseIDs = caseIDs
+	lesson.Learned = false
+	_ = f.save("lesson", lesson.ID, lesson)
+	return lesson, nil
+}
+
+func (f *Factory) HoldLesson(lessonID, reason string) (model.Lesson, error) {
+	lesson, err := f.getLesson(lessonID)
+	if err != nil {
+		return lesson, err
+	}
+	if err := learning.Transition(&lesson, model.LessonHeld); err != nil {
+		return lesson, f.refuse("hold", err.Error())
+	}
+	if lesson.Evidence == nil {
+		lesson.Evidence = map[string]any{}
+	}
+	lesson.Evidence["held_reason"] = reason
+	_ = f.save("lesson", lesson.ID, lesson)
+	return lesson, nil
+}
+
+func (f *Factory) Diagnose(domainID string, failed []string) (model.Gap, error) {
+	if len(failed) < 2 {
+		return model.Gap{}, f.refuse("Diagnose", "one failure is not a pattern")
+	}
+	var signals []string
+	for _, id := range failed {
+		c, err := f.getCase(id)
+		if err != nil {
+			return model.Gap{}, err
+		}
+		if c.FailureReason != "" {
+			signals = append(signals, c.FailureReason)
+		}
+		if c.SnapshotID != "" {
+			facts, _ := f.SnapshotFacts(c.SnapshotID)
+			for _, fact := range facts {
+				if fact.Status == model.EvidenceUnknown || fact.Status == model.EvidenceFailed {
+					signals = append(signals, "unknown")
+				}
+			}
+		}
+	}
+	gap := model.Gap{ID: ids.New("gap"), DomainID: domainID, ExampleCaseIDs: failed, SuspectedMissing: learning.ClassifyGap(signals), CreatedAt: f.Clock.NowISO()}
+	_ = f.save("gap", gap.ID, gap)
+	return gap, nil
+}
+
+func (f *Factory) EvidenceStillCounts(lessonID, configurationID string) bool {
+	lesson, err := f.getLesson(lessonID)
+	if err != nil {
+		return false
+	}
+	assessed, _ := lesson.Evidence["configuration_id"].(string)
+	return assessed == configurationID
+}
+
+func onlyOrigin(baseline map[string][]float64, origin string) bool {
+	if len(baseline) == 0 {
+		return false
+	}
+	for id := range baseline {
+		if id != origin {
+			return false
+		}
+	}
+	return true
+}
+
+func keys(m map[string][]float64) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}

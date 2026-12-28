@@ -2,6 +2,8 @@
 
 ## Test plan
 
-- [ ] `make check`
-- [ ] `make quickstart`
-- [ ] Property tests in `tests/test_external_properties.py`
+- [ ] `go vet ./...`
+- [ ] `go test -race ./...`
+- [ ] `cd web && npm ci && npm run typecheck && npm run build`
+- [ ] `./agent-factory quickstart`
+- [ ] `python3 scripts/check_agent_docs.py`

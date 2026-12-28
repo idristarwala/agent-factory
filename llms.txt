@@ -1,0 +1,11 @@
+# Agent Factory
+
+> Learns from plain-language corrections while people keep control of real changes.
+
+- [AGENTS.md](AGENTS.md): canonical agent instructions
+- [README.md](README.md): install and quickstart
+- [DESIGN.md](DESIGN.md): 16 builder decisions
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): Go, storage, domains, MCP, UI
+- [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md): declarative domains
+- [docs/CUSTOMIZING.md](docs/CUSTOMIZING.md): fork and adapt
+- [docs/HANDOVER.md](docs/HANDOVER.md): run, test, known limits
