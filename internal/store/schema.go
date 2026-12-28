@@ -248,6 +248,36 @@ func schemaV7SQL() []string {
 	}
 }
 
+func schemaV9SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS case_board_messages (
+			id TEXT PRIMARY KEY,
+			case_id TEXT NOT NULL,
+			seq INTEGER NOT NULL,
+			author_id TEXT NOT NULL,
+			author_role TEXT NOT NULL,
+			mentions TEXT NOT NULL,
+			evidence_refs TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			body TEXT NOT NULL,
+			token_usage TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_case_board_case_seq
+			ON case_board_messages (case_id, seq)`,
+		`CREATE INDEX IF NOT EXISTS idx_case_board_case
+			ON case_board_messages (case_id)`,
+	}
+}
+
+func schemaV9DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_case_board_case`,
+		`DROP INDEX IF EXISTS idx_case_board_case_seq`,
+		`DROP TABLE IF EXISTS case_board_messages`,
+	}
+}
+
 func schemaV7DownSQL() []string {
 	return []string{
 		`DROP INDEX IF EXISTS idx_addon_pins_domain_name`,

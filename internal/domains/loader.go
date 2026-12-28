@@ -54,6 +54,9 @@ type Domain struct {
 	TeamMode                  string                     `json:"team_mode" yaml:"team_mode"`
 	Specialists               []model.SpecialistTemplate `json:"specialists" yaml:"specialists"`
 	SpecialistPolicy          model.SpecialistPolicy     `json:"specialist_policy" yaml:"specialist_policy"`
+	AdversarialVerifier       model.AdversarialVerifier  `json:"adversarial_verifier" yaml:"adversarial_verifier"`
+	Escalation                model.EscalationConfig     `json:"escalation" yaml:"escalation"`
+	SwarmPolicy               model.SwarmPolicy          `json:"swarm_policy" yaml:"swarm_policy"`
 	DecisionMemory            model.DecisionMemoryConfig `json:"decision_memory" yaml:"decision_memory"`
 	Triggers                  []model.TriggerSpec        `json:"triggers" yaml:"triggers"`
 	DownstreamDomains         []model.PipelineLink       `json:"downstream_domains" yaml:"downstream_domains"`
@@ -287,6 +290,32 @@ func validateWave2(d *Domain) error {
 	p := d.SpecialistPolicy
 	if p.MaxSpecialists < 0 || p.MaxTotalTokens < 0 || p.MaxCostUSD < 0 || p.MaxTurnsPerSpecialist < 0 || p.MaxWallTimeSeconds < 0 || p.MinHeldOutCases < 0 {
 		return fmt.Errorf("specialist_policy caps must be zero or positive")
+	}
+	if d.SwarmPolicy.MaxBoardRounds < 0 || d.SwarmPolicy.MaxCaseTokens < 0 {
+		return fmt.Errorf("swarm_policy caps must be zero or positive")
+	}
+	if d.AdversarialVerifier.MaxVerifierRounds < 0 {
+		return fmt.Errorf("adversarial_verifier.max_verifier_rounds must be zero or positive")
+	}
+	if d.Escalation.MaxEscalations < 0 {
+		return fmt.Errorf("escalation.max_escalations must be zero or positive")
+	}
+	owned := map[string]string{}
+	for _, spec := range d.Specialists {
+		id := strings.TrimSpace(spec.ID)
+		if id == "" {
+			id = strings.TrimSpace(spec.Role)
+		}
+		for _, key := range spec.Owns {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			if prev, ok := owned[key]; ok && prev != id {
+				return fmt.Errorf("overlapping specialist ownership of %q", key)
+			}
+			owned[key] = id
+		}
 	}
 	return nil
 }

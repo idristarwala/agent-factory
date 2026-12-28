@@ -2,6 +2,7 @@ import { FormEvent, useState } from "react";
 import { displayValue, evidenceLabel } from "./format";
 import { ImageGallery } from "./ImageGallery";
 import { LineagePanel } from "./LineagePanel";
+import { SwarmPanel } from "./SwarmPanel";
 import type { ImageEvidence, LineageView, Row } from "./types";
 
 type Props = {
@@ -40,6 +41,9 @@ export function CaseDetail({ detail, onClose, onTurn, onObserve, onOpenCase }: P
       <p>Domain: {String(detail.domain_id ?? "")}</p>
       <ImageGallery images={detail.images as ImageEvidence[] | undefined} />
       <LineagePanel lineage={detail.lineage as LineageView | undefined} onOpenCase={onOpenCase} />
+      {(detail.team_mode === "specialists" || (Array.isArray(detail.board) && detail.board.length > 0) || (Array.isArray(detail.roster) && detail.roster.length > 0)) && (
+        <SwarmPanel caseId={String(detail.id ?? "")} detail={detail} />
+      )}
       <section>
         <h3>Evidence</h3>
         <ul>

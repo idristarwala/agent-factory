@@ -1,0 +1,100 @@
+package engine
+
+import (
+	"fmt"
+
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+)
+
+func (f *Factory) beginSwarmCase(c model.Case, d model.Domain, specs []model.SpecialistTemplate, dryRun bool) {
+	if dryRun {
+		return
+	}
+	state, _ := f.loadSwarmState(c)
+	state.Roster = []model.SwarmRosterEntry{}
+	for _, spec := range specs {
+		state.Roster = append(state.Roster, model.SwarmRosterEntry{
+			ID: first(spec.ID, spec.Role), Role: first(spec.Role, spec.ID), Model: first(spec.ModelTier, providers.ModelOf(f.ProviderFor("worker"))),
+			Owns: append([]string{}, spec.Owns...), MustNotTouch: append([]string{}, spec.MustNotTouch...),
+			DoneCriteria: append([]string{}, spec.DoneCriteria...), Status: "idle", Parked: true, ToolStatus: "parked",
+		})
+	}
+	_ = f.saveSwarmState(c, state, false)
+	_, _ = f.appendBoard(c, d, "coordinator", "coordinator", model.BoardKindHandoff,
+		"case brief: "+d.Goal, nil, nil, model.TokenUsage{}, false)
+}
+
+func (f *Factory) finishProposeSwarm(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, prop model.Proposal) (model.Proposal, error) {
+	fresh, err := f.getCase(c.ID)
+	if err == nil {
+		c = fresh
+	}
+	if trigger := f.detectEscalationTrigger(c, d, facts, prop, nil); trigger != "" && trigger != "verifier_rejection" {
+		if escalated, escErr := f.maybeEscalate(c, d, req, facts, lessons, prop, trigger); escErr == nil {
+			prop = escalated
+		}
+	}
+	verified, err := f.runAdversarialVerifier(c, d, prop, facts, req)
+	if err != nil {
+		return prop, err
+	}
+	prop = verified
+	if c.TeamMode == model.TeamSpecialists || f.specialistTeamActive(d) {
+		_, _ = f.appendBoard(c, d, "coordinator", "coordinator", model.BoardKindFinding,
+			fmt.Sprintf("final proposal %v", prop.Answer), nil, prop.CitedEvidence, model.TokenUsage{}, false)
+	}
+	return prop, nil
+}
+
+func (f *Factory) caseTrajectory(c model.Case, messages []model.CaseBoardMessage, state model.SwarmState) []model.TrajectoryStep {
+	steps := []model.TrajectoryStep{{Seq: 0, Kind: "brief", Actor: "coordinator", Label: "Initial brief", At: c.CreatedAt}}
+	seq := 1
+	for _, msg := range messages {
+		kind := msg.Kind
+		label := msg.Body
+		switch msg.Kind {
+		case model.BoardKindFinding:
+			kind = "finding"
+		case model.BoardKindChallenge:
+			kind = "verifier"
+		case model.BoardKindVerdict:
+			kind = "verifier"
+		case model.BoardKindRevision:
+			kind = "revision"
+		case model.BoardKindHandoff:
+			kind = "handoff"
+		}
+		steps = append(steps, model.TrajectoryStep{Seq: seq, Kind: kind, Actor: msg.AuthorRole, Label: label, At: msg.CreatedAt})
+		seq++
+	}
+	if c.ProposalID != "" {
+		steps = append(steps, model.TrajectoryStep{Seq: seq, Kind: "proposal", Actor: "worker", Label: "Proposal " + c.ProposalID, Detail: c.ProposalID})
+		seq++
+	}
+	if c.DecisionID != "" {
+		steps = append(steps, model.TrajectoryStep{Seq: seq, Kind: "decision", Actor: "operator", Label: "Decision " + c.DecisionID, Detail: c.DecisionID})
+	}
+	_ = state
+	return steps
+}
+
+func (f *Factory) CaseRoster(caseID string) ([]model.SwarmRosterEntry, error) {
+	c, err := f.getCase(caseID)
+	if err != nil {
+		return nil, err
+	}
+	state, err := f.loadSwarmState(c)
+	if err != nil {
+		return nil, err
+	}
+	return state.Roster, nil
+}
+
+func (f *Factory) CaseTrajectory(caseID string) ([]model.TrajectoryStep, error) {
+	view, err := f.CaseBoardView(caseID)
+	if err != nil {
+		return nil, err
+	}
+	return view.Trajectory, nil
+}

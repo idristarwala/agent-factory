@@ -362,6 +362,40 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 		s.caseLineage(w, r, id)
 		return
 	}
+	if strings.HasSuffix(path, "/board/stream") {
+		id := strings.TrimSuffix(path, "/board/stream")
+		id = strings.Trim(id, "/")
+		s.caseBoardStream(w, r, id)
+		return
+	}
+	if strings.HasSuffix(path, "/board") {
+		id := strings.TrimSuffix(path, "/board")
+		id = strings.Trim(id, "/")
+		s.caseBoard(w, r, id)
+		return
+	}
+	if strings.HasSuffix(path, "/roster") {
+		id := strings.TrimSuffix(path, "/roster")
+		id = strings.Trim(id, "/")
+		if r.Method != http.MethodGet {
+			writeMethod(w, "GET /api/cases/{id}/roster")
+			return
+		}
+		roster, err := s.Factory.CaseRoster(id)
+		writeResult(w, roster, err)
+		return
+	}
+	if strings.HasSuffix(path, "/trajectory") {
+		id := strings.TrimSuffix(path, "/trajectory")
+		id = strings.Trim(id, "/")
+		if r.Method != http.MethodGet {
+			writeMethod(w, "GET /api/cases/{id}/trajectory")
+			return
+		}
+		steps, err := s.Factory.CaseTrajectory(id)
+		writeResult(w, steps, err)
+		return
+	}
 	if strings.HasSuffix(path, "/turns") {
 		id := strings.TrimSuffix(path, "/turns")
 		id = strings.Trim(id, "/")

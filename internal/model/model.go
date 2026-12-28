@@ -250,6 +250,9 @@ type Domain struct {
 	RequestedTeamMode            string               `json:"requested_team_mode,omitempty"`
 	Specialists                  []SpecialistTemplate `json:"specialists,omitempty"`
 	SpecialistPolicy             SpecialistPolicy     `json:"specialist_policy,omitempty"`
+	AdversarialVerifier          AdversarialVerifier  `json:"adversarial_verifier,omitempty"`
+	Escalation                   EscalationConfig     `json:"escalation,omitempty"`
+	SwarmPolicy                  SwarmPolicy          `json:"swarm_policy,omitempty"`
 	BaselineGate                 *BaselineGate        `json:"baseline_gate,omitempty"`
 	TeamOverrideReason           string               `json:"team_override_reason,omitempty"`
 	TeamOverriddenBy             string               `json:"team_overridden_by,omitempty"`
@@ -322,6 +325,9 @@ type SpecialistTemplate struct {
 	ModelTier     string           `json:"model_tier,omitempty" yaml:"model_tier"`
 	OfflineAnswer any              `json:"offline_answer,omitempty" yaml:"offline_answer"`
 	OfflineRules  []map[string]any `json:"offline_rules,omitempty" yaml:"offline_rules"`
+	Owns          []string         `json:"owns,omitempty" yaml:"owns"`
+	MustNotTouch  []string         `json:"must_not_touch,omitempty" yaml:"must_not_touch"`
+	DoneCriteria  []string         `json:"done_criteria,omitempty" yaml:"done_criteria"`
 }
 
 // SpecialistPolicy holds hard per-case caps and the single-agent promotion gate.
@@ -392,6 +398,9 @@ type Case struct {
 	SpecialistTraceID  string            `json:"specialist_trace_id,omitempty"`
 	TeamMode           string            `json:"team_mode,omitempty"`
 	ProposalSetID      string            `json:"proposal_set_id,omitempty"`
+	SwarmStateID       string            `json:"swarm_state_id,omitempty"`
+	EscalationCount    int               `json:"escalation_count,omitempty"`
+	CurrentModel       string            `json:"current_model,omitempty"`
 	Images             []ImageEvidence   `json:"images,omitempty"`
 	RootCaseID         string            `json:"root_case_id,omitempty"`
 	ParentCaseID       string            `json:"parent_case_id,omitempty"`
@@ -528,6 +537,9 @@ type Proposal struct {
 	CitedCaseIDs       []string         `json:"cited_case_ids,omitempty"`
 	MemoryCitations    []MemoryCitation `json:"memory_citations,omitempty"`
 	ImageIDs           []string         `json:"image_ids,omitempty"`
+	VerifierVerdict    string           `json:"verifier_verdict,omitempty"`
+	VerifierRounds     int              `json:"verifier_rounds,omitempty"`
+	Escalated          bool             `json:"escalated,omitempty"`
 }
 
 // MemoryCitation records one similar settled case used as proposal context.
@@ -1019,4 +1031,129 @@ type AddonPin struct {
 	Version   string `json:"version"`
 	PinnedBy  string `json:"pinned_by,omitempty"`
 	PinnedAt  string `json:"pinned_at"`
+}
+
+const (
+	BoardKindFinding   = "finding"
+	BoardKindChallenge = "challenge"
+	BoardKindRevision  = "revision"
+	BoardKindSteer     = "steer"
+	BoardKindVerdict   = "verdict"
+	BoardKindHandoff   = "handoff"
+
+	VerifierApprove = "approve"
+	VerifierReject  = "reject"
+)
+
+func ValidBoardKind(kind string) bool {
+	switch kind {
+	case BoardKindFinding, BoardKindChallenge, BoardKindRevision, BoardKindSteer, BoardKindVerdict, BoardKindHandoff:
+		return true
+	default:
+		return false
+	}
+}
+
+// CaseBoardMessage is one append-only collaboration record on a case.
+type CaseBoardMessage struct {
+	ID           string     `json:"id"`
+	CaseID       string     `json:"case_id"`
+	Seq          int        `json:"seq"`
+	AuthorID     string     `json:"author_id"`
+	AuthorRole   string     `json:"author_role"`
+	Mentions     []string   `json:"mentions"`
+	EvidenceRefs []string   `json:"evidence_refs"`
+	Kind         string     `json:"kind"`
+	Body         string     `json:"body"`
+	TokenUsage   TokenUsage `json:"token_usage"`
+	CreatedAt    string     `json:"created_at"`
+}
+
+// SwarmPolicy holds case-board round and token caps.
+type SwarmPolicy struct {
+	MaxBoardRounds int `json:"max_board_rounds,omitempty" yaml:"max_board_rounds"`
+	MaxCaseTokens  int `json:"max_case_tokens,omitempty" yaml:"max_case_tokens"`
+}
+
+// AdversarialVerifier configures the optional Propose-to-Decide verifier loop.
+type AdversarialVerifier struct {
+	Enabled             bool     `json:"enabled,omitempty" yaml:"enabled"`
+	Provider            string   `json:"provider,omitempty" yaml:"provider"`
+	Model               string   `json:"model,omitempty" yaml:"model"`
+	MaxVerifierRounds   int      `json:"max_verifier_rounds,omitempty" yaml:"max_verifier_rounds"`
+	RiskTiers           []string `json:"risk_tiers,omitempty" yaml:"risk_tiers"`
+	ConfidenceThreshold float64  `json:"confidence_threshold,omitempty" yaml:"confidence_threshold"`
+	OfflineVerdict      string   `json:"offline_verdict,omitempty" yaml:"offline_verdict"`
+	OfflineDefects      []string `json:"offline_defects,omitempty" yaml:"offline_defects"`
+}
+
+// EscalationConfig hot-swaps a worker onto a stronger model after friction.
+type EscalationConfig struct {
+	Enabled             bool     `json:"enabled,omitempty" yaml:"enabled"`
+	TargetModel         string   `json:"target_model,omitempty" yaml:"target_model"`
+	TargetProvider      string   `json:"target_provider,omitempty" yaml:"target_provider"`
+	MaxEscalations      int      `json:"max_escalations,omitempty" yaml:"max_escalations"`
+	Triggers            []string `json:"triggers,omitempty" yaml:"triggers"`
+	ConfidenceThreshold float64  `json:"confidence_threshold,omitempty" yaml:"confidence_threshold"`
+	ToolErrorThreshold  int      `json:"tool_error_threshold,omitempty" yaml:"tool_error_threshold"`
+	OfflineTrigger      string   `json:"offline_trigger,omitempty" yaml:"offline_trigger"`
+}
+
+// SwarmRosterEntry is one participating specialist or verifier on a case.
+type SwarmRosterEntry struct {
+	ID           string     `json:"id"`
+	Role         string     `json:"role"`
+	Model        string     `json:"model,omitempty"`
+	Owns         []string   `json:"owns,omitempty"`
+	MustNotTouch []string   `json:"must_not_touch,omitempty"`
+	DoneCriteria []string   `json:"done_criteria,omitempty"`
+	Status       string     `json:"status"`
+	Parked       bool       `json:"parked"`
+	TokenUsage   TokenUsage `json:"token_usage"`
+	ToolStatus   string     `json:"tool_status,omitempty"`
+}
+
+// SwarmTelemetry records escalation and per-model attribution for a case.
+type SwarmTelemetry struct {
+	Trigger         string                `json:"trigger,omitempty"`
+	FromModel       string                `json:"from_model,omitempty"`
+	ToModel         string                `json:"to_model,omitempty"`
+	Escalations     int                   `json:"escalations,omitempty"`
+	ModelUsage      map[string]TokenUsage `json:"model_usage,omitempty"`
+	ModelCost       map[string]float64    `json:"model_cost,omitempty"`
+	PreservedTraces int                   `json:"preserved_traces,omitempty"`
+	BoardRounds     int                   `json:"board_rounds,omitempty"`
+	CaseTokens      int                   `json:"case_tokens,omitempty"`
+}
+
+// SwarmState is the durable per-case swarm coordination record.
+type SwarmState struct {
+	ID        string             `json:"id"`
+	CaseID    string             `json:"case_id"`
+	DomainID  string             `json:"domain_id"`
+	Roster    []SwarmRosterEntry `json:"roster"`
+	Rounds    int                `json:"rounds"`
+	Tokens    int                `json:"tokens"`
+	CapReason string             `json:"cap_reason,omitempty"`
+	Telemetry SwarmTelemetry     `json:"telemetry"`
+	UpdatedAt string             `json:"updated_at"`
+}
+
+// TrajectoryStep is one replay node from brief to decision.
+type TrajectoryStep struct {
+	Seq    int    `json:"seq"`
+	Kind   string `json:"kind"`
+	Actor  string `json:"actor"`
+	Label  string `json:"label"`
+	Detail string `json:"detail,omitempty"`
+	At     string `json:"at,omitempty"`
+}
+
+// CaseBoardView is the operator payload for a case board.
+type CaseBoardView struct {
+	CaseID     string             `json:"case_id"`
+	Messages   []CaseBoardMessage `json:"messages"`
+	Roster     []SwarmRosterEntry `json:"roster"`
+	Trajectory []TrajectoryStep   `json:"trajectory"`
+	State      SwarmState         `json:"state"`
 }

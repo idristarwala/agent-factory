@@ -28,6 +28,7 @@ var timestampColumns = []struct {
 	{"lineage_edges", []string{"created_at"}},
 	{"addons", []string{"created_at"}},
 	{"addon_pins", []string{"pinned_at"}},
+	{"case_board_messages", []string{"created_at"}},
 }
 
 func schemaV8SQL() []string {

@@ -82,6 +82,9 @@ func (f *Factory) CreateProposalSet(in CreateSetInput) (model.ProposalSet, error
 	if len(proposalIDs) < 2 {
 		return model.ProposalSet{}, f.refuse("set", "a proposal set needs at least two related proposals")
 	}
+	if err := f.proposalSetOwnershipConflict(proposalIDs); err != nil {
+		return model.ProposalSet{}, err
+	}
 	set := model.ProposalSet{
 		ID: ids.New("set"), DomainID: d.ID, Title: first(in.Title, "Related records"),
 		State: model.SetOpen, Manifest: in.Manifest, CreatedAt: f.Clock.NowISO(), Version: 1,

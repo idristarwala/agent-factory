@@ -190,6 +190,10 @@ Custom Go binaries import `github.com/idristarwala/agent-factory/pkg/factory` an
 
 If execute runs with no target registered, the engine refuses and leaves the approval unused so the send can be retried after a target is configured.
 
+## Swarm Case Board UI
+
+On a multi-specialist case, open case detail to use the Swarm / Case Board view. Board shows the live ordered feed, `@mention` badges, verifier challenges, and operator steer. Roster shows specialists, model, ownership scope, tool status, and tokens. Graph replays brief → findings → verifier checks → proposal or decision. The UI reads `GET /api/cases/{id}/board` and `GET /api/cases/{id}/board/stream`.
+
 ## Change checks or sources in process
 
 Default checks are `format`, `allowed`, and `citations`. A skipped check is `could_not_tell`, never `passed`. Register a `source.Source` with `Factory.RegisterSource` and a `target.Target` with `Factory.RegisterTarget` or `pkg/factory.RegisterTarget` when Observe or Execute must talk to a real system. Domain `mcp` servers are connected on load. `AGENT_FACTORY_MAX_TOOL_STEPS` (default 15) and `AGENT_FACTORY_TOOL_TIMEOUT` bound the worker tool loop. Shared checks and read-only HTTP tools can also be installed as versioned add-ons and pinned to a domain. See [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md).

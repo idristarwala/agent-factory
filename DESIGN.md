@@ -27,9 +27,9 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## 3. What produces an answer?
 
-**Chosen:** one request with the snapshot, pinned configuration, and active lessons. The default provider is offline. Remote providers share one interface. Declarative `offline_rules` in a domain folder can answer without domain-specific Go code. The worker role produces the proposal. Steward and judge roles can use different models. Default completion budget is 8192 tokens, or 16384 for reasoning models. A truncated completion retries once with a doubled budget when the case still has spending room. A hallucinated evidence citation gets one repair retry that names the missing and valid IDs. Provider HTTP 429 is retried with `Retry-After` backoff and, if it still fails, is returned as HTTP 429.
+**Chosen:** one request with the snapshot, pinned configuration, and active lessons. The default provider is offline. Remote providers share one interface. Declarative `offline_rules` in a domain folder can answer without domain-specific Go code. The worker role produces the proposal. Steward and judge roles can use different models. Default completion budget is 8192 tokens, or 16384 for reasoning models. A truncated completion retries once with a doubled budget when the case still has spending room. A hallucinated evidence citation gets one repair retry that names the missing and valid IDs. Provider HTTP 429 is retried with `Retry-After` backoff and, if it still fails, is returned as HTTP 429. Multi-specialist cases coordinate on an append-only Case Board. An optional adversarial verifier reports defects between Propose and Decide. Cheap workers may escalate mid-case to a frontier model after friction.
 
-**Why:** a proposal must name exactly one configuration. Per-role routing lets a fast model propose while a stronger model interprets feedback or comments on assessment. See Diagram 6.
+**Why:** a proposal must name exactly one configuration. Per-role routing lets a fast model propose while a stronger model interprets feedback or comments on assessment. The Case Board keeps specialist collaboration auditable. Verifiers report and authors fix. Escalation spends frontier tokens only after a recorded trigger. See Diagram 6.
 
 ## 4. Checking
 
@@ -83,7 +83,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 **Chosen:** SQLite WAL for one node; PostgreSQL with serializable transactions and `FOR UPDATE SKIP LOCKED` for many nodes. Workers use fencing tokens. Restart marks in-flight sends Unknown.
 
-SQLite opens with WAL, one connection, a process mutex around each transaction, and `_txlock=immediate`. PostgreSQL uses `SERIALIZABLE` and retries serialization failures. Both backends stamp `schema_version` `8` with idempotent `CREATE TABLE/INDEX IF NOT EXISTS` migrations. Emitted timestamps use fixed-width UTC `RFC3339FixedNano`. Default worker leases last 30 seconds and heartbeat at one-third of the lease. `serve` handles `SIGINT`/`SIGTERM` by shutting down HTTP, waiting for the scheduler, stopping the worker pool, and closing the factory.
+SQLite opens with WAL, one connection, a process mutex around each transaction, and `_txlock=immediate`. PostgreSQL uses `SERIALIZABLE` and retries serialization failures. Both backends stamp `schema_version` `9` with idempotent `CREATE TABLE/INDEX IF NOT EXISTS` migrations. Emitted timestamps use fixed-width UTC `RFC3339FixedNano`. Default worker leases last 30 seconds and heartbeat at one-third of the lease. `serve` handles `SIGINT`/`SIGTERM` by shutting down HTTP, waiting for the scheduler, stopping the worker pool, and closing the factory.
 
 Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transaction error holds the set and writes no member decisions. Bulk decide refuses the whole request when the preview hash or expected versions fail, then applies each remaining item independently and reports per-item success or error.
 

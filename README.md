@@ -4,7 +4,7 @@ Agent Factory learns from corrections given in plain language, while people keep
 
 One static `agent-factory` binary serves the CLI, the HTTP API, a bounded worker pool, and an embedded operator UI. SQLite is the keyless local store. PostgreSQL is the multi-node store. Domains are folders of YAML, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. Models propose. Ordinary code checks. People decide.
 
-Current tree: **v0.11.0 Wave B** features, including composable capability bundles, tiered lossless context compaction, and runtime loop self-healing, plus the v0.10.0 inheritance, SQL list filters, sandboxed labeled evaluation, and paginated operator UI.
+Current tree: **v0.11.0** features, including Wave A swarm coordination (case board, adversarial verifier, disjoint specialist scopes, mid-case escalation, Swarm UI) and Wave B harness primitives (capability bundles, tiered lossless compaction, runtime loop self-healing).
 
 ## Architecture
 
@@ -132,7 +132,7 @@ Production: `DATABASE_URL=postgres://...`
 | Isolation | WAL, `MaxOpenConns(1)`, process mutex around `Store.Tx`, `_txlock=immediate`, busy retry up to 12 times | `SERIALIZABLE` transactions, serialization retry up to 8 times, `MaxOpenConns(16)` |
 | Work claim | `LIMIT 1` under the SQLite write lock | `FOR UPDATE SKIP LOCKED LIMIT 1` |
 | Lease | Default 30s (`AGENT_FACTORY_LEASE_SECONDS`). Heartbeat every lease/3, default 10s (`AGENT_FACTORY_HEARTBEAT`). Expired leases return to `ready`. | Same lease and heartbeat settings |
-| Schema | Idempotent `CREATE TABLE/INDEX IF NOT EXISTS`, stamps `schema_version` `8`, records migrations 4–8, normalizes stored timestamps to fixed-width UTC | Same statements with dialect SQL (`BIGSERIAL`, `jsonb`) |
+| Schema | Idempotent `CREATE TABLE/INDEX IF NOT EXISTS`, stamps `schema_version` `9`, records migrations 4–9, normalizes stored timestamps to fixed-width UTC | Same statements with dialect SQL (`BIGSERIAL`, `jsonb`) |
 | Shutdown | `SIGINT`/`SIGTERM` stop HTTP, the scheduler, and the worker pool, then close the factory | Same |
 
 Workers renew the lease while a job runs. Recovery never resends an outside action whose outcome is unknown.
@@ -203,6 +203,9 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | GET | `/api/cases` | canonical | List cases |
 | GET | `/api/cases/{id}` | canonical | One case, including conversation messages and tool-call traces |
 | GET | `/api/cases/{id}/lineage` | canonical | End-to-end case lineage across linked domains |
+| GET/POST | `/api/cases/{id}/board` | canonical | Append-only case board with `@mentions`. POST requires decide, policy, or owner authority |
+| GET | `/api/cases/{id}/board/stream` | canonical | Server-sent board updates |
+| GET | `/api/cases/{id}/roster` `/trajectory` | canonical | Specialist roster and convergence replay |
 | POST | `/api/cases/{id}/turns` | canonical | Append a user message and run the MCP tool loop |
 | POST | `/api/observe` | canonical | Registered sources, or inline evidence with `present` `absent` `unknown` `failed` |
 | GET | `/api/explain/{id}` | canonical | Record-backed explanation |

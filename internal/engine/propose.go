@@ -279,7 +279,11 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		_ = f.save("case", c.ID, c)
 	}
 	f.event("propose", map[string]any{"proposal_id": prop.ID, "configuration_id": cfg.ID, "case_id": c.ID, "team_mode": prop.TeamMode, "specialist_trace_id": prop.SpecialistTraceID})
-	return prop, nil
+	finished, finishErr := f.finishProposeSwarm(c, d, req, facts, lessons, prop)
+	if finishErr != nil {
+		return prop, finishErr
+	}
+	return finished, nil
 }
 
 func (f *Factory) recordModelCall(domainID, role string, provider providers.Provider, resp providers.Response) {
