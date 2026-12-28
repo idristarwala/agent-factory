@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 )
 
 type Request struct {
+	Purpose         string         `json:"purpose,omitempty"`
 	Instructions    string         `json:"instructions"`
 	Snapshot        map[string]any `json:"snapshot"`
 	Lessons         []string       `json:"lessons"`
@@ -53,6 +56,9 @@ type Provider interface {
 }
 
 func SelectFromEnv() Provider {
+	if err := ValidateEnv(); err != nil {
+		return &configErrorProvider{err: err}
+	}
 	if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_PROVIDER")); v != "" {
 		return ByName(v)
 	}
@@ -73,24 +79,7 @@ func SelectFromEnv() Provider {
 }
 
 func ByName(name string) Provider {
-	switch strings.ToLower(name) {
-	case "openai":
-		return NewOpenAI(env("OPENAI_BASE_URL", "https://api.openai.com/v1"), os.Getenv("OPENAI_API_KEY"), env("OPENAI_MODEL", "gpt-4o-mini"))
-	case "anthropic":
-		return NewAnthropic(env("ANTHROPIC_BASE_URL", "https://api.anthropic.com"), os.Getenv("ANTHROPIC_API_KEY"), env("ANTHROPIC_MODEL", "claude-3-5-haiku-latest"))
-	case "gemini":
-		key := os.Getenv("GEMINI_API_KEY")
-		if key == "" {
-			key = os.Getenv("GOOGLE_API_KEY")
-		}
-		return NewGemini(env("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com"), key, env("GEMINI_MODEL", "gemini-2.0-flash"))
-	case "xai", "grok":
-		return NewOpenAICompatible("xai", env("XAI_BASE_URL", "https://api.x.ai/v1"), os.Getenv("XAI_API_KEY"), env("XAI_MODEL", "grok-2-latest"))
-	case "openai-compatible":
-		return NewOpenAICompatible("openai-compatible", os.Getenv("OPENAI_COMPATIBLE_BASE_URL"), os.Getenv("OPENAI_COMPATIBLE_API_KEY"), env("OPENAI_COMPATIBLE_MODEL", "default"))
-	default:
-		return NewOffline()
-	}
+	return buildNamed(name, "", "", "", "")
 }
 
 func env(key, fallback string) string {
@@ -113,8 +102,11 @@ func NewOffline() *Offline { return &Offline{} }
 
 func (o *Offline) Name() string { return "offline" }
 
+func (o *Offline) Model() string { return "offline" }
+
 func (o *Offline) Complete(_ context.Context, req Request) (Response, error) {
 	safe := Request{
+		Purpose:         req.Purpose,
 		Instructions:    redact.Text(req.Instructions),
 		Snapshot:        asMap(redact.Value(req.Snapshot)),
 		Lessons:         redactLessons(req.Lessons),
@@ -201,111 +193,316 @@ func toAny(in []string) []any {
 }
 
 type httpProvider struct {
-	name   string
-	base   string
-	key    string
-	model  string
-	client *http.Client
-	kind   string
+	name            string
+	base            string
+	key             string
+	model           string
+	client          *http.Client
+	kind            string
+	maxTokens       int
+	reasoningEffort string
+	retries         int
+	jsonObject      bool
+	sleep           func(context.Context, time.Duration) error
 }
 
 func NewOpenAI(base, key, model string) Provider {
-	return &httpProvider{name: "openai", base: strings.TrimRight(base, "/"), key: key, model: model, client: timeoutClient(), kind: "openai"}
+	opt, err := optionsFor("openai")
+	if err != nil {
+		return &configErrorProvider{err: err}
+	}
+	return newHTTP("openai", base, key, model, "openai", opt)
 }
 
 func NewOpenAICompatible(name, base, key, model string) Provider {
-	return &httpProvider{name: name, base: strings.TrimRight(base, "/"), key: key, model: model, client: timeoutClient(), kind: "openai"}
+	kind := name
+	if kind == "" {
+		kind = "openai-compatible"
+	}
+	opt, err := optionsFor(kind)
+	if err != nil {
+		opt, err = optionsFor("openai-compatible")
+	}
+	if err != nil {
+		return &configErrorProvider{err: err}
+	}
+	return newHTTP(name, base, key, model, "openai", opt)
 }
 
 func NewAnthropic(base, key, model string) Provider {
-	return &httpProvider{name: "anthropic", base: strings.TrimRight(base, "/"), key: key, model: model, client: timeoutClient(), kind: "anthropic"}
+	opt, err := optionsFor("anthropic")
+	if err != nil {
+		return &configErrorProvider{err: err}
+	}
+	return newHTTP("anthropic", base, key, model, "anthropic", opt)
 }
 
 func NewGemini(base, key, model string) Provider {
-	return &httpProvider{name: "gemini", base: strings.TrimRight(base, "/"), key: key, model: model, client: timeoutClient(), kind: "gemini"}
+	opt, err := optionsFor("gemini")
+	if err != nil {
+		return &configErrorProvider{err: err}
+	}
+	return newHTTP("gemini", base, key, model, "gemini", opt)
 }
 
-func timeoutClient() *http.Client {
-	return &http.Client{Timeout: 30 * time.Second}
+func newHTTP(name, base, key, model, kind string, opt Options) *httpProvider {
+	if opt.MaxTokens <= 0 {
+		opt.MaxTokens = DefaultMaxTokens
+	}
+	if opt.Timeout <= 0 {
+		opt.Timeout = DefaultTimeout
+	}
+	if opt.Retries < 0 {
+		opt.Retries = DefaultRetries
+	}
+	return &httpProvider{
+		name: name, base: strings.TrimRight(base, "/"), key: key, model: model,
+		client: &http.Client{Timeout: opt.Timeout}, kind: kind,
+		maxTokens: opt.MaxTokens, reasoningEffort: opt.ReasoningEffort, retries: opt.Retries,
+		jsonObject: kind == "openai", sleep: sleepContext,
+	}
 }
 
 func (p *httpProvider) Name() string { return p.name }
 
+func (p *httpProvider) Model() string { return p.model }
+
 func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, error) {
 	prompt := buildPrompt(req)
-	var (
-		url     string
-		payload any
-		headers = map[string]string{"Content-Type": "application/json"}
-	)
+	useJSON := p.jsonObject
+	resp, err := p.completeOnce(ctx, prompt, useJSON)
+	if err != nil && useJSON && isResponseFormatReject(err) {
+		return p.completeOnce(ctx, prompt, false)
+	}
+	return resp, err
+}
+
+func (p *httpProvider) completeOnce(ctx context.Context, prompt string, jsonObject bool) (Response, error) {
+	url, payload, headers := p.buildCall(prompt, jsonObject)
+	body, _ := json.Marshal(payload)
+	var lastErr error
+	attempts := p.retries + 1
+	if attempts < 1 {
+		attempts = 1
+	}
+	for attempt := 0; attempt < attempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return Response{}, &ProviderError{Kind: ErrTimeout, Message: redact.Text(err.Error())}
+		}
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+		if err != nil {
+			return Response{}, &ProviderError{Kind: ErrProvider, Message: p.sanitize(err.Error())}
+		}
+		for k, v := range headers {
+			httpReq.Header.Set(k, v)
+		}
+		resp, err := p.client.Do(httpReq)
+		if err != nil {
+			kind := ErrProvider
+			if os.IsTimeout(err) || strings.Contains(err.Error(), "deadline") || ctx.Err() != nil {
+				kind = ErrTimeout
+			}
+			lastErr = &ProviderError{Kind: kind, Message: p.sanitize(err.Error())}
+			if kind == ErrTimeout || attempt == attempts-1 {
+				return Response{}, lastErr
+			}
+			if waitErr := p.sleep(ctx, backoffDuration(attempt, "")); waitErr != nil {
+				return Response{}, &ProviderError{Kind: ErrTimeout, Message: redact.Text(waitErr.Error())}
+			}
+			continue
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			text, truncated, err := extractText(p.kind, raw)
+			if err != nil {
+				return Response{}, &ProviderError{Kind: ErrInvalid, Message: err.Error()}
+			}
+			parsed := parseJSONObject(text)
+			return Response{Text: text, Parsed: parsed, Truncated: truncated}, nil
+		}
+		lastErr = p.statusError(resp.StatusCode, raw)
+		if jsonObject && resp.StatusCode == 400 && looksLikeResponseFormatReject(raw) {
+			return Response{}, lastErr
+		}
+		if retryableStatus(resp.StatusCode) && attempt < attempts-1 {
+			if waitErr := p.sleep(ctx, backoffDuration(attempt, resp.Header.Get("Retry-After"))); waitErr != nil {
+				return Response{}, &ProviderError{Kind: ErrTimeout, Message: redact.Text(waitErr.Error())}
+			}
+			continue
+		}
+		return Response{}, lastErr
+	}
+	if lastErr != nil {
+		return Response{}, lastErr
+	}
+	return Response{}, &ProviderError{Kind: ErrProvider, Message: "provider request failed"}
+}
+
+func (p *httpProvider) buildCall(prompt string, jsonObject bool) (string, any, map[string]string) {
+	headers := map[string]string{"Content-Type": "application/json"}
 	switch p.kind {
 	case "anthropic":
-		url = p.base + "/v1/messages"
-		payload = map[string]any{
-			"model": p.model, "max_tokens": 1024,
+		payload := map[string]any{
+			"model": p.model, "max_tokens": p.maxTokens,
 			"messages": []map[string]string{{"role": "user", "content": prompt}},
 		}
 		headers["x-api-key"] = p.key
 		headers["anthropic-version"] = "2023-06-01"
+		return p.base + "/v1/messages", payload, headers
 	case "gemini":
-		url = fmt.Sprintf("%s/v1beta/models/%s:generateContent?key=%s", p.base, p.model, p.key)
-		payload = map[string]any{
+		payload := map[string]any{
 			"contents": []map[string]any{{"parts": []map[string]string{{"text": prompt}}}},
+			"generationConfig": map[string]any{
+				"maxOutputTokens":  p.maxTokens,
+				"responseMimeType": "application/json",
+			},
 		}
+		url := fmt.Sprintf("%s/v1beta/models/%s:generateContent?key=%s", p.base, p.model, p.key)
+		return url, payload, headers
 	default:
-		url = p.base + "/chat/completions"
-		payload = map[string]any{
-			"model":    p.model,
-			"messages": []map[string]string{{"role": "user", "content": prompt}},
+		payload := map[string]any{
+			"model":      p.model,
+			"max_tokens": p.maxTokens,
+			"messages":   []map[string]string{{"role": "user", "content": prompt}},
+		}
+		if jsonObject {
+			payload["response_format"] = map[string]any{"type": "json_object"}
+		}
+		if p.reasoningEffort != "" {
+			payload["reasoning_effort"] = p.reasoningEffort
+			payload["reasoning"] = map[string]any{"effort": p.reasoningEffort}
 		}
 		if p.key != "" {
 			headers["Authorization"] = "Bearer " + p.key
 		}
+		return p.base + "/chat/completions", payload, headers
 	}
-	body, _ := json.Marshal(payload)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return Response{}, &ProviderError{Kind: ErrProvider, Message: redact.Text(err.Error())}
+}
+
+func (p *httpProvider) statusError(code int, raw []byte) error {
+	snippet := p.sanitize(truncateRunes(string(raw), errorBodyLimit))
+	msg := fmt.Sprintf("provider status %d", code)
+	if snippet != "" {
+		msg += ": " + snippet
 	}
-	for k, v := range headers {
-		httpReq.Header.Set(k, v)
-	}
-	resp, err := p.client.Do(httpReq)
-	if err != nil {
-		kind := ErrProvider
-		if os.IsTimeout(err) || strings.Contains(err.Error(), "deadline") {
-			kind = ErrTimeout
+	switch code {
+	case 401, 403:
+		if snippet == "" {
+			msg = "provider rejected credentials"
+		} else {
+			msg = "provider rejected credentials: " + snippet
 		}
-		return Response{}, &ProviderError{Kind: kind, Message: redact.Text(err.Error())}
+		return &ProviderError{Kind: ErrAuth, Message: msg}
+	case 429:
+		return &ProviderError{Kind: ErrRate, Message: msg}
+	default:
+		return &ProviderError{Kind: ErrProvider, Message: msg}
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode == 401 || resp.StatusCode == 403 {
-		return Response{}, &ProviderError{Kind: ErrAuth, Message: "provider rejected credentials"}
+}
+
+func (p *httpProvider) sanitize(text string) string {
+	out := redact.Text(text)
+	if p.key != "" {
+		out = strings.ReplaceAll(out, p.key, "[redacted]")
 	}
-	if resp.StatusCode == 429 {
-		return Response{}, &ProviderError{Kind: ErrRate, Message: "provider rate limited the request"}
+	out = strings.ReplaceAll(out, "Bearer ", "Bearer [redacted] ")
+	return strings.TrimSpace(out)
+}
+
+func retryableStatus(code int) bool {
+	return code == 429 || code == 502 || code == 503 || code == 504
+}
+
+func backoffDuration(attempt int, retryAfter string) time.Duration {
+	if d, ok := parseRetryAfter(retryAfter); ok {
+		return d
 	}
-	if resp.StatusCode >= 400 {
-		return Response{}, &ProviderError{Kind: ErrProvider, Message: fmt.Sprintf("provider status %d", resp.StatusCode)}
+	base := 200 * time.Millisecond
+	if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_RETRY_BASE")); v != "" {
+		if parsed, err := time.ParseDuration(v); err == nil && parsed >= 0 {
+			base = parsed
+		}
 	}
-	text, truncated, err := extractText(p.kind, raw)
-	if err != nil {
-		return Response{}, &ProviderError{Kind: ErrInvalid, Message: err.Error()}
+	wait := base << attempt
+	if wait > 8*time.Second {
+		wait = 8 * time.Second
 	}
-	parsed := parseJSONObject(text)
-	return Response{Text: text, Parsed: parsed, Truncated: truncated}, nil
+	jitter := time.Duration(rand.Int63n(int64(wait/2 + 1)))
+	return wait + jitter
+}
+
+func parseRetryAfter(raw string) (time.Duration, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, false
+	}
+	if secs, err := strconv.Atoi(raw); err == nil {
+		if secs < 0 {
+			return 0, false
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	if when, err := http.ParseTime(raw); err == nil {
+		d := time.Until(when)
+		if d < 0 {
+			d = 0
+		}
+		return d, true
+	}
+	return 0, false
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func isResponseFormatReject(err error) bool {
+	if err == nil {
+		return false
+	}
+	return looksLikeResponseFormatReject([]byte(err.Error()))
+}
+
+func looksLikeResponseFormatReject(raw []byte) bool {
+	text := strings.ToLower(string(raw))
+	return strings.Contains(text, "response_format") || strings.Contains(text, "json_object")
+}
+
+func truncateRunes(s string, n int) string {
+	if n <= 0 || len(s) <= n {
+		return s
+	}
+	return s[:n]
 }
 
 func buildPrompt(req Request) string {
 	safe := redact.Value(map[string]any{
+		"purpose":      req.Purpose,
 		"instructions": req.Instructions,
 		"snapshot":     req.Snapshot,
 		"lessons":      req.Lessons,
 		"allowed":      req.AllowedAnswers,
 	})
 	b, _ := json.Marshal(safe)
-	return "Return a JSON object with keys answer, reasons, doubt, cited_evidence. Input: " + string(b)
+	switch req.Purpose {
+	case "interpret":
+		return "Return a JSON object with key readings (array). Each reading has statement (string), scope (object with kind string and optional field/equals/case_id), effect (object), and one_time (boolean). Do not use scope kind all unless the feedback clearly applies to every case in the domain. Input: " + string(b)
+	case "assess":
+		return "Return a JSON object with keys verdict (string), notes (string). Input: " + string(b)
+	default:
+		return "Return a JSON object with keys answer (string), reasons (array of strings), doubt (number), cited_evidence (array of evidence id strings). Active lessons are domain rules. They never override evidence-abstention: when critical evidence is failed, absent, or unknown, answer cannot_answer. Input: " + string(b)
+	}
 }
 
 func extractText(kind string, raw []byte) (string, bool, error) {
@@ -349,18 +546,4 @@ func extractText(kind string, raw []byte) (string, bool, error) {
 		finish, _ := choice["finish_reason"].(string)
 		return text, finish == "length", nil
 	}
-}
-
-func parseJSONObject(text string) map[string]any {
-	text = strings.TrimSpace(text)
-	start := strings.Index(text, "{")
-	end := strings.LastIndex(text, "}")
-	if start < 0 || end <= start {
-		return nil
-	}
-	var out map[string]any
-	if err := json.Unmarshal([]byte(text[start:end+1]), &out); err != nil {
-		return nil
-	}
-	return out
 }

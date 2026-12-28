@@ -1,0 +1,190 @@
+package providers
+
+import (
+	"context"
+	"os"
+	"strings"
+)
+
+const (
+	RoleWorker  = "worker"
+	RoleSteward = "steward"
+	RoleJudge   = "judge"
+)
+
+// RoleSet holds the default provider and optional per-role overrides.
+type RoleSet struct {
+	Default Provider
+	Worker  Provider
+	Steward Provider
+	Judge   Provider
+}
+
+func (r RoleSet) For(role string) Provider {
+	switch strings.ToLower(role) {
+	case RoleWorker:
+		if r.Worker != nil {
+			return r.Worker
+		}
+	case RoleSteward, "interpreter":
+		if r.Steward != nil {
+			return r.Steward
+		}
+	case RoleJudge, "assessor", "arbiter":
+		if r.Judge != nil {
+			return r.Judge
+		}
+	}
+	if r.Default != nil {
+		return r.Default
+	}
+	return NewOffline()
+}
+
+func BindRoles(base Provider) RoleSet {
+	if base == nil {
+		base = SelectFromEnv()
+	}
+	return RoleSet{
+		Default: base,
+		Worker:  selectRole(RoleWorker, base),
+		Steward: selectRole(RoleSteward, base),
+		Judge:   selectRole(RoleJudge, base),
+	}
+}
+
+func selectRole(role string, fallback Provider) Provider {
+	upper := strings.ToUpper(role)
+	providerName, hasProvider := firstStringEnv("AGENT_FACTORY_" + upper + "_PROVIDER")
+	model, hasModel := firstStringEnv("AGENT_FACTORY_" + upper + "_MODEL")
+	baseURL, hasBase := firstStringEnv("AGENT_FACTORY_" + upper + "_BASE_URL")
+	apiKey, hasKey := firstStringEnv("AGENT_FACTORY_" + upper + "_API_KEY")
+	_, hasTokens := firstStringEnv("AGENT_FACTORY_" + upper + "_MAX_TOKENS")
+	_, hasEffort := firstStringEnv("AGENT_FACTORY_" + upper + "_REASONING_EFFORT")
+	if !hasProvider && !hasModel && !hasBase && !hasKey && !hasTokens && !hasEffort {
+		return fallback
+	}
+	kind := providerName
+	if strings.EqualFold(kind, "offline") {
+		return NewOffline()
+	}
+	if kind == "" {
+		kind = inferKind(fallback)
+	}
+	if kind == "" || strings.EqualFold(kind, "offline") {
+		if hasModel || hasBase || hasKey {
+			kind = "openai-compatible"
+		} else {
+			return fallback
+		}
+	}
+	return buildNamed(kind, model, baseURL, apiKey, role)
+}
+
+func inferKind(p Provider) string {
+	if p == nil {
+		return "offline"
+	}
+	name := strings.ToLower(p.Name())
+	switch name {
+	case "openai", "anthropic", "gemini", "xai", "openai-compatible", "offline":
+		return name
+	default:
+		return name
+	}
+}
+
+func buildNamed(kind, model, baseURL, apiKey, role string) Provider {
+	kind = strings.ToLower(kind)
+	opt, err := optionsForRole(role, kind)
+	if err != nil {
+		return &configErrorProvider{err: err}
+	}
+	switch kind {
+	case "openai":
+		if baseURL == "" {
+			baseURL = env("OPENAI_BASE_URL", "https://api.openai.com/v1")
+		}
+		if apiKey == "" {
+			apiKey = os.Getenv("OPENAI_API_KEY")
+		}
+		if model == "" {
+			model = env("OPENAI_MODEL", "gpt-4o-mini")
+		}
+		return newHTTP("openai", baseURL, apiKey, model, "openai", opt)
+	case "anthropic":
+		if baseURL == "" {
+			baseURL = env("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+		}
+		if apiKey == "" {
+			apiKey = os.Getenv("ANTHROPIC_API_KEY")
+		}
+		if model == "" {
+			model = env("ANTHROPIC_MODEL", "claude-3-5-haiku-latest")
+		}
+		return newHTTP("anthropic", baseURL, apiKey, model, "anthropic", opt)
+	case "gemini":
+		if apiKey == "" {
+			apiKey = os.Getenv("GEMINI_API_KEY")
+			if apiKey == "" {
+				apiKey = os.Getenv("GOOGLE_API_KEY")
+			}
+		}
+		if baseURL == "" {
+			baseURL = env("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com")
+		}
+		if model == "" {
+			model = env("GEMINI_MODEL", "gemini-2.0-flash")
+		}
+		return newHTTP("gemini", baseURL, apiKey, model, "gemini", opt)
+	case "xai", "grok":
+		if baseURL == "" {
+			baseURL = env("XAI_BASE_URL", "https://api.x.ai/v1")
+		}
+		if apiKey == "" {
+			apiKey = os.Getenv("XAI_API_KEY")
+		}
+		if model == "" {
+			model = env("XAI_MODEL", "grok-2-latest")
+		}
+		return newHTTP("xai", baseURL, apiKey, model, "openai", opt)
+	case "openai-compatible":
+		if baseURL == "" {
+			baseURL = os.Getenv("OPENAI_COMPATIBLE_BASE_URL")
+		}
+		if apiKey == "" {
+			apiKey = os.Getenv("OPENAI_COMPATIBLE_API_KEY")
+		}
+		if model == "" {
+			model = env("OPENAI_COMPATIBLE_MODEL", "default")
+		}
+		return newHTTP("openai-compatible", baseURL, apiKey, model, "openai", opt)
+	default:
+		return NewOffline()
+	}
+}
+
+type configErrorProvider struct {
+	err error
+}
+
+func (c *configErrorProvider) Name() string { return "invalid" }
+
+func (c *configErrorProvider) Complete(_ context.Context, _ Request) (Response, error) {
+	return Response{}, &ProviderError{Kind: ErrInvalid, Message: c.err.Error()}
+}
+
+// ModelNamer is implemented by providers that expose the model identifier.
+type ModelNamer interface {
+	Model() string
+}
+
+func ModelOf(p Provider) string {
+	if p == nil {
+		return ""
+	}
+	if m, ok := p.(ModelNamer); ok {
+		return m.Model()
+	}
+	return p.Name()
+}

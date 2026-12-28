@@ -40,9 +40,17 @@ go test -race ./...
 ./agent-factory quickstart
 ./agent-factory serve --addr 127.0.0.1:8765
 ./agent-factory evaluate
+./agent-factory load-domain examples/product-grouping
+./agent-factory --help
 python3 scripts/check_agent_docs.py
 make check
 ```
+
+## Providers
+
+With no provider environment set, the offline provider is used. OpenAI-compatible gateways such as OpenRouter use `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, and `OPENAI_COMPATIBLE_MODEL`. Cap output with `AGENT_FACTORY_MAX_TOKENS` (default 4096) or a provider-specific override. Optional `AGENT_FACTORY_REASONING_EFFORT` is omitted when unset. HTTP timeout defaults to 90s via `AGENT_FACTORY_HTTP_TIMEOUT`.
+
+Per-role routing: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`, plus optional `AGENT_FACTORY_<ROLE>_PROVIDER`, `_BASE_URL`, `_API_KEY`, `_MAX_TOKENS`, and `_REASONING_EFFORT`. Unset roles fall back to the global provider.
 
 The documented web command used by CI and the drift check is:
 

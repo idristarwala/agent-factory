@@ -2,10 +2,12 @@ package engine
 
 import (
 	"database/sql"
+	"fmt"
 	"math/rand"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -18,6 +20,7 @@ import (
 type Factory struct {
 	Store     *store.Store
 	Provider  providers.Provider
+	Roles     providers.RoleSet
 	Clock     clock.Clock
 	RNG       *rand.Rand
 	Sources   map[string]source.Source
@@ -86,7 +89,7 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		clk = clock.Real{}
 	}
 	f := &Factory{
-		Store: st, Provider: provider, Clock: clk, RNG: rand.New(rand.NewSource(0)),
+		Store: st, Provider: provider, Roles: providers.BindRoles(provider), Clock: clk, RNG: rand.New(rand.NewSource(0)),
 		Sources: map[string]source.Source{}, Targets: map[string]target.Target{},
 		People: map[string]model.Person{}, Domains: map[string]LoadedDomain{},
 		Checker: map[string]map[string]int{}, Families: map[string]string{},
@@ -100,6 +103,16 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 }
 
 func (f *Factory) Close() error { return f.Store.Close() }
+
+func (f *Factory) ProviderFor(role string) providers.Provider {
+	if p := f.Roles.For(role); p != nil {
+		return p
+	}
+	if f.Provider != nil {
+		return f.Provider
+	}
+	return providers.NewOffline()
+}
 
 func (f *Factory) save(kind string, id string, obj any) error { return f.Store.Put(kind, id, obj) }
 
@@ -334,7 +347,12 @@ func (f *Factory) newConfiguration(d model.Domain, parent *model.Configuration, 
 	}
 	return model.Configuration{
 		ID: ids.New("cfg"), DomainID: d.ID, Version: version, Goal: d.Goal, Instructions: instructions,
-		Models: map[string]any{"provider": f.Provider.Name()}, Tools: append([]string{}, d.AllowedActions...),
+		Models: map[string]any{
+			"provider": f.Provider.Name(),
+			"worker":   providers.ModelOf(f.ProviderFor(providers.RoleWorker)),
+			"steward":  providers.ModelOf(f.ProviderFor(providers.RoleSteward)),
+			"judge":    providers.ModelOf(f.ProviderFor(providers.RoleJudge)),
+		}, Tools: append([]string{}, d.AllowedActions...),
 		Checks: checks, Team: []string{"single-request"}, ActiveLessonIDs: append([]string{}, lessons...),
 		PackID: d.PackID, PackVersion: d.PackVersion, CreatedAt: f.Clock.NowISO(), ParentID: parentID,
 	}
@@ -454,7 +472,77 @@ func (f *Factory) ContradictWithEvidence(caseID, reason string) (model.Case, err
 	return f.Reopen(caseID, reason)
 }
 
+type InlineEvidence struct {
+	Name        string               `json:"name"`
+	Status      model.EvidenceStatus `json:"status"`
+	Value       any                  `json:"value"`
+	Source      string               `json:"source"`
+	Sensitivity model.Sensitivity    `json:"sensitivity"`
+	Provenance  string               `json:"provenance"`
+}
+
+func (f *Factory) LoadDomain(dir string, people []model.Person) (model.Domain, model.Configuration, error) {
+	loaded, err := domains.Load(dir)
+	if err != nil {
+		return model.Domain{}, model.Configuration{}, err
+	}
+	return f.defineLoaded(loaded, people)
+}
+
+func (f *Factory) LoadDomainDefinition(loaded *domains.Domain, people []model.Person) (model.Domain, model.Configuration, error) {
+	if loaded == nil {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", "domain definition is required")
+	}
+	if loaded.ID == "" || loaded.Goal == "" || loaded.CaseDefinition == "" {
+		return model.Domain{}, model.Configuration{}, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
+	}
+	if loaded.HMax <= 0 || loaded.SpendingLimit <= 0 || loaded.ExpertTimeLimit <= 0 {
+		return model.Domain{}, model.Configuration{}, fmt.Errorf("harm limit h_max, spending limit B, and expert time T must be positive")
+	}
+	if len(loaded.AllowedAnswers) == 0 {
+		return model.Domain{}, model.Configuration{}, fmt.Errorf("allowed_answers is required")
+	}
+	if strings.TrimSpace(loaded.Skill) == "" {
+		return model.Domain{}, model.Configuration{}, fmt.Errorf("SKILL.md is required")
+	}
+	return f.defineLoaded(loaded, people)
+}
+
+func (f *Factory) defineLoaded(loaded *domains.Domain, people []model.Person) (model.Domain, model.Configuration, error) {
+	if len(people) == 0 {
+		auths := []string{"owner"}
+		for name := range loaded.Authorities {
+			if name != "owner" {
+				auths = append(auths, name)
+			}
+		}
+		people = []model.Person{{ID: "owner-1", Name: "Owner", Authorities: auths}}
+	}
+	d, cfg, err := f.Define(DefineInput{
+		Goal: loaded.Goal, Examples: loaded.Examples, Authorities: loaded.Authorities, People: people,
+		AllowedAnswers: loaded.AllowedAnswers, AllowedActions: loaded.AllowedActions, CaseDefinition: loaded.CaseDefinition,
+		Risk: loaded.Risk, SpendingLimit: loaded.SpendingLimit, HMax: loaded.HMax, ExpertTimeLimit: loaded.ExpertTimeLimit,
+		CannotAnswerScore: loaded.CannotAnswerScore, PersonMustDecideScore: loaded.PersonMustDecideScore,
+		PackID: loaded.ID, PackVersion: loaded.Version, DomainID: loaded.ID, Sources: loaded.Sources, Checks: loaded.Checks,
+		Words: loaded.Words, RandomReviewRate: loaded.RandomReviewRate, Skill: loaded.Skill, OfflineRules: loaded.OfflineRules,
+		DomainVersion: loaded.Hash, HighRiskRequiresTwoPeople: loaded.HighRiskRequiresTwoPeople, MaxAttempts: loaded.MaxAttempts,
+	})
+	if err != nil {
+		return d, cfg, err
+	}
+	f.Domains[d.ID] = LoadedDomain{ID: loaded.ID, Version: loaded.Version, Hash: loaded.Hash, Skill: loaded.Skill, Rules: loaded.OfflineRules}
+	return d, cfg, nil
+}
+
 func (f *Factory) Observe(caseID string, names []string) (model.Snapshot, error) {
+	return f.observe(caseID, names, nil)
+}
+
+func (f *Factory) ObserveRecords(caseID string, records []InlineEvidence) (model.Snapshot, error) {
+	return f.observe(caseID, nil, records)
+}
+
+func (f *Factory) observe(caseID string, names []string, records []InlineEvidence) (model.Snapshot, error) {
 	c, err := f.getCase(caseID)
 	if err != nil {
 		return model.Snapshot{}, err
@@ -479,8 +567,7 @@ func (f *Factory) Observe(caseID string, names []string) (model.Snapshot, error)
 	}
 	now := f.Clock.NowISO()
 	var evidenceIDs []string
-	for _, name := range names {
-		lookup := src.Lookup(c.ID, c.Members, name)
+	saveFact := func(lookup source.Lookup) error {
 		if lookup.Status != model.EvidencePresent {
 			lookup.Value = nil
 		}
@@ -492,12 +579,43 @@ func (f *Factory) Observe(caseID string, names []string) (model.Snapshot, error)
 			ev.Sensitivity = model.SensitivityInternal
 		}
 		if err := ev.Validate(); err != nil {
-			return model.Snapshot{}, err
+			return err
 		}
 		if err := f.save("evidence", ev.ID, ev); err != nil {
-			return model.Snapshot{}, err
+			return err
 		}
 		evidenceIDs = append(evidenceIDs, ev.ID)
+		return nil
+	}
+	if len(records) > 0 {
+		for _, rec := range records {
+			status := rec.Status
+			if status == "" {
+				status = model.EvidenceUnknown
+			}
+			lookup := source.Lookup{
+				Name: rec.Name, Status: status, Value: rec.Value, Source: rec.Source,
+				Sensitivity: rec.Sensitivity, Provenance: rec.Provenance,
+			}
+			if lookup.Name == "" {
+				return model.Snapshot{}, f.refuse("Observe", "inline evidence needs a name")
+			}
+			if lookup.Source == "" {
+				lookup.Source = "inline"
+			}
+			if lookup.Provenance == "" {
+				lookup.Provenance = lookup.Source
+			}
+			if err := saveFact(lookup); err != nil {
+				return model.Snapshot{}, err
+			}
+		}
+	} else {
+		for _, name := range names {
+			if err := saveFact(src.Lookup(c.ID, c.Members, name)); err != nil {
+				return model.Snapshot{}, err
+			}
+		}
 	}
 	snap := model.Snapshot{ID: ids.New("snap"), CaseID: c.ID, EvidenceIDs: evidenceIDs, CreatedAt: now}
 	if err := f.save("snapshot", snap.ID, snap); err != nil {

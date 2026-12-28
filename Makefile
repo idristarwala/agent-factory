@@ -1,7 +1,7 @@
 .PHONY: web go-build build test lint format vet typecheck quickstart evaluate check docs-check
 
-VERSION ?= 0.2.0
-COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
+VERSION ?= dev
+COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
 web:

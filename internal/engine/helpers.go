@@ -57,16 +57,39 @@ func (f *Factory) applyLessons(caseID string, cfg model.Configuration, facts []m
 			candidates = append(candidates, lesson)
 		}
 	}
+	live := f.ProviderFor("worker").Name() != "offline"
+	abstain := fmt.Sprint(answer) == "cannot_answer" && incompleteEvidence(facts)
 	for _, lesson := range candidates {
 		if learningScope(lesson, facts) != "applies" {
 			continue
 		}
 		if effect, ok := lesson.Effect["answer"]; ok && effect != nil {
+			if live && (broadScope(lesson.Scope) || abstain) {
+				applied = append(applied, lesson.ID)
+				continue
+			}
 			current = effect
 			applied = append(applied, lesson.ID)
 		}
 	}
+	if live && abstain {
+		return "cannot_answer", applied
+	}
 	return current, applied
+}
+
+func broadScope(scope map[string]any) bool {
+	kind, _ := scope["kind"].(string)
+	return kind == "" || kind == "all" || kind == "domain" || kind == "unknown"
+}
+
+func incompleteEvidence(facts []model.Evidence) bool {
+	for _, fact := range facts {
+		if fact.Status == model.EvidenceFailed || fact.Status == model.EvidenceAbsent || fact.Status == model.EvidenceUnknown {
+			return true
+		}
+	}
+	return false
 }
 
 func learningScope(lesson model.Lesson, facts []model.Evidence) string {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -30,6 +31,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/actions", s.actions)
 	mux.HandleFunc("/api/explain/", s.explain)
 	mux.HandleFunc("/api/define", s.define)
+	mux.HandleFunc("/api/domains/load", s.loadDomain)
 	mux.HandleFunc("/api/admit", s.admit)
 	mux.HandleFunc("/api/observe", s.observe)
 	mux.HandleFunc("/api/propose", s.propose)
@@ -43,6 +45,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/lessons/pause", s.pause)
 	mux.HandleFunc("/api/lessons/withdraw", s.withdraw)
 	mux.HandleFunc("/api/lessons/activate", s.activate)
+	mux.HandleFunc("/api/lessons/confirm-understanding", s.confirmUnderstanding)
+	mux.HandleFunc("/api/feedback/confirm", s.confirmUnderstanding)
+	mux.HandleFunc("/api/lessons/classify", s.classifyLesson)
+	mux.HandleFunc("/api/lessons/prepare-activation", s.prepareActivation)
+	mux.HandleFunc("/api/lessons/assess", s.assessLesson)
+	mux.HandleFunc("/api/lessons/preview-activation", s.previewActivation)
 	mux.HandleFunc("/api/conflicts", s.conflicts)
 	if s.UI != nil {
 		mux.Handle("/", spa(s.UI))
@@ -53,8 +61,8 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) Listen(addr string) error {
 	srv := &http.Server{
 		Addr: addr, Handler: s.Handler(),
-		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
-		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second,
 	}
 	return srv.ListenAndServe()
 }
@@ -131,16 +139,79 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 	writeResult(w, c, err)
 }
 
-func (s *Server) observe(w http.ResponseWriter, r *http.Request) {
+func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		CaseID string   `json:"case_id"`
-		Facts  []string `json:"facts"`
+		Path     string          `json:"path"`
+		People   []model.Person  `json:"people"`
+		Domain   *domains.Domain `json:"domain"`
+		Skill    string          `json:"skill"`
+		Schema   map[string]any  `json:"schema"`
+		Policies map[string]any  `json:"policies"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	snap, err := s.Factory.Observe(in.CaseID, in.Facts)
+	var (
+		d   model.Domain
+		cfg model.Configuration
+		err error
+	)
+	switch {
+	case strings.TrimSpace(in.Path) != "":
+		d, cfg, err = s.Factory.LoadDomain(in.Path, in.People)
+	case in.Domain != nil:
+		if in.Skill != "" {
+			in.Domain.Skill = in.Skill
+		}
+		if in.Schema != nil {
+			in.Domain.Schema = in.Schema
+		}
+		if in.Policies != nil {
+			if rules, ok := in.Policies["offline_rules"].([]any); ok {
+				for _, item := range rules {
+					if m, ok := item.(map[string]any); ok {
+						in.Domain.OfflineRules = append(in.Domain.OfflineRules, m)
+					}
+				}
+			}
+		}
+		d, cfg, err = s.Factory.LoadDomainDefinition(in.Domain, in.People)
+	default:
+		writeErr(w, errs.Refuse("path or domain definition is required"))
+		return
+	}
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"domain": d, "configuration": cfg})
+}
+
+func (s *Server) observe(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		CaseID   string                  `json:"case_id"`
+		Facts    []string                `json:"facts"`
+		Evidence []engine.InlineEvidence `json:"evidence"`
+		Records  []engine.InlineEvidence `json:"records"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	records := in.Evidence
+	if len(records) == 0 {
+		records = in.Records
+	}
+	var (
+		snap model.Snapshot
+		err  error
+	)
+	if len(records) > 0 {
+		snap, err = s.Factory.ObserveRecords(in.CaseID, records)
+	} else {
+		snap, err = s.Factory.Observe(in.CaseID, in.Facts)
+	}
 	writeResult(w, snap, err)
 }
 
@@ -294,6 +365,83 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg, err := s.Factory.ActivateLesson(in.LessonID, in.ActorID, in.Consent)
 	writeResult(w, cfg, err)
+}
+
+func (s *Server) confirmUnderstanding(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		LessonID  string         `json:"lesson_id"`
+		ActorID   string         `json:"actor_id"`
+		Statement string         `json:"statement"`
+		Scope     map[string]any `json:"scope"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	lesson, err := s.Factory.ConfirmUnderstanding(in.LessonID, in.ActorID, in.Statement, in.Scope)
+	writeResult(w, lesson, err)
+}
+
+func (s *Server) classifyLesson(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		LessonID string           `json:"lesson_id"`
+		ActorID  string           `json:"actor_id"`
+		Kind     model.LessonKind `json:"kind"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	lesson, err := s.Factory.ClassifyLesson(in.LessonID, in.ActorID, in.Kind)
+	writeResult(w, lesson, err)
+}
+
+func (s *Server) prepareActivation(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		LessonID string           `json:"lesson_id"`
+		ActorID  string           `json:"actor_id"`
+		Kind     model.LessonKind `json:"kind"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	lesson, err := s.Factory.PrepareActivation(in.LessonID, in.ActorID, in.Kind)
+	writeResult(w, lesson, err)
+}
+
+func (s *Server) assessLesson(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		LessonID   string               `json:"lesson_id"`
+		Baseline   map[string][]float64 `json:"baseline"`
+		Candidate  map[string][]float64 `json:"candidate"`
+		IdenticalA map[string][]float64 `json:"identical_a"`
+		IdenticalB map[string][]float64 `json:"identical_b"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	result, err := s.Factory.AssessLesson(in.LessonID, in.Baseline, in.Candidate, in.IdenticalA, in.IdenticalB)
+	writeResult(w, result, err)
+}
+
+func (s *Server) previewActivation(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		LessonID      string               `json:"lesson_id"`
+		Settled       map[string]any       `json:"settled"`
+		CandidateRuns map[string][]any     `json:"candidate_runs"`
+		Baseline      map[string][]float64 `json:"baseline"`
+		Candidate     map[string][]float64 `json:"candidate"`
+		IdenticalA    map[string][]float64 `json:"identical_a"`
+		IdenticalB    map[string][]float64 `json:"identical_b"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	result, err := s.Factory.PreviewActivation(in.LessonID, in.Settled, in.CandidateRuns, in.Baseline, in.Candidate, in.IdenticalA, in.IdenticalB)
+	writeResult(w, result, err)
 }
 
 func (s *Server) conflicts(w http.ResponseWriter, _ *http.Request) {

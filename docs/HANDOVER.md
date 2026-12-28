@@ -31,6 +31,7 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 
 - People-testing with non-engineers is still outstanding.
 - Live provider calls are not required in CI; adapters are covered with mock HTTP.
+- `quickstart` embeds the starter domain and runs from any working directory.
 
 ## Known limits
 

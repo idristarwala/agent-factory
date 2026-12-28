@@ -136,7 +136,8 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 }
 
 func (f *Factory) complete(d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
-	if len(d.OfflineRules) > 0 && f.Provider.Name() == "offline" {
+	worker := f.ProviderFor("worker")
+	if len(d.OfflineRules) > 0 && worker.Name() == "offline" {
 		answer, reasons := applyOfflineRules(d.OfflineRules, facts, lessons, d.AllowedAnswers)
 		cited := []any{}
 		for _, fact := range facts {
@@ -147,7 +148,9 @@ func (f *Factory) complete(d model.Domain, req providers.Request, facts []model.
 		parsed := map[string]any{"answer": answer, "reasons": reasons, "doubt": 0.2, "cited_evidence": cited}
 		return providers.Response{Text: fmt.Sprint(parsed), Parsed: parsed}, nil
 	}
-	return f.Provider.Complete(context.Background(), req)
+	resp, err := worker.Complete(context.Background(), req)
+	f.event("model_call", map[string]any{"role": "worker", "provider": worker.Name(), "model": providers.ModelOf(worker)})
+	return resp, err
 }
 
 func applyOfflineRules(rules []map[string]any, facts []model.Evidence, lessons []string, allowed []string) (string, []any) {

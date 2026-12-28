@@ -1,0 +1,88 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestHelpFormsExitZero(t *testing.T) {
+	for _, arg := range []string{"help", "-h", "--help"} {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{arg}, &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("%s exit %d stderr=%s", arg, code, stderr.String())
+		}
+		text := stdout.String()
+		for _, cmd := range []string{"lessons", "load-domain", "quickstart", "serve", "status", "version", "explain", "evaluate"} {
+			if !strings.Contains(text, cmd) {
+				t.Fatalf("%s usage missing %s:\n%s", arg, cmd, text)
+			}
+		}
+	}
+}
+
+func TestUnknownCommandPointsToHelp(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"nope"}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("unknown command should fail")
+	}
+	if !strings.Contains(stderr.String(), "--help") {
+		t.Fatalf("stderr=%s", stderr.String())
+	}
+}
+
+func TestVersionDefaults(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"version"}, &stdout, &stderr); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "dev") || !strings.Contains(stdout.String(), "none") {
+		t.Fatalf("version=%s", stdout.String())
+	}
+}
+
+func TestLoadDomainCLI(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "factory.db")
+	t.Setenv("AGENT_FACTORY_DB", db)
+	dir := filepath.Join("..", "..", "examples", "product-grouping")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"load-domain", dir}, &stdout, &stderr); code != 0 {
+		t.Fatalf("load-domain failed: %s", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "product-grouping") {
+		t.Fatalf("output=%s", stdout.String())
+	}
+	missing := filepath.Join(t.TempDir(), "missing")
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"load-domain", missing}, &stdout, &stderr); code == 0 {
+		t.Fatal("missing domain should fail")
+	}
+	if stderr.Len() == 0 {
+		t.Fatal("expected a validation error")
+	}
+}
+
+func TestQuickstartFromTempDir(t *testing.T) {
+	orig, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(orig) })
+	t.Setenv("AGENT_FACTORY_EXAMPLES", "")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"quickstart"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("quickstart from temp dir failed: %s %s", stderr.String(), stdout.String())
+	}
+	if !strings.Contains(stdout.String(), `"later_answer": "split"`) {
+		t.Fatalf("output=%s", stdout.String())
+	}
+}
