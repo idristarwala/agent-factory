@@ -144,22 +144,15 @@ func buildAPIRetailMCP(t *testing.T) string {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "server.go")
 	body := `package main
-import ("bufio"; "encoding/json"; "fmt"; "io"; "os"; "strings")
+import ("bufio"; "encoding/json"; "os")
 func main() {
   r := bufio.NewReader(os.Stdin)
   for {
-    var n int
-    for {
-      line, err := r.ReadString('\n')
-      if err != nil { return }
-      line = strings.TrimSpace(line)
-      if line == "" { break }
-      fmt.Sscanf(line, "Content-Length: %d", &n)
-    }
-    buf := make([]byte, n)
-    if _, err := io.ReadFull(r, buf); err != nil { return }
+    line, err := r.ReadBytes('\n')
+    if err != nil { return }
     var req map[string]any
-    _ = json.Unmarshal(buf, &req)
+    _ = json.Unmarshal(line, &req)
+    if req["id"] == nil { continue }
     result := map[string]any{}
     if req["method"] == "tools/list" {
       result = map[string]any{"tools": []map[string]any{
@@ -171,7 +164,7 @@ func main() {
       result = map[string]any{"content": []map[string]any{{"type":"text","text":"ok"}}}
     }
     body, _ := json.Marshal(map[string]any{"jsonrpc":"2.0","id": req["id"], "result": result})
-    fmt.Fprintf(os.Stdout, "Content-Length: %d\r\n\r\n%s", len(body), body)
+    _, _ = os.Stdout.Write(append(body, '\n'))
   }
 }
 `

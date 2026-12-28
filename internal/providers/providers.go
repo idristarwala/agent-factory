@@ -60,9 +60,10 @@ type Message struct {
 }
 
 type ToolCall struct {
-	ID       string           `json:"id"`
-	Type     string           `json:"type,omitempty"`
-	Function ToolCallFunction `json:"function"`
+	ID               string           `json:"id"`
+	Type             string           `json:"type,omitempty"`
+	Function         ToolCallFunction `json:"function"`
+	ThoughtSignature string           `json:"thoughtSignature,omitempty"`
 }
 
 type ToolCallFunction struct {
@@ -71,11 +72,15 @@ type ToolCallFunction struct {
 }
 
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens,omitempty"`
-	CompletionTokens int `json:"completion_tokens,omitempty"`
-	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`
-	TotalTokens      int `json:"total_tokens,omitempty"`
+	PromptTokens             int `json:"prompt_tokens,omitempty"`
+	CompletionTokens         int `json:"completion_tokens,omitempty"`
+	ReasoningTokens          int `json:"reasoning_tokens,omitempty"`
+	TotalTokens              int `json:"total_tokens,omitempty"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
 }
+
+const maxProviderBody = 16 << 20
 
 type Response struct {
 	Text          string         `json:"text"`
@@ -376,8 +381,11 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			}
 			continue
 		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		raw, readErr := readProviderBody(resp.Body, maxProviderBody)
 		_ = resp.Body.Close()
+		if readErr != nil {
+			return Response{}, &ProviderError{Kind: ErrInvalid, Message: readErr.Error()}
+		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			text, truncated, toolCalls, finish, err := extractChat(p.kind, raw)
 			if err != nil {
@@ -412,6 +420,9 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			"model": p.model, "max_tokens": p.maxTokens,
 			"messages": anthropicMessages(req, prompt),
 		}
+		if system := providerSystemPrompt(req); system != "" {
+			payload["system"] = system
+		}
 		if tools := anthropicTools(req.Tools); len(tools) > 0 {
 			payload["tools"] = tools
 		}
@@ -425,12 +436,20 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 				"maxOutputTokens": p.maxTokens,
 			},
 		}
+		if system := providerSystemPrompt(req); system != "" {
+			payload["systemInstruction"] = map[string]any{
+				"parts": []map[string]any{{"text": system}},
+			}
+		}
 		if len(req.Tools) == 0 {
 			payload["generationConfig"].(map[string]any)["responseMimeType"] = "application/json"
 		} else {
 			payload["tools"] = geminiTools(req.Tools)
 		}
-		url := fmt.Sprintf("%s/v1beta/models/%s:generateContent?key=%s", p.base, p.model, p.key)
+		if p.key != "" {
+			headers["x-goog-api-key"] = p.key
+		}
+		url := fmt.Sprintf("%s/v1beta/models/%s:generateContent", p.base, p.model)
 		return url, payload, headers
 	default:
 		payload := map[string]any{
@@ -510,17 +529,30 @@ func openaiUserContent(text string, images []ImagePart) any {
 
 func anthropicMessages(req Request, prompt string) []map[string]any {
 	if len(req.Messages) == 0 {
-		return []map[string]any{{"role": "user", "content": prompt}}
+		return []map[string]any{{"role": "user", "content": anthropicUserContent(prompt, req.Images)}}
 	}
 	var out []map[string]any
-	for _, msg := range req.Messages {
+	lastUser := -1
+	for i, msg := range req.Messages {
+		if msg.Role == "user" {
+			lastUser = i
+		}
+	}
+	for i, msg := range req.Messages {
 		switch msg.Role {
 		case "tool":
+			block := map[string]any{
+				"type": "tool_result", "tool_use_id": msg.ToolCallID, "content": msg.Content,
+			}
+			if n := len(out); n > 0 {
+				if prev, ok := out[n-1]["content"].([]map[string]any); ok && out[n-1]["role"] == "user" && len(prev) > 0 && prev[0]["type"] == "tool_result" {
+					out[n-1]["content"] = append(prev, block)
+					continue
+				}
+			}
 			out = append(out, map[string]any{
-				"role": "user",
-				"content": []map[string]any{{
-					"type": "tool_result", "tool_use_id": msg.ToolCallID, "content": msg.Content,
-				}},
+				"role":    "user",
+				"content": []map[string]any{block},
 			})
 		case "assistant":
 			if len(msg.ToolCalls) > 0 {
@@ -542,18 +574,57 @@ func anthropicMessages(req Request, prompt string) []map[string]any {
 				continue
 			}
 			out = append(out, map[string]any{"role": "assistant", "content": msg.Content})
+		case "system":
+			continue
 		default:
-			role := msg.Role
-			if role == "system" {
-				continue
+			content := any(msg.Content)
+			if i == lastUser && len(req.Images) > 0 {
+				content = anthropicUserContent(msg.Content, req.Images)
 			}
-			out = append(out, map[string]any{"role": "user", "content": msg.Content})
+			out = append(out, map[string]any{"role": "user", "content": content})
 		}
 	}
 	if len(out) == 0 {
-		return []map[string]any{{"role": "user", "content": prompt}}
+		return []map[string]any{{"role": "user", "content": anthropicUserContent(prompt, req.Images)}}
 	}
 	return out
+}
+
+func anthropicUserContent(text string, images []ImagePart) any {
+	if len(images) == 0 {
+		return text
+	}
+	parts := []map[string]any{{"type": "text", "text": text}}
+	for _, img := range images {
+		if block := anthropicImageBlock(img); block != nil {
+			parts = append(parts, block)
+		}
+	}
+	return parts
+}
+
+func anthropicImageBlock(img ImagePart) map[string]any {
+	url := strings.TrimSpace(img.URL)
+	if url == "" {
+		return nil
+	}
+	if mime, data, ok := splitDataURL(url); ok {
+		if img.MIME != "" {
+			mime = img.MIME
+		}
+		return map[string]any{
+			"type": "image",
+			"source": map[string]any{
+				"type": "base64", "media_type": mime, "data": data,
+			},
+		}
+	}
+	return map[string]any{
+		"type": "image",
+		"source": map[string]any{
+			"type": "url", "url": url,
+		},
+	}
 }
 
 func anthropicTools(tools []ToolDef) []map[string]any {
@@ -572,21 +643,34 @@ func anthropicTools(tools []ToolDef) []map[string]any {
 
 func geminiContents(req Request, prompt string) []map[string]any {
 	if len(req.Messages) == 0 {
-		return []map[string]any{{"parts": []map[string]string{{"text": prompt}}}}
+		return []map[string]any{{"parts": geminiUserParts(prompt, req.Images)}}
 	}
 	var out []map[string]any
-	for _, msg := range req.Messages {
+	lastUser := -1
+	for i, msg := range req.Messages {
+		if msg.Role == "user" {
+			lastUser = i
+		}
+	}
+	for i, msg := range req.Messages {
+		if msg.Role == "system" {
+			continue
+		}
 		role := "user"
 		if msg.Role == "assistant" {
 			role = "model"
 		}
 		if msg.Role == "tool" {
-			out = append(out, map[string]any{
-				"role": "user",
-				"parts": []map[string]any{{
-					"functionResponse": map[string]any{"name": msg.Name, "response": map[string]any{"result": msg.Content}},
-				}},
-			})
+			part := map[string]any{
+				"functionResponse": map[string]any{"name": msg.Name, "response": map[string]any{"result": msg.Content}},
+			}
+			if n := len(out); n > 0 {
+				if prev, ok := out[n-1]["parts"].([]map[string]any); ok && out[n-1]["role"] == "user" && len(prev) > 0 && prev[0]["functionResponse"] != nil {
+					out[n-1]["parts"] = append(prev, part)
+					continue
+				}
+			}
+			out = append(out, map[string]any{"role": "user", "parts": []map[string]any{part}})
 			continue
 		}
 		if len(msg.ToolCalls) > 0 {
@@ -594,14 +678,89 @@ func geminiContents(req Request, prompt string) []map[string]any {
 			for _, call := range msg.ToolCalls {
 				var args any
 				_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
-				parts = append(parts, map[string]any{"functionCall": map[string]any{"name": call.Function.Name, "args": args}})
+				item := map[string]any{"functionCall": map[string]any{"name": call.Function.Name, "args": args}}
+				if call.ThoughtSignature != "" {
+					item["thoughtSignature"] = call.ThoughtSignature
+				}
+				parts = append(parts, item)
 			}
 			out = append(out, map[string]any{"role": "model", "parts": parts})
 			continue
 		}
-		out = append(out, map[string]any{"role": role, "parts": []map[string]any{{"text": msg.Content}}})
+		parts := []map[string]any{{"text": msg.Content}}
+		if i == lastUser && len(req.Images) > 0 {
+			parts = geminiUserParts(msg.Content, req.Images)
+		}
+		out = append(out, map[string]any{"role": role, "parts": parts})
+	}
+	if len(out) == 0 {
+		return []map[string]any{{"parts": geminiUserParts(prompt, req.Images)}}
 	}
 	return out
+}
+
+func geminiUserParts(text string, images []ImagePart) []map[string]any {
+	parts := []map[string]any{{"text": text}}
+	for _, img := range images {
+		if part := geminiImagePart(img); part != nil {
+			parts = append(parts, part)
+		}
+	}
+	return parts
+}
+
+func geminiImagePart(img ImagePart) map[string]any {
+	url := strings.TrimSpace(img.URL)
+	if url == "" {
+		return nil
+	}
+	if mime, data, ok := splitDataURL(url); ok {
+		if img.MIME != "" {
+			mime = img.MIME
+		}
+		return map[string]any{"inlineData": map[string]any{"mimeType": mime, "data": data}}
+	}
+	mime := img.MIME
+	if mime == "" {
+		mime = "image/png"
+	}
+	return map[string]any{"fileData": map[string]any{"mimeType": mime, "fileUri": url}}
+}
+
+func splitDataURL(raw string) (string, string, bool) {
+	if !strings.HasPrefix(raw, "data:") {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(raw, "data:")
+	meta, data, ok := strings.Cut(rest, ",")
+	if !ok || data == "" {
+		return "", "", false
+	}
+	mime := strings.TrimSuffix(meta, ";base64")
+	if mime == "" {
+		mime = "image/png"
+	}
+	return mime, data, true
+}
+
+func providerSystemPrompt(req Request) string {
+	var parts []string
+	seen := map[string]bool{}
+	add := func(text string) {
+		text = strings.TrimSpace(text)
+		if text == "" || seen[text] {
+			return
+		}
+		seen[text] = true
+		parts = append(parts, text)
+	}
+	add(req.Instructions)
+	for _, msg := range req.Messages {
+		if msg.Role == "system" {
+			add(msg.Content)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func geminiTools(tools []ToolDef) []map[string]any {
@@ -612,7 +771,7 @@ func geminiTools(tools []ToolDef) []map[string]any {
 			params = map[string]any{"type": "object", "properties": map[string]any{}}
 		}
 		decls = append(decls, map[string]any{
-			"name": tool.Function.Name, "description": tool.Function.Description, "parameters": params,
+			"name": tool.Function.Name, "description": tool.Function.Description, "parameters": sanitizeGeminiSchema(params),
 		})
 	}
 	return []map[string]any{{"functionDeclarations": decls}}
@@ -816,10 +975,14 @@ func extractChat(kind string, raw []byte) (string, bool, []ToolCall, string, err
 			}
 			if fc, ok := part["functionCall"].(map[string]any); ok {
 				args, _ := json.Marshal(fc["args"])
-				calls = append(calls, ToolCall{
+				call := ToolCall{
 					ID: fmt.Sprintf("gemini_%d", i), Type: "function",
 					Function: ToolCallFunction{Name: fmt.Sprint(fc["name"]), Arguments: string(args)},
-				})
+				}
+				if sig, ok := part["thoughtSignature"].(string); ok {
+					call.ThoughtSignature = sig
+				}
+				calls = append(calls, call)
 			}
 		}
 		finish, _ := cand["finishReason"].(string)
@@ -878,6 +1041,20 @@ func extractUsage(raw []byte) Usage {
 	}
 	usage, _ := doc["usage"].(map[string]any)
 	if usage == nil {
+		if meta, ok := doc["usageMetadata"].(map[string]any); ok {
+			prompt := int(asFloat(meta["promptTokenCount"]))
+			candidates := int(asFloat(meta["candidatesTokenCount"]))
+			thoughts := int(asFloat(meta["thoughtsTokenCount"]))
+			total := int(asFloat(meta["totalTokenCount"]))
+			completion := candidates + thoughts
+			if total == 0 {
+				total = prompt + completion
+			}
+			return Usage{
+				PromptTokens: prompt, CompletionTokens: completion,
+				ReasoningTokens: thoughts, TotalTokens: total,
+			}
+		}
 		return Usage{}
 	}
 	out := Usage{
@@ -897,10 +1074,61 @@ func extractUsage(raw []byte) Usage {
 	if out.ReasoningTokens == 0 {
 		out.ReasoningTokens = int(asFloat(usage["reasoning_tokens"]))
 	}
+	out.CacheCreationInputTokens = int(asFloat(usage["cache_creation_input_tokens"]))
+	out.CacheReadInputTokens = int(asFloat(usage["cache_read_input_tokens"]))
 	if out.TotalTokens == 0 {
 		out.TotalTokens = out.PromptTokens + out.CompletionTokens
 	}
 	return out
+}
+
+func readProviderBody(r io.Reader, cap int64) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, cap+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > cap {
+		return nil, fmt.Errorf("provider response exceeded %d bytes", cap)
+	}
+	return raw, nil
+}
+
+func sanitizeGeminiSchema(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, item := range t {
+			if k == "$schema" || k == "additionalProperties" {
+				continue
+			}
+			if k == "type" {
+				if union, ok := item.([]any); ok {
+					out[k] = firstGeminiType(union)
+					continue
+				}
+			}
+			out[k] = sanitizeGeminiSchema(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = sanitizeGeminiSchema(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func firstGeminiType(union []any) string {
+	for _, item := range union {
+		text := strings.TrimSpace(fmt.Sprint(item))
+		if text != "" && text != "null" {
+			return text
+		}
+	}
+	return "string"
 }
 
 func asFloat(v any) float64 {

@@ -344,7 +344,7 @@ mcp:
     url: https://mcp.example.internal/mcp
 ```
 
-`internal/mcp` speaks JSON-RPC 2.0 over stdio (`Content-Length` frames) or Streamable HTTP (JSON or `text/event-stream`). `Connect` sends `initialize` with protocol `2024-11-05`. `ListTools` calls `tools/list`. `CallTool` calls `tools/call`.
+`internal/mcp` speaks JSON-RPC 2.0 over stdio (MCP `2024-11-05` newline-delimited JSON) or Streamable HTTP (JSON or `text/event-stream`). `Connect` sends `initialize` with protocol `2024-11-05`, then `notifications/initialized`. Streamable HTTP stores `Mcp-Session-Id` from the server and sends it on later calls. `ListTools` calls `tools/list`. `CallTool` calls `tools/call`.
 
 Loading a domain from disk through the CLI or process connects the declared servers, discovers tools, and keeps the sessions until `Factory.Close`. The HTTP API refuses a stdio MCP `command`; only the local operator may start those processes. Worker Propose and `POST /api/cases/{id}/turns` may call only tools the operator marked `read_only: true` in `read_only_tools`. Unmarked tools such as `delete_listing` or `send_price_change` are treated as mutating and blocked during proposal. Mutating changes go through Preview, Authorize, Execute, and Settle. `max_tool_steps` defaults to 15. Optional `max_turns` and `tool_timeout_seconds` bound the loop. Tool errors return as tool-role messages so the model can recover.
 

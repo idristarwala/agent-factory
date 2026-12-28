@@ -34,7 +34,7 @@ make build
 ./agent-factory quickstart
 ```
 
-`make build` installs and builds `web/`, copies the UI into `internal/webui/dist`, then compiles the Go binary. The same steps without Make:
+`make build` installs and builds `web/`, copies the UI into `internal/webui/dist`, then compiles the Go binary. CI copies a fresh `web/` build into `internal/webui/dist` and fails on `git diff --exit-code internal/webui/dist`. The same steps without Make:
 
 ```bash
 cd web && npm ci && npm run typecheck && npm run build
@@ -268,7 +268,7 @@ curl -sS http://127.0.0.1:8765/api/observe -H "Authorization: Bearer $AGENT_FACT
 
 ## Domains and MCP
 
-Starter templates live in `examples/`. Each folder has `domain.yaml`, `schema.json`, `policies.yaml`, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base; `agent-factory domain resolve <dir>` prints the merged manifest, `SKILL.md`, and provenance. External tools connect through the MCP client over stdio or Streamable HTTP. See [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md).
+Starter templates live in `examples/`. Each folder has `domain.yaml`, `schema.json`, `policies.yaml`, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base; `agent-factory domain resolve <dir>` prints the merged manifest, `SKILL.md`, and provenance. External tools connect through the MCP client over stdio (`2024-11-05` newline-delimited JSON-RPC) or Streamable HTTP. See [docs/DOMAIN_AUTHORING.md](docs/DOMAIN_AUTHORING.md).
 
 ## Documentation
 

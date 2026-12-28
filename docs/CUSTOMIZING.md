@@ -42,12 +42,16 @@ export ANTHROPIC_API_KEY=...
 export ANTHROPIC_MODEL=claude-3-5-haiku-latest
 ```
 
+Native Anthropic calls send image evidence as base64 source blocks, lift `system` prompts to the top-level Messages field, and coalesce parallel tool results into one user message.
+
 ### Gemini
 
 ```bash
 export GEMINI_API_KEY=...   # or GOOGLE_API_KEY
 export GEMINI_MODEL=gemini-2.0-flash
 ```
+
+Native Gemini calls send image evidence as `inlineData` parts, lift system prompts into `systemInstruction`, read token counts from `usageMetadata`, and send the API key in the `x-goog-api-key` header.
 
 ### xAI
 
@@ -138,6 +142,8 @@ Edit `web/src`, then:
 ```bash
 make web
 ```
+
+`make web` copies the production bundle into `internal/webui/dist`. CI rebuilds `web/` and fails if that embed directory is stale.
 
 The same steps without Make:
 

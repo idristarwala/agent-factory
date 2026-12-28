@@ -59,7 +59,7 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - People-testing with non-engineers is still outstanding.
 - Live provider calls are not required in CI; adapters are covered with mock HTTP.
 - `quickstart` embeds the starter domain and runs from any working directory.
-- Loading a domain connects declared MCP servers and the worker can execute live LLM `tool_calls` through those sessions.
+- Loading a domain connects declared MCP servers and the worker can execute live LLM `tool_calls` through those sessions. Stdio servers speak MCP `2024-11-05` newline-delimited JSON-RPC.
 - Action targets can be HTTP webhooks, MCP tools, or a custom `pkg/target.Target` registered through `pkg/factory`. A missing target refuses Execute without consuming the approval.
 - The embedded UI is a business-user review screen: sign-in, readable proposal cards, per-field accept/correct/reject, custom exact check results, corrections, feedback, and lesson approve/reject.
 - Practice mode records shadow deliveries without sending. Specialist teams stay behind hard cost caps and a single-agent baseline gate.

@@ -1,11 +1,13 @@
 package learning
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -227,9 +229,9 @@ func ScopesOverlap(left, right map[string]any) bool {
 		return true
 	}
 	if lk == "case" || rk == "case" {
-		return left["case_id"] == right["case_id"]
+		return canonicalEqual(left["case_id"], right["case_id"])
 	}
-	return left["field"] == right["field"] && (left["equals"] == right["equals"] || left["equals"] == nil || right["equals"] == nil)
+	return canonicalEqual(left["field"], right["field"]) && (canonicalEqual(left["equals"], right["equals"]) || left["equals"] == nil || right["equals"] == nil)
 }
 
 func EffectsConflict(left, right map[string]any) bool {
@@ -238,7 +240,12 @@ func EffectsConflict(left, right map[string]any) bool {
 	}
 	if _, ok := left["answer"]; ok {
 		if _, ok := right["answer"]; ok {
-			return fmt.Sprint(left["answer"]) != fmt.Sprint(right["answer"])
+			return !canonicalEqual(left["answer"], right["answer"])
+		}
+	}
+	if _, ok := left["fields"]; ok {
+		if _, ok := right["fields"]; ok {
+			return !canonicalEqual(left["fields"], right["fields"])
 		}
 	}
 	return false
@@ -583,7 +590,7 @@ func DecisionWouldChange(answers []any, settled any, runs int) (bool, error) {
 	}
 	differ := 0
 	for _, answer := range answers[:runs] {
-		if answer != settled {
+		if !canonicalEqual(answer, settled) {
 			differ++
 		}
 	}
@@ -607,21 +614,95 @@ func ScoreAnswer(kind model.AnswerKind, answer, correct any, cannot, person floa
 }
 
 func structuredEqual(a, b any) bool {
-	am, aok := a.(map[string]any)
-	bm, bok := b.(map[string]any)
-	if aok || bok {
-		if !aok || !bok || len(am) != len(bm) {
-			return false
-		}
-		for k, v := range am {
-			other, ok := bm[k]
-			if !ok || fmt.Sprint(v) != fmt.Sprint(other) {
-				return false
+	return canonicalEqual(a, b)
+}
+
+// AnswersEqual compares settled and replayed answers without panicking on
+// maps or slices. Numeric values compare equal across int and float encodings.
+func AnswersEqual(a, b any) bool {
+	return canonicalEqual(a, b)
+}
+
+// canonicalEqual is the deterministic structural comparison used for answers,
+// scopes, and lesson effects. Maps and slices never use Go's == operator.
+func canonicalEqual(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	if comparableScalar(a) && comparableScalar(b) {
+		if af, aok := numericAnswer(a); aok {
+			if bf, bok := numericAnswer(b); bok {
+				return af == bf
 			}
 		}
-		return true
+		return a == b
 	}
-	return a == b
+	left, errLeft := json.Marshal(canonicalAnswer(a))
+	right, errRight := json.Marshal(canonicalAnswer(b))
+	if errLeft != nil || errRight != nil {
+		return reflect.DeepEqual(a, b)
+	}
+	return bytes.Equal(left, right)
+}
+
+func comparableScalar(v any) bool {
+	switch v.(type) {
+	case map[string]any, []any, []string, []float64, []int:
+		return false
+	default:
+		kind := reflect.TypeOf(v)
+		if kind == nil {
+			return true
+		}
+		switch kind.Kind() {
+		case reflect.Map, reflect.Slice, reflect.Array, reflect.Struct:
+			return false
+		default:
+			return true
+		}
+	}
+}
+
+func numericAnswer(v any) (float64, bool) {
+	switch t := v.(type) {
+	case int:
+		return float64(t), true
+	case int32:
+		return float64(t), true
+	case int64:
+		return float64(t), true
+	case float32:
+		return float64(t), true
+	case float64:
+		return t, true
+	case json.Number:
+		n, err := t.Float64()
+		return n, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func canonicalAnswer(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, item := range t {
+			out[k] = canonicalAnswer(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = canonicalAnswer(item)
+		}
+		return out
+	default:
+		if n, ok := numericAnswer(v); ok {
+			return n
+		}
+		return v
+	}
 }
 
 func ClassifyGap(signals []string) string {

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/checks"
+	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
@@ -176,23 +177,7 @@ func numericValue(v any) (float64, bool) {
 }
 
 func answersEqual(a, b any) bool {
-	if am, aok := asStructuredMap(a); aok {
-		bm, bok := asStructuredMap(b)
-		if !bok {
-			return false
-		}
-		if len(am) != len(bm) {
-			return false
-		}
-		for k, v := range am {
-			other, ok := bm[k]
-			if !ok || !scalarEqual(v, other) {
-				return false
-			}
-		}
-		return true
-	}
-	return scalarEqual(a, b)
+	return learning.AnswersEqual(a, b)
 }
 
 func asStructuredMap(v any) (map[string]any, bool) {
