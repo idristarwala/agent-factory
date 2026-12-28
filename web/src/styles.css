@@ -4,14 +4,21 @@
   font-family: Georgia, "Times New Roman", serif;
 }
 .page { max-width: 960px; margin: 0 auto; padding: 1.5rem; }
-nav { display: flex; gap: 0.5rem; margin: 1rem 0; }
-button, input { font: inherit; padding: 0.4rem 0.7rem; }
-form { display: flex; flex-direction: column; gap: 0.75rem; max-width: 28rem; }
+nav { display: flex; gap: 0.5rem; margin: 1rem 0; flex-wrap: wrap; }
+button, input, textarea { font: inherit; padding: 0.45rem 0.75rem; }
+button { cursor: pointer; background: #fff; border: 1px solid #b7c4cc; border-radius: 0.35rem; }
+button[type="submit"], .actions button:first-child { background: #123; color: #fff; border-color: #123; }
+form { display: flex; flex-direction: column; gap: 0.75rem; max-width: 36rem; margin: 0.75rem 0; }
+input, textarea { border: 1px solid #b7c4cc; border-radius: 0.35rem; background: #fff; }
 label { display: flex; flex-direction: column; gap: 0.35rem; }
 button[aria-pressed="true"] { outline: 3px solid #0b5; }
-.evidence-present { color: #0a5; }
+.hint, .status, .eyebrow { color: #345; }
+.card { background: #fff; border: 1px solid #d5dee3; border-radius: 0.6rem; padding: 1rem; margin: 1rem 0; }
+.card-header { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
+.card h2 { margin: 0.2rem 0; }
+.actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.75rem 0; }
+.evidence-present, .check-passed { color: #0a5; }
 .evidence-absent { color: #555; }
-.evidence-unknown { color: #a60; }
-.evidence-failed { color: #a00; }
+.evidence-unknown, .check-could_not_tell { color: #a60; }
+.evidence-failed, .check-failed { color: #a00; }
 .state-unknown { font-weight: 700; color: #a60; }
-pre { background: #fff; padding: 0.75rem; overflow: auto; }

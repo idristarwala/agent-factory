@@ -45,7 +45,26 @@ type Domain struct {
 	Hash                      string              `json:"hash"`
 	Schema                    map[string]any      `json:"schema"`
 	MCP                       []MCPServer         `json:"mcp" yaml:"mcp"`
+	ActionTargets             []ActionTarget      `json:"action_targets" yaml:"action_targets"`
 	Dir                       string              `json:"dir,omitempty"`
+}
+
+// ActionTarget is an operator-declared outside system for approved changes.
+type ActionTarget struct {
+	Name           string            `json:"name" yaml:"name"`
+	Kind           string            `json:"kind" yaml:"kind"`
+	URL            string            `json:"url" yaml:"url"`
+	StateURL       string            `json:"state_url" yaml:"state_url"`
+	LookupURL      string            `json:"lookup_url" yaml:"lookup_url"`
+	Token          string            `json:"token" yaml:"token"`
+	Headers        map[string]string `json:"headers" yaml:"headers"`
+	TimeoutSeconds float64           `json:"timeout_seconds" yaml:"timeout_seconds"`
+	Transport      string            `json:"transport" yaml:"transport"`
+	Command        string            `json:"command" yaml:"command"`
+	Args           []string          `json:"args" yaml:"args"`
+	Tool           string            `json:"tool" yaml:"tool"`
+	StateTool      string            `json:"state_tool" yaml:"state_tool"`
+	LookupTool     string            `json:"lookup_tool" yaml:"lookup_tool"`
 }
 
 type MCPServer struct {

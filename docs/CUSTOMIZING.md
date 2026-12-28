@@ -148,8 +148,39 @@ CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 
 `make web` does the copy. `serve` fails if the embedded UI is still the placeholder.
 
-The SPA talks only to the HTTP API. Sign in with an API token. Authority stays on the server. Explain reads stored evidence, including `present`, `absent`, `unknown`, and `failed`.
+The SPA talks only to the HTTP API. Sign in with an API token. Authority stays on the server. Review cards show the proposed answer, confidence, checks, and evidence in plain language. People can accept, reject, submit a corrected answer, leave feedback, inspect a candidate lesson, and approve or reject it. Explain reads stored evidence, including `present`, `absent`, `unknown`, and `failed`.
+
+## Connect an action target
+
+Approved changes reach a real system only through a registered target. Configure one without editing `internal/`:
+
+```bash
+./agent-factory serve --http-target warehouse=http://127.0.0.1:9090/apply
+./agent-factory serve --targets-config .agent-factory/targets.yaml
+```
+
+`targets.yaml`:
+
+```yaml
+targets:
+  - name: warehouse
+    kind: http
+    url: http://127.0.0.1:9090/apply
+    state_url: http://127.0.0.1:9090/state
+    lookup_url: http://127.0.0.1:9090/lookup
+  - name: mcp-apply
+    kind: mcp
+    transport: http
+    url: http://127.0.0.1:9091/mcp
+    tool: apply_change
+```
+
+Environment: `AGENT_FACTORY_TARGETS_CONFIG`, `AGENT_FACTORY_HTTP_TARGET=name=url`, `AGENT_FACTORY_HTTP_TARGET_URL`. Operator-loaded domain folders may declare `action_targets`. The HTTP API refuses `action_targets` so a caller cannot point the process at an arbitrary URL.
+
+Custom Go binaries import `github.com/idristarwala/agent-factory/pkg/factory` and `pkg/target`, then call `RegisterTarget`.
+
+If execute runs with no target registered, the engine refuses and leaves the approval unused so the send can be retried after a target is configured.
 
 ## Change checks or sources in process
 
-Default checks are `format`, `allowed`, and `citations`. A skipped check is `could_not_tell`, never `passed`. Register a `source.Source` with `Factory.RegisterSource` and a `target.Target` with `Factory.RegisterTarget` when Observe or Execute must talk to a real system. Domain `mcp` servers are connected on load. `AGENT_FACTORY_MAX_TOOL_STEPS` (default 15) and `AGENT_FACTORY_TOOL_TIMEOUT` bound the worker tool loop. See [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md).
+Default checks are `format`, `allowed`, and `citations`. A skipped check is `could_not_tell`, never `passed`. Register a `source.Source` with `Factory.RegisterSource` and a `target.Target` with `Factory.RegisterTarget` or `pkg/factory.RegisterTarget` when Observe or Execute must talk to a real system. Domain `mcp` servers are connected on load. `AGENT_FACTORY_MAX_TOOL_STEPS` (default 15) and `AGENT_FACTORY_TOOL_TIMEOUT` bound the worker tool loop. See [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md).

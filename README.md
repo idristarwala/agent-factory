@@ -44,7 +44,13 @@ Load a domain and open the UI:
 ./agent-factory serve --addr 127.0.0.1:8765
 ```
 
-Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. `GET /healthz` returns `{"ok":true}`. Data routes require that credential.
+Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. The review screen shows proposed answers, evidence, checks, and lesson impact in plain language. `GET /healthz` returns `{"ok":true}`. Data routes require that credential.
+
+Connect an approved-change target before Execute:
+
+```bash
+./agent-factory serve --addr 127.0.0.1:8765 --http-target warehouse=http://127.0.0.1:9090/apply
+```
 
 `quickstart --serve` runs the demo, then serves the UI against `.agent-factory/quickstart.db`.
 
@@ -98,7 +104,7 @@ PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a
 ```text
 agent-factory version
 agent-factory quickstart [--serve] [--addr 127.0.0.1:8765]
-agent-factory serve [--addr 127.0.0.1:8765] [--no-workers]
+agent-factory serve [--addr 127.0.0.1:8765] [--no-workers] [--targets-config file] [--http-target name=url]
 agent-factory status
 agent-factory explain <id>
 agent-factory lessons

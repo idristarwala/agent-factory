@@ -3,6 +3,7 @@ package engine_test
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -81,22 +82,31 @@ func TestP03SameApprovalTwice(t *testing.T) {
 	}
 	_ = setup.Close()
 	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var failures []string
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			local, err := engine.Open(db, offline(), clock.NewFrozen())
 			if err != nil {
+				mu.Lock()
+				failures = append(failures, "open: "+err.Error())
+				mu.Unlock()
 				return
 			}
 			defer local.Close()
 			local.RegisterTarget("fake", fake)
-			_, _ = local.Execute(action.ID, nil)
+			if _, err := local.Execute(action.ID, nil); err != nil && !strings.Contains(err.Error(), "already used") && !strings.Contains(err.Error(), "void") {
+				mu.Lock()
+				failures = append(failures, "execute: "+err.Error())
+				mu.Unlock()
+			}
 		}()
 	}
 	wg.Wait()
 	if fake.EffectCount() != 1 {
-		t.Fatalf("effects=%d", fake.EffectCount())
+		t.Fatalf("effects=%d failures=%v", fake.EffectCount(), failures)
 	}
 }
 

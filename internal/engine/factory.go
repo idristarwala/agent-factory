@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"math/rand"
+	"sort"
 	"strings"
 	"sync"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/internal/target"
+	publictarget "github.com/idristarwala/agent-factory/pkg/target"
 )
 
 type Factory struct {
@@ -251,6 +253,23 @@ func (f *Factory) RegisterTarget(name string, t target.Target) {
 	f.mu.Lock()
 	f.Targets[name] = t
 	f.mu.Unlock()
+}
+
+func (f *Factory) UnregisterTarget(name string) {
+	f.mu.Lock()
+	delete(f.Targets, name)
+	f.mu.Unlock()
+}
+
+func (f *Factory) ListTargetNames() []string {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	names := make([]string, 0, len(f.Targets))
+	for name := range f.Targets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func (f *Factory) sourceFor(domainID string) source.Source {
@@ -850,6 +869,9 @@ func (f *Factory) LoadDomainDefinitionFromAPI(callerID string, loaded *domains.D
 }
 
 func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people []model.Person, fromHTTP bool) (model.Domain, model.Configuration, error) {
+	if fromHTTP && len(loaded.ActionTargets) > 0 {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", "HTTP API cannot configure action targets; use operator serve flags or a targets config file")
+	}
 	if len(people) == 0 {
 		auths := []string{"owner"}
 		for name := range loaded.Authorities {
@@ -885,7 +907,24 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 	if err := f.connectDomainMCP(d); err != nil {
 		return d, cfg, err
 	}
+	if !fromHTTP {
+		if err := f.registerDomainActionTargets(loaded.ActionTargets); err != nil {
+			return d, cfg, err
+		}
+	}
 	return d, cfg, nil
+}
+
+func (f *Factory) registerDomainActionTargets(targets []domains.ActionTarget) error {
+	specs := make([]publictarget.Spec, 0, len(targets))
+	for _, item := range targets {
+		specs = append(specs, publictarget.Spec{
+			Name: item.Name, Kind: item.Kind, URL: item.URL, StateURL: item.StateURL, LookupURL: item.LookupURL,
+			Token: item.Token, Headers: item.Headers, TimeoutSeconds: item.TimeoutSeconds, Transport: item.Transport,
+			Command: item.Command, Args: item.Args, Tool: item.Tool, StateTool: item.StateTool, LookupTool: item.LookupTool,
+		})
+	}
+	return publictarget.Register(specs, f.RegisterTarget)
 }
 
 func (f *Factory) Observe(caseID string, names []string) (model.Snapshot, error) {

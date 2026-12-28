@@ -32,21 +32,34 @@ func Open(dsn string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if dialect == SQLite {
+		source = sqliteSource(source)
+	}
 	db, err := sql.Open(driver, source)
 	if err != nil {
 		return nil, err
 	}
+	s := &Store{db: db, dialect: dialect}
 	if dialect == SQLite {
 		db.SetMaxOpenConns(1)
-		if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
+		if err := s.retryBusy(func() error {
+			_, err := db.Exec(`PRAGMA journal_mode=WAL`)
+			return err
+		}); err != nil {
 			_ = db.Close()
 			return nil, err
 		}
-		if _, err := db.Exec(`PRAGMA foreign_keys=ON`); err != nil {
+		if err := s.retryBusy(func() error {
+			_, err := db.Exec(`PRAGMA foreign_keys=ON`)
+			return err
+		}); err != nil {
 			_ = db.Close()
 			return nil, err
 		}
-		if _, err := db.Exec(`PRAGMA busy_timeout=5000`); err != nil {
+		if err := s.retryBusy(func() error {
+			_, err := db.Exec(`PRAGMA busy_timeout=5000`)
+			return err
+		}); err != nil {
 			_ = db.Close()
 			return nil, err
 		}
@@ -54,7 +67,6 @@ func Open(dsn string) (*Store, error) {
 		db.SetMaxOpenConns(16)
 		db.SetConnMaxLifetime(time.Hour)
 	}
-	s := &Store{db: db, dialect: dialect}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -62,15 +74,28 @@ func Open(dsn string) (*Store, error) {
 	return s, nil
 }
 
+func sqliteSource(path string) string {
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	return path + sep + "_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
+}
+
 func (s *Store) migrate() error {
 	stmts := append(schemaSQL(s.dialect), indexSQL(s.dialect)...)
 	for _, stmt := range stmts {
-		if _, err := s.db.Exec(stmt); err != nil {
+		if err := s.retryBusy(func() error {
+			_, err := s.db.Exec(stmt)
+			return err
+		}); err != nil {
 			return fmt.Errorf("migrate: %w\n%s", err, stmt)
 		}
 	}
-	_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "2")
-	return err
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "2")
+		return err
+	})
 }
 
 func parseDSN(dsn string) (Dialect, string, string, error) {
@@ -114,9 +139,11 @@ func (s *Store) Put(kind, id string, body any) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(s.q(`INSERT INTO records(kind, id, body) VALUES (?, ?, ?)
-		ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body`), kind, id, string(raw))
-	return err
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO records(kind, id, body) VALUES (?, ?, ?)
+			ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body`), kind, id, string(raw))
+		return err
+	})
 }
 
 func (s *Store) ExecTx(tx *sql.Tx, query string, args ...any) (sql.Result, error) {
@@ -134,19 +161,25 @@ func (s *Store) PutTx(tx *sql.Tx, kind, id string, body any) error {
 }
 
 func (s *Store) Get(kind, id string) (map[string]any, error) {
-	var body string
-	err := s.db.QueryRow(s.q(`SELECT body FROM records WHERE kind = ? AND id = ?`), kind, id).Scan(&body)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	var out map[string]any
-	if err := json.Unmarshal([]byte(body), &out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	err := s.retryBusy(func() error {
+		var body string
+		err := s.db.QueryRow(s.q(`SELECT body FROM records WHERE kind = ? AND id = ?`), kind, id).Scan(&body)
+		if err == sql.ErrNoRows {
+			out = nil
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		decoded := map[string]any{}
+		if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+			return err
+		}
+		out = decoded
+		return nil
+	})
+	return out, err
 }
 
 func (s *Store) GetTx(tx *sql.Tx, kind, id string) (map[string]any, error) {
@@ -176,12 +209,21 @@ func Decode[T any](raw map[string]any) (T, error) {
 }
 
 func (s *Store) All(kind string) ([]map[string]any, error) {
-	rows, err := s.db.Query(s.q(`SELECT body FROM records WHERE kind = ? ORDER BY id`), kind)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanBodies(rows)
+	var out []map[string]any
+	err := s.retryBusy(func() error {
+		rows, err := s.db.Query(s.q(`SELECT body FROM records WHERE kind = ? ORDER BY id`), kind)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		scanned, err := scanBodies(rows)
+		if err != nil {
+			return err
+		}
+		out = scanned
+		return nil
+	})
+	return out, err
 }
 
 func (s *Store) Count(kind string) (int, error) {
@@ -288,8 +330,10 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(s.q(`INSERT INTO events(at, kind, body) VALUES (?, ?, ?)`), at, kind, string(raw))
-	return err
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO events(at, kind, body) VALUES (?, ?, ?)`), at, kind, string(raw))
+		return err
+	})
 }
 
 func (s *Store) Events() ([]model.Event, error) {
@@ -321,6 +365,7 @@ func (s *Store) Tx(fn func(*sql.Tx) error) error {
 	} else {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		attempts = 12
 	}
 	var last error
 	for i := 0; i < attempts; i++ {
@@ -330,11 +375,21 @@ func (s *Store) Tx(fn func(*sql.Tx) error) error {
 		}
 		tx, err := s.db.BeginTx(ctx, opts)
 		if err != nil {
+			if s.dialect == SQLite && IsBusy(err) {
+				last = err
+				time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
+				continue
+			}
 			return err
 		}
 		if s.dialect == SQLite {
 			if _, err := tx.Exec(`SELECT 1`); err != nil {
 				_ = tx.Rollback()
+				if IsBusy(err) {
+					last = err
+					time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
+					continue
+				}
 				return err
 			}
 		}
@@ -345,10 +400,20 @@ func (s *Store) Tx(fn func(*sql.Tx) error) error {
 				time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
 				continue
 			}
+			if s.dialect == SQLite && IsBusy(err) {
+				last = err
+				time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
+				continue
+			}
 			return err
 		}
 		if err := tx.Commit(); err != nil {
 			if s.dialect == Postgres && isSerialization(err) {
+				last = err
+				time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
+				continue
+			}
+			if s.dialect == SQLite && IsBusy(err) {
 				last = err
 				time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
 				continue
@@ -366,6 +431,31 @@ func isSerialization(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "serial") || strings.Contains(msg, "40001") || strings.Contains(msg, "could not serialize")
+}
+
+// IsBusy reports a SQLite lock that should be retried. busy_timeout does not
+// cover every WAL snapshot conflict, so callers retry these errors.
+func IsBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "sqlite_busy") || strings.Contains(msg, "busy_snapshot")
+}
+
+func (s *Store) retryBusy(fn func() error) error {
+	if s.dialect != SQLite {
+		return fn()
+	}
+	var last error
+	for i := 0; i < 12; i++ {
+		last = fn()
+		if last == nil || !IsBusy(last) {
+			return last
+		}
+		time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
+	}
+	return last
 }
 
 func (s *Store) Remember(key string, result map[string]any) (map[string]any, error) {

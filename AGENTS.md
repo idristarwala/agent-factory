@@ -18,6 +18,7 @@ Architecture diagrams, request flows, the storage ER model, and state machines a
 - `internal/mcp` — stdio and Streamable HTTP MCP client; domain `mcp` servers are connected on load and used by the worker tool loop
 - `internal/eval` — baselines A–F, planted-lesson gate, synthetic generator
 - `web/` — React operator UI
+- `pkg/target`, `pkg/factory` — public action-target API for custom binaries
 - `examples/` — starter domains
 - `docs/` — architecture, domain authoring, customizing, releasing, handover
 
@@ -42,6 +43,8 @@ go test -race ./...
 ./agent-factory quickstart
 ./agent-factory serve --addr 127.0.0.1:8765
 ./agent-factory serve --addr 127.0.0.1:8765 --no-workers
+./agent-factory serve --targets-config .agent-factory/targets.yaml
+./agent-factory serve --http-target warehouse=http://127.0.0.1:9090/apply
 ./agent-factory answer-question <id> --choice 0
 ./agent-factory issue-token --actor owner-1
 ./agent-factory evaluate
@@ -79,7 +82,7 @@ npm ci && npm run typecheck && npm run build
 - `POST /api/questions/{id}/answer` resolves an `asked` clarification and resumes lesson capture.
 - `POST /api/feedback` accepts `domain_id` when `case_id` is omitted. An authorized `correction` is recorded as the accepted answer; `POST /api/corrections` is the dedicated correction route. Callers without `decide` authority cannot apply a correction.
 - `POST /api/decide` accepts only the verdicts `accept` and `reject`.
-- Outside actions: `/api/preview`, `/api/authorize`, `/api/execute`, `/api/settle`. Preview, authorization, and execution require a current accepted decision whose answer matches the proposed action.
+- Outside actions: `/api/preview`, `/api/authorize`, `/api/execute`, `/api/settle`. Configure HTTP, webhook, or MCP action targets with `--targets-config`, `--http-target`, `AGENT_FACTORY_TARGETS_CONFIG`, or `pkg/factory.RegisterTarget`. A missing target at execute time refuses without consuming the approval. Preview, authorization, and execution require a current accepted decision whose answer matches the proposed action.
 - Explain: `GET /api/explain/{id}` reads the record.
 - `GET /api/status` and `GET /api/metrics` include token usage totals.
 - `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` disables the background pool. Workers renew a 30-second lease with heartbeats while a job is running. Transient model failures retry with backoff and re-enqueue; after the domain attempt limit the case waits for a person. Reopened cases are enqueued again.

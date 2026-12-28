@@ -1,0 +1,22 @@
+// Package target is the public action-target API. Integrators implement Target
+// and register it through pkg/factory without importing internal packages.
+package target
+
+import intern "github.com/idristarwala/agent-factory/internal/target"
+
+type (
+	// Target is an outside system that can apply an approved change.
+	Target = intern.Target
+	// Capabilities describes what a target can prove after a send.
+	Capabilities = intern.Capabilities
+	// SendResult is the target's report after Send.
+	SendResult = intern.SendResult
+	// Fake is the in-memory target used by tests and the offline demo.
+	Fake = intern.Fake
+)
+
+// Bool returns a pointer to v for SendResult.Applied.
+func Bool(v bool) *bool { return intern.Bool(v) }
+
+// NewFake returns an in-memory target.
+func NewFake() *Fake { return intern.NewFake() }

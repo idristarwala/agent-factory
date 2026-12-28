@@ -24,6 +24,17 @@ func TestHelpFormsExitZero(t *testing.T) {
 	}
 }
 
+func TestServeRejectsInvalidHTTPTargetFlag(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"serve", "--http-target", "nouri", "--no-workers"}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("invalid --http-target should fail")
+	}
+	if !strings.Contains(stderr.String(), "name=url") {
+		t.Fatalf("stderr=%s", stderr.String())
+	}
+}
+
 func TestUnknownCommandPointsToHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"nope"}, &stdout, &stderr)

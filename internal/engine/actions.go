@@ -179,11 +179,12 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 		return model.Receipt{}, f.refuse("Execute", "content differs from what was authorized")
 	}
 	tgt := f.targetFor(action.Target)
+	if tgt == nil {
+		return model.Receipt{}, f.refuse("Execute", "no action target is configured for "+action.Target+"; the approval was not used")
+	}
 	current := map[string]any{}
-	if tgt != nil {
-		if state, err := tgt.ReadState(); err == nil {
-			current = state
-		}
+	if state, err := tgt.ReadState(); err == nil {
+		current = state
 	}
 	for fact, expected := range action.ReliedOn {
 		if fmt.Sprint(current[fact]) != fmt.Sprint(expected) {
@@ -216,9 +217,6 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	})
 	if err != nil {
 		return model.Receipt{}, f.refuse("Execute", err.Error())
-	}
-	if tgt == nil {
-		return f.recoverDispatchedUnknown(action, "unknown target after send intention")
 	}
 	result := tgt.Send(action.Key, send, action.ReliedOn)
 	outcome := model.ReceiptUnknown

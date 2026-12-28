@@ -17,7 +17,16 @@ import (
 	"github.com/idristarwala/agent-factory/internal/quickstart"
 	"github.com/idristarwala/agent-factory/internal/webui"
 	"github.com/idristarwala/agent-factory/internal/worker"
+	"github.com/idristarwala/agent-factory/pkg/target"
 )
+
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+func (s *stringList) Set(value string) error {
+	*s = append(*s, value)
+	return nil
+}
 
 var (
 	version = "dev"
@@ -73,6 +82,7 @@ commands:
   version              print version and commit
   quickstart           run the keyless starter demo
   serve                serve the HTTP API and operator UI
+                       [--targets-config file] [--http-target name=url]
   status               print case counts
   explain <id>         explain a stored record
   evaluate             run the offline evaluation harness [--live]
@@ -121,6 +131,9 @@ func runQuickstart(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	serve := fs.Bool("serve", false, "serve the UI after the demo")
 	addr := fs.String("addr", "127.0.0.1:8765", "listen address when --serve is set")
+	targetsConfig := fs.String("targets-config", "", "YAML or JSON file of action targets")
+	var httpTargets stringList
+	fs.Var(&httpTargets, "http-target", "HTTP action target as name=url")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -137,7 +150,7 @@ func runQuickstart(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if *serve {
-		return runServeAddr(*addr, filepath.Join(".agent-factory", "quickstart.db"), false, stderr)
+		return runServeAddr(*addr, filepath.Join(".agent-factory", "quickstart.db"), false, *targetsConfig, httpTargets, stderr)
 	}
 	return 0
 }
@@ -147,10 +160,13 @@ func runServe(args []string, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	addr := fs.String("addr", "127.0.0.1:8765", "listen address")
 	noWorkers := fs.Bool("no-workers", false, "disable the background worker pool")
+	targetsConfig := fs.String("targets-config", "", "YAML or JSON file of action targets")
+	var httpTargets stringList
+	fs.Var(&httpTargets, "http-target", "HTTP action target as name=url")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	return runServeAddr(*addr, dbPath(), *noWorkers, stderr)
+	return runServeAddr(*addr, dbPath(), *noWorkers, *targetsConfig, httpTargets, stderr)
 }
 
 func workerCount(noWorkers bool) int {
@@ -169,7 +185,7 @@ func workerCount(noWorkers bool) int {
 	return 4
 }
 
-func runServeAddr(addr, db string, noWorkers bool, stderr io.Writer) int {
+func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTargets []string, stderr io.Writer) int {
 	if err := providers.ValidateEnv(); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -181,6 +197,18 @@ func runServeAddr(addr, db string, noWorkers bool, stderr io.Writer) int {
 		return 1
 	}
 	defer f.Close()
+	specs, err := target.LoadFromEnv(targetsConfig, httpTargets)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := target.Register(specs, f.RegisterTarget); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if names := f.ListTargetNames(); len(names) > 0 {
+		fmt.Fprintf(stderr, "action targets: %s\n", strings.Join(names, ", "))
+	}
 	ui, err := webui.FS()
 	if err != nil || !webui.Ready() {
 		fmt.Fprintln(stderr, "embedded UI is missing; run make web before building a release binary")

@@ -1,0 +1,245 @@
+package target
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/mcp"
+)
+
+// MCP is an action target that applies approved changes through an MCP tool.
+type MCP struct {
+	N          string
+	Tool       string
+	StateTool  string
+	LookupTool string
+	client     *mcp.Client
+	mu         sync.Mutex
+	applied    map[string]SendResult
+	state      map[string]any
+}
+
+// MCPConfig constructs an MCP action target.
+type MCPConfig struct {
+	Name           string
+	Transport      string
+	Command        string
+	Args           []string
+	URL            string
+	Tool           string
+	StateTool      string
+	LookupTool     string
+	TimeoutSeconds float64
+}
+
+// NewMCP connects to the configured MCP server. Stdio commands are allowed
+// because this constructor is used only from operator-controlled configuration.
+func NewMCP(cfg MCPConfig) (*MCP, error) {
+	if strings.TrimSpace(cfg.Name) == "" {
+		return nil, fmt.Errorf("MCP action target needs a name")
+	}
+	if strings.TrimSpace(cfg.Tool) == "" {
+		return nil, fmt.Errorf("MCP action target %s needs a tool name", cfg.Name)
+	}
+	transport := strings.TrimSpace(cfg.Transport)
+	if transport == "" {
+		if strings.TrimSpace(cfg.URL) != "" {
+			transport = "http"
+		} else {
+			transport = "stdio"
+		}
+	}
+	client := &mcp.Client{Transport: transport, URL: cfg.URL}
+	if cfg.TimeoutSeconds > 0 {
+		client.Timeout = time.Duration(cfg.TimeoutSeconds * float64(time.Second))
+	}
+	if transport == "stdio" {
+		fields := strings.Fields(cfg.Command)
+		if len(cfg.Args) > 0 {
+			fields = append(fields, cfg.Args...)
+		}
+		if len(fields) == 0 {
+			return nil, fmt.Errorf("MCP action target %s needs a command or URL", cfg.Name)
+		}
+		client.Command = fields
+	} else if err := validateHTTPURL(cfg.URL); err != nil {
+		return nil, fmt.Errorf("MCP action target %s: %w", cfg.Name, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), clientTimeout(client))
+	defer cancel()
+	if err := client.Connect(ctx); err != nil {
+		return nil, fmt.Errorf("MCP action target %s: %w", cfg.Name, err)
+	}
+	return &MCP{
+		N: cfg.Name, Tool: cfg.Tool, StateTool: cfg.StateTool, LookupTool: cfg.LookupTool,
+		client: client, applied: map[string]SendResult{}, state: map[string]any{},
+	}, nil
+}
+
+func (m *MCP) Name() string { return m.N }
+
+func (m *MCP) Capabilities() Capabilities {
+	return Capabilities{
+		RemembersKey:        true,
+		CanLookup:           m.LookupTool != "",
+		ConditionalOnFacts:  true,
+		LongestDelaySeconds: 5,
+	}
+}
+
+func (m *MCP) ReadState() (map[string]any, error) {
+	if m.StateTool == "" {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return cloneMap(m.state), nil
+	}
+	raw, err := m.call(m.StateTool, map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	state := asObject(raw)
+	m.mu.Lock()
+	m.state = cloneMap(state)
+	m.mu.Unlock()
+	return state, nil
+}
+
+func (m *MCP) Send(key string, content, reliedOn map[string]any) SendResult {
+	m.mu.Lock()
+	if prev, ok := m.applied[key]; ok {
+		m.mu.Unlock()
+		return prev
+	}
+	m.mu.Unlock()
+	raw, err := m.call(m.Tool, map[string]any{"key": key, "content": content, "relied_on": reliedOn})
+	if err != nil {
+		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
+	}
+	result := resultFromMCP(raw)
+	if result.Applied != nil && *result.Applied {
+		m.mu.Lock()
+		m.applied[key] = result
+		for k, v := range content {
+			m.state[k] = v
+		}
+		m.mu.Unlock()
+	}
+	return result
+}
+
+func (m *MCP) Lookup(key string) *SendResult {
+	if m.LookupTool == "" {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if prev, ok := m.applied[key]; ok {
+			copied := prev
+			return &copied
+		}
+		return &SendResult{Proof: "not found"}
+	}
+	raw, err := m.call(m.LookupTool, map[string]any{"key": key})
+	if err != nil {
+		return &SendResult{Proof: "not found yet"}
+	}
+	result := resultFromMCP(raw)
+	return &result
+}
+
+func (m *MCP) Remembers(key string) bool {
+	m.mu.Lock()
+	_, ok := m.applied[key]
+	m.mu.Unlock()
+	if ok {
+		return true
+	}
+	found := m.Lookup(key)
+	return found != nil && found.Applied != nil && *found.Applied
+}
+
+// Close disconnects the MCP client.
+func (m *MCP) Close() error {
+	if m.client == nil {
+		return nil
+	}
+	return m.client.Close()
+}
+
+func (m *MCP) call(tool string, args map[string]any) (any, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), clientTimeout(m.client))
+	defer cancel()
+	return m.client.CallTool(ctx, tool, args)
+}
+
+func resultFromMCP(raw any) SendResult {
+	text, isError := mcp.FormatToolResult(raw)
+	if isError {
+		return SendResult{Applied: Bool(false), Proof: firstNonEmpty(text, "target refused")}
+	}
+	var parsed struct {
+		Applied *bool  `json:"applied"`
+		Proof   string `json:"proof"`
+	}
+	if err := json.Unmarshal([]byte(text), &parsed); err == nil && parsed.Applied != nil {
+		proof := parsed.Proof
+		if proof == "" {
+			if *parsed.Applied {
+				proof = "applied"
+			} else {
+				proof = "target refused"
+			}
+		}
+		return SendResult{Applied: parsed.Applied, Proof: proof}
+	}
+	if obj := asObject(raw); obj != nil {
+		if applied, ok := obj["applied"].(bool); ok {
+			proof, _ := obj["proof"].(string)
+			if proof == "" {
+				if applied {
+					proof = "applied"
+				} else {
+					proof = "target refused"
+				}
+			}
+			return SendResult{Applied: Bool(applied), Proof: proof}
+		}
+	}
+	return SendResult{Applied: Bool(true), Proof: firstNonEmpty(text, "applied")}
+}
+
+func asObject(raw any) map[string]any {
+	if raw == nil {
+		return map[string]any{}
+	}
+	if obj, ok := raw.(map[string]any); ok {
+		if nested, ok := obj["structuredContent"].(map[string]any); ok {
+			return nested
+		}
+		text, _ := mcp.FormatToolResult(raw)
+		var parsed map[string]any
+		if json.Unmarshal([]byte(text), &parsed) == nil {
+			return parsed
+		}
+		return obj
+	}
+	return map[string]any{}
+}
+
+func clientTimeout(client *mcp.Client) time.Duration {
+	if client != nil && client.Timeout > 0 {
+		return client.Timeout
+	}
+	return mcp.DefaultCallTimeout
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
+}

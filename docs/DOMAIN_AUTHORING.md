@@ -114,6 +114,8 @@ Supported offline `when` values: `missing`, `empty`, `contains`, `contains_any`,
 
 If `load-domain` is called with no people, the engine registers `owner-1` with `owner` plus every authority named in the file.
 
+Operator-loaded folders may also declare `action_targets` for approved changes. Prefer `serve --targets-config` so the running process registers the same targets after restart. The HTTP API refuses `action_targets`.
+
 ## Annotated `schema.json`
 
 ```json
