@@ -41,7 +41,9 @@ v0.11.0 Wave A adds an append-only case board with `@mentions`, an optional adve
 v0.11.0 Wave B adds composable capability bundles with lazy loading, tool withdrawal, and compaction survival; tiered lossless context compaction with spill-to-store tool outputs and cache-prefix stability; and runtime loop self-healing (`DetectLoops`, `RepairToolArguments`, refusal `ModelFallback`, `WrapUpAtLimits`).
 v0.12.0 Wave A adds declarative evidence source connectors (`sources:` HTTP/GraphQL/SQL/MCP), public `pkg/source` and `RegisterSource`, a unified predicate and scope algebra with satisfiability-based `ScopesOverlap`, and first-class `Source`/`Authority` provenance with context taint tracking.
 v0.12.0 Wave B adds post-activation drift tracking per lesson and standing permission, an automatic `h_max` circuit-breaker, scheduled and on-demand `MineGaps`, steward drafts that still need human confirmation, and policy-aware split-half replay with field diffs, recorded traces, images, and decision memory.
-Schema version 9 stores `case_board_messages` plus fixed-width UTC timestamps and persisted governance metadata. `serve` shuts down cleanly on SIGINT/SIGTERM. List routes apply SQL filters, labeled eval uses a scratch database, and stored JSON is RFC 8785 canonical.
+v0.12.0 Wave C adds field-weighted precedent memory, a Claude-compatible virtual `/memories` tool, and memory hygiene.
+v0.13.0 Wave A adds human review claiming, ExpertTimeLimit SLAs, clerk-to-expert-to-owner escalation, inter-reviewer calibration, named scoped tokens, standing-permission admin, optional OIDC/SSO, and cryptographic two-session authorize/cosign quorum.
+Schema version 11 stores identity tokens, reviewer leases, OIDC state, and force-override quorum rows, plus `case_board_messages`, memory tables, fixed-width UTC timestamps, and persisted governance metadata. `serve` shuts down cleanly on SIGINT/SIGTERM. List routes apply SQL filters, labeled eval uses a scratch database, and stored JSON is RFC 8785 canonical.
 
 ## Providers
 

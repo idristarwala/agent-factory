@@ -74,6 +74,7 @@ type Domain struct {
 	Capabilities              []model.Capability         `json:"capabilities,omitempty" yaml:"capabilities"`
 	Harness                   model.HarnessConfig        `json:"harness,omitempty" yaml:"harness"`
 	TaintPolicy               model.TaintPolicy          `json:"taint_policy,omitempty" yaml:"taint_policy"`
+	ReviewOps                 model.ReviewOpsConfig      `json:"review_ops,omitempty" yaml:"review_ops"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.

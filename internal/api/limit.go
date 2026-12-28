@@ -142,7 +142,7 @@ func (s *Server) rateLimit(next http.Handler) http.Handler {
 			return
 		}
 		switch {
-		case r.URL.Path == "/api/auth/login":
+		case r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/oidc/login" || r.URL.Path == "/api/auth/oidc/callback":
 			if !s.loginLimit.allow(clientIP(r)) {
 				writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate limit exceeded"})
 				return

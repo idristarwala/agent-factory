@@ -331,12 +331,16 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `anti_precedents` | `id` | Rejected proposed values and human correction rationales |
 | `memory_embeddings` | `id` | Optional precedent vectors |
 | `memory_recalls` | `id` | Recall-to-outcome attribution log |
+| `api_tokens` | `id` | Named, scoped, hashed, expiring, revocable actor tokens |
+| `review_claims` | `case_id` | Soft reviewer leases with `claimed_by` and `claimed_until` |
+| `oidc_states` | `id` | One-time OIDC login state, nonce, and PKCE verifier |
+| `force_overrides` | `id` | Two-person force-override quorum records |
 
 ### Logical `records.kind` values
 
-`domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`, `shadow_record`, `specialist_trace`, `baseline_gate`, `proposal_set`, `swarm_state`, `drift_sample`, `drift_metric`, `circuit_breaker`, `owner_notification`, `check_draft`, `replay_progress`.
+`domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`, `shadow_record`, `specialist_trace`, `baseline_gate`, `proposal_set`, `swarm_state`, `drift_sample`, `drift_metric`, `circuit_breaker`, `owner_notification`, `check_draft`, `replay_progress`, `calibration_review`.
 
-Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `ImageEvidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`, `DecisionPin`, `ProposalSet`, `BulkPreview`, `PipelineLink`, `LineageEdge`, `AddonPackage`, `InstalledAddon`, `AddonPin`, `CaseBoardMessage`, `SwarmState`, `MemoryRecord`, `AntiPrecedent`, `MemoryRecall`, `MemoryEmbedding`.
+Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `ImageEvidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`, `DecisionPin`, `ProposalSet`, `BulkPreview`, `PipelineLink`, `LineageEdge`, `AddonPackage`, `InstalledAddon`, `AddonPin`, `CaseBoardMessage`, `SwarmState`, `MemoryRecord`, `AntiPrecedent`, `MemoryRecall`, `MemoryEmbedding`, `APIToken`, `ReviewClaim`, `CalibrationReview`, `ForceOverride`.
 
 ## Diagram 4 — Storage entity-relationship diagram
 
@@ -500,6 +504,24 @@ erDiagram
     TEXT id PK
     TEXT case_id
     TEXT memory_id
+  }
+  api_tokens {
+    TEXT id PK
+    TEXT actor_id
+    TEXT token_hash
+  }
+  review_claims {
+    TEXT case_id PK
+    TEXT claimed_by
+    TEXT claimed_until
+  }
+  oidc_states {
+    TEXT id PK
+    TEXT nonce
+  }
+  force_overrides {
+    TEXT id PK
+    TEXT status
   }
 
   budget ||--o{ reservations : holds

@@ -171,6 +171,9 @@ type Person struct {
 	Name        string   `json:"name"`
 	Authorities []string `json:"authorities"`
 	DomainIDs   []string `json:"domain_ids,omitempty"`
+	Skills      []string `json:"skills,omitempty"`
+	Email       string   `json:"email,omitempty"`
+	OIDCSubject string   `json:"oidc_subject,omitempty"`
 }
 
 // AnswerField declares one named output on a multi-field domain.
@@ -267,6 +270,17 @@ type Domain struct {
 	Capabilities                 []Capability         `json:"capabilities,omitempty"`
 	Harness                      HarnessConfig        `json:"harness,omitempty"`
 	TaintPolicy                  TaintPolicy          `json:"taint_policy,omitempty"`
+	ReviewOps                    ReviewOpsConfig      `json:"review_ops,omitempty"`
+}
+
+// ReviewOpsConfig controls claiming, SLA escalation, calibration, and review notifications.
+type ReviewOpsConfig struct {
+	ClaimLeaseSeconds int                `json:"claim_lease_seconds,omitempty" yaml:"claim_lease_seconds"`
+	CalibrationRate   float64            `json:"calibration_rate,omitempty" yaml:"calibration_rate"`
+	SLAHours          map[string]float64 `json:"sla_hours,omitempty" yaml:"sla_hours"`
+	NotifyWebhook     string             `json:"notify_webhook,omitempty" yaml:"notify_webhook"`
+	NotifySlack       string             `json:"notify_slack,omitempty" yaml:"notify_slack"`
+	NotifyEmail       string             `json:"notify_email,omitempty" yaml:"notify_email"`
 }
 
 // TaintPolicy decides how a run reacts after none-authority data enters context.
@@ -486,44 +500,52 @@ type MCPServer struct {
 }
 
 type Case struct {
-	ID                 string            `json:"id"`
-	DomainID           string            `json:"domain_id"`
-	Kind               string            `json:"kind"`
-	Members            []string          `json:"members"`
-	Condition          CaseCondition     `json:"condition"`
-	EvidenceVersion    string            `json:"evidence_version,omitempty"`
-	SnapshotID         string            `json:"snapshot_id,omitempty"`
-	ProposalID         string            `json:"proposal_id,omitempty"`
-	DecisionID         string            `json:"decision_id,omitempty"`
-	Attempts           int               `json:"attempts"`
-	FailureReason      string            `json:"failure_reason,omitempty"`
-	ConfigurationID    string            `json:"configuration_id,omitempty"`
-	CreatedAt          string            `json:"created_at"`
-	UpdatedAt          string            `json:"updated_at"`
-	ReviewRoute        string            `json:"review_route,omitempty"`
-	HistoryDecisionIDs []string          `json:"history_decision_ids,omitempty"`
-	Input              map[string]any    `json:"input,omitempty"`
-	Metadata           map[string]any    `json:"metadata,omitempty"`
-	Messages           []ChatMessage     `json:"messages,omitempty"`
-	ToolTraces         []ToolTrace       `json:"tool_traces,omitempty"`
-	Turns              []TurnRecord      `json:"turns,omitempty"`
-	TurnCount          int               `json:"turn_count,omitempty"`
-	TokenUsage         TokenUsage        `json:"token_usage,omitempty"`
-	SpecialistTraceID  string            `json:"specialist_trace_id,omitempty"`
-	TeamMode           string            `json:"team_mode,omitempty"`
-	ProposalSetID      string            `json:"proposal_set_id,omitempty"`
-	SwarmStateID       string            `json:"swarm_state_id,omitempty"`
-	EscalationCount    int               `json:"escalation_count,omitempty"`
-	CurrentModel       string            `json:"current_model,omitempty"`
-	Images             []ImageEvidence   `json:"images,omitempty"`
-	RootCaseID         string            `json:"root_case_id,omitempty"`
-	ParentCaseID       string            `json:"parent_case_id,omitempty"`
-	ParentProposalID   string            `json:"parent_proposal_id,omitempty"`
-	HopDepth           int               `json:"hop_depth,omitempty"`
-	Harness            *CaseHarnessState `json:"harness,omitempty"`
-	Tainted            bool              `json:"tainted,omitempty"`
-	TaintSources       []string          `json:"taint_sources,omitempty"`
-	ContextProvenance  []ContextPart     `json:"context_provenance,omitempty"`
+	ID                  string            `json:"id"`
+	DomainID            string            `json:"domain_id"`
+	Kind                string            `json:"kind"`
+	Members             []string          `json:"members"`
+	Condition           CaseCondition     `json:"condition"`
+	EvidenceVersion     string            `json:"evidence_version,omitempty"`
+	SnapshotID          string            `json:"snapshot_id,omitempty"`
+	ProposalID          string            `json:"proposal_id,omitempty"`
+	DecisionID          string            `json:"decision_id,omitempty"`
+	Attempts            int               `json:"attempts"`
+	FailureReason       string            `json:"failure_reason,omitempty"`
+	ConfigurationID     string            `json:"configuration_id,omitempty"`
+	CreatedAt           string            `json:"created_at"`
+	UpdatedAt           string            `json:"updated_at"`
+	ReviewRoute         string            `json:"review_route,omitempty"`
+	HistoryDecisionIDs  []string          `json:"history_decision_ids,omitempty"`
+	Input               map[string]any    `json:"input,omitempty"`
+	Metadata            map[string]any    `json:"metadata,omitempty"`
+	Messages            []ChatMessage     `json:"messages,omitempty"`
+	ToolTraces          []ToolTrace       `json:"tool_traces,omitempty"`
+	Turns               []TurnRecord      `json:"turns,omitempty"`
+	TurnCount           int               `json:"turn_count,omitempty"`
+	TokenUsage          TokenUsage        `json:"token_usage,omitempty"`
+	SpecialistTraceID   string            `json:"specialist_trace_id,omitempty"`
+	TeamMode            string            `json:"team_mode,omitempty"`
+	ProposalSetID       string            `json:"proposal_set_id,omitempty"`
+	SwarmStateID        string            `json:"swarm_state_id,omitempty"`
+	EscalationCount     int               `json:"escalation_count,omitempty"`
+	CurrentModel        string            `json:"current_model,omitempty"`
+	Images              []ImageEvidence   `json:"images,omitempty"`
+	RootCaseID          string            `json:"root_case_id,omitempty"`
+	ParentCaseID        string            `json:"parent_case_id,omitempty"`
+	ParentProposalID    string            `json:"parent_proposal_id,omitempty"`
+	HopDepth            int               `json:"hop_depth,omitempty"`
+	Harness             *CaseHarnessState `json:"harness,omitempty"`
+	Tainted             bool              `json:"tainted,omitempty"`
+	TaintSources        []string          `json:"taint_sources,omitempty"`
+	ContextProvenance   []ContextPart     `json:"context_provenance,omitempty"`
+	ClaimedBy           string            `json:"claimed_by,omitempty"`
+	ClaimedUntil        string            `json:"claimed_until,omitempty"`
+	RequiredAuthority   string            `json:"required_authority,omitempty"`
+	WaitingSince        string            `json:"waiting_since,omitempty"`
+	ReviewSeconds       float64           `json:"review_seconds,omitempty"`
+	SLADueAt            string            `json:"sla_due_at,omitempty"`
+	CalibrationRequired bool              `json:"calibration_required,omitempty"`
+	CalibrationStatus   string            `json:"calibration_status,omitempty"`
 }
 
 // ContextPart is one prompt, message, or tool-result segment with provenance.
@@ -707,6 +729,8 @@ type Decision struct {
 	FieldDecisions       []FieldDecision `json:"field_decisions,omitempty"`
 	Pinned               bool            `json:"pinned,omitempty"`
 	PinIDs               []string        `json:"pin_ids,omitempty"`
+	Calibration          bool            `json:"calibration,omitempty"`
+	CalibrationComplete  bool            `json:"calibration_complete,omitempty"`
 }
 
 type Feedback struct {
@@ -860,6 +884,10 @@ type Authorization struct {
 	VoidReason           string `json:"void_reason,omitempty"`
 	Status               string `json:"status,omitempty"`
 	SecondActorID        string `json:"second_actor_id,omitempty"`
+	SessionID            string `json:"session_id,omitempty"`
+	SecondSessionID      string `json:"second_session_id,omitempty"`
+	Signature            string `json:"signature,omitempty"`
+	SecondSignature      string `json:"second_signature,omitempty"`
 }
 
 type Receipt struct {
@@ -1378,4 +1406,97 @@ type CaseBoardView struct {
 	Roster     []SwarmRosterEntry `json:"roster"`
 	Trajectory []TrajectoryStep   `json:"trajectory"`
 	State      SwarmState         `json:"state"`
+}
+
+// APIToken is a named, scoped, expiring credential. The raw secret is never stored.
+type APIToken struct {
+	ID         string   `json:"id"`
+	ActorID    string   `json:"actor_id"`
+	Name       string   `json:"name"`
+	Scopes     []string `json:"scopes,omitempty"`
+	ExpiresAt  string   `json:"expires_at,omitempty"`
+	RevokedAt  string   `json:"revoked_at,omitempty"`
+	CreatedAt  string   `json:"created_at"`
+	LastUsedAt string   `json:"last_used_at,omitempty"`
+	Token      string   `json:"token,omitempty"`
+}
+
+// SessionInfo is a stored browser session without the cookie secret.
+type SessionInfo struct {
+	ID        string `json:"id"`
+	ActorID   string `json:"actor_id"`
+	ExpiresAt string `json:"expires_at"`
+	CreatedAt string `json:"created_at"`
+}
+
+// ReviewClaim is a soft reviewer lease.
+type ReviewClaim struct {
+	CaseID       string `json:"case_id"`
+	ClaimedBy    string `json:"claimed_by"`
+	ClaimedUntil string `json:"claimed_until"`
+	ClaimedAt    string `json:"claimed_at"`
+	SessionID    string `json:"session_id,omitempty"`
+	RenewedAt    string `json:"renewed_at,omitempty"`
+}
+
+// ReviewQueueItem is one waiting case ranked for a reviewer.
+type ReviewQueueItem struct {
+	CaseID              string  `json:"case_id"`
+	DomainID            string  `json:"domain_id"`
+	ProposalID          string  `json:"proposal_id,omitempty"`
+	Risk                string  `json:"risk"`
+	Doubt               float64 `json:"doubt"`
+	AgeSeconds          float64 `json:"age_seconds"`
+	Priority            float64 `json:"priority"`
+	ReviewRoute         string  `json:"review_route,omitempty"`
+	RequiredAuthority   string  `json:"required_authority,omitempty"`
+	ClaimedBy           string  `json:"claimed_by,omitempty"`
+	ClaimedUntil        string  `json:"claimed_until,omitempty"`
+	SLADueAt            string  `json:"sla_due_at,omitempty"`
+	ReviewSeconds       float64 `json:"review_seconds,omitempty"`
+	ExpertTimeLimit     float64 `json:"expert_time_limit"`
+	CalibrationRequired bool    `json:"calibration_required,omitempty"`
+}
+
+// CalibrationReview is one independent reviewer vote before settlement.
+type CalibrationReview struct {
+	ID         string `json:"id"`
+	CaseID     string `json:"case_id"`
+	ProposalID string `json:"proposal_id"`
+	DomainID   string `json:"domain_id"`
+	ActorID    string `json:"actor_id"`
+	Verdict    string `json:"verdict"`
+	Comment    string `json:"comment,omitempty"`
+	CreatedAt  string `json:"created_at"`
+}
+
+// CalibrationReport measures human agreement and rubric ambiguity.
+type CalibrationReport struct {
+	DomainID       string         `json:"domain_id,omitempty"`
+	Pairs          int            `json:"pairs"`
+	Agreed         int            `json:"agreed"`
+	Disagreed      int            `json:"disagreed"`
+	RawAgreement   float64        `json:"raw_agreement"`
+	CohenKappa     float64        `json:"cohen_kappa"`
+	AmbiguousCases []string       `json:"ambiguous_cases,omitempty"`
+	ByVerdict      map[string]int `json:"by_verdict,omitempty"`
+}
+
+// ForceOverride is a pending two-person force override.
+type ForceOverride struct {
+	ID              string         `json:"id"`
+	Kind            string         `json:"kind"`
+	SubjectID       string         `json:"subject_id"`
+	DomainID        string         `json:"domain_id"`
+	ActorID         string         `json:"actor_id"`
+	SessionID       string         `json:"session_id,omitempty"`
+	Signature       string         `json:"signature,omitempty"`
+	Reason          string         `json:"reason"`
+	Payload         map[string]any `json:"payload,omitempty"`
+	Status          string         `json:"status"`
+	SecondActorID   string         `json:"second_actor_id,omitempty"`
+	SecondSessionID string         `json:"second_session_id,omitempty"`
+	SecondSignature string         `json:"second_signature,omitempty"`
+	CreatedAt       string         `json:"created_at"`
+	SettledAt       string         `json:"settled_at,omitempty"`
 }
