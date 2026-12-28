@@ -1,0 +1,590 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/domains"
+	"github.com/idristarwala/agent-factory/internal/errs"
+	"github.com/idristarwala/agent-factory/internal/mcp"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/redact"
+)
+
+const defaultMaxToolSteps = 15
+
+type TurnResult struct {
+	CaseID     string              `json:"case_id"`
+	Reply      string              `json:"reply"`
+	ToolCalls  []model.ToolTrace   `json:"tool_calls"`
+	TokenUsage model.TokenUsage    `json:"token_usage"`
+	TurnUsage  model.TokenUsage    `json:"turn_usage"`
+	Status     model.CaseCondition `json:"status"`
+	Turn       int                 `json:"turn"`
+	Messages   []model.ChatMessage `json:"messages"`
+	Stopped    string              `json:"stopped,omitempty"`
+}
+
+func mcpServersFrom(in []domains.MCPServer) []model.MCPServer {
+	out := make([]model.MCPServer, 0, len(in))
+	for _, item := range in {
+		out = append(out, model.MCPServer{
+			Name: item.Name, Transport: item.Transport, Command: item.Command,
+			Args: append([]string{}, item.Args...), URL: item.URL,
+		})
+	}
+	return out
+}
+
+func (f *Factory) closeMCP() {
+	f.mcpMu.Lock()
+	defer f.mcpMu.Unlock()
+	for id, sess := range f.mcpSess {
+		if sess == nil {
+			continue
+		}
+		for _, client := range sess.clients {
+			_ = client.Close()
+		}
+		delete(f.mcpSess, id)
+	}
+}
+
+func (f *Factory) connectDomainMCP(d model.Domain) error {
+	if len(d.MCP) == 0 {
+		return nil
+	}
+	_, err := f.ensureMCP(d)
+	return err
+}
+
+func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
+	f.mcpMu.Lock()
+	if sess := f.mcpSess[d.ID]; sess != nil {
+		f.mcpMu.Unlock()
+		return sess, nil
+	}
+	f.mcpMu.Unlock()
+
+	loaded := f.Domains[d.ID]
+	servers := loaded.MCP
+	if len(servers) == 0 {
+		for _, item := range d.MCP {
+			servers = append(servers, domains.MCPServer{
+				Name: item.Name, Transport: item.Transport, Command: item.Command, Args: item.Args, URL: item.URL,
+			})
+		}
+	}
+	if len(servers) == 0 {
+		return nil, nil
+	}
+	timeout := toolTimeout(d, loaded)
+	dir := first(loaded.Dir, d.DomainDir)
+	sess := &mcpSession{}
+	ctx := context.Background()
+	for _, server := range servers {
+		transport := server.Transport
+		if transport == "" {
+			if server.URL != "" {
+				transport = "http"
+			} else {
+				transport = "stdio"
+			}
+		}
+		client := &mcp.Client{
+			Transport: transport, Command: server.Argv(), URL: server.URL, Timeout: timeout, Dir: dir,
+		}
+		if err := client.Connect(ctx); err != nil {
+			for _, opened := range sess.clients {
+				_ = opened.Close()
+			}
+			return nil, fmt.Errorf("mcp server %s: %w", first(server.Name, transport), err)
+		}
+		tools, err := client.ListTools(ctx)
+		if err != nil {
+			_ = client.Close()
+			for _, opened := range sess.clients {
+				_ = opened.Close()
+			}
+			return nil, fmt.Errorf("mcp tools/list %s: %w", first(server.Name, transport), err)
+		}
+		sess.clients = append(sess.clients, client)
+		for _, tool := range tools {
+			schema := tool.InputSchema
+			if schema == nil {
+				schema = map[string]any{"type": "object", "properties": map[string]any{}}
+			}
+			sess.tools = append(sess.tools, registeredTool{
+				Server: server.Name, Name: tool.Name, Description: tool.Description,
+				InputSchema: schema, ReadOnly: tool.ReadOnly(), Client: client,
+			})
+		}
+	}
+	f.mcpMu.Lock()
+	if existing := f.mcpSess[d.ID]; existing != nil {
+		f.mcpMu.Unlock()
+		for _, client := range sess.clients {
+			_ = client.Close()
+		}
+		return existing, nil
+	}
+	f.mcpSess[d.ID] = sess
+	f.mcpMu.Unlock()
+	f.event("mcp_connect", map[string]any{"domain_id": d.ID, "servers": len(sess.clients), "tools": len(sess.tools)})
+	return sess, nil
+}
+
+func (f *Factory) domainTools(d model.Domain) ([]registeredTool, error) {
+	if len(d.MCP) == 0 && len(f.Domains[d.ID].MCP) == 0 {
+		return nil, nil
+	}
+	sess, err := f.ensureMCP(d)
+	if err != nil {
+		return nil, err
+	}
+	if sess == nil {
+		return nil, nil
+	}
+	return sess.tools, nil
+}
+
+func toolDefs(tools []registeredTool) []providers.ToolDef {
+	out := make([]providers.ToolDef, 0, len(tools))
+	for _, tool := range tools {
+		params := tool.InputSchema
+		if params == nil {
+			params = map[string]any{"type": "object", "properties": map[string]any{}}
+		}
+		out = append(out, providers.ToolDef{
+			Type:     "function",
+			Function: providers.ToolFunction{Name: tool.Name, Description: tool.Description, Parameters: params},
+		})
+	}
+	return out
+}
+
+func (f *Factory) RunTurn(caseID, message string) (TurnResult, error) {
+	c, err := f.getCase(caseID)
+	if err != nil {
+		return TurnResult{}, err
+	}
+	d, err := f.getDomain(c.DomainID)
+	if err != nil {
+		return TurnResult{}, err
+	}
+	if !c.Condition.Open() {
+		return TurnResult{}, f.refuse("Turn", "the case is closed")
+	}
+	message = strings.TrimSpace(message)
+	if message == "" {
+		return TurnResult{}, f.refuse("Turn", "a user message is required")
+	}
+	if d.MaxTurns > 0 && c.TurnCount >= d.MaxTurns {
+		return TurnResult{}, f.refuse("Turn", "max_turns reached")
+	}
+	if c.SnapshotID == "" {
+		if _, err := f.Observe(c.ID, nil); err != nil {
+			return TurnResult{}, err
+		}
+		c, _ = f.getCase(caseID)
+	}
+	loop, err := f.runToolLoop(c, d, message, false)
+	if err != nil {
+		return TurnResult{}, err
+	}
+	c, _ = f.getCase(caseID)
+	return TurnResult{
+		CaseID: c.ID, Reply: loop.Reply, ToolCalls: loop.Traces, TokenUsage: c.TokenUsage,
+		TurnUsage: loop.Usage, Status: c.Condition, Turn: c.TurnCount, Messages: c.Messages, Stopped: loop.Stopped,
+	}, nil
+}
+
+func (f *Factory) CaseView(caseID string) (map[string]any, error) {
+	raw, err := f.Store.Get("case", caseID)
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		return nil, errs.Refuse("unknown case " + caseID)
+	}
+	return raw, nil
+}
+
+type loopOutcome struct {
+	Reply   string
+	Parsed  map[string]any
+	Traces  []model.ToolTrace
+	Usage   model.TokenUsage
+	Stopped string
+	Failed  bool
+	Reason  string
+}
+
+func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, proposalMode bool) (loopOutcome, error) {
+	tools, err := f.domainTools(d)
+	if err != nil {
+		return loopOutcome{}, err
+	}
+	cfg, err := f.getConfig(first(c.ConfigurationID, d.CurrentConfigurationID))
+	if err != nil {
+		return loopOutcome{}, err
+	}
+	facts := []model.Evidence{}
+	if c.SnapshotID != "" {
+		facts, _ = f.SnapshotFacts(c.SnapshotID)
+	}
+	applicable := f.applicableLessons(cfg, c.ID, facts)
+	lessons := f.activeLessonStatements(cfg, c.ID, facts)
+	snapshotDoc := map[string]any{"facts": factDocs(facts)}
+	if redact.ContainsSecret(snapshotDoc, "") || redact.ContainsSecret(cfg.Instructions, "") {
+		return loopOutcome{}, f.refuse("Turn", "credentials must never enter model input")
+	}
+
+	messages := append([]model.ChatMessage{}, c.Messages...)
+	if len(messages) == 0 {
+		messages = append(messages, model.ChatMessage{Role: "system", Content: systemPrompt(cfg, d, lessons, snapshotDoc, proposalMode)})
+	}
+	if userMessage != "" {
+		messages = append(messages, model.ChatMessage{Role: "user", Content: userMessage})
+	} else if proposalMode {
+		messages = append(messages, model.ChatMessage{Role: "user", Content: proposalUserPrompt(d, snapshotDoc, lessons)})
+	}
+
+	maxSteps := maxToolSteps(d, f.Domains[d.ID])
+	turnIndex := c.TurnCount + 1
+	var traces []model.ToolTrace
+	var usage model.TokenUsage
+	steps := 0
+	stopped := ""
+	reply := ""
+	parsed := map[string]any{}
+
+	for {
+		req := providers.Request{
+			Purpose: "turn", Instructions: redact.Text(cfg.Instructions),
+			Snapshot: asMap(redact.Value(snapshotDoc)), Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
+			AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
+			Tools: toolDefs(tools), Messages: toProviderMessages(messages),
+		}
+		resp, err := f.completeTurn(req)
+		usage = addProviderUsage(usage, resp.Usage)
+		if err != nil {
+			_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
+			return loopOutcome{Usage: usage, Traces: traces}, err
+		}
+		if resp.Failed {
+			return loopOutcome{Failed: true, Reason: first(resp.FailureReason, "model failed"), Usage: usage, Traces: traces}, nil
+		}
+		if len(resp.ToolCalls) == 0 {
+			reply = resp.Text
+			parsed = resp.Parsed
+			messages = append(messages, model.ChatMessage{Role: "assistant", Content: reply})
+			break
+		}
+		assistant := model.ChatMessage{Role: "assistant", Content: resp.Text, ToolCalls: toChatToolCalls(resp.ToolCalls)}
+		messages = append(messages, assistant)
+		for _, call := range resp.ToolCalls {
+			steps++
+			trace := f.executeToolCall(c, d, tools, call, turnIndex, applicable)
+			traces = append(traces, trace)
+			messages = append(messages, model.ChatMessage{
+				Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(trace.Result),
+			})
+			if steps >= maxSteps {
+				stopped = "max_tool_steps"
+				reply = "stopped after max_tool_steps"
+				messages = append(messages, model.ChatMessage{Role: "assistant", Content: reply})
+				break
+			}
+		}
+		if stopped != "" {
+			break
+		}
+	}
+
+	turn := model.TurnRecord{
+		Index: turnIndex, User: userMessage, Assistant: reply, ToolCalls: traces, TokenUsage: usage, CreatedAt: f.Clock.NowISO(),
+	}
+	turns := append(append([]model.TurnRecord{}, c.Turns...), turn)
+	allTraces := append(append([]model.ToolTrace{}, c.ToolTraces...), traces...)
+	total := addUsage(c.TokenUsage, usage)
+	if err := f.persistConversation(c.ID, messages, allTraces, turns, turnIndex, total); err != nil {
+		return loopOutcome{}, err
+	}
+	return loopOutcome{Reply: reply, Parsed: parsed, Traces: traces, Usage: usage, Stopped: stopped}, nil
+}
+
+func (f *Factory) completeTurn(req providers.Request) (providers.Response, error) {
+	worker := f.ProviderFor("worker")
+	resp, err := worker.Complete(context.Background(), req)
+	body := map[string]any{"role": "worker", "provider": worker.Name(), "model": providers.ModelOf(worker), "purpose": "turn"}
+	if usage := usageFields(resp.Usage); usage != nil {
+		for k, v := range usage {
+			body[k] = v
+		}
+	}
+	f.event("model_call", body)
+	return resp, err
+}
+
+func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []registeredTool, call providers.ToolCall, turn int, lessons []model.Lesson) model.ToolTrace {
+	started := time.Now()
+	args := parseToolArgs(call.Function.Arguments)
+	trace := model.ToolTrace{Turn: turn, ToolName: call.Function.Name, Arguments: args, ToolCallID: call.ID}
+	tool, ok := findTool(tools, call.Function.Name)
+	if !ok {
+		trace.IsError = true
+		trace.Result = "unknown tool " + call.Function.Name
+		trace.DurationMS = time.Since(started).Milliseconds()
+		return trace
+	}
+	if err := f.guardTool(c, d, tool, args, lessons); err != nil {
+		trace.IsError = true
+		trace.Result = err.Error()
+		trace.DurationMS = time.Since(started).Milliseconds()
+		f.event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "reason": err.Error()})
+		return trace
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, f.Domains[d.ID]))
+	defer cancel()
+	raw, err := tool.Client.CallTool(ctx, tool.Name, args)
+	trace.DurationMS = time.Since(started).Milliseconds()
+	if err != nil {
+		trace.IsError = true
+		trace.Result = err.Error()
+		f.event("tool_call", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "is_error": true, "duration_ms": trace.DurationMS})
+		return trace
+	}
+	text, isError := mcp.FormatToolResult(raw)
+	trace.Result = text
+	trace.IsError = isError
+	f.event("tool_call", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "is_error": isError, "duration_ms": trace.DurationMS})
+	return trace
+}
+
+func (f *Factory) guardTool(c model.Case, d model.Domain, tool registeredTool, args map[string]any, lessons []model.Lesson) error {
+	loaded := f.Domains[d.ID]
+	readOnly := d.MCPReadOnly || loaded.MCPReadOnly
+	mutating := isMutatingTool(tool, d, loaded)
+	if readOnly && mutating {
+		return fmt.Errorf("tool %s is mutating and the domain is read-only", tool.Name)
+	}
+	for _, lesson := range lessons {
+		if lesson.Kind == model.LessonPolicy {
+			if blocked, _ := lesson.Effect["forbid_tool"].(string); blocked != "" && blocked == tool.Name {
+				return fmt.Errorf("active policy lesson forbids tool %s", tool.Name)
+			}
+		}
+	}
+	for _, hook := range loaded.Hooks {
+		out, err := hook(map[string]any{
+			"kind": "tool", "case_id": c.ID, "tool_name": tool.Name, "arguments": args, "mutating": mutating,
+		})
+		if err != nil {
+			return err
+		}
+		if allow, ok := out["allow"].(bool); ok && !allow {
+			return fmt.Errorf("policy hook refused tool %s", tool.Name)
+		}
+	}
+	return nil
+}
+
+func isMutatingTool(tool registeredTool, d model.Domain, loaded LoadedDomain) bool {
+	if tool.ReadOnly {
+		return false
+	}
+	names := append(append([]string{}, d.MutatingTools...), loaded.MutatingTools...)
+	if contains(names, tool.Name) {
+		return true
+	}
+	lower := strings.ToLower(tool.Name)
+	for _, prefix := range []string{"cancel", "update", "delete", "create", "modify", "write", "return", "exchange", "refund", "book", "set_", "put_"} {
+		if strings.HasPrefix(lower, prefix) || strings.Contains(lower, "_"+prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *Factory) persistConversation(caseID string, messages []model.ChatMessage, traces []model.ToolTrace, turns []model.TurnRecord, turnCount int, usage model.TokenUsage) error {
+	c, err := f.getCase(caseID)
+	if err != nil {
+		return err
+	}
+	c.Messages = messages
+	c.ToolTraces = traces
+	c.Turns = turns
+	c.TurnCount = turnCount
+	c.TokenUsage = usage
+	c.UpdatedAt = f.Clock.NowISO()
+	return f.save("case", c.ID, c)
+}
+
+func (f *Factory) proposeWithTools(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
+	tools, err := f.domainTools(d)
+	if err != nil {
+		return providers.Response{}, err
+	}
+	if len(tools) == 0 {
+		return f.complete(d, req, facts, lessons)
+	}
+	seed := ""
+	if len(c.Messages) == 0 {
+		seed = proposalUserPrompt(d, req.Snapshot, lessons)
+	}
+	loop, err := f.runToolLoop(c, d, seed, true)
+	if err != nil {
+		return providers.Response{}, err
+	}
+	if loop.Failed {
+		return providers.Response{Failed: true, FailureReason: loop.Reason, Usage: toProviderUsage(loop.Usage)}, nil
+	}
+	parsed := loop.Parsed
+	if parsed == nil {
+		parsed = parseJSONFromText(loop.Reply)
+	}
+	return providers.Response{Text: loop.Reply, Parsed: parsed, Usage: toProviderUsage(loop.Usage)}, nil
+}
+
+func parseJSONFromText(text string) map[string]any {
+	var out map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(text)), &out); err == nil {
+		return out
+	}
+	return nil
+}
+
+func systemPrompt(cfg model.Configuration, d model.Domain, lessons []string, snapshot map[string]any, proposalMode bool) string {
+	b, _ := json.Marshal(map[string]any{
+		"instructions": cfg.Instructions, "goal": d.Goal, "lessons": lessons, "snapshot": snapshot, "allowed": d.AllowedAnswers,
+	})
+	if proposalMode {
+		return "You may call tools to gather facts. When finished, return a JSON object with keys answer, reasons, doubt, cited_evidence. Active lessons are scoped guidance. Input: " + string(b)
+	}
+	return "You are a tool-using worker. Call tools when needed, recover from tool errors, and reply to the user. Active lessons are scoped guidance and never widen authority. Input: " + string(b)
+}
+
+func proposalUserPrompt(d model.Domain, snapshot map[string]any, lessons []string) string {
+	b, _ := json.Marshal(map[string]any{"snapshot": snapshot, "lessons": lessons, "allowed": d.AllowedAnswers, "goal": d.Goal})
+	return "Use tools if needed, then return a JSON object with keys answer (string), reasons (array of strings), doubt (number), cited_evidence (array of evidence id strings). Input: " + string(b)
+}
+
+func hasUserMessage(messages []model.ChatMessage) bool {
+	for _, msg := range messages {
+		if msg.Role == "user" {
+			return true
+		}
+	}
+	return false
+}
+
+func toProviderMessages(in []model.ChatMessage) []providers.Message {
+	out := make([]providers.Message, 0, len(in))
+	for _, msg := range in {
+		item := providers.Message{Role: msg.Role, Content: msg.Content, Name: msg.Name, ToolCallID: msg.ToolCallID}
+		for _, call := range msg.ToolCalls {
+			item.ToolCalls = append(item.ToolCalls, providers.ToolCall{
+				ID: call.ID, Type: first(call.Type, "function"),
+				Function: providers.ToolCallFunction{Name: call.Function.Name, Arguments: call.Function.Arguments},
+			})
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func toChatToolCalls(in []providers.ToolCall) []model.ChatToolCall {
+	out := make([]model.ChatToolCall, 0, len(in))
+	for _, call := range in {
+		out = append(out, model.ChatToolCall{
+			ID: call.ID, Type: first(call.Type, "function"),
+			Function: model.ChatToolCallFunction{Name: call.Function.Name, Arguments: call.Function.Arguments},
+		})
+	}
+	return out
+}
+
+func parseToolArgs(raw string) map[string]any {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return map[string]any{}
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return map[string]any{"_raw": raw}
+	}
+	if out == nil {
+		return map[string]any{}
+	}
+	return out
+}
+
+func findTool(tools []registeredTool, name string) (registeredTool, bool) {
+	for _, tool := range tools {
+		if tool.Name == name {
+			return tool, true
+		}
+	}
+	return registeredTool{}, false
+}
+
+func maxToolSteps(d model.Domain, loaded LoadedDomain) int {
+	if d.MaxToolSteps > 0 {
+		return d.MaxToolSteps
+	}
+	if loaded.MaxToolSteps > 0 {
+		return loaded.MaxToolSteps
+	}
+	if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_MAX_TOOL_STEPS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return defaultMaxToolSteps
+}
+
+func toolTimeout(d model.Domain, loaded LoadedDomain) time.Duration {
+	seconds := d.ToolTimeoutSeconds
+	if seconds <= 0 {
+		seconds = loaded.ToolTimeoutSeconds
+	}
+	if seconds <= 0 {
+		if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_TOOL_TIMEOUT")); v != "" {
+			if parsed, err := time.ParseDuration(v); err == nil && parsed > 0 {
+				return parsed
+			}
+		}
+		return mcp.DefaultCallTimeout
+	}
+	return time.Duration(seconds * float64(time.Second))
+}
+
+func addUsage(a model.TokenUsage, b model.TokenUsage) model.TokenUsage {
+	return model.TokenUsage{
+		PromptTokens: a.PromptTokens + b.PromptTokens, CompletionTokens: a.CompletionTokens + b.CompletionTokens,
+		ReasoningTokens: a.ReasoningTokens + b.ReasoningTokens, TotalTokens: a.TotalTokens + b.TotalTokens,
+		Calls: a.Calls + b.Calls,
+	}
+}
+
+func addProviderUsage(a model.TokenUsage, p providers.Usage) model.TokenUsage {
+	total := p.TotalTokens
+	if total == 0 {
+		total = p.PromptTokens + p.CompletionTokens
+	}
+	return addUsage(a, model.TokenUsage{
+		PromptTokens: p.PromptTokens, CompletionTokens: p.CompletionTokens, ReasoningTokens: p.ReasoningTokens,
+		TotalTokens: total, Calls: 1,
+	})
+}
+
+func toProviderUsage(u model.TokenUsage) providers.Usage {
+	return providers.Usage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, ReasoningTokens: u.ReasoningTokens, TotalTokens: u.TotalTokens}
+}

@@ -34,6 +34,33 @@ func TestStreamableHTTPListsTools(t *testing.T) {
 	}
 }
 
+func TestListToolsKeepsInputSchema(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		result := map[string]any{}
+		if req["method"] == "tools/list" {
+			result = map[string]any{"tools": []map[string]any{{
+				"name": "lookup", "description": "read",
+				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}},
+			}}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": result})
+	}))
+	defer srv.Close()
+	client := &mcp.Client{Transport: "http", URL: srv.URL}
+	if err := client.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	tools, err := client.ListTools(context.Background())
+	if err != nil || len(tools) != 1 {
+		t.Fatalf("tools %#v %v", tools, err)
+	}
+	if tools[0].InputSchema["type"] != "object" {
+		t.Fatalf("inputSchema lost: %#v", tools[0].InputSchema)
+	}
+}
+
 func TestStdioListsTools(t *testing.T) {
 	dir := t.TempDir()
 	server := filepath.Join(dir, "server.go")

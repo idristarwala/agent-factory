@@ -54,7 +54,7 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - People-testing with non-engineers is still outstanding.
 - Live provider calls are not required in CI; adapters are covered with mock HTTP.
 - `quickstart` embeds the starter domain and runs from any working directory.
-- `serve` does not auto-dial MCP servers declared in a domain file. The MCP client is implemented and tested; operators wire sources and targets in process.
+- Loading a domain connects declared MCP servers and the worker can execute live LLM `tool_calls` through those sessions.
 - `ActionState` includes `undone`. Current engine paths do not assign that state.
 
 ## Known limits

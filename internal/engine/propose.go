@@ -65,10 +65,13 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		_ = f.Store.ReleaseBudget(reservation)
 		return model.Proposal{}, f.refuse("Propose", "credentials must never enter model input")
 	}
-	resp, err := f.complete(d, req, facts, lessons)
+	resp, err := f.proposeWithTools(c, d, req, facts, lessons)
 	if err != nil {
 		_ = f.Store.ReleaseBudget(reservation)
 		return model.Proposal{}, err
+	}
+	if updated, reloadErr := f.getCase(caseID); reloadErr == nil {
+		c = updated
 	}
 	if resp.Failed {
 		c.Attempts++

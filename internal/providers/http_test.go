@@ -348,6 +348,47 @@ func TestDefaultTimeoutIsNinetySeconds(t *testing.T) {
 	}
 }
 
+func TestOpenAICompatibleSendsToolsAndParsesToolCalls(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"message": map[string]any{
+					"role": "assistant", "content": nil,
+					"tool_calls": []map[string]any{{
+						"id": "call_1", "type": "function",
+						"function": map[string]any{"name": "lookup", "arguments": `{"id":"1"}`},
+					}},
+				},
+				"finish_reason": "tool_calls",
+			}},
+			"usage": map[string]any{"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12},
+		})
+	}))
+	defer srv.Close()
+	resp, err := providers.NewOpenAICompatible("openai-compatible", srv.URL, "k", "mock").Complete(context.Background(), providers.Request{
+		Instructions: "use tools",
+		Tools:        []providers.ToolDef{{Type: "function", Function: providers.ToolFunction{Name: "lookup", Description: "read", Parameters: map[string]any{"type": "object"}}}},
+		Messages:     []providers.Message{{Role: "user", Content: "find 1"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["tools"] == nil {
+		t.Fatalf("tools missing from payload: %#v", got)
+	}
+	if _, ok := got["response_format"]; ok {
+		t.Fatal("tool calls should omit json_object response_format")
+	}
+	if len(resp.ToolCalls) != 1 || resp.ToolCalls[0].Function.Name != "lookup" {
+		t.Fatalf("tool calls=%#v", resp.ToolCalls)
+	}
+	if resp.Usage.TotalTokens != 12 {
+		t.Fatalf("usage=%#v", resp.Usage)
+	}
+}
+
 func writeOpenAI(w http.ResponseWriter, content string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"choices": []map[string]any{{

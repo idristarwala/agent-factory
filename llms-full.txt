@@ -35,6 +35,7 @@ Roles: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTO
 Unset roles fall back to the global provider.
 Retries honor `Retry-After`. `AGENT_FACTORY_RETRY_MAX` caps backoff. Token usage is stored on model-call events.
 Live workers receive scoped lesson guidance and keep their own answers.
+Domains that declare MCP servers connect on load. The worker tool loop executes LLM tool_calls, persists messages and traces, and accumulates tokens across calls. Drive a turn with `POST /api/cases/{id}/turns`.
 
 ## Lesson states
 

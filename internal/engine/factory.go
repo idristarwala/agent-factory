@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"math/rand"
 	"strings"
+	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/source"
@@ -32,15 +34,38 @@ type Factory struct {
 	Families  map[string]string
 	FinalIDs  map[string]bool
 	AssessUse map[string]int
+	mcpMu     sync.Mutex
+	mcpSess   map[string]*mcpSession
+}
+
+type mcpSession struct {
+	clients []*mcp.Client
+	tools   []registeredTool
+}
+
+type registeredTool struct {
+	Server      string
+	Name        string
+	Description string
+	InputSchema map[string]any
+	ReadOnly    bool
+	Client      *mcp.Client
 }
 
 type LoadedDomain struct {
-	ID      string
-	Version string
-	Hash    string
-	Skill   string
-	Rules   []map[string]any
-	Hooks   []Hook
+	ID                 string
+	Version            string
+	Hash               string
+	Skill              string
+	Rules              []map[string]any
+	Hooks              []Hook
+	MCP                []domains.MCPServer
+	Dir                string
+	MaxToolSteps       int
+	MaxTurns           int
+	MCPReadOnly        bool
+	MutatingTools      []string
+	ToolTimeoutSeconds float64
 }
 
 type Hook func(payload map[string]any) (map[string]any, error)
@@ -75,6 +100,13 @@ type DefineInput struct {
 	Skill                        string
 	OfflineRules                 []map[string]any
 	DomainVersion                string
+	MCP                          []domains.MCPServer
+	MaxToolSteps                 int
+	MaxTurns                     int
+	MCPReadOnly                  bool
+	MutatingTools                []string
+	ToolTimeoutSeconds           float64
+	DomainDir                    string
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -94,6 +126,7 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		People: map[string]model.Person{}, Domains: map[string]LoadedDomain{},
 		Checker: map[string]map[string]int{}, Families: map[string]string{},
 		FinalIDs: map[string]bool{}, AssessUse: map[string]int{},
+		mcpSess: map[string]*mcpSession{},
 	}
 	if err := f.Recover(); err != nil {
 		_ = st.Close()
@@ -102,7 +135,10 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 	return f, nil
 }
 
-func (f *Factory) Close() error { return f.Store.Close() }
+func (f *Factory) Close() error {
+	f.closeMCP()
+	return f.Store.Close()
+}
 
 func (f *Factory) ProviderFor(role string) providers.Provider {
 	if p := f.Roles.For(role); p != nil {
@@ -313,6 +349,9 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		Words: in.Words, Examples: in.Examples, Sources: in.Sources, Checks: in.Checks,
 		UnitCosts: in.UnitCosts, HourlyReviewCost: in.HourlyReviewCost, Skill: in.Skill,
 		OfflineRules: in.OfflineRules, DomainVersion: in.DomainVersion,
+		MCP: mcpServersFrom(in.MCP), MaxToolSteps: in.MaxToolSteps, MaxTurns: in.MaxTurns,
+		MCPReadOnly: in.MCPReadOnly, MutatingTools: append([]string{}, in.MutatingTools...),
+		ToolTimeoutSeconds: in.ToolTimeoutSeconds, DomainDir: in.DomainDir,
 	}
 	cfg := f.newConfiguration(d, nil, nil)
 	d.CurrentConfigurationID = cfg.ID
@@ -622,11 +661,20 @@ func (f *Factory) defineLoaded(loaded *domains.Domain, people []model.Person) (m
 		PackID: loaded.ID, PackVersion: loaded.Version, DomainID: loaded.ID, Sources: loaded.Sources, Checks: loaded.Checks,
 		Words: loaded.Words, RandomReviewRate: loaded.RandomReviewRate, Skill: loaded.Skill, OfflineRules: loaded.OfflineRules,
 		DomainVersion: loaded.Hash, HighRiskRequiresTwoPeople: loaded.HighRiskRequiresTwoPeople, MaxAttempts: loaded.MaxAttempts,
+		MCP: loaded.MCP, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns, MCPReadOnly: loaded.MCPReadOnly,
+		MutatingTools: loaded.MutatingTools, ToolTimeoutSeconds: loaded.ToolTimeoutSeconds, DomainDir: loaded.Dir,
 	})
 	if err != nil {
 		return d, cfg, err
 	}
-	f.Domains[d.ID] = LoadedDomain{ID: loaded.ID, Version: loaded.Version, Hash: loaded.Hash, Skill: loaded.Skill, Rules: loaded.OfflineRules}
+	f.Domains[d.ID] = LoadedDomain{
+		ID: loaded.ID, Version: loaded.Version, Hash: loaded.Hash, Skill: loaded.Skill, Rules: loaded.OfflineRules,
+		MCP: loaded.MCP, Dir: loaded.Dir, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns,
+		MCPReadOnly: loaded.MCPReadOnly, MutatingTools: loaded.MutatingTools, ToolTimeoutSeconds: loaded.ToolTimeoutSeconds,
+	}
+	if err := f.connectDomainMCP(d); err != nil {
+		return d, cfg, err
+	}
 	return d, cfg, nil
 }
 

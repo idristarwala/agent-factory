@@ -26,6 +26,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/healthz", s.health)
 	mux.HandleFunc("/api/status", s.status)
 	mux.HandleFunc("/api/cases", s.cases)
+	mux.HandleFunc("/api/cases/", s.caseByID)
 	mux.HandleFunc("/api/questions/", s.questions)
 	mux.HandleFunc("/api/metrics", s.metrics)
 	mux.HandleFunc("/api/proposals", s.proposals)
@@ -64,7 +65,7 @@ func (s *Server) Listen(addr string) error {
 	srv := &http.Server{
 		Addr: addr, Handler: s.Handler(),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
-		WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second,
+		WriteTimeout: 5 * time.Minute, IdleTimeout: 60 * time.Second,
 	}
 	return srv.ListenAndServe()
 }
@@ -101,6 +102,44 @@ func (s *Server) cases(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, _ := s.Factory.Store.All("case")
 	writeJSON(w, 200, rows)
+}
+
+func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/cases/")
+	path = strings.Trim(path, "/")
+	if path == "" {
+		s.cases(w, r)
+		return
+	}
+	if strings.HasSuffix(path, "/turns") {
+		id := strings.TrimSuffix(path, "/turns")
+		id = strings.Trim(id, "/")
+		if r.Method != http.MethodPost {
+			writeErr(w, errs.Refuse("POST /api/cases/{id}/turns is required"))
+			return
+		}
+		var in struct {
+			Message string `json:"message"`
+			Content string `json:"content"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		text := strings.TrimSpace(in.Message)
+		if text == "" {
+			text = strings.TrimSpace(in.Content)
+		}
+		result, err := s.Factory.RunTurn(id, text)
+		writeResult(w, result, err)
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeErr(w, errs.Refuse("GET /api/cases/{id} is required"))
+		return
+	}
+	view, err := s.Factory.CaseView(path)
+	writeResult(w, view, err)
 }
 
 func (s *Server) proposals(w http.ResponseWriter, r *http.Request) {

@@ -15,7 +15,7 @@ Architecture diagrams, request flows, the storage ER model, and state machines a
 - `internal/store` — SQLite WAL and PostgreSQL
 - `internal/providers` — OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible, offline
 - `internal/domains` — YAML/JSON + `SKILL.md` loader
-- `internal/mcp` — stdio and Streamable HTTP MCP client
+- `internal/mcp` — stdio and Streamable HTTP MCP client; domain `mcp` servers are connected on load and used by the worker tool loop
 - `internal/eval` — baselines A–F, planted-lesson gate, synthetic generator
 - `web/` — React operator UI
 - `examples/` — starter domains
@@ -66,6 +66,8 @@ npm ci && npm run typecheck && npm run build
 
 - `POST /api/domains/load` loads a folder path or an inline domain definition.
 - `POST /api/admit` and `POST /api/cases` open a case. Both accept inline `evidence` or `observations` so the snapshot is stored before any worker can claim the case. Optional `input` and `metadata` objects are stored on the case for scoped lesson matching. `auto_advance: false` skips the background queue.
+- `GET /api/cases/{id}` returns the case record, including conversation `messages`, `turns`, and `tool_traces` when a tool loop has run.
+- `POST /api/cases/{id}/turns` accepts `{"message":"..."}` or `{"content":"..."}`, appends the user turn, runs the MCP tool loop with active lessons and policies, and returns the assistant reply, tool calls, cumulative token usage, and case status.
 - `POST /api/observe` accepts registered source names or inline evidence. Status is `present`, `absent`, `unknown`, or `failed`.
 - Lesson lifecycle: `/api/lessons/confirm-understanding`, `/classify`, `/prepare-activation`, `/assess`, `/preview-activation`, `/activate`, `/pause`, `/withdraw`. `POST /api/lessons/assess` accepts optional `held_out_case_ids` and `include_proposed`. Held-out assessment that evaluates enough cases with 0 regressions returns `passed_no_regressions`. Activation returns HTTP 409 when assessment is `inconclusive`/`failed` or the judge verdict is `reject`/`needs_revision`/`undetermined`, unless `force: true`.
 - `POST /api/questions/{id}/answer` resolves an `asked` clarification and resumes lesson capture.
