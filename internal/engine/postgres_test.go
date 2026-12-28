@@ -44,6 +44,19 @@ func TestPostgresCoreAndProperties(t *testing.T) {
 	fake.State = map[string]any{"weight": 2}
 	f.RegisterTarget("fake", fake)
 	c2, _ := f.Admit(d.ID, "parcel-pg-2-"+suffix, nil, "")
+	if _, err := f.Observe(c2.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	prop2, err := f.Propose(c2.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Check(prop2.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Decide(prop2.ID, owner().ID, "accept", "", ""); err != nil {
+		t.Fatal(err)
+	}
 	action, preview, err := f.Preview(c2.ID, "fake", map[string]any{"mark": "complete"}, map[string]any{"weight": 2}, model.RestoredExactly, nil, "")
 	if err != nil {
 		t.Fatal(err)

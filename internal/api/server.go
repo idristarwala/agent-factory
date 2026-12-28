@@ -55,6 +55,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/execute", s.execute)
 	mux.HandleFunc("/api/settle", s.settle)
 	mux.HandleFunc("/api/feedback", s.feedback)
+	mux.HandleFunc("/api/corrections", s.corrections)
 	mux.HandleFunc("/api/lessons/pause", s.pause)
 	mux.HandleFunc("/api/lessons/withdraw", s.withdraw)
 	mux.HandleFunc("/api/lessons/activate", s.activate)
@@ -329,7 +330,11 @@ func (s *Server) proposals(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) lessons(w http.ResponseWriter, _ *http.Request) {
-	rows, _ := s.Factory.Store.All("lesson")
+	rows, err := s.Factory.LessonViews()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	writeJSON(w, 200, rows)
 }
 
@@ -570,6 +575,7 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 		CaseID     string         `json:"case_id"`
 		ProposalID string         `json:"proposal_id"`
 		DomainID   string         `json:"domain_id"`
+		Correction any            `json:"correction"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -581,7 +587,34 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 		}
 		in.LookingAt["domain_id"] = in.DomainID
 	}
-	fb, err := s.Factory.RecordFeedback(actor(r).ID, in.Words, in.LookingAt, in.CaseID, in.ProposalID, nil)
+	fb, err := s.Factory.RecordFeedback(actor(r).ID, in.Words, in.LookingAt, in.CaseID, in.ProposalID, in.Correction)
+	writeResult(w, fb, err)
+}
+
+func (s *Server) corrections(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, errs.Refuse("POST /api/corrections is required"))
+		return
+	}
+	var in struct {
+		CaseID     string `json:"case_id"`
+		ProposalID string `json:"proposal_id"`
+		Words      string `json:"words"`
+		Correction any    `json:"correction"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if in.Correction == nil {
+		writeErr(w, errs.Refuse("correction is required"))
+		return
+	}
+	words := in.Words
+	if words == "" {
+		words = "authorized correction"
+	}
+	fb, err := s.Factory.RecordFeedback(actor(r).ID, words, nil, in.CaseID, in.ProposalID, in.Correction)
 	writeResult(w, fb, err)
 }
 

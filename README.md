@@ -128,7 +128,7 @@ agent-factory --help
 | POST | `/api/observe` | Registered sources, or inline evidence with `present` `absent` `unknown` `failed` |
 | POST | `/api/propose` `/api/check` `/api/decide` | Answer, check, decide |
 | POST | `/api/preview` `/api/authorize` `/api/execute` `/api/settle` | Outside-action lifecycle |
-| POST | `/api/feedback` | Record a correction; `domain_id` is enough when `case_id` is omitted |
+| POST | `/api/feedback` `/api/corrections` | Record feedback; an authorized `correction` becomes the accepted answer. `domain_id` is enough when `case_id` is omitted |
 | POST | `/api/questions/{id}/answer` | Resolve an `asked` clarification and resume lesson capture |
 | POST | `/api/lessons/confirm-understanding` `/classify` `/prepare-activation` `/assess` `/preview-activation` `/activate` `/pause` `/withdraw` | Lesson lifecycle. Assess accepts `held_out_case_ids` and `include_proposed` and rejects caller-supplied scores. Preview figures come from the system assessment. Activate returns 409 unless a fresh replay assessment and judge verdict pass, or `force: true` with `override_reason` from an owner or policy actor |
 

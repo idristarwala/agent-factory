@@ -76,12 +76,19 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	}
 	if resp.Failed {
 		c.Attempts++
-		_ = f.save("case", c.ID, c)
+		if err := f.save("case", c.ID, c); err != nil {
+			_ = f.Store.ReleaseBudget(reservation)
+			return model.Proposal{}, err
+		}
 		_ = f.Store.ReleaseBudget(reservation)
 		if c.Attempts >= d.MaxAttempts {
-			_, _ = f.setCondition(c, model.CaseFailed, first(resp.FailureReason, "model failed"))
+			if _, err := f.setCondition(c, model.CaseFailed, first(resp.FailureReason, "model failed")); err != nil {
+				return model.Proposal{}, err
+			}
 		} else {
-			_, _ = f.setCondition(c, model.CaseWaitingForOutside, "")
+			if _, err := f.setCondition(c, model.CaseWaitingForOutside, ""); err != nil {
+				return model.Proposal{}, err
+			}
 		}
 		return model.Proposal{}, f.refuse("Propose", first(resp.FailureReason, "model service failed"))
 	}
@@ -117,8 +124,20 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		_ = f.Store.SettleBudget(reservation, nil)
 		return model.Proposal{}, f.refuse("Propose", "the answer is not allowed")
 	}
-	rawSnap, _ := f.Store.Get("snapshot", c.SnapshotID)
-	snap, _ := decode[model.Snapshot](rawSnap)
+	rawSnap, err := f.Store.Get("snapshot", c.SnapshotID)
+	if err != nil {
+		_ = f.Store.SettleBudget(reservation, nil)
+		return model.Proposal{}, err
+	}
+	if rawSnap == nil {
+		_ = f.Store.SettleBudget(reservation, nil)
+		return model.Proposal{}, f.refuse("Propose", "a snapshot is required")
+	}
+	snap, err := decode[model.Snapshot](rawSnap)
+	if err != nil {
+		_ = f.Store.SettleBudget(reservation, nil)
+		return model.Proposal{}, err
+	}
 	snap.Frozen = true
 	prop := model.Proposal{
 		ID: ids.New("prop"), CaseID: c.ID, SnapshotID: snap.ID, ConfigurationID: cfg.ID,
@@ -130,14 +149,25 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		prop.LessonIDs = []string{}
 	}
 	snap.UsedByProposalID = prop.ID
-	_ = f.save("snapshot", snap.ID, snap)
-	_ = f.save("proposal", prop.ID, prop)
+	if err := f.save("snapshot", snap.ID, snap); err != nil {
+		_ = f.Store.SettleBudget(reservation, nil)
+		return model.Proposal{}, err
+	}
+	if err := f.save("proposal", prop.ID, prop); err != nil {
+		_ = f.Store.SettleBudget(reservation, nil)
+		return model.Proposal{}, err
+	}
 	c.ProposalID = prop.ID
 	c.ConfigurationID = cfg.ID
 	c.Attempts++
 	c.UpdatedAt = f.Clock.NowISO()
-	_ = f.save("case", c.ID, c)
-	_ = f.Store.SettleBudget(reservation, nil)
+	if err := f.save("case", c.ID, c); err != nil {
+		_ = f.Store.SettleBudget(reservation, nil)
+		return model.Proposal{}, err
+	}
+	if err := f.Store.SettleBudget(reservation, nil); err != nil {
+		return model.Proposal{}, err
+	}
 	f.event("propose", map[string]any{"proposal_id": prop.ID, "configuration_id": cfg.ID, "case_id": c.ID})
 	return prop, nil
 }
@@ -288,7 +318,9 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 			finding = model.CheckCouldNotTell
 		}
 		res := model.CheckResult{ID: ids.New("chk"), ProposalID: prop.ID, CheckName: name, Finding: finding, Detail: detail, Ran: ran, CreatedAt: f.Clock.NowISO()}
-		_ = f.save("check", res.ID, res)
+		if err := f.save("check", res.ID, res); err != nil {
+			return nil, err
+		}
 		results = append(results, res)
 	}
 	failed, unknown := false, false
@@ -301,15 +333,23 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 		}
 	}
 	if failed || unknown {
-		_, _ = f.setCondition(c, model.CaseWaitingForPerson, "")
+		if _, err := f.setCondition(c, model.CaseWaitingForPerson, ""); err != nil {
+			return results, err
+		}
 	} else {
 		route := f.routeReview(c, prop)
 		c.ReviewRoute = route
-		_ = f.save("case", c.ID, c)
+		if err := f.save("case", c.ID, c); err != nil {
+			return results, err
+		}
 		if route == "standing" {
-			_, _ = f.setCondition(c, model.CaseInProgress, "")
+			if _, err := f.setCondition(c, model.CaseInProgress, ""); err != nil {
+				return results, err
+			}
 		} else {
-			_, _ = f.setCondition(c, model.CaseWaitingForPerson, "")
+			if _, err := f.setCondition(c, model.CaseWaitingForPerson, ""); err != nil {
+				return results, err
+			}
 		}
 	}
 	f.event("check", map[string]any{"proposal_id": prop.ID})
@@ -390,7 +430,19 @@ func (f *Factory) routeReview(c model.Case, prop model.Proposal) string {
 	return "person"
 }
 
+func validDecisionVerdict(verdict string) bool {
+	switch verdict {
+	case "accept", "reject":
+		return true
+	default:
+		return false
+	}
+}
+
 func (f *Factory) Decide(proposalID, actorID, verdict, comment, standingID string) (model.Decision, error) {
+	if !validDecisionVerdict(verdict) {
+		return model.Decision{}, f.refuse("Decide", "verdict must be accept or reject")
+	}
 	prop, err := f.getProposal(proposalID)
 	if err != nil {
 		return model.Decision{}, err
@@ -476,7 +528,9 @@ func (f *Factory) Decide(proposalID, actorID, verdict, comment, standingID strin
 	if standingID != "" {
 		perm, _ := f.getPermission(standingID)
 		perm.Uses++
-		_ = f.save("permission", perm.ID, perm)
+		if err := f.save("permission", perm.ID, perm); err != nil {
+			return dec, err
+		}
 	}
 	f.event("decide", map[string]any{"decision_id": dec.ID, "proposal_id": prop.ID})
 	return dec, nil

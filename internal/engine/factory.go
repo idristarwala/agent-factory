@@ -36,6 +36,7 @@ type Factory struct {
 	AssessUse map[string]int
 	mcpMu     sync.Mutex
 	mcpSess   map[string]*mcpSession
+	SaveHook  func(kind, id string) error
 }
 
 type mcpSession struct {
@@ -155,7 +156,14 @@ func (f *Factory) ProviderFor(role string) providers.Provider {
 	return providers.NewOffline()
 }
 
-func (f *Factory) save(kind string, id string, obj any) error { return f.Store.Put(kind, id, obj) }
+func (f *Factory) save(kind string, id string, obj any) error {
+	if f.SaveHook != nil {
+		if err := f.SaveHook(kind, id); err != nil {
+			return err
+		}
+	}
+	return f.Store.Put(kind, id, obj)
+}
 
 func (f *Factory) event(kind string, body map[string]any) {
 	_ = f.Store.AppendEvent(f.Clock.NowISO(), kind, body)
@@ -351,6 +359,22 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	if id == "" {
 		id = ids.New("dom")
 	}
+	var parent *model.Configuration
+	preserved := []string{}
+	if raw, err := f.Store.Get("domain", id); err != nil {
+		return model.Domain{}, model.Configuration{}, err
+	} else if raw != nil {
+		prev, err := decode[model.Domain](raw)
+		if err != nil {
+			return model.Domain{}, model.Configuration{}, err
+		}
+		if prev.CurrentConfigurationID != "" {
+			if cfg, cfgErr := f.getConfig(prev.CurrentConfigurationID); cfgErr == nil {
+				parent = &cfg
+				preserved = f.activeLessonIDsForDomain(id, cfg)
+			}
+		}
+	}
 	d := model.Domain{
 		ID: id, Goal: in.Goal, CaseDefinition: in.CaseDefinition, AllowedAnswers: in.AllowedAnswers,
 		AllowedActions: in.AllowedActions, Authorities: in.Authorities, Risk: in.Risk,
@@ -367,7 +391,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		ReadOnlyTools:      append([]string{}, in.ReadOnlyTools...),
 		ToolTimeoutSeconds: in.ToolTimeoutSeconds, DomainDir: in.DomainDir,
 	}
-	cfg := f.newConfiguration(d, nil, nil)
+	cfg := f.newConfiguration(d, parent, preserved)
 	d.CurrentConfigurationID = cfg.ID
 	if err := f.save("domain", d.ID, d); err != nil {
 		return d, cfg, err
@@ -375,9 +399,91 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	if err := f.save("configuration", cfg.ID, cfg); err != nil {
 		return d, cfg, err
 	}
-	_ = f.Store.Tx(func(tx *sql.Tx) error { return f.Store.EnsureBudget(tx, d.ID, d.SpendingLimit) })
-	f.event("define", map[string]any{"domain_id": d.ID, "configuration_id": cfg.ID})
+	for _, lessonID := range preserved {
+		lesson, err := f.getLesson(lessonID)
+		if err != nil {
+			return d, cfg, err
+		}
+		lesson.ConfigurationID = cfg.ID
+		if err := f.save("lesson", lesson.ID, lesson); err != nil {
+			return d, cfg, err
+		}
+	}
+	if err := f.Store.Tx(func(tx *sql.Tx) error { return f.Store.EnsureBudget(tx, d.ID, d.SpendingLimit) }); err != nil {
+		return d, cfg, err
+	}
+	f.event("define", map[string]any{"domain_id": d.ID, "configuration_id": cfg.ID, "preserved_lessons": preserved})
 	return d, cfg, nil
+}
+
+func (f *Factory) activeLessonIDsForDomain(domainID string, cfg model.Configuration) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(id string) {
+		if id == "" || seen[id] {
+			return
+		}
+		lesson, err := f.getLesson(id)
+		if err != nil || lesson.DomainID != domainID || lesson.State != model.LessonActive {
+			return
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	for _, id := range cfg.ActiveLessonIDs {
+		add(id)
+	}
+	all, err := f.Store.All("lesson")
+	if err != nil {
+		return out
+	}
+	for _, raw := range all {
+		lesson, err := decode[model.Lesson](raw)
+		if err != nil || lesson.DomainID != domainID || lesson.State != model.LessonActive {
+			continue
+		}
+		add(lesson.ID)
+	}
+	return out
+}
+
+func (f *Factory) LessonRuntimeActive(lesson model.Lesson) bool {
+	if lesson.State != model.LessonActive {
+		return false
+	}
+	d, err := f.getDomain(lesson.DomainID)
+	if err != nil {
+		return false
+	}
+	cfg, err := f.getConfig(d.CurrentConfigurationID)
+	if err != nil {
+		return false
+	}
+	return contains(cfg.ActiveLessonIDs, lesson.ID)
+}
+
+func (f *Factory) LessonViews() ([]map[string]any, error) {
+	rows, err := f.Store.All("lesson")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, raw := range rows {
+		lesson, err := decode[model.Lesson](raw)
+		if err != nil {
+			return nil, err
+		}
+		view := clone(raw)
+		view["runtime_active"] = f.LessonRuntimeActive(lesson)
+		if lesson.State == model.LessonActive && !f.LessonRuntimeActive(lesson) {
+			view["state"] = string(model.LessonPaused)
+			view["display_state"] = "inactive"
+		} else {
+			view["display_state"] = string(lesson.State)
+		}
+		out = append(out, view)
+	}
+	return out, nil
 }
 
 func (f *Factory) newConfiguration(d model.Domain, parent *model.Configuration, lessons []string) model.Configuration {
@@ -588,10 +694,19 @@ func (f *Factory) Reopen(caseID, reason string) (model.Case, error) {
 	}
 	if c.DecisionID != "" {
 		c.HistoryDecisionIDs = append(c.HistoryDecisionIDs, c.DecisionID)
-		if raw, _ := f.Store.Get("decision", c.DecisionID); raw != nil {
-			dec, _ := decode[model.Decision](raw)
+		raw, err := f.Store.Get("decision", c.DecisionID)
+		if err != nil {
+			return c, err
+		}
+		if raw != nil {
+			dec, err := decode[model.Decision](raw)
+			if err != nil {
+				return c, err
+			}
 			dec.Reopened = true
-			_ = f.save("decision", dec.ID, dec)
+			if err := f.save("decision", dec.ID, dec); err != nil {
+				return c, err
+			}
 		}
 	}
 	c.Condition = model.CaseInProgress
@@ -606,8 +721,11 @@ func (f *Factory) Reopen(caseID, reason string) (model.Case, error) {
 		}
 		return f.Store.PutTx(tx, "case", c.ID, c)
 	})
+	if err != nil {
+		return c, err
+	}
 	f.event("reopen", map[string]any{"case_id": c.ID, "reason": reason})
-	return c, err
+	return c, nil
 }
 
 func (f *Factory) ContradictWithEvidence(caseID, reason string) (model.Case, error) {
@@ -819,7 +937,9 @@ func (f *Factory) observe(caseID string, names []string, records []InlineEvidenc
 	c.SnapshotID = snap.ID
 	c.EvidenceVersion = snap.ID
 	c.UpdatedAt = now
-	_ = f.save("case", c.ID, c)
+	if err := f.save("case", c.ID, c); err != nil {
+		return snap, err
+	}
 	f.event("observe", map[string]any{"case_id": c.ID, "snapshot_id": snap.ID})
 	return snap, nil
 }

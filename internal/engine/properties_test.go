@@ -17,7 +17,21 @@ import (
 func readyAction(t *testing.T, f *engine.Factory, fake *target.Fake) (model.Action, model.Preview) {
 	t.Helper()
 	d := define(t, f)
+	attach(f, d.ID)
 	c, _ := f.Admit(d.ID, "parcel-1", nil, "")
+	if _, err := f.Observe(c.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Check(prop.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Decide(prop.ID, owner().ID, "accept", "ok", ""); err != nil {
+		t.Fatal(err)
+	}
 	if fake == nil {
 		fake = target.NewFake()
 	}
