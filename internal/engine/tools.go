@@ -747,7 +747,7 @@ func (f *Factory) persistConversation(caseID string, messages []model.ChatMessag
 	c.TurnCount = turnCount
 	c.TokenUsage = usage
 	c.UpdatedAt = f.Clock.NowISO()
-	return f.save("case", c.ID, c)
+	return f.saveCase(c)
 }
 
 func (f *Factory) proposeWithTools(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {

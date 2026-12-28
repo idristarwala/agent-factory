@@ -269,8 +269,9 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		c.TurnCount = updated.TurnCount
 		c.TokenUsage = updated.TokenUsage
 		c.ProposalSetID = first(updated.ProposalSetID, c.ProposalSetID)
+		c = f.preserveSettledCase(c)
 	}
-	if err := f.save("case", c.ID, c); err != nil {
+	if err := f.saveCase(c); err != nil {
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, err
 	}
@@ -279,7 +280,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	}
 	if c.Metadata != nil {
 		delete(c.Metadata, "check_retry_reasons")
-		_ = f.save("case", c.ID, c)
+		_ = f.saveCase(c)
 	}
 	f.event("propose", map[string]any{"proposal_id": prop.ID, "configuration_id": cfg.ID, "case_id": c.ID, "team_mode": prop.TeamMode, "specialist_trace_id": prop.SpecialistTraceID})
 	finished, finishErr := f.finishProposeSwarm(c, d, req, facts, lessons, prop)
@@ -338,7 +339,7 @@ func (f *Factory) failModelCall(c model.Case, d model.Domain, reason string) err
 func (f *Factory) failModelCallErr(c model.Case, d model.Domain, reason string, cause error) error {
 	c.Attempts++
 	c.UpdatedAt = f.Clock.NowISO()
-	if err := f.save("case", c.ID, c); err != nil {
+	if err := f.saveCase(c); err != nil {
 		return err
 	}
 	if c.Attempts >= d.MaxAttempts {
@@ -570,7 +571,8 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 			route = "person"
 		}
 		c.ReviewRoute = route
-		if err := f.save("case", c.ID, c); err != nil {
+		c = f.preserveSettledCase(c)
+		if err := f.saveCase(c); err != nil {
 			return results, err
 		}
 		if route == "standing" {
@@ -616,7 +618,11 @@ func (f *Factory) retryAfterChecks(c model.Case, d model.Domain, reasons []strin
 	c.ProposalID = ""
 	c.Condition = model.CaseInProgress
 	c.UpdatedAt = f.Clock.NowISO()
-	if err := f.save("case", c.ID, c); err != nil {
+	c = f.preserveSettledCase(c)
+	if !c.Condition.Open() {
+		return false, nil, nil
+	}
+	if err := f.saveCase(c); err != nil {
 		return false, nil, err
 	}
 	f.event("check_retry", map[string]any{"case_id": c.ID, "reasons": reasons, "attempt": used + 1})

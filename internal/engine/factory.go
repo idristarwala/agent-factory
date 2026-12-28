@@ -275,6 +275,27 @@ func (f *Factory) save(kind string, id string, obj any) error {
 	return f.Store.Put(kind, id, obj)
 }
 
+// preserveSettledCase keeps a human decision from being overwritten by a stale
+// Propose/Check/worker write that loaded the case before Decide completed it.
+func (f *Factory) preserveSettledCase(c model.Case) model.Case {
+	stored, err := f.getCase(c.ID)
+	if err != nil {
+		return c
+	}
+	if stored.DecisionID != "" && c.DecisionID == "" {
+		c.DecisionID = stored.DecisionID
+	}
+	if !stored.Condition.Open() && c.Condition.Open() {
+		c.Condition = stored.Condition
+		c.FailureReason = stored.FailureReason
+	}
+	return c
+}
+
+func (f *Factory) saveCase(c model.Case) error {
+	return f.save("case", c.ID, f.preserveSettledCase(c))
+}
+
 func (f *Factory) event(kind string, body map[string]any) {
 	_ = f.Store.AppendEvent(f.Clock.NowISO(), kind, body)
 }
@@ -924,6 +945,10 @@ func unique(in []string) []string {
 }
 
 func (f *Factory) setCondition(c model.Case, cond model.CaseCondition, reason string) (model.Case, error) {
+	c = f.preserveSettledCase(c)
+	if !c.Condition.Open() && cond.Open() {
+		return c, nil
+	}
 	c.Condition = cond
 	if cond == model.CaseFailed {
 		c.FailureReason = reason
