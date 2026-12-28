@@ -13,6 +13,13 @@ import (
 )
 
 func (f *Factory) RecordFeedback(speaker, words string, lookingAt map[string]any, caseID, proposalID string, correction any) (model.Feedback, error) {
+	person, err := f.person(speaker)
+	if err != nil {
+		return model.Feedback{}, f.refuse("feedback", "unknown speaker")
+	}
+	if !canSubmitFeedback(person) {
+		return model.Feedback{}, f.refuse("feedback", "the speaker lacks permission to submit feedback")
+	}
 	fb := model.Feedback{
 		ID: ids.New("fb"), SpeakerID: speaker, OriginalWords: words, LookingAt: lookingAt,
 		CaseID: caseID, ProposalID: proposalID, CreatedAt: f.Clock.NowISO(),
@@ -115,7 +122,14 @@ func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Fe
 	if domainID == "" {
 		return f.answerFeedback(fb, model.FeedbackHeld, "no domain context for a lesson")
 	}
-	lesson, err := f.CaptureLesson(domainID, chosen.Statement, "owner", fb.ID, chosen.Scope, "")
+	person, err := f.person(fb.SpeakerID)
+	if err != nil {
+		return fb, f.refuse("feedback", "unknown speaker")
+	}
+	if !canSubmitFeedback(person) {
+		return fb, f.refuse("feedback", "the speaker lacks permission to submit feedback")
+	}
+	lesson, err := f.CaptureLesson(domainID, chosen.Statement, speakerAuthority(person), fb.ID, chosen.Scope, "")
 	if err != nil {
 		return fb, err
 	}

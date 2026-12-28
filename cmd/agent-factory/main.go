@@ -53,6 +53,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runLoadDomain(args[1:], stdout, stderr)
 	case "answer-question":
 		return runAnswerQuestion(args[1:], stdout, stderr)
+	case "issue-token":
+		return runIssueToken(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %s\nSee agent-factory --help\n", args[0])
 		return 2
@@ -77,6 +79,7 @@ commands:
   lessons              list stored lessons
   load-domain <dir>    load and validate a declarative domain folder
   answer-question <id> answer an asked clarification and resume lesson capture
+  issue-token          issue or rotate an API token for a stored actor
 `
 }
 
@@ -189,7 +192,18 @@ func runServeAddr(addr, db string, noWorkers bool, stderr io.Writer) int {
 		pool.Start(nilContext())
 		defer pool.Stop()
 	}
+	token, issued, err := f.BootstrapAuth()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	fmt.Fprintf(stderr, "agent-factory serving on http://%s\n", addr)
+	if issued {
+		fmt.Fprintf(stderr, "bootstrap owner token: %s\n", token)
+		fmt.Fprintln(stderr, "sign in with this token; it is stored hashed and will not be shown again")
+	} else if token != "" {
+		fmt.Fprintln(stderr, "using AGENT_FACTORY_BOOTSTRAP_TOKEN for the owner API credential")
+	}
 	if err := api.New(f, ui).Listen(addr); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -281,6 +295,31 @@ func runLoadDomain(args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(map[string]any{"domain": d, "configuration": cfg})
+	return 0
+}
+
+func runIssueToken(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("issue-token", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	actor := fs.String("actor", "owner-1", "actor id to issue a token for")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	if _, err := f.SessionSecret(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	token, err := f.IssueToken(*actor)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, token)
 	return 0
 }
 

@@ -71,6 +71,7 @@ type LoadedDomain struct {
 type Hook func(payload map[string]any) (map[string]any, error)
 
 type DefineInput struct {
+	CallerID                     string
 	Goal                         string
 	Examples                     []map[string]any
 	Authorities                  map[string][]string
@@ -285,10 +286,8 @@ func (f *Factory) BudgetSnapshot(domainID string) (map[string]float64, error) {
 }
 
 func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, error) {
-	for _, p := range in.People {
-		if err := f.RegisterPerson(p); err != nil {
-			return model.Domain{}, model.Configuration{}, err
-		}
+	if err := f.authorizeDefine(in.CallerID); err != nil {
+		return model.Domain{}, model.Configuration{}, err
 	}
 	held := map[string]bool{}
 	for _, p := range in.People {
@@ -304,6 +303,11 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	}
 	if len(missing) > 0 {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", "nobody holds the authority that it names: "+strings.Join(missing, ", "))
+	}
+	for _, p := range in.People {
+		if err := f.RegisterPerson(p); err != nil {
+			return model.Domain{}, model.Configuration{}, err
+		}
 	}
 	if in.MaxAttempts == 0 {
 		in.MaxAttempts = 3
@@ -617,14 +621,22 @@ type InlineEvidence struct {
 }
 
 func (f *Factory) LoadDomain(dir string, people []model.Person) (model.Domain, model.Configuration, error) {
+	return f.LoadDomainAs("", dir, people)
+}
+
+func (f *Factory) LoadDomainAs(callerID, dir string, people []model.Person) (model.Domain, model.Configuration, error) {
 	loaded, err := domains.Load(dir)
 	if err != nil {
 		return model.Domain{}, model.Configuration{}, err
 	}
-	return f.defineLoaded(loaded, people)
+	return f.defineLoaded(callerID, loaded, people)
 }
 
 func (f *Factory) LoadDomainDefinition(loaded *domains.Domain, people []model.Person) (model.Domain, model.Configuration, error) {
+	return f.LoadDomainDefinitionAs("", loaded, people)
+}
+
+func (f *Factory) LoadDomainDefinitionAs(callerID string, loaded *domains.Domain, people []model.Person) (model.Domain, model.Configuration, error) {
 	if loaded == nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", "domain definition is required")
 	}
@@ -640,10 +652,10 @@ func (f *Factory) LoadDomainDefinition(loaded *domains.Domain, people []model.Pe
 	if strings.TrimSpace(loaded.Skill) == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("SKILL.md is required")
 	}
-	return f.defineLoaded(loaded, people)
+	return f.defineLoaded(callerID, loaded, people)
 }
 
-func (f *Factory) defineLoaded(loaded *domains.Domain, people []model.Person) (model.Domain, model.Configuration, error) {
+func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people []model.Person) (model.Domain, model.Configuration, error) {
 	if len(people) == 0 {
 		auths := []string{"owner"}
 		for name := range loaded.Authorities {
@@ -654,7 +666,8 @@ func (f *Factory) defineLoaded(loaded *domains.Domain, people []model.Person) (m
 		people = []model.Person{{ID: "owner-1", Name: "Owner", Authorities: auths}}
 	}
 	d, cfg, err := f.Define(DefineInput{
-		Goal: loaded.Goal, Examples: loaded.Examples, Authorities: loaded.Authorities, People: people,
+		CallerID: callerID,
+		Goal:     loaded.Goal, Examples: loaded.Examples, Authorities: loaded.Authorities, People: people,
 		AllowedAnswers: loaded.AllowedAnswers, AllowedActions: loaded.AllowedActions, CaseDefinition: loaded.CaseDefinition,
 		Risk: loaded.Risk, SpendingLimit: loaded.SpendingLimit, HMax: loaded.HMax, ExpertTimeLimit: loaded.ExpertTimeLimit,
 		CannotAnswerScore: loaded.CannotAnswerScore, PersonMustDecideScore: loaded.PersonMustDecideScore,

@@ -1,18 +1,25 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"io/fs"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/auth"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
+
+type ctxKey int
+
+const principalKey ctxKey = 1
 
 type Server struct {
 	Factory *engine.Factory
@@ -24,6 +31,9 @@ func New(f *engine.Factory, ui fs.FS) *Server { return &Server{Factory: f, UI: u
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.health)
+	mux.HandleFunc("/api/auth/login", s.login)
+	mux.HandleFunc("/api/auth/logout", s.logout)
+	mux.HandleFunc("/api/auth/me", s.me)
 	mux.HandleFunc("/api/status", s.status)
 	mux.HandleFunc("/api/cases", s.cases)
 	mux.HandleFunc("/api/cases/", s.caseByID)
@@ -58,7 +68,7 @@ func (s *Server) Handler() http.Handler {
 	if s.UI != nil {
 		mux.Handle("/", spa(s.UI))
 	}
-	return limit(mux)
+	return limit(s.protect(mux))
 }
 
 func (s *Server) Listen(addr string) error {
@@ -77,8 +87,175 @@ func limit(next http.Handler) http.Handler {
 	})
 }
 
+func (s *Server) protect(next http.Handler) http.Handler {
+	allowed := auth.AllowedOrigins(os.Getenv(auth.OriginsEnv))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		proto := "http"
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			proto = "https"
+		}
+		originOK := auth.OriginAllowed(origin, r.Host, proto, allowed)
+		if origin != "" && originOK {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		}
+		if r.Method == http.MethodOptions {
+			if origin != "" && !originOK {
+				writeJSON(w, http.StatusForbidden, map[string]any{"error": "cross-origin request refused"})
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") && isStateChanging(r.Method) {
+			site := strings.ToLower(r.Header.Get("Sec-Fetch-Site"))
+			if !originOK || site == "cross-site" && !originAllowedExplicitly(origin, allowed) {
+				writeJSON(w, http.StatusForbidden, map[string]any{"error": "cross-origin request refused"})
+				return
+			}
+		} else if origin != "" && !originOK && strings.HasPrefix(r.URL.Path, "/api/") {
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "cross-origin request refused"})
+			return
+		}
+		if publicPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		person, sessionID, err := s.authenticate(r)
+		if err != nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthenticated"})
+			return
+		}
+		ctx := context.WithValue(r.Context(), principalKey, principal{Person: person, SessionID: sessionID})
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+type principal struct {
+	Person    model.Person
+	SessionID string
+}
+
+func (s *Server) authenticate(r *http.Request) (model.Person, string, error) {
+	if token := auth.BearerToken(r.Header.Get("Authorization")); token != "" {
+		person, err := s.Factory.AuthenticateToken(token)
+		return person, "", err
+	}
+	if c, err := r.Cookie(auth.CookieName); err == nil && c.Value != "" {
+		return s.Factory.AuthenticateSession(c.Value)
+	}
+	return model.Person{}, "", errs.Refuse("unauthenticated")
+}
+
+func actor(r *http.Request) model.Person {
+	p, _ := r.Context().Value(principalKey).(principal)
+	return p.Person
+}
+
+func sessionID(r *http.Request) string {
+	p, _ := r.Context().Value(principalKey).(principal)
+	return p.SessionID
+}
+
+func publicPath(path string) bool {
+	return path == "/healthz" || path == "/api/auth/login"
+}
+
+func isStateChanging(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+func originAllowedExplicitly(origin string, allowed []string) bool {
+	for _, item := range allowed {
+		if strings.EqualFold(origin, item) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "POST required"})
+		return
+	}
+	var in struct {
+		Token string `json:"token"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	person, err := s.Factory.AuthenticateToken(in.Token)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthenticated"})
+		return
+	}
+	cookie, err := s.Factory.CreateSession(person.ID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	http.SetCookie(w, sessionCookie(r, cookie, 12*time.Hour))
+	writeJSON(w, 200, principalBody(person))
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	_ = s.Factory.LogoutSession(sessionID(r))
+	http.SetCookie(w, sessionCookie(r, "", -time.Hour))
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, principalBody(actor(r)))
+}
+
+func principalBody(person model.Person) map[string]any {
+	return map[string]any{"id": person.ID, "name": person.Name, "authorities": person.Authorities, "role": primaryRole(person)}
+}
+
+func primaryRole(person model.Person) string {
+	if len(person.Authorities) == 0 {
+		return ""
+	}
+	best := person.Authorities[0]
+	rank := map[string]int{"owner": 3, "policy": 3, "expert": 2, "clerk": 1}
+	for _, authority := range person.Authorities {
+		if rank[authority] > rank[best] {
+			best = authority
+		}
+	}
+	return best
+}
+
+func sessionCookie(r *http.Request, value string, ttl time.Duration) *http.Cookie {
+	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	return &http.Cookie{
+		Name:     auth.CookieName,
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		Secure:   secure,
+		MaxAge:   int(ttl.Seconds()),
+	}
 }
 
 func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
@@ -172,6 +349,7 @@ func (s *Server) define(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	in.CallerID = actor(r).ID
 	d, cfg, err := s.Factory.Define(in)
 	if err != nil {
 		writeErr(w, err)
@@ -217,6 +395,7 @@ func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	caller := actor(r).ID
 	var (
 		d   model.Domain
 		cfg model.Configuration
@@ -224,7 +403,7 @@ func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 	)
 	switch {
 	case strings.TrimSpace(in.Path) != "":
-		d, cfg, err = s.Factory.LoadDomain(in.Path, in.People)
+		d, cfg, err = s.Factory.LoadDomainAs(caller, in.Path, in.People)
 	case in.Domain != nil:
 		if in.Skill != "" {
 			in.Domain.Skill = in.Skill
@@ -241,7 +420,7 @@ func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		d, cfg, err = s.Factory.LoadDomainDefinition(in.Domain, in.People)
+		d, cfg, err = s.Factory.LoadDomainDefinitionAs(caller, in.Domain, in.People)
 	default:
 		writeErr(w, errs.Refuse("path or domain definition is required"))
 		return
@@ -321,7 +500,7 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	dec, err := s.Factory.Decide(in.ProposalID, in.ActorID, in.Verdict, in.Comment, "")
+	dec, err := s.Factory.Decide(in.ProposalID, actor(r).ID, in.Verdict, in.Comment, "")
 	writeResult(w, dec, err)
 }
 
@@ -354,8 +533,8 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	auth, err := s.Factory.Authorize(in.PreviewID, in.ActorID, 1, "", "")
-	writeResult(w, auth, err)
+	authz, err := s.Factory.Authorize(in.PreviewID, actor(r).ID, 1, "", "")
+	writeResult(w, authz, err)
 }
 
 func (s *Server) execute(w http.ResponseWriter, r *http.Request) {
@@ -401,7 +580,7 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 		}
 		in.LookingAt["domain_id"] = in.DomainID
 	}
-	fb, err := s.Factory.RecordFeedback(in.Speaker, in.Words, in.LookingAt, in.CaseID, in.ProposalID, nil)
+	fb, err := s.Factory.RecordFeedback(actor(r).ID, in.Words, in.LookingAt, in.CaseID, in.ProposalID, nil)
 	writeResult(w, fb, err)
 }
 
@@ -421,7 +600,7 @@ func (s *Server) questions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	fb, err := s.Factory.AnswerQuestion(id, in.ActorID, in.Choice)
+	fb, err := s.Factory.AnswerQuestion(id, actor(r).ID, in.Choice)
 	writeResult(w, fb, err)
 }
 
@@ -431,7 +610,7 @@ func (s *Server) pause(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	res, err := s.Factory.PauseLesson(in.LessonID, in.ActorID)
+	res, err := s.Factory.PauseLesson(in.LessonID, actor(r).ID)
 	writeResult(w, res, err)
 }
 
@@ -441,7 +620,7 @@ func (s *Server) withdraw(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	res, err := s.Factory.WithdrawLesson(in.LessonID, in.ActorID)
+	res, err := s.Factory.WithdrawLesson(in.LessonID, actor(r).ID)
 	writeResult(w, res, err)
 }
 
@@ -456,7 +635,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	cfg, err := s.Factory.ActivateLessonForce(in.LessonID, in.ActorID, in.Consent, in.Force)
+	cfg, err := s.Factory.ActivateLessonForce(in.LessonID, actor(r).ID, in.Consent, in.Force)
 	writeResult(w, cfg, err)
 }
 
@@ -471,7 +650,7 @@ func (s *Server) confirmUnderstanding(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	lesson, err := s.Factory.ConfirmUnderstanding(in.LessonID, in.ActorID, in.Statement, in.Scope)
+	lesson, err := s.Factory.ConfirmUnderstanding(in.LessonID, actor(r).ID, in.Statement, in.Scope)
 	writeResult(w, lesson, err)
 }
 
@@ -485,7 +664,7 @@ func (s *Server) classifyLesson(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	lesson, err := s.Factory.ClassifyLesson(in.LessonID, in.ActorID, in.Kind)
+	lesson, err := s.Factory.ClassifyLesson(in.LessonID, actor(r).ID, in.Kind)
 	writeResult(w, lesson, err)
 }
 
@@ -499,7 +678,7 @@ func (s *Server) prepareActivation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	lesson, err := s.Factory.PrepareActivation(in.LessonID, in.ActorID, in.Kind)
+	lesson, err := s.Factory.PrepareActivation(in.LessonID, actor(r).ID, in.Kind)
 	writeResult(w, lesson, err)
 }
 

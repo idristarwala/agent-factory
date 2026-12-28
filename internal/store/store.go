@@ -322,3 +322,63 @@ func (s *Store) PersonalRemoved(id string) (bool, error) {
 	}
 	return removed == 1, err
 }
+
+func (s *Store) GetMeta(key string) (string, error) {
+	var value string
+	err := s.db.QueryRow(s.q(`SELECT value FROM meta WHERE key = ?`), key).Scan(&value)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return value, err
+}
+
+func (s *Store) SetMeta(key, value string) error {
+	_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), key, value)
+	return err
+}
+
+func (s *Store) PutCredential(actorID, tokenHash, createdAt string) error {
+	_, err := s.db.Exec(s.q(`INSERT INTO credentials(actor_id, token_hash, created_at) VALUES (?, ?, ?)
+		ON CONFLICT(actor_id) DO UPDATE SET token_hash = excluded.token_hash, created_at = excluded.created_at`), actorID, tokenHash, createdAt)
+	return err
+}
+
+func (s *Store) ActorByTokenHash(tokenHash string) (string, error) {
+	var actorID string
+	err := s.db.QueryRow(s.q(`SELECT actor_id FROM credentials WHERE token_hash = ?`), tokenHash).Scan(&actorID)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return actorID, err
+}
+
+func (s *Store) CredentialCount() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM credentials`).Scan(&n)
+	return n, err
+}
+
+func (s *Store) HasCredential(actorID string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(s.q(`SELECT COUNT(*) FROM credentials WHERE actor_id = ?`), actorID).Scan(&n)
+	return n > 0, err
+}
+
+func (s *Store) PutSession(id, actorID, tokenHash, expiresAt, createdAt string) error {
+	_, err := s.db.Exec(s.q(`INSERT INTO sessions(id, actor_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET actor_id = excluded.actor_id, token_hash = excluded.token_hash, expires_at = excluded.expires_at`), id, actorID, tokenHash, expiresAt, createdAt)
+	return err
+}
+
+func (s *Store) GetSession(id string) (actorID, tokenHash, expiresAt string, err error) {
+	err = s.db.QueryRow(s.q(`SELECT actor_id, token_hash, expires_at FROM sessions WHERE id = ?`), id).Scan(&actorID, &tokenHash, &expiresAt)
+	if err == sql.ErrNoRows {
+		return "", "", "", nil
+	}
+	return actorID, tokenHash, expiresAt, err
+}
+
+func (s *Store) DeleteSession(id string) error {
+	_, err := s.db.Exec(s.q(`DELETE FROM sessions WHERE id = ?`), id)
+	return err
+}
