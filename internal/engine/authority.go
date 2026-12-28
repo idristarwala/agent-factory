@@ -26,7 +26,9 @@ func (f *Factory) GrantStanding(grantor, domainID, caseKind, action string, min,
 		ConfigurationMin: min, ConfigurationMax: max, MaxAmount: amount, EndsAt: endsAt, ErrorLimit: errorLimit,
 		Active: true, CreatedAt: f.Clock.NowISO(),
 	}
-	_ = f.save("permission", perm.ID, perm)
+	if err := f.save("permission", perm.ID, perm); err != nil {
+		return model.StandingPermission{}, err
+	}
 	f.event("standing_granted", map[string]any{"permission_id": perm.ID})
 	return perm, nil
 }
@@ -91,7 +93,9 @@ func (f *Factory) RecordPermissionError(id string) (model.StandingPermission, er
 		perm.Active = false
 		perm.Narrowed = true
 	}
-	_ = f.save("permission", perm.ID, perm)
+	if err := f.save("permission", perm.ID, perm); err != nil {
+		return perm, err
+	}
 	return perm, nil
 }
 
@@ -102,7 +106,9 @@ func (f *Factory) NoteUnfamiliarCase(id string) (model.StandingPermission, error
 	}
 	perm.Active = false
 	perm.Narrowed = true
-	_ = f.save("permission", perm.ID, perm)
+	if err := f.save("permission", perm.ID, perm); err != nil {
+		return perm, err
+	}
 	return perm, nil
 }
 
@@ -113,19 +119,38 @@ func (f *Factory) WithdrawStanding(id string) (model.StandingPermission, error) 
 	}
 	perm.Withdrawn = true
 	perm.Active = false
-	_ = f.save("permission", perm.ID, perm)
-	actions, _ := f.Store.All("action")
+	if err := f.save("permission", perm.ID, perm); err != nil {
+		return perm, err
+	}
+	actions, err := f.Store.All("action")
+	if err != nil {
+		return perm, err
+	}
 	for _, raw := range actions {
-		action, _ := decode[model.Action](raw)
+		action, err := decode[model.Action](raw)
+		if err != nil {
+			return perm, err
+		}
 		if action.StandingPermissionID == id && (action.State == model.ActionProposed || action.State == model.ActionAuthorized) {
 			action.State = model.ActionVoid
-			_ = f.save("action", action.ID, action)
+			if err := f.save("action", action.ID, action); err != nil {
+				return perm, err
+			}
 			if action.AuthorizationID != "" {
-				if ar, _ := f.Store.Get("authorization", action.AuthorizationID); ar != nil {
-					auth, _ := decode[model.Authorization](ar)
+				ar, err := f.Store.Get("authorization", action.AuthorizationID)
+				if err != nil {
+					return perm, err
+				}
+				if ar != nil {
+					auth, err := decode[model.Authorization](ar)
+					if err != nil {
+						return perm, err
+					}
 					auth.Void = true
 					auth.VoidReason = "standing permission withdrawn"
-					_ = f.save("authorization", auth.ID, auth)
+					if err := f.save("authorization", auth.ID, auth); err != nil {
+						return perm, err
+					}
 				}
 			}
 		}
@@ -165,7 +190,9 @@ func (f *Factory) ExtendFreedom(permissionID, actorID string) (model.StandingPer
 	}
 	perm.Active = true
 	perm.Narrowed = false
-	_ = f.save("permission", perm.ID, perm)
+	if err := f.save("permission", perm.ID, perm); err != nil {
+		return perm, err
+	}
 	return perm, nil
 }
 
@@ -264,7 +291,9 @@ func (f *Factory) DeletePersonal(id, actorID string) (map[string]any, error) {
 	if _, err := f.person(actorID); err != nil {
 		return nil, f.refuse("delete", "deletion requires an authorized person")
 	}
-	_ = f.Store.DeletePersonal(id)
+	if err := f.Store.DeletePersonal(id); err != nil {
+		return nil, err
+	}
 	var lessons, tests []string
 	allLessons, _ := f.Store.All("lesson")
 	for _, raw := range allLessons {
@@ -281,7 +310,9 @@ func (f *Factory) DeletePersonal(id, actorID string) (map[string]any, error) {
 	if ev, _ := f.Store.Get("evidence", id); ev != nil {
 		ev["value"] = nil
 		ev["removed"] = true
-		_ = f.Store.Put("evidence", id, ev)
+		if err := f.save("evidence", id, ev); err != nil {
+			return nil, err
+		}
 	}
 	result := map[string]any{"removed": id, "history": "removed", "affected_lessons": lessons, "affected_test_sets": tests}
 	f.event("deletion", result)

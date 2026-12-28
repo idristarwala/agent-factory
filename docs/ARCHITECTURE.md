@@ -173,19 +173,23 @@ sequenceDiagram
   Engine-->>Client: decision
 
   Client->>Engine: preview case_id target content
+  Engine->>Engine: require current accepted decision matching the action
   Engine->>Target: read current state
   Engine->>Store: action proposed plus preview hash
   Engine-->>Client: action and preview
 
   Client->>Engine: authorize preview_id as authenticated actor
+  Engine->>Engine: require current accepted decision matching the action
   Engine->>Store: authorization unused action authorized
   Engine-->>Client: authorization
 
   Client->>Engine: execute action_id
+  Engine->>Engine: require current accepted decision matching the action
   Engine->>Store: use authorization save sent intention
   Engine->>Target: send key content relied_on
   Target-->>Engine: confirmed did_not_happen or unknown
   Engine->>Store: receipt and action state
+  Note over Engine,Store: a save failure after dispatch records or recovers the action as unknown
   Engine-->>Client: receipt
 
   Client->>Engine: settle action_id

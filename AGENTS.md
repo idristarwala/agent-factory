@@ -68,7 +68,7 @@ npm ci && npm run typecheck && npm run build
 
 - Callers authenticate with `Authorization: Bearer <token>` or an `HttpOnly` `SameSite=Strict` session cookie from `POST /api/auth/login`. `GET /api/auth/me` returns the principal. `POST /api/auth/logout` ends the session. Unauthenticated data routes return `401`. Untrusted cross-origin requests return `403`. The acting principal comes from the credential; a claimed `actor_id` is ignored.
 - On first `serve`, the process issues an owner token unless `AGENT_FACTORY_BOOTSTRAP_TOKEN` is set. `issue-token` rotates a stored actor token. Tokens are stored hashed.
-- `POST /api/domains/load` loads a folder path or an inline domain definition. The HTTP API refuses any stdio MCP `command`; only the local operator may start stdio tool servers.
+- `POST /api/domains/load` loads a folder path or an inline domain definition. Reloading a domain preserves active lessons in the new configuration so displayed lesson state matches runtime use. The HTTP API refuses any stdio MCP `command`; only the local operator may start stdio tool servers.
 - During Propose and multi-turn tool loops, workers may call only tools the operator marked `read_only: true`. Unmarked tools are mutating and blocked.
 - `POST /api/admit` and `POST /api/cases` open a case. Both accept inline `evidence` or `observations` so the snapshot is stored before any worker can claim the case. Optional `input` and `metadata` objects are stored on the case for scoped lesson matching. `auto_advance: false` skips the background queue.
 - `GET /api/cases/{id}` returns the case record, including conversation `messages`, `turns`, and `tool_traces` when a tool loop has run.
@@ -76,8 +76,9 @@ npm ci && npm run typecheck && npm run build
 - `POST /api/observe` accepts registered source names or inline evidence. Status is `present`, `absent`, `unknown`, or `failed`.
 - Lesson lifecycle: `/api/lessons/confirm-understanding`, `/classify`, `/prepare-activation`, `/assess`, `/preview-activation`, `/activate`, `/pause`, `/withdraw`. `POST /api/lessons/assess` accepts optional `held_out_case_ids` and `include_proposed`. Assess and preview-activation reject caller-supplied scores or figures; the system replays held-out cases with and without the candidate lesson and scores both runs against human-confirmed answers, excluding the origin case. Activation requires a fresh replay assessment whose lesson and domain fingerprints still match. Held-out assessment that evaluates enough cases with 0 regressions returns `passed_no_regressions`. Activation returns HTTP 409 when assessment is missing, stale, `inconclusive`/`failed`, or the judge verdict is `reject`/`needs_revision`/`undetermined`, unless `force: true` with a non-empty `override_reason` from an owner or policy actor. Every activation records `activated_by` from the authenticated actor.
 - `POST /api/questions/{id}/answer` resolves an `asked` clarification and resumes lesson capture.
-- `POST /api/feedback` accepts `domain_id` when `case_id` is omitted.
-- Outside actions: `/api/preview`, `/api/authorize`, `/api/execute`, `/api/settle`.
+- `POST /api/feedback` accepts `domain_id` when `case_id` is omitted. An authorized `correction` is recorded as the accepted answer; `POST /api/corrections` is the dedicated correction route. Callers without `decide` authority cannot apply a correction.
+- `POST /api/decide` accepts only the verdicts `accept` and `reject`.
+- Outside actions: `/api/preview`, `/api/authorize`, `/api/execute`, `/api/settle`. Preview, authorization, and execution require a current accepted decision whose answer matches the proposed action.
 - Explain: `GET /api/explain/{id}` reads the record.
 - `GET /api/status` and `GET /api/metrics` include token usage totals.
 - `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` disables the background pool.

@@ -272,7 +272,11 @@ func runLessons(stdout, stderr io.Writer) int {
 		return code
 	}
 	defer f.Close()
-	rows, _ := f.Store.All("lesson")
+	rows, err := f.LessonViews()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	_ = json.NewEncoder(stdout).Encode(rows)
 	return 0
 }

@@ -20,6 +20,9 @@ func (f *Factory) Preview(caseID, targetName string, content, reliedOn map[strin
 	if err != nil {
 		return model.Action{}, model.Preview{}, err
 	}
+	if _, err := f.requireMatchingAcceptedDecision(c, d, content); err != nil {
+		return model.Action{}, model.Preview{}, err
+	}
 	tgt := f.Targets[targetName]
 	if tgt == nil {
 		return model.Action{}, model.Preview{}, f.refuse("Preview", "unknown target "+targetName)
@@ -53,24 +56,43 @@ func (f *Factory) Preview(caseID, targetName string, content, reliedOn map[strin
 		CreatedAt: f.Clock.NowISO(), ContentHash: hash,
 	}
 	action.PreviewID = preview.ID
-	_ = f.save("action", action.ID, action)
-	_ = f.save("preview", preview.ID, preview)
+	if err := f.save("action", action.ID, action); err != nil {
+		return model.Action{}, model.Preview{}, err
+	}
+	if err := f.save("preview", preview.ID, preview); err != nil {
+		return model.Action{}, model.Preview{}, err
+	}
 	f.event("preview", map[string]any{"action_id": action.ID, "preview_id": preview.ID})
 	return action, preview, nil
 }
 
 func (f *Factory) Authorize(previewID, actorID string, hours float64, standingID, secondActor string) (model.Authorization, error) {
-	raw, _ := f.Store.Get("preview", previewID)
+	raw, err := f.Store.Get("preview", previewID)
+	if err != nil {
+		return model.Authorization{}, err
+	}
 	if raw == nil {
 		return model.Authorization{}, f.refuse("Authorize", "unknown preview")
 	}
-	preview, _ := decode[model.Preview](raw)
+	preview, err := decode[model.Preview](raw)
+	if err != nil {
+		return model.Authorization{}, err
+	}
 	action, err := f.getAction(preview.ActionID)
 	if err != nil {
 		return model.Authorization{}, err
 	}
-	c, _ := f.getCase(action.CaseID)
-	d, _ := f.getDomain(action.DomainID)
+	c, err := f.getCase(action.CaseID)
+	if err != nil {
+		return model.Authorization{}, err
+	}
+	d, err := f.getDomain(action.DomainID)
+	if err != nil {
+		return model.Authorization{}, err
+	}
+	if _, err := f.requireMatchingAcceptedDecision(c, d, action.Content); err != nil {
+		return model.Authorization{}, err
+	}
 	if action.Flagged {
 		return model.Authorization{}, f.refuse("Authorize", first(action.FlagReason, "action is flagged"))
 	}
@@ -105,8 +127,12 @@ func (f *Factory) Authorize(previewID, actorID string, hours float64, standingID
 	}
 	action.State = model.ActionAuthorized
 	action.AuthorizationID = auth.ID
-	_ = f.save("authorization", auth.ID, auth)
-	_ = f.save("action", action.ID, action)
+	if err := f.save("authorization", auth.ID, auth); err != nil {
+		return model.Authorization{}, err
+	}
+	if err := f.save("action", action.ID, action); err != nil {
+		return model.Authorization{}, err
+	}
 	f.event("authorize", map[string]any{"authorization_id": auth.ID, "action_id": action.ID})
 	return auth, nil
 }
@@ -116,19 +142,39 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	if err != nil {
 		return model.Receipt{}, err
 	}
-	if action.AuthorizationID == "" {
-		return model.Receipt{}, f.refuse("Execute", "no authorization")
+	c, err := f.getCase(action.CaseID)
+	if err != nil {
+		return model.Receipt{}, err
 	}
-	raw, _ := f.Store.Get("authorization", action.AuthorizationID)
-	if raw == nil {
-		return model.Receipt{}, f.refuse("Execute", "no authorization")
+	d, err := f.getDomain(action.DomainID)
+	if err != nil {
+		return model.Receipt{}, err
 	}
-	auth, _ := decode[model.Authorization](raw)
 	send := content
 	if send == nil {
 		send = action.Content
 	}
-	hash, _ := canonical.Hash(send)
+	if _, err := f.requireMatchingAcceptedDecision(c, d, send); err != nil {
+		return model.Receipt{}, err
+	}
+	if action.AuthorizationID == "" {
+		return model.Receipt{}, f.refuse("Execute", "no authorization")
+	}
+	raw, err := f.Store.Get("authorization", action.AuthorizationID)
+	if err != nil {
+		return model.Receipt{}, err
+	}
+	if raw == nil {
+		return model.Receipt{}, f.refuse("Execute", "no authorization")
+	}
+	auth, err := decode[model.Authorization](raw)
+	if err != nil {
+		return model.Receipt{}, err
+	}
+	hash, err := canonical.Hash(send)
+	if err != nil {
+		return model.Receipt{}, err
+	}
 	if hash != auth.ContentHash {
 		return model.Receipt{}, f.refuse("Execute", "content differs from what was authorized")
 	}
@@ -144,8 +190,12 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 			auth.Void = true
 			auth.VoidReason = "relied-on facts changed"
 			action.State = model.ActionVoid
-			_ = f.save("authorization", auth.ID, auth)
-			_ = f.save("action", action.ID, action)
+			if err := f.save("authorization", auth.ID, auth); err != nil {
+				return model.Receipt{}, err
+			}
+			if err := f.save("action", action.ID, action); err != nil {
+				return model.Receipt{}, err
+			}
 			return model.Receipt{}, f.refuse("Execute", "relied-on facts differ from what was authorized")
 		}
 	}
@@ -171,6 +221,9 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	if err != nil {
 		return model.Receipt{}, f.refuse("Execute", err.Error())
 	}
+	if tgt == nil {
+		return f.recoverDispatchedUnknown(action, "unknown target after send intention")
+	}
 	result := tgt.Send(action.Key, send, action.ReliedOn)
 	outcome := model.ReceiptUnknown
 	proof := result.Proof
@@ -184,14 +237,92 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 		action.State = model.ActionDidNotHappen
 	}
 	receipt := model.Receipt{ID: ids.New("rcp"), ActionID: action.ID, Outcome: outcome, Proof: proof, RecordedAt: f.Clock.NowISO()}
-	_ = f.save("receipt", receipt.ID, receipt)
-	_ = f.save("action", action.ID, action)
+	if err := f.save("receipt", receipt.ID, receipt); err != nil {
+		return f.recoverDispatchedUnknown(action, "receipt save failed after dispatch: "+err.Error())
+	}
+	if err := f.save("action", action.ID, action); err != nil {
+		return f.recoverDispatchedUnknown(action, "action save failed after dispatch: "+err.Error())
+	}
 	if outcome == model.ReceiptUnknown {
 		c, _ := f.getCase(action.CaseID)
-		_, _ = f.setCondition(c, model.CaseWaitingForOutside, "")
+		if _, err := f.setCondition(c, model.CaseWaitingForOutside, ""); err != nil {
+			return receipt, err
+		}
 	}
 	f.event("execute", map[string]any{"action_id": action.ID, "outcome": outcome})
 	return receipt, nil
+}
+
+func (f *Factory) recoverDispatchedUnknown(action model.Action, reason string) (model.Receipt, error) {
+	action.State = model.ActionUnknown
+	receipt := model.Receipt{ID: ids.New("rcp"), ActionID: action.ID, Outcome: model.ReceiptUnknown, Proof: reason, RecordedAt: f.Clock.NowISO()}
+	_ = f.save("action", action.ID, action)
+	_ = f.save("receipt", receipt.ID, receipt)
+	if c, err := f.getCase(action.CaseID); err == nil {
+		_, _ = f.setCondition(c, model.CaseWaitingForOutside, "")
+	}
+	f.event("execute", map[string]any{"action_id": action.ID, "outcome": model.ReceiptUnknown, "reason": reason})
+	return receipt, fmt.Errorf("%s", reason)
+}
+
+func (f *Factory) requireMatchingAcceptedDecision(c model.Case, d model.Domain, content map[string]any) (model.Decision, error) {
+	if c.DecisionID == "" {
+		return model.Decision{}, f.refuse("action", "an accepted decision is required before an outside action")
+	}
+	raw, err := f.Store.Get("decision", c.DecisionID)
+	if err != nil {
+		return model.Decision{}, err
+	}
+	if raw == nil {
+		return model.Decision{}, f.refuse("action", "an accepted decision is required before an outside action")
+	}
+	dec, err := decode[model.Decision](raw)
+	if err != nil {
+		return model.Decision{}, err
+	}
+	if dec.Reopened || dec.Verdict != "accept" {
+		return model.Decision{}, f.refuse("action", "an accepted decision is required before an outside action")
+	}
+	if c.Condition != model.CaseCompleted {
+		return model.Decision{}, f.refuse("action", "an accepted decision is required before an outside action")
+	}
+	confirmed := dec.ConfirmedAnswer
+	if confirmed == nil && c.ProposalID != "" {
+		if prop, err := f.getProposal(c.ProposalID); err == nil {
+			confirmed = prop.Answer
+		}
+	}
+	if !actionMatchesDecision(content, confirmed, d) {
+		return model.Decision{}, f.refuse("action", "the proposed action does not match the accepted decision")
+	}
+	return dec, nil
+}
+
+func actionMatchesDecision(content map[string]any, confirmed any, d model.Domain) bool {
+	want := fmt.Sprint(confirmed)
+	if want == "" || want == "<nil>" {
+		return false
+	}
+	if content == nil {
+		return false
+	}
+	matched := false
+	for _, value := range content {
+		got := fmt.Sprint(value)
+		if contains(d.AllowedAnswers, got) && got != want {
+			return false
+		}
+		if got == want {
+			matched = true
+		}
+		if contains(d.AllowedActions, got) {
+			matched = true
+		}
+	}
+	if answer, ok := content["answer"]; ok && fmt.Sprint(answer) != want {
+		return false
+	}
+	return matched
 }
 
 func (f *Factory) Settle(actionID string, personOutcome *model.ReceiptOutcome) (model.Receipt, error) {
@@ -237,12 +368,19 @@ func (f *Factory) Settle(actionID string, personOutcome *model.ReceiptOutcome) (
 }
 
 func (f *Factory) latestReceipt(actionID string) (model.Receipt, error) {
-	all, _ := f.Store.All("receipt")
+	all, err := f.Store.All("receipt")
+	if err != nil {
+		return model.Receipt{}, err
+	}
 	var last model.Receipt
 	found := false
 	for _, raw := range all {
 		if raw["action_id"] == actionID {
-			last, _ = decode[model.Receipt](raw)
+			decoded, err := decode[model.Receipt](raw)
+			if err != nil {
+				return model.Receipt{}, err
+			}
+			last = decoded
 			found = true
 		}
 	}
@@ -267,8 +405,12 @@ func (f *Factory) correctReceipt(action model.Action, outcome model.ReceiptOutco
 	default:
 		action.State = model.ActionUnknown
 	}
-	_ = f.save("receipt", receipt.ID, receipt)
-	_ = f.save("action", action.ID, action)
+	if err := f.save("receipt", receipt.ID, receipt); err != nil {
+		return model.Receipt{}, err
+	}
+	if err := f.save("action", action.ID, action); err != nil {
+		return model.Receipt{}, err
+	}
 	f.event("settle", map[string]any{"action_id": action.ID, "outcome": outcome, "correction": true})
 	return receipt, nil
 }
@@ -289,14 +431,23 @@ func (f *Factory) WithdrawAction(actionID string) map[string]any {
 	if action.State == model.ActionProposed || action.State == model.ActionAuthorized {
 		action.State = model.ActionVoid
 		if action.AuthorizationID != "" {
-			if raw, _ := f.Store.Get("authorization", action.AuthorizationID); raw != nil {
-				auth, _ := decode[model.Authorization](raw)
+			if raw, err := f.Store.Get("authorization", action.AuthorizationID); err != nil {
+				return map[string]any{"error": err.Error()}
+			} else if raw != nil {
+				auth, err := decode[model.Authorization](raw)
+				if err != nil {
+					return map[string]any{"error": err.Error()}
+				}
 				auth.Void = true
 				auth.VoidReason = "withdrawn before sending"
-				_ = f.save("authorization", auth.ID, auth)
+				if err := f.save("authorization", auth.ID, auth); err != nil {
+					return map[string]any{"error": err.Error()}
+				}
 			}
 		}
-		_ = f.save("action", action.ID, action)
+		if err := f.save("action", action.ID, action); err != nil {
+			return map[string]any{"error": err.Error()}
+		}
 		return map[string]any{"void": true, "too_late": false}
 	}
 	return map[string]any{"void": false, "too_late": true, "offer_undo": action.Reversibility != model.Irreversible, "reason": "withdrawal works until the moment of sending"}

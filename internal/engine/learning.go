@@ -24,7 +24,9 @@ func (f *Factory) RecordFeedback(speaker, words string, lookingAt map[string]any
 		ID: ids.New("fb"), SpeakerID: speaker, OriginalWords: words, LookingAt: lookingAt,
 		CaseID: caseID, ProposalID: proposalID, CreatedAt: f.Clock.NowISO(),
 	}
-	_ = f.save("feedback", fb.ID, fb)
+	if err := f.save("feedback", fb.ID, fb); err != nil {
+		return model.Feedback{}, err
+	}
 	if learning.AsksToWidenPower(words) {
 		return f.answerFeedback(fb, model.FeedbackDeclined, "feedback cannot increase access, authority, spending, or freedom from review")
 	}
@@ -41,22 +43,14 @@ func (f *Factory) RecordFeedback(speaker, words string, lookingAt map[string]any
 			return fb, err
 		}
 		person, err := f.person(speaker)
-		if err == nil && hasAuthority(person, d, "decide") {
-			if c.ProposalID != "" {
-				if c.DecisionID != "" {
-					_, _ = f.Reopen(c.ID, "authorized correction")
-					c, _ = f.getCase(caseID)
-				}
-				if c.SnapshotID == "" {
-					_, _ = f.Observe(c.ID, nil)
-				}
-				prop, err := f.Propose(c.ID, "")
-				if err == nil {
-					_, _ = f.Check(prop.ID, nil)
-					_, _ = f.Decide(prop.ID, speaker, "accept", words, "")
-				}
+		if err != nil {
+			return fb, err
+		}
+		if hasAuthority(person, d, "decide") {
+			if err := f.applyHumanCorrection(c, d, speaker, words, correction); err != nil {
+				return fb, err
 			}
-			return f.answerFeedback(fb, model.FeedbackApplied, "authorized correction applied at once")
+			return f.answerFeedback(fb, model.FeedbackApplied, "authorized correction recorded as the accepted answer")
 		}
 		return f.answerFeedback(fb, model.FeedbackHeld, "the speaker lacks authority; the correction was passed to someone who has it")
 	}
@@ -69,20 +63,172 @@ func (f *Factory) RecordFeedback(speaker, words string, lookingAt map[string]any
 	return f.Interpret(fb.ID, context)
 }
 
+func (f *Factory) applyHumanCorrection(c model.Case, d model.Domain, speaker, words string, correction any) error {
+	answer := strings.TrimSpace(fmt.Sprint(correction))
+	if answer == "" || answer == "<nil>" {
+		return f.refuse("feedback", "a correction needs the person's answer")
+	}
+	if answer != "cannot_answer" && !contains(d.AllowedAnswers, answer) {
+		return f.refuse("feedback", "the corrected answer is not allowed")
+	}
+	if c.Condition == model.CaseCompleted || (c.DecisionID != "" && c.Condition != model.CaseInProgress) {
+		if c.Condition == model.CaseCompleted {
+			if _, err := f.Reopen(c.ID, "authorized correction"); err != nil {
+				return err
+			}
+		}
+		reloaded, err := f.getCase(c.ID)
+		if err != nil {
+			return err
+		}
+		c = reloaded
+	}
+	if c.SnapshotID == "" {
+		if _, err := f.Observe(c.ID, nil); err != nil {
+			return err
+		}
+		reloaded, err := f.getCase(c.ID)
+		if err != nil {
+			return err
+		}
+		c = reloaded
+	} else if raw, err := f.Store.Get("snapshot", c.SnapshotID); err != nil {
+		return err
+	} else if raw != nil {
+		snap, err := decode[model.Snapshot](raw)
+		if err != nil {
+			return err
+		}
+		if snap.Frozen || snap.UsedByProposalID != "" {
+			if _, err := f.Observe(c.ID, nil); err != nil {
+				return err
+			}
+			reloaded, err := f.getCase(c.ID)
+			if err != nil {
+				return err
+			}
+			c = reloaded
+		}
+	}
+	prop, err := f.recordCorrectionProposal(c, d, answer, words)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Check(prop.ID, nil); err != nil {
+		return err
+	}
+	if _, err := f.Decide(prop.ID, speaker, "accept", words, ""); err != nil {
+		return err
+	}
+	got, err := f.getCase(c.ID)
+	if err != nil {
+		return err
+	}
+	if got.DecisionID == "" {
+		return f.refuse("feedback", "the correction was not recorded as a decision")
+	}
+	raw, err := f.Store.Get("decision", got.DecisionID)
+	if err != nil {
+		return err
+	}
+	if raw == nil {
+		return f.refuse("feedback", "the correction was not recorded as a decision")
+	}
+	dec, err := decode[model.Decision](raw)
+	if err != nil {
+		return err
+	}
+	if fmt.Sprint(dec.ConfirmedAnswer) != answer {
+		return f.refuse("feedback", "the accepted answer does not match the person's correction")
+	}
+	return nil
+}
+
+func (f *Factory) recordCorrectionProposal(c model.Case, d model.Domain, answer, words string) (model.Proposal, error) {
+	if c.SnapshotID == "" {
+		return model.Proposal{}, f.refuse("feedback", "a snapshot is required")
+	}
+	cfgID := d.CurrentConfigurationID
+	if cfgID == "" {
+		return model.Proposal{}, f.refuse("feedback", "the domain has no configuration")
+	}
+	cfg, err := f.getConfig(cfgID)
+	if err != nil {
+		return model.Proposal{}, err
+	}
+	facts, err := f.SnapshotFacts(c.SnapshotID)
+	if err != nil {
+		return model.Proposal{}, err
+	}
+	rawSnap, err := f.Store.Get("snapshot", c.SnapshotID)
+	if err != nil {
+		return model.Proposal{}, err
+	}
+	if rawSnap == nil {
+		return model.Proposal{}, f.refuse("feedback", "a snapshot is required")
+	}
+	snap, err := decode[model.Snapshot](rawSnap)
+	if err != nil {
+		return model.Proposal{}, err
+	}
+	cited := []string{}
+	for _, fact := range facts {
+		if fact.Sensitivity != model.SensitivitySecret {
+			cited = append(cited, fact.ID)
+		}
+	}
+	kind := model.AnswerGiven
+	reason := ""
+	if answer == "cannot_answer" {
+		kind = model.AnswerCannotAnswer
+		reason = first(words, "cannot answer")
+	}
+	prop := model.Proposal{
+		ID: ids.New("prop"), CaseID: c.ID, SnapshotID: snap.ID, ConfigurationID: cfg.ID,
+		AnswerKind: kind, Answer: answer, Reasons: []string{"authorized human correction"},
+		Doubt: 0, LessonIDs: []string{}, CitedEvidence: cited,
+		Complete: true, CreatedAt: f.Clock.NowISO(), CannotAnswerReason: reason,
+	}
+	snap.Frozen = true
+	snap.UsedByProposalID = prop.ID
+	if err := f.save("snapshot", snap.ID, snap); err != nil {
+		return model.Proposal{}, err
+	}
+	if err := f.save("proposal", prop.ID, prop); err != nil {
+		return model.Proposal{}, err
+	}
+	c.ProposalID = prop.ID
+	c.ConfigurationID = cfg.ID
+	c.UpdatedAt = f.Clock.NowISO()
+	if err := f.save("case", c.ID, c); err != nil {
+		return model.Proposal{}, err
+	}
+	f.event("correction", map[string]any{"proposal_id": prop.ID, "case_id": c.ID, "answer": answer})
+	return prop, nil
+}
+
 func (f *Factory) answerFeedback(fb model.Feedback, outcome model.FeedbackOutcome, reason string) (model.Feedback, error) {
 	fb.Outcome = &outcome
 	fb.OutcomeReason = reason
-	_ = f.save("feedback", fb.ID, fb)
+	if err := f.save("feedback", fb.ID, fb); err != nil {
+		return fb, err
+	}
 	f.event("feedback", map[string]any{"feedback_id": fb.ID, "outcome": outcome, "reason": reason})
 	return fb, nil
 }
 
 func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Feedback, error) {
-	raw, _ := f.Store.Get("feedback", feedbackID)
+	raw, err := f.Store.Get("feedback", feedbackID)
+	if err != nil {
+		return model.Feedback{}, err
+	}
 	if raw == nil {
 		return model.Feedback{}, f.refuse("Interpret", "unknown feedback")
 	}
-	fb, _ := decode[model.Feedback](raw)
+	fb, err := decode[model.Feedback](raw)
+	if err != nil {
+		return model.Feedback{}, err
+	}
 	if context == nil {
 		context = map[string]any{}
 	}
@@ -93,17 +239,21 @@ func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Fe
 	if len(readings) > 1 && context["choice"] == nil {
 		q := learning.QuestionFor(readings, fmt.Sprint(context["disagreeing_case"]))
 		qid := ids.New("qst")
-		_ = f.Store.Put("question", qid, map[string]any{
+		if err := f.save("question", qid, map[string]any{
 			"id": qid, "feedback_id": fb.ID, "question": q, "status": "open",
 			"readings": readingsToMaps(readings), "context": context,
-		})
+		}); err != nil {
+			return model.Feedback{}, err
+		}
 		fb.OutcomeReason = q
 		held, err := f.answerFeedback(fb, model.FeedbackAsked, q)
 		if err != nil {
 			return held, err
 		}
 		held.LookingAt = mergeLookingAt(held.LookingAt, map[string]any{"question_id": qid})
-		_ = f.save("feedback", held.ID, held)
+		if err := f.save("feedback", held.ID, held); err != nil {
+			return held, err
+		}
 		return held, nil
 	}
 	idx := choiceIndex(context["choice"])
@@ -135,7 +285,9 @@ func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Fe
 	}
 	lesson.Effect = chosen.Effect
 	lesson.OriginCaseID = fb.CaseID
-	_ = f.save("lesson", lesson.ID, lesson)
+	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		return fb, err
+	}
 	return f.answerFeedback(fb, model.FeedbackHeld, "lesson candidate captured; confirm the statement and scope")
 }
 
@@ -174,7 +326,9 @@ func (f *Factory) CaptureLesson(domainID, statement, authority, origin string, s
 		OriginFeedbackID: origin, Authority: authority, State: model.LessonCaptured, Evidence: map[string]any{},
 		RelatedLessonIDs: []string{}, CreatedAt: f.Clock.NowISO(), Provenance: "person", Owner: authority, Effect: map[string]any{},
 	}
-	_ = f.save("lesson", lesson.ID, lesson)
+	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		return model.Lesson{}, err
+	}
 	return lesson, nil
 }
 
@@ -196,7 +350,9 @@ func (f *Factory) ConfirmUnderstanding(lessonID, actorID, statement string, scop
 	lesson.Statement = learning.ScrubPersonal(statement)
 	lesson.Scope = scope
 	lesson.UnderstoodBy = actorID
-	_ = f.save("lesson", lesson.ID, lesson)
+	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		return lesson, err
+	}
 	return lesson, nil
 }
 
@@ -220,8 +376,12 @@ func (f *Factory) ClassifyLesson(lessonID, actorID string, kind model.LessonKind
 	if len(conflicts) > 0 {
 		settlement := learning.Settle(lesson, conflicts[0])
 		lesson.RelatedLessonIDs = []string{conflicts[0].ID}
-		_ = f.save("lesson", lesson.ID, lesson)
-		_ = f.Store.Put("conflict", lesson.ID, settlement)
+		if err := f.save("lesson", lesson.ID, lesson); err != nil {
+			return lesson, err
+		}
+		if err := f.save("conflict", lesson.ID, settlement); err != nil {
+			return lesson, err
+		}
 		return lesson, f.refuse("lesson", "conflict brought to the people who own the lessons")
 	}
 	if err := learning.Transition(&lesson, model.LessonUnderAssessment); err != nil {
@@ -229,7 +389,9 @@ func (f *Factory) ClassifyLesson(lessonID, actorID string, kind model.LessonKind
 	}
 	lesson.Kind = kind
 	lesson.PolicyConfirmedBy = actorID
-	_ = f.save("lesson", lesson.ID, lesson)
+	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		return lesson, err
+	}
 	return lesson, nil
 }
 
@@ -271,7 +433,10 @@ func (f *Factory) PrepareActivation(lessonID, actorID string, kind model.LessonK
 			return lesson, err
 		}
 	}
-	lesson, _ = f.getLesson(lessonID)
+	lesson, err = f.getLesson(lessonID)
+	if err != nil {
+		return lesson, err
+	}
 	if lesson.State == model.LessonUnderstood {
 		return f.ClassifyLesson(lessonID, actorID, kind)
 	}
@@ -346,7 +511,9 @@ func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, 
 		}
 		f.recordJudge(lesson, result, 0)
 		lesson.Evidence = result
-		_ = f.save("lesson", lesson.ID, lesson)
+		if err := f.save("lesson", lesson.ID, lesson); err != nil {
+			return nil, err
+		}
 		return result, nil
 	}
 	filteredBase := map[string][]float64{}
@@ -381,7 +548,9 @@ func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, 
 	result["held_out_cases"] = len(filteredBase)
 	applyNonRegressionVerdict(result, len(filteredBase), minHeldOutCases(opts))
 	lesson.Evidence = result
-	_ = f.save("lesson", lesson.ID, lesson)
+	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		return nil, err
+	}
 	f.event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"], "replay": true})
 	return result, nil
 }
@@ -492,7 +661,9 @@ func (f *Factory) PreviewActivation(lessonID string, settled map[string]any, can
 		"source": "assessment", "configuration_id": cfg.ID,
 		"lesson_fingerprint": lesson.Evidence["lesson_fingerprint"],
 	}
-	_ = f.Store.Put("activation_preview", lessonID, preview)
+	if err := f.save("activation_preview", lessonID, preview); err != nil {
+		return nil, err
+	}
 	return preview, nil
 }
 
@@ -619,7 +790,10 @@ func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 	if !hasAuthority(person, d, "decide") {
 		return nil, f.refuse("withdraw", "withdrawal needs someone with authority")
 	}
-	current, _ := f.getConfig(d.CurrentConfigurationID)
+	current, err := f.getConfig(d.CurrentConfigurationID)
+	if err != nil {
+		return nil, err
+	}
 	var remaining []string
 	for _, id := range current.ActiveLessonIDs {
 		if id != lessonID {
@@ -629,9 +803,15 @@ func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 	cfg := f.newConfiguration(d, &current, remaining)
 	lesson.State = model.LessonClosed
 	d.CurrentConfigurationID = cfg.ID
-	_ = f.save("lesson", lesson.ID, lesson)
-	_ = f.save("configuration", cfg.ID, cfg)
-	_ = f.save("domain", d.ID, d)
+	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		return nil, err
+	}
+	if err := f.save("configuration", cfg.ID, cfg); err != nil {
+		return nil, err
+	}
+	if err := f.save("domain", d.ID, d); err != nil {
+		return nil, err
+	}
 	var flaggedProps, flaggedActs, used []string
 	props, _ := f.Store.All("proposal")
 	for _, raw := range props {
@@ -644,7 +824,9 @@ func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 			if c.Condition.Open() {
 				prop.Flagged = true
 				prop.FlagReason = "a lesson it used was withdrawn"
-				_ = f.save("proposal", prop.ID, prop)
+				if err := f.save("proposal", prop.ID, prop); err != nil {
+					return nil, err
+				}
 				flaggedProps = append(flaggedProps, prop.ID)
 			}
 		}
@@ -655,7 +837,9 @@ func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 		if contains(action.LessonIDs, lessonID) && (action.State == model.ActionProposed || action.State == model.ActionAuthorized) {
 			action.Flagged = true
 			action.FlagReason = "a lesson it used was withdrawn"
-			_ = f.save("action", action.ID, action)
+			if err := f.save("action", action.ID, action); err != nil {
+				return nil, err
+			}
 			flaggedActs = append(flaggedActs, action.ID)
 		}
 	}
@@ -683,7 +867,10 @@ func (f *Factory) PauseLesson(lessonID, actorID string) (map[string]any, error) 
 	if err := learning.Transition(&lesson, model.LessonPaused); err != nil {
 		return nil, f.refuse("Pause", err.Error())
 	}
-	current, _ := f.getConfig(d.CurrentConfigurationID)
+	current, err := f.getConfig(d.CurrentConfigurationID)
+	if err != nil {
+		return nil, err
+	}
 	var remaining []string
 	for _, id := range current.ActiveLessonIDs {
 		if id != lessonID {
@@ -693,9 +880,15 @@ func (f *Factory) PauseLesson(lessonID, actorID string) (map[string]any, error) 
 	cfg := f.newConfiguration(d, &current, remaining)
 	d.CurrentConfigurationID = cfg.ID
 	lesson.Learned = false
-	_ = f.save("lesson", lesson.ID, lesson)
-	_ = f.save("configuration", cfg.ID, cfg)
-	_ = f.save("domain", d.ID, d)
+	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		return nil, err
+	}
+	if err := f.save("configuration", cfg.ID, cfg); err != nil {
+		return nil, err
+	}
+	if err := f.save("domain", d.ID, d); err != nil {
+		return nil, err
+	}
 	return map[string]any{"configuration_id": cfg.ID}, nil
 }
 
@@ -709,7 +902,9 @@ func (f *Factory) StartTrial(lessonID string, caseIDs []string) (model.Lesson, e
 	}
 	lesson.TrialCaseIDs = caseIDs
 	lesson.Learned = false
-	_ = f.save("lesson", lesson.ID, lesson)
+	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		return lesson, err
+	}
 	return lesson, nil
 }
 
@@ -725,7 +920,9 @@ func (f *Factory) HoldLesson(lessonID, reason string) (model.Lesson, error) {
 		lesson.Evidence = map[string]any{}
 	}
 	lesson.Evidence["held_reason"] = reason
-	_ = f.save("lesson", lesson.ID, lesson)
+	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		return lesson, err
+	}
 	return lesson, nil
 }
 
@@ -752,7 +949,9 @@ func (f *Factory) Diagnose(domainID string, failed []string) (model.Gap, error) 
 		}
 	}
 	gap := model.Gap{ID: ids.New("gap"), DomainID: domainID, ExampleCaseIDs: failed, SuspectedMissing: learning.ClassifyGap(signals), CreatedAt: f.Clock.NowISO()}
-	_ = f.save("gap", gap.ID, gap)
+	if err := f.save("gap", gap.ID, gap); err != nil {
+		return model.Gap{}, err
+	}
 	return gap, nil
 }
 
@@ -828,7 +1027,9 @@ func (f *Factory) AnswerQuestion(questionID, actorID string, choice int) (model.
 	if id == "" {
 		id = questionID
 	}
-	_ = f.Store.Put("question", id, raw)
+	if err := f.save("question", id, raw); err != nil {
+		return fb, err
+	}
 	f.event("answer_question", map[string]any{"question_id": id, "feedback_id": feedbackID, "choice": choice})
 	return fb, nil
 }

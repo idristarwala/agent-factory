@@ -53,9 +53,13 @@ func (f *Factory) Recover() error {
 		}
 		if action.State == model.ActionSent {
 			action.State = model.ActionUnknown
-			_ = f.save("action", action.ID, action)
+			if err := f.save("action", action.ID, action); err != nil {
+				return err
+			}
 			receipt := model.Receipt{ID: ids.New("rcp"), ActionID: action.ID, Outcome: model.ReceiptUnknown, Proof: "restart: left as being sent", RecordedAt: f.Clock.NowISO()}
-			_ = f.save("receipt", receipt.ID, receipt)
+			if err := f.save("receipt", receipt.ID, receipt); err != nil {
+				return err
+			}
 		}
 	}
 	return f.Store.RecoverLeases(f.Clock.NowISO())
@@ -87,7 +91,9 @@ func (f *Factory) AdvanceCase(caseID string) (model.Case, error) {
 		if err != nil {
 			return f.getCase(caseID)
 		}
-		_, _ = f.Check(prop.ID, nil)
+		if _, err := f.Check(prop.ID, nil); err != nil {
+			return f.getCase(caseID)
+		}
 		return f.getCase(caseID)
 	}
 	return c, nil
