@@ -36,6 +36,16 @@ type MCPCaller interface {
 	CallReadOnly(server, tool string, args map[string]any) (any, error)
 }
 
+// MCPResourceReader reads a governed MCP resource snapshot.
+type MCPResourceReader interface {
+	ReadResource(server, uri string) (any, error)
+}
+
+// MCPPromptReader fetches a governed MCP prompt snapshot.
+type MCPPromptReader interface {
+	GetPrompt(server, name string, args map[string]any) (any, error)
+}
+
 type Memory struct {
 	Name      string
 	Facts     map[string]map[string]Lookup

@@ -206,9 +206,9 @@ func (s *Store) UseAuthorization(tx *sql.Tx, authID, contentHash, now string) (m
 }
 
 func (s *Store) EnqueueWork(tx *sql.Tx, item model.WorkItem) error {
-	_, err := tx.Exec(s.q(`INSERT INTO work_queue(id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		item.ID, item.CaseID, item.Kind, item.Status, nullIfEmpty(item.FencingToken), nullIfEmpty(item.WorkerID), nullIfEmpty(item.LeaseUntil), item.Attempts, nullIfEmpty(item.NextAttemptAt), item.CreatedAt)
+	_, err := tx.Exec(s.q(`INSERT INTO work_queue(id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		item.ID, item.CaseID, item.Kind, item.Status, nullIfEmpty(item.FencingToken), nullIfEmpty(item.WorkerID), nullIfEmpty(item.LeaseUntil), item.Attempts, nullIfEmpty(item.NextAttemptAt), item.CreatedAt, emptyToNil(currentTenantID()))
 	if err != nil {
 		return err
 	}
@@ -221,14 +221,20 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 		query := `SELECT id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at
 			FROM work_queue
 			WHERE (status = 'ready' OR (status = 'leased' AND lease_until IS NOT NULL AND lease_until < ?))
-			AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+			AND (next_attempt_at IS NULL OR next_attempt_at <= ?)`
+		args := []any{now, now}
+		if clause, extra := s.tenantClause(""); clause != "" {
+			query += clause
+			args = append(args, extra...)
+		}
+		query += `
 			ORDER BY created_at, id`
 		if s.dialect == Postgres {
 			query += ` FOR UPDATE SKIP LOCKED LIMIT 1`
 		} else {
 			query += ` LIMIT 1`
 		}
-		row := tx.QueryRow(s.q(query), now, now)
+		row := tx.QueryRow(s.q(query), args...)
 		item, err := scanWork(row)
 		if err == sql.ErrNoRows {
 			return nil

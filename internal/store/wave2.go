@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -124,7 +123,7 @@ func (s *Store) GetTrigger(id string) (*model.InboundTrigger, error) {
 		}
 		tr.Secret = opened
 		tr.HasSecret = opened != ""
-		if opened != "" && secrets.MasterKey() != nil && !strings.HasPrefix(secret.String, "enc:v1:") {
+		if opened != "" && secrets.MasterKey() != nil && !secrets.IsSealed(secret.String) {
 			_ = s.PutTrigger(tr)
 		}
 	}

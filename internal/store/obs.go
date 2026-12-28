@@ -9,8 +9,8 @@ import (
 	"github.com/idristarwala/agent-factory/internal/clock"
 )
 
-// CurrentSchemaVersion is the stamped schema_version. Wave C keeps version 12.
-const CurrentSchemaVersion = "12"
+// CurrentSchemaVersion is the stamped schema_version.
+const CurrentSchemaVersion = "13"
 
 // Ping verifies database connectivity.
 func (s *Store) Ping(ctx context.Context) error {

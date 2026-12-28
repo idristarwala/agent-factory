@@ -3,11 +3,15 @@ package target
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +30,8 @@ type HTTP struct {
 	ReadbackURL string
 	Token       string
 	Headers     map[string]string
+	HMACSecret  string
+	MaxRetries  int
 	Client      *http.Client
 	Timeout     time.Duration
 	mu          sync.Mutex
@@ -43,6 +49,8 @@ type HTTPConfig struct {
 	ReadbackURL    string
 	Token          string
 	Headers        map[string]string
+	HMACSecret     string
+	MaxRetries     int
 	TimeoutSeconds float64
 }
 
@@ -78,10 +86,14 @@ func NewHTTP(cfg HTTPConfig) (*HTTP, error) {
 	if cfg.TimeoutSeconds > 0 {
 		timeout = time.Duration(cfg.TimeoutSeconds * float64(time.Second))
 	}
+	retries := cfg.MaxRetries
+	if retries <= 0 {
+		retries = 3
+	}
 	return &HTTP{
 		N: cfg.Name, URL: cfg.URL, StateURL: cfg.StateURL, LookupURL: cfg.LookupURL,
 		UndoURL: cfg.UndoURL, ReadbackURL: cfg.ReadbackURL,
-		Token: cfg.Token, Headers: cfg.Headers, Timeout: timeout,
+		Token: cfg.Token, Headers: cfg.Headers, HMACSecret: cfg.HMACSecret, MaxRetries: retries, Timeout: timeout,
 		Client:  &http.Client{Timeout: timeout},
 		applied: map[string]SendResult{}, state: map[string]any{},
 	}, nil
@@ -156,19 +168,14 @@ func (h *HTTP) Undo(key string, content, prior map[string]any) SendResult {
 		return SendResult{Applied: Bool(false), Proof: "target does not support undo"}
 	}
 	body, _ := json.Marshal(map[string]any{"key": key, "content": content, "prior_state": prior})
-	req, err := http.NewRequest(http.MethodPost, h.UndoURL, bytes.NewReader(body))
+	raw, status, err := h.postJSON(context.Background(), h.UndoURL, key+"-undo", body)
 	if err != nil {
 		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
 	}
-	req.Header.Set("Content-Type", "application/json")
-	h.authorize(req)
-	resp, err := h.client().Do(req)
-	if err != nil {
-		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
+	if status >= 500 {
+		return SendResult{Proof: fmt.Sprintf("reply lost: HTTP %d", status), LostReply: true}
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	result := parseSendResult(raw, resp.StatusCode)
+	result := parseSendResult(raw, status)
 	if result.Applied != nil && *result.Applied {
 		h.mu.Lock()
 		delete(h.applied, key)
@@ -251,23 +258,14 @@ func (h *HTTP) SendContext(ctx context.Context, key string, content, reliedOn ma
 	h.mu.Unlock()
 
 	body, _ := json.Marshal(map[string]any{"key": key, "content": content, "relied_on": reliedOn})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.URL, bytes.NewReader(body))
+	raw, status, err := h.postJSON(ctx, h.URL, key, body)
 	if err != nil {
 		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
 	}
-	req.Header.Set("Content-Type", "application/json")
-	obs.InjectRequest(req)
-	h.authorize(req)
-	resp, err := h.client().Do(req)
-	if err != nil {
-		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}
+	if status >= 500 {
+		return SendResult{Proof: fmt.Sprintf("reply lost: HTTP %d", status), LostReply: true}
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 500 {
-		return SendResult{Proof: fmt.Sprintf("reply lost: HTTP %d", resp.StatusCode), LostReply: true}
-	}
-	result := parseSendResult(raw, resp.StatusCode)
+	result := parseSendResult(raw, status)
 	if result.Applied != nil && *result.Applied {
 		h.mu.Lock()
 		h.applied[key] = result
@@ -336,6 +334,87 @@ func (h *HTTP) authorize(req *http.Request) {
 	for key, value := range h.Headers {
 		req.Header.Set(key, value)
 	}
+}
+
+func (h *HTTP) postJSON(ctx context.Context, rawURL, idempotencyKey string, body []byte) ([]byte, int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	attempts := h.MaxRetries
+	if attempts <= 0 {
+		attempts = 3
+	}
+	var lastErr error
+	var lastRaw []byte
+	var lastStatus int
+	for attempt := 0; attempt <= attempts; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
+		if err != nil {
+			return nil, 0, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if idempotencyKey != "" {
+			req.Header.Set("Idempotency-Key", idempotencyKey)
+		}
+		obs.InjectRequest(req)
+		h.authorize(req)
+		h.sign(req, body)
+		resp, err := h.client().Do(req)
+		if err != nil {
+			lastErr = err
+			if attempt == attempts {
+				return nil, 0, err
+			}
+			time.Sleep(retryDelay(attempt, ""))
+			continue
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		lastRaw, lastStatus, lastErr = raw, resp.StatusCode, nil
+		if retryableStatus(resp.StatusCode) && attempt < attempts {
+			time.Sleep(retryDelay(attempt, resp.Header.Get("Retry-After")))
+			continue
+		}
+		return raw, resp.StatusCode, nil
+	}
+	if lastErr != nil {
+		return nil, 0, lastErr
+	}
+	return lastRaw, lastStatus, nil
+}
+
+func (h *HTTP) sign(req *http.Request, body []byte) {
+	if strings.TrimSpace(h.HMACSecret) == "" {
+		return
+	}
+	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(h.HMACSecret))
+	_, _ = mac.Write([]byte(timestamp))
+	_, _ = mac.Write([]byte("."))
+	_, _ = mac.Write(body)
+	req.Header.Set("X-AgentFactory-Timestamp", timestamp)
+	req.Header.Set("X-AgentFactory-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+}
+
+func retryableStatus(status int) bool {
+	return status == http.StatusTooManyRequests || status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+}
+
+func retryDelay(attempt int, retryAfter string) time.Duration {
+	if retryAfter != "" {
+		if seconds, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && seconds >= 0 {
+			delay := time.Duration(seconds) * time.Second
+			if delay > 5*time.Second {
+				return 5 * time.Second
+			}
+			return delay
+		}
+	}
+	delay := time.Duration(50*(1<<attempt)) * time.Millisecond
+	if delay > time.Second {
+		return time.Second
+	}
+	return delay
 }
 
 func (h *HTTP) client() *http.Client {

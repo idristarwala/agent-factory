@@ -67,6 +67,116 @@ func TestListToolsKeepsInputSchema(t *testing.T) {
 	}
 }
 
+func TestMCPResourcesPromptsAndBearerAuth(t *testing.T) {
+	var sawAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		sawAuth = r.Header.Get("Authorization")
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		result := map[string]any{}
+		switch req["method"] {
+		case "resources/list":
+			result = map[string]any{"resources": []map[string]any{{"uri": "file://catalog.json", "name": "catalog"}}}
+		case "resources/read":
+			result = map[string]any{"contents": []map[string]any{{"uri": "file://catalog.json", "text": `{"sku":"A1"}`}}}
+		case "prompts/get":
+			result = map[string]any{"messages": []map[string]any{{"role": "user", "content": map[string]any{"type": "text", "text": "group items"}}}}
+		case "tools/list":
+			result = map[string]any{"tools": []map[string]string{{"name": "lookup"}}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": result})
+	}))
+	defer srv.Close()
+	client := &mcp.Client{Transport: "http", URL: srv.URL, Token: "mcp-secret", Egress: egress.LoopbackForTest()}
+	if err := client.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	resources, err := client.ListResources(context.Background())
+	if err != nil || len(resources) != 1 || resources[0].URI != "file://catalog.json" {
+		t.Fatalf("resources %#v %v", resources, err)
+	}
+	contents, err := client.ReadResource(context.Background(), "file://catalog.json")
+	if err != nil || mcp.ResourceText(contents) != `{"sku":"A1"}` {
+		t.Fatalf("read %#v %v", contents, err)
+	}
+	prompt, err := client.GetPrompt(context.Background(), "group", nil)
+	if err != nil || prompt == nil {
+		t.Fatalf("prompt %#v %v", prompt, err)
+	}
+	if sawAuth != "Bearer mcp-secret" {
+		t.Fatalf("auth=%q", sawAuth)
+	}
+}
+
+func TestMCPOAuthClientCredentialsAndRefresh(t *testing.T) {
+	var tokenCalls int
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokenCalls++
+		_ = r.ParseForm()
+		if r.Form.Get("grant_type") == "" || r.Form.Get("code_challenge_method") != "S256" {
+			t.Errorf("oauth form %#v", r.Form)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok-" + r.Form.Get("grant_type"), "refresh_token": "ref-1", "expires_in": 3600, "token_type": "Bearer"})
+	}))
+	defer tokenSrv.Close()
+	var sawAuth string
+	mcpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		sawAuth = r.Header.Get("Authorization")
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": map[string]any{}})
+	}))
+	defer mcpSrv.Close()
+	client := &mcp.Client{
+		Transport: "http", URL: mcpSrv.URL, Egress: egress.LoopbackForTest(),
+		OAuth: &mcp.OAuthConfig{TokenURL: tokenSrv.URL, ClientID: "factory", ClientSecret: "s3cret", Scopes: []string{"mcp"}},
+	}
+	if err := client.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.ListTools(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if sawAuth != "Bearer tok-client_credentials" {
+		t.Fatalf("auth=%q calls=%d", sawAuth, tokenCalls)
+	}
+}
+
+func TestStdioRestartsAfterCrashAndHonorsListChanged(t *testing.T) {
+	bin := buildCrashAndNotifyMCP(t)
+	client := &mcp.Client{Transport: "stdio", Command: []string{bin}}
+	if err := client.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	tools, err := client.ListTools(context.Background())
+	if err != nil || len(tools) != 1 {
+		t.Fatalf("first list %#v %v", tools, err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !client.ToolsChanged() {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !client.ToolsChanged() {
+		t.Fatal("expected tools/list_changed")
+	}
+	client.ClearToolsChanged()
+	tools, err = client.ListTools(context.Background())
+	if err != nil || len(tools) != 1 || tools[0].Name != "judge" {
+		t.Fatalf("after crash restart %#v %v", tools, err)
+	}
+}
+
 func TestStdioListsTools(t *testing.T) {
 	bin := buildNewlineMCP(t, false)
 	client := &mcp.Client{Transport: "stdio", Command: []string{bin}}
@@ -338,6 +448,38 @@ func TestDroppedCallIsUnknownNotSuccess(t *testing.T) {
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+func buildCrashAndNotifyMCP(t *testing.T) string {
+	t.Helper()
+	src := `package main
+import ("bufio"; "encoding/json"; "os")
+func main() {
+  r := bufio.NewReader(os.Stdin)
+  listed := 0
+  for {
+    line, err := r.ReadBytes('\n')
+    if err != nil { return }
+    var req map[string]any
+    _ = json.Unmarshal(line, &req)
+    if req["id"] == nil { continue }
+    result := map[string]any{}
+    if req["method"] == "tools/list" {
+      listed++
+      result = map[string]any{"tools": []map[string]string{{"name": "judge"}}}
+      body, _ := json.Marshal(map[string]any{"jsonrpc":"2.0","id": req["id"], "result": result})
+      _, _ = os.Stdout.Write(append(body, '\n'))
+      note, _ := json.Marshal(map[string]any{"jsonrpc":"2.0","method":"notifications/tools/list_changed"})
+      _, _ = os.Stdout.Write(append(note, '\n'))
+      if listed == 1 { os.Exit(1) }
+      continue
+    }
+    body, _ := json.Marshal(map[string]any{"jsonrpc":"2.0","id": req["id"], "result": result})
+    _, _ = os.Stdout.Write(append(body, '\n'))
+  }
+}
+`
+	return buildMCPSource(t, src)
+}
 
 func buildNewlineMCP(t *testing.T, hangOnList bool) string {
 	t.Helper()

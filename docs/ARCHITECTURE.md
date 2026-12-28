@@ -298,13 +298,13 @@ Conflict settlement order is higher authority, then more specific scope, then as
 
 ## Storage model
 
-Physical tables live in `internal/store/schema.go`. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
+Physical tables live in `internal/store/schema.go`. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. Schema v13 also stores indexed hot columns `domain_id`, `state`, `case_id`, `created_at`, and optional `tenant_id` beside the body. Postgres keeps `records.body` as `JSONB` and hot `created_at` as `TIMESTAMPTZ`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
 
 ### Physical tables
 
 | Table | Key | Purpose |
 | --- | --- | --- |
-| `records` | `(kind, id)` | Current JSON body for every logical entity |
+| `records` | `(kind, id)` | Current JSON body plus indexed `domain_id`, `state`, `case_id`, `created_at`, `tenant_id` |
 | `events` | `seq` | Append-only history; bodies are redacted |
 | `open_members` | `(domain_id, case_kind, member_id)` | Uniqueness of an open case membership |
 | `decisions_by_proposal` | `proposal_id` | One decision per proposal |
@@ -344,6 +344,8 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `stream_producers` | `(stream_id, producer_id)` | Idempotent producer epoch and sequence fencing |
 | `deferred_tool_requests` | `id` | Paused tool calls waiting for a person, quorum, or webhook |
 | `step_checkpoints` | `id` | Per-turn LLM and tool-step checkpoints for crash recovery |
+| `encryption_keys` | `id` | Envelope key metadata for secret rotation |
+| `archive_runs` | `id` | Retention archival destinations and row counts |
 
 ### Logical `records.kind` values
 
@@ -361,6 +363,11 @@ erDiagram
     TEXT kind PK
     TEXT id PK
     TEXT body
+    TEXT domain_id
+    TEXT state
+    TEXT case_id
+    TEXT created_at
+    TEXT tenant_id
   }
   events {
     INTEGER seq PK

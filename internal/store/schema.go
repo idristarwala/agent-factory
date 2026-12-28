@@ -2,14 +2,16 @@ package store
 
 func schemaSQL(d Dialect) []string {
 	auto := "INTEGER PRIMARY KEY AUTOINCREMENT"
+	body := "TEXT"
 	if d == Postgres {
 		auto = "BIGSERIAL PRIMARY KEY"
+		body = "JSONB"
 	}
 	return []string{
 		`CREATE TABLE IF NOT EXISTS records (
 			kind TEXT NOT NULL,
 			id TEXT NOT NULL,
-			body TEXT NOT NULL,
+			body ` + body + ` NOT NULL,
 			PRIMARY KEY (kind, id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS events (
@@ -458,6 +460,49 @@ func schemaV12SQL() []string {
 			ON step_checkpoints (case_id, run_id, turn_index, step, kind)`,
 		`CREATE INDEX IF NOT EXISTS idx_step_checkpoints_case
 			ON step_checkpoints (case_id, run_id, turn_index, step)`,
+	}
+}
+
+func schemaV13SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS encryption_keys (
+			id TEXT PRIMARY KEY,
+			wrapped_dek TEXT NOT NULL,
+			kek_id TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			retired_at TEXT
+		)`,
+		`CREATE TABLE IF NOT EXISTS archive_runs (
+			id TEXT PRIMARY KEY,
+			kind TEXT NOT NULL,
+			destination TEXT NOT NULL,
+			row_count INTEGER NOT NULL,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_archive_runs_kind
+			ON archive_runs (kind, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_events_at ON events (at)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_work_queue_status_created ON work_queue (status, created_at)`,
+	}
+}
+
+func schemaV13DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_records_hot_created`,
+		`DROP INDEX IF EXISTS idx_records_hot_case`,
+		`DROP INDEX IF EXISTS idx_records_hot_state`,
+		`DROP INDEX IF EXISTS idx_records_hot_domain`,
+		`DROP INDEX IF EXISTS idx_records_tenant`,
+		`DROP INDEX IF EXISTS idx_events_tenant`,
+		`DROP INDEX IF EXISTS idx_work_queue_tenant`,
+		`DROP INDEX IF EXISTS idx_work_queue_status_created`,
+		`DROP INDEX IF EXISTS idx_sessions_expires`,
+		`DROP INDEX IF EXISTS idx_events_at`,
+		`DROP INDEX IF EXISTS idx_idempotency_created`,
+		`DROP INDEX IF EXISTS idx_archive_runs_kind`,
+		`DROP TABLE IF EXISTS archive_runs`,
+		`DROP TABLE IF EXISTS encryption_keys`,
 	}
 }
 

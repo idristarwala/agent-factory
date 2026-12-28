@@ -84,6 +84,10 @@ func (d *Declarative) LookupRequest(req Request) Lookup {
 		lookup = d.lookupSQL(spec, req)
 	case KindMCP:
 		lookup = d.lookupMCP(spec, req)
+	case KindMCPResource:
+		lookup = d.lookupMCPResource(spec, req)
+	case KindMCPPrompt:
+		lookup = d.lookupMCPPrompt(spec, req)
 	default:
 		lookup = unknownLookup(req.Fact, "unconfigured")
 	}
@@ -151,6 +155,63 @@ func (d *Declarative) lookupMCP(spec Spec, req Request) Lookup {
 	if err != nil {
 		return failedLookup(spec.Name, provenance)
 	}
+	if raw == nil {
+		return absentLookup(spec.Name, provenance)
+	}
+	value := raw
+	if spec.JSONPath != "" {
+		extracted, ok := ExtractJSONPath(raw, spec.JSONPath)
+		if !ok {
+			if text, ok := raw.(string); ok {
+				extracted, ok = extractFromJSONText(text, spec.JSONPath)
+			}
+			if !ok {
+				return failedLookup(spec.Name, provenance)
+			}
+		}
+		value = extracted
+	}
+	if value == nil {
+		return absentLookup(spec.Name, provenance)
+	}
+	if !matchesSchema(value, spec.Schema) {
+		return failedLookup(spec.Name, provenance)
+	}
+	return presentLookup(spec.Name, provenance, value)
+}
+
+func (d *Declarative) lookupMCPResource(spec Spec, req Request) Lookup {
+	provenance := "evidence_source:" + spec.Name
+	reader, ok := d.MCP.(MCPResourceReader)
+	if !ok || reader == nil {
+		return unknownLookup(spec.Name, provenance)
+	}
+	uri := Render(spec.URI, req)
+	raw, err := reader.ReadResource(spec.Server, uri)
+	if err != nil {
+		return failedLookup(spec.Name, provenance)
+	}
+	return mcpSnapshotLookup(spec, provenance, raw)
+}
+
+func (d *Declarative) lookupMCPPrompt(spec Spec, req Request) Lookup {
+	provenance := "evidence_source:" + spec.Name
+	reader, ok := d.MCP.(MCPPromptReader)
+	if !ok || reader == nil {
+		return unknownLookup(spec.Name, provenance)
+	}
+	args := RenderMap(spec.Arguments, req)
+	if args == nil {
+		args = map[string]any{}
+	}
+	raw, err := reader.GetPrompt(spec.Server, spec.Prompt, args)
+	if err != nil {
+		return failedLookup(spec.Name, provenance)
+	}
+	return mcpSnapshotLookup(spec, provenance, raw)
+}
+
+func mcpSnapshotLookup(spec Spec, provenance string, raw any) Lookup {
 	if raw == nil {
 		return absentLookup(spec.Name, provenance)
 	}

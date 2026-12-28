@@ -21,6 +21,10 @@ type (
 	Declarative = intern.Declarative
 	// MCPCaller invokes a read-only MCP tool.
 	MCPCaller = intern.MCPCaller
+	// MCPResourceReader reads a governed MCP resource snapshot.
+	MCPResourceReader = intern.MCPResourceReader
+	// MCPPromptReader fetches a governed MCP prompt snapshot.
+	MCPPromptReader = intern.MCPPromptReader
 )
 
 // NewMemory returns an in-memory source.

@@ -29,24 +29,37 @@ type rpcResult struct {
 	err   error
 }
 
+const maxStdioRestarts = 5
+
 type Client struct {
-	Transport string
-	Command   []string
-	URL       string
-	HTTP      *http.Client
-	Timeout   time.Duration
-	Dir       string
-	Egress    egress.Policy
-	cmd       *exec.Cmd
-	stdin     io.WriteCloser
-	stdout    *bufio.Reader
-	stderr    *ringBuffer
-	writeMu   sync.Mutex
-	mu        sync.Mutex
-	next      int
-	closed    bool
-	sessionID string
-	pending   map[int64]chan rpcResult
+	Transport      string
+	Command        []string
+	URL            string
+	HTTP           *http.Client
+	Timeout        time.Duration
+	Dir            string
+	Egress         egress.Policy
+	Headers        map[string]string
+	HeadersEnv     map[string]string
+	Token          string
+	TokenEnv       string
+	OAuth          *OAuthConfig
+	OnToolsChanged func()
+	cmd            *exec.Cmd
+	stdin          io.WriteCloser
+	stdout         *bufio.Reader
+	stderr         *ringBuffer
+	writeMu        sync.Mutex
+	mu             sync.Mutex
+	next           int
+	closed         bool
+	sessionID      string
+	pending        map[int64]chan rpcResult
+	crashed        bool
+	restarts       int
+	toolsDirty     bool
+	oauth          *oauthState
+	listenCancel   context.CancelFunc
 }
 
 type Tool struct {
@@ -97,39 +110,19 @@ func (c *Client) Connect(ctx context.Context) error {
 		c.HTTP = c.Egress.Client(timeout)
 	}
 	if c.Transport == "stdio" {
-		if len(c.Command) == 0 {
-			return fmt.Errorf("stdio MCP server needs a command")
-		}
-		c.cmd = exec.Command(c.Command[0], c.Command[1:]...)
-		if c.Dir != "" {
-			c.cmd.Dir = c.Dir
-		}
-		stdin, err := c.cmd.StdinPipe()
-		if err != nil {
+		if err := c.startStdio(); err != nil {
 			return err
 		}
-		stdout, err := c.cmd.StdoutPipe()
-		if err != nil {
-			return err
-		}
-		stderr, err := c.cmd.StderrPipe()
-		if err != nil {
-			return err
-		}
-		c.stdin = stdin
-		c.stdout = bufio.NewReader(stdout)
-		c.stderr = newRingBuffer(stderrRingSize)
-		c.pending = map[int64]chan rpcResult{}
-		if err := c.cmd.Start(); err != nil {
-			return err
-		}
-		go c.drainStderr(stderr)
-		go c.readStdout()
 	}
 	_, err := c.Call(ctx, "initialize", map[string]any{
 		"protocolVersion": "2024-11-05",
-		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "agent-factory", "version": "0.5.0"},
+		"capabilities": map[string]any{
+			"roots":     map[string]any{"listChanged": false},
+			"tools":     map[string]any{"listChanged": true},
+			"resources": map[string]any{"listChanged": true},
+			"prompts":   map[string]any{"listChanged": true},
+		},
+		"clientInfo": map[string]any{"name": "agent-factory", "version": "1.0.0"},
 	})
 	if err != nil {
 		_ = c.Close()
@@ -139,11 +132,56 @@ func (c *Client) Connect(ctx context.Context) error {
 		_ = c.Close()
 		return err
 	}
+	if c.Transport == "http" || c.Transport == "streamable-http" {
+		c.startHTTPNotifyListen()
+	}
+	return nil
+}
+
+func (c *Client) startStdio() error {
+	if len(c.Command) == 0 {
+		return fmt.Errorf("stdio MCP server needs a command")
+	}
+	c.cmd = exec.Command(c.Command[0], c.Command[1:]...)
+	if c.Dir != "" {
+		c.cmd.Dir = c.Dir
+	}
+	stdin, err := c.cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := c.cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	stderr, err := c.cmd.StderrPipe()
+	if err != nil {
+		return err
+	}
+	c.stdin = stdin
+	c.stdout = bufio.NewReader(stdout)
+	c.stderr = newRingBuffer(stderrRingSize)
+	if c.pending == nil {
+		c.pending = map[int64]chan rpcResult{}
+	}
+	if err := c.cmd.Start(); err != nil {
+		return err
+	}
+	c.crashed = false
+	go c.drainStderr(stderr)
+	go c.readStdout()
 	return nil
 }
 
 func (c *Client) Close() error {
 	c.deleteHTTPSession()
+	c.mu.Lock()
+	cancel := c.listenCancel
+	c.listenCancel = nil
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.closeLocked()
@@ -173,6 +211,7 @@ func (c *Client) deleteHTTPSession() {
 		return
 	}
 	req.Header.Set("Mcp-Session-Id", sessionID)
+	_ = c.applyHTTPAuth(ctx, req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return
@@ -246,7 +285,98 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]any)
 	return c.Call(ctx, "tools/call", map[string]any{"name": name, "arguments": args})
 }
 
+func (c *Client) startHTTPNotifyListen() {
+	c.mu.Lock()
+	if c.listenCancel != nil || c.URL == "" {
+		c.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.listenCancel = cancel
+	c.mu.Unlock()
+	go c.listenHTTPNotifications(ctx)
+}
+
+func (c *Client) listenHTTPNotifications(ctx context.Context) {
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		c.mu.Lock()
+		closed := c.closed
+		url := c.URL
+		sessionID := c.sessionID
+		client := c.HTTP
+		c.mu.Unlock()
+		if closed || url == "" {
+			return
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return
+		}
+		req.Header.Set("Accept", "text/event-stream")
+		if sessionID != "" {
+			req.Header.Set("Mcp-Session-Id", sessionID)
+		}
+		if err := c.applyHTTPAuth(ctx, req); err != nil {
+			return
+		}
+		if client == nil {
+			client = c.Egress.Client(c.callTimeout())
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+				continue
+			}
+		}
+		if resp.StatusCode >= 400 || !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxHTTPBody))
+			_ = resp.Body.Close()
+			return
+		}
+		c.readNotifySSE(resp.Body)
+		_ = resp.Body.Close()
+	}
+}
+
+func (c *Client) readNotifySSE(r io.Reader) {
+	reader := bufio.NewReader(io.LimitReader(r, maxHTTPBody))
+	var data strings.Builder
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			trimmed := strings.TrimRight(line, "\r\n")
+			if trimmed == "" {
+				if data.Len() > 0 {
+					_, _, _ = c.parseSSEData(data.String(), nil)
+					data.Reset()
+				}
+			} else if strings.HasPrefix(trimmed, "data:") {
+				payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+				if data.Len() > 0 {
+					data.WriteByte('\n')
+				}
+				data.WriteString(payload)
+			}
+		}
+		if err != nil {
+			if data.Len() > 0 {
+				_, _, _ = c.parseSSEData(data.String(), nil)
+			}
+			return
+		}
+	}
+}
+
 func (c *Client) Notify(ctx context.Context, method string, params map[string]any) error {
+	if err := c.ensureAlive(ctx); err != nil {
+		return err
+	}
 	req := map[string]any{"jsonrpc": "2.0", "method": method}
 	if params != nil {
 		req["params"] = params
@@ -276,6 +406,9 @@ func (c *Client) Call(ctx context.Context, method string, params map[string]any)
 		ctx, cancel = context.WithTimeout(ctx, c.callTimeout())
 		defer cancel()
 	}
+	if err := c.ensureAlive(ctx); err != nil {
+		return nil, err
+	}
 	c.mu.Lock()
 	c.next++
 	id := c.next
@@ -285,9 +418,99 @@ func (c *Client) Call(ctx context.Context, method string, params map[string]any)
 	span.Set("mcp.method", method)
 	defer span.End()
 	if c.Transport == "http" || c.Transport == "streamable-http" {
-		return c.callHTTP(ctx, req)
+		value, err := c.callHTTP(ctx, req)
+		if err != nil && c.OAuth != nil && strings.Contains(err.Error(), "mcp http status 401") {
+			if _, refreshErr := c.oauthAccessToken(ctx, true); refreshErr == nil {
+				return c.callHTTP(ctx, req)
+			}
+		}
+		return value, err
 	}
-	return c.callStdio(ctx, req)
+	value, err := c.callStdio(ctx, req)
+	if err != nil && c.crashedStdio() {
+		if restartErr := c.restartStdio(ctx); restartErr != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		c.next++
+		id = c.next
+		c.mu.Unlock()
+		req["id"] = id
+		return c.callStdio(ctx, req)
+	}
+	return value, err
+}
+
+func (c *Client) crashedStdio() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Transport == "stdio" && c.crashed && !c.closed
+}
+
+func (c *Client) ensureAlive(ctx context.Context) error {
+	c.mu.Lock()
+	closed := c.closed
+	crashed := c.crashed
+	transport := c.Transport
+	c.mu.Unlock()
+	if closed {
+		return fmt.Errorf("mcp client is closed")
+	}
+	if transport == "stdio" && crashed {
+		return c.restartStdio(ctx)
+	}
+	return nil
+}
+
+func (c *Client) restartStdio(ctx context.Context) error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return fmt.Errorf("mcp client is closed")
+	}
+	if c.restarts >= maxStdioRestarts {
+		c.mu.Unlock()
+		return fmt.Errorf("mcp stdio server crashed too many times")
+	}
+	c.restarts++
+	if c.stdin != nil {
+		_ = c.stdin.Close()
+		c.stdin = nil
+	}
+	if c.cmd != nil && c.cmd.Process != nil {
+		_ = c.cmd.Process.Kill()
+		_ = c.cmd.Wait()
+		c.cmd = nil
+	}
+	c.stdout = nil
+	c.failPendingLocked(fmt.Errorf("mcp stdio server crashed"))
+	c.crashed = false
+	c.mu.Unlock()
+	if err := c.startStdio(); err != nil {
+		c.mu.Lock()
+		c.crashed = true
+		c.mu.Unlock()
+		return err
+	}
+	_, err := c.callStdio(ctx, map[string]any{
+		"jsonrpc": "2.0", "id": c.nextID(), "method": "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2024-11-05",
+			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": true}},
+			"clientInfo":      map[string]any{"name": "agent-factory", "version": "1.0.0"},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	return c.Notify(ctx, "notifications/initialized", map[string]any{})
+}
+
+func (c *Client) nextID() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.next++
+	return c.next
 }
 
 func (c *Client) callTimeout() time.Duration {
@@ -348,6 +571,9 @@ func (c *Client) readStdout() {
 		line, err := stdout.ReadBytes('\n')
 		if err != nil && len(bytes.TrimSpace(line)) == 0 {
 			c.mu.Lock()
+			if !c.closed {
+				c.crashed = true
+			}
 			c.failPendingLocked(c.stdioReadError(err))
 			c.mu.Unlock()
 			return
@@ -376,6 +602,10 @@ func (c *Client) readStdout() {
 		method, _ := envelope["method"].(string)
 		if method == "ping" {
 			_ = c.replyPing(envelope["id"])
+			continue
+		}
+		if method == "notifications/tools/list_changed" {
+			c.markToolsChanged()
 			continue
 		}
 		if strings.HasPrefix(method, "notifications/") {
@@ -474,6 +704,9 @@ func (c *Client) callHTTP(ctx context.Context, req map[string]any) (any, error) 
 	if sessionID != "" {
 		httpReq.Header.Set("Mcp-Session-Id", sessionID)
 	}
+	if err := c.applyHTTPAuth(ctx, httpReq); err != nil {
+		return nil, err
+	}
 	client := c.HTTP
 	if client == nil {
 		client = c.Egress.Client(c.callTimeout())
@@ -501,7 +734,7 @@ func (c *Client) callHTTP(ctx context.Context, req map[string]any) (any, error) 
 		return nil, nil
 	}
 	if strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
-		return readSSE(resp.Body, req["id"])
+		return c.readSSE(resp.Body, req["id"])
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody))
 	if err != nil {
@@ -521,7 +754,7 @@ func parseRPCEnvelope(raw []byte) (any, error) {
 	return envelope["result"], nil
 }
 
-func readSSE(r io.Reader, wantID any) (any, error) {
+func (c *Client) readSSE(r io.Reader, wantID any) (any, error) {
 	reader := bufio.NewReader(io.LimitReader(r, maxHTTPBody))
 	var data strings.Builder
 	for {
@@ -530,7 +763,7 @@ func readSSE(r io.Reader, wantID any) (any, error) {
 			trimmed := strings.TrimRight(line, "\r\n")
 			if trimmed == "" {
 				if data.Len() > 0 {
-					value, matched, parseErr := parseSSEData(data.String(), wantID)
+					value, matched, parseErr := c.parseSSEData(data.String(), wantID)
 					data.Reset()
 					if parseErr != nil {
 						return nil, parseErr
@@ -549,7 +782,7 @@ func readSSE(r io.Reader, wantID any) (any, error) {
 		}
 		if err != nil {
 			if data.Len() > 0 {
-				value, matched, parseErr := parseSSEData(data.String(), wantID)
+				value, matched, parseErr := c.parseSSEData(data.String(), wantID)
 				if parseErr != nil {
 					return nil, parseErr
 				}
@@ -565,7 +798,7 @@ func readSSE(r io.Reader, wantID any) (any, error) {
 	}
 }
 
-func parseSSEData(raw string, wantID any) (any, bool, error) {
+func (c *Client) parseSSEData(raw string, wantID any) (any, bool, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, false, nil
@@ -575,6 +808,9 @@ func parseSSEData(raw string, wantID any) (any, bool, error) {
 		return nil, false, err
 	}
 	if envelope["id"] == nil && envelope["method"] != nil {
+		if method, _ := envelope["method"].(string); method == "notifications/tools/list_changed" {
+			c.markToolsChanged()
+		}
 		return nil, false, nil
 	}
 	if wantID != nil && envelope["id"] != nil && !rpcIDsEqual(envelope["id"], wantID) {

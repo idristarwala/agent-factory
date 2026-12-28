@@ -6,11 +6,13 @@ import (
 )
 
 const (
-	KindHTTP    = "http"
-	KindREST    = "rest"
-	KindGraphQL = "graphql"
-	KindSQL     = "sql"
-	KindMCP     = "mcp"
+	KindHTTP        = "http"
+	KindREST        = "rest"
+	KindGraphQL     = "graphql"
+	KindSQL         = "sql"
+	KindMCP         = "mcp"
+	KindMCPResource = "mcp_resource"
+	KindMCPPrompt   = "mcp_prompt"
 )
 
 // Spec is one declarative evidence source from domain.yaml.
@@ -29,6 +31,8 @@ type Spec struct {
 	Args           []string
 	Server         string
 	Tool           string
+	URI            string
+	Prompt         string
 	Arguments      map[string]any
 	Skip           bool
 	Schema         map[string]any
@@ -48,6 +52,8 @@ func ParseSpec(raw map[string]any) (Spec, error) {
 		DSNEnv:         strings.TrimSpace(firstString(raw["dsn_env"], raw["dsnEnv"])),
 		Server:         strings.TrimSpace(firstString(raw["server"], raw["mcp"])),
 		Tool:           strings.TrimSpace(fmt.Sprint(zero(raw["tool"]))),
+		URI:            strings.TrimSpace(firstString(raw["uri"], raw["resource"])),
+		Prompt:         strings.TrimSpace(firstString(raw["prompt"], raw["prompt_name"])),
 		Headers:        stringMap(raw["headers"]),
 		Variables:      anyMap(raw["variables"]),
 		Arguments:      anyMap(raw["arguments"]),
@@ -99,6 +105,14 @@ func ParseSpec(raw map[string]any) (Spec, error) {
 	case KindMCP:
 		if spec.Server == "" || spec.Tool == "" {
 			return Spec{}, fmt.Errorf("source %s: mcp server and tool are required", spec.Name)
+		}
+	case KindMCPResource:
+		if spec.Server == "" || spec.URI == "" {
+			return Spec{}, fmt.Errorf("source %s: mcp_resource server and uri are required", spec.Name)
+		}
+	case KindMCPPrompt:
+		if spec.Server == "" || spec.Prompt == "" {
+			return Spec{}, fmt.Errorf("source %s: mcp_prompt server and prompt are required", spec.Name)
 		}
 	default:
 		return Spec{}, fmt.Errorf("source %s: unknown kind %q", spec.Name, spec.Kind)
