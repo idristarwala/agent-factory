@@ -167,22 +167,24 @@ type Domain struct {
 }
 
 type Case struct {
-	ID                 string        `json:"id"`
-	DomainID           string        `json:"domain_id"`
-	Kind               string        `json:"kind"`
-	Members            []string      `json:"members"`
-	Condition          CaseCondition `json:"condition"`
-	EvidenceVersion    string        `json:"evidence_version,omitempty"`
-	SnapshotID         string        `json:"snapshot_id,omitempty"`
-	ProposalID         string        `json:"proposal_id,omitempty"`
-	DecisionID         string        `json:"decision_id,omitempty"`
-	Attempts           int           `json:"attempts"`
-	FailureReason      string        `json:"failure_reason,omitempty"`
-	ConfigurationID    string        `json:"configuration_id,omitempty"`
-	CreatedAt          string        `json:"created_at"`
-	UpdatedAt          string        `json:"updated_at"`
-	ReviewRoute        string        `json:"review_route,omitempty"`
-	HistoryDecisionIDs []string      `json:"history_decision_ids,omitempty"`
+	ID                 string         `json:"id"`
+	DomainID           string         `json:"domain_id"`
+	Kind               string         `json:"kind"`
+	Members            []string       `json:"members"`
+	Condition          CaseCondition  `json:"condition"`
+	EvidenceVersion    string         `json:"evidence_version,omitempty"`
+	SnapshotID         string         `json:"snapshot_id,omitempty"`
+	ProposalID         string         `json:"proposal_id,omitempty"`
+	DecisionID         string         `json:"decision_id,omitempty"`
+	Attempts           int            `json:"attempts"`
+	FailureReason      string         `json:"failure_reason,omitempty"`
+	ConfigurationID    string         `json:"configuration_id,omitempty"`
+	CreatedAt          string         `json:"created_at"`
+	UpdatedAt          string         `json:"updated_at"`
+	ReviewRoute        string         `json:"review_route,omitempty"`
+	HistoryDecisionIDs []string       `json:"history_decision_ids,omitempty"`
+	Input              map[string]any `json:"input,omitempty"`
+	Metadata           map[string]any `json:"metadata,omitempty"`
 }
 
 type Evidence struct {

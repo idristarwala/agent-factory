@@ -378,14 +378,14 @@ func gate(dbDir string, start int, kind, statement string) (string, error) {
 		_, _ = f.HoldLesson(lesson.ID, "scope too wide")
 		return "held", nil
 	}
-	if evidence["verdict"] == "supports" && asFloat(evidence["harm"]) <= 0.08 {
+	if (evidence["verdict"] == "supports" || evidence["verdict"] == "passed") && asFloat(evidence["harm"]) <= 0.08 {
 		_, _ = f.PreviewActivation(lesson.ID, map[string]any{}, map[string][]any{}, baseline, candidate, baseline, baseline)
 		if _, err := f.ActivateLesson(lesson.ID, owner.ID, nil); err != nil {
 			return "held", nil
 		}
 		return "active", nil
 	}
-	if evidence["verdict"] == "against" {
+	if evidence["verdict"] == "against" || evidence["verdict"] == "failed" {
 		_, _ = f.HoldLesson(lesson.ID, "harmful")
 		return "held_harm_shown", nil
 	}

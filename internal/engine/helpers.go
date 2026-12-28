@@ -49,7 +49,7 @@ func (f *Factory) candidateLessons(cfg model.Configuration, caseID string) []mod
 func (f *Factory) applicableLessons(cfg model.Configuration, caseID string, facts []model.Evidence) []model.Lesson {
 	var out []model.Lesson
 	for _, lesson := range f.candidateLessons(cfg, caseID) {
-		if learningScope(lesson, facts, caseID) == "applies" {
+		if f.lessonApplies(lesson, caseID, facts) {
 			out = append(out, lesson)
 		}
 	}
@@ -93,17 +93,16 @@ func (f *Factory) applyLessons(caseID string, cfg model.Configuration, facts []m
 	live := f.liveWorker()
 	abstain := fmt.Sprint(answer) == "cannot_answer" && incompleteEvidence(facts)
 	for _, lesson := range f.candidateLessons(cfg, caseID) {
-		if learningScope(lesson, facts, caseID) != "applies" {
+		if !f.lessonApplies(lesson, caseID, facts) {
 			continue
 		}
+		applied = append(applied, lesson.ID)
 		if effect, ok := lesson.Effect["answer"]; ok && effect != nil {
 			if live {
 				// Live LLM workers keep their own answer. Lessons are prompt guidance only.
-				applied = append(applied, lesson.ID)
 				continue
 			}
 			current = effect
-			applied = append(applied, lesson.ID)
 		}
 	}
 	if live && abstain {
@@ -119,68 +118,6 @@ func incompleteEvidence(facts []model.Evidence) bool {
 		}
 	}
 	return false
-}
-
-func learningScope(lesson model.Lesson, facts []model.Evidence, caseID string) string {
-	return scopeApplies(lesson.Scope, facts, caseID)
-}
-
-func scopeApplies(scope map[string]any, facts []model.Evidence, caseID string) string {
-	if scope == nil {
-		return "does_not_apply"
-	}
-	kind, _ := scope["kind"].(string)
-	targetCase, _ := scope["case_id"].(string)
-	if targetCase == "" && scope["case_id"] != nil {
-		targetCase = fmt.Sprint(scope["case_id"])
-	}
-	field, _ := scope["field"].(string)
-
-	if kind == "case" || (kind == "" && targetCase != "") {
-		if targetCase == "" || caseID == "" || targetCase != caseID {
-			return "does_not_apply"
-		}
-		if field == "" {
-			return "applies"
-		}
-		return fieldScopeApplies(scope, facts)
-	}
-	if kind == "all" || kind == "domain" {
-		return "applies"
-	}
-	if kind == "field" || field != "" {
-		if field == "" {
-			return "does_not_apply"
-		}
-		return fieldScopeApplies(scope, facts)
-	}
-	// Empty field / unknown / unspecified scope is never a wildcard match.
-	return "does_not_apply"
-}
-
-func fieldScopeApplies(scope map[string]any, facts []model.Evidence) string {
-	field, _ := scope["field"].(string)
-	if field == "" {
-		return "does_not_apply"
-	}
-	var match *model.Evidence
-	for i := range facts {
-		if facts[i].Name == field {
-			match = &facts[i]
-			break
-		}
-	}
-	if match == nil || match.Status != model.EvidencePresent {
-		return "cannot_tell"
-	}
-	expected, has := scope["equals"]
-	if !has || expected == nil {
-		return "applies"
-	}
-	if fmt.Sprint(match.Value) == fmt.Sprint(expected) {
-		return "applies"
-	}
-	return "does_not_apply"
 }
 
 func contains(list []string, item string) bool {

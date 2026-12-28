@@ -2,7 +2,9 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -228,6 +230,271 @@ func TestAdmitCasesInlineEvidenceAndActivationConflict(t *testing.T) {
 	if metrics["token_usage"] == nil {
 		t.Fatalf("metrics missing token_usage: %#v", metrics)
 	}
+}
+
+func TestHTTPNestedScopeAndHonestLessonIDs(t *testing.T) {
+	f, err := engine.Open(filepath.Join(t.TempDir(), "api-nested.db"), providers.NewOffline(), clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	srv := httptest.NewServer(api.New(f, nil).Handler())
+	t.Cleanup(srv.Close)
+
+	dir := writeDomain(t)
+	loaded := post(t, srv.URL+"/api/domains/load", map[string]any{
+		"path": dir,
+		"people": []map[string]any{
+			{"id": "owner-1", "name": "Owner", "authorities": []string{"owner", "expert"}},
+		},
+	})
+	domainID := loaded["domain"].(map[string]any)["id"].(string)
+	configID := loaded["domain"].(map[string]any)["current_configuration_id"].(string)
+
+	matched, err := f.CaptureLesson(domainID, "Empty brands stay unanswered", "owner", "", map[string]any{"kind": "condition", "field": "brands", "when": "empty"}, model.LessonJudgment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched.State = model.LessonActive
+	_ = f.Store.Put("lesson", matched.ID, matched)
+	skipped, err := f.CaptureLesson(domainID, "Only unmatched titles", "owner", "", map[string]any{"kind": "field_equals", "field": "title", "equals": "never"}, model.LessonJudgment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skipped.State = model.LessonActive
+	_ = f.Store.Put("lesson", skipped.ID, skipped)
+	cfg, _ := f.Store.Get("configuration", configID)
+	cfg["active_lesson_ids"] = []any{matched.ID, skipped.ID}
+	_ = f.Store.Put("configuration", configID, cfg)
+
+	admitted := post(t, srv.URL+"/api/cases", map[string]any{
+		"domain_id": domainID, "item_id": "cluster-nested", "auto_advance": false,
+		"input": map[string]any{"sku": "A1"},
+		"evidence": []map[string]any{
+			{"name": "barcode", "status": "present", "value": "123", "source": "scanner", "sensitivity": "internal"},
+			{"name": "product_record", "status": "present", "value": map[string]any{"brands": "", "title": "oat milk"}, "source": "feed", "sensitivity": "internal"},
+		},
+	})
+	proposed := post(t, srv.URL+"/api/propose", map[string]any{"case_id": admitted["id"]})
+	ids, _ := proposed["lesson_ids"].([]any)
+	if len(ids) != 1 || fmt.Sprint(ids[0]) != matched.ID {
+		t.Fatalf("honest lesson_ids=%#v want [%s]", proposed["lesson_ids"], matched.ID)
+	}
+
+	other := post(t, srv.URL+"/api/cases", map[string]any{
+		"domain_id": domainID, "item_id": "cluster-full", "auto_advance": false,
+		"evidence": []map[string]any{
+			{"name": "barcode", "status": "present", "value": "123", "source": "scanner", "sensitivity": "internal"},
+			{"name": "product_record", "status": "present", "value": map[string]any{"brands": "Acme", "title": "oat milk"}, "source": "feed", "sensitivity": "internal"},
+		},
+	})
+	none := post(t, srv.URL+"/api/propose", map[string]any{"case_id": other["id"]})
+	empty, _ := none["lesson_ids"].([]any)
+	if none["lesson_ids"] == nil || len(empty) != 0 {
+		t.Fatalf("expected empty lesson_ids, got %#v", none["lesson_ids"])
+	}
+}
+
+func TestHTTPNonRegressionActivationAndBlocks(t *testing.T) {
+	f, err := engine.Open(filepath.Join(t.TempDir(), "api-v040.db"), providers.NewOffline(), clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	judge := &assessJudge{verdict: "supports"}
+	f.Roles.Judge = judge
+	srv := httptest.NewServer(api.New(f, nil).Handler())
+	t.Cleanup(srv.Close)
+
+	dir := writeDomain(t)
+	loaded := post(t, srv.URL+"/api/domains/load", map[string]any{
+		"path": dir,
+		"people": []map[string]any{
+			{"id": "owner-1", "name": "Owner", "authorities": []string{"owner", "expert"}},
+		},
+	})
+	domainID := loaded["domain"].(map[string]any)["id"].(string)
+	configID := loaded["domain"].(map[string]any)["current_configuration_id"]
+
+	origin := settleHTTPCase(t, srv.URL, domainID, "cluster-origin")
+	held := []string{
+		settleHTTPCase(t, srv.URL, domainID, "cluster-h1"),
+		settleHTTPCase(t, srv.URL, domainID, "cluster-h2"),
+		settleHTTPCase(t, srv.URL, domainID, "cluster-h3"),
+	}
+
+	lesson, err := f.CaptureLesson(domainID, "Keep normalized clusters normalized", "owner", "", map[string]any{"kind": "all"}, model.LessonJudgment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lesson.Effect = map[string]any{"answer": "normalize"}
+	lesson.OriginCaseID = origin
+	_ = f.Store.Put("lesson", lesson.ID, lesson)
+	_ = post(t, srv.URL+"/api/lessons/prepare-activation", map[string]any{
+		"lesson_id": lesson.ID, "actor_id": "owner-1", "kind": "judgment",
+	})
+	assessed := post(t, srv.URL+"/api/lessons/assess", map[string]any{
+		"lesson_id": lesson.ID, "held_out": true,
+	})
+	if assessed["verdict"] != "passed_no_regressions" {
+		t.Fatalf("non-regression assess=%#v held=%v", assessed, held)
+	}
+	_ = post(t, srv.URL+"/api/lessons/preview-activation", map[string]any{
+		"lesson_id": lesson.ID, "settled": map[string]any{}, "candidate_runs": map[string]any{},
+		"baseline":  map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
+		"candidate": map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
+	})
+	activated := post(t, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": lesson.ID, "actor_id": "owner-1"})
+	if activated["id"] == nil {
+		t.Fatalf("clean activation=%#v", activated)
+	}
+	if _, err := f.PauseLesson(lesson.ID, "owner-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	regress, _ := f.CaptureLesson(domainID, "Flip normalized clusters", "owner", "", map[string]any{"kind": "all"}, model.LessonJudgment)
+	regress.Effect = map[string]any{"answer": "split"}
+	regress.OriginCaseID = origin
+	_ = f.Store.Put("lesson", regress.ID, regress)
+	_ = post(t, srv.URL+"/api/lessons/prepare-activation", map[string]any{
+		"lesson_id": regress.ID, "actor_id": "owner-1", "kind": "judgment",
+	})
+	failed := post(t, srv.URL+"/api/lessons/assess", map[string]any{"lesson_id": regress.ID, "held_out": true})
+	if failed["verdict"] != "failed" {
+		t.Fatalf("regression assess=%#v", failed)
+	}
+	_ = post(t, srv.URL+"/api/lessons/preview-activation", map[string]any{
+		"lesson_id": regress.ID, "settled": map[string]any{}, "candidate_runs": map[string]any{},
+		"baseline":  map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
+		"candidate": map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
+	})
+	code, body := postStatus(t, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": regress.ID, "actor_id": "owner-1"})
+	if code != 409 {
+		t.Fatalf("regression activate=%d %#v", code, body)
+	}
+	if _, err := f.WithdrawLesson(regress.ID, "owner-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	rejectLesson, _ := f.CaptureLesson(domainID, "Rejected guardrail", "owner", "", map[string]any{"kind": "all"}, model.LessonJudgment)
+	rejectLesson.Effect = map[string]any{"answer": "normalize"}
+	rejectLesson.OriginCaseID = origin
+	_ = f.Store.Put("lesson", rejectLesson.ID, rejectLesson)
+	_ = post(t, srv.URL+"/api/lessons/prepare-activation", map[string]any{
+		"lesson_id": rejectLesson.ID, "actor_id": "owner-1", "kind": "judgment",
+	})
+	judge.verdict = "reject"
+	rejected := post(t, srv.URL+"/api/lessons/assess", map[string]any{"lesson_id": rejectLesson.ID, "held_out": true})
+	if rejected["verdict"] == "passed_no_regressions" {
+		t.Fatalf("reject judge still passed: %#v", rejected)
+	}
+	_ = post(t, srv.URL+"/api/lessons/preview-activation", map[string]any{
+		"lesson_id": rejectLesson.ID, "settled": map[string]any{}, "candidate_runs": map[string]any{},
+		"baseline":  map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
+		"candidate": map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
+	})
+	code, body = postStatus(t, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": rejectLesson.ID, "actor_id": "owner-1"})
+	if code != 409 {
+		t.Fatalf("reject activate=%d %#v", code, body)
+	}
+
+	judge.verdict = "needs_revision"
+	revise, _ := f.CaptureLesson(domainID, "Needs revision guardrail", "owner", "", map[string]any{"kind": "all"}, model.LessonJudgment)
+	revise.Effect = map[string]any{"answer": "normalize"}
+	revise.OriginCaseID = origin
+	_ = f.Store.Put("lesson", revise.ID, revise)
+	_ = post(t, srv.URL+"/api/lessons/prepare-activation", map[string]any{
+		"lesson_id": revise.ID, "actor_id": "owner-1", "kind": "judgment",
+	})
+	_ = post(t, srv.URL+"/api/lessons/assess", map[string]any{"lesson_id": revise.ID, "held_out": true})
+	_ = post(t, srv.URL+"/api/lessons/preview-activation", map[string]any{
+		"lesson_id": revise.ID, "settled": map[string]any{}, "candidate_runs": map[string]any{},
+		"baseline":  map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
+		"candidate": map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
+	})
+	code, body = postStatus(t, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": revise.ID, "actor_id": "owner-1"})
+	if code != 409 {
+		t.Fatalf("needs_revision activate=%d %#v", code, body)
+	}
+
+	cold, _ := f.CaptureLesson(domainID, "Cold start lesson", "owner", "", map[string]any{"kind": "all"}, model.LessonJudgment)
+	cold.OriginCaseID = origin
+	cold.Evidence = map[string]any{"configuration_id": configID}
+	_ = f.Store.Put("lesson", cold.ID, cold)
+	_ = post(t, srv.URL+"/api/lessons/prepare-activation", map[string]any{
+		"lesson_id": cold.ID, "actor_id": "owner-1", "kind": "judgment",
+	})
+	judge.verdict = "supports"
+	coldAssess := post(t, srv.URL+"/api/lessons/assess", map[string]any{
+		"lesson_id": cold.ID, "held_out": true, "held_out_case_ids": []string{"case_missing"},
+	})
+	if coldAssess["verdict"] != "inconclusive" {
+		t.Fatalf("cold start=%#v", coldAssess)
+	}
+	_ = post(t, srv.URL+"/api/lessons/preview-activation", map[string]any{
+		"lesson_id": cold.ID, "settled": map[string]any{}, "candidate_runs": map[string]any{},
+		"baseline":  map[string]any{"other-1": []float64{1, 1, 1, 1, 1}},
+		"candidate": map[string]any{"other-1": []float64{1, 1, 1, 1, 1}},
+	})
+	code, body = postStatus(t, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": cold.ID, "actor_id": "owner-1"})
+	if code != 409 {
+		t.Fatalf("cold start activate=%d %#v", code, body)
+	}
+
+	proposed := post(t, srv.URL+"/api/cases", map[string]any{
+		"domain_id": domainID, "item_id": "cluster-proposed", "auto_advance": false,
+		"evidence": []map[string]any{
+			{"name": "barcode", "status": "present", "value": "123", "source": "scanner", "sensitivity": "internal"},
+			{"name": "title", "status": "present", "value": "oat milk", "source": "feed", "sensitivity": "internal"},
+		},
+	})
+	proposedID := proposed["id"].(string)
+	proposedProp := post(t, srv.URL+"/api/propose", map[string]any{"case_id": proposedID})
+	_ = postAny(t, srv.URL+"/api/check", map[string]any{"proposal_id": proposedProp["id"]})
+	explicitLesson, _ := f.CaptureLesson(domainID, "Explicit held-out guardrail", "owner", "", map[string]any{"kind": "all"}, model.LessonJudgment)
+	explicitLesson.Effect = map[string]any{"answer": "normalize"}
+	explicitLesson.OriginCaseID = origin
+	_ = f.Store.Put("lesson", explicitLesson.ID, explicitLesson)
+	_ = post(t, srv.URL+"/api/lessons/prepare-activation", map[string]any{
+		"lesson_id": explicitLesson.ID, "actor_id": "owner-1", "kind": "judgment",
+	})
+	explicit := post(t, srv.URL+"/api/lessons/assess", map[string]any{
+		"lesson_id": explicitLesson.ID, "held_out_case_ids": []string{proposedID}, "include_proposed": true,
+	})
+	if explicit["verdict"] != "passed_no_regressions" {
+		t.Fatalf("explicit proposed held-out=%#v", explicit)
+	}
+}
+
+func settleHTTPCase(t *testing.T, base, domainID, itemID string) string {
+	t.Helper()
+	admitted := post(t, base+"/api/cases", map[string]any{
+		"domain_id": domainID, "item_id": itemID, "auto_advance": false,
+		"evidence": []map[string]any{
+			{"name": "barcode", "status": "present", "value": "123", "source": "scanner", "sensitivity": "internal"},
+			{"name": "title", "status": "present", "value": "oat milk", "source": "feed", "sensitivity": "internal"},
+		},
+	})
+	caseID := admitted["id"].(string)
+	proposed := post(t, base+"/api/propose", map[string]any{"case_id": caseID})
+	_ = postAny(t, base+"/api/check", map[string]any{"proposal_id": proposed["id"]})
+	_ = post(t, base+"/api/decide", map[string]any{
+		"proposal_id": proposed["id"], "actor_id": "owner-1", "verdict": "accept", "comment": "ok",
+	})
+	return caseID
+}
+
+type assessJudge struct{ verdict string }
+
+func (j *assessJudge) Name() string { return "judge-live" }
+
+func (j *assessJudge) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+	if req.Purpose == "assess" {
+		parsed := map[string]any{"verdict": j.verdict, "notes": "scripted"}
+		return providers.Response{Text: fmt.Sprint(parsed), Parsed: parsed}, nil
+	}
+	parsed := map[string]any{"answer": "normalize", "reasons": []any{"scripted"}, "doubt": 0.1, "cited_evidence": []any{}}
+	return providers.Response{Text: fmt.Sprint(parsed), Parsed: parsed}, nil
 }
 
 func postStatus(t *testing.T, url string, body map[string]any) (int, map[string]any) {

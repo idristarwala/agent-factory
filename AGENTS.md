@@ -65,9 +65,9 @@ npm ci && npm run typecheck && npm run build
 ## HTTP surface agents should know
 
 - `POST /api/domains/load` loads a folder path or an inline domain definition.
-- `POST /api/admit` and `POST /api/cases` open a case. Both accept inline `evidence` or `observations` so the snapshot is stored before any worker can claim the case. `auto_advance: false` skips the background queue.
+- `POST /api/admit` and `POST /api/cases` open a case. Both accept inline `evidence` or `observations` so the snapshot is stored before any worker can claim the case. Optional `input` and `metadata` objects are stored on the case for scoped lesson matching. `auto_advance: false` skips the background queue.
 - `POST /api/observe` accepts registered source names or inline evidence. Status is `present`, `absent`, `unknown`, or `failed`.
-- Lesson lifecycle: `/api/lessons/confirm-understanding`, `/classify`, `/prepare-activation`, `/assess`, `/preview-activation`, `/activate`, `/pause`, `/withdraw`. Activation returns HTTP 409 when assessment is `inconclusive`/`failed` or the judge verdict is `reject`/`needs_revision`/`undetermined`, unless `force: true`.
+- Lesson lifecycle: `/api/lessons/confirm-understanding`, `/classify`, `/prepare-activation`, `/assess`, `/preview-activation`, `/activate`, `/pause`, `/withdraw`. `POST /api/lessons/assess` accepts optional `held_out_case_ids` and `include_proposed`. Held-out assessment that evaluates enough cases with 0 regressions returns `passed_no_regressions`. Activation returns HTTP 409 when assessment is `inconclusive`/`failed` or the judge verdict is `reject`/`needs_revision`/`undetermined`, unless `force: true`.
 - `POST /api/questions/{id}/answer` resolves an `asked` clarification and resumes lesson capture.
 - `POST /api/feedback` accepts `domain_id` when `case_id` is omitted.
 - Outside actions: `/api/preview`, `/api/authorize`, `/api/execute`, `/api/settle`.

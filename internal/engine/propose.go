@@ -102,7 +102,8 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 			return model.Proposal{}, f.refuse("Propose", "the answer cites evidence that does not exist")
 		}
 	}
-	answer, applied := f.applyLessons(c.ID, cfg, facts, answer)
+	answer, _ = f.applyLessons(c.ID, cfg, facts, answer)
+	applied := lessonIDs(applicable)
 	kind := model.AnswerGiven
 	reason := ""
 	if fmt.Sprint(answer) == "cannot_answer" || parsed["cannot_answer"] == true {
@@ -121,8 +122,8 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		Doubt: asFloat(parsed["doubt"]), LessonIDs: applied, CitedEvidence: cited,
 		Complete: true, CreatedAt: f.Clock.NowISO(), CannotAnswerReason: reason,
 	}
-	if len(prop.LessonIDs) == 0 {
-		prop.LessonIDs = append([]string{}, cfg.ActiveLessonIDs...)
+	if prop.LessonIDs == nil {
+		prop.LessonIDs = []string{}
 	}
 	snap.UsedByProposalID = prop.ID
 	_ = f.save("snapshot", snap.ID, snap)
@@ -135,6 +136,14 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	_ = f.Store.SettleBudget(reservation, nil)
 	f.event("propose", map[string]any{"proposal_id": prop.ID, "configuration_id": cfg.ID, "case_id": c.ID})
 	return prop, nil
+}
+
+func lessonIDs(lessons []model.Lesson) []string {
+	out := make([]string, 0, len(lessons))
+	for _, lesson := range lessons {
+		out = append(out, lesson.ID)
+	}
+	return out
 }
 
 func (f *Factory) complete(d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {

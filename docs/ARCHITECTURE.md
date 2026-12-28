@@ -272,7 +272,7 @@ sequenceDiagram
   Engine->>Store: gap with suspected missing piece
 ```
 
-`PrepareActivation` is a convenience: from `captured` it confirms the current statement and scope, then classifies. Judgment lessons need paired runs, at least five repeats, gain beyond chance, and harm within `h_max`. Policy lessons need changed settled decisions accepted by a person. Activation refuses without an activation preview, when harm exceeds `h_max`, when evidence belongs to an older configuration, or when the lesson conflicts with an active lesson.
+`PrepareActivation` is a convenience: from `captured` it confirms the current statement and scope, then classifies. Judgment lessons need paired runs, at least five repeats, gain beyond chance, and harm within `h_max`. Held-out assessment that evaluates enough cases outside the origin and finds 0 regressions returns `passed_no_regressions` when the judge does not reject the lesson. Policy lessons need changed settled decisions accepted by a person. Activation refuses without an activation preview, when harm exceeds `h_max`, when evidence belongs to an older configuration, or when the lesson conflicts with an active lesson. Field, `field_equals`, and `condition` scopes match top-level case input and metadata, observation keys, dotted JSON paths, and nested JSON keys.
 
 Conflict settlement order is higher authority, then more specific scope, then ask the people involved. Diagnose refuses a single failure. A gap names example cases and a suspected missing piece.
 
