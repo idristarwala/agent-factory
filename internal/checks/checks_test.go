@@ -98,6 +98,29 @@ func TestSingleChoiceAnswerAndInput(t *testing.T) {
 	}
 }
 
+func TestComposedChecksAndNamespaces(t *testing.T) {
+	spec, err := Parse(map[string]any{
+		"id": "sku_and_price",
+		"assert": map[string]any{
+			"all": []any{
+				map[string]any{"field": "input.sku", "op": "eq", "value": "A1"},
+				map[string]any{"field": "proposal.price", "op": "within", "value": 10, "tolerance": 0.2},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := Context{Input: map[string]any{"sku": "A1"}, Fields: map[string]any{"price": 10.1}}
+	if Evaluate(spec, ctx).Finding != "passed" {
+		t.Fatal("composed check should pass")
+	}
+	ctx.Fields["price"] = 12
+	if Evaluate(spec, ctx).Finding != "failed" {
+		t.Fatal("price outside tolerance should fail")
+	}
+}
+
 func TestRejectsUnsafeOrUnknownOps(t *testing.T) {
 	if _, err := Parse(map[string]any{"id": "bad", "assert": map[string]any{"field": "x", "op": "eval"}}); err == nil {
 		t.Fatal("unknown op should fail")

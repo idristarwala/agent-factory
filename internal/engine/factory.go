@@ -33,6 +33,8 @@ type Factory struct {
 	Clock              clock.Clock
 	RNG                *mathrand.Rand
 	Sources            map[string]source.Source
+	CustomSources      map[string]source.Source
+	Declaratives       map[string]*source.Declarative
 	Targets            map[string]target.Target
 	People             map[string]model.Person
 	Domains            map[string]LoadedDomain
@@ -157,6 +159,7 @@ type DefineInput struct {
 	Provenance                   *model.DomainProvenance
 	Capabilities                 []model.Capability
 	Harness                      model.HarnessConfig
+	TaintPolicy                  model.TaintPolicy
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -172,7 +175,8 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 	}
 	f := &Factory{
 		Store: st, Provider: provider, Roles: providers.BindRoles(provider), Clock: clk, RNG: mathrand.New(mathrand.NewSource(cryptoSeed())),
-		Sources: map[string]source.Source{}, Targets: map[string]target.Target{},
+		Sources: map[string]source.Source{}, CustomSources: map[string]source.Source{},
+		Declaratives: map[string]*source.Declarative{}, Targets: map[string]target.Target{},
 		People: map[string]model.Person{}, Domains: map[string]LoadedDomain{},
 		Checker: map[string]map[string]int{}, Families: map[string]string{},
 		FinalIDs: map[string]bool{}, AssessUse: map[string]int{},
@@ -234,6 +238,7 @@ func (f *Factory) Close() error {
 	f.persistGovernance()
 	f.closeMCP()
 	f.closeTargets()
+	f.closeDeclaratives()
 	return f.Store.Close()
 }
 
@@ -386,7 +391,11 @@ func (f *Factory) RegisterPerson(p model.Person) error {
 
 func (f *Factory) RegisterSource(domainID string, src source.Source) {
 	f.mu.Lock()
-	f.Sources[domainID] = src
+	if f.CustomSources == nil {
+		f.CustomSources = map[string]source.Source{}
+	}
+	f.CustomSources[domainID] = src
+	f.Sources[domainID] = source.Bind(src, f.Declaratives[domainID])
 	f.mu.Unlock()
 }
 func (f *Factory) RegisterTarget(name string, t target.Target) {
@@ -498,6 +507,9 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	}
 	if in.FromHTTP {
 		if err := refuseHTTPStdioMCP(in.MCP); err != nil {
+			return model.Domain{}, model.Configuration{}, f.refuse("Define", err.Error())
+		}
+		if err := refuseHTTPSources(in.Sources, in.MCP); err != nil {
 			return model.Domain{}, model.Configuration{}, f.refuse("Define", err.Error())
 		}
 	}
@@ -643,6 +655,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		Provenance:        in.Provenance,
 		Capabilities:      append([]model.Capability{}, in.Capabilities...),
 		Harness:           in.Harness,
+		TaintPolicy:       in.TaintPolicy,
 	}
 	if links, linkErr := normalizePipelineLinks(domainLinks(d)); linkErr != nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", linkErr.Error())
@@ -684,6 +697,9 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		return d, cfg, err
 	}
 	f.event("define", map[string]any{"domain_id": d.ID, "configuration_id": cfg.ID, "preserved_lessons": preserved})
+	if err := f.bindDeclarativeSources(&domains.Domain{ID: d.ID, Sources: in.Sources, MCP: in.MCP}, in.FromHTTP); err != nil {
+		return d, cfg, err
+	}
 	return d, cfg, nil
 }
 
@@ -1146,7 +1162,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		DecisionMemory: loaded.DecisionMemory, Memory: loaded.Memory, Triggers: loaded.Triggers,
 		DownstreamDomains: loaded.DownstreamDomains, PipelineLinks: loaded.PipelineLinks,
 		Extends: loaded.Extends, Provenance: provenanceFrom(loaded),
-		Capabilities: loaded.Capabilities, Harness: loaded.Harness,
+		Capabilities: loaded.Capabilities, Harness: loaded.Harness, TaintPolicy: loaded.TaintPolicy,
 	})
 	if err != nil {
 		return d, cfg, err
@@ -1165,6 +1181,9 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 	}
 	f.mu.Unlock()
 	if err := f.connectDomainMCP(d); err != nil {
+		return d, cfg, err
+	}
+	if err := f.bindDeclarativeSources(loaded, fromHTTP); err != nil {
 		return d, cfg, err
 	}
 	if !fromHTTP {
@@ -1208,6 +1227,9 @@ func (f *Factory) observe(caseID string, names []string, records []InlineEvidenc
 	src := f.sourceFor(c.DomainID)
 	if src == nil {
 		src = source.NewMemory()
+	}
+	lookupReq := func(name string) source.Lookup {
+		return sourceLookup(src, source.Request{CaseID: c.ID, Members: c.Members, Fact: name, Input: c.Input, Metadata: c.Metadata})
 	}
 	if len(names) == 0 {
 		for _, item := range d.Sources {
@@ -1266,7 +1288,7 @@ func (f *Factory) observe(caseID string, names []string, records []InlineEvidenc
 		}
 	} else {
 		for _, name := range names {
-			if err := saveFact(src.Lookup(c.ID, c.Members, name)); err != nil {
+			if err := saveFact(lookupReq(name)); err != nil {
 				return model.Snapshot{}, err
 			}
 		}
@@ -1281,7 +1303,7 @@ func (f *Factory) observe(caseID string, names []string, records []InlineEvidenc
 	if err := f.save("case", c.ID, c); err != nil {
 		return snap, err
 	}
-	f.event("observe", map[string]any{"case_id": c.ID, "snapshot_id": snap.ID})
+	f.event("observe", map[string]any{"case_id": c.ID, "snapshot_id": snap.ID, "provenance": evidenceProvenance(evidenceIDs, f)})
 	return snap, nil
 }
 

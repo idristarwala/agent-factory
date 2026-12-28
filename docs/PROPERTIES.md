@@ -7,7 +7,7 @@ make test
 go test -race ./internal/engine -count=1
 ```
 
-These properties still apply on the v0.11.0 tree, including domains that use `extends`, specialist teams, the case board, Wave B harness primitives, and v0.12.0 Wave C memory hygiene.
+These properties still apply on the v0.12.0 Wave A and Wave C tree, including declarative sources, composed scopes, provenance taint tracking, memory hygiene, domains that use `extends`, specialist teams, the case board, and Wave B harness primitives.
 
 | Test | Property | Paper |
 | --- | --- | --- |

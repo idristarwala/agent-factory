@@ -266,6 +266,21 @@ type Domain struct {
 	Provenance                   *DomainProvenance    `json:"provenance,omitempty"`
 	Capabilities                 []Capability         `json:"capabilities,omitempty"`
 	Harness                      HarnessConfig        `json:"harness,omitempty"`
+	TaintPolicy                  TaintPolicy          `json:"taint_policy,omitempty"`
+}
+
+// TaintPolicy decides how a run reacts after none-authority data enters context.
+type TaintPolicy struct {
+	BlockWriteTools bool `json:"block_write_tools,omitempty" yaml:"block_write_tools"`
+	RequireApproval bool `json:"require_approval,omitempty" yaml:"require_approval"`
+}
+
+func (p TaintPolicy) Validate() error {
+	return nil
+}
+
+func (p TaintPolicy) BlocksWrites() bool {
+	return true
 }
 
 // DomainProvenance records extends layers and prompt composition for operators.
@@ -506,6 +521,17 @@ type Case struct {
 	ParentProposalID   string            `json:"parent_proposal_id,omitempty"`
 	HopDepth           int               `json:"hop_depth,omitempty"`
 	Harness            *CaseHarnessState `json:"harness,omitempty"`
+	Tainted            bool              `json:"tainted,omitempty"`
+	TaintSources       []string          `json:"taint_sources,omitempty"`
+	ContextProvenance  []ContextPart     `json:"context_provenance,omitempty"`
+}
+
+// ContextPart is one prompt, message, or tool-result segment with provenance.
+type ContextPart struct {
+	Role      string `json:"role,omitempty"`
+	Source    string `json:"source"`
+	Authority string `json:"authority"`
+	Tainted   bool   `json:"tainted,omitempty"`
 }
 
 type ChatMessage struct {
@@ -514,6 +540,8 @@ type ChatMessage struct {
 	Name       string         `json:"name,omitempty"`
 	ToolCallID string         `json:"tool_call_id,omitempty"`
 	ToolCalls  []ChatToolCall `json:"tool_calls,omitempty"`
+	Source     string         `json:"source,omitempty"`
+	Authority  string         `json:"authority,omitempty"`
 }
 
 type ChatToolCall struct {

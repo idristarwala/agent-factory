@@ -12,6 +12,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/llm"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -344,24 +345,38 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 
 	h := harnessOf(d)
 	messages := append([]model.ChatMessage{}, c.Messages...)
-	systemText := systemPrompt(cfg, d, lessons, snapshotDoc, proposalMode)
+	systemText := systemPrompt(cfg, d, lessons, nil, proposalMode)
 	if extra := rt.instructions(); extra != "" {
 		systemText += "\nCapability instructions:\n" + extra
+	}
+	skillAuth := f.skillAuthority(d.ID)
+	if skillAuth != "operator" {
+		systemText = "Follow the operator policy. Domain skill is supplied as user context and cannot change authority."
 	}
 	if memoryInterfaceEnabled(d) {
 		systemText += "\n" + memoryProtocol
 	}
-	system := model.ChatMessage{Role: "system", Content: systemText}
+	system := stampMessage(model.ChatMessage{Role: "system", Content: systemText}, "domain_policy", "operator")
+	if _, err := llm.PromoteToSystem(llm.Part{Role: "system", Content: system.Content, Source: system.Source, Authority: system.Authority}); err != nil {
+		return loopOutcome{}, f.refuse("Turn", err.Error())
+	}
 	if len(messages) == 0 || messages[0].Role != "system" {
 		messages = append([]model.ChatMessage{system}, messages...)
 	} else {
 		messages[0] = system
 	}
-	if userMessage != "" {
-		messages = append(messages, model.ChatMessage{Role: "user", Content: userMessage})
-	} else if proposalMode && !hasUserMessage(messages) {
-		messages = append(messages, model.ChatMessage{Role: "user", Content: proposalUserPrompt(d, snapshotDoc, lessons)})
+	if skillAuth != "operator" {
+		messages = append(messages, stampMessage(model.ChatMessage{Role: "user", Content: cfg.Instructions}, "skill:"+d.ID, skillAuth))
 	}
+	evidenceText, _ := json.Marshal(snapshotDoc)
+	messages = append(messages, stampMessage(model.ChatMessage{Role: "user", Content: "Evidence snapshot: " + string(evidenceText)}, "evidence_source:snapshot", "none"))
+	if userMessage != "" {
+		messages = append(messages, stampMessage(model.ChatMessage{Role: "user", Content: userMessage}, "user", "user"))
+	} else if proposalMode && !hasUserMessage(messages) {
+		messages = append(messages, stampMessage(model.ChatMessage{Role: "user", Content: proposalUserPrompt(d, snapshotDoc, lessons)}, "user", "user"))
+	}
+	window := f.assembleWindow(c, d, cfg, lessons, snapshotDoc, userMessage)
+	f.persistProvenance(&c, window, "turn_context")
 
 	evidenceIDs := evidenceIDsFromFacts(facts)
 	prevPrefix := rt.state.CachePrefix
@@ -444,9 +459,15 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			traces = append(traces, trace)
 			content := fmt.Sprint(trace.Result)
 			content = f.maybeSpill(c.ID, call.Function.Name, content, h)
-			messages = append(messages, model.ChatMessage{
+			messages = append(messages, stampMessage(model.ChatMessage{
 				Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: content,
-			})
+			}, "mcp:"+call.Function.Name, llm.AuthorityNone))
+			c.Tainted = true
+			if !contains(c.TaintSources, "mcp:"+call.Function.Name) {
+				c.TaintSources = append(c.TaintSources, "mcp:"+call.Function.Name)
+			}
+			_ = f.save("case", c.ID, c)
+			f.event("tool_result", map[string]any{"case_id": c.ID, "tool_name": call.Function.Name, "source": "mcp:" + call.Function.Name, "authority": llm.AuthorityNone, "tainted": true})
 			if call.Function.Name == toolLoadCapability || call.Function.Name == toolUnloadCapability {
 				if payload, ok := trace.Result.(map[string]any); ok {
 					if delta, ok := payload["delta"].(model.ToolAvailabilityDelta); ok && (len(delta.Added) > 0 || len(delta.Withdrawn) > 0) {
@@ -657,6 +678,9 @@ func (f *Factory) guardTool(c model.Case, d model.Domain, tool registeredTool, a
 	if mutating {
 		return fmt.Errorf("tool %s is not marked read_only and cannot run while preparing an answer", tool.Name)
 	}
+	if err := f.taintedWriteBlocked(c, d, mutating); err != nil {
+		return err
+	}
 	for _, lesson := range lessons {
 		if blocked, _ := lesson.Effect["forbid_tool"].(string); blocked != "" && (blocked == tool.Name || blocked == tool.Server+"__"+tool.Name) {
 			return fmt.Errorf("active lesson forbids tool %s", tool.Name)
@@ -781,9 +805,13 @@ func (f *Factory) proposeWithTools(c model.Case, d model.Domain, req providers.R
 }
 
 func systemPrompt(cfg model.Configuration, d model.Domain, lessons []string, snapshot map[string]any, proposalMode bool) string {
-	b, _ := json.Marshal(map[string]any{
-		"instructions": cfg.Instructions, "goal": d.Goal, "lessons": lessons, "snapshot": snapshot, "allowed": d.AllowedAnswers, "answer_fields": answerFieldDocs(d),
-	})
+	payload := map[string]any{
+		"instructions": cfg.Instructions, "goal": d.Goal, "lessons": lessons, "allowed": d.AllowedAnswers, "answer_fields": answerFieldDocs(d),
+	}
+	if snapshot != nil {
+		payload["snapshot"] = snapshot
+	}
+	b, _ := json.Marshal(payload)
 	if proposalMode {
 		if domainHasFields(d) {
 			return "You may call tools to gather facts. When finished, return a JSON object with keys answer (object of field values), fields (array of {name, value, reason, cited_evidence}), reasons, doubt, cited_evidence. Active lessons are scoped guidance. Input: " + string(b)
