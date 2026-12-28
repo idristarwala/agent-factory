@@ -150,6 +150,8 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 		Evidence     []engine.InlineEvidence `json:"evidence"`
 		Observations []engine.InlineEvidence `json:"observations"`
 		AutoAdvance  *bool                   `json:"auto_advance"`
+		Input        map[string]any          `json:"input"`
+		Metadata     map[string]any          `json:"metadata"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -158,6 +160,7 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 	c, err := s.Factory.AdmitCase(engine.AdmitOptions{
 		DomainID: in.DomainID, ItemID: in.ItemID, Related: in.Related, Kind: in.Kind,
 		Evidence: in.Evidence, Observations: in.Observations, AutoAdvance: in.AutoAdvance,
+		Input: in.Input, Metadata: in.Metadata,
 	})
 	writeResult(w, c, err)
 }
@@ -463,19 +466,23 @@ func (s *Server) prepareActivation(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) assessLesson(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		LessonID   string               `json:"lesson_id"`
-		Baseline   map[string][]float64 `json:"baseline"`
-		Candidate  map[string][]float64 `json:"candidate"`
-		IdenticalA map[string][]float64 `json:"identical_a"`
-		IdenticalB map[string][]float64 `json:"identical_b"`
-		HeldOut    bool                 `json:"held_out"`
+		LessonID        string               `json:"lesson_id"`
+		Baseline        map[string][]float64 `json:"baseline"`
+		Candidate       map[string][]float64 `json:"candidate"`
+		IdenticalA      map[string][]float64 `json:"identical_a"`
+		IdenticalB      map[string][]float64 `json:"identical_b"`
+		HeldOut         bool                 `json:"held_out"`
+		HeldOutCaseIDs  []string             `json:"held_out_case_ids"`
+		IncludeProposed bool                 `json:"include_proposed"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	heldOut := in.HeldOut || len(in.Baseline) == 0
-	result, err := s.Factory.AssessLessonHeldOut(in.LessonID, in.Baseline, in.Candidate, in.IdenticalA, in.IdenticalB, heldOut)
+	heldOut := in.HeldOut || len(in.Baseline) == 0 || len(in.HeldOutCaseIDs) > 0 || in.IncludeProposed
+	result, err := s.Factory.AssessLessonWithOptions(in.LessonID, in.Baseline, in.Candidate, in.IdenticalA, in.IdenticalB, engine.AssessOptions{
+		HeldOut: heldOut, HeldOutCaseIDs: in.HeldOutCaseIDs, IncludeProposed: in.IncludeProposed,
+	})
 	writeResult(w, result, err)
 }
 

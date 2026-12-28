@@ -368,6 +368,8 @@ type AdmitOptions struct {
 	Evidence     []InlineEvidence
 	Observations []InlineEvidence
 	AutoAdvance  *bool
+	Input        map[string]any
+	Metadata     map[string]any
 }
 
 func (f *Factory) Admit(domainID, itemID string, related []string, kind string) (model.Case, error) {
@@ -388,7 +390,7 @@ func (f *Factory) AdmitCase(in AdmitOptions) (model.Case, error) {
 	c := model.Case{
 		ID: ids.New("case"), DomainID: in.DomainID, Kind: kind, Members: members,
 		Condition: model.CaseInProgress, ConfigurationID: d.CurrentConfigurationID,
-		CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now, UpdatedAt: now, Input: in.Input, Metadata: in.Metadata,
 	}
 	records := in.Evidence
 	if len(records) == 0 {

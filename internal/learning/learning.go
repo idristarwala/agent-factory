@@ -1,9 +1,11 @@
 package learning
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
@@ -79,30 +81,13 @@ func ScopeAppliesCase(scope map[string]any, facts []model.Evidence, caseID strin
 	if kind == "all" || kind == "domain" {
 		return "applies"
 	}
-	if kind != "field" && field == "" {
+	if kind != "field" && kind != "field_equals" && kind != "condition" && field == "" {
 		return "does_not_apply"
 	}
 	if field == "" {
 		return "does_not_apply"
 	}
-	var match *model.Evidence
-	for i := range facts {
-		if facts[i].Name == field {
-			match = &facts[i]
-			break
-		}
-	}
-	if match == nil || match.Status == model.EvidenceUnknown || match.Status == model.EvidenceFailed || match.Status == model.EvidenceAbsent {
-		return "cannot_tell"
-	}
-	expected, has := scope["equals"]
-	if !has || expected == nil {
-		return "applies"
-	}
-	if fmt.Sprint(match.Value) == fmt.Sprint(expected) {
-		return "applies"
-	}
-	return "does_not_apply"
+	return nestedFieldScope(scope, facts)
 }
 
 func DomainWideFeedback(words string) bool {
@@ -480,4 +465,207 @@ func ClassifyGap(signals []string) string {
 		}
 	}
 	return "perhaps nothing; it may be the limit of the task"
+}
+
+func nestedFieldScope(scope map[string]any, facts []model.Evidence) string {
+	field, _ := scope["field"].(string)
+	if field == "" {
+		return "does_not_apply"
+	}
+	kind, _ := scope["kind"].(string)
+	found, unknown, value := resolveFactField(field, facts)
+	when := ""
+	for _, key := range []string{"when", "condition", "check"} {
+		if v, ok := scope[key]; ok && v != nil {
+			when = strings.ToLower(strings.TrimSpace(fmt.Sprint(v)))
+			break
+		}
+	}
+	if unknown && !found {
+		return "cannot_tell"
+	}
+	if kind == "condition" && (when == "missing" || when == "absent") {
+		if found {
+			return "does_not_apply"
+		}
+		return "applies"
+	}
+	if kind == "condition" && when == "empty" {
+		if found && nestedEmpty(value) {
+			return "applies"
+		}
+		if !found {
+			return "does_not_apply"
+		}
+		return "does_not_apply"
+	}
+	if !found {
+		return "cannot_tell"
+	}
+	expected, has := scope["equals"]
+	if kind == "field_equals" && (!has || expected == nil) {
+		expected, has = scope["value"]
+	}
+	if !has || expected == nil {
+		return "applies"
+	}
+	if nestedEmpty(value) && nestedEmpty(expected) {
+		return "applies"
+	}
+	if fmt.Sprint(value) == fmt.Sprint(expected) {
+		return "applies"
+	}
+	return "does_not_apply"
+}
+
+func resolveFactField(field string, facts []model.Evidence) (bool, bool, any) {
+	unknown := false
+	if strings.Contains(field, ".") {
+		parts := strings.Split(field, ".")
+		for _, fact := range facts {
+			if fact.Sensitivity == model.SensitivitySecret {
+				continue
+			}
+			if fact.Name == parts[0] {
+				if fact.Status == model.EvidenceUnknown || fact.Status == model.EvidenceFailed {
+					unknown = true
+					continue
+				}
+				if fact.Status != model.EvidencePresent {
+					continue
+				}
+				if value, ok := walkFactPath(fact.Value, parts[1:]); ok {
+					return true, false, value
+				}
+			}
+			if fact.Status == model.EvidenceUnknown || fact.Status == model.EvidenceFailed {
+				unknown = true
+				continue
+			}
+			if fact.Status == model.EvidencePresent {
+				if value, ok := walkFactPath(fact.Value, parts); ok {
+					return true, false, value
+				}
+			}
+		}
+		return false, unknown, nil
+	}
+	for _, fact := range facts {
+		if fact.Sensitivity == model.SensitivitySecret || fact.Name != field {
+			continue
+		}
+		if fact.Status == model.EvidencePresent {
+			return true, false, fact.Value
+		}
+		if fact.Status == model.EvidenceUnknown || fact.Status == model.EvidenceFailed {
+			unknown = true
+		}
+	}
+	for _, fact := range facts {
+		if fact.Sensitivity == model.SensitivitySecret {
+			continue
+		}
+		if fact.Status == model.EvidenceUnknown || fact.Status == model.EvidenceFailed {
+			unknown = true
+			continue
+		}
+		if fact.Status != model.EvidencePresent {
+			continue
+		}
+		if value, ok := findFactKey(fact.Value, field); ok {
+			return true, false, value
+		}
+	}
+	return false, unknown, nil
+}
+
+func parseFactJSON(v any) any {
+	s, ok := v.(string)
+	if !ok {
+		return v
+	}
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[') {
+		return v
+	}
+	var parsed any
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+		return v
+	}
+	return parsed
+}
+
+func walkFactPath(v any, parts []string) (any, bool) {
+	cur := parseFactJSON(v)
+	for _, part := range parts {
+		cur = parseFactJSON(cur)
+		switch node := cur.(type) {
+		case map[string]any:
+			next, ok := node[part]
+			if !ok {
+				return nil, false
+			}
+			cur = next
+		case []any:
+			if idx, err := strconv.Atoi(part); err == nil {
+				if idx < 0 || idx >= len(node) {
+					return nil, false
+				}
+				cur = node[idx]
+				continue
+			}
+			found := false
+			for _, item := range node {
+				if value, ok := walkFactPath(item, []string{part}); ok {
+					cur = value
+					found = true
+					break
+				}
+			}
+			if !found {
+				return nil, false
+			}
+		default:
+			return nil, false
+		}
+	}
+	return cur, true
+}
+
+func findFactKey(v any, key string) (any, bool) {
+	v = parseFactJSON(v)
+	switch node := v.(type) {
+	case map[string]any:
+		if value, ok := node[key]; ok {
+			return value, true
+		}
+		for _, child := range node {
+			if value, ok := findFactKey(child, key); ok {
+				return value, true
+			}
+		}
+	case []any:
+		for _, item := range node {
+			if value, ok := findFactKey(item, key); ok {
+				return value, true
+			}
+		}
+	}
+	return nil, false
+}
+
+func nestedEmpty(v any) bool {
+	if v == nil {
+		return true
+	}
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t) == ""
+	case []any:
+		return len(t) == 0
+	case map[string]any:
+		return len(t) == 0
+	default:
+		return false
+	}
 }

@@ -118,13 +118,13 @@ agent-factory --help
 | GET | `/api/explain/{id}` | Record-backed explanation |
 | POST | `/api/define` | Define a domain from JSON |
 | POST | `/api/domains/load` | Load a folder path or inline domain definition |
-| POST | `/api/admit` `/api/cases` | Open a case; optional inline `evidence`/`observations` and `auto_advance` |
+| POST | `/api/admit` `/api/cases` | Open a case; optional inline `evidence`/`observations`, `input`, `metadata`, and `auto_advance` |
 | POST | `/api/observe` | Registered sources, or inline evidence with `present` `absent` `unknown` `failed` |
 | POST | `/api/propose` `/api/check` `/api/decide` | Answer, check, decide |
 | POST | `/api/preview` `/api/authorize` `/api/execute` `/api/settle` | Outside-action lifecycle |
 | POST | `/api/feedback` | Record a correction; `domain_id` is enough when `case_id` is omitted |
 | POST | `/api/questions/{id}/answer` | Resolve an `asked` clarification and resume lesson capture |
-| POST | `/api/lessons/confirm-understanding` `/classify` `/prepare-activation` `/assess` `/preview-activation` `/activate` `/pause` `/withdraw` | Lesson lifecycle. Activate returns 409 unless assessment and judge verdict pass, or `force: true` |
+| POST | `/api/lessons/confirm-understanding` `/classify` `/prepare-activation` `/assess` `/preview-activation` `/activate` `/pause` `/withdraw` | Lesson lifecycle. Assess accepts `held_out_case_ids` and `include_proposed`. Activate returns 409 unless assessment and judge verdict pass, or `force: true` |
 
 Inline observe example:
 

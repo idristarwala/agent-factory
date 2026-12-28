@@ -249,11 +249,23 @@ func (f *Factory) PrepareActivation(lessonID, actorID string, kind model.LessonK
 	return lesson, nil
 }
 
+const defaultHeldOutMinCases = 3
+
+type AssessOptions struct {
+	HeldOut         bool
+	HeldOutCaseIDs  []string
+	IncludeProposed bool
+}
+
 func (f *Factory) AssessLesson(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
 	return f.AssessLessonHeldOut(lessonID, baseline, candidate, identicalA, identicalB, len(baseline) == 0)
 }
 
 func (f *Factory) AssessLessonHeldOut(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, heldOut bool) (map[string]any, error) {
+	return f.AssessLessonWithOptions(lessonID, baseline, candidate, identicalA, identicalB, AssessOptions{HeldOut: heldOut})
+}
+
+func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, opts AssessOptions) (map[string]any, error) {
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return nil, err
@@ -261,8 +273,10 @@ func (f *Factory) AssessLessonHeldOut(lessonID string, baseline, candidate, iden
 	if lesson.State != model.LessonUnderAssessment {
 		return nil, f.refuse("Assess", "only an understood lesson under assessment can be assessed")
 	}
-	if heldOut && len(baseline) == 0 {
-		baseline, candidate = f.heldOutScores(lesson)
+	heldOut := opts.HeldOut || len(opts.HeldOutCaseIDs) > 0 || opts.IncludeProposed
+	if (heldOut && len(baseline) == 0) || len(opts.HeldOutCaseIDs) > 0 || opts.IncludeProposed {
+		baseline, candidate = f.heldOutScores(lesson, opts)
+		heldOut = true
 	}
 	origin := lesson.OriginCaseID
 	if origin != "" && onlyOrigin(baseline, origin) {
@@ -328,37 +342,75 @@ func (f *Factory) AssessLessonHeldOut(lessonID string, baseline, candidate, iden
 		result["held_out"] = true
 		result["held_out_cases"] = len(filteredBase)
 	}
+	applyNonRegressionVerdict(result, len(filteredBase), minHeldOutCases(opts))
 	lesson.Evidence = result
 	_ = f.save("lesson", lesson.ID, lesson)
 	f.event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"]})
 	return result, nil
 }
 
-func (f *Factory) heldOutScores(lesson model.Lesson) (map[string][]float64, map[string][]float64) {
+func minHeldOutCases(opts AssessOptions) int {
+	if len(opts.HeldOutCaseIDs) > 0 {
+		return 1
+	}
+	return defaultHeldOutMinCases
+}
+
+func applyNonRegressionVerdict(result map[string]any, evaluated, minCases int) {
+	improved := int(asFloat(result["fixed"]))
+	degraded := int(asFloat(result["broken"]))
+	result["improved"] = improved
+	result["degraded"] = degraded
+	result["evaluated"] = evaluated
+	if degraded > 0 {
+		result["verdict"] = "failed"
+		result["reason"] = "held-out regressions"
+		return
+	}
+	if improved > 0 {
+		return
+	}
+	if evaluated < minCases {
+		return
+	}
+	judge := judgeVerdict(result)
+	if judge == "reject" || judge == "needs_revision" {
+		return
+	}
+	result["verdict"] = "passed_no_regressions"
+	result["non_regression"] = true
+	result["reason"] = "no_regressions"
+}
+
+func (f *Factory) heldOutScores(lesson model.Lesson, opts AssessOptions) (map[string][]float64, map[string][]float64) {
 	baseline := map[string][]float64{}
 	candidate := map[string][]float64{}
+	wanted := map[string]bool{}
+	for _, id := range opts.HeldOutCaseIDs {
+		if id != "" {
+			wanted[id] = true
+		}
+	}
 	cases, _ := f.Store.All("case")
 	for _, raw := range cases {
 		c, err := decode[model.Case](raw)
-		if err != nil || c.DomainID != lesson.DomainID || c.DecisionID == "" {
+		if err != nil || c.DomainID != lesson.DomainID {
 			continue
 		}
 		if lesson.OriginCaseID != "" && c.ID == lesson.OriginCaseID {
 			continue
 		}
+		if len(wanted) > 0 && !wanted[c.ID] {
+			continue
+		}
 		if c.ProposalID == "" {
+			continue
+		}
+		if !f.heldOutCaseEligible(c, opts) {
 			continue
 		}
 		prop, err := f.getProposal(c.ProposalID)
 		if err != nil {
-			continue
-		}
-		decRaw, _ := f.Store.Get("decision", c.DecisionID)
-		if decRaw == nil {
-			continue
-		}
-		dec, err := decode[model.Decision](decRaw)
-		if err != nil || dec.Verdict != "accept" {
 			continue
 		}
 		score := 1.0
@@ -368,7 +420,7 @@ func (f *Factory) heldOutScores(lesson model.Lesson) (map[string][]float64, map[
 		if c.SnapshotID != "" {
 			facts, _ = f.SnapshotFacts(c.SnapshotID)
 		}
-		if learningScope(lesson, facts, c.ID) == "applies" {
+		if f.lessonApplies(lesson, c.ID, facts) {
 			if effect, ok := lesson.Effect["answer"]; ok && effect != nil {
 				if fmt.Sprint(effect) == fmt.Sprint(prop.Answer) {
 					candScore = score
@@ -383,6 +435,25 @@ func (f *Factory) heldOutScores(lesson model.Lesson) (map[string][]float64, map[
 		candidate[c.ID] = []float64{candScore, candScore, candScore, candScore, candScore}
 	}
 	return baseline, candidate
+}
+
+func (f *Factory) heldOutCaseEligible(c model.Case, opts AssessOptions) bool {
+	explicit := len(opts.HeldOutCaseIDs) > 0
+	if c.DecisionID != "" {
+		decRaw, _ := f.Store.Get("decision", c.DecisionID)
+		if decRaw == nil {
+			return explicit || opts.IncludeProposed
+		}
+		dec, err := decode[model.Decision](decRaw)
+		if err != nil {
+			return false
+		}
+		if dec.Verdict == "accept" {
+			return true
+		}
+		return explicit || opts.IncludeProposed
+	}
+	return explicit || opts.IncludeProposed
 }
 
 func (f *Factory) PreviewActivation(lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {

@@ -44,7 +44,7 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - `load-domain` and `POST /api/domains/load` register a declarative folder.
 - `POST /api/observe` accepts inline evidence with `present`, `absent`, `unknown`, and `failed`.
 - `POST /api/cases` and `POST /api/admit` accept inline evidence and `auto_advance: false`.
-- Lesson confirm, classify, prepare-activation, assess, preview-activation, activate, pause, and withdraw are on the HTTP API. Activate returns 409 for a failed or inconclusive assessment unless `force: true`.
+- Lesson confirm, classify, prepare-activation, assess, preview-activation, activate, pause, and withdraw are on the HTTP API. Assess accepts optional `held_out_case_ids` and `include_proposed`. Activate returns 409 for a failed or inconclusive assessment unless `force: true`. A held-out non-regression verdict `passed_no_regressions` can activate without force.
 - `POST /api/questions/{id}/answer` and `agent-factory answer-question` resolve `asked` feedback.
 - Worker, steward, and judge roles can use distinct models and fall back to the global provider.
 - Release binaries inject version and commit with `-ldflags`. See [RELEASING.md](RELEASING.md).
