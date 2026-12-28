@@ -93,13 +93,13 @@ func (s *Store) migrate() error {
 		}
 	}
 	if err := s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "3")
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "4")
 		return err
 	}); err != nil {
 		return err
 	}
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), 3, time.Now().UTC().Format(time.RFC3339Nano))
+		_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), 4, time.Now().UTC().Format(time.RFC3339Nano))
 		return err
 	})
 }

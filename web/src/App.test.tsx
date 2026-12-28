@@ -233,4 +233,50 @@ describe("business review UI", () => {
     const payload = bodies[0] as { field_decisions?: Array<{ field: string; verdict: string; corrected_value?: unknown }> };
     expect(payload.field_decisions?.some((item) => item.field === "sale_price" && item.verdict === "corrected")).toBe(true);
   });
+
+  it("lets an operator inspect practice mode and specialist traces", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/api/auth/me")) {
+        return jsonResponse({ id: "owner-1", name: "Owner", role: "owner", authorities: ["owner"] });
+      }
+      if (url.endsWith("/api/status")) {
+        return jsonResponse({ counts: { waiting_for_person: 0 } });
+      }
+      if (url.endsWith("/api/domains") && method === "GET") {
+        return jsonResponse([{ id: "product-grouping", execution_mode: "practice", team_mode: "single", requested_team_mode: "specialists" }]);
+      }
+      if (url.endsWith("/api/shadow")) {
+        return jsonResponse([
+          { id: "shd-1", case_id: "case-1", kind: "delivery", payload: { mark: "complete" }, proposed_answer: { mark: "complete" } },
+        ]);
+      }
+      if (url.endsWith("/api/shadow/summary")) {
+        return jsonResponse({ compared: 1, agreement_rate: 1, pass: true, fail: false });
+      }
+      if (url.endsWith("/api/specialists")) {
+        return jsonResponse([
+          { id: "spc-1", case_id: "case-1", spawned: 2, total_tokens: 16, total_cost: 0.01, budget_exhausted: false, synthesized_answer: "split", runs: [{ id: "spr-1", role: "reader", status: "completed", answer: "split" }] },
+        ]);
+      }
+      if (url.endsWith("/api/proposals")) {
+        return jsonResponse([]);
+      }
+      return jsonResponse({ ok: true });
+    });
+
+    render(<App />);
+    expect(await screen.findByRole("button", { name: "Practice" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Practice" }));
+    expect(await screen.findByText("Practice (shadow) mode")).toBeTruthy();
+    expect(screen.getByText("Execution mode: practice")).toBeTruthy();
+    expect(screen.getByText("Shadow delivery")).toBeTruthy();
+    expect(screen.getByText("Agreement rate: 1")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Specialists" }));
+    expect(await screen.findByRole("heading", { name: "Specialist teams" })).toBeTruthy();
+    expect(screen.getByText("Spawned: 2")).toBeTruthy();
+    expect(screen.getByText("reader — completed — split")).toBeTruthy();
+  });
 });

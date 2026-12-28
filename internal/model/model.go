@@ -83,7 +83,46 @@ const (
 	ActionDidNotHappen ActionState = "did_not_happen"
 	ActionUnknown      ActionState = "unknown"
 	ActionUndone       ActionState = "undone"
+	ActionShadowed     ActionState = "shadowed"
 )
+
+const (
+	ModeLive     = "live"
+	ModePractice = "practice"
+	ModeShadow   = "shadow"
+
+	TeamSingle      = "single"
+	TeamSpecialists = "specialists"
+
+	GatePassed       = "passed"
+	GateFailed       = "failed"
+	GateInconclusive = "inconclusive"
+	GateOverridden   = "overridden"
+)
+
+func NormalizeExecutionMode(mode string) string {
+	switch mode {
+	case "", ModeLive:
+		return ModeLive
+	case ModePractice, ModeShadow:
+		return ModePractice
+	default:
+		return mode
+	}
+}
+
+func ValidExecutionMode(mode string) bool {
+	switch NormalizeExecutionMode(mode) {
+	case ModeLive, ModePractice:
+		return true
+	default:
+		return false
+	}
+}
+
+func PracticeMode(mode string) bool {
+	return NormalizeExecutionMode(mode) == ModePractice
+}
 
 type ReceiptOutcome string
 
@@ -165,45 +204,96 @@ type FieldDecision struct {
 }
 
 type Domain struct {
-	ID                           string              `json:"id"`
-	Goal                         string              `json:"goal"`
-	CaseDefinition               string              `json:"case_definition"`
-	AllowedAnswers               []string            `json:"allowed_answers"`
-	AnswerFields                 []AnswerField       `json:"answer_fields,omitempty"`
-	AllowedActions               []string            `json:"allowed_actions"`
-	Authorities                  map[string][]string `json:"authorities"`
-	Risk                         string              `json:"risk"`
-	SpendingLimit                float64             `json:"spending_limit"`
-	HMax                         float64             `json:"h_max"`
-	ExpertTimeLimit              float64             `json:"expert_time_limit"`
-	CannotAnswerScore            float64             `json:"cannot_answer_score"`
-	PersonMustDecideScore        float64             `json:"person_must_decide_score"`
-	PackID                       string              `json:"pack_id"`
-	PackVersion                  string              `json:"pack_version"`
-	CurrentConfigurationID       string              `json:"current_configuration_id,omitempty"`
-	MaxAttempts                  int                 `json:"max_attempts"`
-	DecisionChangeRuns           int                 `json:"decision_change_runs"`
-	RandomReviewRate             float64             `json:"random_review_rate"`
-	RequireTargetStateForPreview bool                `json:"require_target_state_for_preview"`
-	HighRiskRequiresTwoPeople    bool                `json:"high_risk_requires_two_people"`
-	Words                        map[string]string   `json:"words,omitempty"`
-	Examples                     []map[string]any    `json:"examples,omitempty"`
-	Sources                      []map[string]any    `json:"sources,omitempty"`
-	Checks                       []map[string]any    `json:"checks,omitempty"`
-	UnitCosts                    map[string]float64  `json:"unit_costs,omitempty"`
-	HourlyReviewCost             float64             `json:"hourly_review_cost"`
-	Disabled                     bool                `json:"disabled"`
-	DomainVersion                string              `json:"domain_version,omitempty"`
-	Skill                        string              `json:"skill,omitempty"`
-	OfflineRules                 []map[string]any    `json:"offline_rules,omitempty"`
-	MCP                          []MCPServer         `json:"mcp,omitempty"`
-	MaxToolSteps                 int                 `json:"max_tool_steps,omitempty"`
-	MaxTurns                     int                 `json:"max_turns,omitempty"`
-	MCPReadOnly                  bool                `json:"mcp_read_only,omitempty"`
-	MutatingTools                []string            `json:"mutating_tools,omitempty"`
-	ReadOnlyTools                []string            `json:"read_only_tools,omitempty"`
-	ToolTimeoutSeconds           float64             `json:"tool_timeout_seconds,omitempty"`
-	DomainDir                    string              `json:"domain_dir,omitempty"`
+	ID                           string               `json:"id"`
+	Goal                         string               `json:"goal"`
+	CaseDefinition               string               `json:"case_definition"`
+	AllowedAnswers               []string             `json:"allowed_answers"`
+	AnswerFields                 []AnswerField        `json:"answer_fields,omitempty"`
+	AllowedActions               []string             `json:"allowed_actions"`
+	Authorities                  map[string][]string  `json:"authorities"`
+	Risk                         string               `json:"risk"`
+	SpendingLimit                float64              `json:"spending_limit"`
+	HMax                         float64              `json:"h_max"`
+	ExpertTimeLimit              float64              `json:"expert_time_limit"`
+	CannotAnswerScore            float64              `json:"cannot_answer_score"`
+	PersonMustDecideScore        float64              `json:"person_must_decide_score"`
+	PackID                       string               `json:"pack_id"`
+	PackVersion                  string               `json:"pack_version"`
+	CurrentConfigurationID       string               `json:"current_configuration_id,omitempty"`
+	MaxAttempts                  int                  `json:"max_attempts"`
+	DecisionChangeRuns           int                  `json:"decision_change_runs"`
+	RandomReviewRate             float64              `json:"random_review_rate"`
+	RequireTargetStateForPreview bool                 `json:"require_target_state_for_preview"`
+	HighRiskRequiresTwoPeople    bool                 `json:"high_risk_requires_two_people"`
+	Words                        map[string]string    `json:"words,omitempty"`
+	Examples                     []map[string]any     `json:"examples,omitempty"`
+	Sources                      []map[string]any     `json:"sources,omitempty"`
+	Checks                       []map[string]any     `json:"checks,omitempty"`
+	UnitCosts                    map[string]float64   `json:"unit_costs,omitempty"`
+	HourlyReviewCost             float64              `json:"hourly_review_cost"`
+	Disabled                     bool                 `json:"disabled"`
+	DomainVersion                string               `json:"domain_version,omitempty"`
+	Skill                        string               `json:"skill,omitempty"`
+	OfflineRules                 []map[string]any     `json:"offline_rules,omitempty"`
+	MCP                          []MCPServer          `json:"mcp,omitempty"`
+	MaxToolSteps                 int                  `json:"max_tool_steps,omitempty"`
+	MaxTurns                     int                  `json:"max_turns,omitempty"`
+	MCPReadOnly                  bool                 `json:"mcp_read_only,omitempty"`
+	MutatingTools                []string             `json:"mutating_tools,omitempty"`
+	ReadOnlyTools                []string             `json:"read_only_tools,omitempty"`
+	ToolTimeoutSeconds           float64              `json:"tool_timeout_seconds,omitempty"`
+	DomainDir                    string               `json:"domain_dir,omitempty"`
+	ExecutionMode                string               `json:"execution_mode,omitempty"`
+	TeamMode                     string               `json:"team_mode,omitempty"`
+	RequestedTeamMode            string               `json:"requested_team_mode,omitempty"`
+	Specialists                  []SpecialistTemplate `json:"specialists,omitempty"`
+	SpecialistPolicy             SpecialistPolicy     `json:"specialist_policy,omitempty"`
+	BaselineGate                 *BaselineGate        `json:"baseline_gate,omitempty"`
+	TeamOverrideReason           string               `json:"team_override_reason,omitempty"`
+	TeamOverriddenBy             string               `json:"team_overridden_by,omitempty"`
+}
+
+// SpecialistTemplate is a domain-declared specialist role the coordinator may spawn.
+type SpecialistTemplate struct {
+	ID            string           `json:"id" yaml:"id"`
+	Role          string           `json:"role" yaml:"role"`
+	Prompt        string           `json:"prompt" yaml:"prompt"`
+	Tools         []string         `json:"tools,omitempty" yaml:"tools"`
+	ModelTier     string           `json:"model_tier,omitempty" yaml:"model_tier"`
+	OfflineAnswer any              `json:"offline_answer,omitempty" yaml:"offline_answer"`
+	OfflineRules  []map[string]any `json:"offline_rules,omitempty" yaml:"offline_rules"`
+}
+
+// SpecialistPolicy holds hard per-case caps and the single-agent promotion gate.
+type SpecialistPolicy struct {
+	MaxSpecialists        int     `json:"max_specialists,omitempty" yaml:"max_specialists"`
+	MaxTotalTokens        int     `json:"max_total_tokens,omitempty" yaml:"max_total_tokens"`
+	MaxCostUSD            float64 `json:"max_cost_usd,omitempty" yaml:"max_cost_usd"`
+	MaxTurnsPerSpecialist int     `json:"max_turns_per_specialist,omitempty" yaml:"max_turns_per_specialist"`
+	MaxWallTimeSeconds    float64 `json:"max_wall_time_seconds,omitempty" yaml:"max_wall_time_seconds"`
+	RequireBaselineGate   *bool   `json:"require_baseline_gate,omitempty" yaml:"require_baseline_gate"`
+	MinHeldOutCases       int     `json:"min_held_out_cases,omitempty" yaml:"min_held_out_cases"`
+	MinAccuracyDelta      float64 `json:"min_accuracy_delta,omitempty" yaml:"min_accuracy_delta"`
+	Synthesize            string  `json:"synthesize,omitempty" yaml:"synthesize"`
+}
+
+// BaselineGate is the stored head-to-head specialist vs single-agent report.
+type BaselineGate struct {
+	Status              string           `json:"status"`
+	DomainID            string           `json:"domain_id"`
+	CaseCount           int              `json:"case_count"`
+	SingleAccuracy      float64          `json:"single_accuracy"`
+	SpecialistAccuracy  float64          `json:"specialist_accuracy"`
+	AccuracyDelta       float64          `json:"accuracy_delta"`
+	SingleCost          float64          `json:"single_cost"`
+	SpecialistCost      float64          `json:"specialist_cost"`
+	SingleLatencyMS     float64          `json:"single_latency_ms"`
+	SpecialistLatencyMS float64          `json:"specialist_latency_ms"`
+	Cases               []map[string]any `json:"cases,omitempty"`
+	OverrideReason      string           `json:"override_reason,omitempty"`
+	OverriddenBy        string           `json:"overridden_by,omitempty"`
+	EvaluatedAt         string           `json:"evaluated_at"`
+	Fingerprint         string           `json:"fingerprint,omitempty"`
 }
 
 type MCPServer struct {
@@ -239,6 +329,8 @@ type Case struct {
 	Turns              []TurnRecord   `json:"turns,omitempty"`
 	TurnCount          int            `json:"turn_count,omitempty"`
 	TokenUsage         TokenUsage     `json:"token_usage,omitempty"`
+	SpecialistTraceID  string         `json:"specialist_trace_id,omitempty"`
+	TeamMode           string         `json:"team_mode,omitempty"`
 }
 
 type ChatMessage struct {
@@ -360,6 +452,8 @@ type Proposal struct {
 	FlagReason         string          `json:"flag_reason,omitempty"`
 	Fields             []FieldProposal `json:"fields,omitempty"`
 	CheckResults       []CheckResult   `json:"check_results,omitempty"`
+	SpecialistTraceID  string          `json:"specialist_trace_id,omitempty"`
+	TeamMode           string          `json:"team_mode,omitempty"`
 }
 
 type CheckResult struct {
@@ -447,6 +541,7 @@ type Action struct {
 	FlagReason           string         `json:"flag_reason,omitempty"`
 	UndoOf               string         `json:"undo_of,omitempty"`
 	SentAt               string         `json:"sent_at,omitempty"`
+	Shadow               bool           `json:"shadow,omitempty"`
 }
 
 type Preview struct {
@@ -482,6 +577,73 @@ type Receipt struct {
 	Proof        string         `json:"proof"`
 	RecordedAt   string         `json:"recorded_at"`
 	CorrectionOf string         `json:"correction_of,omitempty"`
+	Shadow       bool           `json:"shadow,omitempty"`
+	Payload      map[string]any `json:"payload,omitempty"`
+}
+
+// FieldDiff is one compared field between a shadow proposal and a real outcome.
+type FieldDiff struct {
+	Field    string `json:"field"`
+	Proposed any    `json:"proposed,omitempty"`
+	Observed any    `json:"observed,omitempty"`
+	Match    bool   `json:"match"`
+}
+
+// ShadowRecord stores a practice-mode proposed change that was not sent.
+type ShadowRecord struct {
+	ID              string         `json:"id"`
+	DomainID        string         `json:"domain_id"`
+	CaseID          string         `json:"case_id"`
+	ProposalID      string         `json:"proposal_id,omitempty"`
+	ActionID        string         `json:"action_id,omitempty"`
+	Kind            string         `json:"kind"`
+	Target          string         `json:"target,omitempty"`
+	Payload         map[string]any `json:"payload,omitempty"`
+	ProposedAnswer  any            `json:"proposed_answer,omitempty"`
+	ObservedOutcome any            `json:"observed_outcome,omitempty"`
+	FieldDiffs      []FieldDiff    `json:"field_diffs,omitempty"`
+	Agreement       bool           `json:"agreement"`
+	Compared        bool           `json:"compared"`
+	CreatedAt       string         `json:"created_at"`
+	ComparedAt      string         `json:"compared_at,omitempty"`
+	ComparedBy      string         `json:"compared_by,omitempty"`
+}
+
+// SpecialistRun is one spawned specialist on a case.
+type SpecialistRun struct {
+	ID         string      `json:"id"`
+	Role       string      `json:"role"`
+	Prompt     string      `json:"prompt,omitempty"`
+	Tools      []string    `json:"tools,omitempty"`
+	ModelTier  string      `json:"model_tier,omitempty"`
+	Answer     any         `json:"answer,omitempty"`
+	Reasons    []string    `json:"reasons,omitempty"`
+	Usage      TokenUsage  `json:"usage,omitempty"`
+	Cost       float64     `json:"cost,omitempty"`
+	Turns      int         `json:"turns,omitempty"`
+	ToolTraces []ToolTrace `json:"tool_traces,omitempty"`
+	Status     string      `json:"status"`
+	Detail     string      `json:"detail,omitempty"`
+	StartedAt  string      `json:"started_at"`
+	FinishedAt string      `json:"finished_at,omitempty"`
+}
+
+// SpecialistTrace is the per-case coordinator record for a specialist team.
+type SpecialistTrace struct {
+	ID                string          `json:"id"`
+	CaseID            string          `json:"case_id"`
+	DomainID          string          `json:"domain_id"`
+	ProposalID        string          `json:"proposal_id,omitempty"`
+	Runs              []SpecialistRun `json:"runs"`
+	Spawned           int             `json:"spawned"`
+	TotalTokens       int             `json:"total_tokens"`
+	TotalCost         float64         `json:"total_cost"`
+	WallTimeMS        int64           `json:"wall_time_ms"`
+	BudgetExhausted   bool            `json:"budget_exhausted"`
+	ExhaustedReason   string          `json:"exhausted_reason,omitempty"`
+	DegradedToSingle  bool            `json:"degraded_to_single,omitempty"`
+	SynthesizedAnswer any             `json:"synthesized_answer,omitempty"`
+	CreatedAt         string          `json:"created_at"`
 }
 
 type Gap struct {

@@ -47,6 +47,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/explain/", s.explain)
 	mux.HandleFunc("/api/define", s.define)
 	mux.HandleFunc("/api/domains/load", s.loadDomain)
+	mux.HandleFunc("/api/domains", s.domains)
+	mux.HandleFunc("/api/domains/", s.domainByID)
+	mux.HandleFunc("/api/shadow", s.shadow)
+	mux.HandleFunc("/api/shadow/", s.shadowByID)
+	mux.HandleFunc("/api/specialists", s.specialists)
+	mux.HandleFunc("/api/specialists/", s.specialistsByID)
 	mux.HandleFunc("/api/admit", s.admit)
 	mux.HandleFunc("/api/observe", s.observe)
 	mux.HandleFunc("/api/propose", s.propose)
@@ -262,16 +268,20 @@ func sessionCookie(r *http.Request, value string, ttl time.Duration) *http.Cooki
 }
 
 func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
+	domains, _ := s.Factory.ListDomains()
 	writeJSON(w, 200, map[string]any{
 		"counts": s.Factory.CaseCounts(""), "provider": s.Factory.Provider.Name(),
 		"token_usage": s.Factory.TokenUsage(), "targets": s.Factory.ListTargetNames(),
+		"domains": domains,
 	})
 }
 
 func (s *Server) metrics(w http.ResponseWriter, _ *http.Request) {
+	domains, _ := s.Factory.ListDomains()
 	writeJSON(w, 200, map[string]any{
 		"counts": s.Factory.CaseCounts(""), "provider": s.Factory.Provider.Name(),
 		"token_usage": s.Factory.TokenUsage(), "targets": s.Factory.ListTargetNames(),
+		"domains": domains,
 	})
 }
 
@@ -435,6 +445,195 @@ func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"domain": d, "configuration": cfg})
+}
+
+func (s *Server) domains(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, errs.Refuse("GET /api/domains is required"))
+		return
+	}
+	rows, err := s.Factory.ListDomains()
+	writeResult(w, rows, err)
+}
+
+func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/domains/"), "/")
+	if path == "" || path == "load" {
+		s.domains(w, r)
+		return
+	}
+	if strings.HasSuffix(path, "/mode") {
+		if r.Method != http.MethodPost {
+			writeErr(w, errs.Refuse("POST /api/domains/{id}/mode is required"))
+			return
+		}
+		id := strings.TrimSuffix(path, "/mode")
+		id = strings.Trim(id, "/")
+		var in struct {
+			Mode string `json:"mode"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		d, err := s.Factory.SetExecutionMode(id, actor(r).ID, in.Mode)
+		writeResult(w, d, err)
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeErr(w, errs.Refuse("GET /api/domains/{id} is required"))
+		return
+	}
+	d, err := s.Factory.ListDomains()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	for _, item := range d {
+		if item.ID == path {
+			writeJSON(w, 200, item)
+			return
+		}
+	}
+	writeErr(w, errs.Refuse("unknown domain "+path))
+}
+
+func (s *Server) shadow(w http.ResponseWriter, r *http.Request) {
+	domainID := r.URL.Query().Get("domain_id")
+	if r.URL.Query().Get("summary") == "1" || strings.HasSuffix(r.URL.Path, "/summary") {
+		summary, err := s.Factory.ShadowSummary(domainID)
+		writeResult(w, summary, err)
+		return
+	}
+	if r.Method == http.MethodPost {
+		s.shadowOutcome(w, r)
+		return
+	}
+	rows, err := s.Factory.ListShadowRecords(domainID)
+	writeResult(w, rows, err)
+}
+
+func (s *Server) shadowByID(w http.ResponseWriter, r *http.Request) {
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/shadow/"), "/")
+	if path == "summary" {
+		summary, err := s.Factory.ShadowSummary(r.URL.Query().Get("domain_id"))
+		writeResult(w, summary, err)
+		return
+	}
+	if path == "outcomes" || r.Method == http.MethodPost {
+		s.shadowOutcome(w, r)
+		return
+	}
+	writeJSON(w, 200, s.Factory.Explain(path))
+}
+
+func (s *Server) shadowOutcome(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, errs.Refuse("POST is required"))
+		return
+	}
+	var in struct {
+		ShadowID string `json:"shadow_id"`
+		CaseID   string `json:"case_id"`
+		Observed any    `json:"observed"`
+		Outcome  any    `json:"outcome"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	observed := in.Observed
+	if observed == nil {
+		observed = in.Outcome
+	}
+	rec, err := s.Factory.RecordShadowOutcome(in.ShadowID, in.CaseID, actor(r).ID, observed)
+	writeResult(w, rec, err)
+}
+
+func (s *Server) specialists(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		s.specialistsAction(w, r, "")
+		return
+	}
+	rows, err := s.Factory.ListSpecialistTraces(r.URL.Query().Get("case_id"), r.URL.Query().Get("domain_id"))
+	writeResult(w, rows, err)
+}
+
+func (s *Server) specialistsByID(w http.ResponseWriter, r *http.Request) {
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/specialists/"), "/")
+	s.specialistsAction(w, r, path)
+}
+
+func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path string) {
+	switch path {
+	case "baseline", "gate":
+		if r.Method != http.MethodPost {
+			writeErr(w, errs.Refuse("POST /api/specialists/baseline is required"))
+			return
+		}
+		var in struct {
+			DomainID       string   `json:"domain_id"`
+			HeldOutCaseIDs []string `json:"held_out_case_ids"`
+			Baseline       any      `json:"baseline"`
+			Scores         any      `json:"scores"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if in.Baseline != nil || in.Scores != nil {
+			writeErr(w, errs.Refuse("baseline gate rejects caller-supplied scores; the system replays cases itself"))
+			return
+		}
+		gate, err := s.Factory.EvaluateBaselineGate(in.DomainID, actor(r).ID, in.HeldOutCaseIDs)
+		writeResult(w, gate, err)
+	case "promote":
+		if r.Method != http.MethodPost {
+			writeErr(w, errs.Refuse("POST /api/specialists/promote is required"))
+			return
+		}
+		var in struct {
+			DomainID       string `json:"domain_id"`
+			Force          bool   `json:"force"`
+			OverrideReason string `json:"override_reason"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		d, err := s.Factory.PromoteSpecialists(in.DomainID, actor(r).ID, in.OverrideReason, in.Force)
+		writeResult(w, d, err)
+	case "disable":
+		if r.Method != http.MethodPost {
+			writeErr(w, errs.Refuse("POST /api/specialists/disable is required"))
+			return
+		}
+		var in struct {
+			DomainID string `json:"domain_id"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		d, err := s.Factory.DisableSpecialists(in.DomainID, actor(r).ID)
+		writeResult(w, d, err)
+	default:
+		if r.Method != http.MethodGet {
+			writeErr(w, errs.Refuse("GET /api/specialists is required"))
+			return
+		}
+		rows, err := s.Factory.ListSpecialistTraces(r.URL.Query().Get("case_id"), firstNonEmpty(path, r.URL.Query().Get("domain_id")))
+		writeResult(w, rows, err)
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func (s *Server) observe(w http.ResponseWriter, r *http.Request) {

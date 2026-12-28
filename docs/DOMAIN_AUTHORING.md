@@ -197,6 +197,28 @@ answer_fields:
 
 The worker proposes each field with its own value, reason, and evidence citations. A reviewer can accept, correct, or reject fields independently through `POST /api/decide` `field_decisions` or the review UI. See `examples/price-records`.
 
+## Practice mode and specialist teams
+
+`execution_mode` defaults to `live`. Set `practice` or `shadow` to run real cases without sending outside changes. Operators can also toggle the mode later without rewriting the folder.
+
+```yaml
+execution_mode: practice
+team_mode: specialists
+specialist_policy:
+  max_specialists: 3
+  max_total_tokens: 8000
+  max_cost_usd: 1.0
+  max_turns_per_specialist: 4
+  max_wall_time_seconds: 30
+specialists:
+  - id: reader
+    role: evidence-reader
+    prompt: Summarize the snapshot facts
+    tools: [lookup]
+```
+
+Specialist-team mode stays gated by a replay against the single-agent baseline unless an owner override is recorded. Caps stop spawning cleanly and write a `budget_exhausted` event. Keep field names and specialist prompts in the domain folder.
+
 ## Custom exact checks
 
 Keep the built-in `format`, `allowed`, and `citations` checks, and add deterministic checks in the same `checks` list:

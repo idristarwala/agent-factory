@@ -98,3 +98,54 @@ export type ActivationPreview = {
   h_max?: number;
   source?: string;
 };
+
+export type DomainView = {
+  id?: string;
+  execution_mode?: string;
+  team_mode?: string;
+  requested_team_mode?: string;
+  baseline_gate?: BaselineGate | null;
+};
+
+export type ShadowRecord = {
+  id?: string;
+  case_id?: string;
+  kind?: string;
+  payload?: Record<string, unknown>;
+  proposed_answer?: unknown;
+  observed_outcome?: unknown;
+  field_diffs?: Array<{ field?: string; proposed?: unknown; observed?: unknown; match?: boolean }>;
+  agreement?: boolean;
+  compared?: boolean;
+};
+
+export type ShadowSummary = {
+  compared?: number;
+  agreement_rate?: number;
+  pass?: boolean;
+  fail?: boolean;
+};
+
+export type BaselineGate = {
+  status?: string;
+  single_accuracy?: number;
+  specialist_accuracy?: number;
+  accuracy_delta?: number;
+  single_cost?: number;
+  specialist_cost?: number;
+  single_latency_ms?: number;
+  specialist_latency_ms?: number;
+};
+
+export type SpecialistTrace = {
+  id?: string;
+  case_id?: string;
+  spawned?: number;
+  total_tokens?: number;
+  total_cost?: number;
+  wall_time_ms?: number;
+  budget_exhausted?: boolean;
+  exhausted_reason?: string;
+  synthesized_answer?: unknown;
+  runs?: Array<{ id?: string; role?: string; status?: string; answer?: unknown }>;
+};

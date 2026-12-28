@@ -67,6 +67,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runIssueToken(args[1:], stdout, stderr)
 	case "decide":
 		return runDecide(args[1:], stdout, stderr)
+	case "set-mode":
+		return runSetMode(args[1:], stdout, stderr)
+	case "shadow-summary":
+		return runShadowSummary(args[1:], stdout, stderr)
+	case "baseline-gate":
+		return runBaselineGate(args[1:], stdout, stderr)
+	case "promote-specialists":
+		return runPromoteSpecialists(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %s\nSee agent-factory --help\n", args[0])
 		return 2
@@ -94,6 +102,10 @@ commands:
   answer-question <id> answer an asked clarification and resume lesson capture
   issue-token          issue or rotate an API token for a stored actor
   decide               decide a proposal [--field-decisions JSON]
+  set-mode             set a domain to live or practice [--domain ID] [--mode live|practice]
+  shadow-summary       print practice-mode agreement against recorded outcomes
+  baseline-gate        compare specialist-team mode with the single-agent baseline
+  promote-specialists  enable specialist-team mode after a passing gate or owner override
 `
 }
 
@@ -430,5 +442,115 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(out)
+	return 0
+}
+
+func runSetMode(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("set-mode", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domainID := fs.String("domain", "", "domain id")
+	mode := fs.String("mode", "", "live, practice, or shadow")
+	actor := fs.String("actor", "owner-1", "authorized actor")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *domainID == "" || *mode == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory set-mode --domain ID --mode live|practice")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	d, err := f.SetExecutionMode(*domainID, *actor, *mode)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(d)
+	return 0
+}
+
+func runShadowSummary(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("shadow-summary", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domainID := fs.String("domain", "", "domain id")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	summary, err := f.ShadowSummary(*domainID)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(summary)
+	return 0
+}
+
+func runBaselineGate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("baseline-gate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domainID := fs.String("domain", "", "domain id")
+	actor := fs.String("actor", "owner-1", "authorized actor")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *domainID == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory baseline-gate --domain ID")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	gate, err := f.EvaluateBaselineGate(*domainID, *actor, nil)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(gate)
+	return 0
+}
+
+func runPromoteSpecialists(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("promote-specialists", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domainID := fs.String("domain", "", "domain id")
+	actor := fs.String("actor", "owner-1", "authorized actor")
+	force := fs.Bool("force", false, "owner override of a failed or missing gate")
+	reason := fs.String("reason", "", "override reason")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *domainID == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory promote-specialists --domain ID")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	d, err := f.PromoteSpecialists(*domainID, *actor, *reason, *force)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(d)
 	return 0
 }

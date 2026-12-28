@@ -226,6 +226,12 @@ func (f *Factory) Explain(subjectID string) map[string]any {
 	if raw, _ := f.Store.Get("lesson", subjectID); raw != nil {
 		return f.explainLesson(raw)
 	}
+	if raw, _ := f.Store.Get("shadow_record", subjectID); raw != nil {
+		return map[string]any{"shadow_record": raw, "missing": []string{}}
+	}
+	if raw, _ := f.Store.Get("specialist_trace", subjectID); raw != nil {
+		return map[string]any{"specialist_trace": raw, "missing": []string{}}
+	}
 	return map[string]any{"missing": []string{"history"}, "subject_id": subjectID}
 }
 

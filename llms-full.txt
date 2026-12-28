@@ -45,10 +45,11 @@ WithdrawLesson sets closed. There is no draft or withdrawn state.
 
 ## Action states
 
-proposed, authorized, void, sent, confirmed, did_not_happen, unknown, undone.
-Recover moves sent to unknown on restart.
+proposed, authorized, void, sent, confirmed, did_not_happen, unknown, shadowed, undone.
+Recover moves sent to unknown on restart. Practice mode records shadowed and never sends.
 Execute refuses a missing action target without consuming the approval.
 Configure targets with serve --targets-config, --http-target, or pkg/factory.RegisterTarget.
+Specialist teams use specialist_policy caps and a single-agent baseline gate.
 
 ## Docs
 
