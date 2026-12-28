@@ -18,6 +18,9 @@ var secretPatterns = []*regexp.Regexp{
 
 func looksSecretKey(key string) bool {
 	lowered := strings.ReplaceAll(strings.ToLower(key), "-", "_")
+	if strings.HasSuffix(lowered, "_tokens") || lowered == "usage" {
+		return false
+	}
 	for _, part := range secretKeys {
 		if lowered == part || strings.Contains(lowered, part) {
 			return true

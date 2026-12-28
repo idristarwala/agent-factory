@@ -143,6 +143,29 @@ func TestErrorBodySurfacedAndSanitized(t *testing.T) {
 	}
 }
 
+func TestUsageParsedFromCompatibleResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"message":       map[string]string{"content": `{"answer":"complete","reasons":["ok"],"doubt":0.1,"cited_evidence":[]}`},
+				"finish_reason": "stop",
+			}},
+			"usage": map[string]any{
+				"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20,
+				"completion_tokens_details": map[string]any{"reasoning_tokens": 5},
+			},
+		})
+	}))
+	defer srv.Close()
+	resp, err := providers.NewOpenAICompatible("openai-compatible", srv.URL, "k", "mock").Complete(context.Background(), providers.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Usage.PromptTokens != 12 || resp.Usage.CompletionTokens != 8 || resp.Usage.TotalTokens != 20 || resp.Usage.ReasoningTokens != 5 {
+		t.Fatalf("usage=%#v", resp.Usage)
+	}
+}
+
 func TestRetryAfterOn429ThenSuccess(t *testing.T) {
 	t.Setenv("AGENT_FACTORY_RETRY_BASE", "1ms")
 	var calls atomic.Int32

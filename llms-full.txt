@@ -12,6 +12,8 @@ go test -race ./...
 ./agent-factory quickstart
 ./agent-factory load-domain examples/product-grouping
 ./agent-factory serve --addr 127.0.0.1:8765
+./agent-factory serve --no-workers
+./agent-factory answer-question <id> --choice 0
 python3 scripts/check_agent_docs.py
 ```
 
@@ -31,6 +33,8 @@ OpenRouter: `AGENT_FACTORY_PROVIDER=openai-compatible`, `OPENAI_COMPATIBLE_BASE_
 Defaults: `max_tokens=4096`, timeout `90s`. Override with `AGENT_FACTORY_MAX_TOKENS` and `AGENT_FACTORY_HTTP_TIMEOUT`.
 Roles: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`.
 Unset roles fall back to the global provider.
+Retries honor `Retry-After`. `AGENT_FACTORY_RETRY_MAX` caps backoff. Token usage is stored on model-call events.
+Live workers receive scoped lesson guidance and keep their own answers.
 
 ## Lesson states
 

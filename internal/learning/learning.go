@@ -55,16 +55,35 @@ type Reading struct {
 }
 
 func ScopeApplies(scope map[string]any, facts []model.Evidence) string {
+	return ScopeAppliesCase(scope, facts, "")
+}
+
+func ScopeAppliesCase(scope map[string]any, facts []model.Evidence, caseID string) string {
+	if scope == nil {
+		return "does_not_apply"
+	}
 	kind, _ := scope["kind"].(string)
-	if kind == "" {
-		kind = "all"
+	targetCase, _ := scope["case_id"].(string)
+	if targetCase == "" && scope["case_id"] != nil {
+		targetCase = fmt.Sprint(scope["case_id"])
+	}
+	field, _ := scope["field"].(string)
+	if kind == "case" || (kind == "" && targetCase != "") {
+		if targetCase == "" || caseID == "" || targetCase != caseID {
+			return "does_not_apply"
+		}
+		if field == "" {
+			return "applies"
+		}
 	}
 	if kind == "all" || kind == "domain" {
 		return "applies"
 	}
-	field, _ := scope["field"].(string)
+	if kind != "field" && field == "" {
+		return "does_not_apply"
+	}
 	if field == "" {
-		return "applies"
+		return "does_not_apply"
 	}
 	var match *model.Evidence
 	for i := range facts {
@@ -80,7 +99,7 @@ func ScopeApplies(scope map[string]any, facts []model.Evidence) string {
 	if !has || expected == nil {
 		return "applies"
 	}
-	if match.Value == expected {
+	if fmt.Sprint(match.Value) == fmt.Sprint(expected) {
 		return "applies"
 	}
 	return "does_not_apply"

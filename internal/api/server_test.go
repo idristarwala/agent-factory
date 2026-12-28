@@ -103,8 +103,16 @@ func TestDeclarativeDomainLifecycleOverHTTP(t *testing.T) {
 	})
 	assessed := post(t, srv.URL+"/api/lessons/assess", map[string]any{
 		"lesson_id": lessonID,
-		"baseline":  map[string]any{"other-1": []float64{0, 0, 0, 0, 0}, "other-2": []float64{0, 0, 0, 0, 0}},
-		"candidate": map[string]any{"other-1": []float64{1, 1, 1, 1, 1}, "other-2": []float64{1, 1, 1, 1, 1}},
+		"baseline": map[string]any{
+			"other-1": []float64{0, 0, 0, 0, 0}, "other-2": []float64{0, 0, 0, 0, 0},
+			"other-3": []float64{0, 0, 0, 0, 0}, "other-4": []float64{0, 0, 0, 0, 0},
+			"other-5": []float64{0, 0, 0, 0, 0}, "other-6": []float64{0, 0, 0, 0, 0},
+		},
+		"candidate": map[string]any{
+			"other-1": []float64{1, 1, 1, 1, 1}, "other-2": []float64{1, 1, 1, 1, 1},
+			"other-3": []float64{1, 1, 1, 1, 1}, "other-4": []float64{1, 1, 1, 1, 1},
+			"other-5": []float64{1, 1, 1, 1, 1}, "other-6": []float64{1, 1, 1, 1, 1},
+		},
 	})
 	if assessed["verdict"] == nil {
 		t.Fatalf("assess=%#v", assessed)
@@ -135,6 +143,104 @@ func TestDeclarativeDomainLifecycleOverHTTP(t *testing.T) {
 	if inline["domain"].(map[string]any)["id"] != "inline-catalog" {
 		t.Fatalf("inline=%#v", inline)
 	}
+}
+
+func TestAdmitCasesInlineEvidenceAndActivationConflict(t *testing.T) {
+	f, err := engine.Open(filepath.Join(t.TempDir(), "api-v030.db"), providers.NewOffline(), clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	srv := httptest.NewServer(api.New(f, nil).Handler())
+	t.Cleanup(srv.Close)
+
+	dir := writeDomain(t)
+	loaded := post(t, srv.URL+"/api/domains/load", map[string]any{
+		"path": dir,
+		"people": []map[string]any{
+			{"id": "owner-1", "name": "Owner", "authorities": []string{"owner", "expert"}},
+		},
+	})
+	domainID := loaded["domain"].(map[string]any)["id"].(string)
+	admitted := post(t, srv.URL+"/api/cases", map[string]any{
+		"domain_id": domainID, "item_id": "cluster-inline",
+		"auto_advance": false,
+		"evidence": []map[string]any{
+			{"name": "title", "status": "present", "value": "running shoe", "source": "feed", "sensitivity": "internal"},
+		},
+	})
+	if admitted["snapshot_id"] == nil || admitted["snapshot_id"] == "" {
+		t.Fatalf("inline admit missing snapshot: %#v", admitted)
+	}
+
+	lesson, err := f.CaptureLesson(domainID, "Hold incomplete clusters", "owner", "", map[string]any{"kind": "all"}, model.LessonJudgment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.PrepareActivation(lesson.ID, "owner-1", model.LessonJudgment)
+	raw, _ := f.Store.Get("lesson", lesson.ID)
+	raw["evidence"] = map[string]any{"verdict": "failed", "configuration_id": loaded["domain"].(map[string]any)["current_configuration_id"]}
+	_ = f.Store.Put("lesson", lesson.ID, raw)
+	_ = post(t, srv.URL+"/api/lessons/preview-activation", map[string]any{
+		"lesson_id": lesson.ID, "settled": map[string]any{}, "candidate_runs": map[string]any{},
+		"baseline":  map[string]any{"other-1": []float64{1, 1, 1, 1, 1}},
+		"candidate": map[string]any{"other-1": []float64{1, 1, 1, 1, 1}},
+	})
+	code, body := postStatus(t, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": lesson.ID, "actor_id": "owner-1"})
+	if code != 409 {
+		t.Fatalf("expected 409, got %d %#v", code, body)
+	}
+	forced := post(t, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": lesson.ID, "actor_id": "owner-1", "force": true})
+	if forced["id"] == nil {
+		t.Fatalf("force activate=%#v", forced)
+	}
+
+	fb := post(t, srv.URL+"/api/feedback", map[string]any{
+		"speaker_id": "owner-1", "words": "Always keep failed barcodes unanswered",
+		"domain_id": domainID,
+	})
+	if fb["outcome_reason"] == "no domain context for a lesson" {
+		t.Fatalf("domain feedback=%#v", fb)
+	}
+
+	asked := post(t, srv.URL+"/api/feedback", map[string]any{
+		"speaker_id": "owner-1", "words": "Merge the cluster or split the cluster",
+		"domain_id": domainID, "case_id": admitted["id"],
+	})
+	if asked["outcome"] != "asked" {
+		t.Fatalf("expected asked, got %#v", asked)
+	}
+	looking, _ := asked["looking_at"].(map[string]any)
+	qid, _ := looking["question_id"].(string)
+	if qid == "" {
+		t.Fatalf("missing question id: %#v", asked)
+	}
+	answered := post(t, srv.URL+"/api/questions/"+qid+"/answer", map[string]any{"actor_id": "owner-1", "choice": 1})
+	if answered["outcome"] != "held" {
+		t.Fatalf("answer=%#v", answered)
+	}
+
+	status := get(t, srv.URL+"/api/status").(map[string]any)
+	if status["token_usage"] == nil {
+		t.Fatalf("status missing token_usage: %#v", status)
+	}
+	metrics := get(t, srv.URL+"/api/metrics").(map[string]any)
+	if metrics["token_usage"] == nil {
+		t.Fatalf("metrics missing token_usage: %#v", metrics)
+	}
+}
+
+func postStatus(t *testing.T, url string, body map[string]any) (int, map[string]any) {
+	t.Helper()
+	raw, _ := json.Marshal(body)
+	resp, err := http.Post(url, "application/json", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
 }
 
 func writeDomain(t *testing.T) string {

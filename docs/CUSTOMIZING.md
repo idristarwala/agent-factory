@@ -105,7 +105,7 @@ export AGENT_FACTORY_JUDGE_PROVIDER=openai
 export AGENT_FACTORY_JUDGE_MODEL=gpt-4o
 ```
 
-Unset roles fall back to the global provider. `AGENT_FACTORY_MAX_TOKENS` defaults to 4096. `AGENT_FACTORY_HTTP_TIMEOUT` defaults to 90s. `AGENT_FACTORY_HTTP_RETRIES` defaults to 3. Retryable statuses are 429, 502, 503, and 504. Backoff honors `Retry-After`, otherwise exponential delay from `AGENT_FACTORY_RETRY_BASE` (default 200ms) with jitter, capped at 8s.
+Unset roles fall back to the global provider. `AGENT_FACTORY_MAX_TOKENS` defaults to 4096. `AGENT_FACTORY_HTTP_TIMEOUT` defaults to 90s. `AGENT_FACTORY_HTTP_RETRIES` defaults to 3. Retryable statuses are 429, 502, 503, and 504. Backoff honors `Retry-After`, otherwise exponential delay from `AGENT_FACTORY_RETRY_BASE` (default 200ms) with jitter, capped by `AGENT_FACTORY_RETRY_MAX` (default 60s). HTTP 429 without `Retry-After` starts at one second unless `AGENT_FACTORY_RETRY_BASE` is set.
 
 The configuration record stores the provider name and the three role model ids under `models.worker`, `models.steward`, and `models.judge`.
 

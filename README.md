@@ -80,7 +80,8 @@ Shared request options:
 - `AGENT_FACTORY_MAX_TOKENS` (default `4096`). Provider-specific values such as `OPENAI_COMPATIBLE_MAX_TOKENS` win over the global value.
 - `AGENT_FACTORY_REASONING_EFFORT` or a provider-specific override. Allowed values: `low`, `medium`, `high`, `minimal`, `none`, `xhigh`. The field is omitted when unset.
 - `AGENT_FACTORY_HTTP_TIMEOUT` or `OPENAI_COMPATIBLE_TIMEOUT` (default `90s`; seconds or a duration such as `2m`).
-- `AGENT_FACTORY_HTTP_RETRIES` (default `3`). Retryable statuses: 429, 502, 503, 504.
+- `AGENT_FACTORY_HTTP_RETRIES` (default `3`). Retryable statuses: 429, 502, 503, 504. Backoff honors `Retry-After`, otherwise jittered exponential delay from `AGENT_FACTORY_RETRY_BASE` and capped by `AGENT_FACTORY_RETRY_MAX` (default `60s`).
+- `AGENT_FACTORY_WORKERS` sets `serve` pool size. `0` or `serve --no-workers` disables background workers.
 
 Per-role overrides: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`, plus optional `AGENT_FACTORY_<ROLE>_PROVIDER`, `_BASE_URL`, `_API_KEY`, `_MAX_TOKENS`, and `_REASONING_EFFORT`. Unset roles fall back to the global provider.
 
@@ -97,11 +98,12 @@ PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a
 ```text
 agent-factory version
 agent-factory quickstart [--serve] [--addr 127.0.0.1:8765]
-agent-factory serve [--addr 127.0.0.1:8765]
+agent-factory serve [--addr 127.0.0.1:8765] [--no-workers]
 agent-factory status
 agent-factory explain <id>
 agent-factory lessons
 agent-factory load-domain <dir>
+agent-factory answer-question <id> [--choice N] [--actor ID]
 agent-factory evaluate
 agent-factory --help
 ```
@@ -111,17 +113,18 @@ agent-factory --help
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/healthz` | Liveness |
-| GET | `/api/status` | Case counts and provider name |
+| GET | `/api/status` `/api/metrics` | Case counts, provider name, and token usage totals |
 | GET | `/api/cases` `/api/proposals` `/api/lessons` `/api/actions` `/api/conflicts` | Lists |
 | GET | `/api/explain/{id}` | Record-backed explanation |
 | POST | `/api/define` | Define a domain from JSON |
 | POST | `/api/domains/load` | Load a folder path or inline domain definition |
-| POST | `/api/admit` | Open a case |
+| POST | `/api/admit` `/api/cases` | Open a case; optional inline `evidence`/`observations` and `auto_advance` |
 | POST | `/api/observe` | Registered sources, or inline evidence with `present` `absent` `unknown` `failed` |
 | POST | `/api/propose` `/api/check` `/api/decide` | Answer, check, decide |
 | POST | `/api/preview` `/api/authorize` `/api/execute` `/api/settle` | Outside-action lifecycle |
-| POST | `/api/feedback` | Record a correction |
-| POST | `/api/lessons/confirm-understanding` `/classify` `/prepare-activation` `/assess` `/preview-activation` `/activate` `/pause` `/withdraw` | Lesson lifecycle |
+| POST | `/api/feedback` | Record a correction; `domain_id` is enough when `case_id` is omitted |
+| POST | `/api/questions/{id}/answer` | Resolve an `asked` clarification and resume lesson capture |
+| POST | `/api/lessons/confirm-understanding` `/classify` `/prepare-activation` `/assess` `/preview-activation` `/activate` `/pause` `/withdraw` | Lesson lifecycle. Activate returns 409 unless assessment and judge verdict pass, or `force: true` |
 
 Inline observe example:
 

@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/api"
 	"github.com/idristarwala/agent-factory/internal/engine"
@@ -49,6 +51,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runLessons(stdout, stderr)
 	case "load-domain":
 		return runLoadDomain(args[1:], stdout, stderr)
+	case "answer-question":
+		return runAnswerQuestion(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %s\nSee agent-factory --help\n", args[0])
 		return 2
@@ -72,6 +76,7 @@ commands:
   evaluate             run the offline evaluation harness
   lessons              list stored lessons
   load-domain <dir>    load and validate a declarative domain folder
+  answer-question <id> answer an asked clarification and resume lesson capture
 `
 }
 
@@ -129,7 +134,7 @@ func runQuickstart(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if *serve {
-		return runServeAddr(*addr, filepath.Join(".agent-factory", "quickstart.db"), stderr)
+		return runServeAddr(*addr, filepath.Join(".agent-factory", "quickstart.db"), false, stderr)
 	}
 	return 0
 }
@@ -138,13 +143,30 @@ func runServe(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	addr := fs.String("addr", "127.0.0.1:8765", "listen address")
+	noWorkers := fs.Bool("no-workers", false, "disable the background worker pool")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	return runServeAddr(*addr, dbPath(), stderr)
+	return runServeAddr(*addr, dbPath(), *noWorkers, stderr)
 }
 
-func runServeAddr(addr, db string, stderr io.Writer) int {
+func workerCount(noWorkers bool) int {
+	if noWorkers {
+		return 0
+	}
+	if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_WORKERS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err == nil {
+			if n < 0 {
+				return 0
+			}
+			return n
+		}
+	}
+	return 4
+}
+
+func runServeAddr(addr, db string, noWorkers bool, stderr io.Writer) int {
 	if err := providers.ValidateEnv(); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -161,9 +183,12 @@ func runServeAddr(addr, db string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "embedded UI is missing; run make web before building a release binary")
 		return 1
 	}
-	pool := worker.New(f, 4)
-	pool.Start(nilContext())
-	defer pool.Stop()
+	n := workerCount(noWorkers)
+	if n > 0 {
+		pool := worker.New(f, n)
+		pool.Start(nilContext())
+		defer pool.Stop()
+	}
 	fmt.Fprintf(stderr, "agent-factory serving on http://%s\n", addr)
 	if err := api.New(f, ui).Listen(addr); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -178,7 +203,36 @@ func runStatus(stdout, stderr io.Writer) int {
 		return code
 	}
 	defer f.Close()
-	_ = json.NewEncoder(stdout).Encode(map[string]any{"counts": f.CaseCounts("")})
+	_ = json.NewEncoder(stdout).Encode(map[string]any{"counts": f.CaseCounts(""), "token_usage": f.TokenUsage()})
+	return 0
+}
+
+func runAnswerQuestion(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("answer-question", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	choice := fs.Int("choice", 0, "reading index to accept")
+	actor := fs.String("actor", "owner-1", "person answering the question")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	rest := fs.Args()
+	if len(rest) < 1 {
+		fmt.Fprintln(stderr, "usage: agent-factory answer-question <id> [--choice N] [--actor ID]")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	fb, err := f.AnswerQuestion(rest[0], *actor, *choice)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(fb)
 	return 0
 }
 

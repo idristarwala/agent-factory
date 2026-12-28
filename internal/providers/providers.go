@@ -17,12 +17,20 @@ import (
 )
 
 type Request struct {
-	Purpose         string         `json:"purpose,omitempty"`
-	Instructions    string         `json:"instructions"`
-	Snapshot        map[string]any `json:"snapshot"`
-	Lessons         []string       `json:"lessons"`
-	AllowedAnswers  []string       `json:"allowed_answers"`
-	ConfigurationID string         `json:"configuration_id"`
+	Purpose         string           `json:"purpose,omitempty"`
+	Instructions    string           `json:"instructions"`
+	Snapshot        map[string]any   `json:"snapshot"`
+	Lessons         []string         `json:"lessons"`
+	LessonGuidance  []map[string]any `json:"lesson_guidance,omitempty"`
+	AllowedAnswers  []string         `json:"allowed_answers"`
+	ConfigurationID string           `json:"configuration_id"`
+}
+
+type Usage struct {
+	PromptTokens     int `json:"prompt_tokens,omitempty"`
+	CompletionTokens int `json:"completion_tokens,omitempty"`
+	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`
+	TotalTokens      int `json:"total_tokens,omitempty"`
 }
 
 type Response struct {
@@ -31,6 +39,7 @@ type Response struct {
 	Truncated     bool           `json:"truncated"`
 	Failed        bool           `json:"failed"`
 	FailureReason string         `json:"failure_reason,omitempty"`
+	Usage         Usage          `json:"usage,omitempty"`
 }
 
 type ErrorKind string
@@ -110,6 +119,7 @@ func (o *Offline) Complete(_ context.Context, req Request) (Response, error) {
 		Instructions:    redact.Text(req.Instructions),
 		Snapshot:        asMap(redact.Value(req.Snapshot)),
 		Lessons:         redactLessons(req.Lessons),
+		LessonGuidance:  req.LessonGuidance,
 		AllowedAnswers:  append([]string{}, req.AllowedAnswers...),
 		ConfigurationID: req.ConfigurationID,
 	}
@@ -306,7 +316,7 @@ func (p *httpProvider) completeOnce(ctx context.Context, prompt string, jsonObje
 			if kind == ErrTimeout || attempt == attempts-1 {
 				return Response{}, lastErr
 			}
-			if waitErr := p.sleep(ctx, backoffDuration(attempt, "")); waitErr != nil {
+			if waitErr := p.sleep(ctx, backoffDuration(attempt, 0, "")); waitErr != nil {
 				return Response{}, &ProviderError{Kind: ErrTimeout, Message: redact.Text(waitErr.Error())}
 			}
 			continue
@@ -319,14 +329,14 @@ func (p *httpProvider) completeOnce(ctx context.Context, prompt string, jsonObje
 				return Response{}, &ProviderError{Kind: ErrInvalid, Message: err.Error()}
 			}
 			parsed := parseJSONObject(text)
-			return Response{Text: text, Parsed: parsed, Truncated: truncated}, nil
+			return Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: extractUsage(raw)}, nil
 		}
 		lastErr = p.statusError(resp.StatusCode, raw)
 		if jsonObject && resp.StatusCode == 400 && looksLikeResponseFormatReject(raw) {
 			return Response{}, lastErr
 		}
 		if retryableStatus(resp.StatusCode) && attempt < attempts-1 {
-			if waitErr := p.sleep(ctx, backoffDuration(attempt, resp.Header.Get("Retry-After"))); waitErr != nil {
+			if waitErr := p.sleep(ctx, backoffDuration(attempt, resp.StatusCode, resp.Header.Get("Retry-After"))); waitErr != nil {
 				return Response{}, &ProviderError{Kind: ErrTimeout, Message: redact.Text(waitErr.Error())}
 			}
 			continue
@@ -414,19 +424,30 @@ func retryableStatus(code int) bool {
 	return code == 429 || code == 502 || code == 503 || code == 504
 }
 
-func backoffDuration(attempt int, retryAfter string) time.Duration {
+func backoffDuration(attempt int, status int, retryAfter string) time.Duration {
 	if d, ok := parseRetryAfter(retryAfter); ok {
 		return d
 	}
 	base := 200 * time.Millisecond
+	baseSet := false
 	if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_RETRY_BASE")); v != "" {
 		if parsed, err := time.ParseDuration(v); err == nil && parsed >= 0 {
 			base = parsed
+			baseSet = true
 		}
 	}
+	if status == 429 && !baseSet && base < time.Second {
+		base = time.Second
+	}
 	wait := base << attempt
-	if wait > 8*time.Second {
-		wait = 8 * time.Second
+	maxWait := 60 * time.Second
+	if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_RETRY_MAX")); v != "" {
+		if parsed, err := time.ParseDuration(v); err == nil && parsed > 0 {
+			maxWait = parsed
+		}
+	}
+	if wait > maxWait {
+		wait = maxWait
 	}
 	jitter := time.Duration(rand.Int63n(int64(wait/2 + 1)))
 	return wait + jitter
@@ -488,20 +509,21 @@ func truncateRunes(s string, n int) string {
 
 func buildPrompt(req Request) string {
 	safe := redact.Value(map[string]any{
-		"purpose":      req.Purpose,
-		"instructions": req.Instructions,
-		"snapshot":     req.Snapshot,
-		"lessons":      req.Lessons,
-		"allowed":      req.AllowedAnswers,
+		"purpose":         req.Purpose,
+		"instructions":    req.Instructions,
+		"snapshot":        req.Snapshot,
+		"lessons":         req.Lessons,
+		"lesson_guidance": req.LessonGuidance,
+		"allowed":         req.AllowedAnswers,
 	})
 	b, _ := json.Marshal(safe)
 	switch req.Purpose {
 	case "interpret":
 		return "Return a JSON object with key readings (array). Each reading has statement (string), scope (object with kind string and optional field/equals/case_id), effect (object), and one_time (boolean). Do not use scope kind all unless the feedback clearly applies to every case in the domain. Input: " + string(b)
 	case "assess":
-		return "Return a JSON object with keys verdict (string), notes (string). Input: " + string(b)
+		return "Return a JSON object with keys verdict (string), notes (string). verdict must be one of supports, reject, needs_revision, undetermined, inconclusive. Input: " + string(b)
 	default:
-		return "Return a JSON object with keys answer (string), reasons (array of strings), doubt (number), cited_evidence (array of evidence id strings). Active lessons are domain rules. They never override evidence-abstention: when critical evidence is failed, absent, or unknown, answer cannot_answer. Input: " + string(b)
+		return "Return a JSON object with keys answer (string), reasons (array of strings), doubt (number), cited_evidence (array of evidence id strings). Active lessons are scoped guidance, not automatic answers. Evaluate each lesson's when condition against the case evidence and apply a lesson only when that condition holds. Lessons never override evidence-abstention: when critical evidence is failed, absent, or unknown, answer cannot_answer. Input: " + string(b)
 	}
 }
 
@@ -545,5 +567,55 @@ func extractText(kind string, raw []byte) (string, bool, error) {
 		text, _ := msg["content"].(string)
 		finish, _ := choice["finish_reason"].(string)
 		return text, finish == "length", nil
+	}
+}
+
+func extractUsage(raw []byte) Usage {
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return Usage{}
+	}
+	usage, _ := doc["usage"].(map[string]any)
+	if usage == nil {
+		return Usage{}
+	}
+	out := Usage{
+		PromptTokens:     int(asFloat(usage["prompt_tokens"])),
+		CompletionTokens: int(asFloat(usage["completion_tokens"])),
+		TotalTokens:      int(asFloat(usage["total_tokens"])),
+	}
+	if out.PromptTokens == 0 {
+		out.PromptTokens = int(asFloat(usage["input_tokens"]))
+	}
+	if out.CompletionTokens == 0 {
+		out.CompletionTokens = int(asFloat(usage["output_tokens"]))
+	}
+	if details, ok := usage["completion_tokens_details"].(map[string]any); ok {
+		out.ReasoningTokens = int(asFloat(details["reasoning_tokens"]))
+	}
+	if out.ReasoningTokens == 0 {
+		out.ReasoningTokens = int(asFloat(usage["reasoning_tokens"]))
+	}
+	if out.TotalTokens == 0 {
+		out.TotalTokens = out.PromptTokens + out.CompletionTokens
+	}
+	return out
+}
+
+func asFloat(v any) float64 {
+	switch t := v.(type) {
+	case float64:
+		return t
+	case float32:
+		return float64(t)
+	case int:
+		return float64(t)
+	case int64:
+		return float64(t)
+	case json.Number:
+		n, _ := t.Float64()
+		return n
+	default:
+		return 0
 	}
 }

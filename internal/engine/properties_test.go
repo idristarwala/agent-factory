@@ -265,7 +265,7 @@ func TestP13ThousandCasesCounts(t *testing.T) {
 	d, _, err := f.Define(engine.DefineInput{
 		Goal: "count", Authorities: map[string][]string{"owner": {"decide"}}, People: []model.Person{owner()},
 		AllowedAnswers: []string{"complete"}, CaseDefinition: "parcel", SpendingLimit: 5000, HMax: 0.05, ExpertTimeLimit: 20,
-		RandomReviewRate: -1,
+		RandomReviewRate: engine.Float64Ptr(-1),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -374,7 +374,7 @@ func TestP19BudgetConcurrency(t *testing.T) {
 	_ = setup.RegisterPerson(owner())
 	d, _, err := setup.Define(engine.DefineInput{
 		Goal: "budget", Authorities: map[string][]string{"owner": {"decide"}}, People: []model.Person{owner()},
-		AllowedAnswers: []string{"complete"}, CaseDefinition: "parcel", SpendingLimit: 4, HMax: 0.05, ExpertTimeLimit: 20, RandomReviewRate: -1,
+		AllowedAnswers: []string{"complete"}, CaseDefinition: "parcel", SpendingLimit: 4, HMax: 0.05, ExpertTimeLimit: 20, RandomReviewRate: engine.Float64Ptr(-1),
 	})
 	if err != nil {
 		t.Fatal(err)
