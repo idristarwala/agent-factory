@@ -1,0 +1,218 @@
+package engine
+
+import (
+	"fmt"
+
+	stdctx "context"
+
+	"github.com/idristarwala/agent-factory/internal/learning"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/redact"
+)
+
+func (f *Factory) replayHeldOut(lesson model.Lesson, opts AssessOptions) (map[string][]float64, map[string][]float64, map[string]any, error) {
+	baseline := map[string][]float64{}
+	candidate := map[string][]float64{}
+	replay := map[string]any{}
+	wanted := map[string]bool{}
+	for _, id := range opts.HeldOutCaseIDs {
+		if id != "" {
+			wanted[id] = true
+		}
+	}
+	d, err := f.getDomain(lesson.DomainID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cfg, err := f.getConfig(d.CurrentConfigurationID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cases, _ := f.Store.All("case")
+	for _, raw := range cases {
+		c, err := decode[model.Case](raw)
+		if err != nil || c.DomainID != lesson.DomainID {
+			continue
+		}
+		if lesson.OriginCaseID != "" && c.ID == lesson.OriginCaseID {
+			continue
+		}
+		if len(wanted) > 0 && !wanted[c.ID] {
+			continue
+		}
+		if c.SnapshotID == "" {
+			continue
+		}
+		if !f.heldOutCaseEligible(c, opts) {
+			continue
+		}
+		truth, ok := f.groundTruth(c, opts)
+		if !ok {
+			continue
+		}
+		var baseRuns, candRuns []float64
+		var baseAnswers, candAnswers []any
+		for i := 0; i < learning.AssessRepeats; i++ {
+			baseAnswer, err := f.replayAnswer(c, d, cfg, nil)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			candAnswer, err := f.replayAnswer(c, d, cfg, &lesson)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			baseAnswers = append(baseAnswers, baseAnswer)
+			candAnswers = append(candAnswers, candAnswer)
+			baseRuns = append(baseRuns, scoreAgainstTruth(d, baseAnswer, truth))
+			candRuns = append(candRuns, scoreAgainstTruth(d, candAnswer, truth))
+		}
+		baseline[c.ID] = baseRuns
+		candidate[c.ID] = candRuns
+		replay[c.ID] = map[string]any{
+			"ground_truth": truth, "baseline_answers": baseAnswers, "candidate_answers": candAnswers,
+			"baseline_scores": baseRuns, "candidate_scores": candRuns,
+		}
+		f.AssessUse[c.ID]++
+	}
+	return baseline, candidate, replay, nil
+}
+
+func (f *Factory) replayAnswer(c model.Case, d model.Domain, cfg model.Configuration, candidate *model.Lesson) (any, error) {
+	facts, err := f.SnapshotFacts(c.SnapshotID)
+	if err != nil {
+		return nil, err
+	}
+	applicable := f.applicableLessons(cfg, c.ID, facts)
+	if candidate != nil && f.lessonApplies(*candidate, c.ID, facts) {
+		applicable = append(applicable, *candidate)
+	}
+	lessons := make([]string, 0, len(applicable))
+	for _, item := range applicable {
+		lessons = append(lessons, item.Statement)
+	}
+	snapshotDoc := map[string]any{"facts": factDocs(facts)}
+	req := providers.Request{
+		Instructions: redact.Text(cfg.Instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
+		Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
+		AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
+	}
+	resp, err := f.complete(d, req, facts, lessons)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Failed {
+		return nil, f.refuse("Assess", first(resp.FailureReason, "model service failed during replay"))
+	}
+	if resp.Parsed == nil || resp.Parsed["answer"] == nil {
+		return nil, f.refuse("Assess", "replay produced an incomplete answer")
+	}
+	answer := resp.Parsed["answer"]
+	answer, _ = f.applyLessonList(c.ID, facts, answer, applicable)
+	return answer, nil
+}
+
+func (f *Factory) applyLessonList(caseID string, facts []model.Evidence, answer any, lessons []model.Lesson) (any, []string) {
+	current := answer
+	var applied []string
+	live := f.liveWorker()
+	abstain := fmt.Sprint(answer) == "cannot_answer" && incompleteEvidence(facts)
+	for _, lesson := range lessons {
+		if !f.lessonApplies(lesson, caseID, facts) {
+			continue
+		}
+		applied = append(applied, lesson.ID)
+		if effect, ok := lesson.Effect["answer"]; ok && effect != nil {
+			if live {
+				continue
+			}
+			current = effect
+		}
+	}
+	if live && abstain {
+		return "cannot_answer", applied
+	}
+	return current, applied
+}
+
+func (f *Factory) groundTruth(c model.Case, opts AssessOptions) (any, bool) {
+	if c.DecisionID != "" {
+		raw, _ := f.Store.Get("decision", c.DecisionID)
+		if raw != nil {
+			dec, err := decode[model.Decision](raw)
+			if err == nil {
+				if dec.ConfirmedAnswer != nil {
+					return dec.ConfirmedAnswer, true
+				}
+				if dec.Verdict == "accept" && c.ProposalID != "" {
+					prop, err := f.getProposal(c.ProposalID)
+					if err == nil {
+						return prop.Answer, true
+					}
+				}
+			}
+		}
+	}
+	if (opts.IncludeProposed || len(opts.HeldOutCaseIDs) > 0) && c.ProposalID != "" {
+		prop, err := f.getProposal(c.ProposalID)
+		if err == nil {
+			return prop.Answer, true
+		}
+	}
+	return nil, false
+}
+
+func scoreAgainstTruth(d model.Domain, answer, truth any) float64 {
+	kind := model.AnswerGiven
+	if fmt.Sprint(answer) == "cannot_answer" {
+		kind = model.AnswerCannotAnswer
+	}
+	correctIsPerson := fmt.Sprint(truth) == "person"
+	return learning.ScoreAnswer(kind, fmt.Sprint(answer), fmt.Sprint(truth), d.CannotAnswerScore, d.PersonMustDecideScore, correctIsPerson)
+}
+
+func (f *Factory) assessmentFresh(lesson model.Lesson, d model.Domain, cfg model.Configuration) string {
+	if lesson.Evidence == nil || lesson.Evidence["verdict"] == nil || fmt.Sprint(lesson.Evidence["verdict"]) == "" {
+		return "activation requires a fresh assessment of the current lesson and domain configuration"
+	}
+	if replay, _ := lesson.Evidence["replay"].(bool); !replay {
+		return "activation requires a system-run replay assessment"
+	}
+	if got, _ := lesson.Evidence["lesson_fingerprint"].(string); got == "" || got != learning.LessonFingerprint(lesson) {
+		return "assessment is stale relative to the current lesson content"
+	}
+	if got, _ := lesson.Evidence["domain_fingerprint"].(string); got == "" || got != learning.DomainFingerprint(d, cfg) {
+		return "assessment is stale relative to the current domain configuration"
+	}
+	if assessed, _ := lesson.Evidence["configuration_id"].(string); assessed != "" && assessed != cfg.ID {
+		return "evidence belongs to a configuration; reassess after the configuration changed"
+	}
+	return ""
+}
+
+func overrideAuthority(person model.Person) bool {
+	return contains(person.Authorities, "owner") || contains(person.Authorities, "policy")
+}
+
+func (f *Factory) recordJudge(lesson model.Lesson, result map[string]any, cases int) {
+	judge := f.ProviderFor(providers.RoleJudge)
+	if judge == nil {
+		return
+	}
+	resp, err := judge.Complete(stdctx.Background(), providers.Request{
+		Purpose: "assess", Instructions: lesson.Statement,
+		Snapshot: map[string]any{"lesson_id": lesson.ID, "baseline_cases": cases, "replay": result["replay_cases"]},
+	})
+	body := map[string]any{"role": "judge", "provider": judge.Name(), "model": providers.ModelOf(judge)}
+	if usage := usageFields(resp.Usage); usage != nil {
+		for k, v := range usage {
+			body[k] = v
+		}
+	}
+	f.event("model_call", body)
+	result["judge_provider"] = judge.Name()
+	result["judge_model"] = providers.ModelOf(judge)
+	if err == nil && resp.Parsed != nil {
+		result["judge_notes"] = resp.Parsed
+	}
+}

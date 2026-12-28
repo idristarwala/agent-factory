@@ -216,8 +216,7 @@ func (f *Factory) ClassifyLesson(lessonID, actorID string, kind model.LessonKind
 	if !hasAuthority(person, d, "policy") && !contains(person.Authorities, "policy") && !contains(person.Authorities, "owner") {
 		return lesson, f.refuse("lesson", "calling something policy is itself a decision")
 	}
-	active := f.activeLessons()
-	conflicts := learning.FindConflicts(lesson, active)
+	conflicts := learning.FindConflicts(lesson, f.peerLessons(lesson))
 	if len(conflicts) > 0 {
 		settlement := learning.Settle(lesson, conflicts[0])
 		lesson.RelatedLessonIDs = []string{conflicts[0].ID}
@@ -240,6 +239,22 @@ func (f *Factory) activeLessons() []model.Lesson {
 	for _, raw := range all {
 		lesson, err := decode[model.Lesson](raw)
 		if err == nil && lesson.State == model.LessonActive {
+			out = append(out, lesson)
+		}
+	}
+	return out
+}
+
+func (f *Factory) peerLessons(candidate model.Lesson) []model.Lesson {
+	all, _ := f.Store.All("lesson")
+	var out []model.Lesson
+	for _, raw := range all {
+		lesson, err := decode[model.Lesson](raw)
+		if err != nil || lesson.ID == candidate.ID || lesson.DomainID != candidate.DomainID {
+			continue
+		}
+		switch lesson.State {
+		case model.LessonActive, model.LessonUnderAssessment, model.LessonUnderstood, model.LessonOnTrial:
 			out = append(out, lesson)
 		}
 	}
@@ -272,14 +287,27 @@ type AssessOptions struct {
 }
 
 func (f *Factory) AssessLesson(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
-	return f.AssessLessonHeldOut(lessonID, baseline, candidate, identicalA, identicalB, len(baseline) == 0)
+	_ = baseline
+	_ = candidate
+	_ = identicalA
+	_ = identicalB
+	return f.AssessLessonHeldOut(lessonID, nil, nil, nil, nil, true)
 }
 
 func (f *Factory) AssessLessonHeldOut(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, heldOut bool) (map[string]any, error) {
-	return f.AssessLessonWithOptions(lessonID, baseline, candidate, identicalA, identicalB, AssessOptions{HeldOut: heldOut})
+	_ = baseline
+	_ = candidate
+	_ = identicalA
+	_ = identicalB
+	_ = heldOut
+	return f.AssessLessonWithOptions(lessonID, nil, nil, nil, nil, AssessOptions{HeldOut: true})
 }
 
 func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, opts AssessOptions) (map[string]any, error) {
+	_ = baseline
+	_ = candidate
+	_ = identicalA
+	_ = identicalB
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return nil, err
@@ -287,79 +315,74 @@ func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, 
 	if lesson.State != model.LessonUnderAssessment {
 		return nil, f.refuse("Assess", "only an understood lesson under assessment can be assessed")
 	}
-	heldOut := opts.HeldOut || len(opts.HeldOutCaseIDs) > 0 || opts.IncludeProposed
-	if (heldOut && len(baseline) == 0) || len(opts.HeldOutCaseIDs) > 0 || opts.IncludeProposed {
-		baseline, candidate = f.heldOutScores(lesson, opts)
-		heldOut = true
+	opts.HeldOut = true
+	replayedBase, replayedCand, replay, err := f.replayHeldOut(lesson, opts)
+	if err != nil {
+		return nil, err
 	}
 	origin := lesson.OriginCaseID
-	if origin != "" && onlyOrigin(baseline, origin) {
+	if origin != "" && onlyOrigin(replayedBase, origin) {
 		return nil, f.refuse("Assess", "the evidence includes only the case that the lesson came from")
 	}
-	ids := keys(baseline)
+	ids := keys(replayedBase)
 	family := lesson.FamilyID
 	if family == "" && origin != "" {
 		family = f.Families[origin]
 	}
 	kept := learning.ExcludeOrigin(ids, origin, f.Families, family, f.FinalIDs)
+	d, err := f.getDomain(lesson.DomainID)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := f.getConfig(d.CurrentConfigurationID)
+	if err != nil {
+		return nil, err
+	}
 	if len(kept) == 0 {
-		result := map[string]any{"verdict": "inconclusive", "reason": "cold start: no settled cases outside the origin", "repeats": learning.AssessRepeats}
+		result := map[string]any{
+			"verdict": "inconclusive", "reason": "cold start: no settled cases outside the origin",
+			"repeats": learning.AssessRepeats, "replay": true, "configuration_id": cfg.ID,
+			"lesson_fingerprint": learning.LessonFingerprint(lesson), "domain_fingerprint": learning.DomainFingerprint(d, cfg),
+		}
+		f.recordJudge(lesson, result, 0)
 		lesson.Evidence = result
 		_ = f.save("lesson", lesson.ID, lesson)
 		return result, nil
 	}
 	filteredBase := map[string][]float64{}
 	filteredCand := map[string][]float64{}
+	filteredReplay := map[string]any{}
 	for _, id := range kept {
-		if v, ok := baseline[id]; ok {
+		if v, ok := replayedBase[id]; ok {
 			filteredBase[id] = v
 		}
-		if v, ok := candidate[id]; ok {
+		if v, ok := replayedCand[id]; ok {
 			filteredCand[id] = v
 		}
-		f.AssessUse[id]++
+		if v, ok := replay[id]; ok {
+			filteredReplay[id] = v
+		}
 	}
 	result, err := learning.AssessPairs(filteredBase, filteredCand, learning.AssessRepeats)
 	if err != nil {
 		return nil, err
 	}
-	if identicalA == nil {
-		identicalA = filteredBase
-	}
-	if identicalB == nil {
-		identicalB = filteredBase
-	}
-	paired := learning.PairedGainAndHarm(filteredBase, filteredCand, identicalA, identicalB)
+	paired := learning.PairedGainAndHarm(filteredBase, filteredCand, filteredBase, filteredBase)
 	result["noise_harm"] = paired["noise_harm"]
-	d, _ := f.getDomain(lesson.DomainID)
-	result["configuration_id"] = d.CurrentConfigurationID
-	judge := f.ProviderFor(providers.RoleJudge)
-	if judge != nil {
-		resp, err := judge.Complete(stdctx.Background(), providers.Request{
-			Purpose: "assess", Instructions: lesson.Statement,
-			Snapshot: map[string]any{"lesson_id": lesson.ID, "baseline_cases": len(filteredBase)},
-		})
-		body := map[string]any{"role": "judge", "provider": judge.Name(), "model": providers.ModelOf(judge)}
-		if usage := usageFields(resp.Usage); usage != nil {
-			for k, v := range usage {
-				body[k] = v
-			}
-		}
-		f.event("model_call", body)
-		result["judge_provider"] = judge.Name()
-		result["judge_model"] = providers.ModelOf(judge)
-		if err == nil && resp.Parsed != nil {
-			result["judge_notes"] = resp.Parsed
-		}
-	}
-	if heldOut {
-		result["held_out"] = true
-		result["held_out_cases"] = len(filteredBase)
-	}
+	result["configuration_id"] = cfg.ID
+	result["lesson_fingerprint"] = learning.LessonFingerprint(lesson)
+	result["domain_fingerprint"] = learning.DomainFingerprint(d, cfg)
+	result["replay"] = true
+	result["replay_cases"] = filteredReplay
+	result["baseline"] = filteredBase
+	result["candidate"] = filteredCand
+	f.recordJudge(lesson, result, len(filteredBase))
+	result["held_out"] = true
+	result["held_out_cases"] = len(filteredBase)
 	applyNonRegressionVerdict(result, len(filteredBase), minHeldOutCases(opts))
 	lesson.Evidence = result
 	_ = f.save("lesson", lesson.ID, lesson)
-	f.event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"]})
+	f.event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"], "replay": true})
 	return result, nil
 }
 
@@ -396,61 +419,6 @@ func applyNonRegressionVerdict(result map[string]any, evaluated, minCases int) {
 	result["reason"] = "no_regressions"
 }
 
-func (f *Factory) heldOutScores(lesson model.Lesson, opts AssessOptions) (map[string][]float64, map[string][]float64) {
-	baseline := map[string][]float64{}
-	candidate := map[string][]float64{}
-	wanted := map[string]bool{}
-	for _, id := range opts.HeldOutCaseIDs {
-		if id != "" {
-			wanted[id] = true
-		}
-	}
-	cases, _ := f.Store.All("case")
-	for _, raw := range cases {
-		c, err := decode[model.Case](raw)
-		if err != nil || c.DomainID != lesson.DomainID {
-			continue
-		}
-		if lesson.OriginCaseID != "" && c.ID == lesson.OriginCaseID {
-			continue
-		}
-		if len(wanted) > 0 && !wanted[c.ID] {
-			continue
-		}
-		if c.ProposalID == "" {
-			continue
-		}
-		if !f.heldOutCaseEligible(c, opts) {
-			continue
-		}
-		prop, err := f.getProposal(c.ProposalID)
-		if err != nil {
-			continue
-		}
-		score := 1.0
-		base := []float64{score, score, score, score, score}
-		candScore := score
-		facts := []model.Evidence{}
-		if c.SnapshotID != "" {
-			facts, _ = f.SnapshotFacts(c.SnapshotID)
-		}
-		if f.lessonApplies(lesson, c.ID, facts) {
-			if effect, ok := lesson.Effect["answer"]; ok && effect != nil {
-				if fmt.Sprint(effect) == fmt.Sprint(prop.Answer) {
-					candScore = score
-				} else if score == 1 {
-					candScore = 0
-				} else {
-					candScore = 1
-				}
-			}
-		}
-		baseline[c.ID] = base
-		candidate[c.ID] = []float64{candScore, candScore, candScore, candScore, candScore}
-	}
-	return baseline, candidate
-}
-
 func (f *Factory) heldOutCaseEligible(c model.Case, opts AssessOptions) bool {
 	explicit := len(opts.HeldOutCaseIDs) > 0
 	if c.DecisionID != "" {
@@ -471,6 +439,12 @@ func (f *Factory) heldOutCaseEligible(c model.Case, opts AssessOptions) bool {
 }
 
 func (f *Factory) PreviewActivation(lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
+	_ = settled
+	_ = candidateRuns
+	_ = baseline
+	_ = candidate
+	_ = identicalA
+	_ = identicalB
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return nil, err
@@ -479,17 +453,44 @@ func (f *Factory) PreviewActivation(lessonID string, settled map[string]any, can
 	if err != nil {
 		return nil, err
 	}
+	cfg, err := f.getConfig(d.CurrentConfigurationID)
+	if err != nil {
+		return nil, err
+	}
+	if reason := f.assessmentFresh(lesson, d, cfg); reason != "" {
+		return nil, f.refuse("Preview", reason)
+	}
+	replay := asMap(lesson.Evidence["replay_cases"])
 	var changed []string
-	for caseID, settledAnswer := range settled {
-		ok, err := learning.DecisionWouldChange(candidateRuns[caseID], settledAnswer, d.DecisionChangeRuns)
+	runsNeeded := d.DecisionChangeRuns
+	if runsNeeded < 1 {
+		runsNeeded = 5
+	}
+	for caseID, raw := range replay {
+		row := asMap(raw)
+		if row == nil {
+			continue
+		}
+		answers := anySlice(row["candidate_answers"])
+		truth := row["ground_truth"]
+		if len(answers) < runsNeeded {
+			for len(answers) < runsNeeded && len(answers) > 0 {
+				answers = append(answers, answers[len(answers)-1])
+			}
+		}
+		ok, err := learning.DecisionWouldChange(answers, truth, runsNeeded)
 		if err == nil && ok {
 			changed = append(changed, caseID)
 		}
 	}
-	paired := learning.PairedGainAndHarm(baseline, candidate, identicalA, identicalB)
+	base := floatMap(lesson.Evidence["baseline"])
+	cand := floatMap(lesson.Evidence["candidate"])
+	paired := learning.PairedGainAndHarm(base, cand, base, base)
 	preview := map[string]any{
 		"lesson_id": lessonID, "changed_settled_decisions": changed, "harm": paired["harm"],
 		"noise_harm": paired["noise_harm"], "delta": paired["delta"], "h_max": d.HMax,
+		"source": "assessment", "configuration_id": cfg.ID,
+		"lesson_fingerprint": lesson.Evidence["lesson_fingerprint"],
 	}
 	_ = f.Store.Put("activation_preview", lessonID, preview)
 	return preview, nil
@@ -500,6 +501,10 @@ func (f *Factory) ActivateLesson(lessonID, actorID string, consented []string) (
 }
 
 func (f *Factory) ActivateLessonForce(lessonID, actorID string, consented []string, force bool) (model.Configuration, error) {
+	return f.ActivateLessonForceReason(lessonID, actorID, consented, force, "")
+}
+
+func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented []string, force bool, overrideReason string) (model.Configuration, error) {
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return model.Configuration{}, f.refuse("Activate", "unknown lesson")
@@ -518,14 +523,48 @@ func (f *Factory) ActivateLessonForce(lessonID, actorID string, consented []stri
 	if learning.AsksToWidenPower(lesson.Statement) {
 		return model.Configuration{}, f.refuse("Activate", "activation cannot widen access")
 	}
+	current, err := f.getConfig(d.CurrentConfigurationID)
+	if err != nil {
+		return model.Configuration{}, err
+	}
+	if reason := f.assessmentFresh(lesson, d, current); reason != "" {
+		return model.Configuration{}, f.refuse("Activate", reason)
+	}
 	preview, _ := f.Store.Get("activation_preview", lessonID)
 	if preview == nil {
 		return model.Configuration{}, f.refuse("Activate", "before activation, changed settled decisions and measured harm must be shown")
+	}
+	if fmt.Sprint(preview["source"]) != "assessment" {
+		return model.Configuration{}, f.refuse("Activate", "activation preview must come from the system assessment")
 	}
 	changed := stringSlice(preview["changed_settled_decisions"])
 	consent := map[string]bool{}
 	for _, id := range consented {
 		consent[id] = true
+	}
+	if lesson.State != model.LessonUnderAssessment {
+		return model.Configuration{}, f.refuse("Activate", "lesson is not ready for activation")
+	}
+	if conflicts := learning.FindConflicts(lesson, f.activeLessons()); len(conflicts) > 0 {
+		return model.Configuration{}, f.refuse("Activate", "it conflicts with an active lesson")
+	}
+	overridden := ""
+	if !force {
+		if reason := activationBlockReason(lesson); reason != "" {
+			f.event("refusal", map[string]any{"operation": "Activate", "reason": reason})
+			return model.Configuration{}, errs.NewConflict(reason)
+		}
+	} else {
+		if strings.TrimSpace(overrideReason) == "" {
+			return model.Configuration{}, f.refuse("Activate", "override activation requires a non-empty override_reason")
+		}
+		if !overrideAuthority(person) {
+			return model.Configuration{}, f.refuse("Activate", "override activation needs owner or policy authority")
+		}
+		overridden = strings.ToLower(fmt.Sprint(lesson.Evidence["verdict"]))
+		if judge := judgeVerdict(lesson.Evidence); judge != "" {
+			overridden = overridden + "/" + judge
+		}
 	}
 	for _, id := range changed {
 		if !consent[id] {
@@ -534,25 +573,6 @@ func (f *Factory) ActivateLessonForce(lessonID, actorID string, consented []stri
 	}
 	if asFloat(preview["harm"]) > d.HMax {
 		return model.Configuration{}, f.refuse("Activate", "measured harm is above the domain limit")
-	}
-	current, err := f.getConfig(d.CurrentConfigurationID)
-	if err != nil {
-		return model.Configuration{}, err
-	}
-	if lesson.State != model.LessonUnderAssessment {
-		return model.Configuration{}, f.refuse("Activate", "lesson is not ready for activation")
-	}
-	if conflicts := learning.FindConflicts(lesson, f.activeLessons()); len(conflicts) > 0 {
-		return model.Configuration{}, f.refuse("Activate", "it conflicts with an active lesson")
-	}
-	if assessed, _ := lesson.Evidence["configuration_id"].(string); assessed != "" && assessed != current.ID {
-		return model.Configuration{}, f.refuse("Activate", "evidence belongs to a configuration; reassess after the configuration changed")
-	}
-	if !force {
-		if reason := activationBlockReason(lesson); reason != "" {
-			f.event("refusal", map[string]any{"operation": "Activate", "reason": reason})
-			return model.Configuration{}, errs.NewConflict(reason)
-		}
 	}
 	for _, id := range changed {
 		if consent[id] {
@@ -564,11 +584,22 @@ func (f *Factory) ActivateLessonForce(lessonID, actorID string, consented []stri
 	lesson.State = model.LessonActive
 	lesson.Learned = true
 	lesson.ConfigurationID = cfg.ID
+	lesson.ActivatedBy = actorID
+	if force {
+		lesson.OverrideReason = strings.TrimSpace(overrideReason)
+		lesson.OverriddenVerdict = overridden
+	}
 	d.CurrentConfigurationID = cfg.ID
 	if err := f.Store.ActivateConfiguration(d, lesson, cfg); err != nil {
 		return cfg, err
 	}
-	f.event("activate", map[string]any{"lesson_id": lesson.ID, "configuration_id": cfg.ID})
+	event := map[string]any{"lesson_id": lesson.ID, "configuration_id": cfg.ID, "activated_by": actorID}
+	if force {
+		event["override_reason"] = lesson.OverrideReason
+		event["overridden_verdict"] = lesson.OverriddenVerdict
+		event["force"] = true
+	}
+	f.event("activate", event)
 	return cfg, nil
 }
 
@@ -869,11 +900,21 @@ func choiceIndex(v any) int {
 
 func activationBlockReason(lesson model.Lesson) string {
 	if lesson.Evidence == nil {
-		return ""
+		return "activation requires a fresh assessment of the current lesson and domain configuration"
 	}
 	verdict := strings.ToLower(fmt.Sprint(lesson.Evidence["verdict"]))
 	if verdict == "<nil>" {
 		verdict = ""
+	}
+	if verdict == "" {
+		return "activation requires a fresh assessment of the current lesson and domain configuration"
+	}
+	switch verdict {
+	case "supports", "passed", "passed_no_regressions":
+	default:
+		if verdict != "inconclusive" && verdict != "failed" && verdict != "fail" && verdict != "against" {
+			return "lesson assessment is " + verdict + "; activation requires a passing assessment unless force is set"
+		}
 	}
 	switch verdict {
 	case "inconclusive", "failed", "fail", "against":

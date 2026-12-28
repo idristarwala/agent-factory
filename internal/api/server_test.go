@@ -97,29 +97,20 @@ func TestDeclarativeDomainLifecycleOverHTTP(t *testing.T) {
 	_ = post(t, token, srv.URL+"/api/lessons/prepare-activation", map[string]any{
 		"lesson_id": lessonID, "actor_id": "owner-1", "kind": "judgment",
 	})
+	_ = settleHTTPCase(t, token, srv.URL, domainID, "cluster-held-1")
+	_ = settleHTTPCase(t, token, srv.URL, domainID, "cluster-held-2")
+	_ = settleHTTPCase(t, token, srv.URL, domainID, "cluster-held-3")
 	assessed := post(t, token, srv.URL+"/api/lessons/assess", map[string]any{
 		"lesson_id": lessonID,
-		"baseline": map[string]any{
-			"other-1": []float64{0, 0, 0, 0, 0}, "other-2": []float64{0, 0, 0, 0, 0},
-			"other-3": []float64{0, 0, 0, 0, 0}, "other-4": []float64{0, 0, 0, 0, 0},
-			"other-5": []float64{0, 0, 0, 0, 0}, "other-6": []float64{0, 0, 0, 0, 0},
-		},
-		"candidate": map[string]any{
-			"other-1": []float64{1, 1, 1, 1, 1}, "other-2": []float64{1, 1, 1, 1, 1},
-			"other-3": []float64{1, 1, 1, 1, 1}, "other-4": []float64{1, 1, 1, 1, 1},
-			"other-5": []float64{1, 1, 1, 1, 1}, "other-6": []float64{1, 1, 1, 1, 1},
-		},
 	})
 	if assessed["verdict"] == nil {
 		t.Fatalf("assess=%#v", assessed)
 	}
-	_ = post(t, token, srv.URL+"/api/lessons/preview-activation", map[string]any{
-		"lesson_id": lessonID, "settled": map[string]any{}, "candidate_runs": map[string]any{},
-		"baseline":  map[string]any{"other-1": []float64{0, 0, 0, 0, 0}},
-		"candidate": map[string]any{"other-1": []float64{1, 1, 1, 1, 1}},
+	preview := post(t, token, srv.URL+"/api/lessons/preview-activation", map[string]any{
+		"lesson_id": lessonID,
 	})
 	activated := post(t, token, srv.URL+"/api/lessons/activate", map[string]any{
-		"lesson_id": lessonID, "actor_id": "owner-1",
+		"lesson_id": lessonID, "actor_id": "owner-1", "consented_case_ids": preview["changed_settled_decisions"],
 	})
 	if activated["id"] == nil {
 		t.Fatalf("activate=%#v", activated)
@@ -168,19 +159,23 @@ func TestAdmitCasesInlineEvidenceAndActivationConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = f.PrepareActivation(lesson.ID, "owner-1", model.LessonJudgment)
+	_ = settleHTTPCase(t, token, srv.URL, domainID, "cluster-force-1")
+	_ = settleHTTPCase(t, token, srv.URL, domainID, "cluster-force-2")
+	_ = settleHTTPCase(t, token, srv.URL, domainID, "cluster-force-3")
+	_ = post(t, token, srv.URL+"/api/lessons/assess", map[string]any{"lesson_id": lesson.ID})
 	raw, _ := f.Store.Get("lesson", lesson.ID)
-	raw["evidence"] = map[string]any{"verdict": "failed", "configuration_id": loaded["domain"].(map[string]any)["current_configuration_id"]}
+	evidence, _ := raw["evidence"].(map[string]any)
+	evidence["verdict"] = "failed"
+	raw["evidence"] = evidence
 	_ = f.Store.Put("lesson", lesson.ID, raw)
 	_ = post(t, token, srv.URL+"/api/lessons/preview-activation", map[string]any{
-		"lesson_id": lesson.ID, "settled": map[string]any{}, "candidate_runs": map[string]any{},
-		"baseline":  map[string]any{"other-1": []float64{1, 1, 1, 1, 1}},
-		"candidate": map[string]any{"other-1": []float64{1, 1, 1, 1, 1}},
+		"lesson_id": lesson.ID,
 	})
 	code, body := postStatus(t, token, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": lesson.ID, "actor_id": "owner-1"})
 	if code != 409 {
 		t.Fatalf("expected 409, got %d %#v", code, body)
 	}
-	forced := post(t, token, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": lesson.ID, "actor_id": "owner-1", "force": true})
+	forced := post(t, token, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": lesson.ID, "actor_id": "owner-1", "force": true, "override_reason": "owner reviewed the failed assessment"})
 	if forced["id"] == nil {
 		t.Fatalf("force activate=%#v", forced)
 	}
@@ -315,12 +310,10 @@ func TestHTTPNonRegressionActivationAndBlocks(t *testing.T) {
 	if assessed["verdict"] != "passed_no_regressions" {
 		t.Fatalf("non-regression assess=%#v held=%v", assessed, held)
 	}
-	_ = post(t, token, srv.URL+"/api/lessons/preview-activation", map[string]any{
-		"lesson_id": lesson.ID, "settled": map[string]any{}, "candidate_runs": map[string]any{},
-		"baseline":  map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
-		"candidate": map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
+	preview := post(t, token, srv.URL+"/api/lessons/preview-activation", map[string]any{
+		"lesson_id": lesson.ID,
 	})
-	activated := post(t, token, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": lesson.ID, "actor_id": "owner-1"})
+	activated := post(t, token, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": lesson.ID, "actor_id": "owner-1", "consented_case_ids": preview["changed_settled_decisions"]})
 	if activated["id"] == nil {
 		t.Fatalf("clean activation=%#v", activated)
 	}
@@ -340,9 +333,7 @@ func TestHTTPNonRegressionActivationAndBlocks(t *testing.T) {
 		t.Fatalf("regression assess=%#v", failed)
 	}
 	_ = post(t, token, srv.URL+"/api/lessons/preview-activation", map[string]any{
-		"lesson_id": regress.ID, "settled": map[string]any{}, "candidate_runs": map[string]any{},
-		"baseline":  map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
-		"candidate": map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
+		"lesson_id": regress.ID,
 	})
 	code, body := postStatus(t, token, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": regress.ID, "actor_id": "owner-1"})
 	if code != 409 {
@@ -365,9 +356,7 @@ func TestHTTPNonRegressionActivationAndBlocks(t *testing.T) {
 		t.Fatalf("reject judge still passed: %#v", rejected)
 	}
 	_ = post(t, token, srv.URL+"/api/lessons/preview-activation", map[string]any{
-		"lesson_id": rejectLesson.ID, "settled": map[string]any{}, "candidate_runs": map[string]any{},
-		"baseline":  map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
-		"candidate": map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
+		"lesson_id": rejectLesson.ID,
 	})
 	code, body = postStatus(t, token, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": rejectLesson.ID, "actor_id": "owner-1"})
 	if code != 409 {
@@ -384,9 +373,7 @@ func TestHTTPNonRegressionActivationAndBlocks(t *testing.T) {
 	})
 	_ = post(t, token, srv.URL+"/api/lessons/assess", map[string]any{"lesson_id": revise.ID, "held_out": true})
 	_ = post(t, token, srv.URL+"/api/lessons/preview-activation", map[string]any{
-		"lesson_id": revise.ID, "settled": map[string]any{}, "candidate_runs": map[string]any{},
-		"baseline":  map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
-		"candidate": map[string]any{held[0]: []float64{1, 1, 1, 1, 1}},
+		"lesson_id": revise.ID,
 	})
 	code, body = postStatus(t, token, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": revise.ID, "actor_id": "owner-1"})
 	if code != 409 {
@@ -408,9 +395,7 @@ func TestHTTPNonRegressionActivationAndBlocks(t *testing.T) {
 		t.Fatalf("cold start=%#v", coldAssess)
 	}
 	_ = post(t, token, srv.URL+"/api/lessons/preview-activation", map[string]any{
-		"lesson_id": cold.ID, "settled": map[string]any{}, "candidate_runs": map[string]any{},
-		"baseline":  map[string]any{"other-1": []float64{1, 1, 1, 1, 1}},
-		"candidate": map[string]any{"other-1": []float64{1, 1, 1, 1, 1}},
+		"lesson_id": cold.ID,
 	})
 	code, body = postStatus(t, token, srv.URL+"/api/lessons/activate", map[string]any{"lesson_id": cold.ID, "actor_id": "owner-1"})
 	if code != 409 {

@@ -46,7 +46,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "explain":
 		return runExplain(args[1:], stdout, stderr)
 	case "evaluate":
-		return runEvaluate(stdout, stderr)
+		return runEvaluate(args[1:], stdout, stderr)
 	case "lessons":
 		return runLessons(stdout, stderr)
 	case "load-domain":
@@ -75,7 +75,7 @@ commands:
   serve                serve the HTTP API and operator UI
   status               print case counts
   explain <id>         explain a stored record
-  evaluate             run the offline evaluation harness
+  evaluate             run the offline evaluation harness [--live]
   lessons              list stored lessons
   load-domain <dir>    load and validate a declarative domain folder
   answer-question <id> answer an asked clarification and resume lesson capture
@@ -323,7 +323,13 @@ func runIssueToken(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runEvaluate(stdout, stderr io.Writer) int {
+func runEvaluate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("evaluate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	live := fs.Bool("live", false, "compare Agent Factory with a single-prompt baseline using a live model")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
 	_, _ = eval.Generate(7, "eval-data")
 	report, err := eval.RunExperiment(7, "eval-results", 4)
 	if err != nil {
@@ -338,8 +344,17 @@ func runEvaluate(stdout, stderr io.Writer) int {
 	_ = os.MkdirAll("eval-results", 0o755)
 	b, _ := json.MarshalIndent(planted, "", "  ")
 	_ = os.WriteFile("eval-results/planted.json", b, 0o644)
+	out := map[string]any{"experiment": report, "planted": planted}
+	if *live {
+		liveReport, err := eval.RunLiveComparison(7, "eval-results")
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		out["live"] = liveReport
+	}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
-	_ = enc.Encode(map[string]any{"experiment": report, "planted": planted})
+	_ = enc.Encode(out)
 	return 0
 }

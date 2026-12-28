@@ -350,6 +350,7 @@ type Decision struct {
 	DecidedAt            string `json:"decided_at"`
 	Reopened             bool   `json:"reopened"`
 	ReplacedBy           string `json:"replaced_by,omitempty"`
+	ConfirmedAnswer      any    `json:"confirmed_answer,omitempty"`
 }
 
 type Feedback struct {
@@ -387,6 +388,9 @@ type Lesson struct {
 	UnderstoodBy      string         `json:"understood_by,omitempty"`
 	PolicyConfirmedBy string         `json:"policy_confirmed_by,omitempty"`
 	FamilyID          string         `json:"family_id,omitempty"`
+	ActivatedBy       string         `json:"activated_by,omitempty"`
+	OverrideReason    string         `json:"override_reason,omitempty"`
+	OverriddenVerdict string         `json:"overridden_verdict,omitempty"`
 }
 
 type Action struct {

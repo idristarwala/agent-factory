@@ -1,10 +1,13 @@
 package learning
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -235,7 +238,7 @@ func EffectsConflict(left, right map[string]any) bool {
 	}
 	if _, ok := left["answer"]; ok {
 		if _, ok := right["answer"]; ok {
-			return left["answer"] != right["answer"]
+			return fmt.Sprint(left["answer"]) != fmt.Sprint(right["answer"])
 		}
 	}
 	return false
@@ -247,11 +250,163 @@ func FindConflicts(candidate model.Lesson, active []model.Lesson) []model.Lesson
 		if other.ID == candidate.ID {
 			continue
 		}
-		if ScopesOverlap(candidate.Scope, other.Scope) && EffectsConflict(candidate.Effect, other.Effect) {
+		if !ScopesOverlap(candidate.Scope, other.Scope) {
+			continue
+		}
+		if EffectsConflict(candidate.Effect, other.Effect) || StatementsConflict(candidate.Statement, other.Statement) {
 			found = append(found, other)
 		}
 	}
 	return found
+}
+
+func StatementsConflict(left, right string) bool {
+	a := statementIntent(left)
+	b := statementIntent(right)
+	if a.action == "" || b.action == "" {
+		return false
+	}
+	if a.subject != "" && b.subject != "" && a.subject != b.subject && a.subject != "all" && b.subject != "all" {
+		return false
+	}
+	if a.action == b.action && a.polarity != b.polarity {
+		return true
+	}
+	if oppositeActions(a.action, b.action) && a.polarity == b.polarity {
+		return true
+	}
+	if oppositeActions(a.action, b.action) && a.polarity != b.polarity {
+		return false
+	}
+	return false
+}
+
+type intent struct {
+	action   string
+	polarity int
+	subject  string
+}
+
+func statementIntent(statement string) intent {
+	lowered := strings.ToLower(strings.TrimSpace(statement))
+	out := intent{polarity: 1, subject: "all"}
+	for _, neg := range []string{"never ", "do not ", "don't ", "dont ", "not ", "no "} {
+		if strings.Contains(lowered, neg) {
+			out.polarity = -1
+			break
+		}
+	}
+	switch {
+	case containsAny(lowered, "never split", "do not split", "don't split", "keep together", "same group", "one group", "put all", "always group", "group every", "widths never matter", "widths do not matter"):
+		out.action = "group"
+		if containsAny(lowered, "never split", "do not split", "don't split", "widths never matter", "widths do not matter") {
+			out.polarity = 1
+		}
+	case containsAny(lowered, "keep separate", "keep apart", "different products", "always split", "must split", "split x", "split mixed"):
+		out.action = "split"
+	case strings.Contains(lowered, "split"):
+		out.action = "split"
+	case containsAny(lowered, "group", "together", "merge"):
+		out.action = "group"
+	}
+	if strings.Contains(lowered, "width") {
+		out.subject = "width"
+	}
+	return out
+}
+
+func oppositeActions(left, right string) bool {
+	return (left == "split" && right == "group") || (left == "group" && right == "split")
+}
+
+func containsAny(text string, needles ...string) bool {
+	for _, needle := range needles {
+		if strings.Contains(text, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func InferredAnswer(statement string) (string, bool) {
+	intent := statementIntent(statement)
+	switch intent.action {
+	case "group":
+		if intent.polarity < 0 {
+			return "split", true
+		}
+		return "grouped", true
+	case "split":
+		if intent.polarity < 0 {
+			return "grouped", true
+		}
+		return "split", true
+	}
+	return "", false
+}
+
+func LessonFingerprint(lesson model.Lesson) string {
+	payload := map[string]any{
+		"statement": lesson.Statement,
+		"scope":     lesson.Scope,
+		"effect":    lesson.Effect,
+		"kind":      lesson.Kind,
+	}
+	return fingerprint(payload)
+}
+
+func DomainFingerprint(d model.Domain, cfg model.Configuration) string {
+	payload := map[string]any{
+		"configuration_id": cfg.ID,
+		"domain_version":   d.DomainVersion,
+		"skill":            d.Skill,
+		"offline_rules":    d.OfflineRules,
+		"allowed_answers":  d.AllowedAnswers,
+		"h_max":            d.HMax,
+	}
+	return fingerprint(payload)
+}
+
+func fingerprint(payload map[string]any) string {
+	raw, _ := json.Marshal(canonical(payload))
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func canonical(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		out := make([]any, 0, len(keys)*2)
+		for _, k := range keys {
+			out = append(out, k, canonical(t[k]))
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = canonical(item)
+		}
+		return out
+	case []map[string]any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = canonical(item)
+		}
+		return out
+	case []string:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = item
+		}
+		return out
+	default:
+		return t
+	}
 }
 
 var authorityRank = map[string]int{"owner": 3, "policy": 3, "expert": 2, "clerk": 1}

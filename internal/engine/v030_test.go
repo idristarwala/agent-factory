@@ -91,15 +91,19 @@ func TestActivationBlockedUnlessForced(t *testing.T) {
 	f := openFactory(t)
 	d := define(t, f)
 	lesson, _ := f.CaptureLesson(d.ID, "Hold incomplete parcels", "owner", "", map[string]any{"kind": "all"}, "")
+	attach(f, d.ID)
+	_ = settleMany(t, f, d, 3)
 	_, _ = f.PrepareActivation(lesson.ID, owner().ID, model.LessonJudgment)
+	_ = assessAndPreview(t, f, lesson.ID)
 	raw, _ := f.Store.Get("lesson", lesson.ID)
-	raw["evidence"] = map[string]any{"verdict": "inconclusive", "configuration_id": d.CurrentConfigurationID}
+	evidence, _ := raw["evidence"].(map[string]any)
+	evidence["verdict"] = "inconclusive"
+	raw["evidence"] = evidence
 	_ = f.Store.Put("lesson", lesson.ID, raw)
-	_, _ = f.PreviewActivation(lesson.ID, map[string]any{}, map[string][]any{}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}})
 	if _, err := f.ActivateLesson(lesson.ID, owner().ID, nil); err == nil || !errs.IsConflict(err) {
 		t.Fatalf("inconclusive activation should conflict, got %v", err)
 	}
-	if _, err := f.ActivateLessonForce(lesson.ID, owner().ID, nil, true); err != nil {
+	if _, err := f.ActivateLessonForceReason(lesson.ID, owner().ID, nil, true, "owner reviewed the inconclusive assessment"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -108,14 +112,15 @@ func TestActivationBlockedOnJudgeReject(t *testing.T) {
 	f := openFactory(t)
 	d := define(t, f)
 	lesson, _ := f.CaptureLesson(d.ID, "Reject this lesson", "owner", "", map[string]any{"kind": "all"}, "")
+	attach(f, d.ID)
+	_ = settleMany(t, f, d, 3)
 	_, _ = f.PrepareActivation(lesson.ID, owner().ID, model.LessonJudgment)
+	_ = assessAndPreview(t, f, lesson.ID)
 	raw, _ := f.Store.Get("lesson", lesson.ID)
-	raw["evidence"] = map[string]any{
-		"verdict": "supports", "configuration_id": d.CurrentConfigurationID,
-		"judge_notes": map[string]any{"verdict": "reject"},
-	}
+	evidence, _ := raw["evidence"].(map[string]any)
+	evidence["judge_notes"] = map[string]any{"verdict": "reject"}
+	raw["evidence"] = evidence
 	_ = f.Store.Put("lesson", lesson.ID, raw)
-	_, _ = f.PreviewActivation(lesson.ID, map[string]any{}, map[string][]any{}, map[string][]float64{"z": {1}}, map[string][]float64{"z": {1}}, map[string][]float64{"z": {1}}, map[string][]float64{"z": {1}})
 	if _, err := f.ActivateLesson(lesson.ID, owner().ID, nil); err == nil || !errs.IsConflict(err) {
 		t.Fatalf("reject verdict should conflict, got %v", err)
 	}
@@ -124,22 +129,19 @@ func TestActivationBlockedOnJudgeReject(t *testing.T) {
 func TestPassingAssessmentActivates(t *testing.T) {
 	f := openFactory(t)
 	d := define(t, f)
+	attach(f, d.ID)
+	_ = settleMany(t, f, d, 3)
 	lesson, _ := f.CaptureLesson(d.ID, "Passing lesson", "owner", "", map[string]any{"kind": "all"}, "")
 	_, _ = f.PrepareActivation(lesson.ID, owner().ID, model.LessonJudgment)
-	baseline, candidate := map[string][]float64{}, map[string][]float64{}
-	for _, id := range []string{"other-1", "other-2", "other-3", "other-4", "other-5", "other-6"} {
-		baseline[id] = []float64{0, 0, 0, 0, 0}
-		candidate[id] = []float64{1, 1, 1, 1, 1}
-	}
-	result, err := f.AssessLesson(lesson.ID, baseline, candidate, nil, nil)
+	result, err := f.AssessLesson(lesson.ID, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result["verdict"] != "supports" {
+	if result["verdict"] != "supports" && result["verdict"] != "passed_no_regressions" {
 		t.Fatalf("assess=%#v", result)
 	}
-	_, _ = f.PreviewActivation(lesson.ID, map[string]any{}, map[string][]any{}, map[string][]float64{"other-1": {0, 0, 0, 0, 0}}, map[string][]float64{"other-1": {1, 1, 1, 1, 1}}, map[string][]float64{"other-1": {0, 0, 0, 0, 0}}, map[string][]float64{"other-1": {0, 0, 0, 0, 0}})
-	if _, err := f.ActivateLesson(lesson.ID, owner().ID, nil); err != nil {
+	consent := assessAndPreview(t, f, lesson.ID)
+	if _, err := f.ActivateLesson(lesson.ID, owner().ID, consent); err != nil {
 		t.Fatal(err)
 	}
 }

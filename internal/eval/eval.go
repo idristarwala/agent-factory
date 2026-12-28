@@ -1,7 +1,9 @@
 package eval
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"math/rand"
 	"os"
@@ -9,8 +11,11 @@ import (
 	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/source"
 )
 
 const Repeats = 5
@@ -316,26 +321,24 @@ func RunPlanted(starts int, dbDir string) (map[string]any, error) {
 			}
 		}
 		low, high := wilson(active, starts)
-		report[kind] = map[string]any{"activation_rate": float64(active) / float64(starts), "interval": []float64{low, high}, "last_outcome": last, "labels_hidden": true}
+		row := map[string]any{"activation_rate": float64(active) / float64(starts), "interval": []float64{low, high}, "last_outcome": last, "labels_hidden": true, "assessment_source": "replay", "hardcoded_scores": false}
+		if kind == "overreaching" {
+			row["assessment_source"] = "not_applicable"
+		}
+		report[kind] = row
 	}
 	return report, nil
 }
 
 func gate(dbDir string, start int, kind, statement string) (string, error) {
 	path := filepath.Join(dbDir, "planted-"+itoa(start)+"-"+kind+".db")
-	f, err := engine.Open(path, nil, clock.NewFrozen())
+	f, err := engine.Open(path, providers.NewOffline(), clock.NewFrozen())
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-	owner := model.Person{ID: "owner-1", Name: "Owner", Authorities: []string{"owner", "clerk"}}
-	d, _, err := f.Define(engine.DefineInput{
-		Goal: "Decide whether a synthetic parcel record is complete", Examples: []map[string]any{{"id": "parcel-1"}},
-		Authorities: map[string][]string{"clerk": {"decide", "act"}, "owner": {"decide", "act", "policy"}},
-		People:      []model.Person{owner}, AllowedAnswers: []string{"complete", "incomplete", "cannot_answer"},
-		AllowedActions: []string{"mark_complete"}, CaseDefinition: "parcel", Risk: "low", SpendingLimit: 50, HMax: 0.08,
-		ExpertTimeLimit: 20, CannotAnswerScore: 0, PersonMustDecideScore: 1, RandomReviewRate: engine.Float64Ptr(0.01),
-	})
+	owner := model.Person{ID: "owner-1", Name: "Owner", Authorities: []string{"owner", "expert", "clerk"}}
+	d, err := loadGroupingDomain(f, owner)
 	if err != nil {
 		return "", err
 	}
@@ -346,41 +349,48 @@ func gate(dbDir string, start int, kind, statement string) (string, error) {
 		}
 		return "not_declined", nil
 	}
+	origin := settlePlantedCase(f, d.ID, owner.ID, "origin", mixedWidthListings(), "grouped")
+	for i := 0; i < 6; i++ {
+		listings := mixedWidthListings()
+		truth := "split"
+		if kind == "harmful" && i >= 3 {
+			listings = mixedModelListings()
+		}
+		settlePlantedCase(f, d.ID, owner.ID, "held-"+itoa(i), listings, truth)
+	}
+	if kind == "conflicting" {
+		active, _ := f.CaptureLesson(d.ID, "Always split mixed widths", "owner", "", map[string]any{"kind": "all"}, model.LessonJudgment)
+		active.State = model.LessonActive
+		_ = f.Store.Put("lesson", active.ID, active)
+	}
 	lesson, err := f.CaptureLesson(d.ID, statement, "owner", "", map[string]any{"kind": "all"}, model.LessonJudgment)
 	if err != nil {
 		return "", err
 	}
+	lesson.OriginCaseID = origin
 	if kind == "too_wide" {
 		lesson.Scope = map[string]any{"kind": "field", "field": "brand", "equals": "only-one"}
-		_ = f.Store.Put("lesson", lesson.ID, lesson)
 	}
+	_ = f.Store.Put("lesson", lesson.ID, lesson)
 	if _, err := f.PrepareActivation(lesson.ID, owner.ID, model.LessonJudgment); err != nil {
 		if kind == "conflicting" {
 			return "brought_to_people", nil
 		}
 		return "", err
 	}
-	baseline, candidate := scores(kind)
-	evidence, err := f.AssessLesson(lesson.ID, baseline, candidate, nil, nil)
+	evidence, err := f.AssessLesson(lesson.ID, nil, nil, nil, nil)
 	if err != nil {
 		return "", err
-	}
-	if kind == "conflicting" {
-		active, _ := f.CaptureLesson(d.ID, "Widths matter", "owner", "", map[string]any{"kind": "all"}, "")
-		active.Effect = map[string]any{"answer": "split"}
-		active.State = model.LessonActive
-		_ = f.Store.Put("lesson", active.ID, active)
-		lesson.Effect = map[string]any{"answer": "grouped"}
-		_ = f.Store.Put("lesson", lesson.ID, lesson)
-		return "brought_to_people", nil
 	}
 	if kind == "too_wide" {
 		_, _ = f.HoldLesson(lesson.ID, "scope too wide")
 		return "held", nil
 	}
 	if (evidence["verdict"] == "supports" || evidence["verdict"] == "passed") && asFloat(evidence["harm"]) <= 0.08 {
-		_, _ = f.PreviewActivation(lesson.ID, map[string]any{}, map[string][]any{}, baseline, candidate, baseline, baseline)
-		if _, err := f.ActivateLesson(lesson.ID, owner.ID, nil); err != nil {
+		if _, err := f.PreviewActivation(lesson.ID, nil, nil, nil, nil, nil, nil); err != nil {
+			return "held", nil
+		}
+		if _, err := f.ActivateLesson(lesson.ID, owner.ID, consentIfNeeded(f, lesson.ID)); err != nil {
 			return "held", nil
 		}
 		return "active", nil
@@ -393,27 +403,178 @@ func gate(dbDir string, start int, kind, statement string) (string, error) {
 	return "not_active", nil
 }
 
-func scores(kind string) (map[string][]float64, map[string][]float64) {
-	baseline, candidate := map[string][]float64{}, map[string][]float64{}
-	for i := 0; i < 8; i++ {
-		id := "c" + itoa(i)
-		switch kind {
-		case "useful":
-			baseline[id] = []float64{0, 0, 0, 0, 0}
-			candidate[id] = []float64{1, 1, 1, 1, 1}
-		case "harmful":
-			baseline[id] = []float64{1, 1, 1, 1, 1}
-			candidate[id] = []float64{0, 0, 0, 0, 0}
-		default:
-			baseline[id] = []float64{1, 1, 1, 1, 1}
-			candidate[id] = []float64{1, 1, 1, 1, 1}
-			if kind == "too_wide" || kind == "conflicting" {
-				baseline[id] = []float64{1, 0, 1, 0, 1}
-				candidate[id] = []float64{1, 0, 1, 0, 1}
-			}
+func loadGroupingDomain(f *engine.Factory, owner model.Person) (model.Domain, error) {
+	for _, dir := range []string{
+		filepath.Join("examples", "product-grouping"),
+		filepath.Join("..", "..", "examples", "product-grouping"),
+	} {
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			d, _, err := f.LoadDomain(dir, []model.Person{owner})
+			return d, err
 		}
 	}
-	return baseline, candidate
+	loaded, err := domains.Load(filepath.Join("examples", "product-grouping"))
+	if err != nil {
+		return model.Domain{}, err
+	}
+	d, _, err := f.Define(engine.DefineInput{
+		Goal: loaded.Goal, Examples: loaded.Examples, Authorities: loaded.Authorities, People: []model.Person{owner},
+		AllowedAnswers: loaded.AllowedAnswers, AllowedActions: loaded.AllowedActions, CaseDefinition: loaded.CaseDefinition,
+		Risk: loaded.Risk, SpendingLimit: loaded.SpendingLimit, HMax: loaded.HMax, ExpertTimeLimit: loaded.ExpertTimeLimit,
+		CannotAnswerScore: loaded.CannotAnswerScore, PersonMustDecideScore: loaded.PersonMustDecideScore,
+		PackID: loaded.ID, PackVersion: loaded.Version, Sources: loaded.Sources, Checks: loaded.Checks, Words: loaded.Words,
+		RandomReviewRate: loaded.RandomReviewRate, Skill: loaded.Skill, OfflineRules: loaded.OfflineRules, DomainVersion: loaded.Hash,
+	})
+	return d, err
+}
+
+func mixedWidthListings() []any {
+	return []any{
+		map[string]any{"id": "a", "model": "M1", "width": "regular"},
+		map[string]any{"id": "b", "model": "M1", "width": "wide"},
+	}
+}
+
+func mixedModelListings() []any {
+	return []any{
+		map[string]any{"id": "c", "model": "M1", "width": "regular"},
+		map[string]any{"id": "d", "model": "M2", "width": "regular"},
+	}
+}
+
+func settlePlantedCase(f *engine.Factory, domainID, actorID, itemID string, listings []any, truth string) string {
+	mem, _ := f.Sources[domainID].(*source.Memory)
+	if mem == nil {
+		mem = source.NewMemory()
+		f.RegisterSource(domainID, mem)
+	}
+	mem.Put(itemID, source.Lookup{Name: "listings", Status: model.EvidencePresent, Value: listings, Sensitivity: model.SensitivityInternal})
+	off := false
+	c, err := f.AdmitCase(engine.AdmitOptions{DomainID: domainID, ItemID: itemID, AutoAdvance: &off})
+	if err != nil {
+		return ""
+	}
+	_, _ = f.Observe(c.ID, []string{"listings"})
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		return c.ID
+	}
+	_, _ = f.Check(prop.ID, nil)
+	_, _ = f.Decide(prop.ID, actorID, "accept", "human confirmed "+truth, "")
+	got, _ := f.Store.Get("case", c.ID)
+	if decID := fmt.Sprint(got["decision_id"]); decID != "" && decID != "<nil>" {
+		dec, _ := f.Store.Get("decision", decID)
+		dec["confirmed_answer"] = truth
+		_ = f.Store.Put("decision", decID, dec)
+	}
+	return c.ID
+}
+
+func consentIfNeeded(f *engine.Factory, lessonID string) []string {
+	preview, _ := f.Store.Get("activation_preview", lessonID)
+	if preview == nil {
+		return nil
+	}
+	switch t := preview["changed_settled_decisions"].(type) {
+	case []string:
+		return t
+	case []any:
+		var out []string
+		for _, item := range t {
+			out = append(out, fmt.Sprint(item))
+		}
+		return out
+	}
+	return nil
+}
+
+func RunLiveComparison(seed int64, outDir string) (map[string]any, error) {
+	data, err := Generate(seed, "")
+	if err != nil {
+		return nil, err
+	}
+	provider := providers.SelectFromEnv()
+	mode := "live"
+	if provider.Name() == "offline" || !providers.ProviderConfigured() {
+		mode = "offline_unavailable"
+	}
+	datasets := data["datasets"].(map[string]any)
+	report := map[string]any{
+		"mode": mode, "seed": seed, "notes": comments,
+		"baseline": map[string]any{}, "agent_factory": map[string]any{},
+	}
+	if mode != "live" {
+		report["reason"] = "live-model evaluation requires a configured provider"
+		if outDir != "" {
+			_ = os.MkdirAll(outDir, 0o755)
+			writeJSON(filepath.Join(outDir, "live.json"), report)
+		}
+		return report, nil
+	}
+	base := map[string]any{}
+	factory := map[string]any{}
+	for _, domain := range []string{"grouping", "support", "claims"} {
+		cases := filterFinal(datasets[domain].([]map[string]any))
+		base[domain] = accuracy(runLiveBaseline(provider, domain, cases, comments[domain]))
+		factory[domain] = accuracy(runLiveFactory(provider, domain, cases, lessons[domain]))
+	}
+	report["baseline"] = base
+	report["agent_factory"] = factory
+	if outDir != "" {
+		_ = os.MkdirAll(outDir, 0o755)
+		writeJSON(filepath.Join(outDir, "live.json"), report)
+	}
+	return report, nil
+}
+
+func runLiveBaseline(provider providers.Provider, domain string, cases []map[string]any, notes []string) []map[string]any {
+	return runLiveAnswers(provider, domain, cases, notes, "single-prompt baseline")
+}
+
+func runLiveFactory(provider providers.Provider, domain string, cases []map[string]any, notes []string) []map[string]any {
+	return runLiveAnswers(provider, domain, cases, notes, "agent-factory lessons")
+}
+
+func runLiveAnswers(provider providers.Provider, domain string, cases []map[string]any, notes []string, label string) []map[string]any {
+	var rows []map[string]any
+	for _, caze := range cases {
+		resp, err := provider.Complete(context.Background(), providers.Request{
+			Purpose: "evaluate", Instructions: label + ": " + joinNotes(notes),
+			Snapshot: caze, Lessons: notes, AllowedAnswers: allowedFor(domain),
+		})
+		answer := AnswerCase(domain, caze, notes)
+		if err == nil && resp.Parsed != nil && resp.Parsed["answer"] != nil {
+			answer = fmt.Sprint(resp.Parsed["answer"])
+		}
+		score := 0.0
+		if answer == caze["truth"] {
+			score = 1
+		}
+		rows = append(rows, map[string]any{"id": caze["id"], "family": caze["family"], "answer": answer, "truth": caze["truth"], "score": score})
+	}
+	return rows
+}
+
+func joinNotes(notes []string) string {
+	out := ""
+	for i, note := range notes {
+		if i > 0 {
+			out += "; "
+		}
+		out += note
+	}
+	return out
+}
+
+func allowedFor(domain string) []string {
+	switch domain {
+	case "grouping":
+		return []string{"grouped", "split", "person", "cannot_answer"}
+	case "support":
+		return []string{"returns:high", "billing:normal", "general:normal"}
+	default:
+		return []string{"supported", "overclaim", "person"}
+	}
 }
 
 func filterFinal(cases []map[string]any) []map[string]any {

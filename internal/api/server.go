@@ -627,16 +627,17 @@ func (s *Server) withdraw(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		LessonID string   `json:"lesson_id"`
-		ActorID  string   `json:"actor_id"`
-		Consent  []string `json:"consented_case_ids"`
-		Force    bool     `json:"force"`
+		LessonID       string   `json:"lesson_id"`
+		ActorID        string   `json:"actor_id"`
+		Consent        []string `json:"consented_case_ids"`
+		Force          bool     `json:"force"`
+		OverrideReason string   `json:"override_reason"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	cfg, err := s.Factory.ActivateLessonForce(in.LessonID, actor(r).ID, in.Consent, in.Force)
+	cfg, err := s.Factory.ActivateLessonForceReason(in.LessonID, actor(r).ID, in.Consent, in.Force, in.OverrideReason)
 	writeResult(w, cfg, err)
 }
 
@@ -698,9 +699,12 @@ func (s *Server) assessLesson(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	heldOut := in.HeldOut || len(in.Baseline) == 0 || len(in.HeldOutCaseIDs) > 0 || in.IncludeProposed
-	result, err := s.Factory.AssessLessonWithOptions(in.LessonID, in.Baseline, in.Candidate, in.IdenticalA, in.IdenticalB, engine.AssessOptions{
-		HeldOut: heldOut, HeldOutCaseIDs: in.HeldOutCaseIDs, IncludeProposed: in.IncludeProposed,
+	if len(in.Baseline) > 0 || len(in.Candidate) > 0 || len(in.IdenticalA) > 0 || len(in.IdenticalB) > 0 {
+		writeErr(w, errs.Refuse("assess rejects caller-supplied scores; the system replays held-out cases itself"))
+		return
+	}
+	result, err := s.Factory.AssessLessonWithOptions(in.LessonID, nil, nil, nil, nil, engine.AssessOptions{
+		HeldOut: true, HeldOutCaseIDs: in.HeldOutCaseIDs, IncludeProposed: in.IncludeProposed,
 	})
 	writeResult(w, result, err)
 }
@@ -714,12 +718,18 @@ func (s *Server) previewActivation(w http.ResponseWriter, r *http.Request) {
 		Candidate     map[string][]float64 `json:"candidate"`
 		IdenticalA    map[string][]float64 `json:"identical_a"`
 		IdenticalB    map[string][]float64 `json:"identical_b"`
+		Harm          *float64             `json:"harm"`
+		Delta         *float64             `json:"delta"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	result, err := s.Factory.PreviewActivation(in.LessonID, in.Settled, in.CandidateRuns, in.Baseline, in.Candidate, in.IdenticalA, in.IdenticalB)
+	if len(in.Settled) > 0 || len(in.CandidateRuns) > 0 || len(in.Baseline) > 0 || len(in.Candidate) > 0 || len(in.IdenticalA) > 0 || len(in.IdenticalB) > 0 || in.Harm != nil || in.Delta != nil {
+		writeErr(w, errs.Refuse("preview-activation rejects caller-supplied figures; the preview is computed from the system assessment"))
+		return
+	}
+	result, err := s.Factory.PreviewActivation(in.LessonID, nil, nil, nil, nil, nil, nil)
 	writeResult(w, result, err)
 }
 

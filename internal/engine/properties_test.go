@@ -183,12 +183,28 @@ func TestP08TenSettledDecisionsShown(t *testing.T) {
 		base[id] = []float64{1, 1, 1, 1, 1}
 		cand[id] = []float64{0.99, 0.99, 0.99, 0.99, 0.99}
 	}
+	attach(f, d.ID)
+	_ = settled
+	_ = runs
+	_ = base
+	_ = cand
+	for i := 0; i < 10; i++ {
+		item := "case-" + itoa(i)
+		attachItem(f, d.ID, item)
+		_ = settleParcel(t, f, d.ID, item)
+	}
 	lesson, _ := f.CaptureLesson(d.ID, "Change them all", "owner", "", map[string]any{"kind": "all"}, "")
-	preview, err := f.PreviewActivation(lesson.ID, settled, runs, base, cand, base, base)
+	lesson.Effect = map[string]any{"answer": "incomplete"}
+	_ = f.Store.Put("lesson", lesson.ID, lesson)
+	_, _ = f.PrepareActivation(lesson.ID, owner().ID, model.LessonJudgment)
+	if _, err := f.AssessLesson(lesson.ID, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := f.PreviewActivation(lesson.ID, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, _ := preview["changed_settled_decisions"].([]string)
+	changed := consentFromPreview(preview)
 	if len(changed) != 10 {
 		t.Fatalf("changed=%v", preview["changed_settled_decisions"])
 	}
@@ -241,14 +257,12 @@ func TestP12ExplainOldDecision(t *testing.T) {
 	prop, _ := f.Propose(c.ID, "")
 	_, _ = f.Check(prop.ID, nil)
 	dec, _ := f.Decide(prop.ID, owner().ID, "accept", "", "")
+	_ = settleMany(t, f, d, 3)
 	for i := 0; i < 3; i++ {
 		lesson, _ := f.CaptureLesson(d.ID, "Harmless note about completeness", "owner", "", map[string]any{"kind": "all"}, "")
-		rawDomain, _ := f.Store.Get("domain", d.ID)
-		lesson.Evidence = map[string]any{"configuration_id": rawDomain["current_configuration_id"]}
-		_ = f.Store.Put("lesson", lesson.ID, lesson)
 		_, _ = f.PrepareActivation(lesson.ID, owner().ID, model.LessonPolicy)
-		_, _ = f.PreviewActivation(lesson.ID, map[string]any{}, map[string][]any{}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}})
-		cfg, err := f.ActivateLesson(lesson.ID, owner().ID, nil)
+		consent := assessAndPreview(t, f, lesson.ID)
+		cfg, err := f.ActivateLesson(lesson.ID, owner().ID, consent)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -409,12 +423,11 @@ func TestP20ActivationDuringRun(t *testing.T) {
 	c, _ := f.Admit(d.ID, "parcel-1", nil, "")
 	_, _ = f.Observe(c.ID, nil)
 	prop, _ := f.Propose(c.ID, d.CurrentConfigurationID)
+	_ = settleMany(t, f, d, 3)
 	lesson, _ := f.CaptureLesson(d.ID, "Later note", "owner", "", map[string]any{"kind": "all"}, "")
-	lesson.Evidence = map[string]any{"configuration_id": d.CurrentConfigurationID}
-	_ = f.Store.Put("lesson", lesson.ID, lesson)
 	_, _ = f.PrepareActivation(lesson.ID, owner().ID, model.LessonPolicy)
-	_, _ = f.PreviewActivation(lesson.ID, map[string]any{}, map[string][]any{}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}})
-	if _, err := f.ActivateLesson(lesson.ID, owner().ID, nil); err != nil {
+	consent := assessAndPreview(t, f, lesson.ID)
+	if _, err := f.ActivateLesson(lesson.ID, owner().ID, consent); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := f.Store.Get("proposal", prop.ID)
@@ -492,12 +505,11 @@ func TestP24WithdrawFlags(t *testing.T) {
 	f := openFactory(t)
 	d := define(t, f)
 	attach(f, d.ID)
+	_ = settleMany(t, f, d, 3)
 	lesson, _ := f.CaptureLesson(d.ID, "Weight is enough", "owner", "", map[string]any{"kind": "all"}, "")
-	lesson.Evidence = map[string]any{"configuration_id": d.CurrentConfigurationID}
-	_ = f.Store.Put("lesson", lesson.ID, lesson)
 	_, _ = f.PrepareActivation(lesson.ID, owner().ID, model.LessonPolicy)
-	_, _ = f.PreviewActivation(lesson.ID, map[string]any{}, map[string][]any{}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}}, map[string][]float64{"z": {1, 1, 1, 1, 1}})
-	if _, err := f.ActivateLesson(lesson.ID, owner().ID, nil); err != nil {
+	consent := assessAndPreview(t, f, lesson.ID)
+	if _, err := f.ActivateLesson(lesson.ID, owner().ID, consent); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := f.Admit(d.ID, "parcel-1", nil, "")
