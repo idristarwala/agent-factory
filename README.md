@@ -98,7 +98,7 @@ export OPENAI_COMPATIBLE_MODEL=google/gemini-2.5-flash-lite
 export AGENT_FACTORY_WORKER_MODEL=google/gemini-2.5-flash-lite
 export AGENT_FACTORY_STEWARD_MODEL=anthropic/claude-haiku-5.5
 export AGENT_FACTORY_JUDGE_MODEL=anthropic/claude-haiku-5.5
-export AGENT_FACTORY_MAX_TOKENS=4096
+export AGENT_FACTORY_MAX_TOKENS=8192
 ./agent-factory serve --addr 127.0.0.1:8765
 ```
 
@@ -113,10 +113,10 @@ export AGENT_FACTORY_MAX_TOKENS=4096
 
 Shared request options:
 
-- `AGENT_FACTORY_MAX_TOKENS` (default `4096`). Provider-specific values such as `OPENAI_COMPATIBLE_MAX_TOKENS` win over the global value.
+- `AGENT_FACTORY_MAX_TOKENS` (default `8192`, or `16384` for reasoning models). Provider-specific values such as `OPENAI_COMPATIBLE_MAX_TOKENS` win over the global value. Domain `max_tokens` overrides the provider default for that pack. Truncated completions retry once with a doubled budget, capped at `16384` (`32768` when reasoning tokens are observed), if the case still has budget.
 - `AGENT_FACTORY_REASONING_EFFORT` or a provider-specific override. Allowed values: `low`, `medium`, `high`, `minimal`, `none`, `xhigh`. The field is omitted when unset.
 - `AGENT_FACTORY_HTTP_TIMEOUT` or `OPENAI_COMPATIBLE_TIMEOUT` (default `90s`; seconds or a duration such as `2m`).
-- `AGENT_FACTORY_HTTP_RETRIES` (default `3`). Retryable statuses: 429, 502, 503, 504. Backoff honors `Retry-After`, otherwise jittered exponential delay from `AGENT_FACTORY_RETRY_BASE` and capped by `AGENT_FACTORY_RETRY_MAX` (default `60s`).
+- `AGENT_FACTORY_HTTP_RETRIES` (default `6`). Retryable statuses: 429, 502, 503, 504. Backoff honors `Retry-After` (delta-seconds and HTTP-date), otherwise jittered exponential delay from `AGENT_FACTORY_RETRY_BASE` and capped by `AGENT_FACTORY_RETRY_MAX` (default `60s`). Exhausted provider `429` responses map to HTTP `429`.
 - `AGENT_FACTORY_WORKERS` sets `serve` pool size. `0` or `serve --no-workers` disables background workers.
 
 Per-role overrides: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`, plus optional `AGENT_FACTORY_<ROLE>_PROVIDER`, `_BASE_URL`, `_API_KEY`, `_MAX_TOKENS`, and `_REASONING_EFFORT`. Unset roles fall back to the global provider.

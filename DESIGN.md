@@ -27,7 +27,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## 3. What produces an answer?
 
-**Chosen:** one request with the snapshot, pinned configuration, and active lessons. The default provider is offline. Remote providers share one interface. Declarative `offline_rules` in a domain folder can answer without domain-specific Go code. The worker role produces the proposal. Steward and judge roles can use different models.
+**Chosen:** one request with the snapshot, pinned configuration, and active lessons. The default provider is offline. Remote providers share one interface. Declarative `offline_rules` in a domain folder can answer without domain-specific Go code. The worker role produces the proposal. Steward and judge roles can use different models. Default completion budget is 8192 tokens, or 16384 for reasoning models. A truncated completion retries once with a doubled budget when the case still has spending room. A hallucinated evidence citation gets one repair retry that names the missing and valid IDs. Provider HTTP 429 is retried with `Retry-After` backoff and, if it still fails, is returned as HTTP 429.
 
 **Why:** a proposal must name exactly one configuration. Per-role routing lets a fast model propose while a stronger model interprets feedback or comments on assessment. See Diagram 6.
 

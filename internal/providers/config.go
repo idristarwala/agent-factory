@@ -9,22 +9,76 @@ import (
 )
 
 const (
-	DefaultMaxTokens = 4096
-	DefaultTimeout   = 90 * time.Second
-	DefaultRetries   = 3
-	errorBodyLimit   = 512
+	DefaultMaxTokens      = 8192
+	ReasoningMaxTokens    = 16384
+	MaxTokensCap          = 16384
+	ReasoningMaxTokensCap = 32768
+	DefaultTimeout        = 90 * time.Second
+	DefaultRetries        = 6
+	errorBodyLimit        = 512
 )
 
 // Options control one HTTP provider instance.
 type Options struct {
-	MaxTokens       int
-	ReasoningEffort string
-	Timeout         time.Duration
-	Retries         int
+	MaxTokens           int
+	MaxTokensConfigured bool
+	ReasoningEffort     string
+	Timeout             time.Duration
+	Retries             int
 }
 
 func defaultOptions() Options {
 	return Options{MaxTokens: DefaultMaxTokens, Timeout: DefaultTimeout, Retries: DefaultRetries}
+}
+
+// DefaultCompletionTokens returns the completion budget for a model when the
+// operator has not set an explicit max_tokens value.
+func DefaultCompletionTokens(model, reasoningEffort string) int {
+	if IsReasoningModel(model) || strings.TrimSpace(reasoningEffort) != "" {
+		return ReasoningMaxTokens
+	}
+	return DefaultMaxTokens
+}
+
+// IsReasoningModel reports whether a model id is known to spend completion
+// tokens on hidden reasoning before emitting the answer.
+func IsReasoningModel(model string) bool {
+	n := strings.ToLower(strings.TrimSpace(model))
+	if n == "" {
+		return false
+	}
+	for _, prefix := range []string{"o1", "o3", "o4", "gpt-5"} {
+		if n == prefix || strings.HasPrefix(n, prefix+"-") || strings.Contains(n, "/"+prefix) || strings.Contains(n, "/"+prefix+"-") {
+			return true
+		}
+	}
+	return strings.Contains(n, "reason") ||
+		strings.Contains(n, "thinking") ||
+		strings.Contains(n, "deepseek-r") ||
+		strings.Contains(n, "qwq")
+}
+
+// EscalateMaxTokens doubles the completion budget for one truncation retry,
+// capped at 16384, or 32768 when reasoning tokens or a reasoning model are in play.
+func EscalateMaxTokens(current int, reasoning bool) int {
+	if current <= 0 {
+		current = DefaultMaxTokens
+		if reasoning {
+			current = ReasoningMaxTokens
+		}
+	}
+	cap := MaxTokensCap
+	if reasoning {
+		cap = ReasoningMaxTokensCap
+	}
+	next := current * 2
+	if next > cap {
+		next = cap
+	}
+	if next < current {
+		return current
+	}
+	return next
 }
 
 // ValidateEnv rejects invalid provider configuration before a process starts work.
@@ -39,6 +93,7 @@ func loadGlobalOptions() (Options, error) {
 		return opt, err
 	} else if ok {
 		opt.MaxTokens = n
+		opt.MaxTokensConfigured = true
 	}
 	if v, ok := firstStringEnv("AGENT_FACTORY_REASONING_EFFORT"); ok {
 		if err := validateReasoningEffort(v); err != nil {
@@ -73,6 +128,7 @@ func optionsFor(kind string) (Options, error) {
 			return opt, err
 		} else if ok {
 			opt.MaxTokens = n
+			opt.MaxTokensConfigured = true
 		}
 		if v, ok := firstStringEnv(prefix + "_REASONING_EFFORT"); ok {
 			if err := validateReasoningEffort(v); err != nil {
@@ -106,6 +162,7 @@ func optionsForRole(role, kind string) (Options, error) {
 		return opt, err
 	} else if ok {
 		opt.MaxTokens = n
+		opt.MaxTokensConfigured = true
 	}
 	if v, ok := firstStringEnv("AGENT_FACTORY_" + role + "_REASONING_EFFORT"); ok {
 		if err := validateReasoningEffort(v); err != nil {

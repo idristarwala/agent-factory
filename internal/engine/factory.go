@@ -129,6 +129,7 @@ type DefineInput struct {
 	MCP                          []domains.MCPServer
 	MaxToolSteps                 int
 	MaxTurns                     int
+	MaxTokens                    int `json:"max_tokens"`
 	MCPReadOnly                  bool
 	MutatingTools                []string
 	ReadOnlyTools                []string
@@ -590,7 +591,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		Words: in.Words, Examples: in.Examples, Sources: in.Sources, Checks: in.Checks,
 		UnitCosts: in.UnitCosts, HourlyReviewCost: in.HourlyReviewCost, Skill: in.Skill,
 		OfflineRules: in.OfflineRules, DomainVersion: in.DomainVersion,
-		MCP: mcpServersFrom(in.MCP), MaxToolSteps: in.MaxToolSteps, MaxTurns: in.MaxTurns,
+		MCP: mcpServersFrom(in.MCP), MaxToolSteps: in.MaxToolSteps, MaxTurns: in.MaxTurns, MaxTokens: in.MaxTokens,
 		MCPReadOnly: in.MCPReadOnly, MutatingTools: append([]string{}, in.MutatingTools...),
 		ReadOnlyTools:      append([]string{}, in.ReadOnlyTools...),
 		ToolTimeoutSeconds: in.ToolTimeoutSeconds, DomainDir: in.DomainDir,
@@ -1091,7 +1092,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		PackID: loaded.ID, PackVersion: loaded.Version, DomainID: loaded.ID, Sources: loaded.Sources, Checks: loaded.Checks,
 		Words: loaded.Words, RandomReviewRate: loaded.RandomReviewRate, Skill: loaded.Skill, OfflineRules: loaded.OfflineRules,
 		DomainVersion: loaded.Hash, HighRiskRequiresTwoPeople: loaded.HighRiskRequiresTwoPeople, MaxAttempts: loaded.MaxAttempts,
-		MCP: loaded.MCP, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns, MCPReadOnly: loaded.MCPReadOnly,
+		MCP: loaded.MCP, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns, MaxTokens: loaded.MaxTokens, MCPReadOnly: loaded.MCPReadOnly,
 		MutatingTools: loaded.MutatingTools, ReadOnlyTools: loaded.ReadOnlyTools, ToolTimeoutSeconds: loaded.ToolTimeoutSeconds, DomainDir: loaded.Dir,
 		ExecutionMode: loaded.ExecutionMode, TeamMode: loaded.TeamMode, Specialists: loaded.Specialists, SpecialistPolicy: loaded.SpecialistPolicy,
 		DecisionMemory: loaded.DecisionMemory, Triggers: loaded.Triggers,

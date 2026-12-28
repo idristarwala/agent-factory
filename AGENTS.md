@@ -72,7 +72,7 @@ make check
 
 ## Providers
 
-With no provider environment set, the offline provider is used. OpenAI-compatible gateways such as OpenRouter use `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, and `OPENAI_COMPATIBLE_MODEL`. Cap output with `AGENT_FACTORY_MAX_TOKENS` (default 4096) or a provider-specific override. Optional `AGENT_FACTORY_REASONING_EFFORT` is omitted when unset. HTTP timeout defaults to 90s via `AGENT_FACTORY_HTTP_TIMEOUT`.
+With no provider environment set, the offline provider is used. OpenAI-compatible gateways such as OpenRouter use `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, and `OPENAI_COMPATIBLE_MODEL`. Cap output with `AGENT_FACTORY_MAX_TOKENS` (default 8192, or 16384 for reasoning models / when reasoning effort is set) or a provider-specific override. A domain may also set `max_tokens`. On `finish_reason=length` or truncated JSON, Propose retries once with a doubled completion budget (capped at 16384, or 32768 when reasoning tokens are observed) if the case still has budget. Optional `AGENT_FACTORY_REASONING_EFFORT` is omitted when unset. HTTP timeout defaults to 90s via `AGENT_FACTORY_HTTP_TIMEOUT`. Provider HTTP 429/503 retries honor `Retry-After` (delta-seconds and HTTP-date) with capped jittered backoff. Exhausted provider rate limits map to HTTP 429. Invalid evidence citations trigger one repair retry that lists the missing and valid evidence IDs.
 
 Per-role routing: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`, plus optional `AGENT_FACTORY_<ROLE>_PROVIDER`, `_BASE_URL`, `_API_KEY`, `_MAX_TOKENS`, and `_REASONING_EFFORT`. Unset roles fall back to the global provider.
 

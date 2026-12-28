@@ -239,6 +239,7 @@ type Domain struct {
 	MCP                          []MCPServer          `json:"mcp,omitempty"`
 	MaxToolSteps                 int                  `json:"max_tool_steps,omitempty"`
 	MaxTurns                     int                  `json:"max_turns,omitempty"`
+	MaxTokens                    int                  `json:"max_tokens,omitempty"`
 	MCPReadOnly                  bool                 `json:"mcp_read_only,omitempty"`
 	MutatingTools                []string             `json:"mutating_tools,omitempty"`
 	ReadOnlyTools                []string             `json:"read_only_tools,omitempty"`

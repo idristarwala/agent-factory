@@ -1333,6 +1333,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		code = 404
 	case errs.IsConflict(err):
 		code = 409
+	case errs.IsRateLimited(err):
+		code = 429
 	case errs.IsRefused(err):
 		code = 400
 	}

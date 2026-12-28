@@ -82,7 +82,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 		AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
-		Images: providerImages(f.caseImages(c)),
+		Images: providerImages(f.caseImages(c)), MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
 	}
 	if imgs := f.caseImages(c); len(imgs) > 0 {
 		meta := make([]map[string]any, 0, len(imgs))
@@ -96,17 +96,9 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		_ = f.Store.ReleaseBudget(reservation)
 		return model.Proposal{}, f.refuse("Propose", "credentials must never enter model input")
 	}
-	var resp providers.Response
-	var errPropose error
-	if f.specialistTeamActive(d) {
-		resp, errPropose = f.proposeWithSpecialists(c, d, req, facts, lessons)
-	} else {
-		resp, errPropose = f.proposeWithTools(c, d, req, facts, lessons)
-	}
-	err = errPropose
+	resp, reservation, err := f.completeProposal(c, d, req, facts, lessons, reservation, cost)
 	if err != nil {
-		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, true)
-		return model.Proposal{}, f.failModelCall(c, d, first(err.Error(), "model service failed"))
+		return model.Proposal{}, err
 	}
 	if updated, reloadErr := f.getCase(caseID); reloadErr == nil {
 		c = updated
@@ -115,7 +107,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, true)
 		return model.Proposal{}, f.failModelCall(c, d, first(resp.FailureReason, "model service failed"))
 	}
-	if resp.Truncated {
+	if truncatedAnswer(resp) {
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, f.refuse("Propose", "the answer is incomplete: model output was truncated")
 	}
@@ -126,12 +118,29 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	}
 	answer := parsed["answer"]
 	cited := stringSlice(parsed["cited_evidence"])
-	known := map[string]bool{}
-	for _, fact := range facts {
-		known[fact.ID] = true
-	}
-	for _, id := range cited {
-		if !known[id] {
+	known := knownEvidenceIDs(facts)
+	if missing := missingCitations(cited, known); len(missing) > 0 {
+		repaired, nextReservation, repairErr := f.repairCitations(c, d, req, facts, lessons, reservation, cost, resp, missing, known)
+		if repairErr != nil {
+			return model.Proposal{}, repairErr
+		}
+		resp = repaired
+		reservation = nextReservation
+		if updated, reloadErr := f.getCase(caseID); reloadErr == nil {
+			c = updated
+		}
+		if truncatedAnswer(resp) {
+			_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
+			return model.Proposal{}, f.refuse("Propose", "the answer is incomplete: model output was truncated")
+		}
+		parsed = resp.Parsed
+		if parsed == nil || parsed["answer"] == nil || parsed["reasons"] == nil {
+			_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
+			return model.Proposal{}, f.refuse("Propose", "the answer is incomplete")
+		}
+		answer = parsed["answer"]
+		cited = stringSlice(parsed["cited_evidence"])
+		if missing = missingCitations(cited, known); len(missing) > 0 {
 			_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 			return model.Proposal{}, f.refuse("Propose", "the answer cites evidence that does not exist")
 		}
@@ -155,8 +164,29 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		}
 		answer = values
 		cited = collectCited(fields, cited)
-		for _, id := range cited {
-			if !known[id] {
+		if missing := missingCitations(cited, known); len(missing) > 0 {
+			repaired, nextReservation, repairErr := f.repairCitations(c, d, req, facts, lessons, reservation, cost, resp, missing, known)
+			if repairErr != nil {
+				return model.Proposal{}, repairErr
+			}
+			resp = repaired
+			reservation = nextReservation
+			parsed = resp.Parsed
+			if parsed == nil || parsed["answer"] == nil || parsed["reasons"] == nil {
+				_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
+				return model.Proposal{}, f.refuse("Propose", "the answer is incomplete")
+			}
+			answer = parsed["answer"]
+			cited = stringSlice(parsed["cited_evidence"])
+			parsed["answer"] = answer
+			fields, values, fieldErr = parseFieldProposals(d, parsed, cited)
+			if fieldErr != nil {
+				_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
+				return model.Proposal{}, f.refuse("Propose", fieldErr.Error())
+			}
+			answer = values
+			cited = collectCited(fields, cited)
+			if missing = missingCitations(cited, known); len(missing) > 0 {
 				_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 				return model.Proposal{}, f.refuse("Propose", "the answer cites evidence that does not exist")
 			}
@@ -295,6 +325,10 @@ func (f *Factory) settleModelCall(d model.Domain, role, reservation string, fall
 }
 
 func (f *Factory) failModelCall(c model.Case, d model.Domain, reason string) error {
+	return f.failModelCallErr(c, d, reason, nil)
+}
+
+func (f *Factory) failModelCallErr(c model.Case, d model.Domain, reason string, cause error) error {
 	c.Attempts++
 	c.UpdatedAt = f.Clock.NowISO()
 	if err := f.save("case", c.ID, c); err != nil {
@@ -304,10 +338,16 @@ func (f *Factory) failModelCall(c model.Case, d model.Domain, reason string) err
 		if _, err := f.setCondition(c, model.CaseWaitingForPerson, reason); err != nil {
 			return err
 		}
+		if errs.IsRateLimited(cause) {
+			return errs.NewRateLimited(reason)
+		}
 		return f.refuse("Propose", reason)
 	}
 	if _, err := f.setCondition(c, model.CaseWaitingForOutside, reason); err != nil {
 		return err
+	}
+	if errs.IsRateLimited(cause) {
+		return errs.NewRateLimited(reason)
 	}
 	return f.refuse("Propose", reason)
 }
@@ -344,6 +384,9 @@ func (f *Factory) complete(d model.Domain, req providers.Request, facts []model.
 		answer, reasons := applyOfflineRules(d.OfflineRules, facts, lessons, d.AllowedAnswers)
 		parsed := map[string]any{"answer": answer, "reasons": reasons, "doubt": 0.2, "cited_evidence": cited}
 		return providers.Response{Text: fmt.Sprint(parsed), Parsed: parsed}, nil
+	}
+	if req.MaxTokens <= 0 {
+		req.MaxTokens = f.completionTokenBudget(d, providers.Usage{})
 	}
 	resp, err := worker.Complete(context.Background(), req)
 	f.recordModelCall(d.ID, "worker", worker, resp)

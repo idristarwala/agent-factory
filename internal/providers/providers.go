@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
@@ -31,6 +32,7 @@ type Request struct {
 	Tools             []ToolDef        `json:"tools,omitempty"`
 	Messages          []Message        `json:"messages,omitempty"`
 	Images            []ImagePart      `json:"images,omitempty"`
+	MaxTokens         int              `json:"max_tokens,omitempty"`
 }
 
 // ImagePart is one validated image passed to a multimodal provider.
@@ -109,6 +111,13 @@ type ProviderError struct {
 }
 
 func (e *ProviderError) Error() string { return string(e.Kind) + ": " + e.Message }
+
+func (e *ProviderError) Unwrap() error {
+	if e != nil && e.Kind == ErrRate {
+		return errs.NewRateLimited(e.Error())
+	}
+	return nil
+}
 
 type Provider interface {
 	Name() string
@@ -339,7 +348,11 @@ func NewGemini(base, key, model string) Provider {
 
 func newHTTP(name, base, key, model, kind string, opt Options) *httpProvider {
 	if opt.MaxTokens <= 0 {
-		opt.MaxTokens = DefaultMaxTokens
+		opt.MaxTokens = DefaultCompletionTokens(model, opt.ReasoningEffort)
+	} else if !opt.MaxTokensConfigured {
+		if n := DefaultCompletionTokens(model, opt.ReasoningEffort); n > opt.MaxTokens {
+			opt.MaxTokens = n
+		}
 	}
 	if opt.Timeout <= 0 {
 		opt.Timeout = DefaultTimeout
@@ -364,9 +377,55 @@ func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, err
 	useJSON := p.jsonObject && len(req.Tools) == 0
 	resp, err := p.completeOnce(ctx, req, prompt, useJSON)
 	if err != nil && useJSON && isResponseFormatReject(err) {
+		resp, err = p.completeOnce(ctx, req, prompt, false)
+	}
+	if err != nil {
+		return resp, err
+	}
+	if !resp.Truncated {
+		return resp, nil
+	}
+	current := p.tokenBudget(req)
+	reasoning := p.reasoningEffort != "" || IsReasoningModel(p.model) || resp.Usage.ReasoningTokens > 0
+	next := EscalateMaxTokens(current, reasoning)
+	if next <= current {
+		return resp, nil
+	}
+	req.MaxTokens = next
+	retried, retryErr := p.completeOnce(ctx, req, prompt, useJSON && len(req.Tools) == 0)
+	if retryErr != nil && useJSON && isResponseFormatReject(retryErr) {
 		return p.completeOnce(ctx, req, prompt, false)
 	}
-	return resp, err
+	if retryErr != nil {
+		return resp, retryErr
+	}
+	retried.Usage = addUsage(resp.Usage, retried.Usage)
+	return retried, nil
+}
+
+func (p *httpProvider) tokenBudget(req Request) int {
+	if req.MaxTokens > 0 {
+		return req.MaxTokens
+	}
+	if p.maxTokens > 0 {
+		return p.maxTokens
+	}
+	return DefaultCompletionTokens(p.model, p.reasoningEffort)
+}
+
+func addUsage(a, b Usage) Usage {
+	out := Usage{
+		PromptTokens:             a.PromptTokens + b.PromptTokens,
+		CompletionTokens:         a.CompletionTokens + b.CompletionTokens,
+		ReasoningTokens:          a.ReasoningTokens + b.ReasoningTokens,
+		TotalTokens:              a.TotalTokens + b.TotalTokens,
+		CacheCreationInputTokens: a.CacheCreationInputTokens + b.CacheCreationInputTokens,
+		CacheReadInputTokens:     a.CacheReadInputTokens + b.CacheReadInputTokens,
+	}
+	if out.TotalTokens == 0 {
+		out.TotalTokens = out.PromptTokens + out.CompletionTokens
+	}
+	return out
 }
 
 func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt string, jsonObject bool) (Response, error) {
@@ -439,7 +498,7 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 	switch p.kind {
 	case "anthropic":
 		payload := map[string]any{
-			"model": p.model, "max_tokens": p.maxTokens,
+			"model": p.model, "max_tokens": p.tokenBudget(req),
 			"messages": anthropicMessages(req, prompt),
 		}
 		if system := providerSystemPrompt(req); system != "" {
@@ -455,7 +514,7 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 		payload := map[string]any{
 			"contents": geminiContents(req, prompt),
 			"generationConfig": map[string]any{
-				"maxOutputTokens": p.maxTokens,
+				"maxOutputTokens": p.tokenBudget(req),
 			},
 		}
 		if system := providerSystemPrompt(req); system != "" {
@@ -476,7 +535,7 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 	default:
 		payload := map[string]any{
 			"model":      p.model,
-			"max_tokens": p.maxTokens,
+			"max_tokens": p.tokenBudget(req),
 			"messages":   openaiMessages(req, prompt),
 		}
 		if jsonObject {
@@ -833,9 +892,38 @@ func retryableStatus(code int) bool {
 	return code == 429 || code >= 500
 }
 
+func retryMaxWait() time.Duration {
+	maxWait := 60 * time.Second
+	if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_RETRY_MAX")); v != "" {
+		if parsed, err := time.ParseDuration(v); err == nil && parsed > 0 {
+			maxWait = parsed
+		}
+	}
+	return maxWait
+}
+
+func capWait(wait, maxWait time.Duration) time.Duration {
+	if wait < 0 {
+		return 0
+	}
+	if wait > maxWait {
+		return maxWait
+	}
+	return wait
+}
+
+func withJitter(wait time.Duration) time.Duration {
+	if wait <= 0 {
+		return 0
+	}
+	jitter := time.Duration(rand.Int63n(int64(wait/2 + 1)))
+	return wait + jitter
+}
+
 func backoffDuration(attempt int, status int, retryAfter string) time.Duration {
+	maxWait := retryMaxWait()
 	if d, ok := parseRetryAfter(retryAfter); ok {
-		return d
+		return capWait(withJitter(capWait(d, maxWait)), maxWait+maxWait/2)
 	}
 	base := 200 * time.Millisecond
 	baseSet := false
@@ -849,17 +937,8 @@ func backoffDuration(attempt int, status int, retryAfter string) time.Duration {
 		base = time.Second
 	}
 	wait := base << attempt
-	maxWait := 60 * time.Second
-	if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_RETRY_MAX")); v != "" {
-		if parsed, err := time.ParseDuration(v); err == nil && parsed > 0 {
-			maxWait = parsed
-		}
-	}
-	if wait > maxWait {
-		wait = maxWait
-	}
-	jitter := time.Duration(rand.Int63n(int64(wait/2 + 1)))
-	return wait + jitter
+	wait = capWait(wait, maxWait)
+	return capWait(withJitter(wait), maxWait+maxWait/2)
 }
 
 func parseRetryAfter(raw string) (time.Duration, bool) {
