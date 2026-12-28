@@ -74,7 +74,14 @@ authorities:
 risk: medium                         # high or critical routes review as consequential
 spending_limit: 200                  # B; must be positive
 h_max: 0.08                          # harm limit; must be positive
-expert_time_limit: 40                # T; must be positive
+expert_time_limit: 40                # T; must be positive. Active human review time is tracked against T
+# review_ops:
+#   claim_lease_seconds: 300
+#   calibration_rate: 0.1
+#   sla_hours: { high: 1, medium: 8, low: 24 }
+#   notify_webhook: https://hooks.example/review
+#   notify_slack: https://hooks.slack.example/review
+#   notify_email: ops@example.com
 cannot_answer_score: 0.0
 person_must_decide_score: 1.0
 sources:

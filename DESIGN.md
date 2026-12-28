@@ -39,7 +39,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## 5. People's attention and the system's freedom
 
-**Chosen:** review routing keeps a random sample, then sends uncertain and consequential cases to a person. Standing permissions never widen by themselves.
+**Chosen:** review routing keeps a random sample, then sends uncertain and consequential cases to a person. Reviewers soft-claim a waiting case with a lease. The queue filters by authority and skill and sorts by risk, doubt, and age. Active review time is tracked against `expert_time_limit` (T). Per-risk SLA timers escalate `clerk -> expert -> owner`. A configurable calibration sample asks two independent reviewers before settlement and reports raw agreement plus Cohen's kappa. Standing permissions never widen by themselves.
 
 **Why:** freedom is earned from random review. High or critical risk routes as consequential. Diagram 5 shows the case moving to `waiting_for_person`.
 
@@ -75,7 +75,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## 11. Changing the outside world
 
-**Chosen:** Preview, Authorize, Execute, Settle. The send intention is saved before anything leaves. Receipts are confirmed, did not happen, or Unknown. MCP tool calls use the same lifecycle. High-risk domains that require two people keep the first authorization in `pending_second_approval` until a distinct actor cosigns.
+**Chosen:** Preview, Authorize, Execute, Settle. The send intention is saved before anything leaves. Receipts are confirmed, did not happen, or Unknown. MCP tool calls use the same lifecycle. High-risk domains that require two people keep the first authorization in `pending_second_approval` until a distinct actor and session cosign. Force overrides on those domains use the same two-session quorum.
 
 **Why:** a crash between send and receipt must not look like success or failure. See Diagram 2 and the action state machine.
 
@@ -83,7 +83,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 **Chosen:** SQLite WAL for one node; PostgreSQL with serializable transactions and `FOR UPDATE SKIP LOCKED` for many nodes. Workers use fencing tokens. Restart marks in-flight sends Unknown.
 
-SQLite opens with WAL, one connection, a process mutex around each transaction, and `_txlock=immediate`. PostgreSQL uses `SERIALIZABLE` and retries serialization failures. Both backends stamp `schema_version` `11` with idempotent `CREATE TABLE/INDEX IF NOT EXISTS` migrations. Durable stream messages, producer fencing state, deferred tool requests, and per-turn step checkpoints live in those same stores. Virtual `/memories` files live in SQLite or PostgreSQL, never on raw disk. Emitted timestamps use fixed-width UTC `RFC3339FixedNano`. Default worker leases last 30 seconds and heartbeat at one-third of the lease. `serve` handles `SIGINT`/`SIGTERM` by shutting down HTTP, waiting for the scheduler, stopping the worker pool, and closing the factory.
+SQLite opens with WAL, one connection, a process mutex around each transaction, and `_txlock=immediate`. PostgreSQL uses `SERIALIZABLE` and retries serialization failures. Both backends stamp `schema_version` `12` with idempotent `CREATE TABLE/INDEX IF NOT EXISTS` migrations. Identity tokens, reviewer leases, OIDC state, force-override quorum rows, durable stream messages, producer fencing state, deferred tool requests, and per-turn step checkpoints live in those same stores. Virtual `/memories` files live in SQLite or PostgreSQL, never on raw disk. Emitted timestamps use fixed-width UTC `RFC3339FixedNano`. Default worker leases last 30 seconds and heartbeat at one-third of the lease. `serve` handles `SIGINT`/`SIGTERM` by shutting down HTTP, waiting for the scheduler, stopping the worker pool, and closing the factory.
 
 Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transaction error holds the set and writes no member decisions. Bulk decide refuses the whole request when the preview hash or expected versions fail, then applies each remaining item independently and reports per-item success or error.
 
@@ -103,7 +103,7 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 
 ## 15. Threats
 
-**Chosen:** untrusted content may change a proposal. Permissions, checks, and recipients come from the domain record. Credentials are redacted. `serve` binds `127.0.0.1` unless `--addr` is set. HTTP callers authenticate with a hashed bearer token or an `HttpOnly` `SameSite=Strict` session cookie. Cross-origin state-changing API calls are refused unless the Origin is allowed. Webhooks verify HMAC-SHA256. Image evidence refuses private hosts and unsafe schemes. Action-target URLs are operator-configured and checked only for `http`/`https` plus a host. Every context segment carries `Source` and `Authority` (`operator` | `user` | `none`). Authority below operator cannot enter system instructions. External evidence and tool results taint the run.
+**Chosen:** untrusted content may change a proposal. Permissions, checks, and recipients come from the domain record. Credentials are redacted. `serve` binds `127.0.0.1` unless `--addr` is set. HTTP callers authenticate with a hashed bearer token, a named scoped token, an `HttpOnly` `SameSite=Strict` session cookie, or optional OIDC/SSO mapped onto domain authorities. Cross-origin state-changing API calls are refused unless the Origin is allowed. Webhooks verify HMAC-SHA256. Image evidence refuses private hosts and unsafe schemes. Action-target URLs are operator-configured and checked only for `http`/`https` plus a host. Every context segment carries `Source` and `Authority` (`operator` | `user` | `none`). Authority below operator cannot enter system instructions. External evidence and tool results taint the run.
 
 **Why:** a hostile listing or label can try to widen authority. Feedback that asks to skip approval is declined. Provenance and taint keep injected text from becoming policy.
 

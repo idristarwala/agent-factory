@@ -791,6 +791,9 @@ func (f *Factory) DecideFields(proposalID, actorID, verdict, comment, standingID
 }
 
 func (f *Factory) DecidePinned(proposalID, actorID, verdict, comment, standingID string, fieldDecisions []model.FieldDecision, pin bool, pinReason string) (model.Decision, error) {
+	if vote, handled, voteErr := f.maybeCalibrationVote(proposalID, actorID, verdict, comment, standingID); handled {
+		return vote, voteErr
+	}
 	prepared, err := f.prepareDecision(proposalID, actorID, verdict, comment, standingID, fieldDecisions, pin, pinReason, false)
 	if err != nil {
 		return model.Decision{}, err
@@ -903,6 +906,9 @@ func (f *Factory) prepareDecision(proposalID, actorID, verdict, comment, standin
 		}
 		if !hasAuthority(person, d, "decide") {
 			return preparedDecision{}, f.refuse("Decide", "the person lacks authority")
+		}
+		if err := f.assertReviewAccess(c, d, actorID, standingID); err != nil {
+			return preparedDecision{}, err
 		}
 	}
 	dec := model.Decision{

@@ -4,7 +4,7 @@ Agent Factory learns from corrections given in plain language, while people keep
 
 One static `agent-factory` binary serves the CLI, the HTTP API, a bounded worker pool, and an embedded operator UI. SQLite is the keyless local store. PostgreSQL is the multi-node store. Domains are folders of YAML, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. Models propose. Ordinary code checks. People decide.
 
-Current tree: **v0.13.0 Wave B** on top of v0.12.0. Wave B adds ElectricSQL Durable Streams (`PUT`/`POST`/`GET` catch-up, long-poll, and SSE) for resumable event and case tails, deferred tool calls with pause/resume plus per-turn `StepPersistence`, and a URL-routed operator workbench with live offsets and keyboard triage. v0.12.0 remains in the tree: declarative `sources:`, `pkg/source`, predicate algebra, provenance, live drift, `MineGaps`, split-half replay, precedent memory, virtual `/memories`, and memory hygiene. v0.11.0 remains: swarm coordination and harness primitives.
+Current tree: **v0.13.0 Waves A and B** on top of v0.12.0. Wave A adds human review operations (soft claiming, `ExpertTimeLimit` SLAs, clerk→expert→owner escalation, and inter-reviewer calibration) plus first-class identity (named scoped tokens, standing-permission admin, optional OIDC/SSO, and cryptographic two-session authorize/cosign quorum). Wave B adds ElectricSQL Durable Streams (`PUT`/`POST`/`GET` catch-up, long-poll, and SSE) for resumable event and case tails, deferred tool calls with pause/resume plus per-turn `StepPersistence`, and a URL-routed operator workbench with live offsets and keyboard triage. v0.12.0 remains in the tree: declarative `sources:`, `pkg/source`, predicate algebra, provenance, live drift, `MineGaps`, split-half replay, precedent memory, virtual `/memories`, and memory hygiene. v0.11.0 remains: swarm coordination and harness primitives.
 
 ## Architecture
 
@@ -70,7 +70,7 @@ These are the guards the current binary actually enforces.
 | Boundary | What the code does |
 | --- | --- |
 | Bind address | `serve` and `quickstart --serve` default to `127.0.0.1:8765`. Any other bind, including `0.0.0.0`, requires an explicit `--addr`. |
-| Auth | Callers send `Authorization: Bearer <token>` or the `agent_factory_session` cookie from `POST /api/auth/login`. Tokens and session cookies are stored as SHA-256 hashes. Sessions last 12 hours. Unauthenticated `/api` data routes return `401`. Public paths are `/healthz`, `/api/auth/login`, and webhook ingest. A claimed `actor_id` is ignored. |
+| Auth | Callers send `Authorization: Bearer <token>` or the `agent_factory_session` cookie from `POST /api/auth/login`. Tokens and session cookies are stored as SHA-256 hashes. Named tokens may be scoped, expiring, and revocable. Sessions last 12 hours. Unauthenticated `/api` data routes return `401`. Public paths are `/healthz`, `/api/auth/login`, `/api/auth/oidc/login`, `/api/auth/oidc/callback`, and webhook ingest. A claimed `actor_id` is ignored. Optional OIDC uses `AGENT_FACTORY_OIDC_ISSUER`, `AGENT_FACTORY_OIDC_CLIENT_ID`, `AGENT_FACTORY_OIDC_CLIENT_SECRET`, `AGENT_FACTORY_OIDC_REDIRECT_URL`, and `AGENT_FACTORY_OIDC_AUTHORITY_MAP`. |
 | Session cookie | `HttpOnly`, `SameSite=Strict`, `Path=/`. `Secure` is set when the request is TLS or a trusted proxy sends `X-Forwarded-Proto: https`. Loopback and `AGENT_FACTORY_TRUSTED_PROXIES` are trusted. |
 | CSRF / Origin | State-changing `/api` requests with a disallowed `Origin`, or with `Sec-Fetch-Site: cross-site` unless that Origin is listed in `AGENT_FACTORY_ALLOWED_ORIGINS`, return `403`. An empty `Origin` is allowed so non-browser clients can call the API. Webhook ingest skips session auth and this Origin check; it relies on HMAC. |
 | Roles | Ranked person authorities are `owner` and `policy` (rank 3), `expert` (2), and `clerk` (1). Domain maps grant actions such as `decide`, `act`, and `policy`. Loading or defining a domain over HTTP needs `owner` once an owner exists. Force-activating a lesson needs `owner` or `policy` plus a non-empty `override_reason`. Authorizing an outside action needs domain `act` or `decide`, or a standing `act` permission. `/api/execute` consumes that stored single-use authorization and does not re-check the caller’s role. Undo needs `act` or `decide`. Add-on install, review, pin, and remove need `owner` or `policy`; a domain-scoped pin also accepts the domain `policy` action. Mode, decision memory, triggers, evaluate, and specialist baseline/promote/disable need `owner` or `policy`. Overriding a failed specialist baseline gate needs `owner`. |
@@ -132,7 +132,7 @@ Production: `DATABASE_URL=postgres://...`
 | Isolation | WAL, `MaxOpenConns(1)`, process mutex around `Store.Tx`, `_txlock=immediate`, busy retry up to 12 times | `SERIALIZABLE` transactions, serialization retry up to 8 times, `MaxOpenConns(16)` |
 | Work claim | `LIMIT 1` under the SQLite write lock | `FOR UPDATE SKIP LOCKED LIMIT 1` |
 | Lease | Default 30s (`AGENT_FACTORY_LEASE_SECONDS`). Heartbeat every lease/3, default 10s (`AGENT_FACTORY_HEARTBEAT`). Expired leases return to `ready`. | Same lease and heartbeat settings |
-| Schema | Idempotent `CREATE TABLE/INDEX IF NOT EXISTS`, stamps `schema_version` `11`, records migrations 4–11, normalizes stored timestamps to fixed-width UTC | Same statements with dialect SQL (`BIGSERIAL`, `jsonb`) |
+| Schema | Idempotent `CREATE TABLE/INDEX IF NOT EXISTS`, stamps `schema_version` `12`, records migrations 4–12, normalizes stored timestamps to fixed-width UTC | Same statements with dialect SQL (`BIGSERIAL`, `jsonb`) |
 | Shutdown | `SIGINT`/`SIGTERM` stop HTTP, the scheduler, and the worker pool, then close the factory | Same |
 
 Workers renew the lease while a job runs. Recovery never resends an outside action whose outcome is unknown.
@@ -180,6 +180,20 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | POST | `/api/auth/login` | canonical | Exchange an API token for an `HttpOnly` `SameSite=Strict` session cookie |
 | GET | `/api/auth/me` | canonical | Authenticated principal and role |
 | POST | `/api/auth/logout` | canonical | End the session |
+| GET | `/api/auth/oidc/login` `/api/auth/oidc/callback` | canonical | Optional OIDC/SSO browser login mapped onto domain authorities |
+| GET/POST | `/api/actors` `/api/actors/{id}` | canonical | List, create, or inspect named actors |
+| GET/POST | `/api/tokens` | canonical | List or issue named, scoped, expiring tokens. Secrets are shown once |
+| DELETE | `/api/tokens/{id}` | canonical | Revoke a named token |
+| GET | `/api/sessions` | canonical | List live browser sessions |
+| DELETE | `/api/sessions/{id}` | canonical | Revoke a session |
+| GET/POST | `/api/standing-permissions` | canonical | List or grant standing permissions |
+| GET | `/api/standing-permissions/{id}` `/budget` | canonical | Inspect a standing permission and its earned-autonomy error budget |
+| POST | `/api/standing-permissions/{id}/withdraw` `/extend` | canonical | Withdraw a standing permission or extend freedom after random review |
+| GET | `/api/review/queue` | canonical | Authority- and skill-filtered review queue sorted by risk, doubt, and age |
+| GET | `/api/review/calibration` | canonical | Inter-reviewer raw agreement, Cohen's kappa, and ambiguous cases |
+| POST | `/api/review/tick` | canonical | Expire leases, track expert time, and escalate SLA breaches |
+| GET | `/api/overrides` | canonical | Pending two-person force overrides |
+| POST | `/api/overrides/{id}/cosign` | canonical | Second distinct actor/session signs a force override |
 
 ### Domains and add-ons
 
@@ -212,6 +226,7 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | GET | `/api/cases/{id}/board/stream` | canonical | Server-sent board updates |
 | GET | `/api/cases/{id}/roster` `/trajectory` | canonical | Specialist roster and convergence replay |
 | POST | `/api/cases/{id}/turns` | canonical | Append a user message and run the MCP tool loop |
+| POST | `/api/cases/{id}/claim` `/claim/renew` `/claim/release` | canonical | Acquire, renew, or release a reviewer lease |
 | PUT/POST/GET | `/api/v1/streams/events` `/domains/{id}/events` `/cases/{id}` | canonical | Durable Streams catch-up, long-poll, and SSE with producer idempotency |
 | GET | `/api/v1/events/stream` | alias | SSE alias of the global events stream |
 | GET | `/api/deferred` | canonical | List pending deferred tool requests |
@@ -239,7 +254,7 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 
 | Method | Path | Kind | Purpose |
 | --- | --- | --- | --- |
-| POST | `/api/preview` `/api/authorize` `/api/execute` `/api/settle` | canonical | Outside-action lifecycle. Authorize accepts `standing_permission_id` and `expires_hours`. High-risk two-person domains leave the first authorization `pending_second_approval` until `POST /api/authorizations/{id}/cosign` by a distinct actor. Settle accepts `outcome` `confirmed` or `did_not_happen` and requires `act` or `decide`. |
+| POST | `/api/preview` `/api/authorize` `/api/execute` `/api/settle` | canonical | Outside-action lifecycle. Authorize accepts `standing_permission_id` and `expires_hours`. High-risk two-person domains leave the first authorization `pending_second_approval` until `POST /api/authorizations/{id}/cosign` by a distinct actor and session. Force overrides on those domains also wait for a second distinct actor/session. Settle accepts `outcome` `confirmed` or `did_not_happen` and requires `act` or `decide`. |
 | POST | `/api/authorizations/{id}/cosign` | canonical | Second-person approval for a pending high-risk authorization |
 | GET | `/api/actions` | canonical | List actions |
 | GET | `/api/deliveries` | alias | Same list handler as `GET /api/actions` |

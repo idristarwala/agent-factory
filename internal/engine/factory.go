@@ -163,6 +163,7 @@ type DefineInput struct {
 	Capabilities                 []model.Capability
 	Harness                      model.HarnessConfig
 	TaintPolicy                  model.TaintPolicy
+	ReviewOps                    model.ReviewOpsConfig
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -664,6 +665,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		Capabilities:      append([]model.Capability{}, in.Capabilities...),
 		Harness:           in.Harness,
 		TaintPolicy:       in.TaintPolicy,
+		ReviewOps:         in.ReviewOps,
 	}
 	if links, linkErr := normalizePipelineLinks(domainLinks(d)); linkErr != nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", linkErr.Error())
@@ -987,6 +989,9 @@ func (f *Factory) setCondition(c model.Case, cond model.CaseCondition, reason st
 		return f.Store.PutTx(tx, "case", c.ID, c)
 	})
 	f.event("case_condition", map[string]any{"case_id": c.ID, "condition": cond, "reason": reason})
+	if err == nil && cond == model.CaseWaitingForPerson {
+		c = f.beginHumanReview(c)
+	}
 	return c, err
 }
 
@@ -1171,6 +1176,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		DownstreamDomains: loaded.DownstreamDomains, PipelineLinks: loaded.PipelineLinks,
 		Extends: loaded.Extends, Provenance: provenanceFrom(loaded),
 		Capabilities: loaded.Capabilities, Harness: loaded.Harness, TaintPolicy: loaded.TaintPolicy,
+		ReviewOps: loaded.ReviewOps,
 	})
 	if err != nil {
 		return d, cfg, err

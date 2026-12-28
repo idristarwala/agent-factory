@@ -338,6 +338,60 @@ func schemaV10SQL() []string {
 
 func schemaV11SQL() []string {
 	return []string{
+		`CREATE TABLE IF NOT EXISTS api_tokens (
+			id TEXT PRIMARY KEY,
+			actor_id TEXT NOT NULL,
+			name TEXT NOT NULL,
+			token_hash TEXT NOT NULL UNIQUE,
+			scopes TEXT NOT NULL,
+			expires_at TEXT,
+			revoked_at TEXT,
+			created_at TEXT NOT NULL,
+			last_used_at TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_api_tokens_actor
+			ON api_tokens (actor_id, revoked_at)`,
+		`CREATE TABLE IF NOT EXISTS review_claims (
+			case_id TEXT PRIMARY KEY,
+			claimed_by TEXT NOT NULL,
+			claimed_until TEXT NOT NULL,
+			claimed_at TEXT NOT NULL,
+			session_id TEXT,
+			renewed_at TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_review_claims_actor
+			ON review_claims (claimed_by, claimed_until)`,
+		`CREATE TABLE IF NOT EXISTS oidc_states (
+			id TEXT PRIMARY KEY,
+			nonce TEXT NOT NULL,
+			code_verifier TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			expires_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS force_overrides (
+			id TEXT PRIMARY KEY,
+			kind TEXT NOT NULL,
+			subject_id TEXT NOT NULL,
+			domain_id TEXT NOT NULL,
+			actor_id TEXT NOT NULL,
+			session_id TEXT,
+			signature TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			payload TEXT NOT NULL,
+			status TEXT NOT NULL,
+			second_actor_id TEXT,
+			second_session_id TEXT,
+			second_signature TEXT,
+			created_at TEXT NOT NULL,
+			settled_at TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_force_overrides_subject
+			ON force_overrides (kind, subject_id, status)`,
+	}
+}
+
+func schemaV12SQL() []string {
+	return []string{
 		`CREATE TABLE IF NOT EXISTS durable_streams (
 			id TEXT PRIMARY KEY,
 			content_type TEXT NOT NULL,
@@ -407,7 +461,7 @@ func schemaV11SQL() []string {
 	}
 }
 
-func schemaV11DownSQL() []string {
+func schemaV12DownSQL() []string {
 	return []string{
 		`DROP INDEX IF EXISTS idx_step_checkpoints_case`,
 		`DROP INDEX IF EXISTS idx_step_checkpoints_unique`,
@@ -420,6 +474,18 @@ func schemaV11DownSQL() []string {
 		`DROP INDEX IF EXISTS idx_stream_messages_offset`,
 		`DROP TABLE IF EXISTS stream_messages`,
 		`DROP TABLE IF EXISTS durable_streams`,
+	}
+}
+
+func schemaV11DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_force_overrides_subject`,
+		`DROP TABLE IF EXISTS force_overrides`,
+		`DROP TABLE IF EXISTS oidc_states`,
+		`DROP INDEX IF EXISTS idx_review_claims_actor`,
+		`DROP TABLE IF EXISTS review_claims`,
+		`DROP INDEX IF EXISTS idx_api_tokens_actor`,
+		`DROP TABLE IF EXISTS api_tokens`,
 	}
 }
 

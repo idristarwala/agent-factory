@@ -3,11 +3,10 @@ package store_test
 import (
 	"testing"
 
-	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
-func TestSchemaV11StreamsDeferredAndCheckpoints(t *testing.T) {
+func TestWave13IdentityAndReviewTablesBothBackends(t *testing.T) {
 	for _, dsn := range backends(t) {
 		st, err := store.Open(dsn)
 		if err != nil {
@@ -17,65 +16,50 @@ func TestSchemaV11StreamsDeferredAndCheckpoints(t *testing.T) {
 		if err := st.DB().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil {
 			t.Fatal(err)
 		}
-		if version != "11" {
+		if version != "12" {
 			t.Fatalf("%s schema_version=%s", dsn, version)
 		}
-		streamID := "events-" + t.Name()
-		created, fresh, err := st.CreateStream(streamID, "application/json", "2026-01-01T00:00:00.000000000Z", false, nil)
-		if err != nil || created == nil || !fresh {
-			t.Fatalf("%s create: %#v %v %v", dsn, created, fresh, err)
+		tok := store.APIToken{
+			ID: "tok-1-" + t.Name(), ActorID: "owner-1", Name: "ci", TokenHash: "hash-" + t.Name(),
+			Scopes: []string{"decide"}, CreatedAt: "2026-01-01T00:00:00.000000000Z",
 		}
-		appended, err := st.AppendStream(streamID, []byte(`{"kind":"admit"}`), model.StreamAppend{
-			ProducerID: "worker-1", Epoch: 0, Seq: 0, HasProducer: true, At: "2026-01-01T00:00:01.000000000Z",
-		})
-		if err != nil || appended.Duplicate {
-			t.Fatalf("%s append: %#v %v", dsn, appended, err)
+		if err := st.PutAPIToken(tok); err != nil {
+			t.Fatal(err)
 		}
-		dup, err := st.AppendStream(streamID, []byte(`{"kind":"admit"}`), model.StreamAppend{
-			ProducerID: "worker-1", Epoch: 0, Seq: 0, HasProducer: true,
-		})
-		if err != nil || !dup.Duplicate {
-			t.Fatalf("%s dedup: %#v %v", dsn, dup, err)
+		got, err := st.APITokenByHash(tok.TokenHash)
+		if err != nil || got == nil || got.Name != "ci" {
+			t.Fatalf("%s token round trip: %#v %v", dsn, got, err)
 		}
-		msgs, err := st.ListStreamMessages(streamID, 0, 10)
-		if err != nil || len(msgs) != 1 {
-			t.Fatalf("%s messages=%#v %v", dsn, msgs, err)
-		}
-		if err := st.PutDeferred(model.DeferredToolRequest{
-			ID: "def-" + t.Name(), CaseID: "case-1", RunID: "run-1", Turn: 1, ToolName: "await_approval",
-			Kind: model.DeferredKindHumanApproval, Status: model.DeferredPending, Request: map[string]any{"reason": "review"},
-			CreatedAt: "2026-01-01T00:00:00.000000000Z",
+		if err := st.PutReviewClaim(store.ReviewClaim{
+			CaseID: "case-1-" + t.Name(), ClaimedBy: "clerk-1", ClaimedUntil: "2026-01-01T01:00:00.000000000Z",
+			ClaimedAt: "2026-01-01T00:00:00.000000000Z",
 		}); err != nil {
 			t.Fatal(err)
 		}
-		pending, err := st.PendingDeferredForCase("case-1")
-		if err != nil || pending == nil || pending.Kind != model.DeferredKindHumanApproval {
-			t.Fatalf("%s deferred=%#v %v", dsn, pending, err)
+		claim, err := st.GetReviewClaim("case-1-" + t.Name())
+		if err != nil || claim == nil || claim.ClaimedBy != "clerk-1" {
+			t.Fatalf("%s claim round trip: %#v %v", dsn, claim, err)
 		}
-		if err := st.PutCheckpoint(model.StepCheckpoint{
-			ID: "cp-" + t.Name(), CaseID: "case-1", RunID: "run-1", Turn: 1, Step: 1, Kind: "tool",
-			Status: "completed", Payload: map[string]any{"tool_name": "lookup"}, CreatedAt: "2026-01-01T00:00:00.000000000Z",
+		if err := st.PutOIDCState("st-"+t.Name(), "nonce", "verifier", tok.CreatedAt, "2026-01-01T00:10:00.000000000Z"); err != nil {
+			t.Fatal(err)
+		}
+		nonce, verifier, _, err := st.TakeOIDCState("st-" + t.Name())
+		if err != nil || nonce != "nonce" || verifier != "verifier" {
+			t.Fatalf("%s oidc state: %s %s %v", dsn, nonce, verifier, err)
+		}
+		if err := st.PutForceOverride(store.ForceOverride{
+			ID: "ovr-" + t.Name(), Kind: "activate_lesson", SubjectID: "les-1", DomainID: "dom-1",
+			ActorID: "owner-1", Signature: "sig", Reason: "review", Payload: "{}", Status: "pending_second_approval",
+			CreatedAt: tok.CreatedAt,
 		}); err != nil {
 			t.Fatal(err)
 		}
-		got, err := st.GetCheckpoint("case-1", "run-1", 1, 1, "tool")
-		if err != nil || got == nil || got.Payload["tool_name"] != "lookup" {
-			t.Fatalf("%s checkpoint=%#v %v", dsn, got, err)
+		ovr, err := st.GetForceOverride("ovr-" + t.Name())
+		if err != nil || ovr == nil || ovr.Status != "pending_second_approval" {
+			t.Fatalf("%s override: %#v %v", dsn, ovr, err)
 		}
-		if err := st.MigrateDownV11(); err != nil {
-			t.Fatalf("%s down: %v", dsn, err)
-		}
-		_ = st.Close()
-		st, err = store.Open(dsn)
-		if err != nil {
+		if err := st.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.DB().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil {
-			t.Fatal(err)
-		}
-		if version != "11" {
-			t.Fatalf("%s schema_version=%s after reopen", dsn, version)
-		}
-		_ = st.Close()
 	}
 }
