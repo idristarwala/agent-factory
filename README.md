@@ -4,7 +4,7 @@ Agent Factory learns from corrections given in plain language, while people keep
 
 One static `agent-factory` binary serves the CLI, the HTTP API, a bounded worker pool, and an embedded operator UI. SQLite is the keyless local store. PostgreSQL is the multi-node store. Domains are folders of YAML, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. Models propose. Ordinary code checks. People decide.
 
-Current tree: **v0.13.0 Waves A and B** on top of v0.12.0. Wave A adds human review operations (soft claiming, `ExpertTimeLimit` SLAs, clerk→expert→owner escalation, and inter-reviewer calibration) plus first-class identity (named scoped tokens, standing-permission admin, optional OIDC/SSO, and cryptographic two-session authorize/cosign quorum). Wave B adds ElectricSQL Durable Streams (`PUT`/`POST`/`GET` catch-up, long-poll, and SSE) for resumable event and case tails, deferred tool calls with pause/resume plus per-turn `StepPersistence`, and a URL-routed operator workbench with live offsets and keyboard triage. v0.12.0 remains in the tree: declarative `sources:`, `pkg/source`, predicate algebra, provenance, live drift, `MineGaps`, split-half replay, precedent memory, virtual `/memories`, and memory hygiene. v0.11.0 remains: swarm coordination and harness primitives.
+Current tree: **v1.0.0 Wave C** on top of v0.13.0. Wave C adds production observability (`log/slog` correlated by `request_id` / `case_id` / `work_id`, OpenMetrics `/metrics`, OpenTelemetry traces with W3C `traceparent`, and deep `/readyz`), an embedded OpenAPI 3.1 document at `/api/v1/openapi.json`, typed Go/TypeScript/Python SDKs, `agent-factory domain test`, and Ed25519/cosign signature checks for add-ons and remote `git+https://` packs. v0.13.0 remains: human review claiming, ExpertTimeLimit SLAs, calibration, named scoped tokens, standing-permission admin, optional OIDC/SSO, two-session quorum, Durable Streams, deferred tool pause/resume, per-turn StepPersistence, and the URL-routed operator workbench. v0.12.0 remains: declarative `sources:`, `pkg/source`, predicate algebra, provenance, live drift, `MineGaps`, split-half replay, precedent memory, virtual `/memories`, and memory hygiene. v0.11.0 remains: swarm coordination and harness primitives.
 
 ## Architecture
 
@@ -53,7 +53,7 @@ Load a domain and open the UI:
 ./agent-factory serve --addr 127.0.0.1:8765
 ```
 
-Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. The operator workbench is URL-routed (`/domains/:id/proposals/:propId`, `/cases/:caseId`, `/lessons/:lessonId`), tails Durable Streams with persisted offsets, and supports keyboard triage. The review screen shows proposed answers, evidence, checks, and lesson impact in plain language. `GET /healthz` returns `{"ok":true}`. Data routes require that credential.
+Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. The operator workbench is URL-routed (`/domains/:id/proposals/:propId`, `/cases/:caseId`, `/lessons/:lessonId`), tails Durable Streams with persisted offsets, and supports keyboard triage. The review screen shows proposed answers, evidence, checks, and lesson impact in plain language. `GET /healthz` returns `{"ok":true}`. `GET /readyz` checks database connectivity, schema version 12, and MCP health. `GET /metrics` is the OpenMetrics scrape. Data routes require that credential.
 
 Connect an approved-change target before Execute:
 
@@ -70,7 +70,7 @@ These are the guards the current binary actually enforces.
 | Boundary | What the code does |
 | --- | --- |
 | Bind address | `serve` and `quickstart --serve` default to `127.0.0.1:8765`. Any other bind, including `0.0.0.0`, requires an explicit `--addr`. |
-| Auth | Callers send `Authorization: Bearer <token>` or the `agent_factory_session` cookie from `POST /api/auth/login`. Tokens and session cookies are stored as SHA-256 hashes. Named tokens may be scoped, expiring, and revocable. Sessions last 12 hours. Unauthenticated `/api` data routes return `401`. Public paths are `/healthz`, `/api/auth/login`, `/api/auth/oidc/login`, `/api/auth/oidc/callback`, and webhook ingest. A claimed `actor_id` is ignored. Optional OIDC uses `AGENT_FACTORY_OIDC_ISSUER`, `AGENT_FACTORY_OIDC_CLIENT_ID`, `AGENT_FACTORY_OIDC_CLIENT_SECRET`, `AGENT_FACTORY_OIDC_REDIRECT_URL`, and `AGENT_FACTORY_OIDC_AUTHORITY_MAP`. |
+| Auth | Callers send `Authorization: Bearer <token>` or the `agent_factory_session` cookie from `POST /api/auth/login`. Tokens and session cookies are stored as SHA-256 hashes. Named tokens may be scoped, expiring, and revocable. Sessions last 12 hours. Unauthenticated `/api` data routes return `401`. Public paths are `/healthz`, `/readyz`, `/metrics`, `/api/openapi.json`, `/api/auth/login`, `/api/auth/oidc/login`, `/api/auth/oidc/callback`, and webhook ingest. A claimed `actor_id` is ignored. Optional OIDC uses `AGENT_FACTORY_OIDC_ISSUER`, `AGENT_FACTORY_OIDC_CLIENT_ID`, `AGENT_FACTORY_OIDC_CLIENT_SECRET`, `AGENT_FACTORY_OIDC_REDIRECT_URL`, and `AGENT_FACTORY_OIDC_AUTHORITY_MAP`. |
 | Session cookie | `HttpOnly`, `SameSite=Strict`, `Path=/`. `Secure` is set when the request is TLS or a trusted proxy sends `X-Forwarded-Proto: https`. Loopback and `AGENT_FACTORY_TRUSTED_PROXIES` are trusted. |
 | CSRF / Origin | State-changing `/api` requests with a disallowed `Origin`, or with `Sec-Fetch-Site: cross-site` unless that Origin is listed in `AGENT_FACTORY_ALLOWED_ORIGINS`, return `403`. An empty `Origin` is allowed so non-browser clients can call the API. Webhook ingest skips session auth and this Origin check; it relies on HMAC. |
 | Roles | Ranked person authorities are `owner` and `policy` (rank 3), `expert` (2), and `clerk` (1). Domain maps grant actions such as `decide`, `act`, and `policy`. Loading or defining a domain over HTTP needs `owner` once an owner exists. Force-activating a lesson needs `owner` or `policy` plus a non-empty `override_reason`. Authorizing an outside action needs domain `act` or `decide`, or a standing `act` permission. `/api/execute` consumes that stored single-use authorization and does not re-check the caller’s role. Undo needs `act` or `decide`. Add-on install, review, pin, and remove need `owner` or `policy`; a domain-scoped pin also accepts the domain `policy` action. Mode, decision memory, triggers, evaluate, and specialist baseline/promote/disable need `owner` or `policy`. Overriding a failed specialist baseline gate needs `owner`. |
@@ -154,6 +154,7 @@ agent-factory explain <id>
 agent-factory lessons
 agent-factory load-domain <dir>
 agent-factory domain resolve <dir> [--json]
+agent-factory domain test <dir> [--json] [--min-exact-match N] [--min-check-pass N] [--require-eval]
 agent-factory answer-question <id> [--choice N] [--actor ID]
 agent-factory issue-token [--actor ID]
 agent-factory evaluate [--live]
@@ -177,6 +178,9 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | Method | Path | Kind | Purpose |
 | --- | --- | --- | --- |
 | GET | `/healthz` | canonical | Liveness |
+| GET | `/readyz` | canonical | Deep readiness: database, schema version 12, MCP health |
+| GET | `/metrics` | canonical | OpenMetrics/Prometheus scrape |
+| GET | `/api/v1/openapi.json` | canonical | Embedded OpenAPI 3.1 document |
 | POST | `/api/auth/login` | canonical | Exchange an API token for an `HttpOnly` `SameSite=Strict` session cookie |
 | GET | `/api/auth/me` | canonical | Authenticated principal and role |
 | POST | `/api/auth/logout` | canonical | End the session |
@@ -287,6 +291,7 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | --- | --- | --- | --- |
 | GET | `/api/status` | canonical | Case counts, provider name, and token usage totals. Requires authentication |
 | GET | `/api/metrics` | alias | Same payload as `GET /api/status` |
+| GET | `/metrics` | canonical | Prometheus/OpenMetrics process metrics |
 | GET | `/api/shadow` `/api/shadow/summary` | canonical | Practice-mode shadow records and comparison summary |
 | POST | `/api/shadow/outcomes` | canonical | Record real outcomes for shadow comparison |
 | GET | `/api/specialists` | canonical | Specialist-team status |

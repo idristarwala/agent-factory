@@ -13,11 +13,16 @@ import (
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/llm"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
 func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error) {
+	ctx := obs.WithCaseID(context.Background(), caseID)
+	ctx, span := obs.Start(ctx, "propose")
+	defer span.End()
+	_ = ctx
 	c, err := f.getCase(caseID)
 	if err != nil {
 		return model.Proposal{}, err
@@ -297,6 +302,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		delete(c.Metadata, "check_retry_reasons")
 		_ = f.saveCase(c)
 	}
+	f.observeProposal(c.ID)
 	f.event("propose", map[string]any{"proposal_id": prop.ID, "configuration_id": cfg.ID, "case_id": c.ID, "team_mode": prop.TeamMode, "specialist_trace_id": prop.SpecialistTraceID})
 	finished, finishErr := f.finishProposeSwarm(c, d, req, facts, lessons, prop)
 	if finishErr != nil {
@@ -384,6 +390,10 @@ func lessonIDs(lessons []model.Lesson) []string {
 }
 
 func (f *Factory) complete(d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
+	return f.completeCase("", d, req, facts, lessons)
+}
+
+func (f *Factory) completeCase(caseID string, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
 	worker := f.ProviderFor("worker")
 	if worker.Name() == "offline" && (len(d.OfflineRules) > 0 || domainHasFields(d)) {
 		cited := []any{}
@@ -411,7 +421,7 @@ func (f *Factory) complete(d model.Domain, req providers.Request, facts []model.
 	if req.MaxTokens <= 0 {
 		req.MaxTokens = f.completionTokenBudget(d, providers.Usage{})
 	}
-	resp, err := worker.Complete(context.Background(), req)
+	resp, err := worker.Complete(f.callContext(caseID), req)
 	f.recordModelCall(d.ID, "worker", worker, resp)
 	return resp, err
 }
@@ -551,6 +561,7 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 				}
 			} else {
 				blockFailed = true
+				obs.IncCheckBlock()
 			}
 		}
 	}
@@ -568,6 +579,7 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 		}
 	}
 	if failed && !blockFailed && !unknown && len(retryReasons) > 0 {
+		obs.IncCheckRetry()
 		retried, retryResults, retryErr := f.retryAfterChecks(c, d, retryReasons, retryLimit)
 		if retryErr != nil {
 			return results, retryErr

@@ -2,6 +2,7 @@ name: Evaluation
 
 on:
   workflow_dispatch:
+  pull_request:
   push:
     branches: [main]
   schedule:
@@ -17,6 +18,11 @@ jobs:
           go-version: "1.26.x"
       - run: CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
       - run: ./agent-factory evaluate
+      - name: domain test CI gate
+        run: |
+          for dir in examples/product-grouping examples/support-requests examples/health-wellness-claims examples/price-records; do
+            ./agent-factory domain test "$dir" --require-eval --min-exact-match 0.8 --min-check-pass 0.8
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: evaluation-report

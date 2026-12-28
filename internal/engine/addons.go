@@ -15,6 +15,8 @@ import (
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
+	"github.com/idristarwala/agent-factory/internal/supply"
 )
 
 func (f *Factory) requireAddonAuthority(actorID, domainID string) error {
@@ -43,6 +45,13 @@ func (f *Factory) InstallAddon(actorID string, pkg model.AddonPackage, global bo
 	if err := f.requireAddonAuthority(actorID, ""); err != nil {
 		return model.InstalledAddon{}, err
 	}
+	if err := supply.VerifyInline(); err != nil {
+		return model.InstalledAddon{}, f.refuse("addon", err.Error())
+	}
+	return f.storeAddon(actorID, pkg, global)
+}
+
+func (f *Factory) storeAddon(actorID string, pkg model.AddonPackage, global bool) (model.InstalledAddon, error) {
 	validated, err := addons.Validate(pkg)
 	if err != nil {
 		return model.InstalledAddon{}, f.refuse("addon", err.Error())
@@ -66,7 +75,13 @@ func (f *Factory) InstallAddonDir(actorID, dir string, global bool) (model.Insta
 	if err != nil {
 		return model.InstalledAddon{}, err
 	}
-	return f.InstallAddon(actorID, pkg, global)
+	if err := supply.VerifyDir(dir, pkg.Checksum); err != nil {
+		return model.InstalledAddon{}, f.refuse("addon", err.Error())
+	}
+	if err := f.requireAddonAuthority(actorID, ""); err != nil {
+		return model.InstalledAddon{}, err
+	}
+	return f.storeAddon(actorID, pkg, global)
 }
 
 func (f *Factory) ListAddons() ([]model.InstalledAddon, error) {
@@ -328,10 +343,13 @@ func (f *Factory) invokeHTTPTool(tool model.AddonTool, args map[string]any) (any
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	ctx, span := obs.Start(ctx, "addon.http")
+	defer span.End()
 	req, err := http.NewRequestWithContext(ctx, method, tool.URL, body)
 	if err != nil {
 		return nil, err
 	}
+	obs.InjectRequest(req)
 	if method != http.MethodGet {
 		req.Header.Set("Content-Type", "application/json")
 	}

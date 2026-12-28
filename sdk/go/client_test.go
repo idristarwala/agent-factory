@@ -1,0 +1,47 @@
+package agentfactory
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestClientReadsPublicContracts(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "schema_version": "12"})
+	})
+	mux.HandleFunc("/api/v1/openapi.json", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"openapi": "3.1.0"})
+	})
+	mux.HandleFunc("/api/v1/status", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(401)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"provider": "offline"})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	client := New(srv.URL, "tok")
+	health, err := client.Health()
+	if err != nil || health["ok"] != true {
+		t.Fatalf("health %#v %v", health, err)
+	}
+	ready, err := client.Ready()
+	if err != nil || ready["schema_version"] != "12" {
+		t.Fatalf("ready %#v %v", ready, err)
+	}
+	spec, err := client.OpenAPI()
+	if err != nil || spec["openapi"] != "3.1.0" {
+		t.Fatalf("openapi %#v %v", spec, err)
+	}
+	status, err := client.Status()
+	if err != nil || status["provider"] != "offline" {
+		t.Fatalf("status %#v %v", status, err)
+	}
+}

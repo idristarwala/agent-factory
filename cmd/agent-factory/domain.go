@@ -5,16 +5,20 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/domains"
+	"github.com/idristarwala/agent-factory/internal/domaintest"
 )
 
 func runDomain(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || isHelp(args[0]) {
 		fmt.Fprint(stdout, `usage: agent-factory domain resolve <dir> [--json]
+       agent-factory domain test <dir> [--json] [--min-exact-match N] [--min-check-pass N] [--require-eval]
 
   resolve    print the effective merged manifest, SKILL.md, checks, tools, and extends provenance
+  test       validate manifest, SKILL.md, schema, offline_rules, and eval-cases.jsonl
 `)
 		if len(args) == 0 {
 			return 2
@@ -24,6 +28,8 @@ func runDomain(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "resolve":
 		return runDomainResolve(args[1:], stdout, stderr)
+	case "test":
+		return runDomainTest(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown domain command %s\n", args[0])
 		return 2
@@ -108,6 +114,65 @@ func runDomainResolve(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprint(stdout, resolved.Skill)
 	if !strings.HasSuffix(resolved.Skill, "\n") {
 		fmt.Fprintln(stdout)
+	}
+	return 0
+}
+
+func runDomainTest(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("domain test", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	asJSON := fs.Bool("json", false, "print the report as JSON")
+	minExact := fs.Float64("min-exact-match", 0, "minimum exact-match rate")
+	minCheck := fs.Float64("min-check-pass", 0, "minimum check pass rate")
+	requireEval := fs.Bool("require-eval", false, "fail when eval-cases.jsonl is missing")
+	var dir string
+	var flagArgs []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if strings.HasPrefix(arg, "-") {
+			flagArgs = append(flagArgs, arg)
+			if !strings.Contains(arg, "=") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				flagArgs = append(flagArgs, args[i+1])
+				i++
+			}
+			continue
+		}
+		if dir == "" {
+			dir = arg
+			continue
+		}
+		fmt.Fprintln(stderr, "usage: agent-factory domain test <dir>")
+		return 2
+	}
+	if err := fs.Parse(flagArgs); err != nil {
+		return 2
+	}
+	if dir == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory domain test <dir>")
+		return 2
+	}
+	report, err := domaintest.Run(dir, domaintest.Options{
+		MinExactMatch: *minExact, MinCheckPass: *minCheck, RequireEval: *requireEval,
+	})
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(report)
+	} else {
+		fmt.Fprintf(stdout, "domain: %s\n", report.DomainID)
+		fmt.Fprintf(stdout, "ok: %s\n", strconv.FormatBool(report.OK && err == nil))
+		fmt.Fprintf(stdout, "checks: %s\n", strings.Join(report.Checks, ", "))
+		if report.EvalCases > 0 {
+			fmt.Fprintf(stdout, "exact_match_rate: %.3f\n", report.ExactMatchRate)
+			fmt.Fprintf(stdout, "check_pass_rate: %.3f\n", report.CheckPassRate)
+		}
+		for _, failure := range report.Failures {
+			fmt.Fprintln(stdout, failure)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
 	return 0
 }

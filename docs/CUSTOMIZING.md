@@ -15,7 +15,7 @@ Copy a folder under `examples/`, edit `domain.yaml`, `schema.json`, `policies.ya
 ./agent-factory load-domain path/to/my-domain
 ```
 
-Or `POST /api/domains/load` with `{"path":"path/to/my-domain"}`. A child pack may set `extends: ../base-domain`. Inspect the merge with `agent-factory domain resolve path/to/my-domain`. Full field notes are in [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md).
+Or `POST /api/domains/load` with `{"path":"path/to/my-domain"}`. A child pack may set `extends: ../base-domain`. Inspect the merge with `agent-factory domain resolve path/to/my-domain`. Gate the pack with `agent-factory domain test path/to/my-domain`. Full field notes are in [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md).
 
 Do not add field names to `internal/engine`. Offline behavior belongs in `offline_rules`. Live behavior belongs in `SKILL.md` plus active lessons.
 

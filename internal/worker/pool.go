@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 type Pool struct {
@@ -81,6 +82,14 @@ func (p *Pool) loop(ctx context.Context, n int) {
 			continue
 		}
 		jobCtx, cancelJob := context.WithCancel(ctx)
+		jobCtx = obs.WithWork(jobCtx, item.ID, item.CaseID)
+		if c, getErr := p.Factory.CaseTraceContext(item.CaseID); getErr == nil {
+			jobCtx = c
+			jobCtx = obs.WithWork(jobCtx, item.ID, item.CaseID)
+		}
+		jobCtx, span := obs.Start(jobCtx, "work.advance")
+		p.Factory.NoteClaim(item.CaseID, item.ID)
+		p.Factory.BindWorkContext(item.CaseID, jobCtx)
 		stopHB := make(chan struct{})
 		var hb sync.WaitGroup
 		hb.Add(1)
@@ -109,6 +118,8 @@ func (p *Pool) loop(ctx context.Context, n int) {
 		_, err = p.Factory.AdvanceCaseFenced(item.CaseID, item.ID, item.FencingToken)
 		close(stopHB)
 		hb.Wait()
+		span.End()
+		p.Factory.UnbindWorkContext(item.CaseID)
 		cancelJob()
 		if err != nil {
 			slog.Error("advance case failed", "case_id", item.CaseID, "work_id", item.ID, "err", err)

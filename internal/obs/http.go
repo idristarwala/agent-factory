@@ -1,0 +1,53 @@
+package obs
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type statusWriter struct {
+	http.ResponseWriter
+	code int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.code = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Middleware assigns request IDs, extracts W3C traceparent, starts a server
+// span, and records HTTP request counts.
+func Middleware(next http.Handler) http.Handler {
+	ensureLog()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqID := strings.TrimSpace(r.Header.Get("X-Request-Id"))
+		if reqID == "" {
+			reqID = NewID()
+		}
+		ctx := WithRequestID(r.Context(), reqID)
+		ctx = Extract(ctx, r.Header)
+		ctx, span := Start(ctx, r.Method+" "+r.URL.Path)
+		span.Kind = 2
+		span.Set("http.method", r.Method)
+		span.Set("http.route", r.URL.Path)
+		defer span.End()
+		w.Header().Set("X-Request-Id", reqID)
+		if span.TraceID != "" {
+			w.Header().Set(traceparentHeader, FormatTraceparent(span.TraceID, span.SpanID))
+		}
+		sw := &statusWriter{ResponseWriter: w, code: 200}
+		start := time.Now()
+		next.ServeHTTP(sw, r.WithContext(ctx))
+		span.Set("http.status_code", strconv.Itoa(sw.code))
+		global.Inc("agent_factory_http_requests_total", r.Method, strconv.Itoa(sw.code))
+		Logger(ctx).Debug("http request", "method", r.Method, "path", r.URL.Path, "status", sw.code, "duration_ms", time.Since(start).Milliseconds())
+	})
+}

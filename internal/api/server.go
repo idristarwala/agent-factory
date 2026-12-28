@@ -20,6 +20,8 @@ import (
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
+	"github.com/idristarwala/agent-factory/internal/openapi"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
@@ -51,6 +53,9 @@ func New(f *engine.Factory, ui fs.FS) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
+	mux.HandleFunc("GET /readyz", s.ready)
+	mux.HandleFunc("GET /metrics", s.prometheus)
+	mux.HandleFunc("GET /api/openapi.json", s.openapiSpec)
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("POST /api/auth/logout", s.logout)
 	mux.HandleFunc("GET /api/auth/me", s.me)
@@ -151,7 +156,7 @@ func (s *Server) Handler() http.Handler {
 	if s.UI != nil {
 		mux.Handle("/", spa(s.UI))
 	}
-	return limit(rewriteV1(s.protect(s.rateLimit(mux))))
+	return obs.Middleware(limit(rewriteV1(s.protect(s.rateLimit(mux)))))
 }
 
 func rewriteV1(next http.Handler) http.Handler {
@@ -195,7 +200,7 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-AgentFactory-Signature, X-AgentFactory-Timestamp, X-Hub-Signature-256, Producer-Id, Producer-Epoch, Producer-Seq, Stream-Closed")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-AgentFactory-Signature, X-AgentFactory-Timestamp, X-Hub-Signature-256, X-Request-Id, Traceparent, Producer-Id, Producer-Epoch, Producer-Seq, Stream-Closed")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, HEAD, OPTIONS")
 			w.Header().Set("Access-Control-Expose-Headers", "Stream-Next-Offset, Stream-Up-To-Date, Stream-Closed, Stream-Cursor, Producer-Epoch, Producer-Seq, Producer-Expected-Seq, Producer-Received-Seq")
 		}
@@ -274,7 +279,7 @@ func sessionID(r *http.Request) string {
 }
 
 func publicPath(path string) bool {
-	return path == "/healthz" || path == "/api/auth/login" || path == "/api/auth/oidc/login" || path == "/api/auth/oidc/callback" || webhookPath(path)
+	return path == "/healthz" || path == "/readyz" || path == "/metrics" || path == "/api/openapi.json" || path == "/api/auth/login" || path == "/api/auth/oidc/login" || path == "/api/auth/oidc/callback" || webhookPath(path)
 }
 
 func isStateChanging(method string) bool {
@@ -297,6 +302,27 @@ func originAllowedExplicitly(origin string, allowed []string) bool {
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
+	report := s.Factory.Ready(r.Context())
+	code := 200
+	if !report.OK {
+		code = http.StatusServiceUnavailable
+	}
+	writeJSON(w, code, report)
+}
+
+func (s *Server) prometheus(w http.ResponseWriter, _ *http.Request) {
+	s.Factory.RefreshRuntimeMetrics()
+	w.Header().Set("Content-Type", "application/openmetrics-text; version=1.0.0; charset=utf-8")
+	_ = obs.Default().WritePrometheus(w)
+}
+
+func (s *Server) openapiSpec(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, _ = w.Write(openapi.Spec)
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -564,7 +590,7 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 	c, err := s.Factory.AdmitCase(engine.AdmitOptions{
 		DomainID: in.DomainID, ItemID: in.ItemID, Related: in.Related, Kind: in.Kind,
 		Evidence: in.Evidence, Observations: in.Observations, AutoAdvance: in.AutoAdvance,
-		Input: in.Input, Metadata: in.Metadata, Images: in.Images,
+		Input: in.Input, Metadata: engine.StampTrace(r.Context(), in.Metadata), Images: in.Images,
 	})
 	writeResult(w, c, err)
 }
