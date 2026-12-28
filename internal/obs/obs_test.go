@@ -66,7 +66,6 @@ func TestPrometheusExposition(t *testing.T) {
 		"agent_factory_work_queue_depth",
 		"agent_factory_check_retry_total",
 		"agent_factory_provider_429_total",
-		"# EOF",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %s in\n%s", want, text)

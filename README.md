@@ -53,7 +53,7 @@ Load a domain and open the UI:
 ./agent-factory serve --addr 127.0.0.1:8765
 ```
 
-Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. The operator workbench is URL-routed (`/domains/:id/proposals/:propId`, `/cases/:caseId`, `/lessons/:lessonId`), tails Durable Streams with persisted offsets, and supports keyboard triage. The review screen shows proposed answers, evidence, checks, and lesson impact in plain language. `GET /healthz` returns `{"ok":true}`. `GET /readyz` checks database connectivity, schema version 13, and MCP health. `GET /metrics` is the OpenMetrics scrape. Data routes require that credential.
+Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. The operator workbench is URL-routed (`/domains/:id/proposals/:propId`, `/cases/:caseId`, `/lessons/:lessonId`), tails Durable Streams with persisted offsets, and supports keyboard triage. The review screen shows proposed answers, evidence, checks, and lesson impact in plain language. `GET /healthz` returns `{"ok":true}`. `GET /readyz` checks database connectivity, schema version 13, and MCP health. `GET /metrics` is the Prometheus scrape and requires operator auth once credentials exist. Data routes require that credential.
 
 Connect an approved-change target before Execute:
 
@@ -70,7 +70,7 @@ These are the guards the current binary actually enforces.
 | Boundary | What the code does |
 | --- | --- |
 | Bind address | `serve` and `quickstart --serve` default to `127.0.0.1:8765`. Any other bind, including `0.0.0.0`, requires an explicit `--addr`. |
-| Auth | Callers send `Authorization: Bearer <token>` or the `agent_factory_session` cookie from `POST /api/auth/login`. Tokens and session cookies are stored as SHA-256 hashes. Named tokens may be scoped, expiring, and revocable. Sessions last 12 hours. Unauthenticated `/api` data routes return `401`. Public paths are `/healthz`, `/readyz`, `/metrics`, `/api/openapi.json`, `/api/auth/login`, `/api/auth/oidc/login`, `/api/auth/oidc/callback`, and webhook ingest. A claimed `actor_id` is ignored. Optional OIDC uses `AGENT_FACTORY_OIDC_ISSUER`, `AGENT_FACTORY_OIDC_CLIENT_ID`, `AGENT_FACTORY_OIDC_CLIENT_SECRET`, `AGENT_FACTORY_OIDC_REDIRECT_URL`, and `AGENT_FACTORY_OIDC_AUTHORITY_MAP`. |
+| Auth | Callers send `Authorization: Bearer <token>` or the `agent_factory_session` cookie from `POST /api/auth/login`. Tokens and session cookies are stored as SHA-256 hashes. Named tokens may be scoped, expiring, and revocable. Sessions last 12 hours. Unauthenticated `/api` data routes return `401`. Public paths are `/healthz`, `/readyz`, `/api/openapi.json`, `/api/auth/login`, `/api/auth/oidc/login`, `/api/auth/oidc/callback`, and webhook ingest. `/metrics` requires operator auth when credentials exist. A claimed `actor_id` is ignored. Optional OIDC uses `AGENT_FACTORY_OIDC_ISSUER`, `AGENT_FACTORY_OIDC_CLIENT_ID`, `AGENT_FACTORY_OIDC_CLIENT_SECRET`, `AGENT_FACTORY_OIDC_REDIRECT_URL`, and `AGENT_FACTORY_OIDC_AUTHORITY_MAP`. |
 | Session cookie | `HttpOnly`, `SameSite=Strict`, `Path=/`. `Secure` is set when the request is TLS or a trusted proxy sends `X-Forwarded-Proto: https`. Loopback and `AGENT_FACTORY_TRUSTED_PROXIES` are trusted. |
 | CSRF / Origin | State-changing `/api` requests with a disallowed `Origin`, or with `Sec-Fetch-Site: cross-site` unless that Origin is listed in `AGENT_FACTORY_ALLOWED_ORIGINS`, return `403`. An empty `Origin` is allowed so non-browser clients can call the API. Webhook ingest skips session auth and this Origin check; it relies on HMAC. |
 | Roles | Ranked person authorities are `owner` and `policy` (rank 3), `expert` (2), and `clerk` (1). Domain maps grant actions such as `decide`, `act`, and `policy`. Loading or defining a domain over HTTP needs `owner` once an owner exists. Force-activating a lesson needs `owner` or `policy` plus a non-empty `override_reason`. Authorizing an outside action needs domain `act` or `decide`, or a standing `act` permission. `/api/execute` consumes that stored single-use authorization and does not re-check the caller’s role. Undo needs `act` or `decide`. Add-on install, review, pin, and remove need `owner` or `policy`; a domain-scoped pin also accepts the domain `policy` action. Mode, decision memory, triggers, evaluate, and specialist baseline/promote/disable need `owner` or `policy`. Overriding a failed specialist baseline gate needs `owner`. |
@@ -135,7 +135,7 @@ Production: `DATABASE_URL=postgres://...`
 | Work claim | `LIMIT 1` under the SQLite write lock | `FOR UPDATE SKIP LOCKED LIMIT 1` |
 | Lease | Default 30s (`AGENT_FACTORY_LEASE_SECONDS`). Heartbeat every lease/3, default 10s (`AGENT_FACTORY_HEARTBEAT`). Expired leases return to `ready`. | Same lease and heartbeat settings |
 | Schema | Idempotent `CREATE TABLE/INDEX IF NOT EXISTS`, stamps `schema_version` `13`, records migrations 4–13, promotes `domain_id`/`state`/`case_id`/`created_at` onto indexed `records` columns, normalizes stored timestamps to fixed-width UTC | Same statements with dialect SQL (`BIGSERIAL`, native `JSONB` bodies, `TIMESTAMPTZ` hot `created_at`) |
-| Lifecycle | Optional `AGENT_FACTORY_TENANT_ID` stamps and filters `tenant_id`. `agent-factory db backup` runs SQLite `VACUUM INTO`. `agent-factory db retain` archives expired events, completed work, sessions, and idempotency keys to gzip JSONL or S3. | `db backup` uses `pg_dump` when available, otherwise a JSONL dump. Same retention and tenant settings. |
+| Lifecycle | Optional `AGENT_FACTORY_TENANT_ID` stamps and strictly filters `tenant_id`. `agent-factory db backup` runs SQLite `VACUUM INTO`. `agent-factory db retain` archives expired events, stream messages, completed work, work records, step checkpoints, sessions, and idempotency keys to gzip JSONL or S3. | `db backup` requires `pg_dump` and passes `PGPASSWORD` through the environment. Same retention and tenant settings. |
 | Shutdown | `SIGINT`/`SIGTERM` stop HTTP, the scheduler, and the worker pool, then close the factory | Same |
 
 Workers renew the lease while a job runs. Recovery never resends an outside action whose outcome is unknown.
@@ -185,7 +185,7 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | --- | --- | --- | --- |
 | GET | `/healthz` | canonical | Liveness |
 | GET | `/readyz` | canonical | Deep readiness: database, schema version 13, MCP health |
-| GET | `/metrics` | canonical | OpenMetrics/Prometheus scrape |
+| GET | `/metrics` | canonical | Prometheus scrape (`text/plain; version=0.0.4`); operator auth when credentials exist |
 | GET | `/api/v1/openapi.json` | canonical | Embedded OpenAPI 3.1 document |
 | POST | `/api/auth/login` | canonical | Exchange an API token for an `HttpOnly` `SameSite=Strict` session cookie |
 | GET | `/api/auth/me` | canonical | Authenticated principal and role |
@@ -297,7 +297,7 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | --- | --- | --- | --- |
 | GET | `/api/status` | canonical | Case counts, provider name, and token usage totals. Requires authentication |
 | GET | `/api/metrics` | alias | Same payload as `GET /api/status` |
-| GET | `/metrics` | canonical | Prometheus/OpenMetrics process metrics |
+| GET | `/metrics` | canonical | Prometheus process metrics |
 | GET | `/api/shadow` `/api/shadow/summary` | canonical | Practice-mode shadow records and comparison summary |
 | POST | `/api/shadow/outcomes` | canonical | Record real outcomes for shadow comparison |
 | GET | `/api/specialists` | canonical | Specialist-team status |

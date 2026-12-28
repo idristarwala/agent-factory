@@ -9,6 +9,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -134,8 +135,36 @@ func formatFloat(f float64) (string, error) {
 	if f == math.Trunc(f) && math.Abs(f) <= 1<<53 {
 		return strconv.FormatInt(int64(f), 10), nil
 	}
-	s := strconv.FormatFloat(f, 'g', -1, 64)
-	return s, nil
+	abs := math.Abs(f)
+	if abs >= 1e21 || abs < 1e-6 {
+		s := strconv.FormatFloat(f, 'e', -1, 64)
+		return normalizeExponent(s), nil
+	}
+	return strconv.FormatFloat(f, 'f', -1, 64), nil
+}
+
+func normalizeExponent(s string) string {
+	sign := ""
+	if strings.HasPrefix(s, "-") {
+		sign = "-"
+		s = s[1:]
+	}
+	mant, exp, ok := strings.Cut(s, "e")
+	if !ok {
+		return sign + s
+	}
+	expSign := "+"
+	if strings.HasPrefix(exp, "-") {
+		expSign = "-"
+		exp = exp[1:]
+	} else if strings.HasPrefix(exp, "+") {
+		exp = exp[1:]
+	}
+	exp = strings.TrimLeft(exp, "0")
+	if exp == "" {
+		exp = "0"
+	}
+	return sign + mant + "e" + expSign + exp
 }
 
 func writeString(buf *bytes.Buffer, s string) {

@@ -17,6 +17,31 @@ func (w *statusWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
+func routeTemplate(path string) string {
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		if part == "" {
+			continue
+		}
+		if looksLikeID(part) {
+			parts[i] = "{id}"
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+func looksLikeID(part string) bool {
+	if len(part) >= 8 && strings.Contains(part, "-") {
+		return true
+	}
+	for _, r := range part {
+		if r >= '0' && r <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *statusWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
@@ -34,10 +59,10 @@ func Middleware(next http.Handler) http.Handler {
 		}
 		ctx := WithRequestID(r.Context(), reqID)
 		ctx = Extract(ctx, r.Header)
-		ctx, span := Start(ctx, r.Method+" "+r.URL.Path)
+		ctx, span := Start(ctx, r.Method+" "+routeTemplate(r.URL.Path))
 		span.Kind = 2
 		span.Set("http.method", r.Method)
-		span.Set("http.route", r.URL.Path)
+		span.Set("http.route", routeTemplate(r.URL.Path))
 		defer span.End()
 		w.Header().Set("X-Request-Id", reqID)
 		if span.TraceID != "" {
@@ -46,6 +71,10 @@ func Middleware(next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w, code: 200}
 		start := time.Now()
 		next.ServeHTTP(sw, r.WithContext(ctx))
+		if r.Pattern != "" {
+			span.Name = r.Pattern
+			span.Set("http.route", r.Pattern)
+		}
 		span.Set("http.status_code", strconv.Itoa(sw.code))
 		global.Inc("agent_factory_http_requests_total", r.Method, strconv.Itoa(sw.code))
 		Logger(ctx).Debug("http request", "method", r.Method, "path", r.URL.Path, "status", sw.code, "duration_ms", time.Since(start).Milliseconds())

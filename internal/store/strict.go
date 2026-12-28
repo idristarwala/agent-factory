@@ -34,8 +34,8 @@ func (s *Store) GetGovernance(key string) (string, error) {
 }
 
 func (s *Store) EnsureBudget(tx *sql.Tx, domainID string, limit float64) error {
-	_, err := tx.Exec(s.q(`INSERT INTO budget(domain_id, spent_limit, reserved, committed) VALUES (?, ?, 0, 0)
-		ON CONFLICT(domain_id) DO UPDATE SET spent_limit = excluded.spent_limit`), domainID, limit)
+	_, err := tx.Exec(s.q(`INSERT INTO budget(domain_id, spent_limit, reserved, committed, tenant_id) VALUES (?, ?, 0, 0, ?)
+		ON CONFLICT(domain_id) DO UPDATE SET spent_limit = excluded.spent_limit`), domainID, limit, emptyToNil(currentTenantID()))
 	return err
 }
 
@@ -54,10 +54,15 @@ func (s *Store) ReserveBudget(domainID string, amount float64, limit float64) (s
 		}
 		var spentLimit, reserved, committed float64
 		lock := `SELECT spent_limit, reserved, committed FROM budget WHERE domain_id = ?`
+		args := []any{domainID}
+		if tenant := currentTenantID(); tenant != "" {
+			lock = `SELECT spent_limit, reserved, committed FROM budget WHERE domain_id = ? AND tenant_id = ?`
+			args = append(args, tenant)
+		}
 		if s.dialect == Postgres {
 			lock += ` FOR UPDATE`
 		}
-		if err := tx.QueryRow(s.q(lock), domainID).Scan(&spentLimit, &reserved, &committed); err != nil {
+		if err := tx.QueryRow(s.q(lock), args...).Scan(&spentLimit, &reserved, &committed); err != nil {
 			return err
 		}
 		if reserved+committed+amount > spentLimit+1e-12 {
@@ -67,7 +72,7 @@ func (s *Store) ReserveBudget(domainID string, amount float64, limit float64) (s
 		if _, err := tx.Exec(s.q(`UPDATE budget SET reserved = reserved + ? WHERE domain_id = ?`), amount, domainID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(s.q(`INSERT INTO reservations(id, domain_id, amount, status) VALUES (?, ?, ?, ?)`), id, domainID, amount, "reserved")
+		_, err := tx.Exec(s.q(`INSERT INTO reservations(id, domain_id, amount, status, tenant_id) VALUES (?, ?, ?, ?, ?)`), id, domainID, amount, "reserved", emptyToNil(currentTenantID()))
 		return err
 	})
 	if err != nil {
@@ -83,12 +88,27 @@ func (s *Store) SettleBudget(reservationID string, actual *float64) error {
 	return s.Tx(func(tx *sql.Tx) error {
 		var domainID, status string
 		var amount float64
-		err := tx.QueryRow(s.q(`SELECT domain_id, amount, status FROM reservations WHERE id = ?`), reservationID).Scan(&domainID, &amount, &status)
-		if err == sql.ErrNoRows || status != "reserved" {
-			return nil
+		lock := `SELECT domain_id, amount, status FROM reservations WHERE id = ?`
+		if s.dialect == Postgres {
+			lock += ` FOR UPDATE`
+		}
+		err := tx.QueryRow(s.q(lock), reservationID).Scan(&domainID, &amount, &status)
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("reservation %s is not reserved", reservationID)
 		}
 		if err != nil {
 			return err
+		}
+		res, err := tx.Exec(s.q(`UPDATE reservations SET status = ? WHERE id = ? AND status = 'reserved'`), "settled", reservationID)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("reservation %s is not reserved", reservationID)
 		}
 		spent := amount
 		if actual != nil {
@@ -97,10 +117,7 @@ func (s *Store) SettleBudget(reservationID string, actual *float64) error {
 				spent = 0
 			}
 		}
-		if _, err := tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ?, committed = committed + ? WHERE domain_id = ?`), amount, spent, domainID); err != nil {
-			return err
-		}
-		_, err = tx.Exec(s.q(`UPDATE reservations SET status = ? WHERE id = ?`), "settled", reservationID)
+		_, err = tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ?, committed = committed + ? WHERE domain_id = ?`), amount, spent, domainID)
 		return err
 	})
 }
@@ -109,17 +126,29 @@ func (s *Store) ReleaseBudget(reservationID string) error {
 	return s.Tx(func(tx *sql.Tx) error {
 		var domainID, status string
 		var amount float64
-		err := tx.QueryRow(s.q(`SELECT domain_id, amount, status FROM reservations WHERE id = ?`), reservationID).Scan(&domainID, &amount, &status)
-		if err == sql.ErrNoRows || status != "reserved" {
-			return nil
+		lock := `SELECT domain_id, amount, status FROM reservations WHERE id = ?`
+		if s.dialect == Postgres {
+			lock += ` FOR UPDATE`
+		}
+		err := tx.QueryRow(s.q(lock), reservationID).Scan(&domainID, &amount, &status)
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("reservation %s is not reserved", reservationID)
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ? WHERE domain_id = ?`), amount, domainID); err != nil {
+		res, err := tx.Exec(s.q(`UPDATE reservations SET status = ? WHERE id = ? AND status = 'reserved'`), "released", reservationID)
+		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(s.q(`UPDATE reservations SET status = ? WHERE id = ?`), "released", reservationID)
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("reservation %s is not reserved", reservationID)
+		}
+		_, err = tx.Exec(s.q(`UPDATE budget SET reserved = reserved - ? WHERE domain_id = ?`), amount, domainID)
 		return err
 	})
 }
@@ -178,7 +207,7 @@ func (s *Store) RecordDecision(tx *sql.Tx, proposalID, decisionID string) error 
 }
 
 func (s *Store) UseAuthorization(tx *sql.Tx, authID, contentHash, now string) (model.Authorization, error) {
-	raw, err := s.GetTx(tx, "authorization", authID)
+	raw, err := s.GetTxForUpdate(tx, "authorization", authID)
 	if err != nil {
 		return model.Authorization{}, err
 	}
@@ -406,9 +435,9 @@ func (s *Store) RenewLease(workID, token, leaseUntil string) (bool, error) {
 }
 
 func (s *Store) RecordUsage(id, domainID, role string, prompt, completion, reasoning, total int, cost float64, createdAt string) error {
-	_, err := s.db.Exec(s.q(`INSERT INTO model_usage(id, domain_id, role, prompt_tokens, completion_tokens, reasoning_tokens, total_tokens, cost, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO NOTHING`), id, domainID, role, prompt, completion, reasoning, total, cost, createdAt)
+	_, err := s.db.Exec(s.q(`INSERT INTO model_usage(id, domain_id, role, prompt_tokens, completion_tokens, reasoning_tokens, total_tokens, cost, created_at, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO NOTHING`), id, domainID, role, prompt, completion, reasoning, total, cost, createdAt, emptyToNil(currentTenantID()))
 	return err
 }
 
@@ -418,6 +447,14 @@ func (s *Store) UsageTotals(domainID string) (map[string]float64, error) {
 	if domainID != "" {
 		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
+	}
+	if tenant := currentTenantID(); tenant != "" {
+		if len(args) == 0 {
+			query += ` WHERE tenant_id = ?`
+		} else {
+			query += ` AND tenant_id = ?`
+		}
+		args = append(args, tenant)
 	}
 	var prompt, completion, reasoning, total, calls float64
 	var cost float64
@@ -432,7 +469,7 @@ func (s *Store) UsageTotals(domainID string) (map[string]float64, error) {
 }
 
 func (s *Store) ConsumeStanding(tx *sql.Tx, permID string, amount float64, now string) (model.StandingPermission, error) {
-	raw, err := s.GetTx(tx, "permission", permID)
+	raw, err := s.GetTxForUpdate(tx, "permission", permID)
 	if err != nil {
 		return model.StandingPermission{}, err
 	}

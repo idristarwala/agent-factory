@@ -55,6 +55,10 @@ func signS3(req *http.Request, body []byte, region string) error {
 	payloadHash := sha256HexStore(body)
 	req.Header.Set("X-Amz-Date", amzDate)
 	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
+	token := strings.TrimSpace(os.Getenv("AWS_SESSION_TOKEN"))
+	if token != "" {
+		req.Header.Set("X-Amz-Security-Token", token)
+	}
 	parsed, _ := url.Parse(req.URL.String())
 	canonicalURI := parsed.EscapedPath()
 	if canonicalURI == "" {
@@ -62,6 +66,10 @@ func signS3(req *http.Request, body []byte, region string) error {
 	}
 	canonicalHeaders := "host:" + req.URL.Host + "\n" + "x-amz-content-sha256:" + payloadHash + "\n" + "x-amz-date:" + amzDate + "\n"
 	signedHeaders := "host;x-amz-content-sha256;x-amz-date"
+	if token != "" {
+		canonicalHeaders += "x-amz-security-token:" + token + "\n"
+		signedHeaders += ";x-amz-security-token"
+	}
 	canonical := strings.Join([]string{req.Method, canonicalURI, "", canonicalHeaders, signedHeaders, payloadHash}, "\n")
 	scope := dateStamp + "/" + region + "/s3/aws4_request"
 	stringToSign := strings.Join([]string{"AWS4-HMAC-SHA256", amzDate, scope, sha256HexStore([]byte(canonical))}, "\n")

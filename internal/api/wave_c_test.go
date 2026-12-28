@@ -25,7 +25,17 @@ func TestReadyMetricsAndOpenAPI(t *testing.T) {
 	if report["ok"] != true || report["schema_version"] != "13" || report["database"] != "ok" {
 		t.Fatalf("ready %#v", report)
 	}
-	metrics, err := http.Get(srv.URL + "/metrics")
+	unauth, err := http.Get(srv.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = unauth.Body.Close()
+	if unauth.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated metrics -> %d", unauth.StatusCode)
+	}
+	reqMetrics, _ := http.NewRequest(http.MethodGet, srv.URL+"/metrics", nil)
+	reqMetrics.Header.Set("Authorization", "Bearer "+token)
+	metrics, err := http.DefaultClient.Do(reqMetrics)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,6 +43,9 @@ func TestReadyMetricsAndOpenAPI(t *testing.T) {
 	raw, _ := io.ReadAll(metrics.Body)
 	if metrics.StatusCode != 200 || !strings.Contains(string(raw), "agent_factory_work_queue_depth") {
 		t.Fatalf("metrics %d %s", metrics.StatusCode, raw)
+	}
+	if ct := metrics.Header.Get("Content-Type"); !strings.Contains(ct, "text/plain") || !strings.Contains(ct, "version=0.0.4") {
+		t.Fatalf("metrics content-type %s", ct)
 	}
 	spec, err := http.Get(srv.URL + "/api/v1/openapi.json")
 	if err != nil {

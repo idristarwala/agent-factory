@@ -324,5 +324,8 @@ func otlpPayload(service string, spans []*Span) map[string]any {
 	}
 }
 
+// Flush exports queued spans immediately.
+func Flush() { flushExport() }
+
 // FlushForTest exports queued spans immediately.
-func FlushForTest() { flushExport() }
+func FlushForTest() { Flush() }

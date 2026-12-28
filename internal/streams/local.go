@@ -129,16 +129,37 @@ func (l *Local) Wait(ctx context.Context, id, offset string, timeout time.Durati
 		}
 		ch, cancel := l.Subscribe(id)
 		timer := time.NewTimer(remain)
+		var poll *time.Ticker
+		var pollC <-chan time.Time
+		if l.Store != nil && l.Store.Dialect() == store.Postgres {
+			poll = time.NewTicker(150 * time.Millisecond)
+			pollC = poll.C
+		}
 		select {
 		case <-ctx.Done():
 			cancel()
 			timer.Stop()
+			if poll != nil {
+				poll.Stop()
+			}
 			return ReadResult{}, ctx.Err()
 		case <-ch:
 			cancel()
 			timer.Stop()
+			if poll != nil {
+				poll.Stop()
+			}
+		case <-pollC:
+			cancel()
+			timer.Stop()
+			if poll != nil {
+				poll.Stop()
+			}
 		case <-timer.C:
 			cancel()
+			if poll != nil {
+				poll.Stop()
+			}
 			got.UpToDate = true
 			return got, nil
 		}
@@ -168,7 +189,11 @@ func (l *Local) Subscribe(id string) (<-chan struct{}, func()) {
 				out = append(out, item)
 			}
 		}
-		l.subs[id] = out
+		if len(out) == 0 {
+			delete(l.subs, id)
+		} else {
+			l.subs[id] = out
+		}
 	}
 	return ch, cancel
 }

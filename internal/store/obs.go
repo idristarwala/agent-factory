@@ -64,6 +64,37 @@ func (s *Store) WorkQueueStats(now time.Time) (depth int, leaseAge time.Duration
 	return depth, leaseAge, rows.Err()
 }
 
+// CountActiveLessons returns active lesson counts keyed by domain, plus the total.
+func (s *Store) CountActiveLessons() (map[string]int, int, error) {
+	query := `SELECT COALESCE(domain_id, ''), COUNT(*) FROM records WHERE kind = 'lesson' AND state = ?`
+	args := []any{"active"}
+	if clause, extra := s.tenantClause(""); clause != "" {
+		query += clause
+		args = append(args, extra...)
+	}
+	query += ` GROUP BY domain_id`
+	rows, err := s.reader().Query(s.q(query), args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	total := 0
+	for rows.Next() {
+		var domainID string
+		var n int
+		if err := rows.Scan(&domainID, &n); err != nil {
+			return nil, 0, err
+		}
+		if domainID == "" {
+			domainID = "all"
+		}
+		counts[domainID] += n
+		total += n
+	}
+	return counts, total, rows.Err()
+}
+
 // UsageByDomainRole totals tokens grouped by domain and role.
 func (s *Store) UsageByDomainRole() ([]UsageRow, error) {
 	rows, err := s.reader().Query(`SELECT domain_id, role, COALESCE(SUM(total_tokens),0) FROM model_usage GROUP BY domain_id, role`)

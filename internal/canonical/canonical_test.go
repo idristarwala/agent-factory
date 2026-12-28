@@ -36,3 +36,27 @@ func TestJSONSortsNestedKeys(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+func TestJSONRFC8785FloatBoundaries(t *testing.T) {
+	cases := []struct {
+		in   float64
+		want string
+	}{
+		{0, "0"},
+		{1e-6, "0.000001"},
+		{1e-7, "1e-7"},
+		{1e20, "100000000000000000000"},
+		{1e21, "1e+21"},
+		{0.000001, "0.000001"},
+		{123.456, "123.456"},
+	}
+	for _, tc := range cases {
+		got, err := canonical.JSON(tc.in)
+		if err != nil {
+			t.Fatalf("%v: %v", tc.in, err)
+		}
+		if string(got) != tc.want {
+			t.Fatalf("%v: got %s want %s", tc.in, got, tc.want)
+		}
+	}
+}

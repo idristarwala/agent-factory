@@ -101,7 +101,7 @@ func TestPostgresMigratesTextBodyToJSONB(t *testing.T) {
 	}
 	defer st.Close()
 	var dataType string
-	if err := st.DB().QueryRow(`SELECT data_type FROM information_schema.columns WHERE table_name = 'records' AND column_name = 'body'`).Scan(&dataType); err != nil {
+	if err := st.DB().QueryRow(`SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'records' AND column_name = 'body'`).Scan(&dataType); err != nil {
 		t.Fatal(err)
 	}
 	if dataType != "jsonb" {
@@ -124,7 +124,7 @@ func TestPostgresMigratesTextBodyToJSONB(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err := st.DB().QueryRow(`SELECT data_type FROM information_schema.columns WHERE table_name = 'records' AND column_name = 'body'`).Scan(&dataType); err != nil {
+	if err := st.DB().QueryRow(`SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'records' AND column_name = 'body'`).Scan(&dataType); err != nil {
 		t.Fatal(err)
 	}
 	if dataType != "jsonb" {

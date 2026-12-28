@@ -230,6 +230,20 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if r.URL.Path == "/metrics" {
+			if s.metricsAuthRequired() {
+				person, sessionID, named, err := s.authenticateFull(r)
+				if err != nil {
+					writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthenticated"})
+					return
+				}
+				ctx := context.WithValue(r.Context(), principalKey, principal{Person: person, SessionID: sessionID, TokenID: named.ID, Token: named})
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
 			next.ServeHTTP(w, r)
 			return
@@ -279,7 +293,7 @@ func sessionID(r *http.Request) string {
 }
 
 func publicPath(path string) bool {
-	return path == "/healthz" || path == "/readyz" || path == "/metrics" || path == "/api/openapi.json" || path == "/api/auth/login" || path == "/api/auth/oidc/login" || path == "/api/auth/oidc/callback" || webhookPath(path)
+	return path == "/healthz" || path == "/readyz" || path == "/api/openapi.json" || path == "/api/auth/login" || path == "/api/auth/oidc/login" || path == "/api/auth/oidc/callback" || webhookPath(path)
 }
 
 func isStateChanging(method string) bool {
@@ -313,9 +327,17 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, code, report)
 }
 
+func (s *Server) metricsAuthRequired() bool {
+	if s == nil || s.Factory == nil || s.Factory.Store == nil {
+		return false
+	}
+	n, err := s.Factory.Store.CredentialCount()
+	return err == nil && n > 0
+}
+
 func (s *Server) prometheus(w http.ResponseWriter, _ *http.Request) {
 	s.Factory.RefreshRuntimeMetrics()
-	w.Header().Set("Content-Type", "application/openmetrics-text; version=1.0.0; charset=utf-8")
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_ = obs.Default().WritePrometheus(w)
 }
 

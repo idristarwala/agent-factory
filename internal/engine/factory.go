@@ -20,6 +20,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/redact"
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/internal/streams"
@@ -315,9 +316,13 @@ func (f *Factory) saveCase(c model.Case) error {
 }
 
 func (f *Factory) event(kind string, body map[string]any) {
-	_ = f.Store.AppendEvent(f.Clock.NowISO(), kind, body)
+	safe, _ := redact.Value(body).(map[string]any)
+	if safe == nil {
+		safe = map[string]any{}
+	}
+	_ = f.Store.AppendEvent(f.Clock.NowISO(), kind, safe)
 	if !streamsDisabled() {
-		f.publishEventStreams(kind, body)
+		f.publishEventStreams(kind, safe)
 	}
 }
 

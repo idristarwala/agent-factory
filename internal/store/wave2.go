@@ -16,9 +16,9 @@ func (s *Store) PutEvalRun(run model.EvalRun) error {
 		return err
 	}
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO eval_runs(id, domain_id, mode, cases_path, body, created_at) VALUES (?, ?, ?, ?, ?, ?)
+		_, err := s.db.Exec(s.q(`INSERT INTO eval_runs(id, domain_id, mode, cases_path, body, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET body = excluded.body`),
-			run.ID, run.DomainID, run.Mode, emptyToNil(run.CasesPath), string(raw), run.CreatedAt)
+			run.ID, run.DomainID, run.Mode, emptyToNil(run.CasesPath), string(raw), run.CreatedAt, emptyToNil(currentTenantID()))
 		return err
 	})
 }
@@ -29,6 +29,14 @@ func (s *Store) ListEvalRuns(domainID string) ([]model.EvalRun, error) {
 	if domainID != "" {
 		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
+	}
+	if tenant := currentTenantID(); tenant != "" {
+		if len(args) == 0 {
+			query += ` WHERE tenant_id = ?`
+		} else {
+			query += ` AND tenant_id = ?`
+		}
+		args = append(args, tenant)
 	}
 	query += ` ORDER BY created_at DESC, id DESC`
 	rows, err := s.reader().Query(s.q(query), args...)
@@ -76,7 +84,7 @@ func (s *Store) PutTrigger(tr model.InboundTrigger) error {
 	if tr.Enabled {
 		enabled = 1
 	}
-	sealed, err := secrets.Seal(tr.Secret)
+	sealed, err := secrets.SealAAD(tr.Secret, "inbound_triggers:"+tr.ID+":secret")
 	if err != nil {
 		return err
 	}
@@ -117,7 +125,7 @@ func (s *Store) GetTrigger(id string) (*model.InboundTrigger, error) {
 	}
 	tr.Enabled = enabled == 1
 	if secret.Valid {
-		opened, openErr := secrets.Open(secret.String)
+		opened, openErr := secrets.OpenAAD(secret.String, "inbound_triggers:"+id+":secret")
 		if openErr != nil {
 			return nil, openErr
 		}
@@ -142,6 +150,14 @@ func (s *Store) ListTriggers(domainID string) ([]model.InboundTrigger, error) {
 	if domainID != "" {
 		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
+	}
+	if tenant := currentTenantID(); tenant != "" {
+		if len(args) == 0 {
+			query += ` WHERE tenant_id = ?`
+		} else {
+			query += ` AND tenant_id = ?`
+		}
+		args = append(args, tenant)
 	}
 	query += ` ORDER BY created_at, id`
 	rows, err := s.reader().Query(s.q(query), args...)

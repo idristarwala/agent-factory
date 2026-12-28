@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,6 +90,19 @@ func (s *Store) Retain(policy RetentionPolicy, now time.Time) ([]ArchiveResult, 
 			return out, err
 		}
 		out = append(out, got)
+		streamCutoff := clock.Format(now.Add(-policy.EventsTTL))
+		streams, err := s.archiveQuery("stream_messages", `SELECT stream_id, seq, offset_token, body, created_at FROM stream_messages WHERE created_at < ?`, streamCutoff, policy, func(rows *sql.Rows) (map[string]any, error) {
+			var streamID, offset, body, created string
+			var seq int64
+			if err := rows.Scan(&streamID, &seq, &offset, &body, &created); err != nil {
+				return nil, err
+			}
+			return map[string]any{"stream_id": streamID, "seq": seq, "offset_token": offset, "body": body, "created_at": created}, nil
+		}, `DELETE FROM stream_messages WHERE created_at < ?`, streamCutoff)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, streams)
 	}
 	if policy.WorkTTL > 0 {
 		cutoff := clock.Format(now.Add(-policy.WorkTTL))
@@ -104,6 +118,29 @@ func (s *Store) Retain(policy RetentionPolicy, now time.Time) ([]ArchiveResult, 
 			return out, err
 		}
 		out = append(out, got)
+		workRecs, err := s.archiveQuery("work_records", `SELECT kind, id, body FROM records WHERE kind IN ('work', 'work_result') AND created_at IS NOT NULL AND created_at < ?`, cutoff, policy, func(rows *sql.Rows) (map[string]any, error) {
+			var kind, id, body string
+			if err := rows.Scan(&kind, &id, &body); err != nil {
+				return nil, err
+			}
+			return map[string]any{"kind": kind, "id": id, "body": json.RawMessage(body)}, nil
+		}, `DELETE FROM records WHERE kind IN ('work', 'work_result') AND created_at IS NOT NULL AND created_at < ?`, cutoff)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, workRecs)
+		checkpoints, err := s.archiveQuery("step_checkpoints", `SELECT id, case_id, run_id, turn_index, step, kind, status, payload, created_at FROM step_checkpoints WHERE created_at < ?`, cutoff, policy, func(rows *sql.Rows) (map[string]any, error) {
+			var id, caseID, runID, kind, status, payload, created string
+			var turn, step int
+			if err := rows.Scan(&id, &caseID, &runID, &turn, &step, &kind, &status, &payload, &created); err != nil {
+				return nil, err
+			}
+			return map[string]any{"id": id, "case_id": caseID, "run_id": runID, "turn_index": turn, "step": step, "kind": kind, "status": status, "payload": json.RawMessage(payload), "created_at": created}, nil
+		}, `DELETE FROM step_checkpoints WHERE created_at < ?`, cutoff)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, checkpoints)
 	}
 	if policy.SessionsTTL > 0 {
 		cutoff := clock.Format(now.Add(-policy.SessionsTTL))
@@ -201,7 +238,7 @@ func (s *Store) archiveQuery(kind, query, cutoff string, policy RetentionPolicy,
 }
 
 func writeArchive(policy RetentionPolicy, kind string, payload []byte) (string, error) {
-	name := kind + "-" + time.Now().UTC().Format("20060102T150405Z") + ".jsonl.gz"
+	name := kind + "-" + time.Now().UTC().Format("20060102T150405Z") + "-" + ids.New("arc") + ".jsonl.gz"
 	if policy.S3Bucket != "" {
 		key := strings.Trim(policy.S3Prefix, "/")
 		if key != "" {
@@ -227,7 +264,7 @@ func writeArchive(policy RetentionPolicy, kind string, payload []byte) (string, 
 	return path, nil
 }
 
-// Backup writes an online copy. SQLite uses VACUUM INTO. Postgres uses pg_dump when available, otherwise a JSONL dump.
+// Backup writes an online copy. SQLite uses VACUUM INTO. Postgres requires pg_dump.
 func (s *Store) Backup(dest string) error {
 	if strings.TrimSpace(dest) == "" {
 		return fmt.Errorf("backup destination is required")
@@ -241,67 +278,42 @@ func (s *Store) Backup(dest string) error {
 		_, err := s.db.Exec(`VACUUM INTO ` + quoted)
 		return err
 	}
-	if path, err := exec.LookPath("pg_dump"); err == nil {
-		cmd := exec.Command(path, "--no-owner", "--format=custom", "--file", dest)
-		cmd.Env = append(os.Environ(), "PGDATABASE="+postgresDatabaseName(s))
-		if dsn := strings.TrimSpace(os.Getenv("DATABASE_URL")); dsn != "" {
-			cmd = exec.Command(path, "--no-owner", "--format=custom", "--file", dest, dsn)
-		}
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("pg_dump: %v %s", err, strings.TrimSpace(string(out)))
-		}
-		return nil
+	path, err := exec.LookPath("pg_dump")
+	if err != nil {
+		return fmt.Errorf("pg_dump is required for postgres backup")
 	}
-	return s.dumpJSONL(dest)
+	args := []string{"--no-owner", "--format=custom", "--file", dest}
+	env := append(os.Environ(), "PGDATABASE="+postgresDatabaseName(s))
+	if dsn := strings.TrimSpace(os.Getenv("DATABASE_URL")); dsn != "" {
+		sanitized, password := stripDSNPassword(dsn)
+		args = append(args, sanitized)
+		if password != "" {
+			env = append(env, "PGPASSWORD="+password)
+		}
+	}
+	cmd := exec.Command(path, args...)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("pg_dump: %v %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func stripDSNPassword(dsn string) (string, string) {
+	parsed, err := url.Parse(dsn)
+	if err != nil || parsed.User == nil {
+		return dsn, ""
+	}
+	password, _ := parsed.User.Password()
+	parsed.User = url.User(parsed.User.Username())
+	return parsed.String(), password
 }
 
 func postgresDatabaseName(s *Store) string {
 	var name string
 	_ = s.db.QueryRow(`SELECT current_database()`).Scan(&name)
 	return name
-}
-
-func (s *Store) dumpJSONL(dest string) error {
-	f, err := os.Create(dest)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	tables := []string{"records", "events", "work_queue", "sessions", "idempotency", "meta"}
-	for _, table := range tables {
-		rows, err := s.db.Query(`SELECT * FROM ` + table)
-		if err != nil {
-			return err
-		}
-		cols, err := rows.Columns()
-		if err != nil {
-			_ = rows.Close()
-			return err
-		}
-		for rows.Next() {
-			vals := make([]any, len(cols))
-			ptrs := make([]any, len(cols))
-			for i := range vals {
-				ptrs[i] = &vals[i]
-			}
-			if err := rows.Scan(ptrs...); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			item := map[string]any{"table": table}
-			for i, col := range cols {
-				item[col] = vals[i]
-			}
-			raw, _ := json.Marshal(item)
-			if _, err := f.Write(append(raw, '\n')); err != nil {
-				_ = rows.Close()
-				return err
-			}
-		}
-		_ = rows.Close()
-	}
-	return nil
 }
 
 // RotateSecrets re-encrypts stored webhook and session secrets under the current KEK.
@@ -323,7 +335,7 @@ func (s *Store) RotateSecrets() (int, error) {
 	}
 	_ = rows.Close()
 	for _, item := range items {
-		rotated, err := secrets.Rotate(item.secret)
+		rotated, err := secrets.RotateAAD(item.secret, "inbound_triggers:"+item.id+":secret")
 		if err != nil {
 			return n, err
 		}
@@ -343,6 +355,29 @@ func (s *Store) RotateSecrets() (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+// SaveEncryptionKey stores a wrapped process DEK.
+func (s *Store) SaveEncryptionKey(id, wrappedDEK, kekID, createdAt string) error {
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO encryption_keys(id, wrapped_dek, kek_id, created_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET wrapped_dek = excluded.wrapped_dek, kek_id = excluded.kek_id, created_at = excluded.created_at, retired_at = NULL`),
+			id, wrappedDEK, kekID, createdAt)
+		return err
+	})
+}
+
+// ActiveEncryptionKey returns the current wrapped process DEK.
+func (s *Store) ActiveEncryptionKey() (id, wrappedDEK, kekID string, err error) {
+	err = s.retryBusy(func() error {
+		id, wrappedDEK, kekID = "", "", ""
+		scanErr := s.reader().QueryRow(`SELECT id, wrapped_dek, kek_id FROM encryption_keys WHERE retired_at IS NULL ORDER BY created_at DESC LIMIT 1`).Scan(&id, &wrappedDEK, &kekID)
+		if scanErr == sql.ErrNoRows {
+			return nil
+		}
+		return scanErr
+	})
+	return id, wrappedDEK, kekID, err
 }
 
 func putS3(policy RetentionPolicy, key string, payload []byte) error {

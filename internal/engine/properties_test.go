@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +15,14 @@ import (
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/target"
 )
+
+func propertyDSN(t *testing.T, name string) string {
+	t.Helper()
+	if dsn := strings.TrimSpace(os.Getenv("DATABASE_URL")); dsn != "" {
+		return dsn
+	}
+	return filepath.Join(t.TempDir(), name)
+}
 
 func readyAction(t *testing.T, f *engine.Factory, fake *target.Fake) (model.Action, model.Preview) {
 	t.Helper()
@@ -69,7 +78,7 @@ func TestP02FieldChangesAfterApproval(t *testing.T) {
 }
 
 func TestP03SameApprovalTwice(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "p3.db")
+	db := propertyDSN(t, "p3.db")
 	setup, err := engine.Open(db, offline(), clock.NewFrozen())
 	if err != nil {
 		t.Fatal(err)
@@ -407,7 +416,7 @@ func TestP18VagueFeedback(t *testing.T) {
 }
 
 func TestP19BudgetConcurrency(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "p19.db")
+	db := propertyDSN(t, "p19.db")
 	setup, _ := engine.Open(db, offline(), clock.NewFrozen())
 	_ = setup.RegisterPerson(owner())
 	d, _, err := setup.Define(engine.DefineInput{
@@ -461,7 +470,7 @@ func TestP20ActivationDuringRun(t *testing.T) {
 }
 
 func TestP21TwoDeciders(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "p21.db")
+	db := propertyDSN(t, "p21.db")
 	setup, _ := engine.Open(db, offline(), clock.NewFrozen())
 	_ = setup.RegisterPerson(owner())
 	d := define(t, setup)

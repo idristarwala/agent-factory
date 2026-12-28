@@ -24,6 +24,12 @@ func (s *Store) AppendBoardMessage(msg model.CaseBoardMessage) (model.CaseBoardM
 }
 
 func (s *Store) AppendBoardMessageTx(tx *sql.Tx, msg model.CaseBoardMessage) (model.CaseBoardMessage, error) {
+	if s.dialect == Postgres {
+		var locked string
+		if err := tx.QueryRow(s.q(`SELECT id FROM records WHERE kind = ? AND id = ? FOR UPDATE`), "case", msg.CaseID).Scan(&locked); err != nil && err != sql.ErrNoRows {
+			return model.CaseBoardMessage{}, err
+		}
+	}
 	var next int
 	if err := tx.QueryRow(s.q(`SELECT COALESCE(MAX(seq), 0) + 1 FROM case_board_messages WHERE case_id = ?`), msg.CaseID).Scan(&next); err != nil {
 		return model.CaseBoardMessage{}, err

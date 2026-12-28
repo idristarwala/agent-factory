@@ -16,7 +16,19 @@ func currentTenantID() string {
 	return strings.TrimSpace(os.Getenv(tenantEnv))
 }
 
-func (s *Store) migrateV13() error {
+func (s *Store) migrationApplied(version int) (bool, error) {
+	var n int
+	err := s.db.QueryRow(s.q(`SELECT COUNT(*) FROM schema_migrations WHERE version = ?`), version).Scan(&n)
+	if err != nil {
+		if isMissingTable(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func (s *Store) migrateV13(backfill bool) error {
 	createdDecl := "TEXT"
 	if s.dialect == Postgres {
 		createdDecl = "TIMESTAMPTZ"
@@ -33,6 +45,21 @@ func (s *Store) migrateV13() error {
 		{"sessions", "tenant_id", "TEXT"},
 		{"idempotency", "created_at", createdDecl},
 		{"idempotency", "tenant_id", "TEXT"},
+		{"model_usage", "tenant_id", "TEXT"},
+		{"budget", "tenant_id", "TEXT"},
+		{"reservations", "tenant_id", "TEXT"},
+		{"decision_pins", "tenant_id", "TEXT"},
+		{"proposal_sets", "tenant_id", "TEXT"},
+		{"bulk_previews", "tenant_id", "TEXT"},
+		{"eval_runs", "tenant_id", "TEXT"},
+		{"inbound_triggers", "tenant_id", "TEXT"},
+		{"trigger_runs", "tenant_id", "TEXT"},
+		{"memories", "tenant_id", "TEXT"},
+		{"anti_precedents", "tenant_id", "TEXT"},
+		{"memory_embeddings", "tenant_id", "TEXT"},
+		{"memory_recalls", "tenant_id", "TEXT"},
+		{"durable_streams", "tenant_id", "TEXT"},
+		{"stream_messages", "tenant_id", "TEXT"},
 	}
 	for _, item := range adds {
 		if err := s.addColumn(item.table, item.column, item.decl); err != nil {
@@ -44,8 +71,10 @@ func (s *Store) migrateV13() error {
 			return err
 		}
 	}
-	if err := s.backfillRecordHotColumns(); err != nil {
-		return err
+	if backfill {
+		if err := s.backfillRecordHotColumns(); err != nil {
+			return err
+		}
 	}
 	indexes := []string{
 		`CREATE INDEX IF NOT EXISTS idx_records_hot_domain ON records (kind, domain_id)`,
@@ -86,7 +115,7 @@ func (s *Store) addColumn(table, column, decl string) error {
 func (s *Store) hasColumn(table, column string) (bool, error) {
 	if s.dialect == Postgres {
 		var n int
-		err := s.db.QueryRow(`SELECT COUNT(*) FROM information_schema.columns WHERE table_name = $1 AND column_name = $2`, table, column).Scan(&n)
+		err := s.db.QueryRow(`SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2`, table, column).Scan(&n)
 		return n > 0, err
 	}
 	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
@@ -111,7 +140,7 @@ func (s *Store) hasColumn(table, column string) (bool, error) {
 
 func (s *Store) ensureJSONBBody() error {
 	var dataType string
-	err := s.db.QueryRow(`SELECT data_type FROM information_schema.columns WHERE table_name = 'records' AND column_name = 'body'`).Scan(&dataType)
+	err := s.db.QueryRow(`SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'records' AND column_name = 'body'`).Scan(&dataType)
 	if err != nil {
 		return err
 	}
@@ -136,7 +165,7 @@ func (s *Store) resetSQLCache() {
 }
 
 func (s *Store) backfillRecordHotColumns() error {
-	rows, err := s.db.Query(`SELECT kind, id, body FROM records`)
+	rows, err := s.db.Query(`SELECT kind, id, body FROM records WHERE created_at IS NULL`)
 	if err != nil {
 		return err
 	}
@@ -246,5 +275,5 @@ func (s *Store) tenantClause(alias string) (string, []any) {
 	if alias != "" {
 		col = alias + ".tenant_id"
 	}
-	return ` AND (` + col + ` = ? OR ` + col + ` IS NULL OR ` + col + ` = '')`, []any{tenant}
+	return ` AND ` + col + ` = ?`, []any{tenant}
 }

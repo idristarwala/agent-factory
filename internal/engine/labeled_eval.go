@@ -11,6 +11,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
 // LabeledCase is one past case with a known ground-truth answer.
@@ -92,7 +93,7 @@ func (f *Factory) EvaluateLabeledCases(domainID, actorID, casesPath, mode string
 	if mode == "" {
 		mode = "offline"
 	}
-	scratch, cleanup, err := f.scratchEvalFactory(d)
+	scratch, cleanup, err := f.scratchEvalFactory(d, mode)
 	if err != nil {
 		return model.EvalRun{}, err
 	}
@@ -108,7 +109,7 @@ func (f *Factory) EvaluateLabeledCases(domainID, actorID, casesPath, mode string
 	return run, nil
 }
 
-func (f *Factory) scratchEvalFactory(d model.Domain) (*Factory, func(), error) {
+func (f *Factory) scratchEvalFactory(d model.Domain, mode string) (*Factory, func(), error) {
 	dir, err := os.MkdirTemp("", "af-eval-*")
 	if err != nil {
 		return nil, nil, err
@@ -116,7 +117,11 @@ func (f *Factory) scratchEvalFactory(d model.Domain) (*Factory, func(), error) {
 	cleanup := func() {
 		_ = os.RemoveAll(dir)
 	}
-	scratch, err := Open(filepath.Join(dir, "eval.db"), f.Provider, f.Clock)
+	provider := f.Provider
+	if mode != "live" {
+		provider = providers.NewOffline()
+	}
+	scratch, err := Open(filepath.Join(dir, "eval.db"), provider, f.Clock)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
@@ -163,8 +168,40 @@ func (f *Factory) scratchEvalFactory(d model.Domain) (*Factory, func(), error) {
 	if loaded, ok := f.Domains[d.ID]; ok {
 		scratch.Domains[d.ID] = loaded
 	}
+	if src, ok := f.Sources[d.ID]; ok {
+		scratch.Sources[d.ID] = src
+	}
+	if src, ok := f.CustomSources[d.ID]; ok {
+		scratch.CustomSources[d.ID] = src
+	}
+	if decl, ok := f.Declaratives[d.ID]; ok {
+		scratch.Declaratives[d.ID] = decl
+	}
 	f.mu.RUnlock()
+	if addons, err := f.Store.ListAddons(); err == nil {
+		for _, addon := range addons {
+			_ = scratch.Store.PutAddon(addon)
+		}
+	}
+	if pins, err := f.Store.ListAddonPins(d.ID); err == nil {
+		for _, pin := range pins {
+			_ = scratch.Store.PutAddonPin(pin)
+		}
+	}
+	if pins, err := f.Store.ListPins(d.ID, false); err == nil {
+		for _, pin := range pins {
+			_ = scratch.Store.PutPin(pin)
+		}
+	}
+	if memories, err := f.Store.ListMemories(d.ID, "", true, true); err == nil {
+		for _, rec := range memories {
+			_ = scratch.Store.PutMemory(rec)
+		}
+	}
 	scratch.Roles = f.Roles
+	if mode != "live" {
+		scratch.Roles = providers.BindRoles(scratch.Provider)
+	}
 	return scratch, cleanup, nil
 }
 
