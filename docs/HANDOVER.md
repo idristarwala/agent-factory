@@ -26,6 +26,8 @@ Serve the API and UI:
 
 ```bash
 ./agent-factory serve --addr 127.0.0.1:8765
+./agent-factory serve --addr 127.0.0.1:8765 --no-workers
+./agent-factory answer-question <id> --choice 0
 ```
 
 PostgreSQL:
@@ -41,7 +43,9 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - Three starter domains load through the same loader.
 - `load-domain` and `POST /api/domains/load` register a declarative folder.
 - `POST /api/observe` accepts inline evidence with `present`, `absent`, `unknown`, and `failed`.
-- Lesson confirm, classify, prepare-activation, assess, preview-activation, activate, pause, and withdraw are on the HTTP API.
+- `POST /api/cases` and `POST /api/admit` accept inline evidence and `auto_advance: false`.
+- Lesson confirm, classify, prepare-activation, assess, preview-activation, activate, pause, and withdraw are on the HTTP API. Activate returns 409 for a failed or inconclusive assessment unless `force: true`.
+- `POST /api/questions/{id}/answer` and `agent-factory answer-question` resolve `asked` feedback.
 - Worker, steward, and judge roles can use distinct models and fall back to the global provider.
 - Release binaries inject version and commit with `-ldflags`. See [RELEASING.md](RELEASING.md).
 

@@ -334,7 +334,7 @@ func gate(dbDir string, start int, kind, statement string) (string, error) {
 		Authorities: map[string][]string{"clerk": {"decide", "act"}, "owner": {"decide", "act", "policy"}},
 		People:      []model.Person{owner}, AllowedAnswers: []string{"complete", "incomplete", "cannot_answer"},
 		AllowedActions: []string{"mark_complete"}, CaseDefinition: "parcel", Risk: "low", SpendingLimit: 50, HMax: 0.08,
-		ExpertTimeLimit: 20, CannotAnswerScore: 0, PersonMustDecideScore: 1, RandomReviewRate: 0.01,
+		ExpertTimeLimit: 20, CannotAnswerScore: 0, PersonMustDecideScore: 1, RandomReviewRate: engine.Float64Ptr(0.01),
 	})
 	if err != nil {
 		return "", err

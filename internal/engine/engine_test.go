@@ -47,7 +47,7 @@ func define(t *testing.T, f *engine.Factory) model.Domain {
 		ExpertTimeLimit: 20, CannotAnswerScore: 0, PersonMustDecideScore: 1,
 		Sources:          []map[string]any{{"name": "weight"}, {"name": "destination"}},
 		Checks:           []map[string]any{{"name": "format"}, {"name": "allowed"}, {"name": "citations"}},
-		RandomReviewRate: -1,
+		RandomReviewRate: engine.Float64Ptr(-1),
 	})
 	if err != nil {
 		t.Fatal(err)

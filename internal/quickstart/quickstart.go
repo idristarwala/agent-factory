@@ -38,7 +38,7 @@ func Run(dbPath, examplesDir string) (map[string]any, error) {
 		Risk: loaded.Risk, SpendingLimit: loaded.SpendingLimit, HMax: loaded.HMax, ExpertTimeLimit: loaded.ExpertTimeLimit,
 		CannotAnswerScore: loaded.CannotAnswerScore, PersonMustDecideScore: loaded.PersonMustDecideScore,
 		PackID: loaded.ID, PackVersion: loaded.Version, Sources: loaded.Sources, Checks: loaded.Checks, Words: loaded.Words,
-		RandomReviewRate: 0, Skill: loaded.Skill, OfflineRules: loaded.OfflineRules, DomainVersion: loaded.Hash,
+		RandomReviewRate: loaded.RandomReviewRate, Skill: loaded.Skill, OfflineRules: loaded.OfflineRules, DomainVersion: loaded.Hash,
 	})
 	if err != nil {
 		return nil, err
@@ -84,11 +84,13 @@ func Run(dbPath, examplesDir string) (map[string]any, error) {
 	if _, err := f.PrepareActivation(lesson.ID, owner.ID, model.LessonJudgment); err != nil {
 		return nil, err
 	}
-	if _, err := f.AssessLesson(lesson.ID, map[string][]float64{
-		"other-1": {0, 0, 0, 0, 0}, "other-2": {0, 0, 0, 0, 0}, "other-3": {1, 1, 1, 1, 1},
-	}, map[string][]float64{
-		"other-1": {1, 1, 1, 1, 1}, "other-2": {1, 1, 1, 1, 1}, "other-3": {1, 1, 1, 1, 1},
-	}, nil, nil); err != nil {
+	baseline, candidate := map[string][]float64{}, map[string][]float64{}
+	for i := 1; i <= 8; i++ {
+		id := "other-" + string(rune('0'+i))
+		baseline[id] = []float64{0, 0, 0, 0, 0}
+		candidate[id] = []float64{1, 1, 1, 1, 1}
+	}
+	if _, err := f.AssessLesson(lesson.ID, baseline, candidate, nil, nil); err != nil {
 		return nil, err
 	}
 	if _, err := f.PreviewActivation(lesson.ID, map[string]any{}, map[string][]any{}, map[string][]float64{"other-1": {0, 0, 0, 0, 0}}, map[string][]float64{"other-1": {1, 1, 1, 1, 1}}, map[string][]float64{"other-1": {0, 0, 0, 0, 0}}, map[string][]float64{"other-1": {0, 0, 0, 0, 0}}); err != nil {

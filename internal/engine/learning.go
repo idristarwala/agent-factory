@@ -3,7 +3,9 @@ package engine
 import (
 	stdctx "context"
 	"fmt"
+	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -51,7 +53,13 @@ func (f *Factory) RecordFeedback(speaker, words string, lookingAt map[string]any
 		}
 		return f.answerFeedback(fb, model.FeedbackHeld, "the speaker lacks authority; the correction was passed to someone who has it")
 	}
-	return f.Interpret(fb.ID, map[string]any{"case_id": caseID, "correction": correction})
+	context := map[string]any{"case_id": caseID, "correction": correction}
+	if lookingAt != nil {
+		if domainID, ok := lookingAt["domain_id"]; ok && fmt.Sprint(domainID) != "" {
+			context["domain_id"] = domainID
+		}
+	}
+	return f.Interpret(fb.ID, context)
 }
 
 func (f *Factory) answerFeedback(fb model.Feedback, outcome model.FeedbackOutcome, reason string) (model.Feedback, error) {
@@ -71,16 +79,27 @@ func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Fe
 	if context == nil {
 		context = map[string]any{}
 	}
-	readings := f.interpretReadings(fb, context)
+	readings := storedReadings(context)
+	if len(readings) == 0 {
+		readings = f.interpretReadings(fb, context)
+	}
 	if len(readings) > 1 && context["choice"] == nil {
 		q := learning.QuestionFor(readings, fmt.Sprint(context["disagreeing_case"]))
-		_ = f.Store.Put("question", fb.ID, map[string]any{"feedback_id": fb.ID, "question": q})
-		return f.answerFeedback(fb, model.FeedbackAsked, q)
+		qid := ids.New("qst")
+		_ = f.Store.Put("question", qid, map[string]any{
+			"id": qid, "feedback_id": fb.ID, "question": q, "status": "open",
+			"readings": readingsToMaps(readings), "context": context,
+		})
+		fb.OutcomeReason = q
+		held, err := f.answerFeedback(fb, model.FeedbackAsked, q)
+		if err != nil {
+			return held, err
+		}
+		held.LookingAt = mergeLookingAt(held.LookingAt, map[string]any{"question_id": qid})
+		_ = f.save("feedback", held.ID, held)
+		return held, nil
 	}
-	idx := 0
-	if v, ok := context["choice"].(float64); ok {
-		idx = int(v)
-	}
+	idx := choiceIndex(context["choice"])
 	if idx >= len(readings) {
 		idx = 0
 	}
@@ -113,7 +132,13 @@ func (f *Factory) interpretReadings(fb model.Feedback, context map[string]any) [
 			Purpose: "interpret", Instructions: fb.OriginalWords,
 			Snapshot: map[string]any{"feedback": fb.OriginalWords, "context": context},
 		})
-		f.event("model_call", map[string]any{"role": "steward", "provider": steward.Name(), "model": providers.ModelOf(steward)})
+		body := map[string]any{"role": "steward", "provider": steward.Name(), "model": providers.ModelOf(steward)}
+		if usage := usageFields(resp.Usage); usage != nil {
+			for k, v := range usage {
+				body[k] = v
+			}
+		}
+		f.event("model_call", body)
 		if err == nil && resp.Parsed != nil {
 			if readings := learning.ReadingsFromModel(resp.Parsed, fb.OriginalWords, context); len(readings) > 0 {
 				return readings
@@ -225,12 +250,19 @@ func (f *Factory) PrepareActivation(lessonID, actorID string, kind model.LessonK
 }
 
 func (f *Factory) AssessLesson(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
+	return f.AssessLessonHeldOut(lessonID, baseline, candidate, identicalA, identicalB, len(baseline) == 0)
+}
+
+func (f *Factory) AssessLessonHeldOut(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, heldOut bool) (map[string]any, error) {
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return nil, err
 	}
 	if lesson.State != model.LessonUnderAssessment {
 		return nil, f.refuse("Assess", "only an understood lesson under assessment can be assessed")
+	}
+	if heldOut && len(baseline) == 0 {
+		baseline, candidate = f.heldOutScores(lesson)
 	}
 	origin := lesson.OriginCaseID
 	if origin != "" && onlyOrigin(baseline, origin) {
@@ -279,17 +311,78 @@ func (f *Factory) AssessLesson(lessonID string, baseline, candidate, identicalA,
 			Purpose: "assess", Instructions: lesson.Statement,
 			Snapshot: map[string]any{"lesson_id": lesson.ID, "baseline_cases": len(filteredBase)},
 		})
-		f.event("model_call", map[string]any{"role": "judge", "provider": judge.Name(), "model": providers.ModelOf(judge)})
+		body := map[string]any{"role": "judge", "provider": judge.Name(), "model": providers.ModelOf(judge)}
+		if usage := usageFields(resp.Usage); usage != nil {
+			for k, v := range usage {
+				body[k] = v
+			}
+		}
+		f.event("model_call", body)
 		result["judge_provider"] = judge.Name()
 		result["judge_model"] = providers.ModelOf(judge)
 		if err == nil && resp.Parsed != nil {
 			result["judge_notes"] = resp.Parsed
 		}
 	}
+	if heldOut {
+		result["held_out"] = true
+		result["held_out_cases"] = len(filteredBase)
+	}
 	lesson.Evidence = result
 	_ = f.save("lesson", lesson.ID, lesson)
 	f.event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"]})
 	return result, nil
+}
+
+func (f *Factory) heldOutScores(lesson model.Lesson) (map[string][]float64, map[string][]float64) {
+	baseline := map[string][]float64{}
+	candidate := map[string][]float64{}
+	cases, _ := f.Store.All("case")
+	for _, raw := range cases {
+		c, err := decode[model.Case](raw)
+		if err != nil || c.DomainID != lesson.DomainID || c.DecisionID == "" {
+			continue
+		}
+		if lesson.OriginCaseID != "" && c.ID == lesson.OriginCaseID {
+			continue
+		}
+		if c.ProposalID == "" {
+			continue
+		}
+		prop, err := f.getProposal(c.ProposalID)
+		if err != nil {
+			continue
+		}
+		decRaw, _ := f.Store.Get("decision", c.DecisionID)
+		if decRaw == nil {
+			continue
+		}
+		dec, err := decode[model.Decision](decRaw)
+		if err != nil || dec.Verdict != "accept" {
+			continue
+		}
+		score := 1.0
+		base := []float64{score, score, score, score, score}
+		candScore := score
+		facts := []model.Evidence{}
+		if c.SnapshotID != "" {
+			facts, _ = f.SnapshotFacts(c.SnapshotID)
+		}
+		if learningScope(lesson, facts, c.ID) == "applies" {
+			if effect, ok := lesson.Effect["answer"]; ok && effect != nil {
+				if fmt.Sprint(effect) == fmt.Sprint(prop.Answer) {
+					candScore = score
+				} else if score == 1 {
+					candScore = 0
+				} else {
+					candScore = 1
+				}
+			}
+		}
+		baseline[c.ID] = base
+		candidate[c.ID] = []float64{candScore, candScore, candScore, candScore, candScore}
+	}
+	return baseline, candidate
 }
 
 func (f *Factory) PreviewActivation(lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
@@ -318,6 +411,10 @@ func (f *Factory) PreviewActivation(lessonID string, settled map[string]any, can
 }
 
 func (f *Factory) ActivateLesson(lessonID, actorID string, consented []string) (model.Configuration, error) {
+	return f.ActivateLessonForce(lessonID, actorID, consented, false)
+}
+
+func (f *Factory) ActivateLessonForce(lessonID, actorID string, consented []string, force bool) (model.Configuration, error) {
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return model.Configuration{}, f.refuse("Activate", "unknown lesson")
@@ -365,6 +462,12 @@ func (f *Factory) ActivateLesson(lessonID, actorID string, consented []string) (
 	}
 	if assessed, _ := lesson.Evidence["configuration_id"].(string); assessed != "" && assessed != current.ID {
 		return model.Configuration{}, f.refuse("Activate", "evidence belongs to a configuration; reassess after the configuration changed")
+	}
+	if !force {
+		if reason := activationBlockReason(lesson); reason != "" {
+			f.event("refusal", map[string]any{"operation": "Activate", "reason": reason})
+			return model.Configuration{}, errs.NewConflict(reason)
+		}
 	}
 	for _, id := range changed {
 		if consent[id] {
@@ -564,4 +667,151 @@ func keys(m map[string][]float64) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func (f *Factory) AnswerQuestion(questionID, actorID string, choice int) (model.Feedback, error) {
+	raw, _ := f.Store.Get("question", questionID)
+	if raw == nil {
+		all, _ := f.Store.All("question")
+		for _, item := range all {
+			if fmt.Sprint(item["feedback_id"]) == questionID || fmt.Sprint(item["id"]) == questionID {
+				raw = item
+				break
+			}
+		}
+	}
+	if raw == nil {
+		return model.Feedback{}, f.refuse("AnswerQuestion", "unknown question")
+	}
+	if status, _ := raw["status"].(string); status == "answered" {
+		return model.Feedback{}, f.refuse("AnswerQuestion", "question is already answered")
+	}
+	feedbackID, _ := raw["feedback_id"].(string)
+	if feedbackID == "" {
+		feedbackID = questionID
+	}
+	context := asMap(raw["context"])
+	if context == nil {
+		context = map[string]any{}
+	}
+	context["choice"] = float64(choice)
+	context["readings"] = raw["readings"]
+	if actorID != "" {
+		if _, err := f.person(actorID); err != nil {
+			return model.Feedback{}, err
+		}
+	}
+	fb, err := f.Interpret(feedbackID, context)
+	if err != nil {
+		return fb, err
+	}
+	raw["status"] = "answered"
+	raw["choice"] = choice
+	raw["answered_by"] = actorID
+	id, _ := raw["id"].(string)
+	if id == "" {
+		id = questionID
+	}
+	_ = f.Store.Put("question", id, raw)
+	f.event("answer_question", map[string]any{"question_id": id, "feedback_id": feedbackID, "choice": choice})
+	return fb, nil
+}
+
+func storedReadings(context map[string]any) []learning.Reading {
+	if context == nil {
+		return nil
+	}
+	return readingsFromAny(context["readings"])
+}
+
+func readingsFromAny(v any) []learning.Reading {
+	switch t := v.(type) {
+	case []learning.Reading:
+		return t
+	case []any:
+		var out []learning.Reading
+		for _, item := range t {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			scope, _ := m["scope"].(map[string]any)
+			effect, _ := m["effect"].(map[string]any)
+			oneTime, _ := m["one_time"].(bool)
+			out = append(out, learning.Reading{
+				Statement: fmt.Sprint(m["statement"]), Scope: scope, Effect: effect, OneTime: oneTime,
+			})
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func readingsToMaps(readings []learning.Reading) []map[string]any {
+	out := make([]map[string]any, 0, len(readings))
+	for _, r := range readings {
+		out = append(out, map[string]any{
+			"statement": r.Statement, "scope": r.Scope, "effect": r.Effect, "one_time": r.OneTime,
+		})
+	}
+	return out
+}
+
+func mergeLookingAt(base map[string]any, extra map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
+}
+
+func choiceIndex(v any) int {
+	switch t := v.(type) {
+	case float64:
+		return int(t)
+	case int:
+		return t
+	case int64:
+		return int(t)
+	default:
+		return 0
+	}
+}
+
+func activationBlockReason(lesson model.Lesson) string {
+	if lesson.Evidence == nil {
+		return ""
+	}
+	verdict := strings.ToLower(fmt.Sprint(lesson.Evidence["verdict"]))
+	if verdict == "<nil>" {
+		verdict = ""
+	}
+	switch verdict {
+	case "inconclusive", "failed", "fail", "against":
+		return "lesson assessment is " + verdict + "; activation requires a passing assessment unless force is set"
+	}
+	judge := judgeVerdict(lesson.Evidence)
+	switch judge {
+	case "reject", "needs_revision", "undetermined":
+		return "judge verdict is " + judge + "; activation requires a passing judge verdict unless force is set"
+	}
+	return ""
+}
+
+func judgeVerdict(evidence map[string]any) string {
+	if v, ok := evidence["judge_verdict"].(string); ok && v != "" {
+		return strings.ToLower(v)
+	}
+	notes := asMap(evidence["judge_notes"])
+	if notes == nil {
+		return ""
+	}
+	if v, ok := notes["verdict"].(string); ok {
+		return strings.ToLower(v)
+	}
+	return ""
 }

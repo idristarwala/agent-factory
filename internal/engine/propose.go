@@ -54,10 +54,12 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		return model.Proposal{}, err
 	}
 	snapshotDoc := map[string]any{"facts": factDocs(facts)}
-	lessons := f.activeLessonStatements(cfg, c.ID)
+	applicable := f.applicableLessons(cfg, c.ID, facts)
+	lessons := f.activeLessonStatements(cfg, c.ID, facts)
 	req := providers.Request{
 		Instructions: redact.Text(cfg.Instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
-		Lessons: lessons, AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
+		Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
+		AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 	}
 	if redact.ContainsSecret(req.Snapshot, "") || redact.ContainsSecret(req.Instructions, "") {
 		_ = f.Store.ReleaseBudget(reservation)
@@ -149,7 +151,13 @@ func (f *Factory) complete(d model.Domain, req providers.Request, facts []model.
 		return providers.Response{Text: fmt.Sprint(parsed), Parsed: parsed}, nil
 	}
 	resp, err := worker.Complete(context.Background(), req)
-	f.event("model_call", map[string]any{"role": "worker", "provider": worker.Name(), "model": providers.ModelOf(worker)})
+	body := map[string]any{"role": "worker", "provider": worker.Name(), "model": providers.ModelOf(worker)}
+	if usage := usageFields(resp.Usage); usage != nil {
+		for k, v := range usage {
+			body[k] = v
+		}
+	}
+	f.event("model_call", body)
 	return resp, err
 }
 

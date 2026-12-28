@@ -26,6 +26,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/healthz", s.health)
 	mux.HandleFunc("/api/status", s.status)
 	mux.HandleFunc("/api/cases", s.cases)
+	mux.HandleFunc("/api/questions/", s.questions)
+	mux.HandleFunc("/api/metrics", s.metrics)
 	mux.HandleFunc("/api/proposals", s.proposals)
 	mux.HandleFunc("/api/lessons", s.lessons)
 	mux.HandleFunc("/api/actions", s.actions)
@@ -79,10 +81,24 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, 200, map[string]any{"counts": s.Factory.CaseCounts(""), "provider": s.Factory.Provider.Name()})
+	writeJSON(w, 200, map[string]any{
+		"counts": s.Factory.CaseCounts(""), "provider": s.Factory.Provider.Name(),
+		"token_usage": s.Factory.TokenUsage(),
+	})
 }
 
-func (s *Server) cases(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) metrics(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, 200, map[string]any{
+		"counts": s.Factory.CaseCounts(""), "provider": s.Factory.Provider.Name(),
+		"token_usage": s.Factory.TokenUsage(),
+	})
+}
+
+func (s *Server) cases(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		s.admit(w, r)
+		return
+	}
 	rows, _ := s.Factory.Store.All("case")
 	writeJSON(w, 200, rows)
 }
@@ -127,15 +143,22 @@ func (s *Server) define(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		DomainID string   `json:"domain_id"`
-		ItemID   string   `json:"item_id"`
-		Related  []string `json:"related"`
+		DomainID     string                  `json:"domain_id"`
+		ItemID       string                  `json:"item_id"`
+		Related      []string                `json:"related"`
+		Kind         string                  `json:"kind"`
+		Evidence     []engine.InlineEvidence `json:"evidence"`
+		Observations []engine.InlineEvidence `json:"observations"`
+		AutoAdvance  *bool                   `json:"auto_advance"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	c, err := s.Factory.Admit(in.DomainID, in.ItemID, in.Related, "")
+	c, err := s.Factory.AdmitCase(engine.AdmitOptions{
+		DomainID: in.DomainID, ItemID: in.ItemID, Related: in.Related, Kind: in.Kind,
+		Evidence: in.Evidence, Observations: in.Observations, AutoAdvance: in.AutoAdvance,
+	})
 	writeResult(w, c, err)
 }
 
@@ -324,12 +347,39 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 		LookingAt  map[string]any `json:"looking_at"`
 		CaseID     string         `json:"case_id"`
 		ProposalID string         `json:"proposal_id"`
+		DomainID   string         `json:"domain_id"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
+	if in.DomainID != "" {
+		if in.LookingAt == nil {
+			in.LookingAt = map[string]any{}
+		}
+		in.LookingAt["domain_id"] = in.DomainID
+	}
 	fb, err := s.Factory.RecordFeedback(in.Speaker, in.Words, in.LookingAt, in.CaseID, in.ProposalID, nil)
+	writeResult(w, fb, err)
+}
+
+func (s *Server) questions(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/questions/")
+	id := strings.TrimSuffix(path, "/answer")
+	id = strings.Trim(id, "/")
+	if r.Method != http.MethodPost || !strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/answer") {
+		writeErr(w, errs.Refuse("POST /api/questions/{id}/answer is required"))
+		return
+	}
+	var in struct {
+		ActorID string `json:"actor_id"`
+		Choice  int    `json:"choice"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	fb, err := s.Factory.AnswerQuestion(id, in.ActorID, in.Choice)
 	writeResult(w, fb, err)
 }
 
@@ -358,12 +408,13 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 		LessonID string   `json:"lesson_id"`
 		ActorID  string   `json:"actor_id"`
 		Consent  []string `json:"consented_case_ids"`
+		Force    bool     `json:"force"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	cfg, err := s.Factory.ActivateLesson(in.LessonID, in.ActorID, in.Consent)
+	cfg, err := s.Factory.ActivateLessonForce(in.LessonID, in.ActorID, in.Consent, in.Force)
 	writeResult(w, cfg, err)
 }
 
@@ -417,12 +468,14 @@ func (s *Server) assessLesson(w http.ResponseWriter, r *http.Request) {
 		Candidate  map[string][]float64 `json:"candidate"`
 		IdenticalA map[string][]float64 `json:"identical_a"`
 		IdenticalB map[string][]float64 `json:"identical_b"`
+		HeldOut    bool                 `json:"held_out"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	result, err := s.Factory.AssessLesson(in.LessonID, in.Baseline, in.Candidate, in.IdenticalA, in.IdenticalB)
+	heldOut := in.HeldOut || len(in.Baseline) == 0
+	result, err := s.Factory.AssessLessonHeldOut(in.LessonID, in.Baseline, in.Candidate, in.IdenticalA, in.IdenticalB, heldOut)
 	writeResult(w, result, err)
 }
 

@@ -16,7 +16,7 @@ func TestHelpFormsExitZero(t *testing.T) {
 			t.Fatalf("%s exit %d stderr=%s", arg, code, stderr.String())
 		}
 		text := stdout.String()
-		for _, cmd := range []string{"lessons", "load-domain", "quickstart", "serve", "status", "version", "explain", "evaluate"} {
+		for _, cmd := range []string{"lessons", "load-domain", "quickstart", "serve", "status", "version", "explain", "evaluate", "answer-question"} {
 			if !strings.Contains(text, cmd) {
 				t.Fatalf("%s usage missing %s:\n%s", arg, cmd, text)
 			}

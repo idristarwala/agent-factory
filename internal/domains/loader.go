@@ -31,7 +31,7 @@ type Domain struct {
 	Checks                    []map[string]any    `json:"checks" yaml:"checks"`
 	Examples                  []map[string]any    `json:"examples" yaml:"examples"`
 	Words                     map[string]string   `json:"words" yaml:"words"`
-	RandomReviewRate          float64             `json:"random_review_rate" yaml:"random_review_rate"`
+	RandomReviewRate          *float64            `json:"random_review_rate" yaml:"random_review_rate"`
 	HighRiskRequiresTwoPeople bool                `json:"high_risk_requires_two_people" yaml:"high_risk_requires_two_people"`
 	MaxAttempts               int                 `json:"max_attempts" yaml:"max_attempts"`
 	Skill                     string              `json:"skill"`

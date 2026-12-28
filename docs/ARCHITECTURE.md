@@ -86,7 +86,7 @@ flowchart TB
 
 SQLite opens with `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`, and `MaxOpenConns=1`. PostgreSQL uses a pool of 16 connections, serializable transactions, and up to eight retries on serialization failure. Job claiming on PostgreSQL appends `FOR UPDATE SKIP LOCKED`. SQLite claims under the store write lock.
 
-The HTTP server caps request bodies at 1 MiB. `serve` starts the worker pool, then listens. The SPA is served from the embedded filesystem; unknown paths fall back to `index.html`.
+The HTTP server caps request bodies at 1 MiB. `serve` starts the worker pool, then listens. `--no-workers` or `AGENT_FACTORY_WORKERS=0` skips the pool. Live LLM workers receive applicable lessons as scoped prompt guidance and keep their own answers. The SPA is served from the embedded filesystem; unknown paths fall back to `index.html`.
 
 ## Sixteen operations
 
@@ -95,7 +95,7 @@ The engine exposes these operations. HTTP names match the CLI/API surface where 
 | Operation | Engine method | HTTP |
 | --- | --- | --- |
 | Define / load domain | `Define`, `LoadDomain`, `LoadDomainDefinition` | `POST /api/define`, `POST /api/domains/load` |
-| Admit | `Admit` | `POST /api/admit` |
+| Admit | `Admit`, `AdmitCase` | `POST /api/admit`, `POST /api/cases` |
 | Observe | `Observe`, `ObserveRecords` | `POST /api/observe` |
 | Propose | `Propose` | `POST /api/propose` |
 | Check | `Check` | `POST /api/check` |
@@ -104,7 +104,7 @@ The engine exposes these operations. HTTP names match the CLI/API surface where 
 | Authorize | `Authorize` | `POST /api/authorize` |
 | Execute | `Execute` | `POST /api/execute` |
 | Settle | `Settle` | `POST /api/settle` |
-| Feedback / interpret | `RecordFeedback`, `Interpret` | `POST /api/feedback` |
+| Feedback / interpret | `RecordFeedback`, `Interpret`, `AnswerQuestion` | `POST /api/feedback`, `POST /api/questions/{id}/answer` |
 | Confirm understanding | `ConfirmUnderstanding` | `POST /api/lessons/confirm-understanding` |
 | Classify | `ClassifyLesson` | `POST /api/lessons/classify` |
 | Prepare activation | `PrepareActivation` | `POST /api/lessons/prepare-activation` |
@@ -115,7 +115,7 @@ The engine exposes these operations. HTTP names match the CLI/API surface where 
 | Diagnose gaps | `Diagnose` | engine only |
 | Recover | `Recover` | runs on `engine.Open` |
 
-Read routes: `GET /healthz`, `/api/status`, `/api/cases`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`.
+Read routes: `GET /healthz`, `/api/status`, `/api/metrics`, `/api/cases`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`. `POST /api/cases` admits a case and may attach inline evidence in the same transaction. `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` leaves advancement to the API.
 
 ## Evidence states
 
@@ -422,7 +422,7 @@ These stay atomic on SQLite and PostgreSQL:
 
 ### Lesson lifecycle
 
-The transition table in `internal/learning/learning.go` is the source of truth. `CaptureLesson` starts at `captured`. `ConfirmUnderstanding` moves `captured` to `understood`. `ClassifyLesson` moves `understood` to `under_assessment`. `ActivateLesson` requires `under_assessment` and sets `active`. `StartTrial` and `HoldLesson` leave `under_assessment`. `PauseLesson` moves `active` to `paused`. `WithdrawLesson` sets `closed` from the current lesson and writes a new configuration. There is no `draft` or `withdrawn` state.
+The transition table in `internal/learning/learning.go` is the source of truth. `CaptureLesson` starts at `captured`. `ConfirmUnderstanding` moves `captured` to `understood`. `ClassifyLesson` moves `understood` to `under_assessment`. `ActivateLesson` requires `under_assessment`, a passing assessment, and a passing judge verdict unless `force` is set, then sets `active`. `StartTrial` and `HoldLesson` leave `under_assessment`. `PauseLesson` moves `active` to `paused`. `WithdrawLesson` sets `closed` from the current lesson and writes a new configuration. There is no `draft` or `withdrawn` state.
 
 ```mermaid
 stateDiagram-v2
@@ -554,7 +554,7 @@ Global selection order when `AGENT_FACTORY_PROVIDER` is unset: `OPENAI_API_KEY`,
 
 A role override is created when any of `AGENT_FACTORY_<ROLE>_PROVIDER`, `_MODEL`, `_BASE_URL`, `_API_KEY`, `_MAX_TOKENS`, or `_REASONING_EFFORT` is set. Unset roles fall back to the global provider. `steward` also answers to `interpreter`. `judge` also answers to `assessor` and `arbiter`.
 
-HTTP defaults: timeout 90s (`AGENT_FACTORY_HTTP_TIMEOUT`), retries 3 (`AGENT_FACTORY_HTTP_RETRIES`), retry base 200ms (`AGENT_FACTORY_RETRY_BASE`) with jitter and an 8s cap. `Retry-After` is honored. Reasoning effort, when set, must be `low`, `medium`, `high`, `minimal`, `none`, or `xhigh`. OpenAI-style calls request `response_format: json_object` and retry once without it when the gateway rejects that field.
+HTTP defaults: timeout 90s (`AGENT_FACTORY_HTTP_TIMEOUT`), retries 3 (`AGENT_FACTORY_HTTP_RETRIES`), retry base 200ms (`AGENT_FACTORY_RETRY_BASE`) with jitter and a cap from `AGENT_FACTORY_RETRY_MAX` (default 60s). `Retry-After` is honored. OpenAI-compatible `usage` fields are stored on `model_call` events and totaled by `/api/status` and `/api/metrics`. Reasoning effort, when set, must be `low`, `medium`, `high`, `minimal`, `none`, or `xhigh`. OpenAI-style calls request `response_format: json_object` and retry once without it when the gateway rejects that field.
 
 Example split: a fast OpenRouter worker such as `google/gemini-2.5-flash-lite`, with steward and judge on a stronger model such as `anthropic/claude-haiku-5.5`. See [CUSTOMIZING.md](CUSTOMIZING.md).
 

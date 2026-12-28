@@ -41,6 +41,8 @@ go test -race ./...
 ./agent-factory version
 ./agent-factory quickstart
 ./agent-factory serve --addr 127.0.0.1:8765
+./agent-factory serve --addr 127.0.0.1:8765 --no-workers
+./agent-factory answer-question <id> --choice 0
 ./agent-factory evaluate
 ./agent-factory load-domain examples/product-grouping
 ./agent-factory --help
@@ -63,10 +65,15 @@ npm ci && npm run typecheck && npm run build
 ## HTTP surface agents should know
 
 - `POST /api/domains/load` loads a folder path or an inline domain definition.
+- `POST /api/admit` and `POST /api/cases` open a case. Both accept inline `evidence` or `observations` so the snapshot is stored before any worker can claim the case. `auto_advance: false` skips the background queue.
 - `POST /api/observe` accepts registered source names or inline evidence. Status is `present`, `absent`, `unknown`, or `failed`.
-- Lesson lifecycle: `/api/lessons/confirm-understanding`, `/classify`, `/prepare-activation`, `/assess`, `/preview-activation`, `/activate`, `/pause`, `/withdraw`.
+- Lesson lifecycle: `/api/lessons/confirm-understanding`, `/classify`, `/prepare-activation`, `/assess`, `/preview-activation`, `/activate`, `/pause`, `/withdraw`. Activation returns HTTP 409 when assessment is `inconclusive`/`failed` or the judge verdict is `reject`/`needs_revision`/`undetermined`, unless `force: true`.
+- `POST /api/questions/{id}/answer` resolves an `asked` clarification and resumes lesson capture.
+- `POST /api/feedback` accepts `domain_id` when `case_id` is omitted.
 - Outside actions: `/api/preview`, `/api/authorize`, `/api/execute`, `/api/settle`.
 - Explain: `GET /api/explain/{id}` reads the record.
+- `GET /api/status` and `GET /api/metrics` include token usage totals.
+- `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` disables the background pool.
 
 Lesson states in code: `captured`, `understood`, `under_assessment`, `on_trial`, `held`, `active`, `paused`, `closed`. Withdrawal sets `closed`.
 

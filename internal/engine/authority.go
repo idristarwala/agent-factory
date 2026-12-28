@@ -325,6 +325,25 @@ func (f *Factory) ExportRecord(clearance model.Sensitivity) []map[string]any {
 	return out
 }
 
+func (f *Factory) TokenUsage() map[string]int {
+	totals := map[string]int{"prompt_tokens": 0, "completion_tokens": 0, "reasoning_tokens": 0, "total_tokens": 0, "calls": 0}
+	events, err := f.Store.Events()
+	if err != nil {
+		return totals
+	}
+	for _, ev := range events {
+		if ev.Kind != "model_call" {
+			continue
+		}
+		totals["calls"]++
+		totals["prompt_tokens"] += int(asFloat(ev.Body["prompt_tokens"]))
+		totals["completion_tokens"] += int(asFloat(ev.Body["completion_tokens"]))
+		totals["reasoning_tokens"] += int(asFloat(ev.Body["reasoning_tokens"]))
+		totals["total_tokens"] += int(asFloat(ev.Body["total_tokens"]))
+	}
+	return totals
+}
+
 func (f *Factory) CaseCounts(domainID string) map[string]int {
 	all, _ := f.Store.All("case")
 	counts := map[string]int{"admitted": 0, "in_progress": 0, "waiting": 0, "completed": 0, "failed": 0, "cancelled": 0}

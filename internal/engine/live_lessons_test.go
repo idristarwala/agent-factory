@@ -68,7 +68,7 @@ func TestLiveScopeAllDoesNotOverwriteAndAbstentionHolds(t *testing.T) {
 	}
 }
 
-func TestLiveScopedLessonMayOverrideWhenEvidencePresent(t *testing.T) {
+func TestLiveScopedLessonDoesNotOverwriteWorkerAnswer(t *testing.T) {
 	live := &scriptedProvider{name: "openai-compatible", answer: "complete"}
 	f, err := engine.Open(filepath.Join(t.TempDir(), "scoped.db"), live, clock.NewFrozen())
 	if err != nil {
@@ -92,8 +92,118 @@ func TestLiveScopedLessonMayOverrideWhenEvidencePresent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(prop.Answer) != "incomplete" {
-		t.Fatalf("scoped lesson did not apply: %#v", prop)
+	if fmt.Sprint(prop.Answer) != "complete" {
+		t.Fatalf("live lesson overwrote worker answer: %#v", prop)
+	}
+	if len(live.calls) == 0 {
+		t.Fatal("worker was not called")
+	}
+	found := false
+	for _, item := range live.calls[0].LessonGuidance {
+		if fmt.Sprint(item["id"]) == lesson.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("applicable lesson missing from worker prompt: %#v", live.calls[0])
+	}
+}
+
+func TestLiveCleanControlNotFlippedByActiveLesson(t *testing.T) {
+	live := &scriptedProvider{name: "openai-compatible", answer: "complete"}
+	f, err := engine.Open(filepath.Join(t.TempDir(), "control.db"), live, clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	d := define(t, f)
+	attach(f, d.ID)
+	c, _ := f.Admit(d.ID, "parcel-1", nil, "")
+	if _, err := f.Observe(c.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	lesson, _ := f.CaptureLesson(d.ID, "Always mark incomplete", "owner", "", map[string]any{"kind": "all"}, "")
+	lesson.Effect = map[string]any{"answer": "incomplete"}
+	lesson.State = model.LessonActive
+	_ = f.Store.Put("lesson", lesson.ID, lesson)
+	cfg, _ := f.Store.Get("configuration", d.CurrentConfigurationID)
+	cfg["active_lesson_ids"] = []any{lesson.ID}
+	_ = f.Store.Put("configuration", d.CurrentConfigurationID, cfg)
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(prop.Answer) != "complete" {
+		t.Fatalf("clean control flipped by active lesson: %#v", prop)
+	}
+}
+
+func TestCaseScopedLessonDoesNotBleed(t *testing.T) {
+	live := &scriptedProvider{name: "openai-compatible", answer: "complete"}
+	f, err := engine.Open(filepath.Join(t.TempDir(), "case-scope.db"), live, clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	d := define(t, f)
+	src := source.NewMemory()
+	src.Put("parcel-1", source.Lookup{Name: "weight", Status: model.EvidencePresent, Value: 2, Sensitivity: model.SensitivityInternal})
+	src.Put("parcel-1", source.Lookup{Name: "destination", Status: model.EvidencePresent, Value: "north", Sensitivity: model.SensitivityInternal})
+	src.Put("parcel-2", source.Lookup{Name: "weight", Status: model.EvidencePresent, Value: 2, Sensitivity: model.SensitivityInternal})
+	src.Put("parcel-2", source.Lookup{Name: "destination", Status: model.EvidencePresent, Value: "north", Sensitivity: model.SensitivityInternal})
+	f.RegisterSource(d.ID, src)
+	origin, _ := f.Admit(d.ID, "parcel-1", nil, "")
+	other, _ := f.Admit(d.ID, "parcel-2", nil, "")
+	_, _ = f.Observe(origin.ID, nil)
+	_, _ = f.Observe(other.ID, nil)
+	lesson, _ := f.CaptureLesson(d.ID, "This one case is incomplete", "owner", "", map[string]any{"kind": "case", "case_id": origin.ID}, "")
+	lesson.Effect = map[string]any{"answer": "incomplete"}
+	lesson.State = model.LessonActive
+	_ = f.Store.Put("lesson", lesson.ID, lesson)
+	cfg, _ := f.Store.Get("configuration", d.CurrentConfigurationID)
+	cfg["active_lesson_ids"] = []any{lesson.ID}
+	_ = f.Store.Put("configuration", d.CurrentConfigurationID, cfg)
+	prop, err := f.Propose(other.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(prop.Answer) != "complete" {
+		t.Fatalf("case-scoped lesson bled into another case: %#v", prop)
+	}
+	if len(live.calls) == 0 {
+		t.Fatal("worker was not called")
+	}
+	for _, item := range live.calls[len(live.calls)-1].LessonGuidance {
+		if fmt.Sprint(item["id"]) == lesson.ID {
+			t.Fatalf("case-scoped lesson entered another case prompt: %#v", live.calls)
+		}
+	}
+}
+
+func TestEmptyFieldScopeIsNotWildcard(t *testing.T) {
+	live := &scriptedProvider{name: "openai-compatible", answer: "complete"}
+	f, err := engine.Open(filepath.Join(t.TempDir(), "empty-field.db"), live, clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	d := define(t, f)
+	attach(f, d.ID)
+	c, _ := f.Admit(d.ID, "parcel-1", nil, "")
+	_, _ = f.Observe(c.ID, nil)
+	lesson, _ := f.CaptureLesson(d.ID, "Empty field must not match every case", "owner", "", map[string]any{"kind": "field"}, "")
+	lesson.Effect = map[string]any{"answer": "incomplete"}
+	lesson.State = model.LessonActive
+	_ = f.Store.Put("lesson", lesson.ID, lesson)
+	cfg, _ := f.Store.Get("configuration", d.CurrentConfigurationID)
+	cfg["active_lesson_ids"] = []any{lesson.ID}
+	_ = f.Store.Put("configuration", d.CurrentConfigurationID, cfg)
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(prop.Answer) != "complete" {
+		t.Fatalf("empty field scope matched: %#v", prop)
 	}
 }
 

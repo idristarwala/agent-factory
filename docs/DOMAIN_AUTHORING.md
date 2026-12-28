@@ -86,7 +86,7 @@ examples:
   - id: set-1
 words:
   case: listing set
-random_review_rate: 0.2              # Define uses 0.2 when the value is 0
+random_review_rate: 0.2              # omitted defaults to 0.2; explicit 0.0 stays 0.0
 # high_risk_requires_two_people: true
 # max_attempts: 3
 offline_rules:                       # used when the worker provider is offline

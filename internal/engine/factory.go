@@ -67,7 +67,7 @@ type DefineInput struct {
 	Words                        map[string]string
 	MaxAttempts                  int
 	DecisionChangeRuns           int
-	RandomReviewRate             float64
+	RandomReviewRate             *float64
 	RequireTargetStateForPreview *bool
 	HighRiskRequiresTwoPeople    bool
 	UnitCosts                    map[string]float64
@@ -275,10 +275,12 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	if in.DecisionChangeRuns == 0 {
 		in.DecisionChangeRuns = 5
 	}
-	if in.RandomReviewRate < 0 {
-		in.RandomReviewRate = 0
-	} else if in.RandomReviewRate == 0 {
-		in.RandomReviewRate = 0.2
+	reviewRate := 0.2
+	if in.RandomReviewRate != nil {
+		reviewRate = *in.RandomReviewRate
+		if reviewRate < 0 {
+			reviewRate = 0
+		}
 	}
 	require := true
 	if in.RequireTargetStateForPreview != nil {
@@ -306,7 +308,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		SpendingLimit: in.SpendingLimit, HMax: in.HMax, ExpertTimeLimit: in.ExpertTimeLimit,
 		CannotAnswerScore: in.CannotAnswerScore, PersonMustDecideScore: in.PersonMustDecideScore,
 		PackID: in.PackID, PackVersion: in.PackVersion, MaxAttempts: in.MaxAttempts,
-		DecisionChangeRuns: in.DecisionChangeRuns, RandomReviewRate: in.RandomReviewRate,
+		DecisionChangeRuns: in.DecisionChangeRuns, RandomReviewRate: reviewRate,
 		RequireTargetStateForPreview: require, HighRiskRequiresTwoPeople: in.HighRiskRequiresTwoPeople,
 		Words: in.Words, Examples: in.Examples, Sources: in.Sources, Checks: in.Checks,
 		UnitCosts: in.UnitCosts, HourlyReviewCost: in.HourlyReviewCost, Skill: in.Skill,
@@ -358,27 +360,73 @@ func (f *Factory) newConfiguration(d model.Domain, parent *model.Configuration, 
 	}
 }
 
+type AdmitOptions struct {
+	DomainID     string
+	ItemID       string
+	Related      []string
+	Kind         string
+	Evidence     []InlineEvidence
+	Observations []InlineEvidence
+	AutoAdvance  *bool
+}
+
 func (f *Factory) Admit(domainID, itemID string, related []string, kind string) (model.Case, error) {
-	d, err := f.getDomain(domainID)
+	return f.AdmitCase(AdmitOptions{DomainID: domainID, ItemID: itemID, Related: related, Kind: kind})
+}
+
+func (f *Factory) AdmitCase(in AdmitOptions) (model.Case, error) {
+	d, err := f.getDomain(in.DomainID)
 	if err != nil {
 		return model.Case{}, err
 	}
+	kind := in.Kind
 	if kind == "" {
 		kind = d.CaseDefinition
 	}
-	members := unique(append([]string{itemID}, related...))
+	members := unique(append([]string{in.ItemID}, in.Related...))
 	now := f.Clock.NowISO()
 	c := model.Case{
-		ID: ids.New("case"), DomainID: domainID, Kind: kind, Members: members,
+		ID: ids.New("case"), DomainID: in.DomainID, Kind: kind, Members: members,
 		Condition: model.CaseInProgress, ConfigurationID: d.CurrentConfigurationID,
 		CreatedAt: now, UpdatedAt: now,
 	}
+	records := in.Evidence
+	if len(records) == 0 {
+		records = in.Observations
+	}
+	autoAdvance := true
+	if in.AutoAdvance != nil {
+		autoAdvance = *in.AutoAdvance
+	}
 	err = f.Store.Tx(func(tx *sql.Tx) error {
-		if err := f.Store.InsertOpenMembers(tx, domainID, kind, c.ID, members); err != nil {
+		if err := f.Store.InsertOpenMembers(tx, in.DomainID, kind, c.ID, members); err != nil {
 			return err
 		}
 		if err := f.Store.PutTx(tx, "case", c.ID, c); err != nil {
 			return err
+		}
+		if len(records) > 0 {
+			snap, facts, err := f.buildInlineSnapshot(c, records, now)
+			if err != nil {
+				return err
+			}
+			for _, ev := range facts {
+				if err := f.Store.PutTx(tx, "evidence", ev.ID, ev); err != nil {
+					return err
+				}
+			}
+			if err := f.Store.PutTx(tx, "snapshot", snap.ID, snap); err != nil {
+				return err
+			}
+			c.SnapshotID = snap.ID
+			c.EvidenceVersion = snap.ID
+			c.UpdatedAt = now
+			if err := f.Store.PutTx(tx, "case", c.ID, c); err != nil {
+				return err
+			}
+		}
+		if !autoAdvance {
+			return nil
 		}
 		work := model.WorkItem{ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now}
 		return f.Store.EnqueueWork(tx, work)
@@ -386,9 +434,55 @@ func (f *Factory) Admit(domainID, itemID string, related []string, kind string) 
 	if err != nil {
 		return model.Case{}, f.refuse("Admit", err.Error())
 	}
-	f.event("admit", map[string]any{"case_id": c.ID, "members": members})
+	f.event("admit", map[string]any{"case_id": c.ID, "members": members, "inline_evidence": len(records) > 0, "auto_advance": autoAdvance})
+	if c.SnapshotID != "" {
+		f.event("observe", map[string]any{"case_id": c.ID, "snapshot_id": c.SnapshotID})
+	}
 	return c, nil
 }
+
+func (f *Factory) buildInlineSnapshot(c model.Case, records []InlineEvidence, now string) (model.Snapshot, []model.Evidence, error) {
+	var facts []model.Evidence
+	var evidenceIDs []string
+	for _, rec := range records {
+		status := rec.Status
+		if status == "" {
+			status = model.EvidenceUnknown
+		}
+		lookup := source.Lookup{
+			Name: rec.Name, Status: status, Value: rec.Value, Source: rec.Source,
+			Sensitivity: rec.Sensitivity, Provenance: rec.Provenance,
+		}
+		if lookup.Name == "" {
+			return model.Snapshot{}, nil, fmt.Errorf("inline evidence needs a name")
+		}
+		if lookup.Source == "" {
+			lookup.Source = "inline"
+		}
+		if lookup.Provenance == "" {
+			lookup.Provenance = lookup.Source
+		}
+		if lookup.Status != model.EvidencePresent {
+			lookup.Value = nil
+		}
+		ev := model.Evidence{
+			ID: ids.New("ev"), CaseID: c.ID, Name: lookup.Name, Value: lookup.Value, Source: lookup.Source,
+			ObservedAt: now, Status: lookup.Status, Sensitivity: lookup.Sensitivity, Provenance: lookup.Provenance, CopiedFrom: lookup.CopiedFrom,
+		}
+		if ev.Sensitivity == "" {
+			ev.Sensitivity = model.SensitivityInternal
+		}
+		if err := ev.Validate(); err != nil {
+			return model.Snapshot{}, nil, err
+		}
+		facts = append(facts, ev)
+		evidenceIDs = append(evidenceIDs, ev.ID)
+	}
+	snap := model.Snapshot{ID: ids.New("snap"), CaseID: c.ID, EvidenceIDs: evidenceIDs, CreatedAt: now}
+	return snap, facts, nil
+}
+
+func Float64Ptr(v float64) *float64 { return &v }
 
 func unique(in []string) []string {
 	seen := map[string]bool{}
