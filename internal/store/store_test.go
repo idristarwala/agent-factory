@@ -116,6 +116,46 @@ func TestClaimWorkDistinct(t *testing.T) {
 	}
 }
 
+func TestConcurrentSQLiteConnectionsRetryBusy(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "busy.db")
+	setup, err := store.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := setup.Put("case", "shared", map[string]any{"id": "shared", "n": 0}); err != nil {
+		t.Fatal(err)
+	}
+	_ = setup.Close()
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			st, err := store.Open(dsn)
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer st.Close()
+			id := fmt.Sprintf("row-%d", i)
+			if err := st.Put("case", id, map[string]any{"id": id, "n": i}); err != nil {
+				errs <- err
+				return
+			}
+			if _, err := st.Get("case", "shared"); err != nil {
+				errs <- err
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+}
+
 func TestCredentialsStoreHashesNotPlaintext(t *testing.T) {
 	for _, dsn := range backends(t) {
 		st, err := store.Open(dsn)
