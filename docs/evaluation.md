@@ -17,3 +17,11 @@ Baselines A–F compare how answers change as lessons, checks, and review routin
 `--live` compares Agent Factory with a single-prompt baseline given the same notes. When no live provider is configured, the report records `offline_unavailable`.
 
 See `.agents/skills/running-evals/SKILL.md` and Diagram 3 in [ARCHITECTURE.md](ARCHITECTURE.md) for the learning loop the planted gate exercises.
+
+## Labeled past-case evaluation
+
+```bash
+./agent-factory eval --domain examples/product-grouping --cases examples/product-grouping/eval-cases.jsonl
+```
+
+Each JSON or JSONL row names evidence and a known `expected` answer. Multi-field domains use an object `expected`. The scorecard reports total cases, exact-match and field-level accuracy, intervention precision and recall, false-positive rate, custom check pass rate, per-case diffs, and latency or token cost. The same runner is available at `POST /api/domains/{id}/evaluate`.

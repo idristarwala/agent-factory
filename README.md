@@ -112,6 +112,7 @@ agent-factory load-domain <dir>
 agent-factory answer-question <id> [--choice N] [--actor ID]
 agent-factory issue-token [--actor ID]
 agent-factory evaluate [--live]
+agent-factory eval --domain <id> --cases <file.jsonl|json> [--live]
 agent-factory --help
 ```
 
@@ -140,6 +141,11 @@ agent-factory --help
 | GET/POST | `/api/proposal-sets` | List or create a coherent multi-item set |
 | POST | `/api/proposal-sets/{id}/decide` | Approve, reject, or hold the set atomically |
 | POST | `/api/preview` `/api/authorize` `/api/execute` `/api/settle` | Outside-action lifecycle |
+| POST | `/api/deliveries/{id}/verify` `/undo` | Read back a delivered change or reverse it when the target supports undo |
+| POST | `/api/domains/{id}/evaluate` | Score labeled past cases and persist the run |
+| POST | `/api/domains/{id}/decision-memory` | Toggle similar-case decision memory |
+| GET/POST | `/api/domains/{id}/triggers` | List or save schedule and webhook triggers |
+| POST | `/api/domains/{id}/triggers/webhook/{trigger_id}` | Signed webhook ingestion with idempotency |
 | POST | `/api/feedback` `/api/corrections` | Record feedback; an authorized `correction` becomes the accepted answer. `domain_id` is enough when `case_id` is omitted |
 | POST | `/api/questions/{id}/answer` | Resolve an `asked` clarification and resume lesson capture |
 | POST | `/api/lessons/confirm-understanding` `/classify` `/prepare-activation` `/assess` `/preview-activation` `/activate` `/pause` `/withdraw` | Lesson lifecycle. Assess accepts `held_out_case_ids` and `include_proposed` and rejects caller-supplied scores. Preview figures come from the system assessment. Activate returns 409 unless a fresh replay assessment and judge verdict pass, or `force: true` with `override_reason` from an owner or policy actor |

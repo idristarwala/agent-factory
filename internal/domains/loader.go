@@ -53,6 +53,8 @@ type Domain struct {
 	TeamMode                  string                     `json:"team_mode" yaml:"team_mode"`
 	Specialists               []model.SpecialistTemplate `json:"specialists" yaml:"specialists"`
 	SpecialistPolicy          model.SpecialistPolicy     `json:"specialist_policy" yaml:"specialist_policy"`
+	DecisionMemory            model.DecisionMemoryConfig `json:"decision_memory" yaml:"decision_memory"`
+	Triggers                  []model.TriggerSpec        `json:"triggers" yaml:"triggers"`
 	Dir                       string                     `json:"dir,omitempty"`
 }
 
@@ -125,6 +127,9 @@ func Load(dir string) (*Domain, error) {
 	if err := validateWave2(manifest); err != nil {
 		return nil, err
 	}
+	if err := validateWave2Ops(manifest); err != nil {
+		return nil, err
+	}
 	skill, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	if err != nil {
 		return nil, fmt.Errorf("SKILL.md is required: %w", err)
@@ -191,6 +196,32 @@ func validateWave2(d *Domain) error {
 	p := d.SpecialistPolicy
 	if p.MaxSpecialists < 0 || p.MaxTotalTokens < 0 || p.MaxCostUSD < 0 || p.MaxTurnsPerSpecialist < 0 || p.MaxWallTimeSeconds < 0 || p.MinHeldOutCases < 0 {
 		return fmt.Errorf("specialist_policy caps must be zero or positive")
+	}
+	return nil
+}
+
+func validateWave2Ops(d *Domain) error {
+	if d.DecisionMemory.TopK < 0 {
+		return fmt.Errorf("decision_memory.top_k must be zero or positive")
+	}
+	seen := map[string]bool{}
+	for _, trig := range d.Triggers {
+		id := strings.TrimSpace(trig.ID)
+		if id == "" {
+			return fmt.Errorf("triggers entries need an id")
+		}
+		if seen[id] {
+			return fmt.Errorf("duplicate trigger %q", id)
+		}
+		seen[id] = true
+		switch strings.ToLower(strings.TrimSpace(trig.Kind)) {
+		case "schedule", "webhook":
+		default:
+			return fmt.Errorf("trigger %s: kind must be schedule or webhook", id)
+		}
+		if strings.EqualFold(trig.Kind, "schedule") && strings.TrimSpace(trig.Cron) == "" && trig.IntervalSeconds <= 0 {
+			return fmt.Errorf("trigger %s: schedule needs cron or interval_seconds", id)
+		}
 	}
 	return nil
 }

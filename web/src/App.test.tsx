@@ -362,4 +362,58 @@ describe("business review UI", () => {
     await user.click(screen.getByRole("button", { name: "Release pin" }));
     await waitFor(() => expect(calls.some((item) => item.includes("DELETE") && item.includes("/api/pins/pin-1"))).toBe(true));
   });
+
+  it("shows evaluation, trigger, and delivery verification controls", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/api/auth/me")) {
+        return jsonResponse({ id: "owner-1", name: "Owner", role: "owner", authorities: ["owner"] });
+      }
+      if (url.endsWith("/api/status")) {
+        return jsonResponse({ counts: {}, provider: "offline", targets: [] });
+      }
+      if (url.endsWith("/api/domains")) {
+        return jsonResponse([{ id: "product-grouping", decision_memory: { enabled: false } }]);
+      }
+      if (url.endsWith("/api/evaluations")) {
+        return jsonResponse([
+          {
+            id: "eval-1",
+            domain_id: "product-grouping",
+            scorecard: { total_cases: 2, exact_match_rate: 1, field_level_accuracy: 1, precision_intervention: 1, recall_intervention: 1, false_positive_rate: 0, check_pass_rate: 1 },
+          },
+        ]);
+      }
+      if (url.endsWith("/api/domains/product-grouping/triggers") && method === "GET") {
+        return jsonResponse([{ id: "hook-1", domain_id: "product-grouping", kind: "webhook", enabled: true, has_secret: true }]);
+      }
+      if (url.endsWith("/api/domains/product-grouping/triggers/runs")) {
+        return jsonResponse([{ id: "run-1", trigger_id: "hook-1", status: "accepted", case_id: "case-9", idempotency_key: "idem-1" }]);
+      }
+      if (url.endsWith("/api/actions")) {
+        return jsonResponse([{ id: "act-1", target: "warehouse", state: "confirmed", verification: { state: "matched", note: "readback matches the delivered change" } }]);
+      }
+      if (url.endsWith("/api/proposals") || url.endsWith("/api/lessons") || url.endsWith("/api/cases")) {
+        return jsonResponse([]);
+      }
+      return jsonResponse({ ok: true });
+    });
+
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Evaluate" }));
+    expect(await screen.findByText("Pre-launch evaluation")).toBeTruthy();
+    expect(screen.getByText("Exact-match rate: 1")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Triggers" }));
+    expect(await screen.findByText("Automatic triggers")).toBeTruthy();
+    expect(screen.getByText("Decision memory for product-grouping")).toBeTruthy();
+    expect(screen.getByText("webhook hook-1")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Actions" }));
+    expect(await screen.findByText("Readback: matched")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Verify delivery" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo delivery" })).toBeTruthy();
+  });
 });

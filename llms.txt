@@ -23,3 +23,7 @@
 - Bulk review: preview every change with `POST /api/approvals/bulk-preview`, then `POST /api/approvals/bulk-decide`.
 - Pins: `POST /api/decide` with `pin: true`, or `GET/POST /api/pins`. Release with `DELETE /api/pins/{id}`.
 - Proposal sets: `POST /api/proposal-sets` and atomic `POST /api/proposal-sets/{id}/decide`.
+- Delivery verify/undo: `POST /api/deliveries/{id}/verify` and `POST /api/deliveries/{id}/undo`.
+- Labeled eval: `agent-factory eval --domain <id> --cases <file>` or `POST /api/domains/{id}/evaluate`.
+- Decision memory: `POST /api/domains/{id}/decision-memory`. Citations land on the proposal.
+- Triggers: `POST /api/domains/{id}/triggers` and signed `POST /api/domains/{id}/triggers/webhook/{trigger_id}`.

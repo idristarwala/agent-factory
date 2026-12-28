@@ -1,0 +1,2 @@
+{"id":"eval-split","item_id":"eval-split","expected":"split","intervention":true,"evidence":[{"name":"listings","status":"present","value":[{"id":"a","width":10},{"id":"b","width":20}],"source":"catalog","sensitivity":"internal"}]}
+{"id":"eval-clean","item_id":"eval-clean","expected":"cannot_answer","clean_control":true,"evidence":[{"name":"barcode","status":"failed","source":"scanner","sensitivity":"internal"}]}

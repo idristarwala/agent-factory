@@ -26,6 +26,7 @@ type Request struct {
 	AllowedAnswers    []string         `json:"allowed_answers"`
 	AnswerFields      []map[string]any `json:"answer_fields,omitempty"`
 	CheckRetryReasons []string         `json:"check_retry_reasons,omitempty"`
+	DecisionMemory    []string         `json:"decision_memory,omitempty"`
 	ConfigurationID   string           `json:"configuration_id"`
 	Tools             []ToolDef        `json:"tools,omitempty"`
 	Messages          []Message        `json:"messages,omitempty"`
@@ -709,6 +710,7 @@ func buildPrompt(req Request) string {
 		"allowed":             req.AllowedAnswers,
 		"answer_fields":       req.AnswerFields,
 		"check_retry_reasons": req.CheckRetryReasons,
+		"decision_memory":     req.DecisionMemory,
 	})
 	b, _ := json.Marshal(safe)
 	switch req.Purpose {

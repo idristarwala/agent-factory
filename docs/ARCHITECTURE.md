@@ -311,6 +311,9 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `proposal_sets` | `id` | Coherent multi-item proposal sets and their atomic state |
 | `proposal_set_members` | `(set_id, proposal_id)` | Membership of a proposal in exactly one set |
 | `bulk_previews` | `id` | Per-change bulk review previews and content hashes |
+| `eval_runs` | `id` | Persisted pre-launch labeled-case evaluation scorecards |
+| `inbound_triggers` | `id` | Schedule and signed-webhook case starters |
+| `trigger_runs` | `id` | Durable trigger fires keyed by idempotency |
 
 ### Logical `records.kind` values
 
@@ -512,7 +515,7 @@ stateDiagram-v2
 
 ### Durable outside-action lifecycle
 
-`ActionState` values are `proposed`, `authorized`, `void`, `sent`, `confirmed`, `did_not_happen`, `unknown`, `shadowed`, and `undone`. `undone` is declared on the model. Practice-mode Execute records `shadowed` and never sends. Receipts are `confirmed`, `did_not_happen`, or `unknown`. A practice-mode receipt is marked `shadow: true` and stores the exact payload.
+`ActionState` values are `proposed`, `authorized`, `void`, `sent`, `confirmed`, `did_not_happen`, `unknown`, `shadowed`, and `undone`. After a confirmed delivery the engine can read target state back and record `matched`, `not_matched`, or `still_waiting`. Undo sets `undone` when the target supports reversal. Practice-mode Execute records `shadowed` and never sends. Receipts are `confirmed`, `did_not_happen`, or `unknown`. A practice-mode receipt is marked `shadow: true` and stores the exact payload.
 
 ```mermaid
 stateDiagram-v2
@@ -531,10 +534,12 @@ stateDiagram-v2
   unknown --> confirmed: Settle person
   unknown --> did_not_happen: Settle person
   unknown --> unknown: Settle still unproven
+  confirmed --> undone: Undo when the target supports reversal
   confirmed --> [*]
   did_not_happen --> [*]
   shadowed --> [*]
   void --> [*]
+  undone --> [*]
 ```
 
 Settle has three resolution paths:

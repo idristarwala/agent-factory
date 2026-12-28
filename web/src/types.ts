@@ -49,6 +49,37 @@ export type Proposal = {
   pin_conflicts?: PinConflict[];
   held_for_pin?: boolean;
   proposal_set_id?: string;
+  cited_case_ids?: string[];
+  memory_citations?: Array<{
+    case_id?: string;
+    decision_summary?: string;
+    similarity?: number;
+    verdict?: string;
+  }>;
+};
+
+export type EvalRunView = {
+  id?: string;
+  domain_id?: string;
+  mode?: string;
+  scorecard?: Record<string, unknown>;
+};
+
+export type TriggerView = {
+  id?: string;
+  domain_id?: string;
+  kind?: string;
+  enabled?: boolean;
+  has_secret?: boolean;
+  next_run_at?: string;
+};
+
+export type TriggerRunView = {
+  id?: string;
+  trigger_id?: string;
+  case_id?: string;
+  status?: string;
+  idempotency_key?: string;
 };
 
 export type CaseContext = {

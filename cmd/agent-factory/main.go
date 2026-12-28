@@ -57,6 +57,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runExplain(args[1:], stdout, stderr)
 	case "evaluate":
 		return runEvaluate(args[1:], stdout, stderr)
+	case "eval":
+		return runLabeledEval(args[1:], stdout, stderr)
 	case "lessons":
 		return runLessons(stdout, stderr)
 	case "load-domain":
@@ -97,6 +99,7 @@ commands:
   status               print case counts
   explain <id>         explain a stored record
   evaluate             run the offline evaluation harness [--live]
+  eval                 score a domain against labeled past cases [--domain ID] [--cases FILE] [--live]
   lessons              list stored lessons
   load-domain <dir>    load and validate a declarative domain folder
   answer-question <id> answer an asked clarification and resume lesson capture
@@ -235,6 +238,11 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		pool := worker.New(f, n)
 		pool.Start(nilContext())
 		defer pool.Stop()
+	}
+	if strings.TrimSpace(os.Getenv("AGENT_FACTORY_SCHEDULER")) != "0" {
+		stop := make(chan struct{})
+		f.StartScheduler(stop)
+		defer close(stop)
 	}
 	token, issued, err := f.BootstrapAuth()
 	if err != nil {
@@ -442,6 +450,48 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(out)
+	return 0
+}
+
+func runLabeledEval(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domain := fs.String("domain", "", "domain id or folder")
+	cases := fs.String("cases", "", "labeled cases JSON or JSONL file")
+	live := fs.Bool("live", false, "use the configured live provider")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *domain == "" || *cases == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory eval --domain ID --cases FILE [--live]")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	domainID := *domain
+	if st, err := os.Stat(*domain); err == nil && st.IsDir() {
+		d, _, loadErr := f.LoadDomain(*domain, nil)
+		if loadErr != nil {
+			fmt.Fprintln(stderr, loadErr)
+			return 1
+		}
+		domainID = d.ID
+	}
+	mode := "offline"
+	if *live {
+		mode = "live"
+	}
+	run, err := f.EvaluateLabeledCases(domainID, "local", *cases, mode, nil)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(run)
 	return 0
 }
 

@@ -251,6 +251,27 @@ type Domain struct {
 	BaselineGate                 *BaselineGate        `json:"baseline_gate,omitempty"`
 	TeamOverrideReason           string               `json:"team_override_reason,omitempty"`
 	TeamOverriddenBy             string               `json:"team_overridden_by,omitempty"`
+	DecisionMemory               DecisionMemoryConfig `json:"decision_memory,omitempty"`
+	Triggers                     []TriggerSpec        `json:"triggers,omitempty"`
+}
+
+// DecisionMemoryConfig toggles retrieval of similar settled cases before Propose.
+type DecisionMemoryConfig struct {
+	Enabled bool `json:"enabled"`
+	TopK    int  `json:"top_k,omitempty"`
+}
+
+// TriggerSpec is a domain-declared schedule or signed webhook.
+type TriggerSpec struct {
+	ID              string         `json:"id" yaml:"id"`
+	Kind            string         `json:"kind" yaml:"kind"`
+	Enabled         *bool          `json:"enabled,omitempty" yaml:"enabled"`
+	Cron            string         `json:"cron,omitempty" yaml:"cron"`
+	IntervalSeconds int            `json:"interval_seconds,omitempty" yaml:"interval_seconds"`
+	Secret          string         `json:"secret,omitempty" yaml:"secret"`
+	ItemID          string         `json:"item_id,omitempty" yaml:"item_id"`
+	Input           map[string]any `json:"input,omitempty" yaml:"input"`
+	ReplayWindowSec int            `json:"replay_window_seconds,omitempty" yaml:"replay_window_seconds"`
 }
 
 // SpecialistTemplate is a domain-declared specialist role the coordinator may spawn.
@@ -435,29 +456,40 @@ type Configuration struct {
 }
 
 type Proposal struct {
-	ID                 string          `json:"id"`
-	CaseID             string          `json:"case_id"`
-	SnapshotID         string          `json:"snapshot_id"`
-	ConfigurationID    string          `json:"configuration_id"`
-	AnswerKind         AnswerKind      `json:"answer_kind"`
-	Answer             any             `json:"answer"`
-	Reasons            []string        `json:"reasons"`
-	Doubt              float64         `json:"doubt"`
-	LessonIDs          []string        `json:"lesson_ids"`
-	CitedEvidence      []string        `json:"cited_evidence"`
-	Complete           bool            `json:"complete"`
-	Truncated          bool            `json:"truncated"`
-	CreatedAt          string          `json:"created_at"`
-	CannotAnswerReason string          `json:"cannot_answer_reason,omitempty"`
-	Flagged            bool            `json:"flagged"`
-	FlagReason         string          `json:"flag_reason,omitempty"`
-	Fields             []FieldProposal `json:"fields,omitempty"`
-	CheckResults       []CheckResult   `json:"check_results,omitempty"`
-	SpecialistTraceID  string          `json:"specialist_trace_id,omitempty"`
-	TeamMode           string          `json:"team_mode,omitempty"`
-	ProposalSetID      string          `json:"proposal_set_id,omitempty"`
-	PinConflicts       []PinConflict   `json:"pin_conflicts,omitempty"`
-	HeldForPin         bool            `json:"held_for_pin,omitempty"`
+	ID                 string           `json:"id"`
+	CaseID             string           `json:"case_id"`
+	SnapshotID         string           `json:"snapshot_id"`
+	ConfigurationID    string           `json:"configuration_id"`
+	AnswerKind         AnswerKind       `json:"answer_kind"`
+	Answer             any              `json:"answer"`
+	Reasons            []string         `json:"reasons"`
+	Doubt              float64          `json:"doubt"`
+	LessonIDs          []string         `json:"lesson_ids"`
+	CitedEvidence      []string         `json:"cited_evidence"`
+	Complete           bool             `json:"complete"`
+	Truncated          bool             `json:"truncated"`
+	CreatedAt          string           `json:"created_at"`
+	CannotAnswerReason string           `json:"cannot_answer_reason,omitempty"`
+	Flagged            bool             `json:"flagged"`
+	FlagReason         string           `json:"flag_reason,omitempty"`
+	Fields             []FieldProposal  `json:"fields,omitempty"`
+	CheckResults       []CheckResult    `json:"check_results,omitempty"`
+	SpecialistTraceID  string           `json:"specialist_trace_id,omitempty"`
+	TeamMode           string           `json:"team_mode,omitempty"`
+	ProposalSetID      string           `json:"proposal_set_id,omitempty"`
+	PinConflicts       []PinConflict    `json:"pin_conflicts,omitempty"`
+	HeldForPin         bool             `json:"held_for_pin,omitempty"`
+	CitedCaseIDs       []string         `json:"cited_case_ids,omitempty"`
+	MemoryCitations    []MemoryCitation `json:"memory_citations,omitempty"`
+}
+
+// MemoryCitation records one similar settled case used as proposal context.
+type MemoryCitation struct {
+	CaseID          string  `json:"case_id"`
+	DecisionID      string  `json:"decision_id,omitempty"`
+	Verdict         string  `json:"verdict,omitempty"`
+	DecisionSummary string  `json:"decision_summary"`
+	Similarity      float64 `json:"similarity"`
 }
 
 type CheckResult struct {
@@ -529,25 +561,87 @@ type Lesson struct {
 }
 
 type Action struct {
-	ID                   string         `json:"id"`
-	CaseID               string         `json:"case_id"`
-	DomainID             string         `json:"domain_id"`
-	Target               string         `json:"target"`
-	Content              map[string]any `json:"content"`
-	ReliedOn             map[string]any `json:"relied_on"`
-	Key                  string         `json:"key"`
-	Reversibility        Reversibility  `json:"reversibility"`
-	State                ActionState    `json:"state"`
-	PreviewID            string         `json:"preview_id,omitempty"`
-	AuthorizationID      string         `json:"authorization_id,omitempty"`
-	StandingPermissionID string         `json:"standing_permission_id,omitempty"`
-	LessonIDs            []string       `json:"lesson_ids"`
-	CreatedAt            string         `json:"created_at"`
-	Flagged              bool           `json:"flagged"`
-	FlagReason           string         `json:"flag_reason,omitempty"`
-	UndoOf               string         `json:"undo_of,omitempty"`
-	SentAt               string         `json:"sent_at,omitempty"`
-	Shadow               bool           `json:"shadow,omitempty"`
+	ID                   string                `json:"id"`
+	CaseID               string                `json:"case_id"`
+	DomainID             string                `json:"domain_id"`
+	Target               string                `json:"target"`
+	Content              map[string]any        `json:"content"`
+	ReliedOn             map[string]any        `json:"relied_on"`
+	Key                  string                `json:"key"`
+	Reversibility        Reversibility         `json:"reversibility"`
+	State                ActionState           `json:"state"`
+	PreviewID            string                `json:"preview_id,omitempty"`
+	AuthorizationID      string                `json:"authorization_id,omitempty"`
+	StandingPermissionID string                `json:"standing_permission_id,omitempty"`
+	LessonIDs            []string              `json:"lesson_ids"`
+	CreatedAt            string                `json:"created_at"`
+	Flagged              bool                  `json:"flagged"`
+	FlagReason           string                `json:"flag_reason,omitempty"`
+	UndoOf               string                `json:"undo_of,omitempty"`
+	SentAt               string                `json:"sent_at,omitempty"`
+	Shadow               bool                  `json:"shadow,omitempty"`
+	PriorState           map[string]any        `json:"prior_state,omitempty"`
+	SupportsUndo         bool                  `json:"supports_undo,omitempty"`
+	Verification         *DeliveryVerification `json:"verification,omitempty"`
+	UndoneBy             string                `json:"undone_by,omitempty"`
+	UndoReason           string                `json:"undo_reason,omitempty"`
+	UndoneAt             string                `json:"undone_at,omitempty"`
+}
+
+const (
+	VerifyMatched      = "matched"
+	VerifyNotMatched   = "not_matched"
+	VerifyStillWaiting = "still_waiting"
+)
+
+// DeliveryVerification is the post-delivery readback result.
+type DeliveryVerification struct {
+	State      string         `json:"state"`
+	Observed   map[string]any `json:"observed,omitempty"`
+	VerifiedAt string         `json:"verified_at"`
+	Note       string         `json:"note,omitempty"`
+	Error      string         `json:"error,omitempty"`
+}
+
+// EvalRun is a persisted pre-launch labeled-case evaluation.
+type EvalRun struct {
+	ID        string         `json:"id"`
+	DomainID  string         `json:"domain_id"`
+	Mode      string         `json:"mode"`
+	CasesPath string         `json:"cases_path,omitempty"`
+	Scorecard map[string]any `json:"scorecard"`
+	CreatedAt string         `json:"created_at"`
+}
+
+// InboundTrigger is a persisted schedule or webhook starter.
+type InboundTrigger struct {
+	ID              string         `json:"id"`
+	DomainID        string         `json:"domain_id"`
+	Kind            string         `json:"kind"`
+	Enabled         bool           `json:"enabled"`
+	Cron            string         `json:"cron,omitempty"`
+	IntervalSeconds int            `json:"interval_seconds,omitempty"`
+	HasSecret       bool           `json:"has_secret"`
+	Secret          string         `json:"secret,omitempty"`
+	ItemID          string         `json:"item_id,omitempty"`
+	Input           map[string]any `json:"input,omitempty"`
+	ReplayWindowSec int            `json:"replay_window_seconds,omitempty"`
+	LastRunAt       string         `json:"last_run_at,omitempty"`
+	NextRunAt       string         `json:"next_run_at,omitempty"`
+	CreatedAt       string         `json:"created_at"`
+	UpdatedAt       string         `json:"updated_at"`
+}
+
+// TriggerRun records one schedule tick or webhook delivery.
+type TriggerRun struct {
+	ID             string `json:"id"`
+	TriggerID      string `json:"trigger_id"`
+	DomainID       string `json:"domain_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+	CaseID         string `json:"case_id,omitempty"`
+	Status         string `json:"status"`
+	Detail         string `json:"detail,omitempty"`
+	CreatedAt      string `json:"created_at"`
 }
 
 type Preview struct {
