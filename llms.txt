@@ -28,7 +28,8 @@
 - Delivery verify/undo: `POST /api/deliveries/{id}/verify` and `POST /api/deliveries/{id}/undo`.
 - Labeled eval: `agent-factory eval --domain <id> --cases <file>` or `POST /api/domains/{id}/evaluate`.
 - Decision memory: `POST /api/domains/{id}/decision-memory`. Citations land on the proposal.
-- Triggers: `POST /api/domains/{id}/triggers` and signed `POST /api/domains/{id}/triggers/webhook/{trigger_id}`.
+- Triggers: `POST /api/domains/{id}/triggers` and signed `POST /api/domains/{id}/triggers/webhook/{trigger_id}` with `X-AgentFactory-Timestamp` unless `raw_hmac_compat` is set.
+- HTTP path loads need `AGENT_FACTORY_ALLOWED_ROOT`. Egress uses `AGENT_FACTORY_EGRESS_ALLOWLIST`. Encrypt secrets with `AGENT_FACTORY_MASTER_KEY`.
 - Image evidence: `POST /api/cases` with `images` using `https://` or `data:image/(png|jpeg|webp|gif);base64,...`.
 - Case lineage: `GET /api/cases/{id}/lineage` across `pipeline_links` / `downstream_domains`.
 - Add-ons: `agent-factory addon install|list|inspect|pin|remove` and `/api/addons`.

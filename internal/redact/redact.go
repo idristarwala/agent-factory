@@ -2,6 +2,7 @@ package redact
 
 import (
 	"encoding/json"
+	"reflect"
 	"regexp"
 	"strings"
 )
@@ -13,7 +14,14 @@ var secretKeys = []string{
 
 var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`MARKED_SECRET_[A-Za-z0-9_]+`),
-	regexp.MustCompile(`(?i)(api[_-]?key|secret|token|password)\s*[:=]\s*\S+`),
+	regexp.MustCompile(`(?i)["']?(api[_-]?key|secret|token|password|authorization|private[_-]?key)["']?\s*[:=]\s*["']?[^\s"',}]+`),
+	regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._\-+=/]+`),
+	regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_\-]+`),
+	regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{8,}`),
+	regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{8,}`),
+	regexp.MustCompile(`\bghp_[A-Za-z0-9]{8,}`),
+	regexp.MustCompile(`\bAKIA[0-9A-Z]{8,}`),
+	regexp.MustCompile(`(?i)([a-z0-9+.-]+://[^/\s:]+:)([^@/\s]+)(@)`),
 }
 
 func looksSecretKey(key string) bool {
@@ -32,27 +40,51 @@ func looksSecretKey(key string) bool {
 func Text(text string) string {
 	out := text
 	for _, p := range secretPatterns {
+		if p.NumSubexp() == 3 {
+			out = p.ReplaceAllString(out, `${1}[redacted]${3}`)
+			continue
+		}
 		out = p.ReplaceAllString(out, "[redacted]")
 	}
 	return out
 }
 
 func Value(v any) any {
+	return redactValue(normalize(v))
+}
+
+func normalize(v any) any {
+	switch v.(type) {
+	case nil, string, map[string]any, []any:
+		return v
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return v
+	}
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return v
+	}
+	return decoded
+}
+
+func redactValue(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, item := range t {
-			if looksSecretKey(k) {
+			if looksSecretKey(k) && !emptyValue(item) {
 				out[k] = "[redacted]"
 			} else {
-				out[k] = Value(item)
+				out[k] = redactValue(item)
 			}
 		}
 		return out
 	case []any:
 		out := make([]any, len(t))
 		for i, item := range t {
-			out[i] = Value(item)
+			out[i] = redactValue(item)
 		}
 		return out
 	case string:
@@ -62,17 +94,73 @@ func Value(v any) any {
 	}
 }
 
-func ContainsSecret(v any, marker string) bool {
-	blob := stringify(v)
-	if marker != "" && strings.Contains(blob, marker) {
+func emptyValue(v any) bool {
+	if v == nil {
 		return true
 	}
-	for _, p := range secretPatterns {
-		if p.MatchString(blob) {
-			return true
-		}
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t) == ""
+	case []any:
+		return len(t) == 0
+	case map[string]any:
+		return len(t) == 0
 	}
 	return false
+}
+
+func ContainsSecret(v any, marker string) bool {
+	if marker != "" && strings.Contains(stringify(v), marker) {
+		return true
+	}
+	return containsSecret(normalize(v))
+}
+
+func containsSecret(v any) bool {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, item := range t {
+			if looksSecretKey(k) && !emptyValue(item) {
+				return true
+			}
+			if containsSecret(item) {
+				return true
+			}
+		}
+		return false
+	case []any:
+		for _, item := range t {
+			if containsSecret(item) {
+				return true
+			}
+		}
+		return false
+	case string:
+		for _, p := range secretPatterns {
+			if p.MatchString(t) {
+				return true
+			}
+		}
+		return false
+	default:
+		if v == nil {
+			return false
+		}
+		rv := reflect.ValueOf(v)
+		switch rv.Kind() {
+		case reflect.Map, reflect.Slice, reflect.Array, reflect.Struct, reflect.Pointer:
+			return containsSecret(normalize(v))
+		case reflect.String:
+			return containsSecret(rv.String())
+		}
+		blob := stringify(v)
+		for _, p := range secretPatterns {
+			if p.MatchString(blob) {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 func stringify(v any) string {

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/idristarwala/agent-factory/internal/egress"
 )
 
 const DefaultCallTimeout = 15 * time.Second
@@ -33,6 +35,7 @@ type Client struct {
 	HTTP      *http.Client
 	Timeout   time.Duration
 	Dir       string
+	Egress    egress.Policy
 	cmd       *exec.Cmd
 	stdin     io.WriteCloser
 	stdout    *bufio.Reader
@@ -90,7 +93,7 @@ func (t Tool) ReadOnly() bool {
 func (c *Client) Connect(ctx context.Context) error {
 	if c.HTTP == nil {
 		timeout := c.callTimeout()
-		c.HTTP = &http.Client{Timeout: timeout}
+		c.HTTP = c.Egress.Client(timeout)
 	}
 	if c.Transport == "stdio" {
 		if len(c.Command) == 0 {
@@ -160,7 +163,7 @@ func (c *Client) deleteHTTPSession() {
 		return
 	}
 	if client == nil {
-		client = http.DefaultClient
+		client = c.Egress.Client(c.callTimeout())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), c.callTimeout())
 	defer cancel()
@@ -452,7 +455,7 @@ func (c *Client) callHTTP(ctx context.Context, req map[string]any) (any, error) 
 	}
 	client := c.HTTP
 	if client == nil {
-		client = http.DefaultClient
+		client = c.Egress.Client(c.callTimeout())
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {

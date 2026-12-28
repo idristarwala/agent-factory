@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/auth"
+	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/errs"
@@ -24,74 +26,94 @@ type ctxKey int
 const principalKey ctxKey = 1
 
 type Server struct {
-	Factory *engine.Factory
-	UI      fs.FS
+	Factory          *engine.Factory
+	UI               fs.FS
+	AllowedRoot      string
+	DisableRateLimit bool
+	trusted          []*net.IPNet
+	loginLimit       *limiter
+	webhookLimit     *limiter
+	llmLimit         *limiter
 }
 
-func New(f *engine.Factory, ui fs.FS) *Server { return &Server{Factory: f, UI: ui} }
+func New(f *engine.Factory, ui fs.FS) *Server {
+	return &Server{
+		Factory: f, UI: ui, AllowedRoot: confine.RootFromEnv(),
+		trusted:      parseTrustedProxies(os.Getenv("AGENT_FACTORY_TRUSTED_PROXIES")),
+		loginLimit:   newLimiter(envRate("AGENT_FACTORY_RATE_LIMIT_LOGIN", 20)),
+		webhookLimit: newLimiter(envRate("AGENT_FACTORY_RATE_LIMIT_WEBHOOK", 120)),
+		llmLimit:     newLimiter(envRate("AGENT_FACTORY_RATE_LIMIT_LLM", 180)),
+	}
+}
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", s.health)
-	mux.HandleFunc("/api/auth/login", s.login)
-	mux.HandleFunc("/api/auth/logout", s.logout)
-	mux.HandleFunc("/api/auth/me", s.me)
-	mux.HandleFunc("/api/status", s.status)
-	mux.HandleFunc("/api/cases", s.cases)
+	mux.HandleFunc("GET /healthz", s.health)
+	mux.HandleFunc("POST /api/auth/login", s.login)
+	mux.HandleFunc("POST /api/auth/logout", s.logout)
+	mux.HandleFunc("GET /api/auth/me", s.me)
+	mux.HandleFunc("GET /api/status", s.status)
+	mux.HandleFunc("GET /api/cases", s.cases)
+	mux.HandleFunc("POST /api/cases", s.admit)
 	mux.HandleFunc("/api/cases/", s.caseByID)
 	mux.HandleFunc("/api/questions/", s.questions)
-	mux.HandleFunc("/api/metrics", s.metrics)
-	mux.HandleFunc("/api/proposals", s.proposals)
-	mux.HandleFunc("/api/lessons", s.lessons)
-	mux.HandleFunc("/api/actions", s.actions)
+	mux.HandleFunc("GET /api/metrics", s.metrics)
+	mux.HandleFunc("GET /api/proposals", s.proposals)
+	mux.HandleFunc("GET /api/lessons", s.lessons)
+	mux.HandleFunc("GET /api/actions", s.actions)
 	mux.HandleFunc("/api/actions/", s.actionByID)
-	mux.HandleFunc("/api/deliveries", s.deliveries)
+	mux.HandleFunc("GET /api/deliveries", s.deliveries)
 	mux.HandleFunc("/api/deliveries/", s.deliveryByID)
-	mux.HandleFunc("/api/evaluations", s.evaluations)
-	mux.HandleFunc("/api/trigger-runs", s.triggerRuns)
-	mux.HandleFunc("/api/explain/", s.explain)
-	mux.HandleFunc("/api/define", s.define)
-	mux.HandleFunc("/api/domains/load", s.loadDomain)
-	mux.HandleFunc("/api/domains", s.domains)
+	mux.HandleFunc("GET /api/evaluations", s.evaluations)
+	mux.HandleFunc("POST /api/evaluations", s.evaluations)
+	mux.HandleFunc("GET /api/trigger-runs", s.triggerRuns)
+	mux.HandleFunc("GET /api/explain/", s.explain)
+	mux.HandleFunc("POST /api/define", s.define)
+	mux.HandleFunc("POST /api/domains/load", s.loadDomain)
+	mux.HandleFunc("GET /api/domains", s.domains)
 	mux.HandleFunc("/api/domains/", s.domainByID)
 	mux.HandleFunc("/api/shadow", s.shadow)
 	mux.HandleFunc("/api/shadow/", s.shadowByID)
-	mux.HandleFunc("/api/specialists", s.specialists)
+	mux.HandleFunc("GET /api/specialists", s.specialists)
 	mux.HandleFunc("/api/specialists/", s.specialistsByID)
-	mux.HandleFunc("/api/admit", s.admit)
-	mux.HandleFunc("/api/observe", s.observe)
-	mux.HandleFunc("/api/propose", s.propose)
-	mux.HandleFunc("/api/check", s.check)
-	mux.HandleFunc("/api/decide", s.decide)
-	mux.HandleFunc("/api/preview", s.preview)
-	mux.HandleFunc("/api/authorize", s.authorize)
-	mux.HandleFunc("/api/execute", s.execute)
-	mux.HandleFunc("/api/settle", s.settle)
-	mux.HandleFunc("/api/feedback", s.feedback)
-	mux.HandleFunc("/api/corrections", s.corrections)
-	mux.HandleFunc("/api/lessons/pause", s.pause)
-	mux.HandleFunc("/api/lessons/withdraw", s.withdraw)
-	mux.HandleFunc("/api/lessons/activate", s.activate)
-	mux.HandleFunc("/api/lessons/confirm-understanding", s.confirmUnderstanding)
-	mux.HandleFunc("/api/feedback/confirm", s.confirmUnderstanding)
-	mux.HandleFunc("/api/lessons/classify", s.classifyLesson)
-	mux.HandleFunc("/api/lessons/prepare-activation", s.prepareActivation)
-	mux.HandleFunc("/api/lessons/assess", s.assessLesson)
-	mux.HandleFunc("/api/lessons/preview-activation", s.previewActivation)
-	mux.HandleFunc("/api/conflicts", s.conflicts)
-	mux.HandleFunc("/api/pins", s.pins)
+	mux.HandleFunc("POST /api/admit", s.admit)
+	mux.HandleFunc("POST /api/observe", s.observe)
+	mux.HandleFunc("POST /api/propose", s.propose)
+	mux.HandleFunc("POST /api/check", s.check)
+	mux.HandleFunc("POST /api/decide", s.decide)
+	mux.HandleFunc("POST /api/preview", s.preview)
+	mux.HandleFunc("POST /api/authorize", s.authorize)
+	mux.HandleFunc("/api/authorizations/", s.authorizationByID)
+	mux.HandleFunc("POST /api/execute", s.execute)
+	mux.HandleFunc("POST /api/settle", s.settle)
+	mux.HandleFunc("POST /api/feedback", s.feedback)
+	mux.HandleFunc("POST /api/corrections", s.corrections)
+	mux.HandleFunc("POST /api/lessons/pause", s.pause)
+	mux.HandleFunc("POST /api/lessons/withdraw", s.withdraw)
+	mux.HandleFunc("POST /api/lessons/activate", s.activate)
+	mux.HandleFunc("POST /api/lessons/confirm-understanding", s.confirmUnderstanding)
+	mux.HandleFunc("POST /api/feedback/confirm", s.confirmUnderstanding)
+	mux.HandleFunc("POST /api/lessons/classify", s.classifyLesson)
+	mux.HandleFunc("POST /api/lessons/prepare-activation", s.prepareActivation)
+	mux.HandleFunc("POST /api/lessons/assess", s.assessLesson)
+	mux.HandleFunc("POST /api/lessons/preview-activation", s.previewActivation)
+	mux.HandleFunc("GET /api/conflicts", s.conflicts)
+	mux.HandleFunc("GET /api/pins", s.pins)
+	mux.HandleFunc("POST /api/pins", s.pins)
 	mux.HandleFunc("/api/pins/", s.pinByID)
-	mux.HandleFunc("/api/proposal-sets", s.proposalSets)
+	mux.HandleFunc("GET /api/proposal-sets", s.proposalSets)
+	mux.HandleFunc("POST /api/proposal-sets", s.proposalSets)
 	mux.HandleFunc("/api/proposal-sets/", s.proposalSetByID)
-	mux.HandleFunc("/api/approvals/groups", s.approvalGroups)
-	mux.HandleFunc("/api/approvals/bulk-preview", s.bulkPreview)
-	mux.HandleFunc("/api/approvals/bulk-decide", s.bulkDecide)
-	mux.HandleFunc("/api/addons", s.addons)
+	mux.HandleFunc("GET /api/approvals/groups", s.approvalGroups)
+	mux.HandleFunc("POST /api/approvals/bulk-preview", s.bulkPreview)
+	mux.HandleFunc("POST /api/approvals/bulk-decide", s.bulkDecide)
+	mux.HandleFunc("GET /api/addons", s.addons)
+	mux.HandleFunc("POST /api/addons", s.addons)
 	mux.HandleFunc("/api/addons/", s.addonByID)
 	if s.UI != nil {
 		mux.Handle("/", spa(s.UI))
 	}
-	return limit(rewriteV1(s.protect(mux)))
+	return limit(rewriteV1(s.protect(s.rateLimit(mux))))
 }
 
 func rewriteV1(next http.Handler) http.Handler {
@@ -126,10 +148,7 @@ func (s *Server) protect(next http.Handler) http.Handler {
 	allowed := auth.AllowedOrigins(os.Getenv(auth.OriginsEnv))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		proto := "http"
-		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-			proto = "https"
-		}
+		proto := s.requestProto(r)
 		originOK := auth.OriginAllowed(origin, r.Host, proto, allowed)
 		if origin != "" && originOK {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
@@ -252,13 +271,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	http.SetCookie(w, sessionCookie(r, cookie, 12*time.Hour))
+	http.SetCookie(w, s.sessionCookie(r, cookie, 12*time.Hour))
 	writeJSON(w, 200, principalBody(person))
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	_ = s.Factory.LogoutSession(sessionID(r))
-	http.SetCookie(w, sessionCookie(r, "", -time.Hour))
+	http.SetCookie(w, s.sessionCookie(r, "", -time.Hour))
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -284,8 +303,8 @@ func primaryRole(person model.Person) string {
 	return best
 }
 
-func sessionCookie(r *http.Request, value string, ttl time.Duration) *http.Cookie {
-	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+func (s *Server) sessionCookie(r *http.Request, value string, ttl time.Duration) *http.Cookie {
+	secure := s.requestProto(r) == "https"
 	return &http.Cookie{
 		Name:     auth.CookieName,
 		Value:    value,
@@ -340,7 +359,7 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSuffix(path, "/turns")
 		id = strings.Trim(id, "/")
 		if r.Method != http.MethodPost {
-			writeErr(w, errs.Refuse("POST /api/cases/{id}/turns is required"))
+			writeMethod(w, "POST /api/cases/{id}/turns")
 			return
 		}
 		var in struct {
@@ -360,7 +379,7 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodGet {
-		writeErr(w, errs.Refuse("GET /api/cases/{id} is required"))
+		writeMethod(w, "GET /api/cases/{id}")
 		return
 	}
 	view, err := s.Factory.CaseView(path)
@@ -455,7 +474,12 @@ func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 	)
 	switch {
 	case strings.TrimSpace(in.Path) != "":
-		d, cfg, err = s.Factory.LoadDomainFromAPI(caller, in.Path, in.People)
+		confined, confErr := confine.Path(s.AllowedRoot, in.Path)
+		if confErr != nil {
+			writeErr(w, confErr)
+			return
+		}
+		d, cfg, err = s.Factory.LoadDomainFromAPI(caller, confined, in.People)
 	case in.Domain != nil:
 		if in.Skill != "" {
 			in.Domain.Skill = in.Skill
@@ -486,7 +510,7 @@ func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) domains(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeErr(w, errs.Refuse("GET /api/domains is required"))
+		writeMethod(w, "GET /api/domains")
 		return
 	}
 	rows, err := s.Factory.ListDomains()
@@ -518,7 +542,7 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasSuffix(path, "/mode") {
 		if r.Method != http.MethodPost {
-			writeErr(w, errs.Refuse("POST /api/domains/{id}/mode is required"))
+			writeMethod(w, "POST /api/domains/{id}/mode")
 			return
 		}
 		id := strings.TrimSuffix(path, "/mode")
@@ -535,7 +559,7 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodGet {
-		writeErr(w, errs.Refuse("GET /api/domains/{id} is required"))
+		writeMethod(w, "GET /api/domains/{id}")
 		return
 	}
 	d, err := s.Factory.ListDomains()
@@ -622,7 +646,7 @@ func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path 
 	switch path {
 	case "baseline", "gate":
 		if r.Method != http.MethodPost {
-			writeErr(w, errs.Refuse("POST /api/specialists/baseline is required"))
+			writeMethod(w, "POST /api/specialists/baseline")
 			return
 		}
 		var in struct {
@@ -643,7 +667,7 @@ func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path 
 		writeResult(w, gate, err)
 	case "promote":
 		if r.Method != http.MethodPost {
-			writeErr(w, errs.Refuse("POST /api/specialists/promote is required"))
+			writeMethod(w, "POST /api/specialists/promote")
 			return
 		}
 		var in struct {
@@ -659,7 +683,7 @@ func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path 
 		writeResult(w, d, err)
 	case "disable":
 		if r.Method != http.MethodPost {
-			writeErr(w, errs.Refuse("POST /api/specialists/disable is required"))
+			writeMethod(w, "POST /api/specialists/disable")
 			return
 		}
 		var in struct {
@@ -673,7 +697,7 @@ func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path 
 		writeResult(w, d, err)
 	default:
 		if r.Method != http.MethodGet {
-			writeErr(w, errs.Refuse("GET /api/specialists is required"))
+			writeMethod(w, "GET /api/specialists")
 			return
 		}
 		rows, err := s.Factory.ListSpecialistTraces(r.URL.Query().Get("case_id"), firstNonEmpty(path, r.URL.Query().Get("domain_id")))
@@ -794,14 +818,35 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		PreviewID string `json:"preview_id"`
-		ActorID   string `json:"actor_id"`
+		PreviewID            string  `json:"preview_id"`
+		ActorID              string  `json:"actor_id"`
+		StandingPermissionID string  `json:"standing_permission_id"`
+		ExpiresHours         float64 `json:"expires_hours"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	authz, err := s.Factory.Authorize(in.PreviewID, actor(r).ID, 1, "", "")
+	hours := in.ExpiresHours
+	if hours == 0 {
+		hours = 1
+	}
+	authz, err := s.Factory.Authorize(in.PreviewID, actor(r).ID, hours, in.StandingPermissionID, "")
+	writeResult(w, authz, err)
+}
+
+func (s *Server) authorizationByID(w http.ResponseWriter, r *http.Request) {
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/authorizations/"), "/")
+	id, suffix, _ := strings.Cut(path, "/")
+	if suffix != "cosign" {
+		writeMethod(w, "POST /api/authorizations/{id}/cosign")
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "POST required"})
+		return
+	}
+	authz, err := s.Factory.Cosign(id, actor(r).ID)
 	writeResult(w, authz, err)
 }
 
@@ -820,12 +865,26 @@ func (s *Server) execute(w http.ResponseWriter, r *http.Request) {
 func (s *Server) settle(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ActionID string `json:"action_id"`
+		Outcome  string `json:"outcome"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	receipt, err := s.Factory.Settle(in.ActionID, nil)
+	var outcome *model.ReceiptOutcome
+	switch strings.TrimSpace(in.Outcome) {
+	case "":
+	case string(model.ReceiptConfirmed):
+		v := model.ReceiptConfirmed
+		outcome = &v
+	case string(model.ReceiptDidNotHappen):
+		v := model.ReceiptDidNotHappen
+		outcome = &v
+	default:
+		writeErr(w, errs.Refuse("outcome must be confirmed or did_not_happen"))
+		return
+	}
+	receipt, err := s.Factory.SettleAs(actor(r).ID, in.ActionID, outcome)
 	writeResult(w, receipt, err)
 }
 
@@ -857,7 +916,7 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) corrections(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeErr(w, errs.Refuse("POST /api/corrections is required"))
+		writeMethod(w, "POST /api/corrections")
 		return
 	}
 	var in struct {
@@ -889,7 +948,7 @@ func (s *Server) questions(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSuffix(path, "/answer")
 	id = strings.Trim(id, "/")
 	if r.Method != http.MethodPost || !strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/answer") {
-		writeErr(w, errs.Refuse("POST /api/questions/{id}/answer is required"))
+		writeMethod(w, "POST /api/questions/{id}/answer")
 		return
 	}
 	var in struct {
@@ -1135,10 +1194,21 @@ func writeResult(w http.ResponseWriter, v any, err error) {
 
 func writeErr(w http.ResponseWriter, err error) {
 	code := 400
-	if errs.IsConflict(err) {
+	switch {
+	case errs.IsForbidden(err):
+		code = 403
+	case errs.IsNotFound(err):
+		code = 404
+	case errs.IsConflict(err):
 		code = 409
+	case errs.IsRefused(err):
+		code = 400
 	}
 	writeJSON(w, code, map[string]any{"error": err.Error()})
+}
+
+func writeMethod(w http.ResponseWriter, want string) {
+	writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": want + " is required"})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

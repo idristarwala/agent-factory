@@ -115,7 +115,8 @@ func (f *Factory) Authorize(previewID, actorID string, hours float64, standingID
 	if action.Flagged {
 		return model.Authorization{}, f.refuse("Authorize", first(action.FlagReason, "action is flagged"))
 	}
-	if action.Reversibility != model.RestoredExactly && d.HighRiskRequiresTwoPeople && (secondActor == "" || secondActor == actorID) {
+	needsSecond := action.Reversibility != model.RestoredExactly && d.HighRiskRequiresTwoPeople
+	if needsSecond && secondActor != "" && secondActor == actorID {
 		return model.Authorization{}, f.refuse("Authorize", "irreversible or offset-only changes need a stronger approval")
 	}
 	if standingID != "" {
@@ -142,9 +143,17 @@ func (f *Factory) Authorize(previewID, actorID string, hours float64, standingID
 	auth := model.Authorization{
 		ID: ids.New("auth"), ActionID: action.ID, PreviewID: preview.ID, ContentHash: preview.ContentHash,
 		ActorID: actorID, StandingPermissionID: standingID, ExpiresAt: f.Clock.Now().Add(time.Duration(hours * float64(time.Hour))).UTC().Format(time.RFC3339Nano),
-		CreatedAt: f.Clock.NowISO(),
+		CreatedAt: f.Clock.NowISO(), Status: "authorized",
 	}
-	action.State = model.ActionAuthorized
+	if needsSecond && secondActor == "" {
+		auth.Status = "pending_second_approval"
+		action.State = model.ActionPendingSecondApproval
+	} else {
+		if secondActor != "" {
+			auth.SecondActorID = secondActor
+		}
+		action.State = model.ActionAuthorized
+	}
 	action.AuthorizationID = auth.ID
 	if err := f.save("authorization", auth.ID, auth); err != nil {
 		return model.Authorization{}, err
@@ -153,6 +162,55 @@ func (f *Factory) Authorize(previewID, actorID string, hours float64, standingID
 		return model.Authorization{}, err
 	}
 	f.event("authorize", map[string]any{"authorization_id": auth.ID, "action_id": action.ID})
+	return auth, nil
+}
+
+func (f *Factory) Cosign(authID, actorID string) (model.Authorization, error) {
+	raw, err := f.Store.Get("authorization", authID)
+	if err != nil {
+		return model.Authorization{}, err
+	}
+	if raw == nil {
+		return model.Authorization{}, f.refuse("Authorize", "unknown authorization")
+	}
+	auth, err := decode[model.Authorization](raw)
+	if err != nil {
+		return model.Authorization{}, err
+	}
+	if auth.Void || auth.Used {
+		return model.Authorization{}, f.refuse("Authorize", "authorization is no longer pending")
+	}
+	if auth.Status != "pending_second_approval" {
+		return model.Authorization{}, f.refuse("Authorize", "authorization is not waiting for a second person")
+	}
+	if actorID == "" || actorID == auth.ActorID {
+		return model.Authorization{}, f.refuse("Authorize", "a distinct second person must cosign")
+	}
+	action, err := f.getAction(auth.ActionID)
+	if err != nil {
+		return model.Authorization{}, err
+	}
+	d, err := f.getDomain(action.DomainID)
+	if err != nil {
+		return model.Authorization{}, err
+	}
+	person, err := f.person(actorID)
+	if err != nil {
+		return model.Authorization{}, err
+	}
+	if !hasAuthority(person, d, "act") && !hasAuthority(person, d, "decide") {
+		return model.Authorization{}, f.refuse("Authorize", "the person or standing permission does not cover it")
+	}
+	auth.SecondActorID = actorID
+	auth.Status = "authorized"
+	action.State = model.ActionAuthorized
+	if err := f.save("authorization", auth.ID, auth); err != nil {
+		return model.Authorization{}, err
+	}
+	if err := f.save("action", action.ID, action); err != nil {
+		return model.Authorization{}, err
+	}
+	f.event("authorize_cosign", map[string]any{"authorization_id": auth.ID, "action_id": action.ID, "actor_id": actorID})
 	return auth, nil
 }
 
@@ -180,7 +238,7 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	if err := f.refusePinOverwrite(c, d, dec.ConfirmedAnswer, nil, true); err != nil {
 		return model.Receipt{}, err
 	}
-	if action.AuthorizationID == "" {
+	if action.AuthorizationID == "" || action.State == model.ActionPendingSecondApproval {
 		return model.Receipt{}, f.refuse("Execute", "no authorization")
 	}
 	raw, err := f.Store.Get("authorization", action.AuthorizationID)
@@ -200,6 +258,9 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	}
 	if hash != auth.ContentHash {
 		return model.Receipt{}, f.refuse("Execute", "content differs from what was authorized")
+	}
+	if auth.Status == "pending_second_approval" {
+		return model.Receipt{}, f.refuse("Execute", "second approval is required")
 	}
 	tgt := f.targetFor(action.Target)
 	if tgt == nil && !f.practiceDomain(d) {
@@ -395,6 +456,27 @@ func actionMatchesFieldMap(content, confirmed map[string]any) bool {
 		}
 	}
 	return false
+}
+
+func (f *Factory) SettleAs(actorID, actionID string, personOutcome *model.ReceiptOutcome) (model.Receipt, error) {
+	if actorID != "" {
+		action, err := f.getAction(actionID)
+		if err != nil {
+			return model.Receipt{}, err
+		}
+		d, err := f.getDomain(action.DomainID)
+		if err != nil {
+			return model.Receipt{}, err
+		}
+		person, err := f.person(actorID)
+		if err != nil {
+			return model.Receipt{}, err
+		}
+		if !hasAuthority(person, d, "act") && !hasAuthority(person, d, "decide") {
+			return model.Receipt{}, f.refuse("Settle", "the person does not cover settle")
+		}
+	}
+	return f.Settle(actionID, personOutcome)
 }
 
 func (f *Factory) Settle(actionID string, personOutcome *model.ReceiptOutcome) (model.Receipt, error) {

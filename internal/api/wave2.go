@@ -7,13 +7,22 @@ import (
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/auth"
+	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
+func (s *Server) confineCasesPath(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", nil
+	}
+	return confine.Path(s.AllowedRoot, path)
+}
+
 func webhookPath(path string) bool {
-	return strings.Contains(path, "/triggers/webhook/")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	return len(parts) == 6 && parts[0] == "api" && parts[1] == "domains" && parts[3] == "triggers" && parts[4] == "webhook" && parts[2] != "" && parts[5] != ""
 }
 
 func (s *Server) deliveries(w http.ResponseWriter, r *http.Request) {
@@ -30,14 +39,14 @@ func (s *Server) deliveryByID(w http.ResponseWriter, r *http.Request) {
 	switch suffix {
 	case "verify":
 		if r.Method != http.MethodPost {
-			writeErr(w, errs.Refuse("POST /api/deliveries/{id}/verify is required"))
+			writeMethod(w, "POST /api/deliveries/{id}/verify")
 			return
 		}
 		action, err := s.Factory.VerifyDelivery(id)
 		writeResult(w, action, err)
 	case "undo":
 		if r.Method != http.MethodPost {
-			writeErr(w, errs.Refuse("POST /api/deliveries/{id}/undo is required"))
+			writeMethod(w, "POST /api/deliveries/{id}/undo")
 			return
 		}
 		var in struct {
@@ -48,7 +57,7 @@ func (s *Server) deliveryByID(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, action, err)
 	default:
 		if r.Method != http.MethodGet {
-			writeErr(w, errs.Refuse("GET /api/deliveries/{id} is required"))
+			writeMethod(w, "GET /api/deliveries/{id}")
 			return
 		}
 		writeJSON(w, 200, s.Factory.Explain(id))
@@ -78,7 +87,7 @@ func (s *Server) domainWave2(w http.ResponseWriter, r *http.Request, path string
 		return true
 	case "evaluations":
 		if r.Method != http.MethodGet {
-			writeErr(w, errs.Refuse("GET /api/domains/{id}/evaluations is required"))
+			writeMethod(w, "GET /api/domains/{id}/evaluations")
 			return true
 		}
 		rows, err := s.Factory.ListEvalRuns(domainID)
@@ -97,7 +106,7 @@ func (s *Server) domainWave2(w http.ResponseWriter, r *http.Request, path string
 
 func (s *Server) domainEvaluate(w http.ResponseWriter, r *http.Request, domainID string) {
 	if r.Method != http.MethodPost {
-		writeErr(w, errs.Refuse("POST /api/domains/{id}/evaluate is required"))
+		writeMethod(w, "POST /api/domains/{id}/evaluate")
 		return
 	}
 	var in struct {
@@ -114,7 +123,12 @@ func (s *Server) domainEvaluate(w http.ResponseWriter, r *http.Request, domainID
 	if in.Live {
 		mode = "live"
 	}
-	run, err := s.Factory.EvaluateLabeledCases(domainID, actor(r).ID, in.CasesPath, mode, in.Cases)
+	casesPath, err := s.confineCasesPath(in.CasesPath)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	run, err := s.Factory.EvaluateLabeledCases(domainID, actor(r).ID, casesPath, mode, in.Cases)
 	writeResult(w, run, err)
 }
 
@@ -145,7 +159,7 @@ func (s *Server) domainDecisionMemory(w http.ResponseWriter, r *http.Request, do
 		d, err := s.Factory.SetDecisionMemory(domainID, actor(r).ID, in.Enabled, in.TopK)
 		writeResult(w, d, err)
 	default:
-		writeErr(w, errs.Refuse("GET or POST /api/domains/{id}/decision-memory is required"))
+		writeMethod(w, "GET or POST /api/domains/{id}/decision-memory")
 	}
 }
 
@@ -165,11 +179,15 @@ func (s *Server) domainTriggers(w http.ResponseWriter, r *http.Request, domainID
 			rows, err := s.Factory.ListTriggers(domainID)
 			writeResult(w, rows, err)
 		case http.MethodPost:
-			var in model.InboundTrigger
+			var in struct {
+				model.InboundTrigger
+				Secret string `json:"secret"`
+			}
 			if err := readJSON(r, &in); err != nil {
 				writeErr(w, err)
 				return
 			}
+			in.InboundTrigger.Secret = in.Secret
 			in.DomainID = domainID
 			if in.Kind == "" {
 				in.Kind = "schedule"
@@ -177,7 +195,7 @@ func (s *Server) domainTriggers(w http.ResponseWriter, r *http.Request, domainID
 			if !in.Enabled && r.URL.Query().Get("enabled") != "0" {
 				in.Enabled = true
 			}
-			tr, err := s.Factory.UpsertTrigger(actor(r).ID, in)
+			tr, err := s.Factory.UpsertTrigger(actor(r).ID, in.InboundTrigger)
 			if err == nil && tr.Kind == "webhook" {
 				// Return the generated secret once so the operator can configure the sender.
 				if stored, getErr := s.Factory.Store.GetTrigger(tr.ID); getErr == nil && stored != nil {
@@ -190,7 +208,7 @@ func (s *Server) domainTriggers(w http.ResponseWriter, r *http.Request, domainID
 			}
 			writeResult(w, tr, err)
 		default:
-			writeErr(w, errs.Refuse("GET or POST /api/domains/{id}/triggers is required"))
+			writeMethod(w, "GET or POST /api/domains/{id}/triggers")
 		}
 		return
 	}
@@ -199,7 +217,7 @@ func (s *Server) domainTriggers(w http.ResponseWriter, r *http.Request, domainID
 
 func (s *Server) ingestWebhook(w http.ResponseWriter, r *http.Request, domainID, triggerID string) {
 	if r.Method != http.MethodPost {
-		writeErr(w, errs.Refuse("POST /api/domains/{id}/triggers/webhook/{trigger_id} is required"))
+		writeMethod(w, "POST /api/domains/{id}/triggers/webhook/{trigger_id}")
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
@@ -232,7 +250,12 @@ func (s *Server) evaluations(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		run, err := s.Factory.EvaluateLabeledCases(in.DomainID, actor(r).ID, in.CasesPath, in.Mode, in.Cases)
+		casesPath, pathErr := s.confineCasesPath(in.CasesPath)
+		if pathErr != nil {
+			writeErr(w, pathErr)
+			return
+		}
+		run, err := s.Factory.EvaluateLabeledCases(in.DomainID, actor(r).ID, casesPath, in.Mode, in.Cases)
 		writeResult(w, run, err)
 		return
 	}

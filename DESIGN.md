@@ -75,7 +75,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## 11. Changing the outside world
 
-**Chosen:** Preview, Authorize, Execute, Settle. The send intention is saved before anything leaves. Receipts are confirmed, did not happen, or Unknown. MCP tool calls use the same lifecycle.
+**Chosen:** Preview, Authorize, Execute, Settle. The send intention is saved before anything leaves. Receipts are confirmed, did not happen, or Unknown. MCP tool calls use the same lifecycle. High-risk domains that require two people keep the first authorization in `pending_second_approval` until a distinct actor cosigns.
 
 **Why:** a crash between send and receipt must not look like success or failure. See Diagram 2 and the action state machine.
 

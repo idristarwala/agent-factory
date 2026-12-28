@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"strings"
+
 	"github.com/idristarwala/agent-factory/internal/images"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -13,6 +15,15 @@ func (f *Factory) attachImages(c *model.Case, incoming []model.ImageEvidence) er
 	normalized, err := images.Normalize(c.ID, incoming)
 	if err != nil {
 		return f.refuse("Admit", err.Error())
+	}
+	for i, img := range normalized {
+		if strings.HasPrefix(strings.ToLower(img.URL), "https://") {
+			snap, snapErr := images.Snapshot(img, f.EgressPolicy())
+			if snapErr != nil {
+				return f.refuse("Admit", snapErr.Error())
+			}
+			normalized[i] = snap
+		}
 	}
 	c.Images = append([]model.ImageEvidence{}, c.Images...)
 	c.Images = append(c.Images, normalized...)

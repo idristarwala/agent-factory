@@ -1,6 +1,9 @@
 package errs
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 type Refused struct {
 	Reason string
@@ -11,8 +14,8 @@ func (e *Refused) Error() string { return e.Reason }
 func Refuse(reason string) error { return &Refused{Reason: reason} }
 
 func IsRefused(err error) bool {
-	_, ok := err.(*Refused)
-	return ok
+	var refused *Refused
+	return errors.As(err, &refused)
 }
 
 type Conflict struct {
@@ -24,8 +27,34 @@ func (e *Conflict) Error() string { return e.Reason }
 func NewConflict(reason string) error { return &Conflict{Reason: reason} }
 
 func IsConflict(err error) bool {
-	_, ok := err.(*Conflict)
-	return ok
+	var conflict *Conflict
+	return errors.As(err, &conflict)
+}
+
+type Forbidden struct {
+	Reason string
+}
+
+func (e *Forbidden) Error() string { return e.Reason }
+
+func NewForbidden(reason string) error { return &Forbidden{Reason: reason} }
+
+func IsForbidden(err error) bool {
+	var forbidden *Forbidden
+	return errors.As(err, &forbidden)
+}
+
+type NotFound struct {
+	Reason string
+}
+
+func (e *NotFound) Error() string { return e.Reason }
+
+func NewNotFound(reason string) error { return &NotFound{Reason: reason} }
+
+func IsNotFound(err error) bool {
+	var missing *NotFound
+	return errors.As(err, &missing)
 }
 
 func Errorf(format string, args ...any) error {

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 )
 
@@ -55,7 +56,7 @@ func NewMCP(cfg MCPConfig) (*MCP, error) {
 			transport = "stdio"
 		}
 	}
-	client := &mcp.Client{Transport: transport, URL: cfg.URL}
+	client := &mcp.Client{Transport: transport, URL: cfg.URL, Egress: egress.Policy{AllowPrivate: true}}
 	if cfg.TimeoutSeconds > 0 {
 		client.Timeout = time.Duration(cfg.TimeoutSeconds * float64(time.Second))
 	}

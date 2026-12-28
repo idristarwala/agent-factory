@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 )
 
@@ -28,7 +29,7 @@ func TestStreamableHTTPListsTools(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": result})
 	}))
 	defer srv.Close()
-	client := &mcp.Client{Transport: "http", URL: srv.URL}
+	client := &mcp.Client{Transport: "http", URL: srv.URL, Egress: egress.LoopbackForTest()}
 	if err := client.Connect(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +53,7 @@ func TestListToolsKeepsInputSchema(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": result})
 	}))
 	defer srv.Close()
-	client := &mcp.Client{Transport: "http", URL: srv.URL}
+	client := &mcp.Client{Transport: "http", URL: srv.URL, Egress: egress.LoopbackForTest()}
 	if err := client.Connect(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +156,7 @@ func TestHTTPCapturesSessionID(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": result})
 	}))
 	defer srv.Close()
-	client := &mcp.Client{Transport: "streamable-http", URL: srv.URL}
+	client := &mcp.Client{Transport: "streamable-http", URL: srv.URL, Egress: egress.LoopbackForTest()}
 	if err := client.Connect(context.Background()); err != nil {
 		t.Fatal(err)
 	}

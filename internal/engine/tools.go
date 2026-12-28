@@ -115,6 +115,7 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 		}
 		client := &mcp.Client{
 			Transport: transport, Command: server.Argv(), URL: server.URL, Timeout: timeout, Dir: dir,
+			Egress: f.EgressPolicy(),
 		}
 		if err := client.Connect(ctx); err != nil {
 			for _, opened := range sess.clients {
@@ -403,7 +404,7 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 			trace.Result = err.Error()
 			return trace
 		}
-		trace.Result = raw
+		trace.Result = redact.Value(raw)
 		return trace
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, f.loadedDomain(d.ID)))
@@ -417,7 +418,7 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 		return trace
 	}
 	text, isError := mcp.FormatToolResult(raw)
-	trace.Result = text
+	trace.Result = redact.Value(text)
 	trace.IsError = isError
 	f.event("tool_call", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "is_error": isError, "duration_ms": trace.DurationMS})
 	return trace

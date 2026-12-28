@@ -4,6 +4,7 @@ package addons
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,7 +12,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
 	"github.com/idristarwala/agent-factory/internal/checks"
-	"github.com/idristarwala/agent-factory/internal/images"
+	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"gopkg.in/yaml.v3"
 )
@@ -123,11 +124,12 @@ func validateTool(tool model.AddonTool) (model.AddonTool, error) {
 	if tool.URL == "" {
 		return tool, fmt.Errorf("tool url is required")
 	}
-	if _, err := images.Validate(model.ImageEvidence{URL: tool.URL}); err != nil && !strings.HasPrefix(tool.URL, "https://") {
-		return tool, fmt.Errorf("tool url must be https")
+	parsed, err := url.Parse(tool.URL)
+	if err != nil {
+		return tool, fmt.Errorf("tool url is invalid")
 	}
-	if !strings.HasPrefix(strings.ToLower(tool.URL), "https://") {
-		return tool, fmt.Errorf("tool url must be https")
+	if err := egress.FromEnv().ValidateURL(parsed); err != nil {
+		return tool, fmt.Errorf("tool url is not allowed: %w", err)
 	}
 	if strings.Contains(strings.ToLower(tool.URL), "javascript:") {
 		return tool, fmt.Errorf("tool url is not allowed")

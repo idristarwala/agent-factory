@@ -46,9 +46,11 @@ func TestWave2OpsHTTP(t *testing.T) {
 	}
 
 	body := []byte(`{"ok":true}`)
+	ts := "1767225600"
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/domains/catalog-cleanup/triggers/webhook/hook-http", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(auth.SignatureHeader, auth.SignWebhook("http-secret", "", body))
+	req.Header.Set(auth.SignatureHeader, auth.SignWebhook("http-secret", ts, body))
+	req.Header.Set(auth.TimestampHeader, ts)
 	req.Header.Set("Idempotency-Key", "http-idem")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -59,7 +61,8 @@ func TestWave2OpsHTTP(t *testing.T) {
 		t.Fatalf("webhook status %d", resp.StatusCode)
 	}
 	req2, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/domains/catalog-cleanup/triggers/webhook/hook-http", bytes.NewReader(body))
-	req2.Header.Set(auth.SignatureHeader, auth.SignWebhook("http-secret", "", body))
+	req2.Header.Set(auth.SignatureHeader, auth.SignWebhook("http-secret", ts, body))
+	req2.Header.Set(auth.TimestampHeader, ts)
 	req2.Header.Set("Idempotency-Key", "http-idem")
 	resp2, err := http.DefaultClient.Do(req2)
 	if err != nil {
