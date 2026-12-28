@@ -126,8 +126,8 @@ func (f *Factory) Authorize(previewID, actorID string, hours float64, standingID
 		return model.Authorization{}, f.refuse("Authorize", first(action.FlagReason, "action is flagged"))
 	}
 	needsSecond := action.Reversibility != model.RestoredExactly && d.HighRiskRequiresTwoPeople
-	if needsSecond && secondActor != "" && secondActor == actorID {
-		return model.Authorization{}, f.refuse("Authorize", "irreversible or offset-only changes need a stronger approval")
+	if needsSecond && secondActor != "" {
+		return model.Authorization{}, f.refuse("Authorize", "a second actor must cosign; Authorize cannot accept an unverified second_actor")
 	}
 	if standingID != "" {
 		perm, err := f.getPermission(standingID)
@@ -155,13 +155,10 @@ func (f *Factory) Authorize(previewID, actorID string, hours float64, standingID
 		ActorID: actorID, StandingPermissionID: standingID, ExpiresAt: clock.Format(f.Clock.Now().Add(time.Duration(hours * float64(time.Hour))).UTC()),
 		CreatedAt: f.Clock.NowISO(), Status: "authorized",
 	}
-	if needsSecond && secondActor == "" {
+	if needsSecond {
 		auth.Status = "pending_second_approval"
 		action.State = model.ActionPendingSecondApproval
 	} else {
-		if secondActor != "" {
-			auth.SecondActorID = secondActor
-		}
 		action.State = model.ActionAuthorized
 	}
 	action.AuthorizationID = auth.ID
@@ -441,9 +438,6 @@ func actionMatchesDecision(content map[string]any, confirmed any, d model.Domain
 		if got == want {
 			matched = true
 		}
-		if contains(d.AllowedActions, got) {
-			matched = true
-		}
 	}
 	if answer, ok := content["answer"]; ok && fmt.Sprint(answer) != want {
 		return false
@@ -638,6 +632,9 @@ func (f *Factory) LateProof(actionID string, outcome model.ReceiptOutcome, proof
 	action, err := f.getAction(actionID)
 	if err != nil {
 		return model.Receipt{}, err
+	}
+	if outcome == model.ReceiptConfirmed {
+		return f.confirmSettled(action, proof)
 	}
 	return f.correctReceipt(action, outcome, proof)
 }

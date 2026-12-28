@@ -6,6 +6,7 @@ require (
 	github.com/go-git/go-git/v5 v5.16.4
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/santhosh-tekuri/jsonschema/v5 v5.3.1
+	go.starlark.net v0.0.0-20261221180255-43101ead1d42
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.64.0
 )

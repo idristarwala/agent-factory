@@ -81,9 +81,17 @@ func TestUnknownEvidenceStaysUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := Eval(expr, Context{ScopeMode: true, Facts: []Fact{{Name: "product_record", Status: "unknown"}}})
+	got := Eval(expr, Context{ScopeMode: true, Facts: []Fact{{Name: "brands", Status: "unknown"}}})
 	if !got.Unknown {
 		t.Fatalf("unknown evidence collapsed: %#v", got)
+	}
+	eq, err := Parse(map[string]any{"field": "brands", "op": "eq", "value": "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelated := Eval(eq, Context{ScopeMode: true, Facts: []Fact{{Name: "product_record", Status: "unknown"}}})
+	if unrelated.Unknown {
+		t.Fatalf("unrelated unknown fact poisoned an absent field: %#v", unrelated)
 	}
 }
 
@@ -112,5 +120,55 @@ func TestOverlapDetectsDisjointEquals(t *testing.T) {
 	notA, _ := Parse(map[string]any{"not": map[string]any{"field": "sku", "op": "eq", "value": "A"}})
 	if Overlap(left, notA) {
 		t.Fatal("sku=A and not sku=A must not overlap")
+	}
+}
+
+func TestOverlapFieldToFieldToleranceNamespaceAndSets(t *testing.T) {
+	fieldEq, _ := Parse(map[string]any{"field": "price", "op": "eq", "right": "msrp"})
+	constEq, _ := Parse(map[string]any{"field": "price", "op": "eq", "value": 10})
+	if !Overlap(fieldEq, constEq) {
+		t.Fatal("field-to-field eq must stay potentially overlapping with a constant eq")
+	}
+	tolA, _ := Parse(map[string]any{"field": "price", "op": "eq", "value": 10.0, "tolerance": 0.5})
+	tolB, _ := Parse(map[string]any{"field": "price", "op": "eq", "value": 10.4, "tolerance": 0.5})
+	if !Overlap(tolA, tolB) {
+		t.Fatal("eq with overlapping numeric tolerance must overlap")
+	}
+	tolC, _ := Parse(map[string]any{"field": "price", "op": "eq", "value": 12.0, "tolerance": 0.1})
+	if Overlap(tolA, tolC) {
+		t.Fatal("eq with disjoint tolerance bands must not overlap")
+	}
+	bare, _ := Parse(map[string]any{"field": "sku", "op": "eq", "value": "A"})
+	ns, _ := Parse(map[string]any{"field": "evidence.sku", "op": "eq", "value": "B"})
+	if Overlap(bare, ns) {
+		t.Fatal("canonical sku vs evidence.sku with different values must stay disjoint")
+	}
+	inA, _ := Parse(map[string]any{"field": "color", "op": "in", "values": []any{"red", "blue"}})
+	inB, _ := Parse(map[string]any{"field": "color", "op": "enum", "values": []any{"green", "blue"}})
+	if !Overlap(inA, inB) {
+		t.Fatal("in/enum sets that share a value must overlap")
+	}
+	inC, _ := Parse(map[string]any{"field": "color", "op": "in", "values": []any{"green"}})
+	if Overlap(inA, inC) {
+		t.Fatal("disjoint in/enum sets must not overlap")
+	}
+}
+
+func TestDNFCapReturnsConservativeOverlap(t *testing.T) {
+	nest := func() Expr {
+		inner := Expr{Op: "eq", Field: "sku", Value: "A"}
+		cur := inner
+		for i := 0; i < 12; i++ {
+			cur = Expr{Op: "all", All: []Expr{
+				{Op: "any", Any: []Expr{cur, {Op: "eq", Field: "sku", Value: "B"}}},
+				{Op: "any", Any: []Expr{{Op: "eq", Field: "color", Value: "red"}, {Op: "eq", Field: "color", Value: "blue"}}},
+			}}
+		}
+		return cur
+	}
+	left := nest()
+	right, _ := Parse(map[string]any{"field": "sku", "op": "eq", "value": "Z"})
+	if !Overlap(left, right) {
+		t.Fatal("DNF cap must conservatively report overlap")
 	}
 }

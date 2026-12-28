@@ -41,13 +41,13 @@ type coldVerifierResult struct {
 	Usage   providers.Usage
 }
 
-func (f *Factory) runColdVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request) (model.Proposal, error) {
+func (f *Factory) runColdVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, lessons []string) (model.Proposal, error) {
 	if !d.Arbiter.ColdVerifier {
 		return prop, nil
 	}
 	cfg := normalizeArbiter(d.Arbiter)
 	for round := 1; round <= cfg.MaxContestRounds; round++ {
-		result, err := f.inspectCold(c, d, prop, facts, req, round)
+		result, err := f.inspectCold(c, d, prop, facts, req, round, lessons)
 		if err != nil {
 			return prop, err
 		}
@@ -59,19 +59,25 @@ func (f *Factory) runColdVerifier(c model.Case, d model.Domain, prop model.Propo
 			"claims": result.Claims, "provider": f.coldVerifierProvider(d).Name(),
 		})
 		if result.Verdict == "confirm" {
-			_ = f.save("proposal", prop.ID, prop)
+			if prop.ID != "" {
+				_ = f.save("proposal", prop.ID, prop)
+			}
 			return prop, nil
 		}
 		if result.Verdict == "correct" && result.Answer != nil {
 			prop.Answer = result.Answer
-			_ = f.save("proposal", prop.ID, prop)
+			if prop.ID != "" {
+				_ = f.save("proposal", prop.ID, prop)
+			}
 			return prop, nil
 		}
 		if round == cfg.MaxContestRounds {
 			prop.ColdVerifierVerdict = "reject"
 			prop.Flagged = true
 			prop.FlagReason = first(result.Notes, "cold verifier rejected cited claims")
-			_ = f.save("proposal", prop.ID, prop)
+			if prop.ID != "" {
+				_ = f.save("proposal", prop.ID, prop)
+			}
 			return prop, nil
 		}
 		contested, contestErr := f.contestColdVerifier(c, d, prop, facts, req, result)
@@ -83,7 +89,7 @@ func (f *Factory) runColdVerifier(c model.Case, d model.Domain, prop model.Propo
 	return prop, nil
 }
 
-func (f *Factory) inspectCold(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int) (coldVerifierResult, error) {
+func (f *Factory) inspectCold(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int, lessons []string) (coldVerifierResult, error) {
 	provider := f.coldVerifierProvider(d)
 	if provider.Name() == "offline" {
 		verdict := "confirm"
@@ -121,8 +127,10 @@ func (f *Factory) inspectCold(c model.Case, d model.Domain, prop model.Proposal,
 			"proposed_answer": prop.Answer,
 			"cited_evidence":  prop.CitedEvidence,
 			"fields":          prop.Fields,
+			"lessons":         append([]string{}, lessons...),
 			"round":           round,
 		},
+		Lessons:        append([]string{}, lessons...),
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...),
 		AnswerFields:   answerFieldDocs(d),
 	}
@@ -211,7 +219,9 @@ func (f *Factory) contestColdVerifier(c model.Case, d model.Domain, prop model.P
 		}
 	}
 	f.event("cold_verifier_contest", map[string]any{"case_id": c.ID, "proposal_id": prop.ID, "answer": prop.Answer})
-	_ = f.save("proposal", prop.ID, prop)
+	if prop.ID != "" {
+		_ = f.save("proposal", prop.ID, prop)
+	}
 	return prop, nil
 }
 
@@ -313,14 +323,18 @@ func (f *Factory) runAdversarialVerifier(c model.Case, d model.Domain, prop mode
 		prop.VerifierRounds = round
 		prop.VerifierVerdict = result.Verdict
 		if result.Verdict == model.VerifierApprove {
-			_ = f.save("proposal", prop.ID, prop)
+			if prop.ID != "" {
+				_ = f.save("proposal", prop.ID, prop)
+			}
 			return prop, nil
 		}
 		_, _ = f.appendBoard(c, d, "verifier", "verifier", model.BoardKindChallenge,
 			"verifier challenge: "+strings.Join(result.Defects, "; "), []string{authorRoleName(c)}, prop.CitedEvidence, model.TokenUsage{}, false)
 		if round == cfg.MaxVerifierRounds {
 			prop.VerifierVerdict = "escalated"
-			_ = f.save("proposal", prop.ID, prop)
+			if prop.ID != "" {
+				_ = f.save("proposal", prop.ID, prop)
+			}
 			_, _ = f.appendBoard(c, d, "verifier", "verifier", model.BoardKindHandoff,
 				"max_verifier_rounds reached; escalate to human review", []string{"operator"}, nil, model.TokenUsage{}, false)
 			f.event("verifier_escalation", map[string]any{"case_id": c.ID, "proposal_id": prop.ID, "rounds": round})
@@ -425,7 +439,9 @@ func (f *Factory) reviseAfterVerifier(c model.Case, d model.Domain, prop model.P
 	diff := fmt.Sprintf("revision diff: before=%s after=%s defects=%s", before, fmt.Sprint(prop.Answer), strings.Join(result.Defects, "; "))
 	_, _ = f.appendBoard(c, d, "worker", authorRoleName(c), model.BoardKindRevision, diff, []string{"verifier"}, prop.CitedEvidence, tokenUsageFrom(resp.Usage), false)
 	f.event("verifier_revision", map[string]any{"case_id": c.ID, "proposal_id": prop.ID, "before": before, "after": prop.Answer})
-	_ = f.save("proposal", prop.ID, prop)
+	if prop.ID != "" {
+		_ = f.save("proposal", prop.ID, prop)
+	}
 	return prop, nil
 }
 

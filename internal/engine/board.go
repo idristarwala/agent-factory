@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"database/sql"
 	"regexp"
 	"strings"
 
@@ -314,7 +315,23 @@ func (f *Factory) wakeMentioned(c model.Case, d model.Domain, msg model.CaseBoar
 	if !changed {
 		return nil
 	}
-	return f.saveSwarmState(c, state, false)
+	if err := f.saveSwarmState(c, state, false); err != nil {
+		return err
+	}
+	open, err := f.Store.HasOpenWork(c.ID)
+	if err != nil {
+		return err
+	}
+	if open {
+		return nil
+	}
+	now := f.Clock.NowISO()
+	return f.Store.Tx(func(tx *sql.Tx) error {
+		return f.Store.EnqueueWork(tx, model.WorkItem{
+			ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready",
+			NextAttemptAt: now, CreatedAt: now,
+		})
+	})
 }
 
 func (f *Factory) recordRosterUsage(c model.Case, spec model.SpecialistTemplate, usage model.TokenUsage, status, toolStatus string, dryRun bool) {

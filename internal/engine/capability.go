@@ -440,7 +440,7 @@ func (f *Factory) handleBuiltinTool(c model.Case, rt *capabilityRuntime, name st
 		id := strings.TrimSpace(fmt.Sprint(args["artifact_id"]))
 		offset := intFrom(args["offset"])
 		length := intFrom(args["length"])
-		slice, err := f.ReadArtifactSlice(id, offset, length)
+		slice, err := f.ReadArtifactSliceForCase(c.ID, id, offset, length)
 		if err != nil {
 			return nil, true, err
 		}

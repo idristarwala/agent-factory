@@ -1,6 +1,6 @@
 # Agent Factory
 
-Canonical instructions for humans and coding agents. Other instruction files point here.
+Canonical instructions for humans and coding agents. Other instruction files point here. v1.0.1 Wave B hardens the engine: Starlark CodeMode, predicate overlap, swarm verification order, memory hygiene, and residual learning, compaction, review, and authorization fixes. v1.0.1 Wave C hardens source env expansion, provider schemas/streaming, supply-chain digests, restart rehydration, and egress.
 
 ## What this repository is
 
@@ -12,7 +12,7 @@ Architecture diagrams, request flows, the storage ER model, and state machines a
 
 - `cmd/agent-factory` — CLI and process entry
 - `internal/engine` — 16 operations, authority, learning, actions, capability bundles, compaction, loop self-healing, live drift monitoring, gap mining, deferred tool calls, step checkpoints, cold verifier, and sandboxed CodeMode
-- `internal/codemode` — isolated CodeMode interpreter and subprocess sandbox
+- `internal/codemode` — in-process Starlark CodeMode evaluator with gas, allocation, and timeout caps
 - `internal/streams` — Durable Streams backend (local SQLite/PostgreSQL by default, optional HTTP adapter)
 - `internal/store` — SQLite WAL and PostgreSQL
 - `internal/providers` — OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible, offline; strict `json_schema`, token streaming, fallback chains, and the USD pricing catalog
@@ -132,7 +132,7 @@ npm ci && npm run typecheck && npm run build
 - Swarm coordination (v0.11.0 Wave A): each case has an append-only `case_board_messages` board with monotonic `seq`, `@mentions`, evidence refs, and kinds `finding`, `challenge`, `revision`, `steer`, `verdict`, `handoff`. Idle specialists park at zero token cost and wake only when `@mentioned` or handed off. Caps: `swarm_policy.max_board_rounds` and `swarm_policy.max_case_tokens`. HTTP: `GET/POST /api/cases/{id}/board`, `GET /api/cases/{id}/board/stream`, `GET /api/cases/{id}/roster`, `GET /api/cases/{id}/trajectory`. POST requires decide, policy, or owner authority.
 - Optional `adversarial_verifier` runs between Propose and Decide. Verifiers report structured defects; authors revise for `max_verifier_rounds` (default 2) before human review. Configure an independent `provider`/`model`, `risk_tiers`, or `confidence_threshold`.
 - Optional `arbiter.cold_verifier` runs a cold skeptical second pass. The independent verifier sees raw evidence, active policy, and the proposed decision without the worker chain-of-thought, then confirms, corrects, or rejects every cited claim. Bounded contest/re-verify rounds let the worker contest a block with snapshot evidence. Standing-permission decisions and autonomous Execute refuse until the cold verifier confirms or corrects.
-- Optional `code_mode.enabled` advertises a `code_mode` tool. The model may emit a short script that batches registered read-only tools. The script runs in an isolated subprocess with CPU, memory, and timeout caps and no network or filesystem APIs.
+- Optional `code_mode.enabled` advertises a `code_mode` tool. The model may emit a short Starlark script that batches registered read-only tools through `call(tool_name, args_dict)`, or a JSON batch of the same calls. The evaluator runs in-process with step/gas, allocation, and timeout caps, a hard `DefaultMaxCallCount` of 32, and zero ambient I/O globals.
 - Multi-specialist definitions may declare disjoint `owns`, `must_not_touch`, and `done_criteria`. Overlapping or out-of-scope writes are refused and posted as Case Board challenges.
 - Optional `escalation` hot-swaps `target_model` after conflicting evidence, repeated tool errors, low confidence, or verifier rejection. `max_escalations` defaults to 1. Completed read-only tool traces are reused. Telemetry records trigger, model transition, and per-model tokens/cost.
 - Image evidence is stored on the case and `case_images`. Propose sends OpenAI-compatible multimodal `content` with `text` and `image_url` parts when images are present, and keeps plain-string `content` otherwise. Reviewers see the same images inline with a lightbox.
