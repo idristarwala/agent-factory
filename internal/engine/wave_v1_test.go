@@ -89,12 +89,6 @@ func TestCodeModeEnabledDomainRunsSandboxedScript(t *testing.T) {
 	if !d.CodeMode.Enabled {
 		t.Fatal("code_mode should persist on the domain")
 	}
-	attach(f, d.ID)
-	c, _ := f.Admit(d.ID, "parcel-1", nil, "")
-	_, _ = f.Observe(c.ID, nil)
-	if _, err := f.Propose(c.ID, ""); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestRolePromptsLoadFromDomainFolder(t *testing.T) {

@@ -727,28 +727,31 @@ func applyNonRegressionVerdict(result map[string]any, evaluated, minCases int) {
 		return
 	}
 	if evaluated < minCases {
-		if fmt.Sprint(result["verdict"]) == "supports" {
-			result["verdict"] = "inconclusive"
-			result["reason"] = "not enough in-scope held-out cases"
-		}
+		result["verdict"] = "inconclusive"
+		result["reason"] = "not enough in-scope held-out cases"
 		return
 	}
 	judge := judgeVerdict(result)
 	if judge == "reject" || judge == "needs_revision" {
 		return
 	}
-	if improved > 0 && degraded == 0 {
+	pValue := asFloat(result["p_value"])
+	if improved > 0 && degraded == 0 && pValue <= 0.05 {
 		result["verdict"] = "passed_no_regressions"
 		result["non_regression"] = true
 		result["reason"] = "improved_without_regressions"
 		return
 	}
 	if improved > 0 {
+		if pValue > 0.05 {
+			result["verdict"] = "inconclusive"
+			result["reason"] = "gain is not significant at alpha 0.05"
+		}
 		return
 	}
 	result["verdict"] = "passed_no_regressions"
 	result["non_regression"] = true
-	result["reason"] = "no_regressions"
+	result["reason"] = "zero_regression_policy_maintenance"
 }
 
 func (f *Factory) heldOutCaseEligible(c model.Case, opts AssessOptions) bool {
@@ -930,7 +933,7 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 	if asFloat(preview["harm"]) > d.HMax {
 		return model.Configuration{}, f.refuse("Activate", "measured harm is above the domain limit")
 	}
-	if lesson.Kind == model.LessonPolicy && asFloat(lesson.Evidence["out_of_scope_flips"]) > 0 {
+	if lesson.Kind == model.LessonPolicy && asFloat(lesson.Evidence["out_of_scope_harm"]) > d.HMax {
 		return model.Configuration{}, f.refuse("Activate", "out-of-scope harm is above the domain limit")
 	}
 	lessons := append(append([]string{}, current.ActiveLessonIDs...), lesson.ID)

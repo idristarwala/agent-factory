@@ -138,6 +138,9 @@ func TestSpillToStoreAndSliceRetrieval(t *testing.T) {
 	if kept != "short" {
 		t.Fatalf("small output spilled: %s", kept)
 	}
+	if _, err := f.ReadArtifactSliceForCase("case-other", id, 0, 4); err == nil {
+		t.Fatal("foreign case must not read another case artifact")
+	}
 }
 
 func TestCachePrefixStabilityAndBustWarning(t *testing.T) {

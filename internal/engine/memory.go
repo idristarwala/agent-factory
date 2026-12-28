@@ -176,30 +176,44 @@ func (f *Factory) retrieveDecisionMemory(c model.Case, d model.Domain, facts []m
 	if err != nil {
 		return []model.MemoryCitation{}, []string{}
 	}
+	memories, _ := f.Store.ListMemories(d.ID, "", false, false)
+	memoryByCase := map[string]model.MemoryRecord{}
+	for _, rec := range memories {
+		if rec.SourceCaseID == "" {
+			continue
+		}
+		if rec.Kind != model.MemoryKindPrecedent && rec.Kind != model.MemoryKindAntiPrecedent {
+			continue
+		}
+		memoryByCase[rec.SourceCaseID] = rec
+	}
 	decisions := map[string]model.Decision{}
-	if rows, err := f.Store.All("decision"); err == nil {
-		for _, raw := range rows {
-			dec, err := decode[model.Decision](raw)
-			if err == nil && dec.ID != "" {
-				decisions[dec.ID] = dec
-			}
-		}
-	}
 	snapshots := map[string]model.Snapshot{}
-	if rows, err := f.Store.All("snapshot"); err == nil {
-		for _, raw := range rows {
-			snap, err := decode[model.Snapshot](raw)
-			if err == nil && snap.ID != "" {
-				snapshots[snap.ID] = snap
+	evidence := map[string]model.Evidence{}
+	for _, raw := range cases {
+		other, err := decode[model.Case](raw)
+		if err != nil {
+			continue
+		}
+		if other.DecisionID != "" {
+			if decRaw, getErr := f.Store.Get("decision", other.DecisionID); getErr == nil && decRaw != nil {
+				if dec, decErr := decode[model.Decision](decRaw); decErr == nil && dec.ID != "" {
+					decisions[dec.ID] = dec
+				}
 			}
 		}
-	}
-	evidence := map[string]model.Evidence{}
-	if rows, err := f.Store.All("evidence"); err == nil {
-		for _, raw := range rows {
-			ev, err := decode[model.Evidence](raw)
-			if err == nil && ev.ID != "" {
-				evidence[ev.ID] = ev
+		if other.SnapshotID != "" {
+			if snapRaw, getErr := f.Store.Get("snapshot", other.SnapshotID); getErr == nil && snapRaw != nil {
+				if snap, snapErr := decode[model.Snapshot](snapRaw); snapErr == nil && snap.ID != "" {
+					snapshots[snap.ID] = snap
+					for _, evID := range snap.EvidenceIDs {
+						if evRaw, evErr := f.Store.Get("evidence", evID); evErr == nil && evRaw != nil {
+							if ev, decodeErr := decode[model.Evidence](evRaw); decodeErr == nil && ev.ID != "" {
+								evidence[ev.ID] = ev
+							}
+						}
+					}
+				}
 			}
 		}
 	}
@@ -218,6 +232,9 @@ func (f *Factory) retrieveDecisionMemory(c model.Case, d model.Domain, facts []m
 	for _, raw := range cases {
 		other, err := decode[model.Case](raw)
 		if err != nil || other.ID == c.ID || other.DecisionID == "" {
+			continue
+		}
+		if rec, ok := memoryByCase[other.ID]; ok && (rec.Quarantined || rec.Archived) {
 			continue
 		}
 		if f.memoryCaseQuarantined(d.ID, other.ID) {
@@ -536,11 +553,10 @@ func caseMemoryText(c model.Case, facts []model.Evidence) string {
 }
 
 func decisionSummary(dec model.Decision) string {
-	answer := dec.ConfirmedAnswer
-	if answer == nil {
-		answer = dec.Verdict
+	if dec.ConfirmedAnswer == nil {
+		return dec.Verdict
 	}
-	return fmt.Sprintf("%s %v", dec.Verdict, answer)
+	return fmt.Sprintf("%v", dec.ConfirmedAnswer)
 }
 
 func verbatimEpisode(c model.Case, facts []model.Evidence, dec model.Decision, antis []model.AntiPrecedent) string {
@@ -716,14 +732,18 @@ func (f *Factory) advertiseTools(tools []registeredTool) []providers.ToolDef {
 }
 
 func (f *Factory) checkCaseCitations(prop model.Proposal, d model.Domain) (model.CheckFinding, string) {
-	if len(prop.CitedCaseIDs) == 0 {
+	cited := prop.RawCitedCaseIDs
+	if len(cited) == 0 {
+		cited = prop.CitedCaseIDs
+	}
+	if len(cited) == 0 {
 		return model.CheckPassed, "no case citations"
 	}
 	allowed := map[string]bool{}
 	for _, cite := range prop.MemoryCitations {
 		allowed[cite.CaseID] = true
 	}
-	for _, id := range prop.CitedCaseIDs {
+	for _, id := range cited {
 		if strings.TrimSpace(id) == "" {
 			return model.CheckFailed, "empty cited_case_id"
 		}

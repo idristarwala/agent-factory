@@ -9,6 +9,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/predicate"
 )
 
 func domainHasFields(d model.Domain) bool {
@@ -244,7 +245,11 @@ func checkContext(prop model.Proposal, c model.Case, facts []model.Evidence) che
 			input[k] = v
 		}
 	}
-	return checks.Context{Answer: prop.Answer, Fields: fieldMapFromProposal(prop), Input: input, Evidence: evidence}
+	predFacts := make([]predicate.Fact, 0, len(facts))
+	for _, fact := range facts {
+		predFacts = append(predFacts, predicate.Fact{Name: fact.Name, Status: string(fact.Status), Value: fact.Value, Secret: fact.Sensitivity == model.SensitivitySecret})
+	}
+	return checks.Context{Answer: prop.Answer, Fields: fieldMapFromProposal(prop), Input: input, Evidence: evidence, Facts: predFacts}
 }
 
 func applyOfflineFieldRules(d model.Domain, facts []model.Evidence, lessons []string, input map[string]any) (map[string]any, []model.FieldProposal, []any) {
