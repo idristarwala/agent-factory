@@ -104,6 +104,9 @@ func (f *Factory) AdvanceCaseFenced(caseID, workID, fencingToken string) (model.
 	if !c.Condition.Open() {
 		return c, nil
 	}
+	if pending, _ := f.Store.PendingDeferredForCase(c.ID); pending != nil {
+		return c, nil
+	}
 	if c.Attempts >= d.MaxAttempts && c.ProposalID == "" {
 		return f.setCondition(c, model.CaseWaitingForPerson, "attempt limit reached without a proposal")
 	}

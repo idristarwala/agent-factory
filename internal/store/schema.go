@@ -336,6 +336,93 @@ func schemaV10SQL() []string {
 	}
 }
 
+func schemaV11SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS durable_streams (
+			id TEXT PRIMARY KEY,
+			content_type TEXT NOT NULL,
+			closed INTEGER NOT NULL DEFAULT 0,
+			next_seq INTEGER NOT NULL DEFAULT 1,
+			created_at TEXT NOT NULL,
+			closed_at TEXT
+		)`,
+		`CREATE TABLE IF NOT EXISTS stream_messages (
+			stream_id TEXT NOT NULL,
+			seq INTEGER NOT NULL,
+			offset_token TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			producer_id TEXT,
+			producer_epoch INTEGER,
+			producer_seq INTEGER,
+			PRIMARY KEY (stream_id, seq)
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_stream_messages_offset
+			ON stream_messages (stream_id, offset_token)`,
+		`CREATE INDEX IF NOT EXISTS idx_stream_messages_stream
+			ON stream_messages (stream_id, seq)`,
+		`CREATE TABLE IF NOT EXISTS stream_producers (
+			stream_id TEXT NOT NULL,
+			producer_id TEXT NOT NULL,
+			epoch INTEGER NOT NULL,
+			last_seq INTEGER NOT NULL,
+			last_offset TEXT,
+			closed INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (stream_id, producer_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS deferred_tool_requests (
+			id TEXT PRIMARY KEY,
+			case_id TEXT NOT NULL,
+			run_id TEXT NOT NULL,
+			turn INTEGER NOT NULL,
+			tool_name TEXT NOT NULL,
+			tool_call_id TEXT,
+			kind TEXT NOT NULL,
+			status TEXT NOT NULL,
+			request TEXT NOT NULL,
+			result TEXT,
+			created_at TEXT NOT NULL,
+			resolved_at TEXT,
+			resolved_by TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_deferred_tool_case
+			ON deferred_tool_requests (case_id, status)`,
+		`CREATE INDEX IF NOT EXISTS idx_deferred_tool_status
+			ON deferred_tool_requests (status, created_at)`,
+		`CREATE TABLE IF NOT EXISTS step_checkpoints (
+			id TEXT PRIMARY KEY,
+			case_id TEXT NOT NULL,
+			run_id TEXT NOT NULL,
+			turn_index INTEGER NOT NULL,
+			step INTEGER NOT NULL,
+			kind TEXT NOT NULL,
+			status TEXT NOT NULL,
+			payload TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_step_checkpoints_unique
+			ON step_checkpoints (case_id, run_id, turn_index, step, kind)`,
+		`CREATE INDEX IF NOT EXISTS idx_step_checkpoints_case
+			ON step_checkpoints (case_id, run_id, turn_index, step)`,
+	}
+}
+
+func schemaV11DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_step_checkpoints_case`,
+		`DROP INDEX IF EXISTS idx_step_checkpoints_unique`,
+		`DROP TABLE IF EXISTS step_checkpoints`,
+		`DROP INDEX IF EXISTS idx_deferred_tool_status`,
+		`DROP INDEX IF EXISTS idx_deferred_tool_case`,
+		`DROP TABLE IF EXISTS deferred_tool_requests`,
+		`DROP TABLE IF EXISTS stream_producers`,
+		`DROP INDEX IF EXISTS idx_stream_messages_stream`,
+		`DROP INDEX IF EXISTS idx_stream_messages_offset`,
+		`DROP TABLE IF EXISTS stream_messages`,
+		`DROP TABLE IF EXISTS durable_streams`,
+	}
+}
+
 func schemaV10DownSQL() []string {
 	return []string{
 		`DROP INDEX IF EXISTS idx_memory_recalls_memory`,

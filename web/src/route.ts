@@ -1,0 +1,52 @@
+export type RouteMatch =
+  | { kind: "home" }
+  | { kind: "proposal"; domainId: string; proposalId: string }
+  | { kind: "case"; caseId: string }
+  | { kind: "lesson"; lessonId: string }
+  | { kind: "tab"; tab: string };
+
+export function parseRoute(pathname: string): RouteMatch {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  const proposal = path.match(/^\/domains\/([^/]+)\/proposals\/([^/]+)$/);
+  if (proposal) {
+    return { kind: "proposal", domainId: decodeURIComponent(proposal[1]), proposalId: decodeURIComponent(proposal[2]) };
+  }
+  const caseMatch = path.match(/^\/cases\/([^/]+)$/);
+  if (caseMatch) {
+    return { kind: "case", caseId: decodeURIComponent(caseMatch[1]) };
+  }
+  const lesson = path.match(/^\/lessons\/([^/]+)$/);
+  if (lesson) {
+    return { kind: "lesson", lessonId: decodeURIComponent(lesson[1]) };
+  }
+  const tab = path.match(/^\/([a-z-]+)$/);
+  if (tab && tab[1] !== "cases" && tab[1] !== "lessons") {
+    return { kind: "tab", tab: tab[1] };
+  }
+  if (path === "/cases") {
+    return { kind: "tab", tab: "cases" };
+  }
+  if (path === "/lessons") {
+    return { kind: "tab", tab: "lessons" };
+  }
+  return { kind: "home" };
+}
+
+export function proposalPath(domainId: string, proposalId: string): string {
+  return `/domains/${encodeURIComponent(domainId)}/proposals/${encodeURIComponent(proposalId)}`;
+}
+
+export function casePath(caseId: string): string {
+  return `/cases/${encodeURIComponent(caseId)}`;
+}
+
+export function lessonPath(lessonId: string): string {
+  return `/lessons/${encodeURIComponent(lessonId)}`;
+}
+
+export function navigateTo(path: string) {
+  if (window.location.pathname !== path) {
+    window.history.pushState({}, "", path);
+  }
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}

@@ -1,6 +1,10 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { asRows, deleteJSON, getJSON, pageMeta, postJSON, setUnauthorizedHandler } from "./api";
 import { CaseDetail } from "./CaseDetail";
+import { DeferredPanel } from "./DeferredPanel";
+import { casePath, lessonPath, navigateTo, parseRoute, proposalPath } from "./route";
+import { ShortcutSheet } from "./ShortcutSheet";
+import { subscribeStream } from "./streams";
 import { ConflictsPanel } from "./ConflictsPanel";
 import { QuestionsPanel } from "./QuestionsPanel";
 import { BulkReview } from "./BulkReview";
@@ -105,6 +109,11 @@ export function App() {
   const [circuitBreakers, setCircuitBreakers] = useState<Row[]>([]);
   const [notifications, setNotifications] = useState<Row[]>([]);
   const [gaps, setGaps] = useState<Row[]>([]);
+  const [query, setQuery] = useState("");
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [deferred, setDeferred] = useState<Row[]>([]);
+  const [liveNote, setLiveNote] = useState("");
 
   async function loadSession() {
     try {
@@ -223,6 +232,7 @@ export function App() {
       if (next === "cases") {
         const nextRows = asRows(await getJSON("/api/cases?limit=50"));
         setRows(nextRows);
+        setQuestions(asRows(await getJSON("/api/questions?limit=50")));
         return;
       }
       if (next === "drift") {
@@ -264,6 +274,101 @@ export function App() {
       void refresh(tab);
     }
   }, [tab, principal]);
+
+  useEffect(() => {
+    const applyRoute = () => {
+      const route = parseRoute(window.location.pathname);
+      if (route.kind === "proposal") {
+        setTab("proposals");
+        void openProposal(route.proposalId);
+      } else if (route.kind === "case") {
+        setTab("cases");
+        void (async () => {
+          const detail = (await getJSON(`/api/cases/${route.caseId}`)) as Row;
+          setCaseDetail(detail);
+        })();
+      } else if (route.kind === "lesson") {
+        setTab("lessons");
+        void inspectLesson(route.lessonId);
+      } else if (route.kind === "tab" && tabs.some((item) => item.id === route.tab)) {
+        setTab(route.tab as (typeof tabs)[number]["id"]);
+      }
+    };
+    if (!principal) {
+      return;
+    }
+    applyRoute();
+    window.addEventListener("popstate", applyRoute);
+    return () => window.removeEventListener("popstate", applyRoute);
+  }, [principal]);
+
+  useEffect(() => {
+    if (!principal) {
+      return;
+    }
+    return subscribeStream("/api/v1/streams/events", (events) => {
+      setLiveNote(`${events.length} live event${events.length === 1 ? "" : "s"} received.`);
+      void refresh(tab);
+      void (async () => {
+        try {
+          const rows = (await getJSON("/api/deferred?status=pending")) as Row[];
+          setDeferred(Array.isArray(rows) ? rows : []);
+        } catch {
+          setDeferred([]);
+        }
+      })();
+    });
+  }, [principal, tab]);
+
+  const visibleRows = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) {
+      return rows;
+    }
+    return rows.filter((row) => JSON.stringify(row).toLowerCase().includes(needle));
+  }, [rows, query]);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
+        return;
+      }
+      if (event.key === "?") {
+        event.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+      if (tab !== "proposals" || visibleRows.length === 0) {
+        return;
+      }
+      if (event.key === "j") {
+        event.preventDefault();
+        setSelectedIndex((current) => Math.min(visibleRows.length - 1, current + 1));
+      } else if (event.key === "k") {
+        event.preventDefault();
+        setSelectedIndex((current) => Math.max(0, current - 1));
+      } else if (event.key === "a") {
+        event.preventDefault();
+        void decide(visibleRows[selectedIndex], "accept");
+      } else if (event.key === "r") {
+        event.preventDefault();
+        void decide(visibleRows[selectedIndex], "reject");
+      } else if (event.key === "e") {
+        event.preventDefault();
+        const field = document.querySelector<HTMLInputElement>('input[aria-label="Corrected answer"], input[name="corrected"]');
+        field?.focus();
+        document.getElementById("correct-answer")?.focus();
+        const labeled = Array.from(document.querySelectorAll("label")).find((item) => item.textContent?.includes("Corrected answer"));
+        labeled?.querySelector("input")?.focus();
+      } else if (event.key === "p") {
+        event.preventDefault();
+        setPinOnDecide(true);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tab, visibleRows, selectedIndex]);
 
   async function signIn(event: FormEvent) {
     event.preventDefault();
@@ -535,7 +640,15 @@ export function App() {
       </header>
       <nav aria-label="Primary">
         {tabs.map((item) => (
-          <button key={item.id} type="button" aria-pressed={tab === item.id} onClick={() => setTab(item.id)}>
+          <button
+            key={item.id}
+            type="button"
+            aria-pressed={tab === item.id}
+            onClick={() => {
+              setTab(item.id);
+              navigateTo(item.id === "proposals" ? "/" : `/${item.id}`);
+            }}
+          >
             {item.label}
           </button>
         ))}
@@ -548,7 +661,33 @@ export function App() {
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
+      {liveNote && <p className="status">{liveNote}</p>}
       {error && <p role="alert">{error}</p>}
+      <div className="filter-bar">
+        <label>
+          Filter and search
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search cases, proposals, lessons" />
+        </label>
+        <button type="button" onClick={() => setShortcutsOpen(true)}>
+          Keyboard shortcuts
+        </button>
+      </div>
+      <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <DeferredPanel
+        items={deferred}
+        onResolve={(id, approved) => {
+          void (async () => {
+            try {
+              await postJSON(`/api/deferred/${id}/resolve`, { approved, output: { approved } });
+              setNotice(approved ? "Deferred tool approved." : "Deferred tool rejected.");
+              const rows = (await getJSON("/api/deferred?status=pending")) as Row[];
+              setDeferred(Array.isArray(rows) ? rows : []);
+            } catch (err) {
+              setError(err instanceof Error ? err.message : String(err));
+            }
+          })();
+        }}
+      />
 
       {tab === "bulk" && (
         <BulkReview
@@ -574,8 +713,9 @@ export function App() {
       {tab === "pins" && <PinsPanel pins={pins} onRelease={(id) => void releasePin(id)} />}
 
       {tab === "proposals" && (
-        <section aria-label="Proposed answers">
-          {rows.length === 0 && <p>No proposed answers are waiting.</p>}
+        <section aria-label="Proposed answers" className="workbench">
+          <div className="workbench-list">
+          {visibleRows.length === 0 && <p>No proposed answers are waiting.</p>}
           {proposalCursor && (
             <button
               type="button"
@@ -590,14 +730,18 @@ export function App() {
               Load more proposals
             </button>
           )}
-          {rows.map((row) => {
+          {visibleRows.map((row, index) => {
             const id = String(row.id ?? "");
             return (
+              <div key={id} className="queue-item" aria-current={index === selectedIndex}>
               <ReviewCard
-                key={id}
                 proposal={row}
                 detail={proposalDetails[id] ?? null}
-                onOpen={() => void openProposal(id)}
+                onOpen={() => {
+                  setSelectedIndex(index);
+                  navigateTo(proposalPath(String(row.domain_id ?? domains[0]?.id ?? "domain"), id));
+                  void openProposal(id);
+                }}
                 busy={busy}
                 onAccept={() => void decide(row, "accept")}
                 onReject={() => void decide(row, "reject")}
@@ -609,11 +753,20 @@ export function App() {
                 onReleasePin={(id) => void releasePin(id)}
                 onOpenCase={(caseId) => {
                   setTab("cases");
+                  navigateTo(casePath(caseId));
                   setNotice(`Opened lineage case ${caseId}`);
                 }}
               />
+              </div>
             );
           })}
+          </div>
+          <div className="split-detail">
+            <p>Select a proposal to review it in this pane. Deep links stay shareable.</p>
+            {visibleRows[selectedIndex] && proposalDetails[String(visibleRows[selectedIndex].id ?? "")] && (
+              <p>Open proposal {String(visibleRows[selectedIndex].id ?? "")}</p>
+            )}
+          </div>
         </section>
       )}
 
@@ -636,7 +789,7 @@ export function App() {
           />
           <section aria-label="Candidate lessons">
             {rows.length === 0 && <p>No lessons have been captured yet.</p>}
-            {rows.map((row) => {
+            {visibleRows.map((row) => {
               const lesson = row as LessonView;
               const id = String(lesson.id ?? "");
               return (
@@ -646,7 +799,10 @@ export function App() {
                   detail={lessonDetails[id] ?? null}
                   preview={lessonPreviews[id] ?? null}
                   busy={busy}
-                  onInspect={() => void inspectLesson(id)}
+                  onInspect={() => {
+                    navigateTo(lessonPath(id));
+                    void inspectLesson(id);
+                  }}
                   onAssess={() => void assessLesson(lesson)}
                   onApprove={(force, reason) => void approveLesson(lesson, force, reason)}
                   onReject={() => void rejectLesson(id)}
@@ -747,7 +903,7 @@ export function App() {
             <button type="submit">Admit case</button>
           </form>
           {rows.length === 0 && <p>No cases are open.</p>}
-          {rows.map((row) => (
+          {visibleRows.map((row) => (
             <article className="card" key={String(row.id)}>
               <h2>{String(row.kind ?? "Case")}</h2>
               <p>Status: {caseConditionLabel(row.condition)}</p>
@@ -758,6 +914,7 @@ export function App() {
                 onClick={() => {
                   void (async () => {
                     const id = String(row.id ?? "");
+                    navigateTo(casePath(id));
                     const detail = (await getJSON(`/api/cases/${id}`)) as Row;
                     const evidence = asRows(await getJSON(`/api/explain/${String(row.proposal_id ?? id)}`));
                     setCaseDetail({ ...detail, evidence: (detail.evidence as unknown) ?? evidence });
@@ -783,7 +940,17 @@ export function App() {
           {caseDetail && (
             <CaseDetail
               detail={caseDetail}
-              onClose={() => setCaseDetail(null)}
+              questions={questions}
+              onAnswerQuestion={(id, choice) => {
+                void (async () => {
+                  await postJSON(`/api/questions/${id}/answer`, { choice });
+                  setNotice("Clarification answered.");
+                })();
+              }}
+              onClose={() => {
+                setCaseDetail(null);
+                navigateTo("/cases");
+              }}
               onOpenCase={(caseId) => setNotice(`Opened lineage case ${caseId}`)}
               onTurn={(message) => {
                 void (async () => {

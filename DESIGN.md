@@ -83,7 +83,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 **Chosen:** SQLite WAL for one node; PostgreSQL with serializable transactions and `FOR UPDATE SKIP LOCKED` for many nodes. Workers use fencing tokens. Restart marks in-flight sends Unknown.
 
-SQLite opens with WAL, one connection, a process mutex around each transaction, and `_txlock=immediate`. PostgreSQL uses `SERIALIZABLE` and retries serialization failures. Both backends stamp `schema_version` `10` with idempotent `CREATE TABLE/INDEX IF NOT EXISTS` migrations. Virtual `/memories` files live in SQLite or PostgreSQL, never on raw disk. Emitted timestamps use fixed-width UTC `RFC3339FixedNano`. Default worker leases last 30 seconds and heartbeat at one-third of the lease. `serve` handles `SIGINT`/`SIGTERM` by shutting down HTTP, waiting for the scheduler, stopping the worker pool, and closing the factory.
+SQLite opens with WAL, one connection, a process mutex around each transaction, and `_txlock=immediate`. PostgreSQL uses `SERIALIZABLE` and retries serialization failures. Both backends stamp `schema_version` `11` with idempotent `CREATE TABLE/INDEX IF NOT EXISTS` migrations. Durable stream messages, producer fencing state, deferred tool requests, and per-turn step checkpoints live in those same stores. Virtual `/memories` files live in SQLite or PostgreSQL, never on raw disk. Emitted timestamps use fixed-width UTC `RFC3339FixedNano`. Default worker leases last 30 seconds and heartbeat at one-third of the lease. `serve` handles `SIGINT`/`SIGTERM` by shutting down HTTP, waiting for the scheduler, stopping the worker pool, and closing the factory.
 
 Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transaction error holds the set and writes no member decisions. Bulk decide refuses the whole request when the preview hash or expected versions fail, then applies each remaining item independently and reports per-item success or error.
 
@@ -109,6 +109,6 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 
 ## 16. The record
 
-**Chosen:** current state plus append-only events, with immutable versions. Explain reads the record. Personal payloads can be deleted; history then shows removed.
+**Chosen:** current state plus append-only events, with immutable versions. Explain reads the record. Personal payloads can be deleted; history then shows removed. Durable Streams expose those events, plus per-case turn, tool, token, specialist, pause, and resume records, as offset-resumable HTTP/SSE tails.
 
 **Why:** Explain never asks a model to invent a reason. Diagram 4 shows `records` plus `events`. Stored records use RFC 8785 canonical JSON so structs and maps hash identically. SQLite keeps one writer connection and a concurrent WAL read-only pool. PostgreSQL transactions default to `READ COMMITTED`.

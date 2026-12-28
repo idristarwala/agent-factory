@@ -445,6 +445,13 @@ func (f *Factory) handleBuiltinTool(c model.Case, rt *capabilityRuntime, name st
 			return nil, true, err
 		}
 		return slice, true, nil
+	case toolAwaitApproval:
+		kind := strings.TrimSpace(fmt.Sprint(args["kind"]))
+		if kind == "" || kind == "<nil>" {
+			kind = model.DeferredKindHumanApproval
+		}
+		payload := map[string]any{"deferred": true, "kind": kind, "reason": args["reason"], "prompt": args["prompt"]}
+		return payload, true, nil
 	default:
 		if result, ok := inlineResult(rt, name); ok {
 			return result, true, nil

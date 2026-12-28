@@ -125,6 +125,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/check-drafts", s.checkDrafts)
 	mux.HandleFunc("/api/check-drafts/", s.checkDraftByID)
 	mux.HandleFunc("GET /api/lessons/replay-progress", s.replayProgress)
+	mux.HandleFunc("/api/streams/", s.streams)
+	mux.HandleFunc("/api/streams", s.streams)
+	mux.HandleFunc("/api/events/stream", s.eventsStreamAlias)
+	mux.HandleFunc("GET /api/deferred", s.listDeferred)
+	mux.HandleFunc("/api/deferred/", s.deferredByID)
 	if s.UI != nil {
 		mux.Handle("/", spa(s.UI))
 	}
@@ -172,8 +177,9 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-AgentFactory-Signature, X-AgentFactory-Timestamp, X-Hub-Signature-256")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-AgentFactory-Signature, X-AgentFactory-Timestamp, X-Hub-Signature-256, Producer-Id, Producer-Epoch, Producer-Seq, Stream-Closed")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, HEAD, OPTIONS")
+			w.Header().Set("Access-Control-Expose-Headers", "Stream-Next-Offset, Stream-Up-To-Date, Stream-Closed, Stream-Cursor, Producer-Epoch, Producer-Seq, Producer-Expected-Seq, Producer-Received-Seq")
 		}
 		if r.Method == http.MethodOptions {
 			if origin != "" && !originOK {

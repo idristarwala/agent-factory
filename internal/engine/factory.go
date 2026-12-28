@@ -22,6 +22,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/store"
+	"github.com/idristarwala/agent-factory/internal/streams"
 	"github.com/idristarwala/agent-factory/internal/target"
 	publictarget "github.com/idristarwala/agent-factory/pkg/target"
 )
@@ -54,6 +55,8 @@ type Factory struct {
 	boardMu            sync.Mutex
 	boardSubs          map[string][]chan model.CaseBoardMessage
 	Embedder           Embedder
+	Streams            streams.Backend
+	CrashAfterSteps    int
 }
 
 // EgressPolicy is the SSRF policy for add-on HTTP, MCP HTTP, and image snapshots.
@@ -183,6 +186,8 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
 	}
 	f.loadGovernance()
+	f.initStreams()
+	f.ensureCoreStreams()
 	if err := f.Recover(); err != nil {
 		_ = st.Close()
 		return nil, err
@@ -303,6 +308,9 @@ func (f *Factory) saveCase(c model.Case) error {
 
 func (f *Factory) event(kind string, body map[string]any) {
 	_ = f.Store.AppendEvent(f.Clock.NowISO(), kind, body)
+	if !streamsDisabled() {
+		f.publishEventStreams(kind, body)
+	}
 }
 
 func (f *Factory) refuse(op, reason string) error {

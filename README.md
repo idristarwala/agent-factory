@@ -4,7 +4,7 @@ Agent Factory learns from corrections given in plain language, while people keep
 
 One static `agent-factory` binary serves the CLI, the HTTP API, a bounded worker pool, and an embedded operator UI. SQLite is the keyless local store. PostgreSQL is the multi-node store. Domains are folders of YAML, JSON Schema, and `SKILL.md`. A pack may `extends` a local folder or a pinned `git+https://` base. Models propose. Ordinary code checks. People decide.
 
-Current tree: **v0.12.0 Waves A, B, and C** on top of v0.11.0. Wave A adds declarative evidence source connectors (`sources:`), a public `pkg/source` SDK, a unified predicate and scope algebra, and first-class source/authority provenance with context taint tracking. Wave B adds a post-activation lesson drift monitor with an automatic `h_max` circuit-breaker, scheduled and on-demand `MineGaps` diagnose drafts, and policy-aware full-fidelity split-half replay. Wave C adds field-weighted precedent memory, a Claude-compatible virtual `/memories` tool, and memory hygiene. v0.11.0 remains in the tree: swarm coordination (case board, adversarial verifier, disjoint specialist scopes, mid-case escalation, Swarm UI) and harness primitives (capability bundles, tiered lossless compaction, runtime loop self-healing).
+Current tree: **v0.13.0 Wave B** on top of v0.12.0. Wave B adds ElectricSQL Durable Streams (`PUT`/`POST`/`GET` catch-up, long-poll, and SSE) for resumable event and case tails, deferred tool calls with pause/resume plus per-turn `StepPersistence`, and a URL-routed operator workbench with live offsets and keyboard triage. v0.12.0 remains in the tree: declarative `sources:`, `pkg/source`, predicate algebra, provenance, live drift, `MineGaps`, split-half replay, precedent memory, virtual `/memories`, and memory hygiene. v0.11.0 remains: swarm coordination and harness primitives.
 
 ## Architecture
 
@@ -53,7 +53,7 @@ Load a domain and open the UI:
 ./agent-factory serve --addr 127.0.0.1:8765
 ```
 
-Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. The review screen shows proposed answers, evidence, checks, and lesson impact in plain language. `GET /healthz` returns `{"ok":true}`. Data routes require that credential.
+Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. The operator workbench is URL-routed (`/domains/:id/proposals/:propId`, `/cases/:caseId`, `/lessons/:lessonId`), tails Durable Streams with persisted offsets, and supports keyboard triage. The review screen shows proposed answers, evidence, checks, and lesson impact in plain language. `GET /healthz` returns `{"ok":true}`. Data routes require that credential.
 
 Connect an approved-change target before Execute:
 
@@ -132,7 +132,7 @@ Production: `DATABASE_URL=postgres://...`
 | Isolation | WAL, `MaxOpenConns(1)`, process mutex around `Store.Tx`, `_txlock=immediate`, busy retry up to 12 times | `SERIALIZABLE` transactions, serialization retry up to 8 times, `MaxOpenConns(16)` |
 | Work claim | `LIMIT 1` under the SQLite write lock | `FOR UPDATE SKIP LOCKED LIMIT 1` |
 | Lease | Default 30s (`AGENT_FACTORY_LEASE_SECONDS`). Heartbeat every lease/3, default 10s (`AGENT_FACTORY_HEARTBEAT`). Expired leases return to `ready`. | Same lease and heartbeat settings |
-| Schema | Idempotent `CREATE TABLE/INDEX IF NOT EXISTS`, stamps `schema_version` `10`, records migrations 4–10, normalizes stored timestamps to fixed-width UTC | Same statements with dialect SQL (`BIGSERIAL`, `jsonb`) |
+| Schema | Idempotent `CREATE TABLE/INDEX IF NOT EXISTS`, stamps `schema_version` `11`, records migrations 4–11, normalizes stored timestamps to fixed-width UTC | Same statements with dialect SQL (`BIGSERIAL`, `jsonb`) |
 | Shutdown | `SIGINT`/`SIGTERM` stop HTTP, the scheduler, and the worker pool, then close the factory | Same |
 
 Workers renew the lease while a job runs. Recovery never resends an outside action whose outcome is unknown.
@@ -212,6 +212,10 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | GET | `/api/cases/{id}/board/stream` | canonical | Server-sent board updates |
 | GET | `/api/cases/{id}/roster` `/trajectory` | canonical | Specialist roster and convergence replay |
 | POST | `/api/cases/{id}/turns` | canonical | Append a user message and run the MCP tool loop |
+| PUT/POST/GET | `/api/v1/streams/events` `/domains/{id}/events` `/cases/{id}` | canonical | Durable Streams catch-up, long-poll, and SSE with producer idempotency |
+| GET | `/api/v1/events/stream` | alias | SSE alias of the global events stream |
+| GET | `/api/deferred` | canonical | List pending deferred tool requests |
+| POST | `/api/deferred/{id}/resolve` | canonical | Resume a paused tool call with a `DeferredToolResult` |
 | POST | `/api/observe` | canonical | Registered sources, or inline evidence with `present` `absent` `unknown` `failed` |
 | GET | `/api/explain/{id}` | canonical | Record-backed explanation |
 

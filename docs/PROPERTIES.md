@@ -7,7 +7,7 @@ make test
 go test -race ./internal/engine -count=1
 ```
 
-These properties still apply on the v0.12.0 Waves A, B, and C tree, including declarative sources, composed scopes, provenance taint tracking, live drift monitoring, split-half replay, memory hygiene, domains that use `extends`, specialist teams, the case board, and harness primitives.
+These properties still apply on the v0.13.0 Wave B tree, including Durable Streams, deferred tool pause/resume, step checkpoints, declarative sources, composed scopes, provenance taint tracking, live drift monitoring, split-half replay, memory hygiene, domains that use `extends`, specialist teams, the case board, and harness primitives.
 
 | Test | Property | Paper |
 | --- | --- | --- |

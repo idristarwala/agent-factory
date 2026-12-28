@@ -124,6 +124,7 @@ func (s *Store) migrate() error {
 	stmts = append(stmts, schemaV8SQL()...)
 	stmts = append(stmts, schemaV9SQL()...)
 	stmts = append(stmts, schemaV10SQL()...)
+	stmts = append(stmts, schemaV11SQL()...)
 	for _, stmt := range stmts {
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(stmt)
@@ -136,13 +137,13 @@ func (s *Store) migrate() error {
 		return fmt.Errorf("migrate timestamps: %w", err)
 	}
 	if err := s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "10")
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "11")
 		return err
 	}); err != nil {
 		return err
 	}
 	now := clock.Format(time.Now().UTC())
-	for _, version := range []int{4, 5, 6, 7, 8, 9, 10} {
+	for _, version := range []int{4, 5, 6, 7, 8, 9, 10, 11} {
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), version, now)
 			return err
@@ -151,6 +152,28 @@ func (s *Store) migrate() error {
 		}
 	}
 	return nil
+}
+
+// MigrateDownV11 drops the v0.13.0 Wave B stream, deferred-tool, and checkpoint tables.
+func (s *Store) MigrateDownV11() error {
+	for _, stmt := range schemaV11DownSQL() {
+		if err := s.retryBusy(func() error {
+			_, err := s.db.Exec(stmt)
+			return err
+		}); err != nil {
+			return fmt.Errorf("migrate down: %w\n%s", err, stmt)
+		}
+	}
+	if err := s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`DELETE FROM schema_migrations WHERE version = ?`), 11)
+		return err
+	}); err != nil {
+		return err
+	}
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", "10")
+		return err
+	})
 }
 
 // MigrateDownV10 drops the v0.12.0 Wave C memory tables.
