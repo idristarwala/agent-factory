@@ -33,7 +33,7 @@ func (s *Store) PutPinTx(tx *sql.Tx, pin model.DecisionPin) error {
 			released_at = excluded.released_at,
 			released_by = excluded.released_by,
 			active = excluded.active`),
-		pin.ID, pin.DomainID, pin.SubjectID, pin.Field, string(raw), pin.Reason, pin.ActorID, pin.CreatedAt, emptyToNil(pin.ReleasedAt), emptyToNil(pin.ReleasedBy), active, emptyToNil(currentTenantID()))
+		pin.ID, pin.DomainID, pin.SubjectID, pin.Field, string(raw), pin.Reason, pin.ActorID, pin.CreatedAt, emptyToNil(pin.ReleasedAt), emptyToNil(pin.ReleasedBy), active, emptyToNil(s.currentTenantID()))
 	return err
 }
 
@@ -99,7 +99,7 @@ func (s *Store) ListPins(domainID string, activeOnly bool) ([]model.DecisionPin,
 	case activeOnly:
 		query += ` WHERE active = 1`
 	}
-	if tenant := currentTenantID(); tenant != "" {
+	if tenant := s.currentTenantID(); tenant != "" {
 		if strings.Contains(query, " WHERE ") {
 			query += ` AND tenant_id = ?`
 		} else {
@@ -183,7 +183,7 @@ func (s *Store) PutProposalSetTx(tx *sql.Tx, set model.ProposalSet) error {
 			comment = excluded.comment,
 			hold_reason = excluded.hold_reason,
 			version = excluded.version`),
-		set.ID, set.DomainID, set.Title, set.State, set.Manifest, set.CreatedAt, emptyToNil(set.DecidedAt), emptyToNil(set.ActorID), emptyToNil(set.Comment), emptyToNil(set.HoldReason), set.Version, emptyToNil(currentTenantID()))
+		set.ID, set.DomainID, set.Title, set.State, set.Manifest, set.CreatedAt, emptyToNil(set.DecidedAt), emptyToNil(set.ActorID), emptyToNil(set.Comment), emptyToNil(set.HoldReason), set.Version, emptyToNil(s.currentTenantID()))
 	return err
 }
 
@@ -303,7 +303,7 @@ func (s *Store) ListProposalSets(domainID string) ([]model.ProposalSet, error) {
 		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
 	}
-	if tenant := currentTenantID(); tenant != "" {
+	if tenant := s.currentTenantID(); tenant != "" {
 		if strings.Contains(query, " WHERE ") {
 			query += ` AND tenant_id = ?`
 		} else {

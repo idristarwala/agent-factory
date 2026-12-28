@@ -1,0 +1,333 @@
+package store
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/clock"
+)
+
+const migrationLockKey = 84722114
+
+// MigrationStatus is the applied and pending schema state.
+type MigrationStatus struct {
+	Dialect        string `json:"dialect"`
+	CurrentVersion string `json:"current_version"`
+	TargetVersion  string `json:"target_version"`
+	Applied        []int  `json:"applied"`
+	Pending        []int  `json:"pending"`
+}
+
+type migration struct {
+	version int
+	up      func(*Store) error
+	down    func(*Store) error
+}
+
+func allMigrations() []migration {
+	return []migration{
+		{version: 4, up: (*Store).applySchemaV4, down: nil},
+		{version: 5, up: func(s *Store) error { return s.execAll(schemaV5SQL()) }, down: (*Store).MigrateDownV5},
+		{version: 6, up: func(s *Store) error { return s.execAll(schemaV6SQL()) }, down: (*Store).MigrateDownV6},
+		{version: 7, up: func(s *Store) error { return s.execAll(schemaV7SQL()) }, down: (*Store).MigrateDownV7},
+		{version: 8, up: func(s *Store) error { return s.execAll(schemaV8SQL()) }, down: (*Store).MigrateDownV8},
+		{version: 9, up: func(s *Store) error { return s.execAll(schemaV9SQL()) }, down: (*Store).MigrateDownV9},
+		{version: 10, up: func(s *Store) error { return s.execAll(schemaV10SQL()) }, down: (*Store).MigrateDownV10},
+		{version: 11, up: func(s *Store) error { return s.execAll(schemaV11SQL()) }, down: (*Store).MigrateDownV11},
+		{version: 12, up: func(s *Store) error { return s.execAll(schemaV12SQL()) }, down: (*Store).MigrateDownV12},
+		{version: 13, up: (*Store).applySchemaV13, down: (*Store).MigrateDownV13},
+		{version: 14, up: (*Store).applySchemaV14, down: (*Store).MigrateDownV14},
+	}
+}
+
+func (s *Store) execAll(stmts []string) error {
+	if len(stmts) == 0 {
+		return nil
+	}
+	if s.dialect == SQLite {
+		return s.retryBusy(func() error {
+			tx, err := s.db.Begin()
+			if err != nil {
+				return err
+			}
+			for _, stmt := range stmts {
+				if _, err := tx.Exec(stmt); err != nil {
+					_ = tx.Rollback()
+					return fmt.Errorf("migrate: %w\n%s", err, stmt)
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				return err
+			}
+			return nil
+		})
+	}
+	for _, stmt := range stmts {
+		if err := s.retryBusy(func() error {
+			_, err := s.db.Exec(stmt)
+			return err
+		}); err != nil {
+			return fmt.Errorf("migrate: %w\n%s", err, stmt)
+		}
+	}
+	return nil
+}
+
+func (s *Store) applySchemaV4() error {
+	stmts := append(schemaSQL(s.dialect), indexSQL(s.dialect)...)
+	return s.execAll(stmts)
+}
+
+func (s *Store) applySchemaV13() error {
+	if err := s.execAll(schemaV13SQL()); err != nil {
+		return err
+	}
+	already, err := s.migrationApplied(13)
+	if err != nil {
+		return err
+	}
+	if !already {
+		if err := s.normalizeStoredTimestamps(); err != nil {
+			return fmt.Errorf("migrate timestamps: %w", err)
+		}
+	}
+	return s.migrateV13(!already)
+}
+
+func (s *Store) applySchemaV14() error {
+	stmts := append([]string{}, schemaV14SQL()...)
+	for _, table := range tenantTables() {
+		has, err := s.hasColumn(table, "tenant_id")
+		if err != nil {
+			return err
+		}
+		if !has {
+			stmts = append(stmts, `ALTER TABLE `+table+` ADD COLUMN tenant_id TEXT`)
+		}
+	}
+	stmts = append(stmts,
+		`CREATE INDEX IF NOT EXISTS idx_scheduler_leases_expires ON scheduler_leases (expires_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_open_members_tenant ON open_members (tenant_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_case_board_tenant ON case_board_messages (tenant_id, case_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_api_tokens_tenant ON api_tokens (tenant_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_credentials_tenant ON credentials (tenant_id)`,
+	)
+	return s.execAll(stmts)
+}
+
+// Migrate applies every pending version under an advisory lock.
+func (s *Store) Migrate() error {
+	return s.withMigrationLock(func() error {
+		if err := s.ensureMigrationCatalog(); err != nil {
+			return err
+		}
+		for _, item := range allMigrations() {
+			applied, err := s.migrationApplied(item.version)
+			if err != nil {
+				return err
+			}
+			if applied {
+				continue
+			}
+			if err := item.up(s); err != nil {
+				return fmt.Errorf("migrate v%d: %w", item.version, err)
+			}
+			if err := s.recordMigration(item.version); err != nil {
+				return err
+			}
+		}
+		if s.dialect == Postgres {
+			if err := s.ensureJSONBBody(); err != nil {
+				return err
+			}
+		}
+		return s.stampSchemaVersion(CurrentSchemaVersion)
+	})
+}
+
+// MigrationStatus reports applied and pending versions without applying them.
+func (s *Store) MigrationStatus() (MigrationStatus, error) {
+	status := MigrationStatus{Dialect: string(s.dialect), TargetVersion: CurrentSchemaVersion, Applied: []int{}, Pending: []int{}}
+	if err := s.ensureMigrationCatalog(); err != nil {
+		if !isMissingTable(err) {
+			return status, err
+		}
+	}
+	version, err := s.SchemaVersion()
+	if err != nil {
+		version = ""
+	}
+	status.CurrentVersion = version
+	for _, item := range allMigrations() {
+		applied, applyErr := s.migrationApplied(item.version)
+		if applyErr != nil {
+			return status, applyErr
+		}
+		if applied {
+			status.Applied = append(status.Applied, item.version)
+		} else {
+			status.Pending = append(status.Pending, item.version)
+		}
+	}
+	return status, nil
+}
+
+// Rollback migrates down by one version, or to the requested version.
+func (s *Store) Rollback(toVersion int) error {
+	return s.withMigrationLock(func() error {
+		if err := s.ensureMigrationCatalog(); err != nil {
+			return err
+		}
+		current := 0
+		if raw, err := s.SchemaVersion(); err == nil {
+			current, _ = strconv.Atoi(strings.TrimSpace(raw))
+		}
+		if toVersion < 0 {
+			toVersion = current - 1
+		}
+		if toVersion < 3 {
+			toVersion = 3
+		}
+		if current <= toVersion {
+			return nil
+		}
+		items := allMigrations()
+		for i := len(items) - 1; i >= 0; i-- {
+			item := items[i]
+			if item.version <= toVersion {
+				break
+			}
+			applied, err := s.migrationApplied(item.version)
+			if err != nil {
+				return err
+			}
+			if !applied {
+				continue
+			}
+			if item.down != nil {
+				if err := item.down(s); err != nil {
+					return fmt.Errorf("rollback v%d: %w", item.version, err)
+				}
+			}
+			if err := s.retryBusy(func() error {
+				_, err := s.db.Exec(s.q(`DELETE FROM schema_migrations WHERE version = ?`), item.version)
+				return err
+			}); err != nil {
+				return err
+			}
+		}
+		stamp := strconv.Itoa(toVersion)
+		if toVersion < 4 {
+			stamp = "3"
+		}
+		return s.stampSchemaVersion(stamp)
+	})
+}
+
+func (s *Store) MigrateDownV14() error {
+	return s.execAll(schemaV14DownSQL())
+}
+
+func (s *Store) ensureMigrationCatalog() error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS meta (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS schema_migrations (
+			version INTEGER PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		)`,
+	}
+	return s.execAll(stmts)
+}
+
+func (s *Store) recordMigration(version int) error {
+	now := clock.Format(time.Now().UTC())
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT(version) DO NOTHING`), version, now)
+		return err
+	})
+}
+
+func (s *Store) stampSchemaVersion(version string) error {
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`), "schema_version", version)
+		return err
+	})
+}
+
+func (s *Store) withMigrationLock(fn func() error) error {
+	if s.dialect == Postgres {
+		if _, err := s.db.Exec(`SELECT pg_advisory_lock($1)`, migrationLockKey); err != nil {
+			return err
+		}
+		defer func() { _, _ = s.db.Exec(`SELECT pg_advisory_unlock($1)`, migrationLockKey) }()
+		return fn()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureMigrationCatalog(); err != nil {
+		return err
+	}
+	holder := fmt.Sprintf("migrate-%d", time.Now().UnixNano())
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		res, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`), "migration_lock", holder)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		if n == 1 {
+			break
+		}
+		var current string
+		_ = s.db.QueryRow(`SELECT value FROM meta WHERE key = 'migration_lock'`).Scan(&current)
+		if current == holder {
+			break
+		}
+		if time.Now().After(deadline) {
+			_, _ = s.db.Exec(`DELETE FROM meta WHERE key = 'migration_lock'`)
+			continue
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	defer func() {
+		_, _ = s.db.Exec(s.q(`DELETE FROM meta WHERE key = ? AND value = ?`), "migration_lock", holder)
+	}()
+	return fn()
+}
+
+func (s *Store) migrate() error {
+	return s.Migrate()
+}
+
+// OpenRaw opens the database without applying pending migrations.
+func OpenRaw(dsn string) (*Store, error) {
+	return openStore(dsn, false)
+}
+
+func schemaV14SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS scheduler_leases (
+			name TEXT PRIMARY KEY,
+			holder TEXT NOT NULL,
+			heartbeat_at TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			fencing_token TEXT NOT NULL
+		)`,
+	}
+}
+
+func schemaV14DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_credentials_tenant`,
+		`DROP INDEX IF EXISTS idx_api_tokens_tenant`,
+		`DROP INDEX IF EXISTS idx_case_board_tenant`,
+		`DROP INDEX IF EXISTS idx_open_members_tenant`,
+		`DROP INDEX IF EXISTS idx_scheduler_leases_expires`,
+		`DROP TABLE IF EXISTS scheduler_leases`,
+	}
+}

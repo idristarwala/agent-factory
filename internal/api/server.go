@@ -239,6 +239,9 @@ func (s *Server) protect(next http.Handler) http.Handler {
 					return
 				}
 				ctx := context.WithValue(r.Context(), principalKey, principal{Person: person, SessionID: sessionID, TokenID: named.ID, Token: named})
+				ctx = store.WithTenant(ctx, requestTenant(named))
+				unbind := store.BindRequestTenant(ctx)
+				defer unbind()
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
@@ -255,6 +258,9 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			return
 		}
 		ctx := context.WithValue(r.Context(), principalKey, principal{Person: person, SessionID: sessionID, TokenID: named.ID, Token: named})
+		ctx = store.WithTenant(ctx, requestTenant(named))
+		unbind := store.BindRequestTenant(ctx)
+		defer unbind()
 		req := r.WithContext(ctx)
 		if scope := requiredScope(req); scope != "" {
 			if err := s.requireScope(req, scope); err != nil {
@@ -271,6 +277,13 @@ type principal struct {
 	SessionID string
 	TokenID   string
 	Token     model.APIToken
+}
+
+func requestTenant(tok model.APIToken) string {
+	if tenant := strings.TrimSpace(tok.TenantID); tenant != "" {
+		return tenant
+	}
+	return strings.TrimSpace(os.Getenv("AGENT_FACTORY_TENANT_ID"))
 }
 
 func (s *Server) authenticate(r *http.Request) (model.Person, string, error) {

@@ -3,30 +3,10 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
-	"fmt"
-	"os"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 )
-
-const tenantEnv = "AGENT_FACTORY_TENANT_ID"
-
-func currentTenantID() string {
-	return strings.TrimSpace(os.Getenv(tenantEnv))
-}
-
-func (s *Store) schemaVersion() (string, error) {
-	var version string
-	err := s.db.QueryRow(s.q(`SELECT value FROM meta WHERE key = ?`), "schema_version").Scan(&version)
-	if err != nil {
-		if err == sql.ErrNoRows || isMissingTable(err) {
-			return "", nil
-		}
-		return "", err
-	}
-	return version, nil
-}
 
 func (s *Store) migrationApplied(version int) (bool, error) {
 	var n int
@@ -73,10 +53,18 @@ func (s *Store) migrateV13(backfill bool) error {
 		{"durable_streams", "tenant_id", "TEXT"},
 		{"stream_messages", "tenant_id", "TEXT"},
 	}
+	var stmts []string
 	for _, item := range adds {
-		if err := s.addColumn(item.table, item.column, item.decl); err != nil {
+		has, err := s.hasColumn(item.table, item.column)
+		if err != nil {
 			return err
 		}
+		if !has {
+			stmts = append(stmts, `ALTER TABLE `+item.table+` ADD COLUMN `+item.column+` `+item.decl)
+		}
+	}
+	if err := s.execAll(stmts); err != nil {
+		return err
 	}
 	if s.dialect == Postgres {
 		if err := s.ensureJSONBBody(); err != nil {
@@ -98,15 +86,7 @@ func (s *Store) migrateV13(backfill bool) error {
 		`CREATE INDEX IF NOT EXISTS idx_work_queue_tenant ON work_queue (tenant_id, status)`,
 		`CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency (created_at)`,
 	}
-	for _, stmt := range indexes {
-		if err := s.retryBusy(func() error {
-			_, err := s.db.Exec(stmt)
-			return err
-		}); err != nil {
-			return fmt.Errorf("migrate v13 index: %w\n%s", err, stmt)
-		}
-	}
-	return nil
+	return s.execAll(indexes)
 }
 
 func (s *Store) addColumn(table, column, decl string) error {
@@ -197,7 +177,7 @@ func (s *Store) backfillRecordHotColumns() error {
 		return err
 	}
 	for _, item := range items {
-		hot := extractHotColumns(item.kind, item.id, []byte(item.body), currentTenantID())
+		hot := extractHotColumns(item.kind, item.id, []byte(item.body), s.currentTenantID())
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(s.q(`UPDATE records SET domain_id = ?, state = ?, case_id = ?, created_at = ?, tenant_id = COALESCE(NULLIF(tenant_id, ''), ?) WHERE kind = ? AND id = ?`),
 				emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), emptyToNil(hot.TenantID), item.kind, item.id)
@@ -279,7 +259,7 @@ func hotColumnName(field string) string {
 }
 
 func (s *Store) tenantClause(alias string) (string, []any) {
-	tenant := currentTenantID()
+	tenant := s.currentTenantID()
 	if tenant == "" {
 		return "", nil
 	}

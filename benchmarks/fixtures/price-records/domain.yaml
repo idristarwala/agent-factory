@@ -1,0 +1,66 @@
+id: price-records
+version: "1"
+goal: Propose corrected catalog price fields for one SKU
+case_definition: sku
+answer_fields:
+  - name: sale_price
+    type: number
+    required: true
+    min: 0
+  - name: list_price
+    type: number
+    required: true
+    min: 0
+  - name: category
+    type: enum
+    required: true
+    enum: [shoes, apparel]
+  - name: sku
+    type: string
+    required: true
+    pattern: "^[A-Z]{3}-[0-9]+$"
+allowed_actions: [update_price]
+authorities:
+  expert: [decide, act]
+  owner: [decide, act, policy]
+risk: medium
+spending_limit: 200
+h_max: 0.08
+expert_time_limit: 40
+cannot_answer_score: 0.0
+person_must_decide_score: 1.0
+sources:
+  - name: sku
+checks:
+  - name: format
+  - name: allowed
+  - name: citations
+  - id: price_positive
+    description: Sale price must be above zero
+    action: retry
+    max_retries: 2
+    message: sale_price must be greater than 0
+    assert:
+      field: sale_price
+      op: gt
+      value: 0
+  - id: sale_lte_list
+    description: Sale price cannot exceed list price
+    action: block
+    message: sale_price must be less than or equal to list_price
+    assert:
+      left: sale_price
+      op: lte
+      right: list_price
+examples:
+  - id: sku-1
+words:
+  case: catalog record
+random_review_rate: 0.2
+offline_rules:
+  - when: default
+    fields:
+      sale_price: 12
+      list_price: 20
+      category: shoes
+      sku: ABC-12

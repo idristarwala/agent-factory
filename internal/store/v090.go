@@ -15,9 +15,9 @@ func (s *Store) PutCaseImage(img model.ImageEvidence, proposalID, createdAt stri
 		return err
 	}
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO case_images(id, case_id, proposal_id, body, created_at) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET proposal_id = excluded.proposal_id, body = excluded.body`),
-			img.ID, img.CaseID, emptyToNil(proposalID), string(raw), createdAt)
+		_, err := s.db.Exec(s.q(`INSERT INTO case_images(id, case_id, proposal_id, body, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET proposal_id = excluded.proposal_id, body = excluded.body, tenant_id = excluded.tenant_id`),
+			img.ID, img.CaseID, emptyToNil(proposalID), string(raw), createdAt, emptyToNil(s.currentTenantID()))
 		return err
 	})
 }
@@ -27,14 +27,21 @@ func (s *Store) PutCaseImageTx(tx *sql.Tx, img model.ImageEvidence, proposalID, 
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(s.q(`INSERT INTO case_images(id, case_id, proposal_id, body, created_at) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET proposal_id = excluded.proposal_id, body = excluded.body`),
-		img.ID, img.CaseID, emptyToNil(proposalID), string(raw), createdAt)
+	_, err = tx.Exec(s.q(`INSERT INTO case_images(id, case_id, proposal_id, body, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET proposal_id = excluded.proposal_id, body = excluded.body, tenant_id = excluded.tenant_id`),
+		img.ID, img.CaseID, emptyToNil(proposalID), string(raw), createdAt, emptyToNil(s.currentTenantID()))
 	return err
 }
 
 func (s *Store) ListCaseImages(caseID string) ([]model.ImageEvidence, error) {
-	rows, err := s.reader().Query(s.q(`SELECT body FROM case_images WHERE case_id = ? ORDER BY id`), caseID)
+	query := `SELECT body FROM case_images WHERE case_id = ?`
+	args := []any{caseID}
+	if tenant := s.currentTenantID(); tenant != "" {
+		query += ` AND tenant_id = ?`
+		args = append(args, tenant)
+	}
+	query += ` ORDER BY id`
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -62,11 +69,11 @@ func (s *Store) BindImagesToProposal(caseID, proposalID string) error {
 }
 
 func (s *Store) PutLineageEdge(edge model.LineageEdge) (model.LineageEdge, bool, error) {
-	res, err := s.db.Exec(s.q(`INSERT INTO lineage_edges(id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	res, err := s.db.Exec(s.q(`INSERT INTO lineage_edges(id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(parent_case_id, link_id) DO NOTHING`),
 		edge.ID, edge.RootCaseID, edge.ParentCaseID, emptyToNil(edge.ParentProposalID), edge.ChildCaseID, edge.LinkID,
-		edge.FromDomainID, edge.ToDomainID, edge.HopDepth, edge.Trigger, boolToInt(edge.Shadow), edge.CreatedAt)
+		edge.FromDomainID, edge.ToDomainID, edge.HopDepth, edge.Trigger, boolToInt(edge.Shadow), edge.CreatedAt, emptyToNil(s.currentTenantID()))
 	if err != nil {
 		if existing, getErr := s.LineageEdgeByParentLink(edge.ParentCaseID, edge.LinkID); getErr == nil && existing != nil {
 			return *existing, false, nil
@@ -87,8 +94,9 @@ func (s *Store) PutLineageEdge(edge model.LineageEdge) (model.LineageEdge, bool,
 }
 
 func (s *Store) LineageEdgeByParentLink(parentCaseID, linkID string) (*model.LineageEdge, error) {
-	row := s.reader().QueryRow(s.q(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
-		FROM lineage_edges WHERE parent_case_id = ? AND link_id = ?`), parentCaseID, linkID)
+	query, args := s.withTenant(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
+		FROM lineage_edges WHERE parent_case_id = ? AND link_id = ?`, []any{parentCaseID, linkID})
+	row := s.reader().QueryRow(s.q(query), args...)
 	edge, err := scanLineage(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -97,8 +105,10 @@ func (s *Store) LineageEdgeByParentLink(parentCaseID, linkID string) (*model.Lin
 }
 
 func (s *Store) ListLineageByRoot(rootCaseID string) ([]model.LineageEdge, error) {
-	rows, err := s.reader().Query(s.q(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
-		FROM lineage_edges WHERE root_case_id = ? ORDER BY hop_depth, created_at, id`), rootCaseID)
+	query, args := s.withTenant(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
+		FROM lineage_edges WHERE root_case_id = ?`, []any{rootCaseID})
+	query += ` ORDER BY hop_depth, created_at, id`
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -107,8 +117,12 @@ func (s *Store) ListLineageByRoot(rootCaseID string) ([]model.LineageEdge, error
 }
 
 func (s *Store) ListLineageByCase(caseID string) ([]model.LineageEdge, error) {
-	rows, err := s.reader().Query(s.q(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
-		FROM lineage_edges WHERE parent_case_id = ? OR child_case_id = ? OR root_case_id = ? ORDER BY hop_depth, created_at, id`), caseID, caseID, caseID)
+	query := `SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
+		FROM lineage_edges WHERE (parent_case_id = ? OR child_case_id = ? OR root_case_id = ?)`
+	args := []any{caseID, caseID, caseID}
+	query, args = s.withTenant(query, args)
+	query += ` ORDER BY hop_depth, created_at, id`
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -122,16 +136,17 @@ func (s *Store) PutAddon(addon model.InstalledAddon) error {
 		return err
 	}
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO addons(id, name, version, checksum, body, reviewed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET checksum = excluded.checksum, body = excluded.body, reviewed = excluded.reviewed`),
-			addon.ID, addon.Name, addon.Version, addon.Checksum, string(raw), boolToInt(addon.Reviewed), addon.InstalledAt)
+		_, err := s.db.Exec(s.q(`INSERT INTO addons(id, name, version, checksum, body, reviewed, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET checksum = excluded.checksum, body = excluded.body, reviewed = excluded.reviewed, tenant_id = excluded.tenant_id`),
+			addon.ID, addon.Name, addon.Version, addon.Checksum, string(raw), boolToInt(addon.Reviewed), addon.InstalledAt, emptyToNil(s.currentTenantID()))
 		return err
 	})
 }
 
 func (s *Store) GetAddon(name, version string) (*model.InstalledAddon, error) {
 	var body string
-	err := s.reader().QueryRow(s.q(`SELECT body FROM addons WHERE name = ? AND version = ?`), name, version).Scan(&body)
+	query, args := s.withTenant(`SELECT body FROM addons WHERE name = ? AND version = ?`, []any{name, version})
+	err := s.reader().QueryRow(s.q(query), args...).Scan(&body)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -146,7 +161,9 @@ func (s *Store) GetAddon(name, version string) (*model.InstalledAddon, error) {
 }
 
 func (s *Store) ListAddons() ([]model.InstalledAddon, error) {
-	rows, err := s.reader().Query(`SELECT body FROM addons ORDER BY name, version`)
+	query, args := s.withTenant(`SELECT body FROM addons`, nil)
+	query += ` ORDER BY name, version`
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -175,9 +192,9 @@ func (s *Store) DeleteAddon(name, version string) error {
 
 func (s *Store) PutAddonPin(pin model.AddonPin) error {
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO addon_pins(id, domain_id, addon_name, version, pinned_by, pinned_at) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(domain_id, addon_name) DO UPDATE SET version = excluded.version, pinned_by = excluded.pinned_by, pinned_at = excluded.pinned_at, id = excluded.id`),
-			pin.ID, pin.DomainID, pin.AddonName, pin.Version, emptyToNil(pin.PinnedBy), pin.PinnedAt)
+		_, err := s.db.Exec(s.q(`INSERT INTO addon_pins(id, domain_id, addon_name, version, pinned_by, pinned_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(domain_id, addon_name) DO UPDATE SET version = excluded.version, pinned_by = excluded.pinned_by, pinned_at = excluded.pinned_at, id = excluded.id, tenant_id = excluded.tenant_id`),
+			pin.ID, pin.DomainID, pin.AddonName, pin.Version, emptyToNil(pin.PinnedBy), pin.PinnedAt, emptyToNil(s.currentTenantID()))
 		return err
 	})
 }
@@ -189,6 +206,7 @@ func (s *Store) ListAddonPins(domainID string) ([]model.AddonPin, error) {
 		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
 	}
+	query, args = s.withTenant(query, args)
 	query += ` ORDER BY domain_id, addon_name`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {

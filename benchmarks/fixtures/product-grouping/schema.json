@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["listings"],
+  "properties": {
+    "listings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": {"type": "string"},
+          "model": {"type": "string"},
+          "width": {"type": ["string", "null"]},
+          "title": {"type": "string"}
+        }
+      }
+    }
+  }
+}
