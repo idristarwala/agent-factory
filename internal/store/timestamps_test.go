@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
@@ -18,7 +19,11 @@ func TestMigrationV8NormalizesTimestamps(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.DB().Exec(`UPDATE records SET body = ? WHERE kind = ? AND id = ?`,
+		query := `UPDATE records SET body = ? WHERE kind = ? AND id = ?`
+		if strings.HasPrefix(dsn, "postgres") {
+			query = `UPDATE records SET body = $1 WHERE kind = $2 AND id = $3`
+		}
+		if _, err := st.DB().Exec(query,
 			`{"id":"case-ts","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00.5Z"}`,
 			"case", "case-ts-"+dsn[len(dsn)-4:]); err != nil {
 			t.Fatal(err)
