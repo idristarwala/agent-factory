@@ -92,7 +92,7 @@ sources:
   #   url: https://catalog.example/items/{{input.sku}}
   #   jsonpath: $.price
   #   ttl_seconds: 60
-  #   headers: { Authorization: "Bearer ${CATALOG_TOKEN}" }
+  #   headers: { Authorization: "Bearer ${AGENT_FACTORY_SOURCE_SECRET_CATALOG_TOKEN}" }
 checks:
   - name: format
   - name: allowed
@@ -358,7 +358,7 @@ Registered sources:
 {"case_id": "case_...", "facts": ["listings"]}
 ```
 
-If `facts` is empty, Observe uses the domain `sources` names, or `status` when the domain lists none. A source with `kind: http`, `graphql`, `sql`, or `mcp` is looked up through that connector. `200` or a SQL row is `present`. `404` or no row is `absent`. Timeout, `5xx`, or schema mismatch is `failed`. A name-only or skipped source stays `unknown` unless a registered `source.Source` supplies the fact. HTTP(S) calls use the SSRF-safe client. SQL queries must be parameterized `SELECT`/`WITH` statements and read the DSN from `dsn_env`. MCP sources may call only operator-marked `read_only` tools.
+If `facts` is empty, Observe uses the domain `sources` names, or `status` when the domain lists none. A source with `kind: http`, `graphql`, `sql`, or `mcp` is looked up through that connector. `200` or a SQL row is `present`. `404` or no row is `absent`. Timeout, `5xx`, or schema mismatch is `failed`. A name-only or skipped source stays `unknown` unless a registered `source.Source` supplies the fact. HTTP(S) calls use the SSRF-safe client. SQL queries must be parameterized `SELECT`/`WITH` statements and read the DSN from `dsn_env` named `AGENT_FACTORY_SOURCE_DSN_*`. Header `${}` expansion accepts only `AGENT_FACTORY_SOURCE_SECRET_*` on static config. MCP sources may call only operator-marked `read_only` tools.
 
 Inline evidence, also accepted as `records`:
 
@@ -405,11 +405,11 @@ mcp:
   - name: labels
     transport: streamable-http
     url: https://mcp.example.internal/mcp
-    token_env: LABELS_MCP_TOKEN
+    token_env: AGENT_FACTORY_SOURCE_SECRET_LABELS_MCP_TOKEN
     oauth:
       token_url: https://auth.example.internal/oauth/token
-      client_id_env: LABELS_CLIENT_ID
-      client_secret_env: LABELS_CLIENT_SECRET
+      client_id_env: AGENT_FACTORY_SOURCE_SECRET_LABELS_CLIENT_ID
+      client_secret_env: AGENT_FACTORY_SOURCE_SECRET_LABELS_CLIENT_SECRET
       scopes: [mcp]
 ```
 

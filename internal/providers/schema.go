@@ -17,15 +17,19 @@ func CompileProposalSchema(allowed []string, fields []model.AnswerField) map[str
 	if len(allowed) == 0 {
 		return nil
 	}
+	answers := withCannotAnswer(allowed)
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
-		"required":             []any{"answer", "reasons", "doubt", "cited_evidence"},
+		"required":             []any{"answer", "answer_kind", "reasons", "doubt", "cited_evidence"},
 		"properties": map[string]any{
 			"answer": map[string]any{
-				"type": "string",
-				"enum": toAny(allowed),
+				"anyOf": []any{
+					map[string]any{"type": "string", "enum": toAny(answers)},
+					map[string]any{"type": "null"},
+				},
 			},
+			"answer_kind":    map[string]any{"type": "string", "enum": toAny(answers)},
 			"reasons":        stringArraySchema(),
 			"doubt":          map[string]any{"type": "number"},
 			"cited_evidence": stringArraySchema(),
@@ -73,30 +77,49 @@ func AttachProposalSchema(req *Request) {
 func compileFieldProposalSchema(fields []model.AnswerField) map[string]any {
 	answerProps := map[string]any{}
 	required := []any{}
+	fieldNames := []any{}
+	valueUnion := []any{}
+	seenValue := map[string]bool{}
 	for _, field := range fields {
 		name := strings.TrimSpace(field.Name)
 		if name == "" {
 			continue
 		}
-		answerProps[name] = fieldValueSchema(field)
-		if field.Required {
-			required = append(required, name)
-		} else {
-			// OpenAI strict mode requires every property to be listed as required.
-			required = append(required, name)
-			answerProps[name] = nullableSchema(fieldValueSchema(field))
+		valueSchema := fieldValueSchema(field)
+		answerProps[name] = valueSchema
+		// OpenAI strict mode requires every property to be listed as required.
+		required = append(required, name)
+		if !field.Required {
+			answerProps[name] = nullableSchema(valueSchema)
 		}
+		fieldNames = append(fieldNames, name)
+		key := schemaKey(valueSchema)
+		if !seenValue[key] {
+			seenValue[key] = true
+			valueUnion = append(valueUnion, valueSchema)
+		}
+	}
+	if len(valueUnion) == 0 {
+		valueUnion = append(valueUnion, map[string]any{"type": "string"})
+	}
+	valueUnion = append(valueUnion, map[string]any{"type": "null"})
+	answerObject := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             required,
+		"properties":           answerProps,
 	}
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
-		"required":             []any{"answer", "fields", "reasons", "doubt", "cited_evidence"},
+		"required":             []any{"answer", "answer_kind", "fields", "reasons", "doubt", "cited_evidence"},
 		"properties": map[string]any{
+			"answer_kind": map[string]any{
+				"type": "string",
+				"enum": []any{"structured", "cannot_answer"},
+			},
 			"answer": map[string]any{
-				"type":                 "object",
-				"additionalProperties": false,
-				"required":             required,
-				"properties":           answerProps,
+				"anyOf": []any{answerObject, map[string]any{"type": "null"}},
 			},
 			"fields": map[string]any{
 				"type": "array",
@@ -105,8 +128,8 @@ func compileFieldProposalSchema(fields []model.AnswerField) map[string]any {
 					"additionalProperties": false,
 					"required":             []any{"name", "value", "reason", "cited_evidence"},
 					"properties": map[string]any{
-						"name":           map[string]any{"type": "string"},
-						"value":          map[string]any{},
+						"name":           map[string]any{"type": "string", "enum": fieldNames},
+						"value":          map[string]any{"anyOf": valueUnion},
 						"reason":         map[string]any{"type": "string"},
 						"cited_evidence": stringArraySchema(),
 					},
@@ -151,15 +174,30 @@ func fieldValueSchema(field model.AnswerField) map[string]any {
 }
 
 func nullableSchema(schema map[string]any) map[string]any {
-	out := map[string]any{}
-	for k, v := range schema {
-		out[k] = v
+	return map[string]any{
+		"anyOf": []any{schema, map[string]any{"type": "null"}},
 	}
-	switch t := out["type"].(type) {
-	case string:
-		out["type"] = []any{t, "null"}
+}
+
+func withCannotAnswer(allowed []string) []string {
+	out := make([]string, 0, len(allowed)+1)
+	seen := map[string]bool{}
+	for _, item := range allowed {
+		item = strings.TrimSpace(item)
+		if item == "" || seen[item] {
+			continue
+		}
+		seen[item] = true
+		out = append(out, item)
+	}
+	if !seen["cannot_answer"] {
+		out = append(out, "cannot_answer")
 	}
 	return out
+}
+
+func schemaKey(schema map[string]any) string {
+	return strings.TrimSpace(fmtString(schema["type"])) + "|" + strings.Join(stringSliceAny(schema["enum"]), ",")
 }
 
 func stringArraySchema() map[string]any {

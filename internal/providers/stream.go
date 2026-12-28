@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -61,7 +62,18 @@ func (p *httpProvider) Stream(ctx context.Context, req Request, onToken TokenHan
 	prompt := buildPrompt(req)
 	useJSON := p.jsonObject && len(req.Tools) == 0
 	resp, err := p.streamOnce(ctx, req, prompt, useJSON, onToken)
-	if err != nil && useJSON && isResponseFormatReject(err) {
+	if err != nil && len(req.Tools) == 0 && req.JSONSchema != nil && isResponseFormatReject(err) {
+		plain := req
+		plain.JSONSchema = nil
+		if p.jsonObject {
+			resp, err = p.streamOnce(ctx, plain, prompt, true, onToken)
+			if err != nil && isResponseFormatReject(err) {
+				resp, err = p.streamOnce(ctx, req, prompt, false, onToken)
+			}
+		} else {
+			resp, err = p.streamOnce(ctx, plain, prompt, false, onToken)
+		}
+	} else if err != nil && useJSON && isResponseFormatReject(err) {
 		return p.streamOnce(ctx, req, prompt, false, onToken)
 	}
 	return resp, err
@@ -103,13 +115,13 @@ func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt strin
 		raw, _ := readProviderBody(resp.Body, maxProviderBody)
 		return Response{}, p.statusError(resp.StatusCode, raw)
 	}
-	text, usage, finish, err := readSSETokens(p.kind, resp.Body, onToken)
+	text, usage, finish, toolCalls, err := readSSETokens(p.kind, resp.Body, onToken)
 	if err != nil {
 		return Response{}, &ProviderError{Kind: ErrInvalid, Message: err.Error()}
 	}
 	parsed := parseJSONObject(text)
 	truncated := finish == "length"
-	return Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: usage, FinishReason: finish}, nil
+	return Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: usage, FinishReason: finish, ToolCalls: toolCalls}, nil
 }
 
 func enableStream(kind string, payload any, _ string) {
@@ -120,17 +132,129 @@ func enableStream(kind string, payload any, _ string) {
 	switch kind {
 	case "gemini":
 		// stream is selected by the URL
+	case "anthropic":
+		m["stream"] = true
 	default:
 		m["stream"] = true
+		m["stream_options"] = map[string]any{"include_usage": true}
 	}
 }
 
-func readSSETokens(kind string, r io.Reader, onToken TokenHandler) (string, Usage, string, error) {
+type streamToolAcc struct {
+	calls []ToolCall
+	index map[int]int
+}
+
+func (a *streamToolAcc) openaiDelta(raw any) {
+	items, _ := raw.([]any)
+	for _, item := range items {
+		m, _ := item.(map[string]any)
+		if m == nil {
+			continue
+		}
+		idx := int(asFloat(m["index"]))
+		pos, ok := a.index[idx]
+		if !ok {
+			call := ToolCall{Type: "function"}
+			a.calls = append(a.calls, call)
+			pos = len(a.calls) - 1
+			if a.index == nil {
+				a.index = map[int]int{}
+			}
+			a.index[idx] = pos
+		}
+		call := a.calls[pos]
+		if id, _ := m["id"].(string); id != "" {
+			call.ID = id
+		}
+		if typ, _ := m["type"].(string); typ != "" {
+			call.Type = typ
+		}
+		if fn, _ := m["function"].(map[string]any); fn != nil {
+			if name, _ := fn["name"].(string); name != "" {
+				call.Function.Name = name
+			}
+			switch v := fn["arguments"].(type) {
+			case string:
+				call.Function.Arguments += v
+			default:
+				if v != nil {
+					b, _ := json.Marshal(v)
+					call.Function.Arguments += string(b)
+				}
+			}
+		}
+		if call.ID == "" {
+			call.ID = fmt.Sprintf("call_%d", idx)
+		}
+		if call.Type == "" {
+			call.Type = "function"
+		}
+		a.calls[pos] = call
+	}
+}
+
+func (a *streamToolAcc) anthropicEvent(payload map[string]any) {
+	switch fmt.Sprint(payload["type"]) {
+	case "content_block_start":
+		block, _ := payload["content_block"].(map[string]any)
+		if fmt.Sprint(block["type"]) != "tool_use" {
+			return
+		}
+		idx := int(asFloat(payload["index"]))
+		args, _ := json.Marshal(block["input"])
+		if string(args) == "null" || string(args) == "{}" {
+			args = []byte("")
+		}
+		call := ToolCall{
+			ID: fmt.Sprint(block["id"]), Type: "function",
+			Function: ToolCallFunction{Name: fmt.Sprint(block["name"]), Arguments: string(args)},
+		}
+		a.calls = append(a.calls, call)
+		if a.index == nil {
+			a.index = map[int]int{}
+		}
+		a.index[idx] = len(a.calls) - 1
+	case "content_block_delta":
+		delta, _ := payload["delta"].(map[string]any)
+		if fmt.Sprint(delta["type"]) != "input_json_delta" {
+			return
+		}
+		idx := int(asFloat(payload["index"]))
+		pos, ok := a.index[idx]
+		if !ok || pos < 0 || pos >= len(a.calls) {
+			return
+		}
+		a.calls[pos].Function.Arguments += fmt.Sprint(delta["partial_json"])
+	}
+}
+
+func (a *streamToolAcc) geminiParts(parts []any) {
+	for i, part := range parts {
+		m, _ := part.(map[string]any)
+		fc, ok := m["functionCall"].(map[string]any)
+		if !ok {
+			continue
+		}
+		args, _ := json.Marshal(fc["args"])
+		call := ToolCall{
+			ID: fmt.Sprintf("gemini_%d", i), Type: "function",
+			Function: ToolCallFunction{Name: fmt.Sprint(fc["name"]), Arguments: string(args)},
+		}
+		if sig, ok := m["thoughtSignature"].(string); ok {
+			call.ThoughtSignature = sig
+		}
+		a.calls = append(a.calls, call)
+	}
+}
+
+func readSSETokens(kind string, r io.Reader, onToken TokenHandler) (string, Usage, string, []ToolCall, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 2<<20)
 	var text strings.Builder
 	var usage Usage
 	finish := ""
+	acc := &streamToolAcc{}
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, ":") || strings.HasPrefix(line, "event:") {
@@ -143,27 +267,54 @@ func readSSETokens(kind string, r io.Reader, onToken TokenHandler) (string, Usag
 		if data == "[DONE]" {
 			break
 		}
-		delta, u, fin := extractStreamDelta(kind, []byte(data))
+		delta, u, fin := extractStreamDelta(kind, []byte(data), acc)
 		if delta != "" {
 			text.WriteString(delta)
 			if onToken != nil {
 				onToken(delta)
 			}
 		}
-		if u.TotalTokens > 0 || u.PromptTokens > 0 || u.CompletionTokens > 0 {
-			usage = u
-		}
+		usage = mergeStreamUsage(usage, u)
 		if fin != "" {
 			finish = fin
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return text.String(), usage, finish, err
+		return text.String(), usage, finish, acc.calls, err
 	}
-	return text.String(), usage, finish, nil
+	return text.String(), usage, finish, acc.calls, nil
 }
 
-func extractStreamDelta(kind string, raw []byte) (string, Usage, string) {
+func mergeStreamUsage(dst, src Usage) Usage {
+	if src.PromptTokens == 0 && src.CompletionTokens == 0 && src.TotalTokens == 0 && src.ReasoningTokens == 0 &&
+		src.CacheCreationInputTokens == 0 && src.CacheReadInputTokens == 0 {
+		return dst
+	}
+	out := dst
+	if src.PromptTokens > 0 {
+		out.PromptTokens = src.PromptTokens
+	}
+	if src.CompletionTokens > out.CompletionTokens {
+		out.CompletionTokens = src.CompletionTokens
+	}
+	if src.ReasoningTokens > 0 {
+		out.ReasoningTokens = src.ReasoningTokens
+	}
+	if src.CacheCreationInputTokens > 0 {
+		out.CacheCreationInputTokens = src.CacheCreationInputTokens
+	}
+	if src.CacheReadInputTokens > 0 {
+		out.CacheReadInputTokens = src.CacheReadInputTokens
+	}
+	if src.TotalTokens > 0 {
+		out.TotalTokens = src.TotalTokens
+	} else {
+		out.TotalTokens = out.PromptTokens + out.CompletionTokens
+	}
+	return out
+}
+
+func extractStreamDelta(kind string, raw []byte, acc *streamToolAcc) (string, Usage, string) {
 	var payload map[string]any
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return "", Usage{}, ""
@@ -171,12 +322,15 @@ func extractStreamDelta(kind string, raw []byte) (string, Usage, string) {
 	usage := extractUsage(raw)
 	switch kind {
 	case "anthropic":
+		if acc != nil {
+			acc.anthropicEvent(payload)
+		}
 		delta, _ := payload["delta"].(map[string]any)
 		text, _ := delta["text"].(string)
 		finish, _ := payload["stop_reason"].(string)
 		if msg, ok := payload["message"].(map[string]any); ok {
-			if u := extractUsage(mustJSON(msg)); u.TotalTokens > 0 {
-				usage = u
+			if u := extractUsage(mustJSON(msg)); u.TotalTokens > 0 || u.PromptTokens > 0 || u.CompletionTokens > 0 {
+				usage = mergeStreamUsage(usage, u)
 			}
 		}
 		return text, usage, finish
@@ -189,6 +343,9 @@ func extractStreamDelta(kind string, raw []byte) (string, Usage, string) {
 		finish, _ := cand["finishReason"].(string)
 		content, _ := cand["content"].(map[string]any)
 		parts, _ := content["parts"].([]any)
+		if acc != nil {
+			acc.geminiParts(parts)
+		}
 		var b strings.Builder
 		for _, part := range parts {
 			m, _ := part.(map[string]any)
@@ -206,6 +363,9 @@ func extractStreamDelta(kind string, raw []byte) (string, Usage, string) {
 		finish, _ := choice["finish_reason"].(string)
 		delta, _ := choice["delta"].(map[string]any)
 		text, _ := delta["content"].(string)
+		if acc != nil && delta != nil {
+			acc.openaiDelta(delta["tool_calls"])
+		}
 		return text, usage, finish
 	}
 }

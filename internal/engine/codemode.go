@@ -27,10 +27,10 @@ func normalizeCodeMode(cfg model.CodeModeConfig) model.CodeModeConfig {
 }
 
 func (f *Factory) codeModeTool(d model.Domain) registeredTool {
-	return builtinTool(toolCodeMode, "Run a short sandboxed script that batches registered read-only tools. The sandbox has CPU, memory, and timeout caps and no network or filesystem access.", map[string]any{
+	return builtinTool(toolCodeMode, "Run a short Starlark script that batches registered read-only tools. The evaluator is gas- and allocation-capped with no network or filesystem APIs.", map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"script": map[string]any{"type": "string", "description": "CodeMode script or JSON batch of tool calls"},
+			"script": map[string]any{"type": "string", "description": "Starlark CodeMode script or JSON batch of tool calls"},
 		},
 		"required": []any{"script"},
 	})

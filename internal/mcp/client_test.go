@@ -118,8 +118,11 @@ func TestMCPOAuthClientCredentialsAndRefresh(t *testing.T) {
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tokenCalls++
 		_ = r.ParseForm()
-		if r.Form.Get("grant_type") == "" || r.Form.Get("code_challenge_method") != "S256" {
+		if r.Form.Get("grant_type") == "" {
 			t.Errorf("oauth form %#v", r.Form)
+		}
+		if r.Form.Get("code_challenge") != "" || r.Form.Get("code_verifier") != "" || r.Form.Get("code_challenge_method") != "" {
+			t.Errorf("client_credentials/refresh_token must not send PKCE: %#v", r.Form)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok-" + r.Form.Get("grant_type"), "refresh_token": "ref-1", "expires_in": 3600, "token_type": "Bearer"})
 	}))

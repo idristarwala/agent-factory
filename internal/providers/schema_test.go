@@ -13,10 +13,10 @@ func TestCompileAllowedAnswersSchemaIsStrict(t *testing.T) {
 		t.Fatalf("schema=%#v", schema)
 	}
 	props, _ := schema["properties"].(map[string]any)
-	answer, _ := props["answer"].(map[string]any)
-	enum, _ := answer["enum"].([]any)
+	kind, _ := props["answer_kind"].(map[string]any)
+	enum, _ := kind["enum"].([]any)
 	if len(enum) != 3 || enum[0] != "complete" {
-		t.Fatalf("enum=%#v", answer["enum"])
+		t.Fatalf("enum=%#v", kind["enum"])
 	}
 }
 
@@ -28,13 +28,25 @@ func TestCompileAnswerFieldsSchemaIsStrict(t *testing.T) {
 	})
 	props, _ := schema["properties"].(map[string]any)
 	answer, _ := props["answer"].(map[string]any)
-	if answer["additionalProperties"] != false {
+	anyOf, _ := answer["anyOf"].([]any)
+	if len(anyOf) != 2 {
 		t.Fatalf("answer=%#v", answer)
 	}
-	fields, _ := answer["properties"].(map[string]any)
+	obj, _ := anyOf[0].(map[string]any)
+	if obj["additionalProperties"] != false {
+		t.Fatalf("answer=%#v", answer)
+	}
+	fields, _ := obj["properties"].(map[string]any)
 	status, _ := fields["status"].(map[string]any)
 	if status["type"] != "string" {
 		t.Fatalf("status=%#v", status)
+	}
+	items, _ := props["fields"].(map[string]any)
+	itemSchema, _ := items["items"].(map[string]any)
+	itemProps, _ := itemSchema["properties"].(map[string]any)
+	value, _ := itemProps["value"].(map[string]any)
+	if _, ok := value["anyOf"]; !ok {
+		t.Fatalf("fields.value must be typed: %#v", value)
 	}
 }
 

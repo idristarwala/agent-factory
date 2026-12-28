@@ -1,15 +1,21 @@
 package codemode
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
+
+	"go.starlark.net/starlark"
+	"go.starlark.net/syntax"
 )
 
 const (
 	DefaultMaxSteps     = 10000
 	DefaultMaxScript    = 8192
 	DefaultMaxCallCount = 32
+	DefaultMemoryMB     = 32
 )
 
 // Host executes one registered read-only tool for the sandbox.
@@ -22,74 +28,39 @@ type Result struct {
 	Steps int              `json:"steps"`
 }
 
+type evalState struct {
+	allow     map[string]bool
+	host      Host
+	calls     []map[string]any
+	maxCalls  int
+	maxAlloc  int
+	allocated int
+	mu        sync.Mutex
+}
+
 // Eval runs a CodeMode script against a host. The interpreter exposes no
 // filesystem, network, process, or eval APIs.
 func Eval(script string, allowed []string, host Host, maxSteps int) (Result, error) {
+	return EvalLimits(context.Background(), script, allowed, host, Limits{MaxSteps: maxSteps})
+}
+
+// EvalLimits runs a CodeMode script with explicit gas, allocation, and timeout caps.
+func EvalLimits(ctx context.Context, script string, allowed []string, host Host, limits Limits) (Result, error) {
+	limits = limits.withDefaults()
 	script = strings.TrimSpace(script)
 	if script == "" {
 		return Result{}, fmt.Errorf("code_mode script is required")
 	}
-	if len(script) > DefaultMaxScript {
-		return Result{}, fmt.Errorf("code_mode script exceeds %d bytes", DefaultMaxScript)
+	if len(script) > limits.MaxScript {
+		return Result{}, fmt.Errorf("code_mode script exceeds %d bytes", limits.MaxScript)
 	}
 	if looksLikeJSONBatch(script) {
 		return evalJSONBatch(script, allowed, host)
 	}
-	if maxSteps <= 0 {
-		maxSteps = DefaultMaxSteps
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	allow := map[string]bool{}
-	for _, name := range allowed {
-		allow[name] = true
-	}
-	vars := map[string]any{}
-	var calls []map[string]any
-	steps := 0
-	lines := splitStatements(script)
-	for _, line := range lines {
-		steps++
-		if steps > maxSteps {
-			return Result{}, fmt.Errorf("code_mode exceeded %d steps", maxSteps)
-		}
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if err := rejectForbidden(line); err != nil {
-			return Result{}, err
-		}
-		switch {
-		case strings.HasPrefix(line, "return "):
-			value, err := evalExpr(strings.TrimSpace(strings.TrimPrefix(line, "return ")), vars)
-			if err != nil {
-				return Result{}, err
-			}
-			return Result{Value: value, Calls: calls, Steps: steps}, nil
-		case strings.HasPrefix(line, "let "):
-			rest := strings.TrimSpace(strings.TrimPrefix(line, "let "))
-			name, expr, ok := strings.Cut(rest, "=")
-			if !ok {
-				return Result{}, fmt.Errorf("code_mode let needs name = expr")
-			}
-			name = strings.TrimSpace(name)
-			if !validIdent(name) {
-				return Result{}, fmt.Errorf("code_mode invalid name %q", name)
-			}
-			value, call, err := evalCallOrExpr(strings.TrimSpace(expr), vars, allow, host)
-			if err != nil {
-				return Result{}, err
-			}
-			if call != nil {
-				calls = append(calls, call)
-				if len(calls) > DefaultMaxCallCount {
-					return Result{}, fmt.Errorf("code_mode exceeded %d tool calls", DefaultMaxCallCount)
-				}
-			}
-			vars[name] = value
-		default:
-			return Result{}, fmt.Errorf("code_mode unknown statement %q", line)
-		}
-	}
-	return Result{Value: vars, Calls: calls, Steps: steps}, nil
+	return evalStarlark(ctx, script, allowed, host, limits)
 }
 
 func looksLikeJSONBatch(script string) bool {
@@ -116,9 +87,15 @@ func evalJSONBatch(script string, allowed []string, host Host) (Result, error) {
 		}
 		callsIn = wrap.Calls
 	}
+	if len(callsIn) > DefaultMaxCallCount {
+		return Result{}, fmt.Errorf("code_mode exceeded %d tool calls", DefaultMaxCallCount)
+	}
 	out := map[string]any{}
 	var calls []map[string]any
 	for i, item := range callsIn {
+		if len(calls) >= DefaultMaxCallCount {
+			return Result{}, fmt.Errorf("code_mode exceeded %d tool calls", DefaultMaxCallCount)
+		}
 		tool := strings.TrimSpace(fmt.Sprint(item["tool"]))
 		if tool == "" || tool == "<nil>" {
 			return Result{}, fmt.Errorf("code_mode call %d needs a tool", i)
@@ -147,130 +124,277 @@ func evalJSONBatch(script string, allowed []string, host Host) (Result, error) {
 	return Result{Value: out, Calls: calls, Steps: len(callsIn)}, nil
 }
 
-func splitStatements(script string) []string {
-	raw := strings.Split(script, "\n")
-	out := make([]string, 0, len(raw))
-	for _, line := range raw {
-		out = append(out, strings.TrimSpace(line))
+func evalStarlark(ctx context.Context, script string, allowed []string, host Host, limits Limits) (Result, error) {
+	allow := map[string]bool{}
+	for _, name := range allowed {
+		allow[name] = true
+	}
+	state := &evalState{
+		allow:    allow,
+		host:     host,
+		maxCalls: DefaultMaxCallCount,
+		maxAlloc: limits.MemoryMB * 1024 * 1024,
+	}
+	src := prepareStarlark(script)
+	thread := &starlark.Thread{
+		Name: "code_mode",
+		Print: func(*starlark.Thread, string) {
+			// Zero ambient I/O: print is a no-op.
+		},
+		Load: func(*starlark.Thread, string) (starlark.StringDict, error) {
+			return nil, fmt.Errorf("code_mode refuses load: sandbox has zero network and filesystem access")
+		},
+	}
+	thread.SetMaxExecutionSteps(uint64(limits.MaxSteps))
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			thread.Cancel("code_mode timeout")
+		case <-done:
+		}
+	}()
+
+	predeclared := starlark.StringDict{
+		"call": starlark.NewBuiltin("call", state.builtinCall),
+	}
+	opts := syntax.FileOptions{
+		Set:             true,
+		While:           true,
+		TopLevelControl: true,
+		GlobalReassign:  true,
+		Recursion:       false,
+	}
+	globals, err := starlark.ExecFileOptions(&opts, thread, "code_mode.star", src, predeclared)
+	if err != nil {
+		if ctx.Err() != nil {
+			return Result{}, fmt.Errorf("code_mode timeout: %w", ctx.Err())
+		}
+		if strings.Contains(err.Error(), "too many steps") || strings.Contains(err.Error(), "code_mode timeout") {
+			return Result{}, fmt.Errorf("code_mode exceeded %d steps", limits.MaxSteps)
+		}
+		return Result{}, fmt.Errorf("code_mode: %w", err)
+	}
+	value := starlarkResult(globals)
+	return Result{Value: value, Calls: state.calls, Steps: int(thread.ExecutionSteps())}, nil
+}
+
+func prepareStarlark(script string) string {
+	lines := strings.Split(script, "\n")
+	rewritten := make([]string, 0, len(lines)+3)
+	hasReturn := false
+	for _, line := range lines {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "let ") {
+			indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+			trim = strings.TrimSpace(strings.TrimPrefix(trim, "let "))
+			line = indent + trim
+		}
+		if strings.HasPrefix(strings.TrimSpace(line), "return ") || strings.TrimSpace(line) == "return" {
+			hasReturn = true
+		}
+		rewritten = append(rewritten, line)
+	}
+	if !hasReturn {
+		return strings.Join(rewritten, "\n")
+	}
+	var b strings.Builder
+	b.WriteString("def __codemode():\n")
+	for _, line := range rewritten {
+		if strings.TrimSpace(line) == "" {
+			b.WriteByte('\n')
+			continue
+		}
+		b.WriteString("    ")
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	b.WriteString("__result__ = __codemode()\n")
+	return b.String()
+}
+
+func starlarkResult(globals starlark.StringDict) any {
+	if v, ok := globals["__result__"]; ok {
+		return fromStarlark(v)
+	}
+	if v, ok := globals["result"]; ok {
+		return fromStarlark(v)
+	}
+	out := map[string]any{}
+	for name, value := range globals {
+		if strings.HasPrefix(name, "_") {
+			continue
+		}
+		out[name] = fromStarlark(value)
+	}
+	if len(out) == 1 {
+		for _, v := range out {
+			return v
+		}
 	}
 	return out
 }
 
-func rejectForbidden(line string) error {
-	lower := strings.ToLower(line)
-	for _, bad := range []string{
-		"open(", "readfile", "writefile", "fetch(", "http.", "https://", "http://",
-		"socket", "exec(", "eval(", "import ", "require(", "os.", "fs.", "net.",
-		"process.", "child_process", "syscall", "/etc/", "file://",
-	} {
-		if strings.Contains(lower, bad) {
-			return fmt.Errorf("code_mode refuses %s: sandbox has zero network and filesystem access", strings.TrimSpace(bad))
+func (s *evalState) builtinCall(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var tool string
+	var rawArgs starlark.Value = starlark.None
+	if err := starlark.UnpackArgs("call", args, kwargs, "tool", &tool, "args?", &rawArgs); err != nil {
+		return nil, err
+	}
+	tool = strings.TrimSpace(tool)
+	if tool == "" {
+		return nil, fmt.Errorf("code_mode call needs a tool name")
+	}
+	if !s.allow[tool] {
+		return nil, fmt.Errorf("code_mode tool %s is not a registered read-only tool", tool)
+	}
+	parsed := map[string]any{}
+	if rawArgs != nil && rawArgs != starlark.None {
+		converted := fromStarlark(rawArgs)
+		m, ok := converted.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("code_mode call args must be an object")
 		}
+		parsed = m
+	}
+	s.mu.Lock()
+	if len(s.calls) >= s.maxCalls {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("code_mode exceeded %d tool calls", s.maxCalls)
+	}
+	s.mu.Unlock()
+	if s.host == nil {
+		return nil, fmt.Errorf("code_mode host is required")
+	}
+	value, err := s.host(tool, parsed)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.account(value); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.calls = append(s.calls, map[string]any{"tool": tool, "args": parsed})
+	s.mu.Unlock()
+	return toStarlark(value)
+}
+
+func (s *evalState) account(value any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		raw = []byte(fmt.Sprint(value))
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.allocated += len(raw)
+	if s.maxAlloc > 0 && s.allocated > s.maxAlloc {
+		return fmt.Errorf("code_mode exceeded %d MB allocation cap", s.maxAlloc/(1024*1024))
 	}
 	return nil
 }
 
-func evalCallOrExpr(expr string, vars map[string]any, allow map[string]bool, host Host) (any, map[string]any, error) {
-	expr = strings.TrimSpace(expr)
-	if strings.HasPrefix(expr, "call(") && strings.HasSuffix(expr, ")") {
-		inner := strings.TrimSpace(expr[5 : len(expr)-1])
-		tool, rest, ok := splitCall(inner)
-		if !ok {
-			return nil, nil, fmt.Errorf("code_mode call needs a tool name")
+func toStarlark(v any) (starlark.Value, error) {
+	switch t := v.(type) {
+	case nil:
+		return starlark.None, nil
+	case starlark.Value:
+		return t, nil
+	case bool:
+		return starlark.Bool(t), nil
+	case string:
+		return starlark.String(t), nil
+	case int:
+		return starlark.MakeInt(t), nil
+	case int64:
+		return starlark.MakeInt64(t), nil
+	case float64:
+		return starlark.Float(t), nil
+	case float32:
+		return starlark.Float(t), nil
+	case json.Number:
+		if i, err := t.Int64(); err == nil {
+			return starlark.MakeInt64(i), nil
 		}
-		if !allow[tool] {
-			return nil, nil, fmt.Errorf("code_mode tool %s is not a registered read-only tool", tool)
-		}
-		args := map[string]any{}
-		if strings.TrimSpace(rest) != "" {
-			parsed, err := evalExpr(rest, vars)
-			if err != nil {
-				return nil, nil, err
-			}
-			m, ok := parsed.(map[string]any)
-			if !ok {
-				return nil, nil, fmt.Errorf("code_mode call args must be an object")
-			}
-			args = m
-		}
-		if host == nil {
-			return nil, nil, fmt.Errorf("code_mode host is required")
-		}
-		value, err := host(tool, args)
+		f, err := t.Float64()
 		if err != nil {
-			return nil, nil, err
+			return starlark.String(t.String()), nil
 		}
-		return value, map[string]any{"tool": tool, "args": args}, nil
-	}
-	value, err := evalExpr(expr, vars)
-	return value, nil, err
-}
-
-func splitCall(inner string) (string, string, bool) {
-	inner = strings.TrimSpace(inner)
-	if inner == "" {
-		return "", "", false
-	}
-	if strings.HasPrefix(inner, "\"") || strings.HasPrefix(inner, "'") {
-		quote := inner[0]
-		end := strings.IndexByte(inner[1:], quote)
-		if end < 0 {
-			return "", "", false
-		}
-		tool := inner[1 : end+1]
-		rest := strings.TrimSpace(inner[end+2:])
-		rest = strings.TrimPrefix(rest, ",")
-		return tool, strings.TrimSpace(rest), tool != ""
-	}
-	tool, rest, ok := strings.Cut(inner, ",")
-	if !ok {
-		return strings.TrimSpace(inner), "", strings.TrimSpace(inner) != ""
-	}
-	return strings.TrimSpace(tool), strings.TrimSpace(rest), true
-}
-
-func evalExpr(expr string, vars map[string]any) (any, error) {
-	expr = strings.TrimSpace(expr)
-	if expr == "" {
-		return nil, nil
-	}
-	if v, ok := vars[expr]; ok {
-		return v, nil
-	}
-	if strings.Contains(expr, ".") {
-		head, tail, _ := strings.Cut(expr, ".")
-		cur, ok := vars[head]
-		if !ok {
-			return nil, fmt.Errorf("code_mode unknown name %s", head)
-		}
-		for _, part := range strings.Split(tail, ".") {
-			m, ok := cur.(map[string]any)
-			if !ok {
-				return nil, fmt.Errorf("code_mode cannot read %s", expr)
+		return starlark.Float(f), nil
+	case []any:
+		list := make([]starlark.Value, 0, len(t))
+		for _, item := range t {
+			sv, err := toStarlark(item)
+			if err != nil {
+				return nil, err
 			}
-			cur = m[part]
+			list = append(list, sv)
 		}
-		return cur, nil
+		return starlark.NewList(list), nil
+	case map[string]any:
+		dict := starlark.NewDict(len(t))
+		for key, item := range t {
+			sv, err := toStarlark(item)
+			if err != nil {
+				return nil, err
+			}
+			if err := dict.SetKey(starlark.String(key), sv); err != nil {
+				return nil, err
+			}
+		}
+		return dict, nil
+	default:
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return starlark.String(fmt.Sprint(v)), nil
+		}
+		var decoded any
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			return starlark.String(string(raw)), nil
+		}
+		return toStarlark(decoded)
 	}
-	var parsed any
-	if err := json.Unmarshal([]byte(expr), &parsed); err == nil {
-		return parsed, nil
-	}
-	if (strings.HasPrefix(expr, "\"") && strings.HasSuffix(expr, "\"")) || (strings.HasPrefix(expr, "'") && strings.HasSuffix(expr, "'")) {
-		return expr[1 : len(expr)-1], nil
-	}
-	return nil, fmt.Errorf("code_mode cannot evaluate %q", expr)
 }
 
-func validIdent(name string) bool {
-	if name == "" {
-		return false
+func fromStarlark(v starlark.Value) any {
+	if v == nil || v == starlark.None {
+		return nil
 	}
-	for i, r := range name {
-		if r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (i > 0 && r >= '0' && r <= '9') {
-			continue
+	switch t := v.(type) {
+	case starlark.Bool:
+		return bool(t)
+	case starlark.String:
+		return string(t)
+	case starlark.Int:
+		if i, ok := t.Int64(); ok {
+			return i
 		}
-		return false
+		return t.String()
+	case starlark.Float:
+		return float64(t)
+	case *starlark.List:
+		out := make([]any, 0, t.Len())
+		iter := t.Iterate()
+		defer iter.Done()
+		var item starlark.Value
+		for iter.Next(&item) {
+			out = append(out, fromStarlark(item))
+		}
+		return out
+	case starlark.Tuple:
+		out := make([]any, 0, t.Len())
+		for i := 0; i < t.Len(); i++ {
+			out = append(out, fromStarlark(t.Index(i)))
+		}
+		return out
+	case *starlark.Dict:
+		out := map[string]any{}
+		for _, item := range t.Items() {
+			key := fmt.Sprint(fromStarlark(item[0]))
+			out[key] = fromStarlark(item[1])
+		}
+		return out
+	default:
+		return v.String()
 	}
-	return true
 }

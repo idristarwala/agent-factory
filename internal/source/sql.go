@@ -1,14 +1,18 @@
 package source
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 )
+
+const maxSQLRows = 100
 
 var forbiddenSQL = []string{
 	"insert", "update", "delete", "drop", "alter", "create", "attach", "detach",
@@ -102,32 +106,49 @@ func sqlDriver(dsn string) string {
 	return "sqlite"
 }
 
-func querySQL(db *sql.DB, query string, args []any) (map[string]any, bool, error) {
-	rows, err := db.Query(query, args...)
+func querySQL(db *sql.DB, query string, args []any, timeout time.Duration) ([]map[string]any, error) {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, false, err
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
 	cols, err := rows.Columns()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	if !rows.Next() {
-		return nil, false, rows.Err()
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		if len(out) >= maxSQLRows {
+			break
+		}
+		raw := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range raw {
+			ptrs[i] = &raw[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, err
+		}
+		row := map[string]any{}
+		for i, col := range cols {
+			row[col] = normalizeSQLValue(raw[i])
+		}
+		out = append(out, row)
 	}
-	raw := make([]any, len(cols))
-	ptrs := make([]any, len(cols))
-	for i := range raw {
-		ptrs[i] = &raw[i]
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	if err := rows.Scan(ptrs...); err != nil {
-		return nil, false, err
-	}
-	out := map[string]any{}
-	for i, col := range cols {
-		out[col] = normalizeSQLValue(raw[i])
-	}
-	return out, true, rows.Err()
+	return out, nil
 }
 
 func normalizeSQLValue(v any) any {

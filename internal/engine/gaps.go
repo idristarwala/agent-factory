@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -104,6 +105,11 @@ func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
 		add("shadow_disagreement", "shadow", rec.CaseID, "disagree", map[string]any{"shadow_id": rec.ID})
 	}
 
+	existing, _ := f.ListGaps(domainID)
+	seen := map[string]model.Gap{}
+	for _, gap := range existing {
+		seen[gap.Kind+"|"+gap.ClusterKey] = gap
+	}
 	var gaps []model.Gap
 	keys := make([]string, 0, len(buckets))
 	for key := range buckets {
@@ -116,6 +122,17 @@ func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
 			continue
 		}
 		sort.Strings(b.cases)
+		if prev, ok := seen[b.kind+"|"+b.key]; ok {
+			prev.ExampleCaseIDs = b.cases
+			prev.Signals = uniqueGapStrings(append(prev.Signals, b.signals...))
+			prev.Window = label
+			prev.Detail = b.detail
+			if err := f.save("gap", prev.ID, prev); err != nil {
+				return nil, err
+			}
+			gaps = append(gaps, prev)
+			continue
+		}
 		gap := model.Gap{
 			ID: ids.New("gap"), DomainID: domainID, ExampleCaseIDs: b.cases,
 			SuspectedMissing: learning.ClassifyGap(b.signals), CreatedAt: f.Clock.NowISO(),
@@ -270,7 +287,10 @@ func (f *Factory) DraftFromGap(gapID, actorID, draftKind string) (map[string]any
 		return map[string]any{"gap": gap, "lesson": lesson, "kind": "lesson"}, nil
 	}
 	if check == nil {
-		check = map[string]any{"id": "gap-" + gap.ClusterKey, "assert": map[string]any{"present": true}, "action": "block", "message": gap.SuspectedMissing}
+		check = fallbackGapCheck(gap)
+	}
+	if _, err := checks.Parse(check); err != nil {
+		return nil, f.refuse("Diagnose", "drafted check is invalid: "+err.Error())
 	}
 	draft := model.CheckDraft{
 		ID: ids.New("chkd"), DomainID: gap.DomainID, GapID: gap.ID, Check: check,
@@ -289,11 +309,7 @@ func (f *Factory) DraftFromGap(gapID, actorID, draftKind string) (map[string]any
 
 func (f *Factory) stewardDraft(gap model.Gap, d model.Domain, kind string) (string, map[string]any) {
 	fallbackLesson := fmt.Sprintf("When cases match gap %s, hold the answer for a person until the missing piece is supplied: %s", gap.ClusterKey, gap.SuspectedMissing)
-	fallbackCheck := map[string]any{
-		"id": "gap_" + strings.ReplaceAll(gap.ClusterKey, ":", "_"), "action": "block",
-		"message": first(gap.SuspectedMissing, "repeated failure needs a check"),
-		"assert":  map[string]any{"present": true},
-	}
+	fallbackCheck := fallbackGapCheck(gap)
 	steward := f.ProviderFor(providers.RoleSteward)
 	if steward == nil {
 		if kind == "check" {
@@ -314,7 +330,9 @@ func (f *Factory) stewardDraft(gap model.Gap, d model.Domain, kind string) (stri
 	}
 	if kind == "check" {
 		if raw, ok := resp.Parsed["check"].(map[string]any); ok && len(raw) > 0 {
-			return "", raw
+			if _, err := checks.Parse(raw); err == nil {
+				return "", raw
+			}
 		}
 		return "", fallbackCheck
 	}
@@ -351,6 +369,9 @@ func (f *Factory) ConfirmCheckDraft(draftID, actorID string) (model.Configuratio
 	if err != nil {
 		return model.Configuration{}, err
 	}
+	if _, err := checks.Parse(draft.Check); err != nil {
+		return model.Configuration{}, f.refuse("Diagnose", "check draft is invalid: "+err.Error())
+	}
 	d.Checks = append(append([]map[string]any{}, d.Checks...), draft.Check)
 	cfg := f.newConfiguration(d, &current, current.ActiveLessonIDs)
 	d.CurrentConfigurationID = cfg.ID
@@ -367,6 +388,21 @@ func (f *Factory) ConfirmCheckDraft(draftID, actorID string) (model.Configuratio
 	}
 	f.event("confirm_check_draft", map[string]any{"check_draft_id": draft.ID, "configuration_id": cfg.ID, "confirmed_by": actorID})
 	return cfg, nil
+}
+
+func fallbackGapCheck(gap model.Gap) map[string]any {
+	field := strings.TrimSpace(gap.ClusterKey)
+	if gap.Kind == "evidence_gap" {
+		field = strings.Split(field, ":")[0]
+	}
+	if field == "" || field == "reject" || field == "shadow" {
+		field = "answer"
+	}
+	return map[string]any{
+		"id": "gap_" + strings.ReplaceAll(strings.ReplaceAll(gap.ClusterKey, ":", "_"), " ", "_"), "action": "block",
+		"message": first(gap.SuspectedMissing, "repeated failure needs a check"),
+		"assert":  map[string]any{"field": field, "op": "present"},
+	}
 }
 
 func (f *Factory) ListCheckDrafts(domainID string) ([]model.CheckDraft, error) {

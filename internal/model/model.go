@@ -274,6 +274,7 @@ type Domain struct {
 	Arbiter                      ArbiterConfig        `json:"arbiter,omitempty"`
 	CodeMode                     CodeModeConfig       `json:"code_mode,omitempty"`
 	FallbackChain                []FallbackHop        `json:"fallback_chain,omitempty"`
+	RolePrompts                  map[string]string    `json:"role_prompts,omitempty"`
 }
 
 // ArbiterConfig is the optional cold skeptical verifier that runs before autonomous actions.
@@ -728,6 +729,7 @@ type Proposal struct {
 	PinConflicts        []PinConflict    `json:"pin_conflicts,omitempty"`
 	HeldForPin          bool             `json:"held_for_pin,omitempty"`
 	CitedCaseIDs        []string         `json:"cited_case_ids,omitempty"`
+	RawCitedCaseIDs     []string         `json:"raw_cited_case_ids,omitempty"`
 	MemoryCitations     []MemoryCitation `json:"memory_citations,omitempty"`
 	ImageIDs            []string         `json:"image_ids,omitempty"`
 	VerifierVerdict     string           `json:"verifier_verdict,omitempty"`
@@ -1514,14 +1516,15 @@ type ReviewQueueItem struct {
 
 // CalibrationReview is one independent reviewer vote before settlement.
 type CalibrationReview struct {
-	ID         string `json:"id"`
-	CaseID     string `json:"case_id"`
-	ProposalID string `json:"proposal_id"`
-	DomainID   string `json:"domain_id"`
-	ActorID    string `json:"actor_id"`
-	Verdict    string `json:"verdict"`
-	Comment    string `json:"comment,omitempty"`
-	CreatedAt  string `json:"created_at"`
+	ID             string          `json:"id"`
+	CaseID         string          `json:"case_id"`
+	ProposalID     string          `json:"proposal_id"`
+	DomainID       string          `json:"domain_id"`
+	ActorID        string          `json:"actor_id"`
+	Verdict        string          `json:"verdict"`
+	Comment        string          `json:"comment,omitempty"`
+	FieldDecisions []FieldDecision `json:"field_decisions,omitempty"`
+	CreatedAt      string          `json:"created_at"`
 }
 
 // CalibrationReport measures human agreement and rubric ambiguity.

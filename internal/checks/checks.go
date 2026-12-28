@@ -36,6 +36,7 @@ type Context struct {
 	Fields   map[string]any
 	Input    map[string]any
 	Evidence map[string]any
+	Facts    []predicate.Fact
 }
 
 // Result is the outcome of one custom check.
@@ -183,15 +184,21 @@ func Find(rawChecks []map[string]any, name string) (Spec, bool) {
 func Evaluate(spec Spec, ctx Context) Result {
 	predCtx := predicate.Context{
 		Answer: ctx.Answer, Fields: ctx.Fields, Proposal: ctx.Fields,
-		Input: ctx.Input, Evidence: ctx.Evidence, Compat: true,
+		Input: ctx.Input, Evidence: ctx.Evidence, Facts: ctx.Facts, Compat: true,
 	}
 	if spec.When != nil {
 		got := evalAlgebra(spec.When, predCtx)
+		if got.Unknown {
+			return Result{ID: spec.ID, Finding: "could_not_tell", Detail: firstNonEmpty(got.Detail, "when condition is unknown"), Action: spec.Action}
+		}
 		if !got.OK {
 			return Result{ID: spec.ID, Finding: "passed", Detail: "when condition did not apply: " + got.Detail, Action: spec.Action}
 		}
 	}
 	got := evalAlgebra(spec.Assert, predCtx)
+	if got.Unknown {
+		return Result{ID: spec.ID, Finding: "could_not_tell", Detail: firstNonEmpty(got.Detail, spec.Message, "check could not tell"), Action: spec.Action}
+	}
 	if got.OK {
 		return Result{ID: spec.ID, Finding: "passed", Detail: firstNonEmpty(spec.Description, "passed"), Action: spec.Action}
 	}
@@ -205,7 +212,7 @@ func Evaluate(spec Spec, ctx Context) Result {
 func evalAlgebra(raw map[string]any, ctx predicate.Context) predicate.Result {
 	expr, err := predicate.Parse(raw)
 	if err != nil {
-		ok, detail := evalPredicate(raw, Context{Answer: ctx.Answer, Fields: ctx.Fields, Input: ctx.Input, Evidence: ctx.Evidence})
+		ok, detail := evalPredicate(raw, Context{Answer: ctx.Answer, Fields: ctx.Fields, Input: ctx.Input, Evidence: ctx.Evidence, Facts: ctx.Facts})
 		return predicate.Result{OK: ok, Detail: detail}
 	}
 	return predicate.Eval(expr, ctx)

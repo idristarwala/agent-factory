@@ -147,10 +147,11 @@ func clampOversizedMessages(messages []model.ChatMessage, keepRecent int) []mode
 		if out[i].Role != "tool" && out[i].Role != "assistant" {
 			continue
 		}
-		if len(out[i].Content) <= 800 {
+		if len([]rune(out[i].Content)) <= 800 {
 			continue
 		}
-		out[i].Content = out[i].Content[:400] + fmt.Sprintf(" …[clamped %d bytes]", len(messages[i].Content))
+		runes := []rune(out[i].Content)
+		out[i].Content = string(runes[:400]) + fmt.Sprintf(" …[clamped %d bytes]", len(messages[i].Content))
 	}
 	return out
 }
@@ -220,7 +221,10 @@ func summarizingCompaction(messages []model.ChatMessage, opt compactionOptions) 
 	if len(messages)-start <= keepRecent {
 		return messages
 	}
-	cut := len(messages) - keepRecent
+	cut := alignTurnCut(messages, len(messages)-keepRecent)
+	if cut < start {
+		cut = start
+	}
 	older := messages[start:cut]
 	recent := messages[cut:]
 	checkpoint := map[string]any{
@@ -264,8 +268,9 @@ func enforceHardCeiling(messages []model.ChatMessage, opt compactionOptions) []m
 		if out[i].Role == "system" {
 			continue
 		}
-		if len(out[i].Content) > limit/2 && limit/2 > 64 {
-			out[i].Content = out[i].Content[:limit/2] + " …[ceiling]"
+		runes := []rune(out[i].Content)
+		if len(runes) > limit/2 && limit/2 > 64 {
+			out[i].Content = string(runes[:limit/2]) + " …[ceiling]"
 		}
 	}
 	return reinjectSurvival(ensureSystemAndCitations(out, messages, opt), opt.Survival)
@@ -326,8 +331,9 @@ func summarizeTurns(messages []model.ChatMessage) string {
 	for _, msg := range messages {
 		role := msg.Role
 		text := strings.TrimSpace(msg.Content)
-		if len(text) > 160 {
-			text = text[:160] + "…"
+		runes := []rune(text)
+		if len(runes) > 160 {
+			text = string(runes[:160]) + "…"
 		}
 		if text == "" && len(msg.ToolCalls) > 0 {
 			text = "tool_calls:" + strings.Join(toolCallNames(msg.ToolCalls), ",")
@@ -461,8 +467,9 @@ func (f *Factory) maybeSpill(caseID, toolName, content string, h model.HarnessCo
 	}
 	_ = f.save("artifact", art.ID, art)
 	preview := content
-	if len(preview) > h.ToolOutputPreviewBytes {
-		preview = preview[:h.ToolOutputPreviewBytes]
+	runes := []rune(preview)
+	if len(runes) > h.ToolOutputPreviewBytes {
+		preview = string(runes[:h.ToolOutputPreviewBytes])
 	}
 	payload := map[string]any{
 		"spilled": true, "artifact_id": art.ID, "bytes": art.Bytes, "sha256": art.SHA256,
@@ -474,8 +481,26 @@ func (f *Factory) maybeSpill(caseID, toolName, content string, h model.HarnessCo
 	return string(b)
 }
 
+func alignTurnCut(messages []model.ChatMessage, cut int) int {
+	if cut <= 0 || cut >= len(messages) {
+		return cut
+	}
+	for cut > 0 && messages[cut].Role == "tool" {
+		cut--
+	}
+	if cut > 0 && messages[cut-1].Role == "assistant" && cut < len(messages) && messages[cut].Role == "tool" {
+		cut--
+	}
+	return cut
+}
+
 // ReadArtifactSlice returns a byte range of a spilled tool artifact.
 func (f *Factory) ReadArtifactSlice(artifactID string, offset, length int) (map[string]any, error) {
+	return f.ReadArtifactSliceForCase("", artifactID, offset, length)
+}
+
+// ReadArtifactSliceForCase returns a slice only when the artifact belongs to the case.
+func (f *Factory) ReadArtifactSliceForCase(caseID, artifactID string, offset, length int) (map[string]any, error) {
 	raw, err := f.Store.Get("artifact", artifactID)
 	if err != nil {
 		return nil, err
@@ -486,6 +511,9 @@ func (f *Factory) ReadArtifactSlice(artifactID string, offset, length int) (map[
 	art, err := decode[model.ToolArtifact](raw)
 	if err != nil {
 		return nil, err
+	}
+	if caseID != "" && art.CaseID != caseID {
+		return nil, fmt.Errorf("artifact %s does not belong to case %s", artifactID, caseID)
 	}
 	body := art.Body
 	if offset < 0 {

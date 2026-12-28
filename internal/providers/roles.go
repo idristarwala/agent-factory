@@ -120,10 +120,11 @@ func buildNamed(kind, model, baseURL, apiKey, role string) Provider {
 	}
 	switch kind {
 	case "openai":
+		customBase := strings.TrimSpace(baseURL) != ""
 		if baseURL == "" {
 			baseURL = env("OPENAI_BASE_URL", "https://api.openai.com/v1")
 		}
-		if apiKey == "" {
+		if apiKey == "" && !customBase {
 			apiKey = os.Getenv("OPENAI_API_KEY")
 		}
 		if model == "" {
@@ -131,10 +132,11 @@ func buildNamed(kind, model, baseURL, apiKey, role string) Provider {
 		}
 		return newHTTP("openai", baseURL, apiKey, model, "openai", opt)
 	case "anthropic":
+		customBase := strings.TrimSpace(baseURL) != ""
 		if baseURL == "" {
 			baseURL = env("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
 		}
-		if apiKey == "" {
+		if apiKey == "" && !customBase {
 			apiKey = os.Getenv("ANTHROPIC_API_KEY")
 		}
 		if model == "" {
@@ -142,7 +144,8 @@ func buildNamed(kind, model, baseURL, apiKey, role string) Provider {
 		}
 		return newHTTP("anthropic", baseURL, apiKey, model, "anthropic", opt)
 	case "gemini":
-		if apiKey == "" {
+		customBase := strings.TrimSpace(baseURL) != ""
+		if apiKey == "" && !customBase {
 			apiKey = os.Getenv("GEMINI_API_KEY")
 			if apiKey == "" {
 				apiKey = os.Getenv("GOOGLE_API_KEY")
@@ -156,10 +159,11 @@ func buildNamed(kind, model, baseURL, apiKey, role string) Provider {
 		}
 		return newHTTP("gemini", baseURL, apiKey, model, "gemini", opt)
 	case "xai", "grok":
+		customBase := strings.TrimSpace(baseURL) != ""
 		if baseURL == "" {
 			baseURL = env("XAI_BASE_URL", "https://api.x.ai/v1")
 		}
-		if apiKey == "" {
+		if apiKey == "" && !customBase {
 			apiKey = os.Getenv("XAI_API_KEY")
 		}
 		if model == "" {
@@ -167,10 +171,11 @@ func buildNamed(kind, model, baseURL, apiKey, role string) Provider {
 		}
 		return newHTTP("xai", baseURL, apiKey, model, "openai", opt)
 	case "openai-compatible":
+		customBase := strings.TrimSpace(baseURL) != ""
 		if baseURL == "" {
 			baseURL = os.Getenv("OPENAI_COMPATIBLE_BASE_URL")
 		}
-		if apiKey == "" {
+		if apiKey == "" && !customBase {
 			apiKey = os.Getenv("OPENAI_COMPATIBLE_API_KEY")
 		}
 		if model == "" {

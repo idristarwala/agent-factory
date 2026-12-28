@@ -80,6 +80,9 @@ func BlockedIP(ip net.IP) bool {
 		return true
 	}
 	if ip4 := ip.To4(); ip4 != nil {
+		if ip4[0] == 0 {
+			return true
+		}
 		if ip4[0] == 169 && ip4[1] == 254 {
 			return true
 		}
@@ -88,11 +91,28 @@ func BlockedIP(ip net.IP) bool {
 		}
 		return false
 	}
-	if ip.To16() != nil {
-		if ip[0] == 0xfc || ip[0] == 0xfd {
+	if v6 := ip.To16(); v6 != nil {
+		if v6[0] == 0xfc || v6[0] == 0xfd {
 			return true
 		}
-		if ip[0] == 0xfe && ip[1]&0xc0 == 0x80 {
+		if v6[0] == 0xfe && v6[1]&0xc0 == 0x80 {
+			return true
+		}
+		// NAT64 well-known prefix 64:ff9b::/96
+		if v6[0] == 0x00 && v6[1] == 0x64 && v6[2] == 0xff && v6[3] == 0x9b {
+			zero := true
+			for i := 4; i < 12; i++ {
+				if v6[i] != 0 {
+					zero = false
+					break
+				}
+			}
+			if zero {
+				return true
+			}
+		}
+		// 6to4 2002::/16
+		if v6[0] == 0x20 && v6[1] == 0x02 {
 			return true
 		}
 	}
@@ -192,12 +212,26 @@ func (p Policy) DialContext(ctx context.Context, network, address string) (net.C
 	return nil, fmt.Errorf("egress to %s is refused", host)
 }
 
-// CheckRedirect re-validates every hop.
+// CheckRedirect re-validates every hop and strips credentials on cross-origin redirects.
 func (p Policy) CheckRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxRedirects {
 		return fmt.Errorf("too many redirects")
 	}
-	return p.ValidateURL(req.URL)
+	if err := p.ValidateURL(req.URL); err != nil {
+		return err
+	}
+	if len(via) > 0 && !sameOrigin(via[0].URL, req.URL) {
+		req.Header.Del("Authorization")
+		req.Header.Del("Cookie")
+	}
+	return nil
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }
 
 // Client returns an HTTP client that enforces this policy on dial and redirects.

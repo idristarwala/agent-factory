@@ -134,11 +134,11 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		return model.Proposal{}, f.refuse("Propose", "the answer is incomplete: model output was truncated")
 	}
 	parsed := resp.Parsed
-	if parsed == nil || parsed["answer"] == nil || parsed["reasons"] == nil {
+	if proposalIncomplete(parsed) {
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, f.refuse("Propose", "the answer is incomplete")
 	}
-	answer := parsed["answer"]
+	answer := parsedAnswer(parsed)
 	cited := stringSlice(parsed["cited_evidence"])
 	known := knownEvidenceIDs(facts)
 	if missing := missingCitations(cited, known); len(missing) > 0 {
@@ -156,23 +156,45 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 			return model.Proposal{}, f.refuse("Propose", "the answer is incomplete: model output was truncated")
 		}
 		parsed = resp.Parsed
-		if parsed == nil || parsed["answer"] == nil || parsed["reasons"] == nil {
+		if proposalIncomplete(parsed) {
 			_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 			return model.Proposal{}, f.refuse("Propose", "the answer is incomplete")
 		}
-		answer = parsed["answer"]
+		answer = parsedAnswer(parsed)
 		cited = stringSlice(parsed["cited_evidence"])
 		if missing = missingCitations(cited, known); len(missing) > 0 {
 			_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 			return model.Proposal{}, f.refuse("Propose", "the answer cites evidence that does not exist")
 		}
 	}
+	draft := model.Proposal{
+		CaseID: c.ID, SnapshotID: c.SnapshotID, ConfigurationID: cfg.ID,
+		Answer: answer, Reasons: stringSlice(parsed["reasons"]), Doubt: asFloat(parsed["doubt"]),
+		CitedEvidence: cited, Complete: true,
+	}
+	verified, verifyErr := f.finishProposeSwarm(c, d, req, facts, lessons, draft)
+	if verifyErr != nil {
+		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
+		return model.Proposal{}, verifyErr
+	}
+	answer = verified.Answer
+	if len(verified.CitedEvidence) > 0 {
+		cited = verified.CitedEvidence
+	}
+	if len(verified.Reasons) > 0 {
+		parsed["reasons"] = verified.Reasons
+	}
+	parsed["answer"] = answer
+	parsed["doubt"] = verified.Doubt
+	if domainHasFields(d) {
+		delete(parsed, "fields")
+	}
 	answer, _ = f.applyLessons(c.ID, cfg, facts, answer)
 	applied := lessonIDs(applicable)
 	kind := model.AnswerGiven
 	reason := ""
 	var fields []model.FieldProposal
-	if fmt.Sprint(answer) == "cannot_answer" || parsed["cannot_answer"] == true {
+	if fmt.Sprint(answer) == "cannot_answer" || parsed["cannot_answer"] == true || fmt.Sprint(parsed["answer_kind"]) == "cannot_answer" {
 		kind = model.AnswerCannotAnswer
 		reason = first(fmt.Sprint(parsed["reason"]), "cannot answer")
 	} else if domainHasFields(d) {
@@ -194,11 +216,11 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 			resp = repaired
 			reservation = nextReservation
 			parsed = resp.Parsed
-			if parsed == nil || parsed["answer"] == nil || parsed["reasons"] == nil {
+			if proposalIncomplete(parsed) {
 				_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 				return model.Proposal{}, f.refuse("Propose", "the answer is incomplete")
 			}
-			answer = parsed["answer"]
+			answer = parsedAnswer(parsed)
 			cited = stringSlice(parsed["cited_evidence"])
 			parsed["answer"] = answer
 			fields, values, fieldErr = parseFieldProposals(d, parsed, cited)
@@ -238,12 +260,18 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		Doubt: asFloat(parsed["doubt"]), LessonIDs: applied, CitedEvidence: cited,
 		Complete: true, CreatedAt: f.Clock.NowISO(), CannotAnswerReason: reason, Fields: fields,
 		TeamMode: first(d.TeamMode, model.TeamSingle), ImageIDs: imageIDs(f.caseImages(c)),
+		VerifierVerdict: verified.VerifierVerdict, VerifierRounds: verified.VerifierRounds,
+		Escalated: verified.Escalated, ColdVerifierVerdict: verified.ColdVerifierVerdict,
+		ColdVerifierRounds: verified.ColdVerifierRounds, ColdVerifierClaims: verified.ColdVerifierClaims,
+		Flagged: verified.Flagged, FlagReason: verified.FlagReason,
 	}
 	if len(citations) > 0 {
 		prop.MemoryCitations = citations
+		prop.RawCitedCaseIDs = stringSlice(parsed["cited_case_ids"])
 		prop.CitedCaseIDs = citedCaseIDsFromModel(parsed, citations)
 	} else {
 		prop.CitedCaseIDs = []string{}
+		prop.RawCitedCaseIDs = stringSlice(parsed["cited_case_ids"])
 		prop.MemoryCitations = []model.MemoryCitation{}
 	}
 	if c.SpecialistTraceID != "" {
@@ -303,11 +331,11 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	}
 	f.observeProposal(c.ID)
 	f.event("propose", map[string]any{"proposal_id": prop.ID, "configuration_id": cfg.ID, "case_id": c.ID, "team_mode": prop.TeamMode, "specialist_trace_id": prop.SpecialistTraceID})
-	finished, finishErr := f.finishProposeSwarm(c, d, req, facts, lessons, prop)
-	if finishErr != nil {
-		return prop, finishErr
+	if c.TeamMode == model.TeamSpecialists || f.specialistTeamActive(d) {
+		_, _ = f.appendBoard(c, d, "coordinator", "coordinator", model.BoardKindFinding,
+			fmt.Sprintf("final proposal %v", prop.Answer), nil, prop.CitedEvidence, model.TokenUsage{}, false)
 	}
-	return finished, nil
+	return prop, nil
 }
 
 func (f *Factory) recordModelCall(domainID, role string, provider providers.Provider, resp providers.Response) {
@@ -397,7 +425,7 @@ func (f *Factory) completeForCase(d model.Domain, caseID string, req providers.R
 }
 
 func (f *Factory) completeCase(caseID string, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
-	worker := f.ProviderFor("worker")
+	worker := f.workerProvider()
 	if worker.Name() == "offline" && (len(d.OfflineRules) > 0 || domainHasFields(d)) {
 		cited := []any{}
 		for _, fact := range facts {
@@ -732,10 +760,14 @@ func (f *Factory) runCheck(name string, prop model.Proposal, d model.Domain) (mo
 		c, _ := f.getCase(prop.CaseID)
 		facts, _ := f.SnapshotFacts(prop.SnapshotID)
 		result := checks.Evaluate(spec, checkContext(prop, c, facts))
-		if result.Finding == "passed" {
+		switch result.Finding {
+		case "passed":
 			return model.CheckPassed, result.Detail
+		case "could_not_tell":
+			return model.CheckCouldNotTell, result.Detail
+		default:
+			return model.CheckFailed, result.Detail
 		}
-		return model.CheckFailed, result.Detail
 	}
 	if loaded := f.loadedDomain(d.ID); loaded.ID != "" || len(loaded.Hooks) > 0 {
 		for _, hook := range loaded.Hooks {
@@ -809,7 +841,7 @@ func (f *Factory) DecideFields(proposalID, actorID, verdict, comment, standingID
 }
 
 func (f *Factory) DecidePinned(proposalID, actorID, verdict, comment, standingID string, fieldDecisions []model.FieldDecision, pin bool, pinReason string) (model.Decision, error) {
-	if vote, handled, voteErr := f.maybeCalibrationVote(proposalID, actorID, verdict, comment, standingID); handled {
+	if vote, handled, voteErr := f.maybeCalibrationVote(proposalID, actorID, verdict, comment, standingID, fieldDecisions); handled {
 		return vote, voteErr
 	}
 	prepared, err := f.prepareDecision(proposalID, actorID, verdict, comment, standingID, fieldDecisions, pin, pinReason, false)
@@ -994,6 +1026,11 @@ func (f *Factory) decidePreparedTx(tx *sql.Tx, prepared preparedDecision) error 
 	if err := f.Store.PutTx(tx, "decision", dec.ID, dec); err != nil {
 		return err
 	}
+	if _, err := f.Store.ExecTx(tx, `DELETE FROM review_claims WHERE case_id = ?`, c.ID); err != nil {
+		return err
+	}
+	c.ClaimedBy = ""
+	c.ClaimedUntil = ""
 	c.DecisionID = dec.ID
 	c.UpdatedAt = f.Clock.NowISO()
 	if dec.Verdict == "accept" {
@@ -1113,6 +1150,28 @@ func allRejected(decisions []model.FieldDecision) bool {
 		}
 	}
 	return true
+}
+
+func proposalIncomplete(parsed map[string]any) bool {
+	if parsed == nil || parsed["reasons"] == nil {
+		return true
+	}
+	if fmt.Sprint(parsed["answer_kind"]) == "cannot_answer" || parsed["cannot_answer"] == true {
+		return false
+	}
+	return parsed["answer"] == nil
+}
+
+func parsedAnswer(parsed map[string]any) any {
+	if parsed == nil {
+		return nil
+	}
+	if fmt.Sprint(parsed["answer_kind"]) == "cannot_answer" || parsed["cannot_answer"] == true {
+		if parsed["answer"] == nil || fmt.Sprint(parsed["answer"]) == "" {
+			return "cannot_answer"
+		}
+	}
+	return parsed["answer"]
 }
 
 func acceptAllFields(prop model.Proposal, actorID, at string) []model.FieldDecision {
