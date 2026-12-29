@@ -1,0 +1,35 @@
+{
+  "id": "eval-19",
+  "kind": "evaluation",
+  "domain_id": "catalog-cleanup",
+  "status": "completed",
+  "title": "Evaluation eval-19",
+  "mode": "offline",
+  "metrics": [
+    {"label": "check_pass_rate", "value": "1"},
+    {"label": "exact_match_rate", "value": "0.95"},
+    {"label": "total_cases", "value": "20"}
+  ],
+  "patterns": [
+    "Late deliveries cluster in the west slice"
+  ],
+  "notes": [
+    "Scratch evaluation cloned the current domain and active lessons."
+  ],
+  "epic": {
+    "done_checks": [
+      {"id": "exact-match", "kind": "metric_threshold", "expected": "exact_match_rate >= 0.9", "observed": "0.95", "passed": true},
+      {"id": "artifact", "kind": "artifact", "expected": "scorecard.json parses", "observed": "parsed", "passed": true}
+    ],
+    "worst_of_n": 0.18,
+    "mean": 0.11,
+    "n": 3,
+    "evaluator_hash": "sha256:eval-run-19",
+    "triage_stage_costs": [
+      {"stage": "propose", "cost_usd": 0.08, "tokens": 640}
+    ],
+    "critic_outcomes": [
+      {"verdict": "confirm", "status": "passed", "reason": "metrics met the declared checks"}
+    ]
+  }
+}

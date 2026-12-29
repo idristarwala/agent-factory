@@ -1374,6 +1374,30 @@
         }
       }
     },
+    "/api/evaluations/{id}/report": {
+      "get": {
+        "operationId": "get_api_evaluations_id_report",
+        "summary": "Render a self-contained HTML evaluation run report",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/trigger-runs": {
       "get": {
         "operationId": "get_api_trigger_runs",
@@ -3153,6 +3177,30 @@
         ]
       }
     },
+    "/api/patterns/{id}/report": {
+      "get": {
+        "operationId": "get_api_patterns_id_report",
+        "summary": "Render a self-contained HTML pattern report",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/patterns/{id}/review": {
       "post": {
         "operationId": "post_api_patterns_id_review",
@@ -3275,6 +3323,30 @@
       "get": {
         "operationId": "get_api_findings_id",
         "summary": "Read a finding and its validation status",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/findings/{id}/report": {
+      "get": {
+        "operationId": "get_api_findings_id_report",
+        "summary": "Render a self-contained HTML finding report",
         "responses": {
           "200": {
             "description": "Success"
@@ -4978,6 +5050,30 @@
         ]
       }
     },
+    "/api/investigations/{id}/report": {
+      "get": {
+        "operationId": "get_api_investigations_id_report",
+        "summary": "Render a self-contained HTML investigation run report",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/investigations/{id}/cancel": {
       "post": {
         "operationId": "post_api_investigations_id_cancel",
@@ -5450,6 +5546,82 @@
       "get": {
         "operationId": "get_api_proveit_scorecard_version",
         "summary": "GET /api/proveit/scorecard/{version}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/proveit/scorecard/report": {
+      "get": {
+        "operationId": "get_api_proveit_scorecard_report",
+        "summary": "Render the latest Prove It scorecard as self-contained HTML",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/reports/render": {
+      "post": {
+        "operationId": "post_api_reports_render",
+        "summary": "Render a finding, scorecard, or run report from structured JSON",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports/scorecard": {
+      "get": {
+        "operationId": "get_api_reports_scorecard",
+        "summary": "Render a Prove It scorecard as self-contained HTML",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/reports/scorecard/{version}": {
+      "get": {
+        "operationId": "get_api_reports_scorecard_version",
+        "summary": "Render one Prove It scorecard version as self-contained HTML",
         "responses": {
           "200": {
             "description": "Success"

@@ -30,6 +30,11 @@ export function EvalPanel({ domains, runs, onRun }: Props) {
     <section aria-label="Pre-launch evaluation">
       <h2>Pre-launch evaluation</h2>
       <p>Score a domain against labeled past cases before going live.</p>
+      <p>
+        <a href="/api/proveit/scorecard/report" target="_blank" rel="noreferrer">
+          Open Prove It HTML scorecard
+        </a>
+      </p>
       <form onSubmit={submit}>
         <label>
           Domain
@@ -61,6 +66,11 @@ export function EvalPanel({ domains, runs, onRun }: Props) {
             <p>Intervention recall: {String(card.recall_intervention ?? 0)}</p>
             <p>False-positive rate: {String(card.false_positive_rate ?? 0)}</p>
             <p>Check pass rate: {String(card.check_pass_rate ?? 0)}</p>
+            <p>
+              <a href={`/api/evaluations/${encodeURIComponent(String(run.id))}/report`} target="_blank" rel="noreferrer">
+                Open HTML run report
+              </a>
+            </p>
           </article>
         );
       })}

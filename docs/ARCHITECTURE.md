@@ -25,6 +25,7 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 | Workers | `internal/worker` | Four goroutines by default; claim, advance, complete or fail |
 | HTTP | `internal/api` | JSON API plus SPA fallback |
 | UI | `web/` copied into `internal/webui/dist` | `go:embed` of the built operator UI |
+| Reports | `internal/reports` | Embedded HTML templates for findings, scorecards, and run reports |
 | Eval | `internal/eval` | Synthetic baselines A–F, the planted-lesson gate, and optional live comparison |
 | Observability | `internal/obs` | slog, Prometheus `/metrics`, OpenTelemetry, and `/readyz` |
 | OpenAPI and SDKs | `internal/openapi`, `sdk/go`, `sdk/ts`, `sdk/python` | Embedded OpenAPI 3.1 covering every registered route, plus typed HTTP clients |

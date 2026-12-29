@@ -1,0 +1,54 @@
+{
+  "id": "fnd-west-1",
+  "domain_id": "retail-delivery",
+  "statement": "Late deliveries cluster in the west slice",
+  "slice": "region=west",
+  "mechanism": "carrier delay",
+  "status": "validated",
+  "validation_status": "supports",
+  "external": true,
+  "untrusted": true,
+  "confidence": 0.82,
+  "raw_p": 0.01,
+  "adjusted_p": 0.03,
+  "claimed": [
+    {"label": "p_value", "value": "0.001"},
+    {"label": "verified", "value": "false"}
+  ],
+  "verified": [
+    {"label": "adjusted_p", "value": "0.03"},
+    {"label": "raw_p", "value": "0.01"}
+  ],
+  "holdout": [
+    {"label": "partition", "value": "validation"},
+    {"label": "verdict", "value": "supports"}
+  ],
+  "match": [
+    {"label": "verdict", "value": "supports"}
+  ],
+  "supporting": [
+    {"kind": "case", "ref": "case-17", "case_id": "case-17", "note": "west late scan"}
+  ],
+  "contradicting": [
+    {"kind": "case", "ref": "case-22", "note": "east on-time control"}
+  ],
+  "notes": [
+    "Claimed statistics stay unverified until the engine recomputes them."
+  ],
+  "epic": {
+    "done_checks": [
+      {"id": "holdout-support", "kind": "metric_threshold", "expected": "support >= 8", "observed": "11", "passed": true}
+    ],
+    "worst_of_n": 0.41,
+    "mean": 0.27,
+    "n": 5,
+    "evaluator_hash": "sha256:eval-finding-west-1",
+    "triage_stage_costs": [
+      {"stage": "discover", "cost_usd": 0.12, "tokens": 800},
+      {"stage": "confirm", "cost_usd": 0.04, "tokens": 220}
+    ],
+    "critic_outcomes": [
+      {"verdict": "keep", "status": "passed", "reason": "holdout still supports the slice"}
+    ]
+  }
+}

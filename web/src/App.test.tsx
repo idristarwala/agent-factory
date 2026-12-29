@@ -412,6 +412,8 @@ describe("business review UI", () => {
     await user.click(await screen.findByRole("button", { name: "Evaluate" }));
     expect(await screen.findByText("Pre-launch evaluation")).toBeTruthy();
     expect(screen.getByText("Exact-match rate: 1")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open Prove It HTML scorecard" })).toHaveAttribute("href", "/api/proveit/scorecard/report");
+    expect(screen.getByRole("link", { name: "Open HTML run report" })).toHaveAttribute("href", "/api/evaluations/eval-1/report");
 
     await user.click(screen.getByRole("button", { name: "Triggers" }));
     expect(await screen.findByText("Automatic triggers")).toBeTruthy();

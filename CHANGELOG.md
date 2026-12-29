@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Reports
+
+- Render findings, scorecards, and run reports from reusable HTML templates and structured JSON. Reports are deterministic, self-contained, and escaped. CLI: `agent-factory report`. HTTP: `POST /api/reports/render` and per-record `/report` routes. Existing Markdown scorecards remain unchanged. See #524.
+
 ### Security
 
 - Rejected huge Starlark sequence/string repeats and `range` bounds before CodeMode execution, charged analytics rows as `n * 64` bytes, unwrapped `EvalPure` `return` values without leaking `__codemode`, and required pipeline `allowed_routes` for a dynamic `route`. See #537.

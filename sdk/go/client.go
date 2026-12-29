@@ -1042,6 +1042,40 @@ func (c *Client) ChallengePlan() (map[string]any, error) {
 	return out, err
 }
 
+// RenderReport is POST /api/v1/reports/render and returns self-contained HTML.
+func (c *Client) RenderReport(kind string, data map[string]any) (string, error) {
+	raw, _, err := c.doRaw(http.MethodPost, "/api/v1/reports/render", map[string]any{"kind": kind, "data": data}, "text/html")
+	return string(raw), err
+}
+
+// GetFindingReport is GET /api/v1/findings/{id}/report.
+func (c *Client) GetFindingReport(id string) (string, error) {
+	raw, _, err := c.doRaw(http.MethodGet, "/api/v1/findings/"+url.PathEscape(id)+"/report", nil, "text/html")
+	return string(raw), err
+}
+
+// GetPatternReport is GET /api/v1/patterns/{id}/report.
+func (c *Client) GetPatternReport(id string) (string, error) {
+	raw, _, err := c.doRaw(http.MethodGet, "/api/v1/patterns/"+url.PathEscape(id)+"/report", nil, "text/html")
+	return string(raw), err
+}
+
+// GetScorecardReport is GET /api/v1/proveit/scorecard/report.
+func (c *Client) GetScorecardReport(version string) (string, error) {
+	path := "/api/v1/proveit/scorecard/report"
+	if strings.TrimSpace(version) != "" && version != "latest" {
+		path = "/api/v1/reports/scorecard/" + url.PathEscape(version)
+	}
+	raw, _, err := c.doRaw(http.MethodGet, path, nil, "text/html")
+	return string(raw), err
+}
+
+// GetEvaluationReport is GET /api/v1/evaluations/{id}/report.
+func (c *Client) GetEvaluationReport(id string) (string, error) {
+	raw, _, err := c.doRaw(http.MethodGet, "/api/v1/evaluations/"+url.PathEscape(id)+"/report", nil, "text/html")
+	return string(raw), err
+}
+
 // MetricsText is GET /metrics.
 func (c *Client) MetricsText() (string, error) {
 	target, err := c.url("/metrics")

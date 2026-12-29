@@ -433,3 +433,20 @@ class AgentFactoryClient:
 
     def evaluate_case_done(self, case_id: str) -> dict[str, Any]:
         return self._request("POST", "/api/v1/cases/" + urllib.parse.quote(case_id, safe="") + "/done-criteria/evaluate", {})
+
+    def render_report(self, kind: str, data: dict[str, Any]) -> str:
+        return self._request("POST", "/api/v1/reports/render", {"kind": kind, "data": data}, accept="text/html")
+
+    def get_finding_report(self, finding_id: str) -> str:
+        return self._request("GET", "/api/v1/findings/" + urllib.parse.quote(finding_id, safe="") + "/report", accept="text/html")
+
+    def get_pattern_report(self, pattern_id: str) -> str:
+        return self._request("GET", "/api/v1/patterns/" + urllib.parse.quote(pattern_id, safe="") + "/report", accept="text/html")
+
+    def get_scorecard_report(self, version: str | None = None) -> str:
+        if version:
+            return self._request("GET", "/api/v1/reports/scorecard/" + urllib.parse.quote(version, safe=""), accept="text/html")
+        return self._request("GET", "/api/v1/proveit/scorecard/report", accept="text/html")
+
+    def get_evaluation_report(self, evaluation_id: str) -> str:
+        return self._request("GET", "/api/v1/evaluations/" + urllib.parse.quote(evaluation_id, safe="") + "/report", accept="text/html")

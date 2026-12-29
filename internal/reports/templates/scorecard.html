@@ -1,0 +1,47 @@
+{{define "scorecard"}}
+{{template "page-start" .}}
+{{with .Scorecard}}
+<section class="card">
+<h2>Scorecard</h2>
+<table>
+<tbody>
+{{if .Version}}<tr><th>Version</th><td>{{.Version}}</td></tr>{{end}}
+{{if .Mode}}<tr><th>Mode</th><td>{{.Mode}}</td></tr>{{end}}
+{{if .Status}}<tr><th>Status</th><td>{{.Status}}</td></tr>{{end}}
+</tbody>
+</table>
+</section>
+{{if .Summary}}
+<section class="card">
+<h2>Summary</h2>
+{{template "kv-table" .Summary}}
+</section>
+{{end}}
+{{if .Gates}}
+<section class="card">
+<h2>Gates</h2>
+{{template "kv-table" .Gates}}
+</section>
+{{end}}
+{{range .Tables}}
+<section class="card">
+<h2>{{.Title}}</h2>
+{{template "data-table" .}}
+</section>
+{{end}}
+{{if .Notes}}
+<section class="card">
+<h2>Notes</h2>
+<ul class="notes">{{range .Notes}}<li>{{.}}</li>{{end}}</ul>
+</section>
+{{end}}
+{{if .Limitations}}
+<section class="card">
+<h2>Limitations</h2>
+<ul class="notes">{{range .Limitations}}<li>{{.}}</li>{{end}}</ul>
+</section>
+{{end}}
+{{end}}
+{{template "epic" .Epic}}
+{{template "page-end" .}}
+{{end}}

@@ -47,6 +47,8 @@ func (s *Server) investigationByID(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, err := s.fac(r).InvestigationResults(id)
 		writeResult(w, rows, err)
+	case "report":
+		s.investigationReport(w, r, id)
 	case "findings":
 		if r.Method == http.MethodGet {
 			rows, err := s.fac(r).ListInvestigationFindings(id)

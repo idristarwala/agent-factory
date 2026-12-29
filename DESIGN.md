@@ -176,3 +176,11 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 **Chosen:** every release publishes one versioned scorecard generated from recorded run output. The artifact includes machine-readable JSON, per-section CSVs, a run manifest, and Markdown. Offline fixture results stay separate from live results. Wins, ties, losses, and inconclusive differences are all reported. The release workflow fails if the scorecard is missing, incomplete, inconsistent with its CSVs, or fails a blocking gate. The published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards did not execute Agent Factory; those artifacts are superseded until v1.3.3 regeneration. The current offline pipeline invokes `agent-factory eval`, computes paired bootstrap intervals on at least 50 cases, and reports Clopper-Pearson FDR intervals over at least 60 null trials. Discovery confirmation uses pack-declared generic detectors and `discovery.Compare`; the engine does not read oracle labels. Scorecard verification hashes LF-normalized CSV and JSON bytes so Windows CRLF checkouts still match the manifest.
 
 **Why:** scattered historical scorecards cannot show whether a release beat independent baselines on sealed data, and a result that cannot be regenerated from recorded output is not evidence. A scorecard that never ran the binary is not evidence of Agent Factory performance.
+
+## 24. HTML report templates
+
+**Chosen:** findings, scorecards, and run reports render from structured JSON through a small set of reusable Go `html/template` files with a shared layout, tables, status badges, and evidence lists. The same data produces the same HTML. Report data is escaped. Templates are embedded in the binary with the operator UI. CLI and HTTP expose rendering, and the web UI links the HTML reports. Existing Markdown scorecards stay available.
+
+**Rejected:** letting agents emit report markup, or replacing the published Markdown scorecard.
+
+**Why:** one-off report pages drift, and unescaped markup from findings or model output is an injection path. Structured data keeps reports consistent and cheap to produce.
