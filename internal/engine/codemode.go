@@ -64,6 +64,7 @@ func (f *Factory) runCodeMode(c model.Case, d model.Domain, tools []registeredTo
 	timeout := time.Duration(d.CodeMode.TimeoutMS) * time.Millisecond
 	result, err := codemode.Run(context.Background(), script, allowed, host, codemode.Limits{
 		Timeout: timeout, CPUSeconds: d.CodeMode.CPUSeconds, MemoryMB: d.CodeMode.MemoryMB,
+		MaxSteps: d.CodeMode.MaxSteps, MaxRows: d.CodeMode.MaxRows, Analytics: d.CodeMode.Analytics,
 	})
 	if err != nil {
 		return nil, err

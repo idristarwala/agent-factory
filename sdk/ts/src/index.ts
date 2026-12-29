@@ -185,4 +185,25 @@ export class AgentFactoryClient {
   resolveDeferred(id: string, approved: boolean): Promise<Json> {
     return this.request("POST", `/api/v1/deferred/${encodeURIComponent(id)}/resolve`, { approved });
   }
+
+  startInvestigation(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/investigations", body);
+  }
+
+  listInvestigations(domainId = ""): Promise<unknown> {
+    const suffix = domainId ? `?domain_id=${encodeURIComponent(domainId)}` : "";
+    return this.request("GET", `/api/v1/investigations${suffix}`);
+  }
+
+  getInvestigation(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/investigations/${encodeURIComponent(id)}`);
+  }
+
+  investigationResults(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/investigations/${encodeURIComponent(id)}/results`);
+  }
+
+  cancelInvestigation(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/investigations/${encodeURIComponent(id)}/cancel`, {});
+  }
 }

@@ -1,0 +1,138 @@
+package codemode_test
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/codemode"
+)
+
+func TestStatsReferenceValues(t *testing.T) {
+	script := `
+xs = [1.0, 2.0, 3.0, 4.0]
+ys = [2.0, 4.0, 6.0, 8.0]
+result = {
+  "count": stats.count(xs),
+  "mean": stats.mean(xs),
+  "median": stats.median(xs),
+  "stdev": stats.stdev(xs),
+  "q50": stats.quantile(xs, 0.5),
+  "corr": stats.correlation(xs, ys),
+  "trend": stats.trend(xs, ys),
+  "sign": stats.sign_test(ys, xs),
+}
+`
+	got, err := codemode.EvalPure(context.Background(), script, nil, codemode.AnalyticsLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ := got.Value.(map[string]any)
+	result, _ := value["result"].(map[string]any)
+	if fmtCount(result["count"]) != 4 {
+		t.Fatalf("count=%#v", result["count"])
+	}
+	if math.Abs(asF(result["mean"])-2.5) > 1e-9 {
+		t.Fatalf("mean=%v", result["mean"])
+	}
+	if math.Abs(asF(result["median"])-2.5) > 1e-9 {
+		t.Fatalf("median=%v", result["median"])
+	}
+	if math.Abs(asF(result["corr"])-1) > 1e-9 {
+		t.Fatalf("corr=%v", result["corr"])
+	}
+	trend, _ := result["trend"].(map[string]any)
+	if math.Abs(asF(trend["slope"])-2) > 1e-9 {
+		t.Fatalf("slope=%v", trend["slope"])
+	}
+}
+
+func TestStatsRejectEmptyNaNAndMismatch(t *testing.T) {
+	cases := []string{
+		`result = stats.mean([])`,
+		`result = stats.mean([1.0, None])`,
+		`result = stats.correlation([1.0, 2.0], [1.0])`,
+		`result = stats.stdev([1.0])`,
+	}
+	for _, script := range cases {
+		if _, err := codemode.EvalPure(context.Background(), script, nil, codemode.AnalyticsLimits()); err == nil {
+			t.Fatalf("expected error for %s", script)
+		}
+	}
+}
+
+func TestStatsSummarizeThousandsOfRows(t *testing.T) {
+	for _, n := range []int{100, 500, 5000} {
+		script := fmt.Sprintf(`
+xs = []
+for i in range(%d):
+    xs.append(float(i))
+result = {"n": stats.count(xs), "mean": stats.mean(xs), "median": stats.median(xs)}
+`, n)
+		got, err := codemode.Run(context.Background(), script, nil, nil, codemode.AnalyticsLimits())
+		if err != nil {
+			t.Fatalf("%d rows: %v", n, err)
+		}
+		value, _ := got.Value.(map[string]any)
+		if fmtCount(value["n"]) != n {
+			t.Fatalf("%d rows result=%#v steps=%d", n, got.Value, got.Steps)
+		}
+		t.Logf("rows=%d steps=%d", n, got.Steps)
+	}
+}
+
+func TestStatsRowCapAndSandboxStayBounded(t *testing.T) {
+	script := `
+xs = []
+for i in range(50):
+    xs.append(float(i))
+result = stats.mean(xs)
+`
+	_, err := codemode.EvalPure(context.Background(), script, nil, codemode.Limits{MaxRows: 10, MaxSteps: 100000, Timeout: time.Second, MemoryMB: 8})
+	if err == nil || !strings.Contains(err.Error(), "row") {
+		t.Fatalf("expected row cap, err=%v", err)
+	}
+	start := time.Now()
+	_, err = codemode.EvalPure(context.Background(), "result = stats.mean([1.0, 2.0])\nfor i in range(100000000):\n    pass", nil, codemode.Limits{MaxSteps: 2000, Timeout: 400 * time.Millisecond, MemoryMB: 8})
+	if err == nil {
+		t.Fatal("expected gas or timeout")
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Fatalf("sandbox ran too long: %s", time.Since(start))
+	}
+	if _, err := codemode.EvalPure(context.Background(), `result = open("/etc/passwd")`, nil, codemode.Limits{}); err == nil {
+		t.Fatal("open must stay refused")
+	}
+}
+
+func TestGroupByAggregate(t *testing.T) {
+	script := `
+rows = [{"store": "n", "sales": 2.0}, {"store": "n", "sales": 4.0}, {"store": "s", "sales": 0.0}]
+result = stats.group_by(rows, "store", "sales", "mean")
+`
+	got, err := codemode.EvalPure(context.Background(), script, nil, codemode.AnalyticsLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ := got.Value.(map[string]any)
+	result, _ := value["result"].(map[string]any)
+	if math.Abs(asF(result["n"])-3) > 1e-9 {
+		t.Fatalf("group mean=%#v", result)
+	}
+}
+
+func asF(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	default:
+		return math.NaN()
+	}
+}

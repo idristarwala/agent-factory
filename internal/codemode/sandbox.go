@@ -12,9 +12,28 @@ type Limits struct {
 	MemoryMB   int
 	MaxSteps   int
 	MaxScript  int
+	MaxRows    int
+	Analytics  bool
 }
 
 func (l Limits) withDefaults() Limits {
+	if l.Analytics {
+		if l.Timeout <= 0 {
+			l.Timeout = 15 * time.Second
+		}
+		if l.CPUSeconds <= 0 {
+			l.CPUSeconds = 8
+		}
+		if l.MemoryMB <= 0 {
+			l.MemoryMB = 64
+		}
+		if l.MaxSteps <= 0 {
+			l.MaxSteps = DefaultAnalyticsMaxSteps
+		}
+		if l.MaxRows <= 0 {
+			l.MaxRows = DefaultAnalyticsMaxRows
+		}
+	}
 	if l.Timeout <= 0 {
 		l.Timeout = 2 * time.Second
 	}
@@ -30,10 +49,25 @@ func (l Limits) withDefaults() Limits {
 			l.MaxSteps = l.CPUSeconds * DefaultMaxSteps
 		}
 	}
+	if l.MaxSteps > HardMaxSteps {
+		l.MaxSteps = HardMaxSteps
+	}
 	if l.MaxScript <= 0 {
 		l.MaxScript = DefaultMaxScript
 	}
+	if l.MaxRows <= 0 {
+		l.MaxRows = DefaultAnalyticsMaxRows
+	}
+	if l.MaxRows > HardMaxRows {
+		l.MaxRows = HardMaxRows
+	}
 	return l
+}
+
+// AnalyticsLimits is the discovery budget profile: larger gas, memory, and row caps
+// that still terminate under hard sandbox limits.
+func AnalyticsLimits() Limits {
+	return Limits{Analytics: true}.withDefaults()
 }
 
 // Run executes the script in-process with gas, allocation, and timeout caps.

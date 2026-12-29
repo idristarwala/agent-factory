@@ -162,3 +162,21 @@ class AgentFactoryClient:
 
     def resolve_deferred(self, deferred_id: str, approved: bool) -> dict[str, Any]:
         return self._request("POST", "/api/v1/deferred/" + urllib.parse.quote(deferred_id, safe="") + "/resolve", {"approved": approved})
+
+    def start_investigation(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/investigations", body)
+
+    def list_investigations(self, domain_id: str = "") -> Any:
+        path = "/api/v1/investigations"
+        if domain_id:
+            path += "?domain_id=" + urllib.parse.quote(domain_id, safe="")
+        return self._request("GET", path)
+
+    def get_investigation(self, investigation_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/investigations/" + urllib.parse.quote(investigation_id, safe=""))
+
+    def investigation_results(self, investigation_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/investigations/" + urllib.parse.quote(investigation_id, safe="") + "/results")
+
+    def cancel_investigation(self, investigation_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/investigations/" + urllib.parse.quote(investigation_id, safe="") + "/cancel", {})

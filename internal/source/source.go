@@ -10,6 +10,12 @@ type Lookup struct {
 	Sensitivity model.Sensitivity
 	Provenance  string
 	CopiedFrom  string
+	RowCount    int
+	Truncated   bool
+	Complete    bool
+	NextCursor  string
+	Warning     string
+	PageSize    int
 }
 
 // Request is the case context a connector may template from.

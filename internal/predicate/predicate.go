@@ -52,6 +52,9 @@ type Context struct {
 	Facts     []Fact
 	Members   []map[string]any
 	Listings  []any
+	Records   []map[string]any
+	Record    map[string]any
+	Peer      map[string]any
 	CaseID    string
 	Compat    bool
 	ScopeMode bool
@@ -168,7 +171,8 @@ func parseLeaf(raw map[string]any) (Expr, error) {
 	}
 	switch op {
 	case "required", "nonempty", "eq", "neq", "gt", "gte", "lt", "lte", "between", "pattern", "regex", "in", "enum",
-		"within", "approx", "date_within", "before", "after", "missing", "absent", "present", "empty":
+		"within", "approx", "date_within", "before", "after", "missing", "absent", "present", "empty",
+		"diff", "ratio":
 	default:
 		return Expr{}, fmt.Errorf("unknown op %q", op)
 	}
@@ -486,6 +490,60 @@ func evalLeaf(expr Expr, ctx Context) Result {
 			return Result{OK: true, Detail: expr.Field + " is within tolerance"}
 		}
 		return Result{Detail: fmt.Sprintf("%s is %v, expected %v ± %v", expr.Field, lv, rv, tol)}
+	case "diff", "ratio":
+		if !found {
+			return Result{Detail: expr.Field + " is missing"}
+		}
+		right, rightOK := rightValue(expr, ctx)
+		if !rightOK {
+			return Result{Detail: expr.Op + " needs a right field or value"}
+		}
+		lv, lok := asFloat(left)
+		rv, rok := asFloat(right)
+		if !lok || !rok {
+			return Result{Detail: expr.Field + " is not numeric"}
+		}
+		var got float64
+		if expr.Op == "diff" {
+			got = lv - rv
+		} else {
+			if rv == 0 {
+				return Result{Detail: expr.Op + " refuses division by zero"}
+			}
+			got = lv / rv
+		}
+		cmp := ""
+		if expr.Raw != nil {
+			cmp = strings.ToLower(strings.TrimSpace(fmt.Sprint(zero(expr.Raw["compare"]))))
+		}
+		if cmp == "" {
+			cmp = "eq"
+		}
+		want, wok := asFloat(expr.Value)
+		if !wok {
+			want, wok = asFloat(expr.Min)
+		}
+		if !wok {
+			return Result{Detail: expr.Op + " needs a numeric value"}
+		}
+		if tol, tok := asFloat(expr.Tolerance); tok && tol > 0 && (cmp == "eq" || cmp == "neq") {
+			diff := got - want
+			if diff < 0 {
+				diff = -diff
+			}
+			equal := diff <= tol
+			if cmp == "eq" {
+				if equal {
+					return Result{OK: true, Detail: expr.Op + " is within tolerance"}
+				}
+				return Result{Detail: fmt.Sprintf("%s %s is %v, expected %v ± %v", expr.Field, expr.Op, got, want, tol)}
+			}
+			if equal {
+				return Result{Detail: fmt.Sprintf("%s %s must not equal %v", expr.Field, expr.Op, want)}
+			}
+			return Result{OK: true, Detail: expr.Op + " differs"}
+		}
+		return compareFloat(got, cmp, want, expr.Field+" "+expr.Op)
 	case "before", "after", "date_within":
 		if !found {
 			return Result{Detail: expr.Field + " is missing"}
@@ -607,6 +665,12 @@ func lookup(ctx Context, path string) (any, bool, bool) {
 	if path == "case.id" || path == "case_id" {
 		return ctx.CaseID, ctx.CaseID != "", false
 	}
+	if path == "record" {
+		return ctx.Record, ctx.Record != nil, false
+	}
+	if path == "peer" || path == "other" {
+		return ctx.Peer, ctx.Peer != nil, false
+	}
 	ns, trimmed := splitNS(path)
 	switch ns {
 	case "proposal", "fields", "answer":
@@ -622,6 +686,12 @@ func lookup(ctx Context, path string) (any, bool, bool) {
 		return v, ok, false
 	case "evidence":
 		return lookupEvidence(ctx, trimmed)
+	case "record":
+		v, ok := mapLookup(ctx.Record, trimmed)
+		return v, ok, false
+	case "peer", "other":
+		v, ok := mapLookup(ctx.Peer, trimmed)
+		return v, ok, false
 	}
 	if !ctx.Compat {
 		if v, ok := mapLookup(proposalMap(ctx), path); ok {
@@ -683,7 +753,7 @@ func lookupEvidence(ctx Context, path string) (any, bool, bool) {
 }
 
 func splitNS(path string) (string, string) {
-	for _, ns := range []string{"evidence.", "input.", "proposal.", "fields.", "answer.", "metadata."} {
+	for _, ns := range []string{"evidence.", "input.", "proposal.", "fields.", "answer.", "metadata.", "record.", "peer.", "other."} {
 		if strings.HasPrefix(path, ns) {
 			return strings.TrimSuffix(ns, "."), strings.TrimPrefix(path, ns)
 		}
@@ -708,6 +778,13 @@ func collection(ctx Context, path string) ([]any, bool) {
 	if path == "members" || path == "members[]" {
 		out := make([]any, 0, len(ctx.Members))
 		for _, item := range ctx.Members {
+			out = append(out, item)
+		}
+		return out, false
+	}
+	if path == "records" || path == "records[]" {
+		out := make([]any, 0, len(ctx.Records))
+		for _, item := range ctx.Records {
 			out = append(out, item)
 		}
 		return out, false

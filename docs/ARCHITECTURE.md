@@ -120,6 +120,7 @@ The engine exposes these operations. HTTP names match the CLI/API surface where 
 | Activate / pause / withdraw | `ActivateLesson`, `PauseLesson`, `WithdrawLesson` | `POST /api/lessons/activate`, `/pause`, `/withdraw` |
 | Explain | `Explain` | `GET /api/explain/{id}` |
 | Diagnose gaps | `Diagnose`, `MineGaps` | `POST /api/domains/{id}/diagnose` |
+| Dataset investigation | `StartInvestigation` | `POST /api/investigations` |
 | Live drift | drift monitor, circuit-breaker | `GET /api/drift`, `GET /api/circuit-breakers` |
 | Recover | `Recover` | runs on `engine.Open` |
 

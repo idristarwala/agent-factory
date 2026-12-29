@@ -316,6 +316,9 @@ type CodeModeConfig struct {
 	TimeoutMS  int  `json:"timeout_ms,omitempty" yaml:"timeout_ms"`
 	CPUSeconds int  `json:"cpu_seconds,omitempty" yaml:"cpu_seconds"`
 	MemoryMB   int  `json:"memory_mb,omitempty" yaml:"memory_mb"`
+	MaxSteps   int  `json:"max_steps,omitempty" yaml:"max_steps"`
+	MaxRows    int  `json:"max_rows,omitempty" yaml:"max_rows"`
+	Analytics  bool `json:"analytics,omitempty" yaml:"analytics"`
 }
 
 // FallbackHop is one secondary provider in a domain fallback chain.
@@ -690,6 +693,11 @@ type Evidence struct {
 	Provenance  string         `json:"provenance"`
 	CopiedFrom  string         `json:"copied_from,omitempty"`
 	Removed     bool           `json:"removed,omitempty"`
+	RowCount    int            `json:"row_count,omitempty"`
+	Truncated   bool           `json:"truncated,omitempty"`
+	Complete    bool           `json:"complete,omitempty"`
+	NextCursor  string         `json:"next_cursor,omitempty"`
+	Warning     string         `json:"warning,omitempty"`
 }
 
 func (e Evidence) Validate() error {
@@ -1729,6 +1737,60 @@ type DeferredToolResult struct {
 	Output    map[string]any `json:"output,omitempty"`
 	ActorID   string         `json:"actor_id,omitempty"`
 }
+
+// InvestigationRun is a durable dataset-level discovery question.
+type InvestigationRun struct {
+	ID              string           `json:"id"`
+	DomainID        string           `json:"domain_id"`
+	TenantID        string           `json:"tenant_id,omitempty"`
+	Question        string           `json:"question"`
+	Status          string           `json:"status"`
+	State           string           `json:"state"`
+	Sources         []string         `json:"sources,omitempty"`
+	Filters         map[string]any   `json:"filters,omitempty"`
+	TimeRange       map[string]any   `json:"time_range,omitempty"`
+	Measures        []string         `json:"measures,omitempty"`
+	GroupBy         []string         `json:"group_by,omitempty"`
+	SnapshotID      string           `json:"snapshot_id,omitempty"`
+	SnapshotVersion int              `json:"snapshot_version,omitempty"`
+	DiscoveryIDs    []string         `json:"discovery_ids,omitempty"`
+	HoldoutIDs      []string         `json:"holdout_ids,omitempty"`
+	Patterns        []map[string]any `json:"patterns,omitempty"`
+	NoPattern       bool             `json:"no_pattern"`
+	Truncated       bool             `json:"truncated,omitempty"`
+	Warning         string           `json:"warning,omitempty"`
+	Budget          map[string]any   `json:"budget,omitempty"`
+	TokensUsed      int              `json:"tokens_used,omitempty"`
+	CostUSD         float64          `json:"cost_usd,omitempty"`
+	CancelRequested bool             `json:"cancel_requested,omitempty"`
+	Error           string           `json:"error,omitempty"`
+	CreatedAt       string           `json:"created_at"`
+	UpdatedAt       string           `json:"updated_at"`
+	FinishedAt      string           `json:"finished_at,omitempty"`
+}
+
+// DatasetSnapshot is a versioned frozen dataset used by an investigation.
+type DatasetSnapshot struct {
+	ID        string           `json:"id"`
+	RunID     string           `json:"run_id"`
+	DomainID  string           `json:"domain_id"`
+	Version   int              `json:"version"`
+	Records   []map[string]any `json:"records"`
+	RowCount  int              `json:"row_count"`
+	Truncated bool             `json:"truncated,omitempty"`
+	Complete  bool             `json:"complete"`
+	Warning   string           `json:"warning,omitempty"`
+	CreatedAt string           `json:"created_at"`
+}
+
+const (
+	InvestigationQueued    = "queued"
+	InvestigationRunning   = "running"
+	InvestigationCompleted = "completed"
+	InvestigationCancelled = "cancelled"
+	InvestigationFailed    = "failed"
+	InvestigationBudget    = "budget_exhausted"
+)
 
 // StepCheckpoint records one completed LLM or tool step.
 type StepCheckpoint struct {

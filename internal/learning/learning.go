@@ -450,6 +450,13 @@ func ExcludeOrigin(caseIDs []string, origin string, families map[string]string, 
 	return kept
 }
 
+// BinomialTail is the one-sided sign/binomial tail used by lesson assessment.
+// Discovery, CodeMode, and later validation waves must call this function so a
+// significance-test fix lands in one place.
+func BinomialTail(k, n int) float64 {
+	return binomialTail(k, n)
+}
+
 func binomialTail(k, n int) float64 {
 	if n == 0 {
 		return 1

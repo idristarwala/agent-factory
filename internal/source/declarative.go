@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
@@ -121,12 +122,19 @@ func (d *Declarative) lookupSQL(spec Spec, req Request) Lookup {
 	if spec.TimeoutSeconds > 0 {
 		timeout = time.Duration(spec.TimeoutSeconds * float64(time.Second))
 	}
-	rows, err := querySQL(db, spec.Query, args, timeout)
+	page, err := QuerySQL(context.Background(), db, spec.Query, args, SQLReadOptions{
+		Timeout: timeout, PageSize: spec.PageSize, MaxRows: spec.MaxRows, MaxBytes: spec.MaxBytes,
+		Cursor: spec.Cursor, CursorKeys: spec.CursorKeys, OrderBy: spec.OrderBy, Paginate: spec.Cursor != "",
+	})
 	if err != nil {
 		return failedLookup(spec.Name, provenance)
 	}
+	rows := page.Rows
 	if len(rows) == 0 {
-		return absentLookup(spec.Name, provenance)
+		lookup := absentLookup(spec.Name, provenance)
+		lookup.Complete = page.Meta.Complete
+		lookup.RowCount = 0
+		return lookup
 	}
 	var value any
 	if len(rows) == 1 {
@@ -159,7 +167,14 @@ func (d *Declarative) lookupSQL(spec Spec, req Request) Lookup {
 	if !matchesSchema(value, spec.Schema) {
 		return failedLookup(spec.Name, provenance)
 	}
-	return presentLookup(spec.Name, provenance, value)
+	lookup := presentLookup(spec.Name, provenance, value)
+	lookup.RowCount = page.Meta.RowCount
+	lookup.Truncated = page.Meta.Truncated
+	lookup.Complete = page.Meta.Complete
+	lookup.NextCursor = page.Meta.NextCursor
+	lookup.Warning = page.Meta.Warning
+	lookup.PageSize = page.Meta.PageSize
+	return lookup
 }
 
 func (d *Declarative) lookupMCP(spec Spec, req Request) Lookup {

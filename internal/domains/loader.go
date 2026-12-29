@@ -193,7 +193,7 @@ func validateWaveV1(d *Domain) error {
 	if d.Arbiter.MaxContestRounds < 0 {
 		return fmt.Errorf("arbiter.max_contest_rounds must be zero or positive")
 	}
-	if d.CodeMode.TimeoutMS < 0 || d.CodeMode.CPUSeconds < 0 || d.CodeMode.MemoryMB < 0 {
+	if d.CodeMode.TimeoutMS < 0 || d.CodeMode.CPUSeconds < 0 || d.CodeMode.MemoryMB < 0 || d.CodeMode.MaxSteps < 0 || d.CodeMode.MaxRows < 0 {
 		return fmt.Errorf("code_mode caps must be zero or positive")
 	}
 	return nil

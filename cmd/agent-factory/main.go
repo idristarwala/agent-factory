@@ -97,6 +97,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runDrift(args[1:], stdout, stderr)
 	case "backtest-check":
 		return runBacktestCheck(args[1:], stdout, stderr)
+	case "investigate":
+		return runInvestigate(args[1:], stdout, stderr)
+	case "investigation":
+		return runInvestigationStatus(args[1:], stdout, stderr)
+	case "investigation-cancel":
+		return runInvestigationCancel(args[1:], stdout, stderr)
 	case "mcp":
 		return runMCP(args[1:], stdout, stderr)
 	case "db":
@@ -139,6 +145,9 @@ commands:
   diagnose             mine repeated failure gaps for a domain [--domain ID] [--window 24h]
   drift                print live lesson and permission drift metrics [--domain ID] [--attribution]
   backtest-check       backtest a candidate check against historical decisions [--domain ID] [--draft ID]
+  investigate          start a dataset-level discovery run [--domain ID] [--question TEXT] [--records FILE]
+  investigation        print investigation status or results [--id ID] [--results]
+  investigation-cancel cancel a dataset investigation [--id ID]
   mcp oauth            start interactive OAuth 2.1 PKCE for a domain MCP server [--domain ID] [--server NAME]
   db backup            write an online database backup [--out FILE]
   db retain            archive expired events, work, sessions, and idempotency keys
@@ -740,6 +749,121 @@ func runDiagnose(args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(map[string]any{"domain_id": *domainID, "window": *window, "gaps": gaps})
+	return 0
+}
+
+func runInvestigate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("investigate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domainID := fs.String("domain", "", "domain id")
+	question := fs.String("question", "", "dataset discovery question")
+	recordsPath := fs.String("records", "", "JSON array of records")
+	measure := fs.String("measure", "", "target measure field")
+	groupBy := fs.String("group-by", "", "comma-separated group fields")
+	wait := fs.Bool("wait", true, "wait for the investigation to finish")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *domainID == "" || *question == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory investigate --domain ID --question TEXT [--records FILE] [--measure FIELD] [--group-by a,b]")
+		return 2
+	}
+	var records []map[string]any
+	if *recordsPath != "" {
+		raw, err := os.ReadFile(*recordsPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := json.Unmarshal(raw, &records); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	req := engine.InvestigationRequest{DomainID: *domainID, Question: *question, Records: records, Wait: *wait}
+	if *measure != "" {
+		req.Measures = []string{*measure}
+	}
+	if *groupBy != "" {
+		req.GroupBy = strings.Split(*groupBy, ",")
+	}
+	run, err := f.StartInvestigation(req)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(run)
+	return 0
+}
+
+func runInvestigationStatus(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("investigation", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	id := fs.String("id", "", "investigation id")
+	results := fs.Bool("results", false, "print ranked patterns")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *id == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory investigation --id ID [--results]")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if *results {
+		out, err := f.InvestigationResults(*id)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		_ = enc.Encode(out)
+		return 0
+	}
+	run, err := f.GetInvestigation(*id)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	_ = enc.Encode(run)
+	return 0
+}
+
+func runInvestigationCancel(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("investigation-cancel", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	id := fs.String("id", "", "investigation id")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *id == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory investigation-cancel --id ID")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	run, err := f.CancelInvestigation(*id)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(run)
 	return 0
 }
 

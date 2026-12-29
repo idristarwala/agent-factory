@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/binary"
@@ -69,6 +70,8 @@ type Factory struct {
 	driftCacheOK       bool
 	driftCacheTenant   string
 	runtimeReady       map[string]bool
+	investMu           sync.Mutex
+	investCancel       map[string]context.CancelFunc
 }
 
 type mcpOAuthPending struct {
@@ -210,6 +213,7 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		FinalIDs: map[string]bool{}, AssessUse: map[string]int{},
 		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
 		tokenSinks: map[string]providers.TokenHandler{}, runtimeReady: map[string]bool{},
+		investCancel: map[string]context.CancelFunc{},
 	}
 	f.loadGovernance()
 	f.initStreams()
@@ -219,6 +223,10 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		return nil, err
 	}
 	if err := f.rehydrateDomains(); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	if err := f.rehydrateInvestigations(); err != nil {
 		_ = st.Close()
 		return nil, err
 	}
@@ -1029,6 +1037,7 @@ func (f *Factory) buildInlineSnapshot(c model.Case, records []InlineEvidence, no
 		ev := model.Evidence{
 			ID: ids.New("ev"), CaseID: c.ID, Name: lookup.Name, Value: lookup.Value, Source: lookup.Source,
 			ObservedAt: now, Status: lookup.Status, Sensitivity: lookup.Sensitivity, Provenance: lookup.Provenance, CopiedFrom: lookup.CopiedFrom,
+			RowCount: lookup.RowCount, Truncated: lookup.Truncated, Complete: lookup.Complete, NextCursor: lookup.NextCursor, Warning: lookup.Warning,
 		}
 		if ev.Sensitivity == "" {
 			ev.Sensitivity = model.SensitivityInternal
@@ -1374,6 +1383,7 @@ func (f *Factory) observe(caseID string, names []string, records []InlineEvidenc
 		ev := model.Evidence{
 			ID: ids.New("ev"), CaseID: c.ID, Name: lookup.Name, Value: lookup.Value, Source: lookup.Source,
 			ObservedAt: now, Status: lookup.Status, Sensitivity: lookup.Sensitivity, Provenance: lookup.Provenance, CopiedFrom: lookup.CopiedFrom,
+			RowCount: lookup.RowCount, Truncated: lookup.Truncated, Complete: lookup.Complete, NextCursor: lookup.NextCursor, Warning: lookup.Warning,
 		}
 		if ev.Sensitivity == "" {
 			ev.Sensitivity = model.SensitivityInternal

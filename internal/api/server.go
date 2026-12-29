@@ -156,6 +156,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/streams/", s.streams)
 	mux.HandleFunc("/api/streams", s.streams)
 	mux.HandleFunc("/api/events/stream", s.eventsStreamAlias)
+	mux.HandleFunc("GET /api/investigations", s.investigations)
+	mux.HandleFunc("POST /api/investigations", s.investigations)
+	mux.HandleFunc("/api/investigations/", s.investigationByID)
 	mux.HandleFunc("GET /api/deferred", s.listDeferred)
 	mux.HandleFunc("/api/deferred/", s.deferredByID)
 	if s.UI != nil {
