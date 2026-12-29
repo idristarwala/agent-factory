@@ -369,6 +369,7 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `business_value_runs` | `id` | Tenant-scoped retail dollar and analyst-hour scoring reports |
 | `public_submissions` | `id` | Local public-benchmark artifacts and recorded external status |
 | `challenge_packs` | `id` | Adversarial domain-pack intake and isolated evaluation records |
+| `done_evaluations` | `id` | Tenant-scoped done-criteria check results with expected and observed values |
 
 ### Logical `records.kind` values
 
@@ -578,6 +579,12 @@ erDiagram
     TEXT status
     TEXT tenant_id
   }
+  done_evaluations {
+    TEXT id PK
+    TEXT subject_id
+    TEXT status
+    TEXT tenant_id
+  }
 
   proveit_runs {
     TEXT id PK
@@ -721,19 +728,22 @@ stateDiagram-v2
   in_progress --> in_progress: custom exact check retry
   in_progress --> waiting_for_person: check failed or review routed to a person
   in_progress --> waiting_for_outside: model failed with attempts remaining or unknown receipt
-  in_progress --> completed: Decide accept
+  in_progress --> completed: Decide accept and done-criteria checks pass
+  in_progress --> in_progress: done-criteria checks fail with attempts remaining
+  in_progress --> incomplete: done-criteria checks fail at the attempt limit
   in_progress --> failed: attempt limit or model failed at max attempts
   in_progress --> cancelled: Cancel
   waiting_for_person --> in_progress: standing route after checks pass
-  waiting_for_person --> completed: Decide accept
+  waiting_for_person --> completed: Decide accept and done-criteria checks pass
   waiting_for_outside --> in_progress: later observe or retry
   completed --> in_progress: Reopen
   completed --> [*]
+  incomplete --> [*]
   failed --> [*]
   cancelled --> [*]
 ```
 
-Open conditions are `in_progress`, `waiting_for_person`, and `waiting_for_outside`. Closing a case deletes its `open_members` rows. Reopen is allowed only from `completed`.
+Open conditions are `in_progress`, `waiting_for_person`, and `waiting_for_outside`. Closing a case deletes its `open_members` rows. Reopen is allowed only from `completed`. A declared done-criteria contract is evaluated outside the agent loop before `completed`; failing checks retry within `max_attempts` or end the case as `incomplete`.
 
 ### Work queue
 

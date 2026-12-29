@@ -11,6 +11,14 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 - Lesson, action, case, and work-queue state machines: Diagram 5
 - Per-role routing and domain loading: Diagram 6
 
+## 0. When is a run done?
+
+**Chosen:** a task or job may declare a short done-criteria contract of machine-checkable success checks. The engine evaluates those checks outside the agent loop when completion is claimed. A run is complete only when every declared check passes.
+
+**Rejected:** treating the agent's own "done" claim as completion, or letting the agent edit the checks it is scored by.
+
+**Why:** an agent that grades its own work will eventually report success it did not earn. Cases and investigations without a contract keep prior behavior and are marked `unchecked`.
+
 ## 1. What is one case?
 
 **Chosen:** the domain file defines the case kind. `Admit` opens one case for an item and optional related members. Open membership is unique on `(domain, case kind, member)`.

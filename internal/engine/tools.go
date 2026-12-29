@@ -376,6 +376,12 @@ func (f *Factory) CaseView(caseID string) (map[string]any, error) {
 		if pending, pendErr := f.Store.PendingDeferredForCase(caseID); pendErr == nil && pending != nil {
 			raw["deferred"] = pending
 		}
+		if evals, evalErr := f.Store.ListDoneEvaluations("case", caseID); evalErr == nil {
+			raw["done_evaluations"] = evals
+			if len(evals) > 0 {
+				raw["done_evaluation"] = evals[len(evals)-1]
+			}
+		}
 	}
 	return raw, nil
 }

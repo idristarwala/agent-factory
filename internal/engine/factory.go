@@ -15,6 +15,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/domains"
+	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
@@ -207,6 +208,7 @@ type DefineInput struct {
 	DeferredPolicy               model.DeferredPolicy
 	PatternMonitor               model.PatternMonitorConfig
 	PatternVocab                 model.PatternVocab
+	DoneCriteria                 *model.DoneCriteria
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -790,6 +792,14 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		DeferredPolicy:      in.DeferredPolicy,
 		PatternMonitor:      in.PatternMonitor,
 		PatternVocab:        in.PatternVocab,
+		DoneCriteria:        in.DoneCriteria,
+	}
+	if in.DoneCriteria != nil {
+		normalized, normErr := done.Normalize(*in.DoneCriteria)
+		if normErr != nil {
+			return model.Domain{}, model.Configuration{}, f.refuse("Define", normErr.Error())
+		}
+		d.DoneCriteria = &normalized
 	}
 	if links, linkErr := normalizePipelineLinks(domainLinks(d)); linkErr != nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", linkErr.Error())
@@ -960,6 +970,7 @@ type AdmitOptions struct {
 	Input        map[string]any
 	Metadata     map[string]any
 	Images       []model.ImageEvidence
+	DoneCriteria *model.DoneCriteria
 }
 
 func (f *Factory) Admit(domainID, itemID string, related []string, kind string) (model.Case, error) {
@@ -984,6 +995,9 @@ func (f *Factory) AdmitCase(in AdmitOptions) (model.Case, error) {
 		RootCaseID: "", HopDepth: 0,
 	}
 	c.RootCaseID = c.ID
+	if err := f.attachAdmitCriteria(&c, d, in.DoneCriteria); err != nil {
+		return model.Case{}, err
+	}
 	records := in.Evidence
 	if len(records) == 0 {
 		records = in.Observations
@@ -1101,6 +1115,16 @@ func (f *Factory) setCondition(c model.Case, cond model.CaseCondition, reason st
 	c = f.preserveSettledCase(c)
 	if !c.Condition.Open() && cond.Open() {
 		return c, nil
+	}
+	if cond == model.CaseCompleted {
+		gated, allowed, err := f.gateCaseCompletion(c)
+		if err != nil {
+			return gated, err
+		}
+		if !allowed {
+			return gated, nil
+		}
+		c = gated
 	}
 	c.Condition = cond
 	if cond == model.CaseFailed {
@@ -1317,7 +1341,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		Scoring:     loaded.Scoring, OutcomePull: loaded.OutcomePull, UnknownAvailability: loaded.UnknownAvailability,
 		HarmPolicy: loaded.HarmPolicy, Discovery: loaded.Discovery,
 		GovernanceMode: loaded.GovernanceMode, DeferredPolicy: loaded.DeferredPolicy, PatternMonitor: loaded.PatternMonitor,
-		PatternVocab: loaded.PatternVocab,
+		PatternVocab: loaded.PatternVocab, DoneCriteria: loaded.DoneCriteria,
 	})
 	if err != nil {
 		return d, cfg, err

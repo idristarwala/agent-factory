@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/discovery"
+	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
@@ -21,26 +22,27 @@ const toolCompareRecords = "compare_records"
 
 // InvestigationRequest starts a dataset-level discovery run.
 type InvestigationRequest struct {
-	DomainID       string           `json:"domain_id"`
-	Question       string           `json:"question"`
-	Records        []map[string]any `json:"records,omitempty"`
-	Sources        []string         `json:"sources,omitempty"`
-	Filters        map[string]any   `json:"filters,omitempty"`
-	TimeRange      map[string]any   `json:"time_range,omitempty"`
-	Measures       []string         `json:"measures,omitempty"`
-	GroupBy        []string         `json:"group_by,omitempty"`
-	MaxRows        int              `json:"max_rows,omitempty"`
-	MaxTokens      int              `json:"max_tokens,omitempty"`
-	MaxCostUSD     float64          `json:"max_cost_usd,omitempty"`
-	MaxWallMS      int              `json:"max_wall_ms,omitempty"`
-	Wait           bool             `json:"wait,omitempty"`
-	Swarm          bool             `json:"swarm,omitempty"`
-	Seed           int64            `json:"seed,omitempty"`
-	PartitionBy    []string         `json:"partition_by,omitempty"`
-	PartitionKind  string           `json:"partition_kind,omitempty"`
-	MaxRounds      int              `json:"max_rounds,omitempty"`
-	HoldoutRecords []map[string]any `json:"holdout_records,omitempty"`
-	Scripts        []string         `json:"scripts,omitempty"`
+	DomainID       string              `json:"domain_id"`
+	Question       string              `json:"question"`
+	Records        []map[string]any    `json:"records,omitempty"`
+	Sources        []string            `json:"sources,omitempty"`
+	Filters        map[string]any      `json:"filters,omitempty"`
+	TimeRange      map[string]any      `json:"time_range,omitempty"`
+	Measures       []string            `json:"measures,omitempty"`
+	GroupBy        []string            `json:"group_by,omitempty"`
+	MaxRows        int                 `json:"max_rows,omitempty"`
+	MaxTokens      int                 `json:"max_tokens,omitempty"`
+	MaxCostUSD     float64             `json:"max_cost_usd,omitempty"`
+	MaxWallMS      int                 `json:"max_wall_ms,omitempty"`
+	Wait           bool                `json:"wait,omitempty"`
+	Swarm          bool                `json:"swarm,omitempty"`
+	Seed           int64               `json:"seed,omitempty"`
+	PartitionBy    []string            `json:"partition_by,omitempty"`
+	PartitionKind  string              `json:"partition_kind,omitempty"`
+	MaxRounds      int                 `json:"max_rounds,omitempty"`
+	HoldoutRecords []map[string]any    `json:"holdout_records,omitempty"`
+	Scripts        []string            `json:"scripts,omitempty"`
+	DoneCriteria   *model.DoneCriteria `json:"done_criteria,omitempty"`
 }
 
 func (f *Factory) compareRecordsTool() registeredTool {
@@ -99,6 +101,17 @@ func (f *Factory) StartInvestigation(req InvestigationRequest) (model.Investigat
 		PartitionBy: append([]string{}, req.PartitionBy...), PartitionKind: req.PartitionKind, MaxRounds: req.MaxRounds,
 		HoldoutRecords: append([]map[string]any{}, req.HoldoutRecords...),
 		CreatedAt:      now, UpdatedAt: now,
+	}
+	if req.DoneCriteria != nil {
+		normalized, normErr := done.Normalize(*req.DoneCriteria)
+		if normErr != nil {
+			return model.InvestigationRun{}, f.refuse("Investigate", normErr.Error())
+		}
+		run.DoneCriteria = &normalized
+	} else if d, dErr := f.getDomain(req.DomainID); dErr == nil && d.DoneCriteria != nil {
+		run.DoneCriteria = d.DoneCriteria
+	} else {
+		run.DoneUnchecked = true
 	}
 	if err := f.save("investigation_run", run.ID, run); err != nil {
 		return run, err
@@ -207,10 +220,15 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 	run.Status, run.State = model.InvestigationCompleted, model.InvestigationCompleted
 	run.UpdatedAt = f.Clock.NowISO()
 	run.FinishedAt = run.UpdatedAt
+	gated, gateErr := f.finishInvestigationDone(run)
+	if gateErr != nil {
+		return run, gateErr
+	}
+	run = gated
 	if err := f.save("investigation_run", run.ID, run); err != nil {
 		return run, err
 	}
-	f.event("investigation_completed", map[string]any{"id": run.ID, "domain_id": run.DomainID, "patterns": len(patterns), "no_pattern": run.NoPattern})
+	f.event("investigation_completed", map[string]any{"id": run.ID, "domain_id": run.DomainID, "patterns": len(patterns), "no_pattern": run.NoPattern, "status": run.Status})
 	return run, nil
 }
 

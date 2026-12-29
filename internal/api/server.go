@@ -210,6 +210,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/challenges/packs", s.challengePacks)
 	mux.HandleFunc("/api/challenges/packs/", s.challengePackByID)
 	mux.HandleFunc("GET /api/challenges/plan", s.challengePlan)
+	mux.HandleFunc("POST /api/done-criteria/validate", s.validateDoneCriteria)
+	mux.HandleFunc("GET /api/done-evaluations", s.doneEvaluations)
+	mux.HandleFunc("GET /api/done-evaluations/{id}", s.doneEvaluationByID)
+	mux.HandleFunc("POST /api/cases/{id}/done-criteria/evaluate", s.evaluateCaseDone)
 	mux.HandleFunc("GET /api/generality", s.generality)
 	mux.HandleFunc("POST /api/generality", s.generality)
 	mux.HandleFunc("GET /api/generality/{id}", s.generalityByID)
@@ -697,6 +701,7 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 		Input        map[string]any          `json:"input"`
 		Metadata     map[string]any          `json:"metadata"`
 		Images       []model.ImageEvidence   `json:"images"`
+		DoneCriteria *model.DoneCriteria     `json:"done_criteria"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -706,6 +711,7 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 		DomainID: in.DomainID, ItemID: in.ItemID, Related: in.Related, Kind: in.Kind,
 		Evidence: in.Evidence, Observations: in.Observations, AutoAdvance: in.AutoAdvance,
 		Input: in.Input, Metadata: engine.StampTrace(r.Context(), in.Metadata), Images: in.Images,
+		DoneCriteria: in.DoneCriteria,
 	})
 	writeResult(w, c, err)
 }

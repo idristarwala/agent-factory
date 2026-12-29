@@ -497,4 +497,24 @@ export class AgentFactoryClient {
   challengePlan(): Promise<Json> {
     return this.request("GET", "/api/v1/challenges/plan");
   }
+
+  validateDoneCriteria(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/done-criteria/validate", body);
+  }
+
+  listDoneEvaluations(subjectKind = "", subjectId = ""): Promise<unknown> {
+    const query = new URLSearchParams();
+    if (subjectKind) query.set("subject_kind", subjectKind);
+    if (subjectId) query.set("subject_id", subjectId);
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    return this.request("GET", `/api/v1/done-evaluations${suffix}`);
+  }
+
+  getDoneEvaluation(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/done-evaluations/${encodeURIComponent(id)}`);
+  }
+
+  evaluateCaseDone(caseId: string): Promise<Json> {
+    return this.request("POST", `/api/v1/cases/${encodeURIComponent(caseId)}/done-criteria/evaluate`, {});
+  }
 }

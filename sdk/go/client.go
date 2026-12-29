@@ -952,6 +952,45 @@ func (c *Client) EvaluateChallengePack(id string) (map[string]any, error) {
 	return out, err
 }
 
+// ValidateDoneCriteria is POST /api/v1/done-criteria/validate.
+func (c *Client) ValidateDoneCriteria(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/done-criteria/validate", body, &out)
+	return out, err
+}
+
+// ListDoneEvaluations is GET /api/v1/done-evaluations.
+func (c *Client) ListDoneEvaluations(subjectKind, subjectID string) ([]map[string]any, error) {
+	var out []map[string]any
+	path := "/api/v1/done-evaluations"
+	query := url.Values{}
+	if subjectKind != "" {
+		query.Set("subject_kind", subjectKind)
+	}
+	if subjectID != "" {
+		query.Set("subject_id", subjectID)
+	}
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
+// GetDoneEvaluation is GET /api/v1/done-evaluations/{id}.
+func (c *Client) GetDoneEvaluation(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/done-evaluations/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// EvaluateCaseDone is POST /api/v1/cases/{id}/done-criteria/evaluate.
+func (c *Client) EvaluateCaseDone(caseID string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/cases/"+url.PathEscape(caseID)+"/done-criteria/evaluate", map[string]any{}, &out)
+	return out, err
+}
+
 // ChallengePlan is GET /api/v1/challenges/plan.
 func (c *Client) ChallengePlan() (map[string]any, error) {
 	var out map[string]any
