@@ -6,9 +6,9 @@ Baselines, sealed holdouts, the release-blocking false-discovery gate, and the p
 
 ```bash
 python3 benchmarks/proveit/reproduce.py --offline
-make release-prep VERSION=1.3.1
-python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.3.1
-python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.3.1 --commit "$(git rev-parse HEAD)"
+make release-prep VERSION=1.3.2
+python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.3.2
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.3.2 --commit "$(git rev-parse HEAD)"
 ```
 
 `--live` requires `PHASE13_SPEND_CAP_USD` and is refused in CI. Methodology: [METHODOLOGY.md](METHODOLOGY.md). Latest scorecard: [../PROVEIT_SCORECARD.md](../PROVEIT_SCORECARD.md).

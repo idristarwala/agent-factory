@@ -20,7 +20,7 @@ import (
 
 const (
 	ProveItKindScorecard    = "scorecard"
-	ProveItScorecardVersion = "1.3.1"
+	ProveItScorecardVersion = "1.3.2"
 	scorecardTieEps         = 1e-6
 )
 

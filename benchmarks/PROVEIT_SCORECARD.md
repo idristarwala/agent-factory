@@ -1,6 +1,6 @@
 # Prove It scorecard
 
-Latest published release scorecard: [v1.3.1](proveit/scorecards/v1.3.1/SCORECARD.md).
+Latest published release scorecard: [v1.3.2](proveit/scorecards/v1.3.2/SCORECARD.md).
 
-Machine-readable artifacts, CSVs, and the run manifest live in `benchmarks/proveit/scorecards/v1.3.1/`.
+Machine-readable artifacts, CSVs, and the run manifest live in `benchmarks/proveit/scorecards/v1.3.2/`.
 Methodology: [proveit/METHODOLOGY.md](proveit/METHODOLOGY.md).

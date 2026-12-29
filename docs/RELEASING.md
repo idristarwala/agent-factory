@@ -26,7 +26,7 @@ git push origin v0.2.0
 If a tag is already on the intended commit and the GitHub Release is missing, dispatch the release workflow from `main` with that tag. Do not move or delete the tag.
 
 ```bash
-gh workflow run release.yml --ref main -f tag=v1.3.1
+gh workflow run release.yml --ref main -f tag=v1.3.2
 ```
 
 The dispatch checks out the named tag with full history and builds binaries from that tag. Every Prove It gate except the published scorecard directory runs against the tag's code. If the tag tree has no `benchmarks/proveit/scorecards/vX.Y.Z/`, the workflow copies that directory from the dispatching ref (`main`). Verification still requires the manifest commit to equal the tag commit or to be an ancestor of it. Publication then uses the existing tag.

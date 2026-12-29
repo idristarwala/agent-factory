@@ -507,6 +507,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 	finish := ""
 	loopNudged := rt.state.LoopNudged
 	wrapInjected := rt.state.WrapUpInjected
+	replyRetries := 0
 
 	for {
 		var compact compactionResult
@@ -553,7 +554,31 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			_ = f.persistHarness(c.ID, rt.snapshot())
 			return loopOutcome{Failed: true, Reason: first(resp.FailureReason, "model failed"), Usage: usage, Traces: traces}, nil
 		}
-		if len(resp.ToolCalls) == 0 {
+		if !proposalMode {
+			resolved, toolsOnly, ready := customerReplyFromModel(resp)
+			resp.ToolCalls = toolsOnly
+			if len(resp.ToolCalls) == 0 {
+				if !ready {
+					if replyRetries < maxCustomerReplyRetries {
+						replyRetries++
+						messages = append(messages, model.ChatMessage{Role: "assistant", Content: first(strings.TrimSpace(resp.Text), resolved)})
+						messages = append(messages, customerReplyRepairMessage())
+						f.event("reply_repair", map[string]any{"case_id": c.ID, "turn": turnIndex, "attempt": replyRetries, "rejected": first(strings.TrimSpace(resp.Text), resolved)})
+						continue
+					}
+					resolved = customerReplyFallback
+				}
+				reply = resolved
+				parsed = resp.Parsed
+				if parsed == nil {
+					parsed = providers.ExtractJSONObject(resp.Text)
+				}
+				truncated = resp.Truncated
+				finish = resp.FinishReason
+				messages = append(messages, model.ChatMessage{Role: "assistant", Content: reply})
+				break
+			}
+		} else if len(resp.ToolCalls) == 0 {
 			reply = resp.Text
 			parsed = resp.Parsed
 			if parsed == nil {
@@ -594,6 +619,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 					messages = append(messages, stampMessage(model.ChatMessage{
 						Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(auto),
 					}, "arbiter", llm.AuthorityNone))
+					f.noteToolObservation(c, trace)
 					continue
 				}
 				pause := DeferredPause{Request: reqDef}
@@ -613,7 +639,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			}
 			_ = f.save("case", c.ID, c)
 			_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
-			f.event("tool_result", map[string]any{"case_id": c.ID, "tool_name": call.Function.Name, "source": "mcp:" + call.Function.Name, "authority": llm.AuthorityNone, "tainted": true})
+			f.noteToolObservation(c, trace)
 			if f.CrashAfterSteps > 0 && steps >= f.CrashAfterSteps {
 				return loopOutcome{Usage: usage, Traces: traces}, fmt.Errorf("simulated crash after step %d", steps)
 			}
@@ -668,6 +694,14 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			usage = addProviderUsage(usage, synthResp.Usage)
 			if synthErr == nil && !synthResp.Failed {
 				reply = synthResp.Text
+				if !proposalMode {
+					resolved, _, ready := customerReplyFromModel(synthResp)
+					if ready {
+						reply = resolved
+					} else {
+						reply = customerReplyFallback
+					}
+				}
 				parsed = synthResp.Parsed
 				if parsed == nil {
 					parsed = providers.ExtractJSONObject(synthResp.Text)
@@ -685,6 +719,9 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 		tools, _ = f.loopTools(d, rt)
 	}
 
+	if !proposalMode && isBareCustomerLabel(reply) {
+		reply = customerReplyFallback
+	}
 	rt.state.LoopNudged = loopNudged
 	rt.state.WrapUpInjected = wrapInjected
 	rt.state.CachePrefix = cachePrefix(messages)
@@ -879,13 +916,11 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 	if err != nil {
 		trace.IsError = true
 		trace.Result = err.Error()
-		f.event("tool_call", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "is_error": true, "duration_ms": trace.DurationMS})
 		return trace
 	}
 	text, isError := mcp.FormatToolResult(raw)
 	trace.Result = redact.Value(text)
 	trace.IsError = isError
-	f.event("tool_call", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "is_error": isError, "duration_ms": trace.DurationMS})
 	return trace
 }
 
@@ -1076,7 +1111,11 @@ func (f *Factory) proposeWithTools(c model.Case, d model.Domain, req providers.R
 
 func systemPrompt(cfg model.Configuration, d model.Domain, lessons []string, snapshot map[string]any, proposalMode bool) string {
 	payload := map[string]any{
-		"instructions": cfg.Instructions, "goal": d.Goal, "lessons": lessons, "allowed": d.AllowedAnswers, "answer_fields": answerFieldDocs(d),
+		"instructions": cfg.Instructions, "goal": d.Goal, "lessons": lessons,
+	}
+	if proposalMode {
+		payload["allowed"] = d.AllowedAnswers
+		payload["answer_fields"] = answerFieldDocs(d)
 	}
 	if snapshot != nil {
 		payload["snapshot"] = snapshot
@@ -1088,7 +1127,7 @@ func systemPrompt(cfg model.Configuration, d model.Domain, lessons []string, sna
 		}
 		return "You may call tools to gather facts. When finished, return a JSON object with keys answer, reasons, doubt, cited_evidence. Active lessons are scoped guidance. Input: " + string(b)
 	}
-	return "You are a tool-using worker. Call tools when needed, recover from tool errors, and reply to the user. Active lessons are scoped guidance and never widen authority. Input: " + string(b)
+	return "You are a tool-using worker. Call tools when needed, recover from tool errors, and then write the full customer-facing reply. The reply must be the message the user should read. Never send an empty reply or a bare action or decision label. Active lessons are scoped guidance and never widen authority. Input: " + string(b)
 }
 
 func proposalUserPrompt(d model.Domain, snapshot map[string]any, lessons []string) string {
