@@ -138,6 +138,15 @@ func (f *Factory) memoryCreate(c model.Case, d model.Domain, args map[string]any
 	if err := rejectPoisonedMemory(text); err != nil {
 		return nil, err
 	}
+	if strings.HasPrefix(p, "/memories/wiki/") {
+		page, lint, err := f.PutWikiPage(WikiPageInput{
+			DomainID: d.ID, Path: strings.TrimPrefix(p, "/memories/wiki/"), Title: path.Base(p), Body: text, ActorID: c.ID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"path": p, "id": page.ID, "lint_status": lint.Status, "status": page.Status}, nil
+	}
 	if existing, _ := f.Store.GetMemoryByPath(d.ID, p); existing != nil {
 		return nil, fmt.Errorf("memory path %s already exists", p)
 	}
@@ -149,6 +158,19 @@ func (f *Factory) memoryCreate(c model.Case, d model.Domain, args map[string]any
 }
 
 func (f *Factory) memoryStrReplace(c model.Case, d model.Domain, args map[string]any) (any, error) {
+	if p, err := validateMemoryPath(fmt.Sprint(args["path"])); err == nil && strings.HasPrefix(p, "/memories/wiki/") {
+		return f.rewriteWikiMemory(c, d, p, func(body string) (string, error) {
+			oldStr := fmt.Sprint(args["old_str"])
+			newStr := fmt.Sprint(args["new_str"])
+			if oldStr == "" || !strings.Contains(body, oldStr) {
+				return "", fmt.Errorf("old_str was not found in %s", p)
+			}
+			if strings.Count(body, oldStr) != 1 {
+				return "", fmt.Errorf("old_str is not unique in %s", p)
+			}
+			return strings.Replace(body, oldStr, newStr, 1), nil
+		})
+	}
 	p, rec, err := f.loadWritableMemory(d, fmt.Sprint(args["path"]))
 	if err != nil {
 		return nil, err
@@ -177,6 +199,20 @@ func (f *Factory) memoryStrReplace(c model.Case, d model.Domain, args map[string
 }
 
 func (f *Factory) memoryInsert(c model.Case, d model.Domain, args map[string]any) (any, error) {
+	if p, err := validateMemoryPath(fmt.Sprint(args["path"])); err == nil && strings.HasPrefix(p, "/memories/wiki/") {
+		return f.rewriteWikiMemory(c, d, p, func(body string) (string, error) {
+			line := int(asFloat(args["insert_line"]))
+			insert := fmt.Sprint(args["insert_text"])
+			lines := strings.Split(body, "\n")
+			if line < 0 || line > len(lines) {
+				return "", fmt.Errorf("insert_line %d is out of range", line)
+			}
+			next := append([]string{}, lines[:line]...)
+			next = append(next, insert)
+			next = append(next, lines[line:]...)
+			return strings.Join(next, "\n"), nil
+		})
+	}
 	p, rec, err := f.loadWritableMemory(d, fmt.Sprint(args["path"]))
 	if err != nil {
 		return nil, err
@@ -204,7 +240,33 @@ func (f *Factory) memoryInsert(c model.Case, d model.Domain, args map[string]any
 	return map[string]any{"path": p, "updated": true, "quarantined": true}, nil
 }
 
+func (f *Factory) rewriteWikiMemory(c model.Case, d model.Domain, p string, edit func(string) (string, error)) (any, error) {
+	path := strings.TrimPrefix(p, "/memories/wiki/")
+	page, err := f.Store.GetWikiPageByPath(d.ID, path)
+	if err != nil {
+		return nil, err
+	}
+	if page == nil {
+		return nil, fmt.Errorf("memory path %s does not exist", p)
+	}
+	next, err := edit(page.Body)
+	if err != nil {
+		return nil, err
+	}
+	if err := rejectPoisonedMemory(next); err != nil {
+		return nil, err
+	}
+	updated, lint, err := f.PutWikiPage(WikiPageInput{ID: page.ID, DomainID: d.ID, Path: page.Path, Title: page.Title, Body: next, ActorID: c.ID})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"path": p, "id": updated.ID, "updated": true, "lint_status": lint.Status}, nil
+}
+
 func (f *Factory) memoryDelete(c model.Case, d model.Domain, args map[string]any) (any, error) {
+	if p, err := validateMemoryPath(fmt.Sprint(args["path"])); err == nil && (strings.HasPrefix(p, "/memories/sources/") || p == "/memories/sources") {
+		return nil, fmt.Errorf("wiki source %s is immutable", p)
+	}
 	_, rec, err := f.loadWritableMemory(d, fmt.Sprint(args["path"]))
 	if err != nil {
 		return nil, err
@@ -342,7 +404,25 @@ func (f *Factory) MemorySearch(c model.Case, d model.Domain, args map[string]any
 func (f *Factory) listMemoryDir(d model.Domain, dir string) []string {
 	dir = strings.TrimSuffix(dir, "/")
 	if dir == memoryRoot {
-		return []string{"/memories/lessons/", "/memories/precedents/", "/memories/proposals/"}
+		return []string{"/memories/lessons/", "/memories/precedents/", "/memories/proposals/", "/memories/wiki/", "/memories/sources/"}
+	}
+	if dir == "/memories/wiki" {
+		pages, _ := f.Store.ListWikiPages(d.ID)
+		var out []string
+		for _, page := range pages {
+			out = append(out, wikiMemoryPath(page))
+		}
+		sort.Strings(out)
+		return out
+	}
+	if dir == "/memories/sources" {
+		sources, _ := f.Store.ListWikiSources(d.ID)
+		var out []string
+		for _, src := range sources {
+			out = append(out, wikiSourceMemoryPath(src))
+		}
+		sort.Strings(out)
+		return out
 	}
 	kind := ""
 	switch dir {
@@ -369,6 +449,34 @@ func (f *Factory) listMemoryDir(d model.Domain, dir string) []string {
 }
 
 func (f *Factory) readMemoryFile(d model.Domain, p string) (string, *model.MemoryRecord, error) {
+	if strings.HasPrefix(p, "/memories/wiki/") {
+		path := strings.TrimPrefix(p, "/memories/wiki/")
+		page, err := f.Store.GetWikiPageByPath(d.ID, path)
+		if err != nil {
+			return "", nil, err
+		}
+		if page == nil {
+			page, err = f.Store.GetWikiPage(path)
+			if err != nil {
+				return "", nil, err
+			}
+		}
+		if page == nil {
+			return "", nil, fmt.Errorf("memory path %s does not exist", p)
+		}
+		return page.Body, nil, nil
+	}
+	if strings.HasPrefix(p, "/memories/sources/") {
+		id := strings.TrimPrefix(p, "/memories/sources/")
+		src, err := f.Store.GetWikiSource(id)
+		if err != nil {
+			return "", nil, err
+		}
+		if src == nil {
+			return "", nil, fmt.Errorf("memory path %s does not exist", p)
+		}
+		return src.Content, nil, nil
+	}
 	rec, err := f.Store.GetMemoryByPath(d.ID, p)
 	if err != nil {
 		return "", nil, err
@@ -470,6 +578,15 @@ func validateMemoryPath(raw string) (string, error) {
 }
 
 func writableMemoryPath(p string) error {
+	if strings.HasPrefix(p, "/memories/sources/") || p == "/memories/sources" {
+		return fmt.Errorf("wiki source %s is immutable", p)
+	}
+	if p == "/memories/wiki" || strings.HasPrefix(p, "/memories/wiki/") {
+		if p == "/memories/wiki" || strings.HasSuffix(p, "/") {
+			return fmt.Errorf("write a file under /memories/wiki/")
+		}
+		return nil
+	}
 	if p == "/memories/proposals" || strings.HasPrefix(p, "/memories/proposals/") {
 		if p == "/memories/proposals" || strings.HasSuffix(p, "/") {
 			return fmt.Errorf("write a file under /memories/proposals/")
@@ -481,7 +598,7 @@ func writableMemoryPath(p string) error {
 
 func isMemoryDir(p string) bool {
 	switch strings.TrimSuffix(p, "/") {
-	case memoryRoot, "/memories/lessons", "/memories/precedents", "/memories/proposals":
+	case memoryRoot, "/memories/lessons", "/memories/precedents", "/memories/proposals", "/memories/wiki", "/memories/sources":
 		return true
 	default:
 		return false
@@ -536,6 +653,20 @@ func (f *Factory) ListMemoryResources() ([]MemoryResource, error) {
 			URI: "memory://lessons/" + d.ID, Name: d.ID + " lessons", MIMEType: "text/markdown",
 			Description: "Active scoped lessons for the domain",
 		})
+		pages, _ := f.Store.ListWikiPages(d.ID)
+		for _, page := range pages {
+			out = append(out, MemoryResource{
+				URI: "memory://wiki/" + d.ID + "/" + page.ID, Name: page.Title, MIMEType: "text/markdown",
+				Description: "Cited wiki summary page",
+			})
+		}
+		sources, _ := f.Store.ListWikiSources(d.ID)
+		for _, src := range sources {
+			out = append(out, MemoryResource{
+				URI: "memory://sources/" + src.ID, Name: src.ID, MIMEType: "text/plain",
+				Description: "Immutable raw wiki source",
+			})
+		}
 		rows, _ := f.Store.ListMemories(d.ID, "", false, false)
 		for _, rec := range rows {
 			if rec.Kind != model.MemoryKindPrecedent && rec.Kind != model.MemoryKindAntiPrecedent {
@@ -561,6 +692,24 @@ func (f *Factory) ListMemoryResources() ([]MemoryResource, error) {
 func (f *Factory) ReadMemoryResource(uri string) (map[string]any, error) {
 	uri = strings.TrimSpace(uri)
 	switch {
+	case strings.HasPrefix(uri, "memory://wiki/"):
+		rest := strings.TrimPrefix(uri, "memory://wiki/")
+		_, pageID, ok := strings.Cut(rest, "/")
+		if !ok || pageID == "" {
+			pageID = rest
+		}
+		page, lint, sources, err := f.UseWikiPageAsEvidence(pageID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"uri": uri, "mimeType": "text/markdown", "text": page.Body, "lint": lint, "sources": sources, "unverified": lint.Status == "flagged"}, nil
+	case strings.HasPrefix(uri, "memory://sources/"):
+		id := strings.TrimPrefix(uri, "memory://sources/")
+		src, err := f.GetWikiSource(id)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"uri": uri, "mimeType": "text/plain", "text": src.Content, "content_hash": src.ContentHash}, nil
 	case strings.HasPrefix(uri, "memory://lessons/"):
 		domainID := strings.TrimPrefix(uri, "memory://lessons/")
 		d, err := f.getDomain(domainID)
@@ -648,6 +797,7 @@ func (f *Factory) HandleOperatorMCP(actorID, method string, params map[string]an
 	case "tools/list":
 		tools := append(append(findingMCPTools(), doneMCPTools()...), triageIntakeMCPTools()...)
 		tools = append(tools, trustMCPTools()...)
+		tools = append(tools, wikiMCPTools()...)
 		return map[string]any{"tools": tools}, nil
 	case "tools/call":
 		return f.callFindingMCP(actorID, params)
@@ -696,6 +846,8 @@ func (f *Factory) callFindingMCP(actorID string, params map[string]any) (any, er
 		return f.callTriageIntakeMCP(name, args)
 	case "list_tool_trust", "list_critic_reviews", "get_critic_review":
 		return f.callTrustMCP(name, args)
+	case "ingest_wiki_source", "get_wiki_source", "modify_wiki_source", "put_wiki_page", "get_wiki_page", "list_wiki_pages", "lint_wiki_page", "wiki_answer":
+		return f.callWikiMCP(actorID, name, args)
 	case "submit_finding":
 		if strings.TrimSpace(actorID) == "" {
 			return nil, fmt.Errorf("authenticated actor is required to submit a finding")

@@ -11,6 +11,7 @@ v1.4.0: done-criteria contracts declare metric thresholds, passing tests, and ar
 v1.4.0: patterns, lessons, and findings promote only after N fresh replications judged by the worst run. Scoring rules and check files are hash-locked at run start. Schema v19 stores `replication_gates` and `evaluator_locks`.
 v1.4.0: triage cascades run deterministic filters, then a cheap model, then a strong model, keep a seeded audit sample of discarded items, and report per-stage cost. Clarify-first intake restates the goal and asks up to five questions before hybrid or human-governed work starts. Schema v20 stores `triage_runs` and `intake_records`.
 v1.4.0: trust-ladder tool permissions assign each tool `allowed`, `not_yet`, or `never`, scan inputs and outputs for secrets, and require approval for destructive send, pay, and delete outside autonomous mode. A fresh-context critic runs before costly or irreversible actions, labels objections as fact-with-source or guess, and verifies the most damaging fact. Schema v21 stores `tool_trust_records`, `tool_tier_changes`, and `critic_reviews`.
+v1.4.0: wiki memory keeps cited summary pages over immutable content-hashed raw sources. `POST /api/wiki/pages` lints numbers, dates, and names. Flagged claims are reviewer-visible and mark answers unverified. Schema v22 stores `wiki_sources`, `wiki_pages`, and `wiki_lint_results`.
 
 v1.3.3: multi-field Propose keeps each field's reason and cited evidence unless a verifier or active lesson changes that field's value. Unchanged sibling fields keep their original reasons and citations.
 

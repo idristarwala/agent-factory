@@ -42,6 +42,13 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 **Rejected:** asking the same planner conversation to critique itself, or treating an unsourced claim as a verified fact.
 
 **Why:** shared context copies the planner's conclusion. A sourced check can stop a costly or irreversible mistake without deadlocking autonomous mode.
+## Wiki memory cites immutable raw sources
+
+**Chosen:** agents keep wiki summary pages over immutable, content-hashed raw sources. Every number, date, and name on a wiki page carries a citation to a raw source. A validator flags uncited or mismatched claims on write and before a page is used as evidence. Answers that rely on flagged claims are marked unverified. Wiki files reuse virtual `/memories` paths rather than a second store.
+
+**Rejected:** letting agents edit raw sources, or treating an uncited wiki sentence as verified evidence.
+
+**Why:** summaries drift. Reviewers need the original document, record, tool output, or transcript behind every figure, date, and name.
 
 ## 0. When is a run done?
 

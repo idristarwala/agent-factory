@@ -290,5 +290,18 @@ func HTTPRoutes() []HTTPRoute {
 		{"GET", "/api/critic-reviews/{id}"},
 		{"POST", "/api/critic-reviews/{id}/approve"},
 		{"POST", "/api/critic/review"},
+		{"GET", "/api/wiki/sources"},
+		{"POST", "/api/wiki/sources"},
+		{"GET", "/api/wiki/sources/{id}"},
+		{"PUT", "/api/wiki/sources/{id}"},
+		{"POST", "/api/wiki/sources/{id}"},
+		{"GET", "/api/wiki/pages"},
+		{"POST", "/api/wiki/pages"},
+		{"GET", "/api/wiki/pages/{id}"},
+		{"POST", "/api/wiki/pages/{id}/lint"},
+		{"GET", "/api/wiki/pages/{id}/evidence"},
+		{"POST", "/api/wiki/pages/{id}/review"},
+		{"GET", "/api/wiki/lint"},
+		{"POST", "/api/wiki/answer"},
 	}
 }

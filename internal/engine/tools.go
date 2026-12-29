@@ -430,6 +430,9 @@ func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registered
 		}))
 	}
 	tools = append(tools, f.memoryBuiltinTools(d)...)
+	if memoryInterfaceEnabled(d) {
+		tools = append(tools, f.wikiBuiltinTools()...)
+	}
 	tools = append(tools, f.mcpResourceTools(d)...)
 	if d.CodeMode.Enabled {
 		tools = append(tools, f.codeModeTool(d))
@@ -923,6 +926,16 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 		return trace
 	}
 	if result, handled, err := f.handleMemoryTool(c, d, call.Function.Name, args); handled {
+		trace.DurationMS = time.Since(started).Milliseconds()
+		if err != nil {
+			trace.IsError = true
+			trace.Result = err.Error()
+			return trace
+		}
+		trace.Result = result
+		return trace
+	}
+	if result, handled, err := f.handleWikiTool(c, d, call.Function.Name, args); handled {
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
 			trace.IsError = true

@@ -1100,6 +1100,42 @@ func (c *Client) ListCriticReviews(caseID string) ([]map[string]any, error) {
 	return out, err
 }
 
+// ListWikiSources is GET /api/v1/wiki/sources.
+func (c *Client) ListWikiSources(domainID string) ([]map[string]any, error) {
+	var out []map[string]any
+	path := "/api/v1/wiki/sources"
+	if domainID != "" {
+		path += "?domain_id=" + url.QueryEscape(domainID)
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
+// IngestWikiSource is POST /api/v1/wiki/sources.
+func (c *Client) IngestWikiSource(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/wiki/sources", body, &out)
+	return out, err
+}
+
+// GetWikiSource is GET /api/v1/wiki/sources/{id}.
+func (c *Client) GetWikiSource(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/wiki/sources/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ListWikiPages is GET /api/v1/wiki/pages.
+func (c *Client) ListWikiPages(domainID string) ([]map[string]any, error) {
+	var out []map[string]any
+	path := "/api/v1/wiki/pages"
+	if domainID != "" {
+		path += "?domain_id=" + url.QueryEscape(domainID)
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
 // RunTriage is POST /api/v1/triage.
 func (c *Client) RunTriage(body map[string]any) (map[string]any, error) {
 	var out map[string]any
@@ -1146,6 +1182,34 @@ func (c *Client) GetCriticReview(id string) (map[string]any, error) {
 func (c *Client) ApproveCriticReview(id string) (map[string]any, error) {
 	var out map[string]any
 	err := c.post("/api/v1/critic-reviews/"+url.PathEscape(id)+"/approve", map[string]any{}, &out)
+	return out, err
+}
+
+// PutWikiPage is POST /api/v1/wiki/pages.
+func (c *Client) PutWikiPage(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/wiki/pages", body, &out)
+	return out, err
+}
+
+// GetWikiPage is GET /api/v1/wiki/pages/{id}.
+func (c *Client) GetWikiPage(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/wiki/pages/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// LintWikiPage is POST /api/v1/wiki/pages/{id}/lint.
+func (c *Client) LintWikiPage(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/wiki/pages/"+url.PathEscape(id)+"/lint", map[string]any{}, &out)
+	return out, err
+}
+
+// WikiAnswer is POST /api/v1/wiki/answer.
+func (c *Client) WikiAnswer(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/wiki/answer", body, &out)
 	return out, err
 }
 

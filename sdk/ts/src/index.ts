@@ -601,4 +601,38 @@ export class AgentFactoryClient {
   approveCriticReview(id: string): Promise<Json> {
     return this.request("POST", `/api/v1/critic-reviews/${encodeURIComponent(id)}/approve`, {});
   }
+
+  listWikiSources(domainId = ""): Promise<unknown> {
+    const suffix = domainId ? `?domain_id=${encodeURIComponent(domainId)}` : "";
+    return this.request("GET", `/api/v1/wiki/sources${suffix}`);
+  }
+
+  ingestWikiSource(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/wiki/sources", body);
+  }
+
+  getWikiSource(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/wiki/sources/${encodeURIComponent(id)}`);
+  }
+
+  listWikiPages(domainId = ""): Promise<unknown> {
+    const suffix = domainId ? `?domain_id=${encodeURIComponent(domainId)}` : "";
+    return this.request("GET", `/api/v1/wiki/pages${suffix}`);
+  }
+
+  putWikiPage(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/wiki/pages", body);
+  }
+
+  getWikiPage(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/wiki/pages/${encodeURIComponent(id)}`);
+  }
+
+  lintWikiPage(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/wiki/pages/${encodeURIComponent(id)}/lint`, {});
+  }
+
+  wikiAnswer(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/wiki/answer", body);
+  }
 }

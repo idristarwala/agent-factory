@@ -18,6 +18,10 @@
 - Added a trust ladder for built-in, MCP, and HTTP tools (`allowed`, `not_yet`, `never`), secret scanning of tool inputs and outputs, and approval for destructive send, pay, and delete actions outside autonomous mode. Schema v21 stores `tool_trust_records` and `tool_tier_changes`. See #523.
 - Added a fresh-context adversarial critic before costly or irreversible actions. Objections are labeled fact-with-source or guess, the most damaging fact is verified, and results are stored in `critic_reviews`. See #521.
 
+### Engine
+
+- Added a wiki memory layer over immutable content-hashed raw sources. Wiki pages cite numbers, dates, and names; a validator flags uncited or mismatched claims; answers that rely on flagged claims are marked unverified. Schema v22 stores `wiki_sources`, `wiki_pages`, and `wiki_lint_results` with tenant isolation. See #522.
+
 ### Security
 
 - Rejected huge Starlark sequence/string repeats and `range` bounds before CodeMode execution, charged analytics rows as `n * 64` bytes, unwrapped `EvalPure` `return` values without leaking `__codemode`, and required pipeline `allowed_routes` for a dynamic `route`. See #537.
