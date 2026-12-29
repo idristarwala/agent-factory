@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -330,10 +331,16 @@ func (s *Store) stampSchemaVersion(version string) error {
 
 func (s *Store) withMigrationLock(fn func() error) error {
 	if s.dialect == Postgres {
-		if _, err := s.db.Exec(`SELECT pg_advisory_lock($1)`, migrationLockKey); err != nil {
+		ctx := context.Background()
+		conn, err := s.db.Conn(ctx)
+		if err != nil {
 			return err
 		}
-		defer func() { _, _ = s.db.Exec(`SELECT pg_advisory_unlock($1)`, migrationLockKey) }()
+		defer conn.Close()
+		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, migrationLockKey); err != nil {
+			return err
+		}
+		defer func() { _, _ = conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, migrationLockKey) }()
 		return fn()
 	}
 	s.mu.Lock()

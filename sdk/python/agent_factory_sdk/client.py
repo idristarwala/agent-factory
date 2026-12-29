@@ -75,13 +75,29 @@ class AgentFactoryClient:
     def turn(self, case_id: str, message: str) -> dict[str, Any]:
         return self._request("POST", "/api/v1/cases/" + urllib.parse.quote(case_id, safe="") + "/turns", {"message": message})
 
-    def stream_turn(self, case_id: str, message: str) -> str:
-        return self._request(
-            "POST",
-            "/api/v1/cases/" + urllib.parse.quote(case_id, safe="") + "/turns?stream=1",
-            {"message": message},
-            "text/event-stream",
-        )
+    def stream_turn(self, case_id: str, message: str, on_chunk: Any | None = None) -> str:
+        data = json.dumps({"message": message}).encode("utf-8")
+        path = "/api/v1/cases/" + urllib.parse.quote(case_id, safe="") + "/turns?stream=1"
+        req = urllib.request.Request(self.base_url + path, data=data, method="POST")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("Accept", "text/event-stream")
+        if self.token:
+            req.add_header("Authorization", "Bearer " + self.token)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                parts: list[str] = []
+                while True:
+                    chunk = resp.read(1024)
+                    if not chunk:
+                        break
+                    text = chunk.decode("utf-8")
+                    parts.append(text)
+                    if on_chunk is not None:
+                        on_chunk(text)
+                return "".join(parts)
+        except urllib.error.HTTPError as err:
+            detail = err.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"agent-factory POST {path}: HTTP {err.code}: {detail}") from err
 
     def read_stream(self, case_id: str, offset: str = "-1") -> str:
         return self._request(

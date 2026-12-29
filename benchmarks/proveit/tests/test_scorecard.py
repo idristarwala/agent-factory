@@ -135,6 +135,36 @@ class PublicationTests(unittest.TestCase):
         self.assertTrue(any("sealed-holdout" in err for err in errors))
 
 
+class CrossPlatformTests(unittest.TestCase):
+    def test_binary_lookup_accepts_windows_exe(self) -> None:
+        from proveit.baselines.slice_sql import _binary
+
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "agent-factory.exe"
+            exe.write_text("", encoding="utf-8")
+            old = os.environ.get("AGENT_FACTORY_BIN")
+            os.environ["AGENT_FACTORY_BIN"] = str(exe)
+            try:
+                self.assertEqual(_binary(), str(exe))
+            finally:
+                if old is None:
+                    os.environ.pop("AGENT_FACTORY_BIN", None)
+                else:
+                    os.environ["AGENT_FACTORY_BIN"] = old
+
+    def test_verify_hashes_normalize_crlf(self) -> None:
+        from proveit.scorecard import sha256_file, sha256_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rows.csv"
+            path.write_bytes(b"a,b\r\n1,2\r\n")
+            self.assertEqual(sha256_file(path), sha256_text("a,b\n1,2\n"))
+
+    def test_default_manifest_records_supplied_commit(self) -> None:
+        manifest = default_manifest("1.3.3", "abc123", {})
+        self.assertEqual(manifest["commit"], "abc123")
+
+
 class LiveGuardTests(unittest.TestCase):
     def test_live_refused_without_cap_and_in_ci(self) -> None:
         from proveit.reproduce import run_live

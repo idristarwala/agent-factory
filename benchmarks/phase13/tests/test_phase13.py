@@ -179,6 +179,12 @@ class Wave2GeneralityTests(unittest.TestCase):
             hits = scan_engine(fake, [ROOT / "domains" / "energy-load"])
             self.assertTrue(hits)
 
+    def test_fallback_yaml_parses_inline_flow_lists(self) -> None:
+        from harness.schema import _scalar
+
+        self.assertEqual(_scalar("[ward_id]"), ["ward_id"])
+        self.assertEqual(_scalar("[ward_id, unit_id]"), ["ward_id", "unit_id"])
+
     def test_retail_planted_score_unchanged(self) -> None:
         labels = generate_scenario(13)["labels"]
         oracle = []

@@ -85,7 +85,6 @@ jobs:
           echo "$reported"
           echo "$reported" | grep -q "agent-factory ${VERSION} (${COMMIT})"
           cp LICENSE dist/LICENSE
-          (cd dist && sha256sum * > SHA256SUMS)
       - name: Prove It release gates
         env:
           AGENT_FACTORY_BIN: ${{ github.workspace }}/dist/agent-factory-linux-amd64
@@ -111,6 +110,7 @@ jobs:
           mkdir -p dist/proveit-scorecard
           cp -a "benchmarks/proveit/scorecards/v${VERSION}/." dist/proveit-scorecard/
           cp benchmarks/PROVEIT_SCORECARD.md dist/PROVEIT_SCORECARD.md
+          (cd dist && sha256sum * > SHA256SUMS)
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ident.outputs.tag }}

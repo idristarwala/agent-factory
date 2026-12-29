@@ -42,11 +42,21 @@ from proveit.scorecard import (  # noqa: E402
 
 def _binary() -> str:
     env = os.environ.get("AGENT_FACTORY_BIN")
-    if env and Path(env).exists():
-        return env
-    candidate = REPO / "agent-factory"
-    if candidate.exists():
-        return str(candidate)
+    candidates = []
+    if env:
+        candidates.extend([env, env + ".exe"])
+    candidates.extend([str(REPO / "agent-factory"), str(REPO / "agent-factory.exe")])
+    try:
+        import shutil
+
+        which = shutil.which("agent-factory") or shutil.which("agent-factory.exe")
+        if which:
+            candidates.append(which)
+    except Exception:
+        pass
+    for candidate in candidates:
+        if candidate and Path(candidate).exists():
+            return candidate
     raise SystemExit("agent-factory binary is required; build with CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory")
 
 

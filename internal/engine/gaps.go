@@ -370,6 +370,9 @@ func (f *Factory) ConfirmCheckDraft(draftID, actorID string) (model.Configuratio
 	if err != nil {
 		return model.Configuration{}, err
 	}
+	if draft.State == "confirmed" {
+		return current, nil
+	}
 	if _, err := checks.Parse(draft.Check); err != nil {
 		return model.Configuration{}, f.refuse("Diagnose", "check draft is invalid: "+err.Error())
 	}

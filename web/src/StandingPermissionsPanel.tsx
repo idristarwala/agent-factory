@@ -37,10 +37,32 @@ export function StandingPermissionsPanel({ domains }: { domains: DomainView[] })
     void refresh();
   }, []);
 
+  useEffect(() => {
+    if (!domainId && domains[0]?.id) {
+      setDomainId(String(domains[0].id));
+    }
+  }, [domains, domainId]);
+
+  async function currentConfigurationVersion(id: string): Promise<number> {
+    const selected = domains.find((domain) => String(domain.id) === id);
+    const configID = String(selected?.current_configuration_id ?? "");
+    if (!configID) {
+      return 1;
+    }
+    try {
+      const cfg = (await getJSON(`/api/explain/${configID}`)) as { version?: number };
+      const version = Number(cfg.version ?? 1);
+      return version > 0 ? version : 1;
+    } catch {
+      return 1;
+    }
+  }
+
   async function grant(event: FormEvent) {
     event.preventDefault();
     setError("");
     try {
+      const version = await currentConfigurationVersion(domainId);
       await postJSON("/api/standing-permissions", {
         domain_id: domainId,
         case_kind: caseKind,
@@ -48,8 +70,8 @@ export function StandingPermissionsPanel({ domains }: { domains: DomainView[] })
         max_amount: Number(maxAmount),
         error_limit: Number(errorLimit),
         ends_at: endsAt,
-        configuration_min: 0,
-        configuration_max: 0,
+        configuration_min: version,
+        configuration_max: version,
       });
       setNotice("Standing permission granted.");
       await refresh();

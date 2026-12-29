@@ -30,6 +30,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or "0")
+        _ = self.rfile.read(length)
+        body = b'data: {"token":"Hi"}\n\n'
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
 
 class ClientTest(unittest.TestCase):
     @classmethod
@@ -57,6 +67,10 @@ class ClientTest(unittest.TestCase):
         self.assertTrue(callable(self.client.intake_challenge_pack))
         self.assertTrue(callable(self.client.get_proveit_scorecard))
         self.assertTrue(callable(self.client.generate_proveit_scorecard))
+        chunks = []
+        body = self.client.stream_turn("case-1", "hi", chunks.append)
+        self.assertIn("Hi", body)
+        self.assertTrue(chunks)
 
 
 @unittest.skipUnless(os.environ.get("AGENT_FACTORY_LIVE_URL") and os.environ.get("AGENT_FACTORY_LIVE_TOKEN"), "live server env is unset")

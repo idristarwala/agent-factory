@@ -16,6 +16,11 @@ function startServer() {
       }
       payload = { provider: "offline" };
     }
+    if (req.method === "POST" && String(req.url).includes("/turns")) {
+      res.setHeader("Content-Type", "text/event-stream");
+      res.end('data: {"token":"Hi"}\n\n');
+      return;
+    }
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify(payload));
   });
@@ -41,6 +46,10 @@ test("typed client reads public contracts", async () => {
     assert.equal(typeof client.intakeChallengePack, "function");
     assert.equal(typeof client.getProveItScorecard, "function");
     assert.equal(typeof client.generateProveItScorecard, "function");
+    const chunks = [];
+    const body = await client.streamTurn("case-1", "hi", (chunk) => chunks.push(chunk));
+    assert.match(body, /Hi/);
+    assert.ok(chunks.length > 0);
   } finally {
     server.close();
   }

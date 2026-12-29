@@ -52,3 +52,29 @@ func TestClientReadsPublicContracts(t *testing.T) {
 		t.Fatal("expected off-origin path refusal")
 	}
 }
+
+func TestStreamTurnInvokesChunkCallback(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/cases/case-1/turns", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		_, _ = w.Write([]byte("data: {\"token\":\"Hel\"}\n\n"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		_, _ = w.Write([]byte("data: {\"token\":\"lo\"}\n\n"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	client := New(srv.URL, "tok")
+	var chunks []string
+	body, err := client.StreamTurnFunc("case-1", "hi", func(chunk string) {
+		chunks = append(chunks, chunk)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chunks) == 0 || body == "" {
+		t.Fatalf("chunks=%v body=%q", chunks, body)
+	}
+}

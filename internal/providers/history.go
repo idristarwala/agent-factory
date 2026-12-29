@@ -75,6 +75,7 @@ func RepairToolPairing(messages []Message) []Message {
 	if len(messages) == 0 {
 		return messages
 	}
+	messages = assignUniqueToolCallIDs(messages)
 	results := map[string]Message{}
 	var unnamed []Message
 	for _, msg := range messages {
@@ -141,6 +142,36 @@ func RepairToolPairing(messages []Message) []Message {
 		}
 		rest := append([]Message{}, unnamed[unnamedIdx:]...)
 		out = append(out[:insertAt], append(rest, out[insertAt:]...)...)
+	}
+	return out
+}
+
+func assignUniqueToolCallIDs(messages []Message) []Message {
+	out := make([]Message, len(messages))
+	copy(out, messages)
+	seen := map[string]int{}
+	seq := 0
+	for i, msg := range out {
+		if msg.Role != "assistant" || len(msg.ToolCalls) == 0 {
+			continue
+		}
+		calls := append([]ToolCall{}, msg.ToolCalls...)
+		for j, call := range calls {
+			id := strings.TrimSpace(call.ID)
+			if id == "" || seen[id] > 0 {
+				seq++
+				id = fmt.Sprintf("call_%d", seq)
+				for seen[id] > 0 {
+					seq++
+					id = fmt.Sprintf("call_%d", seq)
+				}
+				call.ID = id
+				calls[j] = call
+			}
+			seen[id]++
+		}
+		msg.ToolCalls = calls
+		out[i] = msg
 	}
 	return out
 }

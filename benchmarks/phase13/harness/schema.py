@@ -214,7 +214,13 @@ def _load_vocab_without_yaml(manifest: Path) -> dict[str, Any]:
 
 
 def _scalar(value: str) -> Any:
-    value = value.strip().strip("'\"")
+    value = value.strip()
+    if value.startswith("[") and value.endswith("]"):
+        inner = value[1:-1].strip()
+        if not inner:
+            return []
+        return [_scalar(part.strip()) for part in inner.split(",")]
+    value = value.strip("'\"")
     if value.lower() in {"true", "false"}:
         return value.lower() == "true"
     try:

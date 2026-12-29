@@ -11,6 +11,30 @@
 - Token scopes now fail closed, sensitive reads require an explicit scope, privileged mutations require owner or policy authority, holdout splits stay append-only, and rate limits use the rightmost untrusted forwarded IP and the authenticated actor. See #532.
 - Tenant isolation now follows request context through `Store.For` / `Factory.WithTenant`, namespaces record and stream IDs per tenant, and scopes idempotency, sessions, retention, and queue metrics. See #533.
 
+### Engine
+
+- Allowed consented policy lessons to activate when in-scope harm is accepted, honored settled lesson conflicts during classification, captured approved patterns with field predicates, deduplicated standing-permission drift samples, and made check-draft confirmation idempotent. See #539.
+
+### Runtime
+
+- Honored SQL `ORDER BY col DESC`, left `?` inside string literals and JSONB operators unchanged, assigned unique Gemini stream tool-call IDs, converted Gemini `anyOf` null to `nullable`, pinned the Postgres migration advisory lock to one connection, reused the process DEK when sealing, and wired `agent-factory proveit release-gate`. See #539.
+
+### Release
+
+- Documented schema version 18 and computed release `SHA256SUMS` after scorecard artifacts are copied. The documented `workflow_dispatch` scorecard overlay for a tag that lacks the directory is unchanged. See #539.
+
+### UI
+
+- Fixed standing-permission configuration bounds, quorum first-approval HTTP 202, check-draft backtests, pattern review error rendering, admin-tab refresh, SSE throttling, and streamed turn tokens. See #540.
+
+### SDKs
+
+- Stamped OpenAPI `info.version` as `1.3.3`, gated the generated document in CI, and made Go, TypeScript, and Python `StreamTurn` deliver SSE chunks as they arrive. See #540.
+
+### Benchmarks
+
+- Parsed inline YAML flow lists without PyYAML, resolved `agent-factory.exe` on Windows, normalized CRLF when verifying scorecard hashes, and added `.gitattributes` `eol=lf` for text scorecard files. See #541.
+
 ### Integrity
 
 - Marked the published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards as superseded. Those artifacts did not execute Agent Factory; offline fixture results recorded a hardcoded Agent Factory MAE of 0.4. See #528.

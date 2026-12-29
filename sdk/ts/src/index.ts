@@ -82,8 +82,33 @@ export class AgentFactoryClient {
     return this.request("POST", `/api/v1/cases/${encodeURIComponent(caseId)}/turns`, { message });
   }
 
-  streamTurn(caseId: string, message: string): Promise<string> {
-    return this.request("POST", `/api/v1/cases/${encodeURIComponent(caseId)}/turns?stream=1`, { message }, "text/event-stream");
+  async streamTurn(caseId: string, message: string, onChunk?: (chunk: string) => void): Promise<string> {
+    const headers: Record<string, string> = { Accept: "text/event-stream", "Content-Type": "application/json" };
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const resp = await this.fetchImpl(this.url(`/api/v1/cases/${encodeURIComponent(caseId)}/turns?stream=1`), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ message }),
+    });
+    if (!resp.ok) {
+      throw new Error(`agent-factory POST stream turn: HTTP ${resp.status}: ${await resp.text()}`);
+    }
+    if (!resp.body) {
+      return await resp.text();
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let body = "";
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) {
+        break;
+      }
+      const text = decoder.decode(chunk.value, { stream: true });
+      body += text;
+      onChunk?.(text);
+    }
+    return body;
   }
 
   readStream(caseId: string, offset = "-1"): Promise<string> {

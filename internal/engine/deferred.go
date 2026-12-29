@@ -142,7 +142,7 @@ func (f *Factory) ResolveDeferred(id, actorID string, result model.DeferredToolR
 				return TurnResult{}, err
 			}
 			f.event("deferred_quorum", map[string]any{"deferred_id": req.ID, "actor_id": actorID, "approvals": len(approvals)})
-			return TurnResult{}, f.refuse("Deferred", "quorum needs a second distinct actor")
+			return TurnResult{CaseID: req.CaseID, Stopped: "deferred", Deferred: &req, Reply: "pending_second_approval"}, nil
 		}
 	}
 	req.Status = model.DeferredResolved

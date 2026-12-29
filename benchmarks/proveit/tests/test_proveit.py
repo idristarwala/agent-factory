@@ -217,6 +217,12 @@ class FDRTests(unittest.TestCase):
         self.assertFalse(evaluate_gate(trials, ["pattern-discovery"])["passed"])
 
     def test_baseline_runner_reports_modeled_retail_value(self) -> None:
+        from proveit.runner import _binary
+
+        try:
+            _binary()
+        except RuntimeError:
+            self.skipTest("agent-factory binary is required")
         suite = run_offline_suite()
         biz = suite["business_value"]
         self.assertTrue(biz["modeled"])

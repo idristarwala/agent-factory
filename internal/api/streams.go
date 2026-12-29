@@ -402,6 +402,18 @@ func (s *Server) deferredByID(w http.ResponseWriter, r *http.Request) {
 	got, err := s.fac(r).ResolveDeferred(id, actor(r).ID, model.DeferredToolResult{
 		RequestID: id, Approved: in.Approved, Output: output, ActorID: actor(r).ID,
 	})
+	if err == nil && got.Stopped == "deferred" && got.Reply == "pending_second_approval" {
+		approvals := 1
+		if got.Deferred != nil {
+			if raw, ok := got.Deferred.Request["approvals"].([]string); ok {
+				approvals = len(raw)
+			} else if raw, ok := got.Deferred.Request["approvals"].([]any); ok {
+				approvals = len(raw)
+			}
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"status": "pending_second_approval", "approvals": approvals, "deferred": got.Deferred})
+		return
+	}
 	writeResult(w, got, err)
 }
 

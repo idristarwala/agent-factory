@@ -63,7 +63,7 @@ Connect an approved-change target before Execute:
 ./agent-factory serve --addr 127.0.0.1:8765 --http-target warehouse=http://127.0.0.1:9090/apply
 ```
 
-`quickstart --serve` runs the demo, then serves the UI against `.agent-factory/quickstart.db`. After sign-in, the operator UI includes Identity, Quorum, Standing, Check drafts, Memory, and SSO tabs. Typed clients live in `sdk/go`, `sdk/ts`, and `sdk/python`.
+`quickstart --serve` runs the demo, then serves the UI against `.agent-factory/quickstart.db`. After sign-in, the operator UI includes Identity, Quorum, Standing, Check drafts, Memory, and SSO tabs. Standing grants use the current configuration version. Check drafts can be backtested from the UI. Typed clients live in `sdk/go`, `sdk/ts`, and `sdk/python`. `StreamTurn` can deliver SSE chunks as they arrive. OpenAPI `info.version` is `1.3.3`.
 
 ## Trust and failure boundaries
 
@@ -137,7 +137,7 @@ Production: `DATABASE_URL=postgres://...`
 | Isolation | WAL, `MaxOpenConns(1)`, process mutex around `Store.Tx`, `_txlock=immediate`, busy retry up to 12 times | `SERIALIZABLE` transactions, serialization retry up to 8 times, `MaxOpenConns(16)` |
 | Work claim | `LIMIT 1` under the SQLite write lock | `FOR UPDATE SKIP LOCKED LIMIT 1` |
 | Lease | Default 30s (`AGENT_FACTORY_LEASE_SECONDS`). Heartbeat every lease/3, default 10s (`AGENT_FACTORY_HEARTBEAT`). Expired leases return to `ready`. | Same lease and heartbeat settings |
-| Schema | Versioned once-only migrations 4–15 under a lock, stamps `schema_version` `15`, promotes hot `records` columns, adds `scheduler_leases`, and stamps `tenant_id` on tenant-scoped tables | Same runner with Postgres advisory locks, `JSONB` bodies, and `LISTEN/NOTIFY` |
+| Schema | Versioned once-only migrations through schema v18 under a lock, stamps `schema_version` `18`, promotes hot `records` columns, adds `scheduler_leases`, and stamps `tenant_id` on tenant-scoped tables | Same runner with Postgres advisory locks, `JSONB` bodies, and `LISTEN/NOTIFY` |
 | Lifecycle | Request-context tenant scope stamps and strictly filters `tenant_id`. `agent-factory db migrate|status|rollback` manage schema versions. `agent-factory db backup` runs SQLite `VACUUM INTO`. `agent-factory db retain` archives expired rows. | `db backup` requires `pg_dump` and passes `PGPASSWORD` through the environment. Same retention, tenant, and migration commands. |
 | Shutdown | `SIGINT`/`SIGTERM` stop HTTP, the scheduler, and the worker pool, then close the factory | Same |
 
@@ -189,6 +189,7 @@ agent-factory db migrate
 agent-factory db status
 agent-factory db rollback [--to VERSION]
 agent-factory proveit catalog
+agent-factory proveit release-gate --input FILE
 agent-factory stats binomial --k 10 --n 10
 python3 benchmarks/proveit/smoke.py
 agent-factory --help
@@ -307,7 +308,7 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | POST | `/api/patterns/validate` | canonical | Holdout, harm, FDR, and matched-control validation for a candidate pattern |
 | GET | `/api/patterns` | canonical | List discovered and submitted patterns for review |
 | GET | `/api/patterns/{id}` | canonical | Read a pattern validation or review record |
-| POST | `/api/patterns/{id}/review` | canonical | Approve, reject, annotate, investigate, pause, or withdraw a pattern |
+| POST | `/api/patterns/{id}/review` | canonical | Approve, reject, annotate, investigate, pause, or withdraw a pattern. Approval captures a field-scoped lesson and does not activate it |
 | GET | `/api/patterns/{id}/audit` | canonical | Pattern review audit trail |
 | POST | `/api/patterns/monitor` | canonical | Revalidate confirmed patterns and emit expiry alerts |
 | GET/POST | `/api/findings` | canonical | List or submit an untrusted finding with evidence |
@@ -345,7 +346,7 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | GET/POST | `/api/proveit/holdouts` | canonical | List sealed holdouts, freeze a release, or request access |
 | GET | `/api/proveit/holdouts/{id}` | canonical | Read one domain holdout commitment and access log |
 | GET/POST | `/api/proveit/fdr-gate` | canonical | Read or score the 5% false-discovery gate |
-| POST | `/api/proveit/release-gate` | canonical | Evaluate sealed holdouts and the FDR gate for a release |
+| POST | `/api/proveit/release-gate` | canonical | Evaluate sealed holdouts and the FDR gate for a release. CLI: `agent-factory proveit release-gate --input FILE` |
 | POST | `/api/proveit/discover` | canonical | Run Agent Factory discovery and holdout confirmation |
 | GET | `/api/proveit/scorecards` `/api/proveit/scorecard` `/api/proveit/scorecard/{version}` | canonical | List or read a published Prove It scorecard |
 | POST | `/api/proveit/scorecard` | canonical | Generate a Prove It scorecard from recorded results |
@@ -402,7 +403,7 @@ Runtime self-healing stays inside the same read-only tool and budget boundaries.
 
 The completed v0.9.0 baseline sweep scored 12 real-world phases on an 8-cell OpenRouter split-role matrix (worker vs steward/arbiter/judge). Single-shot phases 1–5 and 7–12: **4851/5360 = 90.5%**. Phase 6 τ-bench Retail multi-turn MCP: **78/80 = 97.5%**. Full methodology is in [benchmarks/README.md](benchmarks/README.md). Per-cell tables are in [benchmarks/V0.9.0_MASTER_SCORECARD.md](benchmarks/V0.9.0_MASTER_SCORECARD.md). Current-tree fixtures and the governed-learning scorecard are in [benchmarks/fixtures](benchmarks/fixtures) and [benchmarks/V1.1.0_POSTFIX_SCORECARD.md](benchmarks/V1.1.0_POSTFIX_SCORECARD.md).
 
-Phase 13 adds pattern finding and root-cause discovery. The planted-pattern harness injects known failure modes from a seed and grades the exact slice and mechanism. A random-data null control expects no confirmed pattern. Ticketing, inventory, and forecasting dataset manifests live under [benchmarks/phase13](benchmarks/phase13/README.md). The offline oracle gate is in [benchmarks/PHASE13_OFFLINE_SCORECARD.md](benchmarks/PHASE13_OFFLINE_SCORECARD.md). CI runs `python3 benchmarks/phase13/harness/smoke.py` with no network or LLM calls.
+Phase 13 adds pattern finding and root-cause discovery. The planted-pattern harness injects known failure modes from a seed and grades the exact slice and mechanism. A random-data null control expects no confirmed pattern. Ticketing, inventory, and forecasting dataset manifests live under [benchmarks/phase13](benchmarks/phase13/README.md). The offline oracle gate is in [benchmarks/PHASE13_OFFLINE_SCORECARD.md](benchmarks/PHASE13_OFFLINE_SCORECARD.md). CI runs `python3 benchmarks/phase13/harness/smoke.py` with no network or LLM calls. Phase 13 unit tests parse inline YAML flow lists without PyYAML. Prove It verification accepts CRLF checkouts by hashing LF-normalized text.
 
 | Phase | Domain | v0.9.0 | Accuracy |
 | --- | --- | --- | --- |

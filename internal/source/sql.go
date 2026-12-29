@@ -366,13 +366,37 @@ func maxDollarPlaceholder(query string) int {
 func rewriteQuestionPlaceholders(query string, start int) string {
 	n := start
 	var b strings.Builder
+	inSingle, inDouble := false, false
 	for i := 0; i < len(query); i++ {
-		if query[i] == '?' {
+		ch := query[i]
+		if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+			b.WriteByte(ch)
+			continue
+		}
+		if ch == '"' && !inSingle {
+			inDouble = !inDouble
+			b.WriteByte(ch)
+			continue
+		}
+		if ch == '?' && !inSingle && !inDouble {
+			if i+1 < len(query) && (query[i+1] == '|' || query[i+1] == '&') {
+				b.WriteByte(ch)
+				continue
+			}
+			j := i + 1
+			for j < len(query) && (query[j] == ' ' || query[j] == '\t') {
+				j++
+			}
+			if j < len(query) && (query[j] == '\'' || query[j] == '"') {
+				b.WriteByte(ch)
+				continue
+			}
 			n++
 			fmt.Fprintf(&b, "$%d", n)
 			continue
 		}
-		b.WriteByte(query[i])
+		b.WriteByte(ch)
 	}
 	return b.String()
 }
@@ -404,12 +428,24 @@ func joinIdents(keys []string) string {
 	out := make([]string, 0, len(keys))
 	for _, key := range keys {
 		key = strings.TrimSpace(key)
-		if key == "" || !safeSQLIdent(key) {
+		if key == "" || !safeSQLOrder(key) {
 			continue
 		}
 		out = append(out, key)
 	}
 	return strings.Join(out, ", ")
+}
+
+func safeSQLOrder(key string) bool {
+	parts := strings.Fields(key)
+	if len(parts) == 1 {
+		return safeSQLIdent(parts[0])
+	}
+	if len(parts) == 2 && safeSQLIdent(parts[0]) {
+		dir := strings.ToUpper(parts[1])
+		return dir == "ASC" || dir == "DESC"
+	}
+	return false
 }
 
 func safeSQLIdent(key string) bool {

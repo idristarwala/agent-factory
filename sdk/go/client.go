@@ -213,8 +213,52 @@ func (c *Client) Turn(caseID, message string) (map[string]any, error) {
 
 // StreamTurn is POST /api/v1/cases/{id}/turns?stream=1 and returns the SSE body.
 func (c *Client) StreamTurn(caseID, message string) (string, error) {
-	raw, _, err := c.doRaw(http.MethodPost, "/api/v1/cases/"+url.PathEscape(caseID)+"/turns?stream=1", map[string]any{"message": message}, "text/event-stream")
-	return string(raw), err
+	return c.StreamTurnFunc(caseID, message, nil)
+}
+
+// StreamTurnFunc streams SSE chunks to onChunk as they arrive and also returns the full body.
+func (c *Client) StreamTurnFunc(caseID, message string, onChunk func(string)) (string, error) {
+	payload, err := json.Marshal(map[string]any{"message": message})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequest(http.MethodPost, c.BaseURL+"/api/v1/cases/"+url.PathEscape(caseID)+"/turns?stream=1", bytes.NewReader(payload))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(resp.Body)
+		return "", fmt.Errorf("agent-factory POST stream turn: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var body strings.Builder
+	buf := make([]byte, 1024)
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			chunk := string(buf[:n])
+			body.WriteString(chunk)
+			if onChunk != nil {
+				onChunk(chunk)
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return body.String(), readErr
+		}
+	}
+	return body.String(), nil
 }
 
 // ReadStream is GET /api/v1/streams/cases/{id}.
