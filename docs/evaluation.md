@@ -44,7 +44,7 @@ v1.3.0 Prove It covers baselines (#492), sealed holdouts (#493), the FDR gate (#
 
 ```bash
 python3 benchmarks/proveit/reproduce.py --offline
-python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.3.1
+python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.3.2
 ```
 
 ## Prove It: baselines, sealed holdouts, and the FDR gate

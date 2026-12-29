@@ -376,6 +376,9 @@ func extractStreamDelta(kind string, raw []byte, acc *streamToolAcc) (string, Us
 		var b strings.Builder
 		for _, part := range parts {
 			m, _ := part.(map[string]any)
+			if thought, _ := m["thought"].(bool); thought {
+				continue
+			}
 			if t, _ := m["text"].(string); t != "" {
 				b.WriteString(t)
 			}
@@ -389,7 +392,7 @@ func extractStreamDelta(kind string, raw []byte, acc *streamToolAcc) (string, Us
 		choice, _ := choices[0].(map[string]any)
 		finish, _ := choice["finish_reason"].(string)
 		delta, _ := choice["delta"].(map[string]any)
-		text, _ := delta["content"].(string)
+		text := openaiMessageText(delta["content"])
 		if acc != nil && delta != nil {
 			acc.openaiDelta(delta["tool_calls"])
 		}

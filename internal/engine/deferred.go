@@ -318,6 +318,7 @@ func (f *Factory) runToolLoopResume(caseID string, d model.Domain, runID string,
 	llmStep := 0
 	reply := ""
 	parsed := map[string]any{}
+	replyRetries := 0
 	for {
 		req := providers.Request{
 			Purpose: "turn", Instructions: cfg.Instructions, Snapshot: snapshotDoc, Lessons: lessons,
@@ -338,8 +339,20 @@ func (f *Factory) runToolLoopResume(caseID string, d model.Domain, runID string,
 		}
 		llmStep++
 		usage = addProviderUsage(usage, resp.Usage)
+		resolved, toolsOnly, ready := customerReplyFromModel(resp)
+		resp.ToolCalls = toolsOnly
 		if len(resp.ToolCalls) == 0 {
-			reply = resp.Text
+			if !ready {
+				if replyRetries < maxCustomerReplyRetries {
+					replyRetries++
+					messages = append(messages, model.ChatMessage{Role: "assistant", Content: first(strings.TrimSpace(resp.Text), resolved)})
+					messages = append(messages, customerReplyRepairMessage())
+					f.event("reply_repair", map[string]any{"case_id": c.ID, "turn": turn, "attempt": replyRetries, "rejected": first(strings.TrimSpace(resp.Text), resolved)})
+					continue
+				}
+				resolved = customerReplyFallback
+			}
+			reply = resolved
 			parsed = resp.Parsed
 			if parsed == nil {
 				parsed = providers.ExtractJSONObject(resp.Text)
@@ -367,6 +380,7 @@ func (f *Factory) runToolLoopResume(caseID string, d model.Domain, runID string,
 					trace.Result = auto
 					traces = append(traces, trace)
 					messages = append(messages, model.ChatMessage{Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(auto)})
+					f.noteToolObservation(c, trace)
 					continue
 				}
 				pause := DeferredPause{Request: reqDef}
@@ -376,6 +390,7 @@ func (f *Factory) runToolLoopResume(caseID string, d model.Domain, runID string,
 			_ = f.saveCheckpoint(c.ID, runID, turn, 1000+steps, "tool", checkpointFromTrace(trace))
 			traces = append(traces, trace)
 			messages = append(messages, model.ChatMessage{Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(trace.Result)})
+			f.noteToolObservation(c, trace)
 			if steps >= maxSteps {
 				messages, traces = appendSkippedToolCalls(messages, traces, turn, resp.ToolCalls[i+1:], formatSkippedReason("max_tool_steps"))
 				reply = "stopped after max_tool_steps"
@@ -392,6 +407,9 @@ func (f *Factory) runToolLoopResume(caseID string, d model.Domain, runID string,
 			break
 		}
 		tools, _ = f.loopTools(d, rt)
+	}
+	if isBareCustomerLabel(reply) {
+		reply = customerReplyFallback
 	}
 	turnRec := model.TurnRecord{Index: turn, Assistant: reply, ToolCalls: traces, TokenUsage: usage, CreatedAt: f.Clock.NowISO()}
 	turns := append(append([]model.TurnRecord{}, c.Turns...), turnRec)

@@ -1191,7 +1191,9 @@ func extractChat(kind string, raw []byte) (string, bool, []ToolCall, string, err
 		var calls []ToolCall
 		for i, item := range parts {
 			part, _ := item.(map[string]any)
-			if text, ok := part["text"].(string); ok {
+			if thought, _ := part["thought"].(bool); thought {
+				// Thought summaries are not customer-visible reply text.
+			} else if text, ok := part["text"].(string); ok {
 				texts = append(texts, text)
 			}
 			if fc, ok := part["functionCall"].(map[string]any); ok {
@@ -1215,9 +1217,33 @@ func extractChat(kind string, raw []byte) (string, bool, []ToolCall, string, err
 		}
 		choice, _ := choices[0].(map[string]any)
 		msg, _ := choice["message"].(map[string]any)
-		text, _ := msg["content"].(string)
+		text := openaiMessageText(msg["content"])
 		finish, _ := choice["finish_reason"].(string)
 		return text, finish == "length", parseOpenAIToolCalls(msg["tool_calls"]), finish, nil
+	}
+}
+
+func openaiMessageText(content any) string {
+	switch v := content.(type) {
+	case string:
+		return v
+	case []any:
+		var parts []string
+		for _, item := range v {
+			switch part := item.(type) {
+			case string:
+				if strings.TrimSpace(part) != "" {
+					parts = append(parts, part)
+				}
+			case map[string]any:
+				if text, _ := part["text"].(string); text != "" {
+					parts = append(parts, text)
+				}
+			}
+		}
+		return strings.Join(parts, "")
+	default:
+		return ""
 	}
 }
 
