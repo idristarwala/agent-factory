@@ -1,0 +1,63 @@
+{{define "finding"}}
+{{template "page-start" .}}
+{{with .Finding}}
+<section class="card">
+<h2>Finding</h2>
+<table>
+<tbody>
+<tr><th>ID</th><td>{{.ID}}</td></tr>
+{{if .DomainID}}<tr><th>Domain</th><td>{{.DomainID}}</td></tr>{{end}}
+<tr><th>Statement</th><td>{{.Statement}}</td></tr>
+{{if .Slice}}<tr><th>Slice</th><td>{{.Slice}}</td></tr>{{end}}
+{{if .Mechanism}}<tr><th>Mechanism</th><td>{{.Mechanism}}</td></tr>{{end}}
+{{if .Status}}<tr><th>Status</th><td>{{.Status}}</td></tr>{{end}}
+{{if .ValidationStatus}}<tr><th>Validation</th><td>{{.ValidationStatus}}</td></tr>{{end}}
+{{if .Confidence}}<tr><th>Confidence</th><td>{{num .Confidence}}</td></tr>{{end}}
+{{if .RawP}}<tr><th>Raw p</th><td>{{num .RawP}}</td></tr>{{end}}
+{{if .AdjustedP}}<tr><th>FDR-adjusted p</th><td>{{num .AdjustedP}}</td></tr>{{end}}
+</tbody>
+</table>
+</section>
+{{if .Claimed}}
+<section class="card">
+<h2>Claimed statistics</h2>
+<p class="muted">Claimed figures stay unverified until the engine recomputes them.</p>
+{{template "kv-table" .Claimed}}
+</section>
+{{end}}
+{{if .Verified}}
+<section class="card">
+<h2>Verified statistics</h2>
+{{template "kv-table" .Verified}}
+</section>
+{{end}}
+{{if .Holdout}}
+<section class="card">
+<h2>Holdout</h2>
+{{template "kv-table" .Holdout}}
+</section>
+{{end}}
+{{if .Match}}
+<section class="card">
+<h2>Matched controls</h2>
+{{template "kv-table" .Match}}
+</section>
+{{end}}
+<section class="card">
+<h2>Supporting evidence</h2>
+{{template "evidence-list" .Supporting}}
+</section>
+<section class="card">
+<h2>Contradicting evidence</h2>
+{{template "evidence-list" .Contradicting}}
+</section>
+{{if .Notes}}
+<section class="card">
+<h2>Notes</h2>
+<ul class="notes">{{range .Notes}}<li>{{.}}</li>{{end}}</ul>
+</section>
+{{end}}
+{{end}}
+{{template "epic" .Epic}}
+{{template "page-end" .}}
+{{end}}

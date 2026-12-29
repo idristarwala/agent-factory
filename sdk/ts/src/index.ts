@@ -24,7 +24,7 @@ export class AgentFactoryClient {
     if (!resp.ok) {
       throw new Error(`agent-factory ${method} ${path}: HTTP ${resp.status}: ${text}`);
     }
-    if (accept.includes("text/event-stream") || accept.includes("text/plain")) {
+    if (accept.includes("text/event-stream") || accept.includes("text/plain") || accept.includes("text/html")) {
       return text as T;
     }
     return (text ? JSON.parse(text) : {}) as T;
@@ -634,5 +634,28 @@ export class AgentFactoryClient {
 
   wikiAnswer(body: Json): Promise<Json> {
     return this.request("POST", "/api/v1/wiki/answer", body);
+  }
+
+  renderReport(kind: string, data: Json): Promise<string> {
+    return this.request("POST", "/api/v1/reports/render", { kind, data }, "text/html");
+  }
+
+  getFindingReport(id: string): Promise<string> {
+    return this.request("GET", `/api/v1/findings/${encodeURIComponent(id)}/report`, undefined, "text/html");
+  }
+
+  getPatternReport(id: string): Promise<string> {
+    return this.request("GET", `/api/v1/patterns/${encodeURIComponent(id)}/report`, undefined, "text/html");
+  }
+
+  getScorecardReport(version?: string): Promise<string> {
+    if (version) {
+      return this.request("GET", `/api/v1/reports/scorecard/${encodeURIComponent(version)}`, undefined, "text/html");
+    }
+    return this.request("GET", "/api/v1/proveit/scorecard/report", undefined, "text/html");
+  }
+
+  getEvaluationReport(id: string): Promise<string> {
+    return this.request("GET", `/api/v1/evaluations/${encodeURIComponent(id)}/report`, undefined, "text/html");
   }
 }

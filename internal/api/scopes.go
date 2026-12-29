@@ -23,6 +23,8 @@ func requiredScope(r *http.Request) string {
 			return "decide"
 		case strings.HasPrefix(path, "/api/findings"):
 			return "findings"
+		case strings.HasPrefix(path, "/api/reports"):
+			return "decide"
 		case path == "/api/status" || path == "/api/metrics" || path == "/api/auth/me" || path == "/api/auth/oidc" || strings.HasPrefix(path, "/api/v1/openapi"):
 			return ""
 		default:

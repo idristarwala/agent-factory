@@ -128,6 +128,11 @@ export function PatternReview({
           <p>Holdout: {JSON.stringify(selected.holdout ?? selected.verified_statistics?.holdout ?? {})}</p>
           <p>Matched controls: {JSON.stringify(selected.match ?? selected.verified_statistics?.match ?? {})}</p>
           <p>Claimed statistics are unverified: {JSON.stringify(selected.claimed_statistics ?? {})}</p>
+          <p>
+            <a href={`/api/patterns/${encodeURIComponent(String(selected.id))}/report`} target="_blank" rel="noreferrer">
+              Open HTML report
+            </a>
+          </p>
           <h4>Supporting evidence</h4>
           {(selected.supporting ?? []).length === 0 ? <p>No supporting evidence recorded.</p> : null}
           <ul>

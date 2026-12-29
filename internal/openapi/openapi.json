@@ -1374,6 +1374,30 @@
         }
       }
     },
+    "/api/evaluations/{id}/report": {
+      "get": {
+        "operationId": "get_api_evaluations_id_report",
+        "summary": "Render a self-contained HTML evaluation run report",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/trigger-runs": {
       "get": {
         "operationId": "get_api_trigger_runs",
@@ -3153,6 +3177,30 @@
         ]
       }
     },
+    "/api/patterns/{id}/report": {
+      "get": {
+        "operationId": "get_api_patterns_id_report",
+        "summary": "Render a self-contained HTML pattern report",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/patterns/{id}/review": {
       "post": {
         "operationId": "post_api_patterns_id_review",
@@ -3275,6 +3323,30 @@
       "get": {
         "operationId": "get_api_findings_id",
         "summary": "Read a finding and its validation status",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/findings/{id}/report": {
+      "get": {
+        "operationId": "get_api_findings_id_report",
+        "summary": "Render a self-contained HTML finding report",
         "responses": {
           "200": {
             "description": "Success"
@@ -4978,6 +5050,30 @@
         ]
       }
     },
+    "/api/investigations/{id}/report": {
+      "get": {
+        "operationId": "get_api_investigations_id_report",
+        "summary": "Render a self-contained HTML investigation run report",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/investigations/{id}/cancel": {
       "post": {
         "operationId": "post_api_investigations_id_cancel",
@@ -5450,6 +5546,82 @@
       "get": {
         "operationId": "get_api_proveit_scorecard_version",
         "summary": "GET /api/proveit/scorecard/{version}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/proveit/scorecard/report": {
+      "get": {
+        "operationId": "get_api_proveit_scorecard_report",
+        "summary": "Render the latest Prove It scorecard as self-contained HTML",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/reports/render": {
+      "post": {
+        "operationId": "post_api_reports_render",
+        "summary": "Render a finding, scorecard, or run report from structured JSON",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports/scorecard": {
+      "get": {
+        "operationId": "get_api_reports_scorecard",
+        "summary": "Render a Prove It scorecard as self-contained HTML",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/reports/scorecard/{version}": {
+      "get": {
+        "operationId": "get_api_reports_scorecard_version",
+        "summary": "Render one Prove It scorecard version as self-contained HTML",
         "responses": {
           "200": {
             "description": "Success"
@@ -6152,6 +6324,648 @@
             }
           }
         ]
+      }
+    },
+    "/api/triage": {
+      "get": {
+        "operationId": "get_api_triage",
+        "summary": "GET /api/triage",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_triage",
+        "summary": "POST /api/triage",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/triage/{id}": {
+      "get": {
+        "operationId": "get_api_triage_id",
+        "summary": "GET /api/triage/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/intake": {
+      "get": {
+        "operationId": "get_api_intake",
+        "summary": "GET /api/intake",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/intake/{id}": {
+      "get": {
+        "operationId": "get_api_intake_id",
+        "summary": "GET /api/intake/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/intake/{id}/confirm": {
+      "post": {
+        "operationId": "post_api_intake_id_confirm",
+        "summary": "POST /api/intake/{id}/confirm",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cases/{id}/intake": {
+      "get": {
+        "operationId": "get_api_cases_id_intake",
+        "summary": "GET /api/cases/{id}/intake",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/tool-trust": {
+      "get": {
+        "operationId": "get_api_tool_trust",
+        "summary": "GET /api/tool-trust",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/tool-tier-changes": {
+      "get": {
+        "operationId": "get_api_tool_tier_changes",
+        "summary": "GET /api/tool-tier-changes",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/tool-trust/record": {
+      "post": {
+        "operationId": "post_api_tool_trust_record",
+        "summary": "POST /api/tool-trust/record",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/{id}/tool-tiers": {
+      "get": {
+        "operationId": "get_api_domains_id_tool_tiers",
+        "summary": "GET /api/domains/{id}/tool-tiers",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/critic-reviews": {
+      "get": {
+        "operationId": "get_api_critic_reviews",
+        "summary": "GET /api/critic-reviews",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/critic-reviews/{id}": {
+      "get": {
+        "operationId": "get_api_critic_reviews_id",
+        "summary": "GET /api/critic-reviews/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/critic-reviews/{id}/approve": {
+      "post": {
+        "operationId": "post_api_critic_reviews_id_approve",
+        "summary": "POST /api/critic-reviews/{id}/approve",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/critic/review": {
+      "post": {
+        "operationId": "post_api_critic_review",
+        "summary": "POST /api/critic/review",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wiki/sources": {
+      "get": {
+        "operationId": "get_api_wiki_sources",
+        "summary": "List immutable content-hashed wiki raw sources",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_wiki_sources",
+        "summary": "Ingest an immutable content-hashed wiki raw source",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wiki/sources/{id}": {
+      "get": {
+        "operationId": "get_api_wiki_sources_id",
+        "summary": "Read one immutable wiki raw source",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "put_api_wiki_sources_id",
+        "summary": "Refuse modification of an immutable wiki raw source",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_wiki_sources_id",
+        "summary": "Refuse modification of an immutable wiki raw source",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wiki/pages": {
+      "get": {
+        "operationId": "get_api_wiki_pages",
+        "summary": "List wiki summary pages",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_wiki_pages",
+        "summary": "Create or update a wiki summary page and run citation lint",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wiki/pages/{id}": {
+      "get": {
+        "operationId": "get_api_wiki_pages_id",
+        "summary": "Read one wiki summary page",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/wiki/pages/{id}/lint": {
+      "post": {
+        "operationId": "post_api_wiki_pages_id_lint",
+        "summary": "Lint a wiki page for uncited or mismatched claims",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wiki/pages/{id}/evidence": {
+      "get": {
+        "operationId": "get_api_wiki_pages_id_evidence",
+        "summary": "Lint a wiki page and return cited raw sources",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/wiki/pages/{id}/review": {
+      "post": {
+        "operationId": "post_api_wiki_pages_id_review",
+        "summary": "Record a reviewer verdict for a wiki page",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wiki/lint": {
+      "get": {
+        "operationId": "get_api_wiki_lint",
+        "summary": "List persisted wiki citation lint results",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/wiki/answer": {
+      "post": {
+        "operationId": "post_api_wiki_answer",
+        "summary": "Answer from wiki pages, pull cited sources, and mark flagged claims unverified",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
       }
     }
   },

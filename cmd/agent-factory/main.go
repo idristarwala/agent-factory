@@ -24,6 +24,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/quickstart"
+	"github.com/idristarwala/agent-factory/internal/reports"
 	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/internal/webui"
 	"github.com/idristarwala/agent-factory/internal/worker"
@@ -132,6 +133,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runReplication(args[1:], stdout, stderr)
 	case "evaluator-lock":
 		return runEvaluatorLock(args[1:], stdout, stderr)
+	case "report":
+		return runReport(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %s\nSee agent-factory --help\n", args[0])
 		return 2
@@ -192,6 +195,7 @@ commands:
   stats                compute BinomialTail, rest-rate, or FDR-adjusted p-values
   replication          list worst-of-N replication gates [--id ID]
   evaluator-lock       list hash-locked evaluator manifests [--id ID]
+  report               render a finding, scorecard, or run HTML report from structured data
 `
 }
 
@@ -1485,6 +1489,102 @@ func runProveIt(args []string, stdout, stderr io.Writer) int {
 	default:
 		fmt.Fprintf(stderr, "unknown proveit command %s\n", args[0])
 		return 2
+	}
+}
+
+func runReport(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || isHelp(args[0]) {
+		fmt.Fprintln(stderr, "usage: agent-factory report finding|scorecard|run [--input FILE] [--id ID] [--version VERSION] [--out FILE]")
+		return 2
+	}
+	kind := args[0]
+	fs := flag.NewFlagSet("report "+kind, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	input := fs.String("input", "", "structured JSON report data")
+	id := fs.String("id", "", "stored finding, pattern, evaluation, or investigation id")
+	version := fs.String("version", "latest", "published scorecard version")
+	outPath := fs.String("out", "", "write HTML to this file instead of stdout")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	html, err := renderCLIReport(kind, *input, *id, *version, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if strings.TrimSpace(*outPath) != "" {
+		if err := os.WriteFile(*outPath, []byte(html), 0o644); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
+	}
+	_, _ = io.WriteString(stdout, html)
+	return 0
+}
+
+func renderCLIReport(kind, input, id, version string, stderr io.Writer) (string, error) {
+	if strings.TrimSpace(input) != "" {
+		raw, err := os.ReadFile(input)
+		if err != nil {
+			return "", err
+		}
+		return reports.RenderJSON(kind, raw)
+	}
+	switch kind {
+	case "scorecard", "scorecards":
+		card, err := engine.LoadProveItScorecard(version)
+		if err != nil {
+			return "", err
+		}
+		raw, err := json.Marshal(card)
+		if err != nil {
+			return "", err
+		}
+		return reports.RenderJSON(reports.KindScorecard, raw)
+	case "finding", "findings", "pattern", "patterns", "run", "runs", "eval", "evaluation", "investigation":
+		if strings.TrimSpace(id) == "" {
+			return "", fmt.Errorf("--input FILE or --id ID is required")
+		}
+		f, code := openFactory(stderr)
+		if f == nil {
+			return "", fmt.Errorf("open factory: exit %d", code)
+		}
+		defer f.Close()
+		switch kind {
+		case "finding", "findings", "pattern", "patterns":
+			view, err := f.GetPatternReview(id)
+			if err != nil {
+				return "", err
+			}
+			raw, err := json.Marshal(view)
+			if err != nil {
+				return "", err
+			}
+			return reports.RenderJSON(reports.KindFinding, raw)
+		case "investigation":
+			run, err := f.GetInvestigation(id)
+			if err != nil {
+				return "", err
+			}
+			raw, err := json.Marshal(run)
+			if err != nil {
+				return "", err
+			}
+			return reports.RenderJSON(reports.KindRun, raw)
+		default:
+			run, err := f.GetEvalRun(id)
+			if err != nil {
+				return "", err
+			}
+			raw, err := json.Marshal(run)
+			if err != nil {
+				return "", err
+			}
+			return reports.RenderJSON(reports.KindRun, raw)
+		}
+	default:
+		return "", fmt.Errorf("unknown report kind %s", kind)
 	}
 }
 

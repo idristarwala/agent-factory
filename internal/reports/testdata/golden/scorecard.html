@@ -1,0 +1,160 @@
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prove It scorecard v1.3.2</title>
+<style>
+:root { color-scheme: light; --ink:#1b1f24; --muted:#5b6570; --line:#d7dee6; --bg:#f6f8fb; --card:#fff; --pass:#0f7b3a; --fail:#b42318; --warn:#9a6700; --info:#175cd3; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+header, main, footer { max-width: 960px; margin: 0 auto; padding: 1.25rem; }
+header { padding-bottom: 0; }
+.kicker { margin: 0; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: .75rem; }
+h1 { margin: .25rem 0 .75rem; font-size: 1.6rem; }
+h2 { margin: 1.5rem 0 .5rem; font-size: 1.15rem; }
+.badges { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1rem; }
+.badge { display: inline-block; padding: .15rem .5rem; border-radius: 999px; background: #e8eef6; color: var(--ink); font-size: .8rem; }
+.badge.pass { background: #e3f6ea; color: var(--pass); }
+.badge.fail { background: #fde8e6; color: var(--fail); }
+.badge.warn { background: #fff4d6; color: var(--warn); }
+.badge.info { background: #e7f0ff; color: var(--info); }
+section.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: .85rem; }
+ul.evidence, ul.notes { margin: .25rem 0 0; padding-left: 1.2rem; }
+.muted { color: var(--muted); }
+footer { color: var(--muted); font-size: .85rem; }
+</style>
+</head>
+<body>
+<header>
+<p class="kicker">Agent Factory scorecard report</p>
+<h1>Prove It scorecard v1.3.2</h1>
+
+
+<p class="badges">
+<span class="badge info">offline</span><span class="badge pass">complete</span>
+</p>
+
+
+</header>
+<main>
+
+
+<section class="card">
+<h2>Scorecard</h2>
+<table>
+<tbody>
+<tr><th>Version</th><td>1.3.2</td></tr>
+<tr><th>Mode</th><td>offline</td></tr>
+<tr><th>Status</th><td>complete</td></tr>
+</tbody>
+</table>
+</section>
+
+<section class="card">
+<h2>Summary</h2>
+
+
+<table>
+<tbody>
+<tr><th>n_datasets</th><td>1</td></tr><tr><th>pooled_fdr</th><td>0</td></tr><tr><th>pooled_recall</th><td>1</td></tr>
+</tbody>
+</table>
+
+
+</section>
+
+
+<section class="card">
+<h2>Gates</h2>
+
+
+<table>
+<tbody>
+<tr><th>fdr_max</th><td>0.05</td></tr><tr><th>fdr_passed</th><td>true</td></tr>
+</tbody>
+</table>
+
+
+</section>
+
+
+<section class="card">
+<h2>Offline comparisons</h2>
+
+
+<table>
+<thead><tr><th>Result</th><th>Count</th></tr></thead>
+<tbody>
+<tr><td>Wins</td><td>2</td></tr><tr><td>Losses</td><td>2</td></tr>
+</tbody>
+</table>
+
+
+</section>
+
+
+<section class="card">
+<h2>Notes</h2>
+<ul class="notes"><li>Markdown SCORECARD.md remains the published narrative artifact.</li></ul>
+</section>
+
+
+<section class="card">
+<h2>Limitations</h2>
+<ul class="notes"><li>Offline fixtures show the mechanism. They do not prove production savings.</li></ul>
+</section>
+
+
+
+
+<section class="card">
+<h2>Done-criteria check results</h2>
+<table>
+<thead><tr><th>Check</th><th>Kind</th><th>Expected</th><th>Observed</th><th>Result</th></tr></thead>
+<tbody>
+
+<tr>
+<td>fdr-gate</td>
+<td>metric_threshold</td>
+<td>fdr &lt;= 0.05</td>
+<td>0</td>
+<td>passed</td>
+</tr>
+
+</tbody>
+</table>
+</section>
+
+
+<section class="card">
+<h2>Worst-of-N and mean</h2>
+<table>
+<tbody>
+<tr><th>N</th><td>4</td></tr>
+<tr><th>Worst-of-N</th><td>0.62</td></tr>
+<tr><th>Mean</th><td>0.48</td></tr>
+</tbody>
+</table>
+</section>
+
+
+<section class="card">
+<h2>Evaluator hash</h2>
+<p><code>sha256:eval-scorecard-1.3.2</code></p>
+</section>
+
+
+
+
+
+</main>
+<footer>Self-contained HTML generated from structured report data. Existing Markdown scorecards remain available.</footer>
+</body>
+</html>
+

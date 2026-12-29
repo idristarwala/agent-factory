@@ -1,0 +1,229 @@
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Late deliveries cluster in the west slice</title>
+<style>
+:root { color-scheme: light; --ink:#1b1f24; --muted:#5b6570; --line:#d7dee6; --bg:#f6f8fb; --card:#fff; --pass:#0f7b3a; --fail:#b42318; --warn:#9a6700; --info:#175cd3; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+header, main, footer { max-width: 960px; margin: 0 auto; padding: 1.25rem; }
+header { padding-bottom: 0; }
+.kicker { margin: 0; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: .75rem; }
+h1 { margin: .25rem 0 .75rem; font-size: 1.6rem; }
+h2 { margin: 1.5rem 0 .5rem; font-size: 1.15rem; }
+.badges { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1rem; }
+.badge { display: inline-block; padding: .15rem .5rem; border-radius: 999px; background: #e8eef6; color: var(--ink); font-size: .8rem; }
+.badge.pass { background: #e3f6ea; color: var(--pass); }
+.badge.fail { background: #fde8e6; color: var(--fail); }
+.badge.warn { background: #fff4d6; color: var(--warn); }
+.badge.info { background: #e7f0ff; color: var(--info); }
+section.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: .85rem; }
+ul.evidence, ul.notes { margin: .25rem 0 0; padding-left: 1.2rem; }
+.muted { color: var(--muted); }
+footer { color: var(--muted); font-size: .85rem; }
+</style>
+</head>
+<body>
+<header>
+<p class="kicker">Agent Factory finding report</p>
+<h1>Late deliveries cluster in the west slice</h1>
+
+
+<p class="badges">
+<span class="badge info">validated</span><span class="badge pass">supports</span><span class="badge warn">untrusted</span>
+</p>
+
+
+</header>
+<main>
+
+
+<section class="card">
+<h2>Finding</h2>
+<table>
+<tbody>
+<tr><th>ID</th><td>fnd-west-1</td></tr>
+<tr><th>Domain</th><td>retail-delivery</td></tr>
+<tr><th>Statement</th><td>Late deliveries cluster in the west slice</td></tr>
+<tr><th>Slice</th><td>region=west</td></tr>
+<tr><th>Mechanism</th><td>carrier delay</td></tr>
+<tr><th>Status</th><td>validated</td></tr>
+<tr><th>Validation</th><td>supports</td></tr>
+<tr><th>Confidence</th><td>0.82</td></tr>
+<tr><th>Raw p</th><td>0.01</td></tr>
+<tr><th>FDR-adjusted p</th><td>0.03</td></tr>
+</tbody>
+</table>
+</section>
+
+<section class="card">
+<h2>Claimed statistics</h2>
+<p class="muted">Claimed figures stay unverified until the engine recomputes them.</p>
+
+
+<table>
+<tbody>
+<tr><th>p_value</th><td>0.001</td></tr><tr><th>verified</th><td>false</td></tr>
+</tbody>
+</table>
+
+
+</section>
+
+
+<section class="card">
+<h2>Verified statistics</h2>
+
+
+<table>
+<tbody>
+<tr><th>adjusted_p</th><td>0.03</td></tr><tr><th>raw_p</th><td>0.01</td></tr>
+</tbody>
+</table>
+
+
+</section>
+
+
+<section class="card">
+<h2>Holdout</h2>
+
+
+<table>
+<tbody>
+<tr><th>partition</th><td>validation</td></tr><tr><th>verdict</th><td>supports</td></tr>
+</tbody>
+</table>
+
+
+</section>
+
+
+<section class="card">
+<h2>Matched controls</h2>
+
+
+<table>
+<tbody>
+<tr><th>verdict</th><td>supports</td></tr>
+</tbody>
+</table>
+
+
+</section>
+
+<section class="card">
+<h2>Supporting evidence</h2>
+
+
+<ul class="evidence">
+
+<li>
+<strong>case</strong> 
+case-17
+ · case case-17
+ — west late scan
+</li>
+
+</ul>
+
+
+</section>
+<section class="card">
+<h2>Contradicting evidence</h2>
+
+
+<ul class="evidence">
+
+<li>
+<strong>case</strong> 
+case-22
+
+ — east on-time control
+</li>
+
+</ul>
+
+
+</section>
+
+<section class="card">
+<h2>Notes</h2>
+<ul class="notes"><li>Claimed statistics stay unverified until the engine recomputes them.</li></ul>
+</section>
+
+
+
+
+<section class="card">
+<h2>Done-criteria check results</h2>
+<table>
+<thead><tr><th>Check</th><th>Kind</th><th>Expected</th><th>Observed</th><th>Result</th></tr></thead>
+<tbody>
+
+<tr>
+<td>holdout-support</td>
+<td>metric_threshold</td>
+<td>support &gt;= 8</td>
+<td>11</td>
+<td>passed</td>
+</tr>
+
+</tbody>
+</table>
+</section>
+
+
+<section class="card">
+<h2>Worst-of-N and mean</h2>
+<table>
+<tbody>
+<tr><th>N</th><td>5</td></tr>
+<tr><th>Worst-of-N</th><td>0.41</td></tr>
+<tr><th>Mean</th><td>0.27</td></tr>
+</tbody>
+</table>
+</section>
+
+
+<section class="card">
+<h2>Evaluator hash</h2>
+<p><code>sha256:eval-finding-west-1</code></p>
+</section>
+
+
+<section class="card">
+<h2>Triage stage costs</h2>
+<table>
+<thead><tr><th>Stage</th><th>Cost USD</th><th>Tokens</th></tr></thead>
+<tbody>
+<tr><td>discover</td><td>0.12</td><td>800</td></tr><tr><td>confirm</td><td>0.04</td><td>220</td></tr>
+</tbody>
+</table>
+</section>
+
+
+<section class="card">
+<h2>Critic outcomes</h2>
+<table>
+<thead><tr><th>Verdict</th><th>Status</th><th>Reason</th></tr></thead>
+<tbody>
+<tr><td>keep</td><td>passed</td><td>holdout still supports the slice</td></tr>
+</tbody>
+</table>
+</section>
+
+
+
+</main>
+<footer>Self-contained HTML generated from structured report data. Existing Markdown scorecards remain available.</footer>
+</body>
+</html>
+

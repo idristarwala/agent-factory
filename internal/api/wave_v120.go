@@ -224,6 +224,10 @@ func (s *Server) patternByID(w http.ResponseWriter, r *http.Request) {
 		s.patternMonitor(w, r)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "report" {
+		s.patternReport(w, r)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "review" {
 		if r.Method != http.MethodPost {
 			writeMethod(w, "POST /api/patterns/{id}/review")

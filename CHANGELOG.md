@@ -22,6 +22,10 @@
 
 - Added a wiki memory layer over immutable content-hashed raw sources. Wiki pages cite numbers, dates, and names; a validator flags uncited or mismatched claims; answers that rely on flagged claims are marked unverified. Schema v22 stores `wiki_sources`, `wiki_pages`, and `wiki_lint_results` with tenant isolation. See #522.
 
+### Reports
+
+- Render findings, scorecards, and run reports from reusable HTML templates and structured JSON. Reports are deterministic, self-contained, and escaped. CLI: `agent-factory report`. HTTP: `POST /api/reports/render` and per-record `/report` routes. Existing Markdown scorecards remain unchanged. See #524.
+
 ### Security
 
 - Rejected huge Starlark sequence/string repeats and `range` bounds before CodeMode execution, charged analytics rows as `n * 64` bytes, unwrapped `EvalPure` `return` values without leaking `__codemode`, and required pipeline `allowed_routes` for a dynamic `route`. See #537.

@@ -5,6 +5,8 @@ import (
 	"io/fs"
 )
 
+// HTML report templates live in internal/reports and ship in the same binary as these UI assets.
+
 //go:embed all:dist
 var dist embed.FS
 
