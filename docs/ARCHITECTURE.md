@@ -866,7 +866,7 @@ flowchart TB
   Scorecard --> Release["Release publication"]
 ```
 
-Baselines never read `labels/` or post-cutoff rows. Slice-search p-values call `learning.BinomialTail`. Pull-request CI runs the offline smoke and regenerates the scorecard from recorded fixtures. Sealed rows stay outside the public repository. The release workflow attaches the scorecard and CSVs and fails if publication checks fail.
+Baselines never read `labels/` or post-cutoff rows. Slice-search p-values call `learning.BinomialTail`. Pull-request CI runs the offline smoke, regenerates the scorecard from recorded fixtures, and verifies it with `--commit` from a full clone. Sealed rows stay outside the public repository. The release workflow attaches the scorecard and CSVs and fails if publication checks fail.
 
 ## Operator UI
 

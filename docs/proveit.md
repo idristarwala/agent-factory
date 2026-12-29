@@ -46,7 +46,7 @@ Pull-request CI runs the offline path only. It uses scripted or offline provider
 CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 python3 benchmarks/proveit/reproduce.py --offline
 python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.3.0
-python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.3.0
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.3.0 --commit "$(git rev-parse HEAD)"
 ```
 
 The latest stable link is [benchmarks/PROVEIT_SCORECARD.md](../benchmarks/PROVEIT_SCORECARD.md). Versioned artifacts live under `benchmarks/proveit/scorecards/v1.3.0/`. Metric definitions are in [benchmarks/proveit/METHODOLOGY.md](../benchmarks/proveit/METHODOLOGY.md).
@@ -55,4 +55,4 @@ HTTP: `GET /api/proveit/scorecard`, `GET /api/proveit/scorecards`, `GET /api/pro
 
 ## Release rule
 
-The release checklist and `.github/workflows/release.yml` require the scorecard for the tagged version. Publication fails if the artifact is missing, incomplete, inconsistent with its CSVs, leaking secrets or sealed labels, or failing a blocking gate.
+The release checklist and `.github/workflows/release.yml` require the scorecard for the tagged version. Evaluate and release check out full git history and verify with `--commit` set to HEAD. Publication fails if the artifact is missing, incomplete, inconsistent with its CSVs, leaking secrets or sealed labels, failing a blocking gate, or recorded against a commit that is neither HEAD nor an ancestor of HEAD.
