@@ -80,6 +80,8 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 
 ## Known limits
 
+The published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards did not execute Agent Factory. Those artifacts are superseded until v1.3.3 regeneration.
+
 Synthetic evaluation shows the mechanism. It does not prove value on real operational data.
 
 Evidence `unknown` and `failed` stay distinct from `absent`. An outside action with no proof is `Unknown`. Recovery never resends blindly.
