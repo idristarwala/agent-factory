@@ -145,33 +145,41 @@ func (c *Client) startStdio() error {
 	if len(c.Command) == 0 {
 		return fmt.Errorf("stdio MCP server needs a command")
 	}
-	c.cmd = exec.Command(c.Command[0], c.Command[1:]...)
+	cmd := exec.Command(c.Command[0], c.Command[1:]...)
 	if c.Dir != "" {
-		c.cmd.Dir = c.Dir
+		cmd.Dir = c.Dir
 	}
-	stdin, err := c.cmd.StdinPipe()
+	c.mu.Lock()
+	c.cmd = cmd
+	c.mu.Unlock()
+	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
 	}
-	stdout, err := c.cmd.StdoutPipe()
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
 	}
-	stderr, err := c.cmd.StderrPipe()
+	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return err
 	}
+	ring := newRingBuffer(stderrRingSize)
+	c.mu.Lock()
 	c.stdin = stdin
 	c.stdout = bufio.NewReader(stdout)
-	c.stderr = newRingBuffer(stderrRingSize)
+	c.stderr = ring
 	if c.pending == nil {
 		c.pending = map[int64]chan rpcResult{}
 	}
-	if err := c.cmd.Start(); err != nil {
+	c.mu.Unlock()
+	if err := cmd.Start(); err != nil {
 		return err
 	}
+	c.mu.Lock()
 	c.crashed = false
-	go c.drainStderr(stderr)
+	c.mu.Unlock()
+	go c.drainStderr(stderr, ring)
 	go c.readStdout()
 	return nil
 }
@@ -555,6 +563,11 @@ func (c *Client) callStdio(ctx context.Context, req map[string]any) (any, error)
 	if err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
+		// A write can fail before the reader observes EOF. Mark the stdio
+		// process crashed so the caller restarts instead of surfacing a pipe error.
+		if !c.closed {
+			c.crashed = true
+		}
 		c.mu.Unlock()
 		return nil, err
 	}
@@ -575,6 +588,7 @@ func (c *Client) readStdout() {
 		c.mu.Lock()
 		stdout := c.stdout
 		closed := c.closed
+		stderr := c.stderr
 		c.mu.Unlock()
 		if stdout == nil || closed {
 			return
@@ -585,7 +599,7 @@ func (c *Client) readStdout() {
 			if !c.closed {
 				c.crashed = true
 			}
-			c.failPendingLocked(c.stdioReadError(err))
+			c.failPendingLocked(stdioReadError(stderr, err))
 			c.mu.Unlock()
 			return
 		}
@@ -593,7 +607,7 @@ func (c *Client) readStdout() {
 		if len(line) == 0 {
 			if err != nil {
 				c.mu.Lock()
-				c.failPendingLocked(c.stdioReadError(err))
+				c.failPendingLocked(stdioReadError(stderr, err))
 				c.mu.Unlock()
 				return
 			}
@@ -604,7 +618,7 @@ func (c *Client) readStdout() {
 			log.Printf("mcp stdio: ignore invalid json: %v", jsonErr)
 			if err != nil {
 				c.mu.Lock()
-				c.failPendingLocked(c.stdioReadError(err))
+				c.failPendingLocked(stdioReadError(stderr, err))
 				c.mu.Unlock()
 				return
 			}
@@ -663,12 +677,12 @@ func (c *Client) replyPing(id any) error {
 	return writeStdioMessage(stdin, map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
 }
 
-func (c *Client) drainStderr(r io.Reader) {
+func (c *Client) drainStderr(r io.Reader, ring *ringBuffer) {
 	buf := make([]byte, 1024)
 	for {
 		n, err := r.Read(buf)
-		if n > 0 && c.stderr != nil {
-			c.stderr.Write(buf[:n])
+		if n > 0 && ring != nil {
+			ring.Write(buf[:n])
 		}
 		if err != nil {
 			return
@@ -676,9 +690,9 @@ func (c *Client) drainStderr(r io.Reader) {
 	}
 }
 
-func (c *Client) stdioReadError(err error) error {
-	if c.stderr != nil {
-		if text := strings.TrimSpace(c.stderr.String()); text != "" {
+func stdioReadError(stderr *ringBuffer, err error) error {
+	if stderr != nil {
+		if text := strings.TrimSpace(stderr.String()); text != "" {
 			return fmt.Errorf("%v: %s", err, text)
 		}
 	}
@@ -686,10 +700,13 @@ func (c *Client) stdioReadError(err error) error {
 }
 
 func (c *Client) Stderr() string {
-	if c.stderr == nil {
+	c.mu.Lock()
+	stderr := c.stderr
+	c.mu.Unlock()
+	if stderr == nil {
 		return ""
 	}
-	return c.stderr.String()
+	return stderr.String()
 }
 
 func writeStdioMessage(w io.Writer, req map[string]any) error {
