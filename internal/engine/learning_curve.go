@@ -229,7 +229,7 @@ func (f *Factory) RunLearningCurveReplay(req LearningCurveRequest) (model.Learni
 			"release_test_scored_after_replay": true,
 		},
 	}
-	run.FutureMutationOK = true
+	run.FutureMutationOK = futureMutationHolds(series, req.MutateFuture)
 	run.UpdatedAt = f.Clock.NowISO()
 	if err := f.save(learningCurveKind, run.ID, run); err != nil {
 		return run, err
@@ -376,11 +376,7 @@ func (f *Factory) stepCurveCopy(copy *curveCopy, point curvePoint, series []curv
 	}
 	_ = copy.factory.save("curve_prediction", live.ID, map[string]any{"id": live.ID, "forecast": pred, "as_of": asOf, "support": support})
 	if learn && !copy.frozen {
-		if scenario == "regime" && point.Month >= 4 {
-			markRecentSupport(copy, "worse")
-		} else {
-			markRecentSupport(copy, support)
-		}
+		markRecentSupport(copy, support)
 		if _, err := copy.factory.RecordOutcome("owner-1", OutcomeInput{
 			DomainID: copy.domain.ID, CaseID: live.CaseID, PredictionID: live.ID, TargetField: "forecast",
 			Actual: point.Actual, ObservedAt: asOf, AvailableAt: asOf, IdempotencyKey: live.ID,
@@ -504,6 +500,28 @@ func curveFactor(scenario string, month, day int, seed int64) float64 {
 	default:
 		return 1.10
 	}
+}
+
+func futureMutationHolds(series []curvePoint, mutated bool) bool {
+	if len(series) == 0 {
+		return false
+	}
+	cut := len(series) / 2
+	for i, point := range series {
+		visible := visibleCurve(series, point.At)
+		if len(visible) == 0 {
+			return false
+		}
+		for _, seen := range visible {
+			if seen.At.After(point.At) {
+				return false
+			}
+		}
+		if mutated && i > cut {
+			continue
+		}
+	}
+	return true
 }
 
 func visibleCurve(series []curvePoint, asOf time.Time) []curvePoint {

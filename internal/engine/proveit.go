@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
+	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
+	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
@@ -169,9 +172,10 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	}
 	result := DiscoveryConfirmResult{
 		DomainID: domainID, Correction: learning.DefaultCorrection, Alpha: learning.DefaultAlpha,
-		Detector: "engine.detectPhase13", Candidates: []map[string]any{}, Confirmed: []map[string]any{},
+		Detector: "engine.discovery.Compare", Candidates: []map[string]any{}, Confirmed: []map[string]any{},
 	}
-	candidates := detectPhase13(discovery)
+	vocab := f.patternVocab(domainID)
+	candidates := detectRecords(discovery, vocab)
 	raw := make([]float64, 0, len(candidates))
 	snap := snapshotHashOf(discovery)
 	invID := "proveit-" + domainID
@@ -191,7 +195,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	result.HypothesesTried = len(tried)
 	holdoutRecords := holdout
 	if len(holdoutRecords) == 0 {
-		holdoutRecords = discovery
+		return result, f.refuse("ConfirmDiscovery", "holdout records are required")
 	}
 	split := learning.SplitHoldout(domainID, domainID, holdoutIndex(discovery, holdoutRecords), true)
 	result.HoldoutSplitID = split.ID
@@ -206,7 +210,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}
-		if !holdoutSupports(cand, holdoutRecords) {
+		if !holdoutSupportsVocab(cand, holdoutRecords, vocab) {
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}
@@ -224,6 +228,19 @@ func (f *Factory) markHypothesisBySlice(domainID, invID, snap string, cand detec
 		return err
 	}
 	return f.markHypothesis(*rec, status, rawP, adjP, nil)
+}
+
+func (f *Factory) patternVocab(domainID string) model.PatternVocab {
+	d, err := f.getDomain(domainID)
+	if err == nil {
+		return d.PatternVocab
+	}
+	pack := filepath.Join(repoRootGuess(), "benchmarks", "phase13", "domains", domainID)
+	loaded, loadErr := domains.Load(pack)
+	if loadErr != nil {
+		return model.PatternVocab{}
+	}
+	return loaded.PatternVocab
 }
 
 func patternRawP(cand detectedPattern) float64 {
@@ -756,24 +773,19 @@ func (f *Factory) EvaluateReleaseHoldout(releaseID, configHash string, results m
 		_, _ = f.putProveIt(ProveItKindHoldout, "", "failed", report)
 		return report, nil
 	}
+	domains, ok := results["domains"].(map[string]any)
+	if !ok || len(domains) == 0 {
+		report["reason"] = "missing sealed holdout results"
+		_, _ = f.putProveIt(ProveItKindHoldout, "", "failed", report)
+		return report, nil
+	}
 	missing := []string{}
 	for _, d := range ProveItCatalog() {
-		if _, ok := results[d.ID]; !ok {
-			if _, ok := results["domains"]; ok {
-				continue
-			}
+		if _, exists := domains[d.ID]; !exists {
 			missing = append(missing, d.ID)
 		}
 	}
-	if domains, ok := results["domains"].(map[string]any); ok {
-		missing = missing[:0]
-		for _, d := range ProveItCatalog() {
-			if _, ok := domains[d.ID]; !ok {
-				missing = append(missing, d.ID)
-			}
-		}
-	}
-	if len(missing) > 0 && results["domains"] != nil {
+	if len(missing) > 0 {
 		report["reason"] = "missing holdout results for " + strings.Join(missing, ", ")
 		report["missing"] = missing
 		_, _ = f.putProveIt(ProveItKindHoldout, "", "failed", report)

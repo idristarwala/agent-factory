@@ -57,6 +57,36 @@ pattern_vocab:
       rule: threshold_cross
       threshold: 6
       min_run: 3
+
+    - mechanism: phantom_inventory
+      group_by: [store_id, category, sku]
+      metric: sales_qty
+      rule: zero_run
+      min_run: 12
+    - mechanism: supplier_lead_time_creep
+      group_by: [supplier_id]
+      metric: actual_lead_hours
+      rule: mean_shift
+      threshold: 3
+      min_run: 4
+    - mechanism: ticket_burst_pos_version
+      group_by: [store_id, pos_version, service_node]
+      metric: ticket_count
+      rule: threshold_cross
+      threshold: 8
+      min_run: 3
+    - mechanism: promo_spike
+      group_by: [store_id, category]
+      metric: sales_qty
+      rule: mean_shift
+      threshold: 4
+      min_run: 6
+    - mechanism: regime_shift
+      group_by: [series_id]
+      metric: value
+      rule: mean_shift
+      threshold: 8
+      min_run: 6
 offline_rules:
   - when: default
     fields:

@@ -145,9 +145,6 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 
 		merged := mergePatterns(roundFindings, rawDiscovery)
 		metric := bestEffect(merged)
-		if strings.Contains(req.Question, "improving-metric") {
-			metric = float64(round)
-		}
 		holdoutMetric := holdoutBestEffect(merged, rawHoldout)
 		objectiveOK, flag := objectiveCheck(policy, metric, holdoutMetric, lastMetric)
 		if flag != "" {
@@ -272,7 +269,7 @@ func (f *Factory) runPartitionSearch(run model.InvestigationRun, d model.Domain,
 	if !pre.OK {
 		return nil, fmt.Errorf("preflight: %s", pre.Error)
 	}
-	found := detectPhase13(records)
+	found := detectRecords(records, d.PatternVocab)
 	if len(found) == 0 {
 		found = detectGeneric(records, req)
 	}
@@ -326,12 +323,25 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 	var confirmed []map[string]any
 	for i, cand := range candidates {
 		holdOK := holdoutSupports(cand, holdout)
+		holdSupport := 0
+		for _, rec := range holdout {
+			match := true
+			for k, v := range cand.Slice {
+				if asString(rec[k]) != asString(v) {
+					match = false
+					break
+				}
+			}
+			if match {
+				holdSupport++
+			}
+		}
 		harmBroken := 0
 		if !holdOK {
 			harmBroken = 1
 		}
-		harm := learning.EvaluateHarm(1, harmBroken, 2, adjusted[i], float64(harmBroken), 0, nil, f.harmPolicy(d, model.LessonJudgment))
-		matchOK := cand.Support >= 2 && cand.Effect != 0
+		harm := learning.EvaluateHarm(holdSupport, harmBroken, max(holdSupport+harmBroken, 1), adjusted[i], float64(harmBroken), 0, nil, f.harmPolicy(d, model.LessonJudgment))
+		matchOK := cand.Support >= 2 && cand.Effect != 0 && holdSupport >= 2
 		status := model.HypothesisInconclusive
 		verdict := "inconclusive"
 		reason := "trust checks did not confirm the pattern"
@@ -640,7 +650,7 @@ func narrowSlice(hit detectedPattern, records []map[string]any) map[string]any {
 }
 
 func mergePatterns(found []detectedPattern, all []map[string]any) []detectedPattern {
-	cross := detectPhase13(all)
+	cross := detectRecords(all, model.PatternVocab{})
 	seen := map[string]bool{}
 	var out []detectedPattern
 	for _, hit := range append(found, cross...) {
