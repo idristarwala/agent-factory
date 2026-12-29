@@ -40,14 +40,38 @@ def ets_forecast(history: Sequence[float], horizon: int, alpha: float = 0.4, bet
         return [level + (step + 1) * trend for step in range(horizon)]
 
 
+def holt_linear(history: Sequence[float], horizon: int) -> list[float]:
+    return ets_forecast(history, horizon)
+
+
+def seasonal_naive_24(history: Sequence[float], horizon: int) -> list[float]:
+    return seasonal_naive(history, horizon, season=24)
+
+
+def prophet_available() -> bool:
+    try:
+        import pandas as pd  # type: ignore  # noqa: F401
+        from prophet import Prophet  # type: ignore  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+def lightgbm_available() -> bool:
+    try:
+        import lightgbm as lgb  # type: ignore  # noqa: F401
+        import numpy as np  # type: ignore  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
 def prophet_forecast(history: Sequence[float], horizon: int, *, require_full: bool = False) -> list[float]:
     try:
         import pandas as pd  # type: ignore
         from prophet import Prophet  # type: ignore
     except Exception as exc:
-        if require_full:
-            raise MissingDependency("prophet is required for the full classical sweep") from exc
-        return ets_forecast(history, horizon)
+        raise MissingDependency("prophet is required; stdlib stand-in is holt_linear") from exc
     frame = pd.DataFrame({"ds": pd.date_range("2026-03-01", periods=len(history), freq="h"), "y": list(history)})
     model = Prophet(daily_seasonality=True, weekly_seasonality=False, yearly_seasonality=False)
     model.fit(frame)
@@ -61,9 +85,7 @@ def lightgbm_forecast(history: Sequence[float], horizon: int, *, require_full: b
         import lightgbm as lgb  # type: ignore
         import numpy as np  # type: ignore
     except Exception as exc:
-        if require_full:
-            raise MissingDependency("lightgbm is required for the full classical sweep") from exc
-        return seasonal_naive(history, horizon)
+        raise MissingDependency("lightgbm is required; stdlib stand-in is seasonal_naive_24") from exc
     if len(history) < 8:
         return seasonal_naive(history, horizon)
     lags = 4

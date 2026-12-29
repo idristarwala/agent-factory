@@ -54,9 +54,32 @@ def pattern_finding_domains() -> list[dict[str, Any]]:
     return [row for row in catalog() if row.get("pattern_finding")]
 
 
-def commitment(domain_id: str, split_version: str = "v1.3.0-wave1") -> str:
-    payload = json.dumps({"domain_id": domain_id, "split_version": split_version}, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+def commitment(domain_id: str, split_version: str = "v1.3.0-wave1", extra: dict[str, Any] | None = None) -> str:
+    payload = {"domain_id": domain_id, "split_version": split_version}
+    if extra:
+        payload.update(extra)
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def holdout_commitment(row: dict[str, Any]) -> str:
+    body = {k: v for k, v in row.items() if k != "commitment"}
+    pack = body.get("pack")
+    if not pack:
+        for item in catalog():
+            if item["id"] == body.get("domain_id") and item.get("pack"):
+                pack = item["pack"]
+                break
+    if pack:
+        pack_dir = REPO / str(pack)
+        digest = hashlib.sha256()
+        if pack_dir.exists():
+            for file in sorted(p for p in pack_dir.rglob("*") if p.is_file()):
+                digest.update(file.relative_to(pack_dir).as_posix().encode("utf-8"))
+                digest.update(file.read_bytes())
+        body["pack_sha256"] = digest.hexdigest()
+    raw = json.dumps(body, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def holdout_manifest() -> list[dict[str, Any]]:

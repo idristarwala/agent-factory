@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import tempfile
@@ -12,8 +13,54 @@ from typing import Any
 from .catalog import missing_null_controls, pattern_finding_domains
 
 MAX_FDR = 0.05
-MIN_TRIALS = 8
+MIN_TRIALS = 60
 MIN_RECALL = 0.5
+
+
+def _binom_cdf(k: int, n: int, p: float) -> float:
+    if p <= 0.0:
+        return 1.0
+    if p >= 1.0:
+        return 1.0 if k >= n else 0.0
+    total = 0.0
+    log_term = n * math.log(1.0 - p)
+    total = math.exp(log_term) if k >= 0 else 0.0
+    for i in range(1, k + 1):
+        log_term += math.log(n - i + 1) - math.log(i) + math.log(p) - math.log(1.0 - p)
+        total += math.exp(log_term)
+    return min(1.0, total)
+
+
+def clopper_pearson_interval(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
+    if n <= 0:
+        return 0.0, 1.0
+    k = max(0, min(int(k), int(n)))
+    if k == 0:
+        low = 0.0
+    else:
+        target = alpha / 2.0
+        lo, hi = 0.0, 1.0
+        for _ in range(80):
+            mid = (lo + hi) / 2.0
+            # P(X >= k) = 1 - CDF(k-1)
+            if 1.0 - _binom_cdf(k - 1, n, mid) > target:
+                hi = mid
+            else:
+                lo = mid
+        low = (lo + hi) / 2.0
+    if k == n:
+        high = 1.0
+    else:
+        target = alpha / 2.0
+        lo, hi = 0.0, 1.0
+        for _ in range(80):
+            mid = (lo + hi) / 2.0
+            if _binom_cdf(k, n, mid) > target:
+                lo = mid
+            else:
+                hi = mid
+        high = (lo + hi) / 2.0
+    return low, high
 REPO = Path(__file__).resolve().parents[2]
 PHASE13 = REPO / "benchmarks" / "phase13"
 
@@ -129,6 +176,8 @@ def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = Non
             pooled.append(fdp)
             general.append(false / max(1, confirmed))
         fdr = sum(fdps) / len(fdps)
+        false_trials = sum(1 for row in nulls if int(row.get("false_discoveries") or 0) > 0)
+        ci_low, ci_high = clopper_pearson_interval(false_trials, len(nulls))
         score.update(
             {
                 "fdr": fdr,
@@ -136,6 +185,9 @@ def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = Non
                 "candidates": cand,
                 "confirmed": conf,
                 "hypotheses_tried": hyp,
+                "ci_low": ci_low,
+                "ci_high": ci_high,
+                "false_discovery_trials": false_trials,
             }
         )
         hits = sum(int(row.get("true_hits") or 0) for row in planted)

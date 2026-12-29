@@ -38,7 +38,7 @@ Offline fixture results and live results are reported in separate sections. Hist
 
 ## Confidence intervals
 
-Paired bootstrap intervals use seed `13` and 200 draws, matching `benchmarks/proveit/lift.py`. FDR intervals use the Wave 1 gate. An interval that contains zero is inconclusive.
+Paired bootstrap intervals use seed `13` and 200 draws over at least 50 per-case errors, matching `benchmarks/proveit/lift.py`. FDR intervals are Clopper-Pearson 95% bounds over at least 60 null trials. An interval that contains zero is inconclusive.
 
 ## Errors and abstentions
 
@@ -46,7 +46,7 @@ Engine or provider errors and `cannot_answer` abstentions count as incorrect for
 
 ## Holdout rules
 
-Public manifests store split versions and commitment hashes only. Sealed rows, labels, and private seeds stay outside git. Discovery uses the public development partition. Confirmation uses the sealed holdout. The release-test partition stays sealed until a frozen candidate is evaluated. Pull-request CI cannot request a sealed split.
+Public manifests store split versions and SHA-256 commitment hashes only. Sealed rows, labels, and private seeds stay outside git. Discovery uses the public development partition. Confirmation uses the sealed holdout. The release-test partition stays sealed until a frozen candidate is evaluated. Pull-request CI cannot request a sealed split.
 
 ## Limitations
 

@@ -89,6 +89,15 @@ def refuse_pr_sealed_access(purpose: str) -> None:
         raise PermissionError("pull-request workflows cannot access sealed data")
 
 
+def commitment_errors(manifest: list[dict[str, Any]] | None = None) -> list[str]:
+    errors = []
+    for row in manifest or holdout_manifest():
+        value = str(row.get("commitment") or "")
+        if len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value):
+            errors.append(f"{row.get('domain_id')} commitment is not a SHA-256 digest")
+    return errors
+
+
 def coverage_errors() -> list[str]:
     errors = []
     missing = missing_holdouts()
@@ -99,6 +108,7 @@ def coverage_errors() -> list[str]:
     leaked = sealed_paths_in_repo()
     if leaked:
         errors.append("sealed data present in the repository: " + ", ".join(leaked))
+    errors.extend(commitment_errors())
     return errors
 
 

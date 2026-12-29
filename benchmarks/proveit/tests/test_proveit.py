@@ -91,11 +91,13 @@ class BaselineTests(unittest.TestCase):
         self.assertGreaterEqual(mape([1, 2], [1, 4]), 0)
         self.assertGreaterEqual(smape([1, 2], [1, 4]), 0)
         self.assertTrue(pinball([1, 2], [1, 4]) <= 2)
-        up = compute_lift("accuracy", True, 0.9, 0.8, [0.9, 0.9], [0.8, 0.8])
+        up = compute_lift("accuracy", True, 0.9, 0.8, [0.9] * 50, [0.8] * 50)
         self.assertGreater(up["lift"], 0)
-        down = compute_lift("mae", False, 1.0, 2.0, [1, 1], [2, 2])
+        down = compute_lift("mae", False, 1.0, 2.0, [1.0] * 50, [2.0] * 50)
         self.assertGreater(down["lift"], 0)
-        zero = compute_lift("mae", False, 0, 0)
+        with self.assertRaises(ValueError):
+            compute_lift("mae", False, 0, 0)
+        zero = compute_lift("mae", False, 0, 0, [0.0] * 50, [0.0] * 50)
         self.assertEqual(zero["relative_lift"], 0)
 
     def test_identical_checksum(self) -> None:
@@ -179,9 +181,9 @@ class HoldoutTests(unittest.TestCase):
 class FDRTests(unittest.TestCase):
     def test_boundaries(self) -> None:
         required = ["pattern-discovery"]
-        passed = evaluate_gate(_trials("pattern-discovery", 8, 0, 4, 4), required)
+        passed = evaluate_gate(_trials("pattern-discovery", 60, 0, 4, 4), required)
         self.assertTrue(passed["passed"])
-        equal = _trials("pattern-discovery", 8, 0, 4, 4)
+        equal = _trials("pattern-discovery", 60, 0, 4, 4)
         for row in equal:
             if row["kind"] == "null":
                 row["confirmed"] = 20
@@ -189,28 +191,28 @@ class FDRTests(unittest.TestCase):
         eq = evaluate_gate(equal, required)
         self.assertLessEqual(eq["domains"]["pattern-discovery"]["fdr"], 0.05)
         self.assertTrue(eq["passed"])
-        above = evaluate_gate(_trials("pattern-discovery", 8, 1, 4, 4), required)
+        above = evaluate_gate(_trials("pattern-discovery", 60, 1, 4, 4), required)
         self.assertFalse(above["passed"])
 
     def test_silent_and_noisy_and_missing(self) -> None:
         required = ["pattern-discovery"]
-        silent = evaluate_gate(_trials("pattern-discovery", 8, 0, 4, 0), required)
+        silent = evaluate_gate(_trials("pattern-discovery", 60, 0, 4, 0), required)
         self.assertFalse(silent["passed"])
-        noisy = evaluate_gate(_trials("pattern-discovery", 8, 2, 4, 4), required)
+        noisy = evaluate_gate(_trials("pattern-discovery", 60, 2, 4, 4), required)
         self.assertFalse(noisy["passed"])
         missing = evaluate_gate(_trials("pattern-discovery", 2, 0, 4, 4), required)
         self.assertFalse(missing["passed"])
 
     def test_one_failing_domain_blocks(self) -> None:
         required = ["pattern-discovery", "incident-rca"]
-        trials = _trials("pattern-discovery", 8, 0, 4, 4) + _trials("incident-rca", 8, 1, 4, 4)
+        trials = _trials("pattern-discovery", 60, 0, 4, 4) + _trials("incident-rca", 60, 1, 4, 4)
         report = evaluate_gate(trials, required)
         self.assertFalse(report["passed"])
         self.assertTrue(report["domains"]["pattern-discovery"]["passed"])
         self.assertFalse(report["domains"]["incident-rca"]["passed"])
 
     def test_errors_fail_closed(self) -> None:
-        trials = _trials("pattern-discovery", 8, 0, 4, 4)
+        trials = _trials("pattern-discovery", 60, 0, 4, 4)
         trials[0]["errors"] = 1
         self.assertFalse(evaluate_gate(trials, ["pattern-discovery"])["passed"])
 

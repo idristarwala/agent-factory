@@ -234,10 +234,13 @@ def evaluate_pack(pack: Path, binary: str | None = None) -> dict[str, Any]:
     }
     preds = detect_rows(split["development"], vocab) if split["development"] else []
     if not preds:
-        preds = list(labels.get("oracle_predictions") or [])
-        result["detector"] = "oracle_fixture"
-    else:
-        result["detector"] = "generic"
+        result["detector"] = "none"
+        result["error"] = "detector returned no predictions"
+        result["runnable"] = False
+        result["score"] = 0.0
+        result["relative"] = 0.0
+        return result
+    result["detector"] = "generic"
     holdout_preds = detect_rows(split["holdout"], vocab) if split["holdout"] else []
     confirmed = []
     holdout_keys = {(str(p.get("mechanism")), tuple(sorted((p.get("slice") or {}).items()))) for p in holdout_preds}
@@ -265,8 +268,6 @@ def evaluate_pack(pack: Path, binary: str | None = None) -> dict[str, Any]:
         if null_labels_path:
             null_labels = load_labels(null_labels_path)
             null_preds = detect_fixture(null_path / "agent", vocab) if (null_path / "agent").exists() else []
-            if not null_preds:
-                null_preds = list(null_labels.get("oracle_predictions") or [])
             null_report = grade_predictions(null_labels, null_preds, vocab_from_labels(null_labels, vocab))
     n_pred = int(null_report.get("n_confirmed_predictions") or 0)
     fd = int(null_report.get("false_discoveries") or 0)

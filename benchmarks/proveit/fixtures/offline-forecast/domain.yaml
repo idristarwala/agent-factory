@@ -1,0 +1,36 @@
+id: proveit-offline-forecast
+version: "1"
+goal: Forecast the next observed value from the last available lag
+case_definition: forecast_origin
+answer_fields:
+  - name: forecast
+    type: number
+    required: true
+    min: 0
+    scoring:
+      mode: numeric
+      metric: mae
+allowed_actions: [record_forecast]
+authorities:
+  expert: [decide, act]
+  owner: [decide, act, policy]
+risk: low
+spending_limit: 200
+h_max: 0.08
+expert_time_limit: 40
+cannot_answer_score: 0.0
+person_must_decide_score: 1.0
+sources:
+  - name: forecast
+checks:
+  - name: format
+  - name: allowed
+  - name: citations
+examples:
+  - id: offline-forecast
+words:
+  case: forecast origin
+random_review_rate: 0.2
+scoring:
+  mode: numeric
+  metric: mae

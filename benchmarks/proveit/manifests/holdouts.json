@@ -1,27 +1,312 @@
 {
   "split_version": "v1.3.0-wave1",
   "note": "Public commitments only. Sealed rows, labels, and private seeds stay outside this repository.",
-  "development_seeds": [7, 13, 21, 99],
+  "development_seeds": [
+    7,
+    13,
+    21,
+    99
+  ],
   "retired_release_seeds": [],
   "holdouts": [
-    {"domain_id": "phase-1-retail-catalog", "phase": 1, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-1"},
-    {"domain_id": "phase-2-health-wellness", "phase": 2, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-2"},
-    {"domain_id": "phase-3-supply-chain", "phase": 3, "split": "chronological", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-3"},
-    {"domain_id": "phase-4-cybersecurity", "phase": 4, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-4"},
-    {"domain_id": "phase-5-finance", "phase": 5, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-5"},
-    {"domain_id": "phase-6-taubench-retail", "phase": 6, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-6"},
-    {"domain_id": "phase-7-last-mile", "phase": 7, "split": "chronological", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-7"},
-    {"domain_id": "phase-8-freight-routing", "phase": 8, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-8"},
-    {"domain_id": "phase-9-ticketing", "phase": 9, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-9"},
-    {"domain_id": "phase-10-lia-availability", "phase": 10, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-10"},
-    {"domain_id": "phase-11-assortment", "phase": 11, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-11"},
-    {"domain_id": "phase-12-cid-feed", "phase": 12, "split": "family", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-12"},
-    {"domain_id": "pattern-discovery", "phase": 13, "split": "chronological", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "pattern-discovery", "pattern_finding": true, "null_controls": true},
-    {"domain_id": "incident-rca", "phase": 13, "split": "chronological", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "incident-rca", "pattern_finding": true, "null_controls": true},
-    {"domain_id": "inventory-anomaly", "phase": 13, "split": "chronological", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "inventory-anomaly", "pattern_finding": true, "null_controls": true},
-    {"domain_id": "forecast-regime", "phase": 13, "split": "chronological", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "forecast-regime", "pattern_finding": true, "null_controls": true},
-    {"domain_id": "energy-load", "phase": 13, "split": "chronological", "split_version": "v1.3.0-wave2", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "energy-load", "pattern_finding": true, "null_controls": true},
-    {"domain_id": "finance-anomaly", "phase": 13, "split": "chronological", "split_version": "v1.3.0-wave2", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "finance-anomaly", "pattern_finding": true, "null_controls": true},
-    {"domain_id": "healthcare-ops", "phase": 13, "split": "chronological", "split_version": "v1.3.0-wave2", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "healthcare-ops", "pattern_finding": true, "null_controls": true}
+    {
+      "domain_id": "phase-1-retail-catalog",
+      "phase": 1,
+      "split": "entity",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "6490b80f447a18860ac06cae44fb907e4b20e18ae0d73471f2bc4bf3e8d0f236"
+    },
+    {
+      "domain_id": "phase-2-health-wellness",
+      "phase": 2,
+      "split": "entity",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "6c625a12297710368b802223cd8e19b9fb752f192d1140077d84790cca73fd92"
+    },
+    {
+      "domain_id": "phase-3-supply-chain",
+      "phase": 3,
+      "split": "chronological",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "c6ad2d22529a96e8a3b3c4fd41af86c72aff5cc2def3949cd5e39d176d4277f1"
+    },
+    {
+      "domain_id": "phase-4-cybersecurity",
+      "phase": 4,
+      "split": "entity",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "bad33306d69576691429d47d08c446e87963f68ede8c2813bac68c796a297b34"
+    },
+    {
+      "domain_id": "phase-5-finance",
+      "phase": 5,
+      "split": "entity",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "2e174ea1ef63306909cba772f875bcab85428b9be49baaa81d38804303d4e7c6"
+    },
+    {
+      "domain_id": "phase-6-taubench-retail",
+      "phase": 6,
+      "split": "entity",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "4257ac43c054340772ff736499b81edde34c1c6324e7eb6aaf4f613f96036013"
+    },
+    {
+      "domain_id": "phase-7-last-mile",
+      "phase": 7,
+      "split": "chronological",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "95c698e7808e66ef324e87f90f6c0a37deacd71828962e89e227c8a950e32662"
+    },
+    {
+      "domain_id": "phase-8-freight-routing",
+      "phase": 8,
+      "split": "entity",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "9798894b6500dfe651e6abb19da57f60593ce1666f0aa3704e3b89b231a6e903"
+    },
+    {
+      "domain_id": "phase-9-ticketing",
+      "phase": 9,
+      "split": "entity",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "c5f67f2dd15eaba64f861380d13fcb4837b69509ff1b66c6280becc3f7e264fc"
+    },
+    {
+      "domain_id": "phase-10-lia-availability",
+      "phase": 10,
+      "split": "entity",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "10fd12b155226e76088c723bb3dd3506118b46c8c244f9a4151c329d86fe8c41"
+    },
+    {
+      "domain_id": "phase-11-assortment",
+      "phase": 11,
+      "split": "entity",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "ad1adeb51fe3614de27175aefb3060dd9a944950a9bf3e453392be82c59f48a7"
+    },
+    {
+      "domain_id": "phase-12-cid-feed",
+      "phase": 12,
+      "split": "family",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "1e3eceba1c73b99122eb39875ff46543ec73aeab2af22d1acc823efde0081cc5"
+    },
+    {
+      "domain_id": "pattern-discovery",
+      "phase": 13,
+      "split": "chronological",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "c4fe8ca39afa93a5accbc8af730a03f23901642147d7ab4e5732e9e77aff1ae2",
+      "pattern_finding": true,
+      "null_controls": true
+    },
+    {
+      "domain_id": "incident-rca",
+      "phase": 13,
+      "split": "chronological",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "c6f61da04c86912a9349aeecdabe65ed49c6e1e95674863ec88f9fbce7e34835",
+      "pattern_finding": true,
+      "null_controls": true
+    },
+    {
+      "domain_id": "inventory-anomaly",
+      "phase": 13,
+      "split": "chronological",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "70cbd2764f4852c155034a459755881596adc7e912c039d02d75718d67f27106",
+      "pattern_finding": true,
+      "null_controls": true
+    },
+    {
+      "domain_id": "forecast-regime",
+      "phase": 13,
+      "split": "chronological",
+      "split_version": "v1.3.0-wave1",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "2d7bd9eb305503c88b6632e34897dbaed4d38f8c75409d886f8f23480bc2fefa",
+      "pattern_finding": true,
+      "null_controls": true
+    },
+    {
+      "domain_id": "energy-load",
+      "phase": 13,
+      "split": "chronological",
+      "split_version": "v1.3.0-wave2",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "5262d26a56d55db26b74d709397417b29548f118c32380e2d27eaa6bbd4901f8",
+      "pattern_finding": true,
+      "null_controls": true
+    },
+    {
+      "domain_id": "finance-anomaly",
+      "phase": 13,
+      "split": "chronological",
+      "split_version": "v1.3.0-wave2",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "ccf5d148ec354ed79345e48a739855ed22d9ff6dab34193fe304d850a73d0b40",
+      "pattern_finding": true,
+      "null_controls": true
+    },
+    {
+      "domain_id": "healthcare-ops",
+      "phase": 13,
+      "split": "chronological",
+      "split_version": "v1.3.0-wave2",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "commitment": "02c6c18fd04925990fe9b72fafe41b65338219b85b5da46a5b2e6bc9c5e47420",
+      "pattern_finding": true,
+      "null_controls": true
+    }
   ]
 }
