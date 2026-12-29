@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
@@ -68,7 +69,7 @@ func (f *Factory) candidateLessons(cfg model.Configuration, caseID string) []mod
 			seen[lesson.ID] = true
 		}
 	}
-	return candidates
+	return f.filterLessonsAsOf(candidates)
 }
 
 func (f *Factory) applicableLessons(cfg model.Configuration, caseID string, facts []model.Evidence) []model.Lesson {
@@ -130,13 +131,15 @@ func (f *Factory) applyLessons(caseID string, cfg model.Configuration, facts []m
 			continue
 		}
 		if effect, ok := lesson.Effect["fields"]; ok && effect != nil {
-			current = mergeFieldEffect(current, effect)
+			current = mergeFixedFieldEffect(current, effect)
 			continue
 		}
-		if effect, ok := lesson.Effect["answer"]; ok && effect != nil {
+		if effect, ok := lesson.Effect["answer"]; ok && effect != nil && !learning.HasNumericAdjustment(lesson.Effect) {
 			current = effect
 		}
 	}
+	ordered := settleLessonOrder(applicable)
+	current, _ = applyNumericLessonAdjustments(current, ordered, applied)
 	if live && abstain {
 		return "cannot_answer", applied
 	}

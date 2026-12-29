@@ -162,3 +162,33 @@ class AgentFactoryClient:
 
     def resolve_deferred(self, deferred_id: str, approved: bool) -> dict[str, Any]:
         return self._request("POST", "/api/v1/deferred/" + urllib.parse.quote(deferred_id, safe="") + "/resolve", {"approved": approved})
+
+    def record_outcome(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/outcomes", body)
+
+    def record_outcome_batch(self, outcomes: list[dict[str, Any]]) -> Any:
+        return self._request("POST", "/api/v1/outcomes/batch", {"outcomes": outcomes})
+
+    def list_outcomes(self, domain_id: str) -> Any:
+        return self._request("GET", "/api/v1/outcomes?domain_id=" + urllib.parse.quote(domain_id, safe=""))
+
+    def list_predictions(self, domain_id: str) -> Any:
+        return self._request("GET", "/api/v1/predictions?domain_id=" + urllib.parse.quote(domain_id, safe=""))
+
+    def forecast_calibration(self, domain_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/calibration?domain_id=" + urllib.parse.quote(domain_id, safe=""))
+
+    def pull_outcomes(self, domain_id: str) -> Any:
+        return self._request("POST", "/api/v1/outcomes/pull", {"domain_id": domain_id})
+
+    def run_backtest(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/backtests", body)
+
+    def list_backtests(self, domain_id: str) -> Any:
+        return self._request("GET", "/api/v1/backtests?domain_id=" + urllib.parse.quote(domain_id, safe=""))
+
+    def get_backtest(self, backtest_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/backtests/" + urllib.parse.quote(backtest_id, safe=""))
+
+    def run_rolling_backtest(self, domain_id: str, horizon: str, cutoffs: list[str]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/backtests/rolling", {"domain_id": domain_id, "horizon": horizon, "cutoffs": cutoffs})

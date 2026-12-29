@@ -289,6 +289,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, err
 	}
+	f.recordLivePrediction(d, c, prop)
 	_ = f.Store.BindImagesToProposal(c.ID, prop.ID)
 	held, err := f.applyPinHold(prop, c, d)
 	if err != nil {
