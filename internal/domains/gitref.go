@@ -327,7 +327,7 @@ func (defaultFetcher) Fetch(req GitFetchRequest) (GitFetchResult, error) {
 		URL:  req.Ref.URL,
 		Tags: git.AllTags,
 	}
-	if auth, authErr := gitAuthMethod(); authErr != nil {
+	if auth, authErr := gitAuthMethod(req.Ref.Host); authErr != nil {
 		return GitFetchResult{}, authErr
 	} else if auth != nil {
 		opts.Auth = auth

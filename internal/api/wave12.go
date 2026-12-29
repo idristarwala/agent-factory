@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
 )
@@ -169,7 +170,27 @@ func (s *Server) mcpOAuthStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := s.Factory.StartMCPOAuth(in.DomainID, in.Server, in.RedirectURL)
+	if err == nil {
+		if state, _ := result["state"].(string); state != "" {
+			http.SetCookie(w, s.mcpOAuthStateCookie(r, state, 10*time.Minute))
+		}
+	}
 	writeResult(w, result, err)
+}
+
+const mcpOAuthStateCookieName = "agent_factory_mcp_oauth_state"
+
+func (s *Server) mcpOAuthStateCookie(r *http.Request, value string, ttl time.Duration) *http.Cookie {
+	secure := s.requestProto(r) == "https"
+	return &http.Cookie{
+		Name:     mcpOAuthStateCookieName,
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   secure,
+		MaxAge:   int(ttl.Seconds()),
+	}
 }
 
 func (s *Server) mcpOAuthCallback(w http.ResponseWriter, r *http.Request) {
@@ -177,7 +198,14 @@ func (s *Server) mcpOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/mcp/oauth/callback")
 		return
 	}
-	result, err := s.Factory.FinishMCPOAuth(r.URL.Query().Get("state"), r.URL.Query().Get("code"))
+	state := r.URL.Query().Get("state")
+	cookie, cookieErr := r.Cookie(mcpOAuthStateCookieName)
+	if cookieErr != nil || cookie.Value == "" || cookie.Value != state {
+		writeErr(w, errs.Refuse("MCP OAuth state is not bound to this browser"))
+		return
+	}
+	http.SetCookie(w, s.mcpOAuthStateCookie(r, "", -time.Minute))
+	result, err := s.Factory.FinishMCPOAuth(state, r.URL.Query().Get("code"))
 	writeResult(w, result, err)
 }
 

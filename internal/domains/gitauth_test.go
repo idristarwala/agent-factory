@@ -16,8 +16,8 @@ import (
 )
 
 func TestPrivateGitExtendsUsesTokenEnv(t *testing.T) {
-	t.Setenv("GIT_AUTH_TOKEN_ENV", "MY_GIT_TOKEN")
-	t.Setenv("MY_GIT_TOKEN", "secret-token")
+	t.Setenv("GIT_AUTH_TOKEN_ENV", "AGENT_FACTORY_GIT_TOKEN")
+	t.Setenv("AGENT_FACTORY_GIT_TOKEN", "secret-token")
 	if domains.GitAuthTokenForTest() != "secret-token" {
 		t.Fatalf("token=%q", domains.GitAuthTokenForTest())
 	}
@@ -67,6 +67,33 @@ func TestGitHubAppAuthFetchesInstallationToken(t *testing.T) {
 	token := domains.GitHubAppTokenForTest()
 	if token != "ghs_installation" {
 		t.Fatalf("token=%q", token)
+	}
+}
+
+func TestGitAuthTokenEnvRejectsUnprefixedNames(t *testing.T) {
+	t.Setenv("GIT_AUTH_TOKEN_ENV", "MY_GIT_TOKEN")
+	t.Setenv("MY_GIT_TOKEN", "leaked-token")
+	t.Setenv("AGENT_FACTORY_GIT_AUTH_TOKEN", "")
+	t.Setenv("GIT_AUTH_TOKEN", "")
+	if got := domains.GitAuthTokenForTest(); got != "" {
+		t.Fatalf("unprefixed env leaked token %q", got)
+	}
+}
+
+func TestGitAuthMethodScopesCredentialsByHost(t *testing.T) {
+	t.Setenv("AGENT_FACTORY_GIT_AUTH_TOKEN", "org-secret")
+	t.Setenv("GIT_AUTH_TOKEN", "")
+	t.Setenv("GIT_AUTH_TOKEN_ENV", "")
+	t.Setenv("AGENT_FACTORY_GIT_AUTH_HOSTS", "")
+	if domains.GitAuthMethodForHostForTest("github.com") == nil {
+		t.Fatal("github.com should receive the default-scoped token")
+	}
+	if domains.GitAuthMethodForHostForTest("evil.example") != nil {
+		t.Fatal("token must not be sent to hosts outside AGENT_FACTORY_GIT_AUTH_HOSTS")
+	}
+	t.Setenv("AGENT_FACTORY_GIT_AUTH_HOSTS", "git.example.test,github.com")
+	if domains.GitAuthMethodForHostForTest("git.example.test") == nil {
+		t.Fatal("allowlisted host should receive the token")
 	}
 }
 
