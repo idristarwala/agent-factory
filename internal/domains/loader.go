@@ -93,6 +93,8 @@ type Domain struct {
 	Replication               model.ReplicationPolicy    `json:"replication,omitempty" yaml:"replication"`
 	TriageCascade             *model.TriageCascade       `json:"triage_cascade,omitempty" yaml:"triage_cascade"`
 	Intake                    *model.IntakeConfig        `json:"intake,omitempty" yaml:"intake"`
+	TrustLadder               model.TrustLadderConfig    `json:"trust_ladder,omitempty" yaml:"trust_ladder"`
+	Critic                    model.CriticConfig         `json:"critic,omitempty" yaml:"critic"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -209,7 +211,10 @@ func ValidateDefinition(d *Domain) error {
 	if err := validateReplication(d); err != nil {
 		return err
 	}
-	return validateTriageAndIntake(d)
+	if err := validateTriageAndIntake(d); err != nil {
+		return err
+	}
+	return validateTrustAndCritic(d)
 }
 
 func validateReplication(d *Domain) error {
@@ -246,6 +251,33 @@ func validateTriageAndIntake(d *Domain) error {
 	}
 	if d.Intake != nil && len(d.Intake.Questions) > model.MaxIntakeQuestions {
 		return fmt.Errorf("intake.questions allows at most %d questions", model.MaxIntakeQuestions)
+	}
+	return nil
+}
+
+func validateTrustAndCritic(d *Domain) error {
+	if d == nil {
+		return nil
+	}
+	switch strings.TrimSpace(d.TrustLadder.DefaultTier) {
+	case "", model.ToolTierAllowed, model.ToolTierNotYet, model.ToolTierNever, "not-yet":
+	default:
+		return fmt.Errorf("trust_ladder.default_tier must be allowed, not_yet, or never")
+	}
+	for name, tier := range d.TrustLadder.Tools {
+		switch strings.TrimSpace(tier) {
+		case model.ToolTierAllowed, model.ToolTierNotYet, model.ToolTierNever, "not-yet":
+		default:
+			return fmt.Errorf("trust_ladder.tools.%s must be allowed, not_yet, or never", name)
+		}
+	}
+	switch strings.TrimSpace(d.TrustLadder.SecretPolicy) {
+	case "", model.SecretPolicyBlock, model.SecretPolicyFlag:
+	default:
+		return fmt.Errorf("trust_ladder.secret_policy must be block or flag")
+	}
+	if d.Critic.CostThresholdUSD < 0 {
+		return fmt.Errorf("critic.cost_threshold_usd must be zero or positive")
 	}
 	return nil
 }

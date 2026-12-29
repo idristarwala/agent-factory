@@ -46,6 +46,7 @@ func allMigrations() []migration {
 		{version: 18, up: (*Store).applySchemaV18, down: (*Store).MigrateDownV18},
 		{version: 19, up: (*Store).applySchemaV19, down: (*Store).MigrateDownV19},
 		{version: 20, up: (*Store).applySchemaV20, down: (*Store).MigrateDownV20},
+		{version: 21, up: (*Store).applySchemaV21, down: (*Store).MigrateDownV21},
 	}
 }
 
@@ -316,6 +317,14 @@ func (s *Store) applySchemaV20() error {
 
 func (s *Store) MigrateDownV20() error {
 	return s.execAll(schemaV20DownSQL())
+}
+
+func (s *Store) applySchemaV21() error {
+	return s.execAll(schemaV21SQL())
+}
+
+func (s *Store) MigrateDownV21() error {
+	return s.execAll(schemaV21DownSQL())
 }
 
 func (s *Store) ensureMigrationCatalog() error {
@@ -696,5 +705,56 @@ func schemaV20DownSQL() []string {
 		`DROP TABLE IF EXISTS intake_records`,
 		`DROP INDEX IF EXISTS idx_triage_runs_domain`,
 		`DROP TABLE IF EXISTS triage_runs`,
+	}
+}
+
+func schemaV21SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS tool_trust_records (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			agent_id TEXT NOT NULL,
+			tool_name TEXT NOT NULL,
+			tier TEXT NOT NULL,
+			body TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_tool_trust_domain
+			ON tool_trust_records (tenant_id, domain_id, tool_name)`,
+		`CREATE TABLE IF NOT EXISTS tool_tier_changes (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			agent_id TEXT NOT NULL,
+			tool_name TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_tool_tier_changes_domain
+			ON tool_tier_changes (tenant_id, domain_id, created_at)`,
+		`CREATE TABLE IF NOT EXISTS critic_reviews (
+			id TEXT PRIMARY KEY,
+			case_id TEXT NOT NULL,
+			domain_id TEXT NOT NULL,
+			action_id TEXT NOT NULL,
+			decision TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_critic_reviews_case
+			ON critic_reviews (tenant_id, case_id, created_at)`,
+	}
+}
+
+func schemaV21DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_critic_reviews_case`,
+		`DROP TABLE IF EXISTS critic_reviews`,
+		`DROP INDEX IF EXISTS idx_tool_tier_changes_domain`,
+		`DROP TABLE IF EXISTS tool_tier_changes`,
+		`DROP INDEX IF EXISTS idx_tool_trust_domain`,
+		`DROP TABLE IF EXISTS tool_trust_records`,
 	}
 }

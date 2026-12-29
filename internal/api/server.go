@@ -235,6 +235,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/intake/{id}", s.intakeByID)
 	mux.HandleFunc("POST /api/intake/{id}/confirm", s.confirmIntake)
 	mux.HandleFunc("GET /api/cases/{id}/intake", s.caseIntake)
+	mux.HandleFunc("GET /api/tool-trust", s.toolTrust)
+	mux.HandleFunc("GET /api/tool-tier-changes", s.toolTierChanges)
+	mux.HandleFunc("POST /api/tool-trust/record", s.recordToolOutcome)
+	mux.HandleFunc("GET /api/domains/{id}/tool-tiers", s.domainToolTiers)
+	mux.HandleFunc("GET /api/critic-reviews", s.criticReviews)
+	mux.HandleFunc("GET /api/critic-reviews/{id}", s.criticReviewByID)
+	mux.HandleFunc("POST /api/critic-reviews/{id}/approve", s.approveCriticReview)
+	mux.HandleFunc("POST /api/critic/review", s.reviewProposedAction)
 	mux.HandleFunc("GET /api/generality", s.generality)
 	mux.HandleFunc("POST /api/generality", s.generality)
 	mux.HandleFunc("GET /api/generality/{id}", s.generalityByID)
@@ -823,6 +831,16 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.domainWave120(w, r, path) {
+		return
+	}
+	if strings.HasSuffix(path, "/tool-tiers") {
+		if r.Method != http.MethodGet {
+			writeMethod(w, "GET /api/domains/{id}/tool-tiers")
+			return
+		}
+		id := strings.Trim(strings.TrimSuffix(path, "/tool-tiers"), "/")
+		rows, err := s.fac(r).ListToolTrust(id)
+		writeResult(w, rows, err)
 		return
 	}
 	if strings.HasSuffix(path, "/pipelines") {

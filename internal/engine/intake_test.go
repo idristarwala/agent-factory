@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -161,6 +162,41 @@ func TestIntakeDisablePerDomainAndJob(t *testing.T) {
 	}
 	if c2.IntakeID != "" {
 		t.Fatalf("job disable still opened intake %#v", c2)
+	}
+}
+
+func TestLabeledEvalSkipsClarifyFirstIntake(t *testing.T) {
+	engine.SetIntakeDefaultOffForTests(false)
+	t.Cleanup(func() { engine.SetIntakeDefaultOffForTests(true) })
+	f := openIntakeFactory(t, "eval-intake.db")
+	d := defineIntakeDomain(t, f, model.GovernanceHybrid, nil)
+	path := filepath.Join(t.TempDir(), "cases.jsonl")
+	body := `{"id":"p1","item_id":"p1","expected":"grouped"}
+`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.EvaluateLabeledCases(d.ID, "", path, "offline", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row map[string]any
+	switch cases := run.Scorecard["cases"].(type) {
+	case []map[string]any:
+		if len(cases) != 1 {
+			t.Fatalf("scorecard cases %#v", run.Scorecard["cases"])
+		}
+		row = cases[0]
+	case []any:
+		if len(cases) != 1 {
+			t.Fatalf("scorecard cases %#v", run.Scorecard["cases"])
+		}
+		row, _ = cases[0].(map[string]any)
+	default:
+		t.Fatalf("scorecard cases %#v", run.Scorecard["cases"])
+	}
+	if row["error"] != nil || row["proposed"] == nil {
+		t.Fatalf("labeled eval paused on intake: %#v", row)
 	}
 }
 

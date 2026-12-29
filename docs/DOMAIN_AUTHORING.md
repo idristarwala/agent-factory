@@ -71,6 +71,10 @@ Scoring rules, graders, done-criteria check files, thresholds, and holdout manif
 
 `governance_mode` is `autonomous`, `hybrid` (default), or `human_governed`. Autonomous domains do not offer `await_approval` to workers. Hybrid domains pause for a person until `deferred_policy.timeout_seconds`, then apply `deferred_policy.fallback` (`deny`, `escalate`, or `auto_arbitrate`). `pattern_monitor` can set `min_samples`, `expire_windows`, `pause_on_expire`, `lesson_ttl_seconds`, and `webhook`.
 
+`trust_ladder` declares tool tiers and promotion rules. Each tool is `allowed`, `not_yet`, or `never`. `never` tools are refused before dispatch in every governance mode. A `not_yet` tool is promoted to `allowed` after `promote_after_successes` clean calls and demoted on violations or secret findings. `secret_policy` is `block` or `flag`. Destructive `send`, `pay`, and `delete` actions need a person in hybrid and human-governed modes. Autonomous mode follows `destructive_policy` (`allow`, `deny`, `arbitrate`, or `approve`) and never waits for a human.
+
+`critic.enabled` turns on the fresh-context adversarial critic. `critic.cost_threshold_usd` marks a costly action. Irreversible verbs default to send, pay, delete, publish, and overwrite. The critic sees the plan, the proposed action, and evidence references, and returns objections labeled `fact` with a source or `guess`.
+
 ## Annotated `domain.yaml`
 
 This is the product-grouping starter, with notes for each field the loader and engine use.
@@ -510,6 +514,19 @@ done_criteria:
       kind: artifact
       path: report.json
       schema: json
+trust_ladder:
+  enabled: true
+  default_tier: allowed
+  promote_after_successes: 3
+  secret_policy: block
+  destructive_policy: allow
+  tools:
+    lookup: allowed
+    draft: not_yet
+    wipe: never
+critic:
+  enabled: true
+  cost_threshold_usd: 25
 memory:
   enabled: false
   governance_mode: hybrid   # autonomous | hybrid | human_governed

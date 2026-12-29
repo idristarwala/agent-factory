@@ -78,6 +78,9 @@ type Factory struct {
 	ReplicationScorer  func(ReplicationRequest) model.ReplicationRun
 	replicationMu      *sync.Mutex
 	replicationHoldout map[string]replicationEvidence
+	criticMu           *sync.Mutex
+	CriticFixture      *model.CriticFixture
+	lastCriticContext  model.CriticContext
 }
 
 type replicationEvidence struct {
@@ -224,6 +227,8 @@ type DefineInput struct {
 	Replication                  model.ReplicationPolicy
 	TriageCascade                *model.TriageCascade
 	Intake                       *model.IntakeConfig
+	TrustLadder                  model.TrustLadderConfig `json:"trust_ladder"`
+	Critic                       model.CriticConfig      `json:"critic"`
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -250,6 +255,7 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		mcpMu:        &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{},
 		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
 		replicationMu: &sync.Mutex{}, replicationHoldout: map[string]replicationEvidence{},
+		criticMu: &sync.Mutex{},
 	}
 	f.loadGovernance()
 	f.initStreams()
@@ -905,6 +911,8 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		Replication:         in.Replication,
 		TriageCascade:       in.TriageCascade,
 		Intake:              in.Intake,
+		TrustLadder:         normalizeTrustLadder(in.TrustLadder),
+		Critic:              normalizeCritic(in.Critic),
 	}
 	if in.TriageCascade != nil {
 		normalized, cascadeErr := normalizeTriageCascade(in.TriageCascade)
@@ -1474,6 +1482,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		GovernanceMode: loaded.GovernanceMode, DeferredPolicy: loaded.DeferredPolicy, PatternMonitor: loaded.PatternMonitor,
 		PatternVocab: loaded.PatternVocab, DoneCriteria: loaded.DoneCriteria, Replication: loaded.Replication,
 		TriageCascade: loaded.TriageCascade, Intake: loaded.Intake,
+		TrustLadder: loaded.TrustLadder, Critic: loaded.Critic,
 	})
 	if err != nil {
 		return d, cfg, err

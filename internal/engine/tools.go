@@ -392,6 +392,9 @@ func (f *Factory) CaseView(caseID string) (map[string]any, error) {
 		if intake, intakeErr := f.Store.GetIntakeForSubject("case", caseID); intakeErr == nil && intake != nil {
 			raw["intake"] = intake
 		}
+		if reviews, revErr := f.Store.ListCriticReviews(caseID); revErr == nil {
+			raw["critic_reviews"] = reviews
+		}
 	}
 	return raw, nil
 }
@@ -802,9 +805,27 @@ func (f *Factory) chargeTurnUsage(d model.Domain, usage model.TokenUsage) {
 	}, false)
 }
 
-func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Domain, tools []registeredTool, call providers.ToolCall, turn int, lessons []model.Lesson, rt *capabilityRuntime) model.ToolTrace {
+func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Domain, tools []registeredTool, call providers.ToolCall, turn int, lessons []model.Lesson, rt *capabilityRuntime) (trace model.ToolTrace) {
 	started := time.Now()
-	trace := model.ToolTrace{Turn: turn, ToolName: call.Function.Name, ToolCallID: call.ID}
+	trace = model.ToolTrace{Turn: turn, ToolName: call.Function.Name, ToolCallID: call.ID}
+	defer func() {
+		if _, paused := parseDeferredResult(trace.Result); paused {
+			return
+		}
+		if findings, redacted, scanErr := f.scanToolSecrets(d, call.Function.Name, trace.Result); len(findings) > 0 {
+			trace.Result = redacted
+			_, _ = f.applyToolOutcome(d, defaultTrustAgent, call.Function.Name, "secret")
+			if scanErr != nil {
+				trace.IsError = true
+				trace.Result = scanErr.Error()
+			}
+		} else if trace.IsError {
+			_, _ = f.applyToolOutcome(d, defaultTrustAgent, call.Function.Name, "failure")
+		} else if call.Function.Name != "" {
+			_, _ = f.applyToolOutcome(d, defaultTrustAgent, call.Function.Name, "success")
+		}
+		trace.DurationMS = time.Since(started).Milliseconds()
+	}()
 	if blocked, reason := f.blockToolAsOf(ctx, call.Function.Name); blocked {
 		trace.IsError = true
 		trace.Result = reason
@@ -838,6 +859,28 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 		trace.DurationMS = time.Since(started).Milliseconds()
 		f.event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": call.Function.Name, "reason": err.Error()})
 		return trace
+	}
+	if err := f.enforceNeverAndNotYet(d, defaultTrustAgent, call.Function.Name); err != nil {
+		trace.IsError = true
+		trace.Result = err.Error()
+		trace.DurationMS = time.Since(started).Milliseconds()
+		return trace
+	}
+	if findings, redacted, scanErr := f.scanToolSecrets(d, call.Function.Name, args); scanErr != nil {
+		if mapped, ok := redacted.(map[string]any); ok {
+			trace.Arguments = mapped
+		}
+		trace.IsError = true
+		trace.Result = scanErr.Error()
+		trace.DurationMS = time.Since(started).Milliseconds()
+		_, _ = f.applyToolOutcome(d, defaultTrustAgent, call.Function.Name, "secret")
+		_ = findings
+		return trace
+	} else if len(findings) > 0 {
+		if mapped, ok := redacted.(map[string]any); ok {
+			trace.Arguments = mapped
+		}
+		_, _ = f.applyToolOutcome(d, defaultTrustAgent, call.Function.Name, "secret")
 	}
 	if call.Function.Name == toolCodeMode {
 		result, err := f.runCodeMode(ctx, c, d, tools, strings.TrimSpace(fmt.Sprint(args["script"])), turn, lessons, rt)
@@ -915,6 +958,26 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 		trace.Result = err.Error()
 		trace.DurationMS = time.Since(started).Milliseconds()
 		f.event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "reason": err.Error()})
+		return trace
+	}
+	if deferred, gateErr := f.destructiveToolGate(c, d, call.Function.Name, args); gateErr != nil {
+		trace.IsError = true
+		trace.Result = gateErr.Error()
+		trace.DurationMS = time.Since(started).Milliseconds()
+		return trace
+	} else if deferred != nil {
+		trace.Result = deferred
+		trace.DurationMS = time.Since(started).Milliseconds()
+		return trace
+	}
+	if deferred, gateErr := f.gateCriticForTool(c, d, call.Function.Name, args); gateErr != nil {
+		trace.IsError = true
+		trace.Result = gateErr.Error()
+		trace.DurationMS = time.Since(started).Milliseconds()
+		return trace
+	} else if deferred != nil {
+		trace.Result = deferred
+		trace.DurationMS = time.Since(started).Milliseconds()
 		return trace
 	}
 	if tool.Client == nil {

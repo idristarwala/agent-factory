@@ -302,6 +302,8 @@ type Domain struct {
 	Replication                  ReplicationPolicy    `json:"replication,omitempty"`
 	TriageCascade                *TriageCascade       `json:"triage_cascade,omitempty"`
 	Intake                       *IntakeConfig        `json:"intake,omitempty"`
+	TrustLadder                  TrustLadderConfig    `json:"trust_ladder,omitempty"`
+	Critic                       CriticConfig         `json:"critic,omitempty"`
 }
 
 // PatternVocab is the domain-declared slice, mechanism, time, and mapping contract.

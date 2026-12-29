@@ -11,7 +11,12 @@
 
 - Added a domain-declared triage cascade that filters items with deterministic rules, SQL, or Starlark, then a cheap model, then a strong model. Each run stores a seeded audit sample of discarded items, per-stage counts and cost, and a comparison with sending every item to the strong model. Stage costs go through `BudgetGuard`, and a budget cap stops the run cleanly. See #519.
 - Added clarify-first intake. Hybrid and human-governed jobs restate the goal, ask up to five questions, and wait for confirmation before work starts. Autonomous jobs skip intake or use a Steward stand-in and never pause for a human. Disable with `intake.enabled: false` or job `intake: false`. See #520.
-- Schema v19 stores tenant-scoped `triage_runs` and `intake_records`.
+- Schema v20 stores tenant-scoped `triage_runs` and `intake_records`.
+
+### Engine
+
+- Added a trust ladder for built-in, MCP, and HTTP tools (`allowed`, `not_yet`, `never`), secret scanning of tool inputs and outputs, and approval for destructive send, pay, and delete actions outside autonomous mode. Schema v21 stores `tool_trust_records` and `tool_tier_changes`. See #523.
+- Added a fresh-context adversarial critic before costly or irreversible actions. Objections are labeled fact-with-source or guess, the most damaging fact is verified, and results are stored in `critic_reviews`. See #521.
 
 ### Security
 

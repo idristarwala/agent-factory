@@ -27,6 +27,22 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 **Why:** reviewers and later checks need the original per-field justification. A lesson that changes sale price should not erase the citation trail for SKU or category.
 
+## Trust-ladder tool permissions
+
+**Chosen:** each built-in, MCP, and HTTP tool sits on `allowed`, `not_yet`, or `never`. Domain packs declare the initial tier and promotion rules. The engine refuses `never` tools before dispatch in every governance mode, scans tool inputs and outputs for secrets, and promotes or demotes from the recorded track record. Destructive send, pay, and delete actions need a person in hybrid and human-governed modes. Autonomous mode follows the declared policy and never waits for a human.
+
+**Rejected:** treating every advertised tool as equally trusted, or pausing autonomous runs until a person appears.
+
+**Why:** a tool that leaked a secret or violated policy should lose trust, and a never-tier tool must stay unreachable even when the worker asks for it.
+
+## Fresh-context adversarial critic
+
+**Chosen:** before a costly or irreversible action, a critic with a fresh context receives only the plan, the proposed action, and evidence references. Objections are labeled fact-with-source or guess. Unsourced facts become guesses. The engine verifies the most damaging fact against its cited source. A failed verification or a standing verified objection blocks the action or routes it for approval according to governance mode.
+
+**Rejected:** asking the same planner conversation to critique itself, or treating an unsourced claim as a verified fact.
+
+**Why:** shared context copies the planner's conclusion. A sourced check can stop a costly or irreversible mistake without deadlocking autonomous mode.
+
 ## 0. When is a run done?
 
 **Chosen:** a task or job may declare a short done-criteria contract of machine-checkable success checks. The engine evaluates those checks outside the agent loop when completion is claimed. A run is complete only when every declared check passes.
