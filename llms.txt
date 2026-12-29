@@ -3,6 +3,7 @@
 > Learns from plain-language corrections while people keep control of real changes.
 
 - [AGENTS.md](AGENTS.md): canonical agent instructions
+- [CONTRIBUTING.md](CONTRIBUTING.md): build, test, and branch/PR workflow; merged heads are deleted after stacked PRs are retargeted
 - [README.md](README.md): install, quickstart, CLI, HTTP API
 - [DESIGN.md](DESIGN.md): 16 builder decisions
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): Mermaid system, request-flow, learning, ER, and state-machine diagrams

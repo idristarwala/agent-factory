@@ -1,0 +1,238 @@
+name: Branch cleanup
+
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Log deletions without deleting branches
+        required: false
+        type: boolean
+        default: true
+  schedule:
+    - cron: "0 7 * * 1"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  delete-merged-head:
+    name: delete-merged-head
+    if: github.event_name == 'pull_request' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const pr = context.payload.pull_request;
+            const head = pr.head.ref;
+            const newBase = pr.base.ref;
+            const defaultBranch = context.payload.repository.default_branch;
+
+            const log = (action, branch, reason) => {
+              core.info(`${action} ${branch}: ${reason}`);
+            };
+
+            async function listOpenPulls() {
+              return github.paginate(github.rest.pulls.list, {
+                owner,
+                repo,
+                state: "open",
+                per_page: 100,
+              });
+            }
+
+            async function isProtected(branch) {
+              try {
+                const { data } = await github.rest.repos.getBranch({ owner, repo, branch });
+                return Boolean(data.protected);
+              } catch (error) {
+                if (error.status === 404) {
+                  return false;
+                }
+                throw error;
+              }
+            }
+
+            if (pr.head.repo.full_name !== `${owner}/${repo}`) {
+              log("skip", head, "pull request head is from a fork");
+              return;
+            }
+
+            const openPulls = await listOpenPulls();
+            const dependents = openPulls.filter((item) => item.base.ref === head && item.head.repo && item.head.repo.full_name === `${owner}/${repo}`);
+            for (const dependent of dependents) {
+              core.info(`retarget #${dependent.number} from ${head} to ${newBase}`);
+              await github.rest.pulls.update({
+                owner,
+                repo,
+                pull_number: dependent.number,
+                base: newBase,
+              });
+            }
+
+            const remaining = (await listOpenPulls()).filter((item) => item.base.ref === head);
+            if (remaining.length > 0) {
+              const ids = remaining.map((item) => `#${item.number}`).join(", ");
+              core.setFailed(`refusing to delete ${head}: open pull requests still use it as base (${ids})`);
+              return;
+            }
+
+            if (head === "main" || head === defaultBranch) {
+              log("skip", head, "default branch is never deleted");
+              return;
+            }
+            if (head.startsWith("refs/tags/") || head.includes(":")) {
+              log("skip", head, "tags and non-branch refs are never deleted");
+              return;
+            }
+            if (await isProtected(head)) {
+              log("skip", head, "protected branch");
+              return;
+            }
+
+            const stillOpenHead = (await listOpenPulls()).some((item) => item.head.ref === head && item.head.repo && item.head.repo.full_name === `${owner}/${repo}`);
+            if (stillOpenHead) {
+              log("skip", head, "another open pull request still uses this head branch");
+              return;
+            }
+
+            try {
+              await github.rest.git.deleteRef({ owner, repo, ref: `heads/${head}` });
+              log("delete", head, `merged pull request #${pr.number}`);
+            } catch (error) {
+              if (error.status === 404 || error.status === 422) {
+                log("skip", head, `head ref already gone (${error.status})`);
+                return;
+              }
+              throw error;
+            }
+
+  sweep-stale-branches:
+    name: sweep-stale-branches
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const dryRun = String(process.env.DRY_RUN).toLowerCase() === "true";
+            const now = Date.now();
+            const sixHoursMs = 6 * 60 * 60 * 1000;
+            const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
+            const defaultBranch = context.payload.repository.default_branch;
+
+            core.info(`dry_run=${dryRun} event=${context.eventName}`);
+
+            const log = (action, branch, reason) => {
+              core.info(`${action} ${branch}: ${reason}`);
+            };
+
+            const branches = await github.paginate(github.rest.repos.listBranches, {
+              owner,
+              repo,
+              per_page: 100,
+            });
+            const pulls = await github.paginate(github.rest.pulls.list, {
+              owner,
+              repo,
+              state: "all",
+              per_page: 100,
+            });
+
+            const openHeads = new Set();
+            const openBases = new Set();
+            const pullsByHead = new Map();
+            for (const pull of pulls) {
+              const sameRepo = pull.head.repo && pull.head.repo.full_name === `${owner}/${repo}`;
+              if (!sameRepo) {
+                continue;
+              }
+              const head = pull.head.ref;
+              if (!pullsByHead.has(head)) {
+                pullsByHead.set(head, []);
+              }
+              pullsByHead.get(head).push(pull);
+              if (pull.state === "open") {
+                openHeads.add(head);
+                openBases.add(pull.base.ref);
+              }
+            }
+
+            for (const branch of branches) {
+              const name = branch.name;
+              if (name === "main" || name === defaultBranch) {
+                log("skip", name, "default branch");
+                continue;
+              }
+              if (branch.protected) {
+                log("skip", name, "protected branch");
+                continue;
+              }
+              if (name.startsWith("release/")) {
+                log("skip", name, "release branch");
+                continue;
+              }
+              if (openHeads.has(name)) {
+                log("skip", name, "open pull request head");
+                continue;
+              }
+              if (openBases.has(name)) {
+                log("skip", name, "open pull request base");
+                continue;
+              }
+
+              const { data: commit } = await github.rest.repos.getCommit({
+                owner,
+                repo,
+                ref: branch.commit.sha,
+              });
+              const committedAt = new Date(commit.commit.committer.date).getTime();
+              const ageMs = now - committedAt;
+              if (ageMs < sixHoursMs) {
+                log("skip", name, "last commit is newer than 6 hours");
+                continue;
+              }
+
+              const related = pullsByHead.get(name) || [];
+              const closedOrMerged = related.filter((pull) => pull.state === "closed");
+              let reason = "";
+              if (related.length > 0 && closedOrMerged.length === related.length) {
+                const merged = closedOrMerged.some((pull) => pull.merged_at);
+                reason = merged
+                  ? "pull request merged or closed and no open pull request remains"
+                  : "pull request closed and no open pull request remains";
+              } else if (related.length === 0 && ageMs >= fourteenDaysMs) {
+                reason = "no pull request and last commit is older than 14 days";
+              } else if (related.length === 0) {
+                log("skip", name, "no pull request and last commit is newer than 14 days");
+                continue;
+              } else {
+                log("skip", name, "branch still has an associated open pull request");
+                continue;
+              }
+
+              if (dryRun) {
+                log("dry-run-delete", name, reason);
+                continue;
+              }
+
+              try {
+                await github.rest.git.deleteRef({ owner, repo, ref: `heads/${name}` });
+                log("delete", name, reason);
+              } catch (error) {
+                if (error.status === 404 || error.status === 422) {
+                  log("skip", name, `head ref already gone (${error.status})`);
+                  continue;
+                }
+                throw error;
+              }
+            }
