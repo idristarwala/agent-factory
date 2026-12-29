@@ -112,6 +112,8 @@ jobs:
         run: |
           python3 scripts/generate_openapi.py
           git diff --exit-code internal/openapi/openapi.json
+          python3 -c 'import json,sys; v=json.load(open("internal/openapi/openapi.json"))["info"]["version"];
+sys.exit(0 if v=="1.3.3" else f"OpenAPI info.version {v} != 1.3.3")'
 
   sdks:
     name: sdks

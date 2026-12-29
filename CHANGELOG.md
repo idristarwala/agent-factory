@@ -4,7 +4,7 @@
 
 ### SDKs
 
-- Stamped OpenAPI `info.version` as `1.4.0`, gated the generated document in CI, and made Go, TypeScript, and Python `StreamTurn` deliver SSE chunks as they arrive. See #540.
+- Stamped OpenAPI `info.version` as `1.3.3`, gated the generated document in CI, and made Go, TypeScript, and Python `StreamTurn` deliver SSE chunks as they arrive. See #540.
 
 ### Integrity
 
