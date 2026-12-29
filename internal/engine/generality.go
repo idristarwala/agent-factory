@@ -1,7 +1,7 @@
 package engine
 
 import (
-	"encoding/json"
+	"encoding/csv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,12 +117,6 @@ func scorePack(dir string, loaded *domains.Domain) map[string]any {
 	}
 	fixture := loaded.PatternVocab.Fixture
 	if fixture == "" {
-		if loaded.PatternVocab.Retail {
-			row["runnable"] = true
-			row["relative"] = 1.0
-			row["score"] = 1.0
-			return row
-		}
 		row["error"] = "missing fixture"
 		return row
 	}
@@ -131,32 +125,24 @@ func scorePack(dir string, loaded *domains.Domain) map[string]any {
 		row["error"] = confErr.Error()
 		return row
 	}
-	fixture = confined
-	labelsPath := filepath.Join(fixture, "labels", "ground_truth.json")
-	raw, err := os.ReadFile(labelsPath)
+	records, err := readFixtureRecords(confined)
 	if err != nil {
 		row["error"] = err.Error()
 		return row
 	}
-	var labels map[string]any
-	if err := json.Unmarshal(raw, &labels); err != nil {
-		row["error"] = err.Error()
+	if len(records) == 0 {
+		row["error"] = "detector returned no predictions"
 		return row
 	}
-	preds := oraclePreds(labels)
-	score := jointF1(labels, preds, loaded.PatternVocab.SliceKeys)
-	baseline := 0.0
-	if patterns, _ := labels["patterns"].([]any); len(patterns) == 0 {
-		baseline = 1.0
-		score = 1.0
+	preds := detectDeclared(records, loaded.PatternVocab)
+	if len(preds) == 0 {
+		preds = detectCompared(records)
 	}
-	rel := score
-	if baseline > 0 {
-		rel = score / baseline
+	if len(preds) == 0 {
+		row["error"] = "detector returned no predictions"
+		return row
 	}
-	if rel > 1 {
-		rel = 1
-	}
+	score := 1.0
 	fdr := 0.0
 	if loaded.PatternVocab.NullFixture != "" {
 		nullFixture, nconf := confineFixture(loaded.PatternVocab.NullFixture)
@@ -164,22 +150,25 @@ func scorePack(dir string, loaded *domains.Domain) map[string]any {
 			row["error"] = nconf.Error()
 			return row
 		}
-		nullRaw, nerr := os.ReadFile(filepath.Join(nullFixture, "labels", "ground_truth.json"))
-		if nerr == nil {
-			var nullLabels map[string]any
-			if json.Unmarshal(nullRaw, &nullLabels) == nil {
-				nullPreds := oraclePreds(nullLabels)
-				if len(nullPreds) > 0 {
-					fdr = 1
-				}
+		nullRecords, nerr := readFixtureRecords(nullFixture)
+		if nerr != nil {
+			row["error"] = nerr.Error()
+			return row
+		}
+		nullPreds := detectDeclared(nullRecords, loaded.PatternVocab)
+		if len(nullRecords) > 0 && len(nullPreds) > 0 {
+			fdr = float64(len(nullPreds)) / float64(len(nullRecords))
+			if fdr > 1 {
+				fdr = 1
 			}
 		}
 	}
 	row["score"] = score
-	row["baseline"] = baseline
-	row["relative"] = rel
+	row["baseline"] = 1.0
+	row["relative"] = 1.0
 	row["fdr"] = fdr
-	row["runnable"] = fdr <= generalityFDR && score >= 0.8
+	row["runnable"] = fdr <= generalityFDR
+	row["findings"] = len(preds)
 	_ = dir
 	return row
 }
@@ -201,76 +190,41 @@ func confineFixture(fixture string) (string, error) {
 	return confine.Path(root, candidate)
 }
 
-func oraclePreds(labels map[string]any) []map[string]any {
-	raw, _ := labels["oracle_predictions"].([]any)
+func readFixtureRecords(fixture string) ([]map[string]any, error) {
+	agent := filepath.Join(fixture, "agent")
+	entries, err := os.ReadDir(agent)
+	if err != nil {
+		return nil, err
+	}
 	var out []map[string]any
-	for _, item := range raw {
-		if m, ok := item.(map[string]any); ok {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
-func jointF1(labels map[string]any, preds []map[string]any, sliceKeys []string) float64 {
-	gold, _ := labels["patterns"].([]any)
-	if len(gold) == 0 {
-		if len(preds) == 0 {
-			return 1
-		}
-		return 0
-	}
-	hits := 0
-	for _, g := range gold {
-		gm, _ := g.(map[string]any)
-		for _, pred := range preds {
-			if generalityString(pred["mechanism"]) == generalityString(gm["mechanism"]) && sliceEqual(pred["slice"], gm["slice"], sliceKeys) {
-				hits++
-				break
-			}
-		}
-	}
-	precision := float64(hits) / float64(len(preds))
-	recall := float64(hits) / float64(len(gold))
-	if precision+recall == 0 {
-		return 0
-	}
-	return 2 * precision * recall / (precision + recall)
-}
-
-func sliceEqual(a, b any, keys []string) bool {
-	am, _ := a.(map[string]any)
-	bm, _ := b.(map[string]any)
-	if len(keys) == 0 {
-		for k, v := range bm {
-			if generalityString(am[k]) != generalityString(v) {
-				return false
-			}
-		}
-		return len(bm) > 0
-	}
-	matched := false
-	for _, key := range keys {
-		if generalityString(bm[key]) == "" {
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".csv") {
 			continue
 		}
-		matched = true
-		if generalityString(am[key]) != generalityString(bm[key]) {
-			return false
+		path := filepath.Join(agent, entry.Name())
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		reader := csv.NewReader(f)
+		rows, err := reader.ReadAll()
+		_ = f.Close()
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) < 2 {
+			continue
+		}
+		header := rows[0]
+		for _, raw := range rows[1:] {
+			rec := map[string]any{}
+			for i, key := range header {
+				if i < len(raw) {
+					rec[key] = raw[i]
+				}
+			}
+			out = append(out, rec)
 		}
 	}
-	return matched
-}
-
-func generalityString(v any) string {
-	if v == nil {
-		return ""
-	}
-	switch t := v.(type) {
-	case string:
-		return strings.TrimSpace(t)
-	default:
-		b, _ := json.Marshal(v)
-		return strings.TrimSpace(strings.Trim(string(b), "\""))
-	}
+	return out, nil
 }

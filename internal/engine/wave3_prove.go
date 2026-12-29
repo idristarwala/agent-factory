@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,15 +30,25 @@ func repoRootGuess() string {
 	if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_REPO_ROOT")); v != "" {
 		return v
 	}
-	wd, err := os.Getwd()
-	if err != nil {
-		return "."
+	starts := []string{}
+	if wd, err := os.Getwd(); err == nil {
+		starts = append(starts, wd)
 	}
-	for i := 0; i < 6; i++ {
-		if _, err := os.Stat(filepath.Join(wd, "benchmarks/phase13/costs")); err == nil {
-			return wd
+	if exe, err := os.Executable(); err == nil {
+		starts = append(starts, filepath.Dir(exe))
+	}
+	for _, start := range starts {
+		wd := start
+		for i := 0; i < 8; i++ {
+			if _, err := os.Stat(filepath.Join(wd, "benchmarks/phase13/costs")); err == nil {
+				return wd
+			}
+			parent := filepath.Dir(wd)
+			if parent == wd {
+				break
+			}
+			wd = parent
 		}
-		wd = filepath.Dir(wd)
 	}
 	return "."
 }
@@ -301,8 +312,19 @@ func (f *Factory) EvaluateChallengePack(id string) (model.ChallengePackRecord, e
 		return *rec, f.refuse("Challenge", err.Error())
 	}
 	_ = publicbench.IsolatedEnv(os.Environ())
+	d, _, loadErr := f.LoadDomain(rec.Path, nil)
+	if loadErr != nil {
+		return *rec, f.refuse("Challenge", loadErr.Error())
+	}
+	casesPath := filepath.Join(rec.Path, "eval-cases.jsonl")
+	run, evalErr := f.EvaluateLabeledCases(d.ID, "local", casesPath, "offline", nil)
+	if evalErr != nil {
+		return *rec, f.refuse("Challenge", evalErr.Error())
+	}
+	exact := run.Scorecard["exact_match_rate"]
+	total := run.Scorecard["total_cases"]
 	rec.Status = "evaluated"
-	rec.EvalSummary = "isolated evaluation: restricted environment, secrets stripped, declarative pack accepted"
+	rec.EvalSummary = fmt.Sprintf("evaluated pack %s: exact_match_rate=%v cases=%v score=%v", d.ID, exact, total, exact)
 	rec.UpdatedAt = f.Clock.NowISO()
 	if err := f.Store.PutChallengePack(*rec); err != nil {
 		return *rec, err
