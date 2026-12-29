@@ -50,6 +50,14 @@ def _binary() -> str:
         candidates.extend([env, env + ".exe"])
     repo = Path(__file__).resolve().parents[2]
     candidates.extend([str(repo / "agent-factory"), str(repo / "agent-factory.exe")])
+    try:
+        import shutil
+
+        which = shutil.which("agent-factory") or shutil.which("agent-factory.exe")
+        if which:
+            candidates.append(which)
+    except Exception:
+        pass
     for candidate in candidates:
         if candidate and Path(candidate).exists():
             return candidate

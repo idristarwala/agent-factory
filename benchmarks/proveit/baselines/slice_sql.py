@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -13,11 +14,16 @@ REPO = Path(__file__).resolve().parents[3]
 
 def _binary() -> str | None:
     env = os.environ.get("AGENT_FACTORY_BIN")
-    if env and Path(env).exists():
-        return env
-    candidate = REPO / "agent-factory"
-    if candidate.exists():
-        return str(candidate)
+    candidates = []
+    if env:
+        candidates.extend([env, env + ".exe"])
+    candidates.extend([str(REPO / "agent-factory"), str(REPO / "agent-factory.exe")])
+    which = shutil.which("agent-factory") or shutil.which("agent-factory.exe")
+    if which:
+        candidates.append(which)
+    for candidate in candidates:
+        if candidate and Path(candidate).exists():
+            return candidate
     return None
 
 
