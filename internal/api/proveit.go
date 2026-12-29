@@ -110,6 +110,10 @@ func (s *Server) proveitFDRGate(w http.ResponseWriter, r *http.Request) {
 		row, err := s.Factory.LatestFDRGate()
 		writeResult(w, row, err)
 	case http.MethodPost:
+		if err := s.requireOwnerOrPolicy(r, "FDR gate writes require owner or policy authority"); err != nil {
+			writeErr(w, err)
+			return
+		}
 		var in struct {
 			Trials []engine.FDRTrial `json:"trials"`
 		}
@@ -131,6 +135,10 @@ func (s *Server) proveitFDRGate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) proveitReleaseGate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeMethod(w, "POST /api/proveit/release-gate")
+		return
+	}
+	if err := s.requireOwnerOrPolicy(r, "release gate writes require owner or policy authority"); err != nil {
+		writeErr(w, err)
 		return
 	}
 	var in struct {

@@ -13,6 +13,10 @@ func (s *Server) investigations(w http.ResponseWriter, r *http.Request) {
 		rows, err := s.Factory.ListInvestigations(r.URL.Query().Get("domain_id"))
 		writeResult(w, rows, err)
 	case http.MethodPost:
+		if err := s.requireOwnerOrPolicy(r, "investigations require owner or policy authority"); err != nil {
+			writeErr(w, err)
+			return
+		}
 		var in engine.InvestigationRequest
 		if err := readJSON(r, &in); err != nil {
 			writeErr(w, err)

@@ -17,6 +17,10 @@ func (s *Server) generality(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET or POST /api/generality")
 		return
 	}
+	if err := s.requireOwnerOrPolicy(r, "generality writes require owner or policy authority"); err != nil {
+		writeErr(w, err)
+		return
+	}
 	var in engine.GeneralityRequest
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := readJSON(r, &in); err != nil {
@@ -42,6 +46,10 @@ func (s *Server) learningCurves(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodPost {
 		writeMethod(w, "GET or POST /api/learning-curves")
+		return
+	}
+	if err := s.requireOwnerOrPolicy(r, "learning-curve writes require owner or policy authority"); err != nil {
+		writeErr(w, err)
 		return
 	}
 	var in engine.LearningCurveRequest

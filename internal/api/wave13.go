@@ -324,7 +324,7 @@ func (s *Server) requireScope(r *http.Request, scope string) error {
 		return nil
 	}
 	if !s.Factory.TokenAllows(p.Token, scope) {
-		return errs.Refuse("token scope does not allow " + scope)
+		return errs.NewForbidden("token scope does not allow " + scope)
 	}
 	return nil
 }

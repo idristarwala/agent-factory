@@ -226,7 +226,7 @@ func (s *Server) Handler() http.Handler {
 	if s.UI != nil {
 		mux.Handle("/", spa(s.UI))
 	}
-	return obs.Middleware(limit(rewriteV1(s.rateLimit(s.protect(mux)))))
+	return obs.Middleware(limit(rewriteV1(s.rateLimit(s.protect(s.limitLLMByActor(mux))))))
 }
 
 func rewriteV1(next http.Handler) http.Handler {
@@ -333,6 +333,12 @@ func (s *Server) protect(next http.Handler) http.Handler {
 		req := r.WithContext(ctx)
 		if scope := requiredScope(req); scope != "" {
 			if err := s.requireScope(req, scope); err != nil {
+				writeErr(w, err)
+				return
+			}
+		}
+		if privilegedMutation(req) {
+			if err := s.requireOwnerOrPolicy(req, "privileged mutation requires owner or policy authority"); err != nil {
 				writeErr(w, err)
 				return
 			}

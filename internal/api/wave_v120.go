@@ -121,6 +121,10 @@ func (s *Server) rollingBacktest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) reassessLessons(w http.ResponseWriter, r *http.Request) {
+	if err := s.requireOwnerOrPolicy(r, "lesson reassessment requires owner or policy authority"); err != nil {
+		writeErr(w, err)
+		return
+	}
 	var in struct {
 		DomainID string `json:"domain_id"`
 	}
