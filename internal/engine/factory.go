@@ -266,11 +266,90 @@ func (f *Factory) WithTenant(ctx context.Context) *Factory {
 	if f == nil {
 		return nil
 	}
+	// Request clones must share process maps. A nil map assigned on a clone
+	// would otherwise disappear before the next request, including MCP OAuth state.
+	f.shareRuntimeMaps()
 	clone := *f
 	if f.Store != nil {
 		clone.Store = f.Store.For(ctx)
 	}
 	return &clone
+}
+
+func (f *Factory) shareRuntimeMaps() {
+	if f.mu != nil {
+		f.mu.Lock()
+		if f.Domains == nil {
+			f.Domains = map[string]LoadedDomain{}
+		}
+		if f.People == nil {
+			f.People = map[string]model.Person{}
+		}
+		if f.runtimeReady == nil {
+			f.runtimeReady = map[string]bool{}
+		}
+		if f.CustomSources == nil {
+			f.CustomSources = map[string]source.Source{}
+		}
+		if f.Declaratives == nil {
+			f.Declaratives = map[string]*source.Declarative{}
+		}
+		if f.Families == nil {
+			f.Families = map[string]string{}
+		}
+		if f.FinalIDs == nil {
+			f.FinalIDs = map[string]bool{}
+		}
+		if f.AssessUse == nil {
+			f.AssessUse = map[string]int{}
+		}
+		f.mu.Unlock()
+	}
+	if f.oauthMu != nil {
+		f.oauthMu.Lock()
+		if f.oauthPending == nil {
+			f.oauthPending = map[string]mcpOAuthPending{}
+		}
+		if f.oauthClients == nil {
+			f.oauthClients = map[string]*mcp.Client{}
+		}
+		f.oauthMu.Unlock()
+	}
+	if f.investMu != nil {
+		f.investMu.Lock()
+		if f.investCancel == nil {
+			f.investCancel = map[string]context.CancelFunc{}
+		}
+		f.investMu.Unlock()
+	}
+	if f.boardMu != nil {
+		f.boardMu.Lock()
+		if f.boardSubs == nil {
+			f.boardSubs = map[string][]chan model.CaseBoardMessage{}
+		}
+		f.boardMu.Unlock()
+	}
+	if f.tokenMu != nil {
+		f.tokenMu.Lock()
+		if f.tokenSinks == nil {
+			f.tokenSinks = map[string]providers.TokenHandler{}
+		}
+		f.tokenMu.Unlock()
+	}
+	if f.asOfMu != nil {
+		f.asOfMu.Lock()
+		if f.sourceCache == nil {
+			f.sourceCache = map[string]source.Lookup{}
+		}
+		f.asOfMu.Unlock()
+	}
+	if f.mcpMu != nil {
+		f.mcpMu.Lock()
+		if f.mcpSess == nil {
+			f.mcpSess = map[string]*mcpSession{}
+		}
+		f.mcpMu.Unlock()
+	}
 }
 
 func (f *Factory) rehydrateDomains() error {
