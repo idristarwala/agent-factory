@@ -37,8 +37,23 @@ func ParseStreamOffset(raw string) (kind string, seq int64, err error) {
 	return "seq", n, nil
 }
 
+func (s *Store) streamKey(id string) string {
+	return s.scopedID(id)
+}
+
+func (s *Store) scopedID(id string) string {
+	if tenant := s.currentTenantID(); tenant != "" {
+		return tenant + "\x1f" + id
+	}
+	return id
+}
+
+func (s *Store) recordKey(id string) string {
+	return s.scopedID(id)
+}
+
 func (s *Store) GetStream(id string) (*model.DurableStream, error) {
-	query, args := s.withTenant(`SELECT id, content_type, closed, next_seq, created_at, closed_at FROM durable_streams WHERE id = ?`, []any{id})
+	query, args := s.withTenant(`SELECT id, content_type, closed, next_seq, created_at, closed_at FROM durable_streams WHERE id = ?`, []any{s.streamKey(id)})
 	row := s.reader().QueryRow(s.q(query), args...)
 	var rec model.DurableStream
 	var closed int
@@ -52,6 +67,7 @@ func (s *Store) GetStream(id string) (*model.DurableStream, error) {
 	rec.Closed = closed != 0
 	rec.ClosedAt = closedAt.String
 	rec.TailOffset = FormatStreamOffset(rec.NextSeq - 1)
+	rec.ID = id
 	return &rec, nil
 }
 
@@ -70,7 +86,7 @@ func (s *Store) EnsureStream(id, contentType, at string) (*model.DurableStream, 
 		return existing, false, nil
 	}
 	err = s.retryBusy(func() error {
-		_, execErr := s.db.Exec(s.q(`INSERT INTO durable_streams(id, content_type, closed, next_seq, created_at, tenant_id) VALUES (?, ?, 0, 1, ?, ?)`), id, contentType, at, emptyToNil(s.currentTenantID()))
+		_, execErr := s.db.Exec(s.q(`INSERT INTO durable_streams(id, content_type, closed, next_seq, created_at, tenant_id) VALUES (?, ?, 0, 1, ?, ?)`), s.streamKey(id), contentType, at, emptyToNil(s.currentTenantID()))
 		return execErr
 	})
 	if err != nil {
@@ -124,7 +140,7 @@ func (s *Store) CloseStream(id, at string) error {
 		at = clock.Format(clock.Real{}.Now().UTC())
 	}
 	err := s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`UPDATE durable_streams SET closed = 1, closed_at = ? WHERE id = ? AND closed = 0`), at, id)
+		_, err := s.db.Exec(s.q(`UPDATE durable_streams SET closed = 1, closed_at = ? WHERE id = ? AND closed = 0`), at, s.streamKey(id))
 		return err
 	})
 	if err == nil {
@@ -138,7 +154,7 @@ func (s *Store) ListStreamMessages(streamID string, afterSeq int64, limit int) (
 		limit = 1000
 	}
 	query := `SELECT stream_id, seq, offset_token, body, created_at, producer_id, producer_epoch, producer_seq FROM stream_messages WHERE stream_id = ? AND seq > ?`
-	args := []any{streamID, afterSeq}
+	args := []any{s.streamKey(streamID), afterSeq}
 	if tenant := s.currentTenantID(); tenant != "" {
 		query += ` AND tenant_id = ?`
 		args = append(args, tenant)
@@ -161,6 +177,7 @@ func (s *Store) ListStreamMessages(streamID string, afterSeq int64, limit int) (
 		msg.ProducerID = producerID.String
 		msg.ProducerEpoch = epoch.Int64
 		msg.ProducerSeq = seq.Int64
+		msg.StreamID = streamID
 		out = append(out, msg)
 	}
 	return out, rows.Err()
@@ -176,7 +193,7 @@ func (s *Store) AppendStream(streamID string, body []byte, prod model.StreamAppe
 		if s.dialect == Postgres {
 			lock += ` FOR UPDATE`
 		}
-		if err := tx.QueryRow(s.q(lock), streamID).Scan(&contentType, &closed, &nextSeq); err != nil {
+		if err := tx.QueryRow(s.q(lock), s.streamKey(streamID)).Scan(&contentType, &closed, &nextSeq); err != nil {
 			if err == sql.ErrNoRows {
 				return fmt.Errorf("stream not found")
 			}
@@ -238,11 +255,11 @@ func (s *Store) AppendStream(streamID string, body []byte, prod model.StreamAppe
 				seq = prod.Seq
 			}
 			if _, err := tx.Exec(s.q(`INSERT INTO stream_messages(stream_id, seq, offset_token, body, created_at, producer_id, producer_epoch, producer_seq, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-				streamID, nextSeq, offset, string(body), at, producerID, epoch, seq, emptyToNil(s.currentTenantID())); err != nil {
+				s.streamKey(streamID), nextSeq, offset, string(body), at, producerID, epoch, seq, emptyToNil(s.currentTenantID())); err != nil {
 				return err
 			}
 			nextSeq++
-			if _, err := tx.Exec(s.q(`UPDATE durable_streams SET next_seq = ? WHERE id = ?`), nextSeq, streamID); err != nil {
+			if _, err := tx.Exec(s.q(`UPDATE durable_streams SET next_seq = ? WHERE id = ?`), nextSeq, s.streamKey(streamID)); err != nil {
 				return err
 			}
 		}
@@ -260,11 +277,11 @@ func (s *Store) AppendStream(streamID string, body []byte, prod model.StreamAppe
 			if at == "" {
 				at = clock.Format(clock.Real{}.Now().UTC())
 			}
-			if _, err := tx.Exec(s.q(`UPDATE durable_streams SET closed = 1, closed_at = ? WHERE id = ?`), at, streamID); err != nil {
+			if _, err := tx.Exec(s.q(`UPDATE durable_streams SET closed = 1, closed_at = ? WHERE id = ?`), at, s.streamKey(streamID)); err != nil {
 				return err
 			}
 			if prod.HasProducer {
-				if _, err := tx.Exec(s.q(`UPDATE stream_producers SET closed = 1 WHERE stream_id = ? AND producer_id = ?`), streamID, prod.ProducerID); err != nil {
+				if _, err := tx.Exec(s.q(`UPDATE stream_producers SET closed = 1 WHERE stream_id = ? AND producer_id = ?`), s.streamKey(streamID), prod.ProducerID); err != nil {
 					return err
 				}
 			}
@@ -283,7 +300,7 @@ func (s *Store) AppendStream(streamID string, body []byte, prod model.StreamAppe
 
 func (s *Store) checkProducerTx(tx *sql.Tx, streamID string, prod model.StreamAppend) (dup, stale, gap bool, expected, lastSeq, epoch int64, err error) {
 	var storedEpoch, storedSeq int64
-	scanErr := tx.QueryRow(s.q(`SELECT epoch, last_seq FROM stream_producers WHERE stream_id = ? AND producer_id = ?`), streamID, prod.ProducerID).Scan(&storedEpoch, &storedSeq)
+	scanErr := tx.QueryRow(s.q(`SELECT epoch, last_seq FROM stream_producers WHERE stream_id = ? AND producer_id = ?`), s.streamKey(streamID), prod.ProducerID).Scan(&storedEpoch, &storedSeq)
 	if scanErr == sql.ErrNoRows {
 		if prod.Seq != 0 {
 			return false, false, true, 0, -1, 0, nil
@@ -314,7 +331,7 @@ func (s *Store) checkProducerTx(tx *sql.Tx, streamID string, prod model.StreamAp
 func (s *Store) upsertProducerTx(tx *sql.Tx, streamID string, prod model.StreamAppend) error {
 	_, err := tx.Exec(s.q(`INSERT INTO stream_producers(stream_id, producer_id, epoch, last_seq, last_offset, closed) VALUES (?, ?, ?, ?, ?, 0)
 		ON CONFLICT(stream_id, producer_id) DO UPDATE SET epoch = excluded.epoch, last_seq = excluded.last_seq, last_offset = excluded.last_offset`),
-		streamID, prod.ProducerID, prod.Epoch, prod.Seq, FormatStreamOffset(prod.Seq))
+		s.streamKey(streamID), prod.ProducerID, prod.Epoch, prod.Seq, FormatStreamOffset(prod.Seq))
 	return err
 }
 

@@ -11,7 +11,7 @@ import (
 
 func (s *Server) businessValue(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.Factory.ListBusinessValueRuns(r.URL.Query().Get("dataset_id"))
+		rows, err := s.fac(r).ListBusinessValueRuns(r.URL.Query().Get("dataset_id"))
 		writeResult(w, rows, err)
 		return
 	}
@@ -24,7 +24,7 @@ func (s *Server) businessValue(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	rec, err := s.Factory.ScoreBusinessValue(actor(r).ID, in)
+	rec, err := s.fac(r).ScoreBusinessValue(actor(r).ID, in)
 	writeResult(w, rec, err)
 }
 
@@ -34,13 +34,13 @@ func (s *Server) businessValueByID(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/business-value/{id}")
 		return
 	}
-	rec, err := s.Factory.GetBusinessValueRun(id)
+	rec, err := s.fac(r).GetBusinessValueRun(id)
 	writeResult(w, rec, err)
 }
 
 func (s *Server) publicSubmissions(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.Factory.ListPublicSubmissions(r.URL.Query().Get("benchmark"))
+		rows, err := s.fac(r).ListPublicSubmissions(r.URL.Query().Get("benchmark"))
 		writeResult(w, rows, err)
 		return
 	}
@@ -70,7 +70,7 @@ func (s *Server) publicSubmissions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.OutDir = confined
-	rec, err := s.Factory.PreparePublicSubmission(actor(r).ID, in)
+	rec, err := s.fac(r).PreparePublicSubmission(actor(r).ID, in)
 	writeResult(w, rec, err)
 }
 
@@ -94,7 +94,7 @@ func (s *Server) publicSubmissionByID(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		rec, err := s.Factory.RecordPublicSubmissionStatus(parts[0], body.Status, body.Link, actor(r).ID)
+		rec, err := s.fac(r).RecordPublicSubmissionStatus(parts[0], body.Status, body.Link, actor(r).ID)
 		writeResult(w, rec, err)
 		return
 	}
@@ -102,7 +102,7 @@ func (s *Server) publicSubmissionByID(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/benchmarks/submissions/{id}")
 		return
 	}
-	rec, err := s.Factory.GetPublicSubmission(parts[0])
+	rec, err := s.fac(r).GetPublicSubmission(parts[0])
 	writeResult(w, rec, err)
 }
 
@@ -111,13 +111,13 @@ func (s *Server) publicSubmissionRefresh(w http.ResponseWriter, r *http.Request)
 		writeMethod(w, "POST /api/benchmarks/status/refresh")
 		return
 	}
-	out, err := s.Factory.RefreshPublicSubmissionStatus()
+	out, err := s.fac(r).RefreshPublicSubmissionStatus()
 	writeResult(w, out, err)
 }
 
 func (s *Server) challengePacks(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.Factory.ListChallengePacks()
+		rows, err := s.fac(r).ListChallengePacks()
 		writeResult(w, rows, err)
 		return
 	}
@@ -138,7 +138,7 @@ func (s *Server) challengePacks(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, confErr)
 		return
 	}
-	rec, err := s.Factory.IntakeChallengePack(actor(r).ID, confined, body.PrivateHold)
+	rec, err := s.fac(r).IntakeChallengePack(actor(r).ID, confined, body.PrivateHold)
 	writeResult(w, rec, err)
 }
 
@@ -154,7 +154,7 @@ func (s *Server) challengePackByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "POST /api/challenges/packs/{id}/evaluate")
 			return
 		}
-		rec, err := s.Factory.EvaluateChallengePack(parts[0])
+		rec, err := s.fac(r).EvaluateChallengePack(parts[0])
 		writeResult(w, rec, err)
 		return
 	}
@@ -162,7 +162,7 @@ func (s *Server) challengePackByID(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/challenges/packs/{id}")
 		return
 	}
-	rec, err := s.Factory.GetChallengePack(parts[0])
+	rec, err := s.fac(r).GetChallengePack(parts[0])
 	writeResult(w, rec, err)
 }
 
@@ -171,6 +171,6 @@ func (s *Server) challengePlan(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/challenges/plan")
 		return
 	}
-	out, err := s.Factory.ChallengeEvalPlan()
+	out, err := s.fac(r).ChallengeEvalPlan()
 	writeResult(w, out, err)
 }

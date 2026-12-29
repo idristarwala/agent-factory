@@ -152,21 +152,16 @@ func TestInvestigationRestartCancelBudgetAndEmpty(t *testing.T) {
 
 func TestInvestigationTenantIsolation(t *testing.T) {
 	f := openFactory(t)
-	ctxA := store.WithTenant(nil, "tenant-a")
-	unbind := store.BindRequestTenant(ctxA)
-	defer unbind()
-	d := define(t, f)
-	run, err := f.StartInvestigation(engine.InvestigationRequest{
+	fa := f.WithTenant(store.WithTenant(nil, "tenant-a"))
+	d := define(t, fa)
+	run, err := fa.StartInvestigation(engine.InvestigationRequest{
 		DomainID: d.ID, Question: "tenant a", Records: supplierDelayRecords(), Measures: []string{"delay_days"}, GroupBy: []string{"supplier"}, Wait: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	unbind()
-	ctxB := store.WithTenant(nil, "tenant-b")
-	unbindB := store.BindRequestTenant(ctxB)
-	_, err = f.GetInvestigation(run.ID)
-	unbindB()
+	fb := f.WithTenant(store.WithTenant(nil, "tenant-b"))
+	_, err = fb.GetInvestigation(run.ID)
 	if err == nil {
 		t.Fatal("cross-tenant investigation read must fail")
 	}

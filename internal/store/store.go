@@ -397,9 +397,14 @@ func (s *Store) Put(kind, id string, body any) error {
 	}
 	hot := extractHotColumns(kind, id, raw, s.currentTenantID())
 	return s.retryBusy(func() error {
+		storedID := s.recordKey(id)
+		if err := s.refuseForeignRecord(kind, storedID); err != nil {
+			return err
+		}
 		_, err := s.db.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at, tenant_id = excluded.tenant_id`),
-			kind, id, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), emptyToNil(hot.TenantID))
+			ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at
+			WHERE COALESCE(records.tenant_id, '') = COALESCE(excluded.tenant_id, '')`),
+			kind, storedID, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), emptyToNil(hot.TenantID))
 		return err
 	})
 }
@@ -414,9 +419,14 @@ func (s *Store) PutTx(tx *sql.Tx, kind, id string, body any) error {
 		return err
 	}
 	hot := extractHotColumns(kind, id, raw, s.currentTenantID())
+	storedID := s.recordKey(id)
+	if err := s.refuseForeignRecord(kind, storedID); err != nil {
+		return err
+	}
 	_, err = tx.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at, tenant_id = excluded.tenant_id`),
-		kind, id, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), emptyToNil(hot.TenantID))
+		ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at
+		WHERE COALESCE(records.tenant_id, '') = COALESCE(excluded.tenant_id, '')`),
+		kind, storedID, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), emptyToNil(hot.TenantID))
 	return err
 }
 
@@ -425,12 +435,21 @@ func (s *Store) Get(kind, id string) (map[string]any, error) {
 	err := s.retryBusy(func() error {
 		var body string
 		query := `SELECT body FROM records WHERE kind = ? AND id = ?`
-		args := []any{kind, id}
+		args := []any{kind, s.recordKey(id)}
 		if clause, extra := s.tenantClause(""); clause != "" {
 			query += clause
 			args = append(args, extra...)
 		}
 		err := s.reader().QueryRow(s.q(query), args...).Scan(&body)
+		if err == sql.ErrNoRows && s.recordKey(id) != id {
+			legacy := []any{kind, id}
+			legacyQuery := `SELECT body FROM records WHERE kind = ? AND id = ?`
+			if clause, extra := s.tenantClause(""); clause != "" {
+				legacyQuery += clause
+				legacy = append(legacy, extra...)
+			}
+			err = s.reader().QueryRow(s.q(legacyQuery), legacy...).Scan(&body)
+		}
 		if err == sql.ErrNoRows {
 			out = nil
 			return nil
@@ -454,7 +473,7 @@ func GetTyped[T any](s *Store, kind, id string) (T, error) {
 	err := s.retryBusy(func() error {
 		var body string
 		query := `SELECT body FROM records WHERE kind = ? AND id = ?`
-		args := []any{kind, id}
+		args := []any{kind, s.recordKey(id)}
 		if clause, extra := s.tenantClause(""); clause != "" {
 			query += clause
 			args = append(args, extra...)
@@ -486,7 +505,7 @@ func (s *Store) GetTxForUpdate(tx *sql.Tx, kind, id string) (map[string]any, err
 func (s *Store) getTx(tx *sql.Tx, kind, id string, forUpdate bool) (map[string]any, error) {
 	var body string
 	query := `SELECT body FROM records WHERE kind = ? AND id = ?`
-	args := []any{kind, id}
+	args := []any{kind, s.recordKey(id)}
 	if clause, extra := s.tenantClause(""); clause != "" {
 		query += clause
 		args = append(args, extra...)
@@ -977,11 +996,32 @@ func (s *Store) retryBusy(fn func() error) error {
 	return last
 }
 
+func (s *Store) refuseForeignRecord(kind, id string) error {
+	var tenant sql.NullString
+	err := s.reader().QueryRow(s.q(`SELECT tenant_id FROM records WHERE kind = ? AND id = ?`), kind, id).Scan(&tenant)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	current := s.currentTenantID()
+	existing := ""
+	if tenant.Valid {
+		existing = tenant.String
+	}
+	if existing != current {
+		return fmt.Errorf("record belongs to another tenant")
+	}
+	return nil
+}
+
 func (s *Store) Lookup(key string) (map[string]any, error) {
 	var existing map[string]any
 	err := s.retryBusy(func() error {
 		var body string
-		err := s.reader().QueryRow(s.q(`SELECT result FROM idempotency WHERE key = ?`), key).Scan(&body)
+		query, args := s.withTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key})
+		err := s.reader().QueryRow(s.q(query), args...).Scan(&body)
 		if err == sql.ErrNoRows {
 			existing = nil
 			return nil
@@ -998,7 +1038,8 @@ func (s *Store) Remember(key string, result map[string]any) (map[string]any, err
 	var existing map[string]any
 	err := s.Tx(func(tx *sql.Tx) error {
 		var body string
-		err := tx.QueryRow(s.q(`SELECT result FROM idempotency WHERE key = ?`), key).Scan(&body)
+		query, args := s.withTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key})
+		err := tx.QueryRow(s.q(query), args...).Scan(&body)
 		if err == nil {
 			return json.Unmarshal([]byte(body), &existing)
 		}

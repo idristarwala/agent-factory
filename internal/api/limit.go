@@ -117,8 +117,16 @@ func (s *Server) clientIP(r *http.Request) string {
 	if forwarded == "" {
 		return remote
 	}
-	first := strings.TrimSpace(strings.Split(forwarded, ",")[0])
-	if ip := net.ParseIP(first); ip != nil {
+	parts := strings.Split(forwarded, ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		candidate := strings.TrimSpace(parts[i])
+		ip := net.ParseIP(candidate)
+		if ip == nil {
+			continue
+		}
+		if s.ipTrusted(ip) {
+			continue
+		}
 		return ip.String()
 	}
 	return remote
@@ -153,9 +161,10 @@ func (s *Server) trustedProxy(r *http.Request) bool {
 	if ip == nil {
 		return false
 	}
-	if ip.IsLoopback() {
-		return true
-	}
+	return s.ipTrusted(ip)
+}
+
+func (s *Server) ipTrusted(ip net.IP) bool {
 	for _, network := range s.trusted {
 		if network.Contains(ip) {
 			return true
@@ -178,11 +187,35 @@ func llmPath(path string) bool {
 	switch {
 	case path == "/api/propose", path == "/api/lessons/assess", path == "/api/lessons/preview-activation", path == "/api/evaluations":
 		return true
+	case path == "/api/investigations", path == "/api/lessons/reassess", path == "/api/generality", path == "/api/proveit/discover", path == "/api/feedback":
+		return true
+	case strings.HasPrefix(path, "/api/learning-curves"), strings.HasPrefix(path, "/api/backtests"), strings.HasPrefix(path, "/api/gaps/") && strings.HasSuffix(path, "/draft"):
+		return true
 	case strings.HasSuffix(path, "/turns"), strings.HasSuffix(path, "/evaluate"), strings.Contains(path, "/specialists/"):
 		return true
 	default:
 		return false
 	}
+}
+
+func (s *Server) limitLLMByActor(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.DisableRateLimit {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if llmPath(r.URL.Path) && r.Method == http.MethodPost {
+			key := actor(r).ID
+			if key == "" {
+				key = s.clientIP(r)
+			}
+			if !s.llmLimit.allow(key) {
+				writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate limit exceeded"})
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) rateLimit(next http.Handler) http.Handler {
@@ -199,11 +232,6 @@ func (s *Server) rateLimit(next http.Handler) http.Handler {
 			}
 		case webhookPath(r.URL.Path):
 			if !s.webhookLimit.allow(s.clientIP(r)) {
-				writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate limit exceeded"})
-				return
-			}
-		case llmPath(r.URL.Path) && r.Method == http.MethodPost:
-			if !s.llmLimit.allow(s.clientIP(r)) {
 				writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate limit exceeded"})
 				return
 			}

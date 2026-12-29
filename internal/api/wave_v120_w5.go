@@ -11,7 +11,7 @@ import (
 
 func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.Factory.ListFindings(r.URL.Query().Get("domain_id"), r.URL.Query().Get("status"))
+		rows, err := s.fac(r).ListFindings(r.URL.Query().Get("domain_id"), r.URL.Query().Get("status"))
 		writeResult(w, rows, err)
 		return
 	}
@@ -27,7 +27,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	if in.IdempotencyKey == "" {
 		in.IdempotencyKey = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	}
-	finding, err := s.Factory.SubmitFinding(actor(r).ID, in)
+	finding, err := s.fac(r).SubmitFinding(actor(r).ID, in)
 	writeResult(w, finding, err)
 }
 
@@ -41,7 +41,7 @@ func (s *Server) findingByID(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/findings/{id}")
 		return
 	}
-	finding, err := s.Factory.GetFinding(id)
+	finding, err := s.fac(r).GetFinding(id)
 	writeResult(w, finding, err)
 }
 
@@ -51,7 +51,7 @@ func (s *Server) patternList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	minConf, _ := strconv.ParseFloat(r.URL.Query().Get("min_confidence"), 64)
-	rows, err := s.Factory.ListPatternReviews(r.URL.Query().Get("domain_id"), r.URL.Query().Get("status"), r.URL.Query().Get("since"), minConf)
+	rows, err := s.fac(r).ListPatternReviews(r.URL.Query().Get("domain_id"), r.URL.Query().Get("status"), r.URL.Query().Get("since"), minConf)
 	writeResult(w, rows, err)
 }
 
@@ -60,7 +60,7 @@ func (s *Server) patternAlerts(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/pattern-alerts")
 		return
 	}
-	rows, err := s.Factory.ListPatternAlerts(r.URL.Query().Get("domain_id"))
+	rows, err := s.fac(r).ListPatternAlerts(r.URL.Query().Get("domain_id"))
 	writeResult(w, rows, err)
 }
 
@@ -76,7 +76,7 @@ func (s *Server) patternAlertByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "POST /api/pattern-alerts/{id}/ack")
 			return
 		}
-		alert, err := s.Factory.AckPatternAlert(parts[0], actor(r).ID)
+		alert, err := s.fac(r).AckPatternAlert(parts[0], actor(r).ID)
 		writeResult(w, alert, err)
 		return
 	}
@@ -88,7 +88,7 @@ func (s *Server) patternMonitor(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "POST /api/patterns/monitor")
 		return
 	}
-	rows, err := s.Factory.MonitorConfirmedPatterns()
+	rows, err := s.fac(r).MonitorConfirmedPatterns()
 	writeResult(w, rows, err)
 }
 

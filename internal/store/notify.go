@@ -70,6 +70,9 @@ func (s *Store) Notify(kind, id string) {
 		return
 	}
 	payload := NotifyPayload{Kind: strings.TrimSpace(kind), ID: strings.TrimSpace(id)}
+	if tenant := s.currentTenantID(); tenant != "" {
+		payload.ID = tenant + ":" + payload.ID
+	}
 	if s.hub != nil {
 		s.hub.publish(payload)
 	}

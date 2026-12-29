@@ -70,7 +70,7 @@ func (s *Server) resolveStreamID(path string) (string, error) {
 }
 
 func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, id string) {
-	s.Factory.EnsureStream(id)
+	s.fac(r).EnsureStream(id)
 	switch r.Method {
 	case http.MethodPut:
 		if err := s.requireStreamMutator(r); err != nil {
@@ -100,7 +100,7 @@ func (s *Server) createStream(w http.ResponseWriter, r *http.Request, id string)
 		contentType = streams.DefaultContentType
 	}
 	closed := strings.EqualFold(r.Header.Get("Stream-Closed"), "true")
-	rec, created, err := s.Factory.StreamsBackend().Create(r.Context(), id, contentType, closed, body)
+	rec, created, err := s.fac(r).StreamsBackend().Create(r.Context(), id, contentType, closed, body)
 	if err != nil {
 		if strings.Contains(err.Error(), "mismatch") {
 			w.Header().Set("Content-Type", rec.ContentType)
@@ -136,7 +136,7 @@ func (s *Server) appendStream(w http.ResponseWriter, r *http.Request, id string)
 	}
 	if len(body) > 0 {
 		ct := r.Header.Get("Content-Type")
-		head, headErr := s.Factory.StreamsBackend().Head(r.Context(), id)
+		head, headErr := s.fac(r).StreamsBackend().Head(r.Context(), id)
 		if headErr != nil {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "stream not found"})
 			return
@@ -146,7 +146,7 @@ func (s *Server) appendStream(w http.ResponseWriter, r *http.Request, id string)
 			return
 		}
 	}
-	result, err := s.Factory.StreamsBackend().Append(r.Context(), id, body, opts)
+	result, err := s.fac(r).StreamsBackend().Append(r.Context(), id, body, opts)
 	if result.StaleEpoch {
 		w.Header().Set("Producer-Epoch", strconv.FormatInt(result.ProducerEpoch, 10))
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "stale producer epoch"})
@@ -195,7 +195,7 @@ func (s *Server) appendStream(w http.ResponseWriter, r *http.Request, id string)
 }
 
 func (s *Server) headStream(w http.ResponseWriter, r *http.Request, id string) {
-	rec, err := s.Factory.StreamsBackend().Head(r.Context(), id)
+	rec, err := s.fac(r).StreamsBackend().Head(r.Context(), id)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "stream not found"})
 		return
@@ -220,7 +220,7 @@ func (s *Server) readStream(w http.ResponseWriter, r *http.Request, id string) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "offset is required"})
 			return
 		}
-		got, err := s.Factory.StreamsBackend().Wait(r.Context(), id, offset, 20*time.Second)
+		got, err := s.fac(r).StreamsBackend().Wait(r.Context(), id, offset, 20*time.Second)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -228,7 +228,7 @@ func (s *Server) readStream(w http.ResponseWriter, r *http.Request, id string) {
 		s.writeCatchup(w, got, true)
 		return
 	}
-	got, err := s.Factory.StreamsBackend().Read(r.Context(), id, offset, 1000)
+	got, err := s.fac(r).StreamsBackend().Read(r.Context(), id, offset, 1000)
 	if err != nil {
 		if strings.Contains(err.Error(), "invalid offset") {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid offset"})
@@ -283,7 +283,7 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 	deadline := time.Now().Add(55 * time.Second)
 	next := offset
 	for {
-		got, err := s.Factory.StreamsBackend().Read(r.Context(), id, next, 1000)
+		got, err := s.fac(r).StreamsBackend().Read(r.Context(), id, next, 1000)
 		if err != nil {
 			return
 		}
@@ -313,7 +313,7 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 		if len(got.Messages) > 0 {
 			continue
 		}
-		ch, cancel := s.Factory.StreamsBackend().Subscribe(id)
+		ch, cancel := s.fac(r).StreamsBackend().Subscribe(id)
 		timer := time.NewTimer(time.Until(deadline))
 		select {
 		case <-r.Context().Done():
@@ -367,7 +367,7 @@ func (s *Server) listDeferred(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/deferred")
 		return
 	}
-	rows, err := s.Factory.ListDeferred(r.URL.Query().Get("status"), r.URL.Query().Get("case_id"))
+	rows, err := s.fac(r).ListDeferred(r.URL.Query().Get("status"), r.URL.Query().Get("case_id"))
 	writeResult(w, rows, err)
 }
 
@@ -377,7 +377,7 @@ func (s *Server) deferredByID(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSuffix(path, "/webhook")
 	id = strings.Trim(strings.TrimSuffix(id, "/resolve"), "/")
 	if r.Method == http.MethodGet {
-		got, err := s.Factory.GetDeferred(id)
+		got, err := s.fac(r).GetDeferred(id)
 		writeResult(w, got, err)
 		return
 	}
@@ -399,7 +399,7 @@ func (s *Server) deferredByID(w http.ResponseWriter, r *http.Request) {
 		output = in.Result
 	}
 	_ = webhook
-	got, err := s.Factory.ResolveDeferred(id, actor(r).ID, model.DeferredToolResult{
+	got, err := s.fac(r).ResolveDeferred(id, actor(r).ID, model.DeferredToolResult{
 		RequestID: id, Approved: in.Approved, Output: output, ActorID: actor(r).ID,
 	})
 	if err == nil && got.Stopped == "deferred" && got.Reply == "pending_second_approval" {

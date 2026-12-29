@@ -30,14 +30,14 @@ func (s *Server) oidcStateCookie(r *http.Request, value string, ttl time.Duratio
 func (s *Server) actors(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		writeJSON(w, 200, s.Factory.ListActors())
+		writeJSON(w, 200, s.fac(r).ListActors())
 	case http.MethodPost:
 		var in model.Person
 		if err := readJSON(r, &in); err != nil {
 			writeErr(w, err)
 			return
 		}
-		person, err := s.Factory.UpsertActor(actor(r).ID, in)
+		person, err := s.fac(r).UpsertActor(actor(r).ID, in)
 		writeResult(w, person, err)
 	default:
 		writeMethod(w, "GET or POST /api/actors")
@@ -54,14 +54,14 @@ func (s *Server) actorByID(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/actors/{id}")
 		return
 	}
-	person, err := s.Factory.GetActor(id)
+	person, err := s.fac(r).GetActor(id)
 	writeResult(w, person, err)
 }
 
 func (s *Server) tokens(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := s.Factory.ListTokens(actor(r).ID, r.URL.Query().Get("actor_id"))
+		rows, err := s.fac(r).ListTokens(actor(r).ID, r.URL.Query().Get("actor_id"))
 		writeResult(w, rows, err)
 	case http.MethodPost:
 		var in struct {
@@ -81,7 +81,7 @@ func (s *Server) tokens(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		tok, err := s.Factory.IssueNamedToken(actor(r).ID, in.ActorID, in.Name, in.Scopes, in.ExpiresAt)
+		tok, err := s.fac(r).IssueNamedToken(actor(r).ID, in.ActorID, in.Name, in.Scopes, in.ExpiresAt)
 		writeResult(w, tok, err)
 	default:
 		writeMethod(w, "GET or POST /api/tokens")
@@ -94,7 +94,7 @@ func (s *Server) tokenByID(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "DELETE /api/tokens/{id}")
 		return
 	}
-	tok, err := s.Factory.RevokeToken(actor(r).ID, id)
+	tok, err := s.fac(r).RevokeToken(actor(r).ID, id)
 	writeResult(w, tok, err)
 }
 
@@ -103,7 +103,7 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/sessions")
 		return
 	}
-	rows, err := s.Factory.ListSessions(actor(r).ID, r.URL.Query().Get("actor_id"))
+	rows, err := s.fac(r).ListSessions(actor(r).ID, r.URL.Query().Get("actor_id"))
 	writeResult(w, rows, err)
 }
 
@@ -113,13 +113,13 @@ func (s *Server) sessionByID(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "DELETE /api/sessions/{id}")
 		return
 	}
-	writeResult(w, map[string]any{"ok": true}, s.Factory.RevokeSession(actor(r).ID, id))
+	writeResult(w, map[string]any{"ok": true}, s.fac(r).RevokeSession(actor(r).ID, id))
 }
 
 func (s *Server) standingPermissions(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := s.Factory.ListStandingPermissions(r.URL.Query().Get("domain_id"))
+		rows, err := s.fac(r).ListStandingPermissions(r.URL.Query().Get("domain_id"))
 		writeResult(w, rows, err)
 	case http.MethodPost:
 		var in struct {
@@ -142,7 +142,7 @@ func (s *Server) standingPermissions(w http.ResponseWriter, r *http.Request) {
 		if in.Action == "" {
 			in.Action = "act"
 		}
-		perm, err := s.Factory.GrantStanding(actor(r).ID, in.DomainID, in.CaseKind, in.Action, in.ConfigurationMin, in.ConfigurationMax, in.MaxAmount, in.EndsAt, in.ErrorLimit)
+		perm, err := s.fac(r).GrantStanding(actor(r).ID, in.DomainID, in.CaseKind, in.Action, in.ConfigurationMin, in.ConfigurationMax, in.MaxAmount, in.EndsAt, in.ErrorLimit)
 		writeResult(w, perm, err)
 	default:
 		writeMethod(w, "GET or POST /api/standing-permissions")
@@ -158,28 +158,28 @@ func (s *Server) standingPermissionByID(w http.ResponseWriter, r *http.Request) 
 			writeMethod(w, "GET /api/standing-permissions/{id}")
 			return
 		}
-		budget, err := s.Factory.StandingBudget(id)
+		budget, err := s.fac(r).StandingBudget(id)
 		writeResult(w, budget, err)
 	case "withdraw":
 		if r.Method != http.MethodPost {
 			writeMethod(w, "POST /api/standing-permissions/{id}/withdraw")
 			return
 		}
-		perm, err := s.Factory.WithdrawStanding(id, actor(r).ID)
+		perm, err := s.fac(r).WithdrawStanding(id, actor(r).ID)
 		writeResult(w, perm, err)
 	case "extend":
 		if r.Method != http.MethodPost {
 			writeMethod(w, "POST /api/standing-permissions/{id}/extend")
 			return
 		}
-		perm, err := s.Factory.ExtendFreedom(id, actor(r).ID)
+		perm, err := s.fac(r).ExtendFreedom(id, actor(r).ID)
 		writeResult(w, perm, err)
 	case "budget":
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/standing-permissions/{id}/budget")
 			return
 		}
-		budget, err := s.Factory.StandingBudget(id)
+		budget, err := s.fac(r).StandingBudget(id)
 		writeResult(w, budget, err)
 	default:
 		writeMethod(w, "GET /api/standing-permissions/{id}")
@@ -191,7 +191,7 @@ func (s *Server) reviewQueue(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/review/queue")
 		return
 	}
-	rows, err := s.Factory.ReviewQueue(actor(r).ID, r.URL.Query().Get("domain_id"), r.URL.Query().Get("skill"))
+	rows, err := s.fac(r).ReviewQueue(actor(r).ID, r.URL.Query().Get("domain_id"), r.URL.Query().Get("skill"))
 	writeResult(w, rows, err)
 }
 
@@ -200,7 +200,7 @@ func (s *Server) calibration(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/review/calibration")
 		return
 	}
-	report, err := s.Factory.CalibrationReport(r.URL.Query().Get("domain_id"))
+	report, err := s.fac(r).CalibrationReport(r.URL.Query().Get("domain_id"))
 	writeResult(w, report, err)
 }
 
@@ -209,7 +209,7 @@ func (s *Server) reviewTick(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "POST /api/review/tick")
 		return
 	}
-	writeResult(w, map[string]any{"ok": true}, s.Factory.TickReviewOps())
+	writeResult(w, map[string]any{"ok": true}, s.fac(r).TickReviewOps())
 }
 
 func (s *Server) overrides(w http.ResponseWriter, r *http.Request) {
@@ -217,7 +217,7 @@ func (s *Server) overrides(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/overrides")
 		return
 	}
-	rows, err := s.Factory.ListForceOverrides(r.URL.Query().Get("status"))
+	rows, err := s.fac(r).ListForceOverrides(r.URL.Query().Get("status"))
 	writeResult(w, rows, err)
 }
 
@@ -232,7 +232,7 @@ func (s *Server) overrideByID(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "POST required"})
 		return
 	}
-	row, result, err := s.Factory.CosignForceOverride(id, actor(r).ID, sessionOrToken(r))
+	row, result, err := s.fac(r).CosignForceOverride(id, actor(r).ID, sessionOrToken(r))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -263,7 +263,7 @@ func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/auth/oidc/login")
 		return
 	}
-	redirect, err := s.Factory.StartOIDCLogin()
+	redirect, err := s.fac(r).StartOIDCLogin()
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -287,7 +287,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errs.Refuse("OIDC state is not bound to this browser"))
 		return
 	}
-	person, session, err := s.Factory.FinishOIDCLogin(r.URL.Query().Get("code"), state)
+	person, session, err := s.fac(r).FinishOIDCLogin(r.URL.Query().Get("code"), state)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -317,14 +317,14 @@ func (s *Server) requireScope(r *http.Request, scope string) error {
 	if p.Token.ID == "" {
 		return nil
 	}
-	if s.Factory.TokenAllows(p.Token, scope) {
+	if s.fac(r).TokenAllows(p.Token, scope) {
 		return nil
 	}
-	if scope == "findings" && (s.Factory.TokenAllows(p.Token, "policy") || s.Factory.TokenAllows(p.Token, "owner")) {
+	if scope == "findings" && (s.fac(r).TokenAllows(p.Token, "policy") || s.fac(r).TokenAllows(p.Token, "owner")) {
 		return nil
 	}
-	if !s.Factory.TokenAllows(p.Token, scope) {
-		return errs.Refuse("token scope does not allow " + scope)
+	if !s.fac(r).TokenAllows(p.Token, scope) {
+		return errs.NewForbidden("token scope does not allow " + scope)
 	}
 	return nil
 }

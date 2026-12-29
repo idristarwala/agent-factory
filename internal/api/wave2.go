@@ -52,7 +52,7 @@ func (s *Server) deliveryByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "POST /api/deliveries/{id}/verify")
 			return
 		}
-		action, err := s.Factory.VerifyDelivery(id)
+		action, err := s.fac(r).VerifyDelivery(id)
 		writeResult(w, action, err)
 	case "undo":
 		if r.Method != http.MethodPost {
@@ -63,14 +63,14 @@ func (s *Server) deliveryByID(w http.ResponseWriter, r *http.Request) {
 			Reason string `json:"reason"`
 		}
 		_ = readJSON(r, &in)
-		action, err := s.Factory.UndoDelivery(id, actor(r).ID, in.Reason)
+		action, err := s.fac(r).UndoDelivery(id, actor(r).ID, in.Reason)
 		writeResult(w, action, err)
 	default:
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/deliveries/{id}")
 			return
 		}
-		writeJSON(w, 200, s.Factory.Explain(id))
+		writeJSON(w, 200, s.fac(r).Explain(id))
 	}
 }
 
@@ -100,7 +100,7 @@ func (s *Server) domainWave2(w http.ResponseWriter, r *http.Request, path string
 			writeMethod(w, "GET /api/domains/{id}/evaluations")
 			return true
 		}
-		rows, err := s.Factory.ListEvalRuns(domainID)
+		rows, err := s.fac(r).ListEvalRuns(domainID)
 		writeResult(w, rows, err)
 		return true
 	case "decision-memory":
@@ -114,7 +114,7 @@ func (s *Server) domainWave2(w http.ResponseWriter, r *http.Request, path string
 			writeMethod(w, "POST /api/domains/{id}/memory-curator")
 			return true
 		}
-		out, err := s.Factory.RunMemoryCurator(domainID)
+		out, err := s.fac(r).RunMemoryCurator(domainID)
 		writeResult(w, out, err)
 		return true
 	case "triggers":
@@ -129,11 +129,11 @@ func (s *Server) domainWave2(w http.ResponseWriter, r *http.Request, path string
 			return true
 		}
 		if r.URL.Query().Get("attribution") == "1" || r.URL.Query().Get("leave_one_out") == "1" {
-			rows, err := s.Factory.LeaveOneOutDrift(domainID)
+			rows, err := s.fac(r).LeaveOneOutDrift(domainID)
 			writeResult(w, rows, err)
 			return true
 		}
-		rows, err := s.Factory.ListDriftMetrics(domainID)
+		rows, err := s.fac(r).ListDriftMetrics(domainID)
 		writeResult(w, rows, err)
 		return true
 	default:
@@ -165,14 +165,14 @@ func (s *Server) domainEvaluate(w http.ResponseWriter, r *http.Request, domainID
 		writeErr(w, err)
 		return
 	}
-	run, err := s.Factory.EvaluateLabeledCases(domainID, actor(r).ID, casesPath, mode, in.Cases)
+	run, err := s.fac(r).EvaluateLabeledCases(domainID, actor(r).ID, casesPath, mode, in.Cases)
 	writeResult(w, run, err)
 }
 
 func (s *Server) domainDecisionMemory(w http.ResponseWriter, r *http.Request, domainID string) {
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := s.Factory.ListDomains()
+		rows, err := s.fac(r).ListDomains()
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -193,7 +193,7 @@ func (s *Server) domainDecisionMemory(w http.ResponseWriter, r *http.Request, do
 			writeErr(w, err)
 			return
 		}
-		d, err := s.Factory.SetDecisionMemory(domainID, actor(r).ID, in.Enabled, in.TopK)
+		d, err := s.fac(r).SetDecisionMemory(domainID, actor(r).ID, in.Enabled, in.TopK)
 		writeResult(w, d, err)
 	default:
 		writeMethod(w, "GET or POST /api/domains/{id}/decision-memory")
@@ -206,14 +206,14 @@ func (s *Server) domainTriggers(w http.ResponseWriter, r *http.Request, domainID
 		return
 	}
 	if len(rest) == 1 && rest[0] == "runs" {
-		rows, err := s.Factory.ListTriggerRuns(domainID, r.URL.Query().Get("trigger_id"))
+		rows, err := s.fac(r).ListTriggerRuns(domainID, r.URL.Query().Get("trigger_id"))
 		writeResult(w, rows, err)
 		return
 	}
 	if len(rest) == 0 {
 		switch r.Method {
 		case http.MethodGet:
-			rows, err := s.Factory.ListTriggers(domainID)
+			rows, err := s.fac(r).ListTriggers(domainID)
 			writeResult(w, rows, err)
 		case http.MethodPost:
 			var in struct {
@@ -232,10 +232,10 @@ func (s *Server) domainTriggers(w http.ResponseWriter, r *http.Request, domainID
 			if !in.Enabled && r.URL.Query().Get("enabled") != "0" {
 				in.Enabled = true
 			}
-			tr, err := s.Factory.UpsertTrigger(actor(r).ID, in.InboundTrigger)
+			tr, err := s.fac(r).UpsertTrigger(actor(r).ID, in.InboundTrigger)
 			if err == nil && tr.Kind == "webhook" {
 				// Return the generated secret once so the operator can configure the sender.
-				if stored, getErr := s.Factory.Store.GetTrigger(tr.ID); getErr == nil && stored != nil {
+				if stored, getErr := s.fac(r).Store.GetTrigger(tr.ID); getErr == nil && stored != nil {
 					writeJSON(w, 200, map[string]any{
 						"id": stored.ID, "domain_id": stored.DomainID, "kind": stored.Kind, "enabled": stored.Enabled,
 						"has_secret": stored.Secret != "", "secret": stored.Secret, "replay_window_seconds": stored.ReplayWindowSec,
@@ -266,12 +266,12 @@ func (s *Server) ingestWebhook(w http.ResponseWriter, r *http.Request, domainID,
 	if sig == "" {
 		sig = r.Header.Get(auth.HubSignatureHeader)
 	}
-	run, err := s.Factory.IngestWebhookContext(r.Context(), domainID, triggerID, sig, r.Header.Get(auth.TimestampHeader), r.Header.Get("Idempotency-Key"), body)
+	run, err := s.fac(r).IngestWebhookContext(r.Context(), domainID, triggerID, sig, r.Header.Get(auth.TimestampHeader), r.Header.Get("Idempotency-Key"), body)
 	writeResult(w, run, err)
 }
 
 func (s *Server) triggerRuns(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.Factory.ListTriggerRuns(r.URL.Query().Get("domain_id"), r.URL.Query().Get("trigger_id"))
+	rows, err := s.fac(r).ListTriggerRuns(r.URL.Query().Get("domain_id"), r.URL.Query().Get("trigger_id"))
 	writeResult(w, rows, err)
 }
 
@@ -292,10 +292,10 @@ func (s *Server) evaluations(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, pathErr)
 			return
 		}
-		run, err := s.Factory.EvaluateLabeledCases(in.DomainID, actor(r).ID, casesPath, in.Mode, in.Cases)
+		run, err := s.fac(r).EvaluateLabeledCases(in.DomainID, actor(r).ID, casesPath, in.Mode, in.Cases)
 		writeResult(w, run, err)
 		return
 	}
-	rows, err := s.Factory.ListEvalRuns(r.URL.Query().Get("domain_id"))
+	rows, err := s.fac(r).ListEvalRuns(r.URL.Query().Get("domain_id"))
 	writeResult(w, rows, err)
 }
