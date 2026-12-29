@@ -2,6 +2,12 @@
 
 Read `AGENTS.md` first.
 
+## Branch and pull request workflow
+
+Open a pull request from a branch in this repository. After that pull request merges, `.github/workflows/branch-cleanup.yml` retargets any open pull request whose base is the merged head onto the merged pull request's base, then deletes the merged head branch. Fork heads, `main`, tags, and protected branches are never deleted.
+
+A weekly sweep, and `workflow_dispatch` with `dry_run` defaulting to true, deletes leftover branches whose pull request was merged or closed and that have no remaining open pull request, plus branches with no pull request whose last commit is older than 14 days. The sweep keeps `main`, protected branches, `release/*`, any branch that is the head or base of an open pull request, and any branch with a commit in the last 6 hours. Every deletion or skip is logged with its reason.
+
 ## Build and test
 
 ```bash
