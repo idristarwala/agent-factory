@@ -4,6 +4,7 @@
 
 ### Security
 
+- Rejected huge Starlark sequence/string repeats and `range` bounds before CodeMode execution, charged analytics rows as `n * 64` bytes, unwrapped `EvalPure` `return` values without leaking `__codemode`, and required pipeline `allowed_routes` for a dynamic `route`. See #537.
 - Bound interactive MCP OAuth callbacks to a short-lived `SameSite=Lax` state cookie, validated discovered OAuth endpoints with HTTPS and egress checks, expired pending OAuth state, gated MCP resource refresh on `ResourcesChanged()`, and refused unadvertised `read_mcp_resource` URIs. See #538.
 - Scoped private Git tokens to `AGENT_FACTORY_GIT_AUTH_HOSTS` (default `github.com`) and required `GIT_AUTH_TOKEN_ENV` names to start with `AGENT_FACTORY_GIT_`. See #538.
 - Refused unreviewed add-ons declared in `domain.yaml` and refreshed configuration checks after those pins. See #538.
@@ -38,6 +39,8 @@
 ### Fixed
 
 - Multi-field Propose keeps each field's `reason` and `cited_evidence` unless a verifier or active lesson changes that field's value. A lesson or verifier update rewrites only the changed field and leaves sibling reasons and citations intact. See #534.
+- Carried the point-in-time as-of cutoff on the backtest call context instead of shared Factory fields, so concurrent live Observe, Propose, and RunTurn keep current sources, MCP tools, and active lessons. Two concurrent backtests with different cutoffs keep separate leakage reports. See #535.
+- Corrected discovery, SQL slice-search, CodeMode `sign_test`, and live-outcome lesson significance math. Continuous slices use Welch or Mann-Whitney, binary rates test against the rest rate, `sign_test` is two-sided, and outcome lessons apply ratio bias only to the prediction target field. See #536.
 
 ### Integrity
 

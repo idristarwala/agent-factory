@@ -31,8 +31,7 @@ func (f *Factory) RunPointInTimeBacktest(req PointInTimeRequest) (model.PointInT
 		return model.PointInTimeBacktest{}, err
 	}
 	policy := first(req.UnknownAvailability, first(d.UnknownAvailability, unknownAvailabilityExclude))
-	f.beginAsOf(req.AsOf, policy)
-	defer f.endAsOf()
+	ctx := WithAsOf(liveContext(), req.AsOf, policy)
 
 	cfg, err := f.getConfig(d.CurrentConfigurationID)
 	if err != nil {
@@ -49,7 +48,7 @@ func (f *Factory) RunPointInTimeBacktest(req PointInTimeRequest) (model.PointInT
 				continue
 			}
 			if lesson.CreatedAt != "" && stampAfter(lesson.CreatedAt, req.AsOf) {
-				f.recordLeakage("future_lesson", "lesson was derived after the as-of cutoff", map[string]any{"lesson_id": lesson.ID})
+				f.recordLeakage(ctx, "future_lesson", "lesson was derived after the as-of cutoff", map[string]any{"lesson_id": lesson.ID})
 			}
 		}
 	}
@@ -69,14 +68,14 @@ func (f *Factory) RunPointInTimeBacktest(req PointInTimeRequest) (model.PointInT
 			continue
 		}
 		if c.CreatedAt != "" && stampAfter(c.CreatedAt, req.AsOf) {
-			f.recordLeakage("future_case", "case was created after the as-of cutoff", map[string]any{"case_id": c.ID})
+			f.recordLeakage(ctx, "future_case", "case was created after the as-of cutoff", map[string]any{"case_id": c.ID})
 			continue
 		}
 		truth, ok := f.groundTruth(c, AssessOptions{})
 		if !ok {
 			continue
 		}
-		answer, replayErr := f.replayAnswer(c, d, cfg, nil)
+		answer, replayErr := f.replayAnswer(ctx, c, d, cfg, nil)
 		if replayErr != nil {
 			continue
 		}
@@ -87,7 +86,7 @@ func (f *Factory) RunPointInTimeBacktest(req PointInTimeRequest) (model.PointInT
 			"case_id": c.ID, "answer": answer, "truth": truth, "score": score,
 		})
 	}
-	state := f.currentAsOf()
+	state := currentAsOf(ctx)
 	report.LeakageBlocked = state.Blocked
 	report.Unverified = state.Unverified
 	if report.Cases > 0 {
@@ -155,13 +154,12 @@ func (f *Factory) GetPointInTimeBacktest(id string) (model.PointInTimeBacktest, 
 
 // ProbeAsOfSource lets tests attempt a source read under an as-of cutoff.
 func (f *Factory) ProbeAsOfSource(domainID, caseID, fact, asOf string) (model.EvidenceStatus, []map[string]any) {
-	f.beginAsOf(asOf, unknownAvailabilityExclude)
-	defer f.endAsOf()
+	ctx := WithAsOf(liveContext(), asOf, unknownAvailabilityExclude)
 	c, err := f.getCase(caseID)
 	if err != nil {
-		return model.EvidenceUnknown, f.currentAsOf().Blocked
+		return model.EvidenceUnknown, currentAsOf(ctx).Blocked
 	}
 	src := f.sourceFor(domainID)
-	lookup := f.lookupSourceAsOf(src, source.Request{CaseID: c.ID, Members: c.Members, Fact: fact, Input: c.Input, Metadata: c.Metadata})
-	return lookup.Status, f.currentAsOf().Blocked
+	lookup := f.lookupSourceAsOf(ctx, src, source.Request{CaseID: c.ID, Members: c.Members, Fact: fact, Input: c.Input, Metadata: c.Metadata})
+	return lookup.Status, currentAsOf(ctx).Blocked
 }

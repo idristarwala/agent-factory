@@ -71,7 +71,7 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - Decision memory of similar settled cases is toggleable per domain and records citations on the proposal.
 - Domains can start cases from schedules or signed webhooks. Repeated idempotency keys do not create duplicate cases.
 - Cases can carry validated image evidence into the worker context and the reviewer UI.
-- Linked domains spawn at most one downstream case per pipeline edge and expose `GET /api/cases/{id}/lineage`.
+- Linked domains spawn at most one downstream case per pipeline edge and expose `GET /api/cases/{id}/lineage`. A transform may `return` a dict. Dynamic `route` values require `allowed_routes`. CodeMode rejects huge Starlark repeats and `range` bounds before execution and charges analytics rows as `n * 64` bytes. Point-in-time backtests carry the as-of cutoff on the call context.
 - Versioned add-ons package declarative checks and safe HTTP tools. Install, review, pin, and remove them without changing the core engine.
 - Domain packs may `extends` a local folder or a pinned `git+https://` base. `agent-factory domain resolve` prints the merged pack and provenance. Content hashes use slash-separated paths and skip `extends.lock.json`.
 - Schema version 14 adds advisory-locked migrations, `scheduler_leases`, and tenant columns on tenant-scoped tables. `serve` handles SIGINT/SIGTERM with HTTP shutdown, scheduler wait, worker-pool stop, and factory close. `agent-factory db migrate|status|rollback|backup|retain|rotate-keys` operate the store lifecycle.

@@ -81,7 +81,24 @@ func (s *evalState) chargeRows(n int) error {
 		return fmt.Errorf("code_mode exceeded analytics step budget")
 	}
 	s.mu.Unlock()
-	return s.account(n)
+	bytes := n * rowByteCharge
+	if n > 0 && bytes/rowByteCharge != n {
+		bytes = int(^uint(0) >> 1)
+	}
+	return s.accountBytes(bytes)
+}
+
+func (s *evalState) accountBytes(n int) error {
+	if n < 0 {
+		n = 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.allocated += n
+	if s.maxAlloc > 0 && s.allocated > s.maxAlloc {
+		return fmt.Errorf("code_mode exceeded %d MB allocation cap", s.maxAlloc/(1024*1024))
+	}
+	return nil
 }
 
 func numericList(v starlark.Value) ([]float64, error) {
@@ -479,14 +496,7 @@ func (s *evalState) statSignTest(_ *starlark.Thread, _ *starlark.Builtin, args s
 		}
 	}
 	changed := pos + neg
-	p := 1.0
-	if changed > 0 {
-		k := pos
-		if neg > pos {
-			k = neg
-		}
-		p = learning.BinomialTail(k, changed)
-	}
+	p := learning.TwoSidedBinomial(pos, neg)
 	dict := starlark.NewDict(4)
 	_ = dict.SetKey(starlark.String("positive"), starlark.MakeInt(pos))
 	_ = dict.SetKey(starlark.String("negative"), starlark.MakeInt(neg))

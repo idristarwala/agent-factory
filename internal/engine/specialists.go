@@ -560,7 +560,7 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 			break
 		}
 		for _, call := range resp.ToolCalls {
-			trace := f.executeToolCall(c, d, scoped, call, turns, f.applicableLessonsFrom(c, d, facts), nil)
+			trace := f.executeToolCall(liveContext(), c, d, scoped, call, turns, f.applicableLessonsFrom(c, d, facts), nil)
 			traces = append(traces, trace)
 		}
 		specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "assistant", Content: resp.Text, ToolCalls: resp.ToolCalls})
@@ -594,7 +594,7 @@ func (f *Factory) applicableLessonsFrom(c model.Case, d model.Domain, facts []mo
 	if err != nil {
 		return nil
 	}
-	return f.applicableLessons(cfg, c.ID, facts)
+	return f.applicableLessons(liveContext(), cfg, c.ID, facts)
 }
 
 func (f *Factory) offlineSpecialistAnswer(d model.Domain, spec model.SpecialistTemplate, facts []model.Evidence, lessons []string) (any, []string) {
@@ -786,7 +786,7 @@ func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []strin
 			continue
 		}
 		facts, _ := f.SnapshotFacts(c.SnapshotID)
-		lessons := f.activeLessonStatements(cfg, c.ID, facts)
+		lessons := f.activeLessonStatements(liveContext(), cfg, c.ID, facts)
 		req := providers.Request{
 			Instructions: cfg.Instructions, Snapshot: map[string]any{"facts": factDocs(facts), "input": c.Input},
 			Lessons: lessons, AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,

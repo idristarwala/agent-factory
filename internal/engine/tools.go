@@ -274,6 +274,10 @@ func toolDefs(tools []registeredTool) []providers.ToolDef {
 }
 
 func (f *Factory) RunTurn(caseID, message string) (TurnResult, error) {
+	return f.runTurn(liveContext(), caseID, message)
+}
+
+func (f *Factory) runTurn(ctx context.Context, caseID, message string) (TurnResult, error) {
 	c, err := f.getCase(caseID)
 	if err != nil {
 		return TurnResult{}, err
@@ -293,7 +297,7 @@ func (f *Factory) RunTurn(caseID, message string) (TurnResult, error) {
 		return TurnResult{}, f.refuse("Turn", "max_turns reached")
 	}
 	if c.SnapshotID == "" {
-		if _, err := f.Observe(c.ID, nil); err != nil {
+		if _, err := f.observe(ctx, c.ID, nil, nil); err != nil {
 			return TurnResult{}, err
 		}
 		c, _ = f.getCase(caseID)
@@ -312,7 +316,7 @@ func (f *Factory) RunTurn(caseID, message string) (TurnResult, error) {
 	}
 	if runID, _ := f.Store.LatestRunID(c.ID); runID != "" {
 		if cps, _ := f.Store.ListCheckpoints(c.ID, runID); len(cps) > 0 && cps[len(cps)-1].Kind != "turn_complete" {
-			loop, resumeErr := f.runToolLoopResume(c.ID, d, runID, c.TurnCount+1, c.Messages)
+			loop, resumeErr := f.runToolLoopResume(ctx, c.ID, d, runID, c.TurnCount+1, c.Messages)
 			_ = f.settleModelCall(d, "worker", reservation, cost, toProviderUsage(loop.Usage), resumeErr != nil || loop.Failed)
 			if resumeErr != nil {
 				if pause, ok := IsDeferredPause(resumeErr); ok {
@@ -328,7 +332,7 @@ func (f *Factory) RunTurn(caseID, message string) (TurnResult, error) {
 			}, nil
 		}
 	}
-	loop, err := f.runToolLoop(c, d, message, false)
+	loop, err := f.runToolLoop(ctx, c, d, message, false)
 	_ = f.settleModelCall(d, "worker", reservation, cost, toProviderUsage(loop.Usage), err != nil || loop.Failed)
 	if err != nil {
 		if pause, ok := IsDeferredPause(err); ok {
@@ -427,7 +431,7 @@ func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registered
 	return tools, nil
 }
 
-func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, proposalMode bool) (loopOutcome, error) {
+func (f *Factory) runToolLoop(ctx context.Context, c model.Case, d model.Domain, userMessage string, proposalMode bool) (loopOutcome, error) {
 	rt := newCapabilityRuntime(d, c)
 	tools, err := f.loopTools(d, rt)
 	if err != nil {
@@ -440,11 +444,11 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 	}
 	facts := []model.Evidence{}
 	if c.SnapshotID != "" {
-		facts, _ = f.SnapshotFacts(c.SnapshotID)
+		facts, _ = f.snapshotFacts(ctx, c.SnapshotID)
 	}
-	applicable := f.applicableLessons(cfg, c.ID, facts)
-	lessons := f.activeLessonStatements(cfg, c.ID, facts)
-	_, memorySnippets := f.retrieveDecisionMemory(c, d, facts)
+	applicable := f.applicableLessons(ctx, cfg, c.ID, facts)
+	lessons := f.activeLessonStatements(ctx, cfg, c.ID, facts)
+	_, memorySnippets := f.retrieveDecisionMemory(ctx, c, d, facts)
 	retryReasons := retryReasonsFrom(c)
 	snapshotDoc := map[string]any{
 		"facts": factDocs(facts), "images": f.caseImages(c), "input": c.Input,
@@ -611,7 +615,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 				trace.Turn = turnIndex
 				trace.ToolCallID = call.ID
 			} else {
-				trace = f.executeToolCall(c, d, tools, call, turnIndex, applicable, rt)
+				trace = f.executeToolCall(ctx, c, d, tools, call, turnIndex, applicable, rt)
 			}
 			if payload, ok := parseDeferredResult(trace.Result); ok {
 				_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
@@ -792,10 +796,10 @@ func (f *Factory) chargeTurnUsage(d model.Domain, usage model.TokenUsage) {
 	}, false)
 }
 
-func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []registeredTool, call providers.ToolCall, turn int, lessons []model.Lesson, rt *capabilityRuntime) model.ToolTrace {
+func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Domain, tools []registeredTool, call providers.ToolCall, turn int, lessons []model.Lesson, rt *capabilityRuntime) model.ToolTrace {
 	started := time.Now()
 	trace := model.ToolTrace{Turn: turn, ToolName: call.Function.Name, ToolCallID: call.ID}
-	if blocked, reason := f.blockToolAsOf(call.Function.Name); blocked {
+	if blocked, reason := f.blockToolAsOf(ctx, call.Function.Name); blocked {
 		trace.IsError = true
 		trace.Result = reason
 		trace.DurationMS = time.Since(started).Milliseconds()
@@ -823,7 +827,7 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 	}
 	trace.Arguments = args
 	if call.Function.Name == toolCodeMode {
-		result, err := f.runCodeMode(c, d, tools, strings.TrimSpace(fmt.Sprint(args["script"])), turn, lessons, rt)
+		result, err := f.runCodeMode(ctx, c, d, tools, strings.TrimSpace(fmt.Sprint(args["script"])), turn, lessons, rt)
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
 			trace.IsError = true
@@ -1098,7 +1102,7 @@ func (f *Factory) proposeWithTools(c model.Case, d model.Domain, req providers.R
 	if len(c.Messages) == 0 {
 		seed = proposalUserPrompt(d, req.Snapshot, lessons)
 	}
-	loop, err := f.runToolLoop(c, d, seed, true)
+	loop, err := f.runToolLoop(liveContext(), c, d, seed, true)
 	if err != nil {
 		return providers.Response{}, err
 	}

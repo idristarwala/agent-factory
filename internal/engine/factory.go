@@ -75,12 +75,6 @@ type Factory struct {
 	investMu           *sync.Mutex
 	investCancel       map[string]context.CancelFunc
 	swarmMu            *sync.Mutex
-	asOfMu             *sync.Mutex
-	asOfCutoff         string
-	asOfUnknown        string
-	asOfBlocked        []map[string]any
-	asOfUnverified     bool
-	sourceCache        map[string]source.Lookup
 }
 
 const (
@@ -241,7 +235,7 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		tokenSinks: map[string]providers.TokenHandler{}, runtimeReady: map[string]bool{},
 		investCancel: map[string]context.CancelFunc{},
 		mcpMu:        &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{},
-		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{}, asOfMu: &sync.Mutex{},
+		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
 	}
 	f.loadGovernance()
 	f.initStreams()
@@ -335,13 +329,6 @@ func (f *Factory) shareRuntimeMaps() {
 			f.tokenSinks = map[string]providers.TokenHandler{}
 		}
 		f.tokenMu.Unlock()
-	}
-	if f.asOfMu != nil {
-		f.asOfMu.Lock()
-		if f.sourceCache == nil {
-			f.sourceCache = map[string]source.Lookup{}
-		}
-		f.asOfMu.Unlock()
 	}
 	if f.mcpMu != nil {
 		f.mcpMu.Lock()
@@ -1505,14 +1492,14 @@ func (f *Factory) registerDomainActionTargets(targets []domains.ActionTarget) er
 }
 
 func (f *Factory) Observe(caseID string, names []string) (model.Snapshot, error) {
-	return f.observe(caseID, names, nil)
+	return f.observe(liveContext(), caseID, names, nil)
 }
 
 func (f *Factory) ObserveRecords(caseID string, records []InlineEvidence) (model.Snapshot, error) {
-	return f.observe(caseID, nil, records)
+	return f.observe(liveContext(), caseID, nil, records)
 }
 
-func (f *Factory) observe(caseID string, names []string, records []InlineEvidence) (model.Snapshot, error) {
+func (f *Factory) observe(ctx context.Context, caseID string, names []string, records []InlineEvidence) (model.Snapshot, error) {
 	c, err := f.getCase(caseID)
 	if err != nil {
 		return model.Snapshot{}, err
@@ -1526,7 +1513,7 @@ func (f *Factory) observe(caseID string, names []string, records []InlineEvidenc
 		src = source.NewMemory()
 	}
 	lookupReq := func(name string) source.Lookup {
-		return f.lookupSourceAsOf(src, source.Request{CaseID: c.ID, Members: c.Members, Fact: name, Input: c.Input, Metadata: c.Metadata})
+		return f.lookupSourceAsOf(ctx, src, source.Request{CaseID: c.ID, Members: c.Members, Fact: name, Input: c.Input, Metadata: c.Metadata})
 	}
 	if len(names) == 0 {
 		for _, item := range d.Sources {
@@ -1622,6 +1609,10 @@ func (f *Factory) MutateSnapshot(snapshotID string, evidenceIDs []string) error 
 }
 
 func (f *Factory) SnapshotFacts(snapshotID string) ([]model.Evidence, error) {
+	return f.snapshotFacts(liveContext(), snapshotID)
+}
+
+func (f *Factory) snapshotFacts(ctx context.Context, snapshotID string) ([]model.Evidence, error) {
 	raw, err := f.Store.Get("snapshot", snapshotID)
 	if err != nil || raw == nil {
 		return nil, errs.Refuse("unknown snapshot")
@@ -1642,7 +1633,7 @@ func (f *Factory) SnapshotFacts(snapshotID string) ([]model.Evidence, error) {
 		}
 		facts = append(facts, ev)
 	}
-	return f.filterEvidenceAsOf(facts), nil
+	return f.filterEvidenceAsOf(ctx, facts), nil
 }
 
 func provenanceFrom(loaded *domains.Domain) *model.DomainProvenance {

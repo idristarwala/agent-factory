@@ -548,6 +548,10 @@ func (f *Factory) AssessLessonHeldOut(lessonID string, baseline, candidate, iden
 }
 
 func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, opts AssessOptions) (map[string]any, error) {
+	return f.assessLessonWithOptions(liveContext(), lessonID, baseline, candidate, identicalA, identicalB, opts)
+}
+
+func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, opts AssessOptions) (map[string]any, error) {
 	_ = baseline
 	_ = candidate
 	_ = identicalA
@@ -560,7 +564,7 @@ func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, 
 		return nil, f.refuse("Assess", "only an understood lesson under assessment can be assessed")
 	}
 	opts.HeldOut = true
-	replayedBase, replayedCand, replay, err := f.replayHeldOut(lesson, opts)
+	replayedBase, replayedCand, replay, err := f.replayHeldOut(ctx, lesson, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -626,14 +630,14 @@ func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, 
 			filteredReplay[id] = v
 		}
 		if c, err := f.getCase(id); err == nil {
-			facts, _ := f.SnapshotFacts(c.SnapshotID)
+			facts, _ := f.snapshotFacts(ctx, c.SnapshotID)
 			if f.lessonApplies(lesson, c.ID, facts) {
 				inScope++
 			}
 		}
 	}
 	if lesson.Kind == model.LessonPolicy {
-		result := f.assessPolicyLesson(lesson, d, cfg, filteredBase, filteredCand, filteredReplay, inScope, minHeldOutCases(opts))
+		result := f.assessPolicyLesson(ctx, lesson, d, cfg, filteredBase, filteredCand, filteredReplay, inScope, minHeldOutCases(opts))
 		lesson.Evidence = result
 		if err := f.save("lesson", lesson.ID, lesson); err != nil {
 			return nil, err
@@ -693,7 +697,7 @@ func splitHalfRuns(baseline map[string][]float64) (map[string][]float64, map[str
 	return odd, even
 }
 
-func (f *Factory) assessPolicyLesson(lesson model.Lesson, d model.Domain, cfg model.Configuration, baseline, candidate map[string][]float64, replay map[string]any, inScope, minCases int) map[string]any {
+func (f *Factory) assessPolicyLesson(ctx stdctx.Context, lesson model.Lesson, d model.Domain, cfg model.Configuration, baseline, candidate map[string][]float64, replay map[string]any, inScope, minCases int) map[string]any {
 	outHarm, inFlips := 0.0, []string{}
 	outCases := 0
 	for id, rowRaw := range replay {
@@ -702,7 +706,7 @@ func (f *Factory) assessPolicyLesson(lesson model.Lesson, d model.Domain, cfg mo
 		if err != nil {
 			continue
 		}
-		facts, _ := f.SnapshotFacts(c.SnapshotID)
+		facts, _ := f.snapshotFacts(ctx, c.SnapshotID)
 		baseAnswers := anySlice(row["baseline_answers"])
 		candAnswers := anySlice(row["candidate_answers"])
 		flipped := false
@@ -826,6 +830,10 @@ func (f *Factory) heldOutCaseEligible(c model.Case, opts AssessOptions) bool {
 }
 
 func (f *Factory) PreviewActivation(lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
+	return f.previewActivation(liveContext(), lessonID, settled, candidateRuns, baseline, candidate, identicalA, identicalB)
+}
+
+func (f *Factory) previewActivation(ctx stdctx.Context, lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
 	_ = settled
 	_ = candidateRuns
 	_ = baseline
@@ -875,7 +883,7 @@ func (f *Factory) PreviewActivation(lessonID string, settled map[string]any, can
 			if len(answers) > 0 && len(baseAnswers) > 0 && !answersEqual(answers[0], baseAnswers[0]) {
 				c, cerr := f.getCase(caseID)
 				if cerr == nil {
-					facts, _ := f.SnapshotFacts(c.SnapshotID)
+					facts, _ := f.snapshotFacts(ctx, c.SnapshotID)
 					if f.lessonApplies(lesson, c.ID, facts) {
 						changed = append(changed, caseID)
 					}

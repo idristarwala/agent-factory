@@ -295,7 +295,8 @@ func TestStarlarkPipelineTransformAndRoute(t *testing.T) {
 	attach(f, alt.ID)
 	if _, err := f.SetPipelineLinks(up.ID, owner().ID, []model.PipelineLink{{
 		ID: "to-down", DomainID: down.ID, When: "approved",
-		FieldMap: map[string]string{"sku": "input.sku"},
+		FieldMap:      map[string]string{"sku": "input.sku"},
+		AllowedRoutes: []string{"pipe-alt", "pipe-down"},
 		Transform: `
 skus = [item["sku"] for item in listings]
 route = "pipe-alt" if answer == "complete" else "pipe-down"
@@ -354,6 +355,114 @@ result = {"sku": mapped.get("sku"), "skus": skus, "count": len(skus)}
 		}
 	default:
 		t.Fatalf("child input %#v", child.Input)
+	}
+}
+
+func TestStarlarkPipelineReturnUnwrapsDict(t *testing.T) {
+	f := openFactory(t)
+	up := defineNamed(t, f, "pipe-ret-up")
+	down := defineNamed(t, f, "pipe-ret-down")
+	attach(f, up.ID)
+	attach(f, down.ID)
+	if _, err := f.SetPipelineLinks(up.ID, owner().ID, []model.PipelineLink{{
+		ID: "to-down", DomainID: down.ID, When: "approved",
+		Transform: `
+return {"sku": mapped.get("sku"), "count": len(listings)}
+`,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := f.AdmitCase(engine.AdmitOptions{
+		DomainID: up.ID, ItemID: "item-return", AutoAdvance: boolPtr(false),
+		Input: map[string]any{"sku": "A1", "listings": []any{map[string]any{"sku": "A1"}, map[string]any{"sku": "B2"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Observe(c.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Check(prop.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Decide(prop.ID, owner().ID, "accept", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	lineage, err := f.CaseLineage(c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edges, _ := lineage["edges"].([]model.LineageEdge)
+	if len(edges) != 1 {
+		t.Fatalf("lineage %#v", lineage)
+	}
+	child, err := store.GetTyped[model.Case](f.Store, "case", edges[0].ChildCaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if child.Input["sku"] != "A1" {
+		t.Fatalf("return transform input %#v", child.Input)
+	}
+	if _, leak := child.Input["__codemode"]; leak {
+		t.Fatalf("__codemode leaked into downstream input %#v", child.Input)
+	}
+}
+
+func TestStarlarkPipelineRouteOutsideAllowlistRefused(t *testing.T) {
+	f := openFactory(t)
+	up := defineNamed(t, f, "pipe-deny-up")
+	down := defineNamed(t, f, "pipe-deny-down")
+	alt := defineNamed(t, f, "pipe-deny-alt")
+	attach(f, up.ID)
+	attach(f, down.ID)
+	attach(f, alt.ID)
+	if _, err := f.SetPipelineLinks(up.ID, owner().ID, []model.PipelineLink{{
+		ID: "to-down", DomainID: down.ID, When: "approved",
+		AllowedRoutes: []string{"pipe-deny-down"},
+		Transform:     `route = "pipe-deny-alt"` + "\n" + `result = {"sku": "A1"}`,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	got := admitProposeCheck(t, f, up.ID, "item-deny-route")
+	if _, err := f.Decide(got.proposalID, owner().ID, "accept", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	lineage, err := f.CaseLineage(got.caseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edges, _ := lineage["edges"].([]model.LineageEdge)
+	if len(edges) != 0 {
+		t.Fatalf("route outside allowed_routes must be refused %#v", lineage)
+	}
+
+	up2 := defineNamed(t, f, "pipe-closed-up")
+	down2 := defineNamed(t, f, "pipe-closed-down")
+	alt2 := defineNamed(t, f, "pipe-closed-alt")
+	attach(f, up2.ID)
+	attach(f, down2.ID)
+	attach(f, alt2.ID)
+	if _, err := f.SetPipelineLinks(up2.ID, owner().ID, []model.PipelineLink{{
+		ID: "to-down", DomainID: down2.ID, When: "approved",
+		Transform: `route = "pipe-closed-alt"` + "\n" + `result = {"sku": "A1"}`,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	got2 := admitProposeCheck(t, f, up2.ID, "item-closed-route")
+	if _, err := f.Decide(got2.proposalID, owner().ID, "accept", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	lineage2, err := f.CaseLineage(got2.caseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edges2, _ := lineage2["edges"].([]model.LineageEdge)
+	if len(edges2) != 0 {
+		t.Fatalf("dynamic route with empty allowed_routes must be refused %#v", lineage2)
 	}
 }
 

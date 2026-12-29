@@ -1474,6 +1474,7 @@ type PipelineLink struct {
 	TransformMaxSteps  int               `json:"transform_max_steps,omitempty" yaml:"transform_max_steps"`
 	TransformTimeoutMS int               `json:"transform_timeout_ms,omitempty" yaml:"transform_timeout_ms"`
 	TransformMemoryMB  int               `json:"transform_memory_mb,omitempty" yaml:"transform_memory_mb"`
+	AllowedRoutes      []string          `json:"allowed_routes,omitempty" yaml:"allowed_routes"`
 }
 
 // LineageEdge is one durable hop from a parent case to a downstream case.

@@ -85,9 +85,12 @@ result = stats.sign_test(xs, ys)
 	}
 	value, _ := got.Value.(map[string]any)
 	sign, _ := value["result"].(map[string]any)
-	want := learning.BinomialTail(3, 5) // two-sided convention uses max(pos,neg)
+	want := learning.TwoSidedBinomial(3, 2)
 	if math.Abs(asF(sign["p_value"])-want) > 1e-12 {
-		t.Fatalf("sign_test p=%v want %v (%#v)", sign["p_value"], want, sign)
+		t.Fatalf("sign_test p=%v want two-sided %v (%#v)", sign["p_value"], want, sign)
+	}
+	if math.Abs(want-1.0) > 1e-12 {
+		t.Fatalf("3 vs 2 two-sided p should be 1, got %v", want)
 	}
 }
 

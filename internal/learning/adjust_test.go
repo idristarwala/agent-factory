@@ -106,4 +106,8 @@ func TestFieldScopedAdjustmentLeavesOtherFields(t *testing.T) {
 	if m["forecast"] != 115.0 || m["category"] != "shoes" {
 		t.Fatalf("scoped adjust %#v", m)
 	}
+	scalar, traces := ApplyNumericAdjustments(100.0, []NumericAdjustment{{Field: "forecast", Percent: &pct}})
+	if scalar != 115.0 || len(traces) == 0 || !traces[0].Applied {
+		t.Fatalf("scalar field-tagged adjust %#v %#v", scalar, traces)
+	}
 }

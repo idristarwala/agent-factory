@@ -22,7 +22,6 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	ctx := obs.WithCaseID(context.Background(), caseID)
 	ctx, span := obs.Start(ctx, "propose")
 	defer span.End()
-	_ = ctx
 	c, err := f.getCase(caseID)
 	if err != nil {
 		return model.Proposal{}, err
@@ -62,15 +61,15 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	if err != nil {
 		return model.Proposal{}, err
 	}
-	facts, err := f.SnapshotFacts(c.SnapshotID)
+	facts, err := f.snapshotFacts(ctx, c.SnapshotID)
 	if err != nil {
 		_ = f.Store.ReleaseBudget(reservation)
 		return model.Proposal{}, err
 	}
 	snapshotDoc := map[string]any{"facts": factDocs(facts), "input": c.Input}
-	applicable := f.applicableLessons(cfg, c.ID, facts)
-	lessons := f.activeLessonStatements(cfg, c.ID, facts)
-	citations, memorySnippets := f.retrieveDecisionMemory(c, d, facts)
+	applicable := f.applicableLessons(ctx, cfg, c.ID, facts)
+	lessons := f.activeLessonStatements(ctx, cfg, c.ID, facts)
+	citations, memorySnippets := f.retrieveDecisionMemory(ctx, c, d, facts)
 	instructions := f.withRolePrompt(d.ID, "worker", cfg.Instructions)
 	retryReasons := retryReasonsFrom(c)
 	if len(retryReasons) > 0 {
@@ -190,7 +189,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		syncParsedFieldsWithAnswer(d, parsed, answer, "verifier-adjusted")
 	}
 	beforeLessons := answer
-	answer, _ = f.applyLessons(c.ID, cfg, facts, answer)
+	answer, _ = f.applyLessons(ctx, c.ID, cfg, facts, answer)
 	if domainHasFields(d) {
 		if !answersEqual(beforeLessons, answer) {
 			syncParsedFieldsWithAnswer(d, parsed, answer, "lesson-adjusted")

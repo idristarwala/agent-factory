@@ -1,10 +1,9 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"sync"
-
-	stdctx "context"
 
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
@@ -15,7 +14,7 @@ import (
 
 const replayWorkers = 4
 
-func (f *Factory) replayHeldOut(lesson model.Lesson, opts AssessOptions) (map[string][]float64, map[string][]float64, map[string]any, error) {
+func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts AssessOptions) (map[string][]float64, map[string][]float64, map[string]any, error) {
 	baseline := map[string][]float64{}
 	candidate := map[string][]float64{}
 	replay := map[string]any{}
@@ -118,12 +117,12 @@ func (f *Factory) replayHeldOut(lesson model.Lesson, opts AssessOptions) (map[st
 				var baseAnswers, candAnswers []any
 				var runErr error
 				for i := 0; i < learning.AssessRepeats; i++ {
-					baseAnswer, err := f.replayAnswer(c, d, cfg, nil)
+					baseAnswer, err := f.replayAnswer(ctx, c, d, cfg, nil)
 					if err != nil {
 						runErr = err
 						break
 					}
-					candAnswer, err := f.replayAnswer(c, d, cfg, &lesson)
+					candAnswer, err := f.replayAnswer(ctx, c, d, cfg, &lesson)
 					if err != nil {
 						runErr = err
 						break
@@ -144,7 +143,7 @@ func (f *Factory) replayHeldOut(lesson model.Lesson, opts AssessOptions) (map[st
 						"ground_truth": truth, "baseline_answers": baseAnswers, "candidate_answers": candAnswers,
 						"baseline_scores": baseRuns, "candidate_scores": candRuns,
 						"field_diffs": replayFieldDiffs(d, candAnswers, truth),
-						"in_scope":    f.replayCaseInScope(lesson, c),
+						"in_scope":    f.replayCaseInScope(ctx, lesson, c),
 					},
 				}
 			}
@@ -193,8 +192,8 @@ func (f *Factory) replayHeldOut(lesson model.Lesson, opts AssessOptions) (map[st
 	return baseline, candidate, replay, nil
 }
 
-func (f *Factory) replayCaseInScope(lesson model.Lesson, c model.Case) bool {
-	facts, _ := f.SnapshotFacts(c.SnapshotID)
+func (f *Factory) replayCaseInScope(ctx context.Context, lesson model.Lesson, c model.Case) bool {
+	facts, _ := f.snapshotFacts(ctx, c.SnapshotID)
 	return f.lessonApplies(lesson, c.ID, facts)
 }
 
@@ -219,12 +218,12 @@ func (f *Factory) ReplayProgressFor(lessonID string) (model.ReplayProgress, erro
 	return decode[model.ReplayProgress](raw)
 }
 
-func (f *Factory) replayAnswer(c model.Case, d model.Domain, cfg model.Configuration, candidate *model.Lesson) (any, error) {
-	facts, err := f.SnapshotFacts(c.SnapshotID)
+func (f *Factory) replayAnswer(ctx context.Context, c model.Case, d model.Domain, cfg model.Configuration, candidate *model.Lesson) (any, error) {
+	facts, err := f.snapshotFacts(ctx, c.SnapshotID)
 	if err != nil {
 		return nil, err
 	}
-	applicable := f.applicableLessons(cfg, c.ID, facts)
+	applicable := f.applicableLessons(ctx, cfg, c.ID, facts)
 	if candidate != nil && f.lessonApplies(*candidate, c.ID, facts) {
 		applicable = append(applicable, *candidate)
 	}
@@ -233,7 +232,7 @@ func (f *Factory) replayAnswer(c model.Case, d model.Domain, cfg model.Configura
 		lessons = append(lessons, item.Statement)
 	}
 	images := f.caseImages(c)
-	_, memorySnippets := f.retrieveDecisionMemory(c, d, facts)
+	_, memorySnippets := f.retrieveDecisionMemory(ctx, c, d, facts)
 	snapshotDoc := map[string]any{
 		"facts": factDocs(facts), "input": c.Input, "images": images,
 		"tool_traces": readOnlyToolTraces(c.ToolTraces), "decision_memory": memorySnippets,
@@ -450,7 +449,7 @@ func (f *Factory) recordJudge(lesson model.Lesson, result map[string]any, cases 
 	if judge == nil {
 		return
 	}
-	resp, err := judge.Complete(stdctx.Background(), providers.Request{
+	resp, err := judge.Complete(context.Background(), providers.Request{
 		Purpose: "assess", Instructions: f.withRolePrompt(lesson.DomainID, "judge", lesson.Statement),
 		Snapshot: map[string]any{"lesson_id": lesson.ID, "baseline_cases": cases, "replay": result["replay_cases"]},
 	})

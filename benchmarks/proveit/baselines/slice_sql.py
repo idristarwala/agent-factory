@@ -41,12 +41,16 @@ def adjust_pvalues(p_values: list[float], method: str = "benjamini_hochberg") ->
     return list(json.loads(proc.stdout)["adjusted"])
 
 
-def binomial_tail(k: int, n: int) -> float:
+def rate_difference_p(slice_hits: int, slice_n: int, rest_hits: int, rest_n: int) -> float:
     binary = _binary()
     if not binary:
-        raise RuntimeError("agent-factory binary is required so slice search can call learning.BinomialTail")
+        raise RuntimeError("agent-factory binary is required so slice search can call learning.RateDifferencePValue")
     proc = subprocess.run(
-        [binary, "stats", "binomial", "--k", str(k), "--n", str(n)],
+        [
+            binary, "stats", "proportion",
+            "--slice-hits", str(slice_hits), "--slice-n", str(slice_n),
+            "--rest-hits", str(rest_hits), "--rest-n", str(rest_n),
+        ],
         check=True,
         capture_output=True,
         text=True,
@@ -56,22 +60,29 @@ def binomial_tail(k: int, n: int) -> float:
 
 def slice_search(records: list[dict[str, Any]], dimensions: list[str], outcome: str = "outcome", threshold: float = 0.05) -> list[dict[str, Any]]:
     groups: dict[str, dict[str, Any]] = {}
+    global_hits, global_n = 0, 0
     for rec in records:
+        global_n += 1
+        hit = float(rec.get(outcome) or 0) > 0
+        if hit:
+            global_hits += 1
         slice_vals = {dim: rec[dim] for dim in dimensions if rec.get(dim) not in (None, "")}
         if not slice_vals:
             continue
         key = "|".join(f"{k}={slice_vals[k]}" for k in sorted(slice_vals))
         bucket = groups.setdefault(key, {"slice": slice_vals, "hits": 0, "n": 0})
         bucket["n"] += 1
-        if float(rec.get(outcome) or 0) > 0:
+        if hit:
             bucket["hits"] += 1
     rows = []
     raw = []
     for key in sorted(groups):
         bucket = groups[key]
-        p = binomial_tail(int(bucket["hits"]), int(bucket["n"]))
+        rest_hits = global_hits - int(bucket["hits"])
+        rest_n = global_n - int(bucket["n"])
+        p = rate_difference_p(int(bucket["hits"]), int(bucket["n"]), rest_hits, rest_n)
         raw.append(p)
-        rows.append({**bucket, "raw_p": p, "method": "sql_group_by"})
+        rows.append({**bucket, "raw_p": p, "rest_hits": rest_hits, "rest_n": rest_n, "method": "sql_group_by"})
     adjusted = adjust_pvalues(raw) if raw else []
     findings = []
     for row, adj in zip(rows, adjusted):
