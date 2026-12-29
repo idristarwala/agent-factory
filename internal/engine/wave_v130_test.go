@@ -106,12 +106,12 @@ func TestLearningCurveResumeMatchesUninterrupted(t *testing.T) {
 	}
 	partial, err := f.RunLearningCurveReplay(engine.LearningCurveRequest{
 		Dataset: "retail-inventory", Scenario: "stable", Months: 6, Seed: 21,
-		WorkDir: work, StopAfter: 40,
+		WorkDir: work, StopAfter: 8,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if partial.Status != "running" || partial.Step != 40 {
+	if partial.Status != "running" || partial.Step != 8 {
 		t.Fatalf("partial %#v", partial)
 	}
 	resumed, err := f.RunLearningCurveReplay(engine.LearningCurveRequest{ResumeID: partial.ID, WorkDir: work})

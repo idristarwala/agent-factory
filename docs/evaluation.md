@@ -64,7 +64,7 @@ Packs declare `pattern_vocab` (`slice_keys`, `mechanisms`, `time_fields`, `data_
 generality = (runnable_non_retail / n_non_retail) * mean(min(1, score_i / max(best_baseline_i, epsilon)))
 ```
 
-The worst-domain relative score is reported separately. A pack fails if its null-control false-discovery rate exceeds 0.05. Offline CI uses the always-no-pattern baseline. IT incidents, energy, finance, and healthcare run from declarative packs and synthetic fixtures.
+The worst-domain relative score is reported separately. A pack fails if its null-control false-discovery rate exceeds 0.05. Each pack is split with the Wave 1 chronological sealed-holdout policy: discovery uses the public development partition, confirmation uses the sealed holdout, and the release-test partition stays sealed. Relative scores use the Wave 1 baseline runner on the same development rows. IT incidents, energy, finance, and healthcare run from declarative packs and synthetic fixtures.
 
 ```bash
 python3 benchmarks/phase13/harness/generality.py
@@ -74,7 +74,7 @@ python3 benchmarks/phase13/harness/pack_guard.py --binary ./agent-factory
 
 ## Learning-curve replay
 
-A chronological replay covers at least six simulated months on one retail and one non-retail series. Two isolated copies start from the same state. Both predict with only data available at the simulated clock, then outcomes are revealed. The learning copy records live outcomes and applies the `governed_assess` policy: confirm, classify, assess, preview, and activate only after a passing assessment. Production defaults stay unchanged; live outcomes still never auto-activate a lesson. The frozen copy never activates new lessons. Reports include monthly and cumulative MAE, WAPE, sMAPE, and pinball loss, the frozen-copy delta, and lesson expiry metrics.
+A chronological replay covers at least six simulated months on one retail and one non-retail series. The series is split with the Wave 1 chronological sealed-holdout policy and the report records those cuts. Replay still walks the full six months in time order with the point-in-time cutoff, so later expiry can be observed. Two isolated copies start from the same state. Both predict with only data available at the simulated clock, then outcomes are revealed. The report also compares the learning copy with a last-value baseline on the same visible history. The learning copy records live outcomes and applies the `governed_assess` policy: confirm, classify, assess, preview, and activate only after a passing assessment. Production defaults stay unchanged; live outcomes still never auto-activate a lesson. The frozen copy never activates new lessons. Reports include monthly and cumulative MAE, WAPE, sMAPE, and pinball loss, the frozen-copy delta, and lesson expiry metrics.
 
 ```bash
 ./agent-factory learning-curve --dataset retail-inventory --scenario stable --months 6

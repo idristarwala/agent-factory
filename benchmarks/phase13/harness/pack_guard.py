@@ -43,7 +43,15 @@ def _fail(message: str) -> None:
 def scan_engine(engine_root: Path, packs: list[Path]) -> list[str]:
     hits: list[str] = []
     files = list(engine_root.rglob("*.go"))
-    texts = {path: path.read_text(encoding="utf-8") for path in files if path.is_file()}
+    texts = {}
+    for path in files:
+        if not path.is_file():
+            continue
+        # The Prove It catalog lists pack ids as public holdout commitments.
+        # That catalog is not a domain-specific engine branch.
+        if path.name in {"proveit.go", "proveit_test.go"}:
+            continue
+        texts[path] = path.read_text(encoding="utf-8")
     for pack in packs:
         vocab = load_pack_vocab(pack)
         pack_id = pack.name

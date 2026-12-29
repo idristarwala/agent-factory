@@ -134,6 +134,9 @@ func ProveItCatalog() []ProveItDomain {
 		{ID: "incident-rca", Phase: 13, Pack: "benchmarks/phase13/domains/incident-rca", PatternFinding: true, Chronological: true, Tasks: []string{"slice_search", "anomaly", "single_llm"}, NullControls: true, License: "mixed", Redistribute: false},
 		{ID: "inventory-anomaly", Phase: 13, Pack: "benchmarks/phase13/domains/inventory-anomaly", PatternFinding: true, Chronological: true, Tasks: []string{"slice_search", "anomaly", "single_llm"}, NullControls: true, License: "mixed", Redistribute: false},
 		{ID: "forecast-regime", Phase: 13, Pack: "benchmarks/phase13/domains/forecast-regime", PatternFinding: true, Chronological: true, Tasks: []string{"forecasting", "anomaly", "slice_search", "single_llm"}, NullControls: true, License: "mixed", Redistribute: false},
+		{ID: "energy-load", Phase: 13, Pack: "benchmarks/phase13/domains/energy-load", PatternFinding: true, Chronological: true, Tasks: []string{"forecasting", "anomaly", "slice_search", "single_llm"}, NullControls: true, License: "synthetic", Redistribute: true},
+		{ID: "finance-anomaly", Phase: 13, Pack: "benchmarks/phase13/domains/finance-anomaly", PatternFinding: true, Chronological: true, Tasks: []string{"anomaly", "slice_search", "single_llm"}, NullControls: true, License: "synthetic", Redistribute: true},
+		{ID: "healthcare-ops", Phase: 13, Pack: "benchmarks/phase13/domains/healthcare-ops", PatternFinding: true, Chronological: true, Tasks: []string{"anomaly", "slice_search", "single_llm"}, NullControls: true, License: "synthetic", Redistribute: true},
 	}
 	return append(phases, packs...)
 }

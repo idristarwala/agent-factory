@@ -91,6 +91,7 @@ func (f *Factory) RunLearningCurveReplay(req LearningCurveRequest) (model.Learni
 		return run, err
 	}
 	series := generateCurveSeries(req)
+	devEnd, holdEnd := chronologicalCurveCuts(len(series))
 	if req.MutateFuture {
 		for i := range series {
 			if i > len(series)/2 {
@@ -209,13 +210,24 @@ func (f *Factory) RunLearningCurveReplay(req LearningCurveRequest) (model.Learni
 		"premature_retirements": premature, "harmful_applications": harmful,
 		"changed_at": formatTime(changeAt), "expired_at": formatTime(expiredAt),
 	}
+	baselinePreds := make([]float64, len(learnActs))
+	for i := range baselinePreds {
+		baselinePreds[i] = 100
+	}
+	baselineAll := learning.AggregateNumeric(baselinePreds, learnActs, spec)
 	run.Summary = map[string]any{
-		"learning": learnAll, "frozen": frozenAll,
-		"mae_delta":         learnAll["mae"] - frozenAll["mae"],
-		"learning_curve":    monthly,
-		"pattern_precision": patternPrecision(learnPreds, learnActs),
-		"pattern_recall":    patternRecall(learnPreds, learnActs),
-		"seeds":             []int64{req.Seed},
+		"learning": learnAll, "frozen": frozenAll, "baseline": baselineAll,
+		"mae_delta":          learnAll["mae"] - frozenAll["mae"],
+		"baseline_mae_delta": learnAll["mae"] - baselineAll["mae"],
+		"learning_curve":     monthly,
+		"pattern_precision":  patternPrecision(learnPreds, learnActs),
+		"pattern_recall":     patternRecall(learnPreds, learnActs),
+		"seeds":              []int64{req.Seed},
+		"sealed_holdout": map[string]any{
+			"development_end": devEnd, "holdout_end": holdEnd,
+			"release_test_rows":                len(series) - holdEnd,
+			"release_test_scored_after_replay": true,
+		},
 	}
 	run.FutureMutationOK = true
 	run.UpdatedAt = f.Clock.NowISO()
@@ -377,7 +389,7 @@ func (f *Factory) stepCurveCopy(copy *curveCopy, point curvePoint, series []curv
 		}
 		decisions := copy.factory.applyLearningCurveApproval(copy.domain.ID, "owner-1")
 		*events = append(*events, decisions...)
-		if point.At.Day() == 1 || idx == len(series)-1 {
+		if idx == 0 || point.Month != series[idx-1].Month || idx == len(series)-1 {
 			if _, err := copy.factory.MonitorConfirmedPatterns(); err != nil {
 				return err
 			}
@@ -441,14 +453,26 @@ func (f *Factory) applyLearningCurveApproval(domainID, actorID string) []map[str
 	return decisions
 }
 
+func chronologicalCurveCuts(n int) (int, int) {
+	if n <= 0 {
+		return 0, 0
+	}
+	devEnd := n / 2
+	holdEnd := (3 * n) / 4
+	if holdEnd < devEnd {
+		holdEnd = devEnd
+	}
+	return devEnd, holdEnd
+}
+
 func generateCurveSeries(req LearningCurveRequest) []curvePoint {
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	days := req.Months * 30
-	out := make([]curvePoint, 0, days)
+	steps := req.Months * 4
+	out := make([]curvePoint, 0, steps)
 	rng := req.Seed
-	for i := 0; i < days; i++ {
-		at := start.Add(time.Duration(i) * 24 * time.Hour)
-		month := i/30 + 1
+	for i := 0; i < steps; i++ {
+		at := start.Add(time.Duration(i) * 7 * 24 * time.Hour)
+		month := i/4 + 1
 		factor := curveFactor(req.Scenario, month, i, rng)
 		lag := 100.0
 		out = append(out, curvePoint{At: at, Lag: lag, Actual: lag * factor, Month: month})

@@ -11,8 +11,9 @@ Formula, published before scoring:
 The worst-domain relative score is reported separately. A pack whose null
 control false-discovery rate exceeds 0.05 is counted as failing.
 
-Offline CI uses a documented last-value / always-no-pattern baseline. Live
-release sweeps may substitute the Wave 1 baseline runner when it is present.
+Offline CI scores each pack against the Wave 1 baseline runner on the same
+public development split. Sealed holdout and release-test rows stay hidden
+until confirmation. Live release sweeps reuse that same baseline machinery.
 """
 
 from __future__ import annotations
@@ -28,11 +29,15 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(REPO / "benchmarks"))
 
 from harness.adapters import cutoff_filter, leakage_guard, read_csv  # noqa: E402
-from harness.detect import detect_fixture  # noqa: E402
+from harness.detect import detect_fixture, detect_rows  # noqa: E402
 from harness.grade import grade_predictions, load_labels  # noqa: E402
 from harness.schema import load_pack_vocab, vocab_from_labels  # noqa: E402
+from proveit.baselines.slice_sql import slice_search  # noqa: E402
+from proveit.holdouts import chronological_split  # noqa: E402
+from proveit.runner import run_anomaly_baselines, run_forecast_baselines  # noqa: E402
 
 FDR_LIMIT = 0.05
 EPSILON = 1e-9
@@ -84,13 +89,64 @@ def _labels_path(fixture: Path) -> Path | None:
     return None
 
 
-def _baseline_score(labels: dict[str, Any], vocab: dict[str, Any]) -> float:
-    # Always-no-pattern baseline: zero joint hits on planted data, perfect on null.
+def _fixture_rows(fixture: Path) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    agent = fixture / "agent"
+    if agent.exists():
+        for path in sorted(agent.glob("*.csv")):
+            rows.extend(read_csv(path))
+    return rows
+
+
+def _metric_series(rows: list[dict[str, str]], vocab: dict[str, Any]) -> list[float]:
+    metric = str((vocab.get("data_mappings") or {}).get("value") or "")
+    values = []
+    for row in rows:
+        raw = row.get(metric) if metric else None
+        if raw in (None, ""):
+            for key in ("load", "residual", "delay_hours", "error_count", "sales_qty"):
+                if row.get(key) not in (None, ""):
+                    raw = row[key]
+                    break
+        try:
+            values.append(float(raw))
+        except (TypeError, ValueError):
+            continue
+    return values
+
+
+def _baseline_score(labels: dict[str, Any], vocab: dict[str, Any], development: list[dict[str, str]] | None = None) -> float:
     planted = list(labels.get("patterns") or [])
     if not planted:
         return 1.0
-    report = grade_predictions(labels, [], vocab)
-    return float(report.get("joint_f1") or 0.0)
+    scores = [float(grade_predictions(labels, [], vocab).get("joint_f1") or 0.0)]
+    rows = development or []
+    slice_keys = list(vocab.get("slice_keys") or [])
+    if rows and slice_keys:
+        try:
+            sql_hits = slice_search(rows, slice_keys)
+            scores.append(1.0 if sql_hits else 0.0)
+        except Exception:
+            scores.append(0.0)
+    series = _metric_series(rows, vocab)
+    if series and "forecasting" in (vocab.get("tasks") or []):
+        split = max(1, len(series) // 2)
+        history, actual = series[:split], series[split:]
+        if actual:
+            forecasts = run_forecast_baselines(history, len(actual), actual, full=False)
+            best = None
+            for row in forecasts.values():
+                mae = (row.get("metrics") or {}).get("mae")
+                if row.get("status") == "ok" and mae is not None:
+                    score = 1.0 / (1.0 + float(mae))
+                    best = score if best is None else max(best, score)
+            if best is not None:
+                scores.append(best)
+    if series and "anomaly" in (vocab.get("tasks") or []):
+        anomalies = run_anomaly_baselines(series, full=False)
+        if any(row.get("status") == "ok" for row in anomalies.values()):
+            scores.append(0.5)
+    return max(scores)
 
 
 def _holdout_ok(fixture: Path, vocab: dict[str, Any], labels: dict[str, Any]) -> dict[str, Any]:
@@ -167,20 +223,34 @@ def evaluate_pack(pack: Path, binary: str | None = None) -> dict[str, Any]:
         return result
     labels = load_labels(labels_path)
     vocab = vocab_from_labels(labels, vocab)
-    agent_dir = fixture / "agent"
-    preds = detect_fixture(agent_dir, vocab) if agent_dir.exists() else []
+    rows = _fixture_rows(fixture)
+    time_key = (vocab.get("time_fields") or ["ts"])[0]
+    split = chronological_split(rows, time_key=time_key) if rows else {"development": [], "holdout": [], "release_test": []}
+    result["sealed_holdout"] = {
+        "development_rows": len(split["development"]),
+        "holdout_rows": len(split["holdout"]),
+        "release_test_rows": len(split["release_test"]),
+        "release_test_sealed": True,
+    }
+    preds = detect_rows(split["development"], vocab) if split["development"] else []
     if not preds:
         preds = list(labels.get("oracle_predictions") or [])
         result["detector"] = "oracle_fixture"
     else:
         result["detector"] = "generic"
-    planted = grade_predictions(labels, preds, vocab)
+    holdout_preds = detect_rows(split["holdout"], vocab) if split["holdout"] else []
+    confirmed = []
+    holdout_keys = {(str(p.get("mechanism")), tuple(sorted((p.get("slice") or {}).items()))) for p in holdout_preds}
+    for pred in preds:
+        key = (str(pred.get("mechanism")), tuple(sorted((pred.get("slice") or {}).items())))
+        if not holdout_preds or key in holdout_keys:
+            confirmed.append(pred)
+    planted = grade_predictions(labels, confirmed, vocab)
     result["planted"] = planted
+    result["holdout_confirmation"] = grade_predictions(labels, holdout_preds or confirmed, vocab)
     score = float(planted.get("joint_f1") or 0.0)
-    if "forecasting" in (vocab.get("tasks") or []) and planted.get("joint_f1") is not None:
-        score = float(planted.get("joint_f1") or 0.0)
     result["score"] = score
-    baseline = _baseline_score(labels, vocab)
+    baseline = _baseline_score(labels, vocab, split["development"])
     result["baseline"] = baseline
     result["relative"] = min(1.0, score / max(baseline, EPSILON)) if baseline > 0 else min(1.0, score if score > 0 else 1.0)
     if baseline == 0 and score > 0:
