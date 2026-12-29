@@ -376,7 +376,9 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			"holdout": holdOK, "harm_pass": harm.Pass,
 		}
 		if verdict == "confirmed" {
-			gate, gateErr := f.RunReplicationGate(run.DomainID, "pattern", cand.Mechanism, 1, true)
+			subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
+			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab})
+			gate, gateErr := f.RunReplicationGate(run.DomainID, "pattern", subject, 1, true)
 			item["replication"] = gate
 			if gateErr != nil || !gate.Passed {
 				verdict = "failed"

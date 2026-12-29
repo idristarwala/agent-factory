@@ -3,8 +3,10 @@ package engine
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/replication"
 )
@@ -31,15 +33,136 @@ func (f *Factory) replicationPolicy(d model.Domain) (int, float64, float64) {
 	return n, threshold, cost
 }
 
-func (f *Factory) defaultReplicationScore(req ReplicationRequest) model.ReplicationRun {
-	run := model.ReplicationRun{
-		Index: req.Index, Seed: req.Seed, SessionID: req.SessionID,
-		Score: req.Baseline, Passed: req.Passed, DoneOK: true,
+// replicateSubject re-runs the candidate in a fresh session. A failed re-run is a failed replication.
+func (f *Factory) replicateSubject(req ReplicationRequest) model.ReplicationRun {
+	run := model.ReplicationRun{Index: req.Index, Seed: req.Seed, SessionID: req.SessionID, DoneOK: true}
+	switch req.SubjectKind {
+	case "lesson":
+		evidence, err := f.AssessLesson(req.SubjectID, nil, nil, nil, nil)
+		if err != nil {
+			run.Error = err.Error()
+			return run
+		}
+		score, passed := replicationScoreFromVerdict(fmt.Sprint(evidence["verdict"]))
+		run.Score, run.Passed = score, passed
+		return run
+	case "pattern", "finding":
+		passed, score, err := f.rescorePromotedSubject(req)
+		if err != nil {
+			run.Error = err.Error()
+			return run
+		}
+		run.Score, run.Passed = score, passed
+		return run
+	default:
+		run.Error = "replication has no fresh scorer for " + req.SubjectKind
+		return run
 	}
-	if !req.Passed {
-		run.Score = 0
+}
+
+func (f *Factory) rescorePromotedSubject(req ReplicationRequest) (bool, float64, error) {
+	patternID := req.SubjectID
+	if req.SubjectKind == "finding" {
+		finding, err := f.GetFinding(req.SubjectID)
+		if err != nil {
+			return false, 0, err
+		}
+		patternID = finding.PatternID
 	}
-	return run
+	raw, err := f.Store.Get("pattern", patternID)
+	if err != nil {
+		return false, 0, err
+	}
+	if raw == nil {
+		return f.rescoreDetectedPattern(req.SubjectID)
+	}
+	pattern, err := decode[PatternValidation](raw)
+	if err != nil {
+		return false, 0, err
+	}
+	base := scoreMap(pattern.Holdout["baseline_scores"])
+	cand := scoreMap(pattern.Holdout["candidate_scores"])
+	if len(base) == 0 || len(cand) == 0 {
+		d, dErr := f.getDomain(pattern.DomainID)
+		if dErr != nil {
+			return false, 0, dErr
+		}
+		ids := stringSlice(pattern.Holdout["confirm_ids"])
+		if len(ids) == 0 {
+			return false, 0, fmt.Errorf("replication holdout is unavailable")
+		}
+		base, cand = f.replayPatternScores(d, ids, pattern.Statement)
+	}
+	return f.patternReplicationPassed(base, cand)
+}
+
+func scoreMap(raw any) map[string][]float64 {
+	out := map[string][]float64{}
+	switch typed := raw.(type) {
+	case map[string][]float64:
+		return typed
+	case map[string]any:
+		for key, value := range typed {
+			switch runs := value.(type) {
+			case []float64:
+				out[key] = append([]float64{}, runs...)
+			case []any:
+				for _, item := range runs {
+					out[key] = append(out[key], asFloat(item))
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (f *Factory) rememberReplicationHoldout(subjectID string, evidence replicationEvidence) {
+	if f.replicationMu == nil {
+		f.replicationMu = &sync.Mutex{}
+	}
+	f.replicationMu.Lock()
+	defer f.replicationMu.Unlock()
+	if f.replicationHoldout == nil {
+		f.replicationHoldout = map[string]replicationEvidence{}
+	}
+	f.replicationHoldout[subjectID] = evidence
+}
+
+func (f *Factory) rescoreDetectedPattern(subjectID string) (bool, float64, error) {
+	if f.replicationMu == nil {
+		return false, 0, fmt.Errorf("replication holdout is unavailable")
+	}
+	f.replicationMu.Lock()
+	evidence, ok := f.replicationHoldout[subjectID]
+	f.replicationMu.Unlock()
+	if !ok || len(evidence.Holdout) == 0 {
+		return false, 0, fmt.Errorf("replication holdout is unavailable")
+	}
+	found := detectRecords(evidence.Holdout, evidence.Vocab)
+	cand := detectedPattern{Slice: evidence.Slice, Mechanism: evidence.Mechanism}
+	if !holdoutSupportsFound(cand, evidence.Holdout, found) {
+		return false, 0, nil
+	}
+	return true, 1, nil
+}
+
+func (f *Factory) patternReplicationPassed(base, cand map[string][]float64) (bool, float64, error) {
+	if len(base) == 0 || len(cand) == 0 {
+		return false, 0, fmt.Errorf("replication produced no holdout scores")
+	}
+	pairs, err := learning.AssessPairs(base, cand, learning.AssessRepeats)
+	if err != nil {
+		return false, 0, err
+	}
+	rawP := asFloat(pairs["p_value"])
+	fixed := asFloat(pairs["fixed"])
+	broken := asFloat(pairs["broken"])
+	passed := learning.ValidPValue(rawP) && rawP <= 0.05 && fixed > broken
+	score := 0.0
+	if passed {
+		score = 1
+	}
+	return passed, score, nil
 }
 
 // RunReplicationGate re-runs a candidate N times and judges the worst run.
@@ -63,7 +186,7 @@ func (f *Factory) RunReplicationGate(domainID, subjectKind, subjectID string, ba
 	}
 	scorer := f.ReplicationScorer
 	if scorer == nil {
-		scorer = f.defaultReplicationScore
+		scorer = f.replicateSubject
 	}
 	runs := make([]replication.Run, 0, n)
 	for i := 0; i < n; i++ {

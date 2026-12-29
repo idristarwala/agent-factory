@@ -76,6 +76,15 @@ type Factory struct {
 	investCancel       map[string]context.CancelFunc
 	swarmMu            *sync.Mutex
 	ReplicationScorer  func(ReplicationRequest) model.ReplicationRun
+	replicationMu      *sync.Mutex
+	replicationHoldout map[string]replicationEvidence
+}
+
+type replicationEvidence struct {
+	Slice     map[string]any
+	Mechanism string
+	Holdout   []map[string]any
+	Vocab     model.PatternVocab
 }
 
 const (
@@ -238,6 +247,7 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		investCancel: map[string]context.CancelFunc{},
 		mcpMu:        &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{},
 		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
+		replicationMu: &sync.Mutex{}, replicationHoldout: map[string]replicationEvidence{},
 	}
 	f.loadGovernance()
 	f.initStreams()
@@ -310,6 +320,13 @@ func (f *Factory) shareRuntimeMaps() {
 			f.oauthClients = map[string]*mcp.Client{}
 		}
 		f.oauthMu.Unlock()
+	}
+	if f.replicationMu != nil {
+		f.replicationMu.Lock()
+		if f.replicationHoldout == nil {
+			f.replicationHoldout = map[string]replicationEvidence{}
+		}
+		f.replicationMu.Unlock()
 	}
 	if f.investMu != nil {
 		f.investMu.Lock()

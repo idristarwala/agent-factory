@@ -91,6 +91,11 @@ func TestPolicyActivationAllowsConsentedInScopeHarm(t *testing.T) {
 		lesson.Evidence["p_value"] = 0.01
 	}
 	_ = f.save("lesson", lesson.ID, lesson)
+	f.ReplicationScorer = func(req ReplicationRequest) model.ReplicationRun {
+		current, _ := f.getLesson(req.SubjectID)
+		score, passed := replicationScoreFromVerdict(fmt.Sprint(current.Evidence["verdict"]))
+		return model.ReplicationRun{Score: score, Passed: passed, DoneOK: true}
+	}
 	if _, err := f.ActivateLesson(lesson.ID, owner.ID, consentFromPreviewAny(preview)); err != nil {
 		t.Fatalf("consented policy activation should ignore blanket harm: %v", err)
 	}

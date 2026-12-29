@@ -1068,7 +1068,13 @@ func (f *Factory) ValidatePattern(domainID, statement, slice, runID string, disc
 		validation.Verdict = "supports"
 		validation.Reason = "holdout, matched controls, harm tolerance, and adjusted significance all passed"
 	}
+	validation.Holdout["confirm_ids"] = confirmIDs
+	validation.Holdout["baseline_scores"] = filteredBase
+	validation.Holdout["candidate_scores"] = filteredCand
 	if validation.Verdict == "supports" {
+		if err := f.save("pattern", validation.ID, validation); err != nil {
+			return PatternValidation{}, err
+		}
 		gate, gateErr := f.RunReplicationGate(domainID, "pattern", validation.ID, 1, true)
 		if gateErr != nil {
 			return PatternValidation{}, gateErr

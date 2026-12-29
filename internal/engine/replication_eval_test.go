@@ -74,10 +74,14 @@ func TestReplicationTwoOfThreeRejectedThreeOfThreePromoted(t *testing.T) {
 func TestReplicationConfigurableNAndBudget(t *testing.T) {
 	f := openReplicationFactory(t)
 	d := defineReplicationDomain(t, f, 2, 50)
+	f.ReplicationScorer = func(req ReplicationRequest) model.ReplicationRun {
+		return model.ReplicationRun{Score: 1, Passed: true, DoneOK: true}
+	}
 	gate, err := f.RunReplicationGate(d.ID, "lesson", "les-n", 1, true)
 	if err != nil || gate.N != 2 || !gate.Passed {
 		t.Fatalf("n=2 %#v %v", gate, err)
 	}
+	f.ReplicationScorer = nil
 
 	tight := defineReplicationDomain(t, f, 3, 0.015)
 	exhausted, err := f.RunReplicationGate(tight.ID, "finding", "fnd-1", 1, true)
@@ -151,6 +155,21 @@ func TestEvaluatorLockTamperAndWriteRefusal(t *testing.T) {
 	}
 	if err := f.refuseProtectedWrite(map[string]any{"path": "notes/todo.txt"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDefaultReplicationRescoresInsteadOfCopyingTheFirstVerdict(t *testing.T) {
+	f := openReplicationFactory(t)
+	d := defineReplicationDomain(t, f, 3, 50)
+	gate, err := f.RunReplicationGate(d.ID, "pattern", "missing-pattern", 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gate.Passed {
+		t.Fatalf("copying a passing verdict is not replication: %#v", gate)
+	}
+	if len(gate.Runs) == 0 || gate.Runs[0].Error == "" {
+		t.Fatalf("expected a fresh re-score error, got %#v", gate.Runs)
 	}
 }
 

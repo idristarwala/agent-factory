@@ -215,7 +215,9 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}
-		gate, gateErr := f.RunReplicationGate(domainID, "pattern", cand.Mechanism, 1, true)
+		subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
+		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab})
+		gate, gateErr := f.RunReplicationGate(domainID, "pattern", subject, 1, true)
 		row["replication"] = gate
 		if gateErr != nil || !gate.Passed {
 			row["reason"] = replicationRefuseReason(gate)
