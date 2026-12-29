@@ -70,17 +70,15 @@ export function PatternReview({
   if (loading) {
     return <p role="status">Loading discovered patterns…</p>;
   }
-  if (error) {
-    return (
-      <p role="alert" className="error">
-        {error}
-      </p>
-    );
-  }
 
   return (
     <section aria-labelledby="patterns-heading">
       <h2 id="patterns-heading">Discovered patterns</h2>
+      {error ? (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      ) : null}
       {alerts.some((alert) => !alert.acknowledged) && (
         <p className="badge" role="status">
           Pattern alerts: {alerts.filter((alert) => !alert.acknowledged).length} unacknowledged
@@ -185,7 +183,7 @@ export function PatternReview({
             <button type="button" disabled={!canReview} onClick={() => onReview(String(selected.id), "reject", reason || "rejected", note)}>
               Reject
             </button>
-            <button type="button" onClick={() => onReview(String(selected.id), "annotate", reason, note || "annotation")}>
+            <button type="button" disabled={!canReview} onClick={() => onReview(String(selected.id), "annotate", reason, note || "annotation")}>
               Annotate
             </button>
             <button type="button" disabled={!canReview} onClick={() => onReview(String(selected.id), "investigate", reason, note)}>

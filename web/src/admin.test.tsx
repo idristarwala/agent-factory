@@ -71,6 +71,12 @@ describe("enterprise admin UI", () => {
         if (url.endsWith("/api/check-drafts/cd-1")) {
           return jsonResponse({ id: "cd-1", state: "draft" });
         }
+        if (url.endsWith("/api/explain/cfg-1")) {
+          return jsonResponse({ id: "cfg-1", version: 1 });
+        }
+        if (url.includes("/backtest") && method === "POST") {
+          return jsonResponse({ precision: 1, recall: 1, cases: 2 });
+        }
         if (url.includes("/api/memories") && method === "GET") {
           return jsonResponse([
             { id: "mem-1", kind: "precedent", path: "/memories/precedents/a", body: "always accept matching widths together", quarantined: false },
@@ -121,18 +127,35 @@ describe("enterprise admin UI", () => {
   });
 
   it("lists standing permissions and budgets", async () => {
-    render(<StandingPermissionsPanel domains={[{ id: "catalog" }]} />);
+    render(<StandingPermissionsPanel domains={[{ id: "catalog", current_configuration_id: "cfg-1" }]} />);
     expect(await screen.findByText(/catalog · \* · act/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Withdraw" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Grant standing permission" })).toBeTruthy();
+  });
+
+  it("grants standing permissions for the current configuration version", async () => {
+    const user = userEvent.setup();
+    render(<StandingPermissionsPanel domains={[{ id: "catalog", current_configuration_id: "cfg-1" }]} />);
+    await screen.findByRole("button", { name: "Grant standing permission" });
+    await user.click(screen.getByRole("button", { name: "Grant standing permission" }));
+    await waitFor(() => {
+      const calls = vi.mocked(fetch).mock.calls.filter(([input, init]) => String(input).endsWith("/api/standing-permissions") && (init?.method ?? "GET") === "POST");
+      expect(calls.length).toBeGreaterThan(0);
+      const body = JSON.parse(String(calls[0][1]?.body ?? "{}")) as { configuration_min?: number; configuration_max?: number };
+      expect(body.configuration_min).toBe(1);
+      expect(body.configuration_max).toBe(1);
+    });
   });
 
   it("reviews and confirms check drafts", async () => {
     const user = userEvent.setup();
     render(<CheckDraftsPanel />);
     expect(await screen.findByRole("button", { name: "Confirm check draft" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Backtest draft" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Inspect draft" }));
     expect(await screen.findByLabelText("Check draft detail")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Backtest draft" }));
+    expect(await screen.findByLabelText("Check draft backtest")).toBeTruthy();
   });
 
   it("shows memory contradictions and hygiene actions", async () => {
@@ -160,9 +183,15 @@ describe("enterprise admin UI", () => {
       if (url.endsWith("/api/status")) {
         return jsonResponse({ counts: { waiting_for_person: 0 }, provider: "offline", targets: [] });
       }
-      if (url.endsWith("/api/domains")) {
-        return jsonResponse([{ id: "catalog" }]);
-      }
+        if (url.endsWith("/api/domains")) {
+          return jsonResponse([{ id: "catalog", current_configuration_id: "cfg-1" }]);
+        }
+        if (url.endsWith("/api/explain/cfg-1")) {
+          return jsonResponse({ id: "cfg-1", version: 1 });
+        }
+        if (url.includes("/backtest") && method === "POST") {
+          return jsonResponse({ precision: 1, recall: 1, cases: 2 });
+        }
       if (url.includes("/api/proposals")) {
         return jsonResponse([]);
       }
