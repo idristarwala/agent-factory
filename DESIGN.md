@@ -11,6 +11,14 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 - Lesson, action, case, and work-queue state machines: Diagram 5
 - Per-role routing and domain loading: Diagram 6
 
+## Replication and evaluator lock
+
+**Chosen:** promote a pattern, lesson, or finding only when N fresh runs reproduce and the worst run meets the threshold. Hash-lock scoring rules and check files at run start and fail closed on tamper.
+
+**Rejected:** promoting the best of N runs, or trusting the agent not to edit its own grader.
+
+**Why:** a single lucky run is not a result, and an agent that can rewrite its evaluator can manufacture a pass.
+
 ## Multi-field Propose citations
 
 **Chosen:** multi-field Propose stores each field's worker-emitted `reason` and `cited_evidence`. A verifier or active lesson that changes one field rewrites only that field's value and annotates its reason. Sibling fields keep their original reasons and citations.
@@ -99,7 +107,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 **Chosen:** SQLite WAL for one node; PostgreSQL with serializable transactions and `FOR UPDATE SKIP LOCKED` for many nodes. Schema migrations take `pg_advisory_lock` on one pinned connection. Workers use fencing tokens. Restart marks in-flight sends Unknown. `Factory.Open` rehydrates persisted domains: declarative HTTP/GraphQL/SQL/MCP sources, role prompts, MCP sessions, add-on pins, and operator action targets. A second Postgres worker that opened before the domain was loaded lazy-rehydrates on first Propose, Observe, or Act.
 
-SQLite opens with WAL, one connection, a process mutex around each transaction, and `_txlock=immediate`. PostgreSQL uses `SERIALIZABLE` and retries serialization failures. Both backends stamp `schema_version` `18` with versioned once-only advisory-locked migrations, a v12→v13 hot-column promotion, and v14 scheduler leases plus tenant columns. `records` stores indexed `domain_id`, `state`, `case_id`, `created_at`, and optional `tenant_id`; Postgres keeps `body` as `JSONB` and `created_at` as `TIMESTAMPTZ`. Identity tokens, reviewer leases, OIDC state, force-override quorum rows, durable stream messages, producer fencing state, deferred tool requests, per-turn step checkpoints, encryption key metadata, and archive runs live in those same stores. Virtual `/memories` files live in SQLite or PostgreSQL, never on raw disk. Emitted timestamps use fixed-width UTC `RFC3339FixedNano`. Default worker leases last 30 seconds and heartbeat at one-third of the lease. `serve` handles `SIGINT`/`SIGTERM` by shutting down HTTP, waiting for the scheduler, stopping the worker pool, and closing the factory. `agent-factory db backup` writes an online copy; `db retain` archives expired rows.
+SQLite opens with WAL, one connection, a process mutex around each transaction, and `_txlock=immediate`. PostgreSQL uses `SERIALIZABLE` and retries serialization failures. Both backends stamp `schema_version` `19` with versioned once-only advisory-locked migrations, a v12→v13 hot-column promotion, and v14 scheduler leases plus tenant columns. `records` stores indexed `domain_id`, `state`, `case_id`, `created_at`, and optional `tenant_id`; Postgres keeps `body` as `JSONB` and `created_at` as `TIMESTAMPTZ`. Identity tokens, reviewer leases, OIDC state, force-override quorum rows, durable stream messages, producer fencing state, deferred tool requests, per-turn step checkpoints, encryption key metadata, and archive runs live in those same stores. Virtual `/memories` files live in SQLite or PostgreSQL, never on raw disk. Emitted timestamps use fixed-width UTC `RFC3339FixedNano`. Default worker leases last 30 seconds and heartbeat at one-third of the lease. `serve` handles `SIGINT`/`SIGTERM` by shutting down HTTP, waiting for the scheduler, stopping the worker pool, and closing the factory. `agent-factory db backup` writes an online copy; `db retain` archives expired rows.
 
 Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transaction error holds the set and writes no member decisions. Bulk decide refuses the whole request when the preview hash or expected versions fail, then applies each remaining item independently and reports per-item success or error.
 

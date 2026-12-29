@@ -433,3 +433,19 @@ class AgentFactoryClient:
 
     def evaluate_case_done(self, case_id: str) -> dict[str, Any]:
         return self._request("POST", "/api/v1/cases/" + urllib.parse.quote(case_id, safe="") + "/done-criteria/evaluate", {})
+
+    def list_replications(self, subject_kind: str = "", subject_id: str = "") -> Any:
+        query = urllib.parse.urlencode({k: v for k, v in {"subject_kind": subject_kind, "subject_id": subject_id}.items() if v})
+        path = "/api/v1/replications" + (("?" + query) if query else "")
+        return self._request("GET", path)
+
+    def get_replication(self, replication_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/replications/" + urllib.parse.quote(replication_id, safe=""))
+
+    def list_evaluator_locks(self, run_kind: str = "") -> Any:
+        query = urllib.parse.urlencode({k: v for k, v in {"run_kind": run_kind}.items() if v})
+        path = "/api/v1/evaluator-locks" + (("?" + query) if query else "")
+        return self._request("GET", path)
+
+    def get_evaluator_lock(self, lock_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/evaluator-locks/" + urllib.parse.quote(lock_id, safe=""))

@@ -970,6 +970,12 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 			f.event("refusal", map[string]any{"operation": "Activate", "reason": reason})
 			return model.Configuration{}, errs.NewConflict(reason)
 		}
+		score, passed := replicationScoreFromVerdict(fmt.Sprint(lesson.Evidence["verdict"]))
+		gate, gateErr := f.RequireReplication(lesson.DomainID, "lesson", lesson.ID, score, passed)
+		if gateErr != nil {
+			return model.Configuration{}, gateErr
+		}
+		_ = gate
 	} else {
 		if strings.TrimSpace(overrideReason) == "" {
 			return model.Configuration{}, f.refuse("Activate", "override activation requires a non-empty override_reason")

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Evaluation
+
+- Promoted patterns, lessons, and findings only after N fresh replications judged by the worst run, and reported worst-of-N, mean, and N on benchmark and scorecard output. See #517.
+- Hash-locked scoring rules and check files at run start, failed tampered runs with `evaluator_tampered`, and refused agent writes to evaluator paths. Schema v19 stores `replication_gates` and `evaluator_locks`. See #518.
+
 ### Security
 
 - Rejected huge Starlark sequence/string repeats and `range` bounds before CodeMode execution, charged analytics rows as `n * 64` bytes, unwrapped `EvalPure` `return` values without leaking `__codemode`, and required pipeline `allowed_routes` for a dynamic `route`. See #537.

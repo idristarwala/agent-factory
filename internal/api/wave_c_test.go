@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 func TestReadyMetricsAndOpenAPI(t *testing.T) {
@@ -22,7 +24,7 @@ func TestReadyMetricsAndOpenAPI(t *testing.T) {
 	if err := json.NewDecoder(ready.Body).Decode(&report); err != nil {
 		t.Fatal(err)
 	}
-	if report["ok"] != true || report["schema_version"] != "18" || report["database"] != "ok" {
+	if report["ok"] != true || report["schema_version"] != store.CurrentSchemaVersion || report["database"] != "ok" {
 		t.Fatalf("ready %#v", report)
 	}
 	unauth, err := http.Get(srv.URL + "/metrics")

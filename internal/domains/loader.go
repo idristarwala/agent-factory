@@ -90,6 +90,7 @@ type Domain struct {
 	PatternMonitor            model.PatternMonitorConfig `json:"pattern_monitor,omitempty" yaml:"pattern_monitor"`
 	PatternVocab              model.PatternVocab         `json:"pattern_vocab,omitempty" yaml:"pattern_vocab"`
 	DoneCriteria              *model.DoneCriteria        `json:"done_criteria,omitempty" yaml:"done_criteria"`
+	Replication               model.ReplicationPolicy    `json:"replication,omitempty" yaml:"replication"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -200,7 +201,26 @@ func ValidateDefinition(d *Domain) error {
 	if err := validateWaveV1(d); err != nil {
 		return err
 	}
-	return validateDoneCriteria(d)
+	if err := validateDoneCriteria(d); err != nil {
+		return err
+	}
+	return validateReplication(d)
+}
+
+func validateReplication(d *Domain) error {
+	if d == nil {
+		return nil
+	}
+	if d.Replication.N < 0 {
+		return fmt.Errorf("replication.n must be at least 1")
+	}
+	if d.Replication.Threshold < 0 {
+		return fmt.Errorf("replication.threshold must be non-negative")
+	}
+	if d.Replication.CostUSD < 0 {
+		return fmt.Errorf("replication.cost_usd must be non-negative")
+	}
+	return nil
 }
 
 func validateDoneCriteria(d *Domain) error {

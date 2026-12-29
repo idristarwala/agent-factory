@@ -542,4 +542,25 @@ export class AgentFactoryClient {
   evaluateCaseDone(caseId: string): Promise<Json> {
     return this.request("POST", `/api/v1/cases/${encodeURIComponent(caseId)}/done-criteria/evaluate`, {});
   }
+
+  listReplications(subjectKind = "", subjectId = ""): Promise<unknown> {
+    const query = new URLSearchParams();
+    if (subjectKind) query.set("subject_kind", subjectKind);
+    if (subjectId) query.set("subject_id", subjectId);
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    return this.request("GET", `/api/v1/replications${suffix}`);
+  }
+
+  getReplication(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/replications/${encodeURIComponent(id)}`);
+  }
+
+  listEvaluatorLocks(runKind = ""): Promise<unknown> {
+    const suffix = runKind ? `?run_kind=${encodeURIComponent(runKind)}` : "";
+    return this.request("GET", `/api/v1/evaluator-locks${suffix}`);
+  }
+
+  getEvaluatorLock(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/evaluator-locks/${encodeURIComponent(id)}`);
+  }
 }

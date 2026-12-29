@@ -2,7 +2,7 @@
 
 Agent Factory is one static Go binary. The same process serves the CLI, the HTTP API, a bounded worker pool, and an embedded React operator UI. Domains are declarative folders. Models propose. Ordinary code checks. People keep authority over real changes.
 
-This document is derived from the Go and TypeScript sources on `main`. Diagrams use GitHub-flavored Mermaid. Every entity, state, and transition named here exists in the code. v1.3.0 Wave 4 publishes a reproducible Prove It scorecard from recorded results and blocks a release when that artifact is missing or inconsistent. The published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards did not execute Agent Factory; those artifacts are superseded until v1.3.3 regeneration. The offline pipeline invokes `agent-factory eval`. Discovery confirmation uses pack-declared generic detectors and does not read oracle labels. v1.3.0 Wave 2 adds pack-declared pattern vocabularies, cross-field generality, a domain-pack guard, and chronological learning-curve replay against a frozen copy. v1.3.0 Wave 3 adds retail business-value scoring, local public-benchmark submission records, and adversarial challenge-pack intake. v1.3.0 Wave 1 adds Prove It baselines, sealed holdouts, and a release-blocking FDR gate. v1.2.0 Wave 5 adds finding submission, pattern review, confirmed-pattern monitoring, provider message normalization, and governance-mode deferrals. v1.2.0 Wave 4 adds the collaborative discovery swarm. v1.2.0 Wave 3 adds numeric forecast scoring, live outcome ingestion, point-in-time backtests, and relative numeric lesson adjustments.
+This document is derived from the Go and TypeScript sources on `main`. Diagrams use GitHub-flavored Mermaid. Every entity, state, and transition named here exists in the code. v1.3.0 Wave 4 publishes a reproducible Prove It scorecard from recorded results and blocks a release when that artifact is missing or inconsistent. The published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards did not execute Agent Factory; those artifacts are superseded until v1.3.3 regeneration. The offline pipeline invokes `agent-factory eval`. Discovery confirmation uses pack-declared generic detectors and does not read oracle labels. v1.3.0 Wave 2 adds pack-declared pattern vocabularies, cross-field generality, a domain-pack guard, and chronological learning-curve replay against a frozen copy. v1.3.0 Wave 3 adds retail business-value scoring, local public-benchmark submission records, and adversarial challenge-pack intake. v1.3.0 Wave 1 adds Prove It baselines, sealed holdouts, and a release-blocking FDR gate. v1.2.0 Wave 5 adds finding submission, pattern review, confirmed-pattern monitoring, provider message normalization, and governance-mode deferrals. v1.2.0 Wave 4 adds the collaborative discovery swarm. v1.2.0 Wave 3 adds numeric forecast scoring, live outcome ingestion, point-in-time backtests, and relative numeric lesson adjustments. v1.4.0 adds worst-of-N replication before promotion and hash-locked evaluators. Schema version 19 stores `replication_gates` and `evaluator_locks`.
 
 Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md), [CUSTOMIZING.md](CUSTOMIZING.md), [PROPERTIES.md](PROPERTIES.md), [HANDOVER.md](HANDOVER.md).
 
@@ -370,6 +370,8 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `public_submissions` | `id` | Local public-benchmark artifacts and recorded external status |
 | `challenge_packs` | `id` | Adversarial domain-pack intake and isolated evaluation records |
 | `done_evaluations` | `id` | Tenant-scoped done-criteria check results with expected and observed values |
+| `replication_gates` | `id` | Worst-of-N replication results for pattern, lesson, and finding promotion |
+| `evaluator_locks` | `id` | SHA-256 manifests of scoring rules and check files for a run |
 
 ### Logical `records.kind` values
 
@@ -583,6 +585,18 @@ erDiagram
     TEXT id PK
     TEXT subject_id
     TEXT status
+    TEXT tenant_id
+  }
+  replication_gates {
+    TEXT id PK
+    TEXT subject_id
+    TEXT status
+    TEXT tenant_id
+  }
+  evaluator_locks {
+    TEXT id PK
+    TEXT run_id
+    TEXT hash
     TEXT tenant_id
   }
 

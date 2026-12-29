@@ -75,6 +75,7 @@ type Factory struct {
 	investMu           *sync.Mutex
 	investCancel       map[string]context.CancelFunc
 	swarmMu            *sync.Mutex
+	ReplicationScorer  func(ReplicationRequest) model.ReplicationRun
 }
 
 const (
@@ -211,6 +212,7 @@ type DefineInput struct {
 	PatternMonitor               model.PatternMonitorConfig
 	PatternVocab                 model.PatternVocab
 	DoneCriteria                 *model.DoneCriteria
+	Replication                  model.ReplicationPolicy
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -881,6 +883,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		PatternMonitor:      in.PatternMonitor,
 		PatternVocab:        in.PatternVocab,
 		DoneCriteria:        in.DoneCriteria,
+		Replication:         in.Replication,
 	}
 	if in.DoneCriteria != nil {
 		normalized, normErr := done.Normalize(*in.DoneCriteria)
@@ -1429,7 +1432,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		Scoring:     loaded.Scoring, OutcomePull: loaded.OutcomePull, UnknownAvailability: loaded.UnknownAvailability,
 		HarmPolicy: loaded.HarmPolicy, Discovery: loaded.Discovery,
 		GovernanceMode: loaded.GovernanceMode, DeferredPolicy: loaded.DeferredPolicy, PatternMonitor: loaded.PatternMonitor,
-		PatternVocab: loaded.PatternVocab, DoneCriteria: loaded.DoneCriteria,
+		PatternVocab: loaded.PatternVocab, DoneCriteria: loaded.DoneCriteria, Replication: loaded.Replication,
 	})
 	if err != nil {
 		return d, cfg, err

@@ -1035,6 +1035,49 @@ func (c *Client) EvaluateCaseDone(caseID string) (map[string]any, error) {
 	return out, err
 }
 
+// ListReplications is GET /api/v1/replications.
+func (c *Client) ListReplications(subjectKind, subjectID string) ([]map[string]any, error) {
+	var out []map[string]any
+	path := "/api/v1/replications"
+	query := url.Values{}
+	if subjectKind != "" {
+		query.Set("subject_kind", subjectKind)
+	}
+	if subjectID != "" {
+		query.Set("subject_id", subjectID)
+	}
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
+// GetReplication is GET /api/v1/replications/{id}.
+func (c *Client) GetReplication(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/replications/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ListEvaluatorLocks is GET /api/v1/evaluator-locks.
+func (c *Client) ListEvaluatorLocks(runKind string) ([]map[string]any, error) {
+	var out []map[string]any
+	path := "/api/v1/evaluator-locks"
+	if runKind != "" {
+		path += "?run_kind=" + url.QueryEscape(runKind)
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
+// GetEvaluatorLock is GET /api/v1/evaluator-locks/{id}.
+func (c *Client) GetEvaluatorLock(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/evaluator-locks/"+url.PathEscape(id), &out)
+	return out, err
+}
+
 // ChallengePlan is GET /api/v1/challenges/plan.
 func (c *Client) ChallengePlan() (map[string]any, error) {
 	var out map[string]any

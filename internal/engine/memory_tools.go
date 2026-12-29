@@ -83,6 +83,11 @@ func (f *Factory) handleMemoryTool(c model.Case, d model.Domain, name string, ar
 // MemoryCommand executes one virtual /memories operation.
 func (f *Factory) MemoryCommand(c model.Case, d model.Domain, args map[string]any) (any, error) {
 	command := strings.TrimSpace(fmt.Sprint(args["command"]))
+	if command != "view" {
+		if err := f.refuseProtectedWrite(args); err != nil {
+			return nil, err
+		}
+	}
 	switch command {
 	case "view":
 		return f.memoryView(c, d, args)
