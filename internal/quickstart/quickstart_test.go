@@ -5,8 +5,21 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/quickstart"
 )
+
+func TestQuickstartCompletesWhenClarifyFirstIntakeIsOn(t *testing.T) {
+	engine.SetIntakeDefaultOffForTests(false)
+	t.Cleanup(func() { engine.SetIntakeDefaultOffForTests(true) })
+	result, err := quickstart.Run(filepath.Join(t.TempDir(), "quickstart-intake.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result["later_answer"] != "split" {
+		t.Fatalf("later_answer=%v", result["later_answer"])
+	}
+}
 
 func TestQuickstartDoesNotInventAssessmentScores(t *testing.T) {
 	result, err := quickstart.Run(filepath.Join(t.TempDir(), "quickstart.db"), "")

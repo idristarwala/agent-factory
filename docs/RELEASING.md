@@ -74,4 +74,4 @@ sha256sum -c SHA256SUMS
 ./agent-factory load-domain examples/product-grouping
 ```
 
-`quickstart` embeds the starter domains, so it runs from any working directory. `serve` requires the embedded UI; a binary built without copying `web/dist` into `internal/webui/dist` refuses to start.
+`quickstart` embeds the starter domains, so it runs from any working directory. The demo skips clarify-first intake so it finishes without a person. `serve` requires the embedded UI; a binary built without copying `web/dist` into `internal/webui/dist` refuses to start.

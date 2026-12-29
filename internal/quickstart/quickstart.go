@@ -53,7 +53,7 @@ func Run(dbPath, examplesDir string) (map[string]any, error) {
 		map[string]any{"id": "d", "model": "M2", "width": "wide"},
 	}, Sensitivity: model.SensitivityInternal})
 	f.RegisterSource(d.ID, src)
-	first, err := f.Admit(d.ID, "set-1", nil, "")
+	first, err := admitDemoCase(f, d.ID, "set-1")
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func Run(dbPath, examplesDir string) (map[string]any, error) {
 			map[string]any{"id": "e", "model": "M3", "width": "regular"},
 			map[string]any{"id": "f", "model": "M3", "width": "wide"},
 		}, Sensitivity: model.SensitivityInternal})
-		held, err := f.Admit(d.ID, item, nil, "")
+		held, err := admitDemoCase(f, d.ID, item)
 		if err != nil {
 			return nil, err
 		}
@@ -125,7 +125,7 @@ func Run(dbPath, examplesDir string) (map[string]any, error) {
 	if _, err := f.ActivateLesson(lesson.ID, owner.ID, consent); err != nil {
 		return nil, err
 	}
-	later, err := f.Admit(d.ID, "set-2", nil, "")
+	later, err := admitDemoCase(f, d.ID, "set-2")
 	if err != nil {
 		return nil, err
 	}
@@ -163,6 +163,13 @@ func Run(dbPath, examplesDir string) (map[string]any, error) {
 		result["demo"] = true
 	}
 	return result, nil
+}
+
+// admitDemoCase opens a scripted quickstart case without waiting for a person.
+// Hybrid and human-governed jobs still pause for clarify-first confirmation.
+func admitDemoCase(f *engine.Factory, domainID, itemID string) (model.Case, error) {
+	skipIntake := false
+	return f.AdmitCase(engine.AdmitOptions{DomainID: domainID, ItemID: itemID, Intake: &skipIntake})
 }
 
 func consentIDs(v any) []string {
