@@ -108,6 +108,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 scripts/check_agent_docs.py
       - run: python3 scripts/check_prepared_scorecard.py
+      - run: python3 scripts/check_release_workflow.py
 
   sdks:
     name: sdks
