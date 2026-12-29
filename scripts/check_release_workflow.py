@@ -19,6 +19,9 @@ def main() -> int:
     if hash_at < scorecard_at:
         print("SHA256SUMS is computed before scorecard artifacts are copied", file=sys.stderr)
         return 1
+    if "sha256sum *" in TEXT or "find . -type f ! -name SHA256SUMS" not in TEXT:
+        print("SHA256SUMS must hash regular files only; a directory argument fails the release job", file=sys.stderr)
+        return 1
     print("release workflow hashes artifacts after scorecard copy")
     return 0
 
