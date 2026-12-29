@@ -40,7 +40,7 @@ That offline smoke injects 3–5 planted failure modes from a seed, checks a ran
 
 ## Prove It overview
 
-v1.3.0 Prove It covers baselines (#492), sealed holdouts (#493), the FDR gate (#494), cross-field generality (#495), retail business value (#496), learning-curve replay (#497), public submissions and the adversarial challenge (#498), and the release scorecard (#499). The evaluation pipeline and methodology are in [proveit.md](proveit.md) and [benchmarks/proveit/METHODOLOGY.md](../benchmarks/proveit/METHODOLOGY.md). The latest published scorecard is [benchmarks/PROVEIT_SCORECARD.md](../benchmarks/PROVEIT_SCORECARD.md). The published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards did not execute Agent Factory; those artifacts are superseded until v1.3.3 regeneration.
+v1.3.0 Prove It covers baselines (#492), sealed holdouts (#493), the FDR gate (#494), cross-field generality (#495), retail business value (#496), learning-curve replay (#497), public submissions and the adversarial challenge (#498), and the release scorecard (#499). The evaluation pipeline and methodology are in [proveit.md](proveit.md) and [benchmarks/proveit/METHODOLOGY.md](../benchmarks/proveit/METHODOLOGY.md). The latest published scorecard is [benchmarks/PROVEIT_SCORECARD.md](../benchmarks/PROVEIT_SCORECARD.md). The published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards did not execute Agent Factory; those artifacts are superseded until v1.3.3 regeneration. The current offline pipeline invokes `agent-factory eval`.
 
 ```bash
 python3 benchmarks/proveit/reproduce.py --offline

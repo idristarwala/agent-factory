@@ -5,6 +5,8 @@ from __future__ import annotations
 import random
 from typing import Sequence
 
+MIN_PAIRED_N = 50
+
 
 def compute_lift(
     metric: str,
@@ -15,16 +17,20 @@ def compute_lift(
     paired_baseline: Sequence[float] | None = None,
     draws: int = 200,
     seed: int = 13,
-) -> dict[str, float | str | bool]:
+) -> dict[str, float | str | bool | int]:
+    if paired_agent is None or paired_baseline is None:
+        raise ValueError("paired bootstrap requires per-case error vectors")
+    if len(paired_agent) != len(paired_baseline):
+        raise ValueError("paired bootstrap vectors must be the same length")
+    if len(paired_agent) < MIN_PAIRED_N:
+        raise ValueError(f"paired bootstrap requires N >= {MIN_PAIRED_N}, got {len(paired_agent)}")
     lift = (agent - baseline) if higher_is_better else (baseline - agent)
     denom = abs(baseline)
     if denom == 0:
         relative = 0.0 if lift == 0 else (1.0 if lift > 0 else -1.0)
     else:
         relative = lift / denom
-    low, high = 0.0, 0.0
-    if paired_agent and paired_baseline and len(paired_agent) == len(paired_baseline):
-        low, high = _bootstrap(higher_is_better, list(paired_agent), list(paired_baseline), draws, seed)
+    low, high = _bootstrap(higher_is_better, list(paired_agent), list(paired_baseline), draws, seed)
     return {
         "metric": metric,
         "higher_is_better": higher_is_better,
@@ -34,6 +40,7 @@ def compute_lift(
         "relative_lift": relative,
         "ci_low": low,
         "ci_high": high,
+        "n": len(paired_agent),
     }
 
 

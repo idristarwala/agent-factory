@@ -145,7 +145,7 @@ def collect_offline(binary: str) -> dict[str, Any]:
     errors = coverage_errors()
     missing = missing_holdouts()
     suite = run_offline_suite()
-    trials = run_offline_trials(null_seeds=list(range(100, 108)), planted_seeds=[7, 13])
+    trials = run_offline_trials(null_seeds=list(range(100, 160)), planted_seeds=[7, 13])
     gate = evaluate_gate(trials)
     env = os.environ.copy()
     env["AGENT_FACTORY_BIN"] = binary
@@ -168,7 +168,9 @@ def collect_offline(binary: str) -> dict[str, Any]:
         )
     datasets = []
     lifts = []
-    agent_mae = 0.4
+    agent_mae = float((suite.get("agent_scores") or {}).get("mae"))
+    if not suite.get("agent_factory_invoked"):
+        raise SystemExit("offline scorecard refused: agent-factory was not invoked")
     for method, row in sorted((suite.get("forecasts") or {}).items()):
         metrics = row.get("metrics") or {}
         baseline = metrics.get("mae")
@@ -185,7 +187,7 @@ def collect_offline(binary: str) -> dict[str, Any]:
                 "best_baseline_method": method,
                 "higher_is_better": False,
                 "comparison": "",
-                "notes": "synthetic fixture; lower MAE is better",
+                "notes": "offline provider via agent-factory eval; lower MAE is better",
             }
         )
         lifts.append(
@@ -256,13 +258,13 @@ def collect_offline(binary: str) -> dict[str, Any]:
         "dataset_versions": versions,
         "dataset_checksums": checksums,
         "domain_pack_hashes": pack_hashes,
-        "models": {"provider": "offline", "single_llm": "scripted"},
-        "configuration": {"provider": "offline", "seeds": [7, 13], "months": 6},
+        "models": {"provider": "offline", "single_llm": "scripted", "agent_factory": "offline", "binary_invoked": True},
+        "configuration": {"provider": "offline", "seeds": [7, 13], "months": 6, "null_trials": 60},
         "public_seeds": [7, 13, 21, 99],
         "retired_seeds": [],
         "spend_cap_usd": None,
         "dependency_versions": {"python": platform.python_version(), "platform": "posix" if os.name != "nt" else "windows"},
-        "thresholds": {"fdr_max": 0.05, "min_null_trials": 8, "min_planted_recall": 0.5},
+        "thresholds": {"fdr_max": 0.05, "min_null_trials": 60, "min_planted_recall": 0.5},
         "live": {
             "status": "not_run",
             "notes": "Live sweeps are manual, require PHASE13_SPEND_CAP_USD, and are excluded from pull-request CI.",
