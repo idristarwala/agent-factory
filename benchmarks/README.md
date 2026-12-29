@@ -228,8 +228,8 @@ Local exporters cover TSB-AD, M5-style forecasting, and tau-bench. Details are i
 
 ```bash
 python3 benchmarks/proveit/reproduce.py --offline
-python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.3.0
-python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.3.0 --commit "$(git rev-parse HEAD)"
+python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.3.1
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.3.1 --commit "$(git rev-parse HEAD)"
 ```
 
 `--live` is manual, requires `PHASE13_SPEND_CAP_USD`, and is refused in CI. Offline results and live results stay in separate sections. The release workflow attaches the scorecard and CSVs.

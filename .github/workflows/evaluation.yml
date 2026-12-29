@@ -34,9 +34,11 @@ jobs:
           python3 benchmarks/proveit/reproduce.py --offline --out /tmp/proveit-scorecard-a --commit "$GITHUB_SHA"
           python3 benchmarks/proveit/reproduce.py --offline --out /tmp/proveit-scorecard-b --commit "$GITHUB_SHA"
           diff -ru /tmp/proveit-scorecard-a /tmp/proveit-scorecard-b
-          python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.3.0 --out /tmp/proveit-from-csv
-          diff -u benchmarks/proveit/scorecards/v1.3.0/SCORECARD.md /tmp/proveit-from-csv/SCORECARD.md
-          python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.3.0 --commit "$(git rev-parse HEAD)"
+          python3 scripts/check_prepared_scorecard.py
+          VERSION="$(python3 -c 'import sys; sys.path.insert(0, "benchmarks"); from proveit.scorecard import SCORECARD_VERSION; print(SCORECARD_VERSION)')"
+          python3 benchmarks/proveit/reproduce.py --from-csv "benchmarks/proveit/scorecards/v${VERSION}" --out /tmp/proveit-from-csv
+          diff -u "benchmarks/proveit/scorecards/v${VERSION}/SCORECARD.md" /tmp/proveit-from-csv/SCORECARD.md
+          python3 benchmarks/proveit/reproduce.py --verify "benchmarks/proveit/scorecards/v${VERSION}" --commit "$(git rev-parse HEAD)"
       - name: domain test CI gate
         run: |
           for dir in examples/product-grouping examples/support-requests examples/health-wellness-claims examples/price-records benchmarks/phase13/domains/pattern-discovery benchmarks/phase13/domains/incident-rca benchmarks/phase13/domains/inventory-anomaly benchmarks/phase13/domains/forecast-regime benchmarks/phase13/domains/energy-load benchmarks/phase13/domains/finance-anomaly benchmarks/phase13/domains/healthcare-ops; do

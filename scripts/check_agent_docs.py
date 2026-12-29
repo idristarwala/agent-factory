@@ -25,6 +25,7 @@ REQUIRED_COMMANDS = [
     "agent-factory quickstart",
     "npm ci && npm run typecheck && npm run build",
     "python3 scripts/check_agent_docs.py",
+    "make release-prep VERSION=",
 ]
 
 REQUIRED_INVARIANTS = [
@@ -79,6 +80,10 @@ def main() -> int:
         skill_path = ROOT / ".agents" / "skills" / skill / "SKILL.md"
         if not skill_path.exists():
             errors.append(f"missing {skill_path.relative_to(ROOT).as_posix()}")
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from check_prepared_scorecard import missing_prepared_scorecard
+
+    errors.extend(missing_prepared_scorecard())
     banned = re.compile(r"python -m agent_factory|packs/.*/pack\.py|src/agent_factory")
     for path in ROOT.rglob("*"):
         if path.is_file() and path.suffix in {".md", ".txt"} and "node_modules" not in path.parts:
