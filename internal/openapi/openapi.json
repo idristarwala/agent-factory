@@ -5372,6 +5372,80 @@
         }
       }
     },
+    "/api/proveit/scorecards": {
+      "get": {
+        "operationId": "get_api_proveit_scorecards",
+        "summary": "GET /api/proveit/scorecards",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/proveit/scorecard": {
+      "get": {
+        "operationId": "get_api_proveit_scorecard",
+        "summary": "GET /api/proveit/scorecard",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_proveit_scorecard",
+        "summary": "POST /api/proveit/scorecard",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/proveit/scorecard/{version}": {
+      "get": {
+        "operationId": "get_api_proveit_scorecard_version",
+        "summary": "GET /api/proveit/scorecard/{version}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/proveit/discover": {
       "post": {
         "operationId": "post_api_proveit_discover",

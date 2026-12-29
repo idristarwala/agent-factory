@@ -67,4 +67,15 @@ func TestProveItHTTPCatalogHoldoutsAndStats(t *testing.T) {
 	if resp.StatusCode == 200 {
 		t.Fatal("tuning access should be refused")
 	}
+
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/api/proveit/scorecards", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("scorecards %d", resp.StatusCode)
+	}
 }

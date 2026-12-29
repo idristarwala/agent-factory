@@ -93,6 +93,10 @@ python3 benchmarks/phase13/harness/pack_guard.py --binary ./agent-factory
 
 Every retail dataset in the release sweep names a versioned cost file in `manifests/datasets.json`. Missing configuration fails validation. Changing a cost file changes the reported dollars and hours without a code change. The offline smoke scores Agent Factory, a baseline, the oracle, and no-action under low, default, and high sensitivity, then writes a deterministic CSV.
 
+## Prove It scorecard
+
+Phase 13 recorded results feed the v1.3.0 Prove It scorecard. Reproduce the offline artifact with `python3 benchmarks/proveit/reproduce.py --offline`. See [../proveit/METHODOLOGY.md](../proveit/METHODOLOGY.md) and [../PROVEIT_SCORECARD.md](../PROVEIT_SCORECARD.md).
+
 ## Public benchmark adapters
 
 TSB-AD export and VUS metrics, M5-style WRMSSE/WSPL, and the tau-bench mock driver live in `harness/public.py` and `harness/tau_mock.py`. Synthetic fixtures cannot be exported as official submissions. `harness/release_sweep.py` refreshes local status and never uploads.

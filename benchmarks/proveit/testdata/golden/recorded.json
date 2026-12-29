@@ -1,0 +1,136 @@
+{
+  "baseline_lift": [
+    {
+      "agent_factory": 0.4,
+      "baseline": 0.5,
+      "ci_high": 0.2,
+      "ci_low": 0.05,
+      "dataset_id": "offline-forecast-fixture",
+      "higher_is_better": false,
+      "lift": 0.1,
+      "method": "seasonal_naive",
+      "metric": "mae",
+      "relative_lift": 0.2,
+      "status": "ok"
+    },
+    {
+      "agent_factory": 0.4,
+      "baseline": 0.4,
+      "ci_high": 0.0,
+      "ci_low": 0.0,
+      "dataset_id": "offline-forecast-fixture",
+      "higher_is_better": false,
+      "lift": 0.0,
+      "method": "ets",
+      "metric": "mae",
+      "relative_lift": 0.0,
+      "status": "ok"
+    }
+  ],
+  "business_value": {
+    "dataset_id": "m5",
+    "methods": {
+      "seasonal_naive": {
+        "dataset_id": "m5",
+        "default": {
+          "analyst_hours_saved": 1.0,
+          "cost_per_correct_finding": 2.5,
+          "net_value": 10.0,
+          "overstock_carrying_cost": 3.0,
+          "stockout_dollars": 4.0
+        },
+        "sensitivity": {
+          "high": {
+            "analyst_hours_saved": 1.2,
+            "cost_per_correct_finding": 2.0,
+            "net_value": 12.0,
+            "overstock_carrying_cost": 3.5,
+            "stockout_dollars": 4.5
+          },
+          "low": {
+            "analyst_hours_saved": 0.8,
+            "cost_per_correct_finding": 3.0,
+            "net_value": 8.0,
+            "overstock_carrying_cost": 2.5,
+            "stockout_dollars": 3.5
+          }
+        }
+      }
+    },
+    "modeled": true
+  },
+  "datasets": [
+    {
+      "agent_factory": 0.4,
+      "best_baseline": 0.5,
+      "best_baseline_method": "seasonal_naive",
+      "comparison": "win",
+      "dataset_id": "offline-forecast-fixture",
+      "domain_id": "forecast-regime",
+      "higher_is_better": false,
+      "metric": "mae",
+      "mode": "offline",
+      "notes": "synthetic fixture; lower MAE is better",
+      "split": "development"
+    }
+  ],
+  "fdr_gate": {
+    "domains": {
+      "pattern-discovery": {
+        "ci_high": 0.0,
+        "ci_low": 0.0,
+        "fdr": 0.0,
+        "passed": true,
+        "planted_trials": 2,
+        "recall": 1.0,
+        "trials": 8
+      }
+    },
+    "passed": true,
+    "pooled_fdr": 0.0,
+    "pooled_recall": 1.0
+  },
+  "generality": {
+    "formula": "generality = (runnable_non_retail / n_non_retail) * mean(min(1, score_i / max(best_baseline_i, epsilon)))",
+    "generality_index": 1.0,
+    "n_non_retail": 1,
+    "packs": [
+      {
+        "baseline": 1.0,
+        "failed_fdr": false,
+        "fdr": 0.0,
+        "field": "energy",
+        "pack": "energy-load",
+        "relative": 1.0,
+        "retail": false,
+        "runnable": true,
+        "score": 1.0
+      }
+    ],
+    "runnable": 1,
+    "worst_domain": 1.0
+  },
+  "holdouts_complete": true,
+  "learning_curves": [
+    {
+      "dataset": "retail-inventory",
+      "monthly": [
+        {
+          "baseline": {
+            "mae": 2.0
+          },
+          "frozen": {
+            "mae": 1.5
+          },
+          "learning": {
+            "mae": 1.2
+          },
+          "month": 1
+        }
+      ],
+      "scenario": "stable"
+    }
+  ],
+  "missing_datasets": [],
+  "mode": "offline"
+}

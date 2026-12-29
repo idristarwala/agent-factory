@@ -1,0 +1,4 @@
+dataset_id,method,scenario,stockout_dollars,overstock_carrying_cost,analyst_hours_saved,cost_per_correct_finding,net_value,modeled
+m5,seasonal_naive,default,4.000000,3.000000,1.000000,2.500000,10.000000,true
+m5,seasonal_naive,high,4.500000,3.500000,1.200000,2.000000,12.000000,true
+m5,seasonal_naive,low,3.500000,2.500000,0.800000,3.000000,8.000000,true

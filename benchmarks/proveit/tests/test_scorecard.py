@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Scorecard golden files, determinism, publication gates, and redaction."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parents[1]
+sys.path.insert(0, str(ROOT.parent))
+
+from proveit.scorecard import (  # noqa: E402
+    default_manifest,
+    format_number,
+    regenerate_from_csv,
+    scan_publication,
+    verify_publication,
+    write_artifacts,
+)
+
+TESTDATA = ROOT / "testdata"
+GOLDEN = TESTDATA / "golden"
+
+
+def _recorded() -> dict:
+    return json.loads((TESTDATA / "recorded.json").read_text(encoding="utf-8"))
+
+
+class FormatTests(unittest.TestCase):
+    def test_numeric_format_is_fixed(self) -> None:
+        self.assertEqual(format_number(0.4), "0.400000")
+        self.assertEqual(format_number(1), "1")
+        self.assertEqual(format_number(True), "true")
+
+    def test_windows_and_linux_ordering(self) -> None:
+        recorded = _recorded()
+        manifest = default_manifest("1.3.0", "abc1234", recorded)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_artifacts(Path(tmp), recorded, manifest)
+            lift = (Path(tmp) / "baseline_lift.csv").read_text(encoding="utf-8")
+        self.assertTrue(lift.startswith("dataset_id,method,metric,"))
+        methods = [line.split(",")[1] for line in lift.splitlines()[1:] if line]
+        self.assertEqual(methods, sorted(methods))
+        self.assertNotIn("\\", lift)
+        self.assertIn("0.400000", lift)
+
+
+class GoldenTests(unittest.TestCase):
+    def test_golden_markdown_and_csv(self) -> None:
+        recorded = _recorded()
+        manifest = default_manifest("1.3.0", "testdata", recorded)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_artifacts(Path(tmp), recorded, manifest)
+            if not GOLDEN.exists():
+                self.fail("golden fixtures are missing")
+            for name in (
+                "SCORECARD.md",
+                "datasets.csv",
+                "baseline_lift.csv",
+                "false_discoveries.csv",
+                "generality.csv",
+                "business_value.csv",
+                "learning_curves.csv",
+            ):
+                got = (Path(tmp) / name).read_text(encoding="utf-8")
+                want = (GOLDEN / name).read_text(encoding="utf-8")
+                self.assertEqual(got, want, name)
+
+    def test_from_csv_matches_markdown(self) -> None:
+        recorded = _recorded()
+        manifest = default_manifest("1.3.0", "testdata", recorded)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_artifacts(Path(tmp), recorded, manifest)
+            original = (Path(tmp) / "SCORECARD.md").read_text(encoding="utf-8")
+            regenerated = regenerate_from_csv(Path(tmp))
+            self.assertEqual(original, regenerated)
+
+
+class PublicationTests(unittest.TestCase):
+    def test_missing_dataset_blocks(self) -> None:
+        recorded = _recorded()
+        recorded["missing_datasets"] = ["phase-1-retail-catalog"]
+        manifest = default_manifest("1.3.0", "testdata", recorded)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_artifacts(Path(tmp), recorded, manifest)
+            errors = verify_publication(Path(tmp), require_gates=True)
+        self.assertTrue(any("missing datasets" in err or "incomplete" in err for err in errors))
+
+    def test_failed_gate_blocks(self) -> None:
+        recorded = _recorded()
+        recorded["fdr_gate"]["passed"] = False
+        manifest = default_manifest("1.3.0", "testdata", recorded)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_artifacts(Path(tmp), recorded, manifest)
+            errors = verify_publication(Path(tmp), require_gates=True)
+        self.assertTrue(any("FDR gate failed" in err for err in errors))
+
+    def test_commit_mismatch_blocks(self) -> None:
+        recorded = _recorded()
+        manifest = default_manifest("1.3.0", "aaa1111", recorded)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_artifacts(Path(tmp), recorded, manifest)
+            errors = verify_publication(Path(tmp), expected_commit="bbb2222", allow_ancestor_commit=False)
+        self.assertTrue(any("does not match" in err for err in errors))
+
+    def test_inconsistent_csv_totals_block(self) -> None:
+        recorded = _recorded()
+        manifest = default_manifest("1.3.0", "testdata", recorded)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_artifacts(Path(tmp), recorded, manifest)
+            path = Path(tmp) / "scorecard.json"
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload["csv_totals"]["datasets.csv"] = 99
+            path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            errors = verify_publication(Path(tmp), require_gates=True)
+        self.assertTrue(any("inconsistent" in err or "row count" in err for err in errors))
+
+    def test_redacts_secrets_and_sealed_labels(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "SCORECARD.md").write_text("OPENROUTER_API_KEY=sk-secretvalue\n", encoding="utf-8")
+            (root / "recorded.json").write_text('{"path":"/home/ubuntu/secret","labels":"labels/ground_truth.json"}\n', encoding="utf-8")
+            errors = scan_publication(root)
+        self.assertTrue(any("secret" in err for err in errors))
+        self.assertTrue(any("absolute path" in err for err in errors))
+        self.assertTrue(any("sealed-holdout" in err for err in errors))
+
+
+class LiveGuardTests(unittest.TestCase):
+    def test_live_refused_without_cap_and_in_ci(self) -> None:
+        from proveit.reproduce import run_live
+
+        with self.assertRaises(SystemExit):
+            run_live(None)
+        old = os.environ.get("CI")
+        os.environ["CI"] = "1"
+        os.environ["PHASE13_SPEND_CAP_USD"] = "1"
+        try:
+            with self.assertRaises(SystemExit):
+                run_live(1.0)
+        finally:
+            if old is None:
+                os.environ.pop("CI", None)
+            else:
+                os.environ["CI"] = old
+            os.environ.pop("PHASE13_SPEND_CAP_USD", None)
+
+
+if __name__ == "__main__":
+    unittest.main()

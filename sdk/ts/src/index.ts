@@ -419,6 +419,21 @@ export class AgentFactoryClient {
     return this.request("POST", "/api/v1/proveit/discover", body);
   }
 
+  listProveItScorecards(): Promise<Json> {
+    return this.request("GET", "/api/v1/proveit/scorecards");
+  }
+
+  getProveItScorecard(version?: string): Promise<Json> {
+    if (version) {
+      return this.request("GET", `/api/v1/proveit/scorecard/${encodeURIComponent(version)}`);
+    }
+    return this.request("GET", "/api/v1/proveit/scorecard");
+  }
+
+  generateProveItScorecard(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/proveit/scorecard", body);
+  }
+
   statsBinomial(k: number, n: number): Promise<Json> {
     return this.request("POST", "/api/v1/stats/binomial", { k, n });
   }

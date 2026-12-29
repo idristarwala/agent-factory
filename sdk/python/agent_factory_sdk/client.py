@@ -345,6 +345,17 @@ class AgentFactoryClient:
     def proveit_discover(self, body: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/api/v1/proveit/discover", body)
 
+    def list_proveit_scorecards(self) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/proveit/scorecards")
+
+    def get_proveit_scorecard(self, version: str | None = None) -> dict[str, Any]:
+        if version:
+            return self._request("GET", "/api/v1/proveit/scorecard/" + urllib.parse.quote(version, safe=""))
+        return self._request("GET", "/api/v1/proveit/scorecard")
+
+    def generate_proveit_scorecard(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/proveit/scorecard", body)
+
     def stats_binomial(self, k: int, n: int) -> dict[str, Any]:
         return self._request("POST", "/api/v1/stats/binomial", {"k": k, "n": n})
 

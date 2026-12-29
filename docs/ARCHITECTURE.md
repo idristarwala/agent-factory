@@ -2,7 +2,7 @@
 
 Agent Factory is one static Go binary. The same process serves the CLI, the HTTP API, a bounded worker pool, and an embedded React operator UI. Domains are declarative folders. Models propose. Ordinary code checks. People keep authority over real changes.
 
-This document is derived from the Go and TypeScript sources on `main`. Diagrams use GitHub-flavored Mermaid. Every entity, state, and transition named here exists in the code. v1.3.0 Wave 2 adds pack-declared pattern vocabularies, cross-field generality, a domain-pack guard, and chronological learning-curve replay against a frozen copy. v1.3.0 Wave 3 adds retail business-value scoring, local public-benchmark submission records, and adversarial challenge-pack intake. v1.3.0 Wave 1 adds Prove It baselines, sealed holdouts, and a release-blocking FDR gate. v1.2.0 Wave 5 adds finding submission, pattern review, confirmed-pattern monitoring, provider message normalization, and governance-mode deferrals. v1.2.0 Wave 4 adds the collaborative discovery swarm. v1.2.0 Wave 3 adds numeric forecast scoring, live outcome ingestion, point-in-time backtests, and relative numeric lesson adjustments.
+This document is derived from the Go and TypeScript sources on `main`. Diagrams use GitHub-flavored Mermaid. Every entity, state, and transition named here exists in the code. v1.3.0 Wave 4 publishes a reproducible Prove It scorecard from recorded results and blocks a release when that artifact is missing or inconsistent. v1.3.0 Wave 2 adds pack-declared pattern vocabularies, cross-field generality, a domain-pack guard, and chronological learning-curve replay against a frozen copy. v1.3.0 Wave 3 adds retail business-value scoring, local public-benchmark submission records, and adversarial challenge-pack intake. v1.3.0 Wave 1 adds Prove It baselines, sealed holdouts, and a release-blocking FDR gate. v1.2.0 Wave 5 adds finding submission, pattern review, confirmed-pattern monitoring, provider message normalization, and governance-mode deferrals. v1.2.0 Wave 4 adds the collaborative discovery swarm. v1.2.0 Wave 3 adds numeric forecast scoring, live outcome ingestion, point-in-time backtests, and relative numeric lesson adjustments.
 
 Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md), [CUSTOMIZING.md](CUSTOMIZING.md), [PROPERTIES.md](PROPERTIES.md), [HANDOVER.md](HANDOVER.md).
 
@@ -857,11 +857,16 @@ flowchart TB
   Sealed --> Freeze["Frozen config hash"]
   Freeze --> ReleaseHoldout["Release holdout gate"]
   Holdout --> FDRGate["Null-control FDR gate max 5 percent"]
-  FDRGate --> Release["Release publication"]
-  ReleaseHoldout --> Release
+  FDRGate --> Generality["Cross-field generality and pack guard"]
+  ReleaseHoldout --> Generality
+  Lift --> Business["Modeled retail business value"]
+  Generality --> Curves["Learning-curve replay"]
+  Business --> Scorecard["Versioned Prove It scorecard"]
+  Curves --> Scorecard
+  Scorecard --> Release["Release publication"]
 ```
 
-Baselines never read `labels/` or post-cutoff rows. Slice-search p-values call `learning.BinomialTail`. Pull-request CI runs the offline smoke only. Sealed rows stay outside the public repository.
+Baselines never read `labels/` or post-cutoff rows. Slice-search p-values call `learning.BinomialTail`. Pull-request CI runs the offline smoke and regenerates the scorecard from recorded fixtures. Sealed rows stay outside the public repository. The release workflow attaches the scorecard and CSVs and fails if publication checks fail.
 
 ## Operator UI
 

@@ -148,3 +148,9 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 **Chosen:** packs declare `pattern_vocab` so new fields add slice keys, mechanisms, time fields, and generic detectors without engine changes. The generality index is published before scoring: runnable non-retail packs over the non-retail count, times the macro-average of each pack's score relative to its baseline, capped at 1, with the worst domain reported separately. A blocking pack guard loads every pack into an unmodified engine and refuses pack-specific names in `internal/engine` or `internal/domains`. Learning-curve replay starts two isolated copies, predicts with the point-in-time cutoff, reveals outcomes, and lets only the learning copy follow the documented `governed_assess` policy. Production lesson activation stays unchanged.
 
 **Why:** retail-only scores do not show that a new field can run as a folder, and a single baseline pass does not show whether lessons improve later error or expire after a pattern stops holding.
+
+## 23. Prove It scorecard
+
+**Chosen:** every release publishes one versioned scorecard generated from recorded run output. The artifact includes machine-readable JSON, per-section CSVs, a run manifest, and Markdown. Offline fixture results stay separate from live results. Wins, ties, losses, and inconclusive differences are all reported. The release workflow fails if the scorecard is missing, incomplete, inconsistent with its CSVs, or fails a blocking gate.
+
+**Why:** scattered historical scorecards cannot show whether a release beat independent baselines on sealed data, and a result that cannot be regenerated from recorded output is not evidence.

@@ -1,0 +1,8 @@
+domain_id,trials,fdr,ci_low,ci_high,recall,planted_trials,passed
+energy-load,8,0.000000,0.000000,0.000000,1.000000,2,true
+finance-anomaly,8,0.000000,0.000000,0.000000,1.000000,2,true
+forecast-regime,8,0.000000,0.000000,0.000000,1.000000,2,true
+healthcare-ops,8,0.000000,0.000000,0.000000,1.000000,2,true
+incident-rca,8,0.000000,0.000000,0.000000,1.000000,2,true
+inventory-anomaly,8,0.000000,0.000000,0.000000,1.000000,2,true
+pattern-discovery,8,0.000000,0.000000,0.000000,1.000000,2,true
