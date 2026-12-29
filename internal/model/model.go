@@ -292,6 +292,8 @@ type Domain struct {
 	Scoring                      *ScoringConfig       `json:"scoring,omitempty"`
 	OutcomePull                  *OutcomePullConfig   `json:"outcome_pull,omitempty"`
 	UnknownAvailability          string               `json:"unknown_availability,omitempty"`
+	HarmPolicy                   HarmPolicy           `json:"harm_policy,omitempty"`
+	Discovery                    DiscoveryPolicy      `json:"discovery,omitempty"`
 }
 
 // OutcomePullConfig names sources the scheduler reads for realized actuals.
@@ -299,6 +301,26 @@ type OutcomePullConfig struct {
 	Enabled         bool     `json:"enabled,omitempty" yaml:"enabled"`
 	Sources         []string `json:"sources,omitempty" yaml:"sources"`
 	IntervalSeconds int      `json:"interval_seconds,omitempty" yaml:"interval_seconds"`
+}
+
+// HarmPolicy configures strict or bounded lesson-assessment harm.
+type HarmPolicy struct {
+	Strict      *bool   `json:"strict,omitempty" yaml:"strict,omitempty"`
+	MaxHarmRate float64 `json:"max_harm_rate,omitempty" yaml:"max_harm_rate,omitempty"`
+	MaxCaseHarm float64 `json:"max_case_harm,omitempty" yaml:"max_case_harm,omitempty"`
+	Alpha       float64 `json:"alpha,omitempty" yaml:"alpha,omitempty"`
+}
+
+// DiscoveryPolicy configures multiple-comparison correction, holdout splits,
+// and matched-control validation for pattern discovery.
+type DiscoveryPolicy struct {
+	Correction      string   `json:"correction,omitempty" yaml:"correction,omitempty"`
+	Alpha           float64  `json:"alpha,omitempty" yaml:"alpha,omitempty"`
+	MatchDimensions []string `json:"match_dimensions,omitempty" yaml:"match_dimensions,omitempty"`
+	SliceKey        string   `json:"slice_key,omitempty" yaml:"slice_key,omitempty"`
+	MinControls     int      `json:"min_controls,omitempty" yaml:"min_controls,omitempty"`
+	Chronological   bool     `json:"chronological,omitempty" yaml:"chronological,omitempty"`
+	MinHoldoutCases int      `json:"min_holdout_cases,omitempty" yaml:"min_holdout_cases,omitempty"`
 }
 
 // ActionTarget is an operator-declared outside system persisted with the domain
@@ -889,6 +911,9 @@ type Lesson struct {
 	ActivatedBy       string         `json:"activated_by,omitempty"`
 	OverrideReason    string         `json:"override_reason,omitempty"`
 	OverriddenVerdict string         `json:"overridden_verdict,omitempty"`
+	DiscoveryCaseIDs  []string       `json:"discovery_case_ids,omitempty"`
+	DiscoveryRunID    string         `json:"discovery_run_id,omitempty"`
+	HoldoutSplitID    string         `json:"holdout_split_id,omitempty"`
 }
 
 type Action struct {

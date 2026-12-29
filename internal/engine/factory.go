@@ -200,6 +200,8 @@ type DefineInput struct {
 	Scoring                      *model.ScoringConfig
 	OutcomePull                  *model.OutcomePullConfig
 	UnknownAvailability          string
+	HarmPolicy                   model.HarmPolicy
+	Discovery                    model.DiscoveryPolicy
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -772,6 +774,8 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		Scoring:             in.Scoring,
 		OutcomePull:         in.OutcomePull,
 		UnknownAvailability: in.UnknownAvailability,
+		HarmPolicy:          in.HarmPolicy,
+		Discovery:           in.Discovery,
 	}
 	if links, linkErr := normalizePipelineLinks(domainLinks(d)); linkErr != nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", linkErr.Error())
@@ -1297,6 +1301,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		FallbackChain: loaded.FallbackChain, UnitCosts: loaded.UnitCosts,
 		RolePrompts: loaded.RolePrompts,
 		Scoring:     loaded.Scoring, OutcomePull: loaded.OutcomePull, UnknownAvailability: loaded.UnknownAvailability,
+		HarmPolicy: loaded.HarmPolicy, Discovery: loaded.Discovery,
 	})
 	if err != nil {
 		return d, cfg, err

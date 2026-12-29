@@ -19,7 +19,7 @@ func requiredScope(r *http.Request) string {
 		return "decide"
 	case path == "/api/preview" || path == "/api/authorize" || path == "/api/execute" || path == "/api/settle" || strings.Contains(path, "/authorizations/") || strings.Contains(path, "/deliveries/") || strings.HasPrefix(path, "/api/actions"):
 		return "act"
-	case strings.HasPrefix(path, "/api/lessons") || strings.HasPrefix(path, "/api/standing-permissions") || strings.HasPrefix(path, "/api/addons") || path == "/api/domains/load" || path == "/api/define" || strings.HasPrefix(path, "/api/pins") || strings.Contains(path, "/pins") || (strings.HasPrefix(path, "/api/streams") && (r.Method == http.MethodPut || r.Method == http.MethodPost)):
+	case strings.HasPrefix(path, "/api/lessons") || strings.HasPrefix(path, "/api/standing-permissions") || strings.HasPrefix(path, "/api/addons") || path == "/api/domains/load" || path == "/api/define" || strings.HasPrefix(path, "/api/pins") || strings.Contains(path, "/pins") || strings.HasPrefix(path, "/api/discovery-runs") || strings.HasPrefix(path, "/api/patterns") || strings.Contains(path, "/holdout-split") || (strings.HasPrefix(path, "/api/streams") && (r.Method == http.MethodPut || r.Method == http.MethodPost)):
 		return "policy"
 	default:
 		return ""

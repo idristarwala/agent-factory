@@ -103,6 +103,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runInvestigationStatus(args[1:], stdout, stderr)
 	case "investigation-cancel":
 		return runInvestigationCancel(args[1:], stdout, stderr)
+	case "reassess-lessons":
+		return runReassessLessons(args[1:], stdout, stderr)
 	case "mcp":
 		return runMCP(args[1:], stdout, stderr)
 	case "db":
@@ -148,6 +150,7 @@ commands:
   investigate          start a dataset-level discovery run [--domain ID] [--question TEXT] [--records FILE]
   investigation        print investigation status or results [--id ID] [--results]
   investigation-cancel cancel a dataset investigation [--id ID]
+  reassess-lessons     reassess stored lessons with the stable significance test [--domain ID]
   mcp oauth            start interactive OAuth 2.1 PKCE for a domain MCP server [--domain ID] [--server NAME]
   db backup            write an online database backup [--out FILE]
   db retain            archive expired events, work, sessions, and idempotency keys
@@ -948,6 +951,29 @@ func runBacktestCheck(args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(report)
+	return 0
+}
+
+func runReassessLessons(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("reassess-lessons", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domainID := fs.String("domain", "", "optional domain id")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	rows, err := f.ReassessLessons(*domainID)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(rows)
 	return 0
 }
 

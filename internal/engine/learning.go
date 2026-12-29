@@ -3,6 +3,7 @@ package engine
 import (
 	stdctx "context"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
@@ -509,9 +510,14 @@ func (f *Factory) PrepareActivation(lessonID, actorID string, kind model.LessonK
 const defaultHeldOutMinCases = 3
 
 type AssessOptions struct {
-	HeldOut         bool
-	HeldOutCaseIDs  []string
-	IncludeProposed bool
+	HeldOut          bool
+	HeldOutCaseIDs   []string
+	IncludeProposed  bool
+	DiscoveryRunID   string
+	HypothesisCount  int
+	RequireHoldout   bool
+	ReviseHypothesis bool
+	DiscoveryOnly    bool
 }
 
 func (f *Factory) AssessLesson(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
@@ -566,15 +572,27 @@ func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, 
 	if err != nil {
 		return nil, err
 	}
+	holdoutAudit := map[string]any{}
+	if opts.RequireHoldout || lessonNeedsHoldout(lesson) {
+		kept, holdoutAudit, err = f.applyHoldout(lesson, kept, opts)
+		if err != nil {
+			return nil, err
+		}
+	}
 	cfg, err := f.getConfig(d.CurrentConfigurationID)
 	if err != nil {
 		return nil, err
 	}
 	if len(kept) == 0 {
+		reason := "cold start: no settled cases outside the origin"
+		if opts.RequireHoldout || lessonNeedsHoldout(lesson) {
+			reason = "insufficient holdout data"
+		}
 		result := map[string]any{
-			"verdict": "inconclusive", "reason": "cold start: no settled cases outside the origin",
+			"verdict": "inconclusive", "reason": reason,
 			"repeats": learning.AssessRepeats, "replay": true, "configuration_id": cfg.ID,
 			"lesson_fingerprint": learning.LessonFingerprint(lesson), "domain_fingerprint": learning.DomainFingerprint(d, cfg),
+			"holdout": holdoutAudit,
 		}
 		f.recordJudge(lesson, result, 0)
 		lesson.Evidence = result
@@ -631,7 +649,14 @@ func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, 
 	f.recordJudge(lesson, result, len(filteredBase))
 	result["held_out"] = true
 	result["held_out_cases"] = len(filteredBase)
-	applyNonRegressionVerdict(result, inScope, minHeldOutCases(opts))
+	result["lesson_id"] = lesson.ID
+	if len(holdoutAudit) > 0 {
+		result["holdout"] = holdoutAudit
+	}
+	runID := first(opts.DiscoveryRunID, lesson.DiscoveryRunID)
+	f.applyFamilyCorrection(result, runID, opts.HypothesisCount)
+	applyNonRegressionVerdict(result, inScope, minHeldOutCases(opts), f.harmPolicy(d, lesson.Kind), harmCasesFromReplay(result))
+	f.attachMatchedControls(d, lesson, result)
 	lesson.Evidence = result
 	if err := f.save("lesson", lesson.ID, lesson); err != nil {
 		return nil, err
@@ -691,9 +716,13 @@ func (f *Factory) assessPolicyLesson(lesson model.Lesson, d model.Domain, cfg mo
 	}
 	verdict := "inconclusive"
 	reason := "policy assessment needs in-scope held-out cases"
-	if outHarm > 0 {
+	policy := f.harmPolicy(d, model.LessonPolicy)
+	if outHarm > 0 && policy.Strict {
 		verdict = "failed"
 		reason = "policy replay found out-of-scope regressions"
+	} else if outHarm > 0 && outHarm/math.Max(1, float64(outCases)) > policy.MaxHarmRate {
+		verdict = "failed"
+		reason = "policy replay found out-of-scope harm above the declared tolerance"
 	} else if inScope >= minCases {
 		verdict = "passed_no_regressions"
 		reason = "policy lesson produced no out-of-scope regressions"
@@ -715,15 +744,19 @@ func minHeldOutCases(opts AssessOptions) int {
 	return defaultHeldOutMinCases
 }
 
-func applyNonRegressionVerdict(result map[string]any, evaluated, minCases int) {
+func applyNonRegressionVerdict(result map[string]any, evaluated, minCases int, policy learning.HarmPolicy, degradedCases []learning.HarmCase) {
 	improved := int(asFloat(result["fixed"]))
 	degraded := int(asFloat(result["broken"]))
 	result["improved"] = improved
 	result["degraded"] = degraded
 	result["evaluated"] = evaluated
-	if degraded > 0 {
+	pValue := asFloat(result["adjusted_p_value"])
+	if pValue == 0 && result["adjusted_p_value"] == nil {
+		pValue = asFloat(result["p_value"])
+	}
+	if !learning.ValidPValue(asFloat(result["p_value"])) || !learning.ValidPValue(pValue) {
 		result["verdict"] = "failed"
-		result["reason"] = "held-out regressions"
+		result["reason"] = "invalid p-value"
 		return
 	}
 	if evaluated < minCases {
@@ -735,18 +768,27 @@ func applyNonRegressionVerdict(result map[string]any, evaluated, minCases int) {
 	if judge == "reject" || judge == "needs_revision" {
 		return
 	}
-	pValue := asFloat(result["p_value"])
-	if improved > 0 && degraded == 0 && pValue <= 0.05 {
+	decision := learning.EvaluateHarm(improved, degraded, evaluated, pValue, asFloat(result["harm"]), asFloat(result["noise_harm"]), degradedCases, policy)
+	result["harm_policy"] = decision.Policy
+	result["harm_rate"] = decision.HarmRate
+	result["harm_upper"] = decision.HarmUpper
+	result["max_observed_harm"] = decision.MaxObserved
+	result["degraded_cases"] = decision.DegradedCases
+	result["critical_regressions"] = decision.CriticalCount
+	if !decision.Pass {
+		result["verdict"] = decision.Verdict
+		result["reason"] = decision.Reason
+		return
+	}
+	if improved > 0 && pValue <= policy.Alpha {
 		result["verdict"] = "passed_no_regressions"
 		result["non_regression"] = true
-		result["reason"] = "improved_without_regressions"
+		result["reason"] = decision.Reason
 		return
 	}
 	if improved > 0 {
-		if pValue > 0.05 {
-			result["verdict"] = "inconclusive"
-			result["reason"] = "gain is not significant at alpha 0.05"
-		}
+		result["verdict"] = "inconclusive"
+		result["reason"] = "gain is not significant at alpha 0.05"
 		return
 	}
 	result["verdict"] = "passed_no_regressions"
@@ -1329,6 +1371,12 @@ func activationBlockReason(lesson model.Lesson) string {
 	switch verdict {
 	case "inconclusive", "failed", "fail", "against":
 		return "lesson assessment is " + verdict + "; activation requires a passing assessment unless force is set"
+	}
+	if raw, ok := lesson.Evidence["p_value"]; ok && !learning.ValidPValue(asFloat(raw)) {
+		return "lesson assessment has an invalid p-value; activation is refused"
+	}
+	if raw, ok := lesson.Evidence["adjusted_p_value"]; ok && !learning.ValidPValue(asFloat(raw)) {
+		return "lesson assessment has an invalid adjusted p-value; activation is refused"
 	}
 	judge := judgeVerdict(lesson.Evidence)
 	switch judge {

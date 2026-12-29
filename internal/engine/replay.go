@@ -55,6 +55,14 @@ func (f *Factory) replayHeldOut(lesson model.Lesson, opts AssessOptions) (map[st
 		if lesson.OriginCaseID != "" && c.ID == lesson.OriginCaseID {
 			continue
 		}
+		if opts.DiscoveryOnly {
+			if split, splitErr := f.EnsureHoldoutSplit(lesson.DomainID); splitErr == nil {
+				part := split.PartitionOf(c.ID)
+				if part == learning.PartitionValidation || part == learning.PartitionTest {
+					continue
+				}
+			}
+		}
 		if len(wanted) > 0 && !wanted[c.ID] {
 			continue
 		}

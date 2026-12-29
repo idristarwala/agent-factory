@@ -119,3 +119,146 @@ func (s *Server) rollingBacktest(w http.ResponseWriter, r *http.Request) {
 	report, err := s.Factory.RunRollingOriginBacktest(in.DomainID, in.Horizon, in.Cutoffs)
 	writeResult(w, report, err)
 }
+
+func (s *Server) reassessLessons(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		DomainID string `json:"domain_id"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	rows, err := s.Factory.ReassessLessons(in.DomainID)
+	writeResult(w, rows, err)
+}
+
+func (s *Server) discoveryRuns(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		DomainID string `json:"domain_id"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	run, err := s.Factory.StartDiscoveryRun(in.DomainID)
+	writeResult(w, run, err)
+}
+
+func (s *Server) discoveryRunByID(w http.ResponseWriter, r *http.Request) {
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/discovery-runs/"), "/")
+	parts := strings.Split(path, "/")
+	if parts[0] == "" {
+		writeMethod(w, "GET /api/discovery-runs/{id}")
+		return
+	}
+	if len(parts) == 1 {
+		if r.Method != http.MethodGet {
+			writeMethod(w, "GET /api/discovery-runs/{id}")
+			return
+		}
+		run, err := s.Factory.GetDiscoveryRun(parts[0])
+		writeResult(w, run, err)
+		return
+	}
+	switch parts[1] {
+	case "hypotheses":
+		if r.Method != http.MethodPost {
+			writeMethod(w, "POST /api/discovery-runs/{id}/hypotheses")
+			return
+		}
+		var in struct {
+			Statement string  `json:"statement"`
+			Status    string  `json:"status"`
+			RawP      float64 `json:"raw_p"`
+			Slice     string  `json:"slice"`
+			LessonID  string  `json:"lesson_id"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		run, err := s.Factory.RecordHypothesis(parts[0], in.Statement, in.Status, in.RawP, in.Slice, in.LessonID)
+		writeResult(w, run, err)
+	case "close":
+		if r.Method != http.MethodPost {
+			writeMethod(w, "POST /api/discovery-runs/{id}/close")
+			return
+		}
+		run, err := s.Factory.CloseDiscoveryRun(parts[0])
+		writeResult(w, run, err)
+	default:
+		writeMethod(w, "GET /api/discovery-runs/{id}")
+	}
+}
+
+func (s *Server) validatePattern(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		DomainID         string               `json:"domain_id"`
+		Statement        string               `json:"statement"`
+		Slice            string               `json:"slice"`
+		DiscoveryRunID   string               `json:"discovery_run_id"`
+		DiscoveryCaseIDs []string             `json:"discovery_case_ids"`
+		Baseline         map[string][]float64 `json:"baseline"`
+		Candidate        map[string][]float64 `json:"candidate"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	pattern, err := s.Factory.ValidatePattern(in.DomainID, in.Statement, in.Slice, in.DiscoveryRunID, in.DiscoveryCaseIDs, in.Baseline, in.Candidate)
+	writeResult(w, pattern, err)
+}
+
+func (s *Server) patternByID(w http.ResponseWriter, r *http.Request) {
+	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/patterns/"), "/")
+	if id == "" || id == "validate" {
+		s.validatePattern(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeMethod(w, "GET /api/patterns/{id}")
+		return
+	}
+	pattern, err := s.Factory.GetPattern(id)
+	writeResult(w, pattern, err)
+}
+
+func (s *Server) domainHoldoutSplit(w http.ResponseWriter, r *http.Request, domainID string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		writeMethod(w, "GET /api/domains/{id}/holdout-split")
+		return
+	}
+	split, err := s.Factory.EnsureHoldoutSplit(domainID)
+	writeResult(w, split, err)
+}
+
+func (s *Server) domainDiscoveryCases(w http.ResponseWriter, r *http.Request, domainID string, rest []string) {
+	if r.Method != http.MethodGet {
+		writeMethod(w, "GET /api/domains/{id}/discovery-cases")
+		return
+	}
+	if len(rest) > 0 && rest[0] != "" {
+		c, err := s.Factory.GetDiscoveryCase(domainID, rest[0])
+		writeResult(w, c, err)
+		return
+	}
+	rows, err := s.Factory.ListDiscoveryCases(domainID)
+	writeResult(w, rows, err)
+}
+
+func (s *Server) domainWave120(w http.ResponseWriter, r *http.Request, path string) bool {
+	parts := strings.Split(path, "/")
+	if len(parts) < 2 {
+		return false
+	}
+	switch parts[1] {
+	case "holdout-split":
+		s.domainHoldoutSplit(w, r, parts[0])
+		return true
+	case "discovery-cases":
+		s.domainDiscoveryCases(w, r, parts[0], parts[2:])
+		return true
+	default:
+		return false
+	}
+}

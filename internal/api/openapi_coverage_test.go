@@ -115,6 +115,7 @@ func instantiateRoute(path string) string {
 		"{pin}", "sample-pin",
 		"{name}", "sample-addon",
 		"{trigger_id}", "sample-trigger",
+		"{case}", "sample-case",
 	)
 	return replacer.Replace(path)
 }

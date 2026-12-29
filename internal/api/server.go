@@ -123,7 +123,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/lessons/classify", s.classifyLesson)
 	mux.HandleFunc("POST /api/lessons/prepare-activation", s.prepareActivation)
 	mux.HandleFunc("POST /api/lessons/assess", s.assessLesson)
+	mux.HandleFunc("POST /api/lessons/reassess", s.reassessLessons)
 	mux.HandleFunc("POST /api/lessons/preview-activation", s.previewActivation)
+	mux.HandleFunc("POST /api/discovery-runs", s.discoveryRuns)
+	mux.HandleFunc("/api/discovery-runs/", s.discoveryRunByID)
+	mux.HandleFunc("POST /api/patterns/validate", s.validatePattern)
+	mux.HandleFunc("/api/patterns/", s.patternByID)
 	mux.HandleFunc("GET /api/conflicts", s.conflicts)
 	mux.HandleFunc("/api/conflicts/", s.conflictByID)
 	mux.HandleFunc("GET /api/pins", s.pins)
@@ -736,6 +741,9 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 	if s.domainWave2(w, r, path) {
 		return
 	}
+	if s.domainWave120(w, r, path) {
+		return
+	}
 	if strings.HasSuffix(path, "/pipelines") {
 		id := strings.TrimSuffix(path, "/pipelines")
 		s.domainPipelines(w, r, strings.Trim(id, "/"))
@@ -1289,14 +1297,18 @@ func (s *Server) prepareActivation(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) assessLesson(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		LessonID        string               `json:"lesson_id"`
-		Baseline        map[string][]float64 `json:"baseline"`
-		Candidate       map[string][]float64 `json:"candidate"`
-		IdenticalA      map[string][]float64 `json:"identical_a"`
-		IdenticalB      map[string][]float64 `json:"identical_b"`
-		HeldOut         bool                 `json:"held_out"`
-		HeldOutCaseIDs  []string             `json:"held_out_case_ids"`
-		IncludeProposed bool                 `json:"include_proposed"`
+		LessonID         string               `json:"lesson_id"`
+		Baseline         map[string][]float64 `json:"baseline"`
+		Candidate        map[string][]float64 `json:"candidate"`
+		IdenticalA       map[string][]float64 `json:"identical_a"`
+		IdenticalB       map[string][]float64 `json:"identical_b"`
+		HeldOut          bool                 `json:"held_out"`
+		HeldOutCaseIDs   []string             `json:"held_out_case_ids"`
+		IncludeProposed  bool                 `json:"include_proposed"`
+		DiscoveryRunID   string               `json:"discovery_run_id"`
+		HypothesisCount  int                  `json:"hypothesis_count"`
+		RequireHoldout   bool                 `json:"require_holdout"`
+		ReviseHypothesis bool                 `json:"revise_hypothesis"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -1308,6 +1320,8 @@ func (s *Server) assessLesson(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.Factory.AssessLessonWithOptions(in.LessonID, nil, nil, nil, nil, engine.AssessOptions{
 		HeldOut: true, HeldOutCaseIDs: in.HeldOutCaseIDs, IncludeProposed: in.IncludeProposed,
+		DiscoveryRunID: in.DiscoveryRunID, HypothesisCount: in.HypothesisCount,
+		RequireHoldout: in.RequireHoldout, ReviseHypothesis: in.ReviseHypothesis,
 	})
 	writeResult(w, result, err)
 }
