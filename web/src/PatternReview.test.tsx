@@ -80,10 +80,12 @@ describe("PatternReview", () => {
       <PatternReview patterns={[]} alerts={[]} loading={false} error="tenant refused" canReview={false} onOpen={() => undefined} onReview={() => undefined} onAck={() => undefined} selected={null} />,
     );
     expect(screen.getByRole("alert").textContent).toMatch(/tenant refused/);
+    expect(screen.getByRole("heading", { name: "Discovered patterns" })).toBeTruthy();
     rerender(
       <PatternReview patterns={[]} alerts={[]} loading={false} error="" canReview={false} onOpen={() => undefined} onReview={() => undefined} onAck={() => undefined} selected={pattern} />,
     );
     expect(screen.getByText(/No discovered patterns match/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Annotate" })).toHaveProperty("disabled", true);
   });
 });

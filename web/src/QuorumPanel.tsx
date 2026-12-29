@@ -51,7 +51,11 @@ export function QuorumPanel() {
               onClick={() => {
                 void (async () => {
                   try {
-                    await postJSON(`/api/authorizations/${String(row.authorization_id ?? row.id)}/cosign`, {});
+                    const authorizationID = String(row.authorization_id ?? "");
+                    if (!authorizationID) {
+                      throw new Error("authorization_id is required to cosign");
+                    }
+                    await postJSON(`/api/authorizations/${authorizationID}/cosign`, {});
                     setNotice("Authorization cosigned.");
                     await refresh();
                   } catch (err) {
@@ -110,8 +114,10 @@ export function QuorumPanel() {
                 onClick={() => {
                   void (async () => {
                     try {
-                      await postJSON(`/api/deferred/${item.id}/resolve`, { approved: true, output: { approved: true } });
-                      setNotice("Deferred tool approved.");
+                      const resolved = (await postJSON(`/api/deferred/${item.id}/resolve`, { approved: true, output: { approved: true } })) as {
+                        status?: string;
+                      };
+                      setNotice(resolved.status === "pending_second_approval" ? "Quorum approval recorded; waiting for a second distinct actor." : "Deferred tool approved.");
                       await refresh();
                     } catch (err) {
                       setError(err instanceof Error ? err.message : String(err));

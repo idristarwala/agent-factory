@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { asRows, deleteJSON, getJSON, pageMeta, postJSON, setUnauthorizedHandler } from "./api";
 import { CaseDetail } from "./CaseDetail";
 import { DeferredPanel } from "./DeferredPanel";
@@ -88,6 +88,8 @@ export function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [principal, setPrincipal] = useState<Principal | null>(null);
+  const lastStreamRefresh = useRef(0);
+  const [streamReply, setStreamReply] = useState("");
   const [token, setToken] = useState("");
   const [ready, setReady] = useState(false);
   const [proposalDetails, setProposalDetails] = useState<Record<string, ExplainView>>({});
@@ -276,6 +278,10 @@ export function App() {
         setRows(asRows(await getJSON("/api/actions?limit=50")));
         return;
       }
+      if (next === "identity" || next === "quorum" || next === "standing" || next === "drafts" || next === "memory" || next === "sso" || next === "domains") {
+        setRows([]);
+        return;
+      }
       const payload = await getJSON("/api/proposals?status=pending&limit=50");
       const nextRows = asRows(payload);
       setRows(nextRows);
@@ -343,6 +349,11 @@ export function App() {
     }
     return subscribeStream("/api/v1/streams/events", (events) => {
       setLiveNote(`${events.length} live event${events.length === 1 ? "" : "s"} received.`);
+      const now = Date.now();
+      if (now - lastStreamRefresh.current < 750) {
+        return;
+      }
+      lastStreamRefresh.current = now;
       void refresh(tab);
       void (async () => {
         try {
@@ -974,6 +985,7 @@ export function App() {
               />
             </article>
           ))}
+          {streamReply ? <p role="status">{streamReply}</p> : null}
           {caseDetail && String(caseDetail.condition ?? "") !== "waiting_for_person" && (
             <PreviewActionForm
               caseId={String(caseDetail.id ?? "")}
@@ -1016,12 +1028,32 @@ export function App() {
                       const reader = response.body.getReader();
                       const decoder = new TextDecoder();
                       let buffer = "";
+                      let streamed = "";
                       while (true) {
                         const chunk = await reader.read();
                         if (chunk.done) {
                           break;
                         }
                         buffer += decoder.decode(chunk.value, { stream: true });
+                        const parts = buffer.split("\n");
+                        buffer = parts.pop() ?? "";
+                        for (const line of parts) {
+                          const trimmed = line.trim();
+                          if (!trimmed.startsWith("data:")) {
+                            continue;
+                          }
+                          const payload = trimmed.slice(5).trim();
+                          if (!payload || payload === "[DONE]") {
+                            continue;
+                          }
+                          try {
+                            const event = JSON.parse(payload) as { token?: string; text?: string; delta?: string };
+                            streamed += String(event.token ?? event.text ?? event.delta ?? "");
+                          } catch {
+                            streamed += payload;
+                          }
+                          setStreamReply(streamed);
+                        }
                       }
                     }
                     setCaseDetail((await getJSON(`/api/cases/${caseId}`)) as Row);
@@ -1250,7 +1282,7 @@ export function App() {
           alerts={patternAlerts}
           loading={patternLoading}
           error={error}
-          canReview={Boolean(principal)}
+          canReview={Boolean(principal?.authorities?.some((role) => role === "owner" || role === "policy" || role === "expert"))}
           selected={patternDetail}
           onOpen={(id) => {
             navigateTo(patternPath(id));

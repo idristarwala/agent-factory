@@ -251,6 +251,7 @@ export type ActivationPreview = {
 export type DomainView = {
   id?: string;
   goal?: string;
+  current_configuration_id?: string;
   execution_mode?: string;
   team_mode?: string;
   requested_team_mode?: string;

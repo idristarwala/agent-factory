@@ -5,6 +5,7 @@ import type { CheckDraftView } from "./types";
 export function CheckDraftsPanel() {
   const [drafts, setDrafts] = useState<CheckDraftView[]>([]);
   const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
+  const [backtest, setBacktest] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -51,6 +52,22 @@ export function CheckDraftsPanel() {
             >
               Inspect draft
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                void (async () => {
+                  try {
+                    const report = (await postJSON(`/api/check-drafts/${draft.id}/backtest`, {})) as Record<string, unknown>;
+                    setBacktest(report);
+                    setNotice("Check draft backtest recorded.");
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err));
+                  }
+                })();
+              }}
+            >
+              Backtest draft
+            </button>
             {draft.state !== "confirmed" && (
               <button
                 type="button"
@@ -77,6 +94,12 @@ export function CheckDraftsPanel() {
         <article className="card" aria-label="Check draft detail">
           <h3>Draft record</h3>
           <pre className="draft-check">{JSON.stringify(detail, null, 2)}</pre>
+        </article>
+      )}
+      {backtest && (
+        <article className="card" aria-label="Check draft backtest">
+          <h3>Backtest result</h3>
+          <pre className="draft-check">{JSON.stringify(backtest, null, 2)}</pre>
         </article>
       )}
     </section>
