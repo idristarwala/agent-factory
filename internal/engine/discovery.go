@@ -458,13 +458,47 @@ func holdoutConsistent(cand discovery.Candidate, holdout []discovery.Record) boo
 	if len(holdout) == 0 {
 		return false
 	}
-	matched := 0
-	for _, rec := range holdout {
-		if discovery.ScopeApplies(cand.Scope, rec) {
-			matched++
+	inSum, inN, outSum, outN := 0.0, 0, 0.0, 0
+	measure := ""
+	if cand.MeasureMean != nil {
+		for _, rec := range holdout {
+			for key, value := range rec.Fields {
+				if key == "id" {
+					continue
+				}
+				if _, ok := cand.Slice.Dimensions[key]; ok {
+					continue
+				}
+				if _, err := parseMaybeFloat(value); err == nil {
+					measure = key
+					break
+				}
+			}
+			if measure != "" {
+				break
+			}
 		}
 	}
-	return matched > 0
+	if measure == "" {
+		return false
+	}
+	for _, rec := range holdout {
+		if discovery.ScopeApplies(cand.Scope, rec) {
+			inSum += asFloatVal(rec.Fields[measure])
+			inN++
+		} else {
+			outSum += asFloatVal(rec.Fields[measure])
+			outN++
+		}
+	}
+	if inN < 2 || outN < 1 {
+		return false
+	}
+	effect := inSum/float64(inN) - outSum/float64(outN)
+	if cand.EffectSize == 0 {
+		return false
+	}
+	return (effect > 0) == (cand.EffectSize > 0) && abs(effect) > 0
 }
 
 func recordsFromAny(v any) []discovery.Record {

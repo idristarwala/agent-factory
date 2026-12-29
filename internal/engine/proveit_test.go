@@ -86,7 +86,7 @@ func TestConfirmDiscoveryUsesLedgerAndHoldout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Detector != "engine.detectPhase13" {
+	if result.Detector != "engine.discovery.Compare" {
 		t.Fatalf("detector %s", result.Detector)
 	}
 	if len(result.Candidates) == 0 {

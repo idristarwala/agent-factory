@@ -13,3 +13,4 @@
 
 - Marked the published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards as superseded. Those artifacts did not execute Agent Factory; offline fixture results recorded a hardcoded Agent Factory MAE of 0.4. See #528.
 - Drove the Prove It offline scorecard through `agent-factory eval`, paired bootstrap CIs with N≥50, Clopper-Pearson FDR intervals over 60 null trials, honest `holt_linear` / `seasonal_naive_24` stand-ins, SHA-256 holdout commitments, and no `oracle_predictions` fallback in generality scoring. See #528.
+- Removed hardcoded Phase 13 detectors, oracle label reads, prompt-string metric rigging, and regime peeking from `internal/engine`. Discovery now uses pack-declared generic detectors and `discovery.Compare`. Empty holdouts and empty release-holdout maps fail closed. See #529.
