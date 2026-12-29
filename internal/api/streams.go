@@ -406,11 +406,15 @@ func (s *Server) deferredByID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) requireStreamMutator(r *http.Request) error {
+	return s.requireOwnerOrPolicy(r, "stream writes require owner or policy authority")
+}
+
+func (s *Server) requireOwnerOrPolicy(r *http.Request, reason string) error {
 	person := actor(r)
 	for _, role := range person.Authorities {
 		if role == "owner" || role == "policy" {
 			return nil
 		}
 	}
-	return errs.NewForbidden("stream writes require owner or policy authority")
+	return errs.NewForbidden(reason)
 }

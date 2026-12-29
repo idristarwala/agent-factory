@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -125,6 +126,12 @@ func scorePack(dir string, loaded *domains.Domain) map[string]any {
 		row["error"] = "missing fixture"
 		return row
 	}
+	confined, confErr := confineFixture(fixture)
+	if confErr != nil {
+		row["error"] = confErr.Error()
+		return row
+	}
+	fixture = confined
 	labelsPath := filepath.Join(fixture, "labels", "ground_truth.json")
 	raw, err := os.ReadFile(labelsPath)
 	if err != nil {
@@ -152,7 +159,12 @@ func scorePack(dir string, loaded *domains.Domain) map[string]any {
 	}
 	fdr := 0.0
 	if loaded.PatternVocab.NullFixture != "" {
-		nullRaw, nerr := os.ReadFile(filepath.Join(loaded.PatternVocab.NullFixture, "labels", "ground_truth.json"))
+		nullFixture, nconf := confineFixture(loaded.PatternVocab.NullFixture)
+		if nconf != nil {
+			row["error"] = nconf.Error()
+			return row
+		}
+		nullRaw, nerr := os.ReadFile(filepath.Join(nullFixture, "labels", "ground_truth.json"))
 		if nerr == nil {
 			var nullLabels map[string]any
 			if json.Unmarshal(nullRaw, &nullLabels) == nil {
@@ -170,6 +182,23 @@ func scorePack(dir string, loaded *domains.Domain) map[string]any {
 	row["runnable"] = fdr <= generalityFDR && score >= 0.8
 	_ = dir
 	return row
+}
+
+func confineFixture(fixture string) (string, error) {
+	root := repoRootGuess()
+	if root == "" || root == "." {
+		if wd, err := os.Getwd(); err == nil {
+			root = wd
+		}
+	}
+	candidate := fixture
+	if !filepath.IsAbs(candidate) {
+		joined := filepath.Join(root, candidate)
+		if _, err := os.Stat(joined); err == nil {
+			candidate = joined
+		}
+	}
+	return confine.Path(root, candidate)
 }
 
 func oraclePreds(labels map[string]any) []map[string]any {
