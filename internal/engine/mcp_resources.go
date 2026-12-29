@@ -209,9 +209,7 @@ func (f *Factory) FinishMCPOAuth(state, code string) (map[string]any, error) {
 		return nil, f.refuse("oauth", "unknown or expired OAuth state")
 	}
 	if pending.Tenant != "" {
-		ctx := store.WithTenant(context.Background(), pending.Tenant)
-		unbind := store.BindRequestTenant(ctx)
-		defer unbind()
+		f = f.WithTenant(store.WithTenant(context.Background(), pending.Tenant))
 	}
 	if err := pending.Client.CompleteAuthorization(context.Background(), pending.Request, code); err != nil {
 		return nil, err

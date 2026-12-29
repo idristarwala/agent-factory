@@ -28,11 +28,11 @@ func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, caseID, text
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 	writeSSE(w, flusher, "start", map[string]any{"case_id": caseID})
-	s.Factory.SetTokenSink(caseID, func(delta string) {
+	s.fac(r).SetTokenSink(caseID, func(delta string) {
 		writeSSE(w, flusher, "token", map[string]any{"case_id": caseID, "delta": delta})
 	})
-	defer s.Factory.SetTokenSink(caseID, nil)
-	result, err := s.Factory.RunTurn(caseID, text)
+	defer s.fac(r).SetTokenSink(caseID, nil)
+	result, err := s.fac(r).RunTurn(caseID, text)
 	if err != nil {
 		payload := map[string]any{"error": err.Error()}
 		if paused, ok := engine.IsPausedTurn(err); ok {

@@ -190,7 +190,8 @@ func (s *Store) Retain(policy RetentionPolicy, now time.Time) ([]ArchiveResult, 
 }
 
 func (s *Store) archiveQuery(kind, query, cutoff string, policy RetentionPolicy, scan func(*sql.Rows) (map[string]any, error), del, delArg string) (ArchiveResult, error) {
-	rows, err := s.db.Query(s.q(query), cutoff)
+	query, args := s.withTenant(query, []any{cutoff})
+	rows, err := s.db.Query(s.q(query), args...)
 	if err != nil {
 		return ArchiveResult{}, err
 	}
@@ -229,7 +230,8 @@ func (s *Store) archiveQuery(kind, query, cutoff string, policy RetentionPolicy,
 	if err != nil {
 		return ArchiveResult{}, err
 	}
-	if _, err := s.db.Exec(s.q(del), delArg); err != nil {
+	delQuery, delArgs := s.withTenant(del, []any{delArg})
+	if _, err := s.db.Exec(s.q(delQuery), delArgs...); err != nil {
 		return ArchiveResult{}, err
 	}
 	_, _ = s.db.Exec(s.q(`INSERT INTO archive_runs(id, kind, destination, row_count, created_at) VALUES (?, ?, ?, ?, ?)`),

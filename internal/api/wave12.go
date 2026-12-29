@@ -17,7 +17,7 @@ func (s *Server) drift(w http.ResponseWriter, r *http.Request) {
 		s.driftAttribution(w, r)
 		return
 	}
-	rows, err := s.Factory.ListDriftMetrics(r.URL.Query().Get("domain_id"))
+	rows, err := s.fac(r).ListDriftMetrics(r.URL.Query().Get("domain_id"))
 	writeResult(w, rows, err)
 }
 
@@ -31,7 +31,7 @@ func (s *Server) driftAttribution(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errs.Refuse("domain_id is required"))
 		return
 	}
-	rows, err := s.Factory.LeaveOneOutDrift(domainID)
+	rows, err := s.fac(r).LeaveOneOutDrift(domainID)
 	writeResult(w, rows, err)
 }
 
@@ -40,7 +40,7 @@ func (s *Server) circuitBreakers(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/circuit-breakers")
 		return
 	}
-	rows, err := s.Factory.ListCircuitBreakers(r.URL.Query().Get("domain_id"))
+	rows, err := s.fac(r).ListCircuitBreakers(r.URL.Query().Get("domain_id"))
 	writeResult(w, rows, err)
 }
 
@@ -49,7 +49,7 @@ func (s *Server) notifications(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/notifications")
 		return
 	}
-	rows, err := s.Factory.ListOwnerNotifications(r.URL.Query().Get("domain_id"))
+	rows, err := s.fac(r).ListOwnerNotifications(r.URL.Query().Get("domain_id"))
 	writeResult(w, rows, err)
 }
 
@@ -58,7 +58,7 @@ func (s *Server) gaps(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/gaps")
 		return
 	}
-	rows, err := s.Factory.ListGaps(r.URL.Query().Get("domain_id"))
+	rows, err := s.fac(r).ListGaps(r.URL.Query().Get("domain_id"))
 	writeResult(w, rows, err)
 }
 
@@ -74,7 +74,7 @@ func (s *Server) gapByID(w http.ResponseWriter, r *http.Request) {
 			Kind string `json:"kind"`
 		}
 		_ = readJSON(r, &in)
-		result, err := s.Factory.DraftFromGap(id, actor(r).ID, in.Kind)
+		result, err := s.fac(r).DraftFromGap(id, actor(r).ID, in.Kind)
 		writeResult(w, result, err)
 		return
 	}
@@ -82,7 +82,7 @@ func (s *Server) gapByID(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/gaps/{id}")
 		return
 	}
-	writeJSON(w, 200, s.Factory.Explain(id))
+	writeJSON(w, 200, s.fac(r).Explain(id))
 }
 
 func (s *Server) checkBacktest(w http.ResponseWriter, r *http.Request) {
@@ -100,11 +100,11 @@ func (s *Server) checkBacktest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.DraftID != "" {
-		report, err := s.Factory.BacktestCheckDraft(in.DraftID)
+		report, err := s.fac(r).BacktestCheckDraft(in.DraftID)
 		writeResult(w, report, err)
 		return
 	}
-	report, err := s.Factory.BacktestCheck(in.DomainID, in.Check)
+	report, err := s.fac(r).BacktestCheck(in.DomainID, in.Check)
 	writeResult(w, report, err)
 }
 
@@ -113,7 +113,7 @@ func (s *Server) checkDrafts(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/check-drafts")
 		return
 	}
-	rows, err := s.Factory.ListCheckDrafts(r.URL.Query().Get("domain_id"))
+	rows, err := s.fac(r).ListCheckDrafts(r.URL.Query().Get("domain_id"))
 	writeResult(w, rows, err)
 }
 
@@ -125,7 +125,7 @@ func (s *Server) checkDraftByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "POST /api/check-drafts/{id}/confirm")
 			return
 		}
-		cfg, err := s.Factory.ConfirmCheckDraft(id, actor(r).ID)
+		cfg, err := s.fac(r).ConfirmCheckDraft(id, actor(r).ID)
 		writeResult(w, cfg, err)
 		return
 	}
@@ -134,11 +134,11 @@ func (s *Server) checkDraftByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "POST /api/check-drafts/{id}/backtest")
 			return
 		}
-		report, err := s.Factory.BacktestCheckDraft(id)
+		report, err := s.fac(r).BacktestCheckDraft(id)
 		writeResult(w, report, err)
 		return
 	}
-	writeJSON(w, 200, s.Factory.Explain(id))
+	writeJSON(w, 200, s.fac(r).Explain(id))
 }
 
 func (s *Server) replayProgress(w http.ResponseWriter, r *http.Request) {
@@ -151,7 +151,7 @@ func (s *Server) replayProgress(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errs.Refuse("lesson_id is required"))
 		return
 	}
-	progress, err := s.Factory.ReplayProgressFor(lessonID)
+	progress, err := s.fac(r).ReplayProgressFor(lessonID)
 	writeResult(w, progress, err)
 }
 
@@ -169,7 +169,7 @@ func (s *Server) mcpOAuthStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	result, err := s.Factory.StartMCPOAuth(in.DomainID, in.Server, in.RedirectURL)
+	result, err := s.fac(r).StartMCPOAuth(in.DomainID, in.Server, in.RedirectURL)
 	if err == nil {
 		if state, _ := result["state"].(string); state != "" {
 			http.SetCookie(w, s.mcpOAuthStateCookie(r, state, 10*time.Minute))
@@ -205,7 +205,7 @@ func (s *Server) mcpOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, s.mcpOAuthStateCookie(r, "", -time.Minute))
-	result, err := s.Factory.FinishMCPOAuth(state, r.URL.Query().Get("code"))
+	result, err := s.fac(r).FinishMCPOAuth(state, r.URL.Query().Get("code"))
 	writeResult(w, result, err)
 }
 
@@ -220,10 +220,10 @@ func (s *Server) domainDiagnose(w http.ResponseWriter, r *http.Request, domainID
 	}
 	_ = readJSON(r, &in)
 	if len(in.Failed) > 0 {
-		gap, err := s.Factory.Diagnose(domainID, in.Failed)
+		gap, err := s.fac(r).Diagnose(domainID, in.Failed)
 		writeResult(w, gap, err)
 		return
 	}
-	gaps, err := s.Factory.MineGaps(domainID, in.Window)
+	gaps, err := s.fac(r).MineGaps(domainID, in.Window)
 	writeResult(w, map[string]any{"domain_id": domainID, "window": in.Window, "gaps": gaps}, err)
 }

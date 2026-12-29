@@ -17,14 +17,14 @@ func (s *Server) caseLineage(w http.ResponseWriter, r *http.Request, caseID stri
 		writeMethod(w, "GET /api/cases/{id}/lineage")
 		return
 	}
-	view, err := s.Factory.CaseLineage(caseID)
+	view, err := s.fac(r).CaseLineage(caseID)
 	writeResult(w, view, err)
 }
 
 func (s *Server) caseBoard(w http.ResponseWriter, r *http.Request, caseID string) {
 	switch r.Method {
 	case http.MethodGet:
-		view, err := s.Factory.CaseBoardView(caseID)
+		view, err := s.fac(r).CaseBoardView(caseID)
 		writeResult(w, view, err)
 	case http.MethodPost:
 		var in struct {
@@ -42,7 +42,7 @@ func (s *Server) caseBoard(w http.ResponseWriter, r *http.Request, caseID string
 		if body == "" {
 			body = in.Message
 		}
-		msg, err := s.Factory.PostBoardMessage(caseID, engine.BoardPostInput{
+		msg, err := s.fac(r).PostBoardMessage(caseID, engine.BoardPostInput{
 			ActorID: actor(r).ID, AuthorRole: "operator", Kind: in.Kind, Body: body,
 			Mentions: in.Mentions, EvidenceRefs: in.EvidenceRefs,
 		})
@@ -57,7 +57,7 @@ func (s *Server) caseBoardStream(w http.ResponseWriter, r *http.Request, caseID 
 		writeMethod(w, "GET /api/cases/{id}/board/stream")
 		return
 	}
-	if _, err := s.Factory.CaseBoardView(caseID); err != nil {
+	if _, err := s.fac(r).CaseBoardView(caseID); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -69,13 +69,13 @@ func (s *Server) caseBoardStream(w http.ResponseWriter, r *http.Request, caseID 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	view, _ := s.Factory.CaseBoardView(caseID)
+	view, _ := s.fac(r).CaseBoardView(caseID)
 	for _, msg := range view.Messages {
 		raw, _ := json.Marshal(msg)
 		fmt.Fprintf(w, "event: board\ndata: %s\n\n", raw)
 	}
 	flusher.Flush()
-	ch, cancel := s.Factory.SubscribeBoard(caseID)
+	ch, cancel := s.fac(r).SubscribeBoard(caseID)
 	defer cancel()
 	for {
 		select {
@@ -95,7 +95,7 @@ func (s *Server) caseBoardStream(w http.ResponseWriter, r *http.Request, caseID 
 func (s *Server) addons(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := s.Factory.ListAddons()
+		rows, err := s.fac(r).ListAddons()
 		writeResult(w, rows, err)
 	case http.MethodPost:
 		var in struct {
@@ -117,9 +117,9 @@ func (s *Server) addons(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, confErr)
 				return
 			}
-			addon, err = s.Factory.InstallAddonDir(actor(r).ID, confined, in.Global)
+			addon, err = s.fac(r).InstallAddonDir(actor(r).ID, confined, in.Global)
 		} else if in.Package != nil {
-			addon, err = s.Factory.InstallAddon(actor(r).ID, *in.Package, in.Global)
+			addon, err = s.fac(r).InstallAddon(actor(r).ID, *in.Package, in.Global)
 		} else {
 			writeErr(w, errs.Refuse("path or package is required"))
 			return
@@ -159,7 +159,7 @@ func (s *Server) addonByID(w http.ResponseWriter, r *http.Request) {
 		if in.Version != "" {
 			version = in.Version
 		}
-		addon, err := s.Factory.ReviewAddon(actor(r).ID, name, version)
+		addon, err := s.fac(r).ReviewAddon(actor(r).ID, name, version)
 		writeResult(w, addon, err)
 	case "pin":
 		if r.Method != http.MethodPost {
@@ -177,7 +177,7 @@ func (s *Server) addonByID(w http.ResponseWriter, r *http.Request) {
 		if in.Version != "" {
 			version = in.Version
 		}
-		pin, err := s.Factory.PinAddon(actor(r).ID, in.DomainID, name, version)
+		pin, err := s.fac(r).PinAddon(actor(r).ID, in.DomainID, name, version)
 		writeResult(w, pin, err)
 	case "remove":
 		if r.Method != http.MethodPost && r.Method != http.MethodDelete {
@@ -193,18 +193,18 @@ func (s *Server) addonByID(w http.ResponseWriter, r *http.Request) {
 			version = in.Version
 		}
 		if in.DomainID != "" {
-			err := s.Factory.UnpinAddon(actor(r).ID, in.DomainID, name)
+			err := s.fac(r).UnpinAddon(actor(r).ID, in.DomainID, name)
 			writeResult(w, map[string]any{"ok": err == nil, "domain_id": in.DomainID, "name": name}, err)
 			return
 		}
-		err := s.Factory.RemoveAddon(actor(r).ID, name, version)
+		err := s.fac(r).RemoveAddon(actor(r).ID, name, version)
 		writeResult(w, map[string]any{"ok": err == nil, "name": name, "version": version}, err)
 	default:
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/addons/{name}")
 			return
 		}
-		view, err := s.Factory.InspectAddon(name, version)
+		view, err := s.fac(r).InspectAddon(name, version)
 		writeResult(w, view, err)
 	}
 }
@@ -212,7 +212,7 @@ func (s *Server) addonByID(w http.ResponseWriter, r *http.Request) {
 func (s *Server) domainPipelines(w http.ResponseWriter, r *http.Request, domainID string) {
 	switch r.Method {
 	case http.MethodGet:
-		d, err := s.Factory.ListDomains()
+		d, err := s.fac(r).ListDomains()
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -241,7 +241,7 @@ func (s *Server) domainPipelines(w http.ResponseWriter, r *http.Request, domainI
 		if len(links) == 0 {
 			links = in.DownstreamDomains
 		}
-		d, err := s.Factory.SetPipelineLinks(domainID, actor(r).ID, links)
+		d, err := s.fac(r).SetPipelineLinks(domainID, actor(r).ID, links)
 		writeResult(w, d, err)
 	default:
 		writeMethod(w, "GET or POST /api/domains/{id}/pipelines")
@@ -250,7 +250,7 @@ func (s *Server) domainPipelines(w http.ResponseWriter, r *http.Request, domainI
 
 func (s *Server) domainAddons(w http.ResponseWriter, r *http.Request, domainID string) {
 	if r.Method == http.MethodGet {
-		pins, err := s.Factory.Store.ListAddonPins(domainID)
+		pins, err := s.fac(r).Store.ListAddonPins(domainID)
 		writeResult(w, pins, err)
 		return
 	}
@@ -268,10 +268,10 @@ func (s *Server) domainAddons(w http.ResponseWriter, r *http.Request, domainID s
 		return
 	}
 	if in.Action == "unpin" || in.Action == "remove" {
-		err := s.Factory.UnpinAddon(actor(r).ID, domainID, in.Name)
+		err := s.fac(r).UnpinAddon(actor(r).ID, domainID, in.Name)
 		writeResult(w, map[string]any{"ok": err == nil}, err)
 		return
 	}
-	pin, err := s.Factory.PinAddon(actor(r).ID, domainID, in.Name, in.Version)
+	pin, err := s.fac(r).PinAddon(actor(r).ID, domainID, in.Name, in.Version)
 	writeResult(w, pin, err)
 }

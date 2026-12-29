@@ -10,7 +10,7 @@ import (
 func (s *Server) pins(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := s.Factory.ListPins(r.URL.Query().Get("domain_id"), r.URL.Query().Get("active") != "0")
+		rows, err := s.fac(r).ListPins(r.URL.Query().Get("domain_id"), r.URL.Query().Get("active") != "0")
 		writeResult(w, rows, err)
 	case http.MethodPost:
 		var in struct {
@@ -24,7 +24,7 @@ func (s *Server) pins(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		pin, err := s.Factory.PinValue(in.DomainID, in.SubjectID, in.Field, actor(r).ID, in.Reason, in.Value)
+		pin, err := s.fac(r).PinValue(in.DomainID, in.SubjectID, in.Field, actor(r).ID, in.Reason, in.Value)
 		writeResult(w, pin, err)
 	default:
 		writeMethod(w, "GET or POST /api/pins")
@@ -46,7 +46,7 @@ func (s *Server) pinByID(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			_ = readJSON(r, &in)
 		}
-		pin, err := s.Factory.ReleasePin(id, actor(r).ID, in.Reason)
+		pin, err := s.fac(r).ReleasePin(id, actor(r).ID, in.Reason)
 		writeResult(w, pin, err)
 		return
 	}
@@ -63,7 +63,7 @@ func (s *Server) domainPins(w http.ResponseWriter, r *http.Request, path string)
 	if len(parts) == 2 {
 		switch r.Method {
 		case http.MethodGet:
-			rows, err := s.Factory.ListPins(domainID, r.URL.Query().Get("active") != "0")
+			rows, err := s.fac(r).ListPins(domainID, r.URL.Query().Get("active") != "0")
 			writeResult(w, rows, err)
 		case http.MethodPost:
 			var in struct {
@@ -76,7 +76,7 @@ func (s *Server) domainPins(w http.ResponseWriter, r *http.Request, path string)
 				writeErr(w, err)
 				return
 			}
-			pin, err := s.Factory.PinValue(domainID, in.SubjectID, in.Field, actor(r).ID, in.Reason, in.Value)
+			pin, err := s.fac(r).PinValue(domainID, in.SubjectID, in.Field, actor(r).ID, in.Reason, in.Value)
 			writeResult(w, pin, err)
 		default:
 			writeMethod(w, "GET or POST /api/domains/{id}/pins")
@@ -85,7 +85,7 @@ func (s *Server) domainPins(w http.ResponseWriter, r *http.Request, path string)
 	}
 	pinID := parts[2]
 	if r.Method == http.MethodDelete || (r.Method == http.MethodPost && len(parts) >= 4 && parts[3] == "release") {
-		pin, err := s.Factory.ReleasePin(pinID, actor(r).ID, "")
+		pin, err := s.fac(r).ReleasePin(pinID, actor(r).ID, "")
 		writeResult(w, pin, err)
 		return
 	}
@@ -95,7 +95,7 @@ func (s *Server) domainPins(w http.ResponseWriter, r *http.Request, path string)
 func (s *Server) proposalSets(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := s.Factory.ListProposalSets(r.URL.Query().Get("domain_id"))
+		rows, err := s.fac(r).ListProposalSets(r.URL.Query().Get("domain_id"))
 		writeResult(w, rows, err)
 	case http.MethodPost:
 		var in engine.CreateSetInput
@@ -103,7 +103,7 @@ func (s *Server) proposalSets(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		set, err := s.Factory.CreateProposalSet(in)
+		set, err := s.fac(r).CreateProposalSet(in)
 		writeResult(w, set, err)
 	default:
 		writeMethod(w, "GET or POST /api/proposal-sets")
@@ -131,7 +131,7 @@ func (s *Server) proposalSetByID(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		set, err := s.Factory.DecideProposalSet(id, actor(r).ID, in.Verdict, in.Comment, in.ExpectedVersion)
+		set, err := s.fac(r).DecideProposalSet(id, actor(r).ID, in.Verdict, in.Comment, in.ExpectedVersion)
 		writeResult(w, set, err)
 		return
 	}
@@ -139,7 +139,7 @@ func (s *Server) proposalSetByID(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/proposal-sets/{id}")
 		return
 	}
-	view, err := s.Factory.ProposalSetView(path)
+	view, err := s.fac(r).ProposalSetView(path)
 	writeResult(w, view, err)
 }
 
@@ -148,7 +148,7 @@ func (s *Server) approvalGroups(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/approvals/groups")
 		return
 	}
-	rows, err := s.Factory.ListReviewGroups(r.URL.Query().Get("domain_id"))
+	rows, err := s.fac(r).ListReviewGroups(r.URL.Query().Get("domain_id"))
 	writeResult(w, rows, err)
 }
 
@@ -165,7 +165,7 @@ func (s *Server) bulkPreview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	preview, err := s.Factory.BulkPreview(actor(r).ID, in.GroupKey, in.ProposalIDs)
+	preview, err := s.fac(r).BulkPreview(actor(r).ID, in.GroupKey, in.ProposalIDs)
 	writeResult(w, preview, err)
 }
 
@@ -186,6 +186,6 @@ func (s *Server) bulkDecide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	result, err := s.Factory.BulkDecide(actor(r).ID, in.PreviewID, in.PreviewHash, in.Verdict, in.Comment, in.Reason, in.Items)
+	result, err := s.fac(r).BulkDecide(actor(r).ID, in.PreviewID, in.PreviewHash, in.Verdict, in.Comment, in.Reason, in.Items)
 	writeResult(w, result, err)
 }

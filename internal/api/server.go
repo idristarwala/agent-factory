@@ -50,6 +50,16 @@ func New(f *engine.Factory, ui fs.FS) *Server {
 	}
 }
 
+func (s *Server) fac(r *http.Request) *engine.Factory {
+	if s == nil || s.Factory == nil {
+		return nil
+	}
+	if r == nil {
+		return s.Factory
+	}
+	return s.Factory.WithTenant(r.Context())
+}
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
@@ -368,11 +378,11 @@ func (s *Server) authenticate(r *http.Request) (model.Person, string, error) {
 
 func (s *Server) authenticateFull(r *http.Request) (model.Person, string, model.APIToken, error) {
 	if token := auth.BearerToken(r.Header.Get("Authorization")); token != "" {
-		person, named, err := s.Factory.AuthenticateBearer(token)
+		person, named, err := s.fac(r).AuthenticateBearer(token)
 		return person, "", named, err
 	}
 	if c, err := r.Cookie(auth.CookieName); err == nil && c.Value != "" {
-		person, sessionID, err := s.Factory.AuthenticateSession(c.Value)
+		person, sessionID, err := s.fac(r).AuthenticateSession(c.Value)
 		return person, sessionID, model.APIToken{}, err
 	}
 	return model.Person{}, "", model.APIToken{}, errs.Refuse("unauthenticated")
@@ -415,7 +425,7 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
-	report := s.Factory.Ready(r.Context())
+	report := s.fac(r).Ready(r.Context())
 	code := 200
 	if !report.OK {
 		code = http.StatusServiceUnavailable
@@ -431,8 +441,8 @@ func (s *Server) metricsAuthRequired() bool {
 	return err == nil && n > 0
 }
 
-func (s *Server) prometheus(w http.ResponseWriter, _ *http.Request) {
-	s.Factory.RefreshRuntimeMetrics()
+func (s *Server) prometheus(w http.ResponseWriter, r *http.Request) {
+	s.fac(r).RefreshRuntimeMetrics()
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_ = obs.Default().WritePrometheus(w)
 }
@@ -455,12 +465,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	person, _, err := s.Factory.AuthenticateBearer(in.Token)
+	person, _, err := s.fac(r).AuthenticateBearer(in.Token)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthenticated"})
 		return
 	}
-	cookie, err := s.Factory.CreateSession(person.ID)
+	cookie, err := s.fac(r).CreateSession(person.ID)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -470,7 +480,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	_ = s.Factory.LogoutSession(sessionID(r))
+	_ = s.fac(r).LogoutSession(sessionID(r))
 	http.SetCookie(w, s.sessionCookie(r, "", -time.Hour))
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
@@ -510,20 +520,20 @@ func (s *Server) sessionCookie(r *http.Request, value string, ttl time.Duration)
 	}
 }
 
-func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
-	domains, _ := s.Factory.ListDomains()
+func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+	domains, _ := s.fac(r).ListDomains()
 	writeJSON(w, 200, map[string]any{
-		"counts": s.Factory.CaseCounts(""), "provider": s.Factory.Provider.Name(),
-		"token_usage": s.Factory.TokenUsage(), "targets": s.Factory.ListTargetNames(),
+		"counts": s.fac(r).CaseCounts(""), "provider": s.fac(r).Provider.Name(),
+		"token_usage": s.fac(r).TokenUsage(), "targets": s.fac(r).ListTargetNames(),
 		"domains": domains,
 	})
 }
 
-func (s *Server) metrics(w http.ResponseWriter, _ *http.Request) {
-	domains, _ := s.Factory.ListDomains()
+func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
+	domains, _ := s.fac(r).ListDomains()
 	writeJSON(w, 200, map[string]any{
-		"counts": s.Factory.CaseCounts(""), "provider": s.Factory.Provider.Name(),
-		"token_usage": s.Factory.TokenUsage(), "targets": s.Factory.ListTargetNames(),
+		"counts": s.fac(r).CaseCounts(""), "provider": s.fac(r).Provider.Name(),
+		"token_usage": s.fac(r).TokenUsage(), "targets": s.fac(r).ListTargetNames(),
 		"domains": domains,
 	})
 }
@@ -568,7 +578,7 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "GET /api/cases/{id}/roster")
 			return
 		}
-		roster, err := s.Factory.CaseRoster(id)
+		roster, err := s.fac(r).CaseRoster(id)
 		writeResult(w, roster, err)
 		return
 	}
@@ -579,7 +589,7 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "GET /api/cases/{id}/trajectory")
 			return
 		}
-		steps, err := s.Factory.CaseTrajectory(id)
+		steps, err := s.fac(r).CaseTrajectory(id)
 		writeResult(w, steps, err)
 		return
 	}
@@ -590,7 +600,7 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "POST /api/cases/{id}/claim/renew")
 			return
 		}
-		claim, err := s.Factory.RenewClaim(id, actor(r).ID, sessionOrToken(r))
+		claim, err := s.fac(r).RenewClaim(id, actor(r).ID, sessionOrToken(r))
 		writeResult(w, claim, err)
 		return
 	}
@@ -601,7 +611,7 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "POST /api/cases/{id}/claim/release")
 			return
 		}
-		writeResult(w, map[string]any{"ok": true}, s.Factory.ReleaseClaim(id, actor(r).ID))
+		writeResult(w, map[string]any{"ok": true}, s.fac(r).ReleaseClaim(id, actor(r).ID))
 		return
 	}
 	if strings.HasSuffix(path, "/claim") {
@@ -611,7 +621,7 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "POST /api/cases/{id}/claim")
 			return
 		}
-		claim, err := s.Factory.ClaimCase(id, actor(r).ID, sessionOrToken(r))
+		claim, err := s.fac(r).ClaimCase(id, actor(r).ID, sessionOrToken(r))
 		writeResult(w, claim, err)
 		return
 	}
@@ -638,7 +648,7 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 			s.streamTurn(w, r, id, text)
 			return
 		}
-		result, err := s.Factory.RunTurn(id, text)
+		result, err := s.fac(r).RunTurn(id, text)
 		if writePausedTurn(w, err) {
 			return
 		}
@@ -649,20 +659,20 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/cases/{id}")
 		return
 	}
-	view, err := s.Factory.CaseView(path)
+	view, err := s.fac(r).CaseView(path)
 	writeResult(w, view, err)
 }
 
 func (s *Server) proposals(w http.ResponseWriter, r *http.Request) {
 	if id := r.URL.Query().Get("id"); id != "" {
-		writeJSON(w, 200, s.Factory.Explain(id))
+		writeJSON(w, 200, s.fac(r).Explain(id))
 		return
 	}
 	s.writeList(w, r, "proposal", nil)
 }
 
 func (s *Server) lessons(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.Factory.LessonViews()
+	rows, err := s.fac(r).LessonViews()
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -676,7 +686,7 @@ func (s *Server) actions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) explain(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimPrefix(r.URL.Path, "/api/explain/")
-	writeJSON(w, 200, s.Factory.Explain(id))
+	writeJSON(w, 200, s.fac(r).Explain(id))
 }
 
 func (s *Server) define(w http.ResponseWriter, r *http.Request) {
@@ -687,7 +697,7 @@ func (s *Server) define(w http.ResponseWriter, r *http.Request) {
 	}
 	in.CallerID = actor(r).ID
 	in.FromHTTP = true
-	d, cfg, err := s.Factory.Define(in)
+	d, cfg, err := s.fac(r).Define(in)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -713,7 +723,7 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	c, err := s.Factory.AdmitCase(engine.AdmitOptions{
+	c, err := s.fac(r).AdmitCase(engine.AdmitOptions{
 		DomainID: in.DomainID, ItemID: in.ItemID, Related: in.Related, Kind: in.Kind,
 		Evidence: in.Evidence, Observations: in.Observations, AutoAdvance: in.AutoAdvance,
 		Input: in.Input, Metadata: engine.StampTrace(r.Context(), in.Metadata), Images: in.Images,
@@ -748,7 +758,7 @@ func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, confErr)
 			return
 		}
-		d, cfg, err = s.Factory.LoadDomainFromAPIRoot(caller, confined, in.People, s.AllowedRoot)
+		d, cfg, err = s.fac(r).LoadDomainFromAPIRoot(caller, confined, in.People, s.AllowedRoot)
 	case in.Domain != nil:
 		if in.Skill != "" {
 			in.Domain.Skill = in.Skill
@@ -765,7 +775,7 @@ func (s *Server) loadDomain(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		d, cfg, err = s.Factory.LoadDomainDefinitionFromAPI(caller, in.Domain, in.People)
+		d, cfg, err = s.fac(r).LoadDomainDefinitionFromAPI(caller, in.Domain, in.People)
 	default:
 		writeErr(w, errs.Refuse("path or domain definition is required"))
 		return
@@ -782,7 +792,7 @@ func (s *Server) domains(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/domains")
 		return
 	}
-	rows, err := s.Factory.ListDomains()
+	rows, err := s.fac(r).ListDomains()
 	writeResult(w, rows, err)
 }
 
@@ -826,7 +836,7 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		d, err := s.Factory.SetExecutionMode(id, actor(r).ID, in.Mode)
+		d, err := s.fac(r).SetExecutionMode(id, actor(r).ID, in.Mode)
 		writeResult(w, d, err)
 		return
 	}
@@ -834,7 +844,7 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/domains/{id}")
 		return
 	}
-	d, err := s.Factory.ListDomains()
+	d, err := s.fac(r).ListDomains()
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -851,7 +861,7 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 func (s *Server) shadow(w http.ResponseWriter, r *http.Request) {
 	domainID := r.URL.Query().Get("domain_id")
 	if r.URL.Query().Get("summary") == "1" || strings.HasSuffix(r.URL.Path, "/summary") {
-		summary, err := s.Factory.ShadowSummary(domainID)
+		summary, err := s.fac(r).ShadowSummary(domainID)
 		writeResult(w, summary, err)
 		return
 	}
@@ -859,14 +869,14 @@ func (s *Server) shadow(w http.ResponseWriter, r *http.Request) {
 		s.shadowOutcome(w, r)
 		return
 	}
-	rows, err := s.Factory.ListShadowRecords(domainID)
+	rows, err := s.fac(r).ListShadowRecords(domainID)
 	writeResult(w, rows, err)
 }
 
 func (s *Server) shadowByID(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/shadow/"), "/")
 	if path == "summary" {
-		summary, err := s.Factory.ShadowSummary(r.URL.Query().Get("domain_id"))
+		summary, err := s.fac(r).ShadowSummary(r.URL.Query().Get("domain_id"))
 		writeResult(w, summary, err)
 		return
 	}
@@ -874,7 +884,7 @@ func (s *Server) shadowByID(w http.ResponseWriter, r *http.Request) {
 		s.shadowOutcome(w, r)
 		return
 	}
-	writeJSON(w, 200, s.Factory.Explain(path))
+	writeJSON(w, 200, s.fac(r).Explain(path))
 }
 
 func (s *Server) shadowOutcome(w http.ResponseWriter, r *http.Request) {
@@ -896,7 +906,7 @@ func (s *Server) shadowOutcome(w http.ResponseWriter, r *http.Request) {
 	if observed == nil {
 		observed = in.Outcome
 	}
-	rec, err := s.Factory.RecordShadowOutcome(in.ShadowID, in.CaseID, actor(r).ID, observed)
+	rec, err := s.fac(r).RecordShadowOutcome(in.ShadowID, in.CaseID, actor(r).ID, observed)
 	writeResult(w, rec, err)
 }
 
@@ -905,7 +915,7 @@ func (s *Server) specialists(w http.ResponseWriter, r *http.Request) {
 		s.specialistsAction(w, r, "")
 		return
 	}
-	rows, err := s.Factory.ListSpecialistTraces(r.URL.Query().Get("case_id"), r.URL.Query().Get("domain_id"))
+	rows, err := s.fac(r).ListSpecialistTraces(r.URL.Query().Get("case_id"), r.URL.Query().Get("domain_id"))
 	writeResult(w, rows, err)
 }
 
@@ -935,7 +945,7 @@ func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path 
 			writeErr(w, errs.Refuse("baseline gate rejects caller-supplied scores; the system replays cases itself"))
 			return
 		}
-		gate, err := s.Factory.EvaluateBaselineGate(in.DomainID, actor(r).ID, in.HeldOutCaseIDs)
+		gate, err := s.fac(r).EvaluateBaselineGate(in.DomainID, actor(r).ID, in.HeldOutCaseIDs)
 		writeResult(w, gate, err)
 	case "promote":
 		if r.Method != http.MethodPost {
@@ -951,8 +961,8 @@ func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path 
 			writeErr(w, err)
 			return
 		}
-		if in.Force && s.Factory.DomainNeedsForceQuorum(in.DomainID) {
-			ovr, oerr := s.Factory.RequestForceOverride("promote_specialists", in.DomainID, in.DomainID, actor(r).ID, sessionOrToken(r), in.OverrideReason, nil)
+		if in.Force && s.fac(r).DomainNeedsForceQuorum(in.DomainID) {
+			ovr, oerr := s.fac(r).RequestForceOverride("promote_specialists", in.DomainID, in.DomainID, actor(r).ID, sessionOrToken(r), in.OverrideReason, nil)
 			if oerr != nil {
 				writeErr(w, oerr)
 				return
@@ -960,7 +970,7 @@ func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path 
 			writeJSON(w, http.StatusConflict, map[string]any{"error": "force override needs a second distinct actor", "override": ovr})
 			return
 		}
-		d, err := s.Factory.PromoteSpecialists(in.DomainID, actor(r).ID, in.OverrideReason, in.Force)
+		d, err := s.fac(r).PromoteSpecialists(in.DomainID, actor(r).ID, in.OverrideReason, in.Force)
 		writeResult(w, d, err)
 	case "disable":
 		if r.Method != http.MethodPost {
@@ -974,14 +984,14 @@ func (s *Server) specialistsAction(w http.ResponseWriter, r *http.Request, path 
 			writeErr(w, err)
 			return
 		}
-		d, err := s.Factory.DisableSpecialists(in.DomainID, actor(r).ID)
+		d, err := s.fac(r).DisableSpecialists(in.DomainID, actor(r).ID)
 		writeResult(w, d, err)
 	default:
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/specialists")
 			return
 		}
-		rows, err := s.Factory.ListSpecialistTraces(r.URL.Query().Get("case_id"), firstNonEmpty(path, r.URL.Query().Get("domain_id")))
+		rows, err := s.fac(r).ListSpecialistTraces(r.URL.Query().Get("case_id"), firstNonEmpty(path, r.URL.Query().Get("domain_id")))
 		writeResult(w, rows, err)
 	}
 }
@@ -1016,12 +1026,12 @@ func (s *Server) observe(w http.ResponseWriter, r *http.Request) {
 		err  error
 	)
 	if len(records) > 0 {
-		snap, err = s.Factory.ObserveRecords(in.CaseID, records)
+		snap, err = s.fac(r).ObserveRecords(in.CaseID, records)
 	} else {
-		snap, err = s.Factory.Observe(in.CaseID, in.Facts)
+		snap, err = s.fac(r).Observe(in.CaseID, in.Facts)
 	}
 	if err == nil && len(in.Images) > 0 {
-		if _, imgErr := s.Factory.AttachCaseImages(in.CaseID, in.Images); imgErr != nil {
+		if _, imgErr := s.fac(r).AttachCaseImages(in.CaseID, in.Images); imgErr != nil {
 			writeErr(w, imgErr)
 			return
 		}
@@ -1038,7 +1048,7 @@ func (s *Server) propose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	prop, err := s.Factory.Propose(in.CaseID, in.ConfigurationID)
+	prop, err := s.fac(r).Propose(in.CaseID, in.ConfigurationID)
 	writeResult(w, prop, err)
 }
 
@@ -1055,7 +1065,7 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 	for _, name := range in.Skip {
 		skip[name] = true
 	}
-	res, err := s.Factory.Check(in.ProposalID, skip)
+	res, err := s.fac(r).Check(in.ProposalID, skip)
 	writeResult(w, res, err)
 }
 
@@ -1077,7 +1087,7 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	dec, err := s.Factory.DecidePinned(in.ProposalID, actor(r).ID, in.Verdict, in.Comment, "", in.FieldDecisions, in.Pin, in.PinReason)
+	dec, err := s.fac(r).DecidePinned(in.ProposalID, actor(r).ID, in.Verdict, in.Comment, "", in.FieldDecisions, in.Pin, in.PinReason)
 	writeResult(w, dec, err)
 }
 
@@ -1093,7 +1103,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	action, preview, err := s.Factory.Preview(in.CaseID, in.Target, in.Content, in.ReliedOn, in.Reversibility, nil, "")
+	action, preview, err := s.fac(r).Preview(in.CaseID, in.Target, in.Content, in.ReliedOn, in.Reversibility, nil, "")
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1120,7 +1130,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	authz, err := s.Factory.AuthorizeSession(in.PreviewID, actor(r).ID, hours, in.StandingPermissionID, "", sessionOrToken(r))
+	authz, err := s.fac(r).AuthorizeSession(in.PreviewID, actor(r).ID, hours, in.StandingPermissionID, "", sessionOrToken(r))
 	writeResult(w, authz, err)
 }
 
@@ -1135,7 +1145,7 @@ func (s *Server) authorizationByID(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "POST required"})
 		return
 	}
-	authz, err := s.Factory.CosignSession(id, actor(r).ID, sessionOrToken(r))
+	authz, err := s.fac(r).CosignSession(id, actor(r).ID, sessionOrToken(r))
 	writeResult(w, authz, err)
 }
 
@@ -1147,7 +1157,7 @@ func (s *Server) execute(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	receipt, err := s.Factory.Execute(in.ActionID, nil)
+	receipt, err := s.fac(r).Execute(in.ActionID, nil)
 	writeResult(w, receipt, err)
 }
 
@@ -1173,7 +1183,7 @@ func (s *Server) settle(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errs.Refuse("outcome must be confirmed or did_not_happen"))
 		return
 	}
-	receipt, err := s.Factory.SettleAs(actor(r).ID, in.ActionID, outcome)
+	receipt, err := s.fac(r).SettleAs(actor(r).ID, in.ActionID, outcome)
 	writeResult(w, receipt, err)
 }
 
@@ -1199,7 +1209,7 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 		}
 		in.LookingAt["domain_id"] = in.DomainID
 	}
-	fb, err := s.Factory.RecordFeedbackPin(actor(r).ID, in.Words, in.LookingAt, in.CaseID, in.ProposalID, in.Correction, in.Pin, in.PinReason)
+	fb, err := s.fac(r).RecordFeedbackPin(actor(r).ID, in.Words, in.LookingAt, in.CaseID, in.ProposalID, in.Correction, in.Pin, in.PinReason)
 	writeResult(w, fb, err)
 }
 
@@ -1228,7 +1238,7 @@ func (s *Server) corrections(w http.ResponseWriter, r *http.Request) {
 	if words == "" {
 		words = "authorized correction"
 	}
-	fb, err := s.Factory.RecordFeedbackPin(actor(r).ID, words, nil, in.CaseID, in.ProposalID, in.Correction, in.Pin, in.PinReason)
+	fb, err := s.fac(r).RecordFeedbackPin(actor(r).ID, words, nil, in.CaseID, in.ProposalID, in.Correction, in.Pin, in.PinReason)
 	writeResult(w, fb, err)
 }
 
@@ -1252,7 +1262,7 @@ func (s *Server) questions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	fb, err := s.Factory.AnswerQuestion(id, actor(r).ID, in.Choice)
+	fb, err := s.fac(r).AnswerQuestion(id, actor(r).ID, in.Choice)
 	writeResult(w, fb, err)
 }
 
@@ -1262,7 +1272,7 @@ func (s *Server) pause(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	res, err := s.Factory.PauseLesson(in.LessonID, actor(r).ID)
+	res, err := s.fac(r).PauseLesson(in.LessonID, actor(r).ID)
 	writeResult(w, res, err)
 }
 
@@ -1272,7 +1282,7 @@ func (s *Server) withdraw(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	res, err := s.Factory.WithdrawLesson(in.LessonID, actor(r).ID)
+	res, err := s.fac(r).WithdrawLesson(in.LessonID, actor(r).ID)
 	writeResult(w, res, err)
 }
 
@@ -1289,15 +1299,15 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Force {
-		lesson := s.Factory.Explain(in.LessonID)
+		lesson := s.fac(r).Explain(in.LessonID)
 		domainID := ""
 		if raw, ok := lesson["lesson"].(model.Lesson); ok {
 			domainID = raw.DomainID
 		} else if m, ok := lesson["lesson"].(map[string]any); ok {
 			domainID, _ = m["domain_id"].(string)
 		}
-		if domainID != "" && s.Factory.DomainNeedsForceQuorum(domainID) {
-			ovr, oerr := s.Factory.RequestForceOverride("activate_lesson", in.LessonID, domainID, actor(r).ID, sessionOrToken(r), in.OverrideReason, map[string]any{"consented_case_ids": in.Consent})
+		if domainID != "" && s.fac(r).DomainNeedsForceQuorum(domainID) {
+			ovr, oerr := s.fac(r).RequestForceOverride("activate_lesson", in.LessonID, domainID, actor(r).ID, sessionOrToken(r), in.OverrideReason, map[string]any{"consented_case_ids": in.Consent})
 			if oerr != nil {
 				writeErr(w, oerr)
 				return
@@ -1306,7 +1316,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	cfg, err := s.Factory.ActivateLessonForceReason(in.LessonID, actor(r).ID, in.Consent, in.Force, in.OverrideReason)
+	cfg, err := s.fac(r).ActivateLessonForceReason(in.LessonID, actor(r).ID, in.Consent, in.Force, in.OverrideReason)
 	writeResult(w, cfg, err)
 }
 
@@ -1321,7 +1331,7 @@ func (s *Server) confirmUnderstanding(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	lesson, err := s.Factory.ConfirmUnderstanding(in.LessonID, actor(r).ID, in.Statement, in.Scope)
+	lesson, err := s.fac(r).ConfirmUnderstanding(in.LessonID, actor(r).ID, in.Statement, in.Scope)
 	writeResult(w, lesson, err)
 }
 
@@ -1335,7 +1345,7 @@ func (s *Server) classifyLesson(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	lesson, err := s.Factory.ClassifyLesson(in.LessonID, actor(r).ID, in.Kind)
+	lesson, err := s.fac(r).ClassifyLesson(in.LessonID, actor(r).ID, in.Kind)
 	writeResult(w, lesson, err)
 }
 
@@ -1349,7 +1359,7 @@ func (s *Server) prepareActivation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	lesson, err := s.Factory.PrepareActivation(in.LessonID, actor(r).ID, in.Kind)
+	lesson, err := s.fac(r).PrepareActivation(in.LessonID, actor(r).ID, in.Kind)
 	writeResult(w, lesson, err)
 }
 
@@ -1376,7 +1386,7 @@ func (s *Server) assessLesson(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errs.Refuse("assess rejects caller-supplied scores; the system replays held-out cases itself"))
 		return
 	}
-	result, err := s.Factory.AssessLessonWithOptions(in.LessonID, nil, nil, nil, nil, engine.AssessOptions{
+	result, err := s.fac(r).AssessLessonWithOptions(in.LessonID, nil, nil, nil, nil, engine.AssessOptions{
 		HeldOut: true, HeldOutCaseIDs: in.HeldOutCaseIDs, IncludeProposed: in.IncludeProposed,
 		DiscoveryRunID: in.DiscoveryRunID, HypothesisCount: in.HypothesisCount,
 		RequireHoldout: in.RequireHoldout, ReviseHypothesis: in.ReviseHypothesis,
@@ -1404,7 +1414,7 @@ func (s *Server) previewActivation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errs.Refuse("preview-activation rejects caller-supplied figures; the preview is computed from the system assessment"))
 		return
 	}
-	result, err := s.Factory.PreviewActivation(in.LessonID, nil, nil, nil, nil, nil, nil)
+	result, err := s.fac(r).PreviewActivation(in.LessonID, nil, nil, nil, nil, nil, nil)
 	writeResult(w, result, err)
 }
 
@@ -1427,7 +1437,7 @@ func (s *Server) conflictByID(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	result, err := s.Factory.SettleConflict(id, actor(r).ID, in.Winner, in.Reason)
+	result, err := s.fac(r).SettleConflict(id, actor(r).ID, in.Winner, in.Reason)
 	writeResult(w, result, err)
 }
 
@@ -1441,7 +1451,7 @@ func (s *Server) writeList(w http.ResponseWriter, r *http.Request, kind string, 
 		if !paged {
 			limit, offset = 0, 0
 		}
-		pending, total, err := s.Factory.Store.PendingProposals(limit, offset, cursor)
+		pending, total, err := s.fac(r).Store.PendingProposals(limit, offset, cursor)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -1462,15 +1472,15 @@ func (s *Server) writeList(w http.ResponseWriter, r *http.Request, kind string, 
 		var err error
 		var total int
 		if cursor != "" {
-			rows, err = s.Factory.Store.ListAfterWhere(kind, cursor, limit, filters)
+			rows, err = s.fac(r).Store.ListAfterWhere(kind, cursor, limit, filters)
 		} else {
-			rows, err = s.Factory.Store.ListWhere(kind, filters, limit, offset)
+			rows, err = s.fac(r).Store.ListWhere(kind, filters, limit, offset)
 		}
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		total, err = s.Factory.Store.CountWhere(kind, filters)
+		total, err = s.fac(r).Store.CountWhere(kind, filters)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -1485,9 +1495,9 @@ func (s *Server) writeList(w http.ResponseWriter, r *http.Request, kind string, 
 	if rows == nil {
 		var err error
 		if len(filters) > 0 {
-			rows, err = s.Factory.Store.ListWhere(kind, filters, 0, 0)
+			rows, err = s.fac(r).Store.ListWhere(kind, filters, 0, 0)
 		} else {
-			rows, err = s.Factory.Store.All(kind)
+			rows, err = s.fac(r).Store.All(kind)
 		}
 		if err != nil {
 			writeErr(w, err)

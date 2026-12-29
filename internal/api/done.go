@@ -19,18 +19,18 @@ func (s *Server) validateDoneCriteria(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) doneEvaluations(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.Factory.ListDoneEvaluations(r.URL.Query().Get("subject_kind"), r.URL.Query().Get("subject_id"))
+	rows, err := s.fac(r).ListDoneEvaluations(r.URL.Query().Get("subject_kind"), r.URL.Query().Get("subject_id"))
 	writeResult(w, rows, err)
 }
 
 func (s *Server) doneEvaluationByID(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
-	got, err := s.Factory.GetDoneEvaluation(id)
+	got, err := s.fac(r).GetDoneEvaluation(id)
 	writeResult(w, got, err)
 }
 
 func (s *Server) evaluateCaseDone(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
-	got, err := s.Factory.EvaluateCaseDone(id)
+	got, err := s.fac(r).EvaluateCaseDone(id)
 	writeResult(w, got, err)
 }

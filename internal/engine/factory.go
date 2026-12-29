@@ -48,34 +48,34 @@ type Factory struct {
 	Families           map[string]string
 	FinalIDs           map[string]bool
 	AssessUse          map[string]int
-	mcpMu              sync.Mutex
+	mcpMu              *sync.Mutex
 	mcpSess            map[string]*mcpSession
 	SaveHook           func(kind, id string) error
-	mu                 sync.RWMutex
+	mu                 *sync.RWMutex
 	EgressAllowlist    []string
 	Fallback           providers.Provider
 	VerifierProvider   providers.Provider
 	EscalationProvider providers.Provider
-	boardMu            sync.Mutex
+	boardMu            *sync.Mutex
 	boardSubs          map[string][]chan model.CaseBoardMessage
 	Embedder           Embedder
 	Streams            streams.Backend
 	CrashAfterSteps    int
-	tokenMu            sync.Mutex
+	tokenMu            *sync.Mutex
 	tokenSinks         map[string]providers.TokenHandler
 	ArbiterProvider    providers.Provider
-	oauthMu            sync.Mutex
+	oauthMu            *sync.Mutex
 	oauthPending       map[string]mcpOAuthPending
 	oauthClients       map[string]*mcp.Client
-	driftMu            sync.Mutex
+	driftMu            *sync.Mutex
 	driftCache         []model.DriftSample
 	driftCacheOK       bool
 	driftCacheTenant   string
 	runtimeReady       map[string]bool
-	investMu           sync.Mutex
+	investMu           *sync.Mutex
 	investCancel       map[string]context.CancelFunc
-	swarmMu            sync.Mutex
-	asOfMu             sync.Mutex
+	swarmMu            *sync.Mutex
+	asOfMu             *sync.Mutex
 	asOfCutoff         string
 	asOfUnknown        string
 	asOfBlocked        []map[string]any
@@ -240,6 +240,8 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
 		tokenSinks: map[string]providers.TokenHandler{}, runtimeReady: map[string]bool{},
 		investCancel: map[string]context.CancelFunc{},
+		mcpMu:        &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{},
+		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{}, asOfMu: &sync.Mutex{},
 	}
 	f.loadGovernance()
 	f.initStreams()
@@ -257,6 +259,18 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		return nil, err
 	}
 	return f, nil
+}
+
+// WithTenant returns a factory view whose store is scoped to ctx.
+func (f *Factory) WithTenant(ctx context.Context) *Factory {
+	if f == nil {
+		return nil
+	}
+	clone := *f
+	if f.Store != nil {
+		clone.Store = f.Store.For(ctx)
+	}
+	return &clone
 }
 
 func (f *Factory) rehydrateDomains() error {

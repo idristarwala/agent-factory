@@ -38,11 +38,13 @@ func (s *Store) WorkQueueStats(now time.Time) (depth int, leaseAge time.Duration
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	err = s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM work_queue WHERE status IN ('ready', 'leased')`)).Scan(&depth)
+	countQuery, countArgs := s.withTenant(`SELECT COUNT(*) FROM work_queue WHERE status IN ('ready', 'leased')`, nil)
+	err = s.reader().QueryRow(s.q(countQuery), countArgs...).Scan(&depth)
 	if err != nil {
 		return 0, 0, err
 	}
-	rows, err := s.reader().Query(s.q(`SELECT created_at FROM work_queue WHERE status = 'leased'`))
+	leaseQuery, leaseArgs := s.withTenant(`SELECT created_at FROM work_queue WHERE status = 'leased'`, nil)
+	rows, err := s.reader().Query(s.q(leaseQuery), leaseArgs...)
 	if err != nil {
 		return depth, 0, err
 	}

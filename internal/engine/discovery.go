@@ -120,7 +120,11 @@ func (f *Factory) StartInvestigation(req InvestigationRequest) (model.Investigat
 		return f.runInvestigation(context.Background(), run.ID, req)
 	}
 	go func() {
-		_, _ = f.runInvestigation(context.Background(), run.ID, req)
+		scoped := f
+		if tenant := f.Store.CurrentTenant(); tenant != "" {
+			scoped = f.WithTenant(store.WithTenant(context.Background(), tenant))
+		}
+		_, _ = scoped.runInvestigation(context.Background(), run.ID, req)
 	}()
 	return run, nil
 }
@@ -132,8 +136,7 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 	}
 	if run.TenantID != "" {
 		ctx = store.WithTenant(ctx, run.TenantID)
-		unbind := store.BindRequestTenant(ctx)
-		defer unbind()
+		f = f.WithTenant(ctx)
 	}
 	if req.MaxWallMS <= 0 {
 		req.MaxWallMS = 30000
@@ -384,7 +387,11 @@ func (f *Factory) rehydrateInvestigations() error {
 			}
 		}
 		go func(id string, req InvestigationRequest) {
-			_, _ = f.runInvestigation(context.Background(), id, req)
+			scoped := f
+			if run.TenantID != "" {
+				scoped = f.WithTenant(store.WithTenant(context.Background(), run.TenantID))
+			}
+			_, _ = scoped.runInvestigation(context.Background(), id, req)
 		}(run.ID, req)
 	}
 	return nil

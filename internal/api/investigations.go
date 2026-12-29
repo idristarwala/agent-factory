@@ -10,7 +10,7 @@ import (
 func (s *Server) investigations(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := s.Factory.ListInvestigations(r.URL.Query().Get("domain_id"))
+		rows, err := s.fac(r).ListInvestigations(r.URL.Query().Get("domain_id"))
 		writeResult(w, rows, err)
 	case http.MethodPost:
 		if err := s.requireOwnerOrPolicy(r, "investigations require owner or policy authority"); err != nil {
@@ -22,7 +22,7 @@ func (s *Server) investigations(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		run, err := s.Factory.StartInvestigation(in)
+		run, err := s.fac(r).StartInvestigation(in)
 		writeResult(w, run, err)
 	default:
 		writeMethod(w, "GET or POST /api/investigations")
@@ -38,18 +38,18 @@ func (s *Server) investigationByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "POST /api/investigations/{id}/cancel")
 			return
 		}
-		run, err := s.Factory.CancelInvestigation(id)
+		run, err := s.fac(r).CancelInvestigation(id)
 		writeResult(w, run, err)
 	case "results":
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/investigations/{id}/results")
 			return
 		}
-		rows, err := s.Factory.InvestigationResults(id)
+		rows, err := s.fac(r).InvestigationResults(id)
 		writeResult(w, rows, err)
 	case "findings":
 		if r.Method == http.MethodGet {
-			rows, err := s.Factory.ListInvestigationFindings(id)
+			rows, err := s.fac(r).ListInvestigationFindings(id)
 			writeResult(w, rows, err)
 			return
 		}
@@ -66,40 +66,40 @@ func (s *Server) investigationByID(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		row, err := s.Factory.ChallengeInvestigationFinding(id, actor(r).ID, in.TargetFindingID, in.Kind, in.Body)
+		row, err := s.fac(r).ChallengeInvestigationFinding(id, actor(r).ID, in.TargetFindingID, in.Kind, in.Body)
 		writeResult(w, row, err)
 	case "hypotheses":
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/investigations/{id}/hypotheses")
 			return
 		}
-		run, err := s.Factory.GetInvestigation(id)
+		run, err := s.fac(r).GetInvestigation(id)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		rows, err := s.Factory.ListHypotheses(run.DomainID, id)
+		rows, err := s.fac(r).ListHypotheses(run.DomainID, id)
 		writeResult(w, rows, err)
 	case "rounds":
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/investigations/{id}/rounds")
 			return
 		}
-		rows, err := s.Factory.ListInvestigationRounds(id)
+		rows, err := s.fac(r).ListInvestigationRounds(id)
 		writeResult(w, rows, err)
 	case "partitions":
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/investigations/{id}/partitions")
 			return
 		}
-		rows, err := s.Factory.ListInvestigationPartitions(id)
+		rows, err := s.fac(r).ListInvestigationPartitions(id)
 		writeResult(w, rows, err)
 	default:
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/investigations/{id}")
 			return
 		}
-		run, err := s.Factory.GetInvestigation(id)
+		run, err := s.fac(r).GetInvestigation(id)
 		writeResult(w, run, err)
 	}
 }
@@ -109,6 +109,6 @@ func (s *Server) hypotheses(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/hypotheses")
 		return
 	}
-	rows, err := s.Factory.ListHypotheses(r.URL.Query().Get("domain_id"), r.URL.Query().Get("investigation_id"))
+	rows, err := s.fac(r).ListHypotheses(r.URL.Query().Get("domain_id"), r.URL.Query().Get("investigation_id"))
 	writeResult(w, rows, err)
 }

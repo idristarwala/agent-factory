@@ -270,10 +270,7 @@ func TestHypothesisLedgerDedupAndTenantIsolation(t *testing.T) {
 	if inserted || again.ID != first.ID {
 		t.Fatalf("duplicate evaluation: %#v inserted=%v", again, inserted)
 	}
-	ctxB := store.WithTenant(nil, "tenant-b")
-	unbind := store.BindRequestTenant(ctxB)
-	rows, err := f.ListHypotheses(d.ID, "inv-1")
-	unbind()
+	rows, err := f.WithTenant(store.WithTenant(nil, "tenant-b")).ListHypotheses(d.ID, "inv-1")
 	if err != nil {
 		t.Fatal(err)
 	}

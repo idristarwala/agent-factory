@@ -9,7 +9,7 @@ import (
 
 func (s *Server) outcomes(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.Factory.ListOutcomes(r.URL.Query().Get("domain_id"))
+		rows, err := s.fac(r).ListOutcomes(r.URL.Query().Get("domain_id"))
 		writeResult(w, rows, err)
 		return
 	}
@@ -22,7 +22,7 @@ func (s *Server) outcomes(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	rec, err := s.Factory.RecordOutcome(actor(r).ID, in)
+	rec, err := s.fac(r).RecordOutcome(actor(r).ID, in)
 	writeResult(w, rec, err)
 }
 
@@ -43,7 +43,7 @@ func (s *Server) outcomeBatch(w http.ResponseWriter, r *http.Request) {
 	if len(items) == 0 {
 		items = in.Items
 	}
-	rows, err := s.Factory.RecordOutcomeBatch(actor(r).ID, items)
+	rows, err := s.fac(r).RecordOutcomeBatch(actor(r).ID, items)
 	writeResult(w, rows, err)
 }
 
@@ -59,23 +59,23 @@ func (s *Server) outcomePull(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	rows, err := s.Factory.PullOutcomes(in.DomainID, actor(r).ID)
+	rows, err := s.fac(r).PullOutcomes(in.DomainID, actor(r).ID)
 	writeResult(w, rows, err)
 }
 
 func (s *Server) predictions(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.Factory.ListPredictions(r.URL.Query().Get("domain_id"))
+	rows, err := s.fac(r).ListPredictions(r.URL.Query().Get("domain_id"))
 	writeResult(w, rows, err)
 }
 
 func (s *Server) liveCalibration(w http.ResponseWriter, r *http.Request) {
-	report, err := s.Factory.ForecastCalibration(r.URL.Query().Get("domain_id"))
+	report, err := s.fac(r).ForecastCalibration(r.URL.Query().Get("domain_id"))
 	writeResult(w, report, err)
 }
 
 func (s *Server) backtests(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.Factory.ListPointInTimeBacktests(r.URL.Query().Get("domain_id"))
+		rows, err := s.fac(r).ListPointInTimeBacktests(r.URL.Query().Get("domain_id"))
 		writeResult(w, rows, err)
 		return
 	}
@@ -88,7 +88,7 @@ func (s *Server) backtests(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	report, err := s.Factory.RunPointInTimeBacktest(in)
+	report, err := s.fac(r).RunPointInTimeBacktest(in)
 	writeResult(w, report, err)
 }
 
@@ -98,7 +98,7 @@ func (s *Server) backtestByID(w http.ResponseWriter, r *http.Request) {
 		s.rollingBacktest(w, r)
 		return
 	}
-	report, err := s.Factory.GetPointInTimeBacktest(path)
+	report, err := s.fac(r).GetPointInTimeBacktest(path)
 	writeResult(w, report, err)
 }
 
@@ -116,7 +116,7 @@ func (s *Server) rollingBacktest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	report, err := s.Factory.RunRollingOriginBacktest(in.DomainID, in.Horizon, in.Cutoffs)
+	report, err := s.fac(r).RunRollingOriginBacktest(in.DomainID, in.Horizon, in.Cutoffs)
 	writeResult(w, report, err)
 }
 
@@ -132,7 +132,7 @@ func (s *Server) reassessLessons(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	rows, err := s.Factory.ReassessLessons(in.DomainID)
+	rows, err := s.fac(r).ReassessLessons(in.DomainID)
 	writeResult(w, rows, err)
 }
 
@@ -144,7 +144,7 @@ func (s *Server) discoveryRuns(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	run, err := s.Factory.StartDiscoveryRun(in.DomainID)
+	run, err := s.fac(r).StartDiscoveryRun(in.DomainID)
 	writeResult(w, run, err)
 }
 
@@ -160,7 +160,7 @@ func (s *Server) discoveryRunByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "GET /api/discovery-runs/{id}")
 			return
 		}
-		run, err := s.Factory.GetDiscoveryRun(parts[0])
+		run, err := s.fac(r).GetDiscoveryRun(parts[0])
 		writeResult(w, run, err)
 		return
 	}
@@ -181,14 +181,14 @@ func (s *Server) discoveryRunByID(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		run, err := s.Factory.RecordHypothesis(parts[0], in.Statement, in.Status, in.RawP, in.Slice, in.LessonID)
+		run, err := s.fac(r).RecordHypothesis(parts[0], in.Statement, in.Status, in.RawP, in.Slice, in.LessonID)
 		writeResult(w, run, err)
 	case "close":
 		if r.Method != http.MethodPost {
 			writeMethod(w, "POST /api/discovery-runs/{id}/close")
 			return
 		}
-		run, err := s.Factory.CloseDiscoveryRun(parts[0])
+		run, err := s.fac(r).CloseDiscoveryRun(parts[0])
 		writeResult(w, run, err)
 	default:
 		writeMethod(w, "GET /api/discovery-runs/{id}")
@@ -209,7 +209,7 @@ func (s *Server) validatePattern(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	pattern, err := s.Factory.ValidatePattern(in.DomainID, in.Statement, in.Slice, in.DiscoveryRunID, in.DiscoveryCaseIDs, in.Baseline, in.Candidate)
+	pattern, err := s.fac(r).ValidatePattern(in.DomainID, in.Statement, in.Slice, in.DiscoveryRunID, in.DiscoveryCaseIDs, in.Baseline, in.Candidate)
 	writeResult(w, pattern, err)
 }
 
@@ -238,7 +238,7 @@ func (s *Server) patternByID(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		view, err := s.Factory.ReviewPattern(parts[0], actor(r).ID, in.Action, in.Reason, in.Note)
+		view, err := s.fac(r).ReviewPattern(parts[0], actor(r).ID, in.Action, in.Reason, in.Note)
 		writeResult(w, view, err)
 		return
 	}
@@ -247,7 +247,7 @@ func (s *Server) patternByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "GET /api/patterns/{id}/audit")
 			return
 		}
-		view, err := s.Factory.GetPatternReview(parts[0])
+		view, err := s.fac(r).GetPatternReview(parts[0])
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -259,11 +259,11 @@ func (s *Server) patternByID(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/patterns/{id}")
 		return
 	}
-	if view, err := s.Factory.GetPatternReview(parts[0]); err == nil && view.ID != "" {
+	if view, err := s.fac(r).GetPatternReview(parts[0]); err == nil && view.ID != "" {
 		writeJSON(w, 200, view)
 		return
 	}
-	pattern, err := s.Factory.GetPattern(parts[0])
+	pattern, err := s.fac(r).GetPattern(parts[0])
 	writeResult(w, pattern, err)
 }
 
@@ -272,7 +272,7 @@ func (s *Server) domainHoldoutSplit(w http.ResponseWriter, r *http.Request, doma
 		writeMethod(w, "GET /api/domains/{id}/holdout-split")
 		return
 	}
-	split, err := s.Factory.EnsureHoldoutSplit(domainID)
+	split, err := s.fac(r).EnsureHoldoutSplit(domainID)
 	writeResult(w, split, err)
 }
 
@@ -282,11 +282,11 @@ func (s *Server) domainDiscoveryCases(w http.ResponseWriter, r *http.Request, do
 		return
 	}
 	if len(rest) > 0 && rest[0] != "" {
-		c, err := s.Factory.GetDiscoveryCase(domainID, rest[0])
+		c, err := s.fac(r).GetDiscoveryCase(domainID, rest[0])
 		writeResult(w, c, err)
 		return
 	}
-	rows, err := s.Factory.ListDiscoveryCases(domainID)
+	rows, err := s.fac(r).ListDiscoveryCases(domainID)
 	writeResult(w, rows, err)
 }
 

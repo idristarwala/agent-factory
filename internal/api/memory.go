@@ -11,7 +11,7 @@ import (
 func (s *Server) domainMemory(w http.ResponseWriter, r *http.Request, domainID string) {
 	switch r.Method {
 	case http.MethodGet:
-		d, err := s.Factory.ListDomains()
+		d, err := s.fac(r).ListDomains()
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -32,7 +32,7 @@ func (s *Server) domainMemory(w http.ResponseWriter, r *http.Request, domainID s
 			writeErr(w, err)
 			return
 		}
-		d, err := s.Factory.SetMemoryConfig(domainID, actor(r).ID, in.Enabled, in.GovernanceMode)
+		d, err := s.fac(r).SetMemoryConfig(domainID, actor(r).ID, in.Enabled, in.GovernanceMode)
 		writeResult(w, d, err)
 	default:
 		writeMethod(w, "GET or POST /api/domains/{id}/memory")
@@ -45,7 +45,7 @@ func (s *Server) memories(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "domain_id is required"})
 		return
 	}
-	rows, err := s.Factory.ListDomainMemories(domainID, r.URL.Query().Get("kind"))
+	rows, err := s.fac(r).ListDomainMemories(domainID, r.URL.Query().Get("kind"))
 	writeResult(w, rows, err)
 }
 
@@ -62,7 +62,7 @@ func (s *Server) memoryByID(w http.ResponseWriter, r *http.Request) {
 			writeMethod(w, "POST /api/memories/{id}/promote")
 			return
 		}
-		rec, err := s.Factory.PromoteMemory(id, actor(r).ID)
+		rec, err := s.fac(r).PromoteMemory(id, actor(r).ID)
 		writeResult(w, rec, err)
 		return
 	}
@@ -75,7 +75,7 @@ func (s *Server) memoryByID(w http.ResponseWriter, r *http.Request) {
 			Reason string `json:"reason"`
 		}
 		_ = readJSON(r, &in)
-		rec, err := s.Factory.QuarantineMemory(id, actor(r).ID, in.Reason)
+		rec, err := s.fac(r).QuarantineMemory(id, actor(r).ID, in.Reason)
 		writeResult(w, rec, err)
 		return
 	}
@@ -83,7 +83,7 @@ func (s *Server) memoryByID(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET /api/memories/{id}")
 		return
 	}
-	rec, err := s.Factory.GetMemory(id)
+	rec, err := s.fac(r).GetMemory(id)
 	writeResult(w, rec, err)
 }
 
@@ -111,7 +111,7 @@ func (s *Server) memoryMCP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	result, err := s.Factory.HandleOperatorMCP(actor(r).ID, req.Method, req.Params)
+	result, err := s.fac(r).HandleOperatorMCP(actor(r).ID, req.Method, req.Params)
 	if err != nil {
 		writeJSON(w, 200, map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": err.Error()}})
 		return

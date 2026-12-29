@@ -9,7 +9,7 @@ import (
 
 func (s *Server) generality(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.Factory.ListGenerality()
+		rows, err := s.fac(r).ListGenerality()
 		writeResult(w, rows, err)
 		return
 	}
@@ -28,19 +28,19 @@ func (s *Server) generality(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	report, err := s.Factory.RunGeneralityEval(in)
+	report, err := s.fac(r).RunGeneralityEval(in)
 	writeResult(w, report, err)
 }
 
 func (s *Server) generalityByID(w http.ResponseWriter, r *http.Request) {
 	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/generality/"), "/")
-	report, err := s.Factory.GetGenerality(id)
+	report, err := s.fac(r).GetGenerality(id)
 	writeResult(w, report, err)
 }
 
 func (s *Server) learningCurves(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		rows, err := s.Factory.ListLearningCurves()
+		rows, err := s.fac(r).ListLearningCurves()
 		writeResult(w, rows, err)
 		return
 	}
@@ -57,7 +57,7 @@ func (s *Server) learningCurves(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	report, err := s.Factory.RunLearningCurveReplay(in)
+	report, err := s.fac(r).RunLearningCurveReplay(in)
 	writeResult(w, report, err)
 }
 
@@ -70,7 +70,7 @@ func (s *Server) learningCurveByID(w http.ResponseWriter, r *http.Request) {
 		s.resumeLearningCurveID(w, r, strings.TrimSuffix(path, "/resume"))
 		return
 	}
-	report, err := s.Factory.GetLearningCurve(path)
+	report, err := s.fac(r).GetLearningCurve(path)
 	writeResult(w, report, err)
 }
 
@@ -84,6 +84,6 @@ func (s *Server) resumeLearningCurveID(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 	id = strings.Trim(id, "/")
-	report, err := s.Factory.RunLearningCurveReplay(engine.LearningCurveRequest{ResumeID: id})
+	report, err := s.fac(r).RunLearningCurveReplay(engine.LearningCurveRequest{ResumeID: id})
 	writeResult(w, report, err)
 }

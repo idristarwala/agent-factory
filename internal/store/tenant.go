@@ -3,10 +3,7 @@ package store
 import (
 	"context"
 	"os"
-	"runtime"
-	"strconv"
 	"strings"
-	"sync"
 )
 
 const tenantEnv = "AGENT_FACTORY_TENANT_ID"
@@ -17,8 +14,6 @@ type tenantBinding struct {
 	id    string
 	bound bool
 }
-
-var requestTenants sync.Map
 
 // WithTenant stores a tenant id on ctx. An empty id still marks the context as bound.
 func WithTenant(ctx context.Context, tenantID string) context.Context {
@@ -47,22 +42,11 @@ func tenantBound(ctx context.Context) bool {
 	return ok && binding.bound
 }
 
-// BindRequestTenant applies ctx tenant scoping to the current goroutine until the returned function runs.
+// BindRequestTenant is retained for call-site compatibility. Tenant isolation now
+// comes from Store.For(ctx) and Factory.WithTenant, not goroutine identity.
 func BindRequestTenant(ctx context.Context) func() {
-	id := goroutineID()
-	prev, hadPrev := requestTenants.Load(id)
-	if tenantBound(ctx) {
-		requestTenants.Store(id, tenantBinding{id: TenantFromContext(ctx), bound: true})
-	} else {
-		requestTenants.Delete(id)
-	}
-	return func() {
-		if hadPrev {
-			requestTenants.Store(id, prev)
-			return
-		}
-		requestTenants.Delete(id)
-	}
+	_ = ctx
+	return func() {}
 }
 
 // For returns a store view scoped to the tenant on ctx. The view shares connections with s.
@@ -91,25 +75,7 @@ func (s *Store) currentTenantID() string {
 	if s != nil && s.tenantBound {
 		return s.tenant
 	}
-	if id := goroutineID(); id != 0 {
-		if raw, ok := requestTenants.Load(id); ok {
-			if binding, ok := raw.(tenantBinding); ok && binding.bound {
-				return binding.id
-			}
-		}
-	}
 	return strings.TrimSpace(os.Getenv(tenantEnv))
-}
-
-func goroutineID() uint64 {
-	var buf [64]byte
-	n := runtime.Stack(buf[:], false)
-	fields := strings.Fields(strings.TrimPrefix(string(buf[:n]), "goroutine "))
-	if len(fields) == 0 {
-		return 0
-	}
-	id, _ := strconv.ParseUint(fields[0], 10, 64)
-	return id
 }
 
 func (s *Store) withTenant(query string, args []any) (string, []any) {
