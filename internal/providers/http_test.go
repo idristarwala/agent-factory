@@ -436,6 +436,9 @@ func TestDefaultTimeoutIsNinetySeconds(t *testing.T) {
 	if providers.DefaultTimeout != 90*time.Second {
 		t.Fatalf("timeout=%s", providers.DefaultTimeout)
 	}
+	if providers.DefaultReadTimeout != 180*time.Second {
+		t.Fatalf("read timeout=%s", providers.DefaultReadTimeout)
+	}
 }
 
 func TestOpenAICompatibleSendsToolsAndParsesToolCalls(t *testing.T) {
@@ -477,6 +480,108 @@ func TestOpenAICompatibleSendsToolsAndParsesToolCalls(t *testing.T) {
 	if resp.Usage.TotalTokens != 12 {
 		t.Fatalf("usage=%#v", resp.Usage)
 	}
+}
+
+func TestProviderSendsPairedSequentialToolHistory(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		writeOpenAI(w, `{"answer":"complete","reasons":["ok"],"doubt":0.1,"cited_evidence":[]}`)
+	}))
+	defer srv.Close()
+	_, err := providers.NewOpenAICompatible("openai-compatible", srv.URL, "k", "mistralai/mistral-5-flash").Complete(context.Background(), providers.Request{
+		Purpose: "turn",
+		Messages: []providers.Message{
+			{Role: "user", Content: "exchange"},
+			{Role: "assistant", ToolCalls: []providers.ToolCall{{ID: "c2", Type: "function", Function: providers.ToolCallFunction{Name: "get_order", Arguments: "{}"}}}},
+			{Role: "tool", Name: "get_order", ToolCallID: "c2", Content: "order"},
+			{Role: "assistant", ToolCalls: []providers.ToolCall{{ID: "c3", Type: "function", Function: providers.ToolCallFunction{Name: "get_product", Arguments: "{}"}}}},
+			{Role: "tool", Name: "get_product", ToolCallID: "c3", Content: "product"},
+			{Role: "assistant", Content: "confirm?"},
+			{Role: "user", Content: "yes"},
+		},
+		Tools: []providers.ToolDef{{Type: "function", Function: providers.ToolFunction{Name: "get_order"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, _ := got["messages"].([]any)
+	if err := mistralPairingError(messages); err != "" {
+		t.Fatalf("provider sent unpaired history: %s %#v", err, messages)
+	}
+}
+
+func TestRetryUnexpectedEOFThenSuccess(t *testing.T) {
+	t.Setenv("AGENT_FACTORY_RETRY_BASE", "1ms")
+	t.Setenv("AGENT_FACTORY_HTTP_RETRIES", "2")
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				t.Fatal("hijack unsupported")
+			}
+			conn, _, err := hj.Hijack()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 80\r\n\r\n{"))
+			_ = conn.Close()
+			return
+		}
+		writeOpenAI(w, `{"answer":"complete","reasons":["ok"],"doubt":0.1,"cited_evidence":[]}`)
+	}))
+	defer srv.Close()
+	resp, err := providers.NewOpenAI(srv.URL, "k", "mock").Complete(context.Background(), providers.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Parsed["answer"] != "complete" {
+		t.Fatalf("%#v", resp)
+	}
+	if calls.Load() < 2 {
+		t.Fatalf("unexpected EOF was not retried, calls=%d", calls.Load())
+	}
+}
+
+func mistralPairingError(messages []any) string {
+	i := 0
+	for i < len(messages) {
+		msg, _ := messages[i].(map[string]any)
+		role, _ := msg["role"].(string)
+		if role == "system" {
+			i++
+			continue
+		}
+		calls, _ := msg["tool_calls"].([]any)
+		if role == "assistant" && len(calls) > 0 {
+			want := map[string]bool{}
+			for _, item := range calls {
+				call, _ := item.(map[string]any)
+				id, _ := call["id"].(string)
+				want[id] = true
+			}
+			i++
+			for i < len(messages) {
+				next, _ := messages[i].(map[string]any)
+				if next["role"] != "tool" {
+					break
+				}
+				id, _ := next["tool_call_id"].(string)
+				delete(want, id)
+				i++
+			}
+			if len(want) > 0 {
+				return "Not the same number of function calls and responses"
+			}
+			continue
+		}
+		if role == "tool" {
+			return "orphan tool result"
+		}
+		i++
+	}
+	return ""
 }
 
 func writeOpenAI(w http.ResponseWriter, content string) {

@@ -24,9 +24,9 @@ func (o *Offline) SupportsAssistantPrefill() bool { return false }
 
 // NormalizeMessages rewrites a conversation so it never ends on an assistant
 // message unless the provider supports prefill. Consecutive assistant messages
-// are merged, empty trailing assistant messages are dropped, tool results stay
-// after the assistant tool-call turn, and a non-empty trailing assistant turn
-// is followed by a user continuation when prefill is unsupported.
+// are merged, empty trailing assistant messages are dropped, every assistant
+// tool call is paired with exactly one tool result, and a non-empty trailing
+// assistant turn is followed by a user continuation when prefill is unsupported.
 func NormalizeMessages(messages []Message, supportsPrefill bool) []Message {
 	if len(messages) == 0 {
 		return messages
@@ -47,7 +47,7 @@ func NormalizeMessages(messages []Message, supportsPrefill bool) []Message {
 		}
 		merged = append(merged, msg)
 	}
-	merged = orderToolResults(merged)
+	merged = RepairToolPairing(merged)
 	if supportsPrefill || len(merged) == 0 {
 		return merged
 	}
@@ -56,39 +56,25 @@ func NormalizeMessages(messages []Message, supportsPrefill bool) []Message {
 		return merged
 	}
 	if strings.TrimSpace(last.Content) == "" && len(last.ToolCalls) == 0 {
-		return merged[:len(merged)-1]
+		trimmed := merged[:len(merged)-1]
+		if err := ValidateToolPairing(trimmed); err != nil {
+			return RepairToolPairing(trimmed)
+		}
+		return trimmed
 	}
 	return append(merged, Message{Role: "user", Content: assistantContinuePrompt})
 }
 
-func orderToolResults(messages []Message) []Message {
-	if len(messages) < 2 {
-		return messages
-	}
-	out := make([]Message, 0, len(messages))
-	pendingTools := []Message{}
-	flushTools := func() {
-		out = append(out, pendingTools...)
-		pendingTools = pendingTools[:0]
-	}
-	for _, msg := range messages {
-		if msg.Role == "tool" {
-			pendingTools = append(pendingTools, msg)
-			continue
-		}
-		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
-			out = append(out, msg)
-			flushTools()
-			continue
-		}
-		flushTools()
-		out = append(out, msg)
-	}
-	flushTools()
-	return out
-}
-
-func normalizeRequest(req Request, supportsPrefill bool) Request {
+func normalizeRequest(req Request, supportsPrefill bool) (Request, error) {
 	req.Messages = NormalizeMessages(req.Messages, supportsPrefill)
-	return req
+	if err := ValidateToolPairing(req.Messages); err != nil {
+		req.Messages = RepairToolPairing(req.Messages)
+		if err = ValidateToolPairing(req.Messages); err != nil {
+			return req, &ProviderError{Kind: ErrInvalid, Message: "tool call pairing: " + err.Error()}
+		}
+	}
+	if !supportsPrefill && len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].Role == "assistant" {
+		return req, &ProviderError{Kind: ErrInvalid, Message: "request ends on an assistant message"}
+	}
+	return req, nil
 }

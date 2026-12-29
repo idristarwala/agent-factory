@@ -56,28 +56,54 @@ func (p *httpProvider) Stream(ctx context.Context, req Request, onToken TokenHan
 	span.Set("llm.provider", p.kind)
 	span.Set("llm.model", p.model)
 	defer span.End()
-	req = normalizeRequest(req, p.SupportsAssistantPrefill())
+	normalized, err := normalizeRequest(req, p.SupportsAssistantPrefill())
+	if err != nil {
+		return Response{}, err
+	}
+	req = normalized
 	if req.Purpose == "" || req.Purpose == "propose" {
 		AttachProposalSchema(&req)
 	}
 	prompt := buildPrompt(req)
 	useJSON := p.jsonObject && len(req.Tools) == 0
-	resp, err := p.streamOnce(ctx, req, prompt, useJSON, onToken)
+	resp, err := p.streamWithRetry(ctx, req, prompt, useJSON, onToken)
 	if err != nil && len(req.Tools) == 0 && req.JSONSchema != nil && isResponseFormatReject(err) {
 		plain := req
 		plain.JSONSchema = nil
 		if p.jsonObject {
-			resp, err = p.streamOnce(ctx, plain, prompt, true, onToken)
+			resp, err = p.streamWithRetry(ctx, plain, prompt, true, onToken)
 			if err != nil && isResponseFormatReject(err) {
-				resp, err = p.streamOnce(ctx, req, prompt, false, onToken)
+				resp, err = p.streamWithRetry(ctx, req, prompt, false, onToken)
 			}
 		} else {
-			resp, err = p.streamOnce(ctx, plain, prompt, false, onToken)
+			resp, err = p.streamWithRetry(ctx, plain, prompt, false, onToken)
 		}
 	} else if err != nil && useJSON && isResponseFormatReject(err) {
-		return p.streamOnce(ctx, req, prompt, false, onToken)
+		return p.streamWithRetry(ctx, req, prompt, false, onToken)
 	}
 	return resp, err
+}
+
+func (p *httpProvider) streamWithRetry(ctx context.Context, req Request, prompt string, jsonObject bool, onToken TokenHandler) (Response, error) {
+	attempts := p.retries
+	if attempts <= 0 {
+		attempts = 1
+	}
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		resp, err := p.streamOnce(ctx, req, prompt, jsonObject, onToken)
+		if err == nil {
+			return resp, nil
+		}
+		lastErr = err
+		if !transientReadError(err) || ctx.Err() != nil || attempt == attempts-1 {
+			return Response{}, err
+		}
+		if waitErr := p.sleep(ctx, backoffDuration(attempt, 0, "")); waitErr != nil {
+			return Response{}, &ProviderError{Kind: ErrTimeout, Message: waitErr.Error()}
+		}
+	}
+	return Response{}, lastErr
 }
 
 func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt string, jsonObject bool, onToken TokenHandler) (Response, error) {

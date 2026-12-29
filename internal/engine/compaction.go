@@ -250,19 +250,11 @@ func enforceHardCeiling(messages []model.ChatMessage, opt compactionOptions) []m
 		limit = 256
 	}
 	for estimateTokens(out) > opt.ContextTokens && len(out) > 2 {
-		// Drop the oldest non-system, non-survival, non-checkpoint message.
-		dropped := false
-		for i := 0; i < len(out)-1; i++ {
-			if out[i].Role == "system" {
-				continue
-			}
-			out = append(out[:i], out[i+1:]...)
-			dropped = true
-			break
-		}
+		next, dropped := dropOldestMessageGroup(out)
 		if !dropped {
 			break
 		}
+		out = next
 	}
 	for i := range out {
 		if out[i].Role == "system" {
@@ -494,6 +486,37 @@ func alignTurnCut(messages []model.ChatMessage, cut int) int {
 	return cut
 }
 
+func dropOldestMessageGroup(messages []model.ChatMessage) ([]model.ChatMessage, bool) {
+	for i := 0; i < len(messages)-1; i++ {
+		if messages[i].Role == "system" {
+			continue
+		}
+		end := i + 1
+		if messages[i].Role == "assistant" && len(messages[i].ToolCalls) > 0 {
+			for end < len(messages) && messages[end].Role == "tool" {
+				end++
+			}
+		}
+		if messages[i].Role == "tool" {
+			start := i
+			for start > 0 && messages[start-1].Role == "tool" {
+				start--
+			}
+			if start > 0 && messages[start-1].Role == "assistant" && len(messages[start-1].ToolCalls) > 0 {
+				i = start - 1
+			}
+			end = i + 1
+			if messages[i].Role == "assistant" && len(messages[i].ToolCalls) > 0 {
+				for end < len(messages) && messages[end].Role == "tool" {
+					end++
+				}
+			}
+		}
+		return append(messages[:i], messages[end:]...), true
+	}
+	return messages, false
+}
+
 // ReadArtifactSlice returns a byte range of a spilled tool artifact.
 func (f *Factory) ReadArtifactSlice(artifactID string, offset, length int) (map[string]any, error) {
 	return f.ReadArtifactSliceForCase("", artifactID, offset, length)
@@ -545,6 +568,8 @@ func (f *Factory) compactIfNeeded(c model.Case, d model.Domain, messages []model
 		return messages, compactionResult{Messages: messages, Tokens: estimateTokens(messages)}
 	}
 	result := CompactContext(messages, opt)
+	result.Messages = repairChatToolPairing(result.Messages)
+	result.Tokens = estimateTokens(result.Messages)
 	f.event("context_compaction", map[string]any{"case_id": c.ID, "tier": result.Tier, "tokens": result.Tokens, "notes": result.Notes})
 	return result.Messages, result
 }

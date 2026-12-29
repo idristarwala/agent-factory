@@ -323,7 +323,7 @@ func (f *Factory) runToolLoopResume(caseID string, d model.Domain, runID string,
 			Purpose: "turn", Instructions: cfg.Instructions, Snapshot: snapshotDoc, Lessons: lessons,
 			AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 			AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
-			Tools: f.advertiseTools(tools), Messages: toProviderMessages(messages),
+			Tools: f.advertiseTools(tools), Messages: toProviderMessages(repairChatToolPairing(messages)),
 			Images: providerImages(f.caseImages(c)), MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
 		}
 		var resp providers.Response
@@ -348,7 +348,8 @@ func (f *Factory) runToolLoopResume(caseID string, d model.Domain, runID string,
 			break
 		}
 		messages = append(messages, model.ChatMessage{Role: "assistant", Content: resp.Text, ToolCalls: toChatToolCalls(resp.ToolCalls)})
-		for _, call := range resp.ToolCalls {
+		var pendingPause *DeferredPause
+		for i, call := range resp.ToolCalls {
 			steps++
 			var trace model.ToolTrace
 			if cp := f.loadCheckpoint(c.ID, runID, turn, 1000+steps, "tool"); cp != nil {
@@ -368,16 +369,24 @@ func (f *Factory) runToolLoopResume(caseID string, d model.Domain, runID string,
 					messages = append(messages, model.ChatMessage{Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(auto)})
 					continue
 				}
-				return loopOutcome{Usage: usage, Traces: traces, Stopped: "deferred"}, DeferredPause{Request: reqDef}
+				pause := DeferredPause{Request: reqDef}
+				pendingPause = &pause
+				continue
 			}
 			_ = f.saveCheckpoint(c.ID, runID, turn, 1000+steps, "tool", checkpointFromTrace(trace))
 			traces = append(traces, trace)
 			messages = append(messages, model.ChatMessage{Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(trace.Result)})
 			if steps >= maxSteps {
+				messages, traces = appendSkippedToolCalls(messages, traces, turn, resp.ToolCalls[i+1:], formatSkippedReason("max_tool_steps"))
 				reply = "stopped after max_tool_steps"
+				messages = repairChatToolPairing(messages)
 				messages = append(messages, model.ChatMessage{Role: "assistant", Content: reply})
 				break
 			}
+		}
+		if pendingPause != nil {
+			_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
+			return loopOutcome{Usage: usage, Traces: traces, Stopped: "deferred"}, *pendingPause
 		}
 		if reply != "" {
 			break

@@ -14,6 +14,7 @@ const (
 	MaxTokensCap          = 16384
 	ReasoningMaxTokensCap = 32768
 	DefaultTimeout        = 90 * time.Second
+	DefaultReadTimeout    = 180 * time.Second
 	DefaultRetries        = 6
 	errorBodyLimit        = 512
 )
@@ -24,11 +25,12 @@ type Options struct {
 	MaxTokensConfigured bool
 	ReasoningEffort     string
 	Timeout             time.Duration
+	ReadTimeout         time.Duration
 	Retries             int
 }
 
 func defaultOptions() Options {
-	return Options{MaxTokens: DefaultMaxTokens, Timeout: DefaultTimeout, Retries: DefaultRetries}
+	return Options{MaxTokens: DefaultMaxTokens, Timeout: DefaultTimeout, ReadTimeout: DefaultReadTimeout, Retries: DefaultRetries}
 }
 
 // DefaultCompletionTokens returns the completion budget for a model when the
@@ -101,10 +103,20 @@ func loadGlobalOptions() (Options, error) {
 		}
 		opt.ReasoningEffort = v
 	}
+	timeoutSet := false
 	if d, ok, err := firstDurationEnv("AGENT_FACTORY_HTTP_TIMEOUT"); err != nil {
 		return opt, err
 	} else if ok {
 		opt.Timeout = d
+		opt.ReadTimeout = d
+		timeoutSet = true
+	}
+	if d, ok, err := firstDurationEnv("AGENT_FACTORY_HTTP_READ_TIMEOUT"); err != nil {
+		return opt, err
+	} else if ok {
+		opt.ReadTimeout = d
+	} else if !timeoutSet && opt.ReadTimeout < opt.Timeout {
+		opt.ReadTimeout = opt.Timeout
 	}
 	if n, ok, err := firstIntEnv("AGENT_FACTORY_HTTP_RETRIES"); err != nil {
 		return opt, err
@@ -144,6 +156,15 @@ func optionsFor(kind string) (Options, error) {
 			return opt, err
 		} else if ok {
 			opt.Timeout = d
+			if opt.ReadTimeout < d {
+				opt.ReadTimeout = d
+			}
+		}
+		readKeys := []string{prefix + "_READ_TIMEOUT", prefix + "_HTTP_READ_TIMEOUT"}
+		if d, ok, err := firstDurationEnv(readKeys...); err != nil {
+			return opt, err
+		} else if ok {
+			opt.ReadTimeout = d
 		}
 	}
 	return opt, nil
