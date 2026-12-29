@@ -1,0 +1,4 @@
+ts,service_node,latency_ms,cpu
+2026-04-01T10:00:00Z,orders,40,0.3
+2026-04-01T11:00:00Z,gateway,41,0.31
+2026-04-01T12:00:00Z,inventory,39,0.29

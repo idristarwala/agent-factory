@@ -6,6 +6,9 @@
 .agent-factory/
 eval-data/
 eval-results/
+benchmarks/phase13/cache/
+**/__pycache__/
+*.pyc
 web/node_modules/
 web/dist/
 sdk/ts/node_modules/

@@ -1,0 +1,47 @@
+{
+  "covariate_rule": "temperature is visible only when known_temp=1 at the forecast origin; future load is held out",
+  "dataset": "gefcom-synthetic-fixture",
+  "forecast_origin": "2014-01-01T23:00:00Z",
+  "oracle_predictions": [
+    {
+      "actual": 120,
+      "confirmed": true,
+      "forecast": 120,
+      "id": "G1",
+      "mechanism": "temperature_threshold",
+      "slice": {
+        "series_id": "load"
+      },
+      "strategy": "temp_threshold"
+    },
+    {
+      "actual": 111,
+      "confirmed": true,
+      "forecast": 111,
+      "id": "G2",
+      "mechanism": "holiday_bridge",
+      "slice": {
+        "series_id": "load"
+      },
+      "strategy": "holiday_calendar"
+    }
+  ],
+  "patterns": [
+    {
+      "id": "G1",
+      "mechanism": "temperature_threshold",
+      "slice": {
+        "series_id": "load"
+      },
+      "strategy": "temp_threshold"
+    },
+    {
+      "id": "G2",
+      "mechanism": "holiday_bridge",
+      "slice": {
+        "series_id": "load"
+      },
+      "strategy": "holiday_calendar"
+    }
+  ]
+}

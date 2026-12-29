@@ -34,6 +34,7 @@ Bulk review requires a per-change preview hash. Human-decision pins stay until r
 Delivery verify records matched, not_matched, or still_waiting. Undo is available only when the target supports reversal.
 Labeled eval, decision memory, and signed triggers are documented in AGENTS.md.
 The v0.9.0 real-world benchmark sweep scored 4851/5360 (90.5%) on single-shot phases 1-5 and 7-12, and 78/80 (97.5%) on Phase 6 tau-bench Retail. See benchmarks/README.md.
+Phase 13 grades pattern finding and root-cause discovery. The planted-pattern harness injects known failure modes from a seed and scores the exact slice and mechanism. Offline smoke: python3 benchmarks/phase13/harness/smoke.py.
 HTTP path loads need AGENT_FACTORY_ALLOWED_ROOT. Outbound tool and image fetches use the SSRF-safe client. Webhooks require a timestamp unless raw_hmac_compat is set.
 Image evidence, linked-domain lineage, and versioned add-ons ship in v0.9.0.
 Composable domain pack inheritance (`extends`, prompt composition, git lockfiles) ships in v0.10.0.
@@ -87,3 +88,5 @@ Specialist teams use specialist_policy caps and a single-agent baseline gate.
 - docs/evaluation.md
 - benchmarks/README.md
 - benchmarks/V0.9.0_MASTER_SCORECARD.md
+- benchmarks/phase13/README.md
+- benchmarks/PHASE13_OFFLINE_SCORECARD.md

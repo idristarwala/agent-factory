@@ -1,0 +1,6 @@
+InvoiceNo,StockCode,Quantity,InvoiceDate,Country,seasonal_return
+536365,85123A,6,2010-12-01T08:26:00Z,United Kingdom,0
+C536379,D,-1,2010-12-01T09:41:00Z,United Kingdom,0
+C536383,35004C,-12,2011-01-05T10:00:00Z,United Kingdom,1
+536390,22111,240,2010-12-01T11:00:00Z,United Kingdom,0
+536391,22112,4,2011-01-06T11:00:00Z,United Kingdom,1

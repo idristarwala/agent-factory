@@ -26,6 +26,7 @@ Architecture diagrams, request flows, the storage ER model, and state machines a
 - `sdk/go`, `sdk/ts`, `sdk/python` — typed HTTP clients
 - `examples/` — starter domains
 - `docs/` — architecture, domain authoring, customizing, releasing, handover
+- `benchmarks/phase13/` — Phase 13 planted-pattern harness, dataset manifests, domain packs, and offline smoke
 
 ## Setup
 
@@ -84,6 +85,7 @@ go test -race ./...
 ./agent-factory domain test examples/product-grouping
 ./agent-factory --help
 python3 scripts/check_agent_docs.py
+python3 benchmarks/phase13/harness/smoke.py
 make check
 ```
 
@@ -101,7 +103,7 @@ The documented web command used by CI and the drift check is:
 npm ci && npm run typecheck && npm run build
 ```
 
-`make build` runs that web build, copies `web/dist` into `internal/webui/dist`, and compiles `./cmd/agent-factory`. `make test` runs `go test -race ./...`. `make check-docs` runs `python3 scripts/check_agent_docs.py`.
+`make build` runs that web build, copies `web/dist` into `internal/webui/dist`, and compiles `./cmd/agent-factory`. `make test` runs `go test -race ./...`. `make check-docs` runs `python3 scripts/check_agent_docs.py`. Phase 13 offline discovery is `python3 benchmarks/phase13/harness/smoke.py`. Live Phase 13 runs need `PHASE13_SPEND_CAP_USD`.
 
 ## HTTP surface agents should know
 

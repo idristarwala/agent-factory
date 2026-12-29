@@ -1,0 +1,65 @@
+{
+  "heldout_cutoff": "2026-03-04T00:00:00Z",
+  "kind": "planted",
+  "n_patterns": 5,
+  "pass_rule": "exact slice and mechanism; timestamp-only is incorrect",
+  "patterns": [
+    {
+      "effect": "on_hand>0 and sales_qty=0 for 48h",
+      "id": "P-phantom",
+      "mechanism": "phantom_inventory",
+      "onset": "2026-03-01T19:00:00Z",
+      "slice": {
+        "category": "grocery",
+        "sku": "SKU-G1",
+        "store_id": "S2"
+      },
+      "window_hours": 48
+    },
+    {
+      "effect": "actual lead time creeps by at least 17h",
+      "id": "P-lead",
+      "mechanism": "supplier_lead_time_creep",
+      "onset": "2026-03-01T23:00:00Z",
+      "slice": {
+        "supplier_id": "SUP-C"
+      },
+      "window_hours": 73
+    },
+    {
+      "effect": "ticket burst tied to one POS version",
+      "id": "P-tickets",
+      "mechanism": "ticket_burst_pos_version",
+      "onset": "2026-03-01T16:00:00Z",
+      "slice": {
+        "pos_version": "pos-3.1",
+        "service_node": "pos-gateway",
+        "store_id": "S4"
+      },
+      "window_hours": 18
+    },
+    {
+      "effect": "sales spike during a store/category promotion",
+      "id": "P-promo",
+      "mechanism": "promo_spike",
+      "onset": "2026-03-02T02:00:00Z",
+      "slice": {
+        "category": "produce",
+        "store_id": "S3"
+      },
+      "window_hours": 12
+    },
+    {
+      "effect": "mean shift of +21",
+      "id": "P-regime",
+      "mechanism": "regime_shift",
+      "onset": "2026-03-02T16:00:00Z",
+      "slice": {
+        "series_id": "chain-demand"
+      },
+      "window_hours": 56
+    }
+  ],
+  "scenario_id": "planted-seed-13",
+  "seed": 13
+}

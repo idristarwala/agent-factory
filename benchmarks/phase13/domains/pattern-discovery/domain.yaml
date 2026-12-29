@@ -1,0 +1,58 @@
+id: pattern-discovery
+version: "1"
+goal: Discover planted operational patterns and name the exact slice and mechanism
+case_definition: dataset_window
+answer_fields:
+  - name: pattern_found
+    type: boolean
+    required: true
+  - name: mechanism
+    type: enum
+    required: true
+    enum: [phantom_inventory, supplier_lead_time_creep, ticket_burst_pos_version, promo_spike, regime_shift, no_pattern]
+  - name: store_id
+    type: string
+    required: false
+  - name: category
+    type: string
+    required: false
+  - name: supplier_id
+    type: string
+    required: false
+  - name: service_node
+    type: string
+    required: false
+  - name: pos_version
+    type: string
+    required: false
+allowed_actions: [record_finding]
+authorities:
+  expert: [decide, act]
+  owner: [decide, act, policy]
+risk: medium
+spending_limit: 200
+h_max: 0.08
+expert_time_limit: 40
+cannot_answer_score: 0.0
+person_must_decide_score: 1.0
+sources:
+  - name: observations
+checks:
+  - name: format
+  - name: allowed
+  - name: citations
+examples:
+  - id: planted-window
+words:
+  case: dataset window
+random_review_rate: 0.2
+offline_rules:
+  - when: default
+    fields:
+      pattern_found: false
+      mechanism: no_pattern
+      store_id: ""
+      category: ""
+      supplier_id: ""
+      service_node: ""
+      pos_version: ""

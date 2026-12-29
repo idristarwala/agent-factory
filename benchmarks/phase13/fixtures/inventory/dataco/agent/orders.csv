@@ -1,0 +1,6 @@
+order_id,shipping_mode,region,category,late,days_real,days_sched
+1,Standard Class,West,Cleats,1,6,4
+2,Standard Class,West,Cleats,1,7,4
+3,Standard Class,West,Cleats,1,6,4
+4,First Class,West,Cleats,0,2,2
+5,Standard Class,East,Fishing,0,4,4

@@ -1,0 +1,1 @@
+{"id":"null-window","item_id":"null-window","expected":{"pattern_found":false,"mechanism":"no_pattern","store_id":"","category":"","supplier_id":"","service_node":"","pos_version":""},"evidence":[{"name":"observations","status":"present","value":"independent hourly sales, inventory, deliveries, and tickets with no coupled slice","source":"phase13-null","sensitivity":"internal"}]}

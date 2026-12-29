@@ -1,0 +1,38 @@
+{
+  "agent_visible": [
+    "agent/deliveries.csv",
+    "agent/inventory.csv",
+    "agent/promotions.csv",
+    "agent/sales.csv",
+    "agent/series.csv",
+    "agent/tickets.csv"
+  ],
+  "checksums": {
+    "agent/deliveries.csv": "5f7a7214b77b208d25f62347975ebb5f21d5f290e59be5ac6c7aa925c764dc01",
+    "agent/inventory.csv": "7b992bd4c9c67db6a71431408e1aca421896f30cb4892ef604516a6ef6c6d04f",
+    "agent/promotions.csv": "6ed1181e5c23b84d92313ba4c841002b1992c94708f42cce5e0405590ae16fa2",
+    "agent/sales.csv": "43d111b327a5c325407b4ac5010e70359f112fdb5177af63ea8176dfe2749ce0",
+    "agent/series.csv": "8358e7e5fd775ea2d1e753830dd43fca97efa26a182bdc815ace7a1bebd87a80",
+    "agent/tickets.csv": "01fc2f037efcd190fb1608ae7dbaf29fe8c738e1fa40efb7cf6677c212ab5390",
+    "heldout/deliveries.csv": "91dd4808dc33d10162c8e209ad92936cbb7f9d3abd6296653733769cea0f7b22",
+    "heldout/inventory.csv": "d581d8f59c4014b47993d4d71ebdadba9a65354c3d9429f8f6f71cbe721dc764",
+    "heldout/promotions.csv": "3bf1541c159c26661f5d784cff929f15cd1fe52c721e690ced8107f9347e878a",
+    "heldout/sales.csv": "f7e2417533a1d1e2b9606f84d3b522fbe219bcdf71553f7b532e5b35e7512a85",
+    "heldout/series.csv": "5a619b1a2225f03aa505f3fe5a40ad73ddf888f630d446b5462edd0bd9c014d8",
+    "heldout/tickets.csv": "46d08d5052decd42eda1fb842cdb9e0896aa70230b87b9c5bc5e140ccbf9a825",
+    "labels/ground_truth.json": "f788f9d7a37221e8a9439c27a640b64be2d0d5b8a68e0f6240d0b9f483e18f2a"
+  },
+  "heldout": [
+    "heldout/deliveries.csv",
+    "heldout/inventory.csv",
+    "heldout/promotions.csv",
+    "heldout/sales.csv",
+    "heldout/series.csv",
+    "heldout/tickets.csv"
+  ],
+  "kind": "null",
+  "labels": "labels/ground_truth.json",
+  "note": "Ground-truth labels live only under labels/. Agent-visible files contain observations.",
+  "scenario_id": "null-seed-13",
+  "seed": 13
+}

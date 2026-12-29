@@ -1,0 +1,27 @@
+{
+  "dataset": "dataco-synthetic-fixture",
+  "note": "warehouse and backorder fields are absent from DataCo; scoring uses dimensions that exist",
+  "oracle_predictions": [
+    {
+      "confirmed": true,
+      "id": "C1",
+      "mechanism": "late_delivery_slice",
+      "slice": {
+        "category": "Cleats",
+        "region": "West",
+        "shipping_mode": "Standard Class"
+      }
+    }
+  ],
+  "patterns": [
+    {
+      "id": "C1",
+      "mechanism": "late_delivery_slice",
+      "slice": {
+        "category": "Cleats",
+        "region": "West",
+        "shipping_mode": "Standard Class"
+      }
+    }
+  ]
+}

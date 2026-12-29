@@ -1,0 +1,7 @@
+{
+  "mechanism": "shrinkage_injected",
+  "note": "transaction data does not prove theft; this label exists only for the injected condition",
+  "slice": {
+    "sku": "85123A"
+  }
+}
