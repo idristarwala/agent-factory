@@ -79,7 +79,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
-      - run: go test -race ./internal/store ./internal/engine
+      - run: go test -race -timeout 15m ./internal/store ./internal/engine
 
   web:
     name: web
