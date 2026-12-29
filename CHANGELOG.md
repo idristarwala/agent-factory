@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Security
+
+- Bound interactive MCP OAuth callbacks to a short-lived `SameSite=Lax` state cookie, validated discovered OAuth endpoints with HTTPS and egress checks, expired pending OAuth state, gated MCP resource refresh on `ResourcesChanged()`, and refused unadvertised `read_mcp_resource` URIs. See #538.
+- Scoped private Git tokens to `AGENT_FACTORY_GIT_AUTH_HOSTS` (default `github.com`) and required `GIT_AUTH_TOKEN_ENV` names to start with `AGENT_FACTORY_GIT_`. See #538.
+- Refused unreviewed add-ons declared in `domain.yaml` and refreshed configuration checks after those pins. See #538.
+
 ### Integrity
 
 - Marked the published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards as superseded. Those artifacts did not execute Agent Factory; offline fixture results recorded a hardcoded Agent Factory MAE of 0.4. See #528.

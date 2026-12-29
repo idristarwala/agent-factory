@@ -22,11 +22,18 @@ import (
 	"github.com/idristarwala/agent-factory/internal/egress"
 )
 
-func gitAuthMethod() (transport.AuthMethod, error) {
-	if token := gitAuthToken(); token != "" {
+func gitAuthMethod(host string) (transport.AuthMethod, error) {
+	if !gitAuthHostAllowed(host) {
+		return nil, nil
+	}
+	token, err := gitAuthToken()
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
 		return &githttp.BasicAuth{Username: "x-access-token", Password: token}, nil
 	}
-	token, err := githubAppInstallationToken()
+	token, err = githubAppInstallationToken()
 	if err != nil {
 		return nil, err
 	}
@@ -36,8 +43,37 @@ func gitAuthMethod() (transport.AuthMethod, error) {
 	return &githttp.BasicAuth{Username: "x-access-token", Password: token}, nil
 }
 
+func gitAuthHostAllowed(host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return false
+	}
+	raw := strings.TrimSpace(os.Getenv("AGENT_FACTORY_GIT_AUTH_HOSTS"))
+	if raw == "" {
+		return host == "github.com"
+	}
+	for _, part := range strings.Split(raw, ",") {
+		if strings.ToLower(strings.TrimSpace(part)) == host {
+			return true
+		}
+	}
+	return false
+}
+
 // GitAuthTokenForTest exposes the resolved Git token for unit tests.
-func GitAuthTokenForTest() string { return gitAuthToken() }
+func GitAuthTokenForTest() string {
+	token, _ := gitAuthToken()
+	return token
+}
+
+// GitAuthMethodForHostForTest reports whether credentials would be sent to host.
+func GitAuthMethodForHostForTest(host string) transport.AuthMethod {
+	method, err := gitAuthMethod(host)
+	if err != nil {
+		return nil
+	}
+	return method
+}
 
 // GitHubAppTokenForTest fetches a GitHub App installation token for unit tests.
 func GitHubAppTokenForTest() string {
@@ -48,18 +84,21 @@ func GitHubAppTokenForTest() string {
 	return token
 }
 
-func gitAuthToken() string {
+func gitAuthToken() (string, error) {
 	if name := strings.TrimSpace(os.Getenv("GIT_AUTH_TOKEN_ENV")); name != "" {
+		if !strings.HasPrefix(name, "AGENT_FACTORY_GIT_") {
+			return "", fmt.Errorf("GIT_AUTH_TOKEN_ENV must name an AGENT_FACTORY_GIT_ variable")
+		}
 		if token := strings.TrimSpace(os.Getenv(name)); token != "" {
-			return token
+			return token, nil
 		}
 	}
 	for _, name := range []string{"AGENT_FACTORY_GIT_AUTH_TOKEN", "GIT_AUTH_TOKEN"} {
 		if token := strings.TrimSpace(os.Getenv(name)); token != "" {
-			return token
+			return token, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func githubAppInstallationToken() (string, error) {

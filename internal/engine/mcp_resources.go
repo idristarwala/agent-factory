@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -47,17 +48,37 @@ func (f *Factory) refreshMCPResources(d model.Domain, sess *mcpSession) error {
 	timeout := toolTimeout(d, f.loadedDomain(d.ID))
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	for _, client := range sess.clients {
+	f.mcpMu.Lock()
+	if sess.advertised == nil {
+		sess.advertised = map[*mcp.Client]map[string]bool{}
+	}
+	clients := append([]*mcp.Client{}, sess.clients...)
+	f.mcpMu.Unlock()
+	for _, client := range clients {
 		if client == nil {
+			continue
+		}
+		f.mcpMu.Lock()
+		_, listed := sess.advertised[client]
+		f.mcpMu.Unlock()
+		if listed && !client.ResourcesChanged() {
 			continue
 		}
 		resources, err := client.ListResources(ctx)
 		if err != nil {
 			continue
 		}
+		allowed := map[string]bool{}
 		for _, resource := range resources {
+			allowed[resource.URI] = true
 			_ = client.SubscribeResource(ctx, resource.URI)
 		}
+		f.mcpMu.Lock()
+		if sess.advertised == nil {
+			sess.advertised = map[*mcp.Client]map[string]bool{}
+		}
+		sess.advertised[client] = allowed
+		f.mcpMu.Unlock()
 		client.ClearResourcesChanged()
 	}
 	return nil
@@ -115,6 +136,12 @@ func (f *Factory) handleMCPResourceTool(d model.Domain, name string, args map[st
 		if server != "" && server != "<nil>" && server != serverName {
 			continue
 		}
+		if allowed := sess.advertised[client]; allowed != nil && !allowed[uri] {
+			if server != "" && server != "<nil>" {
+				return nil, true, fmt.Errorf("resource %s is not advertised", uri)
+			}
+			continue
+		}
 		contents, readErr := client.ReadResource(ctx, uri)
 		if readErr != nil {
 			if server != "" && server != "<nil>" {
@@ -155,11 +182,16 @@ func (f *Factory) StartMCPOAuth(domainID, server, redirectURL string) (map[strin
 	if f.oauthPending == nil {
 		f.oauthPending = map[string]mcpOAuthPending{}
 	}
+	f.pruneOAuthPendingLocked()
 	tenant := ""
 	if f.Store != nil {
 		tenant = f.Store.CurrentTenant()
 	}
-	f.oauthPending[req.State] = mcpOAuthPending{DomainID: domainID, Server: server, Tenant: tenant, Request: req, Client: client}
+	now := time.Now().UTC()
+	if f.Clock != nil {
+		now = f.Clock.Now()
+	}
+	f.oauthPending[req.State] = mcpOAuthPending{DomainID: domainID, Server: server, Tenant: tenant, Request: req, Client: client, CreatedAt: now}
 	f.oauthMu.Unlock()
 	return map[string]any{"authorization_url": req.URL, "state": req.State, "redirect_url": req.RedirectURL}, nil
 }
@@ -167,6 +199,7 @@ func (f *Factory) StartMCPOAuth(domainID, server, redirectURL string) (map[strin
 // FinishMCPOAuth completes the authorization-code callback and stores tokens on the client.
 func (f *Factory) FinishMCPOAuth(state, code string) (map[string]any, error) {
 	f.oauthMu.Lock()
+	f.pruneOAuthPendingLocked()
 	pending, ok := f.oauthPending[state]
 	if ok {
 		delete(f.oauthPending, state)
@@ -191,6 +224,32 @@ func (f *Factory) FinishMCPOAuth(state, code string) (map[string]any, error) {
 	f.oauthMu.Unlock()
 	f.event("mcp_oauth", map[string]any{"domain_id": pending.DomainID, "server": pending.Server})
 	return map[string]any{"ok": true, "domain_id": pending.DomainID, "server": pending.Server}, nil
+}
+
+func (f *Factory) pruneOAuthPendingLocked() {
+	now := time.Now().UTC()
+	if f.Clock != nil {
+		now = f.Clock.Now()
+	}
+	for state, pending := range f.oauthPending {
+		if pending.CreatedAt.IsZero() || now.Sub(pending.CreatedAt) > oauthPendingTTL {
+			delete(f.oauthPending, state)
+		}
+	}
+	for len(f.oauthPending) > oauthPendingMax {
+		var oldest string
+		var oldestAt time.Time
+		for state, pending := range f.oauthPending {
+			if oldest == "" || pending.CreatedAt.Before(oldestAt) {
+				oldest = state
+				oldestAt = pending.CreatedAt
+			}
+		}
+		if oldest == "" {
+			break
+		}
+		delete(f.oauthPending, oldest)
+	}
 }
 
 func oauthClientKey(tenant, domainID, server string) string {

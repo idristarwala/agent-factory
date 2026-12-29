@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/clock"
@@ -82,12 +83,18 @@ type Factory struct {
 	sourceCache        map[string]source.Lookup
 }
 
+const (
+	oauthPendingTTL = 10 * time.Minute
+	oauthPendingMax = 32
+)
+
 type mcpOAuthPending struct {
-	DomainID string
-	Server   string
-	Tenant   string
-	Request  mcp.AuthorizationRequest
-	Client   *mcp.Client
+	DomainID  string
+	Server    string
+	Tenant    string
+	Request   mcp.AuthorizationRequest
+	Client    *mcp.Client
+	CreatedAt time.Time
 }
 
 // EgressPolicy is the SSRF policy for add-on HTTP, MCP HTTP, and image snapshots.
@@ -100,8 +107,9 @@ func (f *Factory) EgressPolicy() egress.Policy {
 }
 
 type mcpSession struct {
-	clients []*mcp.Client
-	tools   []registeredTool
+	clients    []*mcp.Client
+	tools      []registeredTool
+	advertised map[*mcp.Client]map[string]bool
 }
 
 type registeredTool struct {
@@ -1350,9 +1358,14 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		if err := f.pinDeclaredAddons(d.ID, loaded.Addons, first(callerID, "operator")); err != nil {
 			return d, cfg, err
 		}
-		if runtime, runErr := f.runtimeDomain(d); runErr == nil {
-			d = runtime
-			_ = f.save("domain", d.ID, d)
+		if err := f.refreshDomainRuntime(d); err != nil {
+			return d, cfg, err
+		}
+		if refreshed, getErr := f.getDomain(d.ID); getErr == nil {
+			d = refreshed
+			if cfg2, cfgErr := f.getConfig(d.CurrentConfigurationID); cfgErr == nil {
+				cfg = cfg2
+			}
 		}
 	}
 	f.mu.Lock()

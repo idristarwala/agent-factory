@@ -408,6 +408,9 @@ func (f *Factory) pinDeclaredAddons(domainID string, refs []string, actorID stri
 		if addon == nil {
 			continue
 		}
+		if !addon.Reviewed {
+			return f.refuse("addon", "review the add-on before pinning it")
+		}
 		pin := model.AddonPin{
 			ID: ids.New("apin"), DomainID: domainID, AddonName: addon.Name, Version: addon.Version,
 			PinnedBy: actorID, PinnedAt: f.Clock.NowISO(),

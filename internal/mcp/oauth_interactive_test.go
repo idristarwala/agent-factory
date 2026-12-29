@@ -136,3 +136,64 @@ func TestDynamicResourceSubscribeListAndRead(t *testing.T) {
 		t.Fatalf("listed=%v subscribed=%v read=%v", listed, subscribed, read)
 	}
 }
+
+func TestOAuthDiscoveryRejectsNonHTTPSAndBlockedEndpoints(t *testing.T) {
+	mux := http.NewServeMux()
+	as := httptest.NewServer(mux)
+	defer as.Close()
+	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer": as.URL, "authorization_endpoint": "http://evil.example/authorize", "token_endpoint": as.URL + "/token",
+		})
+	})
+	resource := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "oauth-protected-resource") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"resource": "https://mcp.example.test", "authorization_servers": []string{as.URL},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer resource.Close()
+
+	client := &mcp.Client{
+		Transport: "http", URL: resource.URL, Egress: egress.LoopbackForTest(),
+		OAuth: &mcp.OAuthConfig{
+			GrantType: "authorization_code", ClientID: "factory", RedirectURL: "http://127.0.0.1:8766/callback",
+			ResourceMetadataURL: resource.URL + "/.well-known/oauth-protected-resource", Resource: resource.URL,
+		},
+	}
+	if _, err := client.StartAuthorization(context.Background(), ""); err == nil {
+		t.Fatal("non-HTTPS authorization_endpoint should be refused")
+	}
+
+	mux2 := http.NewServeMux()
+	as2 := httptest.NewServer(mux2)
+	defer as2.Close()
+	mux2.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer": as2.URL, "authorization_endpoint": "https://169.254.169.254/authorize", "token_endpoint": as2.URL + "/token",
+		})
+	})
+	resource2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "oauth-protected-resource") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"resource": "https://mcp.example.test", "authorization_servers": []string{as2.URL},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer resource2.Close()
+	blocked := &mcp.Client{
+		Transport: "http", URL: resource2.URL, Egress: egress.LoopbackForTest(),
+		OAuth: &mcp.OAuthConfig{
+			GrantType: "authorization_code", ClientID: "factory", RedirectURL: "http://127.0.0.1:8766/callback",
+			ResourceMetadataURL: resource2.URL + "/.well-known/oauth-protected-resource", Resource: resource2.URL,
+		},
+	}
+	if _, err := blocked.StartAuthorization(context.Background(), ""); err == nil {
+		t.Fatal("link-local authorization_endpoint should be refused")
+	}
+}

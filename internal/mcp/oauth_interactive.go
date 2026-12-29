@@ -13,6 +13,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/idristarwala/agent-factory/internal/egress"
 )
 
 // ProtectedResourceMetadata is RFC 9728 OAuth Protected Resource Metadata.
@@ -209,7 +211,37 @@ func (c *OAuthConfig) discover(ctx context.Context, client *Client, mcpURL strin
 			}
 		}
 	}
+	policy := egress.FromEnv()
+	if client != nil {
+		policy = client.Egress
+	}
+	if err := validateOAuthEndpoint(cfg.AuthorizationURL, policy); err != nil {
+		return OAuthConfig{}, err
+	}
+	if err := validateOAuthEndpoint(cfg.TokenURL, policy); err != nil {
+		return OAuthConfig{}, err
+	}
 	return cfg, nil
+}
+
+func validateOAuthEndpoint(raw string, policy egress.Policy) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return fmt.Errorf("oauth endpoint is invalid")
+	}
+	host := parsed.Hostname()
+	loopback := host == "127.0.0.1" || host == "localhost" || host == "::1"
+	if parsed.Scheme != "https" && !(loopback && parsed.Scheme == "http") {
+		return fmt.Errorf("oauth endpoint must use https")
+	}
+	if err := policy.ValidateURL(parsed); err != nil {
+		return fmt.Errorf("oauth endpoint is not allowed: %w", err)
+	}
+	return nil
 }
 
 func (c *OAuthConfig) resolvedForAllowMissingToken(client *Client) (OAuthConfig, error) {
@@ -261,6 +293,12 @@ func (c *Client) StartAuthorization(ctx context.Context, redirectURL string) (Au
 	}
 	if cfg.AuthorizationURL == "" {
 		return AuthorizationRequest{}, fmt.Errorf("oauth authorization_url is required")
+	}
+	if err := validateOAuthEndpoint(cfg.AuthorizationURL, c.Egress); err != nil {
+		return AuthorizationRequest{}, err
+	}
+	if err := validateOAuthEndpoint(cfg.TokenURL, c.Egress); err != nil {
+		return AuthorizationRequest{}, err
 	}
 	if redirectURL == "" {
 		redirectURL = cfg.RedirectURL
