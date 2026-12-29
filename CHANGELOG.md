@@ -11,6 +11,7 @@
 - Scorecard and public-benchmark HTTP writes now require owner or policy authority, confine `out_dir` to `AGENT_FACTORY_ALLOWED_ROOT`, reject unsafe scorecard version segments, and refuse generality fixtures outside the repository root. See #531.
 - Token scopes now fail closed, sensitive reads require an explicit scope, privileged mutations require owner or policy authority, holdout splits stay append-only, and rate limits use the rightmost untrusted forwarded IP and the authenticated actor. See #532.
 - Tenant isolation now follows request context through `Store.For` / `Factory.WithTenant`, namespaces record and stream IDs per tenant, and scopes idempotency, sessions, retention, and queue metrics. See #533.
+- Keyless Sigstore verification now rejects digest substitution, requires a Rekor checkpoint signed by `AGENT_FACTORY_REKOR_PUBKEYS`, verifies Fulcio intermediates at the authenticated `integratedTime`, and enforces `AGENT_FACTORY_TRUSTED_OIDC_ISSUER` / `AGENT_FACTORY_TRUSTED_SIGNER_SAN`. See #530.
 
 ### Engine
 
