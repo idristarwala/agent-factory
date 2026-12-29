@@ -26,6 +26,12 @@
 
 - Render findings, scorecards, and run reports from reusable HTML templates and structured JSON. Reports are deterministic, self-contained, and escaped. CLI: `agent-factory report`. HTTP: `POST /api/reports/render` and per-record `/report` routes. Existing Markdown scorecards remain unchanged. See #524.
 
+### Release
+
+- Hash only regular files when writing release `SHA256SUMS`, so the `proveit-scorecard` directory no longer fails the release job. Publish an existing tag by dispatching the release workflow from `main`. Do not move or delete the tag.
+
+## 1.3.3 - 2026-12-29
+
 ### Security
 
 - Rejected huge Starlark sequence/string repeats and `range` bounds before CodeMode execution, charged analytics rows as `n * 64` bytes, unwrapped `EvalPure` `return` values without leaking `__codemode`, and required pipeline `allowed_routes` for a dynamic `route`. See #537.
@@ -47,6 +53,7 @@
 
 ### Release
 
+- Published the v1.3.3 Prove It scorecard from the offline pipeline that invokes the `agent-factory` binary. The v1.3.0, v1.3.1, and v1.3.2 scorecards remain superseded.
 - Documented schema version 18 and computed release `SHA256SUMS` after scorecard artifacts are copied. The documented `workflow_dispatch` scorecard overlay for a tag that lacks the directory is unchanged. See #539.
 
 ### UI
