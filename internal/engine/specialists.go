@@ -226,16 +226,36 @@ func (f *Factory) runSpecialistsBounded(c model.Case, d model.Domain, req provid
 	}
 	ctx, cancel := context.WithCancel(call.context())
 	defer cancel()
-	sem := make(chan struct{}, limit)
-	var wg sync.WaitGroup
-	var fatalMu sync.Mutex
-	var fatal error
+	ready := make([]bool, n)
 	for i, spec := range planned {
 		if ctx.Err() != nil {
 			break
 		}
 		if !budget.reserve() {
 			break
+		}
+		if !call.DryRun {
+			mention := "@" + first(spec.ID, spec.Role)
+			if _, err := f.appendBoard(c, d, "coordinator", "coordinator", model.BoardKindHandoff, "handoff "+mention+" scoped brief", []string{first(spec.ID, spec.Role)}, nil, model.TokenUsage{}, false); err != nil {
+				budget.releaseReserve()
+				budget.mu.Lock()
+				budget.exhausted = true
+				budget.reason = first(budget.reason, "max_board_rounds")
+				budget.mu.Unlock()
+				results[i] = specialistOutcome{index: i, run: model.SpecialistRun{Role: first(spec.Role, spec.ID), Status: "budget_exhausted", Detail: "max_board_rounds"}}
+				break
+			}
+			_, _ = f.wakeSpecialist(c, spec, false)
+		}
+		ready[i] = true
+	}
+	sem := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	var fatalMu sync.Mutex
+	var fatal error
+	for i, spec := range planned {
+		if !ready[i] {
+			continue
 		}
 		wg.Add(1)
 		go func(i int, spec model.SpecialistTemplate) {
@@ -254,18 +274,6 @@ func (f *Factory) runSpecialistsBounded(c model.Case, d model.Domain, req provid
 			}
 			local := call
 			local.Ctx = ctx
-			if !call.DryRun {
-				mention := "@" + first(spec.ID, spec.Role)
-				if _, err := f.appendBoard(c, d, "coordinator", "coordinator", model.BoardKindHandoff, "handoff "+mention+" scoped brief", []string{first(spec.ID, spec.Role)}, nil, model.TokenUsage{}, false); err != nil {
-					budget.mu.Lock()
-					budget.exhausted = true
-					budget.reason = first(budget.reason, "max_board_rounds")
-					budget.mu.Unlock()
-					results[i] = specialistOutcome{index: i, run: model.SpecialistRun{Role: first(spec.Role, spec.ID), Status: "budget_exhausted", Detail: "max_board_rounds"}}
-					return
-				}
-				_, _ = f.wakeSpecialist(c, spec, false)
-			}
 			run := f.runSpecialist(c, d, req, facts, lessons, spec, policy, budget, local)
 			if err := f.validateSpecialistContribution(c, d, spec, run, call.DryRun); err != nil {
 				run.Status = "failed"

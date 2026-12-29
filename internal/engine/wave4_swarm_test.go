@@ -20,37 +20,95 @@ import (
 )
 
 type delayProvider struct {
-	delay    time.Duration
-	inflight atomic.Int32
-	max      atomic.Int32
-	mu       sync.Mutex
-	prompts  []string
+	delay     time.Duration
+	expect    int
+	inflight  atomic.Int32
+	max       atomic.Int32
+	started   atomic.Int32
+	firstNano atomic.Int64
+	lastNano  atomic.Int64
+	release   chan struct{}
+	once      sync.Once
+	mu        sync.Mutex
+	prompts   []string
 }
 
 func (d *delayProvider) Name() string { return "delay" }
 
+func (d *delayProvider) armBarrier(expect int) {
+	d.expect = expect
+	d.release = make(chan struct{})
+	d.once = sync.Once{}
+	d.started.Store(0)
+	d.firstNano.Store(0)
+	d.lastNano.Store(0)
+	d.max.Store(0)
+}
+
 func (d *delayProvider) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
-	n := d.inflight.Add(1)
-	for {
-		cur := d.max.Load()
-		if n <= cur || d.max.CompareAndSwap(cur, n) {
-			break
-		}
-	}
 	d.mu.Lock()
 	d.prompts = append(d.prompts, req.Instructions)
 	d.mu.Unlock()
 	if req.Purpose == "specialist" {
+		now := time.Now().UnixNano()
+		for {
+			cur := d.firstNano.Load()
+			if cur != 0 && cur <= now {
+				break
+			}
+			if d.firstNano.CompareAndSwap(cur, now) {
+				break
+			}
+		}
+		n := d.inflight.Add(1)
+		for {
+			cur := d.max.Load()
+			if n <= cur || d.max.CompareAndSwap(cur, n) {
+				break
+			}
+		}
+		if d.expect > 0 && d.release != nil {
+			if int(d.started.Add(1)) >= d.expect {
+				d.once.Do(func() { close(d.release) })
+			}
+			select {
+			case <-ctx.Done():
+				d.inflight.Add(-1)
+				return providers.Response{}, ctx.Err()
+			case <-d.release:
+			case <-time.After(2 * time.Second):
+				d.inflight.Add(-1)
+				return providers.Response{}, fmt.Errorf("specialists did not overlap")
+			}
+		}
 		select {
 		case <-ctx.Done():
 			d.inflight.Add(-1)
 			return providers.Response{}, ctx.Err()
 		case <-time.After(d.delay):
 		}
+		d.inflight.Add(-1)
+		end := time.Now().UnixNano()
+		for {
+			cur := d.lastNano.Load()
+			if cur >= end {
+				break
+			}
+			if d.lastNano.CompareAndSwap(cur, end) {
+				break
+			}
+		}
 	}
-	d.inflight.Add(-1)
 	parsed := map[string]any{"answer": "complete", "reasons": []any{"delay specialist"}, "doubt": 0.1, "cited_evidence": []any{}}
 	return providers.Response{Text: `{"answer":"complete"}`, Parsed: parsed, Usage: providers.Usage{TotalTokens: 8, PromptTokens: 4, CompletionTokens: 4}}, nil
+}
+
+func (d *delayProvider) specialistWindow() time.Duration {
+	start, end := d.firstNano.Load(), d.lastNano.Load()
+	if start == 0 || end <= start {
+		return 0
+	}
+	return time.Duration(end - start)
 }
 
 func TestHypothesisFingerprintStable(t *testing.T) {
@@ -142,9 +200,9 @@ func TestSpecialistBReadsPeerFinding(t *testing.T) {
 	}
 }
 
-func TestParallelSpecialistsBeatSequentialLatency(t *testing.T) {
-	prov := &delayProvider{delay: 200 * time.Millisecond}
-	f, err := engine.Open(filepath.Join(t.TempDir(), "parallel.db"), prov, clock.NewFrozen())
+func proposeWithDelay(t *testing.T, prov *delayProvider, concurrency int, item string) {
+	t.Helper()
+	f, err := engine.Open(filepath.Join(t.TempDir(), item+".db"), prov, clock.NewFrozen())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,35 +210,49 @@ func TestParallelSpecialistsBeatSequentialLatency(t *testing.T) {
 	f.Roles = providers.BindRoles(prov)
 	require := false
 	d := specialistDomain(t, f, model.SpecialistPolicy{
-		RequireBaselineGate: &require, MaxConcurrency: 3, MaxSpecialists: 3, MaxWallTimeSeconds: 5, Synthesize: "majority",
+		RequireBaselineGate: &require, MaxConcurrency: concurrency, MaxSpecialists: 3, MaxWallTimeSeconds: 5, Synthesize: "majority",
 	}, []model.SpecialistTemplate{
 		{ID: "a", Role: "a", Prompt: "a"},
 		{ID: "b", Role: "b", Prompt: "b"},
 		{ID: "c", Role: "c", Prompt: "c"},
 	})
-	attach(f, d.ID)
-	c, err := f.Admit(d.ID, "parcel-1", nil, "")
+	attachItem(f, d.ID, item)
+	c, err := f.Admit(d.ID, item, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Observe(c.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
 	if _, err := f.Propose(c.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	elapsed := time.Since(start)
-	if prov.max.Load() < 2 {
-		t.Fatalf("expected overlapping specialist calls, max inflight=%d", prov.max.Load())
+}
+
+func TestParallelSpecialistsBeatSequentialLatency(t *testing.T) {
+	parallel := &delayProvider{delay: 200 * time.Millisecond}
+	parallel.armBarrier(3)
+	proposeWithDelay(t, parallel, 3, "parcel-parallel")
+	if parallel.max.Load() < 3 {
+		t.Fatalf("expected three overlapping specialist calls, max inflight=%d", parallel.max.Load())
 	}
+	window := parallel.specialistWindow()
 	limit := 450 * time.Millisecond
 	if raceDetectorEnabled() {
-		// Race instrumentation inflates scheduling; overlap still proves the jobs ran together.
 		limit = 1500 * time.Millisecond
 	}
-	if elapsed > limit {
-		t.Fatalf("three 200ms jobs took %s, want about 200-300ms", elapsed)
+	if window <= 0 || window > limit {
+		t.Fatalf("three 200ms jobs took %s, want about 200-300ms", window)
+	}
+
+	sequential := &delayProvider{delay: 200 * time.Millisecond}
+	proposeWithDelay(t, sequential, 1, "parcel-serial")
+	serialWindow := sequential.specialistWindow()
+	if serialWindow < 500*time.Millisecond {
+		t.Fatalf("sequential 200ms jobs finished too quickly: %s", serialWindow)
+	}
+	if window >= serialWindow {
+		t.Fatalf("parallel window %s was not faster than sequential %s", window, serialWindow)
 	}
 }
 
