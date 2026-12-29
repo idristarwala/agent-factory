@@ -246,7 +246,7 @@ answer_fields:
     enum: [shoes, apparel]
 ```
 
-The worker proposes each field with its own value, reason, and evidence citations. A reviewer can accept, correct, or reject fields independently through `POST /api/decide` `field_decisions` or the review UI. See `examples/price-records`.
+The worker proposes each field with its own value, reason, and evidence citations. Propose stores those per-field reasons and citations unless a verifier or active lesson changes that field's value. A reviewer can accept, correct, or reject fields independently through `POST /api/decide` `field_decisions` or the review UI. See `examples/price-records`.
 
 Numeric forecast fields can opt into closeness scoring. Existing domains keep exact matching until this is set:
 

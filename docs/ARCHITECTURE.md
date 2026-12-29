@@ -213,7 +213,7 @@ sequenceDiagram
 
 Authority properties P1–P13 are the refusal rules exercised by `docs/PROPERTIES.md`. Decide refuses when checks have not run, the proposal is flagged, the snapshot is stale, or the actor lacks `decide`. Execute refuses a reused, void, or expired authorization, and voids the action when relied-on facts changed. Execute also refuses when the named action target is missing, and that refusal leaves the approval unused. Budget reservation is atomic: committed plus reserved never exceeds the domain spending limit.
 
-Propose pins exactly one configuration. If the caller omits `configuration_id`, the domain's current configuration is used. The worker role answers. Offline domains may answer from `offline_rules` when the worker provider is offline. Active lessons and on-trial lessons scoped to the case can change the answer. Live providers keep `cannot_answer` when critical evidence is incomplete.
+Propose pins exactly one configuration. If the caller omits `configuration_id`, the domain's current configuration is used. The worker role answers. Offline domains may answer from `offline_rules` when the worker provider is offline. Active lessons and on-trial lessons scoped to the case can change the answer. Multi-field proposals keep each field's reason and cited evidence unless a verifier or lesson changes that field's value. Live providers keep `cannot_answer` when critical evidence is incomplete.
 
 ## Diagram 3a — Learning-curve replay
 

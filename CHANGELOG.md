@@ -35,6 +35,10 @@
 
 - Parsed inline YAML flow lists without PyYAML, resolved `agent-factory.exe` on Windows, normalized CRLF when verifying scorecard hashes, and added `.gitattributes` `eol=lf` for text scorecard files. See #541.
 
+### Fixed
+
+- Multi-field Propose keeps each field's `reason` and `cited_evidence` unless a verifier or active lesson changes that field's value. A lesson or verifier update rewrites only the changed field and leaves sibling reasons and citations intact. See #534.
+
 ### Integrity
 
 - Marked the published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards as superseded. Those artifacts did not execute Agent Factory; offline fixture results recorded a hardcoded Agent Factory MAE of 0.4. See #528.

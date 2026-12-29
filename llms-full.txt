@@ -9,6 +9,8 @@ v1.3.0 Wave 4: `python3 benchmarks/proveit/reproduce.py --offline` publishes a v
 v1.3.1: generate the scorecard with `make release-prep VERSION=x.y.z` before tagging. Evaluate and agent-docs fail when the prepared version has no scorecard. If an existing tag tree lacks `scorecards/vX.Y.Z`, dispatch copies that directory from `main` and still requires the manifest commit to equal the tag commit or be an ancestor of it.
 v1.4.0: done-criteria contracts declare metric thresholds, passing tests, and artifacts. Completion is refused until every check passes. `POST /api/done-criteria/validate` and `GET /api/done-evaluations` expose the contract and results. Schema v18 stores `done_evaluations`.
 
+v1.3.3: multi-field Propose keeps each field's reason and cited evidence unless a verifier or active lesson changes that field's value. Unchanged sibling fields keep their original reasons and citations.
+
 v1.3.2: multi-turn `/turns` never forwards a bare action label such as `respond`, or empty content, to the customer. A `respond` tool call or ReAct action with message content becomes the reply. Label-only or empty model output is re-prompted with a bounded retry. Every completed tool observation records paired `tool_call` and `tool_result` events, including after resume.
 
 v1.2.0 Wave 5: `POST /api/findings` and MCP `submit_finding` accept untrusted findings; `/patterns` reviews them; confirmed patterns are monitored for expiry; providers normalize assistant-prefill message order and keep every assistant tool call paired with exactly one tool result; `governance_mode` controls human-approval deferrals.

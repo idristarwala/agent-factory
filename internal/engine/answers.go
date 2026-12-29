@@ -34,11 +34,7 @@ func fieldMapFromProposal(prop model.Proposal) map[string]any {
 func parseFieldProposals(d model.Domain, parsed map[string]any, defaultCited []string) ([]model.FieldProposal, map[string]any, error) {
 	byName := map[string]model.FieldProposal{}
 	if raw, ok := parsed["fields"]; ok {
-		for _, item := range anySlice(raw) {
-			m, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
+		for _, m := range fieldDocMaps(raw) {
 			name := strings.TrimSpace(fmt.Sprint(m["name"]))
 			if name == "" {
 				continue
@@ -339,6 +335,85 @@ func zeroAny(v any) any {
 		return ""
 	}
 	return v
+}
+
+func fieldDocMaps(raw any) []map[string]any {
+	switch t := raw.(type) {
+	case []map[string]any:
+		return t
+	case []any:
+		out := make([]map[string]any, 0, len(t))
+		for _, item := range t {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func annotateAdjustedReason(reason, annotation string) string {
+	reason = strings.TrimSpace(reason)
+	annotation = strings.TrimSpace(annotation)
+	if annotation == "" {
+		return reason
+	}
+	if reason == "" {
+		return annotation
+	}
+	if strings.Contains(strings.ToLower(reason), strings.ToLower(annotation)) {
+		return reason
+	}
+	return reason + "; " + annotation
+}
+
+func syncParsedFieldsWithAnswer(d model.Domain, parsed map[string]any, answer any, annotation string) {
+	if parsed == nil {
+		return
+	}
+	parsed["answer"] = answer
+	values, ok := asStructuredMap(answer)
+	if !ok {
+		return
+	}
+	docs := fieldDocMaps(parsed["fields"])
+	out := make([]any, 0, len(d.AnswerFields)+len(docs))
+	seen := map[string]bool{}
+	for _, item := range docs {
+		name := strings.TrimSpace(fmt.Sprint(item["name"]))
+		if name == "" || seen[name] {
+			continue
+		}
+		copied := map[string]any{}
+		for k, v := range item {
+			copied[k] = v
+		}
+		if next, exists := values[name]; exists && !answersEqual(copied["value"], next) {
+			copied["value"] = next
+			copied["reason"] = annotateAdjustedReason(strings.TrimSpace(fmt.Sprint(zeroAny(copied["reason"]))), annotation)
+		}
+		out = append(out, copied)
+		seen[name] = true
+	}
+	for _, spec := range d.AnswerFields {
+		if seen[spec.Name] {
+			continue
+		}
+		value, exists := values[spec.Name]
+		if !exists {
+			continue
+		}
+		cited := parsed["cited_evidence"]
+		out = append(out, map[string]any{
+			"name": spec.Name, "value": value, "reason": annotation, "cited_evidence": cited,
+		})
+		seen[spec.Name] = true
+	}
+	if len(out) > 0 {
+		parsed["fields"] = out
+	}
 }
 
 func collectCited(fields []model.FieldProposal, fallback []string) []string {

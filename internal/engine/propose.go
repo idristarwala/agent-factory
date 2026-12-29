@@ -187,9 +187,17 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	parsed["answer"] = answer
 	parsed["doubt"] = verified.Doubt
 	if domainHasFields(d) {
-		delete(parsed, "fields")
+		syncParsedFieldsWithAnswer(d, parsed, answer, "verifier-adjusted")
 	}
+	beforeLessons := answer
 	answer, _ = f.applyLessons(c.ID, cfg, facts, answer)
+	if domainHasFields(d) {
+		if !answersEqual(beforeLessons, answer) {
+			syncParsedFieldsWithAnswer(d, parsed, answer, "lesson-adjusted")
+		} else {
+			parsed["answer"] = answer
+		}
+	}
 	applied := lessonIDs(applicable)
 	kind := model.AnswerGiven
 	reason := ""
