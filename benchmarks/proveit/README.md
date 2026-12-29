@@ -11,7 +11,7 @@ python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards
 python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.3.2 --commit "$(git rev-parse HEAD)"
 ```
 
-`--live` requires `PHASE13_SPEND_CAP_USD` and is refused in CI. Methodology: [METHODOLOGY.md](METHODOLOGY.md). Latest scorecard: [../PROVEIT_SCORECARD.md](../PROVEIT_SCORECARD.md).
+`--live` requires `PHASE13_SPEND_CAP_USD` and is refused in CI. Methodology: [METHODOLOGY.md](METHODOLOGY.md). Latest scorecard: [../PROVEIT_SCORECARD.md](../PROVEIT_SCORECARD.md). The published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards did not execute Agent Factory; those artifacts are superseded until v1.3.3 regeneration.
 
 ## Offline smoke
 

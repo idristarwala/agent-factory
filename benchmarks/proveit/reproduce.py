@@ -349,16 +349,21 @@ def main() -> int:
     manifest = default_manifest(args.version, commit, recorded)
     write_artifacts(out, recorded, manifest, latest_copy=None)
     if args.publish_latest or out.resolve() == DEFAULT_DIR.resolve():
-        LATEST_MARKDOWN.write_text(
+        from proveit.scorecard import PRIOR_SCORECARD_DISCLAIMER, PRIOR_SCORECARD_VERSIONS
+
+        latest = (
             "# Prove It scorecard\n\n"
+        )
+        if str(args.version).lstrip("v") in PRIOR_SCORECARD_VERSIONS:
+            latest += PRIOR_SCORECARD_DISCLAIMER + "\n\n"
+        latest += (
             "Latest published release scorecard: "
             f"[v{args.version}](proveit/scorecards/v{args.version}/SCORECARD.md).\n\n"
             "Machine-readable artifacts, CSVs, and the run manifest live in "
             f"`benchmarks/proveit/scorecards/v{args.version}/`.\n"
-            "Methodology: [proveit/METHODOLOGY.md](proveit/METHODOLOGY.md).\n",
-            encoding="utf-8",
-            newline="\n",
+            "Methodology: [proveit/METHODOLOGY.md](proveit/METHODOLOGY.md).\n"
         )
+        LATEST_MARKDOWN.write_text(latest, encoding="utf-8", newline="\n")
     errors = verify_publication(out, expected_commit=commit, require_gates=True, allow_ancestor_commit=False)
     if errors:
         print("generated scorecard failed verification:", file=sys.stderr)
