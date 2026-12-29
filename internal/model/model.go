@@ -299,6 +299,8 @@ type Domain struct {
 	PatternMonitor               PatternMonitorConfig `json:"pattern_monitor,omitempty"`
 	PatternVocab                 PatternVocab         `json:"pattern_vocab,omitempty"`
 	DoneCriteria                 *DoneCriteria        `json:"done_criteria,omitempty"`
+	TrustLadder                  TrustLadderConfig    `json:"trust_ladder,omitempty"`
+	Critic                       CriticConfig         `json:"critic,omitempty"`
 }
 
 // PatternVocab is the domain-declared slice, mechanism, time, and mapping contract.

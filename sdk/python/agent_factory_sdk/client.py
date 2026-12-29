@@ -433,3 +433,21 @@ class AgentFactoryClient:
 
     def evaluate_case_done(self, case_id: str) -> dict[str, Any]:
         return self._request("POST", "/api/v1/cases/" + urllib.parse.quote(case_id, safe="") + "/done-criteria/evaluate", {})
+
+    def list_tool_trust(self, domain_id: str = "") -> Any:
+        path = "/api/v1/tool-trust"
+        if domain_id:
+            path += "?domain_id=" + urllib.parse.quote(domain_id, safe="")
+        return self._request("GET", path)
+
+    def list_critic_reviews(self, case_id: str = "") -> Any:
+        path = "/api/v1/critic-reviews"
+        if case_id:
+            path += "?case_id=" + urllib.parse.quote(case_id, safe="")
+        return self._request("GET", path)
+
+    def get_critic_review(self, review_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/critic-reviews/" + urllib.parse.quote(review_id, safe=""))
+
+    def approve_critic_review(self, review_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/critic-reviews/" + urllib.parse.quote(review_id, safe="") + "/approve", {})

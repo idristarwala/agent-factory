@@ -75,6 +75,9 @@ type Factory struct {
 	investMu           *sync.Mutex
 	investCancel       map[string]context.CancelFunc
 	swarmMu            *sync.Mutex
+	criticMu           *sync.Mutex
+	CriticFixture      *model.CriticFixture
+	lastCriticContext  model.CriticContext
 }
 
 const (
@@ -211,6 +214,8 @@ type DefineInput struct {
 	PatternMonitor               model.PatternMonitorConfig
 	PatternVocab                 model.PatternVocab
 	DoneCriteria                 *model.DoneCriteria
+	TrustLadder                  model.TrustLadderConfig `json:"trust_ladder"`
+	Critic                       model.CriticConfig      `json:"critic"`
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -236,6 +241,7 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		investCancel: map[string]context.CancelFunc{},
 		mcpMu:        &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{},
 		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
+		criticMu: &sync.Mutex{},
 	}
 	f.loadGovernance()
 	f.initStreams()
@@ -881,6 +887,8 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		PatternMonitor:      in.PatternMonitor,
 		PatternVocab:        in.PatternVocab,
 		DoneCriteria:        in.DoneCriteria,
+		TrustLadder:         normalizeTrustLadder(in.TrustLadder),
+		Critic:              normalizeCritic(in.Critic),
 	}
 	if in.DoneCriteria != nil {
 		normalized, normErr := done.Normalize(*in.DoneCriteria)
@@ -1430,6 +1438,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		HarmPolicy: loaded.HarmPolicy, Discovery: loaded.Discovery,
 		GovernanceMode: loaded.GovernanceMode, DeferredPolicy: loaded.DeferredPolicy, PatternMonitor: loaded.PatternMonitor,
 		PatternVocab: loaded.PatternVocab, DoneCriteria: loaded.DoneCriteria,
+		TrustLadder: loaded.TrustLadder, Critic: loaded.Critic,
 	})
 	if err != nil {
 		return d, cfg, err

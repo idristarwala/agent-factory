@@ -74,6 +74,9 @@ func privilegedMutation(r *http.Request) bool {
 		strings.HasPrefix(path, "/api/challenges"),
 		path == "/api/done-criteria/validate",
 		strings.Contains(path, "/done-criteria/evaluate"),
+		path == "/api/tool-trust/record",
+		path == "/api/critic/review",
+		strings.HasPrefix(path, "/api/critic-reviews/") && strings.HasSuffix(path, "/approve"),
 		strings.Contains(path, "/holdout-split"):
 		return true
 	default:

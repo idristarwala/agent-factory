@@ -641,7 +641,7 @@ func (f *Factory) HandleOperatorMCP(actorID, method string, params map[string]an
 		}
 		return map[string]any{"contents": []map[string]any{got}}, nil
 	case "tools/list":
-		return map[string]any{"tools": append(findingMCPTools(), doneMCPTools()...)}, nil
+		return map[string]any{"tools": append(append(findingMCPTools(), doneMCPTools()...), trustMCPTools()...)}, nil
 	case "tools/call":
 		return f.callFindingMCP(actorID, params)
 	case "ping":
@@ -685,6 +685,8 @@ func (f *Factory) callFindingMCP(actorID string, params map[string]any) (any, er
 	switch name {
 	case "get_done_evaluation", "list_done_evaluations", "evaluate_done_criteria":
 		return f.callDoneMCP(name, args)
+	case "list_tool_trust", "list_critic_reviews", "get_critic_review":
+		return f.callTrustMCP(name, args)
 	case "submit_finding":
 		if strings.TrimSpace(actorID) == "" {
 			return nil, fmt.Errorf("authenticated actor is required to submit a finding")
@@ -724,6 +726,46 @@ func (f *Factory) callFindingMCP(actorID string, params map[string]any) (any, er
 	default:
 		return nil, fmt.Errorf("unknown tool %s", name)
 	}
+}
+
+func trustMCPTools() []map[string]any {
+	return []map[string]any{
+		{
+			"name":        "list_tool_trust",
+			"description": "List trust-ladder tiers and track records for a domain.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"domain_id": map[string]any{"type": "string"}}},
+		},
+		{
+			"name":        "list_critic_reviews",
+			"description": "List fresh-context critic reviews for a case.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"case_id": map[string]any{"type": "string"}}},
+		},
+		{
+			"name":        "get_critic_review",
+			"description": "Read one critic review, including objection labels, sources, and verification.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}, "required": []any{"id"}},
+		},
+	}
+}
+
+func (f *Factory) callTrustMCP(name string, args map[string]any) (any, error) {
+	var payload any
+	var err error
+	switch name {
+	case "list_tool_trust":
+		payload, err = f.ListToolTrust(fmt.Sprint(args["domain_id"]))
+	case "list_critic_reviews":
+		payload, err = f.ListCriticReviews(fmt.Sprint(args["case_id"]))
+	case "get_critic_review":
+		payload, err = f.GetCriticReview(fmt.Sprint(args["id"]))
+	default:
+		return nil, fmt.Errorf("unknown tool %s", name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	body, _ := json.Marshal(payload)
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": string(body)}}}, nil
 }
 
 func doneMCPTools() []map[string]any {

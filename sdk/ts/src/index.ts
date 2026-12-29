@@ -542,4 +542,22 @@ export class AgentFactoryClient {
   evaluateCaseDone(caseId: string): Promise<Json> {
     return this.request("POST", `/api/v1/cases/${encodeURIComponent(caseId)}/done-criteria/evaluate`, {});
   }
+
+  listToolTrust(domainId = ""): Promise<unknown> {
+    const suffix = domainId ? `?domain_id=${encodeURIComponent(domainId)}` : "";
+    return this.request("GET", `/api/v1/tool-trust${suffix}`);
+  }
+
+  listCriticReviews(caseId = ""): Promise<unknown> {
+    const suffix = caseId ? `?case_id=${encodeURIComponent(caseId)}` : "";
+    return this.request("GET", `/api/v1/critic-reviews${suffix}`);
+  }
+
+  getCriticReview(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/critic-reviews/${encodeURIComponent(id)}`);
+  }
+
+  approveCriticReview(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/critic-reviews/${encodeURIComponent(id)}/approve`, {});
+  }
 }

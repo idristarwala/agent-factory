@@ -370,6 +370,9 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `public_submissions` | `id` | Local public-benchmark artifacts and recorded external status |
 | `challenge_packs` | `id` | Adversarial domain-pack intake and isolated evaluation records |
 | `done_evaluations` | `id` | Tenant-scoped done-criteria check results with expected and observed values |
+| `tool_trust_records` | `id` | Per-agent, per-domain tool tier and track record |
+| `tool_tier_changes` | `id` | Recorded promotions and demotions |
+| `critic_reviews` | `id` | Fresh-context critic objections, sources, and verification |
 
 ### Logical `records.kind` values
 
@@ -583,6 +586,25 @@ erDiagram
     TEXT id PK
     TEXT subject_id
     TEXT status
+    TEXT tenant_id
+  }
+  tool_trust_records {
+    TEXT id PK
+    TEXT domain_id
+    TEXT tool_name
+    TEXT tier
+    TEXT tenant_id
+  }
+  tool_tier_changes {
+    TEXT id PK
+    TEXT domain_id
+    TEXT tool_name
+    TEXT tenant_id
+  }
+  critic_reviews {
+    TEXT id PK
+    TEXT case_id
+    TEXT decision
     TEXT tenant_id
   }
 

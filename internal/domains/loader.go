@@ -90,6 +90,8 @@ type Domain struct {
 	PatternMonitor            model.PatternMonitorConfig `json:"pattern_monitor,omitempty" yaml:"pattern_monitor"`
 	PatternVocab              model.PatternVocab         `json:"pattern_vocab,omitempty" yaml:"pattern_vocab"`
 	DoneCriteria              *model.DoneCriteria        `json:"done_criteria,omitempty" yaml:"done_criteria"`
+	TrustLadder               model.TrustLadderConfig    `json:"trust_ladder,omitempty" yaml:"trust_ladder"`
+	Critic                    model.CriticConfig         `json:"critic,omitempty" yaml:"critic"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -200,7 +202,37 @@ func ValidateDefinition(d *Domain) error {
 	if err := validateWaveV1(d); err != nil {
 		return err
 	}
-	return validateDoneCriteria(d)
+	if err := validateDoneCriteria(d); err != nil {
+		return err
+	}
+	return validateTrustAndCritic(d)
+}
+
+func validateTrustAndCritic(d *Domain) error {
+	if d == nil {
+		return nil
+	}
+	switch strings.TrimSpace(d.TrustLadder.DefaultTier) {
+	case "", model.ToolTierAllowed, model.ToolTierNotYet, model.ToolTierNever, "not-yet":
+	default:
+		return fmt.Errorf("trust_ladder.default_tier must be allowed, not_yet, or never")
+	}
+	for name, tier := range d.TrustLadder.Tools {
+		switch strings.TrimSpace(tier) {
+		case model.ToolTierAllowed, model.ToolTierNotYet, model.ToolTierNever, "not-yet":
+		default:
+			return fmt.Errorf("trust_ladder.tools.%s must be allowed, not_yet, or never", name)
+		}
+	}
+	switch strings.TrimSpace(d.TrustLadder.SecretPolicy) {
+	case "", model.SecretPolicyBlock, model.SecretPolicyFlag:
+	default:
+		return fmt.Errorf("trust_ladder.secret_policy must be block or flag")
+	}
+	if d.Critic.CostThresholdUSD < 0 {
+		return fmt.Errorf("critic.cost_threshold_usd must be zero or positive")
+	}
+	return nil
 }
 
 func validateDoneCriteria(d *Domain) error {

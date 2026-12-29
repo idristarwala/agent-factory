@@ -1035,6 +1035,42 @@ func (c *Client) EvaluateCaseDone(caseID string) (map[string]any, error) {
 	return out, err
 }
 
+// ListToolTrust is GET /api/v1/tool-trust.
+func (c *Client) ListToolTrust(domainID string) ([]map[string]any, error) {
+	var out []map[string]any
+	path := "/api/v1/tool-trust"
+	if domainID != "" {
+		path += "?domain_id=" + url.QueryEscape(domainID)
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
+// ListCriticReviews is GET /api/v1/critic-reviews.
+func (c *Client) ListCriticReviews(caseID string) ([]map[string]any, error) {
+	var out []map[string]any
+	path := "/api/v1/critic-reviews"
+	if caseID != "" {
+		path += "?case_id=" + url.QueryEscape(caseID)
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
+// GetCriticReview is GET /api/v1/critic-reviews/{id}.
+func (c *Client) GetCriticReview(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/critic-reviews/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ApproveCriticReview is POST /api/v1/critic-reviews/{id}/approve.
+func (c *Client) ApproveCriticReview(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/critic-reviews/"+url.PathEscape(id)+"/approve", map[string]any{}, &out)
+	return out, err
+}
+
 // ChallengePlan is GET /api/v1/challenges/plan.
 func (c *Client) ChallengePlan() (map[string]any, error) {
 	var out map[string]any

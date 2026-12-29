@@ -6077,6 +6077,178 @@
           }
         }
       }
+    },
+    "/api/tool-trust": {
+      "get": {
+        "operationId": "get_api_tool_trust",
+        "summary": "GET /api/tool-trust",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/tool-tier-changes": {
+      "get": {
+        "operationId": "get_api_tool_tier_changes",
+        "summary": "GET /api/tool-tier-changes",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/tool-trust/record": {
+      "post": {
+        "operationId": "post_api_tool_trust_record",
+        "summary": "POST /api/tool-trust/record",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/{id}/tool-tiers": {
+      "get": {
+        "operationId": "get_api_domains_id_tool_tiers",
+        "summary": "GET /api/domains/{id}/tool-tiers",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/critic-reviews": {
+      "get": {
+        "operationId": "get_api_critic_reviews",
+        "summary": "GET /api/critic-reviews",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/critic-reviews/{id}": {
+      "get": {
+        "operationId": "get_api_critic_reviews_id",
+        "summary": "GET /api/critic-reviews/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/critic-reviews/{id}/approve": {
+      "post": {
+        "operationId": "post_api_critic_reviews_id_approve",
+        "summary": "POST /api/critic-reviews/{id}/approve",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/critic/review": {
+      "post": {
+        "operationId": "post_api_critic_review",
+        "summary": "POST /api/critic/review",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
