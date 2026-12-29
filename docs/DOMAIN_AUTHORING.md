@@ -240,6 +240,24 @@ answer_fields:
 
 The worker proposes each field with its own value, reason, and evidence citations. A reviewer can accept, correct, or reject fields independently through `POST /api/decide` `field_decisions` or the review UI. See `examples/price-records`.
 
+Numeric forecast fields can opt into closeness scoring. Existing domains keep exact matching until this is set:
+
+```yaml
+scoring:
+  mode: numeric
+  metric: smape
+  abs_tolerance: 1
+  rel_tolerance: 0.02
+answer_fields:
+  - name: forecast
+    type: number
+    scoring:
+      mode: numeric
+      metric: mae
+```
+
+Supported metrics are `mae`, `mape`, `rmse`, `wape`, `smape`, `mase`, and `pinball`. Categorical fields stay exact. Records with unknown availability are excluded from point-in-time backtests and mark the report unverified unless `unknown_availability: fail_closed` is set.
+
 ## Practice mode and specialist teams
 
 `execution_mode` defaults to `live`. Set `practice` or `shadow` to run real cases without sending outside changes. Operators can also toggle the mode later without rewriting the folder.

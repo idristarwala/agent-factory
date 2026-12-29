@@ -64,6 +64,8 @@ func (f *Factory) scoreCheckBacktest(domainID, draftID string, spec checks.Spec)
 	}
 	report := model.CheckBacktest{
 		ID: ids.New("cbt"), DomainID: domainID, CheckDraftID: draftID, CheckID: spec.ID, CreatedAt: f.Clock.NowISO(),
+		HistoricalCutoffEnforced: false,
+		HistoricalCutoffNote:     "check backtests score stored snapshots and decisions; they do not enforce a point-in-time as-of cutoff. Use POST /api/backtests for historical replay.",
 	}
 	for _, raw := range cases {
 		c, err := decode[model.Case](raw)

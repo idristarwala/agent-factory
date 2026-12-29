@@ -185,6 +185,9 @@ func (f *Factory) retrieveDecisionMemory(c model.Case, d model.Domain, facts []m
 		if rec.Kind != model.MemoryKindPrecedent && rec.Kind != model.MemoryKindAntiPrecedent {
 			continue
 		}
+		if !f.memoryVisibleAsOf(rec.CreatedAt, "") {
+			continue
+		}
 		memoryByCase[rec.SourceCaseID] = rec
 	}
 	decisions := map[string]model.Decision{}
@@ -247,7 +250,10 @@ func (f *Factory) retrieveDecisionMemory(c model.Case, d model.Domain, facts []m
 		if dec.Verdict != "accept" && dec.Verdict != "reject" {
 			continue
 		}
-		otherFacts := factsFromSnapshot(other.SnapshotID, snapshots, evidence)
+		if !f.memoryVisibleAsOf("", dec.DecidedAt) {
+			continue
+		}
+		otherFacts := f.filterEvidenceAsOf(factsFromSnapshot(other.SnapshotID, snapshots, evidence))
 		score := f.precedentScore(d, c, queryFields, queryText, other, otherFacts, configs)
 		if score < cutoff {
 			continue

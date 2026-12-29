@@ -129,7 +129,10 @@ func ReadingsFromModel(parsed map[string]any, words string, context map[string]a
 		if effect == nil {
 			effect = map[string]any{}
 		}
-		if _, ok := effect["answer"]; !ok && context["correction"] != nil {
+		if adjs := ParseNumericAdjustments(effect, statement+" "+words); len(adjs) > 0 {
+			effect["adjustments"] = adjustmentsToMaps(adjs)
+		}
+		if _, ok := effect["answer"]; !ok && context["correction"] != nil && !HasNumericAdjustment(effect) {
 			effect["answer"] = context["correction"]
 		}
 		oneTime, _ := m["one_time"].(bool)
@@ -170,7 +173,10 @@ func ReadingsFor(words string, context map[string]any) []Reading {
 			effect[k] = v
 		}
 	}
-	if _, ok := effect["answer"]; !ok && context["correction"] != nil {
+	if adjs := ParseNumericAdjustments(effect, text); len(adjs) > 0 {
+		effect["adjustments"] = adjustmentsToMaps(adjs)
+	}
+	if _, ok := effect["answer"]; !ok && context["correction"] != nil && !HasNumericAdjustment(effect) {
 		effect["answer"] = context["correction"]
 	}
 	narrow := Reading{Statement: text, Scope: map[string]any{"kind": "case", "case_id": context["case_id"]}, Effect: effect, OneTime: true}
@@ -238,10 +244,12 @@ func EffectsConflict(left, right map[string]any) bool {
 	}
 	if _, ok := left["fields"]; ok {
 		if _, ok := right["fields"]; ok {
-			return !canonicalEqual(left["fields"], right["fields"])
+			if !canonicalEqual(left["fields"], right["fields"]) {
+				return true
+			}
 		}
 	}
-	return false
+	return AdjustmentsConflict(left, right)
 }
 
 func FindConflicts(candidate model.Lesson, active []model.Lesson) []model.Lesson {
@@ -365,8 +373,36 @@ func DomainFingerprint(d model.Domain, cfg model.Configuration) string {
 		"answer_fields":    d.AnswerFields,
 		"checks":           d.Checks,
 		"h_max":            d.HMax,
+		"scoring":          d.Scoring,
 	}
 	return fingerprint(payload)
+}
+
+func adjustmentsToMaps(adjs []NumericAdjustment) []map[string]any {
+	out := make([]map[string]any, 0, len(adjs))
+	for _, adj := range adjs {
+		item := map[string]any{}
+		if adj.Field != "" {
+			item["field"] = adj.Field
+		}
+		if adj.Percent != nil {
+			item["percent"] = *adj.Percent
+		}
+		if adj.Multiply != nil {
+			item["multiply"] = *adj.Multiply
+		}
+		if adj.Offset != nil {
+			item["offset"] = *adj.Offset
+		}
+		if adj.Min != nil {
+			item["min"] = *adj.Min
+		}
+		if adj.Max != nil {
+			item["max"] = *adj.Max
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func fingerprint(payload map[string]any) string {

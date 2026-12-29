@@ -274,13 +274,14 @@ func (f *Factory) applyLessonList(caseID string, facts []model.Evidence, answer 
 			continue
 		}
 		if effect, ok := lesson.Effect["fields"]; ok && effect != nil {
-			current = mergeFieldEffect(current, effect)
+			current = mergeFixedFieldEffect(current, effect)
 			continue
 		}
-		if effect, ok := lesson.Effect["answer"]; ok && effect != nil {
+		if effect, ok := lesson.Effect["answer"]; ok && effect != nil && !learning.HasNumericAdjustment(lesson.Effect) {
 			current = effect
 		}
 	}
+	current, _ = applyNumericLessonAdjustments(current, ordered, applied)
 	if live && abstain {
 		return "cannot_answer", applied
 	}
@@ -395,6 +396,10 @@ func scoreAgainstTruth(d model.Domain, answer, truth any) float64 {
 			}
 			return 0
 		}
+		if learning.NumericScoringEnabled(d) {
+			score, _ := learning.MixFieldScores(d, got, want)
+			return score
+		}
 		matched := 0
 		for _, field := range d.AnswerFields {
 			if scalarEqual(got[field.Name], want[field.Name]) {
@@ -402,6 +407,9 @@ func scoreAgainstTruth(d model.Domain, answer, truth any) float64 {
 			}
 		}
 		return float64(matched) / float64(len(d.AnswerFields))
+	}
+	if learning.NumericScoringEnabled(d) {
+		return learning.ScoreAnswerConfigured(d, "", kind, answer, truth, d.CannotAnswerScore, d.PersonMustDecideScore, correctIsPerson)
 	}
 	return learning.ScoreAnswer(kind, fmt.Sprint(answer), fmt.Sprint(truth), d.CannotAnswerScore, d.PersonMustDecideScore, correctIsPerson)
 }

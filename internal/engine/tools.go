@@ -726,6 +726,12 @@ func (f *Factory) chargeTurnUsage(d model.Domain, usage model.TokenUsage) {
 func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []registeredTool, call providers.ToolCall, turn int, lessons []model.Lesson, rt *capabilityRuntime) model.ToolTrace {
 	started := time.Now()
 	trace := model.ToolTrace{Turn: turn, ToolName: call.Function.Name, ToolCallID: call.ID}
+	if blocked, reason := f.blockToolAsOf(call.Function.Name); blocked {
+		trace.IsError = true
+		trace.Result = reason
+		trace.DurationMS = time.Since(started).Milliseconds()
+		return trace
+	}
 	if rt != nil && rt.toolWithdrawn(call.Function.Name) {
 		trace.IsError = true
 		trace.Result = "tool " + call.Function.Name + " was withdrawn"

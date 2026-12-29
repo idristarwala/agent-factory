@@ -72,6 +72,12 @@ type Factory struct {
 	runtimeReady       map[string]bool
 	investMu           sync.Mutex
 	investCancel       map[string]context.CancelFunc
+	asOfMu             sync.Mutex
+	asOfCutoff         string
+	asOfUnknown        string
+	asOfBlocked        []map[string]any
+	asOfUnverified     bool
+	sourceCache        map[string]source.Lookup
 }
 
 type mcpOAuthPending struct {
@@ -191,6 +197,9 @@ type DefineInput struct {
 	CodeMode                     model.CodeModeConfig
 	FallbackChain                []model.FallbackHop
 	RolePrompts                  map[string]string
+	Scoring                      *model.ScoringConfig
+	OutcomePull                  *model.OutcomePullConfig
+	UnknownAvailability          string
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -748,18 +757,21 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		SwarmPolicy:  normalizeSwarmPolicy(in.SwarmPolicy, in.SpecialistPolicy),
 		BaselineGate: gate, TeamOverrideReason: overrideReason, TeamOverriddenBy: overriddenBy,
 		DecisionMemory: in.DecisionMemory, Memory: normalizeMemoryConfig(in.Memory, in.DecisionMemory), Triggers: append([]model.TriggerSpec{}, in.Triggers...),
-		DownstreamDomains: append([]model.PipelineLink{}, in.DownstreamDomains...),
-		PipelineLinks:     append([]model.PipelineLink{}, in.PipelineLinks...),
-		Extends:           append([]string{}, in.Extends...),
-		Provenance:        in.Provenance,
-		Capabilities:      append([]model.Capability{}, in.Capabilities...),
-		Harness:           in.Harness,
-		TaintPolicy:       in.TaintPolicy,
-		ReviewOps:         in.ReviewOps,
-		Arbiter:           normalizeArbiter(in.Arbiter),
-		CodeMode:          normalizeCodeMode(in.CodeMode),
-		FallbackChain:     append([]model.FallbackHop{}, in.FallbackChain...),
-		RolePrompts:       copyStringMap(in.RolePrompts),
+		DownstreamDomains:   append([]model.PipelineLink{}, in.DownstreamDomains...),
+		PipelineLinks:       append([]model.PipelineLink{}, in.PipelineLinks...),
+		Extends:             append([]string{}, in.Extends...),
+		Provenance:          in.Provenance,
+		Capabilities:        append([]model.Capability{}, in.Capabilities...),
+		Harness:             in.Harness,
+		TaintPolicy:         in.TaintPolicy,
+		ReviewOps:           in.ReviewOps,
+		Arbiter:             normalizeArbiter(in.Arbiter),
+		CodeMode:            normalizeCodeMode(in.CodeMode),
+		FallbackChain:       append([]model.FallbackHop{}, in.FallbackChain...),
+		RolePrompts:         copyStringMap(in.RolePrompts),
+		Scoring:             in.Scoring,
+		OutcomePull:         in.OutcomePull,
+		UnknownAvailability: in.UnknownAvailability,
 	}
 	if links, linkErr := normalizePipelineLinks(domainLinks(d)); linkErr != nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", linkErr.Error())
@@ -1284,6 +1296,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		ReviewOps: loaded.ReviewOps, Arbiter: loaded.Arbiter, CodeMode: loaded.CodeMode,
 		FallbackChain: loaded.FallbackChain, UnitCosts: loaded.UnitCosts,
 		RolePrompts: loaded.RolePrompts,
+		Scoring:     loaded.Scoring, OutcomePull: loaded.OutcomePull, UnknownAvailability: loaded.UnknownAvailability,
 	})
 	if err != nil {
 		return d, cfg, err
@@ -1362,7 +1375,7 @@ func (f *Factory) observe(caseID string, names []string, records []InlineEvidenc
 		src = source.NewMemory()
 	}
 	lookupReq := func(name string) source.Lookup {
-		return sourceLookup(src, source.Request{CaseID: c.ID, Members: c.Members, Fact: name, Input: c.Input, Metadata: c.Metadata})
+		return f.lookupSourceAsOf(src, source.Request{CaseID: c.ID, Members: c.Members, Fact: name, Input: c.Input, Metadata: c.Metadata})
 	}
 	if len(names) == 0 {
 		for _, item := range d.Sources {
@@ -1478,7 +1491,7 @@ func (f *Factory) SnapshotFacts(snapshotID string) ([]model.Evidence, error) {
 		}
 		facts = append(facts, ev)
 	}
-	return facts, nil
+	return f.filterEvidenceAsOf(facts), nil
 }
 
 func provenanceFrom(loaded *domains.Domain) *model.DomainProvenance {

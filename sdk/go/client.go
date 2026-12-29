@@ -441,6 +441,76 @@ func (c *Client) CancelInvestigation(id string) (map[string]any, error) {
 	return out, err
 }
 
+// RecordOutcome is POST /api/v1/outcomes.
+func (c *Client) RecordOutcome(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/outcomes", body, &out)
+	return out, err
+}
+
+// RecordOutcomeBatch is POST /api/v1/outcomes/batch.
+func (c *Client) RecordOutcomeBatch(outcomes []map[string]any) (any, error) {
+	var out any
+	err := c.post("/api/v1/outcomes/batch", map[string]any{"outcomes": outcomes}, &out)
+	return out, err
+}
+
+// ListOutcomes is GET /api/v1/outcomes?domain_id=.
+func (c *Client) ListOutcomes(domainID string) (any, error) {
+	var out any
+	err := c.get("/api/v1/outcomes?domain_id="+url.QueryEscape(domainID), &out)
+	return out, err
+}
+
+// ListPredictions is GET /api/v1/predictions?domain_id=.
+func (c *Client) ListPredictions(domainID string) (any, error) {
+	var out any
+	err := c.get("/api/v1/predictions?domain_id="+url.QueryEscape(domainID), &out)
+	return out, err
+}
+
+// ForecastCalibration is GET /api/v1/calibration?domain_id=.
+func (c *Client) ForecastCalibration(domainID string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/calibration?domain_id="+url.QueryEscape(domainID), &out)
+	return out, err
+}
+
+// PullOutcomes is POST /api/v1/outcomes/pull.
+func (c *Client) PullOutcomes(domainID string) (any, error) {
+	var out any
+	err := c.post("/api/v1/outcomes/pull", map[string]any{"domain_id": domainID}, &out)
+	return out, err
+}
+
+// RunBacktest is POST /api/v1/backtests.
+func (c *Client) RunBacktest(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/backtests", body, &out)
+	return out, err
+}
+
+// ListBacktests is GET /api/v1/backtests?domain_id=.
+func (c *Client) ListBacktests(domainID string) (any, error) {
+	var out any
+	err := c.get("/api/v1/backtests?domain_id="+url.QueryEscape(domainID), &out)
+	return out, err
+}
+
+// GetBacktest is GET /api/v1/backtests/{id}.
+func (c *Client) GetBacktest(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/backtests/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// RunRollingBacktest is POST /api/v1/backtests/rolling.
+func (c *Client) RunRollingBacktest(domainID, horizon string, cutoffs []string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/backtests/rolling", map[string]any{"domain_id": domainID, "horizon": horizon, "cutoffs": cutoffs}, &out)
+	return out, err
+}
+
 // MetricsText is GET /metrics.
 func (c *Client) MetricsText() (string, error) {
 	target, err := c.url("/metrics")

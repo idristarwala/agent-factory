@@ -176,16 +176,29 @@ type Person struct {
 	OIDCSubject string   `json:"oidc_subject,omitempty"`
 }
 
+// ScoringConfig selects exact or numeric forecast scoring for a domain or field.
+type ScoringConfig struct {
+	Mode          string   `json:"mode,omitempty" yaml:"mode"`
+	Metric        string   `json:"metric,omitempty" yaml:"metric"`
+	AbsTolerance  *float64 `json:"abs_tolerance,omitempty" yaml:"abs_tolerance"`
+	RelTolerance  *float64 `json:"rel_tolerance,omitempty" yaml:"rel_tolerance"`
+	Scale         *float64 `json:"scale,omitempty" yaml:"scale"`
+	Quantile      *float64 `json:"quantile,omitempty" yaml:"quantile"`
+	CensorPolicy  string   `json:"censor_policy,omitempty" yaml:"censor_policy"`
+	MissingPolicy string   `json:"missing_policy,omitempty" yaml:"missing_policy"`
+}
+
 // AnswerField declares one named output on a multi-field domain.
 type AnswerField struct {
-	Name        string   `json:"name" yaml:"name"`
-	Type        string   `json:"type" yaml:"type"`
-	Required    bool     `json:"required" yaml:"required"`
-	Description string   `json:"description,omitempty" yaml:"description"`
-	Enum        []string `json:"enum,omitempty" yaml:"enum"`
-	Min         *float64 `json:"min,omitempty" yaml:"min"`
-	Max         *float64 `json:"max,omitempty" yaml:"max"`
-	Pattern     string   `json:"pattern,omitempty" yaml:"pattern"`
+	Name        string         `json:"name" yaml:"name"`
+	Type        string         `json:"type" yaml:"type"`
+	Required    bool           `json:"required" yaml:"required"`
+	Description string         `json:"description,omitempty" yaml:"description"`
+	Enum        []string       `json:"enum,omitempty" yaml:"enum"`
+	Min         *float64       `json:"min,omitempty" yaml:"min"`
+	Max         *float64       `json:"max,omitempty" yaml:"max"`
+	Pattern     string         `json:"pattern,omitempty" yaml:"pattern"`
+	Scoring     *ScoringConfig `json:"scoring,omitempty" yaml:"scoring"`
 }
 
 // FieldProposal is one named value on a multi-field proposal.
@@ -276,6 +289,16 @@ type Domain struct {
 	FallbackChain                []FallbackHop        `json:"fallback_chain,omitempty"`
 	RolePrompts                  map[string]string    `json:"role_prompts,omitempty"`
 	ActionTargets                []ActionTarget       `json:"action_targets,omitempty"`
+	Scoring                      *ScoringConfig       `json:"scoring,omitempty"`
+	OutcomePull                  *OutcomePullConfig   `json:"outcome_pull,omitempty"`
+	UnknownAvailability          string               `json:"unknown_availability,omitempty"`
+}
+
+// OutcomePullConfig names sources the scheduler reads for realized actuals.
+type OutcomePullConfig struct {
+	Enabled         bool     `json:"enabled,omitempty" yaml:"enabled"`
+	Sources         []string `json:"sources,omitempty" yaml:"sources"`
+	IntervalSeconds int      `json:"interval_seconds,omitempty" yaml:"interval_seconds"`
 }
 
 // ActionTarget is an operator-declared outside system persisted with the domain
@@ -688,6 +711,8 @@ type Evidence struct {
 	Value       any            `json:"value"`
 	Source      string         `json:"source"`
 	ObservedAt  string         `json:"observed_at"`
+	AvailableAt string         `json:"available_at,omitempty"`
+	EventAt     string         `json:"event_at,omitempty"`
 	Status      EvidenceStatus `json:"status"`
 	Sensitivity Sensitivity    `json:"sensitivity"`
 	Provenance  string         `json:"provenance"`
@@ -774,6 +799,7 @@ type Proposal struct {
 	ColdVerifierVerdict string           `json:"cold_verifier_verdict,omitempty"`
 	ColdVerifierRounds  int              `json:"cold_verifier_rounds,omitempty"`
 	ColdVerifierClaims  []ColdClaim      `json:"cold_verifier_claims,omitempty"`
+	LessonAdjustments   []map[string]any `json:"lesson_adjustments,omitempty"`
 }
 
 // ColdClaim is one cited claim judged by the cold verifier.
@@ -1168,25 +1194,27 @@ type CheckDraft struct {
 
 // CheckBacktest scores a candidate check against historical human decisions.
 type CheckBacktest struct {
-	ID                 string              `json:"id"`
-	DomainID           string              `json:"domain_id"`
-	CheckDraftID       string              `json:"check_draft_id,omitempty"`
-	CheckID            string              `json:"check_id,omitempty"`
-	Cases              int                 `json:"cases"`
-	Accepted           int                 `json:"accepted"`
-	Rejected           int                 `json:"rejected"`
-	TruePositives      int                 `json:"true_positives"`
-	FalsePositives     int                 `json:"false_positives"`
-	TrueNegatives      int                 `json:"true_negatives"`
-	FalseNegatives     int                 `json:"false_negatives"`
-	CouldNotTell       int                 `json:"could_not_tell"`
-	Precision          float64             `json:"precision"`
-	Recall             float64             `json:"recall"`
-	FalsePositiveRate  float64             `json:"false_positive_rate"`
-	FalseNegativeRate  float64             `json:"false_negative_rate"`
-	FalsePositiveFlips []CheckBacktestFlip `json:"false_positive_flips,omitempty"`
-	FalseNegativeFlips []CheckBacktestFlip `json:"false_negative_flips,omitempty"`
-	CreatedAt          string              `json:"created_at"`
+	ID                       string              `json:"id"`
+	DomainID                 string              `json:"domain_id"`
+	CheckDraftID             string              `json:"check_draft_id,omitempty"`
+	CheckID                  string              `json:"check_id,omitempty"`
+	Cases                    int                 `json:"cases"`
+	Accepted                 int                 `json:"accepted"`
+	Rejected                 int                 `json:"rejected"`
+	TruePositives            int                 `json:"true_positives"`
+	FalsePositives           int                 `json:"false_positives"`
+	TrueNegatives            int                 `json:"true_negatives"`
+	FalseNegatives           int                 `json:"false_negatives"`
+	CouldNotTell             int                 `json:"could_not_tell"`
+	Precision                float64             `json:"precision"`
+	Recall                   float64             `json:"recall"`
+	FalsePositiveRate        float64             `json:"false_positive_rate"`
+	FalseNegativeRate        float64             `json:"false_negative_rate"`
+	FalsePositiveFlips       []CheckBacktestFlip `json:"false_positive_flips,omitempty"`
+	FalseNegativeFlips       []CheckBacktestFlip `json:"false_negative_flips,omitempty"`
+	CreatedAt                string              `json:"created_at"`
+	HistoricalCutoffEnforced bool                `json:"historical_cutoff_enforced"`
+	HistoricalCutoffNote     string              `json:"historical_cutoff_note,omitempty"`
 }
 
 // CheckBacktestFlip is one historical case whose check outcome disagrees with the human decision.
@@ -1803,4 +1831,93 @@ type StepCheckpoint struct {
 	Status    string         `json:"status"`
 	Payload   map[string]any `json:"payload,omitempty"`
 	CreatedAt string         `json:"created_at"`
+}
+
+// LivePrediction is a persisted forecast or decision awaiting a realized outcome.
+type LivePrediction struct {
+	ID                string         `json:"id"`
+	DomainID          string         `json:"domain_id"`
+	CaseID            string         `json:"case_id"`
+	ProposalID        string         `json:"proposal_id,omitempty"`
+	DecisionID        string         `json:"decision_id,omitempty"`
+	TargetField       string         `json:"target_field,omitempty"`
+	Predicted         any            `json:"predicted"`
+	LessonIDs         []string       `json:"lesson_ids,omitempty"`
+	ConfigurationID   string         `json:"configuration_id,omitempty"`
+	ExpectedObserveAt string         `json:"expected_observe_at,omitempty"`
+	CreatedAt         string         `json:"created_at"`
+	MatchedOutcomeID  string         `json:"matched_outcome_id,omitempty"`
+	Score             *float64       `json:"score,omitempty"`
+	Metrics           map[string]any `json:"metrics,omitempty"`
+}
+
+// LiveOutcome is a realized actual linked to a prior prediction.
+type LiveOutcome struct {
+	ID             string         `json:"id"`
+	DomainID       string         `json:"domain_id"`
+	CaseID         string         `json:"case_id,omitempty"`
+	PredictionID   string         `json:"prediction_id,omitempty"`
+	TargetField    string         `json:"target_field,omitempty"`
+	Actual         any            `json:"actual"`
+	Censored       bool           `json:"censored,omitempty"`
+	CensorReason   string         `json:"censor_reason,omitempty"`
+	ObservedAt     string         `json:"observed_at"`
+	AvailableAt    string         `json:"available_at,omitempty"`
+	IdempotencyKey string         `json:"idempotency_key,omitempty"`
+	Revision       int            `json:"revision"`
+	PreviousID     string         `json:"previous_id,omitempty"`
+	ActorID        string         `json:"actor_id,omitempty"`
+	Score          *float64       `json:"score,omitempty"`
+	Metrics        map[string]any `json:"metrics,omitempty"`
+	Late           bool           `json:"late,omitempty"`
+	Unmatched      bool           `json:"unmatched,omitempty"`
+	CreatedAt      string         `json:"created_at"`
+}
+
+// OutcomeRevision is an auditable correction of a previously ingested actual.
+type OutcomeRevision struct {
+	ID        string `json:"id"`
+	OutcomeID string `json:"outcome_id"`
+	Previous  any    `json:"previous"`
+	Corrected any    `json:"corrected"`
+	ActorID   string `json:"actor_id,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	CreatedAt string `json:"created_at"`
+}
+
+// LiveCalibrationReport summarizes live forecast error for a domain.
+type LiveCalibrationReport struct {
+	DomainID     string             `json:"domain_id"`
+	Matched      int                `json:"matched"`
+	Censored     int                `json:"censored"`
+	Unmatched    int                `json:"unmatched"`
+	MeanScore    float64            `json:"mean_score"`
+	Metrics      map[string]float64 `json:"metrics,omitempty"`
+	CandidateIDs []string           `json:"candidate_lesson_ids,omitempty"`
+}
+
+// PointInTimeBacktest is a historical replay with an as-of cutoff.
+type PointInTimeBacktest struct {
+	ID                       string           `json:"id"`
+	DomainID                 string           `json:"domain_id"`
+	AsOf                     string           `json:"as_of"`
+	Horizon                  string           `json:"horizon,omitempty"`
+	TrainingCutoff           string           `json:"training_cutoff,omitempty"`
+	UnknownAvailability      string           `json:"unknown_availability"`
+	HistoricalCutoffEnforced bool             `json:"historical_cutoff_enforced"`
+	Unverified               bool             `json:"unverified,omitempty"`
+	Cases                    int              `json:"cases"`
+	MeanScore                float64          `json:"mean_score"`
+	LeakageBlocked           []map[string]any `json:"leakage_blocked,omitempty"`
+	CaseScores               []map[string]any `json:"case_scores,omitempty"`
+	CreatedAt                string           `json:"created_at"`
+}
+
+// RollingOriginReport is a sequence of point-in-time forecast backtests.
+type RollingOriginReport struct {
+	ID        string                `json:"id"`
+	DomainID  string                `json:"domain_id"`
+	Horizon   string                `json:"horizon"`
+	Origins   []PointInTimeBacktest `json:"origins"`
+	CreatedAt string                `json:"created_at"`
 }

@@ -79,6 +79,9 @@ type Domain struct {
 	CodeMode                  model.CodeModeConfig       `json:"code_mode,omitempty" yaml:"code_mode"`
 	FallbackChain             []model.FallbackHop        `json:"fallback_chain,omitempty" yaml:"fallback_chain"`
 	UnitCosts                 map[string]float64         `json:"unit_costs,omitempty" yaml:"unit_costs"`
+	Scoring                   *model.ScoringConfig       `json:"scoring,omitempty" yaml:"scoring"`
+	OutcomePull               *model.OutcomePullConfig   `json:"outcome_pull,omitempty" yaml:"outcome_pull"`
+	UnknownAvailability       string                     `json:"unknown_availability,omitempty" yaml:"unknown_availability"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
