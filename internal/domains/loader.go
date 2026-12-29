@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/checks"
+	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/santhosh-tekuri/jsonschema/v5"
@@ -88,6 +89,7 @@ type Domain struct {
 	DeferredPolicy            model.DeferredPolicy       `json:"deferred_policy,omitempty" yaml:"deferred_policy"`
 	PatternMonitor            model.PatternMonitorConfig `json:"pattern_monitor,omitempty" yaml:"pattern_monitor"`
 	PatternVocab              model.PatternVocab         `json:"pattern_vocab,omitempty" yaml:"pattern_vocab"`
+	DoneCriteria              *model.DoneCriteria        `json:"done_criteria,omitempty" yaml:"done_criteria"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -195,7 +197,22 @@ func ValidateDefinition(d *Domain) error {
 	if err := validateCapabilities(d.Capabilities); err != nil {
 		return err
 	}
-	return validateWaveV1(d)
+	if err := validateWaveV1(d); err != nil {
+		return err
+	}
+	return validateDoneCriteria(d)
+}
+
+func validateDoneCriteria(d *Domain) error {
+	if d == nil || d.DoneCriteria == nil {
+		return nil
+	}
+	normalized, err := done.Normalize(*d.DoneCriteria)
+	if err != nil {
+		return err
+	}
+	d.DoneCriteria = &normalized
+	return nil
 }
 
 func validateWaveV1(d *Domain) error {

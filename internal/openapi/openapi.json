@@ -5372,6 +5372,30 @@
         }
       }
     },
+    "/api/proveit/discover": {
+      "post": {
+        "operationId": "post_api_proveit_discover",
+        "summary": "POST /api/proveit/discover",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/proveit/scorecards": {
       "get": {
         "operationId": "get_api_proveit_scorecards",
@@ -5444,30 +5468,6 @@
             }
           }
         ]
-      }
-    },
-    "/api/proveit/discover": {
-      "post": {
-        "operationId": "post_api_proveit_discover",
-        "summary": "POST /api/proveit/discover",
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Unauthenticated"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        }
       }
     },
     "/api/stats/binomial": {
@@ -5952,6 +5952,102 @@
       "post": {
         "operationId": "post_api_learning_curves_id_resume",
         "summary": "POST /api/learning-curves/{id}/resume",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/done-criteria/validate": {
+      "post": {
+        "operationId": "post_api_done_criteria_validate",
+        "summary": "POST /api/done-criteria/validate",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/done-evaluations": {
+      "get": {
+        "operationId": "get_api_done_evaluations",
+        "summary": "GET /api/done-evaluations",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/done-evaluations/{id}": {
+      "get": {
+        "operationId": "get_api_done_evaluations_id",
+        "summary": "GET /api/done-evaluations/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/cases/{id}/done-criteria/evaluate": {
+      "post": {
+        "operationId": "post_api_cases_id_done_criteria_evaluate",
+        "summary": "POST /api/cases/{id}/done-criteria/evaluate",
         "responses": {
           "200": {
             "description": "Success"

@@ -248,6 +248,13 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	}
 	run.UpdatedAt = f.Clock.NowISO()
 	run.FinishedAt = run.UpdatedAt
+	if run.Status == model.InvestigationCompleted {
+		gated, gateErr := f.finishInvestigationDone(run)
+		if gateErr != nil {
+			return run, gateErr
+		}
+		run = gated
+	}
 	if err := f.save("investigation_run", run.ID, run); err != nil {
 		return run, err
 	}

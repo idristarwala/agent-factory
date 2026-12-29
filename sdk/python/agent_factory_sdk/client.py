@@ -403,3 +403,17 @@ class AgentFactoryClient:
 
     def challenge_plan(self) -> dict[str, Any]:
         return self._request("GET", "/api/v1/challenges/plan")
+
+    def validate_done_criteria(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/done-criteria/validate", body)
+
+    def list_done_evaluations(self, subject_kind: str = "", subject_id: str = "") -> Any:
+        query = urllib.parse.urlencode({k: v for k, v in {"subject_kind": subject_kind, "subject_id": subject_id}.items() if v})
+        path = "/api/v1/done-evaluations" + (("?" + query) if query else "")
+        return self._request("GET", path)
+
+    def get_done_evaluation(self, evaluation_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/done-evaluations/" + urllib.parse.quote(evaluation_id, safe=""))
+
+    def evaluate_case_done(self, case_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/cases/" + urllib.parse.quote(case_id, safe="") + "/done-criteria/evaluate", {})

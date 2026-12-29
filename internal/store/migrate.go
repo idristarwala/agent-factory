@@ -42,6 +42,7 @@ func allMigrations() []migration {
 		{version: 15, up: (*Store).applySchemaV15, down: (*Store).MigrateDownV15},
 		{version: 16, up: (*Store).applySchemaV16, down: (*Store).MigrateDownV16},
 		{version: 17, up: (*Store).applySchemaV17, down: (*Store).MigrateDownV17},
+		{version: 18, up: (*Store).applySchemaV18, down: (*Store).MigrateDownV18},
 	}
 }
 
@@ -288,6 +289,14 @@ func (s *Store) applySchemaV17() error {
 
 func (s *Store) MigrateDownV17() error {
 	return s.execAll(schemaV17DownSQL())
+}
+
+func (s *Store) applySchemaV18() error {
+	return s.execAll(schemaV18SQL())
+}
+
+func (s *Store) MigrateDownV18() error {
+	return s.execAll(schemaV18DownSQL())
 }
 
 func (s *Store) ensureMigrationCatalog() error {
@@ -563,5 +572,29 @@ func schemaV17DownSQL() []string {
 		`DROP TABLE IF EXISTS public_submissions`,
 		`DROP INDEX IF EXISTS idx_business_value_runs_dataset`,
 		`DROP TABLE IF EXISTS business_value_runs`,
+	}
+}
+
+func schemaV18SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS done_evaluations (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			subject_kind TEXT NOT NULL,
+			subject_id TEXT NOT NULL,
+			status TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_done_evaluations_subject
+			ON done_evaluations (tenant_id, subject_kind, subject_id, created_at)`,
+	}
+}
+
+func schemaV18DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_done_evaluations_subject`,
+		`DROP TABLE IF EXISTS done_evaluations`,
 	}
 }

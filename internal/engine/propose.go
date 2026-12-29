@@ -885,7 +885,10 @@ func (f *Factory) DecidePinned(proposalID, actorID, verdict, comment, standingID
 	_ = f.syncSettledMemory(prepared.d)
 	f.attributeDecisionDrift(prepared.prop, prepared.dec)
 	if prepared.dec.Verdict == "accept" {
-		_ = f.spawnDownstream(prepared.c, prepared.d, prepared.prop, prepared.dec, "approved")
+		f.applyDoneGateAfterDecision(prepared.c.ID)
+		if gated, err := f.getCase(prepared.c.ID); err == nil && gated.Condition == model.CaseCompleted {
+			_ = f.spawnDownstream(gated, prepared.d, prepared.prop, prepared.dec, "approved")
+		}
 	}
 	return prepared.dec, nil
 }

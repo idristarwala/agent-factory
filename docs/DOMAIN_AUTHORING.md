@@ -61,6 +61,8 @@ Invalid records fail JSON Schema validation with a field-level error through `do
 
 ## Governance, deferrals, and pattern monitoring
 
+`done_criteria.checks` declares the success contract for cases and investigations in that domain. Each check has an `id` and a `kind` of `metric_threshold` (`metric`, `operator`, `value`), `passing_test` (`test` or `command` naming a registered grader), or `artifact` (`path`, optional `schema` of `json`, `csv`, or `markdown_front_matter`). Unknown kinds, missing fields, and empty contracts are refused. Tasks without a contract keep prior behavior and are marked `unchecked`.
+
 `governance_mode` is `autonomous`, `hybrid` (default), or `human_governed`. Autonomous domains do not offer `await_approval` to workers. Hybrid domains pause for a person until `deferred_policy.timeout_seconds`, then apply `deferred_policy.fallback` (`deny`, `escalate`, or `auto_arbitrate`). `pattern_monitor` can set `min_samples`, `expire_windows`, `pause_on_expire`, `lesson_ttl_seconds`, and `webhook`.
 
 ## Annotated `domain.yaml`
@@ -487,6 +489,17 @@ decision_memory:
     enabled: false
     dim: 64
   config_version_decay: 0.92
+done_criteria:
+  checks:
+    - id: holdout
+      kind: metric_threshold
+      metric: holdout_accuracy
+      operator: ">="
+      value: 0.90
+    - id: report
+      kind: artifact
+      path: report.json
+      schema: json
 memory:
   enabled: false
   governance_mode: hybrid   # autonomous | hybrid | human_governed

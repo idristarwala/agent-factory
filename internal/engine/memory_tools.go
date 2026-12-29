@@ -641,7 +641,7 @@ func (f *Factory) HandleOperatorMCP(actorID, method string, params map[string]an
 		}
 		return map[string]any{"contents": []map[string]any{got}}, nil
 	case "tools/list":
-		return map[string]any{"tools": findingMCPTools()}, nil
+		return map[string]any{"tools": append(findingMCPTools(), doneMCPTools()...)}, nil
 	case "tools/call":
 		return f.callFindingMCP(actorID, params)
 	case "ping":
@@ -683,6 +683,8 @@ func (f *Factory) callFindingMCP(actorID string, params map[string]any) (any, er
 		args = map[string]any{}
 	}
 	switch name {
+	case "get_done_evaluation", "list_done_evaluations", "evaluate_done_criteria":
+		return f.callDoneMCP(name, args)
 	case "submit_finding":
 		if strings.TrimSpace(actorID) == "" {
 			return nil, fmt.Errorf("authenticated actor is required to submit a finding")
@@ -722,6 +724,46 @@ func (f *Factory) callFindingMCP(actorID string, params map[string]any) (any, er
 	default:
 		return nil, fmt.Errorf("unknown tool %s", name)
 	}
+}
+
+func doneMCPTools() []map[string]any {
+	return []map[string]any{
+		{
+			"name":        "evaluate_done_criteria",
+			"description": "Evaluate the declared done-criteria checks for a case outside the agent loop.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"case_id": map[string]any{"type": "string"}}, "required": []any{"case_id"}},
+		},
+		{
+			"name":        "list_done_evaluations",
+			"description": "List persisted done-criteria evaluations for a case or investigation.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"subject_kind": map[string]any{"type": "string"}, "subject_id": map[string]any{"type": "string"}}},
+		},
+		{
+			"name":        "get_done_evaluation",
+			"description": "Read one done-criteria evaluation, including expected and observed check values.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}, "required": []any{"id"}},
+		},
+	}
+}
+
+func (f *Factory) callDoneMCP(name string, args map[string]any) (any, error) {
+	var payload any
+	var err error
+	switch name {
+	case "evaluate_done_criteria":
+		payload, err = f.EvaluateCaseDone(fmt.Sprint(args["case_id"]))
+	case "list_done_evaluations":
+		payload, err = f.ListDoneEvaluations(fmt.Sprint(args["subject_kind"]), fmt.Sprint(args["subject_id"]))
+	case "get_done_evaluation":
+		payload, err = f.GetDoneEvaluation(fmt.Sprint(args["id"]))
+	default:
+		return nil, fmt.Errorf("unknown tool %s", name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	body, _ := json.Marshal(payload)
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": string(body)}}}, nil
 }
 
 func anthropicMemoryToolDef() providers.ToolDef {

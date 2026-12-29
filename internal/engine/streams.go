@@ -84,7 +84,7 @@ func (f *Factory) publishEventStreams(kind string, body map[string]any) {
 		f.appendStreamJSON(StreamCaseID(caseID), payload)
 		if kind == "case_condition" {
 			cond := strings.TrimSpace(streamCondString(body["condition"]))
-			if cond == string(model.CaseCompleted) || cond == string(model.CaseFailed) || cond == string(model.CaseCancelled) {
+			if cond == string(model.CaseCompleted) || cond == string(model.CaseFailed) || cond == string(model.CaseCancelled) || cond == string(model.CaseIncomplete) {
 				f.closeCaseStream(caseID)
 			}
 		}

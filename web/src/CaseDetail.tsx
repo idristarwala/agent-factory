@@ -73,6 +73,24 @@ export function CaseDetail({ detail, onClose, onTurn, onObserve, onOpenCase, que
       </header>
       <p>Status: {String(detail.condition ?? "")}</p>
       <p>Domain: {String(detail.domain_id ?? "")}</p>
+      {detail.done_evaluation ? (
+        <section aria-label="Done-criteria checks">
+          <h3>Done criteria</h3>
+          <p>
+            {String((detail.done_evaluation as Row).status ?? "")}
+            {(detail.done_evaluation as Row).unchecked ? " (unchecked)" : ""}
+          </p>
+          <ul>
+            {(Array.isArray((detail.done_evaluation as Row).results) ? ((detail.done_evaluation as Row).results as Row[]) : []).map((result) => (
+              <li key={String(result.check_id)}>
+                {String(result.check_id)}: {result.passed ? "pass" : "fail"} — expected {String(result.expected ?? "")}, observed {String(result.observed ?? "")}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : detail.done_unchecked ? (
+        <p>Done criteria: unchecked</p>
+      ) : null}
       <p>
         Deep link: <a href={`/cases/${encodeURIComponent(caseId)}`}>{`/cases/${caseId}`}</a>
       </p>

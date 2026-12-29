@@ -298,6 +298,7 @@ type Domain struct {
 	DeferredPolicy               DeferredPolicy       `json:"deferred_policy,omitempty"`
 	PatternMonitor               PatternMonitorConfig `json:"pattern_monitor,omitempty"`
 	PatternVocab                 PatternVocab         `json:"pattern_vocab,omitempty"`
+	DoneCriteria                 *DoneCriteria        `json:"done_criteria,omitempty"`
 }
 
 // PatternVocab is the domain-declared slice, mechanism, time, and mapping contract.
@@ -715,6 +716,10 @@ type Case struct {
 	SLADueAt            string            `json:"sla_due_at,omitempty"`
 	CalibrationRequired bool              `json:"calibration_required,omitempty"`
 	CalibrationStatus   string            `json:"calibration_status,omitempty"`
+	DoneCriteria        *DoneCriteria     `json:"done_criteria,omitempty"`
+	DoneUnchecked       bool              `json:"done_unchecked,omitempty"`
+	DoneAttempts        int               `json:"done_attempts,omitempty"`
+	DoneEvaluationID    string            `json:"done_evaluation_id,omitempty"`
 }
 
 // ContextPart is one prompt, message, or tool-result segment with provenance.
@@ -1890,6 +1895,9 @@ type InvestigationRun struct {
 	CriticWakes       int              `json:"critic_wakes,omitempty"`
 	ObjectiveFlags    []string         `json:"objective_flags,omitempty"`
 	HoldoutRecords    []map[string]any `json:"holdout_records,omitempty"`
+	DoneCriteria      *DoneCriteria    `json:"done_criteria,omitempty"`
+	DoneUnchecked     bool             `json:"done_unchecked,omitempty"`
+	DoneEvaluationID  string           `json:"done_evaluation_id,omitempty"`
 	CreatedAt         string           `json:"created_at"`
 	UpdatedAt         string           `json:"updated_at"`
 	FinishedAt        string           `json:"finished_at,omitempty"`
