@@ -5,6 +5,7 @@
 ### Release
 
 - Hash only regular files when writing release `SHA256SUMS`, so the `proveit-scorecard` directory no longer fails the release job. Publish an existing tag by dispatching the release workflow from `main`. Do not move or delete the tag.
+- Write release `SHA256SUMS` with the published asset basenames so `sha256sum -c SHA256SUMS` verifies a flat GitHub Release download.
 
 ## 1.3.3 - 2026-12-29
 
