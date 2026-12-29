@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
@@ -16,11 +18,50 @@ const (
 	unknownAvailabilityFail    = "fail_closed"
 )
 
+type asOfCtxKey struct{}
+
+type asOfState struct {
+	mu          sync.Mutex
+	cutoff      string
+	unknown     string
+	blocked     []map[string]any
+	unverified  bool
+	sourceCache map[string]source.Lookup
+}
+
 type asOfSnapshot struct {
 	Cutoff     string
 	Unknown    string
 	Blocked    []map[string]any
 	Unverified bool
+}
+
+func liveContext() context.Context {
+	return context.Background()
+}
+
+// WithAsOf returns a child context that carries a point-in-time cutoff.
+// Concurrent live calls that do not inherit this context are unaffected.
+func WithAsOf(ctx context.Context, cutoff, unknownPolicy string) context.Context {
+	if ctx == nil {
+		ctx = liveContext()
+	}
+	if unknownPolicy == "" {
+		unknownPolicy = unknownAvailabilityExclude
+	}
+	return context.WithValue(ctx, asOfCtxKey{}, &asOfState{
+		cutoff:      cutoff,
+		unknown:     unknownPolicy,
+		sourceCache: map[string]source.Lookup{},
+	})
+}
+
+func asOfFromContext(ctx context.Context) *asOfState {
+	if ctx == nil {
+		return nil
+	}
+	state, _ := ctx.Value(asOfCtxKey{}).(*asOfState)
+	return state
 }
 
 func parseStamp(value string) (time.Time, bool) {
@@ -59,63 +100,44 @@ func evidenceAvailability(ev model.Evidence) (string, bool) {
 	return "", false
 }
 
-func (f *Factory) currentAsOf() asOfSnapshot {
-	f.asOfMu.Lock()
-	defer f.asOfMu.Unlock()
-	return asOfSnapshot{Cutoff: f.asOfCutoff, Unknown: f.asOfUnknown, Blocked: append([]map[string]any{}, f.asOfBlocked...), Unverified: f.asOfUnverified}
-}
-
-func (f *Factory) asOfActive() bool {
-	f.asOfMu.Lock()
-	defer f.asOfMu.Unlock()
-	return f.asOfCutoff != ""
-}
-
-func (f *Factory) beginAsOf(cutoff, unknownPolicy string) {
-	if unknownPolicy == "" {
-		unknownPolicy = unknownAvailabilityExclude
+func currentAsOf(ctx context.Context) asOfSnapshot {
+	state := asOfFromContext(ctx)
+	if state == nil {
+		return asOfSnapshot{}
 	}
-	f.asOfMu.Lock()
-	f.asOfCutoff = cutoff
-	f.asOfUnknown = unknownPolicy
-	f.asOfBlocked = nil
-	f.asOfUnverified = false
-	if f.sourceCache == nil {
-		f.sourceCache = map[string]source.Lookup{}
-	}
-	f.asOfMu.Unlock()
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return asOfSnapshot{Cutoff: state.cutoff, Unknown: state.unknown, Blocked: append([]map[string]any{}, state.blocked...), Unverified: state.unverified}
 }
 
-func (f *Factory) endAsOf() asOfSnapshot {
-	snap := f.currentAsOf()
-	f.asOfMu.Lock()
-	f.asOfCutoff = ""
-	f.asOfUnknown = ""
-	f.asOfBlocked = nil
-	f.asOfUnverified = false
-	f.asOfMu.Unlock()
-	return snap
+func asOfActive(ctx context.Context) bool {
+	state := asOfFromContext(ctx)
+	return state != nil && state.cutoff != ""
 }
 
-func (f *Factory) recordLeakage(kind, detail string, extra map[string]any) {
-	item := map[string]any{"kind": kind, "detail": detail, "as_of": f.currentAsOf().Cutoff}
+func (f *Factory) recordLeakage(ctx context.Context, kind, detail string, extra map[string]any) {
+	item := map[string]any{"kind": kind, "detail": detail, "as_of": currentAsOf(ctx).Cutoff}
 	for k, v := range extra {
 		item[k] = v
 	}
-	f.asOfMu.Lock()
-	f.asOfBlocked = append(f.asOfBlocked, item)
-	f.asOfMu.Unlock()
+	if state := asOfFromContext(ctx); state != nil {
+		state.mu.Lock()
+		state.blocked = append(state.blocked, item)
+		state.mu.Unlock()
+	}
 	f.event("backtest_leakage_blocked", item)
 }
 
-func (f *Factory) markUnverified() {
-	f.asOfMu.Lock()
-	f.asOfUnverified = true
-	f.asOfMu.Unlock()
+func markUnverified(ctx context.Context) {
+	if state := asOfFromContext(ctx); state != nil {
+		state.mu.Lock()
+		state.unverified = true
+		state.mu.Unlock()
+	}
 }
 
-func (f *Factory) filterEvidenceAsOf(facts []model.Evidence) []model.Evidence {
-	state := f.currentAsOf()
+func (f *Factory) filterEvidenceAsOf(ctx context.Context, facts []model.Evidence) []model.Evidence {
+	state := currentAsOf(ctx)
 	if state.Cutoff == "" {
 		return facts
 	}
@@ -123,19 +145,19 @@ func (f *Factory) filterEvidenceAsOf(facts []model.Evidence) []model.Evidence {
 	for _, ev := range facts {
 		avail, known := evidenceAvailability(ev)
 		if !known {
-			f.markUnverified()
-			f.recordLeakage("unknown_availability", "record has no availability timestamp", map[string]any{"evidence_id": ev.ID, "name": ev.Name})
+			markUnverified(ctx)
+			f.recordLeakage(ctx, "unknown_availability", "record has no availability timestamp", map[string]any{"evidence_id": ev.ID, "name": ev.Name})
 			if state.Unknown == unknownAvailabilityFail {
 				continue
 			}
 			continue
 		}
 		if stampAfter(avail, state.Cutoff) {
-			f.recordLeakage("future_evidence", "evidence became available after the as-of cutoff", map[string]any{"evidence_id": ev.ID, "available_at": avail})
+			f.recordLeakage(ctx, "future_evidence", "evidence became available after the as-of cutoff", map[string]any{"evidence_id": ev.ID, "available_at": avail})
 			continue
 		}
 		if ev.EventAt != "" && stampAfter(ev.EventAt, state.Cutoff) {
-			f.recordLeakage("future_event", "event time is after the as-of cutoff", map[string]any{"evidence_id": ev.ID, "event_at": ev.EventAt})
+			f.recordLeakage(ctx, "future_event", "event time is after the as-of cutoff", map[string]any{"evidence_id": ev.ID, "event_at": ev.EventAt})
 			continue
 		}
 		out = append(out, ev)
@@ -143,15 +165,15 @@ func (f *Factory) filterEvidenceAsOf(facts []model.Evidence) []model.Evidence {
 	return out
 }
 
-func (f *Factory) filterLessonsAsOf(lessons []model.Lesson) []model.Lesson {
-	state := f.currentAsOf()
+func (f *Factory) filterLessonsAsOf(ctx context.Context, lessons []model.Lesson) []model.Lesson {
+	state := currentAsOf(ctx)
 	if state.Cutoff == "" {
 		return lessons
 	}
 	out := make([]model.Lesson, 0, len(lessons))
 	for _, lesson := range lessons {
 		if lesson.CreatedAt != "" && stampAfter(lesson.CreatedAt, state.Cutoff) {
-			f.recordLeakage("future_lesson", "lesson was derived after the as-of cutoff", map[string]any{"lesson_id": lesson.ID})
+			f.recordLeakage(ctx, "future_lesson", "lesson was derived after the as-of cutoff", map[string]any{"lesson_id": lesson.ID})
 			continue
 		}
 		out = append(out, lesson)
@@ -159,57 +181,57 @@ func (f *Factory) filterLessonsAsOf(lessons []model.Lesson) []model.Lesson {
 	return out
 }
 
-func (f *Factory) memoryVisibleAsOf(createdAt, decidedAt string) bool {
-	state := f.currentAsOf()
+func (f *Factory) memoryVisibleAsOf(ctx context.Context, createdAt, decidedAt string) bool {
+	state := currentAsOf(ctx)
 	if state.Cutoff == "" {
 		return true
 	}
 	if createdAt != "" && stampAfter(createdAt, state.Cutoff) {
-		f.recordLeakage("future_memory", "memory was stored after the as-of cutoff", map[string]any{"created_at": createdAt})
+		f.recordLeakage(ctx, "future_memory", "memory was stored after the as-of cutoff", map[string]any{"created_at": createdAt})
 		return false
 	}
 	if decidedAt != "" && stampAfter(decidedAt, state.Cutoff) {
-		f.recordLeakage("future_decision", "decision memory is after the as-of cutoff", map[string]any{"decided_at": decidedAt})
+		f.recordLeakage(ctx, "future_decision", "decision memory is after the as-of cutoff", map[string]any{"decided_at": decidedAt})
 		return false
 	}
 	return true
 }
 
-func (f *Factory) guardSourceLookup(lookup source.Lookup, req source.Request) source.Lookup {
-	state := f.currentAsOf()
-	if state.Cutoff == "" {
+func (f *Factory) guardSourceLookup(ctx context.Context, lookup source.Lookup, req source.Request) source.Lookup {
+	asOf := asOfFromContext(ctx)
+	if asOf == nil || asOf.cutoff == "" {
 		return lookup
 	}
 	key := "live:" + req.CaseID + ":" + req.Fact
-	asOfKey := "asof:" + state.Cutoff + ":" + req.CaseID + ":" + req.Fact
-	f.asOfMu.Lock()
-	if f.sourceCache == nil {
-		f.sourceCache = map[string]source.Lookup{}
+	asOfKey := "asof:" + asOf.cutoff + ":" + req.CaseID + ":" + req.Fact
+	asOf.mu.Lock()
+	if asOf.sourceCache == nil {
+		asOf.sourceCache = map[string]source.Lookup{}
 	}
-	if cached, ok := f.sourceCache[asOfKey]; ok {
-		f.asOfMu.Unlock()
+	if cached, ok := asOf.sourceCache[asOfKey]; ok {
+		asOf.mu.Unlock()
 		return cached
 	}
-	f.sourceCache[key] = lookup
-	f.asOfMu.Unlock()
+	asOf.sourceCache[key] = lookup
+	asOf.mu.Unlock()
 
 	// Live connectors return current data. Without a historical availability
 	// stamp the backtest cannot prove the value existed at T, so fail closed.
-	f.markUnverified()
-	f.recordLeakage("source_unverified", "source cannot provide point-in-time history", map[string]any{"fact": req.Fact, "source": lookup.Source})
+	markUnverified(ctx)
+	f.recordLeakage(ctx, "source_unverified", "source cannot provide point-in-time history", map[string]any{"fact": req.Fact, "source": lookup.Source})
 	blocked := source.Lookup{Name: req.Fact, Status: model.EvidenceUnknown, Source: lookup.Source, Provenance: "as-of cutoff", Sensitivity: lookup.Sensitivity}
-	f.asOfMu.Lock()
-	f.sourceCache[asOfKey] = blocked
-	f.asOfMu.Unlock()
+	asOf.mu.Lock()
+	asOf.sourceCache[asOfKey] = blocked
+	asOf.mu.Unlock()
 	return blocked
 }
 
-func (f *Factory) blockToolAsOf(tool string) (bool, string) {
-	if !f.asOfActive() {
+func (f *Factory) blockToolAsOf(ctx context.Context, tool string) (bool, string) {
+	if !asOfActive(ctx) {
 		return false, ""
 	}
 	reason := "tool " + tool + " cannot read live data during a point-in-time backtest"
-	f.recordLeakage("future_tool", reason, map[string]any{"tool": tool})
+	f.recordLeakage(ctx, "future_tool", reason, map[string]any{"tool": tool})
 	return true, reason
 }
 

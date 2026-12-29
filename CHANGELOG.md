@@ -4,12 +4,14 @@
 
 ### Security
 
+- Rejected huge Starlark sequence/string repeats and `range` bounds before CodeMode execution, charged analytics rows as `n * 64` bytes, unwrapped `EvalPure` `return` values without leaking `__codemode`, and required pipeline `allowed_routes` for a dynamic `route`. See #537.
 - Bound interactive MCP OAuth callbacks to a short-lived `SameSite=Lax` state cookie, validated discovered OAuth endpoints with HTTPS and egress checks, expired pending OAuth state, gated MCP resource refresh on `ResourcesChanged()`, and refused unadvertised `read_mcp_resource` URIs. See #538.
 - Scoped private Git tokens to `AGENT_FACTORY_GIT_AUTH_HOSTS` (default `github.com`) and required `GIT_AUTH_TOKEN_ENV` names to start with `AGENT_FACTORY_GIT_`. See #538.
 - Refused unreviewed add-ons declared in `domain.yaml` and refreshed configuration checks after those pins. See #538.
 - Scorecard and public-benchmark HTTP writes now require owner or policy authority, confine `out_dir` to `AGENT_FACTORY_ALLOWED_ROOT`, reject unsafe scorecard version segments, and refuse generality fixtures outside the repository root. See #531.
 - Token scopes now fail closed, sensitive reads require an explicit scope, privileged mutations require owner or policy authority, holdout splits stay append-only, and rate limits use the rightmost untrusted forwarded IP and the authenticated actor. See #532.
 - Tenant isolation now follows request context through `Store.For` / `Factory.WithTenant`, namespaces record and stream IDs per tenant, and scopes idempotency, sessions, retention, and queue metrics. See #533.
+- Keyless Sigstore verification now rejects digest substitution, requires a Rekor checkpoint signed by `AGENT_FACTORY_REKOR_PUBKEYS`, verifies Fulcio intermediates at the authenticated `integratedTime`, and enforces `AGENT_FACTORY_TRUSTED_OIDC_ISSUER` / `AGENT_FACTORY_TRUSTED_SIGNER_SAN`. See #530.
 
 ### Engine
 
@@ -34,6 +36,13 @@
 ### Benchmarks
 
 - Parsed inline YAML flow lists without PyYAML, resolved `agent-factory.exe` on Windows, normalized CRLF when verifying scorecard hashes, and added `.gitattributes` `eol=lf` for text scorecard files. See #541.
+
+### Fixed
+
+- Split the required `go` CI check across a package job and eight `internal/engine` shards so the race suite finishes under the default 10-minute test timeout. Every package and engine test still runs. See #534.
+- Multi-field Propose keeps each field's `reason` and `cited_evidence` unless a verifier or active lesson changes that field's value. A lesson or verifier update rewrites only the changed field and leaves sibling reasons and citations intact. See #534.
+- Carried the point-in-time as-of cutoff on the backtest call context instead of shared Factory fields, so concurrent live Observe, Propose, and RunTurn keep current sources, MCP tools, and active lessons. Two concurrent backtests with different cutoffs keep separate leakage reports. See #535.
+- Corrected discovery, SQL slice-search, CodeMode `sign_test`, and live-outcome lesson significance math. Continuous slices use Welch or Mann-Whitney, binary rates test against the rest rate, `sign_test` is two-sided, and outcome lessons apply ratio bias only to the prediction target field. See #536.
 
 ### Integrity
 

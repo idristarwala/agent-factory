@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
@@ -351,8 +352,7 @@ func seedCurveHoldout(copy *curveCopy) error {
 func (f *Factory) stepCurveCopy(copy *curveCopy, point curvePoint, series []curvePoint, idx int, learn bool, scenario string, events *[]map[string]any) error {
 	copy.clock.T = point.At
 	asOf := clock.Format(point.At)
-	copy.factory.beginAsOf(asOf, unknownAvailabilityExclude)
-	defer copy.factory.endAsOf()
+	ctx := WithAsOf(liveContext(), asOf, unknownAvailabilityExclude)
 	if idx+1 < len(series) && !series[idx+1].At.After(point.At) {
 		return fmt.Errorf("series is not chronological")
 	}
@@ -388,7 +388,7 @@ func (f *Factory) stepCurveCopy(copy *curveCopy, point curvePoint, series []curv
 		}); err != nil {
 			return err
 		}
-		decisions := copy.factory.applyLearningCurveApproval(copy.domain.ID, "owner-1")
+		decisions := copy.factory.applyLearningCurveApproval(ctx, copy.domain.ID, "owner-1")
 		*events = append(*events, decisions...)
 		if idx == 0 || point.Month != series[idx-1].Month || idx == len(series)-1 {
 			if _, err := copy.factory.MonitorConfirmedPatterns(); err != nil {
@@ -400,7 +400,7 @@ func (f *Factory) stepCurveCopy(copy *curveCopy, point curvePoint, series []curv
 	return nil
 }
 
-func (f *Factory) applyLearningCurveApproval(domainID, actorID string) []map[string]any {
+func (f *Factory) applyLearningCurveApproval(ctx context.Context, domainID, actorID string) []map[string]any {
 	rows, _ := f.Store.Find("lesson", "domain_id", domainID)
 	var decisions []map[string]any
 	for _, raw := range rows {
@@ -428,14 +428,14 @@ func (f *Factory) applyLearningCurveApproval(domainID, actorID string) []map[str
 			prepared.Effect = map[string]any{}
 		}
 		if !curveAssessmentReusable(f, prepared) {
-			if _, err := f.AssessLesson(lesson.ID, nil, nil, nil, nil); err != nil {
+			if _, err := f.assessLessonWithOptions(ctx, lesson.ID, nil, nil, nil, nil, AssessOptions{HeldOut: true}); err != nil {
 				decision["result"] = "assess_refused"
 				decision["reason"] = err.Error()
 				decisions = append(decisions, decision)
 				continue
 			}
 		}
-		preview, err := f.PreviewActivation(lesson.ID, nil, nil, nil, nil, nil, nil)
+		preview, err := f.previewActivation(ctx, lesson.ID, nil, nil, nil, nil, nil, nil)
 		if err != nil {
 			decision["result"] = "preview_refused"
 			decision["reason"] = err.Error()

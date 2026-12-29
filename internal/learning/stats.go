@@ -28,8 +28,9 @@ func ClampPValue(p float64) float64 {
 }
 
 // BinomialTail is the one-sided sign-test p-value P(X >= k) for X ~ Binomial(n, 1/2).
-// Lesson assessment, discovery comparison, and CodeMode stats.binomial / stats.sign_test
-// must call this function so a significance-test fix lands in one place.
+// Lesson assessment and CodeMode stats.binomial keep this one-sided tail.
+// CodeMode stats.sign_test uses TwoSidedBinomial. Discovery comparison and
+// SQL slice search use RateDifferencePValue / ContinuousTwoSamplePValue.
 // Unchanged pairs are excluded by the caller. The computation is exact in log
 // space, so n in the tens of thousands stays finite and inside [0, 1].
 func BinomialTail(k, n int) float64 {

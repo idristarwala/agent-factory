@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -55,7 +56,7 @@ func factDocs(facts []model.Evidence) []any {
 	return out
 }
 
-func (f *Factory) candidateLessons(cfg model.Configuration, caseID string) []model.Lesson {
+func (f *Factory) candidateLessons(ctx context.Context, cfg model.Configuration, caseID string) []model.Lesson {
 	var candidates []model.Lesson
 	seen := map[string]bool{}
 	for _, id := range cfg.ActiveLessonIDs {
@@ -77,12 +78,12 @@ func (f *Factory) candidateLessons(cfg model.Configuration, caseID string) []mod
 			seen[lesson.ID] = true
 		}
 	}
-	return f.filterLessonsAsOf(candidates)
+	return f.filterLessonsAsOf(ctx, candidates)
 }
 
-func (f *Factory) applicableLessons(cfg model.Configuration, caseID string, facts []model.Evidence) []model.Lesson {
+func (f *Factory) applicableLessons(ctx context.Context, cfg model.Configuration, caseID string, facts []model.Evidence) []model.Lesson {
 	var out []model.Lesson
-	for _, lesson := range f.candidateLessons(cfg, caseID) {
+	for _, lesson := range f.candidateLessons(ctx, cfg, caseID) {
 		if f.lessonApplies(lesson, caseID, facts) {
 			out = append(out, lesson)
 		}
@@ -90,9 +91,9 @@ func (f *Factory) applicableLessons(cfg model.Configuration, caseID string, fact
 	return out
 }
 
-func (f *Factory) activeLessonStatements(cfg model.Configuration, caseID string, facts []model.Evidence) []string {
+func (f *Factory) activeLessonStatements(ctx context.Context, cfg model.Configuration, caseID string, facts []model.Evidence) []string {
 	var lessons []string
-	for _, lesson := range f.applicableLessons(cfg, caseID, facts) {
+	for _, lesson := range f.applicableLessons(ctx, cfg, caseID, facts) {
 		lessons = append(lessons, lesson.Statement)
 	}
 	return lessons
@@ -121,13 +122,13 @@ func (f *Factory) liveWorker() bool {
 	return f.ProviderFor("worker").Name() != "offline"
 }
 
-func (f *Factory) applyLessons(caseID string, cfg model.Configuration, facts []model.Evidence, answer any) (any, []string) {
+func (f *Factory) applyLessons(ctx context.Context, caseID string, cfg model.Configuration, facts []model.Evidence, answer any) (any, []string) {
 	current := answer
 	var applied []string
 	live := f.liveWorker()
 	abstain := fmt.Sprint(answer) == "cannot_answer" && incompleteEvidence(facts)
 	applicable := []model.Lesson{}
-	for _, lesson := range f.candidateLessons(cfg, caseID) {
+	for _, lesson := range f.candidateLessons(ctx, cfg, caseID) {
 		if f.lessonApplies(lesson, caseID, facts) {
 			applicable = append(applicable, lesson)
 		}

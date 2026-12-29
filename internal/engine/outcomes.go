@@ -221,6 +221,21 @@ func (f *Factory) ForecastCalibration(domainID string) (model.LiveCalibrationRep
 	return report, nil
 }
 
+func (f *Factory) predictionForOutcome(out model.LiveOutcome) (model.LivePrediction, bool) {
+	if out.PredictionID == "" {
+		return model.LivePrediction{}, false
+	}
+	raw, _ := f.Store.Get("live_prediction", out.PredictionID)
+	if raw == nil {
+		return model.LivePrediction{}, false
+	}
+	pred, err := decode[model.LivePrediction](raw)
+	if err != nil {
+		return model.LivePrediction{}, false
+	}
+	return pred, true
+}
+
 func (f *Factory) predictionValue(out model.LiveOutcome) any {
 	if out.PredictionID == "" {
 		return nil
@@ -320,25 +335,38 @@ func (f *Factory) maybeCaptureOutcomeLesson(domainID string) (model.Lesson, erro
 	if err != nil {
 		return model.Lesson{}, err
 	}
-	var bias float64
+	var sumActual, sumForecast float64
 	n := 0
+	targetField := ""
 	for _, item := range outcomes {
 		if item.Censored || item.Unmatched || item.Score == nil {
+			continue
+		}
+		if targetField == "" {
+			targetField = item.TargetField
+			if targetField == "" {
+				if pred, ok := f.predictionForOutcome(item); ok {
+					targetField = pred.TargetField
+				}
+			}
+		}
+		if targetField != "" && item.TargetField != "" && item.TargetField != targetField {
 			continue
 		}
 		pred := f.predictionValue(item)
 		fcast, fok := learning.ParseScoreNumber(pred)
 		actual, aok := learning.ParseScoreNumber(item.Actual)
-		if !fok || !aok || fcast == 0 {
+		if !fok || !aok {
 			continue
 		}
-		bias += (actual - fcast) / absFloat(fcast)
+		sumActual += actual
+		sumForecast += fcast
 		n++
 	}
-	if n < 3 {
+	if n < 3 || sumForecast == 0 {
 		return model.Lesson{}, nil
 	}
-	meanBias := bias / float64(n)
+	meanBias := (sumActual - sumForecast) / sumForecast
 	if absFloat(meanBias) < 0.05 {
 		return model.Lesson{}, nil
 	}
@@ -356,11 +384,18 @@ func (f *Factory) maybeCaptureOutcomeLesson(domainID string) (model.Lesson, erro
 		return model.Lesson{}, err
 	}
 	lesson.Provenance = "live_outcome"
-	lesson.Effect = map[string]any{"adjustments": []any{map[string]any{"percent": pct}}}
+	adj := map[string]any{"percent": pct}
+	if targetField != "" {
+		adj["field"] = targetField
+	}
+	lesson.Effect = map[string]any{"adjustments": []any{adj}}
+	if d, err := f.getDomain(domainID); err == nil && d.CurrentConfigurationID != "" {
+		lesson.ConfigurationID = d.CurrentConfigurationID
+	}
 	if err := f.save("lesson", lesson.ID, lesson); err != nil {
 		return model.Lesson{}, err
 	}
-	f.event("outcome_candidate_lesson", map[string]any{"lesson_id": lesson.ID, "domain_id": domainID, "bias": meanBias, "samples": n})
+	f.event("outcome_candidate_lesson", map[string]any{"lesson_id": lesson.ID, "domain_id": domainID, "bias": meanBias, "samples": n, "target_field": targetField})
 	return lesson, nil
 }
 
@@ -395,7 +430,7 @@ func (f *Factory) PullOutcomes(domainID, actorID string) ([]model.LiveOutcome, e
 			continue
 		}
 		for _, name := range d.OutcomePull.Sources {
-			lookup := f.lookupSourceAsOf(src, source.Request{CaseID: c.ID, Members: c.Members, Fact: name, Input: c.Input, Metadata: c.Metadata})
+			lookup := f.lookupSourceAsOf(liveContext(), src, source.Request{CaseID: c.ID, Members: c.Members, Fact: name, Input: c.Input, Metadata: c.Metadata})
 			if lookup.Status != model.EvidencePresent {
 				continue
 			}

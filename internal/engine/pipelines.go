@@ -62,6 +62,17 @@ func normalizePipelineLinks(links []model.PipelineLink) ([]model.PipelineLink, e
 		if link.TransformMaxSteps < 0 || link.TransformTimeoutMS < 0 || link.TransformMemoryMB < 0 {
 			return nil, fmt.Errorf("pipeline link %s: transform limits must be zero or positive", link.ID)
 		}
+		routes := make([]string, 0, len(link.AllowedRoutes))
+		seenRoute := map[string]bool{}
+		for _, route := range link.AllowedRoutes {
+			route = strings.TrimSpace(route)
+			if route == "" || seenRoute[route] {
+				continue
+			}
+			seenRoute[route] = true
+			routes = append(routes, route)
+		}
+		link.AllowedRoutes = routes
 		if link.Transform != "" {
 			if err := validatePipelineTransform(link); err != nil {
 				return nil, fmt.Errorf("pipeline link %s: %w", link.ID, err)
@@ -250,7 +261,7 @@ func applyPipelineTransform(c model.Case, dec model.Decision, link model.Pipelin
 	skip := false
 	route := ""
 	var result map[string]any
-	value, _ := got.Value.(map[string]any)
+	value := pipelineTransformMap(got.Value)
 	if value == nil {
 		return nil, false, "", fmt.Errorf("pipeline transform must return an object")
 	}
@@ -263,12 +274,20 @@ func applyPipelineTransform(c model.Case, dec model.Decision, link model.Pipelin
 	if raw, ok := value["domain_id"].(string); ok && route == "" {
 		route = strings.TrimSpace(raw)
 	}
-	if nested, ok := value["result"].(map[string]any); ok {
+	if nested := pipelineTransformMap(value["__result__"]); nested != nil {
+		result = nested
+		if flag, ok := nested["skip"].(bool); ok && flag {
+			skip = true
+		}
+		if raw, ok := nested["route"].(string); ok && route == "" {
+			route = strings.TrimSpace(raw)
+		}
+	} else if nested, ok := value["result"].(map[string]any); ok {
 		result = nested
 	} else {
 		result = map[string]any{}
 		for key, item := range value {
-			if key == "skip" || key == "route" || key == "domain_id" || key == "input" || key == "answer" || key == "mapped" || key == "listings" || key == "case" {
+			if key == "skip" || key == "route" || key == "domain_id" || key == "input" || key == "answer" || key == "mapped" || key == "listings" || key == "case" || key == "__result__" || key == "__codemode" {
 				continue
 			}
 			result[key] = item
@@ -277,10 +296,31 @@ func applyPipelineTransform(c model.Case, dec model.Decision, link model.Pipelin
 	if skip {
 		return nil, true, "", nil
 	}
+	if route != "" && !pipelineRouteAllowed(link, route) {
+		return nil, false, "", fmt.Errorf("pipeline route %s is not in allowed_routes", route)
+	}
 	if result == nil {
 		result = map[string]any{}
 	}
 	return result, false, route, nil
+}
+
+func pipelineTransformMap(v any) map[string]any {
+	value, _ := v.(map[string]any)
+	return value
+}
+
+func pipelineRouteAllowed(link model.PipelineLink, route string) bool {
+	route = strings.TrimSpace(route)
+	if route == "" {
+		return true
+	}
+	for _, allowed := range link.AllowedRoutes {
+		if strings.TrimSpace(allowed) == route {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *Factory) lineageHasDomain(c model.Case, domainID string) bool {

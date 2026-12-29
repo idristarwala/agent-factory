@@ -15,7 +15,7 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 | Learning rules | `internal/learning` | Lesson transition table, conflict settlement, paired assessment |
 | Storage | `internal/store` | SQLite WAL by default; PostgreSQL when `DATABASE_URL` is a Postgres DSN |
 | Providers | `internal/providers` | Offline, OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible; per-role routing, strict `json_schema`, streaming, fallback chains, USD catalog |
-| CodeMode | `internal/codemode` | In-process Starlark evaluator for batched read-only tools and `pipeline_links` transforms |
+| CodeMode | `internal/codemode` | In-process Starlark evaluator for batched read-only tools and `pipeline_links` transforms; rejects huge repeats/`range` bounds before execution and charges analytics rows as `n * 64` bytes |
 | Domains | `internal/domains` | Load `domain.yaml` / JSON, `schema.json`, `policies.yaml`, `SKILL.md` |
 | MCP | `internal/mcp` | JSON-RPC client over stdio or Streamable HTTP, including OAuth 2.1 PKCE and dynamic resources |
 | Sources and targets | `internal/source`, `internal/target`, `pkg/source`, `pkg/target` | Evidence lookup and outside-action send/lookup |
@@ -213,7 +213,7 @@ sequenceDiagram
 
 Authority properties P1–P13 are the refusal rules exercised by `docs/PROPERTIES.md`. Decide refuses when checks have not run, the proposal is flagged, the snapshot is stale, or the actor lacks `decide`. Execute refuses a reused, void, or expired authorization, and voids the action when relied-on facts changed. Execute also refuses when the named action target is missing, and that refusal leaves the approval unused. Budget reservation is atomic: committed plus reserved never exceeds the domain spending limit.
 
-Propose pins exactly one configuration. If the caller omits `configuration_id`, the domain's current configuration is used. The worker role answers. Offline domains may answer from `offline_rules` when the worker provider is offline. Active lessons and on-trial lessons scoped to the case can change the answer. Live providers keep `cannot_answer` when critical evidence is incomplete.
+Propose pins exactly one configuration. If the caller omits `configuration_id`, the domain's current configuration is used. The worker role answers. Offline domains may answer from `offline_rules` when the worker provider is offline. Active lessons and on-trial lessons scoped to the case can change the answer. Multi-field proposals keep each field's reason and cited evidence unless a verifier or lesson changes that field's value. Live providers keep `cannot_answer` when critical evidence is incomplete.
 
 ## Diagram 3a — Learning-curve replay
 
@@ -876,7 +876,7 @@ flowchart TB
   Scorecard --> Release["Release publication"]
 ```
 
-Baselines never read `labels/` or post-cutoff rows. Slice-search p-values call `learning.BinomialTail`. Pull-request CI runs the offline smoke, regenerates the scorecard from recorded fixtures, and verifies it with `--commit` from a full clone. Sealed rows stay outside the public repository. The release workflow attaches the scorecard and CSVs and fails if publication checks fail.
+Baselines never read `labels/` or post-cutoff rows. Slice-search p-values test each slice against the rest rate with Fisher exact or a two-proportion test. Pull-request CI runs the offline smoke, regenerates the scorecard from recorded fixtures, and verifies it with `--commit` from a full clone. Sealed rows stay outside the public repository. The release workflow attaches the scorecard and CSVs and fails if publication checks fail.
 
 ## Operator UI
 

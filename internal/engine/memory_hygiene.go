@@ -268,7 +268,7 @@ func (f *Factory) replayMemoryCandidate(d model.Domain, rec model.MemoryRecord) 
 		if !ok {
 			continue
 		}
-		baseAnswer, baseErr := f.replayAnswer(c, d, cfg, nil)
+		baseAnswer, baseErr := f.replayAnswer(liveContext(), c, d, cfg, nil)
 		if baseErr != nil {
 			return 0, false, baseErr
 		}
@@ -306,13 +306,13 @@ func (f *Factory) replayAnswerWithMemory(c model.Case, d model.Domain, cfg model
 	if err != nil {
 		return nil, err
 	}
-	applicable := f.applicableLessons(cfg, c.ID, facts)
+	applicable := f.applicableLessons(liveContext(), cfg, c.ID, facts)
 	lessons := make([]string, 0, len(applicable))
 	for _, item := range applicable {
 		lessons = append(lessons, item.Statement)
 	}
 	images := f.caseImages(c)
-	_, memorySnippets := f.retrieveDecisionMemory(c, d, facts)
+	_, memorySnippets := f.retrieveDecisionMemory(liveContext(), c, d, facts)
 	memorySnippets = append(memorySnippets, "candidate memory "+rec.Path+": "+rec.Body)
 	snapshotDoc := map[string]any{
 		"facts": factDocs(facts), "input": c.Input, "images": images,

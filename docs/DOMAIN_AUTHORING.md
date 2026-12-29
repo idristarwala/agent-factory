@@ -246,7 +246,7 @@ answer_fields:
     enum: [shoes, apparel]
 ```
 
-The worker proposes each field with its own value, reason, and evidence citations. A reviewer can accept, correct, or reject fields independently through `POST /api/decide` `field_decisions` or the review UI. See `examples/price-records`.
+The worker proposes each field with its own value, reason, and evidence citations. Propose stores those per-field reasons and citations unless a verifier or active lesson changes that field's value. A reviewer can accept, correct, or reject fields independently through `POST /api/decide` `field_decisions` or the review UI. See `examples/price-records`.
 
 Numeric forecast fields can opt into closeness scoring. Existing domains keep exact matching until this is set:
 
@@ -264,7 +264,7 @@ answer_fields:
       metric: mae
 ```
 
-Supported metrics are `mae`, `mape`, `rmse`, `wape`, `smape`, `mase`, and `pinball`. Categorical fields stay exact. Records with unknown availability are excluded from point-in-time backtests and mark the report unverified unless `unknown_availability: fail_closed` is set.
+Supported metrics are `mae`, `mape`, `rmse`, `wape`, `smape`, `mase`, and `pinball`. Categorical fields stay exact. Records with unknown availability are excluded from point-in-time backtests and mark the report unverified unless `unknown_availability: fail_closed` is set. The as-of cutoff is request/context scoped and does not affect concurrent live Observe, Propose, or RunTurn.
 
 ## Practice mode and specialist teams
 
@@ -567,7 +567,7 @@ pipeline_links:
       result = {"sku": input["sku"], "count": len(listings)}
 ```
 
-`downstream_domains` is accepted as the same list. Approving or delivering a case creates at most one downstream case per link. An optional `transform` is a Starlark script with `input`, `answer`, `mapped`, `listings`, and `case`. Set `result` to the downstream input, `skip` to omit the hop, or `route` to another loaded domain. The script is gas-, memory-, and time-capped and has no I/O. Cycles and hop-depth overruns are refused. Query `GET /api/cases/{id}/lineage`.
+`downstream_domains` is accepted as the same list. Approving or delivering a case creates at most one downstream case per link. An optional `transform` is a Starlark script with `input`, `answer`, `mapped`, `listings`, and `case`. Set `result` to the downstream input, `return` a dict, `skip` to omit the hop, or `route` to another loaded domain. A dynamic `route` is accepted only when that domain id is listed in `allowed_routes`. An empty or missing `allowed_routes` refuses every dynamic route. A static `domain_id` with no dynamic route stays allowed. The script is gas-, memory-, and time-capped and has no I/O. Huge sequence repeats and `range` bounds are rejected before execution. Cycles and hop-depth overruns are refused. Query `GET /api/cases/{id}/lineage`.
 
 ## Harm policy and discovery validation
 

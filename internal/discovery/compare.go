@@ -385,22 +385,30 @@ func scoreGroup(key string, dims map[string]any, members, all []Record, opt Opti
 	} else {
 		return cand, false
 	}
+	if opt.Outcome != "" && cand.Rate == nil {
+		rate, restRate, supportIDs, contraIDs, miss, bad := outcomeRates(members, rest, opt.Outcome)
+		cand.Rate = &rate
+		cand.RestRate = &restRate
+		cand.Missing += miss
+		cand.TypeMismatch += bad
+		cand.SupportingIDs = supportIDs
+		cand.ContradictingIDs = contraIDs
+		cand.EffectSize = rate - restRate
+	}
 	if len(cand.SupportingIDs) > DefaultExampleRecords {
 		cand.SupportingIDs = cand.SupportingIDs[:DefaultExampleRecords]
 	}
 	if len(cand.ContradictingIDs) > DefaultExampleRecords {
 		cand.ContradictingIDs = cand.ContradictingIDs[:DefaultExampleRecords]
 	}
-	changed := cand.Support
-	if cand.Rate != nil {
-		positives := int(math.Round(*cand.Rate * float64(cand.Support)))
-		cand.PValue = learning.BinomialTail(positives, cand.Support)
-	} else if cand.RestMean != nil && cand.MeasureMean != nil && changed > 0 {
-		better := 0
-		if *cand.MeasureMean < *cand.RestMean {
-			better = cand.Support
-		}
-		cand.PValue = learning.BinomialTail(better, cand.Support)
+	if cand.Rate != nil && opt.Outcome != "" {
+		sliceHits, sliceN := countOutcomeHits(members, opt.Outcome)
+		restHits, restN := countOutcomeHits(rest, opt.Outcome)
+		cand.PValue = learning.RateDifferencePValue(sliceHits, sliceN, restHits, restN)
+	} else if measure != "" {
+		inVals, _, _ := collectNumeric(members, measure)
+		restVals, _, _ := collectNumeric(rest, measure)
+		cand.PValue = learning.ContinuousTwoSamplePValue(inVals, restVals)
 	}
 	cand.Mechanism = mechanismText(cand, measure, opt)
 	if opt.TimeField != "" {
@@ -415,6 +423,24 @@ func scoreGroup(key string, dims map[string]any, members, all []Record, opt Opti
 		return cand, false
 	}
 	return cand, true
+}
+
+func countOutcomeHits(records []Record, field string) (hits, n int) {
+	for _, rec := range records {
+		raw, ok := rec.Fields[field]
+		if !ok || raw == nil {
+			continue
+		}
+		hit, ok := truthy(raw)
+		if !ok {
+			continue
+		}
+		n++
+		if hit {
+			hits++
+		}
+	}
+	return hits, n
 }
 
 func outcomeRates(members, rest []Record, field string) (rate, restRate float64, supporting, contradicting []string, missing, mismatch int) {

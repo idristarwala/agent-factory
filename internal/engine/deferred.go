@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -210,7 +211,7 @@ func (f *Factory) resumeDeferredTurn(req model.DeferredToolRequest, result model
 		return TurnResult{}, err
 	}
 	_ = f.saveCheckpoint(c.ID, req.RunID, req.Turn, 0, "deferred_result", map[string]any{"deferred_id": req.ID, "result": output})
-	loop, err := f.runToolLoopResume(c.ID, d, req.RunID, req.Turn, messages)
+	loop, err := f.runToolLoopResume(liveContext(), c.ID, d, req.RunID, req.Turn, messages)
 	if err != nil {
 		if pause, ok := IsDeferredPause(err); ok {
 			c, _ = f.getCase(req.CaseID)
@@ -284,7 +285,7 @@ func traceFromCheckpoint(payload map[string]any, turn int, call providers.ToolCa
 	return trace
 }
 
-func (f *Factory) runToolLoopResume(caseID string, d model.Domain, runID string, turn int, messages []model.ChatMessage) (loopOutcome, error) {
+func (f *Factory) runToolLoopResume(ctx context.Context, caseID string, d model.Domain, runID string, turn int, messages []model.ChatMessage) (loopOutcome, error) {
 	c, err := f.getCase(caseID)
 	if err != nil {
 		return loopOutcome{}, err
@@ -301,11 +302,11 @@ func (f *Factory) runToolLoopResume(caseID string, d model.Domain, runID string,
 	}
 	facts := []model.Evidence{}
 	if c.SnapshotID != "" {
-		facts, _ = f.SnapshotFacts(c.SnapshotID)
+		facts, _ = f.snapshotFacts(ctx, c.SnapshotID)
 	}
-	applicable := f.applicableLessons(cfg, c.ID, facts)
-	lessons := f.activeLessonStatements(cfg, c.ID, facts)
-	_, memorySnippets := f.retrieveDecisionMemory(c, d, facts)
+	applicable := f.applicableLessons(ctx, cfg, c.ID, facts)
+	lessons := f.activeLessonStatements(ctx, cfg, c.ID, facts)
+	_, memorySnippets := f.retrieveDecisionMemory(ctx, c, d, facts)
 	retryReasons := retryReasonsFrom(c)
 	snapshotDoc := map[string]any{
 		"facts": factDocs(facts), "images": f.caseImages(c), "input": c.Input,
@@ -368,7 +369,7 @@ func (f *Factory) runToolLoopResume(caseID string, d model.Domain, runID string,
 			if cp := f.loadCheckpoint(c.ID, runID, turn, 1000+steps, "tool"); cp != nil {
 				trace = traceFromCheckpoint(cp.Payload, turn, call)
 			} else {
-				trace = f.executeToolCall(c, d, tools, call, turn, applicable, rt)
+				trace = f.executeToolCall(ctx, c, d, tools, call, turn, applicable, rt)
 			}
 			if payload, ok := parseDeferredResult(trace.Result); ok {
 				_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))

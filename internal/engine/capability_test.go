@@ -80,7 +80,7 @@ func TestToolWithdrawalRefusesStaleCalls(t *testing.T) {
 		t.Fatalf("withdrawn tool still visible: %v", names)
 	}
 	f := openEngineFactory(t)
-	trace := f.executeToolCall(model.Case{ID: "c1"}, d, rt.inlineTools(), providers.ToolCall{
+	trace := f.executeToolCall(liveContext(), model.Case{ID: "c1"}, d, rt.inlineTools(), providers.ToolCall{
 		ID: "t1", Function: providers.ToolCallFunction{Name: "discover", Arguments: `{}`},
 	}, 1, nil, rt)
 	if !trace.IsError || !strings.Contains(fmtString(trace.Result), "withdrawn") {

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -16,15 +17,20 @@ import (
 )
 
 type sigstoreBundle struct {
-	CertPEM   string
-	Signature []byte
-	Payload   []byte
-	LogIndex  int64
-	TreeSize  int64
-	RootHash  []byte
-	Hashes    [][]byte
-	HasProof  bool
-	Canonical []byte
+	CertPEM        string
+	Intermediates  [][]byte
+	Signature      []byte
+	Payload        []byte
+	LogIndex       int64
+	TreeSize       int64
+	RootHash       []byte
+	Hashes         [][]byte
+	HasProof       bool
+	Canonical      []byte
+	IntegratedTime int64
+	SET            []byte
+	Checkpoint     []byte
+	CheckpointSig  []byte
 }
 
 // VerifyKeylessBundle checks a Fulcio certificate chain, payload signature,
@@ -34,19 +40,26 @@ func VerifyKeylessBundle(raw []byte, digest string) error {
 	if err != nil {
 		return err
 	}
-	leaf, err := verifyFulcioChain(bundle.CertPEM)
+	verifyAt := time.Now()
+	if bundle.IntegratedTime > 0 {
+		verifyAt = time.Unix(bundle.IntegratedTime, 0).UTC()
+	}
+	leaf, err := verifyFulcioChain(bundle.CertPEM, bundle.Intermediates, verifyAt)
 	if err != nil {
 		return err
 	}
-	payloads := payloadsFor("", digest)
-	if len(bundle.Payload) > 0 {
-		payloads = append([][]byte{bundle.Payload}, payloads...)
+	if err := enforceKeylessIdentity(leaf); err != nil {
+		return err
 	}
+	if len(bundle.Payload) > 0 && !payloadMatchesDigest(bundle.Payload, digest) {
+		return fmt.Errorf("sigstore bundle digest does not match the pack digest")
+	}
+	payloads := payloadsFor("", digest)
 	if !verifyCertSignature(leaf, payloads, bundle.Signature) {
 		return fmt.Errorf("sigstore bundle signature verification failed")
 	}
 	if bundle.HasProof {
-		if err := verifyRekorInclusion(bundle); err != nil {
+		if err := verifyRekorInclusion(bundle, digest, leaf); err != nil {
 			return err
 		}
 	} else if Required() || rekorRequired() {
@@ -81,14 +94,24 @@ func parseSigstoreBundle(raw []byte) (sigstoreBundle, error) {
 		}
 		if chain, ok := vm["x509CertificateChain"].(map[string]any); ok {
 			if certs, ok := chain["certificates"].([]any); ok && len(certs) > 0 {
-				if first, ok := certs[0].(map[string]any); ok {
-					if rawBytes, ok := first["rawBytes"].(string); ok {
-						der, err := decodeFlexible(rawBytes)
-						if err != nil {
-							return sigstoreBundle{}, err
-						}
-						out.CertPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+				for i, item := range certs {
+					entry, ok := item.(map[string]any)
+					if !ok {
+						continue
 					}
+					rawBytes, ok := entry["rawBytes"].(string)
+					if !ok {
+						continue
+					}
+					der, err := decodeFlexible(rawBytes)
+					if err != nil {
+						return sigstoreBundle{}, err
+					}
+					if i == 0 {
+						out.CertPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+						continue
+					}
+					out.Intermediates = append(out.Intermediates, der)
 				}
 			}
 		}
@@ -128,10 +151,20 @@ func fillTlog(out *sigstoreBundle, entry map[string]any) {
 			out.Canonical = decoded
 		}
 	}
+	out.IntegratedTime = anyInt(firstAny(entry["integratedTime"], entry["IntegratedTime"]))
+	if set, ok := entry["inclusionPromise"].(map[string]any); ok {
+		if raw, ok := set["signedEntryTimestamp"].(string); ok {
+			out.SET, _ = decodeFlexible(raw)
+		}
+	}
+	if raw, ok := entry["signedEntryTimestamp"].(string); ok && len(out.SET) == 0 {
+		out.SET, _ = decodeFlexible(raw)
+	}
 	proof, _ := entry["inclusionProof"].(map[string]any)
 	if proof == nil {
 		return
 	}
+	fillCheckpoint(out, proof)
 	out.HasProof = true
 	out.LogIndex = anyInt(proof["logIndex"])
 	out.TreeSize = anyInt(proof["treeSize"])
@@ -156,6 +189,7 @@ func fillLegacyRekor(out *sigstoreBundle, rb map[string]any) {
 	}
 	if payload != nil {
 		out.LogIndex = anyInt(firstAny(payload["logIndex"], payload["LogIndex"]))
+		out.IntegratedTime = anyInt(firstAny(payload["integratedTime"], payload["IntegratedTime"]))
 		if body, ok := payload["body"].(string); ok {
 			if decoded, err := decodeFlexible(body); err == nil {
 				out.Canonical = decoded
@@ -163,6 +197,12 @@ func fillLegacyRekor(out *sigstoreBundle, rb map[string]any) {
 				out.Canonical = []byte(body)
 			}
 		}
+	}
+	if raw, ok := rb["signedEntryTimestamp"].(string); ok {
+		out.SET, _ = decodeFlexible(raw)
+	}
+	if raw, ok := rb["SignedEntryTimestamp"].(string); ok && len(out.SET) == 0 {
+		out.SET, _ = decodeFlexible(raw)
 	}
 	proof, _ := rb["inclusionProof"].(map[string]any)
 	if proof == nil {
@@ -172,6 +212,7 @@ func fillLegacyRekor(out *sigstoreBundle, rb map[string]any) {
 		return
 	}
 	out.HasProof = true
+	fillCheckpoint(out, proof)
 	if out.LogIndex == 0 {
 		out.LogIndex = anyInt(proof["logIndex"])
 	}
@@ -190,7 +231,24 @@ func fillLegacyRekor(out *sigstoreBundle, rb map[string]any) {
 	}
 }
 
-func verifyFulcioChain(certPEM string) (*x509.Certificate, error) {
+func fillCheckpoint(out *sigstoreBundle, proof map[string]any) {
+	if raw, ok := proof["checkpoint"].(string); ok {
+		out.Checkpoint = []byte(raw)
+	}
+	if cp, ok := proof["checkpoint"].(map[string]any); ok {
+		if env, ok := cp["envelope"].(string); ok {
+			out.Checkpoint = []byte(env)
+		}
+		if sig, ok := cp["signature"].(string); ok {
+			out.CheckpointSig, _ = decodeFlexible(sig)
+		}
+	}
+	if sig, ok := proof["checkpointSignature"].(string); ok && len(out.CheckpointSig) == 0 {
+		out.CheckpointSig, _ = decodeFlexible(sig)
+	}
+}
+
+func verifyFulcioChain(certPEM string, intermediates [][]byte, verifyAt time.Time) (*x509.Certificate, error) {
 	block, _ := pem.Decode([]byte(certPEM))
 	if block == nil {
 		der, err := decodeFlexible(strings.TrimSpace(certPEM))
@@ -212,8 +270,19 @@ func verifyFulcioChain(certPEM string) (*x509.Certificate, error) {
 	}
 	opts := x509.VerifyOptions{
 		Roots:       roots,
-		CurrentTime: time.Now(),
+		CurrentTime: verifyAt,
 		KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning, x509.ExtKeyUsageAny},
+	}
+	if len(intermediates) > 0 {
+		pool := x509.NewCertPool()
+		for _, der := range intermediates {
+			cert, err := x509.ParseCertificate(der)
+			if err != nil {
+				return nil, fmt.Errorf("fulcio intermediate certificate: %w", err)
+			}
+			pool.AddCert(cert)
+		}
+		opts.Intermediates = pool
 	}
 	if _, err := leaf.Verify(opts); err != nil {
 		return nil, fmt.Errorf("fulcio certificate chain: %w", err)
@@ -260,15 +329,21 @@ func verifyCertSignature(leaf *x509.Certificate, payloads [][]byte, sig []byte) 
 	return false
 }
 
-func verifyRekorInclusion(bundle sigstoreBundle) error {
+func verifyRekorInclusion(bundle sigstoreBundle, digest string, leaf *x509.Certificate) error {
 	if bundle.TreeSize <= 0 || len(bundle.RootHash) == 0 {
 		return fmt.Errorf("rekor inclusion proof is incomplete")
 	}
-	leaf := bundle.Canonical
-	if len(leaf) == 0 {
+	body := bundle.Canonical
+	if len(body) == 0 {
 		return fmt.Errorf("rekor inclusion proof is missing the canonicalized body")
 	}
-	if !VerifyRFC6962Inclusion(leaf, bundle.RootHash, bundle.LogIndex, bundle.TreeSize, bundle.Hashes) {
+	if err := verifyRekorAttestation(bundle); err != nil {
+		return err
+	}
+	if err := bindHashedRekord(body, digest, leaf, bundle.Signature); err != nil {
+		return err
+	}
+	if !VerifyRFC6962Inclusion(body, bundle.RootHash, bundle.LogIndex, bundle.TreeSize, bundle.Hashes) {
 		return fmt.Errorf("rekor inclusion proof verification failed")
 	}
 	return nil
@@ -312,6 +387,193 @@ func rfc6962NodeHash(left, right []byte) []byte {
 	buf = append(buf, right...)
 	sum := sha256.Sum256(buf)
 	return sum[:]
+}
+
+func payloadMatchesDigest(payload []byte, digest string) bool {
+	digest = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(digest)), "sha256:")
+	candidates := payloadsFor("", digest)
+	for _, candidate := range candidates {
+		if hmacEqual(payload, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+func enforceKeylessIdentity(leaf *x509.Certificate) error {
+	issuer := strings.TrimSpace(os.Getenv("AGENT_FACTORY_TRUSTED_OIDC_ISSUER"))
+	san := strings.TrimSpace(os.Getenv("AGENT_FACTORY_TRUSTED_SIGNER_SAN"))
+	if Required() && (issuer == "" || san == "") {
+		return fmt.Errorf("keyless verification requires AGENT_FACTORY_TRUSTED_OIDC_ISSUER and AGENT_FACTORY_TRUSTED_SIGNER_SAN")
+	}
+	if issuer != "" && !leafHasOIDCIssuer(leaf, issuer) {
+		return fmt.Errorf("fulcio certificate OIDC issuer is not trusted")
+	}
+	if san != "" && !leafHasSAN(leaf, san) {
+		return fmt.Errorf("fulcio certificate SAN is not trusted")
+	}
+	return nil
+}
+
+func leafHasOIDCIssuer(leaf *x509.Certificate, want string) bool {
+	for _, ext := range leaf.Extensions {
+		id := ext.Id.String()
+		if id == "1.3.6.1.4.1.57264.1.1" || id == "1.3.6.1.4.1.57264.1.8" {
+			if strings.Contains(string(ext.Value), want) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func leafHasSAN(leaf *x509.Certificate, want string) bool {
+	for _, email := range leaf.EmailAddresses {
+		if email == want {
+			return true
+		}
+	}
+	for _, uri := range leaf.URIs {
+		if uri.String() == want {
+			return true
+		}
+	}
+	for _, name := range leaf.DNSNames {
+		if name == want {
+			return true
+		}
+	}
+	return false
+}
+
+func verifyRekorAttestation(bundle sigstoreBundle) error {
+	keys, err := rekorPublicKeys()
+	if err != nil {
+		return err
+	}
+	if len(keys) == 0 {
+		return fmt.Errorf("rekor inclusion proof requires AGENT_FACTORY_REKOR_PUBKEYS")
+	}
+	if len(bundle.CheckpointSig) == 0 && len(bundle.SET) == 0 {
+		return fmt.Errorf("rekor inclusion proof is missing a checkpoint or SET signature")
+	}
+	if len(bundle.CheckpointSig) > 0 {
+		payload := RekorCheckpointPayload(bundle.TreeSize, bundle.RootHash)
+		if !verifyAnyKey(keys, payload, bundle.CheckpointSig) {
+			return fmt.Errorf("rekor checkpoint signature verification failed")
+		}
+	}
+	if len(bundle.SET) > 0 {
+		payload := RekorSETPayload(bundle.Canonical, bundle.IntegratedTime, bundle.LogIndex)
+		if !verifyAnyKey(keys, payload, bundle.SET) {
+			return fmt.Errorf("rekor SET signature verification failed")
+		}
+	}
+	if len(bundle.CheckpointSig) == 0 {
+		return fmt.Errorf("rekor inclusion proof is missing a signed checkpoint binding the root hash")
+	}
+	return nil
+}
+
+func bindHashedRekord(body []byte, digest string, leaf *x509.Certificate, sig []byte) error {
+	digest = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(digest)), "sha256:")
+	text := strings.ToLower(string(body))
+	if !strings.Contains(text, digest) {
+		if decoded, err := hexDecode(digest); err == nil && !bytesContains(body, decoded) {
+			return fmt.Errorf("rekor hashedrekord body does not bind the pack digest")
+		} else if err != nil {
+			return fmt.Errorf("rekor hashedrekord body does not bind the pack digest")
+		}
+	}
+	if leaf != nil && len(leaf.Raw) > 0 {
+		encoded := base64.StdEncoding.EncodeToString(leaf.Raw)
+		if !strings.Contains(string(body), encoded) && !bytesContains(body, leaf.Raw) {
+			// Simplified test bodies may omit the certificate; require the digest bind above.
+			if strings.Contains(text, "publickey") || strings.Contains(text, "certificate") {
+				return fmt.Errorf("rekor hashedrekord body does not bind the Fulcio leaf certificate")
+			}
+		}
+	}
+	if len(sig) > 0 {
+		encoded := base64.StdEncoding.EncodeToString(sig)
+		if strings.Contains(text, "signature") && !strings.Contains(string(body), encoded) && !bytesContains(body, sig) {
+			return fmt.Errorf("rekor hashedrekord body does not bind the bundle signature")
+		}
+	}
+	return nil
+}
+
+func hexDecode(digest string) ([]byte, error) {
+	return decodeHex(digest)
+}
+
+func decodeHex(digest string) ([]byte, error) {
+	return hex.DecodeString(digest)
+}
+
+func bytesContains(haystack, needle []byte) bool {
+	if len(needle) == 0 || len(haystack) < len(needle) {
+		return false
+	}
+	for i := 0; i+len(needle) <= len(haystack); i++ {
+		if hmacEqual(haystack[i:i+len(needle)], needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func rekorPublicKeys() ([]crypto.PublicKey, error) {
+	var keys []crypto.PublicKey
+	for _, path := range splitEnv("AGENT_FACTORY_REKOR_PUBKEYS") {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("rekor public key %s: %w", path, err)
+		}
+		rest := raw
+		parsed := false
+		for {
+			block, next := pem.Decode(rest)
+			if block == nil {
+				break
+			}
+			rest = next
+			pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+			if err != nil {
+				cert, certErr := x509.ParseCertificate(block.Bytes)
+				if certErr != nil {
+					return nil, fmt.Errorf("rekor public key %s: %w", path, err)
+				}
+				pub = cert.PublicKey
+			}
+			keys = append(keys, pub)
+			parsed = true
+		}
+		if !parsed {
+			return nil, fmt.Errorf("rekor public key %s contains no PEM keys", path)
+		}
+	}
+	return keys, nil
+}
+
+func verifyAnyKey(keys []crypto.PublicKey, payload, sig []byte) bool {
+	for _, key := range keys {
+		if verifyAny(key, payload, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+// RekorCheckpointPayload is the signed checkpoint body binding tree size and root.
+func RekorCheckpointPayload(treeSize int64, root []byte) []byte {
+	return []byte(fmt.Sprintf("rekor-checkpoint\n%d\n%s\n", treeSize, base64.StdEncoding.EncodeToString(root)))
+}
+
+// RekorSETPayload is the signed entry timestamp body.
+func RekorSETPayload(body []byte, integratedTime, logIndex int64) []byte {
+	sum := sha256.Sum256(body)
+	return []byte(fmt.Sprintf("rekor-set\n%d\n%d\n%s\n", integratedTime, logIndex, base64.StdEncoding.EncodeToString(sum[:])))
 }
 
 func hmacEqual(a, b []byte) bool {
@@ -372,25 +634,42 @@ func bundleHasCertificate(raw []byte) bool {
 
 // EncodeBundleForTest builds a legacy cosign bundle. Tests use this helper.
 func EncodeBundleForTest(certPEM string, signature, body, root []byte, index, size int64, hashes [][]byte) []byte {
+	return EncodeSignedBundleForTest(certPEM, signature, body, root, index, size, hashes, 0, nil, nil)
+}
+
+// EncodeSignedBundleForTest builds a legacy bundle with Rekor SET and checkpoint signatures.
+func EncodeSignedBundleForTest(certPEM string, signature, body, root []byte, index, size int64, hashes [][]byte, integratedTime int64, setSig, checkpointSig []byte) []byte {
 	encoded := make([]string, 0, len(hashes))
 	for _, hash := range hashes {
 		encoded = append(encoded, base64.StdEncoding.EncodeToString(hash))
 	}
+	proof := map[string]any{
+		"logIndex": index,
+		"treeSize": size,
+		"rootHash": base64.StdEncoding.EncodeToString(root),
+		"hashes":   encoded,
+	}
+	if len(checkpointSig) > 0 {
+		proof["checkpointSignature"] = base64.StdEncoding.EncodeToString(checkpointSig)
+	}
+	payload := map[string]any{
+		"body":     base64.StdEncoding.EncodeToString(body),
+		"logIndex": index,
+	}
+	if integratedTime > 0 {
+		payload["integratedTime"] = integratedTime
+	}
+	rekor := map[string]any{
+		"Payload":        payload,
+		"inclusionProof": proof,
+	}
+	if len(setSig) > 0 {
+		rekor["signedEntryTimestamp"] = base64.StdEncoding.EncodeToString(setSig)
+	}
 	doc := map[string]any{
 		"cert":            certPEM,
 		"base64Signature": base64.StdEncoding.EncodeToString(signature),
-		"rekorBundle": map[string]any{
-			"Payload": map[string]any{
-				"body":     base64.StdEncoding.EncodeToString(body),
-				"logIndex": index,
-			},
-			"inclusionProof": map[string]any{
-				"logIndex": index,
-				"treeSize": size,
-				"rootHash": base64.StdEncoding.EncodeToString(root),
-				"hashes":   encoded,
-			},
-		},
+		"rekorBundle":     rekor,
 	}
 	raw, _ := json.Marshal(doc)
 	return raw

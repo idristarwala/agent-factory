@@ -36,7 +36,7 @@ func (f *Factory) codeModeTool(d model.Domain) registeredTool {
 	})
 }
 
-func (f *Factory) runCodeMode(c model.Case, d model.Domain, tools []registeredTool, script string, turn int, lessons []model.Lesson, rt *capabilityRuntime) (any, error) {
+func (f *Factory) runCodeMode(ctx context.Context, c model.Case, d model.Domain, tools []registeredTool, script string, turn int, lessons []model.Lesson, rt *capabilityRuntime) (any, error) {
 	if !d.CodeMode.Enabled {
 		return nil, fmt.Errorf("code_mode is not enabled for this domain")
 	}
@@ -52,7 +52,7 @@ func (f *Factory) runCodeMode(c model.Case, d model.Domain, tools []registeredTo
 	}
 	host := func(name string, args map[string]any) (any, error) {
 		raw, _ := json.Marshal(args)
-		trace := f.executeToolCall(c, d, tools, providers.ToolCall{
+		trace := f.executeToolCall(ctx, c, d, tools, providers.ToolCall{
 			ID: "codemode-" + name, Type: "function",
 			Function: providers.ToolCallFunction{Name: name, Arguments: string(raw)},
 		}, turn, lessons, rt)

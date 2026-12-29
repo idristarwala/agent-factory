@@ -279,7 +279,7 @@ func holdoutIndex(discovery, holdout []map[string]any) []learning.HoldoutRecord 
 }
 
 // SQLSliceSearch is the independent GROUP BY baseline. Significance uses
-// learning.BinomialTail and learning.AdjustPValues.
+// learning.RateDifferencePValue against the rest rate and learning.AdjustPValues.
 func SQLSliceSearch(records []map[string]any, dimensions []string, outcomeKey string, threshold float64) []map[string]any {
 	if outcomeKey == "" {
 		outcomeKey = "outcome"
@@ -329,10 +329,13 @@ func SQLSliceSearch(records []map[string]any, dimensions []string, outcomeKey st
 	rows := make([]map[string]any, 0, len(order))
 	for _, key := range order {
 		g := groups[key]
-		p := learning.BinomialTail(g.hits, g.n)
+		restHits := globalHits - g.hits
+		restN := globalN - g.n
+		p := learning.RateDifferencePValue(g.hits, g.n, restHits, restN)
 		raw = append(raw, p)
 		rows = append(rows, map[string]any{
 			"slice": g.slice, "hits": g.hits, "n": g.n, "raw_p": p,
+			"rest_hits": restHits, "rest_n": restN,
 			"method": "sql_group_by", "threshold": threshold,
 		})
 	}
@@ -347,8 +350,6 @@ func SQLSliceSearch(records []map[string]any, dimensions []string, outcomeKey st
 			out = append(out, row)
 		}
 	}
-	_ = globalHits
-	_ = globalN
 	return out
 }
 

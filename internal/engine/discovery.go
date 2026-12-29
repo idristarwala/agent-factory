@@ -1091,8 +1091,8 @@ func (f *Factory) replayPatternScores(d model.Domain, ids []string, statement st
 			continue
 		}
 		for i := 0; i < learning.AssessRepeats; i++ {
-			before, err1 := f.replayAnswer(c, d, cfg, nil)
-			after, err2 := f.replayAnswer(c, d, cfg, &lesson)
+			before, err1 := f.replayAnswer(liveContext(), c, d, cfg, nil)
+			after, err2 := f.replayAnswer(liveContext(), c, d, cfg, &lesson)
 			if err1 != nil || err2 != nil {
 				continue
 			}

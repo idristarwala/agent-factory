@@ -23,8 +23,8 @@ func sourceLookup(src source.Source, req source.Request) source.Lookup {
 	return src.Lookup(req.CaseID, req.Members, req.Fact)
 }
 
-func (f *Factory) lookupSourceAsOf(src source.Source, req source.Request) source.Lookup {
-	return f.guardSourceLookup(sourceLookup(src, req), req)
+func (f *Factory) lookupSourceAsOf(ctx context.Context, src source.Source, req source.Request) source.Lookup {
+	return f.guardSourceLookup(ctx, sourceLookup(src, req), req)
 }
 
 func refuseHTTPSources(raw []map[string]any, servers []domains.MCPServer) error {

@@ -99,9 +99,15 @@ func EvalPure(ctx context.Context, script string, vars map[string]any, limits Li
 	}
 	ctx, cancel := context.WithTimeout(ctx, limits.Timeout)
 	defer cancel()
-	got, globals, err := evalStarlarkGlobals(ctx, script, nil, nil, limits, vars)
+	got, globals, raw, err := evalStarlarkGlobals(ctx, script, nil, nil, limits, vars)
 	if err != nil {
 		return Result{}, err
+	}
+	if raw != nil {
+		if v, ok := raw["__result__"]; ok {
+			got.Value = fromStarlark(v)
+			return got, nil
+		}
 	}
 	got.Value = globals
 	return got, nil
@@ -169,11 +175,11 @@ func evalJSONBatch(script string, allowed []string, host Host) (Result, error) {
 }
 
 func evalStarlark(ctx context.Context, script string, allowed []string, host Host, limits Limits, vars map[string]any) (Result, error) {
-	got, _, err := evalStarlarkGlobals(ctx, script, allowed, host, limits, vars)
+	got, _, _, err := evalStarlarkGlobals(ctx, script, allowed, host, limits, vars)
 	return got, err
 }
 
-func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, host Host, limits Limits, vars map[string]any) (Result, map[string]any, error) {
+func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, host Host, limits Limits, vars map[string]any) (Result, map[string]any, starlark.StringDict, error) {
 	allow := map[string]bool{}
 	for _, name := range allowed {
 		allow[name] = true
@@ -187,6 +193,9 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 		maxChargedSteps: limits.MaxSteps,
 	}
 	src := prepareStarlark(script)
+	if err := guardStarlarkAlloc(src); err != nil {
+		return Result{}, nil, nil, fmt.Errorf("code_mode: %w", err)
+	}
 	thread := &starlark.Thread{
 		Name: "code_mode",
 		Print: func(*starlark.Thread, string) {
@@ -209,6 +218,7 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 
 	predeclared := starlark.StringDict{
 		"stats": statsModule(state),
+		"range": starlark.NewBuiltin("range", boundedRange(DefaultMaxRange)),
 	}
 	if vars == nil {
 		predeclared["call"] = starlark.NewBuiltin("call", state.builtinCall)
@@ -216,33 +226,27 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 	for name, value := range vars {
 		converted, err := toStarlark(value)
 		if err != nil {
-			return Result{}, nil, fmt.Errorf("starlark global %s: %w", name, err)
+			return Result{}, nil, nil, fmt.Errorf("starlark global %s: %w", name, err)
 		}
 		predeclared[name] = converted
 		if err := state.account(value); err != nil {
-			return Result{}, nil, err
+			return Result{}, nil, nil, err
 		}
 	}
-	opts := syntax.FileOptions{
-		Set:             true,
-		While:           true,
-		TopLevelControl: true,
-		GlobalReassign:  true,
-		Recursion:       false,
-	}
-	globals, err := starlark.ExecFileOptions(&opts, thread, "code_mode.star", src, predeclared)
+	opts := starlarkFileOptions()
+	globals, err := starlark.ExecFileOptions(opts, thread, "code_mode.star", src, predeclared)
 	if err != nil {
 		if ctx.Err() != nil {
-			return Result{}, nil, fmt.Errorf("code_mode timeout: %w", ctx.Err())
+			return Result{}, nil, nil, fmt.Errorf("code_mode timeout: %w", ctx.Err())
 		}
 		if strings.Contains(err.Error(), "too many steps") || strings.Contains(err.Error(), "code_mode timeout") {
-			return Result{}, nil, fmt.Errorf("code_mode exceeded %d steps", limits.MaxSteps)
+			return Result{}, nil, nil, fmt.Errorf("code_mode exceeded %d steps", limits.MaxSteps)
 		}
-		return Result{}, nil, fmt.Errorf("code_mode: %w", err)
+		return Result{}, nil, nil, fmt.Errorf("code_mode: %w", err)
 	}
 	value := starlarkResult(globals)
 	if err := state.account(value); err != nil {
-		return Result{}, nil, err
+		return Result{}, nil, nil, err
 	}
 	exported := map[string]any{}
 	for name, item := range globals {
@@ -251,7 +255,7 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 		}
 		exported[name] = fromStarlark(item)
 	}
-	return Result{Value: value, Calls: state.calls, Steps: int(thread.ExecutionSteps())}, exported, nil
+	return Result{Value: value, Calls: state.calls, Steps: int(thread.ExecutionSteps())}, exported, globals, nil
 }
 
 func prepareStarlark(script string) string {

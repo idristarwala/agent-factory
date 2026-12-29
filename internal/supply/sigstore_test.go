@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/pem"
 	"math/big"
 	"os"
@@ -15,7 +16,17 @@ import (
 	"time"
 )
 
-func TestFulcioRekorBundleVerification(t *testing.T) {
+type testFulcio struct {
+	dir      string
+	rootPath string
+	rekorKey *ecdsa.PrivateKey
+	leafKey  *ecdsa.PrivateKey
+	leafDER  []byte
+	leafPEM  string
+}
+
+func mintFulcio(t *testing.T, leafTmpl *x509.Certificate, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) testFulcio {
+	t.Helper()
 	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -24,9 +35,13 @@ func TestFulcioRekorBundleVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rekorKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rootTmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test-fulcio-root"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		NotBefore: time.Now().Add(-2 * time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}
 	rootDER, err := x509.CreateCertificate(rand.Reader, rootTmpl, rootTmpl, &rootKey.PublicKey, rootKey)
@@ -37,12 +52,19 @@ func TestFulcioRekorBundleVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leafTmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "sigstore-leaf"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+	if parent == nil {
+		parent = rootCert
+		parentKey = rootKey
 	}
-	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, rootCert, &leafKey.PublicKey, rootKey)
+	if leafTmpl == nil {
+		leafTmpl = &x509.Certificate{
+			SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "sigstore-leaf"},
+			NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+			EmailAddresses: []string{"signer@example.com"},
+		}
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, parent, &leafKey.PublicKey, parentKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,34 +73,83 @@ func TestFulcioRekorBundleVerification(t *testing.T) {
 	if err := os.WriteFile(rootPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER}), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AGENT_FACTORY_FULCIO_ROOTS", rootPath)
-
-	digest := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	sum := sha256.Sum256([]byte(digest))
-	sig, err := ecdsa.SignASN1(rand.Reader, leafKey, sum[:])
+	rekorPub, err := x509.MarshalPKIXPublicKey(&rekorKey.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := []byte(`{"kind":"hashedrekord","digest":"` + digest + `"}`)
-	leaves := [][]byte{body, []byte("other-entry")}
-	root := RFC6962RootForTest(leaves)
-	proof := RFC6962ProofForTest(leaves, 0)
-	bundle := EncodeBundleForTest(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})), sig, body, root, 0, int64(len(leaves)), proof)
-	if err := os.WriteFile(filepath.Join(dir, "cosign.bundle"), bundle, 0o644); err != nil {
+	rekorPath := filepath.Join(dir, "rekor.pem")
+	if err := os.WriteFile(rekorPath, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: rekorPub}), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyDir(dir, digest); err != nil {
+	t.Setenv("AGENT_FACTORY_FULCIO_ROOTS", rootPath)
+	t.Setenv("AGENT_FACTORY_REKOR_PUBKEYS", rekorPath)
+	return testFulcio{
+		dir: dir, rootPath: rootPath, rekorKey: rekorKey, leafKey: leafKey,
+		leafDER: leafDER, leafPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})),
+	}
+}
+
+func signDigest(t *testing.T, key *ecdsa.PrivateKey, digest string) []byte {
+	t.Helper()
+	sum := sha256.Sum256([]byte(digest))
+	sig, err := ecdsa.SignASN1(rand.Reader, key, sum[:])
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyDir(dir, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"); err == nil {
+	return sig
+}
+
+func signRekor(t *testing.T, key *ecdsa.PrivateKey, payload []byte) []byte {
+	t.Helper()
+	sum := sha256.Sum256(payload)
+	sig, err := ecdsa.SignASN1(rand.Reader, key, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sig
+}
+
+func writeSignedBundle(t *testing.T, fx testFulcio, digest string, body []byte, root []byte, index, size int64, proof [][]byte, integrated time.Time) {
+	t.Helper()
+	sig := signDigest(t, fx.leafKey, digest)
+	if len(body) == 0 {
+		body = []byte(`{"kind":"hashedrekord","digest":"` + digest + `"}`)
+	}
+	leaves := [][]byte{body}
+	if root == nil {
+		root = RFC6962RootForTest(leaves)
+		proof = RFC6962ProofForTest(leaves, 0)
+		index, size = 0, 1
+	}
+	var integratedUnix int64
+	if !integrated.IsZero() {
+		integratedUnix = integrated.Unix()
+	}
+	setSig := signRekor(t, fx.rekorKey, RekorSETPayload(body, integratedUnix, index))
+	cpSig := signRekor(t, fx.rekorKey, RekorCheckpointPayload(size, root))
+	bundle := EncodeSignedBundleForTest(fx.leafPEM, sig, body, root, index, size, proof, integratedUnix, setSig, cpSig)
+	if err := os.WriteFile(filepath.Join(fx.dir, "cosign.bundle"), bundle, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFulcioRekorBundleVerification(t *testing.T) {
+	fx := mintFulcio(t, nil, nil, nil)
+	digest := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	writeSignedBundle(t, fx, digest, nil, nil, 0, 0, nil, time.Time{})
+	if err := VerifyDir(fx.dir, digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyDir(fx.dir, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"); err == nil {
 		t.Fatal("wrong digest should fail Fulcio signature verification")
 	}
 
-	badProof := EncodeBundleForTest(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})), sig, body, root, 0, int64(len(leaves)), [][]byte{[]byte("tampered-hash-value-32-bytes!!")})
-	if err := os.WriteFile(filepath.Join(dir, "cosign.bundle"), badProof, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := VerifyDir(dir, digest); err == nil {
+	body := []byte(`{"kind":"hashedrekord","digest":"` + digest + `"}`)
+	leaves := [][]byte{body, []byte("other-entry")}
+	root := RFC6962RootForTest(leaves)
+	badProof := [][]byte{[]byte("tampered-hash-value-32-bytes!!")}
+	writeSignedBundle(t, fx, digest, body, root, 0, int64(len(leaves)), badProof, time.Time{})
+	if err := VerifyDir(fx.dir, digest); err == nil {
 		t.Fatal("tampered Rekor inclusion proof should fail")
 	}
 }
@@ -92,4 +163,8 @@ func TestRFC6962InclusionProof(t *testing.T) {
 			t.Fatalf("proof failed for leaf %d", i)
 		}
 	}
+}
+
+func issuerExtension(issuer string) pkix.Extension {
+	return pkix.Extension{Id: asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 1}, Value: []byte(issuer)}
 }

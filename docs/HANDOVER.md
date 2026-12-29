@@ -63,7 +63,7 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - Action targets can be HTTP webhooks, MCP tools, or a custom `pkg/target.Target` registered through `pkg/factory`. A missing target refuses Execute without consuming the approval.
 - Evidence sources can be declarative `sources:` connectors or a custom `pkg/source.Source` registered through `pkg/factory.RegisterSource`. Observe keeps the four evidence states distinct.
 - Context segments carry source and authority provenance. Authority below operator cannot enter system instructions. External data taints the run.
-- The embedded UI is a business-user review screen: sign-in, readable proposal cards, per-field accept/correct/reject, custom exact check results, corrections, feedback, and lesson approve/reject.
+- The embedded UI is a business-user review screen: sign-in, readable proposal cards, per-field accept/correct/reject, custom exact check results, corrections, feedback, and lesson approve/reject. Multi-field Propose keeps each field's reason and cited evidence unless a verifier or lesson changes that field.
 - Practice mode records shadow deliveries without sending. Specialist teams stay behind hard cost caps and a single-agent baseline gate.
 - Reviewers can bulk-preview similar pending cases, pin a human decision until they release it, and approve or hold a related proposal set atomically.
 - Reviewers can verify a delivered change by reading target state back, and can undo a confirmed change when the target supports reversal.
@@ -71,7 +71,7 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - Decision memory of similar settled cases is toggleable per domain and records citations on the proposal.
 - Domains can start cases from schedules or signed webhooks. Repeated idempotency keys do not create duplicate cases.
 - Cases can carry validated image evidence into the worker context and the reviewer UI.
-- Linked domains spawn at most one downstream case per pipeline edge and expose `GET /api/cases/{id}/lineage`.
+- Linked domains spawn at most one downstream case per pipeline edge and expose `GET /api/cases/{id}/lineage`. A transform may `return` a dict. Dynamic `route` values require `allowed_routes`. CodeMode rejects huge Starlark repeats and `range` bounds before execution and charges analytics rows as `n * 64` bytes. Point-in-time backtests carry the as-of cutoff on the call context.
 - Versioned add-ons package declarative checks and safe HTTP tools. Install, review, pin, and remove them without changing the core engine.
 - Domain packs may `extends` a local folder or a pinned `git+https://` base. `agent-factory domain resolve` prints the merged pack and provenance. Content hashes use slash-separated paths and skip `extends.lock.json`.
 - Schema version 14 adds advisory-locked migrations, `scheduler_leases`, and tenant columns on tenant-scoped tables. `serve` handles SIGINT/SIGTERM with HTTP shutdown, scheduler wait, worker-pool stop, and factory close. `agent-factory db migrate|status|rollback|backup|retain|rotate-keys` operate the store lifecycle.

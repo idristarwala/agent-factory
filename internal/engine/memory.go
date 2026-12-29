@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"sort"
@@ -165,7 +166,7 @@ func (f *Factory) SetDecisionMemory(domainID, actorID string, enabled bool, topK
 	return d, nil
 }
 
-func (f *Factory) retrieveDecisionMemory(c model.Case, d model.Domain, facts []model.Evidence) ([]model.MemoryCitation, []string) {
+func (f *Factory) retrieveDecisionMemory(ctx context.Context, c model.Case, d model.Domain, facts []model.Evidence) ([]model.MemoryCitation, []string) {
 	if !d.DecisionMemory.Enabled {
 		return []model.MemoryCitation{}, []string{}
 	}
@@ -185,7 +186,7 @@ func (f *Factory) retrieveDecisionMemory(c model.Case, d model.Domain, facts []m
 		if rec.Kind != model.MemoryKindPrecedent && rec.Kind != model.MemoryKindAntiPrecedent {
 			continue
 		}
-		if !f.memoryVisibleAsOf(rec.CreatedAt, "") {
+		if !f.memoryVisibleAsOf(ctx, rec.CreatedAt, "") {
 			continue
 		}
 		memoryByCase[rec.SourceCaseID] = rec
@@ -250,10 +251,10 @@ func (f *Factory) retrieveDecisionMemory(c model.Case, d model.Domain, facts []m
 		if dec.Verdict != "accept" && dec.Verdict != "reject" {
 			continue
 		}
-		if !f.memoryVisibleAsOf("", dec.DecidedAt) {
+		if !f.memoryVisibleAsOf(ctx, "", dec.DecidedAt) {
 			continue
 		}
-		otherFacts := f.filterEvidenceAsOf(factsFromSnapshot(other.SnapshotID, snapshots, evidence))
+		otherFacts := f.filterEvidenceAsOf(ctx, factsFromSnapshot(other.SnapshotID, snapshots, evidence))
 		score := f.precedentScore(d, c, queryFields, queryText, other, otherFacts, configs)
 		if score < cutoff {
 			continue
@@ -291,7 +292,7 @@ func (f *Factory) retrieveDecisionMemory(c model.Case, d model.Domain, facts []m
 		}
 		otherFacts := []model.Evidence{}
 		if other.SnapshotID != "" {
-			otherFacts, _ = f.SnapshotFacts(other.SnapshotID)
+			otherFacts, _ = f.snapshotFacts(ctx, other.SnapshotID)
 		}
 		score := f.precedentScore(d, c, queryFields, queryText, other, otherFacts, configs)
 		if score < cutoff {

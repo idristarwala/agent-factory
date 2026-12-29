@@ -179,7 +179,7 @@ commands:
   db status            print applied and pending schema migrations
   db rollback          roll back the latest schema migration [--to VERSION]
   proveit              run Prove It baselines, sealed holdouts, the FDR gate, or the scorecard
-  stats                compute BinomialTail p-values or FDR-adjusted families
+  stats                compute BinomialTail, rest-rate, or FDR-adjusted p-values
 `
 }
 
@@ -1235,7 +1235,7 @@ func runDB(args []string, stdout, stderr io.Writer) int {
 
 func runStats(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || isHelp(args[0]) {
-		fmt.Fprintln(stderr, "usage: agent-factory stats binomial --k K --n N | adjust --pvalues LIST [--method NAME]")
+		fmt.Fprintln(stderr, "usage: agent-factory stats binomial --k K --n N | proportion --slice-hits H --slice-n N --rest-hits H --rest-n N | adjust --pvalues LIST [--method NAME]")
 		return 2
 	}
 	switch args[0] {
@@ -1248,6 +1248,21 @@ func runStats(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		_ = json.NewEncoder(stdout).Encode(map[string]any{"k": *k, "n": *n, "p_value": learning.BinomialTail(*k, *n)})
+		return 0
+	case "proportion":
+		fs := flag.NewFlagSet("stats proportion", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		sliceHits := fs.Int("slice-hits", 0, "slice hits")
+		sliceN := fs.Int("slice-n", 0, "slice n")
+		restHits := fs.Int("rest-hits", 0, "rest hits")
+		restN := fs.Int("rest-n", 0, "rest n")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		p := learning.RateDifferencePValue(*sliceHits, *sliceN, *restHits, *restN)
+		_ = json.NewEncoder(stdout).Encode(map[string]any{
+			"slice_hits": *sliceHits, "slice_n": *sliceN, "rest_hits": *restHits, "rest_n": *restN, "p_value": p,
+		})
 		return 0
 	case "adjust":
 		fs := flag.NewFlagSet("stats adjust", flag.ContinueOnError)

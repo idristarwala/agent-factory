@@ -202,7 +202,7 @@ v1.3.0 compares Agent Factory with independent baselines on identical splits and
 | --- | --- | --- |
 | Seasonal naive, ETS, Prophet, LightGBM | Forecasting tasks | Tuned only on development data; smoke uses stdlib equivalents |
 | Isolation Forest, STL residuals | Anomaly tasks | Methods that do not name a mechanism are scored with anomaly metrics |
-| SQL `GROUP BY` | Slice search | Significance uses `learning.BinomialTail` and Benjamini-Hochberg |
+| SQL `GROUP BY` | Slice search | Significance uses a rest-rate Fisher exact or two-proportion test and Benjamini-Hochberg |
 | Single strong LLM | Every phase, including Phase 6 | Same data and task instructions; no Steward/Arbiter/Workers swarm |
 
 Every release sweep reports per-dataset and aggregate lift, including negative lift. A failed baseline is an error, not a dropped row. Sealed holdouts cover all 12 phases and every Phase 13 pack; public files keep commitments only. The FDR gate requires every pattern-finding domain and the pooled null-control FDR to stay at or below 5%.

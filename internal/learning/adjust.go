@@ -271,9 +271,8 @@ func applyOneAdjustment(answer any, adj NumericAdjustment) (any, AdjustmentTrace
 	if adj.Field != "" {
 		m, ok := answer.(map[string]any)
 		if !ok {
-			trace.Reason = "structured answer required for field adjustment"
-			trace.After = answer
-			return answer, trace
+			// Scalar answers are the named target itself, so a field tag still applies.
+			return applyScalarAdjustment(answer, adj)
 		}
 		copied := map[string]any{}
 		for k, v := range m {
