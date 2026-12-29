@@ -185,4 +185,44 @@ export class AgentFactoryClient {
   resolveDeferred(id: string, approved: boolean): Promise<Json> {
     return this.request("POST", `/api/v1/deferred/${encodeURIComponent(id)}/resolve`, { approved });
   }
+
+  recordOutcome(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/outcomes", body);
+  }
+
+  recordOutcomeBatch(outcomes: Json[]): Promise<unknown> {
+    return this.request("POST", "/api/v1/outcomes/batch", { outcomes });
+  }
+
+  listOutcomes(domainId: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/outcomes?domain_id=${encodeURIComponent(domainId)}`);
+  }
+
+  listPredictions(domainId: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/predictions?domain_id=${encodeURIComponent(domainId)}`);
+  }
+
+  forecastCalibration(domainId: string): Promise<Json> {
+    return this.request("GET", `/api/v1/calibration?domain_id=${encodeURIComponent(domainId)}`);
+  }
+
+  pullOutcomes(domainId: string): Promise<unknown> {
+    return this.request("POST", "/api/v1/outcomes/pull", { domain_id: domainId });
+  }
+
+  runBacktest(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/backtests", body);
+  }
+
+  listBacktests(domainId: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/backtests?domain_id=${encodeURIComponent(domainId)}`);
+  }
+
+  getBacktest(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/backtests/${encodeURIComponent(id)}`);
+  }
+
+  runRollingBacktest(domainId: string, horizon: string, cutoffs: string[]): Promise<Json> {
+    return this.request("POST", "/api/v1/backtests/rolling", { domain_id: domainId, horizon, cutoffs });
+  }
 }

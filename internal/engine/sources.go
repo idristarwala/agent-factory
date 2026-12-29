@@ -23,6 +23,10 @@ func sourceLookup(src source.Source, req source.Request) source.Lookup {
 	return src.Lookup(req.CaseID, req.Members, req.Fact)
 }
 
+func (f *Factory) lookupSourceAsOf(src source.Source, req source.Request) source.Lookup {
+	return f.guardSourceLookup(sourceLookup(src, req), req)
+}
+
 func refuseHTTPSources(raw []map[string]any, servers []domains.MCPServer) error {
 	stdio := map[string]bool{}
 	for _, server := range servers {

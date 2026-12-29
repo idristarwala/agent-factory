@@ -57,7 +57,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## 8. When is a lesson good enough?
 
-**Chosen:** judgment lessons need paired runs, at least 5 repeats, gain beyond chance, harm within `h_max`, and a true split-half noise floor from the baseline repeats. Replay is full fidelity: recorded tool traces, images, and decision memory travel with the held-out case. Field-level structural diffs are stored on each replay row. Replay reserves budget and runs under bounded worker concurrency with progress reporting. The originating case is excluded. Policy lessons verify zero out-of-scope regressions and list in-scope intentional decision flips for policy-owner sign-off.
+**Chosen:** judgment lessons need paired runs, at least 5 repeats, gain beyond chance, harm within `h_max`, and a true split-half noise floor from the baseline repeats. Replay is full fidelity: recorded tool traces, images, and decision memory travel with the held-out case. Field-level structural diffs are stored on each replay row. Replay reserves budget and runs under bounded worker concurrency with progress reporting. The originating case is excluded. Policy lessons verify zero out-of-scope regressions and list in-scope intentional decision flips for policy-owner sign-off. When a domain enables numeric scoring, replay credits closeness (MAE/MAPE/sMAPE/pinball and tolerance bands) instead of exact match. Point-in-time backtests apply an as-of cutoff to sources, snapshots, memory, and lessons. Relative numeric lesson effects (`+15%`, `x1.1`, `-3`) apply in multiply/percent, then offset, then clamp order.
 
 **Why:** the case that produced the correction cannot be the only evidence. The judge model may add notes; the statistical gate still runs in ordinary code.
 
@@ -69,7 +69,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## 10. Discovering what is missing
 
-**Chosen:** Diagnose refuses a single failure. A gap names example cases and a suspected missing piece. `MineGaps(domainID, window)` clusters repeated rejects, field corrections, check failures, unknown or failed evidence, and shadow disagreements. The steward may draft a captured lesson or a declarative check from a gap; both still enter the human confirmation and replay assessment gate. Confirming a check draft first backtests it against historical decisions.
+**Chosen:** Diagnose refuses a single failure. A gap names example cases and a suspected missing piece. `MineGaps(domainID, window)` clusters repeated rejects, field corrections, check failures, unknown or failed evidence, and shadow disagreements. The steward may draft a captured lesson or a declarative check from a gap; both still enter the human confirmation and replay assessment gate. Confirming a check draft first backtests it against historical decisions. Live forecasts persist as predictions; realized actuals join idempotently, censored stockouts stay distinct, and sustained error creates a candidate lesson that still needs the normal validation and approval path.
 
 **Why:** one failure is not a pattern. Repeated `unknown` evidence points at a missing source or permission.
 
