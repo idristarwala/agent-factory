@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/idristarwala/agent-factory/internal/codemode"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
@@ -55,6 +58,15 @@ func normalizePipelineLinks(links []model.PipelineLink) ([]model.PipelineLink, e
 		if link.MaxHopDepth < 0 {
 			return nil, fmt.Errorf("pipeline link %s: max_hop_depth must be zero or positive", link.ID)
 		}
+		link.Transform = strings.TrimSpace(link.Transform)
+		if link.TransformMaxSteps < 0 || link.TransformTimeoutMS < 0 || link.TransformMemoryMB < 0 {
+			return nil, fmt.Errorf("pipeline link %s: transform limits must be zero or positive", link.ID)
+		}
+		if link.Transform != "" {
+			if err := validatePipelineTransform(link); err != nil {
+				return nil, fmt.Errorf("pipeline link %s: %w", link.ID, err)
+			}
+		}
 		out = append(out, link)
 	}
 	return out, nil
@@ -88,6 +100,25 @@ func (f *Factory) spawnOneDownstream(c model.Case, d model.Domain, prop model.Pr
 	if !pipelineConditionHolds(link.Condition, c, dec) {
 		return nil
 	}
+	transformed, skip, route, transformErr := applyPipelineTransform(c, dec, link)
+	if transformErr != nil {
+		f.event("pipeline_transform_failed", map[string]any{
+			"case_id": c.ID, "link_id": link.ID, "reason": transformErr.Error(),
+		})
+		return f.refuse("pipeline", transformErr.Error())
+	}
+	if skip {
+		f.event("pipeline_transform_skip", map[string]any{"case_id": c.ID, "link_id": link.ID})
+		return nil
+	}
+	if transformed != nil {
+		f.event("pipeline_transform", map[string]any{
+			"case_id": c.ID, "link_id": link.ID, "keys": len(transformed), "route": route,
+		})
+	}
+	if route != "" {
+		link.DomainID = route
+	}
 	maxHop := link.MaxHopDepth
 	if maxHop == 0 {
 		maxHop = defaultMaxHopDepth
@@ -111,6 +142,10 @@ func (f *Factory) spawnOneDownstream(c model.Case, d model.Domain, prop model.Pr
 		root = c.ID
 	}
 	input := mapDownstreamInput(c, dec, link.FieldMap)
+	if transformed != nil {
+		input = transformed
+		input["upstream_case_id"] = c.ID
+	}
 	itemID := c.ID + ":" + link.ID
 	auto := true
 	child, err := f.AdmitCase(AdmitOptions{
@@ -154,9 +189,98 @@ func (f *Factory) spawnOneDownstream(c model.Case, d model.Domain, prop model.Pr
 	}
 	f.event("pipeline_spawn", map[string]any{
 		"edge_id": stored.ID, "parent_case_id": c.ID, "child_case_id": child.ID,
-		"link_id": link.ID, "shadow": stored.Shadow,
+		"link_id": link.ID, "shadow": stored.Shadow, "transformed": transformed != nil, "routed_domain_id": link.DomainID,
 	})
 	return nil
+}
+
+func validatePipelineTransform(link model.PipelineLink) error {
+	if err := codemode.Parse(link.Transform); err != nil {
+		return err
+	}
+	if len(link.Transform) > 8192 {
+		return fmt.Errorf("transform exceeds 8192 bytes")
+	}
+	return nil
+}
+
+func pipelineTransformLimits(link model.PipelineLink) codemode.Limits {
+	limits := codemode.Limits{MaxScript: 8192, MaxSteps: 10000, MemoryMB: 8, Timeout: 2 * time.Second}
+	if link.TransformMaxSteps > 0 {
+		limits.MaxSteps = link.TransformMaxSteps
+	}
+	if link.TransformTimeoutMS > 0 {
+		limits.Timeout = time.Duration(link.TransformTimeoutMS) * time.Millisecond
+	}
+	if link.TransformMemoryMB > 0 {
+		limits.MemoryMB = link.TransformMemoryMB
+	}
+	return limits
+}
+
+func pipelineTransformVars(c model.Case, dec model.Decision, mapped map[string]any) map[string]any {
+	input := c.Input
+	if input == nil {
+		input = map[string]any{}
+	}
+	listings := input["listings"]
+	if listings == nil {
+		listings = []any{}
+	}
+	return map[string]any{
+		"input":    input,
+		"answer":   dec.ConfirmedAnswer,
+		"mapped":   mapped,
+		"listings": listings,
+		"case": map[string]any{
+			"id": c.ID, "domain_id": c.DomainID, "input": input, "metadata": c.Metadata, "hop_depth": c.HopDepth,
+		},
+	}
+}
+
+func applyPipelineTransform(c model.Case, dec model.Decision, link model.PipelineLink) (map[string]any, bool, string, error) {
+	if strings.TrimSpace(link.Transform) == "" {
+		return nil, false, "", nil
+	}
+	mapped := mapDownstreamInput(c, dec, link.FieldMap)
+	got, err := codemode.EvalPure(context.Background(), link.Transform, pipelineTransformVars(c, dec, mapped), pipelineTransformLimits(link))
+	if err != nil {
+		return nil, false, "", err
+	}
+	skip := false
+	route := ""
+	var result map[string]any
+	value, _ := got.Value.(map[string]any)
+	if value == nil {
+		return nil, false, "", fmt.Errorf("pipeline transform must return an object")
+	}
+	if flag, ok := value["skip"].(bool); ok && flag {
+		skip = true
+	}
+	if raw, ok := value["route"].(string); ok {
+		route = strings.TrimSpace(raw)
+	}
+	if raw, ok := value["domain_id"].(string); ok && route == "" {
+		route = strings.TrimSpace(raw)
+	}
+	if nested, ok := value["result"].(map[string]any); ok {
+		result = nested
+	} else {
+		result = map[string]any{}
+		for key, item := range value {
+			if key == "skip" || key == "route" || key == "domain_id" || key == "input" || key == "answer" || key == "mapped" || key == "listings" || key == "case" {
+				continue
+			}
+			result[key] = item
+		}
+	}
+	if skip {
+		return nil, true, "", nil
+	}
+	if result == nil {
+		result = map[string]any{}
+	}
+	return result, false, route, nil
 }
 
 func (f *Factory) lineageHasDomain(c model.Case, domainID string) bool {

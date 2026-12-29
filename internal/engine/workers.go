@@ -65,8 +65,15 @@ func (f *Factory) Recover() error {
 	if err != nil {
 		return err
 	}
+	live, err := f.Store.LiveLeasedCases(f.Clock.NowISO())
+	if err != nil {
+		return err
+	}
 	for _, action := range actions {
 		if action.State != model.ActionSent {
+			continue
+		}
+		if live[action.CaseID] {
 			continue
 		}
 		action.State = model.ActionUnknown

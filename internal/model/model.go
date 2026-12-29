@@ -275,6 +275,30 @@ type Domain struct {
 	CodeMode                     CodeModeConfig       `json:"code_mode,omitempty"`
 	FallbackChain                []FallbackHop        `json:"fallback_chain,omitempty"`
 	RolePrompts                  map[string]string    `json:"role_prompts,omitempty"`
+	ActionTargets                []ActionTarget       `json:"action_targets,omitempty"`
+}
+
+// ActionTarget is an operator-declared outside system persisted with the domain
+// so Factory.Open can re-register it after a restart or on another worker node.
+type ActionTarget struct {
+	Name           string            `json:"name" yaml:"name"`
+	Kind           string            `json:"kind" yaml:"kind"`
+	URL            string            `json:"url" yaml:"url"`
+	StateURL       string            `json:"state_url,omitempty" yaml:"state_url"`
+	LookupURL      string            `json:"lookup_url,omitempty" yaml:"lookup_url"`
+	Token          string            `json:"token,omitempty" yaml:"token"`
+	Headers        map[string]string `json:"headers,omitempty" yaml:"headers"`
+	TimeoutSeconds float64           `json:"timeout_seconds,omitempty" yaml:"timeout_seconds"`
+	Transport      string            `json:"transport,omitempty" yaml:"transport"`
+	Command        string            `json:"command,omitempty" yaml:"command"`
+	Args           []string          `json:"args,omitempty" yaml:"args"`
+	Tool           string            `json:"tool,omitempty" yaml:"tool"`
+	StateTool      string            `json:"state_tool,omitempty" yaml:"state_tool"`
+	LookupTool     string            `json:"lookup_tool,omitempty" yaml:"lookup_tool"`
+	UndoURL        string            `json:"undo_url,omitempty" yaml:"undo_url"`
+	ReadbackURL    string            `json:"readback_url,omitempty" yaml:"readback_url"`
+	UndoTool       string            `json:"undo_tool,omitempty" yaml:"undo_tool"`
+	Path           string            `json:"path,omitempty" yaml:"path"`
 }
 
 // ArbiterConfig is the optional cold skeptical verifier that runs before autonomous actions.
@@ -1325,13 +1349,17 @@ type ImageEvidence struct {
 
 // PipelineLink declares that an approved or delivered output starts a downstream case.
 type PipelineLink struct {
-	ID          string            `json:"id" yaml:"id"`
-	DomainID    string            `json:"domain_id" yaml:"domain_id"`
-	When        string            `json:"when,omitempty" yaml:"when"`
-	FieldMap    map[string]string `json:"field_map,omitempty" yaml:"field_map"`
-	Condition   map[string]any    `json:"condition,omitempty" yaml:"condition"`
-	MaxHopDepth int               `json:"max_hop_depth,omitempty" yaml:"max_hop_depth"`
-	CopyImages  bool              `json:"copy_images,omitempty" yaml:"copy_images"`
+	ID                 string            `json:"id" yaml:"id"`
+	DomainID           string            `json:"domain_id" yaml:"domain_id"`
+	When               string            `json:"when,omitempty" yaml:"when"`
+	FieldMap           map[string]string `json:"field_map,omitempty" yaml:"field_map"`
+	Condition          map[string]any    `json:"condition,omitempty" yaml:"condition"`
+	MaxHopDepth        int               `json:"max_hop_depth,omitempty" yaml:"max_hop_depth"`
+	CopyImages         bool              `json:"copy_images,omitempty" yaml:"copy_images"`
+	Transform          string            `json:"transform,omitempty" yaml:"transform"`
+	TransformMaxSteps  int               `json:"transform_max_steps,omitempty" yaml:"transform_max_steps"`
+	TransformTimeoutMS int               `json:"transform_timeout_ms,omitempty" yaml:"transform_timeout_ms"`
+	TransformMemoryMB  int               `json:"transform_memory_mb,omitempty" yaml:"transform_memory_mb"`
 }
 
 // LineageEdge is one durable hop from a parent case to a downstream case.

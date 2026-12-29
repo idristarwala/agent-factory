@@ -520,9 +520,11 @@ pipeline_links:
       sku: input.sku
     max_hop_depth: 8
     copy_images: true
+    transform: |
+      result = {"sku": input["sku"], "count": len(listings)}
 ```
 
-`downstream_domains` is accepted as the same list. Approving or delivering a case creates at most one downstream case per link. Cycles and hop-depth overruns are refused. Query `GET /api/cases/{id}/lineage`.
+`downstream_domains` is accepted as the same list. Approving or delivering a case creates at most one downstream case per link. An optional `transform` is a Starlark script with `input`, `answer`, `mapped`, `listings`, and `case`. Set `result` to the downstream input, `skip` to omit the hop, or `route` to another loaded domain. The script is gas-, memory-, and time-capped and has no I/O. Cycles and hop-depth overruns are refused. Query `GET /api/cases/{id}/lineage`.
 
 ## Add-ons
 
