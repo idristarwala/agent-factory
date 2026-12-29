@@ -135,6 +135,7 @@ func (s *Store) ListSessions(actorID string) ([]SessionRow, error) {
 		query += ` WHERE actor_id = ?`
 		args = append(args, actorID)
 	}
+	query, args = s.withTenant(query, args)
 	query += ` ORDER BY created_at, id`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {

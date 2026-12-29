@@ -21,7 +21,7 @@ func (s *Server) proveitCatalog(w http.ResponseWriter, r *http.Request) {
 func (s *Server) proveitBaselines(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := s.Factory.ListBaselineRuns()
+		rows, err := s.fac(r).ListBaselineRuns()
 		writeResult(w, rows, err)
 	case http.MethodPost:
 		var in map[string]any
@@ -29,7 +29,7 @@ func (s *Server) proveitBaselines(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		run, err := s.Factory.RecordBaselineRun(in)
+		run, err := s.fac(r).RecordBaselineRun(in)
 		writeResult(w, run, err)
 	default:
 		writeMethod(w, "GET or POST /api/proveit/baselines")
@@ -42,7 +42,7 @@ func (s *Server) proveitBaselineByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/proveit/baselines/"), "/")
-	run, err := s.Factory.GetProveItRun(id)
+	run, err := s.fac(r).GetProveItRun(id)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -73,10 +73,10 @@ func (s *Server) proveitHoldouts(w http.ResponseWriter, r *http.Request) {
 		}
 		switch strings.ToLower(strings.TrimSpace(in.Action)) {
 		case "access":
-			row, err := s.Factory.AccessSealedHoldout(actor(r).ID, in.DomainID, in.SplitID, in.Purpose)
+			row, err := s.fac(r).AccessSealedHoldout(actor(r).ID, in.DomainID, in.SplitID, in.Purpose)
 			writeResult(w, row, err)
 		default:
-			row, err := s.Factory.FreezeRelease(in.ReleaseID, in.Parts)
+			row, err := s.fac(r).FreezeRelease(in.ReleaseID, in.Parts)
 			writeResult(w, row, err)
 		}
 	default:
@@ -92,7 +92,7 @@ func (s *Server) proveitHoldoutByDomain(w http.ResponseWriter, r *http.Request) 
 	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/proveit/holdouts/"), "/")
 	for _, row := range engine.HoldoutManifest() {
 		if row["domain_id"] == id {
-			access, err := s.Factory.ListHoldoutAccess(id)
+			access, err := s.fac(r).ListHoldoutAccess(id)
 			if err != nil {
 				writeErr(w, err)
 				return
@@ -107,9 +107,13 @@ func (s *Server) proveitHoldoutByDomain(w http.ResponseWriter, r *http.Request) 
 func (s *Server) proveitFDRGate(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		row, err := s.Factory.LatestFDRGate()
+		row, err := s.fac(r).LatestFDRGate()
 		writeResult(w, row, err)
 	case http.MethodPost:
+		if err := s.requireOwnerOrPolicy(r, "FDR gate writes require owner or policy authority"); err != nil {
+			writeErr(w, err)
+			return
+		}
 		var in struct {
 			Trials []engine.FDRTrial `json:"trials"`
 		}
@@ -117,7 +121,7 @@ func (s *Server) proveitFDRGate(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		report, run, err := s.Factory.RecordFDRGate(in.Trials)
+		report, run, err := s.fac(r).RecordFDRGate(in.Trials)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -133,6 +137,10 @@ func (s *Server) proveitReleaseGate(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "POST /api/proveit/release-gate")
 		return
 	}
+	if err := s.requireOwnerOrPolicy(r, "release gate writes require owner or policy authority"); err != nil {
+		writeErr(w, err)
+		return
+	}
 	var in struct {
 		ReleaseID      string            `json:"release_id"`
 		ConfigHash     string            `json:"config_hash"`
@@ -145,7 +153,7 @@ func (s *Server) proveitReleaseGate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	report, err := s.Factory.EvaluateReleaseGate(in.ReleaseID, in.ConfigHash, in.HoldoutResults, in.Trials, in.RetiredSeeds, in.ReleaseSeed)
+	report, err := s.fac(r).EvaluateReleaseGate(in.ReleaseID, in.ConfigHash, in.HoldoutResults, in.Trials, in.RetiredSeeds, in.ReleaseSeed)
 	writeResult(w, report, err)
 }
 
@@ -195,7 +203,7 @@ func (s *Server) proveitScorecard(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, errs.NewForbidden("HTTP path loads require AGENT_FACTORY_ALLOWED_ROOT; send an inline payload"))
 			return
 		}
-		report, err := s.Factory.GenerateProveItScorecard(in.Recorded, in.Version, in.Commit, in.OutDir)
+		report, err := s.fac(r).GenerateProveItScorecard(in.Recorded, in.Version, in.Commit, in.OutDir)
 		writeResult(w, report, err)
 	default:
 		writeMethod(w, "GET or POST /api/proveit/scorecard")
@@ -237,7 +245,7 @@ func (s *Server) proveitDiscover(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	result, err := s.Factory.ConfirmDiscovery(in.DomainID, in.Discovery, in.Holdout)
+	result, err := s.fac(r).ConfirmDiscovery(in.DomainID, in.Discovery, in.Holdout)
 	writeResult(w, result, err)
 }
 

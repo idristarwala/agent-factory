@@ -120,7 +120,11 @@ func (f *Factory) StartInvestigation(req InvestigationRequest) (model.Investigat
 		return f.runInvestigation(context.Background(), run.ID, req)
 	}
 	go func() {
-		_, _ = f.runInvestigation(context.Background(), run.ID, req)
+		scoped := f
+		if tenant := f.Store.CurrentTenant(); tenant != "" {
+			scoped = f.WithTenant(store.WithTenant(context.Background(), tenant))
+		}
+		_, _ = scoped.runInvestigation(context.Background(), run.ID, req)
 	}()
 	return run, nil
 }
@@ -132,8 +136,7 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 	}
 	if run.TenantID != "" {
 		ctx = store.WithTenant(ctx, run.TenantID)
-		unbind := store.BindRequestTenant(ctx)
-		defer unbind()
+		f = f.WithTenant(ctx)
 	}
 	if req.MaxWallMS <= 0 {
 		req.MaxWallMS = 30000
@@ -384,7 +387,11 @@ func (f *Factory) rehydrateInvestigations() error {
 			}
 		}
 		go func(id string, req InvestigationRequest) {
-			_, _ = f.runInvestigation(context.Background(), id, req)
+			scoped := f
+			if run.TenantID != "" {
+				scoped = f.WithTenant(store.WithTenant(context.Background(), run.TenantID))
+			}
+			_, _ = scoped.runInvestigation(context.Background(), id, req)
 		}(run.ID, req)
 	}
 	return nil
@@ -672,8 +679,18 @@ func (f *Factory) EnsureHoldoutSplit(domainID string) (learning.HoldoutSplit, er
 	}
 	if raw, _ := f.Store.Get("holdout_split", domainID); raw != nil {
 		split, decErr := decode[learning.HoldoutSplit](raw)
-		if decErr == nil && split.ID != "" && split.SnapshotHash == learning.SplitHoldout(domainID, domainID, records, d.Discovery.Chronological).SnapshotHash {
-			return split, nil
+		if decErr == nil && split.ID != "" {
+			fresh := learning.SplitHoldout(domainID, domainID, records, d.Discovery.Chronological)
+			if split.SnapshotHash == fresh.SnapshotHash {
+				return split, nil
+			}
+			merged := appendHoldoutAssignments(split, fresh)
+			merged.CreatedAt = split.CreatedAt
+			if err := f.save("holdout_split", domainID, merged); err != nil {
+				return learning.HoldoutSplit{}, err
+			}
+			f.event("holdout_split", map[string]any{"domain_id": domainID, "split_id": merged.ID, "snapshot_hash": merged.SnapshotHash, "append_only": true})
+			return merged, nil
 		}
 	}
 	split := learning.SplitHoldout(domainID, domainID, records, d.Discovery.Chronological)
@@ -683,6 +700,40 @@ func (f *Factory) EnsureHoldoutSplit(domainID string) (learning.HoldoutSplit, er
 	}
 	f.event("holdout_split", map[string]any{"domain_id": domainID, "split_id": split.ID, "snapshot_hash": split.SnapshotHash})
 	return split, nil
+}
+
+func appendHoldoutAssignments(existing, fresh learning.HoldoutSplit) learning.HoldoutSplit {
+	out := fresh
+	out.Assignments = map[string]string{}
+	out.Discovery, out.Validation, out.Test = nil, nil, nil
+	for id, part := range existing.Assignments {
+		if _, stillPresent := fresh.Assignments[id]; stillPresent {
+			out.Assignments[id] = part
+		}
+	}
+	for id, part := range fresh.Assignments {
+		if _, kept := out.Assignments[id]; !kept {
+			out.Assignments[id] = part
+		}
+	}
+	for id, part := range out.Assignments {
+		switch part {
+		case learning.PartitionValidation:
+			out.Validation = append(out.Validation, id)
+		case learning.PartitionTest:
+			out.Test = append(out.Test, id)
+		default:
+			out.Discovery = append(out.Discovery, id)
+		}
+	}
+	sort.Strings(out.Discovery)
+	sort.Strings(out.Validation)
+	sort.Strings(out.Test)
+	out.DiscoverySize = len(out.Discovery)
+	out.ValidationSize = len(out.Validation)
+	out.TestSize = len(out.Test)
+	out.ID = existing.ID
+	return out
 }
 
 func (f *Factory) holdoutRecords(domainID string) ([]learning.HoldoutRecord, error) {

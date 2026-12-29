@@ -94,19 +94,15 @@ func TestSubmitFindingValidatesAndRefusesSelfActivation(t *testing.T) {
 
 func TestFindingRejectsCrossTenantEvidence(t *testing.T) {
 	f, _ := openWave120W5(t)
-	ctxA := store.WithTenant(nil, "tenant-a")
-	unbind := store.BindRequestTenant(ctxA)
-	d := defineWave120W5(t, f, "")
-	c, err := f.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: "parcel-a", AutoAdvance: boolPtr(false)})
+	fa := f.WithTenant(store.WithTenant(nil, "tenant-a"))
+	d := defineWave120W5(t, fa, "")
+	c, err := fa.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: "parcel-a", AutoAdvance: boolPtr(false)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	unbind()
-	ctxB := store.WithTenant(nil, "tenant-b")
-	unbindB := store.BindRequestTenant(ctxB)
-	defer unbindB()
-	dB := defineWave120W5(t, f, "")
-	_, err = f.SubmitFinding("owner-1", FindingInput{
+	fb := f.WithTenant(store.WithTenant(nil, "tenant-b"))
+	dB := defineWave120W5(t, fb, "")
+	_, err = fb.SubmitFinding("owner-1", FindingInput{
 		DomainID: dB.ID, Statement: "stolen slice", DatasetRef: "external",
 		Supporting: []model.FindingEvidence{{CaseID: c.ID}},
 	})

@@ -48,34 +48,34 @@ type Factory struct {
 	Families           map[string]string
 	FinalIDs           map[string]bool
 	AssessUse          map[string]int
-	mcpMu              sync.Mutex
+	mcpMu              *sync.Mutex
 	mcpSess            map[string]*mcpSession
 	SaveHook           func(kind, id string) error
-	mu                 sync.RWMutex
+	mu                 *sync.RWMutex
 	EgressAllowlist    []string
 	Fallback           providers.Provider
 	VerifierProvider   providers.Provider
 	EscalationProvider providers.Provider
-	boardMu            sync.Mutex
+	boardMu            *sync.Mutex
 	boardSubs          map[string][]chan model.CaseBoardMessage
 	Embedder           Embedder
 	Streams            streams.Backend
 	CrashAfterSteps    int
-	tokenMu            sync.Mutex
+	tokenMu            *sync.Mutex
 	tokenSinks         map[string]providers.TokenHandler
 	ArbiterProvider    providers.Provider
-	oauthMu            sync.Mutex
+	oauthMu            *sync.Mutex
 	oauthPending       map[string]mcpOAuthPending
 	oauthClients       map[string]*mcp.Client
-	driftMu            sync.Mutex
+	driftMu            *sync.Mutex
 	driftCache         []model.DriftSample
 	driftCacheOK       bool
 	driftCacheTenant   string
 	runtimeReady       map[string]bool
-	investMu           sync.Mutex
+	investMu           *sync.Mutex
 	investCancel       map[string]context.CancelFunc
-	swarmMu            sync.Mutex
-	asOfMu             sync.Mutex
+	swarmMu            *sync.Mutex
+	asOfMu             *sync.Mutex
 	asOfCutoff         string
 	asOfUnknown        string
 	asOfBlocked        []map[string]any
@@ -240,6 +240,8 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
 		tokenSinks: map[string]providers.TokenHandler{}, runtimeReady: map[string]bool{},
 		investCancel: map[string]context.CancelFunc{},
+		mcpMu:        &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{},
+		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{}, asOfMu: &sync.Mutex{},
 	}
 	f.loadGovernance()
 	f.initStreams()
@@ -257,6 +259,97 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		return nil, err
 	}
 	return f, nil
+}
+
+// WithTenant returns a factory view whose store is scoped to ctx.
+func (f *Factory) WithTenant(ctx context.Context) *Factory {
+	if f == nil {
+		return nil
+	}
+	// Request clones must share process maps. A nil map assigned on a clone
+	// would otherwise disappear before the next request, including MCP OAuth state.
+	f.shareRuntimeMaps()
+	clone := *f
+	if f.Store != nil {
+		clone.Store = f.Store.For(ctx)
+	}
+	return &clone
+}
+
+func (f *Factory) shareRuntimeMaps() {
+	if f.mu != nil {
+		f.mu.Lock()
+		if f.Domains == nil {
+			f.Domains = map[string]LoadedDomain{}
+		}
+		if f.People == nil {
+			f.People = map[string]model.Person{}
+		}
+		if f.runtimeReady == nil {
+			f.runtimeReady = map[string]bool{}
+		}
+		if f.CustomSources == nil {
+			f.CustomSources = map[string]source.Source{}
+		}
+		if f.Declaratives == nil {
+			f.Declaratives = map[string]*source.Declarative{}
+		}
+		if f.Families == nil {
+			f.Families = map[string]string{}
+		}
+		if f.FinalIDs == nil {
+			f.FinalIDs = map[string]bool{}
+		}
+		if f.AssessUse == nil {
+			f.AssessUse = map[string]int{}
+		}
+		f.mu.Unlock()
+	}
+	if f.oauthMu != nil {
+		f.oauthMu.Lock()
+		if f.oauthPending == nil {
+			f.oauthPending = map[string]mcpOAuthPending{}
+		}
+		if f.oauthClients == nil {
+			f.oauthClients = map[string]*mcp.Client{}
+		}
+		f.oauthMu.Unlock()
+	}
+	if f.investMu != nil {
+		f.investMu.Lock()
+		if f.investCancel == nil {
+			f.investCancel = map[string]context.CancelFunc{}
+		}
+		f.investMu.Unlock()
+	}
+	if f.boardMu != nil {
+		f.boardMu.Lock()
+		if f.boardSubs == nil {
+			f.boardSubs = map[string][]chan model.CaseBoardMessage{}
+		}
+		f.boardMu.Unlock()
+	}
+	if f.tokenMu != nil {
+		f.tokenMu.Lock()
+		if f.tokenSinks == nil {
+			f.tokenSinks = map[string]providers.TokenHandler{}
+		}
+		f.tokenMu.Unlock()
+	}
+	if f.asOfMu != nil {
+		f.asOfMu.Lock()
+		if f.sourceCache == nil {
+			f.sourceCache = map[string]source.Lookup{}
+		}
+		f.asOfMu.Unlock()
+	}
+	if f.mcpMu != nil {
+		f.mcpMu.Lock()
+		if f.mcpSess == nil {
+			f.mcpSess = map[string]*mcpSession{}
+		}
+		f.mcpMu.Unlock()
+	}
 }
 
 func (f *Factory) rehydrateDomains() error {
