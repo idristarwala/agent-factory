@@ -361,13 +361,13 @@ def main() -> int:
     manifest = default_manifest(args.version, commit, recorded)
     write_artifacts(out, recorded, manifest, latest_copy=None)
     if args.publish_latest or out.resolve() == DEFAULT_DIR.resolve():
-        from proveit.scorecard import PRIOR_SCORECARD_DISCLAIMER, PRIOR_SCORECARD_VERSIONS
+        from proveit.scorecard import PRIOR_SCORECARD_DISCLAIMER
 
         latest = (
             "# Prove It scorecard\n\n"
+            + PRIOR_SCORECARD_DISCLAIMER
+            + "\n\n"
         )
-        if str(args.version).lstrip("v") in PRIOR_SCORECARD_VERSIONS:
-            latest += PRIOR_SCORECARD_DISCLAIMER + "\n\n"
         latest += (
             "Latest published release scorecard: "
             f"[v{args.version}](proveit/scorecards/v{args.version}/SCORECARD.md).\n\n"
