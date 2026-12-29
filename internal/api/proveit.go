@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/learning"
 )
 
@@ -175,8 +177,23 @@ func (s *Server) proveitScorecard(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
+		if err := s.requireOwnerOrPolicy(r, "scorecard writes require owner or policy authority"); err != nil {
+			writeErr(w, err)
+			return
+		}
 		if in.Recorded == nil {
 			in.Recorded = map[string]any{}
+		}
+		if strings.TrimSpace(in.OutDir) != "" {
+			confined, confErr := confine.PathForWrite(s.AllowedRoot, in.OutDir)
+			if confErr != nil {
+				writeErr(w, confineWriteError(confErr))
+				return
+			}
+			in.OutDir = confined
+		} else if strings.TrimSpace(s.AllowedRoot) == "" {
+			writeErr(w, errs.NewForbidden("HTTP path loads require AGENT_FACTORY_ALLOWED_ROOT; send an inline payload"))
+			return
 		}
 		report, err := s.Factory.GenerateProveItScorecard(in.Recorded, in.Version, in.Commit, in.OutDir)
 		writeResult(w, report, err)
@@ -193,6 +210,10 @@ func (s *Server) proveitScorecardByVersion(w http.ResponseWriter, r *http.Reques
 	version := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/proveit/scorecard/"), "/")
 	if id := r.PathValue("version"); id != "" {
 		version = id
+	}
+	if err := confine.SafeSegment(strings.TrimPrefix(version, "v")); err != nil {
+		writeErr(w, err)
+		return
 	}
 	card, err := engine.LoadProveItScorecard(version)
 	if err != nil {

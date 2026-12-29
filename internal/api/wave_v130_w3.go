@@ -6,6 +6,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/errs"
 )
 
 func (s *Server) businessValue(w http.ResponseWriter, r *http.Request) {
@@ -47,11 +48,28 @@ func (s *Server) publicSubmissions(w http.ResponseWriter, r *http.Request) {
 		writeMethod(w, "GET or POST /api/benchmarks/submissions")
 		return
 	}
+	if err := s.requireOwnerOrPolicy(r, "benchmark submission writes require owner or policy authority"); err != nil {
+		writeErr(w, err)
+		return
+	}
 	var in engine.PublicSubmissionInput
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
+	if strings.TrimSpace(in.OutDir) == "" {
+		if strings.TrimSpace(s.AllowedRoot) == "" {
+			writeErr(w, errs.NewForbidden("HTTP path loads require AGENT_FACTORY_ALLOWED_ROOT; send an inline payload"))
+			return
+		}
+		in.OutDir = s.AllowedRoot
+	}
+	confined, confErr := confine.PathForWrite(s.AllowedRoot, in.OutDir)
+	if confErr != nil {
+		writeErr(w, confineWriteError(confErr))
+		return
+	}
+	in.OutDir = confined
 	rec, err := s.Factory.PreparePublicSubmission(actor(r).ID, in)
 	writeResult(w, rec, err)
 }

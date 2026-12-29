@@ -20,6 +20,16 @@ func (s *Server) confineCasesPath(path string) (string, error) {
 	return confine.Path(s.AllowedRoot, path)
 }
 
+func confineWriteError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errs.IsForbidden(err) {
+		return err
+	}
+	return errs.NewForbidden(err.Error())
+}
+
 func webhookPath(path string) bool {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	return len(parts) == 6 && parts[0] == "api" && parts[1] == "domains" && parts[3] == "triggers" && parts[4] == "webhook" && parts[2] != "" && parts[5] != ""

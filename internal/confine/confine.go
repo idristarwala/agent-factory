@@ -62,6 +62,87 @@ func Path(root, candidate string) (string, error) {
 	return absPath, nil
 }
 
+// PathForWrite confines candidate inside root even when the leaf does not exist yet.
+func PathForWrite(root, candidate string) (string, error) {
+	candidate = strings.TrimSpace(candidate)
+	if candidate == "" {
+		return "", errs.Refuse("path is required")
+	}
+	if strings.ContainsRune(candidate, 0) {
+		return "", &errs.Forbidden{Reason: "path escapes the allowed root"}
+	}
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return "", errs.Refuse("HTTP path loads require AGENT_FACTORY_ALLOWED_ROOT; send an inline payload")
+	}
+	if _, err := os.Lstat(candidate); err == nil {
+		return Path(root, candidate)
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", errs.Refuse("allowed root is invalid")
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", errs.Refuse("allowed root is invalid")
+	}
+	joined := candidate
+	if !filepath.IsAbs(candidate) {
+		joined = filepath.Join(resolvedRoot, candidate)
+	}
+	absPath, err := filepath.Abs(joined)
+	if err != nil {
+		return "", errs.Refuse("path is invalid")
+	}
+	ancestor := absPath
+	var missing []string
+	for {
+		if _, err := os.Lstat(ancestor); err == nil {
+			break
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			return "", &errs.Forbidden{Reason: "path escapes the allowed root"}
+		}
+		missing = append([]string{filepath.Base(ancestor)}, missing...)
+		ancestor = parent
+	}
+	confinedAncestor, err := Path(resolvedRoot, ancestor)
+	if err != nil {
+		return "", err
+	}
+	out := confinedAncestor
+	for _, part := range missing {
+		if part == ".." || part == "." || part == "" {
+			return "", &errs.Forbidden{Reason: "path escapes the allowed root"}
+		}
+		out = filepath.Join(out, part)
+	}
+	rel, err := filepath.Rel(resolvedRoot, out)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", &errs.Forbidden{Reason: "path escapes the allowed root"}
+	}
+	return out, nil
+}
+
+// SafeSegment rejects traversal and host separators in a single path token.
+func SafeSegment(value string) error {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return errs.Refuse("path segment is required")
+	}
+	if strings.ContainsRune(value, 0) || strings.ContainsAny(value, `/\`) || strings.Contains(value, "..") {
+		return errs.Refuse("path segment is invalid")
+	}
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			continue
+		}
+		return errs.Refuse("path segment is invalid")
+	}
+	return nil
+}
+
 // MustExist is Path plus a directory or file existence check.
 func MustExist(root, candidate string) (string, error) {
 	path, err := Path(root, candidate)
