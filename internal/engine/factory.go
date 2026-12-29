@@ -202,6 +202,9 @@ type DefineInput struct {
 	UnknownAvailability          string
 	HarmPolicy                   model.HarmPolicy
 	Discovery                    model.DiscoveryPolicy
+	GovernanceMode               string
+	DeferredPolicy               model.DeferredPolicy
+	PatternMonitor               model.PatternMonitorConfig
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -776,6 +779,9 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		UnknownAvailability: in.UnknownAvailability,
 		HarmPolicy:          in.HarmPolicy,
 		Discovery:           in.Discovery,
+		GovernanceMode:      strings.TrimSpace(in.GovernanceMode),
+		DeferredPolicy:      in.DeferredPolicy,
+		PatternMonitor:      in.PatternMonitor,
 	}
 	if links, linkErr := normalizePipelineLinks(domainLinks(d)); linkErr != nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", linkErr.Error())
@@ -1302,6 +1308,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		RolePrompts: loaded.RolePrompts,
 		Scoring:     loaded.Scoring, OutcomePull: loaded.OutcomePull, UnknownAvailability: loaded.UnknownAvailability,
 		HarmPolicy: loaded.HarmPolicy, Discovery: loaded.Discovery,
+		GovernanceMode: loaded.GovernanceMode, DeferredPolicy: loaded.DeferredPolicy, PatternMonitor: loaded.PatternMonitor,
 	})
 	if err != nil {
 		return d, cfg, err

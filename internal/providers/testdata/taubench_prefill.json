@@ -1,0 +1,10 @@
+{
+  "provider": "gemini",
+  "model": "google/gemini-3.8-flash",
+  "messages": [
+    {"role": "user", "content": "I need to return order 15"},
+    {"role": "assistant", "content": "I can help with that return."},
+    {"role": "user", "content": "Please proceed"},
+    {"role": "assistant", "content": "respond"}
+  ]
+}

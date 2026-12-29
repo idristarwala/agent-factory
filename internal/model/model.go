@@ -294,6 +294,27 @@ type Domain struct {
 	UnknownAvailability          string               `json:"unknown_availability,omitempty"`
 	HarmPolicy                   HarmPolicy           `json:"harm_policy,omitempty"`
 	Discovery                    DiscoveryPolicy      `json:"discovery,omitempty"`
+	GovernanceMode               string               `json:"governance_mode,omitempty"`
+	DeferredPolicy               DeferredPolicy       `json:"deferred_policy,omitempty"`
+	PatternMonitor               PatternMonitorConfig `json:"pattern_monitor,omitempty"`
+}
+
+// DeferredPolicy controls human-approval pauses in hybrid governance.
+type DeferredPolicy struct {
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty" yaml:"timeout_seconds"`
+	Fallback       string `json:"fallback,omitempty" yaml:"fallback"`
+}
+
+// PatternMonitorConfig schedules revalidation of confirmed patterns.
+type PatternMonitorConfig struct {
+	Enabled          bool    `json:"enabled,omitempty" yaml:"enabled"`
+	MinSamples       int     `json:"min_samples,omitempty" yaml:"min_samples"`
+	WeakenWindows    int     `json:"weaken_windows,omitempty" yaml:"weaken_windows"`
+	ExpireWindows    int     `json:"expire_windows,omitempty" yaml:"expire_windows"`
+	PauseOnExpire    bool    `json:"pause_on_expire,omitempty" yaml:"pause_on_expire"`
+	LessonTTLSeconds int     `json:"lesson_ttl_seconds,omitempty" yaml:"lesson_ttl_seconds"`
+	Webhook          string  `json:"webhook,omitempty" yaml:"webhook"`
+	Alpha            float64 `json:"alpha,omitempty" yaml:"alpha"`
 }
 
 // OutcomePullConfig names sources the scheduler reads for realized actuals.
@@ -1945,4 +1966,152 @@ type RollingOriginReport struct {
 	Horizon   string                `json:"horizon"`
 	Origins   []PointInTimeBacktest `json:"origins"`
 	CreatedAt string                `json:"created_at"`
+}
+
+const (
+	FindingSubmitted   = "submitted"
+	FindingValidating  = "validating"
+	FindingValidated   = "validated"
+	FindingFailed      = "failed"
+	FindingRejected    = "rejected"
+	FindingApproved    = "approved"
+	FindingInvestigate = "investigate"
+	FindingPaused      = "paused"
+	FindingWithdrawn   = "withdrawn"
+
+	PatternHealthy          = "healthy"
+	PatternWeakening        = "weakening"
+	PatternExpired          = "expired"
+	PatternInsufficientData = "insufficient_data"
+
+	DeferredFallbackDeny          = "deny"
+	DeferredFallbackEscalate      = "escalate"
+	DeferredFallbackAutoArbitrate = "auto_arbitrate"
+)
+
+// FindingEvidence is one supporting or contradicting record attached to a finding.
+type FindingEvidence struct {
+	Kind    string         `json:"kind,omitempty"`
+	Ref     string         `json:"ref,omitempty"`
+	CaseID  string         `json:"case_id,omitempty"`
+	Note    string         `json:"note,omitempty"`
+	Payload map[string]any `json:"payload,omitempty"`
+}
+
+// FindingStatistics are caller-supplied figures. They are never treated as verified.
+type FindingStatistics struct {
+	Statistic     float64        `json:"statistic,omitempty"`
+	PValue        float64        `json:"p_value,omitempty"`
+	AdjustedP     float64        `json:"adjusted_p,omitempty"`
+	EffectSize    float64        `json:"effect_size,omitempty"`
+	Holdout       map[string]any `json:"holdout,omitempty"`
+	Verified      bool           `json:"verified,omitempty"`
+	ClaimedByUser bool           `json:"claimed_by_user,omitempty"`
+}
+
+// FindingSubmission is an untrusted external or internal pattern candidate.
+type FindingSubmission struct {
+	ID                 string            `json:"id"`
+	DomainID           string            `json:"domain_id"`
+	TenantID           string            `json:"tenant_id,omitempty"`
+	Statement          string            `json:"statement"`
+	Slice              string            `json:"slice,omitempty"`
+	Mechanism          string            `json:"mechanism,omitempty"`
+	TimeRange          map[string]any    `json:"time_range,omitempty"`
+	SuggestedEffect    map[string]any    `json:"suggested_effect,omitempty"`
+	DatasetRef         string            `json:"dataset_ref,omitempty"`
+	Supporting         []FindingEvidence `json:"supporting,omitempty"`
+	Contradicting      []FindingEvidence `json:"contradicting,omitempty"`
+	ClaimedStatistics  FindingStatistics `json:"claimed_statistics"`
+	VerifiedStatistics map[string]any    `json:"verified_statistics,omitempty"`
+	Status             string            `json:"status"`
+	ValidationStatus   string            `json:"validation_status,omitempty"`
+	UntrustedSource    bool              `json:"untrusted_source"`
+	External           bool              `json:"external"`
+	Provenance         string            `json:"provenance"`
+	SubmittedBy        string            `json:"submitted_by,omitempty"`
+	IdempotencyKey     string            `json:"idempotency_key,omitempty"`
+	PatternID          string            `json:"pattern_id,omitempty"`
+	LessonID           string            `json:"lesson_id,omitempty"`
+	DiscoveryRunID     string            `json:"discovery_run_id,omitempty"`
+	ActivateRequested  bool              `json:"activate_requested,omitempty"`
+	MonitorState       string            `json:"monitor_state,omitempty"`
+	Confidence         float64           `json:"confidence,omitempty"`
+	CreatedAt          string            `json:"created_at"`
+	UpdatedAt          string            `json:"updated_at"`
+}
+
+// PatternReviewAction is one authorized review decision.
+type PatternReviewAction struct {
+	ID        string `json:"id"`
+	PatternID string `json:"pattern_id"`
+	FindingID string `json:"finding_id,omitempty"`
+	Action    string `json:"action"`
+	ActorID   string `json:"actor_id"`
+	Reason    string `json:"reason,omitempty"`
+	Note      string `json:"note,omitempty"`
+	CreatedAt string `json:"created_at"`
+}
+
+// PatternMonitorSample is one revalidation window.
+type PatternMonitorSample struct {
+	At             string  `json:"at"`
+	State          string  `json:"state"`
+	Support        int     `json:"support"`
+	EffectSize     float64 `json:"effect_size"`
+	Direction      string  `json:"direction,omitempty"`
+	Residual       float64 `json:"residual,omitempty"`
+	PValue         float64 `json:"p_value"`
+	BaselineP      float64 `json:"baseline_p"`
+	BaselineEffect float64 `json:"baseline_effect"`
+}
+
+// PatternMonitorRecord tracks a confirmed pattern over time.
+type PatternMonitorRecord struct {
+	ID              string                 `json:"id"`
+	PatternID       string                 `json:"pattern_id"`
+	FindingID       string                 `json:"finding_id,omitempty"`
+	DomainID        string                 `json:"domain_id"`
+	LessonID        string                 `json:"lesson_id,omitempty"`
+	State           string                 `json:"state"`
+	BaselineP       float64                `json:"baseline_p"`
+	BaselineEffect  float64                `json:"baseline_effect"`
+	BaselineSupport int                    `json:"baseline_support"`
+	History         []PatternMonitorSample `json:"history,omitempty"`
+	LastAlertKey    string                 `json:"last_alert_key,omitempty"`
+	UpdatedAt       string                 `json:"updated_at"`
+}
+
+// PatternAlert is a deduplicated owner alert that a pattern stopped holding.
+type PatternAlert struct {
+	ID             string         `json:"id"`
+	PatternID      string         `json:"pattern_id"`
+	FindingID      string         `json:"finding_id,omitempty"`
+	DomainID       string         `json:"domain_id"`
+	Kind           string         `json:"kind"`
+	State          string         `json:"state"`
+	Title          string         `json:"title"`
+	Body           string         `json:"body"`
+	Original       map[string]any `json:"original,omitempty"`
+	Current        map[string]any `json:"current,omitempty"`
+	Acknowledged   bool           `json:"acknowledged"`
+	AcknowledgedBy string         `json:"acknowledged_by,omitempty"`
+	CreatedAt      string         `json:"created_at"`
+}
+
+// PausedTurnError is returned when a new turn arrives on a deferred pause.
+type PausedTurnError struct {
+	CaseID     string `json:"case_id"`
+	DeferredID string `json:"deferred_id"`
+	Kind       string `json:"kind"`
+	Status     string `json:"status"`
+	Message    string `json:"message"`
+	Resolve    string `json:"resolve"`
+}
+
+func (e PausedTurnError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	return "case is paused for deferred tool " + e.DeferredID
 }

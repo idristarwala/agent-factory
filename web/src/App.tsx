@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { asRows, deleteJSON, getJSON, pageMeta, postJSON, setUnauthorizedHandler } from "./api";
 import { CaseDetail } from "./CaseDetail";
 import { DeferredPanel } from "./DeferredPanel";
-import { casePath, lessonPath, navigateTo, parseRoute, proposalPath } from "./route";
+import { casePath, lessonPath, navigateTo, parseRoute, patternPath, proposalPath } from "./route";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { subscribeStream } from "./streams";
 import { ConflictsPanel } from "./ConflictsPanel";
@@ -27,6 +27,7 @@ import { StandingPermissionsPanel } from "./StandingPermissionsPanel";
 import { CheckDraftsPanel } from "./CheckDraftsPanel";
 import { MemoryHygienePanel } from "./MemoryHygienePanel";
 import { OIDCPanel } from "./OIDCPanel";
+import { PatternReview } from "./PatternReview";
 import { TeamPanel } from "./TeamPanel";
 import { actionStateLabel, caseConditionLabel } from "./format";
 import type {
@@ -71,6 +72,7 @@ const tabs = [
   { id: "addons", label: "Add-ons" },
   { id: "domains", label: "Domains" },
   { id: "drift", label: "Drift" },
+  { id: "patterns", label: "Patterns" },
   { id: "identity", label: "Identity" },
   { id: "quorum", label: "Quorum" },
   { id: "standing", label: "Standing" },
@@ -121,6 +123,10 @@ export function App() {
   const [circuitBreakers, setCircuitBreakers] = useState<Row[]>([]);
   const [notifications, setNotifications] = useState<Row[]>([]);
   const [gaps, setGaps] = useState<Row[]>([]);
+  const [patterns, setPatterns] = useState<Row[]>([]);
+  const [patternAlerts, setPatternAlerts] = useState<Row[]>([]);
+  const [patternDetail, setPatternDetail] = useState<Row | null>(null);
+  const [patternLoading, setPatternLoading] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -255,6 +261,17 @@ export function App() {
         setRows([]);
         return;
       }
+      if (next === "patterns") {
+        setPatternLoading(true);
+        try {
+          setPatterns(asRows(await getJSON("/api/patterns")));
+          setPatternAlerts(asRows(await getJSON("/api/pattern-alerts")));
+        } finally {
+          setPatternLoading(false);
+        }
+        setRows([]);
+        return;
+      }
       if (next === "actions") {
         setRows(asRows(await getJSON("/api/actions?limit=50")));
         return;
@@ -302,6 +319,12 @@ export function App() {
       } else if (route.kind === "lesson") {
         setTab("lessons");
         void inspectLesson(route.lessonId);
+      } else if (route.kind === "pattern") {
+        setTab("patterns");
+        void (async () => {
+          const detail = (await getJSON(`/api/patterns/${route.patternId}`)) as Row;
+          setPatternDetail(detail);
+        })();
       } else if (route.kind === "tab" && tabs.some((item) => item.id === route.tab)) {
         setTab(route.tab as (typeof tabs)[number]["id"]);
       }
@@ -1220,6 +1243,47 @@ export function App() {
       )}
 
       {tab === "domains" && <DomainsPanel domains={domains} />}
+
+      {tab === "patterns" && (
+        <PatternReview
+          patterns={patterns}
+          alerts={patternAlerts}
+          loading={patternLoading}
+          error={error}
+          canReview={Boolean(principal)}
+          selected={patternDetail}
+          onOpen={(id) => {
+            navigateTo(patternPath(id));
+            void (async () => {
+              const detail = (await getJSON(`/api/patterns/${id}`)) as Row;
+              setPatternDetail(detail);
+            })();
+          }}
+          onReview={(id, action, reason, note) => {
+            void (async () => {
+              setError("");
+              try {
+                const detail = (await postJSON(`/api/patterns/${id}/review`, { action, reason, note })) as Row;
+                setPatternDetail(detail);
+                setNotice(`Pattern ${action} recorded.`);
+                await refresh("patterns");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+          onAck={(id) => {
+            void (async () => {
+              try {
+                await postJSON(`/api/pattern-alerts/${id}/ack`, {});
+                await refresh("patterns");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            })();
+          }}
+        />
+      )}
 
       {tab === "drift" && (
         <DriftPanel

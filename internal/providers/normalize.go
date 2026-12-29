@@ -1,0 +1,94 @@
+package providers
+
+import "strings"
+
+const assistantContinuePrompt = "Continue from the previous assistant response."
+
+// SupportsAssistantPrefill reports whether a provider adapter may end a request
+// on an assistant message. The default is false for OpenRouter-routed Gemini,
+// Anthropic Haiku, and every other current adapter.
+func SupportsAssistantPrefill(kind, model string) bool {
+	_ = kind
+	_ = model
+	return false
+}
+
+func (p *httpProvider) SupportsAssistantPrefill() bool {
+	if p == nil {
+		return false
+	}
+	return SupportsAssistantPrefill(p.kind, p.model)
+}
+
+func (o *Offline) SupportsAssistantPrefill() bool { return false }
+
+// NormalizeMessages rewrites a conversation so it never ends on an assistant
+// message unless the provider supports prefill. Consecutive assistant messages
+// are merged, empty trailing assistant messages are dropped, tool results stay
+// after the assistant tool-call turn, and a non-empty trailing assistant turn
+// is followed by a user continuation when prefill is unsupported.
+func NormalizeMessages(messages []Message, supportsPrefill bool) []Message {
+	if len(messages) == 0 {
+		return messages
+	}
+	merged := make([]Message, 0, len(messages))
+	for _, msg := range messages {
+		msg.Role = strings.TrimSpace(msg.Role)
+		if msg.Role == "" {
+			msg.Role = "user"
+		}
+		if n := len(merged); n > 0 && merged[n-1].Role == "assistant" && msg.Role == "assistant" && len(merged[n-1].ToolCalls) == 0 && len(msg.ToolCalls) == 0 {
+			if merged[n-1].Content == "" {
+				merged[n-1].Content = msg.Content
+			} else if msg.Content != "" {
+				merged[n-1].Content = strings.TrimSpace(merged[n-1].Content + "\n" + msg.Content)
+			}
+			continue
+		}
+		merged = append(merged, msg)
+	}
+	merged = orderToolResults(merged)
+	if supportsPrefill || len(merged) == 0 {
+		return merged
+	}
+	last := merged[len(merged)-1]
+	if last.Role != "assistant" {
+		return merged
+	}
+	if strings.TrimSpace(last.Content) == "" && len(last.ToolCalls) == 0 {
+		return merged[:len(merged)-1]
+	}
+	return append(merged, Message{Role: "user", Content: assistantContinuePrompt})
+}
+
+func orderToolResults(messages []Message) []Message {
+	if len(messages) < 2 {
+		return messages
+	}
+	out := make([]Message, 0, len(messages))
+	pendingTools := []Message{}
+	flushTools := func() {
+		out = append(out, pendingTools...)
+		pendingTools = pendingTools[:0]
+	}
+	for _, msg := range messages {
+		if msg.Role == "tool" {
+			pendingTools = append(pendingTools, msg)
+			continue
+		}
+		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
+			out = append(out, msg)
+			flushTools()
+			continue
+		}
+		flushTools()
+		out = append(out, msg)
+	}
+	flushTools()
+	return out
+}
+
+func normalizeRequest(req Request, supportsPrefill bool) Request {
+	req.Messages = NormalizeMessages(req.Messages, supportsPrefill)
+	return req
+}

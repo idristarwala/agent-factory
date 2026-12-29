@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/engine"
 )
 
 func wantsTurnStream(r *http.Request) bool {
@@ -32,7 +34,16 @@ func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, caseID, text
 	defer s.Factory.SetTokenSink(caseID, nil)
 	result, err := s.Factory.RunTurn(caseID, text)
 	if err != nil {
-		writeSSE(w, flusher, "error", map[string]any{"error": err.Error()})
+		payload := map[string]any{"error": err.Error()}
+		if paused, ok := engine.IsPausedTurn(err); ok {
+			payload["paused"] = true
+			payload["deferred_id"] = paused.DeferredID
+			payload["kind"] = paused.Kind
+			payload["status"] = paused.Status
+			payload["resolve"] = paused.Resolve
+			payload["queued"] = false
+		}
+		writeSSE(w, flusher, "error", payload)
 		return
 	}
 	writeSSE(w, flusher, "done", result)

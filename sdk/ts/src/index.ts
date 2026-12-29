@@ -282,4 +282,40 @@ export class AgentFactoryClient {
   getPattern(id: string): Promise<Json> {
     return this.request("GET", `/api/v1/patterns/${encodeURIComponent(id)}`);
   }
+
+  listPatterns(): Promise<unknown> {
+    return this.request("GET", "/api/v1/patterns");
+  }
+
+  submitFinding(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/findings", body);
+  }
+
+  getFinding(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/findings/${encodeURIComponent(id)}`);
+  }
+
+  listFindings(): Promise<unknown> {
+    return this.request("GET", "/api/v1/findings");
+  }
+
+  reviewPattern(id: string, body: Json): Promise<Json> {
+    return this.request("POST", `/api/v1/patterns/${encodeURIComponent(id)}/review`, body);
+  }
+
+  patternAudit(id: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/patterns/${encodeURIComponent(id)}/audit`);
+  }
+
+  monitorPatterns(): Promise<unknown> {
+    return this.request("POST", "/api/v1/patterns/monitor", {});
+  }
+
+  listPatternAlerts(): Promise<unknown> {
+    return this.request("GET", "/api/v1/pattern-alerts");
+  }
+
+  ackPatternAlert(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/pattern-alerts/${encodeURIComponent(id)}/ack`, {});
+  }
 }

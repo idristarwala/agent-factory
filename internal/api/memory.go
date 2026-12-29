@@ -102,7 +102,16 @@ func (s *Server) memoryMCP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "invalid JSON-RPC body"})
 		return
 	}
-	result, err := s.Factory.HandleMemoryMCP(req.Method, req.Params)
+	if req.Method == "tools/call" {
+		name, _ := req.Params["name"].(string)
+		if name == "submit_finding" {
+			if err := s.requireScope(r, "findings"); err != nil {
+				writeErr(w, err)
+				return
+			}
+		}
+	}
+	result, err := s.Factory.HandleOperatorMCP(actor(r).ID, req.Method, req.Params)
 	if err != nil {
 		writeJSON(w, 200, map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": err.Error()}})
 		return

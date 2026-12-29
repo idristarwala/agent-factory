@@ -3115,10 +3115,24 @@
         }
       }
     },
+    "/api/patterns": {
+      "get": {
+        "operationId": "get_api_patterns",
+        "summary": "List discovered and submitted patterns for review",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
     "/api/patterns/{id}": {
       "get": {
         "operationId": "get_api_patterns_id",
-        "summary": "Read a stored pattern validation",
+        "summary": "Read a stored pattern validation or review record",
         "responses": {
           "200": {
             "description": "Success"
@@ -3137,6 +3151,196 @@
             }
           }
         ]
+      }
+    },
+    "/api/patterns/{id}/review": {
+      "post": {
+        "operationId": "post_api_patterns_id_review",
+        "summary": "Approve, reject, annotate, investigate, pause, or withdraw a pattern",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/patterns/{id}/audit": {
+      "get": {
+        "operationId": "get_api_patterns_id_audit",
+        "summary": "Read the pattern review audit trail",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/patterns/monitor": {
+      "post": {
+        "operationId": "post_api_patterns_monitor",
+        "summary": "Revalidate confirmed patterns and emit expiry alerts",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/findings": {
+      "get": {
+        "operationId": "get_api_findings",
+        "summary": "List submitted findings",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_findings",
+        "summary": "Submit an untrusted finding with evidence for statistical validation",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/findings/{id}": {
+      "get": {
+        "operationId": "get_api_findings_id",
+        "summary": "Read a finding and its validation status",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/pattern-alerts": {
+      "get": {
+        "operationId": "get_api_pattern_alerts",
+        "summary": "List pattern weakening and expiry alerts",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/pattern-alerts/{id}/ack": {
+      "post": {
+        "operationId": "post_api_pattern_alerts_id_ack",
+        "summary": "Acknowledge a pattern alert",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
       }
     },
     "/api/lessons/replay-progress": {

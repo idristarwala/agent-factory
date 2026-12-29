@@ -54,7 +54,16 @@ SUMMARIES = {
     ("POST", "/api/discovery-runs/{id}/hypotheses"): "Record a tested, abandoned, or failed hypothesis",
     ("POST", "/api/discovery-runs/{id}/close"): "Close a discovery run and freeze adjusted p-values",
     ("POST", "/api/patterns/validate"): "Validate a candidate pattern on holdout data with matched controls",
-    ("GET", "/api/patterns/{id}"): "Read a stored pattern validation",
+    ("GET", "/api/patterns"): "List discovered and submitted patterns for review",
+    ("GET", "/api/patterns/{id}"): "Read a stored pattern validation or review record",
+    ("POST", "/api/patterns/{id}/review"): "Approve, reject, annotate, investigate, pause, or withdraw a pattern",
+    ("GET", "/api/patterns/{id}/audit"): "Read the pattern review audit trail",
+    ("POST", "/api/patterns/monitor"): "Revalidate confirmed patterns and emit expiry alerts",
+    ("GET", "/api/findings"): "List submitted findings",
+    ("POST", "/api/findings"): "Submit an untrusted finding with evidence for statistical validation",
+    ("GET", "/api/findings/{id}"): "Read a finding and its validation status",
+    ("GET", "/api/pattern-alerts"): "List pattern weakening and expiry alerts",
+    ("POST", "/api/pattern-alerts/{id}/ack"): "Acknowledge a pattern alert",
     ("GET", "/api/mcp/oauth/callback"): "Finish the MCP OAuth callback and store tokens",
 }
 

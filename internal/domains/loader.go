@@ -84,6 +84,9 @@ type Domain struct {
 	UnknownAvailability       string                     `json:"unknown_availability,omitempty" yaml:"unknown_availability"`
 	HarmPolicy                model.HarmPolicy           `json:"harm_policy,omitempty" yaml:"harm_policy"`
 	Discovery                 model.DiscoveryPolicy      `json:"discovery,omitempty" yaml:"discovery"`
+	GovernanceMode            string                     `json:"governance_mode,omitempty" yaml:"governance_mode"`
+	DeferredPolicy            model.DeferredPolicy       `json:"deferred_policy,omitempty" yaml:"deferred_policy"`
+	PatternMonitor            model.PatternMonitorConfig `json:"pattern_monitor,omitempty" yaml:"pattern_monitor"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -180,6 +183,9 @@ func ValidateDefinition(d *Domain) error {
 		return err
 	}
 	if err := validateWave2Ops(d); err != nil {
+		return err
+	}
+	if err := validateWave5(d); err != nil {
 		return err
 	}
 	if err := validatePipelineLinks(d); err != nil {
@@ -414,6 +420,11 @@ func validateWave2Ops(d *Domain) error {
 	default:
 		return fmt.Errorf("memory.governance_mode must be autonomous, hybrid, or human_governed")
 	}
+	switch strings.TrimSpace(d.GovernanceMode) {
+	case "", model.GovernanceAutonomous, model.GovernanceHybrid, model.GovernanceHumanGoverned:
+	default:
+		return fmt.Errorf("governance_mode must be autonomous, hybrid, or human_governed")
+	}
 	seen := map[string]bool{}
 	for _, trig := range d.Triggers {
 		id := strings.TrimSpace(trig.ID)
@@ -607,6 +618,24 @@ func applyPolicyLimits(d *Domain, policies map[string]any) {
 	if v, ok := policies["high_risk_requires_two_people"].(bool); ok {
 		d.HighRiskRequiresTwoPeople = v
 	}
+}
+
+func validateWave5(d *Domain) error {
+	if d == nil {
+		return nil
+	}
+	switch strings.TrimSpace(d.DeferredPolicy.Fallback) {
+	case "", model.DeferredFallbackDeny, model.DeferredFallbackEscalate, model.DeferredFallbackAutoArbitrate:
+	default:
+		return fmt.Errorf("deferred_policy.fallback must be deny, escalate, or auto_arbitrate")
+	}
+	if d.DeferredPolicy.TimeoutSeconds < 0 {
+		return fmt.Errorf("deferred_policy.timeout_seconds must be zero or positive")
+	}
+	if d.PatternMonitor.MinSamples < 0 || d.PatternMonitor.LessonTTLSeconds < 0 {
+		return fmt.Errorf("pattern_monitor limits must be zero or positive")
+	}
+	return nil
 }
 
 func asFloat(v any) (float64, bool) {
