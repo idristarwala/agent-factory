@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Release
+
+- Hash only regular files when writing release `SHA256SUMS`, so the `proveit-scorecard` directory no longer fails the release job. Publish an existing tag by dispatching the release workflow from `main`. Do not move or delete the tag.
+
 ## 1.3.3 - 2026-12-29
 
 ### Security

@@ -54,7 +54,7 @@ Targets: linux, darwin, and windows on amd64 and arm64. Windows artifacts use a 
 7. Runs `./dist/agent-factory-linux-amd64 version` and requires `agent-factory ${VERSION} (${COMMIT})`. Scorecard files are copied into `dist/` before `SHA256SUMS` is written.
 8. Runs the Prove It offline release gates: sealed-holdout policy, baseline smoke, the FDR gate, generality, the pack guard, learning-curve replay, and public-benchmark status. A domain or pooled FDR above 5%, missing holdout results, or a reused release seed blocks publication.
 9. Verifies the Prove It scorecard for the tagged version with `--commit` set to the tagged commit. The workflow fails if the scorecard is missing, incomplete, inconsistent with its CSVs, leaking secrets or sealed labels, or failing a blocking gate. The manifest commit must match the tagged commit or be an ancestor of it. Full history is required for that ancestor check.
-10. Writes `SHA256SUMS`, copies `LICENSE`, attaches the scorecard and CSVs, and publishes the GitHub release.
+10. Writes `SHA256SUMS` for every regular file under `dist/`, including the copied scorecard files, and skips directories. Then it attaches those artifacts and publishes the GitHub release. If a tag is already pushed and publication failed, dispatch this workflow from `main` with that tag. Do not move or delete the tag.
 
 Local builds use the same flags through the Makefile:
 
