@@ -82,6 +82,8 @@ type Domain struct {
 	Scoring                   *model.ScoringConfig       `json:"scoring,omitempty" yaml:"scoring"`
 	OutcomePull               *model.OutcomePullConfig   `json:"outcome_pull,omitempty" yaml:"outcome_pull"`
 	UnknownAvailability       string                     `json:"unknown_availability,omitempty" yaml:"unknown_availability"`
+	HarmPolicy                model.HarmPolicy           `json:"harm_policy,omitempty" yaml:"harm_policy"`
+	Discovery                 model.DiscoveryPolicy      `json:"discovery,omitempty" yaml:"discovery"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.

@@ -44,6 +44,17 @@ SUMMARIES = {
     ("POST", "/api/check-drafts/{id}/backtest"): "Backtest a check draft against historical decisions",
     ("GET", "/api/drift/attribution"): "Leave-one-out drift attribution across lessons, checks, and rules",
     ("POST", "/api/mcp/oauth/start"): "Start interactive MCP OAuth 2.1 authorization-code + PKCE",
+    ("POST", "/api/lessons/reassess"): "Reassess stored lessons with the stable significance test",
+    ("GET", "/api/domains/{id}/holdout-split"): "Read or create the immutable discovery/validation/test split",
+    ("POST", "/api/domains/{id}/holdout-split"): "Create the immutable discovery/validation/test split",
+    ("GET", "/api/domains/{id}/discovery-cases"): "List discovery-partition cases hidden from validation and test",
+    ("GET", "/api/domains/{id}/discovery-cases/{case}"): "Read one discovery-partition case",
+    ("POST", "/api/discovery-runs"): "Start a discovery run and hypothesis family",
+    ("GET", "/api/discovery-runs/{id}"): "Read a discovery run with raw and adjusted p-values",
+    ("POST", "/api/discovery-runs/{id}/hypotheses"): "Record a tested, abandoned, or failed hypothesis",
+    ("POST", "/api/discovery-runs/{id}/close"): "Close a discovery run and freeze adjusted p-values",
+    ("POST", "/api/patterns/validate"): "Validate a candidate pattern on holdout data with matched controls",
+    ("GET", "/api/patterns/{id}"): "Read a stored pattern validation",
     ("GET", "/api/mcp/oauth/callback"): "Finish the MCP OAuth callback and store tokens",
 }
 
@@ -113,7 +124,7 @@ def main() -> None:
         "openapi": "3.1.0",
         "info": {
             "title": "Agent Factory API",
-            "version": "1.1.0",
+            "version": "1.2.0",
             "description": "HTTP API for Agent Factory. Every /api route is also available under /api/v1. Authenticate with a bearer token or session cookie except for the public health, OpenAPI, login, OIDC, and webhook routes.",
         },
         "servers": [{"url": "/"}],

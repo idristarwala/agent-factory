@@ -511,6 +511,69 @@ func (c *Client) RunRollingBacktest(domainID, horizon string, cutoffs []string) 
 	return out, err
 }
 
+// ReassessLessons is POST /api/v1/lessons/reassess.
+func (c *Client) ReassessLessons(domainID string) (any, error) {
+	var out any
+	err := c.post("/api/v1/lessons/reassess", map[string]any{"domain_id": domainID}, &out)
+	return out, err
+}
+
+// HoldoutSplit is GET /api/v1/domains/{id}/holdout-split.
+func (c *Client) HoldoutSplit(domainID string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/domains/"+url.PathEscape(domainID)+"/holdout-split", &out)
+	return out, err
+}
+
+// DiscoveryCases is GET /api/v1/domains/{id}/discovery-cases.
+func (c *Client) DiscoveryCases(domainID string) (any, error) {
+	var out any
+	err := c.get("/api/v1/domains/"+url.PathEscape(domainID)+"/discovery-cases", &out)
+	return out, err
+}
+
+// StartDiscoveryRun is POST /api/v1/discovery-runs.
+func (c *Client) StartDiscoveryRun(domainID string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/discovery-runs", map[string]any{"domain_id": domainID}, &out)
+	return out, err
+}
+
+// GetDiscoveryRun is GET /api/v1/discovery-runs/{id}.
+func (c *Client) GetDiscoveryRun(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/discovery-runs/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// RecordHypothesis is POST /api/v1/discovery-runs/{id}/hypotheses.
+func (c *Client) RecordHypothesis(id string, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/discovery-runs/"+url.PathEscape(id)+"/hypotheses", body, &out)
+	return out, err
+}
+
+// CloseDiscoveryRun is POST /api/v1/discovery-runs/{id}/close.
+func (c *Client) CloseDiscoveryRun(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/discovery-runs/"+url.PathEscape(id)+"/close", map[string]any{}, &out)
+	return out, err
+}
+
+// ValidatePattern is POST /api/v1/patterns/validate.
+func (c *Client) ValidatePattern(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/patterns/validate", body, &out)
+	return out, err
+}
+
+// GetPattern is GET /api/v1/patterns/{id}.
+func (c *Client) GetPattern(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/patterns/"+url.PathEscape(id), &out)
+	return out, err
+}
+
 // MetricsText is GET /metrics.
 func (c *Client) MetricsText() (string, error) {
 	target, err := c.url("/metrics")

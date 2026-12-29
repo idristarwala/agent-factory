@@ -11,6 +11,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/store"
@@ -491,4 +492,736 @@ func idsOf(records []discovery.Record) []string {
 		out = append(out, rec.ID)
 	}
 	return out
+}
+
+// DiscoveryRun is one investigation family for multiple-comparison control.
+type DiscoveryRun struct {
+	ID           string                `json:"id"`
+	DomainID     string                `json:"domain_id"`
+	Method       string                `json:"method"`
+	Alpha        float64               `json:"alpha"`
+	Hypotheses   []DiscoveryHypothesis `json:"hypotheses"`
+	FamilySize   int                   `json:"family_size"`
+	HoldoutSplit string                `json:"holdout_split_id,omitempty"`
+	Closed       bool                  `json:"closed"`
+	CreatedAt    string                `json:"created_at"`
+	UpdatedAt    string                `json:"updated_at"`
+}
+
+// DiscoveryHypothesis is one tested, abandoned, or failed candidate.
+type DiscoveryHypothesis struct {
+	ID        string  `json:"id"`
+	Statement string  `json:"statement"`
+	RawP      float64 `json:"raw_p"`
+	AdjustedP float64 `json:"adjusted_p"`
+	Status    string  `json:"status"`
+	Slice     string  `json:"slice,omitempty"`
+	LessonID  string  `json:"lesson_id,omitempty"`
+}
+
+// PatternValidation is the confirmed or rejected result of holdout, harm,
+// multiplicity, and matched-control checks.
+type PatternValidation struct {
+	ID              string                `json:"id"`
+	DomainID        string                `json:"domain_id"`
+	Statement       string                `json:"statement"`
+	Slice           string                `json:"slice,omitempty"`
+	Verdict         string                `json:"verdict"`
+	Reason          string                `json:"reason,omitempty"`
+	Holdout         map[string]any        `json:"holdout"`
+	Match           learning.MatchResult  `json:"match"`
+	Harm            learning.HarmDecision `json:"harm"`
+	RawP            float64               `json:"raw_p"`
+	AdjustedP       float64               `json:"adjusted_p"`
+	Correction      string                `json:"correction"`
+	HypothesisCount int                   `json:"hypothesis_count"`
+	DiscoveryRunID  string                `json:"discovery_run_id,omitempty"`
+	CreatedAt       string                `json:"created_at"`
+}
+
+func (f *Factory) discoveryPolicy(d model.Domain) model.DiscoveryPolicy {
+	policy := d.Discovery
+	if policy.Correction == "" {
+		policy.Correction = learning.DefaultCorrection
+	}
+	if policy.Alpha <= 0 {
+		policy.Alpha = learning.DefaultAlpha
+	}
+	if policy.MinControls <= 0 {
+		policy.MinControls = 3
+	}
+	if policy.MinHoldoutCases <= 0 {
+		policy.MinHoldoutCases = 1
+	}
+	if policy.SliceKey == "" {
+		policy.SliceKey = "slice"
+	}
+	return policy
+}
+
+func (f *Factory) harmPolicy(d model.Domain, kind model.LessonKind) learning.HarmPolicy {
+	policy := learning.DefaultHarmPolicy(string(kind), d.Risk, d.HMax, d.HarmPolicy.Strict)
+	if d.HarmPolicy.MaxHarmRate > 0 {
+		policy.MaxHarmRate = d.HarmPolicy.MaxHarmRate
+	}
+	if d.HarmPolicy.MaxCaseHarm > 0 {
+		policy.MaxCaseHarm = d.HarmPolicy.MaxCaseHarm
+	}
+	if d.HarmPolicy.Alpha > 0 {
+		policy.Alpha = d.HarmPolicy.Alpha
+	}
+	return policy
+}
+
+// EnsureHoldoutSplit writes an immutable discovery/validation/test split.
+func (f *Factory) EnsureHoldoutSplit(domainID string) (learning.HoldoutSplit, error) {
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return learning.HoldoutSplit{}, err
+	}
+	records, err := f.holdoutRecords(domainID)
+	if err != nil {
+		return learning.HoldoutSplit{}, err
+	}
+	if raw, _ := f.Store.Get("holdout_split", domainID); raw != nil {
+		split, decErr := decode[learning.HoldoutSplit](raw)
+		if decErr == nil && split.ID != "" && split.SnapshotHash == learning.SplitHoldout(domainID, domainID, records, d.Discovery.Chronological).SnapshotHash {
+			return split, nil
+		}
+	}
+	split := learning.SplitHoldout(domainID, domainID, records, d.Discovery.Chronological)
+	split.CreatedAt = f.Clock.NowISO()
+	if err := f.save("holdout_split", domainID, split); err != nil {
+		return learning.HoldoutSplit{}, err
+	}
+	f.event("holdout_split", map[string]any{"domain_id": domainID, "split_id": split.ID, "snapshot_hash": split.SnapshotHash})
+	return split, nil
+}
+
+func (f *Factory) holdoutRecords(domainID string) ([]learning.HoldoutRecord, error) {
+	rows, err := f.Store.All("case")
+	if err != nil {
+		return nil, err
+	}
+	f.mu.RLock()
+	families := map[string]string{}
+	for id, fam := range f.Families {
+		families[id] = fam
+	}
+	f.mu.RUnlock()
+	tenant := f.Store.CurrentTenant()
+	var out []learning.HoldoutRecord
+	for _, raw := range rows {
+		c, err := decode[model.Case](raw)
+		if err != nil || c.DomainID != domainID {
+			continue
+		}
+		dup := ""
+		if c.Metadata != nil {
+			dup = strings.TrimSpace(fmt.Sprint(c.Metadata["duplicate_of"]))
+			if dup == "<nil>" {
+				dup = ""
+			}
+		}
+		family := families[c.ID]
+		if family == "" && c.Kind != "" && len(c.Members) > 0 {
+			family = c.Kind + ":" + strings.Join(c.Members, ",")
+		}
+		out = append(out, learning.HoldoutRecord{
+			ID: c.ID, Family: family, Duplicate: dup, CreatedAt: c.CreatedAt, TenantID: tenant,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+// ListDiscoveryCases returns only the discovery partition so agents cannot read
+// validation or final test records.
+func (f *Factory) ListDiscoveryCases(domainID string) ([]model.Case, error) {
+	split, err := f.EnsureHoldoutSplit(domainID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := f.Store.All("case")
+	if err != nil {
+		return nil, err
+	}
+	var out []model.Case
+	for _, raw := range rows {
+		c, err := decode[model.Case](raw)
+		if err != nil || c.DomainID != domainID {
+			continue
+		}
+		if split.PartitionOf(c.ID) == learning.PartitionDiscovery || (split.PartitionOf(c.ID) == "" && len(split.Discovery) == 0) {
+			out = append(out, c)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+// GetDiscoveryCase refuses validation and final-test records.
+func (f *Factory) GetDiscoveryCase(domainID, caseID string) (model.Case, error) {
+	c, err := f.getCase(caseID)
+	if err != nil {
+		return model.Case{}, err
+	}
+	if domainID != "" && c.DomainID != domainID {
+		return model.Case{}, f.refuse("Discover", "case is not in this domain")
+	}
+	split, err := f.EnsureHoldoutSplit(c.DomainID)
+	if err != nil {
+		return model.Case{}, err
+	}
+	part := split.PartitionOf(c.ID)
+	if part == learning.PartitionValidation || part == learning.PartitionTest {
+		return model.Case{}, f.refuse("Discover", "discovery agents cannot read the validation or final test partition")
+	}
+	return c, nil
+}
+
+// StartDiscoveryRun opens a hypothesis family for one investigation.
+func (f *Factory) StartDiscoveryRun(domainID string) (DiscoveryRun, error) {
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return DiscoveryRun{}, err
+	}
+	split, err := f.EnsureHoldoutSplit(domainID)
+	if err != nil {
+		return DiscoveryRun{}, err
+	}
+	policy := f.discoveryPolicy(d)
+	run := DiscoveryRun{
+		ID: ids.New("drv"), DomainID: domainID, Method: policy.Correction, Alpha: policy.Alpha,
+		Hypotheses: []DiscoveryHypothesis{}, HoldoutSplit: split.ID,
+		CreatedAt: f.Clock.NowISO(), UpdatedAt: f.Clock.NowISO(),
+	}
+	if err := f.save("discovery_run", run.ID, run); err != nil {
+		return DiscoveryRun{}, err
+	}
+	return run, nil
+}
+
+// RecordHypothesis adds a tested, abandoned, or failed candidate to the family.
+func (f *Factory) RecordHypothesis(runID, statement, status string, rawP float64, slice, lessonID string) (DiscoveryRun, error) {
+	run, err := f.getDiscoveryRun(runID)
+	if err != nil {
+		return DiscoveryRun{}, err
+	}
+	if run.Closed {
+		return DiscoveryRun{}, f.refuse("Discover", "discovery run is closed")
+	}
+	if status == "" {
+		status = "tested"
+	}
+	run.Hypotheses = append(run.Hypotheses, DiscoveryHypothesis{
+		ID: ids.New("hyp"), Statement: statement, RawP: learning.ClampPValue(rawP),
+		Status: status, Slice: slice, LessonID: lessonID,
+	})
+	f.recomputeFamily(&run)
+	run.UpdatedAt = f.Clock.NowISO()
+	if err := f.save("discovery_run", run.ID, run); err != nil {
+		return DiscoveryRun{}, err
+	}
+	return run, nil
+}
+
+// CloseDiscoveryRun freezes the family and writes adjusted p-values.
+func (f *Factory) CloseDiscoveryRun(runID string) (DiscoveryRun, error) {
+	run, err := f.getDiscoveryRun(runID)
+	if err != nil {
+		return DiscoveryRun{}, err
+	}
+	f.recomputeFamily(&run)
+	run.Closed = true
+	run.UpdatedAt = f.Clock.NowISO()
+	if err := f.save("discovery_run", run.ID, run); err != nil {
+		return DiscoveryRun{}, err
+	}
+	return run, nil
+}
+
+func (f *Factory) getDiscoveryRun(id string) (DiscoveryRun, error) {
+	raw, err := f.Store.Get("discovery_run", id)
+	if err != nil {
+		return DiscoveryRun{}, err
+	}
+	if raw == nil {
+		return DiscoveryRun{}, f.refuse("Discover", "unknown discovery run")
+	}
+	return decode[DiscoveryRun](raw)
+}
+
+func (f *Factory) recomputeFamily(run *DiscoveryRun) {
+	raw := make([]float64, len(run.Hypotheses))
+	for i, hyp := range run.Hypotheses {
+		raw[i] = hyp.RawP
+	}
+	adjusted := learning.AdjustPValues(raw, run.Method)
+	for i := range run.Hypotheses {
+		run.Hypotheses[i].AdjustedP = adjusted[i]
+	}
+	run.FamilySize = len(run.Hypotheses)
+}
+
+func (f *Factory) applyFamilyCorrection(result map[string]any, runID string, extra int) {
+	raw := asFloat(result["p_value"])
+	method := learning.DefaultCorrection
+	alpha := learning.DefaultAlpha
+	family := extra
+	if family < 1 {
+		family = 1
+	}
+	if runID != "" {
+		if run, err := f.getDiscoveryRun(runID); err == nil {
+			method = run.Method
+			alpha = run.Alpha
+			if run.FamilySize > family {
+				family = run.FamilySize
+			}
+			if run.FamilySize == 0 {
+				family = 1
+			}
+			// Include this assessment in the family even before it is recorded.
+			found := false
+			raws := make([]float64, 0, len(run.Hypotheses)+1)
+			for _, hyp := range run.Hypotheses {
+				raws = append(raws, hyp.RawP)
+				if hyp.LessonID != "" && hyp.LessonID == fmt.Sprint(result["lesson_id"]) {
+					found = true
+				}
+			}
+			if !found {
+				raws = append(raws, raw)
+			}
+			adjusted := learning.AdjustPValues(raws, method)
+			family = len(raws)
+			if !found {
+				result["adjusted_p_value"] = adjusted[len(adjusted)-1]
+			} else {
+				for i, hyp := range run.Hypotheses {
+					if hyp.LessonID == fmt.Sprint(result["lesson_id"]) {
+						result["adjusted_p_value"] = adjusted[i]
+					}
+				}
+			}
+			result["correction_method"] = method
+			result["hypothesis_count"] = family
+			result["alpha"] = alpha
+			return
+		}
+	}
+	adjusted := raw
+	if family > 1 {
+		adjusted = learning.ClampPValue(raw * float64(family))
+		method = "bonferroni"
+	} else {
+		method = "none"
+	}
+	result["adjusted_p_value"] = adjusted
+	result["correction_method"] = method
+	result["hypothesis_count"] = family
+	result["alpha"] = alpha
+}
+
+// ValidatePattern scores a candidate on holdout data with multiplicity, harm,
+// and matched-control checks.
+func (f *Factory) ValidatePattern(domainID, statement, slice, runID string, discoveryIDs []string, baseline, candidate map[string][]float64) (PatternValidation, error) {
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return PatternValidation{}, err
+	}
+	split, err := f.EnsureHoldoutSplit(domainID)
+	if err != nil {
+		return PatternValidation{}, err
+	}
+	consumed := f.holdoutConsumed(split.ID, statement)
+	part, confirmIDs, ok := learning.NextHoldoutPartition(split, consumed)
+	validation := PatternValidation{
+		ID: ids.New("pat"), DomainID: domainID, Statement: statement, Slice: slice,
+		DiscoveryRunID: runID, CreatedAt: f.Clock.NowISO(),
+		Holdout: map[string]any{
+			"split_id": split.ID, "snapshot_hash": split.SnapshotHash,
+			"discovery_size": split.DiscoverySize, "validation_size": split.ValidationSize, "test_size": split.TestSize,
+			"partition": part,
+		},
+	}
+	if !ok || len(confirmIDs) < f.discoveryPolicy(d).MinHoldoutCases {
+		validation.Verdict = "inconclusive"
+		validation.Reason = "insufficient holdout data"
+		_ = f.save("pattern", validation.ID, validation)
+		return validation, nil
+	}
+	if leak := learning.DiscoveryLeak(append(discoveryIDs, split.Discovery...), confirmIDs, f.Families, f.duplicateIndex(domainID)); len(leak) > 0 {
+		validation.Verdict = "failed"
+		validation.Reason = "confirmation reused discovery records"
+		_ = f.save("pattern", validation.ID, validation)
+		return validation, nil
+	}
+	filteredBase, filteredCand := filterScores(baseline, confirmIDs), filterScores(candidate, confirmIDs)
+	if len(filteredBase) == 0 && len(baseline) > 0 {
+		filteredBase, filteredCand = baseline, candidate
+	}
+	if len(filteredBase) == 0 {
+		filteredBase, filteredCand = f.replayPatternScores(d, confirmIDs, statement)
+	}
+	pairs, err := learning.AssessPairs(filteredBase, filteredCand, learning.AssessRepeats)
+	if err != nil {
+		return PatternValidation{}, err
+	}
+	rawP := asFloat(pairs["p_value"])
+	validation.RawP = rawP
+	family := 1
+	method := f.discoveryPolicy(d).Correction
+	if runID != "" {
+		run, runErr := f.getDiscoveryRun(runID)
+		if runErr == nil && !run.Closed {
+			run, runErr = f.RecordHypothesis(runID, statement, "tested", rawP, slice, "")
+		}
+		if runErr == nil {
+			if run.Closed {
+				raws := make([]float64, 0, len(run.Hypotheses)+1)
+				for _, hyp := range run.Hypotheses {
+					raws = append(raws, hyp.RawP)
+				}
+				raws = append(raws, rawP)
+				adjusted := learning.AdjustPValues(raws, run.Method)
+				validation.AdjustedP = adjusted[len(adjusted)-1]
+				family = len(raws)
+			} else {
+				family = run.FamilySize
+				for _, hyp := range run.Hypotheses {
+					if hyp.Statement == statement {
+						validation.AdjustedP = hyp.AdjustedP
+					}
+				}
+			}
+			method = run.Method
+		}
+	}
+	if validation.AdjustedP == 0 && family == 1 {
+		validation.AdjustedP = rawP
+	}
+	if family > 1 && validation.AdjustedP == 0 {
+		validation.AdjustedP = learning.ClampPValue(rawP * float64(family))
+	}
+	validation.Correction = method
+	validation.HypothesisCount = family
+	harmCases := harmCasesFrom(pairs)
+	harm := learning.EvaluateHarm(int(asFloat(pairs["fixed"])), int(asFloat(pairs["broken"])), len(filteredBase), validation.AdjustedP, asFloat(pairs["harm"]), 0, harmCases, f.harmPolicy(d, model.LessonJudgment))
+	validation.Harm = harm
+	match := f.matchPattern(d, slice, confirmIDs, split)
+	validation.Match = match
+	switch {
+	case !learning.ValidPValue(rawP) || !learning.ValidPValue(validation.AdjustedP):
+		validation.Verdict = "failed"
+		validation.Reason = "invalid p-value"
+	case match.Verdict != "supports":
+		validation.Verdict = "inconclusive"
+		validation.Reason = first(match.Limitation, "matched controls did not confirm a slice-specific effect")
+	case !harm.Pass:
+		validation.Verdict = harm.Verdict
+		validation.Reason = harm.Reason
+	case validation.AdjustedP > f.discoveryPolicy(d).Alpha:
+		validation.Verdict = "inconclusive"
+		validation.Reason = "adjusted significance does not survive multiple-comparison control"
+	default:
+		validation.Verdict = "supports"
+		validation.Reason = "holdout, matched controls, harm tolerance, and adjusted significance all passed"
+	}
+	if err := f.save("pattern", validation.ID, validation); err != nil {
+		return PatternValidation{}, err
+	}
+	return validation, nil
+}
+
+func (f *Factory) replayPatternScores(d model.Domain, ids []string, statement string) (map[string][]float64, map[string][]float64) {
+	base := map[string][]float64{}
+	cand := map[string][]float64{}
+	lesson := model.Lesson{ID: "pattern", DomainID: d.ID, Statement: statement, Scope: map[string]any{"kind": "all"}, Effect: map[string]any{}}
+	cfg, err := f.getConfig(d.CurrentConfigurationID)
+	if err != nil {
+		return base, cand
+	}
+	for _, id := range ids {
+		c, err := f.getCase(id)
+		if err != nil {
+			continue
+		}
+		truth, ok := f.groundTruth(c, AssessOptions{HeldOut: true})
+		if !ok {
+			continue
+		}
+		for i := 0; i < learning.AssessRepeats; i++ {
+			before, err1 := f.replayAnswer(c, d, cfg, nil)
+			after, err2 := f.replayAnswer(c, d, cfg, &lesson)
+			if err1 != nil || err2 != nil {
+				continue
+			}
+			base[id] = append(base[id], scoreReplay(before, truth))
+			cand[id] = append(cand[id], scoreReplay(after, truth))
+		}
+	}
+	return base, cand
+}
+
+func scoreReplay(answer, truth any) float64 {
+	if learning.AnswersEqual(answer, truth) {
+		return 1
+	}
+	return 0
+}
+
+func (f *Factory) matchPattern(d model.Domain, slice string, confirmIDs []string, split learning.HoldoutSplit) learning.MatchResult {
+	policy := f.discoveryPolicy(d)
+	allowed := map[string]bool{}
+	for _, id := range confirmIDs {
+		allowed[id] = true
+	}
+	records := f.matchRecords(d, policy)
+	var exposed, pool []learning.MatchRecord
+	for _, rec := range records {
+		if rec.Slice == slice {
+			exposed = append(exposed, rec)
+		}
+		pool = append(pool, rec)
+	}
+	if slice == "" {
+		return learning.MatchResult{Verdict: "inconclusive", Limitation: "candidate slice is missing", Dimensions: policy.MatchDimensions}
+	}
+	return learning.MatchControls(slice, f.Store.CurrentTenant(), exposed, pool, policy.MatchDimensions, policy.MinControls, allowed)
+}
+
+func (f *Factory) matchRecords(d model.Domain, policy model.DiscoveryPolicy) []learning.MatchRecord {
+	rows, _ := f.Store.All("case")
+	tenant := f.Store.CurrentTenant()
+	var out []learning.MatchRecord
+	for _, raw := range rows {
+		c, err := decode[model.Case](raw)
+		if err != nil || c.DomainID != d.ID {
+			continue
+		}
+		truth, ok := f.groundTruth(c, AssessOptions{HeldOut: true, IncludeProposed: true})
+		before, after := 0.0, 0.0
+		if c.Metadata != nil {
+			before = asFloat(c.Metadata["before"])
+			after = asFloat(c.Metadata["after"])
+		}
+		outcome := after - before
+		if before == 0 && after == 0 && ok {
+			if learning.AnswersEqual(truth, "complete") || learning.AnswersEqual(truth, true) {
+				outcome = 1
+			}
+		}
+		out = append(out, learning.MatchRecord{
+			ID: c.ID, TenantID: tenant, Slice: learning.SliceFromRecord(c.Input, c.Metadata, policy.SliceKey),
+			Dimensions: learning.DimensionsFromRecord(c.Input, c.Metadata, policy.MatchDimensions),
+			Before:     before, After: after, Outcome: outcome,
+		})
+	}
+	return out
+}
+
+func (f *Factory) duplicateIndex(domainID string) map[string]string {
+	out := map[string]string{}
+	rows, _ := f.Store.All("case")
+	for _, raw := range rows {
+		c, err := decode[model.Case](raw)
+		if err != nil || c.DomainID != domainID || c.Metadata == nil {
+			continue
+		}
+		dup := strings.TrimSpace(fmt.Sprint(c.Metadata["duplicate_of"]))
+		if dup != "" && dup != "<nil>" {
+			out[c.ID] = dup
+		}
+	}
+	return out
+}
+
+func (f *Factory) holdoutConsumed(splitID, hypothesis string) bool {
+	raw, _ := f.Store.Get("holdout_use", splitID+":"+hypothesis)
+	if raw == nil {
+		return false
+	}
+	use, err := decode[learning.HoldoutUse](raw)
+	return err == nil && use.Consumed
+}
+
+// ConsumeHoldout marks validation as used after a hypothesis revision.
+func (f *Factory) ConsumeHoldout(splitID, hypothesis, reason string) error {
+	use := learning.HoldoutUse{SplitID: splitID, Hypothesis: hypothesis, Partition: learning.PartitionValidation, Consumed: true, Reason: reason}
+	return f.save("holdout_use", splitID+":"+hypothesis, use)
+}
+
+// ReassessLessons recomputes stored assessments with the stable significance test.
+func (f *Factory) ReassessLessons(domainID string) ([]map[string]any, error) {
+	rows, err := f.Store.All("lesson")
+	if err != nil {
+		return nil, err
+	}
+	var out []map[string]any
+	for _, raw := range rows {
+		lesson, err := decode[model.Lesson](raw)
+		if err != nil {
+			continue
+		}
+		if domainID != "" && lesson.DomainID != domainID {
+			continue
+		}
+		prev := map[string]any{}
+		if lesson.Evidence != nil {
+			prev["p_value"] = lesson.Evidence["p_value"]
+			prev["verdict"] = lesson.Evidence["verdict"]
+		}
+		item := map[string]any{"lesson_id": lesson.ID, "state": lesson.State, "previous": prev}
+		if lesson.State == model.LessonUnderAssessment {
+			result, assessErr := f.AssessLessonWithOptions(lesson.ID, nil, nil, nil, nil, AssessOptions{HeldOut: true})
+			item["reassessed"] = result
+			if assessErr != nil {
+				item["error"] = assessErr.Error()
+			}
+		} else if lesson.Evidence != nil {
+			p := asFloat(lesson.Evidence["p_value"])
+			item["previous_p_valid"] = learning.ValidPValue(p)
+			if !learning.ValidPValue(p) {
+				item["action"] = "reassess before trusting the stored verdict"
+			}
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+func (f *Factory) GetPattern(id string) (PatternValidation, error) {
+	raw, err := f.Store.Get("pattern", id)
+	if err != nil {
+		return PatternValidation{}, err
+	}
+	if raw == nil {
+		return PatternValidation{}, f.refuse("Discover", "unknown pattern")
+	}
+	return decode[PatternValidation](raw)
+}
+
+func (f *Factory) GetDiscoveryRun(id string) (DiscoveryRun, error) {
+	return f.getDiscoveryRun(id)
+}
+
+func filterScores(scores map[string][]float64, ids []string) map[string][]float64 {
+	if len(scores) == 0 {
+		return map[string][]float64{}
+	}
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	out := map[string][]float64{}
+	for id, runs := range scores {
+		if want[id] {
+			out[id] = runs
+		}
+	}
+	return out
+}
+
+func harmCasesFrom(result map[string]any) []learning.HarmCase {
+	var out []learning.HarmCase
+	for _, id := range stringSlice(result["worse_cases"]) {
+		out = append(out, learning.HarmCase{CaseID: id, Magnitude: 1})
+	}
+	return out
+}
+
+func lessonNeedsHoldout(lesson model.Lesson) bool {
+	return len(lesson.DiscoveryCaseIDs) > 1 || lesson.DiscoveryRunID != "" || lesson.HoldoutSplitID != ""
+}
+
+func (f *Factory) applyHoldout(lesson model.Lesson, kept []string, opts AssessOptions) ([]string, map[string]any, error) {
+	split, err := f.EnsureHoldoutSplit(lesson.DomainID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if opts.ReviseHypothesis {
+		_ = f.ConsumeHoldout(split.ID, lesson.ID, "hypothesis revised after validation feedback")
+	}
+	consumed := f.holdoutConsumed(split.ID, lesson.ID)
+	part, confirmIDs, ok := learning.NextHoldoutPartition(split, consumed)
+	audit := map[string]any{
+		"split_id": split.ID, "snapshot_hash": split.SnapshotHash, "partition": part,
+		"discovery_size": split.DiscoverySize, "validation_size": split.ValidationSize, "test_size": split.TestSize,
+		"consumed_validation": consumed,
+	}
+	if !ok {
+		return nil, audit, nil
+	}
+	discovery := append([]string{}, lesson.DiscoveryCaseIDs...)
+	discovery = append(discovery, split.Discovery...)
+	if leak := learning.DiscoveryLeak(discovery, opts.HeldOutCaseIDs, f.Families, f.duplicateIndex(lesson.DomainID)); len(leak) > 0 {
+		return nil, audit, f.refuse("Assess", "held-out cases cannot include discovery records or their duplicates")
+	}
+	allowed := map[string]bool{}
+	for _, id := range confirmIDs {
+		allowed[id] = true
+	}
+	filtered := learning.ExcludeDiscovery(kept, discovery, f.Families, f.duplicateIndex(lesson.DomainID))
+	var out []string
+	for _, id := range filtered {
+		if allowed[id] {
+			out = append(out, id)
+		}
+	}
+	audit["confirmation_cases"] = len(out)
+	return out, audit, nil
+}
+
+func harmCasesFromReplay(result map[string]any) []learning.HarmCase {
+	cases := harmCasesFrom(result)
+	replay := asMap(result["replay_cases"])
+	for i, item := range cases {
+		row := asMap(replay[item.CaseID])
+		if row == nil {
+			continue
+		}
+		if mag := asFloat(row["harm_magnitude"]); mag > 0 {
+			cases[i].Magnitude = mag
+		}
+		if critical, _ := row["critical"].(bool); critical {
+			cases[i].Critical = true
+		}
+		base := asFloat(row["baseline_score"])
+		cand := asFloat(row["candidate_score"])
+		if base > cand && base-cand > cases[i].Magnitude {
+			cases[i].Magnitude = base - cand
+		}
+	}
+	return cases
+}
+
+func (f *Factory) attachMatchedControls(d model.Domain, lesson model.Lesson, result map[string]any) {
+	policy := f.discoveryPolicy(d)
+	if len(policy.MatchDimensions) == 0 && lesson.DiscoveryRunID == "" {
+		return
+	}
+	slice := learning.SliceFromRecord(nil, map[string]any{"slice": lesson.Scope["equals"]}, policy.SliceKey)
+	if slice == "" {
+		if lesson.Scope != nil {
+			slice = strings.TrimSpace(fmt.Sprint(lesson.Scope["equals"]))
+			if slice == "<nil>" {
+				slice = ""
+			}
+		}
+	}
+	confirm := stringSlice(result["held_out_case_ids"])
+	if holdout := asMap(result["holdout"]); holdout != nil && fmt.Sprint(holdout["partition"]) != "" {
+		if split, err := f.EnsureHoldoutSplit(d.ID); err == nil {
+			_, ids, _ := learning.NextHoldoutPartition(split, f.holdoutConsumed(split.ID, lesson.ID))
+			confirm = ids
+			match := f.matchPattern(d, slice, confirm, split)
+			result["matched_controls"] = match
+			if match.Verdict != "supports" && lessonNeedsHoldout(lesson) {
+				result["verdict"] = "inconclusive"
+				result["reason"] = first(match.Limitation, "matched controls did not confirm a slice-specific effect")
+			}
+		}
+	}
 }

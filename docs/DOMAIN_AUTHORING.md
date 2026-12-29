@@ -544,6 +544,23 @@ pipeline_links:
 
 `downstream_domains` is accepted as the same list. Approving or delivering a case creates at most one downstream case per link. An optional `transform` is a Starlark script with `input`, `answer`, `mapped`, `listings`, and `case`. Set `result` to the downstream input, `skip` to omit the hop, or `route` to another loaded domain. The script is gas-, memory-, and time-capped and has no I/O. Cycles and hop-depth overruns are refused. Query `GET /api/cases/{id}/lineage`.
 
+## Harm policy and discovery validation
+
+```yaml
+harm_policy:
+  strict: false          # true keeps the zero-regression veto
+  max_harm_rate: 0.05
+  max_case_harm: 1
+discovery:
+  correction: benjamini_hochberg   # bonferroni | holm | benjamini_yekutieli
+  alpha: 0.05
+  slice_key: store
+  match_dimensions: [period, category, region]
+  min_controls: 3
+```
+
+Judgment lessons default to bounded harm. Policy lessons and `risk: high` domains default to `strict: true`. Discovery promotion uses the adjusted p-value at the configured alpha. Multi-record patterns confirm only on the holdout split, and slice claims report matched controls.
+
 ## Add-ons
 
 Package shared checks and read-only HTTP/MCP tools in `addon.yaml` with `name`, semver `version`, and optional `checksum`. Install with `agent-factory addon install --path examples/addons/price-checks`, review, then pin `name@version` to a domain. Stdio tool commands are refused. A folder may carry `signature.ed25519`, `addon.sig`, or a cosign bundle; verification uses `AGENT_FACTORY_TRUSTED_KEYS`. `agent-factory domain test <dir>` validates the pack and scores `eval-cases.jsonl` in an ephemeral database.

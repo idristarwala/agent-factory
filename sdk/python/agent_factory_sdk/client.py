@@ -210,3 +210,30 @@ class AgentFactoryClient:
 
     def run_rolling_backtest(self, domain_id: str, horizon: str, cutoffs: list[str]) -> dict[str, Any]:
         return self._request("POST", "/api/v1/backtests/rolling", {"domain_id": domain_id, "horizon": horizon, "cutoffs": cutoffs})
+
+    def reassess_lessons(self, domain_id: str = "") -> Any:
+        return self._request("POST", "/api/v1/lessons/reassess", {"domain_id": domain_id})
+
+    def holdout_split(self, domain_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/domains/" + urllib.parse.quote(domain_id, safe="") + "/holdout-split")
+
+    def discovery_cases(self, domain_id: str) -> Any:
+        return self._request("GET", "/api/v1/domains/" + urllib.parse.quote(domain_id, safe="") + "/discovery-cases")
+
+    def start_discovery_run(self, domain_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/discovery-runs", {"domain_id": domain_id})
+
+    def get_discovery_run(self, run_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/discovery-runs/" + urllib.parse.quote(run_id, safe=""))
+
+    def record_hypothesis(self, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/discovery-runs/" + urllib.parse.quote(run_id, safe="") + "/hypotheses", body)
+
+    def close_discovery_run(self, run_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/discovery-runs/" + urllib.parse.quote(run_id, safe="") + "/close", {})
+
+    def validate_pattern(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/patterns/validate", body)
+
+    def get_pattern(self, pattern_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/patterns/" + urllib.parse.quote(pattern_id, safe=""))

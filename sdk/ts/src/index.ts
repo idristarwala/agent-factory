@@ -246,4 +246,40 @@ export class AgentFactoryClient {
   runRollingBacktest(domainId: string, horizon: string, cutoffs: string[]): Promise<Json> {
     return this.request("POST", "/api/v1/backtests/rolling", { domain_id: domainId, horizon, cutoffs });
   }
+
+  reassessLessons(domainId = ""): Promise<unknown> {
+    return this.request("POST", "/api/v1/lessons/reassess", { domain_id: domainId });
+  }
+
+  holdoutSplit(domainId: string): Promise<Json> {
+    return this.request("GET", `/api/v1/domains/${encodeURIComponent(domainId)}/holdout-split`);
+  }
+
+  discoveryCases(domainId: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/domains/${encodeURIComponent(domainId)}/discovery-cases`);
+  }
+
+  startDiscoveryRun(domainId: string): Promise<Json> {
+    return this.request("POST", "/api/v1/discovery-runs", { domain_id: domainId });
+  }
+
+  getDiscoveryRun(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/discovery-runs/${encodeURIComponent(id)}`);
+  }
+
+  recordHypothesis(id: string, body: Json): Promise<Json> {
+    return this.request("POST", `/api/v1/discovery-runs/${encodeURIComponent(id)}/hypotheses`, body);
+  }
+
+  closeDiscoveryRun(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/discovery-runs/${encodeURIComponent(id)}/close`, {});
+  }
+
+  validatePattern(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/patterns/validate", body);
+  }
+
+  getPattern(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/patterns/${encodeURIComponent(id)}`);
+  }
 }

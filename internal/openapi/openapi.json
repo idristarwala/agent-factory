@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Factory API",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "HTTP API for Agent Factory. Every /api route is also available under /api/v1. Authenticate with a bearer token or session cookie except for the public health, OpenAPI, login, OIDC, and webhook routes."
   },
   "servers": [
@@ -2815,6 +2815,30 @@
         }
       }
     },
+    "/api/lessons/reassess": {
+      "post": {
+        "operationId": "post_api_lessons_reassess",
+        "summary": "Reassess stored lessons with the stable significance test",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/lessons/preview-activation": {
       "post": {
         "operationId": "post_api_lessons_preview_activation",
@@ -2837,6 +2861,282 @@
             }
           }
         }
+      }
+    },
+    "/api/domains/{id}/holdout-split": {
+      "get": {
+        "operationId": "get_api_domains_id_holdout_split",
+        "summary": "Read or create the immutable discovery/validation/test split",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_api_domains_id_holdout_split",
+        "summary": "Create the immutable discovery/validation/test split",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/domains/{id}/discovery-cases": {
+      "get": {
+        "operationId": "get_api_domains_id_discovery_cases",
+        "summary": "List discovery-partition cases hidden from validation and test",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/domains/{id}/discovery-cases/{case}": {
+      "get": {
+        "operationId": "get_api_domains_id_discovery_cases_case",
+        "summary": "Read one discovery-partition case",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "case",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/discovery-runs": {
+      "post": {
+        "operationId": "post_api_discovery_runs",
+        "summary": "Start a discovery run and hypothesis family",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/discovery-runs/{id}": {
+      "get": {
+        "operationId": "get_api_discovery_runs_id",
+        "summary": "Read a discovery run with raw and adjusted p-values",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/discovery-runs/{id}/hypotheses": {
+      "post": {
+        "operationId": "post_api_discovery_runs_id_hypotheses",
+        "summary": "Record a tested, abandoned, or failed hypothesis",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/discovery-runs/{id}/close": {
+      "post": {
+        "operationId": "post_api_discovery_runs_id_close",
+        "summary": "Close a discovery run and freeze adjusted p-values",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/patterns/validate": {
+      "post": {
+        "operationId": "post_api_patterns_validate",
+        "summary": "Validate a candidate pattern on holdout data with matched controls",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/patterns/{id}": {
+      "get": {
+        "operationId": "get_api_patterns_id",
+        "summary": "Read a stored pattern validation",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/api/lessons/replay-progress": {

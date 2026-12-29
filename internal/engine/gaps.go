@@ -275,6 +275,7 @@ func (f *Factory) DraftFromGap(gapID, actorID, draftKind string) (map[string]any
 		lesson.Provenance = "steward"
 		if len(gap.ExampleCaseIDs) > 0 {
 			lesson.OriginCaseID = gap.ExampleCaseIDs[0]
+			lesson.DiscoveryCaseIDs = append([]string{}, gap.ExampleCaseIDs...)
 		}
 		if err := f.save("lesson", lesson.ID, lesson); err != nil {
 			return nil, err

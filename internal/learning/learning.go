@@ -374,6 +374,8 @@ func DomainFingerprint(d model.Domain, cfg model.Configuration) string {
 		"checks":           d.Checks,
 		"h_max":            d.HMax,
 		"scoring":          d.Scoring,
+		"harm_policy":      d.HarmPolicy,
+		"discovery":        d.Discovery,
 	}
 	return fingerprint(payload)
 }
@@ -486,36 +488,8 @@ func ExcludeOrigin(caseIDs []string, origin string, families map[string]string, 
 	return kept
 }
 
-// BinomialTail is the one-sided sign/binomial tail used by lesson assessment.
-// Discovery, CodeMode, and later validation waves must call this function so a
-// significance-test fix lands in one place.
-func BinomialTail(k, n int) float64 {
-	return binomialTail(k, n)
-}
-
 func binomialTail(k, n int) float64 {
-	if n == 0 {
-		return 1
-	}
-	total := 0.0
-	for i := k; i <= n; i++ {
-		total += float64(comb(n, i)) / math.Pow(2, float64(n))
-	}
-	return total
-}
-
-func comb(n, k int) int {
-	if k < 0 || k > n {
-		return 0
-	}
-	if k > n-k {
-		k = n - k
-	}
-	out := 1
-	for i := 1; i <= k; i++ {
-		out = out * (n - k + i) / i
-	}
-	return out
+	return BinomialTail(k, n)
 }
 
 func mean(xs []float64) float64 {
@@ -560,24 +534,31 @@ func AssessPairs(baseline, candidate map[string][]float64, repeats int) (map[str
 	}
 	changed := fixed + broken
 	p := 1.0
+	twoSided := 1.0
 	if changed > 0 {
 		p = binomialTail(fixed, changed)
+		twoSided = TwoSidedBinomial(fixed, broken)
 	}
+	p = ClampPValue(p)
+	twoSided = ClampPValue(twoSided)
 	gain := float64(fixed-broken) / math.Max(1, float64(fixed+broken+unchanged))
 	verdict := "inconclusive"
 	if changed == 0 {
 		verdict = "inconclusive"
-	} else if p <= Alpha && fixed > broken {
+	} else if ValidPValue(p) && p <= Alpha && fixed > broken {
 		verdict = "supports"
 	} else if broken > fixed {
 		verdict = "against"
 	}
 	harm := float64(broken) / math.Max(1, float64(fixed+broken+unchanged))
+	sort.Strings(worse)
 	return map[string]any{
 		"verdict": verdict, "fixed": fixed, "broken": broken, "unchanged": unchanged,
-		"gain": gain, "p_value": p, "harm": harm,
+		"gain": gain, "p_value": p, "two_sided_p_value": twoSided, "p_value_valid": ValidPValue(p),
+		"harm":        harm,
 		"harm_upper":  math.Min(1, harm+1.96*math.Sqrt(math.Max(harm*(1-harm), 1e-9)/math.Max(1, float64(changed)))),
 		"worse_cases": worse, "repeats": repeats, "ai_judge_only": false,
+		"adjusted_p_value": p, "correction_method": "none", "hypothesis_count": 1, "alpha": Alpha,
 	}, nil
 }
 

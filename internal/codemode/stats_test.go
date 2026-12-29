@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/codemode"
+	"github.com/idristarwala/agent-factory/internal/learning"
 )
 
 func TestStatsReferenceValues(t *testing.T) {
@@ -47,6 +48,46 @@ result = {
 	trend, _ := result["trend"].(map[string]any)
 	if math.Abs(asF(trend["slope"])-2) > 1e-9 {
 		t.Fatalf("slope=%v", trend["slope"])
+	}
+}
+
+func TestCodeModeBinomialMatchesLearningTail(t *testing.T) {
+	cases := [][2]int{{0, 0}, {1, 1}, {53, 100}, {10, 10}, {61, 120}, {90, 100}, {500, 1000}, {1, 10000}}
+	for _, tc := range cases {
+		k, n := tc[0], tc[1]
+		script := fmt.Sprintf(`result = stats.binomial(%d, %d)`, k, n)
+		got, err := codemode.EvalPure(context.Background(), script, nil, codemode.AnalyticsLimits())
+		if err != nil {
+			t.Fatalf("binomial(%d,%d): %v", k, n, err)
+		}
+		value, _ := got.Value.(map[string]any)
+		p := asF(value["result"])
+		want := learning.BinomialTail(k, n)
+		if math.Abs(p-want) > 1e-12 {
+			t.Fatalf("CodeMode binomial(%d,%d)=%.16g learning=%.16g", k, n, p, want)
+		}
+		if !learning.ValidPValue(p) {
+			t.Fatalf("CodeMode binomial(%d,%d)=%v is not a valid p-value", k, n, p)
+		}
+	}
+	// 53 better / 47 worse is chance on the shared one-sided tail.
+	if math.Abs(learning.BinomialTail(53, 100)-0.30865) > 1e-4 {
+		t.Fatalf("shared tail drifted: %v", learning.BinomialTail(53, 100))
+	}
+	script := `
+xs = [1.0, 1.0, 1.0, 0.0, 0.0]
+ys = [0.0, 0.0, 0.0, 1.0, 1.0]
+result = stats.sign_test(xs, ys)
+`
+	got, err := codemode.EvalPure(context.Background(), script, nil, codemode.AnalyticsLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ := got.Value.(map[string]any)
+	sign, _ := value["result"].(map[string]any)
+	want := learning.BinomialTail(3, 5) // two-sided convention uses max(pos,neg)
+	if math.Abs(asF(sign["p_value"])-want) > 1e-12 {
+		t.Fatalf("sign_test p=%v want %v (%#v)", sign["p_value"], want, sign)
 	}
 }
 
