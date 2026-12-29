@@ -1,0 +1,38 @@
+{
+  "dataset": "online-retail-ii-synthetic-fixture",
+  "notes": "seasonal January returns are not shrinkage; shrinkage is a separately injected label only",
+  "oracle_predictions": [
+    {
+      "confirmed": true,
+      "id": "R1",
+      "mechanism": "cancellation_spike",
+      "slice": {
+        "region": "United Kingdom"
+      }
+    },
+    {
+      "confirmed": true,
+      "id": "R2",
+      "mechanism": "anomalous_order",
+      "slice": {
+        "sku": "22111"
+      }
+    }
+  ],
+  "patterns": [
+    {
+      "id": "R1",
+      "mechanism": "cancellation_spike",
+      "slice": {
+        "region": "United Kingdom"
+      }
+    },
+    {
+      "id": "R2",
+      "mechanism": "anomalous_order",
+      "slice": {
+        "sku": "22111"
+      }
+    }
+  ]
+}

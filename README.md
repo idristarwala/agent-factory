@@ -344,6 +344,8 @@ Runtime self-healing stays inside the same read-only tool and budget boundaries.
 
 The completed v0.9.0 baseline sweep scored 12 real-world phases on an 8-cell OpenRouter split-role matrix (worker vs steward/arbiter/judge). Single-shot phases 1–5 and 7–12: **4851/5360 = 90.5%**. Phase 6 τ-bench Retail multi-turn MCP: **78/80 = 97.5%**. Full methodology is in [benchmarks/README.md](benchmarks/README.md). Per-cell tables are in [benchmarks/V0.9.0_MASTER_SCORECARD.md](benchmarks/V0.9.0_MASTER_SCORECARD.md). Current-tree fixtures and the governed-learning scorecard are in [benchmarks/fixtures](benchmarks/fixtures) and [benchmarks/V1.1.0_POSTFIX_SCORECARD.md](benchmarks/V1.1.0_POSTFIX_SCORECARD.md).
 
+Phase 13 adds pattern finding and root-cause discovery. The planted-pattern harness injects known failure modes from a seed and grades the exact slice and mechanism. A random-data null control expects no confirmed pattern. Ticketing, inventory, and forecasting dataset manifests live under [benchmarks/phase13](benchmarks/phase13/README.md). The offline oracle gate is in [benchmarks/PHASE13_OFFLINE_SCORECARD.md](benchmarks/PHASE13_OFFLINE_SCORECARD.md). CI runs `python3 benchmarks/phase13/harness/smoke.py` with no network or LLM calls.
+
 | Phase | Domain | v0.9.0 | Accuracy |
 | --- | --- | --- | --- |
 | 1 | Retail & catalog (ESCI, OFF, WDC) | 546/640 | 85.3% |
@@ -358,6 +360,7 @@ The completed v0.9.0 baseline sweep scored 12 real-world phases on an 8-cell Ope
 | 10 | LIA & store availability | 218/224 | 97.3% |
 | 11 | Assortment optimization (MCP solver tools) | 237/240 | 98.8% |
 | 12 | CID dedup, feed repair, taxonomy | 598/672 | 89.0% |
+| 13 | Pattern finding and root-cause discovery | offline oracle gate | planted recovery and null control |
 
 ## Documentation
 
@@ -369,9 +372,11 @@ The completed v0.9.0 baseline sweep scored 12 real-world phases on an 8-cell Ope
 | [docs/CUSTOMIZING.md](docs/CUSTOMIZING.md) | Providers, PostgreSQL, UI, per-role routing |
 | [docs/PROPERTIES.md](docs/PROPERTIES.md) | P1–P13 property tests |
 | [docs/evaluation.md](docs/evaluation.md) | Offline evaluation harness |
-| [benchmarks/README.md](benchmarks/README.md) | v0.9.0 12-phase real-world benchmark methodology |
+| [benchmarks/README.md](benchmarks/README.md) | Real-world benchmark methodology, including Phase 13 |
 | [benchmarks/V0.9.0_MASTER_SCORECARD.md](benchmarks/V0.9.0_MASTER_SCORECARD.md) | v0.9.0 master scorecard |
 | [benchmarks/V1.1.0_POSTFIX_SCORECARD.md](benchmarks/V1.1.0_POSTFIX_SCORECARD.md) | In-tree post-fix and governed-learning scorecard |
+| [benchmarks/phase13/README.md](benchmarks/phase13/README.md) | Phase 13 planted-pattern harness and dataset manifests |
+| [benchmarks/PHASE13_OFFLINE_SCORECARD.md](benchmarks/PHASE13_OFFLINE_SCORECARD.md) | Phase 13 offline oracle gate |
 | [docs/HANDOVER.md](docs/HANDOVER.md) | Run, test, known limits |
 | [docs/RELEASING.md](docs/RELEASING.md) | Tag release with `-ldflags` |
 | [AGENTS.md](AGENTS.md) | Canonical instructions for humans and coding agents |

@@ -1,0 +1,11 @@
+number,incident_state,assignment_group,category,subcategory,made_sla,opened_at,sys_updated_at
+INC100,New,Service Desk,Network,VPN,false,2016-02-01T00:00:00Z,2016-02-01T00:30:00Z
+INC100,Active,Network,Network,VPN,false,2016-02-01T01:00:00Z,2016-02-01T01:30:00Z
+INC100,Awaiting,Service Desk,Network,VPN,false,2016-02-01T02:00:00Z,2016-02-01T02:30:00Z
+INC100,Active,Network,Network,VPN,false,2016-02-01T03:00:00Z,2016-02-01T03:30:00Z
+INC100,Awaiting,Service Desk,Network,VPN,false,2016-02-01T04:00:00Z,2016-02-01T04:30:00Z
+INC100,Resolved,Network,Network,VPN,false,2016-02-01T05:00:00Z,2016-02-01T05:30:00Z
+INC201,Closed,Database,Software,DB-Timeout,false,2016-03-01T10:00:00Z,2016-03-01T18:00:00Z
+INC202,Closed,Database,Software,DB-Timeout,false,2016-03-02T10:00:00Z,2016-03-02T18:00:00Z
+INC203,Closed,Database,Software,DB-Timeout,false,2016-03-03T10:00:00Z,2016-03-03T18:00:00Z
+INC300,Closed,Hardware,Hardware,Laptop,true,2016-03-04T10:00:00Z,2016-03-04T11:00:00Z

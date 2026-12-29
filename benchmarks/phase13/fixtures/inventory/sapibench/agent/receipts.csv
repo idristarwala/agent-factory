@@ -1,0 +1,7 @@
+material_id,supplier_id,promised_lead,actual_lead,stockout
+M01,SUP-A,5,5,0
+M01,SUP-A,5,9,1
+M01,SUP-A,5,11,1
+M02,SUP-B,4,4,1
+M02,SUP-B,4,4,1
+M03,SUP-C,3,3,0

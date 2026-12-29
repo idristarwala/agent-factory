@@ -1,0 +1,43 @@
+{
+  "dataset": "anomod-synthetic-fixture",
+  "downstream_symptoms": [
+    {
+      "service_node": "gateway"
+    },
+    {
+      "service_node": "orders"
+    }
+  ],
+  "duplicate_clusters": [
+    [
+      "alert-pay-1",
+      "alert-pay-2"
+    ]
+  ],
+  "evaluation_cutoff": "2026-04-01T13:00:00Z",
+  "oracle_predictions": [
+    {
+      "cluster": [
+        "alert-pay-1",
+        "alert-pay-2"
+      ],
+      "confirmed": true,
+      "id": "A1",
+      "mechanism": "root_cause_service",
+      "onset": "2026-04-01T11:00:00Z",
+      "slice": {
+        "service_node": "payments"
+      }
+    }
+  ],
+  "patterns": [
+    {
+      "id": "A1",
+      "mechanism": "root_cause_service",
+      "onset": "2026-04-01T11:00:00Z",
+      "slice": {
+        "service_node": "payments"
+      }
+    }
+  ]
+}

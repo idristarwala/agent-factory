@@ -1,0 +1,6 @@
+thread_id,source,text
+U1,ubuntu,wifi drops after kernel update
+U2,ubuntu,wireless disconnects since last kernel
+G1,github,login 500 after deploy
+G2,github,auth returns 500 on login
+G3,github,new crash in exporter 2.1

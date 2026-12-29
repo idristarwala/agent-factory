@@ -1,0 +1,73 @@
+{
+  "dataset": "ubuntu-github-duplicate-fixture",
+  "duplicate_clusters": [
+    [
+      "U1",
+      "U2"
+    ],
+    [
+      "G1",
+      "G2"
+    ]
+  ],
+  "oracle_predictions": [
+    {
+      "cluster": [
+        "U1",
+        "U2"
+      ],
+      "confirmed": true,
+      "id": "D1",
+      "mechanism": "duplicate_cluster",
+      "slice": {
+        "series_id": "wifi-kernel"
+      }
+    },
+    {
+      "cluster": [
+        "G1",
+        "G2"
+      ],
+      "confirmed": true,
+      "id": "D2",
+      "mechanism": "duplicate_cluster",
+      "slice": {
+        "series_id": "login-500"
+      }
+    },
+    {
+      "cluster": [
+        "G3"
+      ],
+      "confirmed": true,
+      "id": "D3",
+      "mechanism": "emerging_issue",
+      "slice": {
+        "series_id": "exporter-crash"
+      }
+    }
+  ],
+  "patterns": [
+    {
+      "id": "D1",
+      "mechanism": "duplicate_cluster",
+      "slice": {
+        "series_id": "wifi-kernel"
+      }
+    },
+    {
+      "id": "D2",
+      "mechanism": "duplicate_cluster",
+      "slice": {
+        "series_id": "login-500"
+      }
+    },
+    {
+      "id": "D3",
+      "mechanism": "emerging_issue",
+      "slice": {
+        "series_id": "exporter-crash"
+      }
+    }
+  ]
+}

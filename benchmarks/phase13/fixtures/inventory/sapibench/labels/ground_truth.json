@@ -1,0 +1,41 @@
+{
+  "dataset": "sapibench-synthetic-fixture",
+  "oracle_predictions": [
+    {
+      "confirmed": true,
+      "id": "S1",
+      "mechanism": "lead_time_drift",
+      "slice": {
+        "sku": "M01",
+        "supplier_id": "SUP-A"
+      }
+    },
+    {
+      "confirmed": true,
+      "id": "S2",
+      "mechanism": "misconfigured_safety_stock",
+      "slice": {
+        "sku": "M02",
+        "supplier_id": "SUP-B"
+      }
+    }
+  ],
+  "patterns": [
+    {
+      "id": "S1",
+      "mechanism": "lead_time_drift",
+      "slice": {
+        "sku": "M01",
+        "supplier_id": "SUP-A"
+      }
+    },
+    {
+      "id": "S2",
+      "mechanism": "misconfigured_safety_stock",
+      "slice": {
+        "sku": "M02",
+        "supplier_id": "SUP-B"
+      }
+    }
+  ]
+}

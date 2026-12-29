@@ -1,0 +1,4 @@
+material_id,supplier_id,lead_time_master,safety_stock,reorder_point
+M01,SUP-A,5,20,40
+M02,SUP-B,4,2,8
+M03,SUP-C,3,15,30
