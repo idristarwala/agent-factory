@@ -137,7 +137,7 @@ Production: `DATABASE_URL=postgres://...`
 | Isolation | WAL, `MaxOpenConns(1)`, process mutex around `Store.Tx`, `_txlock=immediate`, busy retry up to 12 times | `SERIALIZABLE` transactions, serialization retry up to 8 times, `MaxOpenConns(16)` |
 | Work claim | `LIMIT 1` under the SQLite write lock | `FOR UPDATE SKIP LOCKED LIMIT 1` |
 | Lease | Default 30s (`AGENT_FACTORY_LEASE_SECONDS`). Heartbeat every lease/3, default 10s (`AGENT_FACTORY_HEARTBEAT`). Expired leases return to `ready`. | Same lease and heartbeat settings |
-| Schema | Versioned once-only migrations 4–15 under a lock, stamps `schema_version` `15`, promotes hot `records` columns, adds `scheduler_leases`, and stamps `tenant_id` on tenant-scoped tables | Same runner with Postgres advisory locks, `JSONB` bodies, and `LISTEN/NOTIFY` |
+| Schema | Versioned once-only migrations through schema v18 under a lock, stamps `schema_version` `18`, promotes hot `records` columns, adds `scheduler_leases`, and stamps `tenant_id` on tenant-scoped tables | Same runner with Postgres advisory locks, `JSONB` bodies, and `LISTEN/NOTIFY` |
 | Lifecycle | Request-context tenant scope stamps and strictly filters `tenant_id`. `agent-factory db migrate|status|rollback` manage schema versions. `agent-factory db backup` runs SQLite `VACUUM INTO`. `agent-factory db retain` archives expired rows. | `db backup` requires `pg_dump` and passes `PGPASSWORD` through the environment. Same retention, tenant, and migration commands. |
 | Shutdown | `SIGINT`/`SIGTERM` stop HTTP, the scheduler, and the worker pool, then close the factory | Same |
 

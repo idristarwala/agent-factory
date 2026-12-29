@@ -17,6 +17,10 @@
 
 - Honored SQL `ORDER BY col DESC`, left `?` inside string literals and JSONB operators unchanged, assigned unique Gemini stream tool-call IDs, converted Gemini `anyOf` null to `nullable`, pinned the Postgres migration advisory lock to one connection, reused the process DEK when sealing, and wired `agent-factory proveit release-gate`. See #539.
 
+### Release
+
+- Documented schema version 18 and computed release `SHA256SUMS` after scorecard artifacts are copied. The documented `workflow_dispatch` scorecard overlay for a tag that lacks the directory is unchanged. See #539.
+
 ### Integrity
 
 - Marked the published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards as superseded. Those artifacts did not execute Agent Factory; offline fixture results recorded a hardcoded Agent Factory MAE of 0.4. See #528.
