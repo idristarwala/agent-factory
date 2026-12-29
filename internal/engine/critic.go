@@ -93,7 +93,30 @@ func (f *Factory) runCritic(ctx model.CriticContext) []model.CriticObjection {
 	if fixture != nil {
 		return append([]model.CriticObjection{}, fixture.Objections...)
 	}
-	return nil
+	return f.defaultCriticObjections(ctx)
+}
+
+// defaultCriticObjections argues against the plan from evidence references only.
+// It does not receive the planner conversation.
+func (f *Factory) defaultCriticObjections(ctx model.CriticContext) []model.CriticObjection {
+	out := []model.CriticObjection{{
+		ID: "obj-guess", Label: model.CriticLabelGuess, Guess: true,
+		Claim:  "The proposed action may be irreversible or more costly than the plan states.",
+		Damage: 1,
+	}}
+	for _, ref := range ctx.EvidenceRefs {
+		ref = strings.TrimSpace(strings.TrimPrefix(ref, "record:"))
+		if ref == "" {
+			continue
+		}
+		out = append(out, model.CriticObjection{
+			ID: "obj-" + ref, Label: model.CriticLabelFact, Damage: 2,
+			Claim:  "Evidence " + ref + " should be checked before this action proceeds.",
+			Source: &model.CriticSource{Kind: "record", Ref: ref},
+		})
+		break
+	}
+	return out
 }
 
 func (f *Factory) normalizeObjections(c model.Case, objections []model.CriticObjection) []model.CriticObjection {
