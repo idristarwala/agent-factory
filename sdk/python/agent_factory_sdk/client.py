@@ -433,3 +433,29 @@ class AgentFactoryClient:
 
     def evaluate_case_done(self, case_id: str) -> dict[str, Any]:
         return self._request("POST", "/api/v1/cases/" + urllib.parse.quote(case_id, safe="") + "/done-criteria/evaluate", {})
+
+    def list_wiki_sources(self, domain_id: str = "") -> Any:
+        path = "/api/v1/wiki/sources" + (("?domain_id=" + urllib.parse.quote(domain_id, safe="")) if domain_id else "")
+        return self._request("GET", path)
+
+    def ingest_wiki_source(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/wiki/sources", body)
+
+    def get_wiki_source(self, source_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/wiki/sources/" + urllib.parse.quote(source_id, safe=""))
+
+    def list_wiki_pages(self, domain_id: str = "") -> Any:
+        path = "/api/v1/wiki/pages" + (("?domain_id=" + urllib.parse.quote(domain_id, safe="")) if domain_id else "")
+        return self._request("GET", path)
+
+    def put_wiki_page(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/wiki/pages", body)
+
+    def get_wiki_page(self, page_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/wiki/pages/" + urllib.parse.quote(page_id, safe=""))
+
+    def lint_wiki_page(self, page_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/wiki/pages/" + urllib.parse.quote(page_id, safe="") + "/lint", {})
+
+    def wiki_answer(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/wiki/answer", body)

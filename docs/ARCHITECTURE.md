@@ -370,6 +370,9 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `public_submissions` | `id` | Local public-benchmark artifacts and recorded external status |
 | `challenge_packs` | `id` | Adversarial domain-pack intake and isolated evaluation records |
 | `done_evaluations` | `id` | Tenant-scoped done-criteria check results with expected and observed values |
+| `wiki_sources` | `id` | Immutable content-hashed raw wiki sources |
+| `wiki_pages` | `id` | Cited wiki summary pages over raw sources |
+| `wiki_lint_results` | `id` | Citation lint findings for wiki pages |
 
 ### Logical `records.kind` values
 
@@ -582,6 +585,23 @@ erDiagram
   done_evaluations {
     TEXT id PK
     TEXT subject_id
+    TEXT status
+    TEXT tenant_id
+  }
+  wiki_sources {
+    TEXT id PK
+    TEXT content_hash
+    TEXT tenant_id
+  }
+  wiki_pages {
+    TEXT id PK
+    TEXT path
+    TEXT status
+    TEXT tenant_id
+  }
+  wiki_lint_results {
+    TEXT id PK
+    TEXT page_id
     TEXT status
     TEXT tenant_id
   }

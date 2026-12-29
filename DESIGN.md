@@ -19,6 +19,14 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 **Why:** reviewers and later checks need the original per-field justification. A lesson that changes sale price should not erase the citation trail for SKU or category.
 
+## Wiki memory cites immutable raw sources
+
+**Chosen:** agents keep wiki summary pages over immutable, content-hashed raw sources. Every number, date, and name on a wiki page carries a citation to a raw source. A validator flags uncited or mismatched claims on write and before a page is used as evidence. Answers that rely on flagged claims are marked unverified. Wiki files reuse virtual `/memories` paths rather than a second store.
+
+**Rejected:** letting agents edit raw sources, or treating an uncited wiki sentence as verified evidence.
+
+**Why:** summaries drift. Reviewers need the original document, record, tool output, or transcript behind every figure, date, and name.
+
 ## 0. When is a run done?
 
 **Chosen:** a task or job may declare a short done-criteria contract of machine-checkable success checks. The engine evaluates those checks outside the agent loop when completion is claimed. A run is complete only when every declared check passes.
@@ -99,7 +107,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 **Chosen:** SQLite WAL for one node; PostgreSQL with serializable transactions and `FOR UPDATE SKIP LOCKED` for many nodes. Schema migrations take `pg_advisory_lock` on one pinned connection. Workers use fencing tokens. Restart marks in-flight sends Unknown. `Factory.Open` rehydrates persisted domains: declarative HTTP/GraphQL/SQL/MCP sources, role prompts, MCP sessions, add-on pins, and operator action targets. A second Postgres worker that opened before the domain was loaded lazy-rehydrates on first Propose, Observe, or Act.
 
-SQLite opens with WAL, one connection, a process mutex around each transaction, and `_txlock=immediate`. PostgreSQL uses `SERIALIZABLE` and retries serialization failures. Both backends stamp `schema_version` `18` with versioned once-only advisory-locked migrations, a v12→v13 hot-column promotion, and v14 scheduler leases plus tenant columns. `records` stores indexed `domain_id`, `state`, `case_id`, `created_at`, and optional `tenant_id`; Postgres keeps `body` as `JSONB` and `created_at` as `TIMESTAMPTZ`. Identity tokens, reviewer leases, OIDC state, force-override quorum rows, durable stream messages, producer fencing state, deferred tool requests, per-turn step checkpoints, encryption key metadata, and archive runs live in those same stores. Virtual `/memories` files live in SQLite or PostgreSQL, never on raw disk. Emitted timestamps use fixed-width UTC `RFC3339FixedNano`. Default worker leases last 30 seconds and heartbeat at one-third of the lease. `serve` handles `SIGINT`/`SIGTERM` by shutting down HTTP, waiting for the scheduler, stopping the worker pool, and closing the factory. `agent-factory db backup` writes an online copy; `db retain` archives expired rows.
+SQLite opens with WAL, one connection, a process mutex around each transaction, and `_txlock=immediate`. PostgreSQL uses `SERIALIZABLE` and retries serialization failures. Both backends stamp `schema_version` `19` with versioned once-only advisory-locked migrations, a v12→v13 hot-column promotion, and v14 scheduler leases plus tenant columns. `records` stores indexed `domain_id`, `state`, `case_id`, `created_at`, and optional `tenant_id`; Postgres keeps `body` as `JSONB` and `created_at` as `TIMESTAMPTZ`. Identity tokens, reviewer leases, OIDC state, force-override quorum rows, durable stream messages, producer fencing state, deferred tool requests, per-turn step checkpoints, encryption key metadata, and archive runs live in those same stores. Virtual `/memories` files live in SQLite or PostgreSQL, never on raw disk. Emitted timestamps use fixed-width UTC `RFC3339FixedNano`. Default worker leases last 30 seconds and heartbeat at one-third of the lease. `serve` handles `SIGINT`/`SIGTERM` by shutting down HTTP, waiting for the scheduler, stopping the worker pool, and closing the factory. `agent-factory db backup` writes an online copy; `db retain` archives expired rows.
 
 Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transaction error holds the set and writes no member decisions. Bulk decide refuses the whole request when the preview hash or expected versions fail, then applies each remaining item independently and reports per-item success or error.
 

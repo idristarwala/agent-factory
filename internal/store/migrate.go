@@ -44,6 +44,7 @@ func allMigrations() []migration {
 		{version: 16, up: (*Store).applySchemaV16, down: (*Store).MigrateDownV16},
 		{version: 17, up: (*Store).applySchemaV17, down: (*Store).MigrateDownV17},
 		{version: 18, up: (*Store).applySchemaV18, down: (*Store).MigrateDownV18},
+		{version: 19, up: (*Store).applySchemaV19, down: (*Store).MigrateDownV19},
 	}
 }
 
@@ -298,6 +299,14 @@ func (s *Store) applySchemaV18() error {
 
 func (s *Store) MigrateDownV18() error {
 	return s.execAll(schemaV18DownSQL())
+}
+
+func (s *Store) applySchemaV19() error {
+	return s.execAll(schemaV19SQL())
+}
+
+func (s *Store) MigrateDownV19() error {
+	return s.execAll(schemaV19DownSQL())
 }
 
 func (s *Store) ensureMigrationCatalog() error {
@@ -603,5 +612,58 @@ func schemaV18DownSQL() []string {
 	return []string{
 		`DROP INDEX IF EXISTS idx_done_evaluations_subject`,
 		`DROP TABLE IF EXISTS done_evaluations`,
+	}
+}
+
+func schemaV19SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS wiki_sources (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			content_hash TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_wiki_sources_hash
+			ON wiki_sources (tenant_id, domain_id, content_hash)`,
+		`CREATE INDEX IF NOT EXISTS idx_wiki_sources_domain
+			ON wiki_sources (tenant_id, domain_id, created_at)`,
+		`CREATE TABLE IF NOT EXISTS wiki_pages (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			path TEXT NOT NULL,
+			status TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_wiki_pages_path
+			ON wiki_pages (tenant_id, domain_id, path)`,
+		`CREATE TABLE IF NOT EXISTS wiki_lint_results (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			page_id TEXT NOT NULL,
+			status TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_wiki_lint_page
+			ON wiki_lint_results (tenant_id, page_id, created_at)`,
+	}
+}
+
+func schemaV19DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_wiki_lint_page`,
+		`DROP TABLE IF EXISTS wiki_lint_results`,
+		`DROP INDEX IF EXISTS idx_wiki_pages_path`,
+		`DROP TABLE IF EXISTS wiki_pages`,
+		`DROP INDEX IF EXISTS idx_wiki_sources_domain`,
+		`DROP INDEX IF EXISTS idx_wiki_sources_hash`,
+		`DROP TABLE IF EXISTS wiki_sources`,
 	}
 }

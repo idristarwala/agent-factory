@@ -78,6 +78,19 @@ SUMMARIES = {
     ("GET", "/api/challenges/packs/{id}"): "Read one challenge pack intake record",
     ("POST", "/api/challenges/packs/{id}/evaluate"): "Evaluate an accepted challenge pack in an isolated environment",
     ("GET", "/api/challenges/plan"): "List accepted challenge packs for generality and false-discovery evaluation",
+    ("GET", "/api/wiki/sources"): "List immutable content-hashed wiki raw sources",
+    ("POST", "/api/wiki/sources"): "Ingest an immutable content-hashed wiki raw source",
+    ("GET", "/api/wiki/sources/{id}"): "Read one immutable wiki raw source",
+    ("PUT", "/api/wiki/sources/{id}"): "Refuse modification of an immutable wiki raw source",
+    ("POST", "/api/wiki/sources/{id}"): "Refuse modification of an immutable wiki raw source",
+    ("GET", "/api/wiki/pages"): "List wiki summary pages",
+    ("POST", "/api/wiki/pages"): "Create or update a wiki summary page and run citation lint",
+    ("GET", "/api/wiki/pages/{id}"): "Read one wiki summary page",
+    ("POST", "/api/wiki/pages/{id}/lint"): "Lint a wiki page for uncited or mismatched claims",
+    ("GET", "/api/wiki/pages/{id}/evidence"): "Lint a wiki page and return cited raw sources",
+    ("POST", "/api/wiki/pages/{id}/review"): "Record a reviewer verdict for a wiki page",
+    ("GET", "/api/wiki/lint"): "List persisted wiki citation lint results",
+    ("POST", "/api/wiki/answer"): "Answer from wiki pages, pull cited sources, and mark flagged claims unverified",
 }
 
 
