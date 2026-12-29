@@ -246,11 +246,10 @@ func (f *Factory) evaluateLabeledOnFactory(d model.Domain, casesPath, mode strin
 		if len(evidence) == 0 {
 			evidence = item.Observations
 		}
-		skipIntake := false
 		admitted, err := f.AdmitCase(AdmitOptions{
 			DomainID: d.ID, ItemID: itemID, AutoAdvance: &auto, Input: item.Input,
 			Metadata: map[string]any{"eval_run_id": runID, "eval": true}, Evidence: evidence,
-			Intake: &skipIntake,
+			Unattended: true,
 		})
 		row := map[string]any{"id": first(item.ID, itemID), "expected": item.Expected}
 		if err != nil {

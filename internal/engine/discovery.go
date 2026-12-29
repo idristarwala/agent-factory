@@ -44,6 +44,7 @@ type InvestigationRequest struct {
 	Scripts        []string            `json:"scripts,omitempty"`
 	DoneCriteria   *model.DoneCriteria `json:"done_criteria,omitempty"`
 	Intake         *bool               `json:"intake,omitempty"`
+	Unattended     bool                `json:"-"`
 }
 
 func (f *Factory) compareRecordsTool() registeredTool {
@@ -115,7 +116,7 @@ func (f *Factory) StartInvestigation(req InvestigationRequest) (model.Investigat
 		run.DoneUnchecked = true
 	}
 	if d, dErr := f.getDomain(req.DomainID); dErr == nil {
-		paused, intakeErr := f.startInvestigationIntake(&run, d, req.Intake)
+		paused, intakeErr := f.startInvestigationIntake(&run, d, req.Intake, req.Unattended)
 		if intakeErr != nil {
 			return run, intakeErr
 		}

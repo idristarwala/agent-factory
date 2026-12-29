@@ -45,7 +45,7 @@ CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 ./agent-factory quickstart
 ```
 
-The demo loads `examples/product-grouping`, proposes a grouping, records a correction, replays held-out cases to assess the lesson, activates it, and shows a later case answered as `split`. Confirm `later_answer` is `split` and `within_fifteen_minutes` is true. Offline quickstart JSON sets `mode` to `scripted_demo`. A configured live provider sets `mode` to `live`. The keyless demo skips clarify-first intake so it finishes without a person. Hybrid and human-governed jobs still restate the goal, ask up to five questions, and wait for confirmation.
+The demo loads `examples/product-grouping`, proposes a grouping, records a correction, replays held-out cases to assess the lesson, activates it, and shows a later case answered as `split`. Confirm `later_answer` is `split` and `within_fifteen_minutes` is true. Offline quickstart JSON sets `mode` to `scripted_demo`. A configured live provider sets `mode` to `live`. Unattended runs, including the keyless demo, skip clarify-first intake so they finish without a person. Attended hybrid and human-governed jobs still restate the goal, ask up to five questions, and wait for confirmation.
 
 Load a domain and open the UI:
 

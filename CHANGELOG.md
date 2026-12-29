@@ -10,7 +10,7 @@
 ### Engine
 
 - Added a domain-declared triage cascade that filters items with deterministic rules, SQL, or Starlark, then a cheap model, then a strong model. Each run stores a seeded audit sample of discarded items, per-stage counts and cost, and a comparison with sending every item to the strong model. Stage costs go through `BudgetGuard`, and a budget cap stops the run cleanly. See #519.
-- Added clarify-first intake. Hybrid and human-governed jobs restate the goal, ask up to five questions, and wait for confirmation before work starts. Autonomous jobs skip intake or use a Steward stand-in and never pause for a human. Disable with `intake.enabled: false` or job `intake: false`. The keyless quickstart demo skips intake so it completes without a person. See #520.
+- Added clarify-first intake. Attended hybrid and human-governed jobs restate the goal, ask up to five questions, and wait for confirmation before work starts. Autonomous jobs and unattended runs skip intake or use a Steward stand-in and never pause for a human. Unattended runs include benchmarks, learning curves, backtests, CLI batch commands, automated API runs, schedules, and quickstart. Disable with `intake.enabled: false` or job `intake: false`. See #520.
 - Schema v20 stores tenant-scoped `triage_runs` and `intake_records`.
 
 ### Engine

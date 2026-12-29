@@ -826,7 +826,7 @@ func runInvestigate(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer f.Close()
-	req := engine.InvestigationRequest{DomainID: *domainID, Question: *question, Records: records, Wait: *wait}
+	req := engine.InvestigationRequest{DomainID: *domainID, Question: *question, Records: records, Wait: *wait, Unattended: true}
 	if *measure != "" {
 		req.Measures = []string{*measure}
 	}

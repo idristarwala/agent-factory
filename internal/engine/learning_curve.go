@@ -325,7 +325,7 @@ func seedCurveHoldout(copy *curveCopy) error {
 	for i := 0; i < 6; i++ {
 		item := fmt.Sprintf("holdout-%s-%d", copy.name, i)
 		mem.Put(item, source.Lookup{Name: "lag", Status: model.EvidencePresent, Value: 100, Sensitivity: model.SensitivityInternal})
-		c, err := copy.factory.AdmitCase(AdmitOptions{DomainID: copy.domain.ID, ItemID: item, AutoAdvance: &auto})
+		c, err := copy.factory.AdmitCase(AdmitOptions{DomainID: copy.domain.ID, ItemID: item, AutoAdvance: &auto, Unattended: true})
 		if err != nil {
 			return err
 		}

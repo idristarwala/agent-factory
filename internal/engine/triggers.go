@@ -209,7 +209,8 @@ func (f *Factory) fireTriggerContext(ctx context.Context, tr model.InboundTrigge
 	auto := true
 	c, err := f.AdmitCase(AdmitOptions{
 		DomainID: tr.DomainID, ItemID: itemID, AutoAdvance: &auto, Input: input,
-		Metadata: StampTrace(ctx, map[string]any{"trigger_id": tr.ID, "idempotency_key": idempotencyKey}),
+		Metadata:   StampTrace(ctx, map[string]any{"trigger_id": tr.ID, "idempotency_key": idempotencyKey}),
+		Unattended: true,
 	})
 	if err != nil {
 		stored.Status = "failed"

@@ -88,7 +88,14 @@ func restatementFor(goal, question string) string {
 	}
 }
 
-func (f *Factory) startCaseIntake(c *model.Case, d model.Domain, jobFlag *bool, question string) error {
+func intakeWaitsForPerson(mode string, unattended bool) bool {
+	if unattended {
+		return false
+	}
+	return mode == model.GovernanceHybrid || mode == model.GovernanceHumanGoverned
+}
+
+func (f *Factory) startCaseIntake(c *model.Case, d model.Domain, jobFlag *bool, question string, unattended bool) error {
 	if !intakeEnabled(d, jobFlag) {
 		return nil
 	}
@@ -100,7 +107,7 @@ func (f *Factory) startCaseIntake(c *model.Case, d model.Domain, jobFlag *bool, 
 		Restatement: restatementFor(d.Goal, question), Questions: intakeQuestions(d.Intake),
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if mode == model.GovernanceAutonomous {
+	if !intakeWaitsForPerson(mode, unattended) {
 		if d.Intake != nil && d.Intake.StewardStandin {
 			rec.Path = model.IntakePathSteward
 			rec.Status = model.IntakeStatusStandin
@@ -109,13 +116,13 @@ func (f *Factory) startCaseIntake(c *model.Case, d model.Domain, jobFlag *bool, 
 			rec.ConfirmedBy = "steward"
 			rec.ConfirmedAt = now
 			c.PlanGoal = rec.PlanGoal
-			f.event("intake_steward_standin", map[string]any{"intake_id": rec.ID, "case_id": c.ID, "path": rec.Path, "restatement": rec.Restatement})
+			f.event("intake_steward_standin", map[string]any{"intake_id": rec.ID, "case_id": c.ID, "path": rec.Path, "restatement": rec.Restatement, "unattended": unattended})
 		} else {
 			rec.Path = model.IntakePathSkip
 			rec.Status = model.IntakeStatusSkipped
 			rec.PlanGoal = rec.Restatement
 			c.PlanGoal = rec.PlanGoal
-			f.event("intake_skipped", map[string]any{"intake_id": rec.ID, "case_id": c.ID, "path": rec.Path, "governance_mode": mode})
+			f.event("intake_skipped", map[string]any{"intake_id": rec.ID, "case_id": c.ID, "path": rec.Path, "governance_mode": mode, "unattended": unattended})
 		}
 		c.IntakeID = rec.ID
 		c.IntakeStatus = rec.Status
@@ -304,7 +311,7 @@ func seedDoneFromSuccess(existing *model.DoneCriteria, success string) *model.Do
 	return &normalized
 }
 
-func (f *Factory) startInvestigationIntake(run *model.InvestigationRun, d model.Domain, jobFlag *bool) (bool, error) {
+func (f *Factory) startInvestigationIntake(run *model.InvestigationRun, d model.Domain, jobFlag *bool, unattended bool) (bool, error) {
 	if !intakeEnabled(d, jobFlag) {
 		return false, nil
 	}
@@ -316,7 +323,7 @@ func (f *Factory) startInvestigationIntake(run *model.InvestigationRun, d model.
 		Restatement: restatementFor(d.Goal, run.Question), Questions: intakeQuestions(d.Intake),
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if mode == model.GovernanceAutonomous {
+	if !intakeWaitsForPerson(mode, unattended) {
 		if d.Intake != nil && d.Intake.StewardStandin {
 			rec.Path = model.IntakePathSteward
 			rec.Status = model.IntakeStatusStandin

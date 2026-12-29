@@ -165,11 +165,10 @@ func Run(dbPath, examplesDir string) (map[string]any, error) {
 	return result, nil
 }
 
-// admitDemoCase opens a scripted quickstart case without waiting for a person.
-// Hybrid and human-governed jobs still pause for clarify-first confirmation.
+// admitDemoCase opens a scripted quickstart case as an unattended run.
+// Interactive hybrid and human-governed jobs still pause for confirmation.
 func admitDemoCase(f *engine.Factory, domainID, itemID string) (model.Case, error) {
-	skipIntake := false
-	return f.AdmitCase(engine.AdmitOptions{DomainID: domainID, ItemID: itemID, Intake: &skipIntake})
+	return f.AdmitCase(engine.AdmitOptions{DomainID: domainID, ItemID: itemID, Unattended: true})
 }
 
 func consentIDs(v any) []string {

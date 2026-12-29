@@ -43,7 +43,7 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 
 ## Supported statements
 
-- The keyless quickstart produces a first result. Offline `later_answer` is `split`. Offline output is labelled `scripted_demo`, and assessment scores come from replayed cases. The demo skips clarify-first intake so it finishes without a person; hybrid and human-governed jobs still wait for confirmation.
+- The keyless quickstart produces a first result. Offline `later_answer` is `split`. Offline output is labelled `scripted_demo`, and assessment scores come from replayed cases. Unattended runs skip clarify-first intake so they finish without a person; attended hybrid and human-governed jobs still wait for confirmation.
 - The 24 property tests run on SQLite, and on PostgreSQL when `DATABASE_URL` is set.
 - Four starter domains load through the same loader.
 - `load-domain` and `POST /api/domains/load` register a declarative folder. HTTP path loads stay inside `AGENT_FACTORY_ALLOWED_ROOT`. The HTTP API refuses a stdio MCP `command`.

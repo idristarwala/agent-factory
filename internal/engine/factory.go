@@ -1103,6 +1103,7 @@ type AdmitOptions struct {
 	DoneCriteria *model.DoneCriteria
 	Intake       *bool
 	Question     string
+	Unattended   bool
 }
 
 func (f *Factory) Admit(domainID, itemID string, related []string, kind string) (model.Case, error) {
@@ -1130,7 +1131,7 @@ func (f *Factory) AdmitCase(in AdmitOptions) (model.Case, error) {
 	if err := f.attachAdmitCriteria(&c, d, in.DoneCriteria); err != nil {
 		return model.Case{}, err
 	}
-	if err := f.startCaseIntake(&c, d, in.Intake, first(in.Question, first(stringFromMap(in.Input, "question"), stringFromMap(in.Input, "goal")))); err != nil {
+	if err := f.startCaseIntake(&c, d, in.Intake, first(in.Question, first(stringFromMap(in.Input, "question"), stringFromMap(in.Input, "goal"))), in.Unattended); err != nil {
 		return model.Case{}, err
 	}
 	if c.IntakeStatus == model.IntakeStatusPending {

@@ -165,6 +165,77 @@ func TestIntakeDisablePerDomainAndJob(t *testing.T) {
 	}
 }
 
+func TestUnattendedRunsNeverWaitForIntake(t *testing.T) {
+	engine.SetIntakeDefaultOffForTests(false)
+	t.Cleanup(func() { engine.SetIntakeDefaultOffForTests(true) })
+	for _, mode := range []string{model.GovernanceHybrid, model.GovernanceHumanGoverned} {
+		f := openIntakeFactory(t, mode+"-unattended.db")
+		d := defineIntakeDomain(t, f, mode, nil)
+		c, err := f.AdmitCase(engine.AdmitOptions{DomainID: d.ID, ItemID: "set-auto", Unattended: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Condition == model.CaseWaitingForPerson || c.IntakeStatus == model.IntakeStatusPending {
+			t.Fatalf("%s unattended paused: %#v", mode, c)
+		}
+		if c.IntakeStatus != model.IntakeStatusSkipped {
+			t.Fatalf("%s unattended status %#v", mode, c)
+		}
+		if _, err := f.Propose(c.ID, ""); err != nil && err.Error() == "clarify-first intake is waiting for confirmation" {
+			t.Fatalf("%s unattended propose: %v", mode, err)
+		}
+		attended, err := f.AdmitCase(engine.AdmitOptions{DomainID: d.ID, ItemID: "set-human"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if attended.IntakeStatus != model.IntakeStatusPending || attended.Condition != model.CaseWaitingForPerson {
+			t.Fatalf("%s attended job should wait: %#v", mode, attended)
+		}
+	}
+}
+
+func TestUnattendedInvestigationNeverWaits(t *testing.T) {
+	engine.SetIntakeDefaultOffForTests(false)
+	t.Cleanup(func() { engine.SetIntakeDefaultOffForTests(true) })
+	f := openIntakeFactory(t, "invest-unattended.db")
+	d := defineIntakeDomain(t, f, model.GovernanceHumanGoverned, nil)
+	run, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "what patterns explain late deliveries?", Wait: true, Unattended: true,
+		Records: []map[string]any{{"id": "r1", "late": true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.IntakeStatus == model.IntakeStatusPending || run.Status == "waiting_for_intake" {
+		t.Fatalf("unattended investigation paused: %#v", run)
+	}
+	attended, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "what patterns explain late deliveries?", Wait: false,
+		Records: []map[string]any{{"id": "r2", "late": true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attended.IntakeStatus != model.IntakeStatusPending {
+		t.Fatalf("attended investigation should wait: %#v", attended)
+	}
+}
+
+func TestLearningCurveReplayIgnoresIntakeWait(t *testing.T) {
+	engine.SetIntakeDefaultOffForTests(false)
+	t.Cleanup(func() { engine.SetIntakeDefaultOffForTests(true) })
+	f := openIntakeFactory(t, "curve-intake.db")
+	run, err := f.RunLearningCurveReplay(engine.LearningCurveRequest{
+		Dataset: "retail-inventory", Scenario: "stable", Months: 6, Seed: 13, WorkDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.ID == "" {
+		t.Fatalf("learning curve %#v", run)
+	}
+}
+
 func TestLabeledEvalSkipsClarifyFirstIntake(t *testing.T) {
 	engine.SetIntakeDefaultOffForTests(false)
 	t.Cleanup(func() { engine.SetIntakeDefaultOffForTests(true) })

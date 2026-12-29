@@ -161,7 +161,7 @@ func (f *Factory) spawnOneDownstream(c model.Case, d model.Domain, prop model.Pr
 	auto := true
 	child, err := f.AdmitCase(AdmitOptions{
 		DomainID: downstream.ID, ItemID: itemID, Kind: downstream.CaseDefinition,
-		Input: input, AutoAdvance: &auto,
+		Input: input, AutoAdvance: &auto, Unattended: true,
 		Metadata: map[string]any{
 			"root_case_id": root, "parent_case_id": c.ID, "parent_proposal_id": prop.ID,
 			"pipeline_link_id": link.ID, "hop_depth": nextHop,

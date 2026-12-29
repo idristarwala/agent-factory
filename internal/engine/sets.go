@@ -60,6 +60,7 @@ func (f *Factory) CreateProposalSet(in CreateSetInput) (model.ProposalSet, error
 			c, err := f.AdmitCase(AdmitOptions{
 				DomainID: d.ID, ItemID: member.ItemID, Related: member.Related, Kind: member.Kind,
 				Evidence: member.Evidence, Input: member.Input, Metadata: member.Metadata, AutoAdvance: &auto,
+				Unattended: true,
 			})
 			if err != nil {
 				return model.ProposalSet{}, err
