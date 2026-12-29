@@ -1,0 +1,24 @@
+{
+  "dataset": "aiops-msds-synthetic-fixture",
+  "evaluation_cutoff": "2020-04-11T03:00:00Z",
+  "oracle_predictions": [
+    {
+      "confirmed": true,
+      "id": "M1",
+      "mechanism": "root_cause_service",
+      "slice": {
+        "service_node": "docker_001"
+      }
+    }
+  ],
+  "patterns": [
+    {
+      "id": "M1",
+      "mechanism": "root_cause_service",
+      "onset": "2020-04-11T02:00:00Z",
+      "slice": {
+        "service_node": "docker_001"
+      }
+    }
+  ]
+}

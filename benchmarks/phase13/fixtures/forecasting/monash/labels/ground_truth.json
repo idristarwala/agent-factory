@@ -1,0 +1,51 @@
+{
+  "baselines": [
+    "seasonal_naive",
+    "croston"
+  ],
+  "dataset": "monash-synthetic-fixture",
+  "oracle_predictions": [
+    {
+      "confirmed": true,
+      "forecast": 0.8,
+      "id": "N1",
+      "mechanism": "intermittent_demand",
+      "slice": {
+        "series_id": "intermittent"
+      },
+      "strategy": "croston"
+    },
+    {
+      "confirmed": true,
+      "forecast": 12.0,
+      "id": "N2",
+      "mechanism": "regime_shift",
+      "slice": {
+        "series_id": "multiseason"
+      },
+      "strategy": "seasonal_naive"
+    }
+  ],
+  "patterns": [
+    {
+      "actual": 0.8,
+      "forecast": 0.8,
+      "id": "N1",
+      "mechanism": "intermittent_demand",
+      "slice": {
+        "series_id": "intermittent"
+      },
+      "strategy": "croston"
+    },
+    {
+      "actual": 12.0,
+      "forecast": 12.0,
+      "id": "N2",
+      "mechanism": "regime_shift",
+      "slice": {
+        "series_id": "multiseason"
+      },
+      "strategy": "seasonal_naive"
+    }
+  ]
+}

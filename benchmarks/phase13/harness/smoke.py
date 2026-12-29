@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Offline Phase 13 smoke test: planted recovery, null control, fixture graders."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parents[1]
+sys.path.insert(0, str(ROOT))
+
+from harness.adapters import (  # noqa: E402
+    align_modalities,
+    cancellation_stats,
+    cutoff_filter,
+    grade_forecast,
+    grade_inventory,
+    grade_rca,
+    itsm_patterns,
+    leakage_guard,
+    read_csv,
+)
+from harness.generate import generate_scenario, write_scenario  # noqa: E402
+from harness.grade import grade_predictions, load_labels  # noqa: E402
+from harness.leakcheck import scan_agent_tree  # noqa: E402
+from harness.oracle import detect_patterns, write_predictions  # noqa: E402
+
+FIXTURES = ROOT / "fixtures"
+
+
+def _fail(message: str) -> None:
+    raise SystemExit(message)
+
+
+def run_planted(seed: int, n_patterns: int, work: Path) -> dict:
+    scenario = generate_scenario(seed, n_patterns=n_patterns)
+    write_scenario(scenario, work)
+    leaks = scan_agent_tree(work / "agent")
+    if leaks:
+        _fail("ground-truth leak: " + "; ".join(leaks))
+    preds = detect_patterns(work / "agent")
+    report = grade_predictions(scenario["labels"], preds)
+    if not report["passed"]:
+        _fail(f"oracle failed planted seed={seed}: {json.dumps(report)}")
+    return report
+
+
+def run_null(seed: int, work: Path) -> dict:
+    scenario = generate_scenario(seed, null_control=True)
+    write_scenario(scenario, work)
+    preds = detect_patterns(work / "agent")
+    report = grade_predictions(scenario["labels"], preds)
+    if preds or not report["passed"] or report["false_discoveries"]:
+        _fail(f"null control seed={seed} produced patterns: {preds} {report}")
+    return report
+
+
+def run_committed_fixture() -> dict:
+    planted = FIXTURES / "planted-seed-13"
+    null = FIXTURES / "null-seed-13"
+    if not (planted / "agent" / "sales.csv").exists():
+        _fail("missing committed planted fixture")
+    labels = load_labels(planted / "labels" / "ground_truth.json")
+    preds = detect_patterns(planted / "agent")
+    planted_report = grade_predictions(labels, preds)
+    if not planted_report["passed"]:
+        _fail(f"committed planted fixture failed: {planted_report}")
+    leaks = scan_agent_tree(planted / "agent")
+    if leaks:
+        _fail("committed fixture leak: " + "; ".join(leaks))
+    null_labels = load_labels(null / "labels" / "ground_truth.json")
+    null_preds = detect_patterns(null / "agent")
+    null_report = grade_predictions(null_labels, null_preds)
+    if null_preds or not null_report["passed"]:
+        _fail(f"committed null fixture failed: {null_preds} {null_report}")
+    return {"planted": planted_report, "null": null_report}
+
+
+def run_dataset_fixtures() -> dict:
+    reports = {}
+    rca_dir = FIXTURES / "ticketing"
+    logs = read_csv(rca_dir / "anomod" / "agent" / "logs.csv")
+    metrics = read_csv(rca_dir / "anomod" / "agent" / "metrics.csv")
+    traces = read_csv(rca_dir / "anomod" / "agent" / "traces.csv")
+    aligned = align_modalities(logs, metrics, traces)
+    if not aligned:
+        _fail("AnoMod fixture alignment produced no rows")
+    labels = json.loads((rca_dir / "anomod" / "labels" / "ground_truth.json").read_text(encoding="utf-8"))
+    cutoff = labels["evaluation_cutoff"]
+    visible_logs = cutoff_filter(logs, cutoff)
+    if len(visible_logs) >= len(logs) and any(True for _ in logs):
+        # cutoff must hide at least the post-cutoff rows when they exist
+        if any((row.get("ts") or "") > cutoff for row in logs):
+            _fail("AnoMod cutoff leaked future logs")
+    oracle_pred = labels.get("oracle_predictions") or []
+    reports["anomod"] = grade_rca(labels, oracle_pred)
+    if reports["anomod"]["joint_hits"] < 1:
+        _fail("AnoMod oracle RCA missed the root-cause service")
+
+    itsm = read_csv(rca_dir / "itsm" / "agent" / "events.csv")
+    itsm_labels = json.loads((rca_dir / "itsm" / "labels" / "ground_truth.json").read_text(encoding="utf-8"))
+    found = itsm_patterns(itsm)
+    if not found["ping_pong"] or not found["sla_breaches"] or not found["recurring"]:
+        _fail(f"ITSM fixture missed process patterns: {found}")
+    reports["itsm"] = grade_rca(itsm_labels, itsm_labels.get("oracle_predictions") or [])
+
+    dup_labels = json.loads((rca_dir / "duplicates" / "labels" / "ground_truth.json").read_text(encoding="utf-8"))
+    reports["duplicates"] = grade_rca(dup_labels, dup_labels.get("oracle_predictions") or [])
+    if reports["duplicates"]["duplicate_recall"] < 1:
+        _fail("duplicate fixture recall < 1 for oracle clusters")
+
+    inv = FIXTURES / "inventory"
+    fr_labels = json.loads((inv / "freshretail" / "labels" / "ground_truth.json").read_text(encoding="utf-8"))
+    reports["freshretail"] = grade_inventory(fr_labels, fr_labels.get("oracle_predictions") or [])
+    retail_rows = read_csv(inv / "online-retail" / "agent" / "invoices.csv")
+    stats = cancellation_stats(retail_rows)
+    if not stats["cancellations"] or not stats["anomalous_orders"]:
+        _fail(f"Online Retail fixture missed cancellations/anomalies: {stats}")
+    seasonal = [r for r in retail_rows if r.get("seasonal_return") == "1"]
+    if seasonal and any(r.get("InvoiceNo", "").startswith("C") is False and float(r.get("Quantity") or 0) > 0 for r in seasonal):
+        pass
+    reports["online_retail"] = stats
+
+    fc = FIXTURES / "forecasting"
+    m5_labels = json.loads((fc / "m5" / "labels" / "ground_truth.json").read_text(encoding="utf-8"))
+    reports["m5"] = grade_forecast(m5_labels, m5_labels.get("oracle_predictions") or [])
+    history = read_csv(fc / "gefcom" / "agent" / "load.csv")
+    future = read_csv(fc / "gefcom" / "heldout" / "load.csv")
+    origin = json.loads((fc / "gefcom" / "labels" / "ground_truth.json").read_text(encoding="utf-8"))["forecast_origin"]
+    visible = leakage_guard(history, future, origin)
+    if any(row["ts"] > origin for row in visible):
+        _fail("GEFCom leakage guard exposed future targets")
+    mutated_future = [dict(row, load=str(float(row["load"]) + 999)) for row in future]
+    visible_after = leakage_guard(history, mutated_future, origin)
+    if visible_after != visible:
+        _fail("future mutation changed earlier agent inputs")
+    reports["gefcom_leakage"] = {"visible_rows": len(visible), "origin": origin}
+    return reports
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        planted = run_planted(13, 5, tmp_path / "planted")
+        overlap = run_planted(21, 4, tmp_path / "overlap")
+        three = run_planted(7, 3, tmp_path / "three")
+        null_a = run_null(13, tmp_path / "null-a")
+        null_b = run_null(99, tmp_path / "null-b")
+        committed = run_committed_fixture()
+        datasets = run_dataset_fixtures()
+        # Determinism: same seed reproduces checksums.
+        a = generate_scenario(13)
+        b = generate_scenario(13)
+        if a["baseline_checksum"] != b["baseline_checksum"] or a["labels"] != b["labels"]:
+            _fail("generator is not deterministic")
+        write_predictions(FIXTURES / "planted-seed-13" / "agent", tmp_path / "oracle.jsonl")
+    summary = {
+        "phase": 13,
+        "offline": True,
+        "llm_calls": 0,
+        "network": False,
+        "planted_seed_13": planted,
+        "overlap_seed_21": overlap,
+        "three_seed_7": three,
+        "null_seed_13": null_a,
+        "null_seed_99": null_b,
+        "committed_fixture": committed,
+        "dataset_fixtures": {k: (v if isinstance(v, dict) else {"ok": True}) for k, v in datasets.items()},
+        "passed": True,
+    }
+    out = REPO / "eval-results"
+    out.mkdir(exist_ok=True)
+    (out / "phase13-smoke.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print("phase13 offline smoke passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

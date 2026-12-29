@@ -1,0 +1,54 @@
+id: inventory-anomaly
+version: "1"
+goal: Separate stockout censoring, phantom inventory, lead-time drift, late-delivery slices, and returns
+case_definition: inventory_window
+answer_fields:
+  - name: pattern_found
+    type: boolean
+    required: true
+  - name: mechanism
+    type: enum
+    required: true
+    enum: [stockout_censoring, true_zero_demand, phantom_inventory, lead_time_drift, misconfigured_safety_stock, late_delivery_slice, cancellation_spike, anomalous_order, shrinkage_injected, no_pattern]
+  - name: store_id
+    type: string
+    required: false
+  - name: category
+    type: string
+    required: false
+  - name: supplier_id
+    type: string
+    required: false
+  - name: sku
+    type: string
+    required: false
+allowed_actions: [record_finding]
+authorities:
+  expert: [decide, act]
+  owner: [decide, act, policy]
+risk: medium
+spending_limit: 200
+h_max: 0.08
+expert_time_limit: 40
+cannot_answer_score: 0.0
+person_must_decide_score: 1.0
+sources:
+  - name: observations
+checks:
+  - name: format
+  - name: allowed
+  - name: citations
+examples:
+  - id: inventory-window
+words:
+  case: inventory window
+random_review_rate: 0.2
+offline_rules:
+  - when: default
+    fields:
+      pattern_found: false
+      mechanism: no_pattern
+      store_id: ""
+      category: ""
+      supplier_id: ""
+      sku: ""

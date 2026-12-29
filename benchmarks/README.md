@@ -1,6 +1,6 @@
 # Real-world benchmarks
 
-This folder holds the completed Agent Factory **v0.9.0** 12-phase real-world benchmark sweep: the methodology for the suite, and the master scorecard of recorded results.
+This folder holds the completed Agent Factory **v0.9.0** 12-phase real-world benchmark sweep: the methodology for the suite, and the master scorecard of recorded results. Phase 13 adds pattern finding and root-cause discovery; its harness, manifests, and offline gate live under [phase13/](phase13/README.md).
 
 The published numbers are in [V0.9.0_MASTER_SCORECARD.md](V0.9.0_MASTER_SCORECARD.md). The sweep used binary `agent-factory 0.9.0 (5d0e9b3)` against OpenRouter. Current `main` is a later tree; treat these figures as the v0.9.0 baseline pass.
 
@@ -78,7 +78,7 @@ export AGENT_FACTORY_WORKERS=0
 
 Unset roles fall back to the global provider. Per-role routing is documented in [docs/CUSTOMIZING.md](../docs/CUSTOMIZING.md).
 
-## Twelve-phase suite
+## Thirteen-phase suite
 
 Phases 1–5 and 7–12 are single-shot labeled cases. Each item is admitted with evidence, the worker proposes once, and the proposal is scored against the gold answer. Domain folders stay declarative (`domain.yaml`, `schema.json`, `policies.yaml`, `SKILL.md`).
 
@@ -96,6 +96,7 @@ Phases 1–5 and 7–12 are single-shot labeled cases. Each item is admitted wit
 | 10 | LIA store availability | 28 | Local inventory / availability decisions |
 | 11 | Assortment optimization | 30 | Assortment answers that may call MCP solver tools |
 | 12 | CID dedup, feed repair, taxonomy | 28 × 3 = 84 | Dedup, feed repair, taxonomy assignment |
+| 13 | Planted patterns, incident RCA, inventory anomalies, forecasting regime shifts | seed-generated windows plus dataset fixtures | Exact slice and mechanism; timestamp-only is incorrect |
 
 Phases 8 and 11 attach MCP solver tools. The worker may call only tools the operator marked `read_only`. Solver lookups used in this sweep were exposed that way so Propose could run them.
 
@@ -172,6 +173,26 @@ The published sweep admitted each item (`POST /api/admit` or `POST /api/cases` w
 7. Do not commit run databases (`*.db`, `*.db-wal`, `*.db-shm`, `.agent-factory/`), raw provider logs that contain secrets, or API keys.
 
 A later tree (`main` after v0.9.0) can run the same protocol, but the published figures are the v0.9.0 baseline pass.
+
+## Phase 13: pattern finding and root-cause discovery
+
+Phase 13 asks whether the agent can discover recurring root causes, promotional spikes, censored stockouts, and regime shifts. Scoring uses one-to-one matching between reported and planted patterns. Full credit requires the exact slice and the mechanism. Duplicate predictions do not add credit. Random-data null controls treat any confirmed pattern as a false discovery.
+
+The planted-pattern harness starts from a clean synthetic baseline and injects 3–5 known modes from a seed: phantom inventory (on-hand > 0 and zero sales for 48 hours), supplier lead-time creep, ticket bursts tied to a POS version, a promotional spike, and a regime shift. Ground-truth labels stay out of agent-visible files. Later hours are reserved for held-out replay.
+
+Dataset tracks, licenses, and download steps:
+
+- Ticketing and incident RCA: AnoMod, AIOps 2019/2020, MSDS, ITSM event logs, Ubuntu/GitHub duplicate corpora
+- Inventory: FreshRetailNet-50K stockout censoring, SAPiBench, DataCo, UCI Online Retail II
+- Forecasting: TSB-AD/TimeEval, M5 hierarchy, Monash/GluonTS, GEFCom
+
+Large or restricted files are downloaded separately. CI uses in-tree synthetic fixtures. The offline smoke is:
+
+```bash
+python3 benchmarks/phase13/harness/smoke.py
+```
+
+See [phase13/README.md](phase13/README.md) and [PHASE13_OFFLINE_SCORECARD.md](PHASE13_OFFLINE_SCORECARD.md). Live Phase 13 runs are opt-in, exclude the most expensive models by default, and require a spending cap.
 
 ## Scorecard notation
 

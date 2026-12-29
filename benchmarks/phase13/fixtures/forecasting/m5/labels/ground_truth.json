@@ -1,0 +1,41 @@
+{
+  "dataset": "m5-synthetic-fixture",
+  "oracle_predictions": [
+    {
+      "confirmed": true,
+      "id": "H1",
+      "mechanism": "local_store_anomaly",
+      "slice": {
+        "hierarchy_level": "store",
+        "store_id": "CA_1"
+      }
+    },
+    {
+      "confirmed": true,
+      "id": "H2",
+      "mechanism": "chain_wide_promo",
+      "slice": {
+        "category": "FOODS",
+        "hierarchy_level": "chain"
+      }
+    }
+  ],
+  "patterns": [
+    {
+      "id": "H1",
+      "mechanism": "local_store_anomaly",
+      "slice": {
+        "hierarchy_level": "store",
+        "store_id": "CA_1"
+      }
+    },
+    {
+      "id": "H2",
+      "mechanism": "chain_wide_promo",
+      "slice": {
+        "category": "FOODS",
+        "hierarchy_level": "chain"
+      }
+    }
+  ]
+}

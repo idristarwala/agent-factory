@@ -1,0 +1,1 @@
+{"id":"inventory-null","item_id":"inventory-null","expected":{"pattern_found":false,"mechanism":"no_pattern","store_id":"","category":"","supplier_id":"","sku":""},"evidence":[{"name":"observations","status":"present","value":"hourly sales and on-hand counts with independent noise and no stockout flags","source":"phase13-inventory-null","sensitivity":"internal"}]}

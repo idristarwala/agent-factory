@@ -1,0 +1,17 @@
+ts,service_node,span_ms,parent
+2026-04-01T10:00:00Z,orders,40,gateway
+2026-04-01T10:00:00Z,payments,42,gateway
+2026-04-01T10:00:00Z,inventory,38,gateway
+2026-04-01T10:00:00Z,gateway,35,gateway
+2026-04-01T11:00:00Z,orders,40,gateway
+2026-04-01T11:00:00Z,payments,210,gateway
+2026-04-01T11:00:00Z,inventory,38,gateway
+2026-04-01T11:00:00Z,gateway,35,gateway
+2026-04-01T12:00:00Z,orders,40,gateway
+2026-04-01T12:00:00Z,payments,210,gateway
+2026-04-01T12:00:00Z,inventory,38,gateway
+2026-04-01T12:00:00Z,gateway,35,gateway
+2026-04-01T13:00:00Z,orders,40,gateway
+2026-04-01T13:00:00Z,payments,210,gateway
+2026-04-01T13:00:00Z,inventory,38,gateway
+2026-04-01T13:00:00Z,gateway,35,gateway
