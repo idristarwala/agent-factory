@@ -97,6 +97,7 @@ python3 scripts/check_agent_docs.py
 python3 benchmarks/phase13/harness/smoke.py
 python3 benchmarks/proveit/smoke.py
 python3 benchmarks/proveit/reproduce.py --offline
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.3.0 --commit "$(git rev-parse HEAD)"
 ./agent-factory proveit catalog
 ./agent-factory proveit scorecard
 ./agent-factory stats binomial --k 10 --n 10
@@ -120,7 +121,7 @@ The documented web command used by CI and the drift check is:
 npm ci && npm run typecheck && npm run build
 ```
 
-`make build` runs that web build, copies `web/dist` into `internal/webui/dist`, and compiles `./cmd/agent-factory`. `make test` runs `go test -race ./...`. `make check-docs` runs `python3 scripts/check_agent_docs.py`. Phase 13 offline discovery is `python3 benchmarks/phase13/harness/smoke.py`. Prove It offline smoke is `python3 benchmarks/proveit/smoke.py`. Prove It scorecard reproduction is `python3 benchmarks/proveit/reproduce.py --offline`. Live Phase 13 and Prove It runs need `PHASE13_SPEND_CAP_USD`.
+`make build` runs that web build, copies `web/dist` into `internal/webui/dist`, and compiles `./cmd/agent-factory`. `make test` runs `go test -race ./...`. `make check-docs` runs `python3 scripts/check_agent_docs.py`. Phase 13 offline discovery is `python3 benchmarks/phase13/harness/smoke.py`. Prove It offline smoke is `python3 benchmarks/proveit/smoke.py`. Prove It scorecard reproduction is `python3 benchmarks/proveit/reproduce.py --offline`. Release and evaluate verify the committed scorecard with `python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/vX.Y.Z --commit "$(git rev-parse HEAD)"` from a full clone. The release workflow checks out the tag with full history and tags. `workflow_dispatch` on `.github/workflows/release.yml` publishes an existing `vX.Y.Z` tag without moving it. Live Phase 13 and Prove It runs need `PHASE13_SPEND_CAP_USD`.
 
 ## HTTP surface agents should know
 

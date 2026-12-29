@@ -435,7 +435,7 @@ Phase 13 adds pattern finding and root-cause discovery. The planted-pattern harn
 | [benchmarks/PROVEIT_SCORECARD.md](benchmarks/PROVEIT_SCORECARD.md) | Latest Prove It release scorecard |
 | [docs/proveit.md](docs/proveit.md) | v1.3.0 Prove It overview for issues #492–#499 |
 | [docs/HANDOVER.md](docs/HANDOVER.md) | Run, test, known limits |
-| [docs/RELEASING.md](docs/RELEASING.md) | Tag release with `-ldflags` |
+| [docs/RELEASING.md](docs/RELEASING.md) | Tag release with `-ldflags`; full-history scorecard verify; dispatch an existing tag |
 | [AGENTS.md](AGENTS.md) | Canonical instructions for humans and coding agents |
 | [llms.txt](llms.txt) | Short map for language models |
 

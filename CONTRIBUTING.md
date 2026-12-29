@@ -27,3 +27,4 @@ DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
 - Keep the five strict boundaries atomic.
 - Add a domain as files, not as foundation code.
 - Update `AGENTS.md` and run the drift check when commands change.
+- Release from a tag. See `docs/RELEASING.md`. Evaluate and release checkouts need full git history so `python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/vX.Y.Z --commit "$(git rev-parse HEAD)"` can confirm the scorecard commit.
