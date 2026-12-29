@@ -1,0 +1,2 @@
+dataset_id,domain_id,split,mode,metric,agent_factory,best_baseline,best_baseline_method,higher_is_better,comparison,notes
+offline-forecast-fixture,forecast-regime,development,offline,mae,0.400000,0.000000,lightgbm,false,loss,synthetic fixture; lower MAE is better

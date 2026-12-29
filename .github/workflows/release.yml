@@ -53,6 +53,18 @@ jobs:
               raise SystemExit("release blocked: FDR gate failed")
           print("FDR gate passed", gate.get("pooled_fdr"))
           PY
+          python3 benchmarks/phase13/harness/generality.py
+          python3 benchmarks/phase13/harness/pack_guard.py --binary ./dist/agent-factory-linux-amd64
+          ./dist/agent-factory-linux-amd64 learning-curve --dataset retail-inventory --scenario stable --months 6 --seed 13 >/tmp/curve-retail.json
+          ./dist/agent-factory-linux-amd64 learning-curve --dataset energy-gefcom --scenario regime --months 6 --seed 13 >/tmp/curve-energy.json
+          python3 benchmarks/phase13/harness/release_sweep.py
+          VERSION="${GITHUB_REF_NAME#v}"
+          python3 benchmarks/proveit/reproduce.py --verify "benchmarks/proveit/scorecards/v${VERSION}" --commit "${GITHUB_SHA}"
+          mkdir -p dist/proveit-scorecard
+          cp -a "benchmarks/proveit/scorecards/v${VERSION}/." dist/proveit-scorecard/
+          cp benchmarks/PROVEIT_SCORECARD.md dist/PROVEIT_SCORECARD.md
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/*
+          files: |
+            dist/*
+            dist/proveit-scorecard/*

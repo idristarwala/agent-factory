@@ -147,6 +147,61 @@ func (s *Server) proveitReleaseGate(w http.ResponseWriter, r *http.Request) {
 	writeResult(w, report, err)
 }
 
+func (s *Server) proveitScorecards(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethod(w, "GET /api/proveit/scorecards")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"scorecards": engine.ListProveItScorecards()})
+}
+
+func (s *Server) proveitScorecard(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		card, err := engine.LoadProveItScorecard("latest")
+		if err != nil {
+			writeJSON(w, 404, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, card)
+	case http.MethodPost:
+		var in struct {
+			Recorded map[string]any `json:"recorded"`
+			Version  string         `json:"version"`
+			Commit   string         `json:"commit"`
+			OutDir   string         `json:"out_dir"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if in.Recorded == nil {
+			in.Recorded = map[string]any{}
+		}
+		report, err := s.Factory.GenerateProveItScorecard(in.Recorded, in.Version, in.Commit, in.OutDir)
+		writeResult(w, report, err)
+	default:
+		writeMethod(w, "GET or POST /api/proveit/scorecard")
+	}
+}
+
+func (s *Server) proveitScorecardByVersion(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethod(w, "GET /api/proveit/scorecard/{version}")
+		return
+	}
+	version := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/proveit/scorecard/"), "/")
+	if id := r.PathValue("version"); id != "" {
+		version = id
+	}
+	card, err := engine.LoadProveItScorecard(version)
+	if err != nil {
+		writeJSON(w, 404, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, card)
+}
+
 func (s *Server) proveitDiscover(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeMethod(w, "POST /api/proveit/discover")

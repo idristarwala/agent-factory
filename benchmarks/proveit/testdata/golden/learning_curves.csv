@@ -1,0 +1,2 @@
+dataset,scenario,month,learning_mae,frozen_mae,baseline_mae,delta_vs_frozen
+retail-inventory,stable,1,1.200000,1.500000,2.000000,-0.300000

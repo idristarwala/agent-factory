@@ -1,6 +1,16 @@
-# Prove It Wave 1
+# Prove It
 
-Baselines, sealed holdouts, and the release-blocking false-discovery gate.
+Baselines, sealed holdouts, the release-blocking false-discovery gate, and the published release scorecard.
+
+## Scorecard
+
+```bash
+python3 benchmarks/proveit/reproduce.py --offline
+python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.3.0
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.3.0
+```
+
+`--live` requires `PHASE13_SPEND_CAP_USD` and is refused in CI. Methodology: [METHODOLOGY.md](METHODOLOGY.md). Latest scorecard: [../PROVEIT_SCORECARD.md](../PROVEIT_SCORECARD.md).
 
 ## Offline smoke
 

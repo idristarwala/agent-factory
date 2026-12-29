@@ -1,0 +1,2 @@
+domain_id,trials,fdr,ci_low,ci_high,recall,planted_trials,passed
+pattern-discovery,8,0.000000,0.000000,0.000000,1.000000,2,true

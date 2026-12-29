@@ -38,6 +38,15 @@ python3 benchmarks/phase13/harness/smoke.py
 
 That offline smoke injects 3–5 planted failure modes from a seed, checks a random-data null control, and scores synthetic fixtures for the ticketing, inventory, and forecasting tracks. It makes no network or LLM calls. Methodology, manifests, and download steps are in [benchmarks/phase13/README.md](../benchmarks/phase13/README.md). The offline gate is in [benchmarks/PHASE13_OFFLINE_SCORECARD.md](../benchmarks/PHASE13_OFFLINE_SCORECARD.md).
 
+## Prove It overview
+
+v1.3.0 Prove It covers baselines (#492), sealed holdouts (#493), the FDR gate (#494), cross-field generality (#495), retail business value (#496), learning-curve replay (#497), public submissions and the adversarial challenge (#498), and the release scorecard (#499). The evaluation pipeline and methodology are in [proveit.md](proveit.md) and [benchmarks/proveit/METHODOLOGY.md](../benchmarks/proveit/METHODOLOGY.md). The latest published scorecard is [benchmarks/PROVEIT_SCORECARD.md](../benchmarks/PROVEIT_SCORECARD.md).
+
+```bash
+python3 benchmarks/proveit/reproduce.py --offline
+python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.3.0
+```
+
 ## Prove It: baselines, sealed holdouts, and the FDR gate
 
 v1.3.0 Wave 1 adds an external comparison and two release gates.

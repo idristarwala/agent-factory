@@ -1,0 +1,44 @@
+{
+  "commit": "testdata",
+  "configuration": {
+    "provider": "offline",
+    "seeds": [
+      7,
+      13
+    ]
+  },
+  "csv_sha256": {
+    "baseline_lift.csv": "2edcd72ea17aa3c86436fbed3f38b27de79cbe50f8ac76238a85f06ed85bbb68",
+    "business_value.csv": "5df00ef094f30a8ec51e78612ed47b9cb3e5ee60ff46b782fdcbb4af35e4d03a",
+    "datasets.csv": "68b5d60ca62201e4ef132bdce288d9b2083ab10e0f03c5204002a8f7824bf664",
+    "false_discoveries.csv": "d7d22010919dc593fd130face2ee5cb6269538a7961a3914474ef4e966598818",
+    "generality.csv": "af83e3bc6b6f9e9d15162d481ce10cb6662309239823594efb75d4426bd02295",
+    "learning_curves.csv": "f750e107428bb5db5f146d4be9b6bdac31d64cb2a6aea43f6c60e213e9e3556c"
+  },
+  "dataset_checksums": {},
+  "dataset_versions": {},
+  "dependency_versions": {},
+  "domain_pack_hashes": {},
+  "markdown_sha256": "4b0284221953b954fb605f3a684c6651909cbb2644be5a5993833565271d4c45",
+  "mode": "offline",
+  "models": {
+    "provider": "offline",
+    "single_llm": "scripted"
+  },
+  "public_seeds": [
+    7,
+    13,
+    21,
+    99
+  ],
+  "retired_seeds": [],
+  "schema": "proveit-manifest-v1",
+  "scorecard_sha256": "d32d18f715c8dd12c4717216dcc205cccf7efd48a5fd9ddd88606b5a0fe123b1",
+  "spend_cap_usd": null,
+  "thresholds": {
+    "fdr_max": 0.05,
+    "min_null_trials": 8,
+    "min_planted_recall": 0.5
+  },
+  "version": "1.3.0"
+}

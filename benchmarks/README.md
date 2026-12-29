@@ -1,6 +1,6 @@
 # Real-world benchmarks
 
-This folder holds the completed Agent Factory **v0.9.0** 12-phase real-world benchmark sweep: the methodology for the suite, and the master scorecard of recorded results. Phase 13 adds pattern finding and root-cause discovery; its harness, manifests, and offline gate live under [phase13/](phase13/README.md). v1.3.0 Wave 2 adds the published generality index, non-retail packs, the pack guard, and chronological learning-curve replay.
+This folder holds the completed Agent Factory **v0.9.0** 12-phase real-world benchmark sweep: the methodology for the suite, and the master scorecard of recorded results. Phase 13 adds pattern finding and root-cause discovery; its harness, manifests, and offline gate live under [phase13/](phase13/README.md). v1.3.0 Wave 2 adds the published generality index, non-retail packs, the pack guard, and chronological learning-curve replay. v1.3.0 Wave 4 publishes the reproducible Prove It scorecard at [PROVEIT_SCORECARD.md](PROVEIT_SCORECARD.md). Methodology is in [proveit/METHODOLOGY.md](proveit/METHODOLOGY.md).
 
 The published numbers are in [V0.9.0_MASTER_SCORECARD.md](V0.9.0_MASTER_SCORECARD.md). The sweep used binary `agent-factory 0.9.0 (5d0e9b3)` against OpenRouter. Current `main` is a later tree; treat these figures as the v0.9.0 baseline pass.
 
@@ -223,6 +223,16 @@ agent-factory business-value --input score.json
 ## Public submissions and the adversarial challenge
 
 Local exporters cover TSB-AD, M5-style forecasting, and tau-bench. Details are in [PUBLIC_BENCHMARKS.md](PUBLIC_BENCHMARKS.md). Challenge rules are in [CHALLENGE.md](CHALLENGE.md). Submission tooling writes upload files and records status. It does not auto-submit.
+
+## Prove It scorecard
+
+```bash
+python3 benchmarks/proveit/reproduce.py --offline
+python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.3.0
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.3.0
+```
+
+`--live` is manual, requires `PHASE13_SPEND_CAP_USD`, and is refused in CI. Offline results and live results stay in separate sections. The release workflow attaches the scorecard and CSVs.
 
 ## Scorecard notation
 

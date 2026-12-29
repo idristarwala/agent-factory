@@ -178,7 +178,7 @@ commands:
   db migrate           apply pending versioned schema migrations
   db status            print applied and pending schema migrations
   db rollback          roll back the latest schema migration [--to VERSION]
-  proveit              run Prove It baselines, sealed holdouts, or the FDR gate
+  proveit              run Prove It baselines, sealed holdouts, the FDR gate, or the scorecard
   stats                compute BinomialTail p-values or FDR-adjusted families
 `
 }
@@ -1280,7 +1280,7 @@ func runStats(args []string, stdout, stderr io.Writer) int {
 
 func runProveIt(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || isHelp(args[0]) {
-		fmt.Fprintln(stderr, "usage: agent-factory proveit catalog|discover|fdr-gate|holdouts|release-gate")
+		fmt.Fprintln(stderr, "usage: agent-factory proveit catalog|discover|fdr-gate|holdouts|release-gate|scorecard")
 		return 2
 	}
 	switch args[0] {
@@ -1347,6 +1347,68 @@ func runProveIt(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "holdouts":
 		_ = json.NewEncoder(stdout).Encode(map[string]any{"holdouts": engine.HoldoutManifest()})
+		return 0
+	case "scorecard":
+		fs := flag.NewFlagSet("proveit scorecard", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		input := fs.String("input", "", "recorded results JSON")
+		outDir := fs.String("out", "", "output directory")
+		version := fs.String("version", engine.ProveItScorecardVersion, "release version")
+		commit := fs.String("commit", "", "evaluated commit")
+		verify := fs.Bool("verify", false, "verify a published scorecard directory")
+		dir := fs.String("dir", "", "published scorecard directory")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if *verify {
+			target := *dir
+			if target == "" {
+				target = *outDir
+			}
+			errsFound := engine.VerifyProveItScorecard(target, *commit, true)
+			if len(errsFound) > 0 {
+				for _, item := range errsFound {
+					fmt.Fprintln(stderr, item)
+				}
+				return 1
+			}
+			_ = json.NewEncoder(stdout).Encode(map[string]any{"ok": true})
+			return 0
+		}
+		if strings.TrimSpace(*input) == "" {
+			card, err := engine.LoadProveItScorecard(*version)
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(card)
+			return 0
+		}
+		raw, err := os.ReadFile(*input)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		var recorded map[string]any
+		if err := json.Unmarshal(raw, &recorded); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		f, code := openFactory(stderr)
+		if f == nil {
+			return code
+		}
+		defer f.Close()
+		report, err := f.GenerateProveItScorecard(recorded, *version, *commit, *outDir)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(report)
 		return 0
 	default:
 		fmt.Fprintf(stderr, "unknown proveit command %s\n", args[0])

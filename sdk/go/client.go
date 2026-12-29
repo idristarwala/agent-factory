@@ -819,6 +819,34 @@ func (c *Client) ProveItDiscover(body map[string]any) (map[string]any, error) {
 	return out, err
 }
 
+// ListProveItScorecards is GET /api/v1/proveit/scorecards.
+func (c *Client) ListProveItScorecards() (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/proveit/scorecards", &out)
+	return out, err
+}
+
+// GetProveItScorecard is GET /api/v1/proveit/scorecard.
+func (c *Client) GetProveItScorecard() (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/proveit/scorecard", &out)
+	return out, err
+}
+
+// GetProveItScorecardVersion is GET /api/v1/proveit/scorecard/{version}.
+func (c *Client) GetProveItScorecardVersion(version string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/proveit/scorecard/"+url.PathEscape(version), &out)
+	return out, err
+}
+
+// GenerateProveItScorecard is POST /api/v1/proveit/scorecard.
+func (c *Client) GenerateProveItScorecard(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/proveit/scorecard", body, &out)
+	return out, err
+}
+
 // StatsBinomial is POST /api/v1/stats/binomial.
 func (c *Client) StatsBinomial(k, n int) (map[string]any, error) {
 	var out map[string]any
