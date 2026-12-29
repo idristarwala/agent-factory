@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -178,7 +179,11 @@ func (o *Offline) Name() string { return "offline" }
 func (o *Offline) Model() string { return "offline" }
 
 func (o *Offline) Complete(_ context.Context, req Request) (Response, error) {
-	req = normalizeRequest(req, o.SupportsAssistantPrefill())
+	normalized, err := normalizeRequest(req, o.SupportsAssistantPrefill())
+	if err != nil {
+		return Response{}, err
+	}
+	req = normalized
 	safe := Request{
 		Purpose:         req.Purpose,
 		Instructions:    redact.Text(req.Instructions),
@@ -361,12 +366,22 @@ func newHTTP(name, base, key, model, kind string, opt Options) *httpProvider {
 	if opt.Timeout <= 0 {
 		opt.Timeout = DefaultTimeout
 	}
+	if opt.ReadTimeout <= 0 {
+		opt.ReadTimeout = opt.Timeout
+		if opt.ReadTimeout < DefaultReadTimeout && opt.Timeout == DefaultTimeout {
+			opt.ReadTimeout = DefaultReadTimeout
+		}
+	}
+	clientTimeout := opt.Timeout
+	if opt.ReadTimeout > clientTimeout {
+		clientTimeout = opt.ReadTimeout
+	}
 	if opt.Retries < 0 {
 		opt.Retries = DefaultRetries
 	}
 	return &httpProvider{
 		name: name, base: strings.TrimRight(base, "/"), key: key, model: model,
-		client: &http.Client{Timeout: opt.Timeout}, kind: kind,
+		client: &http.Client{Timeout: clientTimeout}, kind: kind,
 		maxTokens: opt.MaxTokens, reasoningEffort: opt.ReasoningEffort, retries: opt.Retries,
 		jsonObject: kind == "openai", sleep: sleepContext,
 	}
@@ -381,7 +396,11 @@ func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, err
 	span.Set("llm.provider", p.kind)
 	span.Set("llm.model", p.model)
 	defer span.End()
-	req = normalizeRequest(req, p.SupportsAssistantPrefill())
+	normalized, err := normalizeRequest(req, p.SupportsAssistantPrefill())
+	if err != nil {
+		return Response{}, err
+	}
+	req = normalized
 	if req.Purpose == "" || req.Purpose == "propose" {
 		AttachProposalSchema(&req)
 	}
@@ -490,12 +509,30 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 		raw, readErr := readProviderBody(resp.Body, maxProviderBody)
 		_ = resp.Body.Close()
 		if readErr != nil {
-			return Response{}, &ProviderError{Kind: ErrInvalid, Message: readErr.Error()}
+			kind := ErrInvalid
+			if os.IsTimeout(readErr) || strings.Contains(readErr.Error(), "deadline") {
+				kind = ErrTimeout
+			}
+			lastErr = &ProviderError{Kind: kind, Message: readErr.Error()}
+			if transientReadError(readErr) && ctx.Err() == nil && attempt < attempts-1 {
+				if waitErr := p.sleep(ctx, backoffDuration(attempt, 0, "")); waitErr != nil {
+					return Response{}, &ProviderError{Kind: ErrTimeout, Message: redact.Text(waitErr.Error())}
+				}
+				continue
+			}
+			return Response{}, lastErr
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			text, truncated, toolCalls, finish, err := extractChat(p.kind, raw)
 			if err != nil {
-				return Response{}, &ProviderError{Kind: ErrInvalid, Message: err.Error()}
+				lastErr = &ProviderError{Kind: ErrInvalid, Message: err.Error()}
+				if transientReadError(err) && ctx.Err() == nil && attempt < attempts-1 {
+					if waitErr := p.sleep(ctx, backoffDuration(attempt, 0, "")); waitErr != nil {
+						return Response{}, &ProviderError{Kind: ErrTimeout, Message: redact.Text(waitErr.Error())}
+					}
+					continue
+				}
+				return Response{}, lastErr
 			}
 			parsed := parseJSONObject(text)
 			return Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: extractUsage(raw), ToolCalls: toolCalls, FinishReason: finish}, nil
@@ -955,6 +992,21 @@ func (p *httpProvider) sanitize(text string) string {
 
 func retryableStatus(code int) bool {
 	return code == 429 || code >= 500
+}
+
+func transientReadError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || os.IsTimeout(err) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unexpected eof") ||
+		strings.Contains(msg, "while reading body") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "deadline exceeded")
 }
 
 func retryMaxWait() time.Duration {

@@ -46,6 +46,9 @@ func TestNormalizeToolResultOrdering(t *testing.T) {
 	if got[len(got)-1].Role == "assistant" {
 		t.Fatalf("request still ends on assistant: %#v", got)
 	}
+	if err := ValidateToolPairing(got); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestTauBenchPrefillFixtureReplaysOffline(t *testing.T) {

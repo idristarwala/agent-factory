@@ -7,7 +7,7 @@ v1.3.0 Wave 3: retail business-value scoring reports modeled stockout dollars, o
 v1.3.0 Wave 2: packs declare `pattern_vocab`; `POST /api/generality` publishes the generality index; the pack guard blocks engine coupling; `POST /api/learning-curves` replays six months against a frozen copy.
 v1.3.0 Wave 4: `python3 benchmarks/proveit/reproduce.py --offline` publishes a versioned Prove It scorecard from recorded results. `GET /api/proveit/scorecard` reads the latest artifact. Evaluate and release verify with `--commit` from a full clone. The release workflow fails if the scorecard is missing, incomplete, or inconsistent. `workflow_dispatch` can publish an existing tag without moving it.
 
-v1.2.0 Wave 5: `POST /api/findings` and MCP `submit_finding` accept untrusted findings; `/patterns` reviews them; confirmed patterns are monitored for expiry; providers normalize assistant-prefill message order; `governance_mode` controls human-approval deferrals.
+v1.2.0 Wave 5: `POST /api/findings` and MCP `submit_finding` accept untrusted findings; `/patterns` reviews them; confirmed patterns are monitored for expiry; providers normalize assistant-prefill message order and keep every assistant tool call paired with exactly one tool result; `governance_mode` controls human-approval deferrals.
 
 ## Commands
 
@@ -58,7 +58,7 @@ v1.0.0 Wave C adds structured slog, Prometheus `/metrics`, OpenTelemetry traces,
 v1.1.0 Wave 1 rehydrates persisted domains, sources, MCP sessions, role prompts, add-on pins, and operator action targets on `Factory.Open` and on a second Postgres worker, and adds gas-capped Starlark `pipeline_links` transforms. Rehydration leaves live scheduler leases and unexpired work leases in place.
 v1.2.0 Wave 2 compares record field values across a dataset, pages SQL sources with explicit truncation metadata, adds a bounded CodeMode `stats` module, and runs dataset-level investigations through engine, API, and CLI.
 v1.2.0 Wave 3 scores numeric forecasts by closeness, ingests live outcomes into candidate lessons without auto-activation, enforces as-of cutoffs on point-in-time backtests, and applies bounded relative numeric lesson adjustments.
-v1.2.0 Wave 5 adds authenticated finding submission, a pattern review UI, confirmed-pattern monitoring, provider message normalization, and governance-mode deferrals. Swarm-confirmed patterns appear on `/patterns` and enter decay monitoring.
+v1.2.0 Wave 5 adds authenticated finding submission, a pattern review UI, confirmed-pattern monitoring, provider message normalization with strict tool-call pairing, and governance-mode deferrals. Swarm-confirmed patterns appear on `/patterns` and enter decay monitoring.
 v1.2.0 Wave 4 adds a collaborative discovery swarm with shared findings, a pre-flight Code Fixer, parallel specialists, iterative follow-up, a Critic stall-detector, a durable hypothesis ledger, partitioned search, and a hard budget guard. Schema version 15 stores the ledger, findings, rounds, and partitions.
 v1.2.0 Wave 1 fixes the lesson significance test with a log-space binomial tail, adds Benjamini-Hochberg multiple-comparison control, immutable holdout splits, bounded statistical harm tolerance, and matched-control pattern validation. Reassess stored lessons with `agent-factory reassess-lessons`.
 Schema version 15 stores the hypothesis ledger and investigation swarm tables. Schema version 14 stores identity tokens, scheduler leases, and tenant_id on tenant-scoped tables. Version 13 stores identity tokens, reviewer leases, OIDC state, force-override quorum rows, durable streams, deferred tool requests, step checkpoints, encryption key metadata, and archive runs, plus indexed records hot columns, `case_board_messages`, memory tables, fixed-width UTC timestamps, and persisted governance metadata. `serve` shuts down cleanly on SIGINT/SIGTERM. List routes apply SQL filters, labeled eval uses a scratch database, and stored JSON is RFC 8785 canonical.
@@ -66,7 +66,7 @@ Schema version 15 stores the hypothesis ledger and investigation swarm tables. S
 ## Providers
 
 OpenRouter: `AGENT_FACTORY_PROVIDER=openai-compatible`, `OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL`.
-Defaults: `max_tokens=8192` (`16384` for reasoning models), timeout `90s`. Override with `AGENT_FACTORY_MAX_TOKENS` and `AGENT_FACTORY_HTTP_TIMEOUT`. Truncated completions retry once with a doubled budget.
+Defaults: `max_tokens=8192` (`16384` for reasoning models), timeout `90s`. Override with `AGENT_FACTORY_MAX_TOKENS` and `AGENT_FACTORY_HTTP_TIMEOUT`. When the HTTP timeout is unset, `AGENT_FACTORY_HTTP_READ_TIMEOUT` defaults to 180s for long body reads. Transient `unexpected EOF` and body-read deadline errors are retried. Truncated completions retry once with a doubled budget. Before send, every assistant tool call is paired with exactly one tool result.
 Roles: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`.
 Unset roles fall back to the global provider.
 Retries honor `Retry-After` (delta-seconds and HTTP-date) with capped jittered backoff. `AGENT_FACTORY_HTTP_RETRIES` defaults to 6. Exhausted provider 429s map to HTTP 429. Token usage is stored on model-call events. Invalid evidence citations trigger one repair retry.

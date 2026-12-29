@@ -529,7 +529,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			Snapshot: asMap(redact.Value(snapshotDoc)), Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
 			AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 			AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
-			Tools: f.advertiseTools(tools), Messages: toProviderMessages(messages),
+			Tools: f.advertiseTools(tools), Messages: toProviderMessages(repairChatToolPairing(messages)),
 			Images: providerImages(f.caseImages(c)), MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
 		}
 		var resp providers.Response
@@ -566,7 +566,11 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 		}
 		assistant := model.ChatMessage{Role: "assistant", Content: resp.Text, ToolCalls: toChatToolCalls(resp.ToolCalls)}
 		messages = append(messages, assistant)
-		for _, call := range resp.ToolCalls {
+		var afterBatch []model.ChatMessage
+		var pendingPause *DeferredPause
+		var pendingLoop *loopHit
+		hitMaxSteps := false
+		for i, call := range resp.ToolCalls {
 			steps++
 			var trace model.ToolTrace
 			if cp := f.loadCheckpoint(c.ID, runID, turnIndex, steps+1, "tool"); cp != nil {
@@ -592,7 +596,9 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 					}, "arbiter", llm.AuthorityNone))
 					continue
 				}
-				return loopOutcome{Usage: usage, Traces: traces, Stopped: "deferred"}, DeferredPause{Request: reqDef}
+				pause := DeferredPause{Request: reqDef}
+				pendingPause = &pause
+				continue
 			}
 			_ = f.saveCheckpoint(c.ID, runID, turnIndex, steps+1, "tool", checkpointFromTrace(trace))
 			traces = append(traces, trace)
@@ -614,52 +620,64 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			if call.Function.Name == toolLoadCapability || call.Function.Name == toolUnloadCapability {
 				if payload, ok := trace.Result.(map[string]any); ok {
 					if delta, ok := payload["delta"].(model.ToolAvailabilityDelta); ok && (len(delta.Added) > 0 || len(delta.Withdrawn) > 0) {
-						messages = append(messages, deltaMessage(delta))
+						afterBatch = append(afterBatch, deltaMessage(delta))
 					}
 				}
 				tools, _ = f.loopTools(d, rt)
 			}
 			if delta := rt.afterTool(call.Function.Name); len(delta.Withdrawn) > 0 {
-				messages = append(messages, deltaMessage(delta))
+				afterBatch = append(afterBatch, deltaMessage(delta))
 				tools, _ = f.loopTools(d, rt)
 			}
 			if hit := DetectLoops(traces, h.LoopWindow, h.LoopRepeats); hit != nil {
-				if loopNudged {
-					stopped = "loop_detected"
-					reply = "stopped after repeated tool loop"
-					messages = append(messages, model.ChatMessage{Role: "assistant", Content: reply})
-					break
-				}
-				messages = append(messages, loopBreakMessage(hit))
-				loopNudged = true
+				pendingLoop = hit
 			}
 			if steps >= maxSteps {
-				stopped = "max_tool_steps"
-				messages = append(messages, wrapUpMessage(0, 0, 0))
-				synth := providers.Request{
-					Purpose: "turn", Instructions: redact.Text(cfg.Instructions),
-					Snapshot: asMap(redact.Value(snapshotDoc)), Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
-					AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
-					AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
-					Messages: toProviderMessages(messages), Images: providerImages(f.caseImages(c)),
-					MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
-				}
-				synthResp, synthErr := f.completeTurnWithFallback(c, d, synth)
-				usage = addProviderUsage(usage, synthResp.Usage)
-				if synthErr == nil && !synthResp.Failed {
-					reply = synthResp.Text
-					parsed = synthResp.Parsed
-					if parsed == nil {
-						parsed = providers.ExtractJSONObject(synthResp.Text)
-					}
-					truncated = synthResp.Truncated
-					finish = synthResp.FinishReason
-				} else {
-					reply = "stopped after max_tool_steps"
-				}
-				messages = append(messages, model.ChatMessage{Role: "assistant", Content: reply})
+				messages, traces = appendSkippedToolCalls(messages, traces, turnIndex, resp.ToolCalls[i+1:], formatSkippedReason("max_tool_steps"))
+				hitMaxSteps = true
 				break
 			}
+		}
+		if pendingPause != nil {
+			_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
+			return loopOutcome{Usage: usage, Traces: traces, Stopped: "deferred"}, *pendingPause
+		}
+		messages = append(messages, afterBatch...)
+		if pendingLoop != nil {
+			if loopNudged {
+				stopped = "loop_detected"
+				reply = "stopped after repeated tool loop"
+				messages = append(messages, model.ChatMessage{Role: "assistant", Content: reply})
+			} else {
+				messages = append(messages, loopBreakMessage(pendingLoop))
+				loopNudged = true
+			}
+		}
+		if hitMaxSteps {
+			stopped = "max_tool_steps"
+			messages = append(messages, wrapUpMessage(0, 0, 0))
+			synth := providers.Request{
+				Purpose: "turn", Instructions: redact.Text(cfg.Instructions),
+				Snapshot: asMap(redact.Value(snapshotDoc)), Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
+				AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
+				AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
+				Messages: toProviderMessages(repairChatToolPairing(messages)), Images: providerImages(f.caseImages(c)),
+				MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
+			}
+			synthResp, synthErr := f.completeTurnWithFallback(c, d, synth)
+			usage = addProviderUsage(usage, synthResp.Usage)
+			if synthErr == nil && !synthResp.Failed {
+				reply = synthResp.Text
+				parsed = synthResp.Parsed
+				if parsed == nil {
+					parsed = providers.ExtractJSONObject(synthResp.Text)
+				}
+				truncated = synthResp.Truncated
+				finish = synthResp.FinishReason
+			} else {
+				reply = "stopped after max_tool_steps"
+			}
+			messages = append(messages, model.ChatMessage{Role: "assistant", Content: reply})
 		}
 		if stopped != "" {
 			break
