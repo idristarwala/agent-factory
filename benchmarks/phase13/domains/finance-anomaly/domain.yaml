@@ -1,0 +1,66 @@
+id: finance-anomaly
+version: "1"
+goal: Discover transaction and market anomalies and regime changes from public or synthetic series
+case_definition: market_window
+answer_fields:
+  - name: pattern_found
+    type: boolean
+    required: true
+  - name: mechanism
+    type: enum
+    required: true
+    enum: [desk_anomaly, volatility_regime, liquidity_gap, no_pattern]
+  - name: desk_id
+    type: string
+    required: false
+  - name: instrument_id
+    type: string
+    required: false
+allowed_actions: [record_finding]
+authorities:
+  expert: [decide, act]
+  owner: [decide, act, policy]
+risk: medium
+spending_limit: 200
+h_max: 0.08
+expert_time_limit: 40
+cannot_answer_score: 0.0
+person_must_decide_score: 1.0
+sources:
+  - name: observations
+checks:
+  - name: format
+  - name: allowed
+  - name: citations
+examples:
+  - id: finance-window
+words:
+  case: market window
+random_review_rate: 0.2
+pattern_vocab:
+  field: finance
+  retail: false
+  slice_keys: [desk_id, instrument_id]
+  mechanisms: [desk_anomaly, volatility_regime, liquidity_gap, no_pattern]
+  time_fields: [ts, timestamp]
+  data_mappings:
+    value: residual
+    series: instrument_id
+    slice: desk_id
+  tasks: [discovery, anomaly]
+  fixture: benchmarks/phase13/fixtures/finance
+  null_fixture: benchmarks/phase13/fixtures/finance-null
+  detectors:
+    - mechanism: desk_anomaly
+      group_by: [desk_id]
+      metric: residual
+      rule: residual_bias
+      threshold: 0.2
+      min_run: 4
+offline_rules:
+  - when: default
+    fields:
+      pattern_found: false
+      mechanism: no_pattern
+      desk_id: ""
+      instrument_id: ""

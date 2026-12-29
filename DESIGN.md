@@ -142,3 +142,9 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 **Chosen:** retail outcomes are scored in modeled dollars and analyst hours from versioned cost files. The baseline runner reports those modeled dollars next to forecast error. Public TSB-AD, M5-style, and tau-bench tooling writes local upload artifacts and records whether an entry is local, submitted, or accepted. The process never auto-submits. Adversarial domain packs pass a declarative intake, then run isolated without secrets.
 
 **Why:** accuracy alone does not show retail value, and a local fixture score is not a public leaderboard result.
+
+## 22. Cross-field generality and learning curves
+
+**Chosen:** packs declare `pattern_vocab` so new fields add slice keys, mechanisms, time fields, and generic detectors without engine changes. The generality index is published before scoring: runnable non-retail packs over the non-retail count, times the macro-average of each pack's score relative to its baseline, capped at 1, with the worst domain reported separately. A blocking pack guard loads every pack into an unmodified engine and refuses pack-specific names in `internal/engine` or `internal/domains`. Learning-curve replay starts two isolated copies, predicts with the point-in-time cutoff, reveals outcomes, and lets only the learning copy follow the documented `governed_assess` policy. Production lesson activation stays unchanged.
+
+**Why:** retail-only scores do not show that a new field can run as a folder, and a single baseline pass does not show whether lessons improve later error or expire after a pattern stops holding.

@@ -1,0 +1,6 @@
+{
+  "dataset": "healthcare-null",
+  "evaluation_cutoff": "2026-05-01T15:00:00Z",
+  "patterns": [],
+  "oracle_predictions": []
+}

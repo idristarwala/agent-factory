@@ -1,0 +1,34 @@
+{
+  "dataset": "finance-synthetic",
+  "evaluation_cutoff": "2026-03-01T09:00:00Z",
+  "pattern_vocab": {
+    "slice_keys": [
+      "desk_id",
+      "instrument_id"
+    ],
+    "mechanisms": [
+      "desk_anomaly",
+      "no_pattern"
+    ]
+  },
+  "patterns": [
+    {
+      "id": "F1",
+      "mechanism": "desk_anomaly",
+      "slice": {
+        "desk_id": "D1"
+      },
+      "onset": "2026-03-01T00:00:00Z"
+    }
+  ],
+  "oracle_predictions": [
+    {
+      "id": "F1",
+      "confirmed": true,
+      "mechanism": "desk_anomaly",
+      "slice": {
+        "desk_id": "D1"
+      }
+    }
+  ]
+}

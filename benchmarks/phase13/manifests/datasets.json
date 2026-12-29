@@ -360,6 +360,66 @@
       "redistribute_in_git": false,
       "cost_assumptions": "benchmarks/phase13/costs/phase10-lia.json",
       "notes": "Applicable retail availability phase. Wrong availability is modeled as missed-sale stockout dollars."
+    },
+    {
+      "id": "it-incident-synth",
+      "group": "it-incidents",
+      "name": "Synthetic IT incident RCA fixture",
+      "version": "wave2-1",
+      "source_url": "benchmarks/phase13/fixtures/it-incident",
+      "license": "MIT synthetic fixture",
+      "checksum": "synthetic-in-git",
+      "checksum_algorithm": "sha256",
+      "access": "public",
+      "manual_download": false,
+      "redistribute_in_git": true,
+      "fixture": "benchmarks/phase13/fixtures/it-incident",
+      "notes": "CI fixture for incident-rca. Live AnoMod/AIOps/ITSM data stay under the existing ticketing manifests."
+    },
+    {
+      "id": "energy-gefcom-synth",
+      "group": "energy",
+      "name": "Synthetic GEFCom-style load fixture",
+      "version": "wave2-1",
+      "source_url": "benchmarks/phase13/fixtures/energy",
+      "license": "MIT synthetic fixture; GEFCom2014 remains manual_download",
+      "checksum": "synthetic-in-git",
+      "checksum_algorithm": "sha256",
+      "access": "public",
+      "manual_download": false,
+      "redistribute_in_git": true,
+      "fixture": "benchmarks/phase13/fixtures/energy",
+      "notes": "CI uses this synthetic load series. Do not vendor GEFCom2014."
+    },
+    {
+      "id": "finance-synth",
+      "group": "finance",
+      "name": "Synthetic desk residual fixture",
+      "version": "wave2-1",
+      "source_url": "benchmarks/phase13/fixtures/finance",
+      "license": "MIT synthetic fixture",
+      "checksum": "synthetic-in-git",
+      "checksum_algorithm": "sha256",
+      "access": "public",
+      "manual_download": false,
+      "redistribute_in_git": true,
+      "fixture": "benchmarks/phase13/fixtures/finance",
+      "notes": "Public or synthetic market residuals only. No account identifiers."
+    },
+    {
+      "id": "healthcare-ops-synth",
+      "group": "healthcare",
+      "name": "Synthetic de-identified ward operations fixture",
+      "version": "wave2-1",
+      "source_url": "benchmarks/phase13/fixtures/healthcare",
+      "license": "MIT synthetic fixture",
+      "checksum": "synthetic-in-git",
+      "checksum_algorithm": "sha256",
+      "access": "public",
+      "manual_download": false,
+      "redistribute_in_git": true,
+      "fixture": "benchmarks/phase13/fixtures/healthcare",
+      "notes": "Synthetic ward identifiers only. No personal health information is committed."
     }
   ]
 }

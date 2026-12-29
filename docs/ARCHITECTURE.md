@@ -2,7 +2,7 @@
 
 Agent Factory is one static Go binary. The same process serves the CLI, the HTTP API, a bounded worker pool, and an embedded React operator UI. Domains are declarative folders. Models propose. Ordinary code checks. People keep authority over real changes.
 
-This document is derived from the Go and TypeScript sources on `main`. Diagrams use GitHub-flavored Mermaid. Every entity, state, and transition named here exists in the code. v1.3.0 Wave 3 adds retail business-value scoring, local public-benchmark submission records, and adversarial challenge-pack intake. v1.3.0 Wave 1 adds Prove It baselines, sealed holdouts, and a release-blocking FDR gate. v1.2.0 Wave 5 adds finding submission, pattern review, confirmed-pattern monitoring, provider message normalization, and governance-mode deferrals. v1.2.0 Wave 4 adds the collaborative discovery swarm. v1.2.0 Wave 3 adds numeric forecast scoring, live outcome ingestion, point-in-time backtests, and relative numeric lesson adjustments.
+This document is derived from the Go and TypeScript sources on `main`. Diagrams use GitHub-flavored Mermaid. Every entity, state, and transition named here exists in the code. v1.3.0 Wave 2 adds pack-declared pattern vocabularies, cross-field generality, a domain-pack guard, and chronological learning-curve replay against a frozen copy. v1.3.0 Wave 3 adds retail business-value scoring, local public-benchmark submission records, and adversarial challenge-pack intake. v1.3.0 Wave 1 adds Prove It baselines, sealed holdouts, and a release-blocking FDR gate. v1.2.0 Wave 5 adds finding submission, pattern review, confirmed-pattern monitoring, provider message normalization, and governance-mode deferrals. v1.2.0 Wave 4 adds the collaborative discovery swarm. v1.2.0 Wave 3 adds numeric forecast scoring, live outcome ingestion, point-in-time backtests, and relative numeric lesson adjustments.
 
 Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md), [CUSTOMIZING.md](CUSTOMIZING.md), [PROPERTIES.md](PROPERTIES.md), [HANDOVER.md](HANDOVER.md).
 
@@ -214,6 +214,21 @@ sequenceDiagram
 Authority properties P1–P13 are the refusal rules exercised by `docs/PROPERTIES.md`. Decide refuses when checks have not run, the proposal is flagged, the snapshot is stale, or the actor lacks `decide`. Execute refuses a reused, void, or expired authorization, and voids the action when relied-on facts changed. Execute also refuses when the named action target is missing, and that refusal leaves the approval unused. Budget reservation is atomic: committed plus reserved never exceeds the domain spending limit.
 
 Propose pins exactly one configuration. If the caller omits `configuration_id`, the domain's current configuration is used. The worker role answers. Offline domains may answer from `offline_rules` when the worker provider is offline. Active lessons and on-trial lessons scoped to the case can change the answer. Live providers keep `cannot_answer` when critical evidence is incomplete.
+
+## Diagram 3a — Learning-curve replay
+
+```mermaid
+flowchart LR
+  Series["Chronological series"] --> Cutoff["Point-in-time cutoff"]
+  Cutoff --> Learn["Learning copy"]
+  Cutoff --> Frozen["Frozen copy"]
+  Learn --> Outcomes["RecordOutcome"]
+  Outcomes --> Assess["governed_assess"]
+  Assess --> Monitor["Pattern monitor expiry"]
+  Frozen --> Keep["Initial lessons only"]
+  Learn --> Report["Monthly error and expiry metrics"]
+  Frozen --> Report
+```
 
 ## Diagram 3 — Governed learning loop
 

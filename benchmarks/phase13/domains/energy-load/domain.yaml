@@ -1,0 +1,69 @@
+id: energy-load
+version: "1"
+goal: Discover load and price patterns on energy series without using future targets
+case_definition: forecast_origin
+answer_fields:
+  - name: pattern_found
+    type: boolean
+    required: true
+  - name: mechanism
+    type: enum
+    required: true
+    enum: [zone_load_spike, price_regime, temperature_threshold, holiday_bridge, no_pattern]
+  - name: zone_id
+    type: string
+    required: false
+  - name: series_id
+    type: string
+    required: false
+allowed_actions: [record_finding]
+authorities:
+  expert: [decide, act]
+  owner: [decide, act, policy]
+risk: medium
+spending_limit: 200
+h_max: 0.08
+expert_time_limit: 40
+cannot_answer_score: 0.0
+person_must_decide_score: 1.0
+sources:
+  - name: observations
+checks:
+  - name: format
+  - name: allowed
+  - name: citations
+examples:
+  - id: energy-origin
+words:
+  case: forecast origin
+random_review_rate: 0.2
+pattern_vocab:
+  field: energy
+  retail: false
+  slice_keys: [zone_id, series_id]
+  mechanisms: [zone_load_spike, price_regime, temperature_threshold, holiday_bridge, no_pattern]
+  time_fields: [ts, timestamp]
+  data_mappings:
+    value: load
+    series: series_id
+    slice: zone_id
+  tasks: [discovery, forecasting]
+  fixture: benchmarks/phase13/fixtures/energy
+  null_fixture: benchmarks/phase13/fixtures/energy-null
+  detectors:
+    - mechanism: zone_load_spike
+      group_by: [zone_id]
+      metric: load
+      rule: threshold_cross
+      threshold: 200
+      min_run: 3
+scoring:
+  mode: numeric
+  metric: wape
+offline_rules:
+  - when: default
+    fields:
+      pattern_found: false
+      mechanism: no_pattern
+      zone_id: ""
+      series_id: ""

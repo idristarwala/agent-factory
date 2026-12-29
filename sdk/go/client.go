@@ -571,6 +571,58 @@ func (c *Client) ReassessLessons(domainID string) (any, error) {
 	return out, err
 }
 
+// RunGenerality is POST /api/v1/generality.
+func (c *Client) RunGenerality(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	if body == nil {
+		body = map[string]any{}
+	}
+	err := c.post("/api/v1/generality", body, &out)
+	return out, err
+}
+
+// ListGenerality is GET /api/v1/generality.
+func (c *Client) ListGenerality() (any, error) {
+	var out any
+	err := c.get("/api/v1/generality", &out)
+	return out, err
+}
+
+// GetGenerality is GET /api/v1/generality/{id}.
+func (c *Client) GetGenerality(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/generality/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// RunLearningCurve is POST /api/v1/learning-curves.
+func (c *Client) RunLearningCurve(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/learning-curves", body, &out)
+	return out, err
+}
+
+// ListLearningCurves is GET /api/v1/learning-curves.
+func (c *Client) ListLearningCurves() (any, error) {
+	var out any
+	err := c.get("/api/v1/learning-curves", &out)
+	return out, err
+}
+
+// GetLearningCurve is GET /api/v1/learning-curves/{id}.
+func (c *Client) GetLearningCurve(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/learning-curves/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ResumeLearningCurve is POST /api/v1/learning-curves/{id}/resume.
+func (c *Client) ResumeLearningCurve(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/learning-curves/"+url.PathEscape(id)+"/resume", map[string]any{}, &out)
+	return out, err
+}
+
 // HoldoutSplit is GET /api/v1/domains/{id}/holdout-split.
 func (c *Client) HoldoutSplit(domainID string) (map[string]any, error) {
 	var out map[string]any

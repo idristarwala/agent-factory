@@ -13,10 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from harness.adapters import cancellation_stats, cutoff_filter, leakage_guard, read_csv
+from harness.detect import detect_fixture
 from harness.generate import generate_scenario, write_scenario
-from harness.grade import grade_predictions
+from harness.grade import grade_predictions, load_labels
 from harness.leakcheck import scan_agent_tree
 from harness.oracle import detect_patterns
+from harness.pack_guard import scan_engine
+from harness.schema import load_pack_vocab, vocab_from_labels
 
 
 class GeneratorTests(unittest.TestCase):
@@ -138,6 +141,52 @@ class InventoryForecastTests(unittest.TestCase):
         before = leakage_guard(history, future, origin)
         after = leakage_guard(history, [{"ts": "2026-01-03T00:00:00Z", "load": "999"}], origin)
         self.assertEqual(before, after)
+
+
+class Wave2GeneralityTests(unittest.TestCase):
+    def test_new_vocab_grades_end_to_end(self) -> None:
+        labels = load_labels(ROOT / "fixtures" / "synthetic-new-vocab" / "labels" / "ground_truth.json")
+        vocab = vocab_from_labels(labels)
+        report = grade_predictions(labels, labels["oracle_predictions"], vocab)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["joint_f1"], 1.0)
+
+    def test_renamed_fields_keep_equivalent_score(self) -> None:
+        labels = load_labels(ROOT / "fixtures" / "energy" / "labels" / "ground_truth.json")
+        vocab = load_pack_vocab(ROOT / "domains" / "energy-load")
+        original = grade_predictions(labels, labels["oracle_predictions"], vocab)
+        renamed = json.loads(json.dumps(labels))
+        for pattern in renamed["patterns"] + renamed["oracle_predictions"]:
+            pattern["slice"] = {"grid_zone": pattern["slice"]["zone_id"]}
+        renamed_vocab = dict(vocab)
+        renamed_vocab["slice_keys"] = ["grid_zone", "series_id"]
+        again = grade_predictions(renamed, renamed["oracle_predictions"], renamed_vocab)
+        self.assertEqual(original["joint_f1"], again["joint_f1"])
+        self.assertEqual(original["joint_hits"], again["joint_hits"])
+
+    def test_generic_detector_finds_pack_pattern(self) -> None:
+        vocab = load_pack_vocab(ROOT / "domains" / "healthcare-ops")
+        preds = detect_fixture(ROOT / "fixtures" / "healthcare" / "agent", vocab)
+        labels = load_labels(ROOT / "fixtures" / "healthcare" / "labels" / "ground_truth.json")
+        report = grade_predictions(labels, preds, vocab)
+        self.assertGreaterEqual(report["joint_hits"], 1)
+
+    def test_guard_flags_domain_specific_engine_branch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "engine"
+            fake.mkdir()
+            (fake / "coupled.go").write_text('package engine\nfunc x() { if domainID == "energy-load" { } }\n', encoding="utf-8")
+            hits = scan_engine(fake, [ROOT / "domains" / "energy-load"])
+            self.assertTrue(hits)
+
+    def test_retail_planted_score_unchanged(self) -> None:
+        labels = generate_scenario(13)["labels"]
+        oracle = []
+        for pattern in labels["patterns"]:
+            oracle.append({"mechanism": pattern["mechanism"], "slice": pattern["slice"], "onset": pattern["onset"], "confirmed": True})
+        report = grade_predictions(labels, oracle)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["joint_f1"], 1.0)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,81 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/engine"
+)
+
+func (s *Server) generality(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.Factory.ListGenerality()
+		writeResult(w, rows, err)
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeMethod(w, "GET or POST /api/generality")
+		return
+	}
+	var in engine.GeneralityRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	report, err := s.Factory.RunGeneralityEval(in)
+	writeResult(w, report, err)
+}
+
+func (s *Server) generalityByID(w http.ResponseWriter, r *http.Request) {
+	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/generality/"), "/")
+	report, err := s.Factory.GetGenerality(id)
+	writeResult(w, report, err)
+}
+
+func (s *Server) learningCurves(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		rows, err := s.Factory.ListLearningCurves()
+		writeResult(w, rows, err)
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeMethod(w, "GET or POST /api/learning-curves")
+		return
+	}
+	var in engine.LearningCurveRequest
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	report, err := s.Factory.RunLearningCurveReplay(in)
+	writeResult(w, report, err)
+}
+
+func (s *Server) learningCurveByID(w http.ResponseWriter, r *http.Request) {
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/learning-curves/"), "/")
+	if id := r.PathValue("id"); id != "" {
+		path = id
+	}
+	if strings.HasSuffix(path, "/resume") {
+		s.resumeLearningCurveID(w, r, strings.TrimSuffix(path, "/resume"))
+		return
+	}
+	report, err := s.Factory.GetLearningCurve(path)
+	writeResult(w, report, err)
+}
+
+func (s *Server) resumeLearningCurve(w http.ResponseWriter, r *http.Request) {
+	s.resumeLearningCurveID(w, r, r.PathValue("id"))
+}
+
+func (s *Server) resumeLearningCurveID(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		writeMethod(w, "POST /api/learning-curves/{id}/resume")
+		return
+	}
+	id = strings.Trim(id, "/")
+	report, err := s.Factory.RunLearningCurveReplay(engine.LearningCurveRequest{ResumeID: id})
+	writeResult(w, report, err)
+}

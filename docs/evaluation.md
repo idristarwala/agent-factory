@@ -55,3 +55,28 @@ Every phase and Phase 13 pack has a sealed holdout. Public manifests store split
 The false-discovery gate runs the Agent Factory detector, hypothesis ledger, `learning.AdjustPValues`, and holdout confirmation on independent and structured-noise null controls. FDR is the average false-discovery proportion across null trials. Every pattern-finding domain and the pooled result must stay at or below 0.05, and planted recall must meet the pre-registered floor. Missing results and errors fail closed.
 
 The baseline runner also reports modeled retail dollars for each forecast method, using the same replenishment policy as the oracle and no-action references. Phase 13 smoke scores retail business value from versioned cost files and runs the offline TSB-AD, M5-style, and tau-bench mock checks. Reported dollars are modeled estimates. Public submission files stay local until a person uploads them. See [benchmarks/PUBLIC_BENCHMARKS.md](../benchmarks/PUBLIC_BENCHMARKS.md) and [benchmarks/CHALLENGE.md](../benchmarks/CHALLENGE.md).
+
+## Cross-field generality
+
+Packs declare `pattern_vocab` (`slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, fixtures, and generic detectors). The published index is:
+
+```text
+generality = (runnable_non_retail / n_non_retail) * mean(min(1, score_i / max(best_baseline_i, epsilon)))
+```
+
+The worst-domain relative score is reported separately. A pack fails if its null-control false-discovery rate exceeds 0.05. Each pack is split with the Wave 1 chronological sealed-holdout policy: discovery uses the public development partition, confirmation uses the sealed holdout, and the release-test partition stays sealed. Relative scores use the Wave 1 baseline runner on the same development rows. IT incidents, energy, finance, and healthcare run from declarative packs and synthetic fixtures.
+
+```bash
+python3 benchmarks/phase13/harness/generality.py
+python3 benchmarks/phase13/harness/pack_guard.py --binary ./agent-factory
+./agent-factory generality
+```
+
+## Learning-curve replay
+
+A chronological replay covers at least six simulated months on one retail and one non-retail series. The series is split with the Wave 1 chronological sealed-holdout policy and the report records those cuts. Replay still walks the full six months in time order with the point-in-time cutoff, so later expiry can be observed. Two isolated copies start from the same state. Both predict with only data available at the simulated clock, then outcomes are revealed. The report also compares the learning copy with a last-value baseline on the same visible history. The learning copy records live outcomes and applies the `governed_assess` policy: confirm, classify, assess, preview, and activate only after a passing assessment. Production defaults stay unchanged; live outcomes still never auto-activate a lesson. The frozen copy never activates new lessons. Reports include monthly and cumulative MAE, WAPE, sMAPE, and pinball loss, the frozen-copy delta, and lesson expiry metrics.
+
+```bash
+./agent-factory learning-curve --dataset retail-inventory --scenario stable --months 6
+./agent-factory learning-curve --dataset energy-gefcom --scenario regime --months 6
+```

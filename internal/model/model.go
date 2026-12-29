@@ -297,6 +297,32 @@ type Domain struct {
 	GovernanceMode               string               `json:"governance_mode,omitempty"`
 	DeferredPolicy               DeferredPolicy       `json:"deferred_policy,omitempty"`
 	PatternMonitor               PatternMonitorConfig `json:"pattern_monitor,omitempty"`
+	PatternVocab                 PatternVocab         `json:"pattern_vocab,omitempty"`
+}
+
+// PatternVocab is the domain-declared slice, mechanism, time, and mapping contract.
+// Packs own these names. The engine and generic harness read them; they do not hard-code field vocabularies.
+type PatternVocab struct {
+	Field        string            `json:"field,omitempty" yaml:"field"`
+	Retail       bool              `json:"retail,omitempty" yaml:"retail"`
+	SliceKeys    []string          `json:"slice_keys,omitempty" yaml:"slice_keys"`
+	Mechanisms   []string          `json:"mechanisms,omitempty" yaml:"mechanisms"`
+	TimeFields   []string          `json:"time_fields,omitempty" yaml:"time_fields"`
+	DataMappings map[string]string `json:"data_mappings,omitempty" yaml:"data_mappings"`
+	Tasks        []string          `json:"tasks,omitempty" yaml:"tasks"`
+	Fixture      string            `json:"fixture,omitempty" yaml:"fixture"`
+	NullFixture  string            `json:"null_fixture,omitempty" yaml:"null_fixture"`
+	Detectors    []PatternDetector `json:"detectors,omitempty" yaml:"detectors"`
+}
+
+// PatternDetector is a domain-independent rule a pack can bind to its own columns.
+type PatternDetector struct {
+	Mechanism string   `json:"mechanism,omitempty" yaml:"mechanism"`
+	GroupBy   []string `json:"group_by,omitempty" yaml:"group_by"`
+	Metric    string   `json:"metric,omitempty" yaml:"metric"`
+	Rule      string   `json:"rule,omitempty" yaml:"rule"`
+	Threshold float64  `json:"threshold,omitempty" yaml:"threshold"`
+	MinRun    int      `json:"min_run,omitempty" yaml:"min_run"`
 }
 
 // DeferredPolicy controls human-approval pauses in hybrid governance.
@@ -2296,4 +2322,41 @@ type ChallengePackRecord struct {
 	CreatedAt   string   `json:"created_at"`
 	UpdatedAt   string   `json:"updated_at"`
 	CreatedBy   string   `json:"created_by,omitempty"`
+}
+
+// GeneralityReport is one published cross-field generality evaluation.
+type GeneralityReport struct {
+	ID              string           `json:"id"`
+	Formula         string           `json:"formula"`
+	GeneralityIndex float64          `json:"generality_index"`
+	WorstDomain     float64          `json:"worst_domain"`
+	MeanRelative    float64          `json:"mean_relative"`
+	Runnable        int              `json:"runnable"`
+	NNonRetail      int              `json:"n_non_retail"`
+	FDRLimit        float64          `json:"fdr_limit"`
+	Offline         bool             `json:"offline"`
+	Packs           []map[string]any `json:"packs,omitempty"`
+	CreatedAt       string           `json:"created_at"`
+}
+
+// LearningCurveRun is one chronological replay against a frozen copy.
+type LearningCurveRun struct {
+	ID               string           `json:"id"`
+	Status           string           `json:"status"`
+	Dataset          string           `json:"dataset"`
+	Scenario         string           `json:"scenario"`
+	Months           int              `json:"months"`
+	Seed             int64            `json:"seed"`
+	Step             int              `json:"step"`
+	ApprovalPolicy   string           `json:"approval_policy"`
+	LearningLessons  []string         `json:"learning_lessons,omitempty"`
+	FrozenLessons    []string         `json:"frozen_lessons,omitempty"`
+	Monthly          []map[string]any `json:"monthly,omitempty"`
+	Events           []map[string]any `json:"events,omitempty"`
+	Expiry           map[string]any   `json:"expiry,omitempty"`
+	Summary          map[string]any   `json:"summary,omitempty"`
+	WorkDir          string           `json:"work_dir,omitempty"`
+	FutureMutationOK bool             `json:"future_mutation_ok"`
+	CreatedAt        string           `json:"created_at"`
+	UpdatedAt        string           `json:"updated_at"`
 }

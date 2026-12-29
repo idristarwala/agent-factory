@@ -112,6 +112,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runBenchmarkSubmit(args[1:], stdout, stderr)
 	case "challenge-intake":
 		return runChallengeIntake(args[1:], stdout, stderr)
+	case "generality":
+		return runGenerality(args[1:], stdout, stderr)
+	case "learning-curve":
+		return runLearningCurve(args[1:], stdout, stderr)
 	case "mcp":
 		return runMCP(args[1:], stdout, stderr)
 	case "db":
@@ -165,6 +169,8 @@ commands:
   business-value       score retail predictions in modeled dollars and analyst hours [--input FILE]
   benchmark-submit     write local TSB-AD, M5-style, or tau-bench upload files [--input FILE]
   challenge-intake     validate an adversarial domain pack [--path DIR]
+  generality           score cross-field generality for discovered domain packs [--root DIR]
+  learning-curve       replay a chronological learning curve against a frozen copy [--dataset NAME] [--scenario NAME]
   mcp oauth            start interactive OAuth 2.1 PKCE for a domain MCP server [--domain ID] [--server NAME]
   db backup            write an online database backup [--out FILE]
   db retain            archive expired events, work, sessions, and idempotency keys
@@ -1361,4 +1367,58 @@ func readJSONMaps(path string) ([]map[string]any, error) {
 		return nil, err
 	}
 	return rows, nil
+}
+
+func runGenerality(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("generality", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	root := fs.String("root", filepath.Join("benchmarks", "phase13", "domains"), "domain pack root")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	_ = os.MkdirAll(filepath.Dir(dbPath()), 0o755)
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	report, err := f.RunGeneralityEval(engine.GeneralityRequest{Root: *root})
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(report)
+	return 0
+}
+
+func runLearningCurve(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("learning-curve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dataset := fs.String("dataset", "retail-inventory", "retail-inventory or energy-gefcom")
+	scenario := fs.String("scenario", "stable", "stable, regime, fade, seasonal, or noise")
+	months := fs.Int("months", 6, "simulated months")
+	seed := fs.Int64("seed", 13, "deterministic seed")
+	resume := fs.String("resume", "", "resume an interrupted run")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	_ = os.MkdirAll(filepath.Dir(dbPath()), 0o755)
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	report, err := f.RunLearningCurveReplay(engine.LearningCurveRequest{
+		Dataset: *dataset, Scenario: *scenario, Months: *months, Seed: *seed, ResumeID: *resume,
+	})
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(report)
+	return 0
 }

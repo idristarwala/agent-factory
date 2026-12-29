@@ -240,6 +240,27 @@ class AgentFactoryClient:
     def reassess_lessons(self, domain_id: str = "") -> Any:
         return self._request("POST", "/api/v1/lessons/reassess", {"domain_id": domain_id})
 
+    def run_generality(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/generality", body or {})
+
+    def list_generality(self) -> Any:
+        return self._request("GET", "/api/v1/generality")
+
+    def get_generality(self, report_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/generality/" + urllib.parse.quote(report_id, safe=""))
+
+    def run_learning_curve(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/learning-curves", body)
+
+    def list_learning_curves(self) -> Any:
+        return self._request("GET", "/api/v1/learning-curves")
+
+    def get_learning_curve(self, run_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/learning-curves/" + urllib.parse.quote(run_id, safe=""))
+
+    def resume_learning_curve(self, run_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/learning-curves/" + urllib.parse.quote(run_id, safe="") + "/resume", {})
+
     def holdout_split(self, domain_id: str) -> dict[str, Any]:
         return self._request("GET", "/api/v1/domains/" + urllib.parse.quote(domain_id, safe="") + "/holdout-split")
 

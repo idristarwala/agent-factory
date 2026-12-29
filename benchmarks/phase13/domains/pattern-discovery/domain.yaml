@@ -46,6 +46,13 @@ examples:
 words:
   case: dataset window
 random_review_rate: 0.2
+pattern_vocab:
+  field: retail
+  retail: true
+  slice_keys: [store_id, category, supplier_id, service_node, pos_version, sku]
+  mechanisms: [phantom_inventory, supplier_lead_time_creep, ticket_burst_pos_version, promo_spike, regime_shift, no_pattern]
+  time_fields: [ts, timestamp]
+  tasks: [discovery]
 offline_rules:
   - when: default
     fields:

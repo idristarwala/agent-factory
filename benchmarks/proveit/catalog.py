@@ -31,6 +31,9 @@ PACKS = [
     {"id": "incident-rca", "phase": 13, "pack": "benchmarks/phase13/domains/incident-rca", "pattern_finding": True, "tasks": ["slice_search", "anomaly", "single_llm"], "split": "chronological"},
     {"id": "inventory-anomaly", "phase": 13, "pack": "benchmarks/phase13/domains/inventory-anomaly", "pattern_finding": True, "tasks": ["slice_search", "anomaly", "single_llm"], "split": "chronological"},
     {"id": "forecast-regime", "phase": 13, "pack": "benchmarks/phase13/domains/forecast-regime", "pattern_finding": True, "tasks": ["forecasting", "anomaly", "slice_search", "single_llm"], "split": "chronological"},
+    {"id": "energy-load", "phase": 13, "pack": "benchmarks/phase13/domains/energy-load", "pattern_finding": True, "tasks": ["forecasting", "anomaly", "slice_search", "single_llm"], "split": "chronological"},
+    {"id": "finance-anomaly", "phase": 13, "pack": "benchmarks/phase13/domains/finance-anomaly", "pattern_finding": True, "tasks": ["anomaly", "slice_search", "single_llm"], "split": "chronological"},
+    {"id": "healthcare-ops", "phase": 13, "pack": "benchmarks/phase13/domains/healthcare-ops", "pattern_finding": True, "tasks": ["anomaly", "slice_search", "single_llm"], "split": "chronological"},
 ]
 
 DEVELOPMENT_SEEDS = (7, 13, 21, 99)

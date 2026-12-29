@@ -75,7 +75,15 @@ Report slice accuracy, mechanism accuracy, joint precision/recall/F1, false disc
 
 ## Domain packs
 
-Each pack is a declarative folder (`domain.yaml`, `schema.json`, `policies.yaml`, `SKILL.md`) loadable by `internal/domains`.
+Each pack is a declarative folder (`domain.yaml`, `schema.json`, `policies.yaml`, `SKILL.md`) loadable by `internal/domains`. Packs may declare `pattern_vocab` with their own slice keys, mechanisms, time fields, data mappings, fixtures, and generic detectors. New fields do not add names to `internal/engine`.
+
+v1.3.0 Wave 2 adds non-retail packs `incident-rca`, `energy-load`, `finance-anomaly`, and `healthcare-ops`. CI uses synthetic fixtures. GEFCom2014 remains manual-download. Healthcare fixtures are synthetic ward identifiers only.
+
+```bash
+python3 benchmarks/phase13/harness/generality.py
+python3 benchmarks/phase13/harness/pack_guard.py --binary ./agent-factory
+./agent-factory learning-curve --dataset retail-inventory --scenario stable --months 6
+```
 
 ```bash
 ./agent-factory domain test benchmarks/phase13/domains/pattern-discovery --require-eval

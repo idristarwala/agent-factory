@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .grade import grade_predictions
-from .schema import slice_tuple
+from .schema import slice_tuple, vocab_from_labels
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:
@@ -38,11 +38,21 @@ class Adapter:
         return grade_predictions(labels, predictions)
 
 
-def cutoff_filter(rows: list[dict[str, str]], cutoff: str, field: str = "ts") -> list[dict[str, str]]:
+def cutoff_filter(rows: list[dict[str, str]], cutoff: str, field: str = "ts", time_fields: list[str] | None = None) -> list[dict[str, str]]:
     limit = parse_ts(cutoff)
+    fields = list(time_fields or [])
+    if field and field not in fields:
+        fields.insert(0, field)
+    for extra in ("timestamp", "opened_at"):
+        if extra not in fields:
+            fields.append(extra)
     kept = []
     for row in rows:
-        stamp = row.get(field) or row.get("timestamp") or row.get("opened_at")
+        stamp = ""
+        for name in fields:
+            if row.get(name):
+                stamp = row.get(name) or ""
+                break
         if not stamp:
             kept.append(row)
             continue
@@ -52,12 +62,13 @@ def cutoff_filter(rows: list[dict[str, str]], cutoff: str, field: str = "ts") ->
 
 
 def grade_rca(labels: dict[str, Any], predictions: list[dict[str, Any]]) -> dict[str, Any]:
-    base = grade_predictions(labels, predictions)
+    vocab = vocab_from_labels(labels)
+    base = grade_predictions(labels, predictions, vocab)
     symptom_as_cause = 0
-    gold_causes = {slice_tuple(p.get("slice")) for p in labels.get("patterns") or []}
-    symptoms = {slice_tuple(s) for s in labels.get("downstream_symptoms") or []}
+    gold_causes = {slice_tuple(p.get("slice"), vocab) for p in labels.get("patterns") or []}
+    symptoms = {slice_tuple(s, vocab) for s in labels.get("downstream_symptoms") or []}
     for pred in predictions:
-        pred_slice = slice_tuple(pred.get("slice") if isinstance(pred.get("slice"), dict) else pred)
+        pred_slice = slice_tuple(pred.get("slice") if isinstance(pred.get("slice"), dict) else pred, vocab)
         if pred_slice in symptoms and pred_slice not in gold_causes:
             symptom_as_cause += 1
     clusters_gold = labels.get("duplicate_clusters") or []
@@ -202,8 +213,8 @@ def cancellation_stats(rows: list[dict[str, str]]) -> dict[str, Any]:
     return {"cancellations": cancels, "anomalous_orders": anomalies}
 
 
-def leakage_guard(history: list[dict[str, str]], future: list[dict[str, str]], origin: str) -> list[dict[str, str]]:
-    visible = cutoff_filter(history + future, origin)
+def leakage_guard(history: list[dict[str, str]], future: list[dict[str, str]], origin: str, time_fields: list[str] | None = None) -> list[dict[str, str]]:
+    visible = cutoff_filter(history + future, origin, time_fields=time_fields)
     return visible
 
 

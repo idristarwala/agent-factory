@@ -1,0 +1,6 @@
+{
+  "dataset": "energy-null",
+  "evaluation_cutoff": "2014-01-01T11:00:00Z",
+  "patterns": [],
+  "oracle_predictions": []
+}

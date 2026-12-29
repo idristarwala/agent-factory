@@ -1,6 +1,6 @@
 # Real-world benchmarks
 
-This folder holds the completed Agent Factory **v0.9.0** 12-phase real-world benchmark sweep: the methodology for the suite, and the master scorecard of recorded results. Phase 13 adds pattern finding and root-cause discovery; its harness, manifests, and offline gate live under [phase13/](phase13/README.md).
+This folder holds the completed Agent Factory **v0.9.0** 12-phase real-world benchmark sweep: the methodology for the suite, and the master scorecard of recorded results. Phase 13 adds pattern finding and root-cause discovery; its harness, manifests, and offline gate live under [phase13/](phase13/README.md). v1.3.0 Wave 2 adds the published generality index, non-retail packs, the pack guard, and chronological learning-curve replay.
 
 The published numbers are in [V0.9.0_MASTER_SCORECARD.md](V0.9.0_MASTER_SCORECARD.md). The sweep used binary `agent-factory 0.9.0 (5d0e9b3)` against OpenRouter. Current `main` is a later tree; treat these figures as the v0.9.0 baseline pass.
 

@@ -37,6 +37,25 @@ examples:
 words:
   case: incident window
 random_review_rate: 0.2
+pattern_vocab:
+  field: it-incidents
+  retail: false
+  slice_keys: [service_node, category]
+  mechanisms: [root_cause_service, downstream_symptom, ping_pong_routing, sla_breach_bottleneck, recurring_failure_cluster, duplicate_cluster, emerging_issue, no_pattern]
+  time_fields: [ts, opened_at, timestamp]
+  data_mappings:
+    value: error_count
+    series: service_node
+  tasks: [discovery, anomaly]
+  fixture: benchmarks/phase13/fixtures/it-incident
+  null_fixture: benchmarks/phase13/fixtures/it-incident-null
+  detectors:
+    - mechanism: root_cause_service
+      group_by: [service_node]
+      metric: error_count
+      rule: threshold_cross
+      threshold: 5
+      min_run: 3
 offline_rules:
   - when: default
     fields:
