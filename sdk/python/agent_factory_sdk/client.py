@@ -181,6 +181,32 @@ class AgentFactoryClient:
     def cancel_investigation(self, investigation_id: str) -> dict[str, Any]:
         return self._request("POST", "/api/v1/investigations/" + urllib.parse.quote(investigation_id, safe="") + "/cancel", {})
 
+    def investigation_findings(self, investigation_id: str) -> Any:
+        return self._request("GET", "/api/v1/investigations/" + urllib.parse.quote(investigation_id, safe="") + "/findings")
+
+    def post_investigation_finding(self, investigation_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/investigations/" + urllib.parse.quote(investigation_id, safe="") + "/findings", body)
+
+    def investigation_hypotheses(self, investigation_id: str) -> Any:
+        return self._request("GET", "/api/v1/investigations/" + urllib.parse.quote(investigation_id, safe="") + "/hypotheses")
+
+    def investigation_rounds(self, investigation_id: str) -> Any:
+        return self._request("GET", "/api/v1/investigations/" + urllib.parse.quote(investigation_id, safe="") + "/rounds")
+
+    def investigation_partitions(self, investigation_id: str) -> Any:
+        return self._request("GET", "/api/v1/investigations/" + urllib.parse.quote(investigation_id, safe="") + "/partitions")
+
+    def list_hypotheses(self, domain_id: str = "", investigation_id: str = "") -> Any:
+        params = []
+        if domain_id:
+            params.append("domain_id=" + urllib.parse.quote(domain_id, safe=""))
+        if investigation_id:
+            params.append("investigation_id=" + urllib.parse.quote(investigation_id, safe=""))
+        path = "/api/v1/hypotheses"
+        if params:
+            path += "?" + "&".join(params)
+        return self._request("GET", path)
+
     def record_outcome(self, body: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/api/v1/outcomes", body)
 

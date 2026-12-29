@@ -2,7 +2,7 @@
 
 Agent Factory is one static Go binary. The same process serves the CLI, the HTTP API, a bounded worker pool, and an embedded React operator UI. Domains are declarative folders. Models propose. Ordinary code checks. People keep authority over real changes.
 
-This document is derived from the Go and TypeScript sources on `main`. Diagrams use GitHub-flavored Mermaid. Every entity, state, and transition named here exists in the code. v1.2.0 Wave 5 adds finding submission, pattern review, confirmed-pattern monitoring, provider message normalization, and governance-mode deferrals. v1.2.0 Wave 3 adds numeric forecast scoring, live outcome ingestion, point-in-time backtests, and relative numeric lesson adjustments.
+This document is derived from the Go and TypeScript sources on `main`. Diagrams use GitHub-flavored Mermaid. Every entity, state, and transition named here exists in the code. v1.2.0 Wave 5 adds finding submission, pattern review, confirmed-pattern monitoring, provider message normalization, and governance-mode deferrals. v1.2.0 Wave 4 adds the collaborative discovery swarm. v1.2.0 Wave 3 adds numeric forecast scoring, live outcome ingestion, point-in-time backtests, and relative numeric lesson adjustments.
 
 Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md), [CUSTOMIZING.md](CUSTOMIZING.md), [PROPERTIES.md](PROPERTIES.md), [HANDOVER.md](HANDOVER.md).
 
@@ -694,6 +694,33 @@ stateDiagram-v2
 ```
 
 A late worker whose fencing token does not match is rejected. Fail backoff is `1 << attempts` seconds, capped at 60. The serve pool uses concurrency 4 and a 30-second lease. While `AdvanceCase` runs, the worker heartbeats `RenewLease` so a healthy long model call keeps the lease. If the worker dies, heartbeats stop, the lease expires, and another worker reclaims the job. Transient provider failures (HTTP 5xx, 429, timeouts, connection resets) retry with bounded exponential backoff; the engine then re-enqueues the case until the attempt limit, after which it waits for a person.
+
+## Diagram 7 — Collaborative discovery swarm loop
+
+```mermaid
+flowchart TB
+  Start["POST /api/investigations swarm=true"] --> Snap["Freeze dataset snapshot and holdout"]
+  Snap --> Ledger["Hypothesis ledger fingerprint"]
+  Snap --> Parts["Partition by dimension time or hash"]
+  Parts --> Rank["Rank by expected value per cost"]
+  Rank --> Guard{"Hard budget guard"}
+  Guard -->|cap reached| StopBudget["Stop budget_exhausted"]
+  Guard -->|reserve ok| Preflight["Code Fixer pre-flight"]
+  Preflight -->|execution_error| BoardErr["Blackboard execution_status error"]
+  Preflight -->|ok| Search["Specialists search partition"]
+  Search --> Board["Shared findings corroborate or challenge"]
+  Board --> Follow["Lead follow-up next round"]
+  Follow --> Critic{"Critic stall or near-duplicate?"}
+  Critic -->|wake| Widen["Widen unexplored slices"]
+  Critic -->|silent| Objective["Objective check vs holdout"]
+  Widen --> Objective
+  Objective --> Trust["FDR holdout harm tolerance"]
+  Trust -->|pass| Confirmed["Report confirmed pattern"]
+  Trust -->|fail| NoPattern["no_pattern or unconfirmed"]
+  Follow --> Stop{"converge max rounds budget cancel"}
+```
+
+Round 1 specialists start independently. Later rounds read peer findings. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements.
 
 ## Diagram 6 — Per-role model routing and domain loading
 

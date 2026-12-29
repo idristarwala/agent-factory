@@ -135,6 +135,7 @@ func tenantTables() []string {
 		"governance_state", "case_board_messages", "memories", "anti_precedents", "memory_embeddings",
 		"memory_recalls", "api_tokens", "review_claims", "oidc_states", "force_overrides",
 		"durable_streams", "stream_messages", "stream_producers", "deferred_tool_requests",
-		"step_checkpoints", "archive_runs",
+		"step_checkpoints", "archive_runs", "hypothesis_ledger", "investigation_findings",
+		"investigation_rounds", "investigation_partitions",
 	}
 }

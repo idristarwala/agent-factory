@@ -41,7 +41,7 @@ func TestVersionedMigrateStatusRollback(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if status.CurrentVersion != "14" || len(status.Pending) != 0 {
+		if status.CurrentVersion != store.CurrentSchemaVersion || len(status.Pending) != 0 {
 			t.Fatalf("%s remigrate %#v", dsn, status)
 		}
 		_ = st.Close()

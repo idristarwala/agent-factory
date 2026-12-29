@@ -132,6 +132,8 @@ func (f *Factory) PostBoardMessage(caseID string, in BoardPostInput) (model.Case
 }
 
 func (f *Factory) appendBoard(c model.Case, d model.Domain, authorID, role, kind, body string, mentions, refs []string, usage model.TokenUsage, dryRun bool) (model.CaseBoardMessage, error) {
+	f.swarmMu.Lock()
+	defer f.swarmMu.Unlock()
 	policy := normalizeSwarmPolicy(d.SwarmPolicy, d.SpecialistPolicy)
 	state, _ := f.loadSwarmState(c)
 	tokens := usage.TotalTokens
@@ -303,6 +305,8 @@ func (f *Factory) saveSwarmState(c model.Case, state model.SwarmState, dryRun bo
 }
 
 func (f *Factory) parkSpecialist(c model.Case, d model.Domain, spec model.SpecialistTemplate, dryRun bool) error {
+	f.swarmMu.Lock()
+	defer f.swarmMu.Unlock()
 	state, _ := f.loadSwarmState(c)
 	id := first(spec.ID, spec.Role)
 	found := false
@@ -325,6 +329,8 @@ func (f *Factory) parkSpecialist(c model.Case, d model.Domain, spec model.Specia
 }
 
 func (f *Factory) wakeSpecialist(c model.Case, spec model.SpecialistTemplate, dryRun bool) (bool, error) {
+	f.swarmMu.Lock()
+	defer f.swarmMu.Unlock()
 	state, _ := f.loadSwarmState(c)
 	id := first(spec.ID, spec.Role)
 	for i, entry := range state.Roster {
@@ -358,6 +364,8 @@ func (f *Factory) specialistIsMentioned(msg model.CaseBoardMessage, spec model.S
 }
 
 func (f *Factory) wakeMentioned(c model.Case, d model.Domain, msg model.CaseBoardMessage) error {
+	f.swarmMu.Lock()
+	defer f.swarmMu.Unlock()
 	state, _ := f.loadSwarmState(c)
 	changed := false
 	for i, entry := range state.Roster {
@@ -393,6 +401,8 @@ func (f *Factory) wakeMentioned(c model.Case, d model.Domain, msg model.CaseBoar
 }
 
 func (f *Factory) recordRosterUsage(c model.Case, spec model.SpecialistTemplate, usage model.TokenUsage, status, toolStatus string, dryRun bool) {
+	f.swarmMu.Lock()
+	defer f.swarmMu.Unlock()
 	state, _ := f.loadSwarmState(c)
 	id := first(spec.ID, spec.Role)
 	for i, entry := range state.Roster {
@@ -414,6 +424,10 @@ func (f *Factory) boardContextFor(c model.Case, spec model.SpecialistTemplate) s
 	}
 	id := strings.ToLower(first(spec.ID, spec.Role))
 	role := strings.ToLower(spec.Role)
+	share := false
+	if d, err := f.getDomain(c.DomainID); err == nil {
+		share = d.SwarmPolicy.ShareFindings
+	}
 	var lines []string
 	for _, msg := range messages {
 		relevant := msg.AuthorRole == spec.Role || msg.AuthorID == spec.ID
@@ -425,10 +439,17 @@ func (f *Factory) boardContextFor(c model.Case, spec model.SpecialistTemplate) s
 		if msg.Kind == model.BoardKindHandoff || msg.Kind == model.BoardKindSteer {
 			relevant = true
 		}
+		if share && (msg.Kind == model.BoardKindFinding || msg.Kind == model.BoardKindChallenge || msg.Kind == model.BoardKindRevision) {
+			relevant = true
+		}
 		if !relevant {
 			continue
 		}
 		lines = append(lines, msg.AuthorRole+" "+msg.Kind+": "+msg.Body)
+	}
+	limit := 16
+	if share && len(lines) > limit {
+		lines = lines[len(lines)-limit:]
 	}
 	return strings.Join(lines, "\n")
 }

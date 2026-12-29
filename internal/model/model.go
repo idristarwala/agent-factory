@@ -590,6 +590,7 @@ type SpecialistPolicy struct {
 	MinHeldOutCases       int     `json:"min_held_out_cases,omitempty" yaml:"min_held_out_cases"`
 	MinAccuracyDelta      float64 `json:"min_accuracy_delta,omitempty" yaml:"min_accuracy_delta"`
 	Synthesize            string  `json:"synthesize,omitempty" yaml:"synthesize"`
+	MaxConcurrency        int     `json:"max_concurrency,omitempty" yaml:"max_concurrency"`
 }
 
 // BaselineGate is the stored head-to-head specialist vs single-agent report.
@@ -1545,10 +1546,20 @@ type CaseBoardMessage struct {
 	CreatedAt    string     `json:"created_at"`
 }
 
-// SwarmPolicy holds case-board round and token caps.
+// SwarmPolicy holds case-board round and token caps plus discovery-swarm controls.
 type SwarmPolicy struct {
-	MaxBoardRounds int `json:"max_board_rounds,omitempty" yaml:"max_board_rounds"`
-	MaxCaseTokens  int `json:"max_case_tokens,omitempty" yaml:"max_case_tokens"`
+	MaxBoardRounds       int     `json:"max_board_rounds,omitempty" yaml:"max_board_rounds"`
+	MaxCaseTokens        int     `json:"max_case_tokens,omitempty" yaml:"max_case_tokens"`
+	DiscoveryRounds      int     `json:"discovery_rounds,omitempty" yaml:"discovery_rounds"`
+	ShareFindings        bool    `json:"share_findings,omitempty" yaml:"share_findings"`
+	FindingContextLimit  int     `json:"finding_context_limit,omitempty" yaml:"finding_context_limit"`
+	CriticEnabled        *bool   `json:"critic_enabled,omitempty" yaml:"critic_enabled"`
+	CriticStallRounds    int     `json:"critic_stall_rounds,omitempty" yaml:"critic_stall_rounds"`
+	CriticSimilarity     float64 `json:"critic_similarity,omitempty" yaml:"critic_similarity"`
+	ObjectiveMetric      string  `json:"objective_metric,omitempty" yaml:"objective_metric"`
+	BusinessObjective    string  `json:"business_objective,omitempty" yaml:"business_objective"`
+	MaxDiscoveryCostUSD  float64 `json:"max_discovery_cost_usd,omitempty" yaml:"max_discovery_cost_usd"`
+	PartitionLeaseTTLSec int     `json:"partition_lease_ttl_sec,omitempty" yaml:"partition_lease_ttl_sec"`
 }
 
 // AdversarialVerifier configures the optional Propose-to-Decide verifier loop.
@@ -1814,33 +1825,48 @@ type DeferredToolResult struct {
 
 // InvestigationRun is a durable dataset-level discovery question.
 type InvestigationRun struct {
-	ID              string           `json:"id"`
-	DomainID        string           `json:"domain_id"`
-	TenantID        string           `json:"tenant_id,omitempty"`
-	Question        string           `json:"question"`
-	Status          string           `json:"status"`
-	State           string           `json:"state"`
-	Sources         []string         `json:"sources,omitempty"`
-	Filters         map[string]any   `json:"filters,omitempty"`
-	TimeRange       map[string]any   `json:"time_range,omitempty"`
-	Measures        []string         `json:"measures,omitempty"`
-	GroupBy         []string         `json:"group_by,omitempty"`
-	SnapshotID      string           `json:"snapshot_id,omitempty"`
-	SnapshotVersion int              `json:"snapshot_version,omitempty"`
-	DiscoveryIDs    []string         `json:"discovery_ids,omitempty"`
-	HoldoutIDs      []string         `json:"holdout_ids,omitempty"`
-	Patterns        []map[string]any `json:"patterns,omitempty"`
-	NoPattern       bool             `json:"no_pattern"`
-	Truncated       bool             `json:"truncated,omitempty"`
-	Warning         string           `json:"warning,omitempty"`
-	Budget          map[string]any   `json:"budget,omitempty"`
-	TokensUsed      int              `json:"tokens_used,omitempty"`
-	CostUSD         float64          `json:"cost_usd,omitempty"`
-	CancelRequested bool             `json:"cancel_requested,omitempty"`
-	Error           string           `json:"error,omitempty"`
-	CreatedAt       string           `json:"created_at"`
-	UpdatedAt       string           `json:"updated_at"`
-	FinishedAt      string           `json:"finished_at,omitempty"`
+	ID                string           `json:"id"`
+	DomainID          string           `json:"domain_id"`
+	TenantID          string           `json:"tenant_id,omitempty"`
+	Question          string           `json:"question"`
+	Status            string           `json:"status"`
+	State             string           `json:"state"`
+	Sources           []string         `json:"sources,omitempty"`
+	Filters           map[string]any   `json:"filters,omitempty"`
+	TimeRange         map[string]any   `json:"time_range,omitempty"`
+	Measures          []string         `json:"measures,omitempty"`
+	GroupBy           []string         `json:"group_by,omitempty"`
+	SnapshotID        string           `json:"snapshot_id,omitempty"`
+	SnapshotVersion   int              `json:"snapshot_version,omitempty"`
+	DiscoveryIDs      []string         `json:"discovery_ids,omitempty"`
+	HoldoutIDs        []string         `json:"holdout_ids,omitempty"`
+	Patterns          []map[string]any `json:"patterns,omitempty"`
+	NoPattern         bool             `json:"no_pattern"`
+	Truncated         bool             `json:"truncated,omitempty"`
+	Warning           string           `json:"warning,omitempty"`
+	Budget            map[string]any   `json:"budget,omitempty"`
+	TokensUsed        int              `json:"tokens_used,omitempty"`
+	CostUSD           float64          `json:"cost_usd,omitempty"`
+	CostPerFinding    float64          `json:"cost_per_confirmed_finding,omitempty"`
+	CancelRequested   bool             `json:"cancel_requested,omitempty"`
+	Error             string           `json:"error,omitempty"`
+	Swarm             bool             `json:"swarm,omitempty"`
+	Seed              int64            `json:"seed,omitempty"`
+	PartitionBy       []string         `json:"partition_by,omitempty"`
+	PartitionKind     string           `json:"partition_kind,omitempty"`
+	MaxRounds         int              `json:"max_rounds,omitempty"`
+	CurrentRound      int              `json:"current_round,omitempty"`
+	StopReason        string           `json:"stop_reason,omitempty"`
+	HypothesisCount   int              `json:"hypothesis_count,omitempty"`
+	ConfirmedPatterns []map[string]any `json:"confirmed_patterns,omitempty"`
+	FailedPartitions  []string         `json:"failed_partitions,omitempty"`
+	SkippedPartitions []string         `json:"skipped_partitions,omitempty"`
+	CriticWakes       int              `json:"critic_wakes,omitempty"`
+	ObjectiveFlags    []string         `json:"objective_flags,omitempty"`
+	HoldoutRecords    []map[string]any `json:"holdout_records,omitempty"`
+	CreatedAt         string           `json:"created_at"`
+	UpdatedAt         string           `json:"updated_at"`
+	FinishedAt        string           `json:"finished_at,omitempty"`
 }
 
 // DatasetSnapshot is a versioned frozen dataset used by an investigation.
@@ -2114,4 +2140,106 @@ func (e PausedTurnError) Error() string {
 		return e.Message
 	}
 	return "case is paused for deferred tool " + e.DeferredID
+}
+
+const (
+	HypothesisProposed     = "proposed"
+	HypothesisTesting      = "testing"
+	HypothesisSupported    = "supported"
+	HypothesisRejected     = "rejected"
+	HypothesisInconclusive = "inconclusive"
+	HypothesisDuplicate    = "duplicate"
+	HypothesisFailed       = "failed"
+
+	ExecutionOK       = "ok"
+	ExecutionError    = "execution_error"
+	ExecutionPending  = "pending"
+	ExecutionRepaired = "repaired"
+
+	FindingKindFinding   = "finding"
+	FindingKindSupport   = "support"
+	FindingKindChallenge = "challenge"
+	FindingKindExecution = "execution_error"
+)
+
+// HypothesisRecord is one durable tried-hypothesis ledger row.
+type HypothesisRecord struct {
+	ID              string         `json:"id"`
+	DomainID        string         `json:"domain_id"`
+	InvestigationID string         `json:"investigation_id"`
+	TenantID        string         `json:"tenant_id,omitempty"`
+	Fingerprint     string         `json:"fingerprint"`
+	SnapshotHash    string         `json:"snapshot_hash"`
+	Slice           map[string]any `json:"slice,omitempty"`
+	Mechanism       string         `json:"mechanism,omitempty"`
+	Measure         string         `json:"measure,omitempty"`
+	Statement       string         `json:"statement,omitempty"`
+	Status          string         `json:"status"`
+	Proposer        string         `json:"proposer,omitempty"`
+	Round           int            `json:"round,omitempty"`
+	RawP            float64        `json:"raw_p,omitempty"`
+	AdjustedP       float64        `json:"adjusted_p,omitempty"`
+	EvidenceRefs    []string       `json:"evidence_refs,omitempty"`
+	NearDuplicateOf string         `json:"near_duplicate_of,omitempty"`
+	Similarity      float64        `json:"similarity,omitempty"`
+	CreatedAt       string         `json:"created_at"`
+	UpdatedAt       string         `json:"updated_at"`
+}
+
+// InvestigationFinding is one shared blackboard entry for a discovery swarm.
+type InvestigationFinding struct {
+	ID              string         `json:"id"`
+	InvestigationID string         `json:"investigation_id"`
+	DomainID        string         `json:"domain_id"`
+	TenantID        string         `json:"tenant_id,omitempty"`
+	Round           int            `json:"round"`
+	AuthorID        string         `json:"author_id"`
+	AuthorRole      string         `json:"author_role,omitempty"`
+	Kind            string         `json:"kind"`
+	Hypothesis      string         `json:"hypothesis,omitempty"`
+	Slice           map[string]any `json:"slice,omitempty"`
+	Mechanism       string         `json:"mechanism,omitempty"`
+	EvidenceRefs    []string       `json:"evidence_refs,omitempty"`
+	Statistics      map[string]any `json:"statistics,omitempty"`
+	Confidence      float64        `json:"confidence,omitempty"`
+	ExecutionStatus string         `json:"execution_status"`
+	Body            string         `json:"body"`
+	TargetFindingID string         `json:"target_finding_id,omitempty"`
+	CreatedAt       string         `json:"created_at"`
+}
+
+// InvestigationRound is one persisted coordinator round.
+type InvestigationRound struct {
+	ID              string           `json:"id"`
+	InvestigationID string           `json:"investigation_id"`
+	Round           int              `json:"round"`
+	FollowUps       []map[string]any `json:"follow_ups,omitempty"`
+	StopReason      string           `json:"stop_reason,omitempty"`
+	Metric          float64          `json:"metric,omitempty"`
+	HoldoutMetric   float64          `json:"holdout_metric,omitempty"`
+	ObjectiveOK     bool             `json:"objective_ok"`
+	CriticWoke      bool             `json:"critic_woke,omitempty"`
+	CriticReason    string           `json:"critic_reason,omitempty"`
+	ArbiterVerdict  string           `json:"arbiter_verdict,omitempty"`
+	CreatedAt       string           `json:"created_at"`
+}
+
+// InvestigationPartition is one durable search partition with a fenced lease.
+type InvestigationPartition struct {
+	ID              string           `json:"id"`
+	InvestigationID string           `json:"investigation_id"`
+	PartitionKey    string           `json:"partition_key"`
+	Kind            string           `json:"kind,omitempty"`
+	Status          string           `json:"status"`
+	RecordIDs       []string         `json:"record_ids,omitempty"`
+	Holder          string           `json:"holder,omitempty"`
+	FencingToken    string           `json:"fencing_token,omitempty"`
+	LeaseUntil      string           `json:"lease_until,omitempty"`
+	EstimatedCost   float64          `json:"estimated_cost,omitempty"`
+	ExpectedValue   float64          `json:"expected_value,omitempty"`
+	Score           float64          `json:"score,omitempty"`
+	Findings        []map[string]any `json:"findings,omitempty"`
+	Error           string           `json:"error,omitempty"`
+	CreatedAt       string           `json:"created_at"`
+	UpdatedAt       string           `json:"updated_at"`
 }

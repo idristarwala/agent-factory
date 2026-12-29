@@ -207,6 +207,34 @@ export class AgentFactoryClient {
     return this.request("POST", `/api/v1/investigations/${encodeURIComponent(id)}/cancel`, {});
   }
 
+  investigationFindings(id: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/investigations/${encodeURIComponent(id)}/findings`);
+  }
+
+  postInvestigationFinding(id: string, body: Json): Promise<Json> {
+    return this.request("POST", `/api/v1/investigations/${encodeURIComponent(id)}/findings`, body);
+  }
+
+  investigationHypotheses(id: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/investigations/${encodeURIComponent(id)}/hypotheses`);
+  }
+
+  investigationRounds(id: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/investigations/${encodeURIComponent(id)}/rounds`);
+  }
+
+  investigationPartitions(id: string): Promise<unknown> {
+    return this.request("GET", `/api/v1/investigations/${encodeURIComponent(id)}/partitions`);
+  }
+
+  listHypotheses(domainId = "", investigationId = ""): Promise<unknown> {
+    const params = new URLSearchParams();
+    if (domainId) params.set("domain_id", domainId);
+    if (investigationId) params.set("investigation_id", investigationId);
+    const suffix = params.toString() ? `?${params.toString()}` : "";
+    return this.request("GET", `/api/v1/hypotheses${suffix}`);
+  }
+
   recordOutcome(body: Json): Promise<Json> {
     return this.request("POST", "/api/v1/outcomes", body);
   }

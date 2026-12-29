@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
@@ -57,6 +58,12 @@ func normalizeSpecialistPolicy(p model.SpecialistPolicy) model.SpecialistPolicy 
 	if p.Synthesize == "" {
 		p.Synthesize = "coordinator"
 	}
+	if p.MaxConcurrency <= 0 {
+		p.MaxConcurrency = p.MaxSpecialists
+	}
+	if p.MaxConcurrency < 1 {
+		p.MaxConcurrency = 1
+	}
 	return p
 }
 
@@ -81,11 +88,13 @@ func (f *Factory) specialistTeamActive(d model.Domain) bool {
 }
 
 type specialistBudget struct {
+	mu        sync.Mutex
 	policy    model.SpecialistPolicy
 	started   time.Time
 	tokens    int
 	cost      float64
 	spawned   int
+	reserved  int
 	exhausted bool
 	reason    string
 	capped    bool
@@ -99,11 +108,23 @@ func (b *specialistBudget) hitWall() bool {
 	return time.Since(b.started).Seconds() > b.policy.MaxWallTimeSeconds
 }
 
+func (b *specialistBudget) canSpawnSafe() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.canSpawn()
+}
+
+func (b *specialistBudget) snapshot() (tokens int, cost float64, spawned int, exhausted bool, reason string, usage providers.Usage) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.tokens, b.cost, b.spawned, b.exhausted, b.reason, b.usage
+}
+
 func (b *specialistBudget) canSpawn() bool {
 	if b.exhausted {
 		return false
 	}
-	if b.spawned >= b.policy.MaxSpecialists {
+	if b.spawned+b.reserved >= b.policy.MaxSpecialists {
 		b.exhausted = true
 		b.reason = "max_specialists"
 		return false
@@ -130,7 +151,36 @@ func (b *specialistBudget) add(tokens int, cost float64) {
 	b.addUsage(providers.Usage{TotalTokens: tokens}, cost)
 }
 
+func (b *specialistBudget) reserve() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.canSpawn() {
+		return false
+	}
+	b.reserved++
+	return true
+}
+
+func (b *specialistBudget) releaseReserve() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.reserved > 0 {
+		b.reserved--
+	}
+}
+
+func (b *specialistBudget) commitSpawn() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.reserved > 0 {
+		b.reserved--
+	}
+	b.spawned++
+}
+
 func (b *specialistBudget) addUsage(usage providers.Usage, cost float64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	tokens := usage.TotalTokens
 	if tokens == 0 {
 		tokens = usage.PromptTokens + usage.CompletionTokens
@@ -158,6 +208,110 @@ func (b *specialistBudget) addUsage(usage providers.Usage, cost float64) {
 	}
 }
 
+type specialistOutcome struct {
+	index int
+	run   model.SpecialistRun
+	err   error
+}
+
+func (f *Factory) runSpecialistsBounded(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, planned []model.SpecialistTemplate, policy model.SpecialistPolicy, budget *specialistBudget, call specialistCall) ([]model.SpecialistRun, []model.SpecialistRun, error) {
+	n := len(planned)
+	results := make([]specialistOutcome, n)
+	limit := policy.MaxConcurrency
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > n && n > 0 {
+		limit = n
+	}
+	ctx, cancel := context.WithCancel(call.context())
+	defer cancel()
+	ready := make([]bool, n)
+	for i, spec := range planned {
+		if ctx.Err() != nil {
+			break
+		}
+		if !budget.reserve() {
+			break
+		}
+		if !call.DryRun {
+			mention := "@" + first(spec.ID, spec.Role)
+			if _, err := f.appendBoard(c, d, "coordinator", "coordinator", model.BoardKindHandoff, "handoff "+mention+" scoped brief", []string{first(spec.ID, spec.Role)}, nil, model.TokenUsage{}, false); err != nil {
+				budget.releaseReserve()
+				budget.mu.Lock()
+				budget.exhausted = true
+				budget.reason = first(budget.reason, "max_board_rounds")
+				budget.mu.Unlock()
+				results[i] = specialistOutcome{index: i, run: model.SpecialistRun{Role: first(spec.Role, spec.ID), Status: "budget_exhausted", Detail: "max_board_rounds"}}
+				break
+			}
+			_, _ = f.wakeSpecialist(c, spec, false)
+		}
+		ready[i] = true
+	}
+	sem := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	var fatalMu sync.Mutex
+	var fatal error
+	for i, spec := range planned {
+		if !ready[i] {
+			continue
+		}
+		wg.Add(1)
+		go func(i int, spec model.SpecialistTemplate) {
+			defer wg.Done()
+			defer budget.commitSpawn()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				results[i] = specialistOutcome{index: i, run: model.SpecialistRun{Role: first(spec.Role, spec.ID), Status: "cancelled", Detail: ctx.Err().Error()}}
+				return
+			}
+			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				results[i] = specialistOutcome{index: i, run: model.SpecialistRun{Role: first(spec.Role, spec.ID), Status: "cancelled", Detail: ctx.Err().Error()}}
+				return
+			}
+			local := call
+			local.Ctx = ctx
+			run := f.runSpecialist(c, d, req, facts, lessons, spec, policy, budget, local)
+			if err := f.validateSpecialistContribution(c, d, spec, run, call.DryRun); err != nil {
+				run.Status = "failed"
+				run.Detail = err.Error()
+				fatalMu.Lock()
+				if fatal == nil {
+					fatal = err
+					cancel()
+				}
+				fatalMu.Unlock()
+				results[i] = specialistOutcome{index: i, run: run, err: err}
+				return
+			}
+			if !call.DryRun {
+				_, _ = f.appendBoard(c, d, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindFinding, fmt.Sprintf("%s finding: %v", first(spec.Role, spec.ID), run.Answer), nil, nil, run.Usage, false)
+				_ = f.parkSpecialist(c, d, spec, false)
+				f.recordRosterUsage(c, spec, run.Usage, "idle", "parked", false)
+			}
+			results[i] = specialistOutcome{index: i, run: run}
+		}(i, spec)
+	}
+	wg.Wait()
+	var outputs, runs []model.SpecialistRun
+	for i := range results {
+		if results[i].run.Role == "" && results[i].run.Status == "" {
+			continue
+		}
+		runs = append(runs, results[i].run)
+		if results[i].err == nil && results[i].run.Status != "cancelled" {
+			outputs = append(outputs, results[i].run)
+		}
+	}
+	if seed := d.SwarmPolicy; seed.ShareFindings {
+		_ = seed
+	}
+	return outputs, runs, fatal
+}
+
 func (f *Factory) proposeWithSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
 	return f.proposeWithSpecialistsCall(c, d, req, facts, lessons, specialistCall{})
 }
@@ -180,59 +334,36 @@ func (f *Factory) proposeWithSpecialistsCall(c model.Case, d model.Domain, req p
 		return providers.Response{}, f.refuse("Propose", err.Error())
 	}
 	f.beginSwarmCase(c, d, mergeSpecialists(d.Specialists, planned), call.DryRun)
-	var outputs []model.SpecialistRun
-	for _, spec := range planned {
-		if !budget.canSpawn() {
-			break
-		}
+	outputs, runs, fatal := f.runSpecialistsBounded(c, d, req, facts, lessons, planned, policy, budget, call)
+	trace.Runs = append(trace.Runs, runs...)
+	if fatal != nil {
 		if !call.DryRun {
-			mention := "@" + first(spec.ID, spec.Role)
-			if _, err := f.appendBoard(c, d, "coordinator", "coordinator", model.BoardKindHandoff, "handoff "+mention+" scoped brief", []string{first(spec.ID, spec.Role)}, nil, model.TokenUsage{}, false); err != nil {
-				budget.exhausted = true
-				budget.reason = first(budget.reason, "max_board_rounds")
-				break
-			}
-			_, _ = f.wakeSpecialist(c, spec, false)
+			_ = f.saveSpecialistTrace(c, trace)
 		}
-		run := f.runSpecialist(c, d, req, facts, lessons, spec, policy, budget, call)
-		if err := f.validateSpecialistContribution(c, d, spec, run, call.DryRun); err != nil {
-			run.Status = "failed"
-			run.Detail = err.Error()
-			trace.Runs = append(trace.Runs, run)
-			if !call.DryRun {
-				_ = f.saveSpecialistTrace(c, trace)
-			}
-			return providers.Response{}, err
-		}
-		if !call.DryRun {
-			_, _ = f.appendBoard(c, d, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindFinding, fmt.Sprintf("%s finding: %v", first(spec.Role, spec.ID), run.Answer), nil, nil, run.Usage, false)
-			_ = f.parkSpecialist(c, d, spec, false)
-			f.recordRosterUsage(c, spec, run.Usage, "idle", "parked", false)
-		}
-		trace.Runs = append(trace.Runs, run)
-		outputs = append(outputs, run)
-		budget.spawned++
+		return providers.Response{}, fatal
 	}
+	budget.mu.Lock()
 	if budget.capped {
 		budget.exhausted = true
 		if budget.reason == "" {
 			budget.reason = "max_specialists"
 		}
 	}
-	trace.Spawned = budget.spawned
-	trace.TotalTokens = budget.tokens
-	trace.TotalCost = budget.cost
+	budget.mu.Unlock()
+	tokens, cost, spawned, exhausted, reason, usage := budget.snapshot()
+	trace.Spawned = spawned
+	trace.TotalTokens = tokens
+	trace.TotalCost = cost
 	trace.WallTimeMS = time.Since(budget.started).Milliseconds()
-	trace.BudgetExhausted = budget.exhausted
-	trace.ExhaustedReason = budget.reason
-	if budget.exhausted {
+	trace.BudgetExhausted = exhausted
+	trace.ExhaustedReason = reason
+	if exhausted {
 		f.event("budget_exhausted", map[string]any{
-			"case_id": c.ID, "domain_id": d.ID, "reason": budget.reason,
-			"spawned": budget.spawned, "tokens": budget.tokens, "cost": budget.cost,
+			"case_id": c.ID, "domain_id": d.ID, "reason": reason,
+			"spawned": spawned, "tokens": tokens, "cost": cost,
 		})
 	}
 	parsed, _, err := f.synthesizeSpecialists(c, d, req, facts, lessons, outputs, policy, budget, call)
-	usage := budget.usage
 	if err != nil {
 		if !call.DryRun {
 			_ = f.saveSpecialistTrace(c, trace)
@@ -290,7 +421,7 @@ func (f *Factory) saveSpecialistTrace(c model.Case, trace model.SpecialistTrace)
 func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, budget *specialistBudget, call specialistCall) []model.SpecialistTemplate {
 	templates := append([]model.SpecialistTemplate{}, d.Specialists...)
 	worker := f.ProviderFor("worker")
-	if worker.Name() != "offline" && budget.canSpawn() {
+	if worker.Name() != "offline" && budget.canSpawnSafe() {
 		planReq := req
 		planReq.Purpose = "coordinate"
 		planReq.Instructions = redact.Text(req.Instructions + "\nYou are the coordinator. Return JSON with key specialists: an array of {id, role, prompt, tools, model_tier}. Spawn only the specialists needed for this case. Do not request mutating tools.")
@@ -365,9 +496,9 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		ID: ids.New("spr"), Role: first(spec.Role, spec.ID), Prompt: spec.Prompt, Tools: append([]string{}, spec.Tools...),
 		ModelTier: first(spec.ModelTier, "worker"), Status: "completed", StartedAt: started,
 	}
-	if !budget.canSpawn() && budget.exhausted {
+	if _, _, _, exhausted, reason, _ := budget.snapshot(); exhausted && !budget.canSpawnSafe() {
 		run.Status = "budget_exhausted"
-		run.Detail = budget.reason
+		run.Detail = reason
 		run.FinishedAt = f.Clock.NowISO()
 		return run
 	}
@@ -399,13 +530,16 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 	var traces []model.ToolTrace
 	parsed := map[string]any{}
 	for turns < policy.MaxTurnsPerSpecialist {
-		if budget.exhausted || budget.hitWall() {
+		if _, _, _, exhausted, reason, _ := budget.snapshot(); exhausted || budget.hitWall() {
+			budget.mu.Lock()
 			budget.exhausted = true
 			if budget.reason == "" {
 				budget.reason = "max_wall_time"
 			}
+			reason = budget.reason
+			budget.mu.Unlock()
 			run.Status = "budget_exhausted"
-			run.Detail = budget.reason
+			run.Detail = first(reason, "max_wall_time")
 			break
 		}
 		turns++
@@ -437,8 +571,10 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 	if turns >= policy.MaxTurnsPerSpecialist && parsed == nil && run.Status == "completed" {
 		run.Status = "budget_exhausted"
 		run.Detail = "max_turns_per_specialist"
+		budget.mu.Lock()
 		budget.exhausted = true
 		budget.reason = "max_turns_per_specialist"
+		budget.mu.Unlock()
 	}
 	if parsed != nil {
 		run.Answer = parsed["answer"]
@@ -533,7 +669,7 @@ func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req provid
 		}
 		return parsed, providers.Usage{TotalTokens: 4}, nil
 	}
-	if budget.exhausted && budget.reason != "" && len(usable) == 0 {
+	if _, _, _, exhausted, reason, _ := budget.snapshot(); exhausted && reason != "" && len(usable) == 0 {
 		return nil, providers.Usage{}, nil
 	}
 	synthReq := req
