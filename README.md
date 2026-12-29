@@ -63,7 +63,7 @@ Connect an approved-change target before Execute:
 ./agent-factory serve --addr 127.0.0.1:8765 --http-target warehouse=http://127.0.0.1:9090/apply
 ```
 
-`quickstart --serve` runs the demo, then serves the UI against `.agent-factory/quickstart.db`. After sign-in, the operator UI includes Identity, Quorum, Standing, Check drafts, Memory, and SSO tabs. Standing grants use the current configuration version. Check drafts can be backtested from the UI. Typed clients live in `sdk/go`, `sdk/ts`, and `sdk/python`.
+`quickstart --serve` runs the demo, then serves the UI against `.agent-factory/quickstart.db`. After sign-in, the operator UI includes Identity, Quorum, Standing, Check drafts, Memory, and SSO tabs. Standing grants use the current configuration version. Check drafts can be backtested from the UI. Typed clients live in `sdk/go`, `sdk/ts`, and `sdk/python`. `StreamTurn` can deliver SSE chunks as they arrive. OpenAPI `info.version` is `1.3.3`.
 
 ## Trust and failure boundaries
 
