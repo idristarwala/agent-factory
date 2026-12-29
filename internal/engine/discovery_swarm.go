@@ -321,8 +321,9 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 	adjusted := learning.AdjustPValues(raws, f.discoveryPolicy(d).Correction)
 	alpha := f.discoveryPolicy(d).Alpha
 	var confirmed []map[string]any
+	holdoutFound := detectRecords(holdout, d.PatternVocab)
 	for i, cand := range candidates {
-		holdOK := holdoutSupports(cand, holdout)
+		holdOK := holdoutSupportsFound(cand, holdout, holdoutFound)
 		holdSupport := 0
 		for _, rec := range holdout {
 			match := true
@@ -676,8 +677,9 @@ func bestEffect(found []detectedPattern) float64 {
 
 func holdoutBestEffect(found []detectedPattern, holdout []map[string]any) float64 {
 	best := 0.0
+	holdoutFound := detectRecords(holdout, model.PatternVocab{})
 	for _, hit := range found {
-		if holdoutSupports(hit, holdout) && abs(hit.Effect) > best {
+		if holdoutSupportsFound(hit, holdout, holdoutFound) && abs(hit.Effect) > best {
 			best = abs(hit.Effect)
 		}
 	}

@@ -197,6 +197,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	if len(holdoutRecords) == 0 {
 		return result, f.refuse("ConfirmDiscovery", "holdout records are required")
 	}
+	holdoutFound := detectRecords(holdoutRecords, vocab)
 	split := learning.SplitHoldout(domainID, domainID, holdoutIndex(discovery, holdoutRecords), true)
 	result.HoldoutSplitID = split.ID
 	for i, cand := range candidates {
@@ -210,7 +211,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}
-		if !holdoutSupportsVocab(cand, holdoutRecords, vocab) {
+		if !holdoutSupportsFound(cand, holdoutRecords, holdoutFound) {
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}

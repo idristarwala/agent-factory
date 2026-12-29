@@ -289,10 +289,13 @@ func holdoutSupports(p detectedPattern, holdout []map[string]any) bool {
 }
 
 func holdoutSupportsVocab(p detectedPattern, holdout []map[string]any, vocab model.PatternVocab) bool {
+	return holdoutSupportsFound(p, holdout, detectRecords(holdout, vocab))
+}
+
+func holdoutSupportsFound(p detectedPattern, holdout []map[string]any, found []detectedPattern) bool {
 	if len(holdout) == 0 {
 		return false
 	}
-	found := detectRecords(holdout, vocab)
 	for _, hit := range found {
 		if hit.Mechanism != p.Mechanism {
 			continue

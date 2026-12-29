@@ -42,12 +42,15 @@ type curvePoint struct {
 }
 
 type curveCopy struct {
-	name    string
-	factory *Factory
-	clock   *clock.Frozen
-	domain  model.Domain
-	frozen  bool
-	lessons []string
+	name        string
+	factory     *Factory
+	clock       *clock.Frozen
+	domain      model.Domain
+	frozen      bool
+	lessons     []string
+	lastPred    float64
+	lastSupport string
+	hasPred     bool
 }
 
 // RunLearningCurveReplay walks at least six simulated months on two isolated copies.
@@ -375,6 +378,8 @@ func (f *Factory) stepCurveCopy(copy *curveCopy, point curvePoint, series []curv
 		return err
 	}
 	_ = copy.factory.save("curve_prediction", live.ID, map[string]any{"id": live.ID, "forecast": pred, "as_of": asOf, "support": support})
+	copy.lastPred = pred
+	copy.hasPred = true
 	if learn && !copy.frozen {
 		markRecentSupport(copy, support)
 		if _, err := copy.factory.RecordOutcome("owner-1", OutcomeInput{
@@ -422,11 +427,13 @@ func (f *Factory) applyLearningCurveApproval(domainID, actorID string) []map[str
 		if prepared.Effect == nil {
 			prepared.Effect = map[string]any{}
 		}
-		if _, err := f.AssessLesson(lesson.ID, nil, nil, nil, nil); err != nil {
-			decision["result"] = "assess_refused"
-			decision["reason"] = err.Error()
-			decisions = append(decisions, decision)
-			continue
+		if !curveAssessmentReusable(f, prepared) {
+			if _, err := f.AssessLesson(lesson.ID, nil, nil, nil, nil); err != nil {
+				decision["result"] = "assess_refused"
+				decision["reason"] = err.Error()
+				decisions = append(decisions, decision)
+				continue
+			}
 		}
 		preview, err := f.PreviewActivation(lesson.ID, nil, nil, nil, nil, nil, nil)
 		if err != nil {
@@ -558,7 +565,29 @@ func curveSeriesMetrics(copy *curveCopy, series []curvePoint) ([]float64, []floa
 	return preds, acts, monthF, monthA
 }
 
+func curveAssessmentReusable(f *Factory, lesson model.Lesson) bool {
+	if lesson.Evidence == nil {
+		return false
+	}
+	verdict := strings.ToLower(fmt.Sprint(lesson.Evidence["verdict"]))
+	if verdict != "passed" && verdict != "passed_no_regressions" && verdict != "supports" {
+		return false
+	}
+	d, err := f.getDomain(lesson.DomainID)
+	if err != nil {
+		return false
+	}
+	cfg, err := f.getConfig(d.CurrentConfigurationID)
+	if err != nil {
+		return false
+	}
+	return f.assessmentFresh(lesson, d, cfg) == ""
+}
+
 func lastPrediction(copy *curveCopy) float64 {
+	if copy.hasPred {
+		return copy.lastPred
+	}
 	rows, _ := copy.factory.Store.All("curve_prediction")
 	var best float64
 	var bestAt string
@@ -571,6 +600,8 @@ func lastPrediction(copy *curveCopy) float64 {
 			}
 		}
 	}
+	copy.lastPred = best
+	copy.hasPred = bestAt != ""
 	return best
 }
 
@@ -588,6 +619,10 @@ func curveLessonIDs(f *Factory) []string {
 }
 
 func markRecentSupport(copy *curveCopy, support string) {
+	if copy.lastSupport == support {
+		return
+	}
+	copy.lastSupport = support
 	rows, _ := copy.factory.Store.All("case")
 	for _, raw := range rows {
 		c, err := decode[model.Case](raw)
@@ -596,6 +631,9 @@ func markRecentSupport(copy *curveCopy, support string) {
 		}
 		if c.Metadata == nil {
 			c.Metadata = map[string]any{}
+		}
+		if fmt.Sprint(c.Metadata["pattern_support"]) == support {
+			continue
 		}
 		c.Metadata["pattern_support"] = support
 		_ = copy.factory.save("case", c.ID, c)
