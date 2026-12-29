@@ -43,6 +43,14 @@ examples:
 words:
   case: forecast origin
 random_review_rate: 0.2
+pattern_vocab:
+  field: retail
+  retail: true
+  slice_keys: [series_id, store_id, hierarchy_level]
+  mechanisms: [trend_shift, seasonality_break, variance_spike, local_store_anomaly, chain_wide_promo, intermittent_demand, temperature_threshold, holiday_bridge, regime_shift, no_pattern]
+  time_fields: [ts, timestamp]
+  tasks: [discovery, forecasting]
+  fixture: benchmarks/phase13/fixtures/forecasting/m5
 offline_rules:
   - when: default
     fields:

@@ -1,0 +1,35 @@
+{
+  "dataset": "synthetic-new-vocab",
+  "evaluation_cutoff": "2026-06-01T02:00:00Z",
+  "pattern_vocab": {
+    "slice_keys": [
+      "cohort_id"
+    ],
+    "mechanisms": [
+      "cohort_signal_shift",
+      "no_pattern"
+    ],
+    "time_fields": [
+      "event_ts"
+    ]
+  },
+  "patterns": [
+    {
+      "id": "N1",
+      "mechanism": "cohort_signal_shift",
+      "slice": {
+        "cohort_id": "C9"
+      }
+    }
+  ],
+  "oracle_predictions": [
+    {
+      "id": "N1",
+      "confirmed": true,
+      "mechanism": "cohort_signal_shift",
+      "slice": {
+        "cohort_id": "C9"
+      }
+    }
+  ]
+}

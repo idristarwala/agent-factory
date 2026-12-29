@@ -43,6 +43,13 @@ examples:
 words:
   case: inventory window
 random_review_rate: 0.2
+pattern_vocab:
+  field: retail
+  retail: true
+  slice_keys: [store_id, category, supplier_id, sku]
+  mechanisms: [stockout_censoring, true_zero_demand, phantom_inventory, lead_time_drift, misconfigured_safety_stock, late_delivery_slice, cancellation_spike, anomalous_order, shrinkage_injected, no_pattern]
+  time_fields: [ts, timestamp]
+  tasks: [discovery, anomaly]
 offline_rules:
   - when: default
     fields:

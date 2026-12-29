@@ -1,0 +1,35 @@
+{
+  "dataset": "it-incident-synthetic",
+  "evaluation_cutoff": "2026-04-01T15:00:00Z",
+  "pattern_vocab": {
+    "slice_keys": [
+      "service_node",
+      "category"
+    ],
+    "mechanisms": [
+      "root_cause_service",
+      "no_pattern"
+    ]
+  },
+  "patterns": [
+    {
+      "id": "IT1",
+      "mechanism": "root_cause_service",
+      "slice": {
+        "service_node": "payments"
+      },
+      "onset": "2026-04-01T11:00:00Z"
+    }
+  ],
+  "oracle_predictions": [
+    {
+      "id": "IT1",
+      "confirmed": true,
+      "mechanism": "root_cause_service",
+      "slice": {
+        "service_node": "payments"
+      },
+      "onset": "2026-04-01T11:00:00Z"
+    }
+  ]
+}

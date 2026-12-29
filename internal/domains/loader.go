@@ -87,6 +87,7 @@ type Domain struct {
 	GovernanceMode            string                     `json:"governance_mode,omitempty" yaml:"governance_mode"`
 	DeferredPolicy            model.DeferredPolicy       `json:"deferred_policy,omitempty" yaml:"deferred_policy"`
 	PatternMonitor            model.PatternMonitorConfig `json:"pattern_monitor,omitempty" yaml:"pattern_monitor"`
+	PatternVocab              model.PatternVocab         `json:"pattern_vocab,omitempty" yaml:"pattern_vocab"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -634,6 +635,42 @@ func validateWave5(d *Domain) error {
 	}
 	if d.PatternMonitor.MinSamples < 0 || d.PatternMonitor.LessonTTLSeconds < 0 {
 		return fmt.Errorf("pattern_monitor limits must be zero or positive")
+	}
+	return validatePatternVocab(d)
+}
+
+func validatePatternVocab(d *Domain) error {
+	if d == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, key := range d.PatternVocab.SliceKeys {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			return fmt.Errorf("pattern_vocab.slice_keys cannot contain empty names")
+		}
+		if seen[key] {
+			return fmt.Errorf("pattern_vocab.slice_keys repeats %s", key)
+		}
+		seen[key] = true
+	}
+	seen = map[string]bool{}
+	for _, name := range d.PatternVocab.Mechanisms {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return fmt.Errorf("pattern_vocab.mechanisms cannot contain empty names")
+		}
+		if seen[name] {
+			return fmt.Errorf("pattern_vocab.mechanisms repeats %s", name)
+		}
+		seen[name] = true
+	}
+	for _, det := range d.PatternVocab.Detectors {
+		switch strings.TrimSpace(det.Rule) {
+		case "", "mean_shift", "zero_run", "threshold_cross", "cluster_count", "residual_bias":
+		default:
+			return fmt.Errorf("pattern_vocab.detectors rule %s is not a generic detector", det.Rule)
+		}
 	}
 	return nil
 }

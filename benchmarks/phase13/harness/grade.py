@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .schema import normalize_slice, slice_tuple
+from .schema import normalize_slice, slice_tuple, vocab_from_labels
 
 
 def load_json(path: Path) -> Any:
@@ -48,14 +48,16 @@ def _confirmed(pred: dict[str, Any]) -> bool:
     return True
 
 
-def _timestamp_only(pred: dict[str, Any]) -> bool:
-    slice_vals = normalize_slice(pred.get("slice") if isinstance(pred.get("slice"), dict) else pred)
+def _timestamp_only(pred: dict[str, Any], vocab: dict[str, Any] | None = None) -> bool:
+    slice_vals = normalize_slice(pred.get("slice") if isinstance(pred.get("slice"), dict) else pred, vocab)
     mechanism = str(pred.get("mechanism") or "").strip()
-    has_time = bool(pred.get("timestamp") or pred.get("onset") or pred.get("flagged_timestamp"))
+    time_fields = (vocab or {}).get("time_fields") or ("timestamp", "onset", "flagged_timestamp")
+    has_time = bool(pred.get("timestamp") or pred.get("onset") or pred.get("flagged_timestamp") or any(pred.get(field) for field in time_fields))
     return has_time and not slice_vals and mechanism in {"", "outlier", "anomaly", "timestamp"}
 
 
-def grade_predictions(labels: dict[str, Any], predictions: list[dict[str, Any]]) -> dict[str, Any]:
+def grade_predictions(labels: dict[str, Any], predictions: list[dict[str, Any]], vocab: dict[str, Any] | None = None) -> dict[str, Any]:
+    vocab = vocab or vocab_from_labels(labels)
     planted = list(labels.get("patterns") or [])
     confirmed = [p for p in predictions if _confirmed(p)]
     unmatched_preds = list(range(len(confirmed)))
@@ -69,15 +71,15 @@ def grade_predictions(labels: dict[str, Any], predictions: list[dict[str, Any]])
 
     for pred_idx in list(unmatched_preds):
         pred = confirmed[pred_idx]
-        if _timestamp_only(pred):
+        if _timestamp_only(pred, vocab):
             timestamp_only += 1
             unmatched_preds.remove(pred_idx)
             continue
-        pred_slice = slice_tuple(pred.get("slice") if isinstance(pred.get("slice"), dict) else pred)
+        pred_slice = slice_tuple(pred.get("slice") if isinstance(pred.get("slice"), dict) else pred, vocab)
         pred_mech = str(pred.get("mechanism") or "").strip()
         best = None
         for gold_idx, gold in enumerate(planted):
-            gold_slice = slice_tuple(gold.get("slice"))
+            gold_slice = slice_tuple(gold.get("slice"), vocab)
             gold_mech = str(gold.get("mechanism") or "").strip()
             slice_ok = pred_slice == gold_slice and bool(gold_slice)
             mech_ok = pred_mech == gold_mech and bool(gold_mech)

@@ -1,0 +1,66 @@
+id: healthcare-ops
+version: "1"
+goal: Discover operational patterns on de-identified or synthetic healthcare operations data
+case_definition: ward_window
+answer_fields:
+  - name: pattern_found
+    type: boolean
+    required: true
+  - name: mechanism
+    type: enum
+    required: true
+    enum: [ward_delay_cluster, bed_turnover_break, staffing_gap, no_pattern]
+  - name: ward_id
+    type: string
+    required: false
+  - name: unit_id
+    type: string
+    required: false
+allowed_actions: [record_finding]
+authorities:
+  expert: [decide, act]
+  owner: [decide, act, policy]
+risk: medium
+spending_limit: 200
+h_max: 0.08
+expert_time_limit: 40
+cannot_answer_score: 0.0
+person_must_decide_score: 1.0
+sources:
+  - name: observations
+checks:
+  - name: format
+  - name: allowed
+  - name: citations
+examples:
+  - id: ward-window
+words:
+  case: ward window
+random_review_rate: 0.2
+pattern_vocab:
+  field: healthcare
+  retail: false
+  slice_keys: [ward_id, unit_id]
+  mechanisms: [ward_delay_cluster, bed_turnover_break, staffing_gap, no_pattern]
+  time_fields: [opened_at, ts, timestamp]
+  data_mappings:
+    value: delay_hours
+    series: unit_id
+    slice: ward_id
+  tasks: [discovery, anomaly]
+  fixture: benchmarks/phase13/fixtures/healthcare
+  null_fixture: benchmarks/phase13/fixtures/healthcare-null
+  detectors:
+    - mechanism: ward_delay_cluster
+      group_by: [ward_id]
+      metric: delay_hours
+      rule: threshold_cross
+      threshold: 6
+      min_run: 3
+offline_rules:
+  - when: default
+    fields:
+      pattern_found: false
+      mechanism: no_pattern
+      ward_id: ""
+      unit_id: ""

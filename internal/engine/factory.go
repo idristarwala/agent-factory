@@ -206,6 +206,7 @@ type DefineInput struct {
 	GovernanceMode               string
 	DeferredPolicy               model.DeferredPolicy
 	PatternMonitor               model.PatternMonitorConfig
+	PatternVocab                 model.PatternVocab
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -363,6 +364,11 @@ func (f *Factory) ProviderFor(role string) providers.Provider {
 
 func (f *Factory) workerProvider() providers.Provider {
 	return f.ProviderFor("worker")
+}
+
+// SaveRecordForTest persists a record for deterministic resume tests.
+func (f *Factory) SaveRecordForTest(kind, id string, obj any) error {
+	return f.save(kind, id, obj)
 }
 
 func (f *Factory) save(kind string, id string, obj any) error {
@@ -783,6 +789,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		GovernanceMode:      strings.TrimSpace(in.GovernanceMode),
 		DeferredPolicy:      in.DeferredPolicy,
 		PatternMonitor:      in.PatternMonitor,
+		PatternVocab:        in.PatternVocab,
 	}
 	if links, linkErr := normalizePipelineLinks(domainLinks(d)); linkErr != nil {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", linkErr.Error())
@@ -1310,6 +1317,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		Scoring:     loaded.Scoring, OutcomePull: loaded.OutcomePull, UnknownAvailability: loaded.UnknownAvailability,
 		HarmPolicy: loaded.HarmPolicy, Discovery: loaded.Discovery,
 		GovernanceMode: loaded.GovernanceMode, DeferredPolicy: loaded.DeferredPolicy, PatternMonitor: loaded.PatternMonitor,
+		PatternVocab: loaded.PatternVocab,
 	})
 	if err != nil {
 		return d, cfg, err

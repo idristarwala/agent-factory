@@ -279,6 +279,34 @@ export class AgentFactoryClient {
     return this.request("POST", "/api/v1/lessons/reassess", { domain_id: domainId });
   }
 
+  runGenerality(body: Json = {}): Promise<Json> {
+    return this.request("POST", "/api/v1/generality", body);
+  }
+
+  listGenerality(): Promise<unknown> {
+    return this.request("GET", "/api/v1/generality");
+  }
+
+  getGenerality(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/generality/${encodeURIComponent(id)}`);
+  }
+
+  runLearningCurve(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/learning-curves", body);
+  }
+
+  listLearningCurves(): Promise<unknown> {
+    return this.request("GET", "/api/v1/learning-curves");
+  }
+
+  getLearningCurve(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/learning-curves/${encodeURIComponent(id)}`);
+  }
+
+  resumeLearningCurve(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/learning-curves/${encodeURIComponent(id)}/resume`, {});
+  }
+
   holdoutSplit(domainId: string): Promise<Json> {
     return this.request("GET", `/api/v1/domains/${encodeURIComponent(domainId)}/holdout-split`);
   }

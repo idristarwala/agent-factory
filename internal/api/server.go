@@ -206,6 +206,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/challenges/packs", s.challengePacks)
 	mux.HandleFunc("/api/challenges/packs/", s.challengePackByID)
 	mux.HandleFunc("GET /api/challenges/plan", s.challengePlan)
+	mux.HandleFunc("GET /api/generality", s.generality)
+	mux.HandleFunc("POST /api/generality", s.generality)
+	mux.HandleFunc("GET /api/generality/{id}", s.generalityByID)
+	mux.HandleFunc("GET /api/learning-curves", s.learningCurves)
+	mux.HandleFunc("POST /api/learning-curves", s.learningCurves)
+	mux.HandleFunc("GET /api/learning-curves/{id}", s.learningCurveByID)
+	mux.HandleFunc("POST /api/learning-curves/{id}/resume", s.resumeLearningCurve)
 	mux.HandleFunc("GET /api/deferred", s.listDeferred)
 	mux.HandleFunc("/api/deferred/", s.deferredByID)
 	if s.UI != nil {

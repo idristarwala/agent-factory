@@ -1,0 +1,37 @@
+{
+  "dataset": "gefcom-synthetic-fixture",
+  "forecast_origin": "2014-01-01T11:00:00Z",
+  "evaluation_cutoff": "2014-01-01T11:00:00Z",
+  "pattern_vocab": {
+    "slice_keys": [
+      "zone_id",
+      "series_id"
+    ],
+    "mechanisms": [
+      "zone_load_spike",
+      "no_pattern"
+    ]
+  },
+  "patterns": [
+    {
+      "id": "E1",
+      "mechanism": "zone_load_spike",
+      "slice": {
+        "zone_id": "Z1"
+      },
+      "onset": "2014-01-01T04:00:00Z"
+    }
+  ],
+  "oracle_predictions": [
+    {
+      "id": "E1",
+      "confirmed": true,
+      "mechanism": "zone_load_spike",
+      "slice": {
+        "zone_id": "Z1"
+      },
+      "forecast": 240,
+      "actual": 240
+    }
+  ]
+}

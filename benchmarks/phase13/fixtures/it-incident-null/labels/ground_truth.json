@@ -1,0 +1,6 @@
+{
+  "dataset": "it-incident-null",
+  "evaluation_cutoff": "2026-04-01T15:00:00Z",
+  "patterns": [],
+  "oracle_predictions": []
+}
