@@ -124,9 +124,19 @@ jobs:
               rows.append(f"{digest}  {path.name}")
           (root / "SHA256SUMS").write_text("\n".join(rows) + "\n", encoding="utf-8")
           PY
+      - name: Require release notes
+        env:
+          TAG: ${{ steps.ident.outputs.tag }}
+        run: |
+          set -euo pipefail
+          notes="docs/release-notes/${TAG}.md"
+          test -f "$notes"
+          echo "notes=${notes}" >> "$GITHUB_OUTPUT"
+        id: notes
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ident.outputs.tag }}
+          body_path: ${{ steps.notes.outputs.notes }}
           files: |
             dist/*
             dist/proveit-scorecard/*

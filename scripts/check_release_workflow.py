@@ -22,6 +22,9 @@ def main() -> int:
     if "sha256sum *" in TEXT or "duplicate release asset name" not in TEXT or "{path.name}" not in TEXT:
         print("SHA256SUMS must list published asset basenames and reject duplicate names", file=sys.stderr)
         return 1
+    if "body_path:" not in TEXT or "docs/release-notes/" not in TEXT:
+        print("release.yml must publish docs/release-notes/<tag>.md", file=sys.stderr)
+        return 1
     print("release workflow hashes artifacts after scorecard copy")
     return 0
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.4.0 - 2026-12-29
+
 ### Evaluation
 
 - Promoted patterns, lessons, and findings only after N fresh replications judged by the worst run, and reported worst-of-N, mean, and N on benchmark and scorecard output. See #517.
@@ -30,6 +32,8 @@
 
 - Hash only regular files when writing release `SHA256SUMS`, so the `proveit-scorecard` directory no longer fails the release job. Publish an existing tag by dispatching the release workflow from `main`. Do not move or delete the tag.
 - Write release `SHA256SUMS` with the published asset basenames so `sha256sum -c SHA256SUMS` verifies a flat GitHub Release download.
+- Published the v1.4.0 Prove It scorecard from the offline pipeline that invokes the `agent-factory` binary.
+- Documented that the published v1.3.3 `SHA256SUMS` names scorecard files as `./proveit-scorecard/<name>`. Those digests are correct. GitHub releases are immutable, so verify v1.3.3 by placing the downloaded scorecard files under `proveit-scorecard/` before `sha256sum -c SHA256SUMS`.
 
 ## 1.3.3 - 2026-12-29
 
