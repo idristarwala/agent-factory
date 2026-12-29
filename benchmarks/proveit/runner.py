@@ -16,6 +16,14 @@ from .catalog import catalog
 from .lift import compute_lift
 from .metrics import mae, mape, pinball, smape
 
+import sys
+from pathlib import Path
+
+_PHASE13 = Path(__file__).resolve().parents[1] / "phase13"
+if str(_PHASE13) not in sys.path:
+    sys.path.insert(0, str(_PHASE13))
+from harness.bizvalue import fixture_payload, load_assumptions, score_report  # noqa: E402
+
 
 def input_checksum(payload: Any) -> str:
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -106,6 +114,36 @@ def run_offline_suite(agent_scores: dict[str, float] | None = None) -> dict[str,
         "lift": lifts,
         "applicability": applicability,
         "live_policy": "spend cap required; expensive models excluded by default",
+        "business_value": score_retail_baselines(forecasts, actual),
+    }
+
+
+def score_retail_baselines(forecasts: dict[str, Any], actual: list[float]) -> dict[str, Any]:
+    """Attach modeled retail dollars to each forecast baseline and a no-action reference."""
+    cfg = load_assumptions(_PHASE13 / "costs" / "m5.json")
+    reports = {}
+    demand = float(sum(actual) / max(len(actual), 1))
+    for name, row in forecasts.items():
+        pred = row.get("predictions") or []
+        forecast = float(sum(pred) / len(pred)) if pred else demand
+        payload = fixture_payload("m5", "agent_factory")
+        payload["method"] = name
+        payload["periods"] = [{
+            "id": "m5-offline",
+            "demand": demand,
+            "on_hand": max(demand - 2.0, 0.0),
+            "available": max(demand - 2.0, 0.0),
+            "forecast": forecast,
+        }]
+        payload["findings"] = [{"id": name, "confirmed": True, "correct": row.get("status") == "ok"}]
+        reports[name] = score_report(payload, cfg)
+    reports["no_action"] = score_report(fixture_payload("m5", "no_action"), cfg)
+    reports["oracle"] = score_report(fixture_payload("m5", "oracle"), cfg)
+    return {
+        "dataset_id": "m5",
+        "modeled": True,
+        "label": "modeled results, not measured production savings",
+        "methods": reports,
     }
 
 

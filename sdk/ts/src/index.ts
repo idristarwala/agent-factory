@@ -402,4 +402,56 @@ export class AgentFactoryClient {
   statsSliceSearch(body: Json): Promise<Json> {
     return this.request("POST", "/api/v1/stats/slice-search", body);
   }
+
+  scoreBusinessValue(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/business-value", body);
+  }
+
+  listBusinessValue(): Promise<unknown> {
+    return this.request("GET", "/api/v1/business-value");
+  }
+
+  getBusinessValue(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/business-value/${encodeURIComponent(id)}`);
+  }
+
+  preparePublicSubmission(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/benchmarks/submissions", body);
+  }
+
+  listPublicSubmissions(): Promise<unknown> {
+    return this.request("GET", "/api/v1/benchmarks/submissions");
+  }
+
+  getPublicSubmission(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/benchmarks/submissions/${encodeURIComponent(id)}`);
+  }
+
+  recordPublicSubmissionStatus(id: string, body: Json): Promise<Json> {
+    return this.request("POST", `/api/v1/benchmarks/submissions/${encodeURIComponent(id)}/status`, body);
+  }
+
+  refreshPublicSubmissionStatus(): Promise<Json> {
+    return this.request("POST", "/api/v1/benchmarks/status/refresh", {});
+  }
+
+  intakeChallengePack(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/challenges/packs", body);
+  }
+
+  listChallengePacks(): Promise<unknown> {
+    return this.request("GET", "/api/v1/challenges/packs");
+  }
+
+  getChallengePack(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/challenges/packs/${encodeURIComponent(id)}`);
+  }
+
+  evaluateChallengePack(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/challenges/packs/${encodeURIComponent(id)}/evaluate`, {});
+  }
+
+  challengePlan(): Promise<Json> {
+    return this.request("GET", "/api/v1/challenges/plan");
+  }
 }

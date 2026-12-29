@@ -1,0 +1,4 @@
+h_max: 0.1
+spending_limit: 20
+expert_time_limit: 20
+approval: a person reviews challenge findings before any operational change

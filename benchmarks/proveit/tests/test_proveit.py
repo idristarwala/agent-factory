@@ -34,7 +34,7 @@ from proveit.holdouts import (  # noqa: E402
 )
 from proveit.lift import compute_lift  # noqa: E402
 from proveit.metrics import mae, mape, pinball, smape  # noqa: E402
-from proveit.runner import input_checksum, run_forecast_baselines  # noqa: E402
+from proveit.runner import input_checksum, run_forecast_baselines, run_offline_suite  # noqa: E402
 
 
 def _trials(domain: str, n: int, false_each: int, planted: int, hits: int) -> list[dict]:
@@ -213,6 +213,15 @@ class FDRTests(unittest.TestCase):
         trials = _trials("pattern-discovery", 8, 0, 4, 4)
         trials[0]["errors"] = 1
         self.assertFalse(evaluate_gate(trials, ["pattern-discovery"])["passed"])
+
+    def test_baseline_runner_reports_modeled_retail_value(self) -> None:
+        suite = run_offline_suite()
+        biz = suite["business_value"]
+        self.assertTrue(biz["modeled"])
+        self.assertIn("seasonal_naive", biz["methods"])
+        self.assertIn("oracle", biz["methods"])
+        self.assertIn("no_action", biz["methods"])
+        self.assertIn("stockout_dollars", biz["methods"]["seasonal_naive"]["default"])
 
 
 if __name__ == "__main__":

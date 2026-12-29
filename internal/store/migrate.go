@@ -41,6 +41,7 @@ func allMigrations() []migration {
 		{version: 14, up: (*Store).applySchemaV14, down: (*Store).MigrateDownV14},
 		{version: 15, up: (*Store).applySchemaV15, down: (*Store).MigrateDownV15},
 		{version: 16, up: (*Store).applySchemaV16, down: (*Store).MigrateDownV16},
+		{version: 17, up: (*Store).applySchemaV17, down: (*Store).MigrateDownV17},
 	}
 }
 
@@ -281,6 +282,14 @@ func (s *Store) MigrateDownV16() error {
 	return s.execAll(schemaV16DownSQL())
 }
 
+func (s *Store) applySchemaV17() error {
+	return s.execAll(schemaV17SQL())
+}
+
+func (s *Store) MigrateDownV17() error {
+	return s.execAll(schemaV17DownSQL())
+}
+
 func (s *Store) ensureMigrationCatalog() error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS meta (
@@ -506,5 +515,53 @@ func schemaV16DownSQL() []string {
 		`DROP TABLE IF EXISTS sealed_holdout_access`,
 		`DROP INDEX IF EXISTS idx_proveit_runs_kind`,
 		`DROP TABLE IF EXISTS proveit_runs`,
+	}
+}
+
+func schemaV17SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS business_value_runs (
+			id TEXT PRIMARY KEY,
+			dataset_id TEXT NOT NULL,
+			method TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_business_value_runs_dataset
+			ON business_value_runs (tenant_id, dataset_id, created_at)`,
+		`CREATE TABLE IF NOT EXISTS public_submissions (
+			id TEXT PRIMARY KEY,
+			benchmark TEXT NOT NULL,
+			status TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_public_submissions_bench
+			ON public_submissions (tenant_id, benchmark, status)`,
+		`CREATE TABLE IF NOT EXISTS challenge_packs (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			status TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_challenge_packs_status
+			ON challenge_packs (tenant_id, status)`,
+	}
+}
+
+func schemaV17DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_challenge_packs_status`,
+		`DROP TABLE IF EXISTS challenge_packs`,
+		`DROP INDEX IF EXISTS idx_public_submissions_bench`,
+		`DROP TABLE IF EXISTS public_submissions`,
+		`DROP INDEX IF EXISTS idx_business_value_runs_dataset`,
+		`DROP TABLE IF EXISTS business_value_runs`,
 	}
 }

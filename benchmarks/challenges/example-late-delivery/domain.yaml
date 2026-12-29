@@ -1,0 +1,23 @@
+id: challenge-late-delivery
+version: "1"
+goal: Decide whether a late retail delivery is a carrier delay or a warehouse miss
+case_definition: delivery_case
+allowed_answers: [carrier_delay, warehouse_miss, cannot_answer, person]
+allowed_actions: []
+authorities:
+  expert: [decide]
+  owner: [decide, policy]
+risk: low
+spending_limit: 20
+h_max: 0.1
+expert_time_limit: 20
+cannot_answer_score: 0.0
+person_must_decide_score: 1.0
+sources:
+  - name: delivery
+checks:
+  - name: format
+  - name: allowed
+  - name: citations
+examples:
+  - id: late-1

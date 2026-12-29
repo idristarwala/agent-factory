@@ -140,6 +140,7 @@
       "manual_download": false,
       "redistribute_in_git": false,
       "fixture": "benchmarks/phase13/fixtures/inventory/freshretail",
+      "cost_assumptions": "benchmarks/phase13/costs/freshretailnet-50k.json",
       "notes": "Hourly sales with stockout flags. Distinguish true zero demand, flagged stockouts, and unflagged phantom inventory."
     },
     {
@@ -154,6 +155,7 @@
       "manual_download": false,
       "redistribute_in_git": false,
       "fixture": "benchmarks/phase13/fixtures/inventory/sapibench",
+      "cost_assumptions": "benchmarks/phase13/costs/sapibench.json",
       "notes": "100-item material master and seven years of daily demand. Diagnose lead-time drift versus misconfigured safety stock."
     },
     {
@@ -170,6 +172,7 @@
       "login_required": true,
       "redistribute_in_git": false,
       "fixture": "benchmarks/phase13/fixtures/inventory/dataco",
+      "cost_assumptions": "benchmarks/phase13/costs/dataco.json",
       "notes": "Kaggle download needs a login. Warehouse and backorder fields are absent; grade only dimensions present, or use controlled injections."
     },
     {
@@ -186,6 +189,7 @@
       "manual_download": false,
       "redistribute_in_git": false,
       "fixture": "benchmarks/phase13/fixtures/inventory/online-retail",
+      "cost_assumptions": "benchmarks/phase13/costs/online-retail-ii.json",
       "notes": "Cancellation invoices start with C. Seasonal returns are not shrinkage. Shrinkage is a separately injected label."
     },
     {
@@ -202,7 +206,10 @@
       "manual_download": false,
       "redistribute_in_git": false,
       "fixture": "benchmarks/phase13/fixtures/forecasting/tsb-ad",
-      "notes": "Report precision, recall, classification, and detection delay. Do not use point-adjusted scoring as the sole metric."
+      "public_benchmark": "tsb-ad",
+      "submission_format": "series_id,timestamp,score",
+      "official_metrics": ["VUS-PR", "VUS-ROC"],
+      "notes": "Report precision, recall, classification, and detection delay. Do not use point-adjusted scoring as the sole metric. Public TSB-AD submissions export anomaly scores; synthetic fixtures cannot be exported as official entries."
     },
     {
       "id": "timeeval",
@@ -232,7 +239,11 @@
       "manual_download": false,
       "redistribute_in_git": false,
       "fixture": "benchmarks/phase13/fixtures/forecasting/m5",
-      "notes": "Hierarchy State-Store-Category-Department-Item. Grade exact level and slice. Prefer the Zenodo CC-BY mirror."
+      "cost_assumptions": "benchmarks/phase13/costs/m5.json",
+      "public_benchmark": "m5-style",
+      "submission_format": "hierarchical point and quantile forecasts",
+      "official_metrics": ["WRMSSE", "WSPL"],
+      "notes": "Hierarchy State-Store-Category-Department-Item. Grade exact level and slice. Prefer the Zenodo CC-BY mirror. The original M5 competition is closed; publish a reproducible M5-style comparison."
     },
     {
       "id": "monash-gluonts",
@@ -262,6 +273,93 @@
       "redistribute_in_git": false,
       "fixture": "benchmarks/phase13/fixtures/forecasting/gefcom",
       "notes": "Download from the organizer page or the paper appendix. Do not vendor. Temperature covariates are visible only when known at the forecast origin."
+    },
+    {
+      "id": "planted",
+      "group": "retail-scoring",
+      "name": "Phase 13 planted retail scenarios",
+      "version": "seed-generated",
+      "source_url": "benchmarks/phase13/harness/generate.py",
+      "license": "MIT",
+      "checksum": "generated",
+      "access": "in-tree",
+      "manual_download": false,
+      "redistribute_in_git": true,
+      "fixture": "benchmarks/phase13/fixtures/planted-seed-13",
+      "cost_assumptions": "benchmarks/phase13/costs/planted.json",
+      "notes": "Synthetic planted patterns used by the offline smoke. Cost assumptions are modeled defaults."
+    },
+    {
+      "id": "null",
+      "group": "retail-scoring",
+      "name": "Phase 13 random-data null controls",
+      "version": "seed-generated",
+      "source_url": "benchmarks/phase13/harness/generate.py",
+      "license": "MIT",
+      "checksum": "generated",
+      "access": "in-tree",
+      "manual_download": false,
+      "redistribute_in_git": true,
+      "fixture": "benchmarks/phase13/fixtures/null-seed-13",
+      "cost_assumptions": "benchmarks/phase13/costs/null.json",
+      "notes": "Null controls must not produce confirmed findings. False discoveries consume analyst time."
+    },
+    {
+      "id": "phase1-retail",
+      "group": "retail-scoring",
+      "name": "Phase 1 retail and catalog",
+      "version": "v0.9.0-suite",
+      "source_url": "benchmarks/README.md",
+      "license": "see component datasets",
+      "checksum": "historical",
+      "access": "documented",
+      "manual_download": true,
+      "redistribute_in_git": false,
+      "cost_assumptions": "benchmarks/phase13/costs/phase1-retail.json",
+      "notes": "Applicable retail phase from the 12-phase suite. Business value is modeled analyst time and mismatch cost."
+    },
+    {
+      "id": "phase3-freshretail",
+      "group": "retail-scoring",
+      "name": "Phase 3 FreshRetailNet supply chain",
+      "version": "v0.9.0-suite",
+      "source_url": "benchmarks/README.md",
+      "license": "CC-BY-4.0",
+      "checksum": "historical",
+      "access": "documented",
+      "manual_download": false,
+      "redistribute_in_git": false,
+      "cost_assumptions": "benchmarks/phase13/costs/phase3-freshretail.json",
+      "notes": "Applicable retail phase. Reuses FreshRetailNet assumed unit economics and censored-demand handling."
+    },
+    {
+      "id": "phase6-tau-retail",
+      "group": "retail-scoring",
+      "name": "Phase 6 tau-bench Retail",
+      "version": "tau-bench-retail",
+      "source_url": "https://github.com/sierra-research/tau-bench",
+      "license": "MIT",
+      "checksum": "upstream",
+      "access": "public",
+      "manual_download": false,
+      "redistribute_in_git": false,
+      "cost_assumptions": "benchmarks/phase13/costs/phase6-tau-retail.json",
+      "public_benchmark": "tau-bench",
+      "notes": "Applicable retail conversation phase. Failed episodes are modeled as a service penalty plus analyst review time."
+    },
+    {
+      "id": "phase10-lia",
+      "group": "retail-scoring",
+      "name": "Phase 10 LIA store availability",
+      "version": "v0.9.0-suite",
+      "source_url": "benchmarks/README.md",
+      "license": "see component datasets",
+      "checksum": "historical",
+      "access": "documented",
+      "manual_download": true,
+      "redistribute_in_git": false,
+      "cost_assumptions": "benchmarks/phase13/costs/phase10-lia.json",
+      "notes": "Applicable retail availability phase. Wrong availability is modeled as missed-sale stockout dollars."
     }
   ]
 }

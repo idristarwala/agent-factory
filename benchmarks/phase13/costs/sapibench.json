@@ -1,0 +1,41 @@
+{
+  "id": "sapibench",
+  "version": "1.0.0",
+  "currency": "USD",
+  "dataset_kind": "inventory",
+  "decision_policy": "replenish_to_forecast_investigate_confirmed",
+  "observed": {
+    "lead_time_master": true,
+    "safety_stock": true,
+    "reorder_point": true,
+    "unit_cost": false,
+    "notes": "SAPiBench publishes material master and demand. Unit economics are assumed."
+  },
+  "assumed": {
+    "lost_margin_per_unit": 4.50,
+    "stockout_penalty_per_event": 2.00,
+    "unit_cost": 9.00,
+    "annual_carrying_rate": 0.22,
+    "holding_days": 14,
+    "analyst_hourly_usd": 55.0,
+    "manual_minutes_per_alert": 18,
+    "review_minutes_per_finding": 5,
+    "false_discovery_minutes": 20
+  },
+  "sensitivity": {
+    "low": {
+      "lost_margin_per_unit": 2.50,
+      "stockout_penalty_per_event": 0.50,
+      "unit_cost": 6.00,
+      "annual_carrying_rate": 0.15,
+      "analyst_hourly_usd": 38.0
+    },
+    "high": {
+      "lost_margin_per_unit": 8.00,
+      "stockout_penalty_per_event": 5.00,
+      "unit_cost": 14.00,
+      "annual_carrying_rate": 0.32,
+      "analyst_hourly_usd": 80.0
+    }
+  }
+}

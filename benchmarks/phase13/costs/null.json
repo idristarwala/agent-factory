@@ -1,0 +1,39 @@
+{
+  "id": "null",
+  "version": "1.0.0",
+  "currency": "USD",
+  "dataset_kind": "pattern",
+  "decision_policy": "replenish_to_forecast_investigate_confirmed",
+  "observed": {
+    "sales_qty": true,
+    "on_hand": true,
+    "notes": "Null controls use the same schema as planted scenarios. Any confirmed finding is a false discovery and consumes analyst time."
+  },
+  "assumed": {
+    "lost_margin_per_unit": 2.00,
+    "stockout_penalty_per_event": 0.50,
+    "unit_cost": 3.00,
+    "annual_carrying_rate": 0.25,
+    "holding_days": 7,
+    "analyst_hourly_usd": 45.0,
+    "manual_minutes_per_alert": 12,
+    "review_minutes_per_finding": 4,
+    "false_discovery_minutes": 15
+  },
+  "sensitivity": {
+    "low": {
+      "lost_margin_per_unit": 1.00,
+      "stockout_penalty_per_event": 0.10,
+      "unit_cost": 2.00,
+      "annual_carrying_rate": 0.15,
+      "analyst_hourly_usd": 30.0
+    },
+    "high": {
+      "lost_margin_per_unit": 3.50,
+      "stockout_penalty_per_event": 1.25,
+      "unit_cost": 4.50,
+      "annual_carrying_rate": 0.38,
+      "analyst_hourly_usd": 70.0
+    }
+  }
+}

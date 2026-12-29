@@ -1,0 +1,38 @@
+{
+  "id": "phase6-tau-retail",
+  "version": "1.0.0",
+  "currency": "USD",
+  "dataset_kind": "conversation",
+  "decision_policy": "replenish_to_forecast_investigate_confirmed",
+  "observed": {
+    "episode_reward": true,
+    "notes": "tau-bench Retail episodes have no inventory ledger. Failed policy actions are modeled as a stockout-like service penalty plus analyst review time."
+  },
+  "assumed": {
+    "lost_margin_per_unit": 8.00,
+    "stockout_penalty_per_event": 4.00,
+    "unit_cost": 10.00,
+    "annual_carrying_rate": 0.20,
+    "holding_days": 1,
+    "analyst_hourly_usd": 46.0,
+    "manual_minutes_per_alert": 20,
+    "review_minutes_per_finding": 6,
+    "false_discovery_minutes": 18
+  },
+  "sensitivity": {
+    "low": {
+      "lost_margin_per_unit": 4.00,
+      "stockout_penalty_per_event": 1.00,
+      "unit_cost": 6.00,
+      "annual_carrying_rate": 0.12,
+      "analyst_hourly_usd": 30.0
+    },
+    "high": {
+      "lost_margin_per_unit": 14.00,
+      "stockout_penalty_per_event": 9.00,
+      "unit_cost": 16.00,
+      "annual_carrying_rate": 0.30,
+      "analyst_hourly_usd": 70.0
+    }
+  }
+}

@@ -80,3 +80,11 @@ Each pack is a declarative folder (`domain.yaml`, `schema.json`, `policies.yaml`
 ```bash
 ./agent-factory domain test benchmarks/phase13/domains/pattern-discovery --require-eval
 ```
+
+## Retail business-value scoring
+
+Every retail dataset in the release sweep names a versioned cost file in `manifests/datasets.json`. Missing configuration fails validation. Changing a cost file changes the reported dollars and hours without a code change. The offline smoke scores Agent Factory, a baseline, the oracle, and no-action under low, default, and high sensitivity, then writes a deterministic CSV.
+
+## Public benchmark adapters
+
+TSB-AD export and VUS metrics, M5-style WRMSSE/WSPL, and the tau-bench mock driver live in `harness/public.py` and `harness/tau_mock.py`. Synthetic fixtures cannot be exported as official submissions. `harness/release_sweep.py` refreshes local status and never uploads.

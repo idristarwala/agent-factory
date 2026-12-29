@@ -1,0 +1,40 @@
+{
+  "id": "online-retail-ii",
+  "version": "1.0.0",
+  "currency": "GBP",
+  "dataset_kind": "inventory",
+  "decision_policy": "replenish_to_forecast_investigate_confirmed",
+  "observed": {
+    "quantity": true,
+    "invoice": true,
+    "unit_price": false,
+    "notes": "UCI Online Retail II quantities are observed. Unit price is omitted from the synthetic fixture, so margin and cost are assumed. Currency is GBP to match the source extract."
+  },
+  "assumed": {
+    "lost_margin_per_unit": 1.10,
+    "stockout_penalty_per_event": 0.25,
+    "unit_cost": 1.60,
+    "annual_carrying_rate": 0.24,
+    "holding_days": 21,
+    "analyst_hourly_usd": 36.0,
+    "manual_minutes_per_alert": 8,
+    "review_minutes_per_finding": 3,
+    "false_discovery_minutes": 12
+  },
+  "sensitivity": {
+    "low": {
+      "lost_margin_per_unit": 0.55,
+      "stockout_penalty_per_event": 0.05,
+      "unit_cost": 1.00,
+      "annual_carrying_rate": 0.16,
+      "analyst_hourly_usd": 24.0
+    },
+    "high": {
+      "lost_margin_per_unit": 2.20,
+      "stockout_penalty_per_event": 0.80,
+      "unit_cost": 2.80,
+      "annual_carrying_rate": 0.35,
+      "analyst_hourly_usd": 55.0
+    }
+  }
+}

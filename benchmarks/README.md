@@ -211,6 +211,19 @@ Every release sweep reports per-dataset and aggregate lift, including negative l
 python3 benchmarks/proveit/smoke.py
 ```
 
+## Retail business-value scoring
+
+Retail datasets and applicable retail phases convert graded predictions into modeled stockout dollars, overstock carrying cost, analyst-hours saved, and cost per correct finding. Versioned assumptions live in [phase13/costs/](phase13/costs/README.md). The same replenishment and investigation policy is applied to Agent Factory, baselines, an oracle, and a no-action policy. Scorecards also report low, default, and high sensitivity. These figures are modeled estimates, not measured production savings. The scorer reads labels only on the grader side and never writes ground truth into agent-visible files.
+
+```bash
+python3 benchmarks/phase13/harness/smoke.py
+agent-factory business-value --input score.json
+```
+
+## Public submissions and the adversarial challenge
+
+Local exporters cover TSB-AD, M5-style forecasting, and tau-bench. Details are in [PUBLIC_BENCHMARKS.md](PUBLIC_BENCHMARKS.md). Challenge rules are in [CHALLENGE.md](CHALLENGE.md). Submission tooling writes upload files and records status. It does not auto-submit.
+
 ## Scorecard notation
 
 From [V0.9.0_MASTER_SCORECARD.md](V0.9.0_MASTER_SCORECARD.md):

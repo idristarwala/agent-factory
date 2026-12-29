@@ -27,6 +27,8 @@ from harness.generate import generate_scenario, write_scenario  # noqa: E402
 from harness.grade import grade_predictions, load_labels  # noqa: E402
 from harness.leakcheck import scan_agent_tree  # noqa: E402
 from harness.oracle import detect_patterns, write_predictions  # noqa: E402
+from harness.bizvalue import RETAIL_IDS, fixture_payload, load_assumptions, score_report, to_csv, validate_manifest  # noqa: E402
+from harness.public import local_status_record, run_tau_mock, vus_roc  # noqa: E402
 
 FIXTURES = ROOT / "fixtures"
 
@@ -157,6 +159,35 @@ def main() -> int:
         if a["baseline_checksum"] != b["baseline_checksum"] or a["labels"] != b["labels"]:
             _fail("generator is not deterministic")
         write_predictions(FIXTURES / "planted-seed-13" / "agent", tmp_path / "oracle.jsonl")
+        validate_manifest(REPO)
+        reports = []
+        for dataset_id in RETAIL_IDS:
+            cfg_path = {
+                "freshretailnet-50k": ROOT / "costs" / "freshretailnet-50k.json",
+                "sapibench": ROOT / "costs" / "sapibench.json",
+                "dataco": ROOT / "costs" / "dataco.json",
+                "online-retail-ii": ROOT / "costs" / "online-retail-ii.json",
+                "m5": ROOT / "costs" / "m5.json",
+                "planted": ROOT / "costs" / "planted.json",
+                "null": ROOT / "costs" / "null.json",
+                "phase1-retail": ROOT / "costs" / "phase1-retail.json",
+                "phase3-freshretail": ROOT / "costs" / "phase3-freshretail.json",
+                "phase6-tau-retail": ROOT / "costs" / "phase6-tau-retail.json",
+                "phase10-lia": ROOT / "costs" / "phase10-lia.json",
+            }[dataset_id]
+            cfg = load_assumptions(cfg_path)
+            for method in ("agent_factory", "baseline", "oracle", "no_action"):
+                reports.append(score_report(fixture_payload(dataset_id, method), cfg))
+        csv_text = to_csv(reports)
+        if csv_text != to_csv(reports):
+            _fail("business-value CSV is not deterministic")
+        tau = run_tau_mock(2)
+        if tau["pass_hat_k"] < 1:
+            _fail(f"tau mock failed: {tau}")
+        vus = vus_roc([0.1, 0.9, 0.2], [0, 1, 0], 1)
+        if vus <= 0:
+            _fail("VUS-ROC fixture failed")
+        public_status = [local_status_record(name, True) for name in ("tsb-ad", "m5-style", "tau-bench")]
     summary = {
         "phase": 13,
         "offline": True,
@@ -169,6 +200,9 @@ def main() -> int:
         "null_seed_99": null_b,
         "committed_fixture": committed,
         "dataset_fixtures": {k: (v if isinstance(v, dict) else {"ok": True}) for k, v in datasets.items()},
+        "business_value_rows": len(reports),
+        "tau_mock": tau,
+        "public_status": public_status,
         "passed": True,
     }
     out = REPO / "eval-results"

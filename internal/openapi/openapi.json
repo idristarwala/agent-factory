@@ -5181,7 +5181,7 @@
     "/api/proveit/catalog": {
       "get": {
         "operationId": "get_api_proveit_catalog",
-        "summary": "List Prove It benchmark domains and sealed holdout commitments",
+        "summary": "GET /api/proveit/catalog",
         "responses": {
           "200": {
             "description": "Success"
@@ -5195,7 +5195,7 @@
     "/api/proveit/baselines": {
       "get": {
         "operationId": "get_api_proveit_baselines",
-        "summary": "List stored baseline comparison runs",
+        "summary": "GET /api/proveit/baselines",
         "responses": {
           "200": {
             "description": "Success"
@@ -5207,7 +5207,7 @@
       },
       "post": {
         "operationId": "post_api_proveit_baselines",
-        "summary": "Record a baseline comparison run",
+        "summary": "POST /api/proveit/baselines",
         "responses": {
           "200": {
             "description": "Success"
@@ -5231,7 +5231,7 @@
     "/api/proveit/baselines/{id}": {
       "get": {
         "operationId": "get_api_proveit_baselines_id",
-        "summary": "Read one baseline comparison run",
+        "summary": "GET /api/proveit/baselines/{id}",
         "responses": {
           "200": {
             "description": "Success"
@@ -5255,7 +5255,7 @@
     "/api/proveit/holdouts": {
       "get": {
         "operationId": "get_api_proveit_holdouts",
-        "summary": "List sealed holdout commitments for every benchmark domain",
+        "summary": "GET /api/proveit/holdouts",
         "responses": {
           "200": {
             "description": "Success"
@@ -5267,7 +5267,7 @@
       },
       "post": {
         "operationId": "post_api_proveit_holdouts",
-        "summary": "Freeze a release configuration or request sealed holdout access",
+        "summary": "POST /api/proveit/holdouts",
         "responses": {
           "200": {
             "description": "Success"
@@ -5291,7 +5291,7 @@
     "/api/proveit/holdouts/{id}": {
       "get": {
         "operationId": "get_api_proveit_holdouts_id",
-        "summary": "Read one domain sealed holdout commitment and access log",
+        "summary": "GET /api/proveit/holdouts/{id}",
         "responses": {
           "200": {
             "description": "Success"
@@ -5314,8 +5314,8 @@
     },
     "/api/proveit/fdr-gate": {
       "get": {
-        "operationId": "get_api_proveit_fdr-gate",
-        "summary": "Read the latest false-discovery gate report",
+        "operationId": "get_api_proveit_fdr_gate",
+        "summary": "GET /api/proveit/fdr-gate",
         "responses": {
           "200": {
             "description": "Success"
@@ -5326,8 +5326,8 @@
         }
       },
       "post": {
-        "operationId": "post_api_proveit_fdr-gate",
-        "summary": "Score null-control trials against the 5% FDR gate",
+        "operationId": "post_api_proveit_fdr_gate",
+        "summary": "POST /api/proveit/fdr-gate",
         "responses": {
           "200": {
             "description": "Success"
@@ -5350,8 +5350,8 @@
     },
     "/api/proveit/release-gate": {
       "post": {
-        "operationId": "post_api_proveit_release-gate",
-        "summary": "Evaluate sealed holdouts and the FDR gate for a release",
+        "operationId": "post_api_proveit_release_gate",
+        "summary": "POST /api/proveit/release-gate",
         "responses": {
           "200": {
             "description": "Success"
@@ -5375,7 +5375,7 @@
     "/api/proveit/discover": {
       "post": {
         "operationId": "post_api_proveit_discover",
-        "summary": "Run Agent Factory discovery and holdout confirmation",
+        "summary": "POST /api/proveit/discover",
         "responses": {
           "200": {
             "description": "Success"
@@ -5399,7 +5399,7 @@
     "/api/stats/binomial": {
       "post": {
         "operationId": "post_api_stats_binomial",
-        "summary": "Compute learning.BinomialTail",
+        "summary": "POST /api/stats/binomial",
         "responses": {
           "200": {
             "description": "Success"
@@ -5423,7 +5423,7 @@
     "/api/stats/adjust": {
       "post": {
         "operationId": "post_api_stats_adjust",
-        "summary": "Adjust a p-value family with the v1.2.0 FDR correction",
+        "summary": "POST /api/stats/adjust",
         "responses": {
           "200": {
             "description": "Success"
@@ -5446,8 +5446,8 @@
     },
     "/api/stats/slice-search": {
       "post": {
-        "operationId": "post_api_stats_slice-search",
-        "summary": "Run the SQL GROUP BY slice-search baseline",
+        "operationId": "post_api_stats_slice_search",
+        "summary": "POST /api/stats/slice-search",
         "responses": {
           "200": {
             "description": "Success"
@@ -5464,6 +5464,292 @@
                 "type": "object"
               }
             }
+          }
+        }
+      }
+    },
+    "/api/business-value": {
+      "get": {
+        "operationId": "get_api_business_value",
+        "summary": "List persisted retail business-value scoring runs",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_business_value",
+        "summary": "Score retail predictions into modeled dollars and analyst hours",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/business-value/{id}": {
+      "get": {
+        "operationId": "get_api_business_value_id",
+        "summary": "Read one persisted business-value scoring run",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/benchmarks/submissions": {
+      "get": {
+        "operationId": "get_api_benchmarks_submissions",
+        "summary": "List local public-benchmark submission records",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_benchmarks_submissions",
+        "summary": "Write local TSB-AD, M5-style, or tau-bench upload files without submitting them",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/benchmarks/submissions/{id}": {
+      "get": {
+        "operationId": "get_api_benchmarks_submissions_id",
+        "summary": "Read one public-benchmark submission record",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/benchmarks/submissions/{id}/status": {
+      "post": {
+        "operationId": "post_api_benchmarks_submissions_id_status",
+        "summary": "Record local, submitted, accepted, or published status without uploading",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/benchmarks/status/refresh": {
+      "post": {
+        "operationId": "post_api_benchmarks_status_refresh",
+        "summary": "Refresh recorded external validation status for a release sweep",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/challenges/packs": {
+      "get": {
+        "operationId": "get_api_challenges_packs",
+        "summary": "List adversarial domain-pack challenge intake records",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_api_challenges_packs",
+        "summary": "Validate and intake a declarative adversarial domain pack",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/challenges/packs/{id}": {
+      "get": {
+        "operationId": "get_api_challenges_packs_id",
+        "summary": "Read one challenge pack intake record",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/challenges/packs/{id}/evaluate": {
+      "post": {
+        "operationId": "post_api_challenges_packs_id_evaluate",
+        "summary": "Evaluate an accepted challenge pack in an isolated environment",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/challenges/plan": {
+      "get": {
+        "operationId": "get_api_challenges_plan",
+        "summary": "List accepted challenge packs for generality and false-discovery evaluation",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
           }
         }
       }

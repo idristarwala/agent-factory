@@ -2243,3 +2243,57 @@ type InvestigationPartition struct {
 	CreatedAt       string           `json:"created_at"`
 	UpdatedAt       string           `json:"updated_at"`
 }
+
+// BusinessValueRun is one persisted retail dollar-scoring report.
+type BusinessValueRun struct {
+	ID          string         `json:"id"`
+	TenantID    string         `json:"tenant_id,omitempty"`
+	DatasetID   string         `json:"dataset_id"`
+	Method      string         `json:"method"`
+	Currency    string         `json:"currency"`
+	CostVersion string         `json:"cost_version"`
+	Modeled     bool           `json:"modeled"`
+	Label       string         `json:"label"`
+	Report      map[string]any `json:"report"`
+	CSV         string         `json:"csv,omitempty"`
+	CreatedAt   string         `json:"created_at"`
+	CreatedBy   string         `json:"created_by,omitempty"`
+}
+
+// PublicSubmission records a local benchmark artifact and its external status.
+type PublicSubmission struct {
+	ID            string             `json:"id"`
+	TenantID      string             `json:"tenant_id,omitempty"`
+	Benchmark     string             `json:"benchmark"`
+	Dataset       string             `json:"dataset"`
+	Split         string             `json:"split,omitempty"`
+	License       string             `json:"license,omitempty"`
+	Synthetic     bool               `json:"synthetic"`
+	Official      bool               `json:"official"`
+	Status        string             `json:"status"`
+	StatusLink    string             `json:"status_link,omitempty"`
+	ArtifactDir   string             `json:"artifact_dir,omitempty"`
+	Metrics       map[string]float64 `json:"metrics,omitempty"`
+	Notes         string             `json:"notes,omitempty"`
+	AutoSubmitted bool               `json:"auto_submitted"`
+	CreatedAt     string             `json:"created_at"`
+	UpdatedAt     string             `json:"updated_at"`
+	CreatedBy     string             `json:"created_by,omitempty"`
+}
+
+// ChallengePackRecord is one adversarial domain-pack intake result.
+type ChallengePackRecord struct {
+	ID          string   `json:"id"`
+	TenantID    string   `json:"tenant_id,omitempty"`
+	Name        string   `json:"name"`
+	Path        string   `json:"path"`
+	License     string   `json:"license,omitempty"`
+	Status      string   `json:"status"`
+	Reason      string   `json:"reason,omitempty"`
+	PrivateHold bool     `json:"private_holdout"`
+	Files       []string `json:"files,omitempty"`
+	EvalSummary string   `json:"eval_summary,omitempty"`
+	CreatedAt   string   `json:"created_at"`
+	UpdatedAt   string   `json:"updated_at"`
+	CreatedBy   string   `json:"created_by,omitempty"`
+}

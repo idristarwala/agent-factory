@@ -243,5 +243,18 @@ func HTTPRoutes() []HTTPRoute {
 		{"POST", "/api/stats/binomial"},
 		{"POST", "/api/stats/adjust"},
 		{"POST", "/api/stats/slice-search"},
+		{"GET", "/api/business-value"},
+		{"POST", "/api/business-value"},
+		{"GET", "/api/business-value/{id}"},
+		{"GET", "/api/benchmarks/submissions"},
+		{"POST", "/api/benchmarks/submissions"},
+		{"GET", "/api/benchmarks/submissions/{id}"},
+		{"POST", "/api/benchmarks/submissions/{id}/status"},
+		{"POST", "/api/benchmarks/status/refresh"},
+		{"GET", "/api/challenges/packs"},
+		{"POST", "/api/challenges/packs"},
+		{"GET", "/api/challenges/packs/{id}"},
+		{"POST", "/api/challenges/packs/{id}/evaluate"},
+		{"GET", "/api/challenges/plan"},
 	}
 }
