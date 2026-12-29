@@ -124,6 +124,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runProveIt(args[1:], stdout, stderr)
 	case "stats":
 		return runStats(args[1:], stdout, stderr)
+	case "replication":
+		return runReplication(args[1:], stdout, stderr)
+	case "evaluator-lock":
+		return runEvaluatorLock(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %s\nSee agent-factory --help\n", args[0])
 		return 2
@@ -180,6 +184,8 @@ commands:
   db rollback          roll back the latest schema migration [--to VERSION]
   proveit              run Prove It baselines, sealed holdouts, the FDR gate, or the scorecard
   stats                compute BinomialTail, rest-rate, or FDR-adjusted p-values
+  replication          list worst-of-N replication gates [--id ID]
+  evaluator-lock       list hash-locked evaluator manifests [--id ID]
 `
 }
 
@@ -1542,5 +1548,72 @@ func runLearningCurve(args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(report)
+	return 0
+}
+
+func runReplication(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("replication", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	id := fs.String("id", "", "replication gate id")
+	kind := fs.String("subject-kind", "", "lesson, pattern, or finding")
+	subject := fs.String("subject-id", "", "candidate id")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if strings.TrimSpace(*id) != "" {
+		got, err := f.GetReplicationGate(*id)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		_ = enc.Encode(got)
+		return 0
+	}
+	rows, err := f.ListReplicationGates(*kind, *subject)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	_ = enc.Encode(rows)
+	return 0
+}
+
+func runEvaluatorLock(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("evaluator-lock", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	id := fs.String("id", "", "evaluator lock id")
+	kind := fs.String("run-kind", "", "eval, release, or scorecard")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if strings.TrimSpace(*id) != "" {
+		got, err := f.GetEvaluatorLock(*id)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		_ = enc.Encode(got)
+		return 0
+	}
+	rows, err := f.ListEvaluatorLocks(*kind)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	_ = enc.Encode(rows)
 	return 0
 }

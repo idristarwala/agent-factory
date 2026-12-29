@@ -1,0 +1,339 @@
+package engine
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/learning"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/replication"
+)
+
+// ReplicationRequest is one fresh scoring session.
+type ReplicationRequest struct {
+	DomainID    string
+	SubjectKind string
+	SubjectID   string
+	Index       int
+	Seed        int64
+	SessionID   string
+	Baseline    float64
+	Passed      bool
+}
+
+func (f *Factory) replicationPolicy(d model.Domain) (int, float64, float64) {
+	n := replication.NormalizeN(d.Replication.N)
+	threshold := replication.NormalizeThreshold(d.Replication.Threshold)
+	cost := d.Replication.CostUSD
+	if cost <= 0 {
+		cost = replication.DefaultCostUSD
+	}
+	return n, threshold, cost
+}
+
+// replicateSubject re-runs the candidate in a fresh session. A failed re-run is a failed replication.
+func (f *Factory) replicateSubject(req ReplicationRequest) model.ReplicationRun {
+	run := model.ReplicationRun{Index: req.Index, Seed: req.Seed, SessionID: req.SessionID, DoneOK: true}
+	switch req.SubjectKind {
+	case "lesson":
+		evidence, err := f.AssessLesson(req.SubjectID, nil, nil, nil, nil)
+		if err != nil {
+			run.Error = err.Error()
+			return run
+		}
+		score, passed := replicationScoreFromVerdict(fmt.Sprint(evidence["verdict"]))
+		run.Score, run.Passed = score, passed
+		return run
+	case "pattern", "finding":
+		passed, score, err := f.rescorePromotedSubject(req)
+		if err != nil {
+			run.Error = err.Error()
+			return run
+		}
+		run.Score, run.Passed = score, passed
+		return run
+	default:
+		run.Error = "replication has no fresh scorer for " + req.SubjectKind
+		return run
+	}
+}
+
+func (f *Factory) rescorePromotedSubject(req ReplicationRequest) (bool, float64, error) {
+	patternID := req.SubjectID
+	if req.SubjectKind == "finding" {
+		finding, err := f.GetFinding(req.SubjectID)
+		if err != nil {
+			return false, 0, err
+		}
+		patternID = finding.PatternID
+	}
+	raw, err := f.Store.Get("pattern", patternID)
+	if err != nil {
+		return false, 0, err
+	}
+	if raw == nil {
+		return f.rescoreDetectedPattern(req.SubjectID)
+	}
+	pattern, err := decode[PatternValidation](raw)
+	if err != nil {
+		return false, 0, err
+	}
+	base := scoreMap(pattern.Holdout["baseline_scores"])
+	cand := scoreMap(pattern.Holdout["candidate_scores"])
+	if len(base) == 0 || len(cand) == 0 {
+		d, dErr := f.getDomain(pattern.DomainID)
+		if dErr != nil {
+			return false, 0, dErr
+		}
+		ids := stringSlice(pattern.Holdout["confirm_ids"])
+		if len(ids) == 0 {
+			return false, 0, fmt.Errorf("replication holdout is unavailable")
+		}
+		base, cand = f.replayPatternScores(d, ids, pattern.Statement)
+	}
+	return f.patternReplicationPassed(base, cand)
+}
+
+func scoreMap(raw any) map[string][]float64 {
+	out := map[string][]float64{}
+	switch typed := raw.(type) {
+	case map[string][]float64:
+		return typed
+	case map[string]any:
+		for key, value := range typed {
+			switch runs := value.(type) {
+			case []float64:
+				out[key] = append([]float64{}, runs...)
+			case []any:
+				for _, item := range runs {
+					out[key] = append(out[key], asFloat(item))
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (f *Factory) rememberReplicationHoldout(subjectID string, evidence replicationEvidence) {
+	if f.replicationMu == nil {
+		f.replicationMu = &sync.Mutex{}
+	}
+	f.replicationMu.Lock()
+	defer f.replicationMu.Unlock()
+	if f.replicationHoldout == nil {
+		f.replicationHoldout = map[string]replicationEvidence{}
+	}
+	f.replicationHoldout[subjectID] = evidence
+}
+
+func (f *Factory) rescoreDetectedPattern(subjectID string) (bool, float64, error) {
+	if f.replicationMu == nil {
+		return false, 0, fmt.Errorf("replication holdout is unavailable")
+	}
+	f.replicationMu.Lock()
+	evidence, ok := f.replicationHoldout[subjectID]
+	f.replicationMu.Unlock()
+	if !ok || len(evidence.Holdout) == 0 {
+		return false, 0, fmt.Errorf("replication holdout is unavailable")
+	}
+	found := detectRecords(evidence.Holdout, evidence.Vocab)
+	cand := detectedPattern{Slice: evidence.Slice, Mechanism: evidence.Mechanism}
+	if !holdoutSupportsFound(cand, evidence.Holdout, found) {
+		return false, 0, nil
+	}
+	return true, 1, nil
+}
+
+func (f *Factory) patternReplicationPassed(base, cand map[string][]float64) (bool, float64, error) {
+	if len(base) == 0 || len(cand) == 0 {
+		return false, 0, fmt.Errorf("replication produced no holdout scores")
+	}
+	pairs, err := learning.AssessPairs(base, cand, learning.AssessRepeats)
+	if err != nil {
+		return false, 0, err
+	}
+	rawP := asFloat(pairs["p_value"])
+	fixed := asFloat(pairs["fixed"])
+	broken := asFloat(pairs["broken"])
+	passed := learning.ValidPValue(rawP) && rawP <= 0.05 && fixed > broken
+	score := 0.0
+	if passed {
+		score = 1
+	}
+	return passed, score, nil
+}
+
+// RunReplicationGate re-runs a candidate N times and judges the worst run.
+func (f *Factory) RunReplicationGate(domainID, subjectKind, subjectID string, baseline float64, passed bool) (model.ReplicationGate, error) {
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		d = model.Domain{ID: domainID}
+	}
+	n, threshold, cost := f.replicationPolicy(d)
+	gate := model.ReplicationGate{
+		ID: ids.New("rep"), DomainID: domainID, SubjectKind: subjectKind, SubjectID: subjectID,
+		N: n, Threshold: threshold, Runs: []model.ReplicationRun{}, CreatedAt: f.Clock.NowISO(),
+		TenantID: f.Store.CurrentTenant(),
+	}
+	guard := NewBudgetGuard(d.SpendingLimit)
+	if snap, snapErr := f.Store.BudgetSnapshot(domainID, d.SpendingLimit); snapErr == nil {
+		if used := snap["used"]; used > 0 {
+			_ = guard.Reserve(used)
+			guard.Commit(used, used)
+		}
+	}
+	scorer := f.ReplicationScorer
+	if scorer == nil {
+		scorer = f.replicateSubject
+	}
+	runs := make([]replication.Run, 0, n)
+	for i := 0; i < n; i++ {
+		if d.SpendingLimit > 0 && !guard.Reserve(cost) {
+			gate.BudgetExhausted = true
+			gate.Passed = false
+			gate.Reason = "replication stopped at the run budget; candidate stays unpromoted"
+			gate.Worst = 0
+			_ = f.Store.PutReplicationGate(gate)
+			f.event("replication_budget_exhausted", map[string]any{"id": gate.ID, "subject_kind": subjectKind, "subject_id": subjectID, "completed": len(gate.Runs), "n": n})
+			return gate, nil
+		}
+		seed := int64(i+1)*1_000_003 + int64(len(subjectID)+len(subjectKind))
+		session := ids.New("rsess")
+		req := ReplicationRequest{
+			DomainID: domainID, SubjectKind: subjectKind, SubjectID: subjectID,
+			Index: i, Seed: seed, SessionID: session, Baseline: baseline, Passed: passed,
+		}
+		result := scorer(req)
+		result.Index = i
+		result.Seed = seed
+		result.SessionID = session
+		if result.Error == "" && !result.DoneOK && d.DoneCriteria != nil {
+			result.DoneOK = f.replicationDoneOK(d, subjectKind, subjectID)
+		} else if d.DoneCriteria == nil {
+			result.DoneOK = true
+		}
+		gate.Runs = append(gate.Runs, result)
+		runs = append(runs, replication.Run{
+			Index: result.Index, Seed: result.Seed, SessionID: result.SessionID,
+			Score: result.Score, Passed: result.Passed, Error: result.Error, DoneOK: result.DoneOK,
+		})
+		if d.SpendingLimit > 0 {
+			guard.Commit(cost, cost)
+			if reservation, reserveErr := f.Store.ReserveBudget(domainID, cost, d.SpendingLimit); reserveErr == nil {
+				_ = f.Store.SettleBudget(reservation, &cost)
+			} else {
+				gate.BudgetExhausted = true
+				gate.Passed = false
+				gate.Reason = "replication stopped at the run budget; candidate stays unpromoted"
+				gate.Worst = 0
+				_ = f.Store.PutReplicationGate(gate)
+				f.event("replication_budget_exhausted", map[string]any{"id": gate.ID, "subject_kind": subjectKind, "subject_id": subjectID, "completed": len(gate.Runs), "n": n})
+				return gate, nil
+			}
+		}
+	}
+	summary := replication.WorstOfN(runs, n, threshold)
+	gate.Worst = summary.Worst
+	gate.Mean = summary.Mean
+	gate.Passed = summary.Passed
+	gate.Reason = summary.Reason
+	if err := f.Store.PutReplicationGate(gate); err != nil {
+		return gate, err
+	}
+	f.event("replication_gate", map[string]any{
+		"id": gate.ID, "domain_id": domainID, "subject_kind": subjectKind, "subject_id": subjectID,
+		"n": gate.N, "worst": gate.Worst, "mean": gate.Mean, "passed": gate.Passed, "reason": gate.Reason,
+	})
+	f.recordReplicationOnHypothesis(domainID, subjectID, gate)
+	return gate, nil
+}
+
+func (f *Factory) replicationDoneOK(d model.Domain, subjectKind, subjectID string) bool {
+	if d.DoneCriteria == nil {
+		return true
+	}
+	if subjectKind == "case" {
+		eval, err := f.EvaluateCaseDone(subjectID)
+		return err == nil && eval.Passed
+	}
+	return true
+}
+
+func (f *Factory) recordReplicationOnHypothesis(domainID, subjectID string, gate model.ReplicationGate) {
+	rows, err := f.Store.ListHypotheses(domainID, "")
+	if err != nil {
+		return
+	}
+	for _, rec := range rows {
+		if rec.ID != subjectID && rec.Fingerprint != subjectID && rec.Statement != subjectID {
+			continue
+		}
+		rec.EvidenceRefs = append(rec.EvidenceRefs, gate.ID)
+		if !gate.Passed {
+			rec.Status = model.HypothesisRejected
+		}
+		_ = f.markHypothesis(rec, rec.Status, rec.RawP, rec.AdjustedP, rec.EvidenceRefs)
+		return
+	}
+}
+
+// RequireReplication refuses promotion unless the worst of N fresh runs passes.
+func (f *Factory) RequireReplication(domainID, subjectKind, subjectID string, baseline float64, passed bool) (model.ReplicationGate, error) {
+	gate, err := f.RunReplicationGate(domainID, subjectKind, subjectID, baseline, passed)
+	if err != nil {
+		return gate, err
+	}
+	if !gate.Passed {
+		reason := gate.Reason
+		if reason == "" {
+			reason = "replication gate failed"
+		}
+		return gate, f.refuse("Replication", reason)
+	}
+	return gate, nil
+}
+
+// GetReplicationGate loads one stored gate.
+func (f *Factory) GetReplicationGate(id string) (model.ReplicationGate, error) {
+	got, err := f.Store.GetReplicationGate(id)
+	if err != nil {
+		return model.ReplicationGate{}, err
+	}
+	if got == nil {
+		return model.ReplicationGate{}, f.refuse("Replication", "unknown replication gate")
+	}
+	return *got, nil
+}
+
+// ListReplicationGates lists stored gates.
+func (f *Factory) ListReplicationGates(subjectKind, subjectID string) ([]model.ReplicationGate, error) {
+	return f.Store.ListReplicationGates(subjectKind, subjectID)
+}
+
+func passingVerdict(verdict string) bool {
+	switch strings.ToLower(strings.TrimSpace(verdict)) {
+	case "supports", "passed", "passed_no_regressions", "confirmed", "validated":
+		return true
+	default:
+		return false
+	}
+}
+
+func replicationScoreFromVerdict(verdict string) (float64, bool) {
+	if passingVerdict(verdict) {
+		return 1, true
+	}
+	return 0, false
+}
+
+func replicationRefuseReason(gate model.ReplicationGate) string {
+	if gate.BudgetExhausted {
+		return gate.Reason
+	}
+	if gate.Reason != "" {
+		return gate.Reason
+	}
+	return fmt.Sprintf("worst of %d runs did not meet the promotion threshold", gate.N)
+}

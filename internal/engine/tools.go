@@ -826,6 +826,13 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 		return trace
 	}
 	trace.Arguments = args
+	if err := f.refuseProtectedWrite(args); err != nil {
+		trace.IsError = true
+		trace.Result = err.Error()
+		trace.DurationMS = time.Since(started).Milliseconds()
+		f.event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": call.Function.Name, "reason": err.Error()})
+		return trace
+	}
 	if call.Function.Name == toolCodeMode {
 		result, err := f.runCodeMode(ctx, c, d, tools, strings.TrimSpace(fmt.Sprint(args["script"])), turn, lessons, rt)
 		trace.DurationMS = time.Since(started).Milliseconds()

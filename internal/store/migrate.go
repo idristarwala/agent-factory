@@ -44,6 +44,7 @@ func allMigrations() []migration {
 		{version: 16, up: (*Store).applySchemaV16, down: (*Store).MigrateDownV16},
 		{version: 17, up: (*Store).applySchemaV17, down: (*Store).MigrateDownV17},
 		{version: 18, up: (*Store).applySchemaV18, down: (*Store).MigrateDownV18},
+		{version: 19, up: (*Store).applySchemaV19, down: (*Store).MigrateDownV19},
 	}
 }
 
@@ -298,6 +299,14 @@ func (s *Store) applySchemaV18() error {
 
 func (s *Store) MigrateDownV18() error {
 	return s.execAll(schemaV18DownSQL())
+}
+
+func (s *Store) applySchemaV19() error {
+	return s.execAll(schemaV19SQL())
+}
+
+func (s *Store) MigrateDownV19() error {
+	return s.execAll(schemaV19DownSQL())
 }
 
 func (s *Store) ensureMigrationCatalog() error {
@@ -603,5 +612,43 @@ func schemaV18DownSQL() []string {
 	return []string{
 		`DROP INDEX IF EXISTS idx_done_evaluations_subject`,
 		`DROP TABLE IF EXISTS done_evaluations`,
+	}
+}
+
+func schemaV19SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS replication_gates (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			subject_kind TEXT NOT NULL,
+			subject_id TEXT NOT NULL,
+			status TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_replication_gates_subject
+			ON replication_gates (tenant_id, subject_kind, subject_id, created_at)`,
+		`CREATE TABLE IF NOT EXISTS evaluator_locks (
+			id TEXT PRIMARY KEY,
+			run_kind TEXT NOT NULL,
+			run_id TEXT NOT NULL,
+			hash TEXT NOT NULL,
+			status TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_evaluator_locks_run
+			ON evaluator_locks (tenant_id, run_kind, run_id, created_at)`,
+	}
+}
+
+func schemaV19DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_evaluator_locks_run`,
+		`DROP TABLE IF EXISTS evaluator_locks`,
+		`DROP INDEX IF EXISTS idx_replication_gates_subject`,
+		`DROP TABLE IF EXISTS replication_gates`,
 	}
 }

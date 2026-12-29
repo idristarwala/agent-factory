@@ -6077,6 +6077,82 @@
           }
         }
       }
+    },
+    "/api/replications": {
+      "get": {
+        "operationId": "get_api_replications",
+        "summary": "GET /api/replications",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/replications/{id}": {
+      "get": {
+        "operationId": "get_api_replications_id",
+        "summary": "GET /api/replications/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/evaluator-locks": {
+      "get": {
+        "operationId": "get_api_evaluator_locks",
+        "summary": "GET /api/evaluator-locks",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/evaluator-locks/{id}": {
+      "get": {
+        "operationId": "get_api_evaluator_locks_id",
+        "summary": "GET /api/evaluator-locks/{id}",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {

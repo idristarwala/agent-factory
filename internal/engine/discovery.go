@@ -616,21 +616,22 @@ type DiscoveryHypothesis struct {
 // PatternValidation is the confirmed or rejected result of holdout, harm,
 // multiplicity, and matched-control checks.
 type PatternValidation struct {
-	ID              string                `json:"id"`
-	DomainID        string                `json:"domain_id"`
-	Statement       string                `json:"statement"`
-	Slice           string                `json:"slice,omitempty"`
-	Verdict         string                `json:"verdict"`
-	Reason          string                `json:"reason,omitempty"`
-	Holdout         map[string]any        `json:"holdout"`
-	Match           learning.MatchResult  `json:"match"`
-	Harm            learning.HarmDecision `json:"harm"`
-	RawP            float64               `json:"raw_p"`
-	AdjustedP       float64               `json:"adjusted_p"`
-	Correction      string                `json:"correction"`
-	HypothesisCount int                   `json:"hypothesis_count"`
-	DiscoveryRunID  string                `json:"discovery_run_id,omitempty"`
-	CreatedAt       string                `json:"created_at"`
+	ID              string                 `json:"id"`
+	DomainID        string                 `json:"domain_id"`
+	Statement       string                 `json:"statement"`
+	Slice           string                 `json:"slice,omitempty"`
+	Verdict         string                 `json:"verdict"`
+	Reason          string                 `json:"reason,omitempty"`
+	Holdout         map[string]any         `json:"holdout"`
+	Match           learning.MatchResult   `json:"match"`
+	Harm            learning.HarmDecision  `json:"harm"`
+	RawP            float64                `json:"raw_p"`
+	AdjustedP       float64                `json:"adjusted_p"`
+	Correction      string                 `json:"correction"`
+	HypothesisCount int                    `json:"hypothesis_count"`
+	DiscoveryRunID  string                 `json:"discovery_run_id,omitempty"`
+	CreatedAt       string                 `json:"created_at"`
+	Replication     *model.ReplicationGate `json:"replication,omitempty"`
 }
 
 func (f *Factory) discoveryPolicy(d model.Domain) model.DiscoveryPolicy {
@@ -1066,6 +1067,23 @@ func (f *Factory) ValidatePattern(domainID, statement, slice, runID string, disc
 	default:
 		validation.Verdict = "supports"
 		validation.Reason = "holdout, matched controls, harm tolerance, and adjusted significance all passed"
+	}
+	validation.Holdout["confirm_ids"] = confirmIDs
+	validation.Holdout["baseline_scores"] = filteredBase
+	validation.Holdout["candidate_scores"] = filteredCand
+	if validation.Verdict == "supports" {
+		if err := f.save("pattern", validation.ID, validation); err != nil {
+			return PatternValidation{}, err
+		}
+		gate, gateErr := f.RunReplicationGate(domainID, "pattern", validation.ID, 1, true)
+		if gateErr != nil {
+			return PatternValidation{}, gateErr
+		}
+		validation.Replication = &gate
+		if !gate.Passed {
+			validation.Verdict = "failed"
+			validation.Reason = replicationRefuseReason(gate)
+		}
 	}
 	if err := f.save("pattern", validation.ID, validation); err != nil {
 		return PatternValidation{}, err
