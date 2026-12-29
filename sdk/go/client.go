@@ -574,6 +574,69 @@ func (c *Client) GetPattern(id string) (map[string]any, error) {
 	return out, err
 }
 
+// ListPatterns is GET /api/v1/patterns.
+func (c *Client) ListPatterns() (any, error) {
+	var out any
+	err := c.get("/api/v1/patterns", &out)
+	return out, err
+}
+
+// SubmitFinding is POST /api/v1/findings.
+func (c *Client) SubmitFinding(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/findings", body, &out)
+	return out, err
+}
+
+// GetFinding is GET /api/v1/findings/{id}.
+func (c *Client) GetFinding(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/findings/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ListFindings is GET /api/v1/findings.
+func (c *Client) ListFindings() (any, error) {
+	var out any
+	err := c.get("/api/v1/findings", &out)
+	return out, err
+}
+
+// ReviewPattern is POST /api/v1/patterns/{id}/review.
+func (c *Client) ReviewPattern(id string, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/patterns/"+url.PathEscape(id)+"/review", body, &out)
+	return out, err
+}
+
+// PatternAudit is GET /api/v1/patterns/{id}/audit.
+func (c *Client) PatternAudit(id string) (any, error) {
+	var out any
+	err := c.get("/api/v1/patterns/"+url.PathEscape(id)+"/audit", &out)
+	return out, err
+}
+
+// MonitorPatterns is POST /api/v1/patterns/monitor.
+func (c *Client) MonitorPatterns() (any, error) {
+	var out any
+	err := c.post("/api/v1/patterns/monitor", map[string]any{}, &out)
+	return out, err
+}
+
+// ListPatternAlerts is GET /api/v1/pattern-alerts.
+func (c *Client) ListPatternAlerts() (any, error) {
+	var out any
+	err := c.get("/api/v1/pattern-alerts", &out)
+	return out, err
+}
+
+// AckPatternAlert is POST /api/v1/pattern-alerts/{id}/ack.
+func (c *Client) AckPatternAlert(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/pattern-alerts/"+url.PathEscape(id)+"/ack", map[string]any{}, &out)
+	return out, err
+}
+
 // MetricsText is GET /metrics.
 func (c *Client) MetricsText() (string, error) {
 	target, err := c.url("/metrics")

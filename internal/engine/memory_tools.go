@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"path"
 	"sort"
@@ -614,12 +615,17 @@ func (f *Factory) ReadMemoryResource(uri string) (map[string]any, error) {
 
 // HandleMemoryMCP serves JSON-RPC resources/list, resources/read, and initialize.
 func (f *Factory) HandleMemoryMCP(method string, params map[string]any) (any, error) {
+	return f.HandleOperatorMCP("", method, params)
+}
+
+// HandleOperatorMCP serves memory resources plus finding-submission tools.
+func (f *Factory) HandleOperatorMCP(actorID, method string, params map[string]any) (any, error) {
 	switch method {
 	case "initialize":
 		return map[string]any{
 			"protocolVersion": "2024-11-05",
-			"capabilities":    map[string]any{"resources": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "agent-factory-memory", "version": "0.12.0"},
+			"capabilities":    map[string]any{"resources": map[string]any{}, "tools": map[string]any{}},
+			"serverInfo":      map[string]any{"name": "agent-factory-memory", "version": "1.2.0"},
 		}, nil
 	case "resources/list":
 		resources, err := f.ListMemoryResources()
@@ -634,10 +640,87 @@ func (f *Factory) HandleMemoryMCP(method string, params map[string]any) (any, er
 			return nil, err
 		}
 		return map[string]any{"contents": []map[string]any{got}}, nil
+	case "tools/list":
+		return map[string]any{"tools": findingMCPTools()}, nil
+	case "tools/call":
+		return f.callFindingMCP(actorID, params)
 	case "ping":
 		return map[string]any{}, nil
 	default:
 		return nil, fmt.Errorf("unsupported MCP method %s", method)
+	}
+}
+
+func findingMCPTools() []map[string]any {
+	return []map[string]any{
+		{
+			"name":        "submit_finding",
+			"description": "Submit an untrusted finding with evidence for statistical validation. Findings cannot self-activate.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"domain_id": map[string]any{"type": "string"}, "statement": map[string]any{"type": "string"},
+					"slice": map[string]any{"type": "string"}, "mechanism": map[string]any{"type": "string"},
+					"dataset_ref": map[string]any{"type": "string"}, "supporting": map[string]any{"type": "array"},
+					"contradicting": map[string]any{"type": "array"}, "statistics": map[string]any{"type": "object"},
+					"idempotency_key": map[string]any{"type": "string"},
+				},
+				"required": []any{"domain_id", "statement"},
+			},
+		},
+		{
+			"name":        "get_finding",
+			"description": "Read a submitted finding and its validation status.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}, "required": []any{"id"}},
+		},
+	}
+}
+
+func (f *Factory) callFindingMCP(actorID string, params map[string]any) (any, error) {
+	name, _ := params["name"].(string)
+	args, _ := params["arguments"].(map[string]any)
+	if args == nil {
+		args = map[string]any{}
+	}
+	switch name {
+	case "submit_finding":
+		if strings.TrimSpace(actorID) == "" {
+			return nil, fmt.Errorf("authenticated actor is required to submit a finding")
+		}
+		in := FindingInput{
+			DomainID: fmt.Sprint(args["domain_id"]), Statement: fmt.Sprint(args["statement"]),
+			Slice: fmt.Sprint(args["slice"]), Mechanism: fmt.Sprint(args["mechanism"]),
+			DatasetRef: fmt.Sprint(args["dataset_ref"]), IdempotencyKey: fmt.Sprint(args["idempotency_key"]),
+		}
+		if in.Slice == "<nil>" {
+			in.Slice = ""
+		}
+		if in.Mechanism == "<nil>" {
+			in.Mechanism = ""
+		}
+		if in.DatasetRef == "<nil>" {
+			in.DatasetRef = ""
+		}
+		if in.IdempotencyKey == "<nil>" {
+			in.IdempotencyKey = ""
+		}
+		raw, _ := json.Marshal(args)
+		_ = json.Unmarshal(raw, &in)
+		finding, err := f.SubmitFinding(actorID, in)
+		if err != nil {
+			return nil, err
+		}
+		body, _ := json.Marshal(finding)
+		return map[string]any{"content": []map[string]any{{"type": "text", "text": string(body)}}}, nil
+	case "get_finding":
+		finding, err := f.GetFinding(fmt.Sprint(args["id"]))
+		if err != nil {
+			return nil, err
+		}
+		body, _ := json.Marshal(finding)
+		return map[string]any{"content": []map[string]any{{"type": "text", "text": string(body)}}}, nil
+	default:
+		return nil, fmt.Errorf("unknown tool %s", name)
 	}
 }
 

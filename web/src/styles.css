@@ -18,6 +18,8 @@
 nav { display: flex; gap: 0.5rem; margin: 1rem 0; flex-wrap: wrap; }
 button, input, textarea { font: inherit; padding: 0.45rem 0.75rem; }
 button { cursor: pointer; background: #fff; border: 1px solid #b7c4cc; border-radius: 0.35rem; }
+.badge { display: inline-block; margin-left: 0.4rem; padding: 0.1rem 0.4rem; border-radius: 0.3rem; background: #f3d27a; }
+.error { color: #9b1c1c; }
 button[type="submit"], .actions button:first-child { background: #123; color: #fff; border-color: #123; }
 form { display: flex; flex-direction: column; gap: 0.75rem; max-width: 36rem; margin: 0.75rem 0; }
 input, textarea { border: 1px solid #b7c4cc; border-radius: 0.35rem; background: #fff; }

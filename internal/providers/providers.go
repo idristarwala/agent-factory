@@ -178,6 +178,7 @@ func (o *Offline) Name() string { return "offline" }
 func (o *Offline) Model() string { return "offline" }
 
 func (o *Offline) Complete(_ context.Context, req Request) (Response, error) {
+	req = normalizeRequest(req, o.SupportsAssistantPrefill())
 	safe := Request{
 		Purpose:         req.Purpose,
 		Instructions:    redact.Text(req.Instructions),
@@ -380,6 +381,7 @@ func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, err
 	span.Set("llm.provider", p.kind)
 	span.Set("llm.model", p.model)
 	defer span.End()
+	req = normalizeRequest(req, p.SupportsAssistantPrefill())
 	if req.Purpose == "" || req.Purpose == "propose" {
 		AttachProposalSchema(&req)
 	}

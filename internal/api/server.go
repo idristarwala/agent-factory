@@ -128,7 +128,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/discovery-runs", s.discoveryRuns)
 	mux.HandleFunc("/api/discovery-runs/", s.discoveryRunByID)
 	mux.HandleFunc("POST /api/patterns/validate", s.validatePattern)
+	mux.HandleFunc("GET /api/patterns", s.patternList)
 	mux.HandleFunc("/api/patterns/", s.patternByID)
+	mux.HandleFunc("GET /api/findings", s.findings)
+	mux.HandleFunc("POST /api/findings", s.findings)
+	mux.HandleFunc("/api/findings/", s.findingByID)
+	mux.HandleFunc("GET /api/pattern-alerts", s.patternAlerts)
+	mux.HandleFunc("/api/pattern-alerts/", s.patternAlertByID)
 	mux.HandleFunc("GET /api/conflicts", s.conflicts)
 	mux.HandleFunc("/api/conflicts/", s.conflictByID)
 	mux.HandleFunc("GET /api/pins", s.pins)
@@ -586,6 +592,9 @@ func (s *Server) caseByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		result, err := s.Factory.RunTurn(id, text)
+		if writePausedTurn(w, err) {
+			return
+		}
 		writeResult(w, result, err)
 		return
 	}

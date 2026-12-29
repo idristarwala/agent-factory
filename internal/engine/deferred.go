@@ -294,7 +294,7 @@ func (f *Factory) runToolLoopResume(caseID string, d model.Domain, runID string,
 	if err != nil {
 		return loopOutcome{}, err
 	}
-	tools = append(tools, f.builtinAwaitApproval())
+	tools = append(tools, f.approvalTools(d)...)
 	cfg, err := f.getConfig(first(c.ConfigurationID, d.CurrentConfigurationID))
 	if err != nil {
 		return loopOutcome{}, err
@@ -358,9 +358,15 @@ func (f *Factory) runToolLoopResume(caseID string, d model.Domain, runID string,
 			}
 			if payload, ok := parseDeferredResult(trace.Result); ok {
 				_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
-				reqDef, pauseErr := f.pauseForDeferred(c, runID, turn, call, payload)
+				reqDef, auto, resumed, pauseErr := f.handleDeferredPause(c, d, runID, turn, call, payload)
 				if pauseErr != nil {
 					return loopOutcome{Usage: usage, Traces: traces}, pauseErr
+				}
+				if resumed {
+					trace.Result = auto
+					traces = append(traces, trace)
+					messages = append(messages, model.ChatMessage{Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(auto)})
+					continue
 				}
 				return loopOutcome{Usage: usage, Traces: traces, Stopped: "deferred"}, DeferredPause{Request: reqDef}
 			}

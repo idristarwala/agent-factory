@@ -210,16 +210,56 @@ func (s *Server) validatePattern(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) patternByID(w http.ResponseWriter, r *http.Request) {
-	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/patterns/"), "/")
-	if id == "" || id == "validate" {
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/patterns/"), "/")
+	parts := strings.Split(path, "/")
+	if parts[0] == "" || parts[0] == "validate" {
 		s.validatePattern(w, r)
+		return
+	}
+	if parts[0] == "monitor" {
+		s.patternMonitor(w, r)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "review" {
+		if r.Method != http.MethodPost {
+			writeMethod(w, "POST /api/patterns/{id}/review")
+			return
+		}
+		var in struct {
+			Action string `json:"action"`
+			Reason string `json:"reason"`
+			Note   string `json:"note"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		view, err := s.Factory.ReviewPattern(parts[0], actor(r).ID, in.Action, in.Reason, in.Note)
+		writeResult(w, view, err)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "audit" {
+		if r.Method != http.MethodGet {
+			writeMethod(w, "GET /api/patterns/{id}/audit")
+			return
+		}
+		view, err := s.Factory.GetPatternReview(parts[0])
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, 200, view.Audit)
 		return
 	}
 	if r.Method != http.MethodGet {
 		writeMethod(w, "GET /api/patterns/{id}")
 		return
 	}
-	pattern, err := s.Factory.GetPattern(id)
+	if view, err := s.Factory.GetPatternReview(parts[0]); err == nil && view.ID != "" {
+		writeJSON(w, 200, view)
+		return
+	}
+	pattern, err := s.Factory.GetPattern(parts[0])
 	writeResult(w, pattern, err)
 }
 

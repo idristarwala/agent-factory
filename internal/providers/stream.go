@@ -56,6 +56,7 @@ func (p *httpProvider) Stream(ctx context.Context, req Request, onToken TokenHan
 	span.Set("llm.provider", p.kind)
 	span.Set("llm.model", p.model)
 	defer span.End()
+	req = normalizeRequest(req, p.SupportsAssistantPrefill())
 	if req.Purpose == "" || req.Purpose == "propose" {
 		AttachProposalSchema(&req)
 	}

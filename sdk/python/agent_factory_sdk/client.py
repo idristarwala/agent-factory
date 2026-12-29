@@ -237,3 +237,30 @@ class AgentFactoryClient:
 
     def get_pattern(self, pattern_id: str) -> dict[str, Any]:
         return self._request("GET", "/api/v1/patterns/" + urllib.parse.quote(pattern_id, safe=""))
+
+    def list_patterns(self) -> Any:
+        return self._request("GET", "/api/v1/patterns")
+
+    def submit_finding(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/findings", body)
+
+    def get_finding(self, finding_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/findings/" + urllib.parse.quote(finding_id, safe=""))
+
+    def list_findings(self) -> Any:
+        return self._request("GET", "/api/v1/findings")
+
+    def review_pattern(self, pattern_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/patterns/" + urllib.parse.quote(pattern_id, safe="") + "/review", body)
+
+    def pattern_audit(self, pattern_id: str) -> Any:
+        return self._request("GET", "/api/v1/patterns/" + urllib.parse.quote(pattern_id, safe="") + "/audit")
+
+    def monitor_patterns(self) -> Any:
+        return self._request("POST", "/api/v1/patterns/monitor", {})
+
+    def list_pattern_alerts(self) -> Any:
+        return self._request("GET", "/api/v1/pattern-alerts")
+
+    def ack_pattern_alert(self, alert_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/pattern-alerts/" + urllib.parse.quote(alert_id, safe="") + "/ack", {})

@@ -57,6 +57,10 @@ go test ./internal/domains
 
 Invalid records fail JSON Schema validation with a field-level error through `domains.ValidateRecord`.
 
+## Governance, deferrals, and pattern monitoring
+
+`governance_mode` is `autonomous`, `hybrid` (default), or `human_governed`. Autonomous domains do not offer `await_approval` to workers. Hybrid domains pause for a person until `deferred_policy.timeout_seconds`, then apply `deferred_policy.fallback` (`deny`, `escalate`, or `auto_arbitrate`). `pattern_monitor` can set `min_samples`, `expire_windows`, `pause_on_expire`, `lesson_ttl_seconds`, and `webhook`.
+
 ## Annotated `domain.yaml`
 
 This is the product-grouping starter, with notes for each field the loader and engine use.

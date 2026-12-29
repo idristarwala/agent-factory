@@ -3,6 +3,7 @@ export type RouteMatch =
   | { kind: "proposal"; domainId: string; proposalId: string }
   | { kind: "case"; caseId: string }
   | { kind: "lesson"; lessonId: string }
+  | { kind: "pattern"; patternId: string }
   | { kind: "tab"; tab: string };
 
 export function parseRoute(pathname: string): RouteMatch {
@@ -19,6 +20,10 @@ export function parseRoute(pathname: string): RouteMatch {
   if (lesson) {
     return { kind: "lesson", lessonId: decodeURIComponent(lesson[1]) };
   }
+  const pattern = path.match(/^\/patterns\/([^/]+)$/);
+  if (pattern) {
+    return { kind: "pattern", patternId: decodeURIComponent(pattern[1]) };
+  }
   const tab = path.match(/^\/([a-z-]+)$/);
   if (tab && tab[1] !== "cases" && tab[1] !== "lessons") {
     return { kind: "tab", tab: tab[1] };
@@ -28,6 +33,9 @@ export function parseRoute(pathname: string): RouteMatch {
   }
   if (path === "/lessons") {
     return { kind: "tab", tab: "lessons" };
+  }
+  if (path === "/patterns") {
+    return { kind: "tab", tab: "patterns" };
   }
   return { kind: "home" };
 }
@@ -42,6 +50,10 @@ export function casePath(caseId: string): string {
 
 export function lessonPath(lessonId: string): string {
   return `/lessons/${encodeURIComponent(lessonId)}`;
+}
+
+export function patternPath(patternId: string): string {
+  return `/patterns/${encodeURIComponent(patternId)}`;
 }
 
 export function navigateTo(path: string) {

@@ -317,6 +317,12 @@ func (s *Server) requireScope(r *http.Request, scope string) error {
 	if p.Token.ID == "" {
 		return nil
 	}
+	if s.Factory.TokenAllows(p.Token, scope) {
+		return nil
+	}
+	if scope == "findings" && (s.Factory.TokenAllows(p.Token, "policy") || s.Factory.TokenAllows(p.Token, "owner")) {
+		return nil
+	}
 	if !s.Factory.TokenAllows(p.Token, scope) {
 		return errs.Refuse("token scope does not allow " + scope)
 	}

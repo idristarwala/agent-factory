@@ -1,0 +1,6 @@
+{
+  "governance_mode": "autonomous",
+  "tool": "await_approval",
+  "kind": "human_approval",
+  "episode": "tau-bench-retail-task-15"
+}

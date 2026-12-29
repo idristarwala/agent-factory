@@ -308,7 +308,7 @@ func (f *Factory) RunTurn(caseID, message string) (TurnResult, error) {
 	}
 	if pending, _ := f.Store.PendingDeferredForCase(c.ID); pending != nil {
 		_ = f.settleModelCall(d, "worker", reservation, cost, providers.Usage{}, false)
-		return TurnResult{}, f.refuse("Turn", "case is paused for deferred tool "+pending.ID)
+		return TurnResult{}, f.pausedTurnError(c, *pending)
 	}
 	if runID, _ := f.Store.LatestRunID(c.ID); runID != "" {
 		if cps, _ := f.Store.ListCheckpoints(c.ID, runID); len(cps) > 0 && cps[len(cps)-1].Kind != "turn_complete" {
@@ -427,7 +427,7 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 	if err != nil {
 		return loopOutcome{}, err
 	}
-	tools = append(tools, f.builtinAwaitApproval())
+	tools = append(tools, f.approvalTools(d)...)
 	cfg, err := f.getConfig(first(c.ConfigurationID, d.CurrentConfigurationID))
 	if err != nil {
 		return loopOutcome{}, err
@@ -580,9 +580,17 @@ func (f *Factory) runToolLoop(c model.Case, d model.Domain, userMessage string, 
 			}
 			if payload, ok := parseDeferredResult(trace.Result); ok {
 				_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
-				reqDef, pauseErr := f.pauseForDeferred(c, runID, turnIndex, call, payload)
+				reqDef, auto, resumed, pauseErr := f.handleDeferredPause(c, d, runID, turnIndex, call, payload)
 				if pauseErr != nil {
 					return loopOutcome{Usage: usage, Traces: traces}, pauseErr
+				}
+				if resumed {
+					trace.Result = auto
+					traces = append(traces, trace)
+					messages = append(messages, stampMessage(model.ChatMessage{
+						Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(auto),
+					}, "arbiter", llm.AuthorityNone))
+					continue
 				}
 				return loopOutcome{Usage: usage, Traces: traces, Stopped: "deferred"}, DeferredPause{Request: reqDef}
 			}
@@ -762,6 +770,15 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 			return trace
 		}
 		trace.Result = result
+		return trace
+	}
+	if call.Function.Name == toolAwaitApproval {
+		kind := strings.TrimSpace(fmt.Sprint(args["kind"]))
+		if kind == "" || kind == "<nil>" {
+			kind = model.DeferredKindHumanApproval
+		}
+		trace.DurationMS = time.Since(started).Milliseconds()
+		trace.Result = map[string]any{"deferred": true, "kind": kind, "reason": args["reason"], "prompt": args["prompt"]}
 		return trace
 	}
 	if result, handled, err := f.handleCompareRecordsTool(call.Function.Name, args); handled {
