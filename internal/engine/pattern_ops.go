@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 
@@ -140,7 +141,7 @@ func (f *Factory) ReviewPattern(id, actorID, action, reason, note string) (Patte
 		if view.ValidationStatus != "supports" && view.Status != model.FindingValidated && view.Status != model.FindingApproved {
 			return PatternReviewView{}, f.refuse("PatternReview", "only a validated pattern can be approved")
 		}
-		lesson, capErr := f.CaptureLesson(view.DomainID, view.Statement, actorID, view.FindingID, map[string]any{"kind": "slice", "equals": view.Slice}, model.LessonJudgment)
+		lesson, capErr := f.CaptureLesson(view.DomainID, view.Statement, actorID, view.FindingID, patternApprovalScope(d, view.Slice), model.LessonJudgment)
 		if capErr != nil {
 			return PatternReviewView{}, capErr
 		}
@@ -345,4 +346,37 @@ func (f *Factory) AckPatternAlert(id, actorID string) (model.PatternAlert, error
 	}
 	f.event("pattern_alert_acked", map[string]any{"id": alert.ID, "actor_id": actorID})
 	return alert, nil
+}
+
+func patternApprovalScope(d model.Domain, slice string) map[string]any {
+	slice = strings.TrimSpace(slice)
+	if slice == "" {
+		return map[string]any{"kind": "all"}
+	}
+	var obj map[string]any
+	if strings.HasPrefix(slice, "{") && json.Unmarshal([]byte(slice), &obj) == nil && len(obj) > 0 {
+		parts := make([]any, 0, len(obj))
+		keys := make([]string, 0, len(obj))
+		for key := range obj {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			parts = append(parts, map[string]any{"kind": "field", "field": key, "equals": obj[key]})
+		}
+		if len(parts) == 1 {
+			return parts[0].(map[string]any)
+		}
+		return map[string]any{"all": parts}
+	}
+	for _, sep := range []string{"=", ":"} {
+		if key, value, ok := strings.Cut(slice, sep); ok && strings.TrimSpace(key) != "" && strings.TrimSpace(value) != "" {
+			return map[string]any{"kind": "field", "field": strings.TrimSpace(key), "equals": strings.TrimSpace(value)}
+		}
+	}
+	field := strings.TrimSpace(d.Discovery.SliceKey)
+	if field == "" {
+		field = "slice"
+	}
+	return map[string]any{"kind": "field", "field": field, "equals": slice}
 }

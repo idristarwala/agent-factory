@@ -259,7 +259,7 @@ func filterRecentDriftSamples(all []model.DriftSample, domainID, lessonID, stand
 		if lessonID == "" && standingID == "" && checkID == "" && ruleID == "" {
 			continue
 		}
-		if (checkID != "" || ruleID != "") && sample.LessonID != "" {
+		if standingID != "" || ((checkID != "" || ruleID != "") && sample.LessonID != "") {
 			key := sample.CaseID + ":" + sample.ProposalID + ":" + sample.Kind
 			dup := false
 			for _, existing := range matched {
