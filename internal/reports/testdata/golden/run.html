@@ -1,0 +1,162 @@
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evaluation eval-19</title>
+<style>
+:root { color-scheme: light; --ink:#1b1f24; --muted:#5b6570; --line:#d7dee6; --bg:#f6f8fb; --card:#fff; --pass:#0f7b3a; --fail:#b42318; --warn:#9a6700; --info:#175cd3; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+header, main, footer { max-width: 960px; margin: 0 auto; padding: 1.25rem; }
+header { padding-bottom: 0; }
+.kicker { margin: 0; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: .75rem; }
+h1 { margin: .25rem 0 .75rem; font-size: 1.6rem; }
+h2 { margin: 1.5rem 0 .5rem; font-size: 1.15rem; }
+.badges { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1rem; }
+.badge { display: inline-block; padding: .15rem .5rem; border-radius: 999px; background: #e8eef6; color: var(--ink); font-size: .8rem; }
+.badge.pass { background: #e3f6ea; color: var(--pass); }
+.badge.fail { background: #fde8e6; color: var(--fail); }
+.badge.warn { background: #fff4d6; color: var(--warn); }
+.badge.info { background: #e7f0ff; color: var(--info); }
+section.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: .85rem; }
+ul.evidence, ul.notes { margin: .25rem 0 0; padding-left: 1.2rem; }
+.muted { color: var(--muted); }
+footer { color: var(--muted); font-size: .85rem; }
+</style>
+</head>
+<body>
+<header>
+<p class="kicker">Agent Factory run report</p>
+<h1>Evaluation eval-19</h1>
+
+
+<p class="badges">
+<span class="badge info">evaluation</span><span class="badge pass">completed</span>
+</p>
+
+
+</header>
+<main>
+
+
+<section class="card">
+<h2>Run</h2>
+<table>
+<tbody>
+<tr><th>ID</th><td>eval-19</td></tr>
+<tr><th>Kind</th><td>evaluation</td></tr>
+<tr><th>Domain</th><td>catalog-cleanup</td></tr>
+<tr><th>Status</th><td>completed</td></tr>
+<tr><th>Mode</th><td>offline</td></tr>
+
+</tbody>
+</table>
+</section>
+
+<section class="card">
+<h2>Metrics</h2>
+
+
+<table>
+<tbody>
+<tr><th>check_pass_rate</th><td>1</td></tr><tr><th>exact_match_rate</th><td>0.95</td></tr><tr><th>total_cases</th><td>20</td></tr>
+</tbody>
+</table>
+
+
+</section>
+
+
+<section class="card">
+<h2>Patterns</h2>
+<ul class="notes"><li>Late deliveries cluster in the west slice</li></ul>
+</section>
+
+
+<section class="card">
+<h2>Notes</h2>
+<ul class="notes"><li>Scratch evaluation cloned the current domain and active lessons.</li></ul>
+</section>
+
+
+
+
+<section class="card">
+<h2>Done-criteria check results</h2>
+<table>
+<thead><tr><th>Check</th><th>Kind</th><th>Expected</th><th>Observed</th><th>Result</th></tr></thead>
+<tbody>
+
+<tr>
+<td>exact-match</td>
+<td>metric_threshold</td>
+<td>exact_match_rate &gt;= 0.9</td>
+<td>0.95</td>
+<td>passed</td>
+</tr>
+
+<tr>
+<td>artifact</td>
+<td>artifact</td>
+<td>scorecard.json parses</td>
+<td>parsed</td>
+<td>passed</td>
+</tr>
+
+</tbody>
+</table>
+</section>
+
+
+<section class="card">
+<h2>Worst-of-N and mean</h2>
+<table>
+<tbody>
+<tr><th>N</th><td>3</td></tr>
+<tr><th>Worst-of-N</th><td>0.18</td></tr>
+<tr><th>Mean</th><td>0.11</td></tr>
+</tbody>
+</table>
+</section>
+
+
+<section class="card">
+<h2>Evaluator hash</h2>
+<p><code>sha256:eval-run-19</code></p>
+</section>
+
+
+<section class="card">
+<h2>Triage stage costs</h2>
+<table>
+<thead><tr><th>Stage</th><th>Cost USD</th><th>Tokens</th></tr></thead>
+<tbody>
+<tr><td>propose</td><td>0.08</td><td>640</td></tr>
+</tbody>
+</table>
+</section>
+
+
+<section class="card">
+<h2>Critic outcomes</h2>
+<table>
+<thead><tr><th>Verdict</th><th>Status</th><th>Reason</th></tr></thead>
+<tbody>
+<tr><td>confirm</td><td>passed</td><td>metrics met the declared checks</td></tr>
+</tbody>
+</table>
+</section>
+
+
+
+</main>
+<footer>Self-contained HTML generated from structured report data. Existing Markdown scorecards remain available.</footer>
+</body>
+</html>
+

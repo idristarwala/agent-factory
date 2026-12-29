@@ -23,6 +23,8 @@ func requiredScope(r *http.Request) string {
 			return "decide"
 		case strings.HasPrefix(path, "/api/findings"):
 			return "findings"
+		case strings.HasPrefix(path, "/api/reports"):
+			return "decide"
 		case path == "/api/status" || path == "/api/metrics" || path == "/api/auth/me" || path == "/api/auth/oidc" || strings.HasPrefix(path, "/api/v1/openapi"):
 			return ""
 		default:
@@ -32,7 +34,7 @@ func requiredScope(r *http.Request) string {
 	switch {
 	case strings.HasPrefix(path, "/api/tokens") || strings.HasPrefix(path, "/api/actors") || strings.HasPrefix(path, "/api/sessions"):
 		return "owner"
-	case path == "/api/decide" || path == "/api/corrections" || path == "/api/feedback" || path == "/api/approvals/bulk-decide" || strings.HasSuffix(path, "/decide") || strings.Contains(path, "/conflicts/") || strings.HasSuffix(path, "/answer") || strings.Contains(path, "/claim") || strings.Contains(path, "/deferred/"):
+	case path == "/api/decide" || path == "/api/corrections" || path == "/api/feedback" || path == "/api/approvals/bulk-decide" || strings.HasSuffix(path, "/decide") || strings.Contains(path, "/conflicts/") || strings.HasSuffix(path, "/answer") || strings.Contains(path, "/claim") || strings.Contains(path, "/deferred/") || strings.HasSuffix(path, "/confirm") && strings.HasPrefix(path, "/api/intake/"):
 		return "decide"
 	case path == "/api/preview" || path == "/api/authorize" || path == "/api/execute" || path == "/api/settle" || strings.Contains(path, "/authorizations/") || strings.Contains(path, "/deliveries/") || strings.HasPrefix(path, "/api/actions"):
 		return "act"
@@ -74,6 +76,12 @@ func privilegedMutation(r *http.Request) bool {
 		strings.HasPrefix(path, "/api/challenges"),
 		path == "/api/done-criteria/validate",
 		strings.Contains(path, "/done-criteria/evaluate"),
+		path == "/api/triage",
+		strings.HasPrefix(path, "/api/triage/"),
+		path == "/api/tool-trust/record",
+		path == "/api/critic/review",
+		strings.HasPrefix(path, "/api/critic-reviews/") && strings.HasSuffix(path, "/approve"),
+		strings.HasPrefix(path, "/api/wiki/"),
 		strings.Contains(path, "/holdout-split"):
 		return true
 	default:

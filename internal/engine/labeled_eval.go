@@ -93,6 +93,10 @@ func (f *Factory) EvaluateLabeledCases(domainID, actorID, casesPath, mode string
 	if mode == "" {
 		mode = "offline"
 	}
+	runID := "eval-" + domainID
+	if _, lockErr := f.LockEvaluator("eval", runID, domainID, nil); lockErr != nil {
+		return model.EvalRun{}, lockErr
+	}
 	scratch, cleanup, err := f.scratchEvalFactory(d, mode)
 	if err != nil {
 		return model.EvalRun{}, err
@@ -101,6 +105,18 @@ func (f *Factory) EvaluateLabeledCases(domainID, actorID, casesPath, mode string
 	run, err := scratch.evaluateLabeledOnFactory(d, casesPath, mode, cases)
 	if err != nil {
 		return model.EvalRun{}, err
+	}
+	lock, verifyErr := f.VerifyEvaluatorLock("eval", runID, domainID, nil)
+	if verifyErr != nil {
+		return model.EvalRun{}, verifyErr
+	}
+	if run.Scorecard == nil {
+		run.Scorecard = map[string]any{}
+	}
+	run.Scorecard["evaluator_hash"] = lock.Hash
+	n, _, _ := f.replicationPolicy(d)
+	if rate, ok := run.Scorecard["exact_match_rate"].(float64); ok {
+		run.Scorecard["replication"] = map[string]any{"n": n, "mean": rate, "worst": rate}
 	}
 	if err := f.Store.PutEvalRun(run); err != nil {
 		return model.EvalRun{}, err
@@ -233,6 +249,7 @@ func (f *Factory) evaluateLabeledOnFactory(d model.Domain, casesPath, mode strin
 		admitted, err := f.AdmitCase(AdmitOptions{
 			DomainID: d.ID, ItemID: itemID, AutoAdvance: &auto, Input: item.Input,
 			Metadata: map[string]any{"eval_run_id": runID, "eval": true}, Evidence: evidence,
+			Unattended: true,
 		})
 		row := map[string]any{"id": first(item.ID, itemID), "expected": item.Expected}
 		if err != nil {

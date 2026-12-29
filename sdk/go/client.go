@@ -1035,11 +1035,223 @@ func (c *Client) EvaluateCaseDone(caseID string) (map[string]any, error) {
 	return out, err
 }
 
+// ListReplications is GET /api/v1/replications.
+func (c *Client) ListReplications(subjectKind, subjectID string) ([]map[string]any, error) {
+	var out []map[string]any
+	path := "/api/v1/replications"
+	query := url.Values{}
+	if subjectKind != "" {
+		query.Set("subject_kind", subjectKind)
+	}
+	if subjectID != "" {
+		query.Set("subject_id", subjectID)
+	}
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
+// GetReplication is GET /api/v1/replications/{id}.
+func (c *Client) GetReplication(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/replications/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ListEvaluatorLocks is GET /api/v1/evaluator-locks.
+func (c *Client) ListEvaluatorLocks(runKind string) ([]map[string]any, error) {
+	var out []map[string]any
+	path := "/api/v1/evaluator-locks"
+	if runKind != "" {
+		path += "?run_kind=" + url.QueryEscape(runKind)
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
+// GetEvaluatorLock is GET /api/v1/evaluator-locks/{id}.
+func (c *Client) GetEvaluatorLock(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/evaluator-locks/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ListToolTrust is GET /api/v1/tool-trust.
+func (c *Client) ListToolTrust(domainID string) ([]map[string]any, error) {
+	var out []map[string]any
+	path := "/api/v1/tool-trust"
+	if domainID != "" {
+		path += "?domain_id=" + url.QueryEscape(domainID)
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
+// ListCriticReviews is GET /api/v1/critic-reviews.
+func (c *Client) ListCriticReviews(caseID string) ([]map[string]any, error) {
+	var out []map[string]any
+	path := "/api/v1/critic-reviews"
+	if caseID != "" {
+		path += "?case_id=" + url.QueryEscape(caseID)
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
+// ListWikiSources is GET /api/v1/wiki/sources.
+func (c *Client) ListWikiSources(domainID string) ([]map[string]any, error) {
+	var out []map[string]any
+	path := "/api/v1/wiki/sources"
+	if domainID != "" {
+		path += "?domain_id=" + url.QueryEscape(domainID)
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
+// IngestWikiSource is POST /api/v1/wiki/sources.
+func (c *Client) IngestWikiSource(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/wiki/sources", body, &out)
+	return out, err
+}
+
+// GetWikiSource is GET /api/v1/wiki/sources/{id}.
+func (c *Client) GetWikiSource(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/wiki/sources/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ListWikiPages is GET /api/v1/wiki/pages.
+func (c *Client) ListWikiPages(domainID string) ([]map[string]any, error) {
+	var out []map[string]any
+	path := "/api/v1/wiki/pages"
+	if domainID != "" {
+		path += "?domain_id=" + url.QueryEscape(domainID)
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
+// RunTriage is POST /api/v1/triage.
+func (c *Client) RunTriage(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/triage", body, &out)
+	return out, err
+}
+
+// GetTriageRun is GET /api/v1/triage/{id}.
+func (c *Client) GetTriageRun(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/triage/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ListIntakes is GET /api/v1/intake.
+func (c *Client) ListIntakes() ([]map[string]any, error) {
+	var out []map[string]any
+	err := c.get("/api/v1/intake", &out)
+	return out, err
+}
+
+// GetIntake is GET /api/v1/intake/{id}.
+func (c *Client) GetIntake(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/intake/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ConfirmIntake is POST /api/v1/intake/{id}/confirm.
+func (c *Client) ConfirmIntake(id string, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/intake/"+url.PathEscape(id)+"/confirm", body, &out)
+	return out, err
+}
+
+// GetCriticReview is GET /api/v1/critic-reviews/{id}.
+func (c *Client) GetCriticReview(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/critic-reviews/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ApproveCriticReview is POST /api/v1/critic-reviews/{id}/approve.
+func (c *Client) ApproveCriticReview(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/critic-reviews/"+url.PathEscape(id)+"/approve", map[string]any{}, &out)
+	return out, err
+}
+
+// PutWikiPage is POST /api/v1/wiki/pages.
+func (c *Client) PutWikiPage(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/wiki/pages", body, &out)
+	return out, err
+}
+
+// GetWikiPage is GET /api/v1/wiki/pages/{id}.
+func (c *Client) GetWikiPage(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/wiki/pages/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// LintWikiPage is POST /api/v1/wiki/pages/{id}/lint.
+func (c *Client) LintWikiPage(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/wiki/pages/"+url.PathEscape(id)+"/lint", map[string]any{}, &out)
+	return out, err
+}
+
+// WikiAnswer is POST /api/v1/wiki/answer.
+func (c *Client) WikiAnswer(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/wiki/answer", body, &out)
+	return out, err
+}
+
 // ChallengePlan is GET /api/v1/challenges/plan.
 func (c *Client) ChallengePlan() (map[string]any, error) {
 	var out map[string]any
 	err := c.get("/api/v1/challenges/plan", &out)
 	return out, err
+}
+
+// RenderReport is POST /api/v1/reports/render and returns self-contained HTML.
+func (c *Client) RenderReport(kind string, data map[string]any) (string, error) {
+	raw, _, err := c.doRaw(http.MethodPost, "/api/v1/reports/render", map[string]any{"kind": kind, "data": data}, "text/html")
+	return string(raw), err
+}
+
+// GetFindingReport is GET /api/v1/findings/{id}/report.
+func (c *Client) GetFindingReport(id string) (string, error) {
+	raw, _, err := c.doRaw(http.MethodGet, "/api/v1/findings/"+url.PathEscape(id)+"/report", nil, "text/html")
+	return string(raw), err
+}
+
+// GetPatternReport is GET /api/v1/patterns/{id}/report.
+func (c *Client) GetPatternReport(id string) (string, error) {
+	raw, _, err := c.doRaw(http.MethodGet, "/api/v1/patterns/"+url.PathEscape(id)+"/report", nil, "text/html")
+	return string(raw), err
+}
+
+// GetScorecardReport is GET /api/v1/proveit/scorecard/report.
+func (c *Client) GetScorecardReport(version string) (string, error) {
+	path := "/api/v1/proveit/scorecard/report"
+	if strings.TrimSpace(version) != "" && version != "latest" {
+		path = "/api/v1/reports/scorecard/" + url.PathEscape(version)
+	}
+	raw, _, err := c.doRaw(http.MethodGet, path, nil, "text/html")
+	return string(raw), err
+}
+
+// GetEvaluationReport is GET /api/v1/evaluations/{id}/report.
+func (c *Client) GetEvaluationReport(id string) (string, error) {
+	raw, _, err := c.doRaw(http.MethodGet, "/api/v1/evaluations/"+url.PathEscape(id)+"/report", nil, "text/html")
+	return string(raw), err
 }
 
 // MetricsText is GET /metrics.

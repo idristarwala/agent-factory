@@ -284,6 +284,10 @@ func TestP11NewEvidenceReopens(t *testing.T) {
 func TestP12ExplainOldDecision(t *testing.T) {
 	f := openFactory(t)
 	d := define(t, f)
+	d.SpendingLimit = 500
+	if err := f.Store.Put("domain", d.ID, d); err != nil {
+		t.Fatal(err)
+	}
 	attach(f, d.ID)
 	c, _ := f.Admit(d.ID, "parcel-1", nil, "")
 	_, _ = f.Observe(c.ID, nil)

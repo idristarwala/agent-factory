@@ -59,6 +59,7 @@ describe("PatternReview", () => {
     expect(screen.getByText(/Expired/)).toBeTruthy();
     expect(screen.getByText(/owner-1 submit/)).toBeTruthy();
     expect(screen.getByText(/\[redacted\]/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open HTML report" })).toHaveAttribute("href", "/api/patterns/fnd-1/report");
     await user.click(screen.getByRole("button", { name: "Approve" }));
     expect(onReview).toHaveBeenCalledWith("fnd-1", "approve", "", "");
     await user.click(screen.getByRole("button", { name: "Reject" }));

@@ -127,7 +127,15 @@ func (f *Factory) SubmitFinding(actorID string, in FindingInput) (model.FindingS
 	}
 	switch validated.Verdict {
 	case "supports":
-		finding.Status = model.FindingValidated
+		gate, gateErr := f.RunReplicationGate(in.DomainID, "finding", finding.ID, 1, true)
+		finding.VerifiedStatistics["replication"] = gate
+		if gateErr != nil || !gate.Passed {
+			finding.Status = model.FindingFailed
+			finding.ValidationStatus = "failed"
+			finding.VerifiedStatistics["reason"] = replicationRefuseReason(gate)
+		} else {
+			finding.Status = model.FindingValidated
+		}
 	case "failed":
 		finding.Status = model.FindingFailed
 	default:

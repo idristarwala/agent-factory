@@ -75,6 +75,19 @@ type Factory struct {
 	investMu           *sync.Mutex
 	investCancel       map[string]context.CancelFunc
 	swarmMu            *sync.Mutex
+	ReplicationScorer  func(ReplicationRequest) model.ReplicationRun
+	replicationMu      *sync.Mutex
+	replicationHoldout map[string]replicationEvidence
+	criticMu           *sync.Mutex
+	CriticFixture      *model.CriticFixture
+	lastCriticContext  model.CriticContext
+}
+
+type replicationEvidence struct {
+	Slice     map[string]any
+	Mechanism string
+	Holdout   []map[string]any
+	Vocab     model.PatternVocab
 }
 
 const (
@@ -211,6 +224,11 @@ type DefineInput struct {
 	PatternMonitor               model.PatternMonitorConfig
 	PatternVocab                 model.PatternVocab
 	DoneCriteria                 *model.DoneCriteria
+	Replication                  model.ReplicationPolicy
+	TriageCascade                *model.TriageCascade
+	Intake                       *model.IntakeConfig
+	TrustLadder                  model.TrustLadderConfig `json:"trust_ladder"`
+	Critic                       model.CriticConfig      `json:"critic"`
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -236,6 +254,8 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		investCancel: map[string]context.CancelFunc{},
 		mcpMu:        &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{},
 		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
+		replicationMu: &sync.Mutex{}, replicationHoldout: map[string]replicationEvidence{},
+		criticMu: &sync.Mutex{},
 	}
 	f.loadGovernance()
 	f.initStreams()
@@ -308,6 +328,13 @@ func (f *Factory) shareRuntimeMaps() {
 			f.oauthClients = map[string]*mcp.Client{}
 		}
 		f.oauthMu.Unlock()
+	}
+	if f.replicationMu != nil {
+		f.replicationMu.Lock()
+		if f.replicationHoldout == nil {
+			f.replicationHoldout = map[string]replicationEvidence{}
+		}
+		f.replicationMu.Unlock()
 	}
 	if f.investMu != nil {
 		f.investMu.Lock()
@@ -881,6 +908,21 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		PatternMonitor:      in.PatternMonitor,
 		PatternVocab:        in.PatternVocab,
 		DoneCriteria:        in.DoneCriteria,
+		Replication:         in.Replication,
+		TriageCascade:       in.TriageCascade,
+		Intake:              in.Intake,
+		TrustLadder:         normalizeTrustLadder(in.TrustLadder),
+		Critic:              normalizeCritic(in.Critic),
+	}
+	if in.TriageCascade != nil {
+		normalized, cascadeErr := normalizeTriageCascade(in.TriageCascade)
+		if cascadeErr != nil {
+			return model.Domain{}, model.Configuration{}, f.refuse("Define", cascadeErr.Error())
+		}
+		d.TriageCascade = normalized
+	}
+	if in.Intake != nil && len(in.Intake.Questions) > model.MaxIntakeQuestions {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", "intake.questions allows at most five questions")
 	}
 	if in.DoneCriteria != nil {
 		normalized, normErr := done.Normalize(*in.DoneCriteria)
@@ -1059,6 +1101,9 @@ type AdmitOptions struct {
 	Metadata     map[string]any
 	Images       []model.ImageEvidence
 	DoneCriteria *model.DoneCriteria
+	Intake       *bool
+	Question     string
+	Unattended   bool
 }
 
 func (f *Factory) Admit(domainID, itemID string, related []string, kind string) (model.Case, error) {
@@ -1085,6 +1130,13 @@ func (f *Factory) AdmitCase(in AdmitOptions) (model.Case, error) {
 	c.RootCaseID = c.ID
 	if err := f.attachAdmitCriteria(&c, d, in.DoneCriteria); err != nil {
 		return model.Case{}, err
+	}
+	if err := f.startCaseIntake(&c, d, in.Intake, first(in.Question, first(stringFromMap(in.Input, "question"), stringFromMap(in.Input, "goal"))), in.Unattended); err != nil {
+		return model.Case{}, err
+	}
+	if c.IntakeStatus == model.IntakeStatusPending {
+		auto := false
+		in.AutoAdvance = &auto
 	}
 	records := in.Evidence
 	if len(records) == 0 {
@@ -1429,7 +1481,9 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		Scoring:     loaded.Scoring, OutcomePull: loaded.OutcomePull, UnknownAvailability: loaded.UnknownAvailability,
 		HarmPolicy: loaded.HarmPolicy, Discovery: loaded.Discovery,
 		GovernanceMode: loaded.GovernanceMode, DeferredPolicy: loaded.DeferredPolicy, PatternMonitor: loaded.PatternMonitor,
-		PatternVocab: loaded.PatternVocab, DoneCriteria: loaded.DoneCriteria,
+		PatternVocab: loaded.PatternVocab, DoneCriteria: loaded.DoneCriteria, Replication: loaded.Replication,
+		TriageCascade: loaded.TriageCascade, Intake: loaded.Intake,
+		TrustLadder: loaded.TrustLadder, Critic: loaded.Critic,
 	})
 	if err != nil {
 		return d, cfg, err

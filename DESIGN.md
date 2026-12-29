@@ -11,6 +11,14 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 - Lesson, action, case, and work-queue state machines: Diagram 5
 - Per-role routing and domain loading: Diagram 6
 
+## Replication and evaluator lock
+
+**Chosen:** promote a pattern, lesson, or finding only when N fresh runs reproduce and the worst run meets the threshold. Hash-lock scoring rules and check files at run start and fail closed on tamper.
+
+**Rejected:** promoting the best of N runs, or trusting the agent not to edit its own grader.
+
+**Why:** a single lucky run is not a result, and an agent that can rewrite its evaluator can manufacture a pass.
+
 ## Multi-field Propose citations
 
 **Chosen:** multi-field Propose stores each field's worker-emitted `reason` and `cited_evidence`. A verifier or active lesson that changes one field rewrites only that field's value and annotates its reason. Sibling fields keep their original reasons and citations.
@@ -18,6 +26,29 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 **Rejected:** deleting `parsed["fields"]` before parse, which replaced every per-field reason with a generic placeholder.
 
 **Why:** reviewers and later checks need the original per-field justification. A lesson that changes sale price should not erase the citation trail for SKU or category.
+
+## Trust-ladder tool permissions
+
+**Chosen:** each built-in, MCP, and HTTP tool sits on `allowed`, `not_yet`, or `never`. Domain packs declare the initial tier and promotion rules. The engine refuses `never` tools before dispatch in every governance mode, scans tool inputs and outputs for secrets, and promotes or demotes from the recorded track record. Destructive send, pay, and delete actions need a person in hybrid and human-governed modes. Autonomous mode follows the declared policy and never waits for a human.
+
+**Rejected:** treating every advertised tool as equally trusted, or pausing autonomous runs until a person appears.
+
+**Why:** a tool that leaked a secret or violated policy should lose trust, and a never-tier tool must stay unreachable even when the worker asks for it.
+
+## Fresh-context adversarial critic
+
+**Chosen:** before a costly or irreversible action, a critic with a fresh context receives only the plan, the proposed action, and evidence references. Objections are labeled fact-with-source or guess. Unsourced facts become guesses. The engine verifies the most damaging fact against its cited source. A failed verification or a standing verified objection blocks the action or routes it for approval according to governance mode.
+
+**Rejected:** asking the same planner conversation to critique itself, or treating an unsourced claim as a verified fact.
+
+**Why:** shared context copies the planner's conclusion. A sourced check can stop a costly or irreversible mistake without deadlocking autonomous mode.
+## Wiki memory cites immutable raw sources
+
+**Chosen:** agents keep wiki summary pages over immutable, content-hashed raw sources. Every number, date, and name on a wiki page carries a citation to a raw source. A validator flags uncited or mismatched claims on write and before a page is used as evidence. Answers that rely on flagged claims are marked unverified. Wiki files reuse virtual `/memories` paths rather than a second store.
+
+**Rejected:** letting agents edit raw sources, or treating an uncited wiki sentence as verified evidence.
+
+**Why:** summaries drift. Reviewers need the original document, record, tool output, or transcript behind every figure, date, and name.
 
 ## 0. When is a run done?
 
@@ -99,7 +130,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 **Chosen:** SQLite WAL for one node; PostgreSQL with serializable transactions and `FOR UPDATE SKIP LOCKED` for many nodes. Schema migrations take `pg_advisory_lock` on one pinned connection. Workers use fencing tokens. Restart marks in-flight sends Unknown. `Factory.Open` rehydrates persisted domains: declarative HTTP/GraphQL/SQL/MCP sources, role prompts, MCP sessions, add-on pins, and operator action targets. A second Postgres worker that opened before the domain was loaded lazy-rehydrates on first Propose, Observe, or Act.
 
-SQLite opens with WAL, one connection, a process mutex around each transaction, and `_txlock=immediate`. PostgreSQL uses `SERIALIZABLE` and retries serialization failures. Both backends stamp `schema_version` `18` with versioned once-only advisory-locked migrations, a v12→v13 hot-column promotion, and v14 scheduler leases plus tenant columns. `records` stores indexed `domain_id`, `state`, `case_id`, `created_at`, and optional `tenant_id`; Postgres keeps `body` as `JSONB` and `created_at` as `TIMESTAMPTZ`. Identity tokens, reviewer leases, OIDC state, force-override quorum rows, durable stream messages, producer fencing state, deferred tool requests, per-turn step checkpoints, encryption key metadata, and archive runs live in those same stores. Virtual `/memories` files live in SQLite or PostgreSQL, never on raw disk. Emitted timestamps use fixed-width UTC `RFC3339FixedNano`. Default worker leases last 30 seconds and heartbeat at one-third of the lease. `serve` handles `SIGINT`/`SIGTERM` by shutting down HTTP, waiting for the scheduler, stopping the worker pool, and closing the factory. `agent-factory db backup` writes an online copy; `db retain` archives expired rows.
+SQLite opens with WAL, one connection, a process mutex around each transaction, and `_txlock=immediate`. PostgreSQL uses `SERIALIZABLE` and retries serialization failures. Both backends stamp `schema_version` `22` with versioned once-only advisory-locked migrations, a v12→v13 hot-column promotion, and v14 scheduler leases plus tenant columns. `records` stores indexed `domain_id`, `state`, `case_id`, `created_at`, and optional `tenant_id`; Postgres keeps `body` as `JSONB` and `created_at` as `TIMESTAMPTZ`. Identity tokens, reviewer leases, OIDC state, force-override quorum rows, durable stream messages, producer fencing state, deferred tool requests, per-turn step checkpoints, encryption key metadata, and archive runs live in those same stores. Virtual `/memories` files live in SQLite or PostgreSQL, never on raw disk. Emitted timestamps use fixed-width UTC `RFC3339FixedNano`. Default worker leases last 30 seconds and heartbeat at one-third of the lease. `serve` handles `SIGINT`/`SIGTERM` by shutting down HTTP, waiting for the scheduler, stopping the worker pool, and closing the factory. `agent-factory db backup` writes an online copy; `db retain` archives expired rows.
 
 Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transaction error holds the set and writes no member decisions. Bulk decide refuses the whole request when the preview hash or expected versions fail, then applies each remaining item independently and reports per-item success or error.
 
@@ -176,3 +207,16 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 **Chosen:** every release publishes one versioned scorecard generated from recorded run output. The artifact includes machine-readable JSON, per-section CSVs, a run manifest, and Markdown. Offline fixture results stay separate from live results. Wins, ties, losses, and inconclusive differences are all reported. The release workflow fails if the scorecard is missing, incomplete, inconsistent with its CSVs, or fails a blocking gate. The published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards did not execute Agent Factory; those artifacts remain superseded; the v1.3.3 scorecard is generated by the offline pipeline that invokes the `agent-factory` binary. The current offline pipeline invokes `agent-factory eval`, computes paired bootstrap intervals on at least 50 cases, and reports Clopper-Pearson FDR intervals over at least 60 null trials. Discovery confirmation uses pack-declared generic detectors and `discovery.Compare`; the engine does not read oracle labels. Scorecard verification hashes LF-normalized CSV and JSON bytes so Windows CRLF checkouts still match the manifest.
 
 **Why:** scattered historical scorecards cannot show whether a release beat independent baselines on sealed data, and a result that cannot be regenerated from recorded output is not evidence. A scorecard that never ran the binary is not evidence of Agent Factory performance.
+
+## 24. Triage cascade and clarify-first intake
+
+**Chosen:** packs may declare `triage_cascade` so code filters items before any model call, a cheap model labels the rest, and only unsettled items reach the strong model. Discarded items are sampled with a configurable rate and seed for audit. Per-stage counts and cost feed `BudgetGuard`. Attended hybrid and human-governed jobs restate the goal and ask up to five questions before planning unless intake is disabled. Autonomous jobs and unattended runs skip intake or use a Steward stand-in and never wait for a human. Unattended runs include benchmarks, learning-curve replay, backtests, CLI batch commands, automated API runs, schedules, pipeline hops, and quickstart.
+
+**Why:** sending every item to the frontier model wastes budget, and starting work before the goal is confirmed produces avoidable rework.
+## 24. HTML report templates
+
+**Chosen:** findings, scorecards, and run reports render from structured JSON through a small set of reusable Go `html/template` files with a shared layout, tables, status badges, and evidence lists. The same data produces the same HTML. Report data is escaped. Templates are embedded in the binary with the operator UI. CLI and HTTP expose rendering, and the web UI links the HTML reports. Existing Markdown scorecards stay available.
+
+**Rejected:** letting agents emit report markup, or replacing the published Markdown scorecard.
+
+**Why:** one-off report pages drift, and unescaped markup from findings or model output is an injection path. Structured data keeps reports consistent and cheap to produce.

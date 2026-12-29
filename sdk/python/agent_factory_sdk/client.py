@@ -433,3 +433,95 @@ class AgentFactoryClient:
 
     def evaluate_case_done(self, case_id: str) -> dict[str, Any]:
         return self._request("POST", "/api/v1/cases/" + urllib.parse.quote(case_id, safe="") + "/done-criteria/evaluate", {})
+
+    def list_replications(self, subject_kind: str = "", subject_id: str = "") -> Any:
+        query = urllib.parse.urlencode({k: v for k, v in {"subject_kind": subject_kind, "subject_id": subject_id}.items() if v})
+        path = "/api/v1/replications" + (("?" + query) if query else "")
+        return self._request("GET", path)
+
+    def get_replication(self, replication_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/replications/" + urllib.parse.quote(replication_id, safe=""))
+
+    def list_evaluator_locks(self, run_kind: str = "") -> Any:
+        query = urllib.parse.urlencode({k: v for k, v in {"run_kind": run_kind}.items() if v})
+        path = "/api/v1/evaluator-locks" + (("?" + query) if query else "")
+        return self._request("GET", path)
+
+    def get_evaluator_lock(self, lock_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/evaluator-locks/" + urllib.parse.quote(lock_id, safe=""))
+
+    def run_triage(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/triage", body)
+
+    def get_triage_run(self, run_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/triage/" + urllib.parse.quote(run_id, safe=""))
+
+    def list_intakes(self) -> Any:
+        return self._request("GET", "/api/v1/intake")
+
+    def get_intake(self, intake_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/intake/" + urllib.parse.quote(intake_id, safe=""))
+
+    def confirm_intake(self, intake_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/intake/" + urllib.parse.quote(intake_id, safe="") + "/confirm", body)
+
+    def list_tool_trust(self, domain_id: str = "") -> Any:
+        path = "/api/v1/tool-trust"
+        if domain_id:
+            path += "?domain_id=" + urllib.parse.quote(domain_id, safe="")
+        return self._request("GET", path)
+
+    def list_critic_reviews(self, case_id: str = "") -> Any:
+        path = "/api/v1/critic-reviews"
+        if case_id:
+            path += "?case_id=" + urllib.parse.quote(case_id, safe="")
+        return self._request("GET", path)
+
+    def get_critic_review(self, review_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/critic-reviews/" + urllib.parse.quote(review_id, safe=""))
+
+    def approve_critic_review(self, review_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/critic-reviews/" + urllib.parse.quote(review_id, safe="") + "/approve", {})
+
+    def list_wiki_sources(self, domain_id: str = "") -> Any:
+        path = "/api/v1/wiki/sources" + (("?domain_id=" + urllib.parse.quote(domain_id, safe="")) if domain_id else "")
+        return self._request("GET", path)
+
+    def ingest_wiki_source(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/wiki/sources", body)
+
+    def get_wiki_source(self, source_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/wiki/sources/" + urllib.parse.quote(source_id, safe=""))
+
+    def list_wiki_pages(self, domain_id: str = "") -> Any:
+        path = "/api/v1/wiki/pages" + (("?domain_id=" + urllib.parse.quote(domain_id, safe="")) if domain_id else "")
+        return self._request("GET", path)
+
+    def put_wiki_page(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/wiki/pages", body)
+
+    def get_wiki_page(self, page_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/wiki/pages/" + urllib.parse.quote(page_id, safe=""))
+
+    def lint_wiki_page(self, page_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/wiki/pages/" + urllib.parse.quote(page_id, safe="") + "/lint", {})
+
+    def wiki_answer(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/wiki/answer", body)
+
+    def render_report(self, kind: str, data: dict[str, Any]) -> str:
+        return self._request("POST", "/api/v1/reports/render", {"kind": kind, "data": data}, accept="text/html")
+
+    def get_finding_report(self, finding_id: str) -> str:
+        return self._request("GET", "/api/v1/findings/" + urllib.parse.quote(finding_id, safe="") + "/report", accept="text/html")
+
+    def get_pattern_report(self, pattern_id: str) -> str:
+        return self._request("GET", "/api/v1/patterns/" + urllib.parse.quote(pattern_id, safe="") + "/report", accept="text/html")
+
+    def get_scorecard_report(self, version: str | None = None) -> str:
+        if version:
+            return self._request("GET", "/api/v1/reports/scorecard/" + urllib.parse.quote(version, safe=""), accept="text/html")
+        return self._request("GET", "/api/v1/proveit/scorecard/report", accept="text/html")
+
+    def get_evaluation_report(self, evaluation_id: str) -> str:
+        return self._request("GET", "/api/v1/evaluations/" + urllib.parse.quote(evaluation_id, safe="") + "/report", accept="text/html")

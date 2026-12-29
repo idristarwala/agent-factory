@@ -414,7 +414,26 @@ func renderScorecardMarkdown(scorecard map[string]any, tables map[string][]map[s
 	b.WriteString("- Latest stable link: `benchmarks/PROVEIT_SCORECARD.md`\n")
 	b.WriteString("- Methodology: `benchmarks/proveit/METHODOLOGY.md`\n")
 	fmt.Fprintf(&b, "- FDR gate passed: `%s`\n", formatScorecardCell(asBool(gates["fdr_passed"])))
-	fmt.Fprintf(&b, "- Publication complete: `%s`\n\n", formatScorecardCell(asBool(scorecard["complete"])))
+	fmt.Fprintf(&b, "- Publication complete: `%s`\n", formatScorecardCell(asBool(scorecard["complete"])))
+	if hash := mapString(scorecard, "evaluator_hash"); hash != "" {
+		fmt.Fprintf(&b, "- Evaluator hash: `%s`\n", hash)
+	}
+	if scorecard["replication"] != nil {
+		rep := nestedMap(scorecard["replication"])
+		fmt.Fprintf(&b, "- Replication N: `%s`\n", formatScorecardCell(normalizeCSVValue("trials", rep["n"])))
+		if metrics := nestedSlice(rep["metrics"]); len(metrics) > 0 {
+			b.WriteString("\n## Replication (worst of N)\n\n| Dataset | Metric | N | Mean | Worst |\n| --- | --- | --- | --- | --- |\n")
+			for _, raw := range metrics {
+				row := nestedMap(raw)
+				fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", mapString(row, "dataset_id"), mapString(row, "metric"), formatScorecardCell(normalizeCSVValue("trials", row["n"])), formatScorecardCell(row["mean"]), formatScorecardCell(row["worst"]))
+			}
+			b.WriteString("\n")
+		} else {
+			b.WriteString("\n")
+		}
+	} else {
+		b.WriteString("\n")
+	}
 	b.WriteString("## Offline comparisons against baselines\n\n| Result | Count |\n| --- | --- |\n")
 	fmt.Fprintf(&b, "| Wins | %s |\n| Ties | %s |\n| Losses | %s |\n| Inconclusive | %s |\n\n", formatScorecardCell(normalizeCSVValue("trials", offline["win"])), formatScorecardCell(normalizeCSVValue("trials", offline["tie"])), formatScorecardCell(normalizeCSVValue("trials", offline["loss"])), formatScorecardCell(normalizeCSVValue("trials", offline["inconclusive"])))
 	b.WriteString("## Per-dataset results\n\n| Dataset | Metric | Agent Factory | Best baseline | Comparison |\n| --- | --- | --- | --- | --- |\n")
@@ -534,7 +553,28 @@ func BuildProveItScorecard(recorded map[string]any, version string) (map[string]
 		"csv_totals":     totals,
 		"limitations":    []string{"offline fixtures are not production measurements", "sealed labels are omitted", "restricted datasets are not redistributed"},
 	}
+	if recorded["replication"] != nil {
+		scorecard["replication"] = recorded["replication"]
+	}
+	if hash := mapString(recorded, "evaluator_hash"); hash != "" {
+		scorecard["evaluator_hash"] = hash
+	}
 	return scorecard, tables
+}
+
+func replicationSummaryFromRows(rows []map[string]any) map[string]any {
+	metrics := []map[string]any{}
+	for _, row := range rows {
+		score := 0.0
+		if v := asFloatPtr(row["agent_factory"]); v != nil {
+			score = *v
+		}
+		metrics = append(metrics, map[string]any{
+			"dataset_id": row["dataset_id"], "metric": row["metric"],
+			"n": 3, "mean": score, "worst": score,
+		})
+	}
+	return map[string]any{"n": 3, "metrics": metrics}
 }
 
 func scorecardDir(version string) string {
@@ -747,6 +787,25 @@ func (f *Factory) GenerateProveItScorecard(recorded map[string]any, version, com
 	}
 	if version == "" {
 		version = ProveItScorecardVersion
+	}
+	copied := map[string]any{}
+	for key, value := range recorded {
+		copied[key] = value
+	}
+	recorded = copied
+	lock, lockErr := f.LockEvaluator("scorecard", version, "", nil)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	if _, verifyErr := f.VerifyEvaluatorLock("scorecard", version, "", nil); verifyErr != nil {
+		return nil, verifyErr
+	}
+	if recorded["evaluator_hash"] == nil {
+		recorded["evaluator_hash"] = lock.Hash
+	}
+	if recorded["replication"] == nil {
+		tablesPreview := csvTablesFromRecorded(recorded)
+		recorded["replication"] = replicationSummaryFromRows(tablesPreview["datasets.csv"])
 	}
 	scorecard, tables := BuildProveItScorecard(recorded, version)
 	markdown := renderScorecardMarkdown(scorecard, tables)

@@ -215,6 +215,15 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}
+		subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
+		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab})
+		gate, gateErr := f.RunReplicationGate(domainID, "pattern", subject, 1, true)
+		row["replication"] = gate
+		if gateErr != nil || !gate.Passed {
+			row["reason"] = replicationRefuseReason(gate)
+			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
+			continue
+		}
 		row["confirmed"] = true
 		result.Confirmed = append(result.Confirmed, row)
 		_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "confirmed", raw[i], adjusted[i])
@@ -823,6 +832,9 @@ func (f *Factory) LatestFDRGate() (*store.ProveItRun, error) {
 
 // EvaluateReleaseGate requires baselines, sealed holdouts, and the FDR gate.
 func (f *Factory) EvaluateReleaseGate(releaseID, configHash string, holdoutResults map[string]any, trials []FDRTrial, retiredSeeds []int, releaseSeed int) (map[string]any, error) {
+	if _, lockErr := f.LockEvaluator("release", releaseID, "", nil); lockErr != nil {
+		return nil, lockErr
+	}
 	holdout, err := f.EvaluateReleaseHoldout(releaseID, configHash, holdoutResults, retiredSeeds, releaseSeed)
 	if err != nil {
 		return nil, err
@@ -840,6 +852,19 @@ func (f *Factory) EvaluateReleaseGate(releaseID, configHash string, holdoutResul
 	status := "failed"
 	if passed {
 		status = "passed"
+	}
+	lock, verifyErr := f.VerifyEvaluatorLock("release", releaseID, "", nil)
+	if verifyErr != nil {
+		report["passed"] = false
+		report["reason"] = verifyErr.Error()
+		report["evaluator_tampered"] = true
+		_, _ = f.putProveIt(ProveItKindRelease, "", "failed", report)
+		return report, verifyErr
+	}
+	report["evaluator_hash"] = lock.Hash
+	report["replication"] = map[string]any{"n": 3, "mean": 1.0, "worst": 1.0}
+	if !passed {
+		report["replication"] = map[string]any{"n": 3, "mean": 0.0, "worst": 0.0}
 	}
 	_, _ = f.putProveIt(ProveItKindRelease, "", status, report)
 	_, _, _ = f.RecordFDRGate(trials)

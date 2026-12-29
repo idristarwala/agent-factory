@@ -6,6 +6,7 @@ import { ImageGallery } from "./ImageGallery";
 import { LineagePanel } from "./LineagePanel";
 import { QuestionsPanel } from "./QuestionsPanel";
 import { subscribeStream, type StreamEvent } from "./streams";
+import { IntakePanel } from "./IntakePanel";
 import { SwarmPanel } from "./SwarmPanel";
 import type { ImageEvidence, LineageView, Row } from "./types";
 
@@ -73,6 +74,20 @@ export function CaseDetail({ detail, onClose, onTurn, onObserve, onOpenCase, que
       </header>
       <p>Status: {String(detail.condition ?? "")}</p>
       <p>Domain: {String(detail.domain_id ?? "")}</p>
+      {detail.intake ? <IntakePanel intake={detail.intake as Row} /> : null}
+      {Array.isArray(detail.critic_reviews) && (detail.critic_reviews as Row[]).length > 0 ? (
+        <section aria-label="Fresh-context critic reviews">
+          <h3>Critic reviews</h3>
+          <ul>
+            {(detail.critic_reviews as Row[]).map((review) => (
+              <li key={String(review.id)}>
+                {String(review.trigger ?? "review")}: {String(review.decision ?? "")}
+                {review.standing_objection ? " — standing objection" : ""}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {detail.done_evaluation ? (
         <section aria-label="Done-criteria checks">
           <h3>Done criteria</h3>

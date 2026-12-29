@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Evaluation
+
+- Promoted patterns, lessons, and findings only after N fresh replications judged by the worst run, and reported worst-of-N, mean, and N on benchmark and scorecard output. See #517.
+- Hash-locked scoring rules and check files at run start, failed tampered runs with `evaluator_tampered`, and refused agent writes to evaluator paths. Schema v19 stores `replication_gates` and `evaluator_locks`. See #518.
+
+### Engine
+
+- Added a domain-declared triage cascade that filters items with deterministic rules, SQL, or Starlark, then a cheap model, then a strong model. Each run stores a seeded audit sample of discarded items, per-stage counts and cost, and a comparison with sending every item to the strong model. Stage costs go through `BudgetGuard`, and a budget cap stops the run cleanly. See #519.
+- Added clarify-first intake. Attended hybrid and human-governed jobs restate the goal, ask up to five questions, and wait for confirmation before work starts. Autonomous jobs and unattended runs skip intake or use a Steward stand-in and never pause for a human. Unattended runs include benchmarks, learning curves, backtests, CLI batch commands, automated API runs, schedules, and quickstart. Disable with `intake.enabled: false` or job `intake: false`. See #520.
+- Schema v20 stores tenant-scoped `triage_runs` and `intake_records`.
+
+### Engine
+
+- Added a trust ladder for built-in, MCP, and HTTP tools (`allowed`, `not_yet`, `never`), secret scanning of tool inputs and outputs, and approval for destructive send, pay, and delete actions outside autonomous mode. Schema v21 stores `tool_trust_records` and `tool_tier_changes`. See #523.
+- Added a fresh-context adversarial critic before costly or irreversible actions. Objections are labeled fact-with-source or guess, the most damaging fact is verified, and results are stored in `critic_reviews`. See #521.
+
+### Engine
+
+- Added a wiki memory layer over immutable content-hashed raw sources. Wiki pages cite numbers, dates, and names; a validator flags uncited or mismatched claims; answers that rely on flagged claims are marked unverified. Schema v22 stores `wiki_sources`, `wiki_pages`, and `wiki_lint_results` with tenant isolation. See #522.
+
+### Reports
+
+- Render findings, scorecards, and run reports from reusable HTML templates and structured JSON. Reports are deterministic, self-contained, and escaped. CLI: `agent-factory report`. HTTP: `POST /api/reports/render` and per-record `/report` routes. Existing Markdown scorecards remain unchanged. See #524.
+
 ### Release
 
 - Hash only regular files when writing release `SHA256SUMS`, so the `proveit-scorecard` directory no longer fails the release job. Publish an existing tag by dispatching the release workflow from `main`. Do not move or delete the tag.

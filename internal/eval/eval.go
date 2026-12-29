@@ -474,7 +474,7 @@ func settlePlantedCase(f *engine.Factory, domainID, actorID, itemID string, list
 	}
 	mem.Put(itemID, source.Lookup{Name: "listings", Status: model.EvidencePresent, Value: listings, Sensitivity: model.SensitivityInternal})
 	off := false
-	c, err := f.AdmitCase(engine.AdmitOptions{DomainID: domainID, ItemID: itemID, AutoAdvance: &off})
+	c, err := f.AdmitCase(engine.AdmitOptions{DomainID: domainID, ItemID: itemID, AutoAdvance: &off, Unattended: true})
 	if err != nil {
 		return ""
 	}

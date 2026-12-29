@@ -24,6 +24,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/quickstart"
+	"github.com/idristarwala/agent-factory/internal/reports"
 	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/internal/webui"
 	"github.com/idristarwala/agent-factory/internal/worker"
@@ -116,6 +117,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runGenerality(args[1:], stdout, stderr)
 	case "learning-curve":
 		return runLearningCurve(args[1:], stdout, stderr)
+	case "triage":
+		return runTriage(args[1:], stdout, stderr)
+	case "intake-confirm":
+		return runIntakeConfirm(args[1:], stdout, stderr)
 	case "mcp":
 		return runMCP(args[1:], stdout, stderr)
 	case "db":
@@ -124,6 +129,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runProveIt(args[1:], stdout, stderr)
 	case "stats":
 		return runStats(args[1:], stdout, stderr)
+	case "replication":
+		return runReplication(args[1:], stdout, stderr)
+	case "evaluator-lock":
+		return runEvaluatorLock(args[1:], stdout, stderr)
+	case "report":
+		return runReport(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %s\nSee agent-factory --help\n", args[0])
 		return 2
@@ -171,6 +182,8 @@ commands:
   challenge-intake     validate an adversarial domain pack [--path DIR]
   generality           score cross-field generality for discovered domain packs [--root DIR]
   learning-curve       replay a chronological learning curve against a frozen copy [--dataset NAME] [--scenario NAME]
+  triage               run a domain triage cascade over items [--domain ID] [--items FILE]
+  intake-confirm       confirm clarify-first intake [--id ID] [--restatement TEXT]
   mcp oauth            start interactive OAuth 2.1 PKCE for a domain MCP server [--domain ID] [--server NAME]
   db backup            write an online database backup [--out FILE]
   db retain            archive expired events, work, sessions, and idempotency keys
@@ -180,6 +193,9 @@ commands:
   db rollback          roll back the latest schema migration [--to VERSION]
   proveit              run Prove It baselines, sealed holdouts, the FDR gate, or the scorecard
   stats                compute BinomialTail, rest-rate, or FDR-adjusted p-values
+  replication          list worst-of-N replication gates [--id ID]
+  evaluator-lock       list hash-locked evaluator manifests [--id ID]
+  report               render a finding, scorecard, or run HTML report from structured data
 `
 }
 
@@ -810,7 +826,7 @@ func runInvestigate(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer f.Close()
-	req := engine.InvestigationRequest{DomainID: *domainID, Question: *question, Records: records, Wait: *wait}
+	req := engine.InvestigationRequest{DomainID: *domainID, Question: *question, Records: records, Wait: *wait, Unattended: true}
 	if *measure != "" {
 		req.Measures = []string{*measure}
 	}
@@ -1476,6 +1492,102 @@ func runProveIt(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
+func runReport(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || isHelp(args[0]) {
+		fmt.Fprintln(stderr, "usage: agent-factory report finding|scorecard|run [--input FILE] [--id ID] [--version VERSION] [--out FILE]")
+		return 2
+	}
+	kind := args[0]
+	fs := flag.NewFlagSet("report "+kind, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	input := fs.String("input", "", "structured JSON report data")
+	id := fs.String("id", "", "stored finding, pattern, evaluation, or investigation id")
+	version := fs.String("version", "latest", "published scorecard version")
+	outPath := fs.String("out", "", "write HTML to this file instead of stdout")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	html, err := renderCLIReport(kind, *input, *id, *version, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if strings.TrimSpace(*outPath) != "" {
+		if err := os.WriteFile(*outPath, []byte(html), 0o644); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
+	}
+	_, _ = io.WriteString(stdout, html)
+	return 0
+}
+
+func renderCLIReport(kind, input, id, version string, stderr io.Writer) (string, error) {
+	if strings.TrimSpace(input) != "" {
+		raw, err := os.ReadFile(input)
+		if err != nil {
+			return "", err
+		}
+		return reports.RenderJSON(kind, raw)
+	}
+	switch kind {
+	case "scorecard", "scorecards":
+		card, err := engine.LoadProveItScorecard(version)
+		if err != nil {
+			return "", err
+		}
+		raw, err := json.Marshal(card)
+		if err != nil {
+			return "", err
+		}
+		return reports.RenderJSON(reports.KindScorecard, raw)
+	case "finding", "findings", "pattern", "patterns", "run", "runs", "eval", "evaluation", "investigation":
+		if strings.TrimSpace(id) == "" {
+			return "", fmt.Errorf("--input FILE or --id ID is required")
+		}
+		f, code := openFactory(stderr)
+		if f == nil {
+			return "", fmt.Errorf("open factory: exit %d", code)
+		}
+		defer f.Close()
+		switch kind {
+		case "finding", "findings", "pattern", "patterns":
+			view, err := f.GetPatternReview(id)
+			if err != nil {
+				return "", err
+			}
+			raw, err := json.Marshal(view)
+			if err != nil {
+				return "", err
+			}
+			return reports.RenderJSON(reports.KindFinding, raw)
+		case "investigation":
+			run, err := f.GetInvestigation(id)
+			if err != nil {
+				return "", err
+			}
+			raw, err := json.Marshal(run)
+			if err != nil {
+				return "", err
+			}
+			return reports.RenderJSON(reports.KindRun, raw)
+		default:
+			run, err := f.GetEvalRun(id)
+			if err != nil {
+				return "", err
+			}
+			raw, err := json.Marshal(run)
+			if err != nil {
+				return "", err
+			}
+			return reports.RenderJSON(reports.KindRun, raw)
+		}
+	default:
+		return "", fmt.Errorf("unknown report kind %s", kind)
+	}
+}
+
 func readJSONMaps(path string) ([]map[string]any, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, nil
@@ -1542,5 +1654,138 @@ func runLearningCurve(args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(report)
+	return 0
+}
+
+func runTriage(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("triage", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domainID := fs.String("domain", "", "domain id")
+	itemsPath := fs.String("items", "", "JSON array of items")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *domainID == "" || *itemsPath == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory triage --domain ID --items FILE")
+		return 2
+	}
+	raw, err := os.ReadFile(*itemsPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	var items []map[string]any
+	if err := json.Unmarshal(raw, &items); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	run, err := f.RunTriage(engine.TriageRequest{DomainID: *domainID, Items: items})
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(run)
+	return 0
+}
+
+func runIntakeConfirm(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("intake-confirm", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	id := fs.String("id", "", "intake id")
+	restatement := fs.String("restatement", "", "corrected restatement")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *id == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory intake-confirm --id ID [--restatement TEXT]")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	rec, err := f.ConfirmIntake(*id, engine.IntakeConfirmInput{ActorID: "owner-1", Restatement: *restatement})
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(rec)
+	return 0
+}
+
+func runReplication(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("replication", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	id := fs.String("id", "", "replication gate id")
+	kind := fs.String("subject-kind", "", "lesson, pattern, or finding")
+	subject := fs.String("subject-id", "", "candidate id")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if strings.TrimSpace(*id) != "" {
+		got, err := f.GetReplicationGate(*id)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		_ = enc.Encode(got)
+		return 0
+	}
+	rows, err := f.ListReplicationGates(*kind, *subject)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	_ = enc.Encode(rows)
+	return 0
+}
+
+func runEvaluatorLock(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("evaluator-lock", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	id := fs.String("id", "", "evaluator lock id")
+	kind := fs.String("run-kind", "", "eval, release, or scorecard")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if strings.TrimSpace(*id) != "" {
+		got, err := f.GetEvaluatorLock(*id)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		_ = enc.Encode(got)
+		return 0
+	}
+	rows, err := f.ListEvaluatorLocks(*kind)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	_ = enc.Encode(rows)
 	return 0
 }

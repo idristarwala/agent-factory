@@ -33,6 +33,10 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) findingByID(w http.ResponseWriter, r *http.Request) {
 	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/findings/"), "/")
+	if strings.HasSuffix(id, "/report") {
+		s.writeFindingHTML(w, r, strings.TrimSuffix(id, "/report"))
+		return
+	}
 	if id == "" {
 		writeMethod(w, "GET /api/findings/{id}")
 		return

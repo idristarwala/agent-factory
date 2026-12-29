@@ -103,6 +103,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/deliveries/", s.deliveryByID)
 	mux.HandleFunc("GET /api/evaluations", s.evaluations)
 	mux.HandleFunc("POST /api/evaluations", s.evaluations)
+	mux.HandleFunc("GET /api/evaluations/{id}/report", s.evaluationReport)
 	mux.HandleFunc("GET /api/trigger-runs", s.triggerRuns)
 	mux.HandleFunc("GET /api/explain/", s.explain)
 	mux.HandleFunc("POST /api/define", s.define)
@@ -139,9 +140,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/discovery-runs/", s.discoveryRunByID)
 	mux.HandleFunc("POST /api/patterns/validate", s.validatePattern)
 	mux.HandleFunc("GET /api/patterns", s.patternList)
+	mux.HandleFunc("GET /api/patterns/{id}/report", s.patternReport)
 	mux.HandleFunc("/api/patterns/", s.patternByID)
 	mux.HandleFunc("GET /api/findings", s.findings)
 	mux.HandleFunc("POST /api/findings", s.findings)
+	mux.HandleFunc("GET /api/findings/{id}/report", s.findingReport)
 	mux.HandleFunc("/api/findings/", s.findingByID)
 	mux.HandleFunc("GET /api/pattern-alerts", s.patternAlerts)
 	mux.HandleFunc("/api/pattern-alerts/", s.patternAlertByID)
@@ -206,6 +209,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/proveit/scorecard", s.proveitScorecard)
 	mux.HandleFunc("POST /api/proveit/scorecard", s.proveitScorecard)
 	mux.HandleFunc("GET /api/proveit/scorecard/{version}", s.proveitScorecardByVersion)
+	mux.HandleFunc("GET /api/proveit/scorecard/report", s.scorecardReport)
+	mux.HandleFunc("POST /api/reports/render", s.renderReport)
+	mux.HandleFunc("GET /api/reports/scorecard", s.scorecardReport)
+	mux.HandleFunc("GET /api/reports/scorecard/{version}", s.scorecardReportByVersion)
 	mux.HandleFunc("POST /api/stats/binomial", s.statsBinomial)
 	mux.HandleFunc("POST /api/stats/adjust", s.statsAdjust)
 	mux.HandleFunc("POST /api/stats/slice-search", s.statsSliceSearch)
@@ -224,6 +231,38 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/done-evaluations", s.doneEvaluations)
 	mux.HandleFunc("GET /api/done-evaluations/{id}", s.doneEvaluationByID)
 	mux.HandleFunc("POST /api/cases/{id}/done-criteria/evaluate", s.evaluateCaseDone)
+	mux.HandleFunc("GET /api/replications", s.replications)
+	mux.HandleFunc("GET /api/replications/{id}", s.replicationByID)
+	mux.HandleFunc("GET /api/evaluator-locks", s.evaluatorLocks)
+	mux.HandleFunc("GET /api/evaluator-locks/{id}", s.evaluatorLockByID)
+	mux.HandleFunc("GET /api/triage", s.triageRuns)
+	mux.HandleFunc("POST /api/triage", s.triageRuns)
+	mux.HandleFunc("GET /api/triage/{id}", s.triageRunByID)
+	mux.HandleFunc("GET /api/intake", s.intakeRecords)
+	mux.HandleFunc("GET /api/intake/{id}", s.intakeByID)
+	mux.HandleFunc("POST /api/intake/{id}/confirm", s.confirmIntake)
+	mux.HandleFunc("GET /api/cases/{id}/intake", s.caseIntake)
+	mux.HandleFunc("GET /api/tool-trust", s.toolTrust)
+	mux.HandleFunc("GET /api/tool-tier-changes", s.toolTierChanges)
+	mux.HandleFunc("POST /api/tool-trust/record", s.recordToolOutcome)
+	mux.HandleFunc("GET /api/domains/{id}/tool-tiers", s.domainToolTiers)
+	mux.HandleFunc("GET /api/critic-reviews", s.criticReviews)
+	mux.HandleFunc("GET /api/critic-reviews/{id}", s.criticReviewByID)
+	mux.HandleFunc("POST /api/critic-reviews/{id}/approve", s.approveCriticReview)
+	mux.HandleFunc("POST /api/critic/review", s.reviewProposedAction)
+	mux.HandleFunc("GET /api/wiki/sources", s.wikiSources)
+	mux.HandleFunc("POST /api/wiki/sources", s.wikiSources)
+	mux.HandleFunc("GET /api/wiki/sources/{id}", s.wikiSourceByID)
+	mux.HandleFunc("PUT /api/wiki/sources/{id}", s.wikiSourceByID)
+	mux.HandleFunc("POST /api/wiki/sources/{id}", s.wikiSourceByID)
+	mux.HandleFunc("GET /api/wiki/pages", s.wikiPages)
+	mux.HandleFunc("POST /api/wiki/pages", s.wikiPages)
+	mux.HandleFunc("GET /api/wiki/pages/{id}", s.wikiPageByID)
+	mux.HandleFunc("POST /api/wiki/pages/{id}/lint", s.wikiPageLint)
+	mux.HandleFunc("GET /api/wiki/pages/{id}/evidence", s.wikiPageEvidence)
+	mux.HandleFunc("POST /api/wiki/pages/{id}/review", s.wikiPageReview)
+	mux.HandleFunc("GET /api/wiki/lint", s.wikiLint)
+	mux.HandleFunc("POST /api/wiki/answer", s.wikiAnswer)
 	mux.HandleFunc("GET /api/generality", s.generality)
 	mux.HandleFunc("POST /api/generality", s.generality)
 	mux.HandleFunc("GET /api/generality/{id}", s.generalityByID)
@@ -718,6 +757,8 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 		Metadata     map[string]any          `json:"metadata"`
 		Images       []model.ImageEvidence   `json:"images"`
 		DoneCriteria *model.DoneCriteria     `json:"done_criteria"`
+		Intake       *bool                   `json:"intake"`
+		Question     string                  `json:"question"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -727,7 +768,7 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 		DomainID: in.DomainID, ItemID: in.ItemID, Related: in.Related, Kind: in.Kind,
 		Evidence: in.Evidence, Observations: in.Observations, AutoAdvance: in.AutoAdvance,
 		Input: in.Input, Metadata: engine.StampTrace(r.Context(), in.Metadata), Images: in.Images,
-		DoneCriteria: in.DoneCriteria,
+		DoneCriteria: in.DoneCriteria, Intake: in.Intake, Question: in.Question,
 	})
 	writeResult(w, c, err)
 }
@@ -810,6 +851,16 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.domainWave120(w, r, path) {
+		return
+	}
+	if strings.HasSuffix(path, "/tool-tiers") {
+		if r.Method != http.MethodGet {
+			writeMethod(w, "GET /api/domains/{id}/tool-tiers")
+			return
+		}
+		id := strings.Trim(strings.TrimSuffix(path, "/tool-tiers"), "/")
+		rows, err := s.fac(r).ListToolTrust(id)
+		writeResult(w, rows, err)
 		return
 	}
 	if strings.HasSuffix(path, "/pipelines") {

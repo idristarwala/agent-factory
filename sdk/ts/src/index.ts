@@ -24,7 +24,7 @@ export class AgentFactoryClient {
     if (!resp.ok) {
       throw new Error(`agent-factory ${method} ${path}: HTTP ${resp.status}: ${text}`);
     }
-    if (accept.includes("text/event-stream") || accept.includes("text/plain")) {
+    if (accept.includes("text/event-stream") || accept.includes("text/plain") || accept.includes("text/html")) {
       return text as T;
     }
     return (text ? JSON.parse(text) : {}) as T;
@@ -541,5 +541,121 @@ export class AgentFactoryClient {
 
   evaluateCaseDone(caseId: string): Promise<Json> {
     return this.request("POST", `/api/v1/cases/${encodeURIComponent(caseId)}/done-criteria/evaluate`, {});
+  }
+
+  listReplications(subjectKind = "", subjectId = ""): Promise<unknown> {
+    const query = new URLSearchParams();
+    if (subjectKind) query.set("subject_kind", subjectKind);
+    if (subjectId) query.set("subject_id", subjectId);
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    return this.request("GET", `/api/v1/replications${suffix}`);
+  }
+
+  getReplication(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/replications/${encodeURIComponent(id)}`);
+  }
+
+  listEvaluatorLocks(runKind = ""): Promise<unknown> {
+    const suffix = runKind ? `?run_kind=${encodeURIComponent(runKind)}` : "";
+    return this.request("GET", `/api/v1/evaluator-locks${suffix}`);
+  }
+
+  getEvaluatorLock(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/evaluator-locks/${encodeURIComponent(id)}`);
+  }
+
+  runTriage(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/triage", body);
+  }
+
+  getTriageRun(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/triage/${encodeURIComponent(id)}`);
+  }
+
+  listIntakes(): Promise<unknown> {
+    return this.request("GET", "/api/v1/intake");
+  }
+
+  getIntake(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/intake/${encodeURIComponent(id)}`);
+  }
+
+  confirmIntake(id: string, body: Json): Promise<Json> {
+    return this.request("POST", `/api/v1/intake/${encodeURIComponent(id)}/confirm`, body);
+  }
+
+  listToolTrust(domainId = ""): Promise<unknown> {
+    const suffix = domainId ? `?domain_id=${encodeURIComponent(domainId)}` : "";
+    return this.request("GET", `/api/v1/tool-trust${suffix}`);
+  }
+
+  listCriticReviews(caseId = ""): Promise<unknown> {
+    const suffix = caseId ? `?case_id=${encodeURIComponent(caseId)}` : "";
+    return this.request("GET", `/api/v1/critic-reviews${suffix}`);
+  }
+
+  getCriticReview(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/critic-reviews/${encodeURIComponent(id)}`);
+  }
+
+  approveCriticReview(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/critic-reviews/${encodeURIComponent(id)}/approve`, {});
+  }
+
+  listWikiSources(domainId = ""): Promise<unknown> {
+    const suffix = domainId ? `?domain_id=${encodeURIComponent(domainId)}` : "";
+    return this.request("GET", `/api/v1/wiki/sources${suffix}`);
+  }
+
+  ingestWikiSource(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/wiki/sources", body);
+  }
+
+  getWikiSource(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/wiki/sources/${encodeURIComponent(id)}`);
+  }
+
+  listWikiPages(domainId = ""): Promise<unknown> {
+    const suffix = domainId ? `?domain_id=${encodeURIComponent(domainId)}` : "";
+    return this.request("GET", `/api/v1/wiki/pages${suffix}`);
+  }
+
+  putWikiPage(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/wiki/pages", body);
+  }
+
+  getWikiPage(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/wiki/pages/${encodeURIComponent(id)}`);
+  }
+
+  lintWikiPage(id: string): Promise<Json> {
+    return this.request("POST", `/api/v1/wiki/pages/${encodeURIComponent(id)}/lint`, {});
+  }
+
+  wikiAnswer(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/wiki/answer", body);
+  }
+
+  renderReport(kind: string, data: Json): Promise<string> {
+    return this.request("POST", "/api/v1/reports/render", { kind, data }, "text/html");
+  }
+
+  getFindingReport(id: string): Promise<string> {
+    return this.request("GET", `/api/v1/findings/${encodeURIComponent(id)}/report`, undefined, "text/html");
+  }
+
+  getPatternReport(id: string): Promise<string> {
+    return this.request("GET", `/api/v1/patterns/${encodeURIComponent(id)}/report`, undefined, "text/html");
+  }
+
+  getScorecardReport(version?: string): Promise<string> {
+    if (version) {
+      return this.request("GET", `/api/v1/reports/scorecard/${encodeURIComponent(version)}`, undefined, "text/html");
+    }
+    return this.request("GET", "/api/v1/proveit/scorecard/report", undefined, "text/html");
+  }
+
+  getEvaluationReport(id: string): Promise<string> {
+    return this.request("GET", `/api/v1/evaluations/${encodeURIComponent(id)}/report`, undefined, "text/html");
   }
 }

@@ -376,12 +376,25 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			"holdout": holdOK, "harm_pass": harm.Pass,
 		}
 		if verdict == "confirmed" {
+			subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
+			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab})
+			gate, gateErr := f.RunReplicationGate(run.DomainID, "pattern", subject, 1, true)
+			item["replication"] = gate
+			if gateErr != nil || !gate.Passed {
+				verdict = "failed"
+				reason = replicationRefuseReason(gate)
+				item["validation_status"] = verdict
+				item["confirmed"] = false
+				item["reason"] = reason
+				continue
+			}
 			pattern := PatternValidation{
 				ID: ids.New("pat"), DomainID: run.DomainID, Statement: cand.Mechanism + " " + fmt.Sprint(cand.Slice),
 				Slice: fmt.Sprint(cand.Slice), Verdict: "supports", Reason: reason,
 				Holdout: map[string]any{"supported": holdOK, "investigation_id": run.ID},
 				RawP:    cand.PValue, AdjustedP: adjusted[i], Correction: f.discoveryPolicy(d).Correction,
 				HypothesisCount: family, DiscoveryRunID: run.ID, CreatedAt: f.Clock.NowISO(),
+				Replication: &gate,
 			}
 			_ = f.save("pattern", pattern.ID, pattern)
 			item["id"] = pattern.ID

@@ -26,8 +26,10 @@ import { QuorumPanel } from "./QuorumPanel";
 import { StandingPermissionsPanel } from "./StandingPermissionsPanel";
 import { CheckDraftsPanel } from "./CheckDraftsPanel";
 import { MemoryHygienePanel } from "./MemoryHygienePanel";
+import { WikiPanel } from "./WikiPanel";
 import { OIDCPanel } from "./OIDCPanel";
 import { PatternReview } from "./PatternReview";
+import { TriagePanel } from "./TriagePanel";
 import { TeamPanel } from "./TeamPanel";
 import { actionStateLabel, caseConditionLabel } from "./format";
 import type {
@@ -73,11 +75,13 @@ const tabs = [
   { id: "domains", label: "Domains" },
   { id: "drift", label: "Drift" },
   { id: "patterns", label: "Patterns" },
+  { id: "triage", label: "Triage" },
   { id: "identity", label: "Identity" },
   { id: "quorum", label: "Quorum" },
   { id: "standing", label: "Standing" },
   { id: "drafts", label: "Check drafts" },
   { id: "memory", label: "Memory" },
+  { id: "wiki", label: "Wiki" },
   { id: "sso", label: "SSO" },
 ] as const;
 
@@ -1276,6 +1280,8 @@ export function App() {
 
       {tab === "domains" && <DomainsPanel domains={domains} />}
 
+      {tab === "triage" && <TriagePanel />}
+
       {tab === "patterns" && (
         <PatternReview
           patterns={patterns}
@@ -1356,6 +1362,7 @@ export function App() {
       {tab === "standing" && <StandingPermissionsPanel domains={domains} />}
       {tab === "drafts" && <CheckDraftsPanel />}
       {tab === "memory" && <MemoryHygienePanel domains={domains} />}
+      {tab === "wiki" && <WikiPanel domains={domains} />}
       {tab === "sso" && <OIDCPanel />}
 
       {tab === "triggers" && (

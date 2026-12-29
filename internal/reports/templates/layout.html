@@ -1,0 +1,158 @@
+{{define "styles"}}
+:root { color-scheme: light; --ink:#1b1f24; --muted:#5b6570; --line:#d7dee6; --bg:#f6f8fb; --card:#fff; --pass:#0f7b3a; --fail:#b42318; --warn:#9a6700; --info:#175cd3; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+header, main, footer { max-width: 960px; margin: 0 auto; padding: 1.25rem; }
+header { padding-bottom: 0; }
+.kicker { margin: 0; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: .75rem; }
+h1 { margin: .25rem 0 .75rem; font-size: 1.6rem; }
+h2 { margin: 1.5rem 0 .5rem; font-size: 1.15rem; }
+.badges { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1rem; }
+.badge { display: inline-block; padding: .15rem .5rem; border-radius: 999px; background: #e8eef6; color: var(--ink); font-size: .8rem; }
+.badge.pass { background: #e3f6ea; color: var(--pass); }
+.badge.fail { background: #fde8e6; color: var(--fail); }
+.badge.warn { background: #fff4d6; color: var(--warn); }
+.badge.info { background: #e7f0ff; color: var(--info); }
+section.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: .85rem; }
+ul.evidence, ul.notes { margin: .25rem 0 0; padding-left: 1.2rem; }
+.muted { color: var(--muted); }
+footer { color: var(--muted); font-size: .85rem; }
+{{end}}
+
+{{define "badges"}}
+{{if .Badges}}
+<p class="badges">
+{{range .Badges}}<span class="badge {{.Tone}}">{{.Label}}</span>{{end}}
+</p>
+{{end}}
+{{end}}
+
+{{define "kv-table"}}
+{{if .}}
+<table>
+<tbody>
+{{range .}}<tr><th>{{.Label}}</th><td>{{.Value}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+{{end}}
+
+{{define "data-table"}}
+{{if .Rows}}
+<table>
+<thead><tr>{{range .Headers}}<th>{{.}}</th>{{end}}</tr></thead>
+<tbody>
+{{range .Rows}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="muted">No rows recorded.</p>
+{{end}}
+{{end}}
+
+{{define "evidence-list"}}
+{{if .}}
+<ul class="evidence">
+{{range .}}
+<li>
+{{if .Kind}}<strong>{{.Kind}}</strong> {{end}}
+{{if .Ref}}{{.Ref}}{{end}}
+{{if .CaseID}} · case {{.CaseID}}{{end}}
+{{if .Note}} — {{.Note}}{{end}}
+</li>
+{{end}}
+</ul>
+{{else}}
+<p class="muted">None recorded.</p>
+{{end}}
+{{end}}
+
+{{define "epic"}}
+{{if .DoneChecks}}
+<section class="card">
+<h2>Done-criteria check results</h2>
+<table>
+<thead><tr><th>Check</th><th>Kind</th><th>Expected</th><th>Observed</th><th>Result</th></tr></thead>
+<tbody>
+{{range .DoneChecks}}
+<tr>
+<td>{{.ID}}</td>
+<td>{{.Kind}}</td>
+<td>{{.Expected}}</td>
+<td>{{.Observed}}{{if .Error}} ({{.Error}}){{end}}</td>
+<td>{{if .Passed}}passed{{else}}failed{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
+{{if or .WorstOfN .Mean}}
+<section class="card">
+<h2>Worst-of-N and mean</h2>
+<table>
+<tbody>
+{{if .WorstOfNCount}}<tr><th>N</th><td>{{.WorstOfNCount}}</td></tr>{{end}}
+{{if .WorstOfN}}<tr><th>Worst-of-N</th><td>{{num .WorstOfN}}</td></tr>{{end}}
+{{if .Mean}}<tr><th>Mean</th><td>{{num .Mean}}</td></tr>{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
+{{if .EvaluatorHash}}
+<section class="card">
+<h2>Evaluator hash</h2>
+<p><code>{{.EvaluatorHash}}</code></p>
+</section>
+{{end}}
+{{if .TriageStageCosts}}
+<section class="card">
+<h2>Triage stage costs</h2>
+<table>
+<thead><tr><th>Stage</th><th>Cost USD</th><th>Tokens</th></tr></thead>
+<tbody>
+{{range .TriageStageCosts}}<tr><td>{{.Stage}}</td><td>{{num .CostUSD}}</td><td>{{.Tokens}}</td></tr>{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
+{{if .CriticOutcomes}}
+<section class="card">
+<h2>Critic outcomes</h2>
+<table>
+<thead><tr><th>Verdict</th><th>Status</th><th>Reason</th></tr></thead>
+<tbody>
+{{range .CriticOutcomes}}<tr><td>{{.Verdict}}</td><td>{{.Status}}</td><td>{{.Reason}}</td></tr>{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
+{{end}}
+
+{{define "page-start"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<style>{{template "styles"}}</style>
+</head>
+<body>
+<header>
+<p class="kicker">Agent Factory {{.Kind}} report</p>
+<h1>{{.Title}}</h1>
+{{template "badges" .}}
+</header>
+<main>
+{{end}}
+
+{{define "page-end"}}
+</main>
+<footer>Self-contained HTML generated from structured report data. Existing Markdown scorecards remain available.</footer>
+</body>
+</html>
+{{end}}

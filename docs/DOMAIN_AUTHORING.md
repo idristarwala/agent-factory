@@ -61,9 +61,20 @@ Invalid records fail JSON Schema validation with a field-level error through `do
 
 ## Governance, deferrals, and pattern monitoring
 
+`replication.n` sets how many fresh runs a pattern, lesson, or finding must reproduce before promotion (default 3). Promotion uses the worst run. `replication.threshold` defaults to 1. `replication.cost_usd` is charged against the domain spending limit.
+
+Scoring rules, graders, done-criteria check files, thresholds, and holdout manifests are hash-locked when a run starts. Agent tools cannot write those paths.
+
 `done_criteria.checks` declares the success contract for cases and investigations in that domain. Each check has an `id` and a `kind` of `metric_threshold` (`metric`, `operator`, `value`), `passing_test` (`test` or `command` naming a registered grader), or `artifact` (`path`, optional `schema` of `json`, `csv`, or `markdown_front_matter`). Unknown kinds, missing fields, and empty contracts are refused. Tasks without a contract keep prior behavior and are marked `unchecked`.
 
+`triage_cascade` declares deterministic, cheap-model, and strong-model stages, plus `audit_rate`, `audit_seed`, and `budget_usd`. Deterministic stages may use `rules`, `sql`, or `starlark`. Attended hybrid and human-governed jobs start clarify-first intake by default. `intake.enabled: false` turns it off. `intake.steward_standin` lets autonomous jobs answer from the pack instead of skipping. `intake.questions` may list at most five prompts. Unattended runs never wait for intake confirmation.
+Wiki memory reuses `memory.governance_mode` and domain `governance_mode`. Agents ingest immutable raw sources and maintain cited wiki pages under `/memories/wiki/`. Raw sources stay read-only under `/memories/sources/`. Human-governed wiki writes stay `pending_review` until a reviewer accepts them.
+
 `governance_mode` is `autonomous`, `hybrid` (default), or `human_governed`. Autonomous domains do not offer `await_approval` to workers. Hybrid domains pause for a person until `deferred_policy.timeout_seconds`, then apply `deferred_policy.fallback` (`deny`, `escalate`, or `auto_arbitrate`). `pattern_monitor` can set `min_samples`, `expire_windows`, `pause_on_expire`, `lesson_ttl_seconds`, and `webhook`.
+
+`trust_ladder` declares tool tiers and promotion rules. Each tool is `allowed`, `not_yet`, or `never`. `never` tools are refused before dispatch in every governance mode. A `not_yet` tool is promoted to `allowed` after `promote_after_successes` clean calls and demoted on violations or secret findings. `secret_policy` is `block` or `flag`. Destructive `send`, `pay`, and `delete` actions need a person in hybrid and human-governed modes. Autonomous mode follows `destructive_policy` (`allow`, `deny`, `arbitrate`, or `approve`) and never waits for a human.
+
+`critic.enabled` turns on the fresh-context adversarial critic. `critic.cost_threshold_usd` marks a costly action. Irreversible verbs default to send, pay, delete, publish, and overwrite. The critic sees the plan, the proposed action, and evidence references, and returns objections labeled `fact` with a source or `guess`.
 
 ## Annotated `domain.yaml`
 
@@ -489,6 +500,10 @@ decision_memory:
     enabled: false
     dim: 64
   config_version_decay: 0.92
+replication:
+  n: 3
+  threshold: 1
+  cost_usd: 0.01
 done_criteria:
   checks:
     - id: holdout
@@ -500,6 +515,19 @@ done_criteria:
       kind: artifact
       path: report.json
       schema: json
+trust_ladder:
+  enabled: true
+  default_tier: allowed
+  promote_after_successes: 3
+  secret_policy: block
+  destructive_policy: allow
+  tools:
+    lookup: allowed
+    draft: not_yet
+    wipe: never
+critic:
+  enabled: true
+  cost_threshold_usd: 25
 memory:
   enabled: false
   governance_mode: hybrid   # autonomous | hybrid | human_governed

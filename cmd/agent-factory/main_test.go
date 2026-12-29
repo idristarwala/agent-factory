@@ -46,6 +46,22 @@ func TestProveItReleaseGateIsDispatched(t *testing.T) {
 	}
 }
 
+func TestReportCLIRendersFindingHTML(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "finding.json")
+	if err := os.WriteFile(input, []byte(`{"id":"fnd-cli","statement":"CLI finding","status":"submitted"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"report", "finding", "--input", input}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("report exit %d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "CLI finding") || !strings.Contains(stdout.String(), "<!DOCTYPE html>") {
+		t.Fatalf("stdout=%s", stdout.String())
+	}
+}
+
 func TestUnknownCommandPointsToHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"nope"}, &stdout, &stderr)
