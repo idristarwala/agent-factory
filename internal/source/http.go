@@ -121,5 +121,5 @@ func (d *Declarative) client(timeout time.Duration) *http.Client {
 }
 
 func cacheKey(spec Spec, req Request) string {
-	return strings.Join([]string{spec.Name, req.CaseID, RenderURL(spec.URL, req), spec.Query, fmt.Sprint(req.Input)}, "|")
+	return strings.Join([]string{spec.Name, req.CaseID, RenderURL(spec.URL, req), spec.Query, spec.Cursor, fmt.Sprint(spec.PageSize), fmt.Sprint(spec.MaxRows), fmt.Sprint(req.Input)}, "|")
 }

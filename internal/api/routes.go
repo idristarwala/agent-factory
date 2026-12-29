@@ -198,5 +198,10 @@ func HTTPRoutes() []HTTPRoute {
 		{"POST", "/api/deferred/{id}"},
 		{"POST", "/api/deferred/{id}/resolve"},
 		{"POST", "/api/deferred/{id}/webhook"},
+		{"GET", "/api/investigations"},
+		{"POST", "/api/investigations"},
+		{"GET", "/api/investigations/{id}"},
+		{"POST", "/api/investigations/{id}/cancel"},
+		{"GET", "/api/investigations/{id}/results"},
 	}
 }

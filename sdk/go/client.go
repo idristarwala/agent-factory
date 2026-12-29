@@ -402,6 +402,45 @@ func (c *Client) ResolveDeferred(id string, approved bool) (map[string]any, erro
 	return out, err
 }
 
+// StartInvestigation is POST /api/v1/investigations.
+func (c *Client) StartInvestigation(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/investigations", body, &out)
+	return out, err
+}
+
+// ListInvestigations is GET /api/v1/investigations.
+func (c *Client) ListInvestigations(domainID string) (any, error) {
+	var out any
+	path := "/api/v1/investigations"
+	if domainID != "" {
+		path += "?domain_id=" + url.QueryEscape(domainID)
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
+// GetInvestigation is GET /api/v1/investigations/{id}.
+func (c *Client) GetInvestigation(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/investigations/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// InvestigationResults is GET /api/v1/investigations/{id}/results.
+func (c *Client) InvestigationResults(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/investigations/"+url.PathEscape(id)+"/results", &out)
+	return out, err
+}
+
+// CancelInvestigation is POST /api/v1/investigations/{id}/cancel.
+func (c *Client) CancelInvestigation(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/investigations/"+url.PathEscape(id)+"/cancel", map[string]any{}, &out)
+	return out, err
+}
+
 // RecordOutcome is POST /api/v1/outcomes.
 func (c *Client) RecordOutcome(body map[string]any) (map[string]any, error) {
 	var out map[string]any

@@ -39,10 +39,18 @@ func factDocs(facts []model.Evidence) []any {
 		if fact.Sensitivity == model.SensitivitySecret {
 			continue
 		}
-		out = append(out, map[string]any{
+		item := map[string]any{
 			"id": fact.ID, "name": fact.Name, "status": fact.Status, "value": fact.Value,
 			"source": fact.Source, "observed_at": fact.ObservedAt,
-		})
+		}
+		if fact.Truncated || fact.Warning != "" {
+			item["truncated"] = fact.Truncated
+			item["complete"] = fact.Complete
+			item["row_count"] = fact.RowCount
+			item["warning"] = fact.Warning
+			item["next_cursor"] = fact.NextCursor
+		}
+		out = append(out, item)
 	}
 	return out
 }

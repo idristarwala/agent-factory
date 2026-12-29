@@ -415,6 +415,9 @@ func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registered
 	if d.CodeMode.Enabled {
 		tools = append(tools, f.codeModeTool(d))
 	}
+	if len(tools) > 0 || d.CodeMode.Enabled || d.CodeMode.Analytics {
+		tools = append(tools, f.compareRecordsTool())
+	}
 	return tools, nil
 }
 
@@ -752,6 +755,16 @@ func (f *Factory) executeToolCall(c model.Case, d model.Domain, tools []register
 	trace.Arguments = args
 	if call.Function.Name == toolCodeMode {
 		result, err := f.runCodeMode(c, d, tools, strings.TrimSpace(fmt.Sprint(args["script"])), turn, lessons, rt)
+		trace.DurationMS = time.Since(started).Milliseconds()
+		if err != nil {
+			trace.IsError = true
+			trace.Result = err.Error()
+			return trace
+		}
+		trace.Result = result
+		return trace
+	}
+	if result, handled, err := f.handleCompareRecordsTool(call.Function.Name, args); handled {
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
 			trace.IsError = true

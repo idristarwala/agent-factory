@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	DefaultMaxSteps     = 10000
+	DefaultMaxSteps     = 250000
 	DefaultMaxScript    = 8192
 	DefaultMaxCallCount = 32
 	DefaultMemoryMB     = 32
@@ -29,13 +29,16 @@ type Result struct {
 }
 
 type evalState struct {
-	allow     map[string]bool
-	host      Host
-	calls     []map[string]any
-	maxCalls  int
-	maxAlloc  int
-	allocated int
-	mu        sync.Mutex
+	allow           map[string]bool
+	host            Host
+	calls           []map[string]any
+	maxCalls        int
+	maxAlloc        int
+	allocated       int
+	maxRows         int
+	stepsCharged    int
+	maxChargedSteps int
+	mu              sync.Mutex
 }
 
 // Eval runs a CodeMode script against a host. The interpreter exposes no
@@ -176,10 +179,12 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 		allow[name] = true
 	}
 	state := &evalState{
-		allow:    allow,
-		host:     host,
-		maxCalls: DefaultMaxCallCount,
-		maxAlloc: limits.MemoryMB * 1024 * 1024,
+		allow:           allow,
+		host:            host,
+		maxCalls:        DefaultMaxCallCount,
+		maxAlloc:        limits.MemoryMB * 1024 * 1024,
+		maxRows:         limits.MaxRows,
+		maxChargedSteps: limits.MaxSteps,
 	}
 	src := prepareStarlark(script)
 	thread := &starlark.Thread{
@@ -202,7 +207,9 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 		}
 	}()
 
-	predeclared := starlark.StringDict{}
+	predeclared := starlark.StringDict{
+		"stats": statsModule(state),
+	}
 	if vars == nil {
 		predeclared["call"] = starlark.NewBuiltin("call", state.builtinCall)
 	}

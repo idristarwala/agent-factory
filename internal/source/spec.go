@@ -36,6 +36,13 @@ type Spec struct {
 	Arguments      map[string]any
 	Skip           bool
 	Schema         map[string]any
+	PageSize       int
+	MaxRows        int
+	MaxBytes       int
+	CursorKeys     []string
+	OrderBy        []string
+	Cursor         string
+	Aggregate      bool
 }
 
 func ParseSpec(raw map[string]any) (Spec, error) {
@@ -61,6 +68,15 @@ func ParseSpec(raw map[string]any) (Spec, error) {
 		TTLSeconds:     asFloat(raw["ttl_seconds"], raw["ttl"]),
 		TimeoutSeconds: asFloat(raw["timeout_seconds"], raw["timeout"]),
 		Schema:         anyMap(raw["schema"]),
+		PageSize:       asInt(raw["page_size"], raw["pageSize"]),
+		MaxRows:        asInt(raw["max_rows"], raw["maxRows"]),
+		MaxBytes:       asInt(raw["max_bytes"], raw["maxBytes"]),
+		CursorKeys:     stringList(firstNonNil(raw["cursor_keys"], raw["cursorKeys"])),
+		OrderBy:        stringList(firstNonNil(raw["order_by"], raw["orderBy"])),
+		Cursor:         strings.TrimSpace(fmt.Sprint(zero(raw["cursor"]))),
+	}
+	if agg, ok := raw["aggregate"].(bool); ok {
+		spec.Aggregate = agg
 	}
 	if skip, ok := raw["skip"].(bool); ok {
 		spec.Skip = skip
@@ -210,6 +226,31 @@ func stringList(v any) []string {
 	default:
 		return nil
 	}
+}
+
+func firstNonNil(values ...any) any {
+	for _, v := range values {
+		if v != nil {
+			return v
+		}
+	}
+	return nil
+}
+
+func asInt(values ...any) int {
+	for _, v := range values {
+		switch t := v.(type) {
+		case int:
+			return t
+		case int64:
+			return int(t)
+		case float64:
+			return int(t)
+		case float32:
+			return int(t)
+		}
+	}
+	return 0
 }
 
 func asFloat(values ...any) float64 {
