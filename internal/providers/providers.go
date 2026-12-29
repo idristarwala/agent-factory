@@ -1359,6 +1359,40 @@ func sanitizeGeminiSchema(v any) any {
 			}
 			out[k] = sanitizeGeminiSchema(item)
 		}
+		if rawAny, ok := out["anyOf"].([]any); ok {
+			var kept []any
+			nullable := false
+			for _, item := range rawAny {
+				m, _ := item.(map[string]any)
+				if m != nil && fmt.Sprint(m["type"]) == "null" {
+					nullable = true
+					continue
+				}
+				kept = append(kept, item)
+			}
+			if nullable {
+				out["nullable"] = true
+				if len(kept) == 1 {
+					if only, ok := kept[0].(map[string]any); ok {
+						for key, value := range only {
+							if _, exists := out[key]; !exists {
+								out[key] = value
+							}
+						}
+						delete(out, "anyOf")
+					} else {
+						out["anyOf"] = kept
+					}
+				} else if len(kept) == 0 {
+					delete(out, "anyOf")
+					if _, hasType := out["type"]; !hasType {
+						out["type"] = "string"
+					}
+				} else {
+					out["anyOf"] = kept
+				}
+			}
+		}
 		if _, ok := out["type"]; !ok {
 			if _, hasProps := out["properties"]; hasProps {
 				out["type"] = "object"

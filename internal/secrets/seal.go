@@ -148,6 +148,15 @@ func EnsureProcessDEK() error {
 	return nil
 }
 
+func processDEKCopy() []byte {
+	dekMu.Lock()
+	defer dekMu.Unlock()
+	if len(processDEK) != 32 {
+		return nil
+	}
+	return append([]byte(nil), processDEK...)
+}
+
 // ResetDEKCacheForTest clears in-memory DEK state.
 func ResetDEKCacheForTest() {
 	dekMu.Lock()
@@ -168,6 +177,34 @@ func noteKMSCall() {
 	dekMu.Lock()
 	kmsCalls++
 	dekMu.Unlock()
+}
+
+// ProcessDEKForTest returns a copy of the cached process DEK.
+func ProcessDEKForTest() []byte { return processDEKCopy() }
+
+// EnvelopeDEKForTest unwraps the DEK stored in an enc:v2 envelope.
+func EnvelopeDEKForTest(stored string) []byte {
+	if !strings.HasPrefix(stored, prefixV2) {
+		return nil
+	}
+	rest := strings.TrimPrefix(stored, prefixV2)
+	kekID, rest, ok := strings.Cut(rest, ":")
+	if !ok {
+		return nil
+	}
+	wrappedB64, _, ok := strings.Cut(rest, ":")
+	if !ok {
+		return nil
+	}
+	wrapped, err := base64.StdEncoding.DecodeString(wrappedB64)
+	if err != nil {
+		return nil
+	}
+	dek, err := unwrapDEK(kekID, wrapped)
+	if err != nil {
+		return nil
+	}
+	return dek
 }
 
 // IsSealed reports whether stored is an encrypted envelope.
@@ -194,9 +231,12 @@ func SealAAD(plain, aad string) (string, error) {
 	if err := EnsureProcessDEK(); err != nil {
 		return "", err
 	}
-	dek := make([]byte, 32)
-	if _, err := io.ReadFull(rand.Reader, dek); err != nil {
-		return "", err
+	dek := processDEKCopy()
+	if len(dek) != 32 {
+		dek = make([]byte, 32)
+		if _, err := io.ReadFull(rand.Reader, dek); err != nil {
+			return "", err
+		}
 	}
 	payload, err := gcmSeal(dek, []byte(plain), []byte(aad))
 	if err != nil {
@@ -243,9 +283,15 @@ func RotateAAD(stored, aad string) (string, error) {
 		return stored, nil
 	}
 	if IsSealed(stored) {
-		dek := make([]byte, 32)
-		if _, err := io.ReadFull(rand.Reader, dek); err != nil {
+		if err := EnsureProcessDEK(); err != nil {
 			return "", err
+		}
+		dek := processDEKCopy()
+		if len(dek) != 32 {
+			dek = make([]byte, 32)
+			if _, err := io.ReadFull(rand.Reader, dek); err != nil {
+				return "", err
+			}
 		}
 		payload, err := gcmSeal(dek, []byte(plain), []byte(aad))
 		if err != nil {

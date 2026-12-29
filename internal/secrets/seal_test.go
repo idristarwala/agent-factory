@@ -1,6 +1,7 @@
 package secrets_test
 
 import (
+	"bytes"
 	"net/http"
 	"strings"
 	"testing"
@@ -50,6 +51,30 @@ func TestEnvelopeRotateRewrapsSecret(t *testing.T) {
 	opened, err := secrets.Open(rotated)
 	if err != nil || opened != "rotate-me" {
 		t.Fatalf("open rotated=%s %v", opened, err)
+	}
+}
+
+func TestSealReusesProcessDEK(t *testing.T) {
+	t.Setenv(secrets.MasterKeyEnv, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	secrets.ResetDEKCacheForTest()
+	if err := secrets.EnsureProcessDEK(); err != nil {
+		t.Fatal(err)
+	}
+	first, err := secrets.SealAAD("one", "aad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := secrets.SealAAD("two", "aad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dek := secrets.ProcessDEKForTest()
+	if len(dek) != 32 || !bytes.Equal(secrets.EnvelopeDEKForTest(first), dek) || !bytes.Equal(secrets.EnvelopeDEKForTest(second), dek) {
+		t.Fatal("SealAAD did not reuse the process DEK")
+	}
+	opened, err := secrets.OpenAAD(first, "aad")
+	if err != nil || opened != "one" {
+		t.Fatalf("open=%s %v", opened, err)
 	}
 }
 

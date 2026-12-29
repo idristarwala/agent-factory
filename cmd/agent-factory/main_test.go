@@ -35,6 +35,17 @@ func TestServeRejectsInvalidHTTPTargetFlag(t *testing.T) {
 	}
 }
 
+func TestProveItReleaseGateIsDispatched(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"proveit", "release-gate"}, &stdout, &stderr)
+	if strings.Contains(stderr.String(), "unknown proveit command") {
+		t.Fatalf("release-gate is not wired: %s", stderr.String())
+	}
+	if code == 0 {
+		t.Fatal("release-gate without --input should fail")
+	}
+}
+
 func TestUnknownCommandPointsToHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"nope"}, &stdout, &stderr)
