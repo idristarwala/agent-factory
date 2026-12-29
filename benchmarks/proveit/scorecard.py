@@ -151,7 +151,10 @@ def canonical_json(payload: Any) -> str:
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
-    digest.update(path.read_bytes())
+    raw = path.read_bytes()
+    if path.suffix.lower() in {".csv", ".json", ".md", ".txt"}:
+        raw = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    digest.update(raw)
     return digest.hexdigest()
 
 
