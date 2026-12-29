@@ -39,6 +39,20 @@ jobs:
           echo "$reported" | grep -q "agent-factory ${VERSION} (${COMMIT})"
           cp LICENSE dist/LICENSE
           (cd dist && sha256sum * > SHA256SUMS)
+      - name: Prove It release gates
+        env:
+          AGENT_FACTORY_BIN: ${{ github.workspace }}/dist/agent-factory-linux-amd64
+        run: |
+          python3 benchmarks/proveit/smoke.py
+          python3 - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          report = json.loads(Path("eval-results/proveit-smoke.json").read_text())
+          gate = report["fdr_gate"]
+          if not gate.get("passed"):
+              raise SystemExit("release blocked: FDR gate failed")
+          print("FDR gate passed", gate.get("pooled_fdr"))
+          PY
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

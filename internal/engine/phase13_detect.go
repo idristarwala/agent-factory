@@ -60,6 +60,20 @@ func recordsByTable(records []map[string]any) map[string][]map[string]any {
 	return out
 }
 
+// DetectPhase13 finds slice-and-mechanism patterns in observation records.
+// Discovery confirmation and the Prove It FDR gate call this path.
+func DetectPhase13(records []map[string]any) []map[string]any {
+	found := detectPhase13(records)
+	out := make([]map[string]any, 0, len(found))
+	for _, hit := range found {
+		out = append(out, map[string]any{
+			"mechanism": hit.Mechanism, "slice": hit.Slice, "onset": hit.Onset,
+			"support": hit.Support, "p_value": hit.PValue, "effect": hit.Effect, "confirmed": true,
+		})
+	}
+	return out
+}
+
 func detectPhase13(records []map[string]any) []detectedPattern {
 	tables := recordsByTable(records)
 	var found []detectedPattern

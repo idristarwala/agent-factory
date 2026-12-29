@@ -22,6 +22,12 @@ jobs:
         run: |
           python3 benchmarks/phase13/harness/smoke.py
           python3 -m unittest discover -s benchmarks/phase13/tests
+      - name: prove it offline smoke
+        env:
+          AGENT_FACTORY_BIN: ${{ github.workspace }}/agent-factory
+        run: |
+          python3 benchmarks/proveit/smoke.py
+          python3 -m unittest discover -s benchmarks/proveit/tests
       - name: domain test CI gate
         run: |
           for dir in examples/product-grouping examples/support-requests examples/health-wellness-claims examples/price-records benchmarks/phase13/domains/pattern-discovery benchmarks/phase13/domains/incident-rca benchmarks/phase13/domains/inventory-anomaly benchmarks/phase13/domains/forecast-regime; do

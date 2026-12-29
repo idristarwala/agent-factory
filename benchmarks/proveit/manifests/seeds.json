@@ -1,0 +1,5 @@
+{
+  "development_seeds": [7, 13, 21, 99],
+  "retired_release_seeds": [],
+  "note": "Release seeds are supplied by the protected release-evaluation job and are not stored in git."
+}

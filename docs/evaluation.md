@@ -37,3 +37,19 @@ python3 benchmarks/phase13/harness/smoke.py
 ```
 
 That offline smoke injects 3–5 planted failure modes from a seed, checks a random-data null control, and scores synthetic fixtures for the ticketing, inventory, and forecasting tracks. It makes no network or LLM calls. Methodology, manifests, and download steps are in [benchmarks/phase13/README.md](../benchmarks/phase13/README.md). The offline gate is in [benchmarks/PHASE13_OFFLINE_SCORECARD.md](../benchmarks/PHASE13_OFFLINE_SCORECARD.md).
+
+## Prove It: baselines, sealed holdouts, and the FDR gate
+
+v1.3.0 Wave 1 adds an external comparison and two release gates.
+
+```bash
+CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
+python3 benchmarks/proveit/smoke.py
+python3 -m unittest discover -s benchmarks/proveit/tests
+```
+
+The baseline runner in `benchmarks/proveit/` scores seasonal naive, ETS, Prophet, LightGBM, Isolation Forest, STL residuals, SQL `GROUP BY` slice search, and a single-LLM baseline on the same agent-visible inputs and graders as Agent Factory. Offline smoke uses stdlib equivalents and a scripted single-LLM stand-in. Full classical libraries are pinned in `benchmarks/proveit/requirements.txt` for release sweeps. Inapplicable method/task pairs are marked `not_applicable`. Lift is Agent Factory minus baseline for higher-is-better metrics and the reverse for error metrics, with paired bootstrap intervals. Live single-LLM and Agent Factory runs require `PHASE13_SPEND_CAP_USD` and exclude the most expensive models unless `--include-expensive` is set.
+
+Every phase and Phase 13 pack has a sealed holdout. Public manifests store split versions and commitment hashes only. Pull-request CI checks disjointness, confirms sealed files are absent from git, and refuses tuning access to a sealed split. A release freezes the configuration hash and needs a fresh test seed that is not a development or retired seed.
+
+The false-discovery gate runs the Agent Factory detector, hypothesis ledger, `learning.AdjustPValues`, and holdout confirmation on independent and structured-noise null controls. FDR is the average false-discovery proportion across null trials. Every pattern-finding domain and the pooled result must stay at or below 0.05, and planted recall must meet the pre-registered floor. Missing results and errors fail closed.

@@ -44,7 +44,7 @@ python3 benchmarks/phase13/scripts/grade.py \
 
 The same seed, baseline, and configuration reproduce identical tables and labels. Ground truth is written only under `labels/`. Agent-visible CSVs live under `agent/`. Later hours are reserved under `heldout/` for replay.
 
-The random-data null control keeps the same schema and size, draws dimensions and outcomes independently, and labels the scenario with zero patterns.
+The random-data null control keeps the same schema and size, draws dimensions and outcomes independently, and labels the scenario with zero patterns. `generate_scenario(..., structured_null=True)` adds shared seasonality and autocorrelated noise without a planted mechanism. `variety=True` shuffles planted mechanisms so release seeds are not copies of development seeds.
 
 ## Dataset tracks
 
@@ -71,7 +71,7 @@ Live scoring is opt-in. It requires a spending cap and refuses the most expensiv
 python3 benchmarks/phase13/harness/live.py --spend-cap-usd 5 --model google/gemini-3.8-flash
 ```
 
-Report slice accuracy, mechanism accuracy, joint precision/recall/F1, false discoveries, abstentions, errors, latency, tokens, and cost per dataset and model. Live thresholds are published with the scorecard after a capped run.
+Report slice accuracy, mechanism accuracy, joint precision/recall/F1, false discoveries, abstentions, errors, latency, tokens, and cost per dataset and model. Live thresholds are published with the scorecard after a capped run. Prove It Wave 1 adds independent baselines, sealed holdouts, and the FDR gate; see [../proveit/README.md](../proveit/README.md).
 
 ## Domain packs
 

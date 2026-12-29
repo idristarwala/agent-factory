@@ -17,3 +17,10 @@ Pre-launch labeled evaluation:
 ```bash
 ./agent-factory eval --domain examples/product-grouping --cases examples/product-grouping/eval-cases.jsonl
 ```
+
+Prove It offline smoke:
+
+```bash
+python3 benchmarks/proveit/smoke.py
+```
+

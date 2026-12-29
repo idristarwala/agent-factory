@@ -1,0 +1,24 @@
+{
+  "split_version": "v1.3.0-wave1",
+  "note": "Public commitments only. Sealed rows, labels, and private seeds stay outside this repository.",
+  "development_seeds": [7, 13, 21, 99],
+  "retired_release_seeds": [],
+  "holdouts": [
+    {"domain_id": "phase-1-retail-catalog", "phase": 1, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-1"},
+    {"domain_id": "phase-2-health-wellness", "phase": 2, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-2"},
+    {"domain_id": "phase-3-supply-chain", "phase": 3, "split": "chronological", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-3"},
+    {"domain_id": "phase-4-cybersecurity", "phase": 4, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-4"},
+    {"domain_id": "phase-5-finance", "phase": 5, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-5"},
+    {"domain_id": "phase-6-taubench-retail", "phase": 6, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-6"},
+    {"domain_id": "phase-7-last-mile", "phase": 7, "split": "chronological", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-7"},
+    {"domain_id": "phase-8-freight-routing", "phase": 8, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-8"},
+    {"domain_id": "phase-9-ticketing", "phase": 9, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-9"},
+    {"domain_id": "phase-10-lia-availability", "phase": 10, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-10"},
+    {"domain_id": "phase-11-assortment", "phase": 11, "split": "entity", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-11"},
+    {"domain_id": "phase-12-cid-feed", "phase": 12, "split": "family", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "phase-12"},
+    {"domain_id": "pattern-discovery", "phase": 13, "split": "chronological", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "pattern-discovery", "pattern_finding": true, "null_controls": true},
+    {"domain_id": "incident-rca", "phase": 13, "split": "chronological", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "incident-rca", "pattern_finding": true, "null_controls": true},
+    {"domain_id": "inventory-anomaly", "phase": 13, "split": "chronological", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "inventory-anomaly", "pattern_finding": true, "null_controls": true},
+    {"domain_id": "forecast-regime", "phase": 13, "split": "chronological", "split_version": "v1.3.0-wave1", "public_partitions": ["train", "development"], "sealed_partitions": ["holdout", "release_test"], "commitment": "forecast-regime", "pattern_finding": true, "null_controls": true}
+  ]
+}
