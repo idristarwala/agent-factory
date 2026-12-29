@@ -1,0 +1,8 @@
+d,state_id,store_id,cat_id,dept_id,item_id,sales,event
+d_1,CA,CA_1,FOODS,FOODS_1,FOODS_1_001,10,none
+d_2,CA,CA_1,FOODS,FOODS_1,FOODS_1_001,2,none
+d_2,CA,CA_2,FOODS,FOODS_1,FOODS_1_001,11,none
+d_3,TX,TX_1,FOODS,FOODS_1,FOODS_1_001,20,promo
+d_3,CA,CA_1,FOODS,FOODS_1,FOODS_1_001,21,promo
+d_3,CA,CA_2,FOODS,FOODS_1,FOODS_1_001,22,promo
+d_3,WI,WI_1,FOODS,FOODS_1,FOODS_1_001,19,promo

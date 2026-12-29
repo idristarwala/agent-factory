@@ -1,0 +1,61 @@
+{
+  "dataset": "tsb-ad-synthetic-fixture",
+  "oracle_predictions": [
+    {
+      "confirmed": true,
+      "id": "T1",
+      "mechanism": "trend_shift",
+      "onset": "12",
+      "slice": {
+        "series_id": "trend"
+      }
+    },
+    {
+      "confirmed": true,
+      "id": "T2",
+      "mechanism": "seasonality_break",
+      "onset": "12",
+      "slice": {
+        "series_id": "season"
+      }
+    },
+    {
+      "confirmed": true,
+      "id": "T3",
+      "mechanism": "variance_spike",
+      "onset": "12",
+      "slice": {
+        "series_id": "variance"
+      }
+    }
+  ],
+  "patterns": [
+    {
+      "id": "T1",
+      "mechanism": "trend_shift",
+      "onset": "12",
+      "slice": {
+        "series_id": "trend"
+      }
+    },
+    {
+      "id": "T2",
+      "mechanism": "seasonality_break",
+      "onset": "12",
+      "slice": {
+        "series_id": "season"
+      }
+    },
+    {
+      "id": "T3",
+      "mechanism": "variance_spike",
+      "onset": "12",
+      "slice": {
+        "series_id": "variance"
+      }
+    }
+  ],
+  "stable_series": [
+    "stable"
+  ]
+}

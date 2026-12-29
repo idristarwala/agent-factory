@@ -1,0 +1,46 @@
+id: incident-rca
+version: "1"
+goal: Trace correlated tickets, logs, and metrics to a root-cause service or process pattern
+case_definition: incident_window
+answer_fields:
+  - name: pattern_found
+    type: boolean
+    required: true
+  - name: mechanism
+    type: enum
+    required: true
+    enum: [root_cause_service, downstream_symptom, ping_pong_routing, sla_breach_bottleneck, recurring_failure_cluster, duplicate_cluster, emerging_issue, no_pattern]
+  - name: service_node
+    type: string
+    required: false
+  - name: category
+    type: string
+    required: false
+allowed_actions: [record_finding]
+authorities:
+  expert: [decide, act]
+  owner: [decide, act, policy]
+risk: medium
+spending_limit: 200
+h_max: 0.08
+expert_time_limit: 40
+cannot_answer_score: 0.0
+person_must_decide_score: 1.0
+sources:
+  - name: observations
+checks:
+  - name: format
+  - name: allowed
+  - name: citations
+examples:
+  - id: rca-window
+words:
+  case: incident window
+random_review_rate: 0.2
+offline_rules:
+  - when: default
+    fields:
+      pattern_found: false
+      mechanism: no_pattern
+      service_node: ""
+      category: ""

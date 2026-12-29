@@ -1,0 +1,60 @@
+{
+  "dataset": "freshretail-synthetic-fixture",
+  "oracle_predictions": [
+    {
+      "confirmed": true,
+      "id": "F1",
+      "latent_demand": 5.1,
+      "mechanism": "stockout_censoring",
+      "slice": {
+        "category": "veg",
+        "store_id": "11"
+      }
+    },
+    {
+      "confirmed": true,
+      "id": "F2",
+      "mechanism": "phantom_inventory",
+      "slice": {
+        "category": "veg",
+        "store_id": "12"
+      }
+    },
+    {
+      "confirmed": true,
+      "id": "F3",
+      "mechanism": "true_zero_demand",
+      "slice": {
+        "category": "fruit",
+        "store_id": "13"
+      }
+    }
+  ],
+  "patterns": [
+    {
+      "id": "F1",
+      "latent_demand": 5.0,
+      "mechanism": "stockout_censoring",
+      "slice": {
+        "category": "veg",
+        "store_id": "11"
+      }
+    },
+    {
+      "id": "F2",
+      "mechanism": "phantom_inventory",
+      "slice": {
+        "category": "veg",
+        "store_id": "12"
+      }
+    },
+    {
+      "id": "F3",
+      "mechanism": "true_zero_demand",
+      "slice": {
+        "category": "fruit",
+        "store_id": "13"
+      }
+    }
+  ]
+}

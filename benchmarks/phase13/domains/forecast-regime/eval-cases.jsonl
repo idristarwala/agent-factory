@@ -1,0 +1,1 @@
+{"id":"forecast-null","item_id":"forecast-null","expected":{"pattern_found":false,"mechanism":"no_pattern","series_id":"","store_id":"","hierarchy_level":"","strategy":""},"evidence":[{"name":"observations","status":"present","value":"stable hourly load with no threshold, holiday, or regime change before the origin","source":"phase13-forecast-null","sensitivity":"internal"}]}

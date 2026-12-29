@@ -1,0 +1,1 @@
+{"id":"rca-null","item_id":"rca-null","expected":{"pattern_found":false,"mechanism":"no_pattern","service_node":"","category":""},"evidence":[{"name":"observations","status":"present","value":"latency and tickets shuffled across services with no shared cause","source":"phase13-rca-null","sensitivity":"internal"}]}

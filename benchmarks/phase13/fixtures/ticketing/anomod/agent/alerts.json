@@ -1,0 +1,17 @@
+[
+  {
+    "id": "alert-pay-1",
+    "service_node": "payments",
+    "ts": "2026-04-01T11:05:00Z"
+  },
+  {
+    "id": "alert-pay-2",
+    "service_node": "payments",
+    "ts": "2026-04-01T11:08:00Z"
+  },
+  {
+    "id": "alert-gw-1",
+    "service_node": "gateway",
+    "ts": "2026-04-01T11:09:00Z"
+  }
+]

@@ -1,0 +1,52 @@
+{
+  "dataset": "itsm-synthetic-fixture",
+  "oracle_predictions": [
+    {
+      "confirmed": true,
+      "id": "I1",
+      "mechanism": "ping_pong_routing",
+      "slice": {
+        "service_node": "Network"
+      }
+    },
+    {
+      "confirmed": true,
+      "id": "I2",
+      "mechanism": "sla_breach_bottleneck",
+      "slice": {
+        "service_node": "Database"
+      }
+    },
+    {
+      "confirmed": true,
+      "id": "I3",
+      "mechanism": "recurring_failure_cluster",
+      "slice": {
+        "category": "Software"
+      }
+    }
+  ],
+  "patterns": [
+    {
+      "id": "I1",
+      "mechanism": "ping_pong_routing",
+      "slice": {
+        "service_node": "Network"
+      }
+    },
+    {
+      "id": "I2",
+      "mechanism": "sla_breach_bottleneck",
+      "slice": {
+        "service_node": "Database"
+      }
+    },
+    {
+      "id": "I3",
+      "mechanism": "recurring_failure_cluster",
+      "slice": {
+        "category": "Software"
+      }
+    }
+  ]
+}

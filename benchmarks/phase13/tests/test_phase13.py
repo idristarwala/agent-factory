@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Unit tests for the Phase 13 planted-pattern harness."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from harness.adapters import cancellation_stats, cutoff_filter, leakage_guard, read_csv
+from harness.generate import generate_scenario, write_scenario
+from harness.grade import grade_predictions
+from harness.leakcheck import scan_agent_tree
+from harness.oracle import detect_patterns
+
+
+class GeneratorTests(unittest.TestCase):
+    def test_determinism(self) -> None:
+        a = generate_scenario(13)
+        b = generate_scenario(13)
+        self.assertEqual(a["baseline_checksum"], b["baseline_checksum"])
+        self.assertEqual(a["labels"], b["labels"])
+
+    def test_injects_three_to_five(self) -> None:
+        for n in (3, 4, 5):
+            labels = generate_scenario(5, n_patterns=n)["labels"]
+            self.assertEqual(len(labels["patterns"]), n)
+
+    def test_seed_changes_slice(self) -> None:
+        a = generate_scenario(1)["labels"]["patterns"][0]["slice"]
+        b = generate_scenario(2)["labels"]["patterns"][0]["slice"]
+        self.assertNotEqual((a, generate_scenario(1)["labels"]["patterns"][1]["slice"]), (b, generate_scenario(2)["labels"]["patterns"][1]["slice"]))
+
+    def test_injection_changes_baseline(self) -> None:
+        planted = generate_scenario(13)
+        clean_sales = sum(int(r["sales_qty"]) for r in planted["visible"]["sales"])
+        self.assertGreater(clean_sales, 0)
+        zeros = [r for r in planted["visible"]["sales"] if int(r["sales_qty"]) == 0]
+        self.assertGreaterEqual(len(zeros), 48)
+
+
+class GradeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.labels = generate_scenario(13)["labels"]
+        self.oracle = []
+        for pattern in self.labels["patterns"]:
+            self.oracle.append(
+                {
+                    "mechanism": pattern["mechanism"],
+                    "slice": pattern["slice"],
+                    "onset": pattern["onset"],
+                    "confirmed": True,
+                }
+            )
+
+    def test_oracle_full_credit(self) -> None:
+        report = grade_predictions(self.labels, self.oracle)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["joint_f1"], 1.0)
+
+    def test_timestamp_only_no_full_credit(self) -> None:
+        preds = [{"timestamp": self.labels["patterns"][0]["onset"], "mechanism": "anomaly", "confirmed": True}]
+        report = grade_predictions(self.labels, preds)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["joint_hits"], 0)
+
+    def test_wrong_slice(self) -> None:
+        pred = dict(self.oracle[0])
+        pred["slice"] = {"store_id": "WRONG", "category": "grocery"}
+        report = grade_predictions(self.labels, [pred] + self.oracle[1:])
+        self.assertLess(report["joint_hits"], len(self.oracle))
+
+    def test_wrong_mechanism(self) -> None:
+        pred = dict(self.oracle[0])
+        pred["mechanism"] = "promo_spike"
+        report = grade_predictions(self.labels, [pred] + self.oracle[1:])
+        self.assertLess(report["joint_hits"], len(self.oracle))
+
+    def test_duplicates_no_extra_credit(self) -> None:
+        report = grade_predictions(self.labels, self.oracle + [self.oracle[0]])
+        self.assertEqual(report["joint_hits"], len(self.oracle))
+        self.assertGreaterEqual(report["duplicates_ignored"], 1)
+        self.assertFalse(report["passed"])
+
+
+class NullAndLeakTests(unittest.TestCase):
+    def test_null_oracle_silent(self) -> None:
+        scenario = generate_scenario(13, null_control=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_scenario(scenario, Path(tmp))
+            preds = detect_patterns(Path(tmp) / "agent")
+            self.assertEqual(preds, [])
+            report = grade_predictions(scenario["labels"], preds)
+            self.assertTrue(report["passed"])
+            self.assertEqual(report["false_discoveries"], 0)
+
+    def test_no_label_leak(self) -> None:
+        scenario = generate_scenario(13)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_scenario(scenario, Path(tmp))
+            self.assertEqual(scan_agent_tree(Path(tmp) / "agent"), [])
+            labels = json.loads((Path(tmp) / "labels" / "ground_truth.json").read_text(encoding="utf-8"))
+            self.assertTrue(labels["patterns"])
+
+
+class InventoryForecastTests(unittest.TestCase):
+    def test_cancellation_and_anomaly_extraction(self) -> None:
+        rows = read_csv(ROOT / "fixtures" / "inventory" / "online-retail" / "agent" / "invoices.csv")
+        stats = cancellation_stats(rows)
+        self.assertTrue(stats["cancellations"])
+        self.assertTrue(stats["anomalous_orders"])
+
+    def test_cutoff_hides_future(self) -> None:
+        rows = [
+            {"ts": "2026-03-01T00:00:00Z", "v": "1"},
+            {"ts": "2026-03-03T00:00:00Z", "v": "2"},
+        ]
+        kept = cutoff_filter(rows, "2026-03-02T00:00:00Z")
+        self.assertEqual(len(kept), 1)
+
+    def test_leakage_guard_ignores_future_mutation(self) -> None:
+        history = [{"ts": "2026-01-01T00:00:00Z", "load": "10"}]
+        future = [{"ts": "2026-01-03T00:00:00Z", "load": "11"}]
+        origin = "2026-01-02T00:00:00Z"
+        before = leakage_guard(history, future, origin)
+        after = leakage_guard(history, [{"ts": "2026-01-03T00:00:00Z", "load": "999"}], origin)
+        self.assertEqual(before, after)
+
+
+if __name__ == "__main__":
+    unittest.main()

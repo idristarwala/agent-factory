@@ -1,0 +1,82 @@
+# Phase 13: Pattern finding and root-cause discovery
+
+Phase 13 measures whether an agent can isolate the exact slice and mechanism of a recurring pattern. A flagged timestamp without `store_id`, `category`, `supplier_id`, or `service_node` does not receive full credit.
+
+The harness, manifests, domain packs, and fixtures live in this folder. Engine internals are unchanged. Large datasets stay out of git.
+
+## Offline smoke
+
+```bash
+python3 benchmarks/phase13/harness/smoke.py
+python3 -m unittest discover -s benchmarks/phase13/tests
+```
+
+The smoke test is deterministic, uses no network, and makes no LLM calls. `.github/workflows/evaluation.yml` runs it in the `evaluate` job.
+
+Default offline gates, fixed before any live run:
+
+- The deterministic oracle recovers every planted pattern on seeds 7, 13, and 21.
+- Each deterministic null control yields zero confirmed patterns.
+- Timestamp-only, wrong-slice, wrong-mechanism, and duplicate predictions do not receive extra credit.
+
+## Planted-pattern harness
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0, "benchmarks/phase13")
+from harness.generate import generate_scenario, write_scenario
+write_scenario(generate_scenario(13), Path("/tmp/phase13-seed-13"))
+PY
+python3 benchmarks/phase13/scripts/grade.py \
+  --labels /tmp/phase13-seed-13/labels/ground_truth.json \
+  --predictions /tmp/phase13-seed-13/oracle.jsonl
+```
+
+`generate_scenario(seed)` starts from a clean synthetic baseline and injects 3–5 modes:
+
+- phantom inventory: on-hand > 0 and sales = 0 for 48 hours in one store/category/SKU
+- supplier lead-time creep
+- ticket bursts tied to one POS version
+- promotional spike
+- regime shift
+
+The same seed, baseline, and configuration reproduce identical tables and labels. Ground truth is written only under `labels/`. Agent-visible CSVs live under `agent/`. Later hours are reserved under `heldout/` for replay.
+
+The random-data null control keeps the same schema and size, draws dimensions and outcomes independently, and labels the scenario with zero patterns.
+
+## Dataset tracks
+
+| Track | Datasets | Domain pack |
+| --- | --- | --- |
+| Ticketing and incident RCA | AnoMod, AIOps 2019/2020, MSDS, UCI/Kaggle ITSM, Ubuntu/GitHub duplicates | `domains/incident-rca` |
+| Inventory anomalies | FreshRetailNet-50K, SAPiBench, DataCo, UCI Online Retail II | `domains/inventory-anomaly` |
+| Forecasting and regime shifts | TSB-AD/TimeEval, M5, Monash/GluonTS, GEFCom | `domains/forecast-regime` |
+
+Manifests with source URL, version, license, checksum, and access notes are in [manifests/datasets.json](manifests/datasets.json). Datasets that need a login, request form, or organizer terms are marked `manual_download`.
+
+```bash
+python3 benchmarks/phase13/scripts/download.py
+python3 benchmarks/phase13/scripts/prep.py --sample 500
+```
+
+`download.py` fetches public files into `benchmarks/phase13/cache/`. Manual datasets print the access note and skip. `prep.py` samples a chronological subset when a download is present and otherwise copies the synthetic fixture.
+
+## Live runs
+
+Live scoring is opt-in. It requires a spending cap and refuses the most expensive models unless `--include-expensive` is set:
+
+```bash
+python3 benchmarks/phase13/harness/live.py --spend-cap-usd 5 --model google/gemini-3.8-flash
+```
+
+Report slice accuracy, mechanism accuracy, joint precision/recall/F1, false discoveries, abstentions, errors, latency, tokens, and cost per dataset and model. Live thresholds are published with the scorecard after a capped run.
+
+## Domain packs
+
+Each pack is a declarative folder (`domain.yaml`, `schema.json`, `policies.yaml`, `SKILL.md`) loadable by `internal/domains`.
+
+```bash
+./agent-factory domain test benchmarks/phase13/domains/pattern-discovery --require-eval
+```
