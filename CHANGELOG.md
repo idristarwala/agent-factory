@@ -9,6 +9,10 @@
 - Refused unreviewed add-ons declared in `domain.yaml` and refreshed configuration checks after those pins. See #538.
 - Scorecard and public-benchmark HTTP writes now require owner or policy authority, confine `out_dir` to `AGENT_FACTORY_ALLOWED_ROOT`, reject unsafe scorecard version segments, and refuse generality fixtures outside the repository root. See #531.
 
+### Engine
+
+- Allowed consented policy lessons to activate when in-scope harm is accepted, honored settled lesson conflicts during classification, captured approved patterns with field predicates, deduplicated standing-permission drift samples, and made check-draft confirmation idempotent. See #539.
+
 ### Integrity
 
 - Marked the published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards as superseded. Those artifacts did not execute Agent Factory; offline fixture results recorded a hardcoded Agent Factory MAE of 0.4. See #528.

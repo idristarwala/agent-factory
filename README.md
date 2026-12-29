@@ -307,7 +307,7 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | POST | `/api/patterns/validate` | canonical | Holdout, harm, FDR, and matched-control validation for a candidate pattern |
 | GET | `/api/patterns` | canonical | List discovered and submitted patterns for review |
 | GET | `/api/patterns/{id}` | canonical | Read a pattern validation or review record |
-| POST | `/api/patterns/{id}/review` | canonical | Approve, reject, annotate, investigate, pause, or withdraw a pattern |
+| POST | `/api/patterns/{id}/review` | canonical | Approve, reject, annotate, investigate, pause, or withdraw a pattern. Approval captures a field-scoped lesson and does not activate it |
 | GET | `/api/patterns/{id}/audit` | canonical | Pattern review audit trail |
 | POST | `/api/patterns/monitor` | canonical | Revalidate confirmed patterns and emit expiry alerts |
 | GET/POST | `/api/findings` | canonical | List or submit an untrusted finding with evidence |

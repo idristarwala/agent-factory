@@ -437,16 +437,26 @@ func (f *Factory) ClassifyLesson(lessonID, actorID string, kind model.LessonKind
 	}
 	conflicts := learning.FindConflicts(lesson, f.peerLessons(lesson))
 	if len(conflicts) > 0 {
-		settlement := learning.Settle(lesson, conflicts[0])
-		lesson.RelatedLessonIDs = []string{conflicts[0].ID}
-		if err := f.save("lesson", lesson.ID, lesson); err != nil {
-			return lesson, err
+		if settled, _ := f.Store.Get("conflict", lesson.ID); settled != nil && fmt.Sprint(settled["status"]) == "settled" {
+			if fmt.Sprint(settled["winner"]) != lesson.ID {
+				return lesson, f.refuse("lesson", "a settled conflict selected a different lesson")
+			}
+		} else {
+			settlement := learning.Settle(lesson, conflicts[0])
+			lesson.RelatedLessonIDs = []string{conflicts[0].ID}
+			if err := f.save("lesson", lesson.ID, lesson); err != nil {
+				return lesson, err
+			}
+			settlement["id"] = lesson.ID
+			if err := f.save("conflict", lesson.ID, settlement); err != nil {
+				return lesson, err
+			}
+			if ask, _ := settlement["ask_people"].(bool); ask || fmt.Sprint(settlement["winner"]) != lesson.ID {
+				return lesson, f.refuse("lesson", "conflict brought to the people who own the lessons")
+			}
+			settlement["status"] = "settled"
+			_ = f.save("conflict", lesson.ID, settlement)
 		}
-		settlement["id"] = lesson.ID
-		if err := f.save("conflict", lesson.ID, settlement); err != nil {
-			return lesson, err
-		}
-		return lesson, f.refuse("lesson", "conflict brought to the people who own the lessons")
 	}
 	if err := learning.Transition(&lesson, model.LessonUnderAssessment); err != nil {
 		return lesson, f.refuse("lesson", err.Error())
@@ -972,7 +982,7 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 	if len(changed) > 0 && !overrideAuthority(person) {
 		return model.Configuration{}, f.refuse("Activate", "consented_case_ids require a policy or owner actor")
 	}
-	if asFloat(preview["harm"]) > d.HMax {
+	if lesson.Kind != model.LessonPolicy && asFloat(preview["harm"]) > d.HMax {
 		return model.Configuration{}, f.refuse("Activate", "measured harm is above the domain limit")
 	}
 	if lesson.Kind == model.LessonPolicy && asFloat(lesson.Evidence["out_of_scope_harm"]) > d.HMax {
