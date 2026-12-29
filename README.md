@@ -440,6 +440,7 @@ Phase 13 adds pattern finding and root-cause discovery. The planted-pattern harn
 | [docs/HANDOVER.md](docs/HANDOVER.md) | Run, test, known limits |
 | [docs/RELEASING.md](docs/RELEASING.md) | `make release-prep`; tag release with `-ldflags`; full-history scorecard verify; dispatch an existing tag |
 | [AGENTS.md](AGENTS.md) | Canonical instructions for humans and coding agents |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Build, test, and branch/PR workflow, including merged-head deletion |
 | [llms.txt](llms.txt) | Short map for language models |
 
 ## Verify
