@@ -364,18 +364,30 @@ def _null_tables(rng: random.Random) -> dict[str, list[dict[str, Any]]]:
     }
 
 
-def generate_scenario(seed: int, *, null_control: bool = False, n_patterns: int = 5) -> dict[str, Any]:
+def generate_scenario(
+    seed: int,
+    *,
+    null_control: bool = False,
+    n_patterns: int = 5,
+    structured_null: bool = False,
+    variety: bool = False,
+) -> dict[str, Any]:
     rng = _rng(seed)
+    if variety and not null_control:
+        n_patterns = 3 + (int(seed) % 3)
     if n_patterns < 3 or n_patterns > 5:
         raise ValueError("n_patterns must be between 3 and 5")
     if null_control:
-        tables = _null_tables(rng)
+        tables = _structured_null_tables(rng) if structured_null else _null_tables(rng)
         planted: list[dict[str, Any]] = []
-        kind = "null"
+        kind = "structured_null" if structured_null else "null"
     else:
         tables = _baseline_tables(rng)
         planted = []
-        for mechanism in MECHANISM_ORDER[:n_patterns]:
+        order = list(MECHANISM_ORDER)
+        if variety:
+            rng.shuffle(order)
+        for mechanism in order[:n_patterns]:
             planted.append(INJECTORS[mechanism](tables, rng))
         _add_distractors(tables, rng, planted)
         kind = "planted"
@@ -385,6 +397,8 @@ def generate_scenario(seed: int, *, null_control: bool = False, n_patterns: int 
         "seed": seed,
         "kind": kind,
         "n_patterns": 0 if null_control else n_patterns,
+        "structured_null": bool(structured_null and null_control),
+        "variety": bool(variety),
         "patterns": planted,
         "heldout_cutoff": _iso(START + timedelta(hours=HOURS - HELDOUT_HOURS)),
         "pass_rule": "exact slice and mechanism; timestamp-only is incorrect",
@@ -397,6 +411,31 @@ def generate_scenario(seed: int, *, null_control: bool = False, n_patterns: int 
         "labels": labels,
         "baseline_checksum": _checksum_tables(visible),
     }
+
+
+def _structured_null_tables(rng: random.Random) -> dict[str, list[dict[str, Any]]]:
+    """Null control with shared seasonality and autocorrelated noise, no planted mechanism."""
+    tables = _null_tables(rng)
+    prev = 0.0
+    for index, row in enumerate(tables["series"]):
+        hour = index % 24
+        seasonal = 1.5 * ((hour / 24.0) - 0.5)
+        prev = 0.6 * prev + (rng.random() - 0.5)
+        row["value"] = round(40.0 + seasonal + prev, 3)
+    last_ticket = 1
+    for row in tables["tickets"]:
+        last_ticket = max(1, min(3, last_ticket + rng.choice((-1, 0, 1))))
+        row["ticket_count"] = last_ticket
+        row["service_node"] = "pos-gateway"
+    return tables
+
+
+def generate_domain_null(domain_id: str, seed: int, *, structured: bool = False) -> dict[str, Any]:
+    scenario = generate_scenario(seed, null_control=True, structured_null=structured)
+    scenario["domain_id"] = domain_id
+    scenario["labels"]["domain_id"] = domain_id
+    scenario["labels"]["scenario_id"] = f"{domain_id}-{scenario['kind']}-seed-{seed}"
+    return scenario
 
 
 def _checksum_tables(tables: dict[str, list[dict[str, Any]]]) -> str:

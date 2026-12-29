@@ -690,6 +690,104 @@ func (c *Client) AckPatternAlert(id string) (map[string]any, error) {
 	return out, err
 }
 
+// ProveItCatalog is GET /api/v1/proveit/catalog.
+func (c *Client) ProveItCatalog() (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/proveit/catalog", &out)
+	return out, err
+}
+
+// ListProveItBaselines is GET /api/v1/proveit/baselines.
+func (c *Client) ListProveItBaselines() (any, error) {
+	var out any
+	err := c.get("/api/v1/proveit/baselines", &out)
+	return out, err
+}
+
+// RecordProveItBaseline is POST /api/v1/proveit/baselines.
+func (c *Client) RecordProveItBaseline(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/proveit/baselines", body, &out)
+	return out, err
+}
+
+// GetProveItBaseline is GET /api/v1/proveit/baselines/{id}.
+func (c *Client) GetProveItBaseline(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/proveit/baselines/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ListProveItHoldouts is GET /api/v1/proveit/holdouts.
+func (c *Client) ListProveItHoldouts() (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/proveit/holdouts", &out)
+	return out, err
+}
+
+// FreezeProveItRelease is POST /api/v1/proveit/holdouts.
+func (c *Client) FreezeProveItRelease(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/proveit/holdouts", body, &out)
+	return out, err
+}
+
+// GetProveItHoldout is GET /api/v1/proveit/holdouts/{id}.
+func (c *Client) GetProveItHoldout(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/proveit/holdouts/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// GetProveItFDRGate is GET /api/v1/proveit/fdr-gate.
+func (c *Client) GetProveItFDRGate() (any, error) {
+	var out any
+	err := c.get("/api/v1/proveit/fdr-gate", &out)
+	return out, err
+}
+
+// RunProveItFDRGate is POST /api/v1/proveit/fdr-gate.
+func (c *Client) RunProveItFDRGate(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/proveit/fdr-gate", body, &out)
+	return out, err
+}
+
+// RunProveItReleaseGate is POST /api/v1/proveit/release-gate.
+func (c *Client) RunProveItReleaseGate(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/proveit/release-gate", body, &out)
+	return out, err
+}
+
+// ProveItDiscover is POST /api/v1/proveit/discover.
+func (c *Client) ProveItDiscover(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/proveit/discover", body, &out)
+	return out, err
+}
+
+// StatsBinomial is POST /api/v1/stats/binomial.
+func (c *Client) StatsBinomial(k, n int) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/stats/binomial", map[string]any{"k": k, "n": n}, &out)
+	return out, err
+}
+
+// StatsAdjust is POST /api/v1/stats/adjust.
+func (c *Client) StatsAdjust(pValues []float64, method string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/stats/adjust", map[string]any{"p_values": pValues, "method": method}, &out)
+	return out, err
+}
+
+// StatsSliceSearch is POST /api/v1/stats/slice-search.
+func (c *Client) StatsSliceSearch(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/stats/slice-search", body, &out)
+	return out, err
+}
+
 // MetricsText is GET /metrics.
 func (c *Client) MetricsText() (string, error) {
 	target, err := c.url("/metrics")

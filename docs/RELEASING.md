@@ -4,7 +4,7 @@ Releases are tag-driven. The workflow is `.github/workflows/release.yml`.
 
 ## Tag a release
 
-1. Confirm CI is green on `main`: Go tests, PostgreSQL tests, web typecheck and build, binary quickstart, and `python3 scripts/check_agent_docs.py`.
+1. Confirm CI is green on `main`: Go tests, PostgreSQL tests, web typecheck and build, binary quickstart, `python3 scripts/check_agent_docs.py`, SDK tests, Windows tests, and the evaluate job including `python3 benchmarks/proveit/smoke.py`.
 2. Tag `vX.Y.Z` on the commit you want to publish.
 3. Push the tag. The release workflow starts on `v*.*.*`.
 
@@ -33,7 +33,8 @@ CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build \
 Targets: linux, darwin, and windows on amd64 and arm64. Windows artifacts use a `.exe` suffix.
 
 6. Runs `./dist/agent-factory-linux-amd64 version` and requires `agent-factory ${VERSION} (${COMMIT})`.
-7. Writes `SHA256SUMS`, copies `LICENSE`, and publishes the GitHub release.
+7. Runs the Prove It offline release gates: sealed-holdout policy, baseline smoke, and the FDR gate. A domain or pooled FDR above 5%, missing holdout results, or a reused release seed blocks publication.
+8. Writes `SHA256SUMS`, copies `LICENSE`, and publishes the GitHub release.
 
 Local builds use the same flags through the Makefile:
 

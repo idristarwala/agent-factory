@@ -290,3 +290,45 @@ class AgentFactoryClient:
 
     def ack_pattern_alert(self, alert_id: str) -> dict[str, Any]:
         return self._request("POST", "/api/v1/pattern-alerts/" + urllib.parse.quote(alert_id, safe="") + "/ack", {})
+
+    def proveit_catalog(self) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/proveit/catalog")
+
+    def list_proveit_baselines(self) -> Any:
+        return self._request("GET", "/api/v1/proveit/baselines")
+
+    def record_proveit_baseline(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/proveit/baselines", body)
+
+    def get_proveit_baseline(self, run_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/proveit/baselines/" + urllib.parse.quote(run_id, safe=""))
+
+    def list_proveit_holdouts(self) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/proveit/holdouts")
+
+    def freeze_proveit_release(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/proveit/holdouts", body)
+
+    def get_proveit_holdout(self, domain_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/proveit/holdouts/" + urllib.parse.quote(domain_id, safe=""))
+
+    def get_proveit_fdr_gate(self) -> Any:
+        return self._request("GET", "/api/v1/proveit/fdr-gate")
+
+    def run_proveit_fdr_gate(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/proveit/fdr-gate", body)
+
+    def run_proveit_release_gate(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/proveit/release-gate", body)
+
+    def proveit_discover(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/proveit/discover", body)
+
+    def stats_binomial(self, k: int, n: int) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/stats/binomial", {"k": k, "n": n})
+
+    def stats_adjust(self, p_values: list[float], method: str = "benjamini_hochberg") -> dict[str, Any]:
+        return self._request("POST", "/api/v1/stats/adjust", {"p_values": p_values, "method": method})
+
+    def stats_slice_search(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/stats/slice-search", body)

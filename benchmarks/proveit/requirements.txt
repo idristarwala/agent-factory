@@ -1,0 +1,6 @@
+# Full classical baselines for release sweeps. Offline smoke uses stdlib equivalents.
+numpy==2.2.1
+statsmodels==0.14.4
+scikit-learn==1.6.0
+prophet==1.1.6
+lightgbm==4.5.0

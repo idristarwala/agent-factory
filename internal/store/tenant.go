@@ -137,5 +137,6 @@ func tenantTables() []string {
 		"durable_streams", "stream_messages", "stream_producers", "deferred_tool_requests",
 		"step_checkpoints", "archive_runs", "hypothesis_ledger", "investigation_findings",
 		"investigation_rounds", "investigation_partitions",
+		"proveit_runs", "sealed_holdout_access", "release_freezes",
 	}
 }

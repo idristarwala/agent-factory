@@ -40,6 +40,7 @@ func allMigrations() []migration {
 		{version: 13, up: (*Store).applySchemaV13, down: (*Store).MigrateDownV13},
 		{version: 14, up: (*Store).applySchemaV14, down: (*Store).MigrateDownV14},
 		{version: 15, up: (*Store).applySchemaV15, down: (*Store).MigrateDownV15},
+		{version: 16, up: (*Store).applySchemaV16, down: (*Store).MigrateDownV16},
 	}
 }
 
@@ -259,6 +260,27 @@ func (s *Store) MigrateDownV15() error {
 	return s.execAll(schemaV15DownSQL())
 }
 
+func (s *Store) applySchemaV16() error {
+	if err := s.execAll(schemaV16SQL()); err != nil {
+		return err
+	}
+	var stmts []string
+	for _, table := range []string{"proveit_runs", "sealed_holdout_access", "release_freezes"} {
+		has, err := s.hasColumn(table, "tenant_id")
+		if err != nil {
+			return err
+		}
+		if !has {
+			stmts = append(stmts, `ALTER TABLE `+table+` ADD COLUMN tenant_id TEXT`)
+		}
+	}
+	return s.execAll(stmts)
+}
+
+func (s *Store) MigrateDownV16() error {
+	return s.execAll(schemaV16DownSQL())
+}
+
 func (s *Store) ensureMigrationCatalog() error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS meta (
@@ -432,5 +454,57 @@ func schemaV15DownSQL() []string {
 		`DROP INDEX IF EXISTS idx_hypothesis_ledger_inv`,
 		`DROP INDEX IF EXISTS idx_hypothesis_ledger_fp`,
 		`DROP TABLE IF EXISTS hypothesis_ledger`,
+	}
+}
+
+func schemaV16SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS proveit_runs (
+			id TEXT PRIMARY KEY,
+			kind TEXT NOT NULL,
+			domain_id TEXT NOT NULL,
+			status TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_proveit_runs_kind
+			ON proveit_runs (tenant_id, kind, created_at)`,
+		`CREATE TABLE IF NOT EXISTS sealed_holdout_access (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			split_id TEXT NOT NULL,
+			actor_id TEXT NOT NULL,
+			purpose TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_sealed_holdout_access_domain
+			ON sealed_holdout_access (tenant_id, domain_id, created_at)`,
+		`CREATE TABLE IF NOT EXISTS release_freezes (
+			id TEXT PRIMARY KEY,
+			release_id TEXT NOT NULL,
+			config_hash TEXT NOT NULL,
+			status TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_release_freezes_release
+			ON release_freezes (tenant_id, release_id)`,
+	}
+}
+
+func schemaV16DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_release_freezes_release`,
+		`DROP TABLE IF EXISTS release_freezes`,
+		`DROP INDEX IF EXISTS idx_sealed_holdout_access_domain`,
+		`DROP TABLE IF EXISTS sealed_holdout_access`,
+		`DROP INDEX IF EXISTS idx_proveit_runs_kind`,
+		`DROP TABLE IF EXISTS proveit_runs`,
 	}
 }

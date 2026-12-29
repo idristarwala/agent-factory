@@ -41,7 +41,8 @@ def main() -> int:
         "spend_cap_usd": cap,
         "model": args.model,
         "status": "configured",
-        "note": "Drive cases through agent-factory eval/serve; this gate only enforces the spending cap and model policy.",
+        "note": "Spending cap and model policy passed. Drive Agent Factory and the single-LLM baseline through agent-factory eval/serve; CI never makes paid calls.",
+        "baselines": ["seasonal_naive", "ets", "prophet", "lightgbm", "isolation_forest", "stl_residuals", "sql_group_by", "single_llm"],
     }
     out = Path("eval-results")
     out.mkdir(exist_ok=True)

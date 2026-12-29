@@ -99,6 +99,14 @@ class NullAndLeakTests(unittest.TestCase):
             self.assertTrue(report["passed"])
             self.assertEqual(report["false_discoveries"], 0)
 
+    def test_structured_null_and_variety(self) -> None:
+        structured = generate_scenario(8, null_control=True, structured_null=True)
+        self.assertEqual(structured["labels"]["patterns"], [])
+        variety = generate_scenario(4, variety=True)
+        self.assertGreaterEqual(len(variety["labels"]["patterns"]), 3)
+        again = generate_scenario(13)
+        self.assertEqual(again["baseline_checksum"], generate_scenario(13)["baseline_checksum"])
+
     def test_no_label_leak(self) -> None:
         scenario = generate_scenario(13)
         with tempfile.TemporaryDirectory() as tmp:

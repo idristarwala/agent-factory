@@ -7,6 +7,13 @@ from pathlib import Path
 
 from .schema import FORBIDDEN_AGENT_FIELDS
 
+SEALED_TOKENS = (
+    "sealed_seed",
+    "release_seed",
+    "private_seed",
+    "holdout_label",
+)
+
 
 def scan_agent_tree(root: Path) -> list[str]:
     leaks: list[str] = []
@@ -23,6 +30,11 @@ def scan_agent_tree(root: Path) -> list[str]:
         for field in FORBIDDEN_AGENT_FIELDS:
             if field in lowered:
                 leaks.append(f"{rel} contains forbidden token {field}")
+        for token in SEALED_TOKENS:
+            if token in lowered:
+                leaks.append(f"{rel} contains sealed token {token}")
+        if "sealed/" in rel.lower() or rel.lower().startswith("labels/"):
+            leaks.append(f"sealed or label path is agent-visible: {rel}")
         if path.suffix == ".csv" and text.strip():
             reader = csv.DictReader(text.splitlines())
             for name in reader.fieldnames or []:

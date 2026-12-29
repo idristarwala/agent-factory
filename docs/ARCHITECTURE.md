@@ -2,7 +2,7 @@
 
 Agent Factory is one static Go binary. The same process serves the CLI, the HTTP API, a bounded worker pool, and an embedded React operator UI. Domains are declarative folders. Models propose. Ordinary code checks. People keep authority over real changes.
 
-This document is derived from the Go and TypeScript sources on `main`. Diagrams use GitHub-flavored Mermaid. Every entity, state, and transition named here exists in the code. v1.2.0 Wave 5 adds finding submission, pattern review, confirmed-pattern monitoring, provider message normalization, and governance-mode deferrals. v1.2.0 Wave 4 adds the collaborative discovery swarm. v1.2.0 Wave 3 adds numeric forecast scoring, live outcome ingestion, point-in-time backtests, and relative numeric lesson adjustments.
+This document is derived from the Go and TypeScript sources on `main`. Diagrams use GitHub-flavored Mermaid. Every entity, state, and transition named here exists in the code. v1.3.0 Wave 1 adds Prove It baselines, sealed holdouts, and a release-blocking FDR gate. v1.2.0 Wave 5 adds finding submission, pattern review, confirmed-pattern monitoring, provider message normalization, and governance-mode deferrals. v1.2.0 Wave 4 adds the collaborative discovery swarm. v1.2.0 Wave 3 adds numeric forecast scoring, live outcome ingestion, point-in-time backtests, and relative numeric lesson adjustments.
 
 Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md), [CUSTOMIZING.md](CUSTOMIZING.md), [PROPERTIES.md](PROPERTIES.md), [HANDOVER.md](HANDOVER.md).
 
@@ -348,6 +348,9 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `encryption_keys` | `id` | Envelope key metadata for secret rotation |
 | `archive_runs` | `id` | Retention archival destinations and row counts |
 | `scheduler_leases` | `name` | Multi-node scheduler and retention leases with heartbeat and expiry |
+| `proveit_runs` | `id` | Baseline, holdout, FDR, and release-gate reports |
+| `sealed_holdout_access` | `id` | Append-only sealed-split access log |
+| `release_freezes` | `id` | Frozen configuration hash for a release evaluation |
 
 ### Logical `records.kind` values
 
@@ -540,6 +543,23 @@ erDiagram
   force_overrides {
     TEXT id PK
     TEXT status
+  }
+
+  proveit_runs {
+    TEXT id PK
+    TEXT kind
+    TEXT domain_id
+    TEXT status
+  }
+  sealed_holdout_access {
+    TEXT id PK
+    TEXT domain_id
+    TEXT split_id
+  }
+  release_freezes {
+    TEXT id PK
+    TEXT release_id
+    TEXT config_hash
   }
 
   budget ||--o{ reservations : holds
@@ -769,6 +789,28 @@ Example split: a fast OpenRouter worker such as `google/gemini-2.5-flash-lite`, 
 A domain folder supplies goal, case definition, allowed answers and actions, authorities, risk, spending limit, `h_max`, expert time, sources, checks, optional `offline_rules`, optional MCP server declarations, JSON Schema, and `SKILL.md`. A pack may `extends` one or more bases; the loader merges them deterministically and stores provenance on the domain. The foundation contains no names from one field of work.
 
 `internal/mcp` speaks JSON-RPC 2.0. Stdio uses MCP `2024-11-05` newline-delimited JSON objects, sends `notifications/initialized` after `initialize`, answers server `ping` requests, and drains stderr. Streamable HTTP accepts JSON or `text/event-stream`, keeps `Mcp-Session-Id`, reads SSE events until the matching JSON-RPC response arrives, and sends `HTTP DELETE` with that session id on close. Domain files may declare `mcp` servers with `transport`, `command`, or `url`. The local operator loads those files from disk. The HTTP API refuses a stdio MCP `command` unless it is listed in `AGENT_FACTORY_MCP_COMMAND_ALLOWLIST`. Loading a domain connects approved servers, lists tools, and converts `inputSchema` into OpenAI-compatible `tools`. When tools are present, the worker runs an iterative loop: assistant `tool_calls`, MCP `tools/call`, tool observation, until a final assistant message or `max_tool_steps` (default 15). Domains may declare composable capabilities with lazy loading and tool withdrawal. The loop spills oversized tool outputs to artifacts, compact context in lossless tiers, re-injects compaction-survival state, and applies loop detection, argument repair, refusal fallback, and wrap-up near limits. During that loop the worker may call only tools the operator marked `read_only: true`. Conversation messages and tool traces persist on the case. Token usage accumulates across every LLM call in the loop. Domains without MCP servers keep the single-turn Propose path. Outside actions against a registered target still go through Preview, Authorize, Execute, and Settle.
+
+## Diagram 7 — Prove It release evaluation
+
+```mermaid
+flowchart TB
+  Catalog["Domain catalog phases 1-13"] --> Splits["Public train and development splits"]
+  Catalog --> Sealed["Sealed holdout and fresh release test"]
+  Splits --> Baselines["Classical SQL and single-LLM baselines"]
+  Splits --> Factory["Agent Factory discovery path"]
+  Factory --> Ledger["Hypothesis ledger"]
+  Factory --> FDR["learning.AdjustPValues"]
+  Factory --> Holdout["Holdout confirmation"]
+  Baselines --> Lift["Lift latency and cost"]
+  Factory --> Lift
+  Sealed --> Freeze["Frozen config hash"]
+  Freeze --> ReleaseHoldout["Release holdout gate"]
+  Holdout --> FDRGate["Null-control FDR gate max 5 percent"]
+  FDRGate --> Release["Release publication"]
+  ReleaseHoldout --> Release
+```
+
+Baselines never read `labels/` or post-cutoff rows. Slice-search p-values call `learning.BinomialTail`. Pull-request CI runs the offline smoke only. Sealed rows stay outside the public repository.
 
 ## Operator UI
 

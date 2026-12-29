@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Offline Prove It smoke: baselines, sealed-holdout policy, and the FDR gate."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parents[1]
+sys.path.insert(0, str(ROOT.parent))
+sys.path.insert(0, str(REPO / "benchmarks" / "phase13"))
+
+from proveit.catalog import missing_holdouts, missing_null_controls  # noqa: E402
+from proveit.fdr import evaluate_gate, run_offline_trials  # noqa: E402
+from proveit.holdouts import coverage_errors, refuse_pr_sealed_access  # noqa: E402
+from proveit.runner import run_offline_suite  # noqa: E402
+
+
+def main() -> int:
+    os.environ.setdefault("AGENT_FACTORY_BIN", str(REPO / "agent-factory"))
+    errors = coverage_errors()
+    if missing_holdouts():
+        errors.append("catalog domains missing sealed holdouts")
+    if missing_null_controls():
+        errors.append("pattern-finding packs missing null controls: " + ", ".join(missing_null_controls()))
+    try:
+        refuse_pr_sealed_access("offline_check")
+    except PermissionError as exc:
+        errors.append(str(exc))
+    suite = run_offline_suite()
+    for name, row in suite["forecasts"].items():
+        if row["status"] != "ok":
+            errors.append(f"baseline {name} failed: {row.get('error')}")
+    for name, row in suite["anomalies"].items():
+        if row["status"] != "ok":
+            errors.append(f"baseline {name} failed: {row.get('error')}")
+    trials = run_offline_trials(null_seeds=list(range(100, 108)), planted_seeds=[7, 13])
+    gate = evaluate_gate(trials)
+    out = REPO / "eval-results"
+    out.mkdir(exist_ok=True)
+    report = {"baselines": suite, "fdr_gate": gate, "errors": errors}
+    (out / "proveit-smoke.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if errors:
+        print("proveit smoke failed:", "; ".join(errors), file=sys.stderr)
+        return 1
+    if not gate["passed"]:
+        print("FDR gate failed:", gate.get("reason"), file=sys.stderr)
+        print(json.dumps(gate, indent=2), file=sys.stderr)
+        return 1
+    print(json.dumps({"ok": True, "pooled_fdr": gate["pooled_fdr"], "pooled_recall": gate["pooled_recall"]}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -7,6 +7,9 @@
 eval-data/
 eval-results/
 benchmarks/phase13/cache/
+benchmarks/proveit/sealed/
+benchmarks/phase13/sealed/
+**/*.sealed.json
 **/__pycache__/
 *.pyc
 web/node_modules/

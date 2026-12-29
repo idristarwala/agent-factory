@@ -19,6 +19,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/api"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/eval"
+	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -109,6 +110,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runMCP(args[1:], stdout, stderr)
 	case "db":
 		return runDB(args[1:], stdout, stderr)
+	case "proveit":
+		return runProveIt(args[1:], stdout, stderr)
+	case "stats":
+		return runStats(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %s\nSee agent-factory --help\n", args[0])
 		return 2
@@ -158,6 +163,8 @@ commands:
   db migrate           apply pending versioned schema migrations
   db status            print applied and pending schema migrations
   db rollback          roll back the latest schema migration [--to VERSION]
+  proveit              run Prove It baselines, sealed holdouts, or the FDR gate
+  stats                compute BinomialTail p-values or FDR-adjusted families
 `
 }
 
@@ -1107,4 +1114,140 @@ func runDB(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "unknown db command %s\n", args[0])
 		return 2
 	}
+}
+
+func runStats(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || isHelp(args[0]) {
+		fmt.Fprintln(stderr, "usage: agent-factory stats binomial --k K --n N | adjust --pvalues LIST [--method NAME]")
+		return 2
+	}
+	switch args[0] {
+	case "binomial":
+		fs := flag.NewFlagSet("stats binomial", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		k := fs.Int("k", 0, "successes")
+		n := fs.Int("n", 0, "trials")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		_ = json.NewEncoder(stdout).Encode(map[string]any{"k": *k, "n": *n, "p_value": learning.BinomialTail(*k, *n)})
+		return 0
+	case "adjust":
+		fs := flag.NewFlagSet("stats adjust", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		raw := fs.String("pvalues", "", "comma-separated p-values")
+		method := fs.String("method", "benjamini_hochberg", "correction method")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		vals := []float64{}
+		for _, part := range strings.Split(*raw, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			v, err := strconv.ParseFloat(part, 64)
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 2
+			}
+			vals = append(vals, v)
+		}
+		_ = json.NewEncoder(stdout).Encode(map[string]any{"adjusted": learning.AdjustPValues(vals, *method), "method": *method})
+		return 0
+	default:
+		fmt.Fprintf(stderr, "unknown stats command %s\n", args[0])
+		return 2
+	}
+}
+
+func runProveIt(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || isHelp(args[0]) {
+		fmt.Fprintln(stderr, "usage: agent-factory proveit catalog|discover|fdr-gate|holdouts|release-gate")
+		return 2
+	}
+	switch args[0] {
+	case "catalog":
+		_ = json.NewEncoder(stdout).Encode(map[string]any{"domains": engine.ProveItCatalog(), "holdouts": engine.HoldoutManifest()})
+		return 0
+	case "discover":
+		fs := flag.NewFlagSet("proveit discover", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		domainID := fs.String("domain", "pattern-discovery", "domain id")
+		recordsPath := fs.String("records", "", "JSON records for discovery")
+		holdoutPath := fs.String("holdout", "", "JSON records for holdout")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		discovery, err := readJSONMaps(*recordsPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		holdout, err := readJSONMaps(*holdoutPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		f, code := openFactory(stderr)
+		if f == nil {
+			return code
+		}
+		defer f.Close()
+		result, err := f.ConfirmDiscovery(*domainID, discovery, holdout)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(result)
+		return 0
+	case "fdr-gate":
+		fs := flag.NewFlagSet("proveit fdr-gate", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		trialsPath := fs.String("trials", "", "JSON array of FDR trials")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		raw, err := os.ReadFile(*trialsPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		var trials []engine.FDRTrial
+		if err := json.Unmarshal(raw, &trials); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		report := engine.EvaluateFDRGate(trials, nil, engine.ProveItMinNullTrials, engine.ProveItFDRMax, engine.ProveItMinPlantedRecall)
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(report)
+		if !report.Passed {
+			return 1
+		}
+		return 0
+	case "holdouts":
+		_ = json.NewEncoder(stdout).Encode(map[string]any{"holdouts": engine.HoldoutManifest()})
+		return 0
+	default:
+		fmt.Fprintf(stderr, "unknown proveit command %s\n", args[0])
+		return 2
+	}
+}
+
+func readJSONMaps(path string) ([]map[string]any, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
 }

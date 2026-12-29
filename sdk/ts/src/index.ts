@@ -346,4 +346,60 @@ export class AgentFactoryClient {
   ackPatternAlert(id: string): Promise<Json> {
     return this.request("POST", `/api/v1/pattern-alerts/${encodeURIComponent(id)}/ack`, {});
   }
+
+  proveitCatalog(): Promise<Json> {
+    return this.request("GET", "/api/v1/proveit/catalog");
+  }
+
+  listProveItBaselines(): Promise<unknown> {
+    return this.request("GET", "/api/v1/proveit/baselines");
+  }
+
+  recordProveItBaseline(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/proveit/baselines", body);
+  }
+
+  getProveItBaseline(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/proveit/baselines/${encodeURIComponent(id)}`);
+  }
+
+  listProveItHoldouts(): Promise<Json> {
+    return this.request("GET", "/api/v1/proveit/holdouts");
+  }
+
+  freezeProveItRelease(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/proveit/holdouts", body);
+  }
+
+  getProveItHoldout(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/proveit/holdouts/${encodeURIComponent(id)}`);
+  }
+
+  getProveItFdrGate(): Promise<unknown> {
+    return this.request("GET", "/api/v1/proveit/fdr-gate");
+  }
+
+  runProveItFdrGate(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/proveit/fdr-gate", body);
+  }
+
+  runProveItReleaseGate(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/proveit/release-gate", body);
+  }
+
+  proveitDiscover(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/proveit/discover", body);
+  }
+
+  statsBinomial(k: number, n: number): Promise<Json> {
+    return this.request("POST", "/api/v1/stats/binomial", { k, n });
+  }
+
+  statsAdjust(pValues: number[], method = "benjamini_hochberg"): Promise<Json> {
+    return this.request("POST", "/api/v1/stats/adjust", { p_values: pValues, method });
+  }
+
+  statsSliceSearch(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/stats/slice-search", body);
+  }
 }
