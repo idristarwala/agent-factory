@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### SDKs
+
+- Stamped OpenAPI `info.version` as `1.4.0`, gated the generated document in CI, and made Go, TypeScript, and Python `StreamTurn` deliver SSE chunks as they arrive. See #540.
+
 ### Integrity
 
 - Marked the published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards as superseded. Those artifacts did not execute Agent Factory; offline fixture results recorded a hardcoded Agent Factory MAE of 0.4. See #528.
