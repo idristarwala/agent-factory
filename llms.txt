@@ -26,7 +26,7 @@
 - Action targets: `serve --targets-config`, `--http-target name=url`, or `pkg/factory.RegisterTarget`. Missing targets refuse Execute without consuming approval.
 - Evidence sources: domain `sources:` may bind HTTP, GraphQL, SQL, or read-only MCP connectors. Custom binaries call `pkg/factory.RegisterSource`. Observe keeps `present`/`absent`/`unknown`/`failed` distinct.
 - Predicate algebra: checks and scopes share `all`/`any`/`not`, collection quantifiers, tolerances, `diff`/`ratio`, cross-record `record.*`/`peer.*` comparisons, and strict `evidence.*`/`input.*`/`proposal.*` namespaces.
-- Dataset investigations: `POST /api/investigations` starts a whole-dataset discovery run. CLI: `agent-factory investigate --domain <id> --question "..."`. SQL sources page beyond 100 rows and report truncation loudly.
+- Dataset investigations: `POST /api/investigations` starts a whole-dataset discovery run. CLI: `agent-factory investigate --domain <id> --question "..."`. SQL sources page beyond 100 rows and report truncation loudly. `order_by` accepts `col DESC`. CLI: `agent-factory proveit release-gate --input FILE`.
 - Provenance: every context segment carries `Source` and `Authority` (`operator`|`user`|`none`). Authority below operator cannot enter system instructions. External data taints the run.
 - Practice mode: `execution_mode: practice` or `agent-factory set-mode --mode practice`. Shadow records keep the exact unsent payload.
 - Specialist teams: `team_mode: specialists` plus `specialist_policy` caps. Promote only after `baseline-gate` or an owner override.

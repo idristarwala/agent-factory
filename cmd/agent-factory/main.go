@@ -1348,6 +1348,51 @@ func runProveIt(args []string, stdout, stderr io.Writer) int {
 	case "holdouts":
 		_ = json.NewEncoder(stdout).Encode(map[string]any{"holdouts": engine.HoldoutManifest()})
 		return 0
+	case "release-gate":
+		fs := flag.NewFlagSet("proveit release-gate", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		input := fs.String("input", "", "JSON release-gate request")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if strings.TrimSpace(*input) == "" {
+			fmt.Fprintln(stderr, "usage: agent-factory proveit release-gate --input FILE")
+			return 2
+		}
+		raw, err := os.ReadFile(*input)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		var in struct {
+			ReleaseID      string            `json:"release_id"`
+			ConfigHash     string            `json:"config_hash"`
+			HoldoutResults map[string]any    `json:"holdout_results"`
+			Trials         []engine.FDRTrial `json:"trials"`
+			RetiredSeeds   []int             `json:"retired_seeds"`
+			ReleaseSeed    int               `json:"release_seed"`
+		}
+		if err := json.Unmarshal(raw, &in); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		f, code := openFactory(stderr)
+		if f == nil {
+			return code
+		}
+		defer f.Close()
+		report, err := f.EvaluateReleaseGate(in.ReleaseID, in.ConfigHash, in.HoldoutResults, in.Trials, in.RetiredSeeds, in.ReleaseSeed)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(report)
+		if passed, _ := report["passed"].(bool); !passed {
+			return 1
+		}
+		return 0
 	case "scorecard":
 		fs := flag.NewFlagSet("proveit scorecard", flag.ContinueOnError)
 		fs.SetOutput(stderr)

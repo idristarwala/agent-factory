@@ -168,8 +168,9 @@ func enableStream(kind string, payload any, _ string) {
 }
 
 type streamToolAcc struct {
-	calls []ToolCall
-	index map[int]int
+	calls     []ToolCall
+	index     map[int]int
+	geminiSeq int
 }
 
 func (a *streamToolAcc) openaiDelta(raw any) {
@@ -265,9 +266,11 @@ func (a *streamToolAcc) geminiParts(parts []any) {
 		}
 		args, _ := json.Marshal(fc["args"])
 		call := ToolCall{
-			ID: fmt.Sprintf("gemini_%d", i), Type: "function",
+			ID: fmt.Sprintf("gemini_%d", a.geminiSeq), Type: "function",
 			Function: ToolCallFunction{Name: fmt.Sprint(fc["name"]), Arguments: string(args)},
 		}
+		a.geminiSeq++
+		_ = i
 		if sig, ok := m["thoughtSignature"].(string); ok {
 			call.ThoughtSignature = sig
 		}

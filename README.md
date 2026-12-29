@@ -189,6 +189,7 @@ agent-factory db migrate
 agent-factory db status
 agent-factory db rollback [--to VERSION]
 agent-factory proveit catalog
+agent-factory proveit release-gate --input FILE
 agent-factory stats binomial --k 10 --n 10
 python3 benchmarks/proveit/smoke.py
 agent-factory --help
@@ -345,7 +346,7 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | GET/POST | `/api/proveit/holdouts` | canonical | List sealed holdouts, freeze a release, or request access |
 | GET | `/api/proveit/holdouts/{id}` | canonical | Read one domain holdout commitment and access log |
 | GET/POST | `/api/proveit/fdr-gate` | canonical | Read or score the 5% false-discovery gate |
-| POST | `/api/proveit/release-gate` | canonical | Evaluate sealed holdouts and the FDR gate for a release |
+| POST | `/api/proveit/release-gate` | canonical | Evaluate sealed holdouts and the FDR gate for a release. CLI: `agent-factory proveit release-gate --input FILE` |
 | POST | `/api/proveit/discover` | canonical | Run Agent Factory discovery and holdout confirmation |
 | GET | `/api/proveit/scorecards` `/api/proveit/scorecard` `/api/proveit/scorecard/{version}` | canonical | List or read a published Prove It scorecard |
 | POST | `/api/proveit/scorecard` | canonical | Generate a Prove It scorecard from recorded results |

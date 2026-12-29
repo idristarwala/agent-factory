@@ -11,6 +11,31 @@ import (
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
+func TestPostgresMigrationLockUsesOneConnection(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	errCh := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			st, err := store.Open(dsn)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			defer st.Close()
+			_, err = st.MigrationStatus()
+			errCh <- err
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestVersionedMigrateStatusRollback(t *testing.T) {
 	for _, dsn := range backends(t) {
 		st, err := store.Open(dsn)
