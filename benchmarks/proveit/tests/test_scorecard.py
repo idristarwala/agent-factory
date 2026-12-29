@@ -100,6 +100,10 @@ class PublicationTests(unittest.TestCase):
             errors = verify_publication(Path(tmp), require_gates=True)
         self.assertTrue(any("FDR gate failed" in err for err in errors))
 
+    def test_missing_directory_blocks(self) -> None:
+        errors = verify_publication(Path("/tmp/proveit-scorecard-does-not-exist"), require_gates=True)
+        self.assertTrue(any("missing scorecard directory" in err for err in errors))
+
     def test_commit_mismatch_blocks(self) -> None:
         recorded = _recorded()
         manifest = default_manifest("1.3.0", "aaa1111", recorded)
