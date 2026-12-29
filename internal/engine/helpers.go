@@ -253,6 +253,18 @@ func floatSlice(v any) []float64 {
 	}
 }
 
+func stringFromMap(in map[string]any, key string) string {
+	if in == nil {
+		return ""
+	}
+	v, ok := in[key]
+	if !ok || v == nil {
+		return ""
+	}
+	s, _ := v.(string)
+	return s
+}
+
 func first(v, fallback string) string {
 	if v == "" || v == "<nil>" {
 		return fallback

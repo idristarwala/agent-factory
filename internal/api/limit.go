@@ -187,7 +187,7 @@ func llmPath(path string) bool {
 	switch {
 	case path == "/api/propose", path == "/api/lessons/assess", path == "/api/lessons/preview-activation", path == "/api/evaluations":
 		return true
-	case path == "/api/investigations", path == "/api/lessons/reassess", path == "/api/generality", path == "/api/proveit/discover", path == "/api/feedback":
+	case path == "/api/investigations", path == "/api/triage", path == "/api/lessons/reassess", path == "/api/generality", path == "/api/proveit/discover", path == "/api/feedback":
 		return true
 	case strings.HasPrefix(path, "/api/learning-curves"), strings.HasPrefix(path, "/api/backtests"), strings.HasPrefix(path, "/api/gaps/") && strings.HasSuffix(path, "/draft"):
 		return true

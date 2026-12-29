@@ -372,6 +372,8 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `done_evaluations` | `id` | Tenant-scoped done-criteria check results with expected and observed values |
 | `replication_gates` | `id` | Worst-of-N replication results for pattern, lesson, and finding promotion |
 | `evaluator_locks` | `id` | SHA-256 manifests of scoring rules and check files for a run |
+| `triage_runs` | `id` | Tenant-scoped triage cascade reports, stage costs, and discarded-item audit samples |
+| `intake_records` | `id` | Tenant-scoped clarify-first restatements, questions, answers, and confirmation |
 
 ### Logical `records.kind` values
 
@@ -597,6 +599,18 @@ erDiagram
     TEXT id PK
     TEXT run_id
     TEXT hash
+    TEXT tenant_id
+  }
+  triage_runs {
+    TEXT id PK
+    TEXT domain_id
+    TEXT status
+    TEXT tenant_id
+  }
+  intake_records {
+    TEXT id PK
+    TEXT subject_id
+    TEXT status
     TEXT tenant_id
   }
 

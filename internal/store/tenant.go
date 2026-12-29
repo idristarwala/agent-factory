@@ -106,5 +106,6 @@ func tenantTables() []string {
 		"proveit_runs", "sealed_holdout_access", "release_freezes",
 		"business_value_runs", "public_submissions", "challenge_packs",
 		"done_evaluations", "replication_gates", "evaluator_locks",
+		"triage_runs", "intake_records",
 	}
 }

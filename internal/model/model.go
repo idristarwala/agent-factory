@@ -300,6 +300,8 @@ type Domain struct {
 	PatternVocab                 PatternVocab         `json:"pattern_vocab,omitempty"`
 	DoneCriteria                 *DoneCriteria        `json:"done_criteria,omitempty"`
 	Replication                  ReplicationPolicy    `json:"replication,omitempty"`
+	TriageCascade                *TriageCascade       `json:"triage_cascade,omitempty"`
+	Intake                       *IntakeConfig        `json:"intake,omitempty"`
 }
 
 // PatternVocab is the domain-declared slice, mechanism, time, and mapping contract.
@@ -721,6 +723,9 @@ type Case struct {
 	DoneUnchecked       bool              `json:"done_unchecked,omitempty"`
 	DoneAttempts        int               `json:"done_attempts,omitempty"`
 	DoneEvaluationID    string            `json:"done_evaluation_id,omitempty"`
+	IntakeID            string            `json:"intake_id,omitempty"`
+	IntakeStatus        string            `json:"intake_status,omitempty"`
+	PlanGoal            string            `json:"plan_goal,omitempty"`
 }
 
 // ContextPart is one prompt, message, or tool-result segment with provenance.
@@ -1900,6 +1905,10 @@ type InvestigationRun struct {
 	DoneCriteria      *DoneCriteria    `json:"done_criteria,omitempty"`
 	DoneUnchecked     bool             `json:"done_unchecked,omitempty"`
 	DoneEvaluationID  string           `json:"done_evaluation_id,omitempty"`
+	IntakeID          string           `json:"intake_id,omitempty"`
+	IntakeStatus      string           `json:"intake_status,omitempty"`
+	PlanGoal          string           `json:"plan_goal,omitempty"`
+	IntakeRecords     []map[string]any `json:"intake_records,omitempty"`
 	CreatedAt         string           `json:"created_at"`
 	UpdatedAt         string           `json:"updated_at"`
 	FinishedAt        string           `json:"finished_at,omitempty"`

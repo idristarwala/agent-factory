@@ -7,6 +7,12 @@
 - Promoted patterns, lessons, and findings only after N fresh replications judged by the worst run, and reported worst-of-N, mean, and N on benchmark and scorecard output. See #517.
 - Hash-locked scoring rules and check files at run start, failed tampered runs with `evaluator_tampered`, and refused agent writes to evaluator paths. Schema v19 stores `replication_gates` and `evaluator_locks`. See #518.
 
+### Engine
+
+- Added a domain-declared triage cascade that filters items with deterministic rules, SQL, or Starlark, then a cheap model, then a strong model. Each run stores a seeded audit sample of discarded items, per-stage counts and cost, and a comparison with sending every item to the strong model. Stage costs go through `BudgetGuard`, and a budget cap stops the run cleanly. See #519.
+- Added clarify-first intake. Hybrid and human-governed jobs restate the goal, ask up to five questions, and wait for confirmation before work starts. Autonomous jobs skip intake or use a Steward stand-in and never pause for a human. Disable with `intake.enabled: false` or job `intake: false`. See #520.
+- Schema v19 stores tenant-scoped `triage_runs` and `intake_records`.
+
 ### Security
 
 - Rejected huge Starlark sequence/string repeats and `range` bounds before CodeMode execution, charged analytics rows as `n * 64` bytes, unwrapped `EvalPure` `return` values without leaking `__codemode`, and required pipeline `allowed_routes` for a dynamic `route`. See #537.

@@ -91,6 +91,8 @@ type Domain struct {
 	PatternVocab              model.PatternVocab         `json:"pattern_vocab,omitempty" yaml:"pattern_vocab"`
 	DoneCriteria              *model.DoneCriteria        `json:"done_criteria,omitempty" yaml:"done_criteria"`
 	Replication               model.ReplicationPolicy    `json:"replication,omitempty" yaml:"replication"`
+	TriageCascade             *model.TriageCascade       `json:"triage_cascade,omitempty" yaml:"triage_cascade"`
+	Intake                    *model.IntakeConfig        `json:"intake,omitempty" yaml:"intake"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -204,7 +206,10 @@ func ValidateDefinition(d *Domain) error {
 	if err := validateDoneCriteria(d); err != nil {
 		return err
 	}
-	return validateReplication(d)
+	if err := validateReplication(d); err != nil {
+		return err
+	}
+	return validateTriageAndIntake(d)
 }
 
 func validateReplication(d *Domain) error {
@@ -219,6 +224,28 @@ func validateReplication(d *Domain) error {
 	}
 	if d.Replication.CostUSD < 0 {
 		return fmt.Errorf("replication.cost_usd must be non-negative")
+	}
+	return nil
+}
+
+func validateTriageAndIntake(d *Domain) error {
+	if d == nil {
+		return nil
+	}
+	if d.TriageCascade != nil {
+		if d.TriageCascade.AuditRate < 0 || d.TriageCascade.AuditRate > 1 {
+			return fmt.Errorf("triage_cascade.audit_rate must be between 0 and 1")
+		}
+		for _, stage := range d.TriageCascade.Stages {
+			switch strings.TrimSpace(stage.Kind) {
+			case "", model.TriageStageDeterministic, model.TriageStageCheapModel, model.TriageStageStrongModel:
+			default:
+				return fmt.Errorf("unknown triage stage kind %q", stage.Kind)
+			}
+		}
+	}
+	if d.Intake != nil && len(d.Intake.Questions) > model.MaxIntakeQuestions {
+		return fmt.Errorf("intake.questions allows at most %d questions", model.MaxIntakeQuestions)
 	}
 	return nil
 }

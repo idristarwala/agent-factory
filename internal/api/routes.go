@@ -275,5 +275,12 @@ func HTTPRoutes() []HTTPRoute {
 		{"GET", "/api/replications/{id}"},
 		{"GET", "/api/evaluator-locks"},
 		{"GET", "/api/evaluator-locks/{id}"},
+		{"GET", "/api/triage"},
+		{"POST", "/api/triage"},
+		{"GET", "/api/triage/{id}"},
+		{"GET", "/api/intake"},
+		{"GET", "/api/intake/{id}"},
+		{"POST", "/api/intake/{id}/confirm"},
+		{"GET", "/api/cases/{id}/intake"},
 	}
 }

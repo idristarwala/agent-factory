@@ -222,6 +222,8 @@ type DefineInput struct {
 	PatternVocab                 model.PatternVocab
 	DoneCriteria                 *model.DoneCriteria
 	Replication                  model.ReplicationPolicy
+	TriageCascade                *model.TriageCascade
+	Intake                       *model.IntakeConfig
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -901,6 +903,18 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		PatternVocab:        in.PatternVocab,
 		DoneCriteria:        in.DoneCriteria,
 		Replication:         in.Replication,
+		TriageCascade:       in.TriageCascade,
+		Intake:              in.Intake,
+	}
+	if in.TriageCascade != nil {
+		normalized, cascadeErr := normalizeTriageCascade(in.TriageCascade)
+		if cascadeErr != nil {
+			return model.Domain{}, model.Configuration{}, f.refuse("Define", cascadeErr.Error())
+		}
+		d.TriageCascade = normalized
+	}
+	if in.Intake != nil && len(in.Intake.Questions) > model.MaxIntakeQuestions {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", "intake.questions allows at most five questions")
 	}
 	if in.DoneCriteria != nil {
 		normalized, normErr := done.Normalize(*in.DoneCriteria)
@@ -1079,6 +1093,8 @@ type AdmitOptions struct {
 	Metadata     map[string]any
 	Images       []model.ImageEvidence
 	DoneCriteria *model.DoneCriteria
+	Intake       *bool
+	Question     string
 }
 
 func (f *Factory) Admit(domainID, itemID string, related []string, kind string) (model.Case, error) {
@@ -1105,6 +1121,13 @@ func (f *Factory) AdmitCase(in AdmitOptions) (model.Case, error) {
 	c.RootCaseID = c.ID
 	if err := f.attachAdmitCriteria(&c, d, in.DoneCriteria); err != nil {
 		return model.Case{}, err
+	}
+	if err := f.startCaseIntake(&c, d, in.Intake, first(in.Question, first(stringFromMap(in.Input, "question"), stringFromMap(in.Input, "goal")))); err != nil {
+		return model.Case{}, err
+	}
+	if c.IntakeStatus == model.IntakeStatusPending {
+		auto := false
+		in.AutoAdvance = &auto
 	}
 	records := in.Evidence
 	if len(records) == 0 {
@@ -1450,6 +1473,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		HarmPolicy: loaded.HarmPolicy, Discovery: loaded.Discovery,
 		GovernanceMode: loaded.GovernanceMode, DeferredPolicy: loaded.DeferredPolicy, PatternMonitor: loaded.PatternMonitor,
 		PatternVocab: loaded.PatternVocab, DoneCriteria: loaded.DoneCriteria, Replication: loaded.Replication,
+		TriageCascade: loaded.TriageCascade, Intake: loaded.Intake,
 	})
 	if err != nil {
 		return d, cfg, err

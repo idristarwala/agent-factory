@@ -30,6 +30,9 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	if err != nil {
 		return model.Proposal{}, err
 	}
+	if err := f.intakeBlocksWork("case", c.ID); err != nil {
+		return model.Proposal{}, err
+	}
 	if c.SnapshotID == "" {
 		return model.Proposal{}, f.refuse("Propose", "a snapshot is required")
 	}
@@ -71,6 +74,15 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	lessons := f.activeLessonStatements(ctx, cfg, c.ID, facts)
 	citations, memorySnippets := f.retrieveDecisionMemory(ctx, c, d, facts)
 	instructions := f.withRolePrompt(d.ID, "worker", cfg.Instructions)
+	if strings.TrimSpace(c.PlanGoal) != "" {
+		instructions += "\nConfirmed job goal:\n" + c.PlanGoal
+		snapshotDoc["plan_goal"] = c.PlanGoal
+	}
+	if intake, intakeErr := f.Store.GetIntakeForSubject("case", c.ID); intakeErr == nil && intake != nil && len(intake.Answers) > 0 {
+		instructions += "\nClarify-first intake answers are stored with this job."
+		snapshotDoc["intake_answers"] = intake.Answers
+		snapshotDoc["intake_restatement"] = intake.EffectiveRestatement()
+	}
 	retryReasons := retryReasonsFrom(c)
 	if len(retryReasons) > 0 {
 		instructions += "\nExact check failures from the previous attempt:\n- " + strings.Join(retryReasons, "\n- ")

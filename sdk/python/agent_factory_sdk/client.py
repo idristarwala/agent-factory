@@ -449,3 +449,18 @@ class AgentFactoryClient:
 
     def get_evaluator_lock(self, lock_id: str) -> dict[str, Any]:
         return self._request("GET", "/api/v1/evaluator-locks/" + urllib.parse.quote(lock_id, safe=""))
+
+    def run_triage(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/triage", body)
+
+    def get_triage_run(self, run_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/triage/" + urllib.parse.quote(run_id, safe=""))
+
+    def list_intakes(self) -> Any:
+        return self._request("GET", "/api/v1/intake")
+
+    def get_intake(self, intake_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/intake/" + urllib.parse.quote(intake_id, safe=""))
+
+    def confirm_intake(self, intake_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/intake/" + urllib.parse.quote(intake_id, safe="") + "/confirm", body)

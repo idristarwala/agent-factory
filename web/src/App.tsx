@@ -28,6 +28,7 @@ import { CheckDraftsPanel } from "./CheckDraftsPanel";
 import { MemoryHygienePanel } from "./MemoryHygienePanel";
 import { OIDCPanel } from "./OIDCPanel";
 import { PatternReview } from "./PatternReview";
+import { TriagePanel } from "./TriagePanel";
 import { TeamPanel } from "./TeamPanel";
 import { actionStateLabel, caseConditionLabel } from "./format";
 import type {
@@ -73,6 +74,7 @@ const tabs = [
   { id: "domains", label: "Domains" },
   { id: "drift", label: "Drift" },
   { id: "patterns", label: "Patterns" },
+  { id: "triage", label: "Triage" },
   { id: "identity", label: "Identity" },
   { id: "quorum", label: "Quorum" },
   { id: "standing", label: "Standing" },
@@ -1275,6 +1277,8 @@ export function App() {
       )}
 
       {tab === "domains" && <DomainsPanel domains={domains} />}
+
+      {tab === "triage" && <TriagePanel />}
 
       {tab === "patterns" && (
         <PatternReview

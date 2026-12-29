@@ -228,6 +228,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/replications/{id}", s.replicationByID)
 	mux.HandleFunc("GET /api/evaluator-locks", s.evaluatorLocks)
 	mux.HandleFunc("GET /api/evaluator-locks/{id}", s.evaluatorLockByID)
+	mux.HandleFunc("GET /api/triage", s.triageRuns)
+	mux.HandleFunc("POST /api/triage", s.triageRuns)
+	mux.HandleFunc("GET /api/triage/{id}", s.triageRunByID)
+	mux.HandleFunc("GET /api/intake", s.intakeRecords)
+	mux.HandleFunc("GET /api/intake/{id}", s.intakeByID)
+	mux.HandleFunc("POST /api/intake/{id}/confirm", s.confirmIntake)
+	mux.HandleFunc("GET /api/cases/{id}/intake", s.caseIntake)
 	mux.HandleFunc("GET /api/generality", s.generality)
 	mux.HandleFunc("POST /api/generality", s.generality)
 	mux.HandleFunc("GET /api/generality/{id}", s.generalityByID)
@@ -722,6 +729,8 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 		Metadata     map[string]any          `json:"metadata"`
 		Images       []model.ImageEvidence   `json:"images"`
 		DoneCriteria *model.DoneCriteria     `json:"done_criteria"`
+		Intake       *bool                   `json:"intake"`
+		Question     string                  `json:"question"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -731,7 +740,7 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) {
 		DomainID: in.DomainID, ItemID: in.ItemID, Related: in.Related, Kind: in.Kind,
 		Evidence: in.Evidence, Observations: in.Observations, AutoAdvance: in.AutoAdvance,
 		Input: in.Input, Metadata: engine.StampTrace(r.Context(), in.Metadata), Images: in.Images,
-		DoneCriteria: in.DoneCriteria,
+		DoneCriteria: in.DoneCriteria, Intake: in.Intake, Question: in.Question,
 	})
 	writeResult(w, c, err)
 }
