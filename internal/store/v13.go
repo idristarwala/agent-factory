@@ -104,6 +104,20 @@ func (s *Store) addColumn(table, column, decl string) error {
 	})
 }
 
+func (s *Store) tableExists(table string) (bool, error) {
+	if s.dialect == Postgres {
+		var n int
+		err := s.db.QueryRow(`SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1`, table).Scan(&n)
+		return n > 0, err
+	}
+	var name string
+	err := s.db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *Store) hasColumn(table, column string) (bool, error) {
 	if s.dialect == Postgres {
 		var n int

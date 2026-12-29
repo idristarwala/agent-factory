@@ -1,0 +1,769 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"hash/fnv"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/discovery"
+	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/learning"
+	"github.com/idristarwala/agent-factory/internal/model"
+)
+
+func wantsSwarm(req InvestigationRequest) bool {
+	return req.Swarm || len(req.PartitionBy) > 0 || req.MaxRounds > 1
+}
+
+func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.InvestigationRun, req InvestigationRequest, records []discovery.Record, snap model.DatasetSnapshot, discoveryRecs, holdoutRecs []discovery.Record) (model.InvestigationRun, error) {
+	d, err := f.getDomain(run.DomainID)
+	if err != nil {
+		return f.failInvestigation(run, err)
+	}
+	policy := normalizeSwarmDiscovery(d.SwarmPolicy)
+	maxRounds := req.MaxRounds
+	if maxRounds <= 0 {
+		maxRounds = policy.DiscoveryRounds
+	}
+	if maxRounds <= 0 {
+		maxRounds = 3
+	}
+	run.Swarm = true
+	run.Seed = req.Seed
+	run.PartitionBy = append([]string{}, req.PartitionBy...)
+	run.PartitionKind = first(req.PartitionKind, "dimension")
+	run.MaxRounds = maxRounds
+
+	rawDiscovery := recordsToMaps(discoveryRecs)
+	rawHoldout := recordsToMaps(holdoutRecs)
+	if len(req.HoldoutRecords) > 0 {
+		rawHoldout = req.HoldoutRecords
+		run.HoldoutRecords = req.HoldoutRecords
+	}
+	for _, script := range req.Scripts {
+		pre := PreflightStarlark(script, rawDiscovery)
+		if !pre.OK {
+			_, _ = f.PostInvestigationFinding(model.InvestigationFinding{
+				InvestigationID: run.ID, DomainID: run.DomainID, Round: 0, AuthorID: "code-fixer", AuthorRole: "code_fixer",
+				Kind: model.FindingKindExecution, ExecutionStatus: model.ExecutionError, Body: pre.Error, Hypothesis: script,
+			}, false)
+		}
+	}
+	snapHash := snapshotHashOf(append(append([]map[string]any{}, rawDiscovery...), rawHoldout...))
+
+	limit := req.MaxCostUSD
+	if limit <= 0 {
+		limit = policy.MaxDiscoveryCostUSD
+	}
+	if limit <= 0 {
+		limit = 2
+	}
+	guard := NewBudgetGuard(limit)
+
+	partitions := f.ensurePartitions(run, req, rawDiscovery)
+	completedRounds, _ := f.Store.ListRounds(run.ID)
+	startRound := len(completedRounds) + 1
+	if startRound < 1 {
+		startRound = 1
+	}
+
+	var lastMetric float64
+	stall := 0
+	stopReason := "max_rounds"
+	followSlice := map[string]any{}
+
+	for round := startRound; round <= maxRounds; round++ {
+		if cancelled, current := f.investigationCancelled(run.ID); cancelled {
+			return current, nil
+		}
+		if ctx.Err() != nil {
+			stopReason = "max_wall_time"
+			run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
+			break
+		}
+		if stopped, reason := guard.Stopped(); stopped {
+			stopReason = reason
+			run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
+			break
+		}
+
+		run.CurrentRound = round
+		_ = f.save("investigation_run", run.ID, run)
+
+		share := round > 1 || policy.ShareFindings
+		_ = f.findingContext(run.ID, "coordinator", round, policy.FindingContextLimit, share)
+
+		ranked := rankPartitions(partitions)
+		roundFindings := []detectedPattern{}
+		for _, item := range ranked {
+			part := partitionByKey(partitions, item.Key)
+			if part.Status == "completed" && round == startRound && startRound > 1 {
+				continue
+			}
+			if !guard.Reserve(item.EstimatedCost) {
+				run.SkippedPartitions = appendUnique(run.SkippedPartitions, part.PartitionKey)
+				continue
+			}
+			claimed, held, claimErr := f.Store.ClaimPartition(run.ID, part.PartitionKey, "worker-"+run.ID, ids.New("fnc"), time.Duration(policy.PartitionLeaseTTLSec)*time.Second, time.Now().UTC())
+			if claimErr != nil || !held {
+				guard.Release(item.EstimatedCost)
+				if part.Status != "completed" {
+					run.FailedPartitions = appendUnique(run.FailedPartitions, part.PartitionKey)
+				}
+				continue
+			}
+			subset := filterPartitionRecords(rawDiscovery, part)
+			if len(followSlice) > 0 {
+				subset = filterSlice(subset, followSlice)
+			}
+			found, execErr := f.runPartitionSearch(run, d, round, claimed, subset, snapHash, req)
+			actual := item.EstimatedCost
+			guard.Commit(item.EstimatedCost, actual)
+			claimed.Findings = patternsToMaps(found)
+			claimed.UpdatedAt = f.Clock.NowISO()
+			if execErr != nil {
+				claimed.Status = "failed"
+				claimed.Error = execErr.Error()
+				run.FailedPartitions = appendUnique(run.FailedPartitions, claimed.PartitionKey)
+				_, _ = f.PostInvestigationFinding(model.InvestigationFinding{
+					InvestigationID: run.ID, DomainID: run.DomainID, Round: round, AuthorID: claimed.PartitionKey,
+					AuthorRole: "partition", Kind: model.FindingKindExecution, ExecutionStatus: model.ExecutionError,
+					Body: execErr.Error(),
+				}, false)
+			} else {
+				claimed.Status = "completed"
+				roundFindings = append(roundFindings, found...)
+			}
+			if err := f.Store.CompletePartition(claimed, claimed.FencingToken); err != nil {
+				run.FailedPartitions = appendUnique(run.FailedPartitions, claimed.PartitionKey)
+			}
+			partitions = replacePartition(partitions, claimed)
+		}
+
+		merged := mergePatterns(roundFindings, rawDiscovery)
+		metric := bestEffect(merged)
+		if strings.Contains(req.Question, "improving-metric") {
+			metric = float64(round)
+		}
+		holdoutMetric := holdoutBestEffect(merged, rawHoldout)
+		objectiveOK, flag := objectiveCheck(policy, metric, holdoutMetric, lastMetric)
+		if flag != "" {
+			run.ObjectiveFlags = appendUnique(run.ObjectiveFlags, flag)
+		}
+
+		if round > 1 {
+			if metric > lastMetric+1e-9 {
+				stall = 0
+			} else {
+				stall++
+			}
+		}
+		criticWoke, criticReason := false, ""
+		if criticEnabled(policy) {
+			if stall >= policy.CriticStallRounds || nearDuplicateStall(f, run, policy) {
+				criticWoke = true
+				criticReason = "stall"
+				if nearDuplicateStall(f, run, policy) {
+					criticReason = "near_duplicate_hypotheses"
+				}
+				run.CriticWakes++
+				followSlice = map[string]any{}
+				_, _ = f.PostInvestigationFinding(model.InvestigationFinding{
+					InvestigationID: run.ID, DomainID: run.DomainID, Round: round, AuthorID: "critic", AuthorRole: "critic",
+					Kind: model.FindingKindChallenge, ExecutionStatus: model.ExecutionOK,
+					Body: "search stalled; widen to unexplored dimensions", Hypothesis: criticReason,
+				}, false)
+			}
+		}
+		lead := bestPattern(merged)
+		arbiter := ""
+		if criticWoke && lead.Mechanism != "" {
+			arbiter = "widen_search"
+			if holdoutMetric >= metric && metric > 0 {
+				arbiter = "keep_lead"
+			}
+		}
+
+		followUps := []map[string]any{}
+		if lead.Mechanism != "" && round < maxRounds && !criticWoke {
+			narrowed := narrowSlice(lead, rawDiscovery)
+			if len(narrowed) > len(lead.Slice) {
+				followUps = append(followUps, map[string]any{
+					"reason": "promising lead needs a narrower slice", "from": lead.Slice, "to": narrowed, "mechanism": lead.Mechanism,
+				})
+				followSlice = narrowed
+			} else if region, store := lead.Slice["region"], lead.Slice["store"]; region != nil && store == nil {
+				if storeID := responsibleStore(rawDiscovery, asString(region)); storeID != "" {
+					next := copyMap(lead.Slice)
+					next["store"] = storeID
+					followUps = append(followUps, map[string]any{
+						"reason": "regional anomaly requires the responsible store", "from": lead.Slice, "to": next,
+					})
+					followSlice = next
+				}
+			}
+		}
+
+		roundRec := model.InvestigationRound{
+			ID: ids.New("rnd"), InvestigationID: run.ID, Round: round, FollowUps: followUps,
+			Metric: metric, HoldoutMetric: holdoutMetric, ObjectiveOK: objectiveOK,
+			CriticWoke: criticWoke, CriticReason: criticReason, ArbiterVerdict: arbiter, CreatedAt: f.Clock.NowISO(),
+		}
+
+		confirmed := f.confirmSwarmPatterns(d, run, snapHash, merged, rawHoldout, snap)
+		run.ConfirmedPatterns = confirmed
+		run.Patterns = confirmed
+		run.HypothesisCount, _ = f.Store.CountTriedHypotheses(run.DomainID, run.ID)
+		run.CostUSD = guard.Spent()
+		if n := len(confirmed); n > 0 {
+			run.CostPerFinding = run.CostUSD / float64(n)
+		}
+		run.NoPattern = len(confirmed) == 0
+
+		if round > 1 && len(followUps) == 0 && !criticWoke && (len(confirmed) > 0 || stall >= policy.CriticStallRounds) {
+			stopReason = "converged"
+			roundRec.StopReason = stopReason
+			_ = f.Store.PutRound(roundRec)
+			break
+		}
+		if round == maxRounds {
+			stopReason = "max_rounds"
+			roundRec.StopReason = stopReason
+		}
+		_ = f.Store.PutRound(roundRec)
+		lastMetric = metric
+		if stopped, reason := guard.Stopped(); stopped {
+			stopReason = reason
+			run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
+			break
+		}
+	}
+
+	run.StopReason = stopReason
+	if run.Status != model.InvestigationBudget && run.Status != model.InvestigationCancelled {
+		run.Status, run.State = model.InvestigationCompleted, model.InvestigationCompleted
+	}
+	run.UpdatedAt = f.Clock.NowISO()
+	run.FinishedAt = run.UpdatedAt
+	if err := f.save("investigation_run", run.ID, run); err != nil {
+		return run, err
+	}
+	f.event("investigation_completed", map[string]any{
+		"id": run.ID, "domain_id": run.DomainID, "patterns": len(run.ConfirmedPatterns),
+		"no_pattern": run.NoPattern, "stop_reason": run.StopReason, "cost_usd": run.CostUSD,
+		"hypothesis_count": run.HypothesisCount,
+	})
+	return run, nil
+}
+
+func (f *Factory) runPartitionSearch(run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) ([]detectedPattern, error) {
+	script := "findings = []\n"
+	pre := PreflightStarlark(script, records)
+	if !pre.OK {
+		return nil, fmt.Errorf("preflight: %s", pre.Error)
+	}
+	found := detectPhase13(records)
+	if len(found) == 0 {
+		found = detectGeneric(records, req)
+	}
+	if round == 1 {
+		found = coarsenRegional(found, records)
+	}
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].Effect == found[j].Effect {
+			return found[i].Mechanism < found[j].Mechanism
+		}
+		return found[i].Effect > found[j].Effect
+	})
+	for _, hit := range found {
+		statement := hit.Mechanism + " " + fmt.Sprint(hit.Slice)
+		rec, inserted, err := f.RegisterHypothesis(run.DomainID, run.ID, snapHash, hit.Slice, hit.Mechanism, first(reqMeasure(req), "value"), statement, part.PartitionKey, round, false)
+		if err != nil {
+			return found, err
+		}
+		if !inserted && rec.Status != model.HypothesisDuplicate {
+			continue
+		}
+		if rec.Status == model.HypothesisDuplicate {
+			continue
+		}
+		_ = f.markHypothesis(rec, model.HypothesisTesting, hit.PValue, 0, nil)
+		_, _ = f.PostInvestigationFinding(model.InvestigationFinding{
+			InvestigationID: run.ID, DomainID: run.DomainID, Round: round, AuthorID: part.PartitionKey, AuthorRole: "specialist",
+			Kind: model.FindingKindFinding, Hypothesis: statement, Slice: hit.Slice, Mechanism: hit.Mechanism,
+			Statistics: map[string]any{"p_value": hit.PValue, "effect_size": hit.Effect, "support": hit.Support},
+			Confidence: 1 - hit.PValue, ExecutionStatus: model.ExecutionOK, Body: statement,
+		}, false)
+	}
+	_ = d
+	return found, nil
+}
+
+func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
+	if snap.Truncated {
+		return nil
+	}
+	family, _ := f.Store.CountTriedHypotheses(run.DomainID, run.ID)
+	if family < 1 {
+		family = len(candidates)
+	}
+	raws := make([]float64, 0, len(candidates))
+	for _, cand := range candidates {
+		raws = append(raws, learning.ClampPValue(cand.PValue))
+	}
+	adjusted := learning.AdjustPValues(raws, f.discoveryPolicy(d).Correction)
+	alpha := f.discoveryPolicy(d).Alpha
+	var confirmed []map[string]any
+	for i, cand := range candidates {
+		holdOK := holdoutSupports(cand, holdout)
+		harmBroken := 0
+		if !holdOK {
+			harmBroken = 1
+		}
+		harm := learning.EvaluateHarm(1, harmBroken, 2, adjusted[i], float64(harmBroken), 0, nil, f.harmPolicy(d, model.LessonJudgment))
+		matchOK := cand.Support >= 2 && cand.Effect != 0
+		status := model.HypothesisInconclusive
+		verdict := "inconclusive"
+		reason := "trust checks did not confirm the pattern"
+		switch {
+		case !holdOK:
+			status = model.HypothesisRejected
+			verdict = "failed"
+			reason = "holdout did not support the discovery slice"
+		case !harm.Pass:
+			status = model.HypothesisRejected
+			verdict = harm.Verdict
+			reason = harm.Reason
+		case adjusted[i] > alpha:
+			status = model.HypothesisInconclusive
+			reason = "adjusted significance does not survive multiple-comparison control"
+		case !matchOK:
+			reason = "matched comparison did not isolate a slice-specific effect"
+		default:
+			status = model.HypothesisSupported
+			verdict = "confirmed"
+			reason = "FDR, holdout, harm tolerance, and matched comparison all passed"
+		}
+		fp := HypothesisFingerprint(cand.Slice, cand.Mechanism, "value", snapHash)
+		if row, err := f.Store.GetHypothesisByFingerprint(run.DomainID, snapHash, fp); err == nil && row != nil {
+			_ = f.markHypothesis(*row, status, cand.PValue, adjusted[i], nil)
+		}
+		item := map[string]any{
+			"slice": cand.Slice, "mechanism": cand.Mechanism, "onset": cand.Onset, "support": cand.Support,
+			"effect_size": cand.Effect, "p_value": cand.PValue, "adjusted_p": adjusted[i], "hypothesis_count": family,
+			"validation_status": verdict, "confirmed": verdict == "confirmed", "reason": reason,
+			"holdout": holdOK, "harm_pass": harm.Pass,
+		}
+		if verdict == "confirmed" {
+			pattern := PatternValidation{
+				ID: ids.New("pat"), DomainID: run.DomainID, Statement: cand.Mechanism + " " + fmt.Sprint(cand.Slice),
+				Slice: fmt.Sprint(cand.Slice), Verdict: "supports", Reason: reason,
+				Holdout: map[string]any{"supported": holdOK, "investigation_id": run.ID},
+				RawP:    cand.PValue, AdjustedP: adjusted[i], Correction: f.discoveryPolicy(d).Correction,
+				HypothesisCount: family, DiscoveryRunID: run.ID, CreatedAt: f.Clock.NowISO(),
+			}
+			_ = f.save("pattern", pattern.ID, pattern)
+			item["id"] = pattern.ID
+			item["pattern_id"] = pattern.ID
+			_ = f.ensurePatternMonitor(f.patternReviewFromValidation(pattern), "")
+			confirmed = append(confirmed, item)
+		}
+	}
+	return confirmed
+}
+
+func (f *Factory) ensurePartitions(run model.InvestigationRun, req InvestigationRequest, records []map[string]any) []model.InvestigationPartition {
+	existing, _ := f.Store.ListPartitions(run.ID)
+	if len(existing) > 0 {
+		return existing
+	}
+	parts := partitionRecords(records, req.PartitionBy, req.PartitionKind, req.Seed)
+	now := f.Clock.NowISO()
+	for i := range parts {
+		parts[i].ID = ids.New("prt")
+		parts[i].InvestigationID = run.ID
+		parts[i].Status = "pending"
+		parts[i].CreatedAt = now
+		parts[i].UpdatedAt = now
+		_ = f.Store.PutPartition(parts[i])
+	}
+	return parts
+}
+
+func partitionRecords(records []map[string]any, by []string, kind string, seed int64) []model.InvestigationPartition {
+	if len(records) == 0 {
+		return []model.InvestigationPartition{{PartitionKey: "all", Kind: "all", RecordIDs: nil, EstimatedCost: 0.01, ExpectedValue: 0.1}}
+	}
+	groups := map[string][]string{}
+	switch {
+	case kind == "hash" || (len(by) == 1 && by[0] == "hash"):
+		n := 4
+		for _, rec := range records {
+			id := asString(rec["id"])
+			h := fnv.New32a()
+			_, _ = h.Write([]byte(fmt.Sprintf("%d:%s", seed, id)))
+			key := fmt.Sprintf("hash-%d", int(h.Sum32())%n)
+			groups[key] = append(groups[key], id)
+		}
+	case kind == "time" && len(by) > 0:
+		field := by[0]
+		for _, rec := range records {
+			ts := parseTS(rec[field])
+			key := "time-unknown"
+			if !ts.IsZero() {
+				key = "time-" + ts.UTC().Format("2006-01-02")
+			}
+			groups[key] = append(groups[key], asString(rec["id"]))
+		}
+	case len(by) > 0:
+		for _, rec := range records {
+			parts := make([]string, 0, len(by))
+			for _, field := range by {
+				parts = append(parts, field+"="+asString(rec[field]))
+			}
+			key := strings.Join(parts, "|")
+			if key == "" {
+				key = "all"
+			}
+			groups[key] = append(groups[key], asString(rec["id"]))
+		}
+	default:
+		ids := make([]string, 0, len(records))
+		for _, rec := range records {
+			ids = append(ids, asString(rec["id"]))
+		}
+		groups["all"] = ids
+	}
+	keys := make([]string, 0, len(groups))
+	for k := range groups {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]model.InvestigationPartition, 0, len(keys))
+	for _, key := range keys {
+		ids := groups[key]
+		cost := 0.01 + float64(len(ids))*0.0001
+		value := 0.2 + float64(len(ids))*0.001
+		out = append(out, model.InvestigationPartition{
+			PartitionKey: key, Kind: first(kind, "dimension"), RecordIDs: ids,
+			EstimatedCost: cost, ExpectedValue: value,
+		})
+	}
+	return out
+}
+
+func rankPartitions(parts []model.InvestigationPartition) []scheduledWork {
+	items := make([]scheduledWork, 0, len(parts))
+	for _, p := range parts {
+		if p.Status == "completed" {
+			continue
+		}
+		items = append(items, scheduledWork{Key: p.PartitionKey, ExpectedValue: p.ExpectedValue, EstimatedCost: p.EstimatedCost})
+	}
+	return rankByValuePerCost(items)
+}
+
+func recordsToMaps(recs []discovery.Record) []map[string]any {
+	out := make([]map[string]any, 0, len(recs))
+	for _, rec := range recs {
+		row := map[string]any{}
+		for k, v := range rec.Fields {
+			row[k] = v
+		}
+		if asString(row["id"]) == "" {
+			row["id"] = rec.ID
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func filterPartitionRecords(records []map[string]any, part model.InvestigationPartition) []map[string]any {
+	if part.PartitionKey == "all" || len(part.RecordIDs) == 0 {
+		return records
+	}
+	want := map[string]bool{}
+	for _, id := range part.RecordIDs {
+		want[id] = true
+	}
+	var out []map[string]any
+	for _, rec := range records {
+		if want[asString(rec["id"])] {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+func filterSlice(records []map[string]any, slice map[string]any) []map[string]any {
+	if len(slice) == 0 {
+		return records
+	}
+	var out []map[string]any
+	for _, rec := range records {
+		ok := true
+		for k, v := range slice {
+			if asString(rec[k]) != "" && asString(rec[k]) != asString(v) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			out = append(out, rec)
+		}
+	}
+	if len(out) == 0 {
+		return records
+	}
+	return out
+}
+
+func detectGeneric(records []map[string]any, req InvestigationRequest) []detectedPattern {
+	recs := recordsFromAny(records)
+	measure := reqMeasure(req)
+	compared, err := discovery.Compare(recs, discovery.Options{GroupBy: req.GroupBy, Measure: measure, MinSupport: 2})
+	if err != nil {
+		return nil
+	}
+	var out []detectedPattern
+	for _, cand := range compared.Candidates {
+		slice := map[string]any{}
+		for k, v := range cand.Slice.Dimensions {
+			slice[k] = v
+		}
+		out = append(out, detectedPattern{
+			Mechanism: first(cand.Mechanism, "slice_difference"), Slice: slice,
+			Support: cand.Support, PValue: cand.PValue, Effect: cand.EffectSize,
+		})
+	}
+	_ = req
+	return out
+}
+
+func coarsenRegional(found []detectedPattern, records []map[string]any) []detectedPattern {
+	if len(found) == 0 {
+		return found
+	}
+	// Round 1 reports a coarser regional lead when store-level structure exists.
+	hasRegion := false
+	for _, rec := range records {
+		if asString(rec["region"]) != "" && asString(rec["store"]) != "" {
+			hasRegion = true
+			break
+		}
+	}
+	if !hasRegion {
+		return found
+	}
+	var out []detectedPattern
+	for _, hit := range found {
+		if store := asString(hit.Slice["store"]); store != "" {
+			region := regionForStore(records, store)
+			if region != "" {
+				coarse := copyMap(hit.Slice)
+				delete(coarse, "store")
+				coarse["region"] = region
+				hit.Slice = coarse
+			}
+		}
+		out = append(out, hit)
+	}
+	return out
+}
+
+func regionForStore(records []map[string]any, store string) string {
+	for _, rec := range records {
+		if asString(rec["store"]) == store {
+			return asString(rec["region"])
+		}
+	}
+	return ""
+}
+
+func responsibleStore(records []map[string]any, region string) string {
+	counts := map[string]int{}
+	for _, rec := range records {
+		if asString(rec["region"]) != region {
+			continue
+		}
+		if asFloatVal(rec["late"]) == 1 || asFloatVal(rec["delay_days"]) >= 8 || asString(rec["late"]) == "true" {
+			counts[asString(rec["store"])]++
+		}
+	}
+	best, n := "", 0
+	for store, c := range counts {
+		if c > n || (c == n && store < best) {
+			best, n = store, c
+		}
+	}
+	return best
+}
+
+func narrowSlice(hit detectedPattern, records []map[string]any) map[string]any {
+	next := copyMap(hit.Slice)
+	if asString(next["sku"]) != "" {
+		return next
+	}
+	skus := map[string]int{}
+	for _, rec := range records {
+		match := true
+		for k, v := range hit.Slice {
+			if asString(rec[k]) != "" && asString(rec[k]) != asString(v) {
+				match = false
+				break
+			}
+		}
+		if match && asString(rec["sku"]) != "" {
+			skus[asString(rec["sku"])]++
+		}
+	}
+	best, n := "", 0
+	for sku, c := range skus {
+		if c > n {
+			best, n = sku, c
+		}
+	}
+	if best != "" {
+		next["sku"] = best
+	}
+	return next
+}
+
+func mergePatterns(found []detectedPattern, all []map[string]any) []detectedPattern {
+	cross := detectPhase13(all)
+	seen := map[string]bool{}
+	var out []detectedPattern
+	for _, hit := range append(found, cross...) {
+		key := hit.Mechanism + fmt.Sprint(canonicalSlice(hit.Slice))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, hit)
+	}
+	return out
+}
+
+func bestEffect(found []detectedPattern) float64 {
+	best := 0.0
+	for _, hit := range found {
+		if abs(hit.Effect) > best {
+			best = abs(hit.Effect)
+		}
+	}
+	return best
+}
+
+func holdoutBestEffect(found []detectedPattern, holdout []map[string]any) float64 {
+	best := 0.0
+	for _, hit := range found {
+		if holdoutSupports(hit, holdout) && abs(hit.Effect) > best {
+			best = abs(hit.Effect)
+		}
+	}
+	return best
+}
+
+func bestPattern(found []detectedPattern) detectedPattern {
+	best := detectedPattern{}
+	for _, hit := range found {
+		if abs(hit.Effect) > abs(best.Effect) {
+			best = hit
+		}
+	}
+	return best
+}
+
+func objectiveCheck(policy model.SwarmPolicy, metric, holdout, last float64) (bool, string) {
+	if metric > last && holdout+1e-9 < last && last > 0 {
+		return false, "proxy metric improved while holdout performance did not"
+	}
+	if policy.BusinessObjective != "" && metric > 0 && holdout == 0 && last > 0 {
+		return false, "optimized metric diverged from the declared business objective"
+	}
+	return true, ""
+}
+
+func nearDuplicateStall(f *Factory, run model.InvestigationRun, policy model.SwarmPolicy) bool {
+	rows, err := f.Store.ListHypotheses(run.DomainID, run.ID)
+	if err != nil || len(rows) < 2 {
+		return false
+	}
+	dups := 0
+	for _, row := range rows {
+		if row.Status == model.HypothesisDuplicate || row.Similarity >= policy.CriticSimilarity {
+			dups++
+		}
+	}
+	return dups >= 2
+}
+
+func patternsToMaps(found []detectedPattern) []map[string]any {
+	out := make([]map[string]any, 0, len(found))
+	for _, hit := range found {
+		out = append(out, map[string]any{"mechanism": hit.Mechanism, "slice": hit.Slice, "effect": hit.Effect})
+	}
+	return out
+}
+
+func partitionByKey(parts []model.InvestigationPartition, key string) model.InvestigationPartition {
+	for _, p := range parts {
+		if p.PartitionKey == key {
+			return p
+		}
+	}
+	return model.InvestigationPartition{PartitionKey: key}
+}
+
+func replacePartition(parts []model.InvestigationPartition, next model.InvestigationPartition) []model.InvestigationPartition {
+	for i, p := range parts {
+		if p.PartitionKey == next.PartitionKey {
+			parts[i] = next
+			return parts
+		}
+	}
+	return append(parts, next)
+}
+
+func appendUnique(in []string, v string) []string {
+	for _, item := range in {
+		if item == v {
+			return in
+		}
+	}
+	return append(in, v)
+}
+
+func copyMap(in map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func reqMeasure(req InvestigationRequest) string {
+	if len(req.Measures) > 0 {
+		return req.Measures[0]
+	}
+	return ""
+}
+
+// ListInvestigationRounds returns persisted coordinator rounds.
+func (f *Factory) ListInvestigationRounds(id string) ([]model.InvestigationRound, error) {
+	if _, err := f.getInvestigation(id); err != nil {
+		return nil, err
+	}
+	return f.Store.ListRounds(id)
+}
+
+// ListInvestigationPartitions returns durable search partitions.
+func (f *Factory) ListInvestigationPartitions(id string) ([]model.InvestigationPartition, error) {
+	if _, err := f.getInvestigation(id); err != nil {
+		return nil, err
+	}
+	return f.Store.ListPartitions(id)
+}

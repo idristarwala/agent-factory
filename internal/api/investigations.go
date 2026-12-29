@@ -43,6 +43,53 @@ func (s *Server) investigationByID(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, err := s.Factory.InvestigationResults(id)
 		writeResult(w, rows, err)
+	case "findings":
+		if r.Method == http.MethodGet {
+			rows, err := s.Factory.ListInvestigationFindings(id)
+			writeResult(w, rows, err)
+			return
+		}
+		if r.Method != http.MethodPost {
+			writeMethod(w, "GET or POST /api/investigations/{id}/findings")
+			return
+		}
+		var in struct {
+			Kind            string `json:"kind"`
+			Body            string `json:"body"`
+			TargetFindingID string `json:"target_finding_id"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		row, err := s.Factory.ChallengeInvestigationFinding(id, actor(r).ID, in.TargetFindingID, in.Kind, in.Body)
+		writeResult(w, row, err)
+	case "hypotheses":
+		if r.Method != http.MethodGet {
+			writeMethod(w, "GET /api/investigations/{id}/hypotheses")
+			return
+		}
+		run, err := s.Factory.GetInvestigation(id)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		rows, err := s.Factory.ListHypotheses(run.DomainID, id)
+		writeResult(w, rows, err)
+	case "rounds":
+		if r.Method != http.MethodGet {
+			writeMethod(w, "GET /api/investigations/{id}/rounds")
+			return
+		}
+		rows, err := s.Factory.ListInvestigationRounds(id)
+		writeResult(w, rows, err)
+	case "partitions":
+		if r.Method != http.MethodGet {
+			writeMethod(w, "GET /api/investigations/{id}/partitions")
+			return
+		}
+		rows, err := s.Factory.ListInvestigationPartitions(id)
+		writeResult(w, rows, err)
 	default:
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/investigations/{id}")
@@ -51,4 +98,13 @@ func (s *Server) investigationByID(w http.ResponseWriter, r *http.Request) {
 		run, err := s.Factory.GetInvestigation(id)
 		writeResult(w, run, err)
 	}
+}
+
+func (s *Server) hypotheses(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethod(w, "GET /api/hypotheses")
+		return
+	}
+	rows, err := s.Factory.ListHypotheses(r.URL.Query().Get("domain_id"), r.URL.Query().Get("investigation_id"))
+	writeResult(w, rows, err)
 }

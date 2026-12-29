@@ -5035,6 +5035,148 @@
           }
         ]
       }
+    },
+    "/api/investigations/{id}/findings": {
+      "get": {
+        "operationId": "get_api_investigations_id_findings",
+        "summary": "GET /api/investigations/{id}/findings",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_api_investigations_id_findings",
+        "summary": "POST /api/investigations/{id}/findings",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/investigations/{id}/hypotheses": {
+      "get": {
+        "operationId": "get_api_investigations_id_hypotheses",
+        "summary": "GET /api/investigations/{id}/hypotheses",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/investigations/{id}/rounds": {
+      "get": {
+        "operationId": "get_api_investigations_id_rounds",
+        "summary": "GET /api/investigations/{id}/rounds",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/investigations/{id}/partitions": {
+      "get": {
+        "operationId": "get_api_investigations_id_partitions",
+        "summary": "GET /api/investigations/{id}/partitions",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/hypotheses": {
+      "get": {
+        "operationId": "get_api_hypotheses",
+        "summary": "GET /api/hypotheses",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
     }
   },
   "components": {

@@ -72,6 +72,7 @@ type Factory struct {
 	runtimeReady       map[string]bool
 	investMu           sync.Mutex
 	investCancel       map[string]context.CancelFunc
+	swarmMu            sync.Mutex
 	asOfMu             sync.Mutex
 	asOfCutoff         string
 	asOfUnknown        string
@@ -759,7 +760,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		ExecutionMode: executionMode, TeamMode: runtimeTeam, RequestedTeamMode: requestedTeam,
 		Specialists: append([]model.SpecialistTemplate{}, in.Specialists...), SpecialistPolicy: normalizeSpecialistPolicy(in.SpecialistPolicy),
 		AdversarialVerifier: normalizeVerifier(in.AdversarialVerifier), Escalation: normalizeEscalation(in.Escalation),
-		SwarmPolicy:  normalizeSwarmPolicy(in.SwarmPolicy, in.SpecialistPolicy),
+		SwarmPolicy:  normalizeSwarmDiscovery(normalizeSwarmPolicy(in.SwarmPolicy, in.SpecialistPolicy)),
 		BaselineGate: gate, TeamOverrideReason: overrideReason, TeamOverriddenBy: overriddenBy,
 		DecisionMemory: in.DecisionMemory, Memory: normalizeMemoryConfig(in.Memory, in.DecisionMemory), Triggers: append([]model.TriggerSpec{}, in.Triggers...),
 		DownstreamDomains:   append([]model.PipelineLink{}, in.DownstreamDomains...),

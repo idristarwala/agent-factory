@@ -21,19 +21,26 @@ const toolCompareRecords = "compare_records"
 
 // InvestigationRequest starts a dataset-level discovery run.
 type InvestigationRequest struct {
-	DomainID   string           `json:"domain_id"`
-	Question   string           `json:"question"`
-	Records    []map[string]any `json:"records,omitempty"`
-	Sources    []string         `json:"sources,omitempty"`
-	Filters    map[string]any   `json:"filters,omitempty"`
-	TimeRange  map[string]any   `json:"time_range,omitempty"`
-	Measures   []string         `json:"measures,omitempty"`
-	GroupBy    []string         `json:"group_by,omitempty"`
-	MaxRows    int              `json:"max_rows,omitempty"`
-	MaxTokens  int              `json:"max_tokens,omitempty"`
-	MaxCostUSD float64          `json:"max_cost_usd,omitempty"`
-	MaxWallMS  int              `json:"max_wall_ms,omitempty"`
-	Wait       bool             `json:"wait,omitempty"`
+	DomainID       string           `json:"domain_id"`
+	Question       string           `json:"question"`
+	Records        []map[string]any `json:"records,omitempty"`
+	Sources        []string         `json:"sources,omitempty"`
+	Filters        map[string]any   `json:"filters,omitempty"`
+	TimeRange      map[string]any   `json:"time_range,omitempty"`
+	Measures       []string         `json:"measures,omitempty"`
+	GroupBy        []string         `json:"group_by,omitempty"`
+	MaxRows        int              `json:"max_rows,omitempty"`
+	MaxTokens      int              `json:"max_tokens,omitempty"`
+	MaxCostUSD     float64          `json:"max_cost_usd,omitempty"`
+	MaxWallMS      int              `json:"max_wall_ms,omitempty"`
+	Wait           bool             `json:"wait,omitempty"`
+	Swarm          bool             `json:"swarm,omitempty"`
+	Seed           int64            `json:"seed,omitempty"`
+	PartitionBy    []string         `json:"partition_by,omitempty"`
+	PartitionKind  string           `json:"partition_kind,omitempty"`
+	MaxRounds      int              `json:"max_rounds,omitempty"`
+	HoldoutRecords []map[string]any `json:"holdout_records,omitempty"`
+	Scripts        []string         `json:"scripts,omitempty"`
 }
 
 func (f *Factory) compareRecordsTool() registeredTool {
@@ -88,7 +95,10 @@ func (f *Factory) StartInvestigation(req InvestigationRequest) (model.Investigat
 		Budget: map[string]any{
 			"max_rows": req.MaxRows, "max_tokens": req.MaxTokens, "max_cost_usd": req.MaxCostUSD, "max_wall_ms": req.MaxWallMS,
 		},
-		CreatedAt: now, UpdatedAt: now,
+		Swarm: req.Swarm || len(req.PartitionBy) > 0 || req.MaxRounds > 1, Seed: req.Seed,
+		PartitionBy: append([]string{}, req.PartitionBy...), PartitionKind: req.PartitionKind, MaxRounds: req.MaxRounds,
+		HoldoutRecords: append([]map[string]any{}, req.HoldoutRecords...),
+		CreatedAt:      now, UpdatedAt: now,
 	}
 	if err := f.save("investigation_run", run.ID, run); err != nil {
 		return run, err
@@ -149,6 +159,12 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 	}
 
 	discoveryRecs, holdoutRecs, discoveryIDs, holdoutIDs := splitHoldout(records)
+	if len(req.HoldoutRecords) > 0 {
+		discoveryRecs = records
+		holdoutRecs = recordsFromAny(req.HoldoutRecords)
+		discoveryIDs = idsOf(records)
+		holdoutIDs = idsOf(holdoutRecs)
+	}
 	run.DiscoveryIDs = discoveryIDs
 	run.HoldoutIDs = holdoutIDs
 
@@ -172,6 +188,13 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 	if len(req.Measures) > 1 {
 		outcome = req.Measures[1]
 	}
+	if wantsSwarm(req) || run.Swarm {
+		if len(req.HoldoutRecords) == 0 && len(run.HoldoutRecords) > 0 {
+			req.HoldoutRecords = run.HoldoutRecords
+		}
+		return f.runSwarmInvestigation(ctx, run, req, records, snap, discoveryRecs, holdoutRecs)
+	}
+
 	compared, err := discovery.Compare(discoveryRecs, discovery.Options{
 		GroupBy: req.GroupBy, Measure: measure, Outcome: outcome, TimeField: timeField(req), MinSupport: 2,
 	})
@@ -282,6 +305,10 @@ func (f *Factory) InvestigationResults(id string) (map[string]any, error) {
 		"id": run.ID, "status": run.Status, "question": run.Question, "patterns": run.Patterns,
 		"no_pattern": run.NoPattern, "truncated": run.Truncated, "warning": run.Warning,
 		"snapshot_id": run.SnapshotID, "discovery_ids": run.DiscoveryIDs, "holdout_ids": run.HoldoutIDs,
+		"confirmed_patterns": run.ConfirmedPatterns, "stop_reason": run.StopReason, "hypothesis_count": run.HypothesisCount,
+		"cost_usd": run.CostUSD, "cost_per_confirmed_finding": run.CostPerFinding,
+		"failed_partitions": run.FailedPartitions, "skipped_partitions": run.SkippedPartitions,
+		"critic_wakes": run.CriticWakes, "objective_flags": run.ObjectiveFlags, "swarm": run.Swarm,
 	}, nil
 }
 
@@ -323,6 +350,14 @@ func (f *Factory) rehydrateInvestigations() error {
 		req := InvestigationRequest{
 			DomainID: run.DomainID, Question: run.Question, Sources: run.Sources, Filters: run.Filters,
 			TimeRange: run.TimeRange, Measures: run.Measures, GroupBy: run.GroupBy, Wait: false,
+			Swarm: run.Swarm, Seed: run.Seed, PartitionBy: run.PartitionBy, PartitionKind: run.PartitionKind,
+			MaxRounds: run.MaxRounds, HoldoutRecords: run.HoldoutRecords,
+		}
+		if run.Budget != nil {
+			req.MaxCostUSD = asFloat(run.Budget["max_cost_usd"])
+			req.MaxWallMS = int(asFloat(run.Budget["max_wall_ms"]))
+			req.MaxRows = int(asFloat(run.Budget["max_rows"]))
+			req.MaxTokens = int(asFloat(run.Budget["max_tokens"]))
 		}
 		if run.SnapshotID != "" {
 			if snapRaw, err := f.Store.Get("dataset_snapshot", run.SnapshotID); err == nil && snapRaw != nil {

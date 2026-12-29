@@ -39,6 +39,7 @@ func allMigrations() []migration {
 		{version: 12, up: func(s *Store) error { return s.execAll(schemaV12SQL()) }, down: (*Store).MigrateDownV12},
 		{version: 13, up: (*Store).applySchemaV13, down: (*Store).MigrateDownV13},
 		{version: 14, up: (*Store).applySchemaV14, down: (*Store).MigrateDownV14},
+		{version: 15, up: (*Store).applySchemaV15, down: (*Store).MigrateDownV15},
 	}
 }
 
@@ -99,6 +100,13 @@ func (s *Store) applySchemaV13() error {
 func (s *Store) applySchemaV14() error {
 	stmts := append([]string{}, schemaV14SQL()...)
 	for _, table := range tenantTables() {
+		exists, err := s.tableExists(table)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
 		has, err := s.hasColumn(table, "tenant_id")
 		if err != nil {
 			return err
@@ -230,6 +238,27 @@ func (s *Store) MigrateDownV14() error {
 	return s.execAll(schemaV14DownSQL())
 }
 
+func (s *Store) applySchemaV15() error {
+	if err := s.execAll(schemaV15SQL()); err != nil {
+		return err
+	}
+	var stmts []string
+	for _, table := range []string{"hypothesis_ledger", "investigation_findings", "investigation_rounds", "investigation_partitions"} {
+		has, err := s.hasColumn(table, "tenant_id")
+		if err != nil {
+			return err
+		}
+		if !has {
+			stmts = append(stmts, `ALTER TABLE `+table+` ADD COLUMN tenant_id TEXT`)
+		}
+	}
+	return s.execAll(stmts)
+}
+
+func (s *Store) MigrateDownV15() error {
+	return s.execAll(schemaV15DownSQL())
+}
+
 func (s *Store) ensureMigrationCatalog() error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS meta (
@@ -329,5 +358,79 @@ func schemaV14DownSQL() []string {
 		`DROP INDEX IF EXISTS idx_open_members_tenant`,
 		`DROP INDEX IF EXISTS idx_scheduler_leases_expires`,
 		`DROP TABLE IF EXISTS scheduler_leases`,
+	}
+}
+
+func schemaV15SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS hypothesis_ledger (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			investigation_id TEXT NOT NULL,
+			fingerprint TEXT NOT NULL,
+			snapshot_hash TEXT NOT NULL,
+			status TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_hypothesis_ledger_fp
+			ON hypothesis_ledger (tenant_id, domain_id, snapshot_hash, fingerprint)`,
+		`CREATE INDEX IF NOT EXISTS idx_hypothesis_ledger_inv
+			ON hypothesis_ledger (investigation_id, status)`,
+		`CREATE TABLE IF NOT EXISTS investigation_findings (
+			id TEXT PRIMARY KEY,
+			investigation_id TEXT NOT NULL,
+			domain_id TEXT NOT NULL,
+			round INTEGER NOT NULL,
+			author_id TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			execution_status TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_investigation_findings_inv
+			ON investigation_findings (investigation_id, round)`,
+		`CREATE TABLE IF NOT EXISTS investigation_rounds (
+			id TEXT PRIMARY KEY,
+			investigation_id TEXT NOT NULL,
+			round INTEGER NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_investigation_rounds_inv
+			ON investigation_rounds (investigation_id, round, tenant_id)`,
+		`CREATE TABLE IF NOT EXISTS investigation_partitions (
+			id TEXT PRIMARY KEY,
+			investigation_id TEXT NOT NULL,
+			partition_key TEXT NOT NULL,
+			status TEXT NOT NULL,
+			holder TEXT,
+			fencing_token TEXT,
+			lease_until TEXT,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_investigation_partitions_key
+			ON investigation_partitions (investigation_id, partition_key, tenant_id)`,
+	}
+}
+
+func schemaV15DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_investigation_partitions_key`,
+		`DROP TABLE IF EXISTS investigation_partitions`,
+		`DROP INDEX IF EXISTS idx_investigation_rounds_inv`,
+		`DROP TABLE IF EXISTS investigation_rounds`,
+		`DROP INDEX IF EXISTS idx_investigation_findings_inv`,
+		`DROP TABLE IF EXISTS investigation_findings`,
+		`DROP INDEX IF EXISTS idx_hypothesis_ledger_inv`,
+		`DROP INDEX IF EXISTS idx_hypothesis_ledger_fp`,
+		`DROP TABLE IF EXISTS hypothesis_ledger`,
 	}
 }

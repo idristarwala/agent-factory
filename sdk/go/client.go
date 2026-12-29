@@ -441,6 +441,59 @@ func (c *Client) CancelInvestigation(id string) (map[string]any, error) {
 	return out, err
 }
 
+// InvestigationFindings is GET /api/v1/investigations/{id}/findings.
+func (c *Client) InvestigationFindings(id string) (any, error) {
+	var out any
+	err := c.get("/api/v1/investigations/"+url.PathEscape(id)+"/findings", &out)
+	return out, err
+}
+
+// PostInvestigationFinding is POST /api/v1/investigations/{id}/findings.
+func (c *Client) PostInvestigationFinding(id string, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/investigations/"+url.PathEscape(id)+"/findings", body, &out)
+	return out, err
+}
+
+// InvestigationHypotheses is GET /api/v1/investigations/{id}/hypotheses.
+func (c *Client) InvestigationHypotheses(id string) (any, error) {
+	var out any
+	err := c.get("/api/v1/investigations/"+url.PathEscape(id)+"/hypotheses", &out)
+	return out, err
+}
+
+// InvestigationRounds is GET /api/v1/investigations/{id}/rounds.
+func (c *Client) InvestigationRounds(id string) (any, error) {
+	var out any
+	err := c.get("/api/v1/investigations/"+url.PathEscape(id)+"/rounds", &out)
+	return out, err
+}
+
+// InvestigationPartitions is GET /api/v1/investigations/{id}/partitions.
+func (c *Client) InvestigationPartitions(id string) (any, error) {
+	var out any
+	err := c.get("/api/v1/investigations/"+url.PathEscape(id)+"/partitions", &out)
+	return out, err
+}
+
+// ListHypotheses is GET /api/v1/hypotheses.
+func (c *Client) ListHypotheses(domainID, investigationID string) (any, error) {
+	var out any
+	path := "/api/v1/hypotheses"
+	q := url.Values{}
+	if domainID != "" {
+		q.Set("domain_id", domainID)
+	}
+	if investigationID != "" {
+		q.Set("investigation_id", investigationID)
+	}
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	err := c.get(path, &out)
+	return out, err
+}
+
 // RecordOutcome is POST /api/v1/outcomes.
 func (c *Client) RecordOutcome(body map[string]any) (map[string]any, error) {
 	var out map[string]any

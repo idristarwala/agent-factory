@@ -275,6 +275,7 @@ specialist_policy:
   max_cost_usd: 1.0
   max_turns_per_specialist: 4
   max_wall_time_seconds: 30
+  max_concurrency: 3
 specialists:
   - id: reader
     role: evidence-reader
@@ -290,6 +291,11 @@ v0.11.0 Wave A swarm fields:
 swarm_policy:
   max_board_rounds: 16
   max_case_tokens: 16000
+  discovery_rounds: 3
+  share_findings: true
+  critic_stall_rounds: 2
+  critic_similarity: 0.85
+  max_discovery_cost_usd: 2.0
 adversarial_verifier:
   enabled: true
   provider: anthropic
