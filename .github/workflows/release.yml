@@ -110,7 +110,20 @@ jobs:
           mkdir -p dist/proveit-scorecard
           cp -a "benchmarks/proveit/scorecards/v${VERSION}/." dist/proveit-scorecard/
           cp benchmarks/PROVEIT_SCORECARD.md dist/PROVEIT_SCORECARD.md
-          (cd dist && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          root = Path("dist")
+          rows = []
+          seen = {}
+          for path in sorted(p for p in root.rglob("*") if p.is_file() and p.name != "SHA256SUMS"):
+              if path.name in seen:
+                  raise SystemExit(f"duplicate release asset name {path.name}")
+              seen[path.name] = path
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              rows.append(f"{digest}  {path.name}")
+          (root / "SHA256SUMS").write_text("\n".join(rows) + "\n", encoding="utf-8")
+          PY
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ident.outputs.tag }}

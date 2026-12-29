@@ -11,16 +11,16 @@ TEXT = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-
 
 
 def main() -> int:
-    hash_at = TEXT.find("sha256sum")
+    hash_at = TEXT.find("SHA256SUMS")
     scorecard_at = TEXT.find("dist/proveit-scorecard")
     if hash_at < 0 or scorecard_at < 0:
-        print("release.yml is missing sha256sum or scorecard copy", file=sys.stderr)
+        print("release.yml is missing SHA256SUMS or scorecard copy", file=sys.stderr)
         return 1
     if hash_at < scorecard_at:
         print("SHA256SUMS is computed before scorecard artifacts are copied", file=sys.stderr)
         return 1
-    if "sha256sum *" in TEXT or "find . -type f ! -name SHA256SUMS" not in TEXT:
-        print("SHA256SUMS must hash regular files only; a directory argument fails the release job", file=sys.stderr)
+    if "sha256sum *" in TEXT or "duplicate release asset name" not in TEXT or "{path.name}" not in TEXT:
+        print("SHA256SUMS must list published asset basenames and reject duplicate names", file=sys.stderr)
         return 1
     print("release workflow hashes artifacts after scorecard copy")
     return 0
