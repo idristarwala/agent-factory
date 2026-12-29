@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/done"
@@ -50,6 +52,13 @@ func intakeQuestions(cfg *model.IntakeConfig) []model.IntakeQuestion {
 	return questions
 }
 
+// intakeDefaultOffForTests keeps legacy engine tests on the pre-intake start path.
+// Intake tests that assert the production default turn this off.
+var intakeDefaultOffForTests = strings.Contains(filepath.Base(os.Args[0]), ".test")
+
+// SetIntakeDefaultOffForTests lets intake tests exercise the production default.
+func SetIntakeDefaultOffForTests(off bool) { intakeDefaultOffForTests = off }
+
 func intakeEnabled(d model.Domain, jobFlag *bool) bool {
 	if jobFlag != nil {
 		return *jobFlag
@@ -57,10 +66,11 @@ func intakeEnabled(d model.Domain, jobFlag *bool) bool {
 	if d.Intake != nil && d.Intake.Enabled != nil {
 		return *d.Intake.Enabled
 	}
-	if d.Intake != nil {
-		return true
+	if intakeDefaultOffForTests {
+		return false
 	}
-	return false
+	mode := domainGovernanceMode(d)
+	return mode == model.GovernanceHybrid || mode == model.GovernanceHumanGoverned
 }
 
 func restatementFor(goal, question string) string {

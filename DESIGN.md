@@ -179,6 +179,6 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 
 ## 24. Triage cascade and clarify-first intake
 
-**Chosen:** packs may declare `triage_cascade` so code filters items before any model call, a cheap model labels the rest, and only unsettled items reach the strong model. Discarded items are sampled with a configurable rate and seed for audit. Per-stage counts and cost feed `BudgetGuard`. Packs may also set `intake.enabled` so hybrid and human-governed jobs restate the goal and ask up to five questions before planning. Autonomous jobs skip intake or use a Steward stand-in and never wait for a human.
+**Chosen:** packs may declare `triage_cascade` so code filters items before any model call, a cheap model labels the rest, and only unsettled items reach the strong model. Discarded items are sampled with a configurable rate and seed for audit. Per-stage counts and cost feed `BudgetGuard`. Hybrid and human-governed jobs restate the goal and ask up to five questions before planning unless intake is disabled. Autonomous jobs skip intake or use a Steward stand-in and never wait for a human.
 
 **Why:** sending every item to the frontier model wastes budget, and starting work before the goal is confirmed produces avoidable rework.

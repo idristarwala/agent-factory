@@ -128,6 +128,20 @@ func TestAutonomousIntakeNeverPauses(t *testing.T) {
 	}
 }
 
+func TestHybridIntakeStartsWithoutExplicitEnable(t *testing.T) {
+	engine.SetIntakeDefaultOffForTests(false)
+	t.Cleanup(func() { engine.SetIntakeDefaultOffForTests(true) })
+	f := openIntakeFactory(t, "default.db")
+	d := defineIntakeDomain(t, f, model.GovernanceHybrid, nil)
+	c, err := f.AdmitCase(engine.AdmitOptions{DomainID: d.ID, ItemID: "set-default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.IntakeStatus != model.IntakeStatusPending || c.Condition != model.CaseWaitingForPerson {
+		t.Fatalf("hybrid intake should start by default: %#v", c)
+	}
+}
+
 func TestIntakeDisablePerDomainAndJob(t *testing.T) {
 	f := openIntakeFactory(t, "disable.db")
 	off := false
