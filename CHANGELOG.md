@@ -39,6 +39,7 @@
 
 ### Fixed
 
+- Split the required `go` CI check across a package job and eight `internal/engine` shards so the race suite finishes under the default 10-minute test timeout. Every package and engine test still runs. See #534.
 - Multi-field Propose keeps each field's `reason` and `cited_evidence` unless a verifier or active lesson changes that field's value. A lesson or verifier update rewrites only the changed field and leaves sibling reasons and citations intact. See #534.
 - Carried the point-in-time as-of cutoff on the backtest call context instead of shared Factory fields, so concurrent live Observe, Propose, and RunTurn keep current sources, MCP tools, and active lessons. Two concurrent backtests with different cutoffs keep separate leakage reports. See #535.
 - Corrected discovery, SQL slice-search, CodeMode `sign_test`, and live-outcome lesson significance math. Continuous slices use Welch or Mann-Whitney, binary rates test against the rest rate, `sign_test` is two-sided, and outcome lessons apply ratio bias only to the prediction target field. See #536.
