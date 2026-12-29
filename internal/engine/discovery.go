@@ -43,6 +43,7 @@ type InvestigationRequest struct {
 	HoldoutRecords []map[string]any    `json:"holdout_records,omitempty"`
 	Scripts        []string            `json:"scripts,omitempty"`
 	DoneCriteria   *model.DoneCriteria `json:"done_criteria,omitempty"`
+	Intake         *bool               `json:"intake,omitempty"`
 }
 
 func (f *Factory) compareRecordsTool() registeredTool {
@@ -112,6 +113,19 @@ func (f *Factory) StartInvestigation(req InvestigationRequest) (model.Investigat
 		run.DoneCriteria = d.DoneCriteria
 	} else {
 		run.DoneUnchecked = true
+	}
+	if d, dErr := f.getDomain(req.DomainID); dErr == nil {
+		paused, intakeErr := f.startInvestigationIntake(&run, d, req.Intake)
+		if intakeErr != nil {
+			return run, intakeErr
+		}
+		if paused {
+			run.IntakeRecords = append([]map[string]any{}, req.Records...)
+			if err := f.save("investigation_run", run.ID, run); err != nil {
+				return run, err
+			}
+			return run, nil
+		}
 	}
 	if err := f.save("investigation_run", run.ID, run); err != nil {
 		return run, err

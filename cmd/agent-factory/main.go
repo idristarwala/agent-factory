@@ -116,6 +116,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runGenerality(args[1:], stdout, stderr)
 	case "learning-curve":
 		return runLearningCurve(args[1:], stdout, stderr)
+	case "triage":
+		return runTriage(args[1:], stdout, stderr)
+	case "intake-confirm":
+		return runIntakeConfirm(args[1:], stdout, stderr)
 	case "mcp":
 		return runMCP(args[1:], stdout, stderr)
 	case "db":
@@ -171,6 +175,8 @@ commands:
   challenge-intake     validate an adversarial domain pack [--path DIR]
   generality           score cross-field generality for discovered domain packs [--root DIR]
   learning-curve       replay a chronological learning curve against a frozen copy [--dataset NAME] [--scenario NAME]
+  triage               run a domain triage cascade over items [--domain ID] [--items FILE]
+  intake-confirm       confirm clarify-first intake [--id ID] [--restatement TEXT]
   mcp oauth            start interactive OAuth 2.1 PKCE for a domain MCP server [--domain ID] [--server NAME]
   db backup            write an online database backup [--out FILE]
   db retain            archive expired events, work, sessions, and idempotency keys
@@ -1542,5 +1548,71 @@ func runLearningCurve(args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(report)
+	return 0
+}
+
+func runTriage(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("triage", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domainID := fs.String("domain", "", "domain id")
+	itemsPath := fs.String("items", "", "JSON array of items")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *domainID == "" || *itemsPath == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory triage --domain ID --items FILE")
+		return 2
+	}
+	raw, err := os.ReadFile(*itemsPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	var items []map[string]any
+	if err := json.Unmarshal(raw, &items); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	run, err := f.RunTriage(engine.TriageRequest{DomainID: *domainID, Items: items})
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(run)
+	return 0
+}
+
+func runIntakeConfirm(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("intake-confirm", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	id := fs.String("id", "", "intake id")
+	restatement := fs.String("restatement", "", "corrected restatement")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *id == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory intake-confirm --id ID [--restatement TEXT]")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	rec, err := f.ConfirmIntake(*id, engine.IntakeConfirmInput{ActorID: "owner-1", Restatement: *restatement})
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(rec)
 	return 0
 }

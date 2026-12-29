@@ -44,6 +44,7 @@ func allMigrations() []migration {
 		{version: 16, up: (*Store).applySchemaV16, down: (*Store).MigrateDownV16},
 		{version: 17, up: (*Store).applySchemaV17, down: (*Store).MigrateDownV17},
 		{version: 18, up: (*Store).applySchemaV18, down: (*Store).MigrateDownV18},
+		{version: 19, up: (*Store).applySchemaV19, down: (*Store).MigrateDownV19},
 	}
 }
 
@@ -298,6 +299,14 @@ func (s *Store) applySchemaV18() error {
 
 func (s *Store) MigrateDownV18() error {
 	return s.execAll(schemaV18DownSQL())
+}
+
+func (s *Store) applySchemaV19() error {
+	return s.execAll(schemaV19SQL())
+}
+
+func (s *Store) MigrateDownV19() error {
+	return s.execAll(schemaV19DownSQL())
 }
 
 func (s *Store) ensureMigrationCatalog() error {
@@ -603,5 +612,42 @@ func schemaV18DownSQL() []string {
 	return []string{
 		`DROP INDEX IF EXISTS idx_done_evaluations_subject`,
 		`DROP TABLE IF EXISTS done_evaluations`,
+	}
+}
+
+func schemaV19SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS triage_runs (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			status TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_triage_runs_domain
+			ON triage_runs (tenant_id, domain_id, created_at)`,
+		`CREATE TABLE IF NOT EXISTS intake_records (
+			id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
+			subject_kind TEXT NOT NULL,
+			subject_id TEXT NOT NULL,
+			status TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_intake_records_subject
+			ON intake_records (tenant_id, subject_kind, subject_id, created_at)`,
+	}
+}
+
+func schemaV19DownSQL() []string {
+	return []string{
+		`DROP INDEX IF EXISTS idx_intake_records_subject`,
+		`DROP TABLE IF EXISTS intake_records`,
+		`DROP INDEX IF EXISTS idx_triage_runs_domain`,
+		`DROP TABLE IF EXISTS triage_runs`,
 	}
 }

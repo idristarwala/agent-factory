@@ -286,6 +286,9 @@ func (f *Factory) runTurn(ctx context.Context, caseID, message string) (TurnResu
 	if err != nil {
 		return TurnResult{}, err
 	}
+	if err := f.intakeBlocksWork("case", c.ID); err != nil {
+		return TurnResult{}, err
+	}
 	if !c.Condition.Open() {
 		return TurnResult{}, f.refuse("Turn", "the case is closed")
 	}
@@ -385,6 +388,9 @@ func (f *Factory) CaseView(caseID string) (map[string]any, error) {
 			if len(evals) > 0 {
 				raw["done_evaluation"] = evals[len(evals)-1]
 			}
+		}
+		if intake, intakeErr := f.Store.GetIntakeForSubject("case", caseID); intakeErr == nil && intake != nil {
+			raw["intake"] = intake
 		}
 	}
 	return raw, nil

@@ -1035,6 +1035,41 @@ func (c *Client) EvaluateCaseDone(caseID string) (map[string]any, error) {
 	return out, err
 }
 
+// RunTriage is POST /api/v1/triage.
+func (c *Client) RunTriage(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/triage", body, &out)
+	return out, err
+}
+
+// GetTriageRun is GET /api/v1/triage/{id}.
+func (c *Client) GetTriageRun(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/triage/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ListIntakes is GET /api/v1/intake.
+func (c *Client) ListIntakes() ([]map[string]any, error) {
+	var out []map[string]any
+	err := c.get("/api/v1/intake", &out)
+	return out, err
+}
+
+// GetIntake is GET /api/v1/intake/{id}.
+func (c *Client) GetIntake(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/intake/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ConfirmIntake is POST /api/v1/intake/{id}/confirm.
+func (c *Client) ConfirmIntake(id string, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/intake/"+url.PathEscape(id)+"/confirm", body, &out)
+	return out, err
+}
+
 // ChallengePlan is GET /api/v1/challenges/plan.
 func (c *Client) ChallengePlan() (map[string]any, error) {
 	var out map[string]any

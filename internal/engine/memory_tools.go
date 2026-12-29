@@ -641,7 +641,7 @@ func (f *Factory) HandleOperatorMCP(actorID, method string, params map[string]an
 		}
 		return map[string]any{"contents": []map[string]any{got}}, nil
 	case "tools/list":
-		return map[string]any{"tools": append(findingMCPTools(), doneMCPTools()...)}, nil
+		return map[string]any{"tools": append(append(findingMCPTools(), doneMCPTools()...), triageIntakeMCPTools()...)}, nil
 	case "tools/call":
 		return f.callFindingMCP(actorID, params)
 	case "ping":
@@ -685,6 +685,8 @@ func (f *Factory) callFindingMCP(actorID string, params map[string]any) (any, er
 	switch name {
 	case "get_done_evaluation", "list_done_evaluations", "evaluate_done_criteria":
 		return f.callDoneMCP(name, args)
+	case "run_triage", "get_triage_run", "get_intake", "confirm_intake":
+		return f.callTriageIntakeMCP(name, args)
 	case "submit_finding":
 		if strings.TrimSpace(actorID) == "" {
 			return nil, fmt.Errorf("authenticated actor is required to submit a finding")
@@ -756,6 +758,50 @@ func (f *Factory) callDoneMCP(name string, args map[string]any) (any, error) {
 		payload, err = f.ListDoneEvaluations(fmt.Sprint(args["subject_kind"]), fmt.Sprint(args["subject_id"]))
 	case "get_done_evaluation":
 		payload, err = f.GetDoneEvaluation(fmt.Sprint(args["id"]))
+	default:
+		return nil, fmt.Errorf("unknown tool %s", name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	body, _ := json.Marshal(payload)
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": string(body)}}}, nil
+}
+
+func triageIntakeMCPTools() []map[string]any {
+	return []map[string]any{
+		{"name": "run_triage", "description": "Run the domain triage cascade over items and return per-stage counts, cost, and the audit sample.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"domain_id": map[string]any{"type": "string"}, "items": map[string]any{"type": "array"}}, "required": []any{"domain_id"}}},
+		{"name": "get_triage_run", "description": "Read a persisted triage cascade report, including the discarded-item audit sample.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}, "required": []any{"id"}}},
+		{"name": "get_intake", "description": "Read a clarify-first intake record with restatement, questions, answers, and confirmation.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}, "case_id": map[string]any{"type": "string"}}}},
+		{"name": "confirm_intake", "description": "Confirm or correct clarify-first intake and unblock planning.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}, "restatement": map[string]any{"type": "string"}, "answers": map[string]any{"type": "object"}}, "required": []any{"id"}}},
+	}
+}
+
+func (f *Factory) callTriageIntakeMCP(name string, args map[string]any) (any, error) {
+	var payload any
+	var err error
+	switch name {
+	case "run_triage":
+		var items []map[string]any
+		raw, _ := json.Marshal(args["items"])
+		_ = json.Unmarshal(raw, &items)
+		payload, err = f.RunTriage(TriageRequest{DomainID: fmt.Sprint(args["domain_id"]), Items: items})
+	case "get_triage_run":
+		payload, err = f.GetTriageRun(fmt.Sprint(args["id"]))
+	case "get_intake":
+		if id := strings.TrimSpace(fmt.Sprint(args["id"])); id != "" && id != "<nil>" {
+			payload, err = f.GetIntake(id)
+		} else {
+			payload, err = f.GetSubjectIntake("case", fmt.Sprint(args["case_id"]))
+		}
+	case "confirm_intake":
+		answers := map[string]string{}
+		if raw, ok := args["answers"].(map[string]any); ok {
+			for k, v := range raw {
+				answers[k] = fmt.Sprint(v)
+			}
+		}
+		payload, err = f.ConfirmIntake(fmt.Sprint(args["id"]), IntakeConfirmInput{Restatement: fmt.Sprint(args["restatement"]), Answers: answers})
 	default:
 		return nil, fmt.Errorf("unknown tool %s", name)
 	}

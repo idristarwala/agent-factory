@@ -542,4 +542,24 @@ export class AgentFactoryClient {
   evaluateCaseDone(caseId: string): Promise<Json> {
     return this.request("POST", `/api/v1/cases/${encodeURIComponent(caseId)}/done-criteria/evaluate`, {});
   }
+
+  runTriage(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/triage", body);
+  }
+
+  getTriageRun(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/triage/${encodeURIComponent(id)}`);
+  }
+
+  listIntakes(): Promise<unknown> {
+    return this.request("GET", "/api/v1/intake");
+  }
+
+  getIntake(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/intake/${encodeURIComponent(id)}`);
+  }
+
+  confirmIntake(id: string, body: Json): Promise<Json> {
+    return this.request("POST", `/api/v1/intake/${encodeURIComponent(id)}/confirm`, body);
+  }
 }

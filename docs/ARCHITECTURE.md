@@ -370,6 +370,8 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `public_submissions` | `id` | Local public-benchmark artifacts and recorded external status |
 | `challenge_packs` | `id` | Adversarial domain-pack intake and isolated evaluation records |
 | `done_evaluations` | `id` | Tenant-scoped done-criteria check results with expected and observed values |
+| `triage_runs` | `id` | Tenant-scoped triage cascade reports, stage costs, and discarded-item audit samples |
+| `intake_records` | `id` | Tenant-scoped clarify-first restatements, questions, answers, and confirmation |
 
 ### Logical `records.kind` values
 
@@ -580,6 +582,18 @@ erDiagram
     TEXT tenant_id
   }
   done_evaluations {
+    TEXT id PK
+    TEXT subject_id
+    TEXT status
+    TEXT tenant_id
+  }
+  triage_runs {
+    TEXT id PK
+    TEXT domain_id
+    TEXT status
+    TEXT tenant_id
+  }
+  intake_records {
     TEXT id PK
     TEXT subject_id
     TEXT status

@@ -6,6 +6,7 @@ import { ImageGallery } from "./ImageGallery";
 import { LineagePanel } from "./LineagePanel";
 import { QuestionsPanel } from "./QuestionsPanel";
 import { subscribeStream, type StreamEvent } from "./streams";
+import { IntakePanel } from "./IntakePanel";
 import { SwarmPanel } from "./SwarmPanel";
 import type { ImageEvidence, LineageView, Row } from "./types";
 
@@ -73,6 +74,7 @@ export function CaseDetail({ detail, onClose, onTurn, onObserve, onOpenCase, que
       </header>
       <p>Status: {String(detail.condition ?? "")}</p>
       <p>Domain: {String(detail.domain_id ?? "")}</p>
+      {detail.intake ? <IntakePanel intake={detail.intake as Row} /> : null}
       {detail.done_evaluation ? (
         <section aria-label="Done-criteria checks">
           <h3>Done criteria</h3>
