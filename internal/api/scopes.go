@@ -21,6 +21,14 @@ func requiredScope(r *http.Request) string {
 		return "act"
 	case path == "/api/findings" && r.Method == http.MethodPost:
 		return "findings"
+	case path == "/api/business-value" && r.Method == http.MethodPost:
+		return "policy"
+	case path == "/api/benchmarks/submissions" && r.Method == http.MethodPost:
+		return "policy"
+	case strings.HasPrefix(path, "/api/benchmarks/"):
+		return "policy"
+	case strings.HasPrefix(path, "/api/challenges"):
+		return "policy"
 	case strings.HasPrefix(path, "/api/patterns/") && strings.HasSuffix(path, "/review"):
 		return "decide"
 	case strings.HasPrefix(path, "/api/lessons") || strings.HasPrefix(path, "/api/standing-permissions") || strings.HasPrefix(path, "/api/addons") || path == "/api/domains/load" || path == "/api/define" || strings.HasPrefix(path, "/api/pins") || strings.Contains(path, "/pins") || strings.HasPrefix(path, "/api/discovery-runs") || strings.HasPrefix(path, "/api/patterns") || strings.Contains(path, "/holdout-split") || strings.HasPrefix(path, "/api/proveit") || (strings.HasPrefix(path, "/api/streams") && (r.Method == http.MethodPut || r.Method == http.MethodPost)):

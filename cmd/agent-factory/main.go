@@ -106,6 +106,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runInvestigationCancel(args[1:], stdout, stderr)
 	case "reassess-lessons":
 		return runReassessLessons(args[1:], stdout, stderr)
+	case "business-value":
+		return runBusinessValue(args[1:], stdout, stderr)
+	case "benchmark-submit":
+		return runBenchmarkSubmit(args[1:], stdout, stderr)
+	case "challenge-intake":
+		return runChallengeIntake(args[1:], stdout, stderr)
 	case "mcp":
 		return runMCP(args[1:], stdout, stderr)
 	case "db":
@@ -156,6 +162,9 @@ commands:
   investigation        print investigation status or results [--id ID] [--results]
   investigation-cancel cancel a dataset investigation [--id ID]
   reassess-lessons     reassess stored lessons with the stable significance test [--domain ID]
+  business-value       score retail predictions in modeled dollars and analyst hours [--input FILE]
+  benchmark-submit     write local TSB-AD, M5-style, or tau-bench upload files [--input FILE]
+  challenge-intake     validate an adversarial domain pack [--path DIR]
   mcp oauth            start interactive OAuth 2.1 PKCE for a domain MCP server [--domain ID] [--server NAME]
   db backup            write an online database backup [--out FILE]
   db retain            archive expired events, work, sessions, and idempotency keys
@@ -981,6 +990,108 @@ func runReassessLessons(args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(rows)
+	return 0
+}
+
+func runBusinessValue(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("business-value", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	inputPath := fs.String("input", "", "JSON scoring request")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *inputPath == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory business-value --input FILE")
+		return 2
+	}
+	raw, err := os.ReadFile(*inputPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	var in engine.BusinessValueInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	rec, err := f.ScoreBusinessValue("cli", in)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(rec)
+	return 0
+}
+
+func runBenchmarkSubmit(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("benchmark-submit", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	inputPath := fs.String("input", "", "JSON submission request")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *inputPath == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory benchmark-submit --input FILE")
+		return 2
+	}
+	raw, err := os.ReadFile(*inputPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	var in engine.PublicSubmissionInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	rec, err := f.PreparePublicSubmission("cli", in)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(rec)
+	return 0
+}
+
+func runChallengeIntake(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("challenge-intake", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	packPath := fs.String("path", "", "domain pack directory")
+	privateHold := fs.Bool("private-holdout", false, "private holdout submission")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *packPath == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory challenge-intake --path DIR")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	rec, err := f.IntakeChallengePack("cli", *packPath, *privateHold)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(rec)
 	return 0
 }
 

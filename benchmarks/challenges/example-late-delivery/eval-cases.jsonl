@@ -1,0 +1,2 @@
+{"id":"late-1","evidence":[{"name":"delivery","status":"present","value":{"promised_day":3,"delivered_day":6,"warehouse_ready_day":5}}],"expected":"warehouse_miss"}
+{"id":"late-2","evidence":[{"name":"delivery","status":"present","value":{"promised_day":3,"delivered_day":5,"warehouse_ready_day":2}}],"expected":"carrier_delay"}

@@ -788,6 +788,97 @@ func (c *Client) StatsSliceSearch(body map[string]any) (map[string]any, error) {
 	return out, err
 }
 
+// ScoreBusinessValue is POST /api/v1/business-value.
+func (c *Client) ScoreBusinessValue(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/business-value", body, &out)
+	return out, err
+}
+
+// ListBusinessValue is GET /api/v1/business-value.
+func (c *Client) ListBusinessValue() (any, error) {
+	var out any
+	err := c.get("/api/v1/business-value", &out)
+	return out, err
+}
+
+// GetBusinessValue is GET /api/v1/business-value/{id}.
+func (c *Client) GetBusinessValue(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/business-value/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// PreparePublicSubmission is POST /api/v1/benchmarks/submissions.
+func (c *Client) PreparePublicSubmission(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/benchmarks/submissions", body, &out)
+	return out, err
+}
+
+// ListPublicSubmissions is GET /api/v1/benchmarks/submissions.
+func (c *Client) ListPublicSubmissions() (any, error) {
+	var out any
+	err := c.get("/api/v1/benchmarks/submissions", &out)
+	return out, err
+}
+
+// GetPublicSubmission is GET /api/v1/benchmarks/submissions/{id}.
+func (c *Client) GetPublicSubmission(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/benchmarks/submissions/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// RecordPublicSubmissionStatus is POST /api/v1/benchmarks/submissions/{id}/status.
+func (c *Client) RecordPublicSubmissionStatus(id string, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/benchmarks/submissions/"+url.PathEscape(id)+"/status", body, &out)
+	return out, err
+}
+
+// RefreshPublicSubmissionStatus is POST /api/v1/benchmarks/status/refresh.
+func (c *Client) RefreshPublicSubmissionStatus() (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/benchmarks/status/refresh", map[string]any{}, &out)
+	return out, err
+}
+
+// IntakeChallengePack is POST /api/v1/challenges/packs.
+func (c *Client) IntakeChallengePack(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/challenges/packs", body, &out)
+	return out, err
+}
+
+// ListChallengePacks is GET /api/v1/challenges/packs.
+func (c *Client) ListChallengePacks() (any, error) {
+	var out any
+	err := c.get("/api/v1/challenges/packs", &out)
+	return out, err
+}
+
+// GetChallengePack is GET /api/v1/challenges/packs/{id}.
+func (c *Client) GetChallengePack(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/challenges/packs/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// EvaluateChallengePack is POST /api/v1/challenges/packs/{id}/evaluate.
+func (c *Client) EvaluateChallengePack(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/challenges/packs/"+url.PathEscape(id)+"/evaluate", map[string]any{}, &out)
+	return out, err
+}
+
+// ChallengePlan is GET /api/v1/challenges/plan.
+func (c *Client) ChallengePlan() (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/challenges/plan", &out)
+	return out, err
+}
+
 // MetricsText is GET /metrics.
 func (c *Client) MetricsText() (string, error) {
 	target, err := c.url("/metrics")

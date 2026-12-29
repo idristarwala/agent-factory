@@ -138,5 +138,6 @@ func tenantTables() []string {
 		"step_checkpoints", "archive_runs", "hypothesis_ledger", "investigation_findings",
 		"investigation_rounds", "investigation_partitions",
 		"proveit_runs", "sealed_holdout_access", "release_freezes",
+		"business_value_runs", "public_submissions", "challenge_packs",
 	}
 }

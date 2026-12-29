@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["promised_day", "delivered_day", "warehouse_ready_day"],
+  "properties": {
+    "promised_day": {"type": "integer"},
+    "delivered_day": {"type": "integer"},
+    "warehouse_ready_day": {"type": "integer"}
+  }
+}

@@ -136,3 +136,9 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 **Chosen:** every release sweep runs classical, SQL, and single-LLM baselines on the same agent-visible splits and graders, reports Agent Factory lift including negative lift, and marks inapplicable method/task pairs instead of scoring them. Each of the 12 phases and every Phase 13 pack has a sealed holdout whose rows, labels, and private seeds stay outside git; pull-request CI uses public development splits only. A release freezes prompts, packs, lessons, and thresholds, then scores a fresh test set. Pattern-finding domains must keep FDR at or below 5% on independent and structured-noise null controls, pooled and per domain, with a paired planted-recall floor so a silent detector cannot pass. Confirmation reuses `learning.BinomialTail`, the v1.2.0 FDR correction, holdout splits, and the hypothesis ledger.
 
 **Why:** beating an earlier Agent Factory version does not show the system is better than seasonal naive, SQL `GROUP BY`, or a single strong model, and repeated use of public fixtures overstates held-out performance.
+
+## 21. Prove It scoring and public submissions
+
+**Chosen:** retail outcomes are scored in modeled dollars and analyst hours from versioned cost files. The baseline runner reports those modeled dollars next to forecast error. Public TSB-AD, M5-style, and tau-bench tooling writes local upload artifacts and records whether an entry is local, submitted, or accepted. The process never auto-submits. Adversarial domain packs pass a declarative intake, then run isolated without secrets.
+
+**Why:** accuracy alone does not show retail value, and a local fixture score is not a public leaderboard result.

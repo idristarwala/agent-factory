@@ -52,6 +52,9 @@ class ClientTest(unittest.TestCase):
         self.assertTrue(callable(self.client.list_actors))
         self.assertTrue(callable(self.client.stream_turn))
         self.assertTrue(callable(self.client.cosign_authorization))
+        self.assertTrue(callable(self.client.score_business_value))
+        self.assertTrue(callable(self.client.prepare_public_submission))
+        self.assertTrue(callable(self.client.intake_challenge_pack))
 
 
 @unittest.skipUnless(os.environ.get("AGENT_FACTORY_LIVE_URL") and os.environ.get("AGENT_FACTORY_LIVE_TOKEN"), "live server env is unset")

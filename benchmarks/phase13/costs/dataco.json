@@ -1,0 +1,41 @@
+{
+  "id": "dataco",
+  "version": "1.0.0",
+  "currency": "USD",
+  "dataset_kind": "fulfillment",
+  "decision_policy": "replenish_to_forecast_investigate_confirmed",
+  "observed": {
+    "late_flag": true,
+    "days_real": true,
+    "days_sched": true,
+    "unit_cost": false,
+    "notes": "DataCo publishes late-delivery flags. Warehouse on-hand is absent, so overstock uses excess scheduled days as a proxy holding quantity of 1 unit per late order."
+  },
+  "assumed": {
+    "lost_margin_per_unit": 6.00,
+    "stockout_penalty_per_event": 3.50,
+    "unit_cost": 12.00,
+    "annual_carrying_rate": 0.20,
+    "holding_days": 7,
+    "analyst_hourly_usd": 42.0,
+    "manual_minutes_per_alert": 15,
+    "review_minutes_per_finding": 4,
+    "false_discovery_minutes": 16
+  },
+  "sensitivity": {
+    "low": {
+      "lost_margin_per_unit": 3.00,
+      "stockout_penalty_per_event": 1.00,
+      "unit_cost": 8.00,
+      "annual_carrying_rate": 0.12,
+      "analyst_hourly_usd": 30.0
+    },
+    "high": {
+      "lost_margin_per_unit": 11.00,
+      "stockout_penalty_per_event": 8.00,
+      "unit_cost": 18.00,
+      "annual_carrying_rate": 0.30,
+      "analyst_hourly_usd": 65.0
+    }
+  }
+}

@@ -65,6 +65,19 @@ SUMMARIES = {
     ("GET", "/api/pattern-alerts"): "List pattern weakening and expiry alerts",
     ("POST", "/api/pattern-alerts/{id}/ack"): "Acknowledge a pattern alert",
     ("GET", "/api/mcp/oauth/callback"): "Finish the MCP OAuth callback and store tokens",
+    ("GET", "/api/business-value"): "List persisted retail business-value scoring runs",
+    ("POST", "/api/business-value"): "Score retail predictions into modeled dollars and analyst hours",
+    ("GET", "/api/business-value/{id}"): "Read one persisted business-value scoring run",
+    ("GET", "/api/benchmarks/submissions"): "List local public-benchmark submission records",
+    ("POST", "/api/benchmarks/submissions"): "Write local TSB-AD, M5-style, or tau-bench upload files without submitting them",
+    ("GET", "/api/benchmarks/submissions/{id}"): "Read one public-benchmark submission record",
+    ("POST", "/api/benchmarks/submissions/{id}/status"): "Record local, submitted, accepted, or published status without uploading",
+    ("POST", "/api/benchmarks/status/refresh"): "Refresh recorded external validation status for a release sweep",
+    ("GET", "/api/challenges/packs"): "List adversarial domain-pack challenge intake records",
+    ("POST", "/api/challenges/packs"): "Validate and intake a declarative adversarial domain pack",
+    ("GET", "/api/challenges/packs/{id}"): "Read one challenge pack intake record",
+    ("POST", "/api/challenges/packs/{id}/evaluate"): "Evaluate an accepted challenge pack in an isolated environment",
+    ("GET", "/api/challenges/plan"): "List accepted challenge packs for generality and false-discovery evaluation",
 }
 
 
@@ -133,7 +146,7 @@ def main() -> None:
         "openapi": "3.1.0",
         "info": {
             "title": "Agent Factory API",
-            "version": "1.2.0",
+            "version": "1.3.0",
             "description": "HTTP API for Agent Factory. Every /api route is also available under /api/v1. Authenticate with a bearer token or session cookie except for the public health, OpenAPI, login, OIDC, and webhook routes.",
         },
         "servers": [{"url": "/"}],

@@ -4,7 +4,7 @@ Releases are tag-driven. The workflow is `.github/workflows/release.yml`.
 
 ## Tag a release
 
-1. Confirm CI is green on `main`: Go tests, PostgreSQL tests, web typecheck and build, binary quickstart, `python3 scripts/check_agent_docs.py`, SDK tests, Windows tests, and the evaluate job including `python3 benchmarks/proveit/smoke.py`.
+1. Confirm CI is green on `main`: Go tests, PostgreSQL tests, web typecheck and build, binary quickstart, `python3 scripts/check_agent_docs.py`, SDK tests, Windows tests, and the evaluate job including `python3 benchmarks/proveit/smoke.py`. Refresh public-benchmark status with `python3 benchmarks/phase13/harness/release_sweep.py`. That command writes local files only and does not upload to a leaderboard.
 2. Tag `vX.Y.Z` on the commit you want to publish.
 3. Push the tag. The release workflow starts on `v*.*.*`.
 

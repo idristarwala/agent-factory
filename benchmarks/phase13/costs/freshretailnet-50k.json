@@ -1,0 +1,43 @@
+{
+  "id": "freshretailnet-50k",
+  "version": "1.0.0",
+  "currency": "USD",
+  "dataset_kind": "inventory",
+  "decision_policy": "replenish_to_forecast_investigate_confirmed",
+  "observed": {
+    "sale_amount": true,
+    "stock_status": true,
+    "on_hand": true,
+    "unit_cost": false,
+    "lost_margin_per_unit": false,
+    "notes": "FreshRetailNet-50K publishes hourly sales, stock flags, and on-hand. Unit cost and margin are not in the public extract."
+  },
+  "assumed": {
+    "lost_margin_per_unit": 1.80,
+    "stockout_penalty_per_event": 0.40,
+    "unit_cost": 2.20,
+    "annual_carrying_rate": 0.28,
+    "holding_days": 2,
+    "analyst_hourly_usd": 48.0,
+    "manual_minutes_per_alert": 10,
+    "review_minutes_per_finding": 3,
+    "false_discovery_minutes": 14,
+    "censored_demand_field": "latent_demand"
+  },
+  "sensitivity": {
+    "low": {
+      "lost_margin_per_unit": 0.90,
+      "stockout_penalty_per_event": 0.10,
+      "unit_cost": 1.40,
+      "annual_carrying_rate": 0.18,
+      "analyst_hourly_usd": 32.0
+    },
+    "high": {
+      "lost_margin_per_unit": 3.20,
+      "stockout_penalty_per_event": 1.00,
+      "unit_cost": 3.40,
+      "annual_carrying_rate": 0.40,
+      "analyst_hourly_usd": 72.0
+    }
+  }
+}

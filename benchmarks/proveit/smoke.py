@@ -37,6 +37,9 @@ def main() -> int:
     for name, row in suite["anomalies"].items():
         if row["status"] != "ok":
             errors.append(f"baseline {name} failed: {row.get('error')}")
+    biz = suite.get("business_value") or {}
+    if not biz.get("modeled") or "seasonal_naive" not in (biz.get("methods") or {}):
+        errors.append("baseline runner omitted modeled retail business value")
     trials = run_offline_trials(null_seeds=list(range(100, 108)), planted_seeds=[7, 13])
     gate = evaluate_gate(trials)
     out = REPO / "eval-results"

@@ -2,7 +2,7 @@
 
 Agent Factory is one static Go binary. The same process serves the CLI, the HTTP API, a bounded worker pool, and an embedded React operator UI. Domains are declarative folders. Models propose. Ordinary code checks. People keep authority over real changes.
 
-This document is derived from the Go and TypeScript sources on `main`. Diagrams use GitHub-flavored Mermaid. Every entity, state, and transition named here exists in the code. v1.3.0 Wave 1 adds Prove It baselines, sealed holdouts, and a release-blocking FDR gate. v1.2.0 Wave 5 adds finding submission, pattern review, confirmed-pattern monitoring, provider message normalization, and governance-mode deferrals. v1.2.0 Wave 4 adds the collaborative discovery swarm. v1.2.0 Wave 3 adds numeric forecast scoring, live outcome ingestion, point-in-time backtests, and relative numeric lesson adjustments.
+This document is derived from the Go and TypeScript sources on `main`. Diagrams use GitHub-flavored Mermaid. Every entity, state, and transition named here exists in the code. v1.3.0 Wave 3 adds retail business-value scoring, local public-benchmark submission records, and adversarial challenge-pack intake. v1.3.0 Wave 1 adds Prove It baselines, sealed holdouts, and a release-blocking FDR gate. v1.2.0 Wave 5 adds finding submission, pattern review, confirmed-pattern monitoring, provider message normalization, and governance-mode deferrals. v1.2.0 Wave 4 adds the collaborative discovery swarm. v1.2.0 Wave 3 adds numeric forecast scoring, live outcome ingestion, point-in-time backtests, and relative numeric lesson adjustments.
 
 Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORING.md), [CUSTOMIZING.md](CUSTOMIZING.md), [PROPERTIES.md](PROPERTIES.md), [HANDOVER.md](HANDOVER.md).
 
@@ -351,6 +351,9 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `proveit_runs` | `id` | Baseline, holdout, FDR, and release-gate reports |
 | `sealed_holdout_access` | `id` | Append-only sealed-split access log |
 | `release_freezes` | `id` | Frozen configuration hash for a release evaluation |
+| `business_value_runs` | `id` | Tenant-scoped retail dollar and analyst-hour scoring reports |
+| `public_submissions` | `id` | Local public-benchmark artifacts and recorded external status |
+| `challenge_packs` | `id` | Adversarial domain-pack intake and isolated evaluation records |
 
 ### Logical `records.kind` values
 
@@ -543,6 +546,22 @@ erDiagram
   force_overrides {
     TEXT id PK
     TEXT status
+  }
+  business_value_runs {
+    TEXT id PK
+    TEXT dataset_id
+    TEXT tenant_id
+  }
+  public_submissions {
+    TEXT id PK
+    TEXT benchmark
+    TEXT status
+    TEXT tenant_id
+  }
+  challenge_packs {
+    TEXT id PK
+    TEXT status
+    TEXT tenant_id
   }
 
   proveit_runs {
@@ -741,6 +760,23 @@ flowchart TB
 ```
 
 Round 1 specialists start independently. Later rounds read peer findings. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements.
+
+## Diagram 8 — Retail scoring and public submission files
+
+```mermaid
+flowchart TB
+  Pred["Saved predictions"] --> Policy["Shared replenish and investigate policy"]
+  Costs["Versioned cost assumptions"] --> Score["Business-value scorer"]
+  Policy --> Score
+  Labels["Grader-only labels"] --> Score
+  Score --> Report["Modeled dollars hours net value sensitivity"]
+  Public["TSB-AD M5-style tau-bench exporters"] --> Files["Local upload files"]
+  Files --> Status["Record local submitted accepted or published"]
+  Challenge["Declarative challenge pack"] --> Intake["Intake rejects secrets executables missing license"]
+  Intake --> Isolated["Isolated evaluation no secrets"]
+```
+
+The scorer never writes labels into agent-visible files. Submission tooling never uploads to an external leaderboard.
 
 ## Diagram 6 — Per-role model routing and domain loading
 

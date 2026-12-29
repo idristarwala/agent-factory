@@ -332,3 +332,42 @@ class AgentFactoryClient:
 
     def stats_slice_search(self, body: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/api/v1/stats/slice-search", body)
+
+    def score_business_value(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/business-value", body)
+
+    def list_business_value(self) -> Any:
+        return self._request("GET", "/api/v1/business-value")
+
+    def get_business_value(self, run_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/business-value/" + urllib.parse.quote(run_id, safe=""))
+
+    def prepare_public_submission(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/benchmarks/submissions", body)
+
+    def list_public_submissions(self) -> Any:
+        return self._request("GET", "/api/v1/benchmarks/submissions")
+
+    def get_public_submission(self, submission_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/benchmarks/submissions/" + urllib.parse.quote(submission_id, safe=""))
+
+    def record_public_submission_status(self, submission_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/benchmarks/submissions/" + urllib.parse.quote(submission_id, safe="") + "/status", body)
+
+    def refresh_public_submission_status(self) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/benchmarks/status/refresh", {})
+
+    def intake_challenge_pack(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/challenges/packs", body)
+
+    def list_challenge_packs(self) -> Any:
+        return self._request("GET", "/api/v1/challenges/packs")
+
+    def get_challenge_pack(self, pack_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/challenges/packs/" + urllib.parse.quote(pack_id, safe=""))
+
+    def evaluate_challenge_pack(self, pack_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/challenges/packs/" + urllib.parse.quote(pack_id, safe="") + "/evaluate", {})
+
+    def challenge_plan(self) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/challenges/plan")

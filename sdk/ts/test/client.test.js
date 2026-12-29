@@ -36,6 +36,9 @@ test("typed client reads public contracts", async () => {
     assert.equal(typeof client.listActors, "function");
     assert.equal(typeof client.streamTurn, "function");
     assert.equal(typeof client.cosignAuthorization, "function");
+    assert.equal(typeof client.scoreBusinessValue, "function");
+    assert.equal(typeof client.preparePublicSubmission, "function");
+    assert.equal(typeof client.intakeChallengePack, "function");
   } finally {
     server.close();
   }

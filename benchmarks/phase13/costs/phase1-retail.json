@@ -1,0 +1,38 @@
+{
+  "id": "phase1-retail",
+  "version": "1.0.0",
+  "currency": "USD",
+  "dataset_kind": "catalog",
+  "decision_policy": "replenish_to_forecast_investigate_confirmed",
+  "observed": {
+    "listing_match": true,
+    "notes": "Phase 1 retail catalog matching has no inventory ledger. Business value is modeled as analyst time and mismatch cost only."
+  },
+  "assumed": {
+    "lost_margin_per_unit": 0.75,
+    "stockout_penalty_per_event": 0.00,
+    "unit_cost": 1.00,
+    "annual_carrying_rate": 0.20,
+    "holding_days": 1,
+    "analyst_hourly_usd": 40.0,
+    "manual_minutes_per_alert": 6,
+    "review_minutes_per_finding": 2,
+    "false_discovery_minutes": 8
+  },
+  "sensitivity": {
+    "low": {
+      "lost_margin_per_unit": 0.25,
+      "stockout_penalty_per_event": 0.00,
+      "unit_cost": 0.50,
+      "annual_carrying_rate": 0.12,
+      "analyst_hourly_usd": 28.0
+    },
+    "high": {
+      "lost_margin_per_unit": 1.50,
+      "stockout_penalty_per_event": 0.20,
+      "unit_cost": 2.00,
+      "annual_carrying_rate": 0.30,
+      "analyst_hourly_usd": 60.0
+    }
+  }
+}

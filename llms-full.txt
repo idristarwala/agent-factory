@@ -3,6 +3,7 @@
 Read `AGENTS.md` first. Diagrams live in `docs/ARCHITECTURE.md`.
 
 v1.3.0 Wave 1: Prove It runs classical, SQL, and single-LLM baselines on every sweep, seals per-domain holdouts, and blocks a release when null-control FDR exceeds 5%. Offline smoke: `python3 benchmarks/proveit/smoke.py`.
+v1.3.0 Wave 3: retail business-value scoring reports modeled stockout dollars, overstock carrying cost, analyst hours, and cost per correct finding. Public submission tooling writes TSB-AD, M5-style, and tau-bench files for a person to upload and never auto-submits. The adversarial challenge intakes declarative domain packs.
 
 v1.2.0 Wave 5: `POST /api/findings` and MCP `submit_finding` accept untrusted findings; `/patterns` reviews them; confirmed patterns are monitored for expiry; providers normalize assistant-prefill message order; `governance_mode` controls human-approval deferrals.
 

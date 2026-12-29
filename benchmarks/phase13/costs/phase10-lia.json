@@ -1,0 +1,38 @@
+{
+  "id": "phase10-lia",
+  "version": "1.0.0",
+  "currency": "USD",
+  "dataset_kind": "availability",
+  "decision_policy": "replenish_to_forecast_investigate_confirmed",
+  "observed": {
+    "availability": true,
+    "notes": "Phase 10 LIA store availability is scored as missed-sale stockout dollars when the predicted availability is wrong."
+  },
+  "assumed": {
+    "lost_margin_per_unit": 3.25,
+    "stockout_penalty_per_event": 1.00,
+    "unit_cost": 4.50,
+    "annual_carrying_rate": 0.22,
+    "holding_days": 3,
+    "analyst_hourly_usd": 44.0,
+    "manual_minutes_per_alert": 9,
+    "review_minutes_per_finding": 3,
+    "false_discovery_minutes": 12
+  },
+  "sensitivity": {
+    "low": {
+      "lost_margin_per_unit": 1.50,
+      "stockout_penalty_per_event": 0.25,
+      "unit_cost": 3.00,
+      "annual_carrying_rate": 0.14,
+      "analyst_hourly_usd": 30.0
+    },
+    "high": {
+      "lost_margin_per_unit": 6.00,
+      "stockout_penalty_per_event": 2.50,
+      "unit_cost": 7.00,
+      "annual_carrying_rate": 0.34,
+      "analyst_hourly_usd": 68.0
+    }
+  }
+}
