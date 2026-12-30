@@ -249,6 +249,8 @@ python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards
 python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.7.1 --commit "$(git rev-parse HEAD)"
 ```
 
+That strict check is for release preparation and tagged releases. After the version is tagged, ordinary evaluation adds `--released`.
+
 `--live` is manual, requires `PHASE13_SPEND_CAP_USD`, and is refused in CI. Offline results and live results stay in separate sections. The release workflow attaches the scorecard and CSVs.
 
 ## Scorecard notation

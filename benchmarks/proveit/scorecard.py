@@ -650,6 +650,7 @@ def verify_publication(
     expected_commit: str | None = None,
     require_gates: bool = True,
     allow_ancestor_commit: bool = True,
+    require_matching_inputs: bool = True,
     repo: Path | None = None,
 ) -> list[str]:
     errors: list[str] = []
@@ -688,7 +689,7 @@ def verify_publication(
     expected_md = render_markdown(rebuilt, tables)
     if markdown != expected_md:
         errors.append("SCORECARD.md is inconsistent with recorded results")
-    if expected_commit:
+    if expected_commit and require_matching_inputs:
         errors.extend(
             _commit_errors(
                 manifest,
