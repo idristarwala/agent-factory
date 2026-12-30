@@ -598,6 +598,9 @@
           "required_authority": {
             "type": "string"
           },
+          "retained_snapshot_id": {
+            "type": "string"
+          },
           "review_route": {
             "type": "string"
           },
@@ -615,6 +618,37 @@
           },
           "specialist_trace_id": {
             "type": "string"
+          },
+          "submitted_evidence": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "provenance": {
+                  "type": "string"
+                },
+                "sensitivity": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "value": {
+                  "description": "JSON value"
+                }
+              },
+              "required": [
+                "name",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "swarm_state_id": {
             "type": "string"

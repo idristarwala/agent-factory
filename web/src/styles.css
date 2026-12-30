@@ -27,6 +27,8 @@ label { display: flex; flex-direction: column; gap: 0.35rem; }
 button[aria-pressed="true"] { outline: 3px solid #0b5; }
 .hint, .status, .eyebrow { color: #345; }
 .card { background: #fff; border: 1px solid #d5dee3; border-radius: 0.6rem; padding: 1rem; margin: 1rem 0; }
+.changed-decisions { margin: 0.75rem 0; }
+.changed-decision { border: 1px solid #d5dee3; border-radius: 0.4rem; padding: 0.75rem; margin: 0.5rem 0; }
 .card-header { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
 .card h2 { margin: 0.2rem 0; }
 .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.75rem 0; }

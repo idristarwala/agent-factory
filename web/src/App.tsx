@@ -607,18 +607,26 @@ export function App() {
     }
   }
 
-  async function approveLesson(lesson: LessonView, force = false, overrideReason = "") {
+  async function approveLesson(lesson: LessonView, force = false, overrideReason = "", acceptedCaseIds: string[] = []) {
     setError("");
     setNotice("");
     const id = String(lesson.id ?? "");
     try {
-      const preview = lessonPreviews[id] ?? (await assessLesson(lesson));
-      if (!preview && !force) {
+      const preview = lessonPreviews[id] ?? ((lessonDetails[id]?.activation_preview as ActivationPreview | null) ?? null);
+      if (!preview) {
+        setError("Check what this would change before approving. Nothing is accepted until each changed case is shown.");
+        return;
+      }
+      const shown = (preview.changed_decisions ?? []).map((item) => String(item.case_id ?? "")).filter(Boolean);
+      const listed = shown.length > 0 ? shown : (preview.changed_settled_decisions ?? []);
+      const accepted = new Set(acceptedCaseIds);
+      if (listed.some((caseId) => !accepted.has(caseId))) {
+        setError("Accept each shown changed decision before activating. Nothing unseen is accepted.");
         return;
       }
       await postJSON("/api/lessons/activate", {
         lesson_id: id,
-        consented_case_ids: preview?.changed_settled_decisions ?? [],
+        consented_case_ids: listed.filter((caseId) => accepted.has(caseId)),
         force,
         override_reason: overrideReason,
       });
@@ -852,7 +860,7 @@ export function App() {
                     void inspectLesson(id);
                   }}
                   onAssess={() => void assessLesson(lesson)}
-                  onApprove={(force, reason) => void approveLesson(lesson, force, reason)}
+                  onApprove={(force, reason, accepted) => void approveLesson(lesson, force, reason, accepted)}
                   onReject={() => void rejectLesson(id)}
                   onPause={() => {
                     void (async () => {

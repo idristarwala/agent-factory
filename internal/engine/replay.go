@@ -14,10 +14,11 @@ import (
 
 const replayWorkers = 4
 
-func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts AssessOptions) (map[string][]float64, map[string][]float64, map[string]any, error) {
+func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts AssessOptions) (map[string][]float64, map[string][]float64, map[string]any, []map[string]any, error) {
 	baseline := map[string][]float64{}
 	candidate := map[string][]float64{}
 	replay := map[string]any{}
+	var excluded []map[string]any
 	wanted := map[string]bool{}
 	for _, id := range opts.HeldOutCaseIDs {
 		if id != "" {
@@ -26,11 +27,11 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 	}
 	d, err := f.getDomain(lesson.DomainID)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	cfg, err := f.getConfig(d.CurrentConfigurationID)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	cost := d.UnitCosts["propose"]
 	if cost == 0 {
@@ -38,7 +39,7 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 	}
 	reservation, err := f.ReserveBudget(d.ID, cost)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	defer func() {
 		_ = f.settleModelCall(d, "worker", reservation, cost, providers.Usage{}, false)
@@ -65,10 +66,11 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 		if len(wanted) > 0 && !wanted[c.ID] {
 			continue
 		}
-		if c.SnapshotID == "" {
+		if !f.heldOutCaseEligible(c, opts) {
 			continue
 		}
-		if !f.heldOutCaseEligible(c, opts) {
+		if missing, reason := f.caseEvidenceMissing(ctx, c); missing {
+			excluded = append(excluded, map[string]any{"case_id": c.ID, "reason": reason})
 			continue
 		}
 		truth, ok := f.groundTruth(c, opts)
@@ -187,9 +189,9 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 	_ = f.save("replay_progress", progress.ID, progress)
 	_ = f.save("replay_progress", lesson.ID, progress)
 	if firstErr != nil {
-		return nil, nil, nil, firstErr
+		return nil, nil, nil, excludedMissingEvidence(excluded), firstErr
 	}
-	return baseline, candidate, replay, nil
+	return baseline, candidate, replay, excludedMissingEvidence(excluded), nil
 }
 
 func (f *Factory) replayCaseInScope(ctx context.Context, lesson model.Lesson, c model.Case) bool {
