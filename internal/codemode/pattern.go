@@ -2,13 +2,52 @@ package codemode
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/causal"
 	"github.com/idristarwala/agent-factory/internal/rca"
 	"github.com/idristarwala/agent-factory/internal/timeseries"
 	"go.starlark.net/starlark"
 )
+
+const (
+	// patternMaxPoints matches the limit of the engine's pattern tools.
+	patternMaxPoints = 4096
+	// patternOpsPerStep converts inner-loop operations into execution steps.
+	patternOpsPerStep = 64
+)
+
+// chargePattern bills input rows and the loops a helper is about to run.
+// Starlark cannot count or interrupt Go code, so the bill comes first.
+func (s *evalState) chargePattern(points, ops int) error {
+	if s.ctx != nil && s.ctx.Err() != nil {
+		return fmt.Errorf("code_mode timeout")
+	}
+	if err := s.chargeRows(points); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stepsCharged += ops / patternOpsPerStep
+	if s.maxChargedSteps > 0 && s.stepsCharged > s.maxChargedSteps {
+		return fmt.Errorf("code_mode exceeded analytics step budget")
+	}
+	return nil
+}
+
+// patternSeries reads one bounded series. ops returns the work for n points.
+func (s *evalState) patternSeries(v starlark.Value, ops func(n int) int) ([]float64, error) {
+	xs, err := numericList(v)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.chargePattern(len(xs), 0); err != nil {
+		return nil, err
+	}
+	if len(xs) > patternMaxPoints {
+		return nil, fmt.Errorf("series longer than %d", patternMaxPoints)
+	}
+	return xs, s.chargePattern(0, ops(len(xs)))
+}
 
 type patternModuleValue struct {
 	members starlark.StringDict
@@ -52,7 +91,11 @@ func patternBuiltins(state *evalState) starlark.StringDict {
 }
 
 func (s *evalState) patternScoreAnomalies(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-	xs, err := s.unpackSeries("score_anomalies", args, kwargs)
+	var series starlark.Value
+	if err := starlark.UnpackArgs("score_anomalies", args, kwargs, "xs", &series); err != nil {
+		return nil, err
+	}
+	xs, err := s.patternSeries(series, func(n int) int { return n * 512 })
 	if err != nil {
 		return nil, err
 	}
@@ -66,11 +109,8 @@ func (s *evalState) patternDetectChangepoints(_ *starlark.Thread, _ *starlark.Bu
 	if err := starlark.UnpackArgs("detect_changepoints", args, kwargs, "xs", &series, "method?", &method); err != nil {
 		return nil, err
 	}
-	xs, err := numericList(series)
+	xs, err := s.patternSeries(series, func(n int) int { return n * 512 })
 	if err != nil {
-		return nil, err
-	}
-	if err := s.chargeRows(len(xs)); err != nil {
 		return nil, err
 	}
 	cps := timeseries.DetectChangepoints(xs, method, 0)
@@ -82,7 +122,12 @@ func (s *evalState) patternDetectChangepoints(_ *starlark.Thread, _ *starlark.Bu
 }
 
 func (s *evalState) patternScoreSubsequences(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-	xs, err := s.unpackSeries("score_subsequences", args, kwargs)
+	var series starlark.Value
+	if err := starlark.UnpackArgs("score_subsequences", args, kwargs, "xs", &series); err != nil {
+		return nil, err
+	}
+	// Every pair of windows is compared.
+	xs, err := s.patternSeries(series, func(n int) int { return n * n / 2 * 8 })
 	if err != nil {
 		return nil, err
 	}
@@ -93,15 +138,22 @@ func (s *evalState) patternScoreSubsequences(_ *starlark.Thread, _ *starlark.Bui
 func (s *evalState) patternLocalize(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var records starlark.Value
 	var dimensions starlark.Value
-	kpi := "kpi"
-	if err := starlark.UnpackArgs("localize_multidim_rca", args, kwargs, "records", &records, "dimensions", &dimensions, "kpi?", &kpi); err != nil {
+	kpi, numerator, denominator := "kpi", "", ""
+	if err := starlark.UnpackArgs("localize_multidim_rca", args, kwargs, "records", &records, "dimensions", &dimensions, "kpi?", &kpi, "numerator?", &numerator, "denominator?", &denominator); err != nil {
 		return nil, err
 	}
 	recs := starlarkRecords(records)
-	if err := s.chargeRows(len(recs)); err != nil {
+	dims := starlarkStrings(dimensions)
+	// Records are grouped once for every set of one, two, or three dimensions.
+	d := len(dims)
+	if d > rca.MaxDimensions {
+		return nil, fmt.Errorf("localize_multidim_rca refuses more than %d dimensions", rca.MaxDimensions)
+	}
+	groupings := d + d*(d-1)/2 + d*(d-1)*(d-2)/6
+	if err := s.chargePattern(len(recs), len(recs)*groupings*64); err != nil {
 		return nil, err
 	}
-	got, err := rca.Localize(recs, rca.Options{Dimensions: starlarkStrings(dimensions), KPI: kpi})
+	got, err := rca.Localize(recs, rca.Options{Dimensions: dims, KPI: kpi, Numerator: numerator, Denominator: denominator})
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +167,10 @@ func (s *evalState) patternDiscoverCausal(_ *starlark.Thread, _ *starlark.Builti
 	}
 	parsed, err := starlarkSeries(series)
 	if err != nil {
+		return nil, err
+	}
+	v, n := len(parsed), longestSeries(parsed)
+	if err := s.chargeSeries(parsed, causal.DefaultMaxLag*v*v*(n+v*v*v)); err != nil {
 		return nil, err
 	}
 	got, err := causal.DiscoverGraph(parsed, causal.DefaultMaxLag, causal.DefaultAlpha)
@@ -132,6 +188,9 @@ func (s *evalState) patternEstimateCausal(_ *starlark.Thread, _ *starlark.Builti
 	}
 	parsed, err := starlarkSeries(series)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.chargeSeries(parsed, longestSeries(parsed)*64); err != nil {
 		return nil, err
 	}
 	got, err := causal.EstimateEffect(parsed, treatment, outcome, nil)
@@ -153,6 +212,17 @@ func (s *evalState) patternVUS(_ *starlark.Thread, _ *starlark.Builtin, args sta
 	}
 	ysRaw, err := numericList(labels)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.chargePattern(len(xs)+len(ysRaw), 0); err != nil {
+		return nil, err
+	}
+	n := len(xs)
+	if n > patternMaxPoints || len(ysRaw) > patternMaxPoints {
+		return nil, fmt.Errorf("series longer than %d", patternMaxPoints)
+	}
+	// The curves are drawn again for up to n/4 label widths.
+	if err := s.chargePattern(0, n*(n/4+1)*4); err != nil {
 		return nil, err
 	}
 	ys := make([]int, len(ysRaw))
@@ -180,7 +250,7 @@ func starlarkRecords(v starlark.Value) []rca.Record {
 		fields := map[string]any{}
 		if dict, ok := item.(*starlark.Dict); ok {
 			for _, pair := range dict.Items() {
-				fields[strings.Trim(pair[0].String(), `"`)] = fromStarlark(pair[1])
+				fields[keyText(pair[0])] = fromStarlark(pair[1])
 			}
 		}
 		out = append(out, rca.Record{ID: fmt.Sprintf("r%d", i), Fields: fields})
@@ -198,7 +268,7 @@ func starlarkStrings(v starlark.Value) []string {
 	defer iter.Done()
 	var item starlark.Value
 	for iter.Next(&item) {
-		out = append(out, strings.Trim(item.String(), `"`))
+		out = append(out, keyText(item))
 	}
 	return out
 }
@@ -210,7 +280,7 @@ func starlarkSeries(v starlark.Value) (map[string][]float64, error) {
 	}
 	out := map[string][]float64{}
 	for _, pair := range dict.Items() {
-		name := strings.Trim(pair[0].String(), `"`)
+		name := keyText(pair[0])
 		xs, err := numericList(pair[1])
 		if err != nil {
 			return nil, err
@@ -218,6 +288,39 @@ func starlarkSeries(v starlark.Value) (map[string][]float64, error) {
 		out[name] = xs
 	}
 	return out, nil
+}
+
+func longestSeries(series map[string][]float64) int {
+	longest := 0
+	for _, xs := range series {
+		longest = max(longest, len(xs))
+	}
+	return longest
+}
+
+func (s *evalState) chargeSeries(series map[string][]float64, ops int) error {
+	points := 0
+	for _, xs := range series {
+		points += len(xs)
+	}
+	if err := s.chargePattern(points, 0); err != nil {
+		return err
+	}
+	if longestSeries(series) > patternMaxPoints {
+		return fmt.Errorf("series longer than %d", patternMaxPoints)
+	}
+	if len(series) > causal.MaxVars {
+		return fmt.Errorf("causal helpers refuse more than %d series", causal.MaxVars)
+	}
+	return s.chargePattern(0, ops)
+}
+
+// keyText returns the text of a string and the printed form of anything else.
+func keyText(v starlark.Value) string {
+	if text, ok := starlark.AsString(v); ok {
+		return text
+	}
+	return v.String()
 }
 
 func intsToAny(in []int) []any {

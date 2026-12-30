@@ -552,6 +552,11 @@ func floatSeries(raw any) ([]float64, error) {
 		if len(v) > patternMaxPoints {
 			return nil, fmt.Errorf("series longer than %d", patternMaxPoints)
 		}
+		for _, item := range v {
+			if _, err := finiteFloat(item); err != nil {
+				return nil, err
+			}
+		}
 		return append([]float64{}, v...), nil
 	case []any:
 		if len(v) > patternMaxPoints {
@@ -559,7 +564,7 @@ func floatSeries(raw any) ([]float64, error) {
 		}
 		out := make([]float64, 0, len(v))
 		for _, item := range v {
-			f, err := toFloat(item)
+			f, err := finiteFloat(item)
 			if err != nil {
 				return nil, err
 			}
@@ -588,6 +593,19 @@ func toFloat(v any) (float64, error) {
 	default:
 		return 0, fmt.Errorf("non-numeric value")
 	}
+}
+
+// finiteFloat refuses missing, non-numeric, NaN, and infinite values. None of
+// them is a measurement, so none of them may become a number.
+func finiteFloat(v any) (float64, error) {
+	f, err := toFloat(v)
+	if err != nil {
+		return 0, err
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, fmt.Errorf("NaN and infinite values are refused")
+	}
+	return f, nil
 }
 
 func movingAverage(values []float64, period int) []float64 {
@@ -765,35 +783,58 @@ func rcaRecords(raw any) []rca.Record {
 }
 
 func seriesMap(args map[string]any) (map[string][]float64, error) {
+	out := map[string][]float64{}
 	if raw, ok := args["series"].(map[string]any); ok && len(raw) > 0 {
-		out := map[string][]float64{}
-		for name, vals := range raw {
+		clean := stripForbidden(raw)
+		if err := checkSeriesCount(len(clean)); err != nil {
+			return nil, err
+		}
+		for name, vals := range clean {
 			series, err := floatSeries(vals)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("series %s: %w", name, err)
 			}
 			out[name] = series
 		}
 		return out, nil
 	}
 	rows := rowsFromValue(args["records"])
-	cols := stringSlice(args["columns"])
+	if len(rows) > patternMaxRecords {
+		return nil, fmt.Errorf("causal tools refuse more than %d records", patternMaxRecords)
+	}
+	var cols []string
+	for _, col := range stringSlice(args["columns"]) {
+		if _, ok := stripForbidden(map[string]any{col: true})[col]; ok {
+			cols = append(cols, col)
+		}
+	}
 	if len(rows) == 0 || len(cols) == 0 {
 		return nil, fmt.Errorf("series or records+columns are required")
 	}
-	out := map[string][]float64{}
-	for _, col := range cols {
-		out[col] = make([]float64, 0, len(rows))
+	if err := checkSeriesCount(len(cols)); err != nil {
+		return nil, err
 	}
-	for _, row := range rows {
-		row = stripForbidden(row)
-		for _, col := range cols {
-			f, err := toFloat(row[col])
+	for _, col := range cols {
+		series := make([]float64, 0, len(rows))
+		for i, row := range rows {
+			f, err := finiteFloat(row[col])
 			if err != nil {
-				f = 0
+				// Dropping the row would shift every lag after it.
+				return nil, fmt.Errorf("record %d has no usable %s: %w", i+1, col, err)
 			}
-			out[col] = append(out[col], f)
+			series = append(series, f)
 		}
+		out[col] = series
 	}
 	return out, nil
+}
+
+func checkSeriesCount(n int) error {
+	if n == 0 {
+		return fmt.Errorf("no usable series were given")
+	}
+	if n > causal.MaxVars {
+		return fmt.Errorf("causal tools refuse more than %d series", causal.MaxVars)
+	}
+	return nil
 }

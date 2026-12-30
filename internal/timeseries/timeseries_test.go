@@ -3,6 +3,7 @@ package timeseries
 import (
 	"math"
 	"testing"
+	"time"
 )
 
 func seasonalSeries(n, period int, amp, trend float64) []float64 {
@@ -182,4 +183,53 @@ func nearAny(cps []ChangePoint, target, tol int) bool {
 		}
 	}
 	return false
+}
+
+func TestMSTLSeparatesTwoSeasons(t *testing.T) {
+	n := 168
+	values := make([]float64, n)
+	for i := range values {
+		values[i] = math.Sin(2*math.Pi*float64(i)/7) + 0.6*math.Sin(2*math.Pi*float64(i)/12)
+	}
+	got := MSTL(values, []int{7, 12})
+	if MAD(got.Residual) > 0.2*MAD(values) {
+		t.Fatalf("residual MAD %v is not well below raw %v", MAD(got.Residual), MAD(values))
+	}
+	for i, want := range []float64{1, 0.6} {
+		if amp := math.Sqrt(2 * Variance(got.Seasons[i])); math.Abs(amp-want) > 0.15 {
+			t.Fatalf("season %d amplitude %v, want about %v", got.Periods[i], amp, want)
+		}
+	}
+}
+
+func TestVUSGroupsTiedScores(t *testing.T) {
+	flat := []float64{0, 0, 0, 0}
+	for _, labels := range [][]int{{0, 0, 1, 1}, {1, 1, 0, 0}} {
+		if got := rocAUC(rankGroups(flat), labels); got != 0.5 {
+			t.Fatalf("roc of tied scores with labels %v = %v, want 0.5", labels, got)
+		}
+		if got := prAUC(rankGroups(flat), labels); got != 0.5 {
+			t.Fatalf("pr of tied scores with labels %v = %v, want the 0.5 base rate", labels, got)
+		}
+		// The buffer widens the label, so only the unbuffered half has both classes in every run.
+		if got := VUS(flat, labels, 1); got.VUSROC != 0.5 {
+			t.Fatalf("vus_roc=%v, want 0.5", got.VUSROC)
+		}
+	}
+}
+
+func TestVUSHandlesLongSeries(t *testing.T) {
+	n := 5000
+	scores, labels := make([]float64, n), make([]int, n)
+	for i := range scores {
+		scores[i] = float64((i * 7919) % n)
+		if i%500 < 40 {
+			labels[i] = 1
+		}
+	}
+	start := time.Now()
+	VUS(scores, labels, 0)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("VUS on %d points took %s", n, took)
+	}
 }

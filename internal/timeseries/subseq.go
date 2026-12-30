@@ -27,8 +27,10 @@ func ScoreSubsequences(values []float64, window int) SubsequenceResult {
 	scores := make([]float64, n)
 	pointMP := profileToPoints(mp, window, n)
 	pointPCA := profileToPoints(pca, window, n)
+	medMP, madMP := Median(pointMP), MAD(pointMP)
+	medPCA, madPCA := Median(pointPCA), MAD(pointPCA)
 	for i := 0; i < n; i++ {
-		scores[i] = round6(math.Max(normalizeScore(pointMP, i), normalizeScore(pointPCA, i)))
+		scores[i] = round6(math.Max(RobustZ(pointMP[i], medMP, madMP), RobustZ(pointPCA[i], medPCA, madPCA)))
 	}
 	discords := topKIndices(scores, 5)
 	return SubsequenceResult{
@@ -203,15 +205,6 @@ func profileToPoints(profile []float64, window, n int) []float64 {
 		}
 	}
 	return out
-}
-
-func normalizeScore(values []float64, i int) float64 {
-	if len(values) == 0 {
-		return 0
-	}
-	med := Median(values)
-	mad := MAD(values)
-	return RobustZ(values[i], med, mad)
 }
 
 func topKIndices(scores []float64, k int) []int {

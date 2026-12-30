@@ -2,18 +2,22 @@
 package rca
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 )
 
 const (
 	DefaultMaxDimensions = 5
 	DefaultMaxCauses     = 8
-	hardMaxRecords       = 50000
-	hardMaxDimensions    = 8
-	explainTarget        = 0.85
+	// MaxDimensions keeps the number of dimension combinations small.
+	MaxDimensions     = 16
+	hardMaxRecords    = 50000
+	hardMaxDimensions = 8
+	explainTarget     = 0.85
 )
 
 // Record is one KPI observation with dimension fields.
@@ -79,7 +83,7 @@ func Localize(records []Record, opt Options) (Result, error) {
 		return Result{NoPattern: true, Causes: []Cause{}}, nil
 	}
 	if len(records) > hardMaxRecords {
-		records = records[:hardMaxRecords]
+		return Result{}, fmt.Errorf("localization refuses more than %d records", hardMaxRecords)
 	}
 	if opt.MaxDims <= 0 {
 		opt.MaxDims = DefaultMaxDimensions
@@ -94,6 +98,9 @@ func Localize(records []Record, opt Options) (Result, error) {
 	if len(dims) == 0 {
 		return Result{}, fmt.Errorf("dimensions are required")
 	}
+	if len(dims) > MaxDimensions {
+		return Result{}, fmt.Errorf("localization refuses more than %d dimensions", MaxDimensions)
+	}
 	kind := "additive"
 	if opt.Numerator != "" && opt.Denominator != "" {
 		kind = "ratio"
@@ -103,6 +110,26 @@ func Localize(records []Record, opt Options) (Result, error) {
 	baseRows, actRows := splitPeriods(records, opt)
 	if len(baseRows) == 0 || len(actRows) == 0 {
 		return Result{}, fmt.Errorf("baseline and actual observations are required")
+	}
+	needed := []string{kpiName(opt)}
+	if kind == "ratio" {
+		needed = []string{opt.Numerator, opt.Denominator}
+	}
+	for _, rows := range [][]Record{baseRows, actRows} {
+		if err := requireNumbers(rows, needed); err != nil {
+			return Result{}, err
+		}
+	}
+	var totals cube
+	for _, rec := range baseRows {
+		totals.baseN += asFloat(rec.Fields[opt.Numerator])
+		totals.baseD += asFloat(rec.Fields[opt.Denominator])
+	}
+	for _, rec := range actRows {
+		totals.actD += asFloat(rec.Fields[opt.Denominator])
+	}
+	if kind == "ratio" && (totals.baseD == 0 || totals.actD == 0) {
+		return Result{}, fmt.Errorf("%s adds up to zero, so the ratio is undefined", opt.Denominator)
 	}
 	totalBase := kpiTotal(baseRows, opt, kind)
 	totalAct := kpiTotal(actRows, opt, kind)
@@ -114,15 +141,14 @@ func Localize(records []Record, opt Options) (Result, error) {
 	var candidates []Cause
 	for _, combo := range combos {
 		cubes := aggregate(baseRows, actRows, combo, opt, kind)
-		baseDist := distribution(cubes, true, kind)
-		actDist := distribution(cubes, false, kind)
+		surprises := surpriseOf(cubes, kind)
 		for _, c := range cubes {
-			deltaE := elementKPI(c, kind, false) - elementKPI(c, kind, true)
+			deltaE := contribution(c, totals, kind)
 			ep := 0.0
 			if delta != 0 {
 				ep = deltaE / delta
 			}
-			surprise := jsElem(baseDist[c.label], actDist[c.label])
+			surprise := surprises[c.label]
 			if ep <= 0.05 {
 				continue
 			}
@@ -161,40 +187,20 @@ func splitPeriods(records []Record, opt Options) (base, act []Record) {
 	if actField == "" {
 		actField = "actual"
 	}
-	hasPair := false
-	for _, rec := range records {
-		if _, ok := rec.Fields[baseField]; ok {
-			if _, ok2 := rec.Fields[actField]; ok2 {
-				hasPair = true
-				break
-			}
+	columns := []pairedColumn{{kpiName(opt), baseField, actField}}
+	if opt.Numerator != "" && opt.Denominator != "" {
+		columns = []pairedColumn{
+			{opt.Numerator, opt.Numerator + "_baseline", opt.Numerator + "_actual"},
+			{opt.Denominator, opt.Denominator + "_baseline", opt.Denominator + "_actual"},
 		}
 	}
-	if hasPair {
+	if hasPairs(records, columns) {
 		for _, rec := range records {
-			b := cloneFields(rec)
-			a := cloneFields(rec)
-			if v, ok := rec.Fields[baseField]; ok {
-				b.Fields[kpiName(opt)] = v
-			}
-			if v, ok := rec.Fields[actField]; ok {
-				a.Fields[kpiName(opt)] = v
-			}
-			if opt.Numerator != "" {
-				if v, ok := rec.Fields[opt.Numerator+"_baseline"]; ok {
-					b.Fields[opt.Numerator] = v
-				}
-				if v, ok := rec.Fields[opt.Numerator+"_actual"]; ok {
-					a.Fields[opt.Numerator] = v
-				}
-			}
-			if opt.Denominator != "" {
-				if v, ok := rec.Fields[opt.Denominator+"_baseline"]; ok {
-					b.Fields[opt.Denominator] = v
-				}
-				if v, ok := rec.Fields[opt.Denominator+"_actual"]; ok {
-					a.Fields[opt.Denominator] = v
-				}
+			b, a := cloneFields(rec), cloneFields(rec)
+			for _, col := range columns {
+				// A column that is missing stays nil and is refused later.
+				b.Fields[col.name] = rec.Fields[col.base]
+				a.Fields[col.name] = rec.Fields[col.actual]
 			}
 			base = append(base, b)
 			act = append(act, a)
@@ -337,21 +343,44 @@ func elementKPI(c cube, kind string, baseline bool) float64 {
 	return c.act
 }
 
-func distribution(cubes []cube, baseline bool, kind string) map[string]float64 {
-	total := 0.0
-	raw := map[string]float64{}
-	for _, c := range cubes {
-		v := math.Abs(elementKPI(c, kind, baseline))
-		raw[c.label] = v
-		total += v
+// contribution is the part of the total KPI change that one element explains.
+// For a ratio it is the exact share: the parts of any one split add up to the
+// change of the overall ratio, so a tiny element cannot outweigh a large one.
+func contribution(c, totals cube, kind string) float64 {
+	if kind != "ratio" {
+		return c.act - c.base
 	}
-	if total == 0 {
-		return raw
+	before := totals.baseN / totals.baseD
+	return ((c.actN - c.baseN) - before*(c.actD-c.baseD)) / totals.actD
+}
+
+// surpriseOf measures how far each element's share moved. A ratio adds the
+// movement of its numerator and its denominator.
+func surpriseOf(cubes []cube, kind string) map[string]float64 {
+	out := map[string]float64{}
+	add := func(base, act func(cube) float64) {
+		totalBase, totalAct := 0.0, 0.0
+		for _, c := range cubes {
+			totalBase += math.Abs(base(c))
+			totalAct += math.Abs(act(c))
+		}
+		if totalBase == 0 {
+			totalBase = 1
+		}
+		if totalAct == 0 {
+			totalAct = 1
+		}
+		for _, c := range cubes {
+			out[c.label] += jsElem(math.Abs(base(c))/totalBase, math.Abs(act(c))/totalAct)
+		}
 	}
-	for k, v := range raw {
-		raw[k] = v / total
+	if kind == "ratio" {
+		add(func(c cube) float64 { return c.baseN }, func(c cube) float64 { return c.actN })
+		add(func(c cube) float64 { return c.baseD }, func(c cube) float64 { return c.actD })
+		return out
 	}
-	return raw
+	add(func(c cube) float64 { return c.base }, func(c cube) float64 { return c.act })
+	return out
 }
 
 func jsElem(p, q float64) float64 {
@@ -469,23 +498,64 @@ func uniqueNonEmpty(in []string) []string {
 	return out
 }
 
+type pairedColumn struct{ name, base, actual string }
+
+func hasPairs(records []Record, columns []pairedColumn) bool {
+	for _, rec := range records {
+		complete := true
+		for _, col := range columns {
+			_, hasBase := rec.Fields[col.base]
+			_, hasActual := rec.Fields[col.actual]
+			complete = complete && hasBase && hasActual
+		}
+		if complete {
+			return true
+		}
+	}
+	return false
+}
+
+// requireNumbers refuses records whose KPI is missing, unknown, or not finite.
+// Counting them as zero would look like a real drop.
+func requireNumbers(rows []Record, fields []string) error {
+	for _, rec := range rows {
+		for _, field := range fields {
+			if _, ok := toNumber(rec.Fields[field]); !ok {
+				return fmt.Errorf("record %s has no numeric %s", rec.ID, field)
+			}
+		}
+	}
+	return nil
+}
+
 func asFloat(v any) float64 {
+	f, _ := toNumber(v)
+	return f
+}
+
+func toNumber(v any) (float64, bool) {
+	var f float64
+	var err error
 	switch n := v.(type) {
 	case float64:
-		return n
+		f = n
 	case float32:
-		return float64(n)
+		f = float64(n)
 	case int:
-		return float64(n)
+		f = float64(n)
 	case int64:
-		return float64(n)
+		f = float64(n)
+	case json.Number:
+		f, err = n.Float64()
 	case string:
-		var f float64
-		fmt.Sscanf(n, "%f", &f)
-		return f
+		f, err = strconv.ParseFloat(strings.TrimSpace(n), 64)
 	default:
-		return 0
+		return 0, false
 	}
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
 }
 
 func round6(v float64) float64 { return math.Round(v*1e6) / 1e6 }

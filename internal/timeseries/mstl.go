@@ -104,24 +104,19 @@ func MSTL(values []float64, periods []int) Decomposition {
 	}
 	trend := movingAverage(values, seasonLen)
 	work := make([]float64, n)
-	for i := range values {
-		work[i] = values[i] - trend[i]
-	}
 	seasons := make([][]float64, len(clean))
 	for iter := 0; iter < 2; iter++ {
 		for pi, period := range clean {
-			comp := seasonalMeans(work, period)
-			seasons[pi] = comp
-			for i := range work {
+			// Fit this season on what the trend and the other seasons leave over.
+			for i := range values {
 				work[i] = values[i] - trend[i]
-				for _, other := range seasons {
-					if other == nil {
-						continue
+				for other, comp := range seasons {
+					if other != pi && comp != nil {
+						work[i] -= comp[i]
 					}
-					work[i] -= other[i]
 				}
-				work[i] += comp[i]
 			}
+			seasons[pi] = seasonalMeans(work, period)
 			trend = movingAverage(subtractSeasons(values, seasons), seasonLen)
 		}
 	}

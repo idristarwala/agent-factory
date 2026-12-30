@@ -151,3 +151,53 @@ func contains(names []string, name string, k int) bool {
 	}
 	return false
 }
+
+func TestEstimateEffectLagUsesControlsBeforeTheOutcome(t *testing.T) {
+	const n = 2000
+	rnd := lcg(5)
+	a, m, y := make([]float64, n), make([]float64, n), make([]float64, n)
+	for i := range a {
+		a[i] = rnd()
+		m[i], y[i] = 0.1*rnd(), 0.1*rnd()
+		if i > 0 {
+			m[i] += a[i-1]
+			y[i] += m[i]
+		}
+	}
+	got, err := EstimateEffectLag(map[string][]float64{"A": a, "M": m, "Y": y}, "A", "Y", []string{"M"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(got.Estimate-1) > 0.1 {
+		t.Fatalf("effect through the mediator was adjusted away: %v, want about 1", got.Estimate)
+	}
+
+	z, x, w := make([]float64, n), make([]float64, n), make([]float64, n)
+	for i := range z {
+		z[i] = rnd()
+		x[i] = z[i] + 0.3*rnd()
+		if i > 0 {
+			w[i] = z[i-1] + 0.1*rnd()
+		}
+	}
+	got, err = EstimateEffectLag(map[string][]float64{"Z": z, "X": x, "W": w}, "X", "W", []string{"Z"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(got.Estimate) > 0.1 {
+		t.Fatalf("confounded effect %v, want about 0", got.Estimate)
+	}
+}
+
+func TestEstimateEffectRefusesUnusableInput(t *testing.T) {
+	series := map[string][]float64{"x": {1, 2, 3}, "y": {1, 2, 3}, "short": {1}}
+	if _, err := EstimateEffectLag(series, "x", "y", []string{"short"}, 0); err == nil {
+		t.Fatal("a control of another length was accepted")
+	}
+	if _, err := EstimateEffectLag(series, "x", "y", []string{"gone"}, 0); err == nil {
+		t.Fatal("a missing control was accepted")
+	}
+	if _, err := EstimateEffectLag(series, "x", "y", nil, 3); err == nil {
+		t.Fatal("a lag as long as the series was accepted")
+	}
+}

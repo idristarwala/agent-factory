@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 
@@ -157,7 +158,11 @@ func jsonFloats(raw any) ([]float64, error) {
 	}
 	out := make([]float64, 0, len(list))
 	for _, item := range list {
-		out = append(out, jsonFloat(item, 0))
+		f := jsonFloat(item, math.NaN())
+		if math.IsNaN(f) {
+			return nil, fmt.Errorf("item %d is not a number", len(out)+1)
+		}
+		out = append(out, f)
 	}
 	return out, nil
 }

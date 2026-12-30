@@ -11,7 +11,8 @@ const (
 	DefaultMaxLag = 3
 	DefaultAlpha  = 0.05
 	hardMaxRows   = 20000
-	hardMaxVars   = 24
+	// MaxVars is the most series one graph accepts.
+	MaxVars = 24
 )
 
 // Edge is one directed lagged relationship.
@@ -76,26 +77,42 @@ func DiscoverGraph(series map[string][]float64, maxLag int, alpha float64) (Grap
 		nodes = append(nodes, name)
 	}
 	sort.Strings(nodes)
-	if len(nodes) > hardMaxVars {
-		nodes = nodes[:hardMaxVars]
+	if len(nodes) > MaxVars {
+		return Graph{}, fmt.Errorf("a causal graph accepts at most %d series", MaxVars)
 	}
 	if n > hardMaxRows {
-		n = hardMaxRows
-		for _, name := range nodes {
-			series[name] = series[name][:n]
-		}
+		return Graph{}, fmt.Errorf("a causal graph accepts at most %d rows", hardMaxRows)
 	}
 	if n < maxLag+8 {
 		return Graph{Nodes: nodes, MaxLag: maxLag, Alpha: alpha, N: n, Method: "pcmci", Edges: []Edge{}}, nil
 	}
 	var edges []Edge
-	for _, target := range nodes {
-		for _, source := range nodes {
-			if source == target {
-				continue
+	for lag := 1; lag <= maxLag; lag++ {
+		past := make([][]float64, len(nodes))
+		for i, name := range nodes {
+			past[i] = centered(series[name][:n-lag])
+		}
+		pastPast := make([][]float64, len(nodes))
+		for i := range nodes {
+			pastPast[i] = make([]float64, len(nodes))
+			for j := 0; j <= i; j++ {
+				pastPast[i][j] = dot(past[i], past[j])
+				pastPast[j][i] = pastPast[i][j]
 			}
-			for lag := 1; lag <= maxLag; lag++ {
-				corr, p := partialLagged(series, source, target, lag, nodes)
+		}
+		for t, target := range nodes {
+			now := centered(series[target][lag:])
+			nowNow := dot(now, now)
+			pastNow := make([]float64, len(nodes))
+			for i := range nodes {
+				pastNow[i] = dot(past[i], now)
+			}
+			for s, source := range nodes {
+				if s == t {
+					continue
+				}
+				corr := partialCorr(pastPast, pastNow, nowNow, s, t)
+				p := corrPValue(corr, n-lag-(len(nodes)-2))
 				if p <= alpha && math.Abs(corr) >= 0.15 {
 					edges = append(edges, Edge{Source: source, Target: target, Lag: lag, Corr: round6(corr), PValue: round6(p)})
 				}
@@ -109,7 +126,10 @@ func DiscoverGraph(series map[string][]float64, maxLag int, alpha float64) (Grap
 		if edges[i].Source != edges[j].Source {
 			return edges[i].Source < edges[j].Source
 		}
-		return edges[i].Target < edges[j].Target
+		if edges[i].Target != edges[j].Target {
+			return edges[i].Target < edges[j].Target
+		}
+		return edges[i].Lag < edges[j].Lag
 	})
 	return Graph{Edges: edges, Nodes: nodes, MaxLag: maxLag, Alpha: alpha, N: n, Method: "pcmci"}, nil
 }
@@ -121,7 +141,15 @@ func EstimateEffect(series map[string][]float64, treatment, outcome string, cont
 
 // EstimateEffectLag estimates the effect of treatment on outcome at the given lag.
 // A negative lag selects the lag in 0..DefaultMaxLag with the strongest absolute correlation.
+// Controls are read at the time of the treatment, so nothing the treatment
+// causes is adjusted away.
 func EstimateEffectLag(series map[string][]float64, treatment, outcome string, controls []string, lag int) (Effect, error) {
+	return estimateEffect(series, treatment, outcome, controls, nil, lag)
+}
+
+// estimateEffect reads each control at its own lag when that is earlier than
+// the treatment, and otherwise at the time of the treatment.
+func estimateEffect(series map[string][]float64, treatment, outcome string, controls []string, controlLags map[string]int, lag int) (Effect, error) {
 	y := series[outcome]
 	x := series[treatment]
 	if len(y) == 0 || len(x) == 0 || len(y) != len(x) {
@@ -130,7 +158,21 @@ func EstimateEffectLag(series map[string][]float64, treatment, outcome string, c
 	if lag < 0 {
 		lag = bestLag(x, y, DefaultMaxLag)
 	}
-	x, y, alignedControls := alignLag(x, y, controlMatrix(series, controls, len(y)), lag)
+	start := lag
+	for _, name := range controls {
+		if len(series[name]) != len(y) {
+			return Effect{}, fmt.Errorf("control %s must have the same length as the outcome", name)
+		}
+		start = max(start, controlLags[name])
+	}
+	if start >= len(y) {
+		return Effect{}, fmt.Errorf("lag %d needs a longer series than %d", start, len(y))
+	}
+	alignedControls := make([][]float64, len(controls))
+	for i, name := range controls {
+		alignedControls[i] = laggedColumn(series[name], max(lag, controlLags[name]), start)
+	}
+	x, y = laggedColumn(x, lag, start), y[start:]
 	est, p := olsEffect(y, x, alignedControls)
 	out := Effect{Treatment: treatment, Outcome: outcome, Estimate: round6(est), PValue: round6(p), N: len(y), Controls: append([]string{}, controls...)}
 	placeboX := shuffleCopy(x)
@@ -171,22 +213,9 @@ func bestLag(x, y []float64, maxLag int) int {
 	return best
 }
 
-func alignLag(x, y []float64, controls [][]float64, lag int) ([]float64, []float64, [][]float64) {
-	if lag <= 0 {
-		return x, y, controls
-	}
-	if lag >= len(x) {
-		lag = 0
-	}
-	aligned := make([][]float64, len(controls))
-	for i, col := range controls {
-		if len(col) > lag {
-			aligned[i] = col[lag:]
-		} else {
-			aligned[i] = col
-		}
-	}
-	return x[:len(x)-lag], y[lag:], aligned
+// laggedColumn returns the values lag steps before each outcome from start on.
+func laggedColumn(values []float64, lag, start int) []float64 {
+	return values[start-lag : len(values)-lag]
 }
 
 // RankRootCauses scores candidate causes of target using graph parents and refuted effects.
@@ -211,7 +240,11 @@ func RankRootCauses(series map[string][]float64, graph Graph, target string) []m
 	var ranked []scored
 	for name, edge := range parents {
 		controls := otherParents(parents, name)
-		eff, err := EstimateEffectLag(series, name, target, controls, edge.Lag)
+		lags := map[string]int{}
+		for _, other := range controls {
+			lags[other] = parents[other].Lag
+		}
+		eff, err := estimateEffect(series, name, target, controls, lags, edge.Lag)
 		if err != nil {
 			continue
 		}
@@ -262,21 +295,51 @@ func CorrelationBaseline(series map[string][]float64, target string) []string {
 	return out
 }
 
-func partialLagged(series map[string][]float64, source, target string, lag int, nodes []string) (float64, float64) {
-	y := series[target][lag:]
-	x := series[source][:len(series[source])-lag]
-	controls := [][]float64{}
-	for _, name := range nodes {
-		if name == source || name == target {
-			continue
+// partialCorr correlates the past of source s with the present of target t after
+// removing what the past of every other series explains. It works on sums of
+// products, so the rows are read once per lag instead of once per pair.
+func partialCorr(pastPast [][]float64, pastNow []float64, nowNow float64, s, t int) float64 {
+	var others []int
+	for i := range pastNow {
+		if i != s && i != t {
+			others = append(others, i)
 		}
-		controls = append(controls, series[name][:len(series[name])-lag])
 	}
-	rx := residualize(x, controls)
-	ry := residualize(y, controls)
-	corr, _ := pearson(rx, ry)
-	p := corrPValue(corr, len(rx)-len(controls))
-	return corr, p
+	a := make([][]float64, len(others))
+	withSource, withTarget := make([]float64, len(others)), make([]float64, len(others))
+	for i, oi := range others {
+		a[i] = make([]float64, len(others))
+		for j, oj := range others {
+			a[i][j] = pastPast[oi][oj]
+		}
+		withSource[i], withTarget[i] = pastPast[oi][s], pastNow[oi]
+	}
+	fitSource, fitTarget := solve(a, withSource), solve(a, withTarget)
+	xx := pastPast[s][s] - dot(fitSource, withSource)
+	yy := nowNow - dot(fitTarget, withTarget)
+	xy := pastNow[s] - dot(fitSource, withTarget)
+	// Rounding leaves a tiny remainder when the others explain a series fully.
+	if xx <= 1e-10*pastPast[s][s] || yy <= 1e-10*nowNow {
+		return 0
+	}
+	return math.Max(-1, math.Min(1, xy/math.Sqrt(xx*yy)))
+}
+
+func centered(xs []float64) []float64 {
+	m := mean(xs)
+	out := make([]float64, len(xs))
+	for i, v := range xs {
+		out[i] = v - m
+	}
+	return out
+}
+
+func dot(a, b []float64) float64 {
+	sum := 0.0
+	for i := range a {
+		sum += a[i] * b[i]
+	}
+	return sum
 }
 
 func residualize(y []float64, controls [][]float64) []float64 {
@@ -357,6 +420,7 @@ func olsMulti(y []float64, cols [][]float64) []float64 {
 func solve(a [][]float64, b []float64) []float64 {
 	n := len(b)
 	m := make([][]float64, n)
+	solved := make([]bool, n)
 	for i := 0; i < n; i++ {
 		m[i] = append(append([]float64{}, a[i]...), b[i])
 	}
@@ -369,8 +433,9 @@ func solve(a [][]float64, b []float64) []float64 {
 		}
 		m[i], m[pivot] = m[pivot], m[i]
 		if math.Abs(m[i][i]) < 1e-12 {
-			continue
+			continue // a redundant column gets a zero coefficient
 		}
+		solved[i] = true
 		div := m[i][i]
 		for c := i; c <= n; c++ {
 			m[i][c] /= div
@@ -387,7 +452,9 @@ func solve(a [][]float64, b []float64) []float64 {
 	}
 	out := make([]float64, n)
 	for i := 0; i < n; i++ {
-		out[i] = m[i][n]
+		if solved[i] {
+			out[i] = m[i][n]
+		}
 	}
 	return out
 }
@@ -422,18 +489,6 @@ func corrPValue(r float64, n int) float64 {
 	}
 	z := 0.5 * math.Log((1+r)/(1-r)) * math.Sqrt(float64(n-3))
 	return math.Erfc(math.Abs(z) / math.Sqrt2)
-}
-
-func controlMatrix(series map[string][]float64, controls []string, n int) [][]float64 {
-	out := make([][]float64, 0, len(controls))
-	for _, name := range controls {
-		vals := series[name]
-		if len(vals) != n {
-			continue
-		}
-		out = append(out, vals)
-	}
-	return out
 }
 
 func trimControls(cols [][]float64, n int) [][]float64 {

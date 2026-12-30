@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from typing import Iterable, Sequence
 
@@ -47,15 +48,20 @@ def vus_pr_roc(scores: list[float], labels: list[int], max_buffer: int = 0) -> d
         return {"vus_pr": 0.0, "vus_roc": 0.0}
     if max_buffer <= 0:
         max_buffer = _mean_anomaly_length(labels[:n])
+    if n >= 8:
+        max_buffer = min(max_buffer, n // 4)
     pr_sum = 0.0
     roc_sum = 0.0
-    count = 0
+    count = roc_count = 0
     for buf in range(max_buffer + 1):
         ranged = _range_labels(labels[:n], buf)
         pr_sum += _pr_auc(scores[:n], ranged)
-        roc_sum += _roc_auc(scores[:n], ranged)
+        # ROC is undefined when the widened label leaves no normal points.
+        if not all(ranged):
+            roc_sum += _roc_auc(scores[:n], ranged)
+            roc_count += 1
         count += 1
-    return {"vus_pr": pr_sum / count, "vus_roc": roc_sum / count}
+    return {"vus_pr": pr_sum / count, "vus_roc": roc_sum / max(roc_count, 1)}
 
 
 def _mean_anomaly_length(labels: list[int]) -> int:
@@ -90,26 +96,23 @@ def _range_labels(labels: list[int], buffer: int) -> list[int]:
     return out
 
 
-def _rank(scores: list[float]) -> list[int]:
-    return sorted(range(len(scores)), key=lambda i: (-scores[i], i))
+def _rank_groups(scores: list[float]) -> list[list[int]]:
+    """Indexes by descending score. Equal scores share one group."""
+    order = sorted(range(len(scores)), key=lambda i: -scores[i])
+    return [list(group) for _, group in itertools.groupby(order, key=lambda i: scores[i])]
 
 
 def _pr_auc(scores: list[float], labels: list[int]) -> float:
     pos = sum(1 for y in labels if y)
     if pos == 0:
         return 0.0
-    tp = fp = 0
-    prev_r, prev_p = 0.0, 1.0
+    tp = seen = 0
     auc = 0.0
-    for idx in _rank(scores):
-        if labels[idx]:
-            tp += 1
-        else:
-            fp += 1
-        recall = tp / pos
-        prec = tp / (tp + fp)
-        auc += (recall - prev_r) * (prec + prev_p) / 2
-        prev_r, prev_p = recall, prec
+    for group in _rank_groups(scores):
+        gained = sum(1 for idx in group if labels[idx])
+        tp += gained
+        seen += len(group)
+        auc += gained / pos * tp / seen
     return auc
 
 
@@ -121,11 +124,10 @@ def _roc_auc(scores: list[float], labels: list[int]) -> float:
     tp = fp = 0
     prev_fpr, prev_tpr = 0.0, 0.0
     auc = 0.0
-    for idx in _rank(scores):
-        if labels[idx]:
-            tp += 1
-        else:
-            fp += 1
+    for group in _rank_groups(scores):
+        gained = sum(1 for idx in group if labels[idx])
+        tp += gained
+        fp += len(group) - gained
         tpr = tp / pos
         fpr = fp / neg
         auc += (fpr - prev_fpr) * (tpr + prev_tpr) / 2

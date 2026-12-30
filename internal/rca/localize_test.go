@@ -180,3 +180,49 @@ func TestLocalizePlantedF1(t *testing.T) {
 		t.Fatalf("planted F1 %.3f precision=%.3f recall=%.3f hits=%d pred=%d", f1, precision, recall, hits, pred)
 	}
 }
+
+func ratioRecord(site string, visits, before, after float64) Record {
+	return Record{ID: site, Fields: map[string]any{
+		"site": site, "orders_baseline": before, "orders_actual": after,
+		"visits_baseline": visits, "visits_actual": visits,
+	}}
+}
+
+func TestLocalizeRatioNeedsOnlyItsOwnColumns(t *testing.T) {
+	recs := []Record{ratioRecord("a", 100, 50, 10), ratioRecord("b", 100, 50, 50)}
+	got, err := Localize(recs, Options{Dimensions: []string{"site"}, Numerator: "orders", Denominator: "visits"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !matchCause(got.Causes, map[string]string{"site": "a"}) {
+		t.Fatalf("missed ratio cause: %#v", got.Causes)
+	}
+}
+
+func TestLocalizeRatioWeighsSlicesByVolume(t *testing.T) {
+	recs := []Record{
+		ratioRecord("tiny", 1, 1, 0),
+		ratioRecord("big", 1000, 500, 300),
+		ratioRecord("steady", 1000, 500, 500),
+	}
+	got, err := Localize(recs, Options{Dimensions: []string{"site"}, Numerator: "orders", Denominator: "visits"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Causes) != 1 || got.Causes[0].Slice["site"] != "big" {
+		t.Fatalf("want only the high-volume cause, got %#v", got.Causes)
+	}
+	if ep := got.Causes[0].Explanatory; ep < 0.9 || ep > 1 {
+		t.Fatalf("explanatory power %v, want the slice's share of the change", ep)
+	}
+}
+
+func TestLocalizeRefusesMissingValues(t *testing.T) {
+	for _, bad := range []any{nil, "unknown", "NaN"} {
+		rec := ratioRecord("a", 100, 50, 10)
+		rec.Fields["orders_actual"] = bad
+		if _, err := Localize([]Record{rec, ratioRecord("b", 100, 50, 50)}, Options{Dimensions: []string{"site"}, Numerator: "orders", Denominator: "visits"}); err == nil {
+			t.Fatalf("orders_actual=%v was accepted", bad)
+		}
+	}
+}

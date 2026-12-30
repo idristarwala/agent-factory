@@ -1,6 +1,6 @@
 package timeseries
 
-import "math"
+import "sort"
 
 // VUSResult reports Volume Under the Surface for PR and ROC.
 // Point-adjusted F1 is intentionally omitted: it inflates anomaly scores.
@@ -29,18 +29,21 @@ func VUS(scores []float64, labels []int, maxBuffer int) VUSResult {
 	if maxBuffer > n/4 && n >= 8 {
 		maxBuffer = n / 4
 	}
+	groups := rankGroups(scores[:n])
 	sumPR, sumROC := 0.0, 0.0
-	count := 0
+	count, rocCount := 0, 0
 	for buf := 0; buf <= maxBuffer; buf++ {
 		ranged := rangeLabels(labels[:n], buf)
-		sumPR += prAUC(scores[:n], ranged)
-		sumROC += rocAUC(scores[:n], ranged)
+		sumPR += prAUC(groups, ranged)
+		// A wide label can leave no normal points. ROC is undefined there, so that
+		// width is left out instead of counting as a score of zero.
+		if _, neg := countLabels(ranged); neg > 0 {
+			sumROC += rocAUC(groups, ranged)
+			rocCount++
+		}
 		count++
 	}
-	if count == 0 {
-		count = 1
-	}
-	return VUSResult{VUSPR: round6(sumPR / float64(count)), VUSROC: round6(sumROC / float64(count)), MaxBuffer: maxBuffer, N: n}
+	return VUSResult{VUSPR: round6(sumPR / float64(count)), VUSROC: round6(sumROC / float64(max(rocCount, 1))), MaxBuffer: maxBuffer, N: n}
 }
 
 func defaultBuffer(labels []int) int {
@@ -74,77 +77,57 @@ func defaultBuffer(labels []int) int {
 func rangeLabels(labels []int, buffer int) []int {
 	n := len(labels)
 	out := make([]int, n)
+	covered := 0 // first index not yet marked
 	for i, y := range labels {
 		if y == 0 {
 			continue
 		}
-		start := i - buffer
-		end := i + buffer
-		if start < 0 {
-			start = 0
-		}
-		if end >= n {
-			end = n - 1
-		}
-		for j := start; j <= end; j++ {
+		for j := max(covered, i-buffer); j <= i+buffer && j < n; j++ {
 			out[j] = 1
+			covered = j + 1
 		}
 	}
 	return out
 }
 
-func prAUC(scores []float64, labels []int) float64 {
-	order := rankOrder(scores)
-	pos := 0
-	for _, y := range labels {
-		if y != 0 {
-			pos++
-		}
-	}
+// prAUC is average precision: each group of tied scores adds its recall gain
+// times the precision after the whole group.
+func prAUC(groups [][]int, labels []int) float64 {
+	pos, _ := countLabels(labels)
 	if pos == 0 {
 		return 0
 	}
-	tp, fp := 0, 0
-	prevRecall, prevPrec := 0.0, 1.0
+	tp, seen := 0, 0
 	auc := 0.0
-	for _, idx := range order {
-		if labels[idx] != 0 {
-			tp++
-		} else {
-			fp++
+	for _, group := range groups {
+		gained := 0
+		for _, idx := range group {
+			if labels[idx] != 0 {
+				gained++
+			}
 		}
-		recall := float64(tp) / float64(pos)
-		prec := float64(tp) / float64(tp+fp)
-		auc += (recall - prevRecall) * (prec + prevPrec) / 2
-		prevRecall, prevPrec = recall, prec
-	}
-	if math.IsNaN(auc) {
-		return 0
+		tp += gained
+		seen += len(group)
+		auc += float64(gained) / float64(pos) * float64(tp) / float64(seen)
 	}
 	return auc
 }
 
-func rocAUC(scores []float64, labels []int) float64 {
-	order := rankOrder(scores)
-	pos, neg := 0, 0
-	for _, y := range labels {
-		if y != 0 {
-			pos++
-		} else {
-			neg++
-		}
-	}
+func rocAUC(groups [][]int, labels []int) float64 {
+	pos, neg := countLabels(labels)
 	if pos == 0 || neg == 0 {
 		return 0
 	}
 	tp, fp := 0, 0
 	prevFPR, prevTPR := 0.0, 0.0
 	auc := 0.0
-	for _, idx := range order {
-		if labels[idx] != 0 {
-			tp++
-		} else {
-			fp++
+	for _, group := range groups {
+		for _, idx := range group {
+			if labels[idx] != 0 {
+				tp++
+			} else {
+				fp++
+			}
 		}
 		tpr := float64(tp) / float64(pos)
 		fpr := float64(fp) / float64(neg)
@@ -154,17 +137,33 @@ func rocAUC(scores []float64, labels []int) float64 {
 	return auc
 }
 
-func rankOrder(scores []float64) []int {
+func countLabels(labels []int) (pos, neg int) {
+	for _, y := range labels {
+		if y != 0 {
+			pos++
+		} else {
+			neg++
+		}
+	}
+	return pos, neg
+}
+
+// rankGroups orders indexes by descending score. Equal scores share one group,
+// so the order of the input never changes a curve.
+func rankGroups(scores []float64) [][]int {
 	idx := make([]int, len(scores))
 	for i := range idx {
 		idx[i] = i
 	}
-	for i := 0; i < len(idx); i++ {
-		for j := i + 1; j < len(idx); j++ {
-			if scores[idx[j]] > scores[idx[i]] || (scores[idx[j]] == scores[idx[i]] && idx[j] < idx[i]) {
-				idx[i], idx[j] = idx[j], idx[i]
-			}
+	sort.SliceStable(idx, func(i, j int) bool { return scores[idx[i]] > scores[idx[j]] })
+	var groups [][]int
+	for start := 0; start < len(idx); {
+		end := start + 1
+		for end < len(idx) && scores[idx[end]] == scores[idx[start]] {
+			end++
 		}
+		groups = append(groups, idx[start:end])
+		start = end
 	}
-	return idx
+	return groups
 }
