@@ -79,7 +79,10 @@ func selectRole(role string, fallback Provider) Provider {
 	apiKey, hasKey := firstStringEnv("AGENT_FACTORY_" + upper + "_API_KEY")
 	_, hasTokens := firstStringEnv("AGENT_FACTORY_" + upper + "_MAX_TOKENS")
 	_, hasEffort := firstStringEnv("AGENT_FACTORY_" + upper + "_REASONING_EFFORT")
-	if !hasProvider && !hasModel && !hasBase && !hasKey && !hasTokens && !hasEffort {
+	_, hasHeaders := firstStringEnv("AGENT_FACTORY_" + upper + "_HEADERS")
+	_, hasMaxField := firstStringEnv("AGENT_FACTORY_" + upper + "_MAX_TOKENS_FIELD")
+	_, hasMaxCompletion := firstStringEnv("AGENT_FACTORY_" + upper + "_USE_MAX_COMPLETION_TOKENS")
+	if !hasProvider && !hasModel && !hasBase && !hasKey && !hasTokens && !hasEffort && !hasHeaders && !hasMaxField && !hasMaxCompletion {
 		return fallback
 	}
 	kind := providerName

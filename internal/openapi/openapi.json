@@ -2223,6 +2223,24 @@
             },
             "type": "array"
           },
+          "replay": {
+            "additionalProperties": false,
+            "properties": {
+              "early_stop": {
+                "type": "boolean"
+              },
+              "estimate_tokens_per_call": {
+                "type": "integer"
+              },
+              "max_missing_rate": {
+                "type": "number"
+              },
+              "workers": {
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
           "replication": {
             "additionalProperties": false,
             "properties": {
@@ -14485,6 +14503,54 @@
           }
         },
         "summary": "POST /api/lessons/assess"
+      }
+    },
+    "/api/lessons/assess-estimate": {
+      "post": {
+        "operationId": "post_api_lessons_assess_estimate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lesson"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/lessons/assess-estimate"
       }
     },
     "/api/lessons/classify": {

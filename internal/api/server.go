@@ -134,6 +134,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/lessons/classify", s.classifyLesson)
 	mux.HandleFunc("POST /api/lessons/prepare-activation", s.prepareActivation)
 	mux.HandleFunc("POST /api/lessons/assess", s.assessLesson)
+	mux.HandleFunc("POST /api/lessons/assess-estimate", s.assessEstimate)
 	mux.HandleFunc("POST /api/lessons/reassess", s.reassessLessons)
 	mux.HandleFunc("POST /api/lessons/preview-activation", s.previewActivation)
 	mux.HandleFunc("POST /api/discovery-runs", s.discoveryRuns)
@@ -1428,6 +1429,8 @@ func (s *Server) assessLesson(w http.ResponseWriter, r *http.Request) {
 		HypothesisCount  int                  `json:"hypothesis_count"`
 		RequireHoldout   bool                 `json:"require_holdout"`
 		ReviseHypothesis bool                 `json:"revise_hypothesis"`
+		Resume           bool                 `json:"resume"`
+		Workers          int                  `json:"workers"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -1441,6 +1444,24 @@ func (s *Server) assessLesson(w http.ResponseWriter, r *http.Request) {
 		HeldOut: true, HeldOutCaseIDs: in.HeldOutCaseIDs, IncludeProposed: in.IncludeProposed,
 		DiscoveryRunID: in.DiscoveryRunID, HypothesisCount: in.HypothesisCount,
 		RequireHoldout: in.RequireHoldout, ReviseHypothesis: in.ReviseHypothesis,
+		Resume: in.Resume, Workers: in.Workers,
+	})
+	writeResult(w, result, err)
+}
+
+func (s *Server) assessEstimate(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		LessonID        string   `json:"lesson_id"`
+		HeldOutCaseIDs  []string `json:"held_out_case_ids"`
+		IncludeProposed bool     `json:"include_proposed"`
+		Workers         int      `json:"workers"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	result, err := s.fac(r).EstimateLessonReplay(in.LessonID, engine.AssessOptions{
+		HeldOut: true, HeldOutCaseIDs: in.HeldOutCaseIDs, IncludeProposed: in.IncludeProposed, Workers: in.Workers,
 	})
 	writeResult(w, result, err)
 }

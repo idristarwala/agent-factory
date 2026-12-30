@@ -38,7 +38,7 @@ func (f *Factory) replicateSubject(req ReplicationRequest) model.ReplicationRun 
 	run := model.ReplicationRun{Index: req.Index, Seed: req.Seed, SessionID: req.SessionID, DoneOK: true}
 	switch req.SubjectKind {
 	case "lesson":
-		evidence, err := f.AssessLesson(req.SubjectID, nil, nil, nil, nil)
+		evidence, err := f.AssessLessonWithOptions(req.SubjectID, nil, nil, nil, nil, AssessOptions{HeldOut: true, ReuseBaseline: true, DisableEarlyStop: true})
 		if err != nil {
 			run.Error = err.Error()
 			return run

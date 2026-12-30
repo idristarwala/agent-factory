@@ -2,11 +2,16 @@
 
 ## Unreleased
 
+### Security
+
+- The first-start owner token stays bound to the same person across restarts, including when `AGENT_FACTORY_BOOTSTRAP_TOKEN` is set and a second owner exists. Restarts no longer fail with a unique constraint error. See #650.
+
 ### Engine
 
 - Added labeled forecasting tools so agents orchestrate statistical models instead of inventing numbers: `forecast_series`, `backtest_forecast`, `select_forecast_model`, `forecast_tsfm`, `classify_demand_pattern`, `forecast_intermittent`, `impute_stockouts`, `reconcile_hierarchy`, `calibrate_intervals`, `forecast_global_panel`, `detect_regime_shifts`, and `residual_regime_critic`. Pure-Go fallbacks are named `go-fallback` and are never reported as statsforecast, LightGBM, Chronos, or TimesFM. Foundation-model weights fail explicitly when absent. Point-in-time cutoffs drop future observations. Shared PELT/BOCPD detectors live in `internal/changepoint`. See #655, #656, #657, #658, #659, and #660.
 - Reopening or correcting a case keeps the evidence it was submitted with. Observe reuses that submitted evidence when live sources cannot collect the same facts again, so a correction no longer turns a present `sku` such as `ABC-12` into unknown. Lesson tests leave out cases whose evidence is missing and report those cases. See #639.
 - Activation preview lists only settled cases whose majority answer differs with and without the lesson, and labels each change `improved`, `worsened`, or `changed`. A case that stays wrong in the same way is not listed. See #641.
+- Provider settings accept extra request headers, can send the completion budget as `max_completion_tokens`, and Gemini single-message contents include `role`. Header values are treated as secrets and are never logged or returned by the API. See #651.
 - Lesson conflict checks now use domain-agnostic constraints: incompatible numeric bounds, exact lengths, and always/never polarity on the same sentence. Domain-specific group/split wording is no longer built into the engine. Conflicting lessons notify both speakers even before either lesson is live. See #642.
 - Domains may mark an answer field as an unordered list. Replay assessments report harm per field so an owner can see whether the lesson's own field got worse. See #647.
 - The lesson-writing helper receives the domain's field names. An unknown field produces a clarifying question instead of a lesson. See #648.
@@ -14,6 +19,11 @@
 - Discovery specialists run a bounded 3–5 turn hypothesis loop: registered scan tools, including labeled forecasting and regime tools when the domain enables them, targeted Starlark or SQL tests, a hypothesis ledger, holdout/FDR verification, and a critic that blocks unsupported mechanism claims. Empty, nested, truncated, or summary-only plans continue the loop or fall back to the pack detector, and every fallback is recorded with a reason. See #661.
 - Discovery structured-output schemas declare `slice_keys` items. Nested plans inside `answer` are parsed. Empty slice values are rejected, and generic findings are capped. See #661.
 - CodeMode `stats` exposes Welch t, Fisher exact, Mann-Whitney, permutation tests, Benjamini-Hochberg, Benjamini-Yekutieli, Cohen's d, Cliff's delta, p-to-e calibration, and e-BH. Swarm confirmation uses Benjamini-Yekutieli and e-BH across adaptive rounds, with a minimum effect-size gate. See #665.
+- Regime-shift findings from the forecasting tools are tested before versus after the change point, with corrections for autocorrelation and the change-point search. Rows that lack the measure are left out of slice tests instead of counting as zero. See #661.
+- Held-out lesson replay retries a failed or truncated answer, keeps finished cases, and can resume a stopped test. The assessment reports `missing_cases`; too many missing cases make the verdict `inconclusive`. See #643.
+- Replay budget follows tokens actually used. A test that reaches the domain spending limit stops cleanly and keeps finished cases. See #644.
+- Domain `replay.workers` sets replay parallelism. `POST /api/lessons/assess-estimate` reports expected cost before a test starts. Replay stops early once the paired result is statistically clear. Replication repeats reuse stored no-lesson baseline answers. Preview still lists every settled decision that would change. See #645.
+- Activation checks consent, authority, and harm limits before any replication repeat starts. See #646.
 
 ### UI
 
