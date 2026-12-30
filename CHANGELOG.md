@@ -10,6 +10,7 @@
 
 - Extended the Phase 13 planted-pattern harness for v1.7.0 domains 13–15. Positive scenarios inject phantom inventory, lead-time creep, POS-version ticket bursts, and seasonality breaks, write ground-truth manifests under `labels/`, and keep those labels out of agent-visible files. Restricted baselines stay in the local cache and are never committed. See #596.
 - Hash-locked the pattern-finding grader, synonym table, and thresholds. The grader scores slice, mechanism, and joint precision/recall/F1 without an LLM, denies full credit to timestamp-only answers, and feeds null-control false discoveries into the FDR gate. See #597.
+- Extended domain packs `incident-rca`, `inventory-anomaly`, and `forecast-regime` as standing domains 13–15, with synthetic fixtures, skipped restricted datasets, PrimaForja EOQ scoring, and deterministic MASE/WRMSSE plus seasonal-naive and Croston baselines. See #598, #599, and #600.
 - Documented that `POST /api/admit` and `POST /api/cases` stay attended. Hybrid and human-governed jobs wait for intake confirmation unless the job passes `intake: false`. Engine unattended paths never wait.
 
 ## 1.4.0 - 2026-12-29

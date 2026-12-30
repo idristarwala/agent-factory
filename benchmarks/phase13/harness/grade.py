@@ -68,9 +68,11 @@ def canonicalize_slice(raw: Any) -> dict[str, str]:
         reverse[_norm_text(canonical)] = canonical
         for name in names:
             reverse[_norm_text(name)] = canonical
+    canonical = {_norm_text(key) for key in aliases}
     out: dict[str, str] = {}
     for key, value in raw.items():
-        mapped = reverse.get(_norm_text(key), str(key))
+        needle = _norm_text(key)
+        mapped = str(key) if needle in canonical else reverse.get(needle, str(key))
         text = str(value).strip()
         if text:
             out[mapped] = text

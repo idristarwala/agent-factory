@@ -22,6 +22,9 @@ SLICE_KEYS = (
     "shipping_mode",
     "hierarchy_level",
     "series_id",
+    "vendor_id",
+    "item_id",
+    "assignment_group",
 )
 
 MECHANISMS = (
@@ -53,6 +56,8 @@ MECHANISMS = (
     "intermittent_demand",
     "temperature_threshold",
     "holiday_bridge",
+    "eoq_quantity",
+    "reorder_point",
     "no_pattern",
 )
 

@@ -13,10 +13,13 @@
   "slice_keys": {
     "store_id": ["store_id", "store", "store id"],
     "category": ["category", "cat_id"],
-    "supplier_id": ["supplier_id", "supplier", "vendor_id", "vendor"],
+    "supplier_id": ["supplier_id", "supplier"],
+    "vendor_id": ["vendor_id", "vendor"],
     "service_node": ["service_node", "service", "node"],
     "pos_version": ["pos_version", "pos version"],
-    "sku": ["sku", "item_id", "item"],
-    "series_id": ["series_id", "series"]
+    "sku": ["sku", "item"],
+    "item_id": ["item_id"],
+    "series_id": ["series_id", "series"],
+    "assignment_group": ["assignment_group", "assignment group"]
   }
 }

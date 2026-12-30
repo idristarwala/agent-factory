@@ -28,6 +28,7 @@ from harness.grade import grade_predictions, load_labels, null_control_fdr  # no
 from harness.leakcheck import scan_agent_tree  # noqa: E402
 from harness.lock import build_lock  # noqa: E402
 from harness.oracle import detect_patterns, detect_v170_patterns, write_predictions  # noqa: E402
+from harness.suite_v170 import run_suite  # noqa: E402
 from harness.bizvalue import RETAIL_IDS, fixture_payload, load_assumptions, score_report, to_csv, validate_manifest  # noqa: E402
 from harness.public import local_status_record, run_tau_mock, vus_roc  # noqa: E402
 
@@ -225,6 +226,7 @@ def main() -> int:
         if not restricted["labels"].get("skipped"):
             _fail("restricted baseline must skip cache miss and stay uncommitted")
         evaluator_hash = build_lock()["hash"]
+        domain_suite = run_suite(tmp_path / "domains")
     summary = {
         "phase": 13,
         "offline": True,
@@ -244,6 +246,11 @@ def main() -> int:
         "v170_joint_hits": v170_report["joint_hits"],
         "v170_fdr": fdr,
         "evaluator_hash": evaluator_hash,
+        "domain_suite": {
+            "domain13_joint_hits": domain_suite["domain13"]["planted"]["joint_hits"],
+            "domain14_eoq": domain_suite["domain14"]["eoq"]["passed"],
+            "domain15_mase": domain_suite["domain15"]["mase_seasonal_naive"],
+        },
     }
     out = REPO / "eval-results"
     out.mkdir(exist_ok=True)

@@ -52,9 +52,11 @@ The random-data null control keeps the same schema and size, draws dimensions an
 
 | Track | Datasets | Domain pack |
 | --- | --- | --- |
-| Ticketing and incident RCA | AnoMod, AIOps 2019/2020, MSDS, UCI/Kaggle ITSM, Ubuntu/GitHub duplicates | `domains/incident-rca` |
-| Inventory anomalies | FreshRetailNet-50K, SAPiBench, DataCo, UCI Online Retail II | `domains/inventory-anomaly` |
-| Forecasting and regime shifts | TSB-AD/TimeEval, M5, Monash/GluonTS, GEFCom | `domains/forecast-regime` |
+| Domain 13 ticketing and incident RCA | AnoMod, AIOps 2019/2020, MSDS, UCI/Kaggle ITSM, Ubuntu/GitHub duplicates | `domains/incident-rca` |
+| Domain 14 inventory anomalies | FreshRetailNet-50K, SAPiBench, DataCo, UCI Online Retail II, PrimaForja EOQ | `domains/inventory-anomaly` |
+| Domain 15 forecasting and regime shifts | TSB-AD/TimeEval, M5, Monash/GluonTS, GEFCom | `domains/forecast-regime` |
+
+PrimaForja is CC-BY-NC-4.0 and gated. CI uses `fixtures/inventory/primaforja`. MSDS is CC-BY-4.0 and downloaded at run time. Restricted, login-only, and unverified datasets are skipped with a recorded reason.
 
 Manifests with source URL, version, license, checksum, and access notes are in [manifests/datasets.json](manifests/datasets.json). Datasets that need a login, request form, or organizer terms are marked `manual_download`.
 

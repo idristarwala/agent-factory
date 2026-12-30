@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .eoq import grade_eoq
+from .forecast import baseline_forecast, choose_strategy, mase, wrmsse
 from .grade import grade_predictions
 from .schema import slice_tuple, vocab_from_labels
 
@@ -148,12 +150,26 @@ def grade_forecast(labels: dict[str, Any], predictions: list[dict[str, Any]]) ->
             strategy_n += 1
             if pred.get("strategy") == gold.get("strategy"):
                 strategy_hits += 1
+    history = [float(x) for x in labels.get("history") or []]
+    actual = [float(x) for x in labels.get("actual") or []]
+    forecast_vals = [float(x) for x in labels.get("forecast") or []]
+    seasonal = baseline_forecast(history, len(actual) or 1, "seasonal_naive")
+    croston_fc = baseline_forecast(history, len(actual) or 1, "croston")
+    mase_model = mase(actual, forecast_vals, history) if actual and forecast_vals else None
+    mase_snaive = mase(actual, seasonal["forecast"][: len(actual)], history) if actual else None
+    mase_croston = mase(actual, croston_fc["forecast"][: len(actual)], history) if actual else None
+    hierarchy = labels.get("wrmsse_levels") or []
     base.update(
         {
             "detection_delay_hours": round(sum(delays) / len(delays), 4) if delays else None,
             "wape": round(wape_num / wape_den, 4) if wape_den else None,
             "strategy_accuracy": round(strategy_hits / strategy_n, 4) if strategy_n else None,
             "point_adjusted_only": False,
+            "mase": mase_model,
+            "mase_seasonal_naive": mase_snaive,
+            "mase_croston": mase_croston,
+            "wrmsse": wrmsse(hierarchy) if hierarchy else None,
+            "selected_strategy": choose_strategy(history) if history else None,
         }
     )
     return base

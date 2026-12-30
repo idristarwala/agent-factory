@@ -34,6 +34,12 @@ PUBLIC_URLS = {
     "tsb-ad": [
         "https://www.thedatum.org/datasets/TSB-AD-U.zip",
     ],
+    "anomod": [
+        "https://zenodo.org/records/18342898/files/AnoMod.zip?download=1",
+    ],
+    "msds": [
+        "https://zenodo.org/records/3549604/files/sequential_data.zip?download=1",
+    ],
 }
 
 

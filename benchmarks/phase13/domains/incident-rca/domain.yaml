@@ -1,6 +1,9 @@
 id: incident-rca
 version: "1"
 goal: Trace correlated tickets, logs, and metrics to a root-cause service or process pattern
+governance_mode: autonomous
+intake:
+  enabled: false
 case_definition: incident_window
 answer_fields:
   - name: pattern_found
@@ -40,7 +43,7 @@ random_review_rate: 0.2
 pattern_vocab:
   field: it-incidents
   retail: false
-  slice_keys: [service_node, category]
+  slice_keys: [service_node, category, assignment_group, pos_version]
   mechanisms: [root_cause_service, downstream_symptom, ping_pong_routing, sla_breach_bottleneck, recurring_failure_cluster, duplicate_cluster, emerging_issue, no_pattern]
   time_fields: [ts, opened_at, timestamp]
   data_mappings:
