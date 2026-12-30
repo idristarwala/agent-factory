@@ -83,16 +83,11 @@ func GuardCandidatePatch(root string, files map[string]string) error {
 			if err != nil {
 				return err
 			}
-			joined := target
-			if !filepath.IsAbs(target) {
-				joined = filepath.Join(filepath.Dir(full), target)
-			}
-			absJoined, absErr := filepath.Abs(joined)
+			absJoined, absErr := resolveSymlinkTarget(full, target)
 			if absErr != nil {
 				return absErr
 			}
-			relLink, relErr := filepath.Rel(absRoot, absJoined)
-			if relErr != nil || relLink == ".." || strings.HasPrefix(relLink, ".."+string(os.PathSeparator)) {
+			if pathEscapesRoot(absRoot, absJoined) {
 				return fmt.Errorf("candidate symlink %s escapes the pack", rel)
 			}
 		}
@@ -186,6 +181,26 @@ func RunSIFT(ctx context.Context, cfg SIFTConfig, seed SIFTCandidate, hooks SIFT
 		return SIFTResult{Winner: winner, Ranked: ranked, Strengths: strengths, Comparisons: len(comparisons), Stopped: "holdout_threshold"}, nil
 	}
 	return SIFTResult{Winner: winner, Ranked: ranked, Strengths: strengths, Comparisons: len(comparisons)}, nil
+}
+
+func resolveSymlinkTarget(linkPath, target string) (string, error) {
+	if filepath.IsAbs(target) || rootedPath(target) {
+		return filepath.Abs(target)
+	}
+	return filepath.Abs(filepath.Join(filepath.Dir(linkPath), target))
+}
+
+func rootedPath(path string) bool {
+	return strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\`)
+}
+
+func pathEscapesRoot(absRoot, absPath string) bool {
+	rel, err := filepath.Rel(absRoot, absPath)
+	if err != nil {
+		return true
+	}
+	rel = filepath.ToSlash(rel)
+	return rel == ".." || strings.HasPrefix(rel, "../")
 }
 
 func expandBounded(ctx context.Context, concurrency int, seed SIFTCandidate, expand func(context.Context, SIFTCandidate) ([]SIFTCandidate, error)) ([]SIFTCandidate, error) {

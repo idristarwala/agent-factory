@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run one deterministic shard of internal/engine tests.
 # Usage: scripts/ci_engine_shard.sh <shard-index> <shard-count>
+# ENGINE_SHARD_RACE=0 disables -race (Windows CI).
+# ENGINE_SHARD_TIMEOUT overrides the default 10m test timeout.
 set -euo pipefail
 
 shard="${1:?shard index}"
@@ -43,5 +45,11 @@ for i in "${!selected[@]}"; do
 done
 regex+=")$"
 
+race_args=()
+if [[ "${ENGINE_SHARD_RACE:-1}" != "0" ]]; then
+  race_args=(-race)
+fi
+timeout="${ENGINE_SHARD_TIMEOUT:-10m}"
+
 echo "engine shard ${shard}/${total}: ${#selected[@]} of ${#tests[@]} tests"
-go test -race -timeout 10m ./internal/engine -count=1 -run "$regex"
+go test "${race_args[@]}" -timeout "$timeout" ./internal/engine -count=1 -run "$regex"

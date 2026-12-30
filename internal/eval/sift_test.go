@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -22,10 +23,28 @@ func TestGuardCandidatePatchRejectsEvalAndTraversal(t *testing.T) {
 	if err := GuardCandidatePatch(root, map[string]string{"holdout/final.json": "x"}); err == nil {
 		t.Fatal("holdout writes must fail")
 	}
-	link := filepath.Join(root, "skill-link")
-	if err := os.Symlink("/etc/passwd", link); err == nil {
+	targets := []string{"/etc/passwd", "../outside.txt"}
+	if runtime.GOOS == "windows" {
+		targets = append(targets, `C:\Windows\System32\drivers\etc\hosts`, `..\outside.txt`)
+	}
+	for _, target := range targets {
+		link := filepath.Join(root, "skill-link")
+		_ = os.Remove(link)
+		if err := os.Symlink(target, link); err != nil {
+			continue
+		}
 		if err := GuardCandidatePatch(root, map[string]string{"skill-link": "x"}); err == nil {
-			t.Fatal("escaping symlink must fail")
+			t.Fatalf("escaping symlink to %s must fail", target)
+		}
+	}
+	inside := filepath.Join(root, "SKILL.md")
+	if err := os.WriteFile(inside, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	safe := filepath.Join(root, "safe-link")
+	if err := os.Symlink("SKILL.md", safe); err == nil {
+		if err := GuardCandidatePatch(root, map[string]string{"safe-link": "x"}); err != nil {
+			t.Fatalf("in-pack symlink should be allowed: %v", err)
 		}
 	}
 }
