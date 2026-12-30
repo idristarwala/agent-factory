@@ -331,6 +331,8 @@ type httpProvider struct {
 	reasoningEffort string
 	retries         int
 	jsonObject      bool
+	extraHeaders    map[string]string
+	maxTokensField  string
 	sleep           func(context.Context, time.Duration) error
 }
 
@@ -397,11 +399,42 @@ func newHTTP(name, base, key, model, kind string, opt Options) *httpProvider {
 	if opt.Retries < 0 {
 		opt.Retries = DefaultRetries
 	}
+	headers := copyHeaders(opt.ExtraHeaders)
+	for _, value := range headers {
+		if strings.TrimSpace(value) != "" {
+			redact.Register(value)
+		}
+	}
 	return &httpProvider{
 		name: name, base: strings.TrimRight(base, "/"), key: key, model: model,
 		client: &http.Client{Timeout: clientTimeout}, kind: kind,
 		maxTokens: opt.MaxTokens, reasoningEffort: opt.ReasoningEffort, retries: opt.Retries,
-		jsonObject: kind == "openai", sleep: sleepContext,
+		jsonObject: kind == "openai", extraHeaders: headers, maxTokensField: opt.MaxTokensField,
+		sleep: sleepContext,
+	}
+}
+
+func copyHeaders(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func (p *httpProvider) completionTokensField() string {
+	if strings.EqualFold(strings.TrimSpace(p.maxTokensField), "max_completion_tokens") {
+		return "max_completion_tokens"
+	}
+	return "max_tokens"
+}
+
+func (p *httpProvider) applyExtraHeaders(headers map[string]string) {
+	for k, v := range p.extraHeaders {
+		headers[k] = v
 	}
 }
 
@@ -656,6 +689,7 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 		if anthropicHasMemoryTool(req.Tools) {
 			headers["anthropic-beta"] = "memory-2025-08-18"
 		}
+		p.applyExtraHeaders(headers)
 		return p.base + "/v1/messages", payload, headers
 	case "gemini":
 		payload := map[string]any{
@@ -682,12 +716,13 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			headers["x-goog-api-key"] = p.key
 		}
 		url := fmt.Sprintf("%s/v1beta/models/%s:generateContent", p.base, p.model)
+		p.applyExtraHeaders(headers)
 		return url, payload, headers
 	default:
 		payload := map[string]any{
-			"model":      p.model,
-			"max_tokens": p.tokenBudget(req),
-			"messages":   openaiMessages(req, prompt),
+			"model":                   p.model,
+			p.completionTokensField(): p.tokenBudget(req),
+			"messages":                openaiMessages(req, prompt),
 		}
 		if jsonObject {
 			if schema := nativeJSONSchema(req); schema != nil {
@@ -706,6 +741,7 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 		if p.key != "" {
 			headers["Authorization"] = "Bearer " + p.key
 		}
+		p.applyExtraHeaders(headers)
 		return p.base + "/chat/completions", payload, headers
 	}
 }
@@ -901,7 +937,7 @@ func firstNonEmpty(values ...string) string {
 
 func geminiContents(req Request, prompt string) []map[string]any {
 	if len(req.Messages) == 0 {
-		return []map[string]any{{"parts": geminiUserParts(prompt, req.Images)}}
+		return []map[string]any{{"role": "user", "parts": geminiUserParts(prompt, req.Images)}}
 	}
 	var out []map[string]any
 	lastUser := -1
@@ -952,7 +988,7 @@ func geminiContents(req Request, prompt string) []map[string]any {
 		out = append(out, map[string]any{"role": role, "parts": parts})
 	}
 	if len(out) == 0 {
-		return []map[string]any{{"parts": geminiUserParts(prompt, req.Images)}}
+		return []map[string]any{{"role": "user", "parts": geminiUserParts(prompt, req.Images)}}
 	}
 	return out
 }
@@ -1060,6 +1096,11 @@ func (p *httpProvider) sanitize(text string) string {
 	out := redact.Text(text)
 	if p.key != "" {
 		out = strings.ReplaceAll(out, p.key, "[redacted]")
+	}
+	for _, value := range p.extraHeaders {
+		if strings.TrimSpace(value) != "" {
+			out = strings.ReplaceAll(out, value, "[redacted]")
+		}
 	}
 	out = strings.ReplaceAll(out, "Bearer ", "Bearer [redacted] ")
 	return strings.TrimSpace(out)

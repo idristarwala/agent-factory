@@ -1,7 +1,9 @@
 package providers
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/textproto"
 	"os"
 	"strconv"
 	"strings"
@@ -27,6 +29,8 @@ type Options struct {
 	Timeout             time.Duration
 	ReadTimeout         time.Duration
 	Retries             int
+	ExtraHeaders        map[string]string
+	MaxTokensField      string
 }
 
 func defaultOptions() Options {
@@ -85,8 +89,23 @@ func EscalateMaxTokens(current int, reasoning bool) int {
 
 // ValidateEnv rejects invalid provider configuration before a process starts work.
 func ValidateEnv() error {
-	_, err := loadGlobalOptions()
-	return err
+	if _, err := loadGlobalOptions(); err != nil {
+		return err
+	}
+	for _, kind := range []string{"openai", "anthropic", "gemini", "xai", "openai-compatible"} {
+		if _, err := optionsFor(kind); err != nil {
+			return err
+		}
+	}
+	for _, role := range []string{"WORKER", "STEWARD", "JUDGE", "VERIFIER"} {
+		if _, err := headersFromEnv("AGENT_FACTORY_" + role + "_HEADERS"); err != nil {
+			return err
+		}
+		if _, err := maxTokensFieldFromEnv("AGENT_FACTORY_"+role+"_MAX_TOKENS_FIELD", "AGENT_FACTORY_"+role+"_USE_MAX_COMPLETION_TOKENS"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func loadGlobalOptions() (Options, error) {
@@ -125,6 +144,16 @@ func loadGlobalOptions() (Options, error) {
 			return opt, fmt.Errorf("AGENT_FACTORY_HTTP_RETRIES must be zero or positive")
 		}
 		opt.Retries = n
+	}
+	if headers, err := headersFromEnv("AGENT_FACTORY_PROVIDER_HEADERS"); err != nil {
+		return opt, err
+	} else if len(headers) > 0 {
+		opt.ExtraHeaders = headers
+	}
+	if field, err := maxTokensFieldFromEnv("AGENT_FACTORY_MAX_TOKENS_FIELD", "AGENT_FACTORY_USE_MAX_COMPLETION_TOKENS"); err != nil {
+		return opt, err
+	} else if field != "" {
+		opt.MaxTokensField = field
 	}
 	return opt, nil
 }
@@ -166,6 +195,16 @@ func optionsFor(kind string) (Options, error) {
 		} else if ok {
 			opt.ReadTimeout = d
 		}
+		if headers, err := headersFromEnv(prefix + "_HEADERS"); err != nil {
+			return opt, err
+		} else if len(headers) > 0 {
+			opt.ExtraHeaders = mergeHeaders(opt.ExtraHeaders, headers)
+		}
+		if field, err := maxTokensFieldFromEnv(prefix+"_MAX_TOKENS_FIELD", prefix+"_USE_MAX_COMPLETION_TOKENS"); err != nil {
+			return opt, err
+		} else if field != "" {
+			opt.MaxTokensField = field
+		}
 	}
 	return opt, nil
 }
@@ -190,6 +229,16 @@ func optionsForRole(role, kind string) (Options, error) {
 			return opt, err
 		}
 		opt.ReasoningEffort = v
+	}
+	if headers, err := headersFromEnv("AGENT_FACTORY_" + role + "_HEADERS"); err != nil {
+		return opt, err
+	} else if len(headers) > 0 {
+		opt.ExtraHeaders = mergeHeaders(opt.ExtraHeaders, headers)
+	}
+	if field, err := maxTokensFieldFromEnv("AGENT_FACTORY_"+role+"_MAX_TOKENS_FIELD", "AGENT_FACTORY_"+role+"_USE_MAX_COMPLETION_TOKENS"); err != nil {
+		return opt, err
+	} else if field != "" {
+		opt.MaxTokensField = field
 	}
 	return opt, nil
 }
@@ -277,6 +326,145 @@ func validateReasoningEffort(v string) error {
 	default:
 		return fmt.Errorf("reasoning effort must be one of low, medium, high, minimal, none, xhigh; got %q", v)
 	}
+}
+
+func mergeHeaders(base, extra map[string]string) map[string]string {
+	if len(base) == 0 && len(extra) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(base)+len(extra))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
+}
+
+func headersFromEnv(key string) (map[string]string, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil, nil
+	}
+	headers, err := parseHeaderSettings(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", key, err)
+	}
+	return headers, nil
+}
+
+func parseHeaderSettings(raw string) (map[string]string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	out := map[string]string{}
+	if strings.HasPrefix(raw, "{") {
+		var decoded map[string]any
+		if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+			return nil, fmt.Errorf("headers must be a JSON object or Name: Value pairs")
+		}
+		for name, value := range decoded {
+			text, ok := value.(string)
+			if !ok {
+				return nil, fmt.Errorf("header %q must be a string", name)
+			}
+			if err := putHeader(out, name, text); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	}
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	parts := strings.FieldsFunc(normalized, func(r rune) bool {
+		return r == '\n' || r == ','
+	})
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		name, value, ok := strings.Cut(part, ":")
+		if !ok {
+			return nil, fmt.Errorf("header %q must use Name: Value", part)
+		}
+		if err := putHeader(out, name, value); err != nil {
+			return nil, err
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("headers must be a JSON object or Name: Value pairs")
+	}
+	return out, nil
+}
+
+func putHeader(out map[string]string, name, value string) error {
+	name = strings.TrimSpace(name)
+	value = strings.TrimSpace(value)
+	if name == "" {
+		return fmt.Errorf("header name is required")
+	}
+	if !validHeaderName(name) {
+		return fmt.Errorf("invalid header name %q", name)
+	}
+	if strings.ContainsAny(value, "\r\n") {
+		return fmt.Errorf("header %q contains a newline", name)
+	}
+	switch strings.ToLower(name) {
+	case "host", "content-length", "transfer-encoding", "connection":
+		return fmt.Errorf("header %q cannot be set", name)
+	}
+	out[httpCanonicalHeader(name)] = value
+	return nil
+}
+
+func validHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		switch c {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func httpCanonicalHeader(name string) string {
+	return textproto.CanonicalMIMEHeaderKey(name)
+}
+
+func maxTokensFieldFromEnv(fieldKey, flagKey string) (string, error) {
+	if v, ok := firstStringEnv(fieldKey); ok {
+		switch strings.ToLower(v) {
+		case "max_tokens":
+			return "max_tokens", nil
+		case "max_completion_tokens":
+			return "max_completion_tokens", nil
+		default:
+			return "", fmt.Errorf("%s must be max_tokens or max_completion_tokens, got %q", fieldKey, v)
+		}
+	}
+	if v, ok := firstStringEnv(flagKey); ok {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes", "on":
+			return "max_completion_tokens", nil
+		case "0", "false", "no", "off":
+			return "max_tokens", nil
+		default:
+			return "", fmt.Errorf("%s must be a boolean, got %q", flagKey, v)
+		}
+	}
+	return "", nil
 }
 
 func ProviderConfigured() bool {

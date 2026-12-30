@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- The first-start owner token stays bound to the same person across restarts, including when `AGENT_FACTORY_BOOTSTRAP_TOKEN` is set and a second owner exists. Restarts no longer fail with a unique constraint error. See #650.
+
 ### Engine
 
 - Added labeled forecasting tools so agents orchestrate statistical models instead of inventing numbers: `forecast_series`, `backtest_forecast`, `select_forecast_model`, `forecast_tsfm`, `classify_demand_pattern`, `forecast_intermittent`, `impute_stockouts`, `reconcile_hierarchy`, `calibrate_intervals`, `forecast_global_panel`, `detect_regime_shifts`, and `residual_regime_critic`. Pure-Go fallbacks are named `go-fallback` and are never reported as statsforecast, LightGBM, Chronos, or TimesFM. Foundation-model weights fail explicitly when absent. Point-in-time cutoffs drop future observations. Shared PELT/BOCPD detectors live in `internal/changepoint`. See #655, #656, #657, #658, #659, and #660.
@@ -9,6 +13,7 @@
 - Activation preview lists only settled cases whose majority answer differs with and without the lesson, and labels each change `improved`, `worsened`, or `changed`. A case that stays wrong in the same way is not listed. See #641.
 - Upgraded `score_anomalies` to MSTL residuals with rolling residual MAD, full-series scores, and PELT/BOCPD change points. Added `detect_changepoints`, `score_subsequences`, `localize_multidim_rca`, `discover_causal_graph`, and `estimate_causal_effect` on the builtin registry, Starlark `pattern` module, and MCP bridge. Change-point detection reuses `internal/changepoint`. See #662, #663, and #664.
 - Prove It offline fixtures now report VUS-PR and VUS-ROC and do not use point-adjusted F1. See #662.
+- Provider settings accept extra request headers, can send the completion budget as `max_completion_tokens`, and Gemini single-message contents include `role`. Header values are treated as secrets and are never logged or returned by the API. See #651.
 - Lesson conflict checks now use domain-agnostic constraints: incompatible numeric bounds, exact lengths, and always/never polarity on the same sentence. Domain-specific group/split wording is no longer built into the engine. Conflicting lessons notify both speakers even before either lesson is live. See #642.
 - Domains may mark an answer field as an unordered list. Replay assessments report harm per field so an owner can see whether the lesson's own field got worse. See #647.
 - The lesson-writing helper receives the domain's field names. An unknown field produces a clarifying question instead of a lesson. See #648.

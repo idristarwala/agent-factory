@@ -95,7 +95,11 @@ Schema version 15 stores the hypothesis ledger and investigation swarm tables. S
 
 OpenRouter: `AGENT_FACTORY_PROVIDER=openai-compatible`, `OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL`.
 Defaults: `max_tokens=8192` (`16384` for reasoning models), timeout `90s`. Override with `AGENT_FACTORY_MAX_TOKENS` and `AGENT_FACTORY_HTTP_TIMEOUT`. When the HTTP timeout is unset, `AGENT_FACTORY_HTTP_READ_TIMEOUT` defaults to 180s for long body reads. Transient `unexpected EOF` and body-read deadline errors are retried. Truncated completions retry once with a doubled budget. Before send, every assistant tool call is paired with exactly one tool result.
+Extra request headers: `AGENT_FACTORY_PROVIDER_HEADERS` or a provider/role `*_HEADERS` value as JSON or `Name: Value` pairs. Header values are secrets and are never logged or returned by the API.
+Gateways that reject `max_tokens` can set `AGENT_FACTORY_MAX_TOKENS_FIELD=max_completion_tokens` or `AGENT_FACTORY_USE_MAX_COMPLETION_TOKENS=1`.
+Gemini contents always include `role`, including a single user message.
 Roles: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`.
+`AGENT_FACTORY_BOOTSTRAP_TOKEN` stays bound to the same owner across restarts, including when two owners exist.
 Unset roles fall back to the global provider.
 Retries honor `Retry-After` (delta-seconds and HTTP-date) with capped jittered backoff. `AGENT_FACTORY_HTTP_RETRIES` defaults to 6. Exhausted provider 429s map to HTTP 429. Token usage is stored on model-call events. Invalid evidence citations trigger one repair retry.
 Live workers receive scoped lesson guidance and keep their own answers.

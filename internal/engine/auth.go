@@ -2,6 +2,7 @@ package engine
 
 import (
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -12,7 +13,10 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
-const sessionTTL = 12 * time.Hour
+const (
+	sessionTTL         = 12 * time.Hour
+	bootstrapOwnerMeta = "bootstrap_owner_id"
+)
 
 func (f *Factory) SessionSecret() (string, error) {
 	secret, err := f.Store.GetMeta(auth.SessionMetaKey)
@@ -121,31 +125,106 @@ func (f *Factory) BootstrapAuth() (token string, issued bool, err error) {
 	if _, err := f.SessionSecret(); err != nil {
 		return "", false, err
 	}
-	ownerID, err := f.ensureBootstrapOwner()
-	if err != nil {
-		return "", false, err
-	}
 	if env := strings.TrimSpace(os.Getenv(auth.BootstrapEnv)); env != "" {
+		ownerID, err := f.ownerForBootstrapToken(env)
+		if err != nil {
+			return "", false, err
+		}
 		if err := f.SetActorToken(ownerID, env); err != nil {
 			return "", false, err
 		}
+		if err := f.rememberBootstrapOwner(ownerID); err != nil {
+			return "", false, err
+		}
 		return env, false, nil
+	}
+	ownerID, err := f.ensureBootstrapOwner()
+	if err != nil {
+		return "", false, err
 	}
 	n, err := f.Store.CredentialCount()
 	if err != nil {
 		return "", false, err
 	}
 	if n > 0 {
+		if stored := f.storedBootstrapOwner(); stored != "" {
+			return "", false, nil
+		}
+		if holder := f.credentialOwnerID(); holder != "" {
+			_ = f.rememberBootstrapOwner(holder)
+		}
 		return "", false, nil
 	}
 	token, err = f.IssueToken(ownerID)
 	if err != nil {
 		return "", false, err
 	}
+	if err := f.rememberBootstrapOwner(ownerID); err != nil {
+		return "", false, err
+	}
 	return token, true, nil
 }
 
+func (f *Factory) ownerForBootstrapToken(token string) (string, error) {
+	actorID, err := f.Store.ActorByTokenHash(auth.HashToken(token))
+	if err != nil {
+		return "", err
+	}
+	if actorID != "" {
+		if _, err := f.person(actorID); err == nil {
+			return actorID, nil
+		}
+	}
+	if id := f.storedBootstrapOwner(); id != "" {
+		return id, nil
+	}
+	return f.ensureBootstrapOwner()
+}
+
+func (f *Factory) storedBootstrapOwner() string {
+	id, err := f.Store.GetMeta(f.bootstrapOwnerMetaKey())
+	if err != nil {
+		return ""
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ""
+	}
+	person, err := f.person(id)
+	if err != nil || !contains(person.Authorities, "owner") {
+		return ""
+	}
+	return id
+}
+
+func (f *Factory) rememberBootstrapOwner(id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
+	return f.Store.SetMeta(f.bootstrapOwnerMetaKey(), id)
+}
+
+func (f *Factory) bootstrapOwnerMetaKey() string {
+	if f != nil && f.Store != nil {
+		if tenant := strings.TrimSpace(f.Store.CurrentTenant()); tenant != "" {
+			return bootstrapOwnerMeta + ":" + tenant
+		}
+	}
+	return bootstrapOwnerMeta
+}
+
+func (f *Factory) credentialOwnerID() string {
+	if id := f.storedBootstrapOwner(); id != "" {
+		return id
+	}
+	return f.firstOwnerID()
+}
+
 func (f *Factory) ensureBootstrapOwner() (string, error) {
+	if id := f.storedBootstrapOwner(); id != "" {
+		return id, nil
+	}
 	if id := f.firstOwnerID(); id != "" {
 		return id, nil
 	}
@@ -157,12 +236,22 @@ func (f *Factory) ensureBootstrapOwner() (string, error) {
 }
 
 func (f *Factory) firstOwnerID() string {
+	var ids []string
 	for _, p := range f.allPeople() {
-		if contains(p.Authorities, "owner") {
-			return p.ID
+		if p.ID != "" && contains(p.Authorities, "owner") {
+			ids = append(ids, p.ID)
 		}
 	}
-	return ""
+	if len(ids) == 0 {
+		return ""
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if id == "owner-1" {
+			return id
+		}
+	}
+	return ids[0]
 }
 
 func (f *Factory) ownerCount() int {
