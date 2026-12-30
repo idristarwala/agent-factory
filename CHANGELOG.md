@@ -11,6 +11,8 @@ This release republishes the completed work since v1.4.0 and fixes Prove It scor
 
 ### Evaluation
 
+- Published the v1.7.1 15-domain real-world benchmark scorecard: 4271/4690 = 91.07% on single-turn phases, the same total as v1.4.0, and 66/70 = 94.29% on τ-bench Retail, on the trimmed 7-cell matrix. It adds offline and live pattern-finding results for domains 13–15, the methodology, OpenRouter spend, and the v1.4.0 comparison. See #627 and #628.
+
 - Recorded a scorecard inputs digest over evaluated code and data, excluding published scorecard outputs. Verification accepts a rewritten commit only when that digest still matches, so a squash merge can publish the same evaluated tree. A changed engine, benchmark, dataset, or other input still fails the gate. See #621.
 - Added a squash-merge regression test and a CI check that verifies the prepared scorecard against a same-tree commit with no parent relationship to the recorded commit.
 - Prepared the v1.7.1 offline scorecard, changelog, and release notes for the pattern-finding, v1.5.0, and v1.6.0 work already on this tree. See #622.
