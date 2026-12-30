@@ -23,7 +23,7 @@ python3 scripts/check_agent_docs.py
 PostgreSQL:
 
 ```bash
-DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable go test ./internal/store ./internal/engine
+DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable go test -p 1 ./internal/store ./internal/engine
 ```
 
 ## Rules
