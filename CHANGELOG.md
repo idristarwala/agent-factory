@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.1 - 2026-12-30
+
+This release republishes the completed work since v1.4.0 and fixes Prove It scorecard verification after squash merges. The v1.7.0 tag is unchanged. Schema remains v24.
+
+### Evaluation
+
+- Recorded a scorecard inputs digest over evaluated code and data, excluding published scorecard outputs. Verification accepts a rewritten commit only when that digest still matches, so a squash merge can publish the same evaluated tree. A changed engine, benchmark, dataset, or other input still fails the gate. See #621.
+- Added a squash-merge regression test and a CI check that verifies the prepared scorecard against a same-tree commit with no parent relationship to the recorded commit.
+- Prepared the v1.7.1 offline scorecard, changelog, and release notes for the pattern-finding, v1.5.0, and v1.6.0 work already on this tree. See #622.
+
 ## 1.7.0 - 2026-12-30
 
 This release ships v1.7.0 pattern-finding domains 13–15, v1.5.0 platform hardening, and v1.6.0 Blitz Adoption on one tree. Schema v23 stores `observation_archive` and `model_facts`. Schema v24 stores composite `(tenant_id, ...)` primary keys and sealed `connector_secrets`.

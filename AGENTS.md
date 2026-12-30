@@ -102,8 +102,8 @@ python3 scripts/check_agent_docs.py
 python3 benchmarks/phase13/harness/smoke.py
 python3 benchmarks/proveit/smoke.py
 python3 benchmarks/proveit/reproduce.py --offline
-python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.7.0 --commit "$(git rev-parse HEAD)"
-make release-prep VERSION=1.7.0
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.7.1 --commit "$(git rev-parse HEAD)"
+make release-prep VERSION=1.7.1
 python3 scripts/check_prepared_scorecard.py
 ./agent-factory proveit catalog
 ./agent-factory proveit scorecard
@@ -131,7 +131,7 @@ The documented web command used by CI and the drift check is:
 npm ci && npm run typecheck && npm run build
 ```
 
-`make build` runs that web build, copies `web/dist` into `internal/webui/dist`, and compiles `./cmd/agent-factory`. `make test` runs `go test -race ./...`. `make check-docs` runs `python3 scripts/check_agent_docs.py`. Phase 13 offline discovery is `python3 benchmarks/phase13/harness/smoke.py`. Prove It offline smoke is `python3 benchmarks/proveit/smoke.py`. Phase 13 tests parse pack vocabularies without PyYAML. Prove It binary lookup accepts `agent-factory.exe`. Scorecard verification hashes LF-normalized CSV bytes. Prove It scorecard reproduction is `python3 benchmarks/proveit/reproduce.py --offline`. Generate the versioned scorecard before tagging with `make release-prep VERSION=x.y.z`. Release and evaluate verify the committed scorecard with `python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/vX.Y.Z --commit "$(git rev-parse HEAD)"` from a full clone. Evaluate and agent-docs fail when the prepared version has no scorecard (`python3 scripts/check_prepared_scorecard.py`). The release workflow checks out the tag with full history and tags. `workflow_dispatch` on `.github/workflows/release.yml` publishes an existing `vX.Y.Z` tag without moving it. If that tag tree lacks `scorecards/vX.Y.Z`, dispatch copies the directory from the dispatching ref (`main`) and still requires the manifest commit to equal the tag commit or be an ancestor of it. Every other gate runs against the tag's code. Live Phase 13 and Prove It runs need `PHASE13_SPEND_CAP_USD`.
+`make build` runs that web build, copies `web/dist` into `internal/webui/dist`, and compiles `./cmd/agent-factory`. `make test` runs `go test -race ./...`. `make check-docs` runs `python3 scripts/check_agent_docs.py`. Phase 13 offline discovery is `python3 benchmarks/phase13/harness/smoke.py`. Prove It offline smoke is `python3 benchmarks/proveit/smoke.py`. Phase 13 tests parse pack vocabularies without PyYAML. Prove It binary lookup accepts `agent-factory.exe`. Scorecard verification hashes LF-normalized CSV bytes. Prove It scorecard reproduction is `python3 benchmarks/proveit/reproduce.py --offline`. Generate the versioned scorecard before tagging with `make release-prep VERSION=x.y.z`. Release and evaluate verify the committed scorecard with `python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/vX.Y.Z --commit "$(git rev-parse HEAD)"` from a full clone. Evaluate and agent-docs fail when the prepared version has no scorecard (`python3 scripts/check_prepared_scorecard.py`). The release workflow checks out the tag with full history and tags. `workflow_dispatch` on `.github/workflows/release.yml` publishes an existing `vX.Y.Z` tag without moving it. If that tag tree lacks `scorecards/vX.Y.Z`, dispatch copies the directory from the dispatching ref (`main`) and still requires the manifest commit to equal the tag commit, be an ancestor of it, or match the tag tree's scorecard inputs digest. Every other gate runs against the tag's code. Live Phase 13 and Prove It runs need `PHASE13_SPEND_CAP_USD`.
 
 ## HTTP surface agents should know
 

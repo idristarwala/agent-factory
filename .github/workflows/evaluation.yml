@@ -40,6 +40,9 @@ jobs:
           python3 benchmarks/proveit/reproduce.py --from-csv "benchmarks/proveit/scorecards/v${VERSION}" --out /tmp/proveit-from-csv
           diff -u "benchmarks/proveit/scorecards/v${VERSION}/SCORECARD.md" /tmp/proveit-from-csv/SCORECARD.md
           python3 benchmarks/proveit/reproduce.py --verify "benchmarks/proveit/scorecards/v${VERSION}" --commit "$(git rev-parse HEAD)"
+          TREE="$(git rev-parse 'HEAD^{tree}')"
+          SQUASH="$(git -c user.name=proveit -c user.email=proveit@example.invalid commit-tree "$TREE" -m 'squash-merge scorecard simulation')"
+          python3 benchmarks/proveit/reproduce.py --verify "benchmarks/proveit/scorecards/v${VERSION}" --commit "$SQUASH"
       - name: domain test CI gate
         run: |
           for dir in examples/product-grouping examples/support-requests examples/health-wellness-claims examples/price-records benchmarks/phase13/domains/pattern-discovery benchmarks/phase13/domains/incident-rca benchmarks/phase13/domains/inventory-anomaly benchmarks/phase13/domains/forecast-regime benchmarks/phase13/domains/energy-load benchmarks/phase13/domains/finance-anomaly benchmarks/phase13/domains/healthcare-ops; do

@@ -15,7 +15,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[1]
-SCORECARD_VERSION = "1.7.0"
+SCORECARD_VERSION = "1.7.1"
 LATEST_MARKDOWN = REPO / "benchmarks" / "PROVEIT_SCORECARD.md"
 DEFAULT_DIR = ROOT / "scorecards" / f"v{SCORECARD_VERSION}"
 PRIOR_SCORECARD_DISCLAIMER = (
@@ -640,12 +640,17 @@ def regenerate_from_csv(scorecard_dir: Path, out_dir: Path | None = None) -> str
     return markdown
 
 
+SCORECARD_OUTPUT_PREFIX = "benchmarks/proveit/scorecards/"
+SCORECARD_OUTPUT_FILES = frozenset({"benchmarks/PROVEIT_SCORECARD.md"})
+
+
 def verify_publication(
     scorecard_dir: Path,
     *,
     expected_commit: str | None = None,
     require_gates: bool = True,
     allow_ancestor_commit: bool = True,
+    repo: Path | None = None,
 ) -> list[str]:
     errors: list[str] = []
     if not scorecard_dir.exists():
@@ -684,30 +689,124 @@ def verify_publication(
     if markdown != expected_md:
         errors.append("SCORECARD.md is inconsistent with recorded results")
     if expected_commit:
-        got = str(manifest.get("commit") or "")
-        if got != expected_commit:
-            if not (allow_ancestor_commit and _is_ancestor(got, expected_commit)):
-                errors.append(f"manifest commit {got} does not match {expected_commit}")
+        errors.extend(
+            _commit_errors(
+                manifest,
+                expected_commit,
+                allow_ancestor_commit=allow_ancestor_commit,
+                repo=repo or REPO,
+            )
+        )
     errors.extend(scan_publication(scorecard_dir))
     return errors
 
 
-def _is_ancestor(maybe_ancestor: str, head: str) -> bool:
+def _commit_errors(
+    manifest: dict[str, Any],
+    expected_commit: str,
+    *,
+    allow_ancestor_commit: bool,
+    repo: Path,
+) -> list[str]:
+    got = str(manifest.get("commit") or "")
+    recorded_digest = str(manifest.get("inputs_sha256") or "")
+    expected_digest = scorecard_inputs_sha256(expected_commit, repo) if recorded_digest else ""
+    if recorded_digest:
+        if not expected_digest:
+            return [f"unable to hash scorecard inputs for {expected_commit}"]
+        if expected_digest != recorded_digest:
+            return [
+                "scorecard inputs changed: evaluated code or data no longer matches the manifest"
+            ]
+    if _commits_equal(got, expected_commit, repo):
+        return []
+    if allow_ancestor_commit and _is_ancestor(got, expected_commit, repo):
+        return []
+    # Squash merges rewrite the evaluated commit. Identical inputs still attest
+    # that the tagged tree contains the code and data that produced the scorecard.
+    if allow_ancestor_commit and recorded_digest and expected_digest == recorded_digest:
+        return []
+    return [f"manifest commit {got} does not match {expected_commit}"]
+
+
+def _commits_equal(left: str, right: str, repo: Path) -> bool:
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    resolved_left = _resolve_commit(left, repo)
+    resolved_right = _resolve_commit(right, repo)
+    return bool(resolved_left and resolved_right and resolved_left == resolved_right)
+
+
+def _is_ancestor(maybe_ancestor: str, head: str, repo: Path = REPO) -> bool:
     if not maybe_ancestor or not head:
         return False
     import subprocess
 
     proc = subprocess.run(
         ["git", "merge-base", "--is-ancestor", maybe_ancestor, head],
-        cwd=str(REPO),
+        cwd=str(repo),
         capture_output=True,
         text=True,
     )
     return proc.returncode == 0
 
 
-def default_manifest(version: str, commit: str, recorded: dict[str, Any]) -> dict[str, Any]:
-    return {
+def _resolve_commit(commit: str, repo: Path) -> str:
+    if not commit:
+        return ""
+    import subprocess
+
+    proc = subprocess.run(
+        ["git", "rev-parse", "--verify", f"{commit}^{{commit}}"],
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout.strip()
+
+
+def scorecard_inputs_sha256(commit: str, repo: Path = REPO) -> str:
+    """Hash evaluated blobs, excluding published scorecard outputs."""
+    resolved = _resolve_commit(commit, repo)
+    if not resolved:
+        return ""
+    import subprocess
+
+    proc = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "--full-tree", resolved],
+        cwd=str(repo),
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        return ""
+    rows: list[str] = []
+    for raw in proc.stdout.split(b"\0"):
+        if not raw:
+            continue
+        meta, path_b = raw.split(b"\t", 1)
+        path = path_b.decode("utf-8", "surrogateescape")
+        if path in SCORECARD_OUTPUT_FILES or path.startswith(SCORECARD_OUTPUT_PREFIX):
+            continue
+        mode, obj_type, obj = meta.decode("ascii").split()
+        if obj_type != "blob":
+            continue
+        rows.append(f"{mode} {obj} {path}")
+    rows.sort()
+    payload = ("\n".join(rows) + ("\n" if rows else "")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def default_manifest(
+    version: str,
+    commit: str,
+    recorded: dict[str, Any],
+    repo: Path | None = None,
+) -> dict[str, Any]:
+    manifest = {
         "schema": "proveit-manifest-v1",
         "version": version,
         "commit": commit,
@@ -724,3 +823,7 @@ def default_manifest(version: str, commit: str, recorded: dict[str, Any]) -> dic
         "thresholds": recorded.get("thresholds")
         or {"fdr_max": 0.05, "min_null_trials": 60, "min_planted_recall": 0.5},
     }
+    digest = scorecard_inputs_sha256(commit, repo or REPO)
+    if digest:
+        manifest["inputs_sha256"] = digest
+    return manifest
