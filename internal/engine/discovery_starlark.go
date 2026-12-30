@@ -280,27 +280,15 @@ func inferMeasure(req InvestigationRequest, records []map[string]any, vocab mode
 			return det.Metric
 		}
 	}
-	preferred := []string{"sales_qty", "delay_days", "actual_lead_hours", "ticket_count", "value", "on_hand"}
-	present := map[string]bool{}
-	for _, rec := range records {
-		for key := range rec {
-			present[key] = true
-		}
+	// Nobody named a measure, so take the one with the strongest signal, and
+	// otherwise the first number in the largest table.
+	tables := profileDiscoveryTables(records, vocab.TimeFields)
+	if signals := scanDiscoverySignals(tables); len(signals) > 0 {
+		return signals[0].Measure
 	}
-	for _, key := range preferred {
-		if present[key] {
-			return key
-		}
-	}
-	skip := map[string]bool{"id": true}
-	for _, rec := range records {
-		for key, value := range rec {
-			if skip[key] {
-				continue
-			}
-			if looksNumeric(value) {
-				return key
-			}
+	for _, table := range tables {
+		if len(table.Measures) > 0 {
+			return table.Measures[0]
 		}
 	}
 	return "value"

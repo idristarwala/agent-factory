@@ -1,0 +1,265 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"math/rand"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+)
+
+// clinicRecords holds two kinds of row with no column hints. One site's waits
+// jump halfway through, and one clinic's visits stop for a while.
+func clinicRecords(broken bool) []map[string]any {
+	rng := rand.New(rand.NewSource(4))
+	out := []map[string]any{}
+	for hour := 0; hour < 60; hour++ {
+		at := fmt.Sprintf("2026-05-%02dT%02d:00:00Z", 1+hour/24, hour%24)
+		for _, site := range []string{"north", "south", "west"} {
+			wait := 20 + rng.Float64()*4
+			if broken && site == "west" && hour >= 30 {
+				wait += 15
+			}
+			out = append(out, map[string]any{"table": "waits", "ts": at, "site": site, "wait_minutes": wait})
+			visits := float64(5 + rng.Intn(4))
+			if broken && site == "south" && hour >= 10 && hour < 34 {
+				visits = 0
+			}
+			out = append(out, map[string]any{"table": "visits", "ts": at, "site": site, "clinic": site + "-a", "visits": visits})
+		}
+	}
+	return out
+}
+
+func TestDiscoveryProfileFindsColumnsAndSignalsWithoutHints(t *testing.T) {
+	tables := profileDiscoveryTables(clinicRecords(true), nil)
+	if len(tables) != 2 {
+		t.Fatalf("tables %#v", tables)
+	}
+	for _, table := range tables {
+		if table.Time != "ts" || len(table.Measures) != 1 || len(table.Dims) == 0 {
+			t.Fatalf("table %s: time %q dims %v measures %v", table.Name, table.Time, table.Dims, table.Measures)
+		}
+	}
+	want := map[string]bool{"level_change_over_time wait_minutes map[site:west]": true, "run_of_zeros visits map[clinic:south-a site:south]": true}
+	for _, sig := range scanDiscoverySignals(tables) {
+		delete(want, fmt.Sprint(sig.Shape, " ", sig.Measure, " ", sig.Slice))
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing signals %v", want)
+	}
+}
+
+func TestDiscoveryProfileGroupsRowsWithoutATableName(t *testing.T) {
+	records := []map[string]any{}
+	for i := 0; i < 10; i++ {
+		records = append(records, map[string]any{"ts": fmt.Sprint(i), "site": "a", "cost": 1.0}, map[string]any{"ts": fmt.Sprint(i), "ward": "b", "beds": 2.0})
+	}
+	if tables := profileDiscoveryTables(records, nil); len(tables) != 2 {
+		t.Fatalf("got %d tables", len(tables))
+	}
+}
+
+type replyProvider struct {
+	replies []map[string]any
+	seen    []providers.Request
+}
+
+func (*replyProvider) Name() string { return "scripted-discovery" }
+
+func (p *replyProvider) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+	p.seen = append(p.seen, req)
+	at := min(len(p.seen), len(p.replies)) - 1
+	return providers.Response{Parsed: p.replies[at]}, nil
+}
+
+func discoverWith(t *testing.T, prov *replyProvider, d model.Domain, records []map[string]any) (DiscoveryQueryPlan, []detectedPattern) {
+	t.Helper()
+	f, err := Open(filepath.Join(t.TempDir(), "factory.db"), providers.NewOffline(), clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	f.Provider = prov
+	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, InvestigationRequest{Question: "What changed at our clinics?"}, records, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan, found
+}
+
+func TestDiscoveryNeedsOnlyAGoalAndFindsSeveralPatterns(t *testing.T) {
+	prov := &replyProvider{replies: []map[string]any{{
+		"findings": []any{map[string]any{"mechanism": "regime_shift", "slice": map[string]any{"site": "west"}, "measure": "wait_minutes"}},
+		"tests":    []any{map[string]any{"mechanism": "zero_run", "slice": map[string]any{"site": "south", "clinic": "south-a"}, "measure": "visits", "rule": "zero_run", "min_run": 12}},
+	}}}
+	plan, found := discoverWith(t, prov, model.Domain{ID: "goal-only"}, clinicRecords(true))
+	if plan.Path != discoveryPathModelPlan || len(prov.seen) != 1 {
+		t.Fatalf("path %s after %d calls", plan.Path, len(prov.seen))
+	}
+	got := map[string]bool{}
+	for _, hit := range found {
+		got[hit.Mechanism+fmt.Sprint(hit.Slice)] = true
+	}
+	if !got["regime_shiftmap[site:west]"] || !got["zero_runmap[clinic:south-a site:south]"] {
+		t.Fatalf("one answer must be able to carry several patterns: %v", got)
+	}
+	snap := prov.seen[0].Snapshot
+	if len(snap["tables"].([]map[string]any)) != 2 || len(snap["signals"].([]map[string]any)) == 0 {
+		t.Fatalf("the model must see every table and the leads: %v", snap)
+	}
+}
+
+func TestDiscoveryKeepsWhatWorkedAndRetriesWhatFailed(t *testing.T) {
+	good := map[string]any{"mechanism": "regime_shift", "slice": map[string]any{"site": "west"}, "measure": "wait_minutes"}
+	late := map[string]any{"mechanism": "zero_run", "slice": map[string]any{"site": "south", "clinic": "south-a"}, "measure": "visits", "rule": "zero_run", "min_run": 12}
+	prov := &replyProvider{replies: []map[string]any{{"findings": []any{good}, "starlark": "import os"}, {"tests": []any{late}}}}
+	_, found := discoverWith(t, prov, model.Domain{ID: "goal-only"}, clinicRecords(true))
+	if len(prov.seen) != 2 || !strings.Contains(fmt.Sprint(prov.seen[1].Snapshot["previous_error"]), "starlark") {
+		t.Fatalf("the failed part must be reported back once, got %d calls", len(prov.seen))
+	}
+	names := map[string]bool{}
+	for _, hit := range found {
+		names[hit.Mechanism] = true
+	}
+	if !names["regime_shift"] || !names["zero_run"] {
+		t.Fatalf("found %v", names)
+	}
+}
+
+func TestDiscoveryRejectsNoiseThatTheModelNames(t *testing.T) {
+	prov := &replyProvider{replies: []map[string]any{{"findings": []any{
+		map[string]any{"mechanism": "regime_shift", "slice": map[string]any{"site": "west"}, "measure": "wait_minutes"},
+		map[string]any{"mechanism": "slice_difference", "slice": map[string]any{"site": "south"}, "measure": "visits"},
+	}}}}
+	if _, found := discoverWith(t, prov, model.Domain{ID: "goal-only"}, clinicRecords(false)); len(found) != 0 {
+		t.Fatalf("noise was confirmed: %#v", found)
+	}
+}
+
+func TestDetectorStillRunsWhenTheModelFindsSomething(t *testing.T) {
+	d := model.Domain{ID: "clinic", PatternVocab: model.PatternVocab{Detectors: []model.PatternDetector{{Mechanism: "closed_clinic", GroupBy: []string{"site", "clinic"}, Metric: "visits", Rule: "zero_run", MinRun: 12}}}}
+	prov := &replyProvider{replies: []map[string]any{{"findings": []any{map[string]any{"mechanism": "regime_shift", "slice": map[string]any{"site": "west"}, "measure": "wait_minutes"}}}}}
+	_, found := discoverWith(t, prov, d, clinicRecords(true))
+	paths := map[string]string{}
+	for _, hit := range found {
+		paths[hit.Mechanism] = hit.Path
+	}
+	if paths["regime_shift"] != discoveryPathModelPlan || paths["closed_clinic"] != discoveryPathFallback {
+		t.Fatalf("paths %v", paths)
+	}
+}
+
+func seriesRecords(values []float64) []map[string]any {
+	out := make([]map[string]any, len(values))
+	for i, v := range values {
+		out[i] = map[string]any{"ts": fmt.Sprintf("%05d", i), "series": "a", "value": v}
+	}
+	return out
+}
+
+func TestSingleSeriesNeedsAChangeOverTime(t *testing.T) {
+	hit := detectedPattern{Slice: map[string]any{"series": "a"}}
+	rejected := func(phi float64) int {
+		n := 0
+		for seed := int64(0); seed < 400; seed++ {
+			rng, level, values := rand.New(rand.NewSource(seed)), 0.0, make([]float64, 72)
+			for i := range values {
+				level = phi*level + rng.NormFloat64()
+				values[i] = level
+			}
+			if p, _ := seriesChangeTest(hit, seriesRecords(values), "value"); p <= 0.001 {
+				n++
+			}
+		}
+		return n
+	}
+	// Being present in every row used to count as proof, which confirmed all 400.
+	if n := rejected(0); n > 8 {
+		t.Fatalf("%d of 400 steady series passed", n)
+	}
+	if n := rejected(1); n > 24 {
+		t.Fatalf("%d of 400 drifting series passed", n)
+	}
+	rng, values := rand.New(rand.NewSource(1)), make([]float64, 72)
+	for i := range values {
+		values[i] = 40 + rng.NormFloat64()
+		if i >= 40 {
+			values[i] += 20
+		}
+	}
+	if p, effect := seriesChangeTest(hit, seriesRecords(values), "value"); p > 1e-6 || effect < 15 {
+		t.Fatalf("a clear jump gave p=%g effect=%g", p, effect)
+	}
+	unordered := seriesRecords(values)
+	for _, rec := range unordered {
+		delete(rec, "ts")
+	}
+	if p, _ := seriesChangeTest(hit, unordered, "value"); p != 1 {
+		t.Fatalf("rows without a time order cannot show a change, got p=%g", p)
+	}
+}
+
+func TestShortBurstCountsButNoiseDoesNot(t *testing.T) {
+	quiet, burst, rest := []float64{}, []float64{}, []float64{}
+	for i := 0; i < 264; i++ {
+		rest = append(rest, float64(1+i%2))
+	}
+	for i := 0; i < 24; i++ {
+		v := float64(1 + i%2)
+		quiet = append(quiet, v)
+		if i >= 6 && i < 12 {
+			v = 10
+		}
+		burst = append(burst, v)
+	}
+	if p := extremeSharePValue(burst, rest); p > 1e-3 {
+		t.Fatalf("burst p=%g", p)
+	}
+	if p := extremeSharePValue(quiet, rest); p < 0.5 {
+		t.Fatalf("quiet p=%g", p)
+	}
+}
+
+func TestScriptThatIgnoresTheDataIsTestedAsAClaim(t *testing.T) {
+	f := &Factory{}
+	plan := DiscoveryQueryPlan{Kind: "starlark", Measure: "wait_minutes", Starlark: `result = [{"mechanism": "regime_shift", "slice": {"site": "west"}, "support": 60, "effect": 9.0}]`}
+	found, err := f.executeDiscoveryPlan(context.Background(), plan, model.Domain{}, InvestigationRequest{}, clinicRecords(true))
+	if err != nil || len(found) != 1 || found[0].QueryKind != discoveryKindClaim || found[0].Query != "" {
+		t.Fatalf("a constant script would repeat itself on any holdout: %#v %v", found, err)
+	}
+}
+
+func TestRedundantSlicesCollapse(t *testing.T) {
+	records := clinicRecords(true)
+	for _, rec := range records {
+		if rec["table"] == "waits" {
+			rec["door"] = "main"
+			if strings.HasSuffix(asString(rec["ts"]), "2:00:00Z") {
+				rec["door"] = "side"
+			}
+		}
+	}
+	broad := detectedPattern{Mechanism: "regime_shift", Slice: map[string]any{"site": "west"}, Measure: "wait_minutes"}
+	narrow := detectedPattern{Mechanism: "slice_difference", Slice: map[string]any{"site": "west", "door": "main"}, Measure: "wait_minutes"}
+	got := dropRedundantSlices([]detectedPattern{narrow, broad}, records, "")
+	if len(got) != 1 {
+		t.Fatalf("one change reported %d times: %#v", len(got), got)
+	}
+}
+
+func TestScriptsMayUsePythonNoneChecksAndSum(t *testing.T) {
+	plan := DiscoveryQueryPlan{Kind: "starlark", Measure: "wait_minutes", Starlark: `
+waits = [r["wait_minutes"] for r in records if r.get("site") == "west" and r.get("wait_minutes") is not None]
+result = [{"mechanism": "regime_shift", "slice": {"site": "west"}, "effect": sum(waits) / len(waits)}] if waits else []
+`}
+	found, err := (&Factory{}).executeDiscoveryPlan(context.Background(), plan, model.Domain{}, InvestigationRequest{}, clinicRecords(true))
+	if err != nil || len(found) != 1 || found[0].Effect < 20 || found[0].QueryKind != "starlark" {
+		t.Fatalf("%#v %v", found, err)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -17,6 +18,9 @@ import (
 
 	_ "modernc.org/sqlite"
 )
+
+// discoveryMaxCuts bounds the thresholds one slice test may try.
+const discoveryMaxCuts = 32
 
 const discoverySpecialistPurpose = "discovery_specialist"
 
@@ -102,9 +106,11 @@ func planHasFields(src map[string]any) bool {
 			return true
 		}
 	}
-	for _, row := range findingsFromAny(src["findings"]) {
-		if len(row) > 0 {
-			return true
+	for _, field := range []string{"findings", "tests"} {
+		for _, row := range findingsFromAny(src[field]) {
+			if len(row) > 0 {
+				return true
+			}
 		}
 	}
 	return false
@@ -228,6 +234,13 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 		}
 	}
 	found := parseDiscoveryFindings(raw, plan)
+	if len(found) > 0 && len(records) > 0 && plan.Kind != "sql" && scriptIgnoresRecords(ctx, plan, d, req) {
+		// A script that names its findings without reading a row would repeat them
+		// on any holdout. Test those slices directly instead.
+		for i := range found {
+			found[i].QueryKind, found[i].Query = discoveryKindClaim, ""
+		}
+	}
 	found = scoreDiscoveryFindings(found, records, plan)
 	sort.Slice(found, func(i, j int) bool {
 		if found[i].Effect == found[j].Effect {
@@ -237,6 +250,13 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 	})
 	_ = ids.New
 	return found, nil
+}
+
+// scriptIgnoresRecords reports whether a script still returns findings when it
+// is given no rows at all.
+func scriptIgnoresRecords(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req InvestigationRequest) bool {
+	found, err := (&Factory{}).executeDiscoveryPlan(ctx, plan, d, req, []map[string]any{})
+	return err == nil && len(found) > 0
 }
 
 func discoveryStarlarkValue(raw any) any {
@@ -373,8 +393,13 @@ func scoreDiscoveryFindings(found []detectedPattern, records []map[string]any, p
 		if hit.QueryKind == "tool" || hit.QueryKind == discoveryKindClaim {
 			hit.Support = rows
 			hit.Effect = 0
-			if in, rest := splitMeasure(hit, records, measure); len(in) > 0 && len(rest) > 0 {
+			if in, rest := splitMeasure(hit, records, measure); len(in) > 0 && len(rest) > 1 {
 				hit.Effect = meanOf(in) - meanOf(rest)
+			} else if hit.QueryKind == discoveryKindClaim {
+				hit.PValue, hit.Effect = seriesChangeTest(hit, records, measure)
+				hit.LevelShift = true
+				out = append(out, hit)
+				continue
 			}
 		}
 		hit.PValue = discoverySlicePValue(hit, records, measure)
@@ -417,10 +442,51 @@ func discoverySlicePValue(hit detectedPattern, records []map[string]any, measure
 	if binary && outN > 0 {
 		return learning.FisherExactTwoSided(inHits, inN-inHits, outHits, outN-outHits)
 	}
-	if len(inNum) >= 2 && len(outNum) >= 2 {
-		return learning.WelchTTest(inNum, outNum)
+	if len(outNum) >= 2 {
+		return math.Min(1, 2*math.Min(learning.WelchTTest(inNum, outNum), extremeSharePValue(inNum, outNum)))
 	}
-	return learning.BinomialTail(max(hit.Support, 1), max(hit.Support, 1))
+	// No other rows carry the measure, so the slice can only be compared with
+	// its own past. Being present in every row is not evidence.
+	p, _ := seriesChangeTest(hit, records, measure)
+	return p
+}
+
+// extremeSharePValue asks whether extreme values are more common in the slice. A
+// short burst barely moves an average, so the mean test alone would miss it. The
+// p-value is multiplied by the number of cut points tried.
+func extremeSharePValue(in, rest []float64) float64 {
+	seen := map[float64]bool{}
+	cuts := []float64{}
+	for _, v := range append(append([]float64{}, in...), rest...) {
+		if !seen[v] {
+			seen[v] = true
+			cuts = append(cuts, v)
+		}
+	}
+	sort.Float64s(cuts)
+	if len(cuts) > discoveryMaxCuts {
+		picked := make([]float64, 0, discoveryMaxCuts)
+		for i := 1; i <= discoveryMaxCuts; i++ {
+			picked = append(picked, cuts[i*len(cuts)/(discoveryMaxCuts+1)])
+		}
+		cuts = picked
+	}
+	best := 1.0
+	for _, cut := range cuts {
+		a, b := 0, 0
+		for _, v := range in {
+			if v >= cut {
+				a++
+			}
+		}
+		for _, v := range rest {
+			if v >= cut {
+				b++
+			}
+		}
+		best = math.Min(best, learning.FisherExactTwoSided(a, len(in)-a, b, len(rest)-b))
+	}
+	return math.Min(1, best*float64(len(cuts)))
 }
 
 func sliceMatches(slice map[string]any, rec map[string]any) bool {
