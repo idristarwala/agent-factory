@@ -6,7 +6,7 @@ require (
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/santhosh-tekuri/jsonschema/v5 v5.3.1
-	github.com/sigstore/protobuf-specs v0.5.1
+	github.com/sigstore/protobuf-specs v0.5.2
 	github.com/sigstore/sigstore-go v1.2.1
 	go.starlark.net v0.0.0-20261221180255-43101ead1d42
 	google.golang.org/protobuf v1.36.11
