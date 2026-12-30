@@ -1231,6 +1231,9 @@ func truncateRunes(s string, n int) string {
 	return s[:n]
 }
 
+// PurposeCoordinate asks for a team of specialists instead of a domain answer.
+const PurposeCoordinate = "coordinate"
+
 func buildPrompt(req Request) string {
 	safe := redact.Value(map[string]any{
 		"purpose":             req.Purpose,
@@ -1247,6 +1250,8 @@ func buildPrompt(req Request) string {
 	switch req.Purpose {
 	case "interpret":
 		return "Return a JSON object with key readings (array). Each reading has statement (string), scope (object with kind string and optional field/equals/case_id), effect (object), and one_time (boolean). Do not use scope kind all unless the feedback clearly applies to every case in the domain. Use only the domain field names supplied in fields or answer_fields. If the feedback names a field that is not in that list, do not invent a lesson; the engine will ask a clarifying question. Input: " + string(b)
+	case PurposeCoordinate:
+		return "You form the team for this job. Return a JSON object with key specialists: an array of {id, role, prompt, tools, model_tier}. Create only the agents the goal and this case need, give each one distinct work, and return an empty array when one agent is enough. Leave tools empty to allow every read-only tool the domain has, and leave model_tier empty for the default model. Do not answer the case. Input: " + string(b)
 	case "assess":
 		return "Return a JSON object with keys verdict (string), notes (string). verdict must be one of supports, reject, needs_revision, undetermined, inconclusive. Input: " + string(b)
 	default:

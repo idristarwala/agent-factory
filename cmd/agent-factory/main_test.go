@@ -146,3 +146,17 @@ func TestQuickstartFromTempDir(t *testing.T) {
 		t.Fatalf("output=%s", stdout.String())
 	}
 }
+
+func TestLoadDomainWorksInANewFolder(t *testing.T) {
+	domain, err := filepath.Abs(filepath.Join("..", "..", "examples", "support-requests"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("AGENT_FACTORY_DB", "")
+	t.Chdir(t.TempDir())
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"load-domain", domain}, &stdout, &stderr); code != 0 {
+		t.Fatalf("code %d: %s", code, stderr.String())
+	}
+}

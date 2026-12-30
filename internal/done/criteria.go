@@ -262,6 +262,12 @@ func compare(observed float64, operator string, want float64) bool {
 	}
 }
 
+// KnownTest reports whether name is a registered grader.
+func KnownTest(name string) bool {
+	_, ok := registeredTests[strings.TrimSpace(name)]
+	return ok
+}
+
 func runTest(name string, ctx Context) (bool, string) {
 	if ctx.Tests != nil {
 		if fn, ok := ctx.Tests[name]; ok {
