@@ -64,7 +64,7 @@ func (s *Store) AppendBoardMessageTx(tx *sql.Tx, msg model.CaseBoardMessage) (mo
 	}
 	_, err = tx.Exec(s.q(`INSERT INTO case_board_messages(id, case_id, seq, author_id, author_role, mentions, evidence_refs, kind, body, token_usage, created_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		msg.ID, msg.CaseID, msg.Seq, msg.AuthorID, msg.AuthorRole, string(mentions), string(refs), msg.Kind, msg.Body, string(usage), msg.CreatedAt, emptyToNil(s.currentTenantID()))
+		msg.ID, msg.CaseID, msg.Seq, msg.AuthorID, msg.AuthorRole, string(mentions), string(refs), msg.Kind, msg.Body, string(usage), msg.CreatedAt, s.currentTenantID())
 	if err != nil {
 		return model.CaseBoardMessage{}, fmt.Errorf("append board message: %w", err)
 	}

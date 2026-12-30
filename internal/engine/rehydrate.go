@@ -46,6 +46,7 @@ func (f *Factory) rememberLoadedDomain(d model.Domain, servers []domains.MCPServ
 	if len(loaded.RolePrompts) == 0 {
 		loaded.RolePrompts = copyStringMap(d.RolePrompts)
 	}
+	_ = f.persistLoadedMCPSecrets(d.ID, loaded.MCP)
 	f.mu.Lock()
 	if f.Domains == nil {
 		f.Domains = map[string]LoadedDomain{}
@@ -122,6 +123,9 @@ func (f *Factory) restoreDomainRuntime(d model.Domain, failBind bool) error {
 				loaded.MCP = append([]domains.MCPServer{}, pack.MCP...)
 			}
 		}
+	}
+	if err := f.persistLoadedMCPSecrets(d.ID, loaded.MCP); err != nil && failBind {
+		return err
 	}
 	f.mu.Lock()
 	if f.Domains == nil {

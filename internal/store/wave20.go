@@ -16,7 +16,7 @@ func (s *Store) PutTriageRun(rec model.TriageRun) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO triage_runs(id, domain_id, status, body, created_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET status = excluded.status, body = excluded.body`),
+			ON CONFLICT(tenant_id, id) DO UPDATE SET status = excluded.status, body = excluded.body`),
 			rec.ID, rec.DomainID, rec.Status, string(raw), rec.CreatedAt, s.tenantKey())
 		return err
 	})
@@ -60,7 +60,7 @@ func (s *Store) PutIntakeRecord(rec model.IntakeRecord) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO intake_records(id, domain_id, subject_kind, subject_id, status, body, created_at, updated_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET status = excluded.status, body = excluded.body, updated_at = excluded.updated_at`),
+			ON CONFLICT(tenant_id, id) DO UPDATE SET status = excluded.status, body = excluded.body, updated_at = excluded.updated_at`),
 			rec.ID, rec.DomainID, rec.SubjectKind, rec.SubjectID, rec.Status, string(raw), rec.CreatedAt, rec.UpdatedAt, s.tenantKey())
 		return err
 	})

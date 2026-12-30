@@ -5,6 +5,8 @@
 ### Security
 
 - Registered every HTTP route in a declarative security table covering method, path, read/write scopes, minimum authority, rate-limit bucket, and confined path fields. Unmapped `/api` routes fail closed with HTTP 403, and CI regenerates the table. See #543.
+- Replaced hand-rolled keyless Sigstore verification with `sigstore-go` and an embedded TUF-pinned trusted root. Keyless packs fail closed unless `AGENT_FACTORY_TRUSTED_OIDC_ISSUER` and `AGENT_FACTORY_TRUSTED_SIGNER_SAN` are set. Air-gap overrides remain `AGENT_FACTORY_FULCIO_ROOTS` and `AGENT_FACTORY_REKOR_PUBKEYS`. Optional online TUF refresh requires `AGENT_FACTORY_SIGSTORE_TUF_REFRESH=1`. See #545.
+- Sealed ActionTarget tokens/headers and MCP OAuth access/refresh tokens in tenant-scoped `connector_secrets`. Connector credentials refuse plaintext persistence when `AGENT_FACTORY_MASTER_KEY` / KMS is unset. `db rotate-keys` re-wraps vault rows. See #545.
 
 ### Engine
 
@@ -24,6 +26,10 @@
 ### API
 
 - Generated typed OpenAPI 3.1 request and response schemas from Go structs, and added incremental SSE iterators to the Go, TypeScript, and Python SDKs. See #547.
+
+### Storage
+
+- Migrated stateful SQLite and PostgreSQL tables to composite `(tenant_id, ...)` primary keys with `tenant_id NOT NULL DEFAULT ''`. Schema v23 rewrites unique indexes to lead with `tenant_id`, stops `\x1f` scoped-id prefixing, and tenant-isolates LISTEN/NOTIFY, retention, sessions, and idempotency lookup. Two tenants can reuse the same domain IDs, actor IDs, and stream names. See #544.
 
 ### Benchmarks
 

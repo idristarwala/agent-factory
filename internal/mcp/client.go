@@ -45,6 +45,7 @@ type Client struct {
 	TokenEnv           string
 	RestrictEnv        bool
 	OAuth              *OAuthConfig
+	OnOAuthToken       func(access, refresh string, expiry time.Time)
 	OnToolsChanged     func()
 	OnResourcesChanged func()
 	cmd                *exec.Cmd

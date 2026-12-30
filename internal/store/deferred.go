@@ -23,8 +23,8 @@ func (s *Store) PutDeferred(req model.DeferredToolRequest) error {
 	return s.retryBusy(func() error {
 		_, execErr := s.db.Exec(s.q(`INSERT INTO deferred_tool_requests(id, case_id, run_id, turn, tool_name, tool_call_id, kind, status, request, result, created_at, resolved_at, resolved_by, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET status = excluded.status, result = excluded.result, resolved_at = excluded.resolved_at, resolved_by = excluded.resolved_by, tenant_id = excluded.tenant_id`),
-			req.ID, req.CaseID, req.RunID, req.Turn, req.ToolName, req.ToolCallID, req.Kind, req.Status, string(rawReq), rawResult, req.CreatedAt, nullIfEmpty(req.ResolvedAt), nullIfEmpty(req.ResolvedBy), emptyToNil(s.currentTenantID()))
+			ON CONFLICT(tenant_id, id) DO UPDATE SET status = excluded.status, result = excluded.result, resolved_at = excluded.resolved_at, resolved_by = excluded.resolved_by`),
+			req.ID, req.CaseID, req.RunID, req.Turn, req.ToolName, req.ToolCallID, req.Kind, req.Status, string(rawReq), rawResult, req.CreatedAt, nullIfEmpty(req.ResolvedAt), nullIfEmpty(req.ResolvedBy), s.currentTenantID())
 		return execErr
 	})
 }
@@ -105,8 +105,8 @@ func (s *Store) PutCheckpoint(cp model.StepCheckpoint) error {
 	return s.retryBusy(func() error {
 		_, execErr := s.db.Exec(s.q(`INSERT INTO step_checkpoints(id, case_id, run_id, turn_index, step, kind, status, payload, created_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET status = excluded.status, payload = excluded.payload, tenant_id = excluded.tenant_id`),
-			cp.ID, cp.CaseID, cp.RunID, cp.Turn, cp.Step, cp.Kind, cp.Status, string(raw), cp.CreatedAt, emptyToNil(s.currentTenantID()))
+			ON CONFLICT(tenant_id, id) DO UPDATE SET status = excluded.status, payload = excluded.payload`),
+			cp.ID, cp.CaseID, cp.RunID, cp.Turn, cp.Step, cp.Kind, cp.Status, string(raw), cp.CreatedAt, s.currentTenantID())
 		return execErr
 	})
 }

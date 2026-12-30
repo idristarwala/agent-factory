@@ -63,7 +63,7 @@ func (s *Store) PutMemory(rec model.MemoryRecord) error {
 		created_at, updated_at, quarantined, archived, recalled_count, cited_count, helpful_count,
 		harmful_count, utility_score, configuration_id, policy_altering, recommended_answer, tenant_id
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	ON CONFLICT(id) DO UPDATE SET
+	ON CONFLICT(tenant_id, id) DO UPDATE SET
 		domain_id = excluded.domain_id, path = excluded.path, kind = excluded.kind, body = excluded.body,
 		trust_tier = excluded.trust_tier, source_case_id = excluded.source_case_id, evidence_hash = excluded.evidence_hash,
 		created_by = excluded.created_by, updated_at = excluded.updated_at, quarantined = excluded.quarantined,
@@ -73,14 +73,14 @@ func (s *Store) PutMemory(rec model.MemoryRecord) error {
 		recommended_answer = excluded.recommended_answer`),
 		rec.ID, rec.DomainID, rec.Path, rec.Kind, rec.Body, rec.TrustTier, rec.SourceCaseID, rec.EvidenceHash, rec.CreatedBy,
 		rec.CreatedAt, rec.UpdatedAt, boolInt(rec.Quarantined), boolInt(rec.Archived), rec.RecalledCount, rec.CitedCount,
-		rec.HelpfulCount, rec.HarmfulCount, rec.UtilityScore, rec.ConfigurationID, boolInt(rec.PolicyAltering), recommended, emptyToNil(s.currentTenantID()),
+		rec.HelpfulCount, rec.HarmfulCount, rec.UtilityScore, rec.ConfigurationID, boolInt(rec.PolicyAltering), recommended, s.currentTenantID(),
 	)
 	return err
 }
 
 // GetMemory loads one memory by id.
 func (s *Store) GetMemory(id string) (*model.MemoryRecord, error) {
-	row := s.reader().QueryRow(s.q(memorySelect+` WHERE id = ?`), id)
+	row := s.reader().QueryRow(s.q(memorySelect+` WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID())
 	rec, err := scanMemory(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -93,7 +93,7 @@ func (s *Store) GetMemory(id string) (*model.MemoryRecord, error) {
 
 // GetMemoryByPath loads one memory by domain and virtual path.
 func (s *Store) GetMemoryByPath(domainID, path string) (*model.MemoryRecord, error) {
-	row := s.reader().QueryRow(s.q(memorySelect+` WHERE domain_id = ? AND path = ?`), domainID, path)
+	row := s.reader().QueryRow(s.q(memorySelect+` WHERE domain_id = ? AND path = ? AND COALESCE(tenant_id, '') = ?`), domainID, path, s.currentTenantID())
 	rec, err := scanMemory(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -106,12 +106,8 @@ func (s *Store) GetMemoryByPath(domainID, path string) (*model.MemoryRecord, err
 
 // ListMemories returns memories for a domain. Empty kind lists every kind.
 func (s *Store) ListMemories(domainID, kind string, includeQuarantined, includeArchived bool) ([]model.MemoryRecord, error) {
-	query := memorySelect + ` WHERE domain_id = ?`
-	args := []any{domainID}
-	if tenant := s.currentTenantID(); tenant != "" {
-		query += ` AND tenant_id = ?`
-		args = append(args, tenant)
-	}
+	query := memorySelect + ` WHERE domain_id = ? AND COALESCE(tenant_id, '') = ?`
+	args := []any{domainID, s.currentTenantID()}
 	if kind != "" {
 		query += ` AND kind = ?`
 		args = append(args, kind)
@@ -141,7 +137,7 @@ func (s *Store) ListMemories(domainID, kind string, includeQuarantined, includeA
 
 // DeleteMemory removes one memory row.
 func (s *Store) DeleteMemory(id string) error {
-	_, err := s.db.Exec(s.q(`DELETE FROM memories WHERE id = ?`), id)
+	_, err := s.db.Exec(s.q(`DELETE FROM memories WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID())
 	return err
 }
 
@@ -151,10 +147,10 @@ func (s *Store) PutAntiPrecedent(item model.AntiPrecedent) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(s.q(`INSERT INTO anti_precedents(id, domain_id, case_id, proposal_id, rejected_value, rationale, actor_id, created_at, evidence_hash)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET rejected_value = excluded.rejected_value, rationale = excluded.rationale, actor_id = excluded.actor_id, evidence_hash = excluded.evidence_hash`),
-		item.ID, item.DomainID, item.CaseID, item.ProposalID, string(raw), item.Rationale, item.ActorID, item.CreatedAt, item.EvidenceHash,
+	_, err = s.db.Exec(s.q(`INSERT INTO anti_precedents(id, domain_id, case_id, proposal_id, rejected_value, rationale, actor_id, created_at, evidence_hash, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(tenant_id, id) DO UPDATE SET rejected_value = excluded.rejected_value, rationale = excluded.rationale, actor_id = excluded.actor_id, evidence_hash = excluded.evidence_hash`),
+		item.ID, item.DomainID, item.CaseID, item.ProposalID, string(raw), item.Rationale, item.ActorID, item.CreatedAt, item.EvidenceHash, s.currentTenantID(),
 	)
 	return err
 }
@@ -196,10 +192,10 @@ func (s *Store) PutMemoryEmbedding(item model.MemoryEmbedding) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(s.q(`INSERT INTO memory_embeddings(id, domain_id, configuration_id, vector, created_at)
-		VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET domain_id = excluded.domain_id, configuration_id = excluded.configuration_id, vector = excluded.vector, created_at = excluded.created_at`),
-		item.ID, item.DomainID, item.ConfigurationID, string(raw), item.CreatedAt,
+	_, err = s.db.Exec(s.q(`INSERT INTO memory_embeddings(id, domain_id, configuration_id, vector, created_at, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(tenant_id, id) DO UPDATE SET domain_id = excluded.domain_id, configuration_id = excluded.configuration_id, vector = excluded.vector, created_at = excluded.created_at`),
+		item.ID, item.DomainID, item.ConfigurationID, string(raw), item.CreatedAt, s.currentTenantID(),
 	)
 	return err
 }
@@ -227,8 +223,8 @@ func (s *Store) GetMemoryEmbedding(id string) (*model.MemoryEmbedding, error) {
 
 // PutMemoryRecall logs one recall event.
 func (s *Store) PutMemoryRecall(item model.MemoryRecall) error {
-	_, err := s.db.Exec(s.q(`INSERT INTO memory_recalls(id, domain_id, case_id, memory_id, source, created_at) VALUES (?, ?, ?, ?, ?, ?)`),
-		item.ID, item.DomainID, item.CaseID, item.MemoryID, item.Source, item.CreatedAt)
+	_, err := s.db.Exec(s.q(`INSERT INTO memory_recalls(id, domain_id, case_id, memory_id, source, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)`),
+		item.ID, item.DomainID, item.CaseID, item.MemoryID, item.Source, item.CreatedAt, s.currentTenantID())
 	return err
 }
 

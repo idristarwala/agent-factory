@@ -228,6 +228,24 @@ func SealAAD(plain, aad string) (string, error) {
 	if !encryptionConfigured() {
 		return plain, nil
 	}
+	return sealConfigured(plain, aad)
+}
+
+// SealRequired encrypts plaintext and refuses to return plaintext when no master key or KMS key is configured.
+func SealRequired(plain, aad string) (string, error) {
+	if plain == "" {
+		return "", nil
+	}
+	if IsSealed(plain) {
+		return plain, nil
+	}
+	if !encryptionConfigured() {
+		return "", fmt.Errorf("connector credentials require AGENT_FACTORY_MASTER_KEY or AGENT_FACTORY_KMS_KEY_ID")
+	}
+	return sealConfigured(plain, aad)
+}
+
+func sealConfigured(plain, aad string) (string, error) {
 	if err := EnsureProcessDEK(); err != nil {
 		return "", err
 	}

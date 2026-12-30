@@ -500,6 +500,14 @@ func (f *Factory) save(kind string, id string, obj any) error {
 		f.driftCache = nil
 		f.driftMu.Unlock()
 	}
+	if kind == "domain" {
+		if d, ok := obj.(model.Domain); ok {
+			if err := f.persistDomainSecrets(&d); err != nil {
+				return err
+			}
+			obj = d
+		}
+	}
 	return f.Store.Put(kind, id, obj)
 }
 
@@ -549,6 +557,9 @@ func (f *Factory) getDomain(id string) (model.Domain, error) {
 	}
 	if d.ID == "" {
 		return model.Domain{}, errs.Refuse("unknown domain " + id)
+	}
+	if err := f.rehydrateDomainSecrets(&d); err != nil {
+		return model.Domain{}, err
 	}
 	if d.Disabled {
 		return d, errs.Refuse("domain " + id + " is disabled")
@@ -1325,8 +1336,8 @@ func (f *Factory) Reopen(caseID, reason string) (model.Case, error) {
 	now := c.UpdatedAt
 	err = f.Store.Tx(func(tx *sql.Tx) error {
 		for _, member := range c.Members {
-			if _, err := f.Store.ExecTx(tx, `INSERT INTO open_members(domain_id, case_kind, member_id, case_id) VALUES (?, ?, ?, ?)
-				ON CONFLICT(domain_id, case_kind, member_id) DO UPDATE SET case_id = excluded.case_id`, c.DomainID, c.Kind, member, c.ID); err != nil {
+			if _, err := f.Store.ExecTx(tx, `INSERT INTO open_members(domain_id, case_kind, member_id, case_id, tenant_id) VALUES (?, ?, ?, ?, ?)
+				ON CONFLICT(tenant_id, domain_id, case_kind, member_id) DO UPDATE SET case_id = excluded.case_id`, c.DomainID, c.Kind, member, c.ID, f.Store.CurrentTenant()); err != nil {
 				return err
 			}
 		}
@@ -1501,6 +1512,9 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 				cfg = cfg2
 			}
 		}
+	}
+	if err := f.persistLoadedMCPSecrets(d.ID, loaded.MCP); err != nil {
+		return d, cfg, err
 	}
 	f.mu.Lock()
 	f.Domains[d.ID] = LoadedDomain{

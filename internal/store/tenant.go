@@ -80,14 +80,11 @@ func (s *Store) currentTenantID() string {
 
 func (s *Store) withTenant(query string, args []any) (string, []any) {
 	tenant := s.currentTenantID()
-	if tenant == "" {
-		return query, args
-	}
 	upper := strings.ToUpper(query)
 	if strings.Contains(upper, " WHERE ") {
-		query += ` AND tenant_id = ?`
+		query += ` AND COALESCE(tenant_id, '') = ?`
 	} else {
-		query += ` WHERE tenant_id = ?`
+		query += ` WHERE COALESCE(tenant_id, '') = ?`
 	}
 	return query, append(append([]any{}, args...), tenant)
 }
@@ -109,5 +106,6 @@ func tenantTables() []string {
 		"triage_runs", "intake_records",
 		"tool_trust_records", "tool_tier_changes", "critic_reviews",
 		"wiki_sources", "wiki_pages", "wiki_lint_results",
+		"connector_secrets",
 	}
 }

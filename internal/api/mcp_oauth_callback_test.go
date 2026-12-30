@@ -14,6 +14,7 @@ import (
 )
 
 func TestMCPOAuthCallbackRequiresLaxStateCookie(t *testing.T) {
+	t.Setenv("AGENT_FACTORY_MASTER_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	mux := http.NewServeMux()
 	as := httptest.NewServer(mux)
 	defer as.Close()
