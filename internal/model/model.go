@@ -1,7 +1,11 @@
 // Package model holds the system-model concepts. Names follow the design paper.
 package model
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/idristarwala/agent-factory/internal/checks"
+)
 
 type EvidenceStatus string
 
@@ -221,89 +225,113 @@ type FieldDecision struct {
 }
 
 type Domain struct {
-	ID                           string               `json:"id"`
-	Goal                         string               `json:"goal"`
-	CaseDefinition               string               `json:"case_definition"`
-	AllowedAnswers               []string             `json:"allowed_answers"`
-	AnswerFields                 []AnswerField        `json:"answer_fields,omitempty"`
-	AllowedActions               []string             `json:"allowed_actions"`
-	Authorities                  map[string][]string  `json:"authorities"`
-	Risk                         string               `json:"risk"`
-	SpendingLimit                float64              `json:"spending_limit"`
-	HMax                         float64              `json:"h_max"`
-	ExpertTimeLimit              float64              `json:"expert_time_limit"`
-	CannotAnswerScore            float64              `json:"cannot_answer_score"`
-	PersonMustDecideScore        float64              `json:"person_must_decide_score"`
-	PackID                       string               `json:"pack_id"`
-	PackVersion                  string               `json:"pack_version"`
-	CurrentConfigurationID       string               `json:"current_configuration_id,omitempty"`
-	MaxAttempts                  int                  `json:"max_attempts"`
-	DecisionChangeRuns           int                  `json:"decision_change_runs"`
-	RandomReviewRate             float64              `json:"random_review_rate"`
-	RequireTargetStateForPreview bool                 `json:"require_target_state_for_preview"`
-	HighRiskRequiresTwoPeople    bool                 `json:"high_risk_requires_two_people"`
-	Words                        map[string]string    `json:"words,omitempty"`
-	Examples                     []map[string]any     `json:"examples,omitempty"`
-	Sources                      []map[string]any     `json:"sources,omitempty"`
-	Checks                       []map[string]any     `json:"checks,omitempty"`
-	UnitCosts                    map[string]float64   `json:"unit_costs,omitempty"`
-	HourlyReviewCost             float64              `json:"hourly_review_cost"`
-	Disabled                     bool                 `json:"disabled"`
-	DomainVersion                string               `json:"domain_version,omitempty"`
-	Skill                        string               `json:"skill,omitempty"`
-	OfflineRules                 []map[string]any     `json:"offline_rules,omitempty"`
-	MCP                          []MCPServer          `json:"mcp,omitempty"`
-	MaxToolSteps                 int                  `json:"max_tool_steps,omitempty"`
-	MaxTurns                     int                  `json:"max_turns,omitempty"`
-	MaxTokens                    int                  `json:"max_tokens,omitempty"`
-	MCPReadOnly                  bool                 `json:"mcp_read_only,omitempty"`
-	MutatingTools                []string             `json:"mutating_tools,omitempty"`
-	ReadOnlyTools                []string             `json:"read_only_tools,omitempty"`
-	ToolTimeoutSeconds           float64              `json:"tool_timeout_seconds,omitempty"`
-	DomainDir                    string               `json:"domain_dir,omitempty"`
-	ExecutionMode                string               `json:"execution_mode,omitempty"`
-	TeamMode                     string               `json:"team_mode,omitempty"`
-	RequestedTeamMode            string               `json:"requested_team_mode,omitempty"`
-	Specialists                  []SpecialistTemplate `json:"specialists,omitempty"`
-	SpecialistPolicy             SpecialistPolicy     `json:"specialist_policy,omitempty"`
-	AdversarialVerifier          AdversarialVerifier  `json:"adversarial_verifier,omitempty"`
-	Escalation                   EscalationConfig     `json:"escalation,omitempty"`
-	SwarmPolicy                  SwarmPolicy          `json:"swarm_policy,omitempty"`
-	BaselineGate                 *BaselineGate        `json:"baseline_gate,omitempty"`
-	TeamOverrideReason           string               `json:"team_override_reason,omitempty"`
-	TeamOverriddenBy             string               `json:"team_overridden_by,omitempty"`
-	DecisionMemory               DecisionMemoryConfig `json:"decision_memory,omitempty"`
-	Memory                       MemoryConfig         `json:"memory,omitempty"`
-	Triggers                     []TriggerSpec        `json:"triggers,omitempty"`
-	DownstreamDomains            []PipelineLink       `json:"downstream_domains,omitempty"`
-	PipelineLinks                []PipelineLink       `json:"pipeline_links,omitempty"`
-	PinnedAddons                 []string             `json:"pinned_addons,omitempty"`
-	Extends                      []string             `json:"extends,omitempty"`
-	Provenance                   *DomainProvenance    `json:"provenance,omitempty"`
-	Capabilities                 []Capability         `json:"capabilities,omitempty"`
-	Harness                      HarnessConfig        `json:"harness,omitempty"`
-	TaintPolicy                  TaintPolicy          `json:"taint_policy,omitempty"`
-	ReviewOps                    ReviewOpsConfig      `json:"review_ops,omitempty"`
-	Arbiter                      ArbiterConfig        `json:"arbiter,omitempty"`
-	CodeMode                     CodeModeConfig       `json:"code_mode,omitempty"`
-	FallbackChain                []FallbackHop        `json:"fallback_chain,omitempty"`
-	RolePrompts                  map[string]string    `json:"role_prompts,omitempty"`
-	ActionTargets                []ActionTarget       `json:"action_targets,omitempty"`
-	Scoring                      *ScoringConfig       `json:"scoring,omitempty"`
-	OutcomePull                  *OutcomePullConfig   `json:"outcome_pull,omitempty"`
-	UnknownAvailability          string               `json:"unknown_availability,omitempty"`
-	HarmPolicy                   HarmPolicy           `json:"harm_policy,omitempty"`
-	Discovery                    DiscoveryPolicy      `json:"discovery,omitempty"`
-	GovernanceMode               string               `json:"governance_mode,omitempty"`
-	DeferredPolicy               DeferredPolicy       `json:"deferred_policy,omitempty"`
-	PatternMonitor               PatternMonitorConfig `json:"pattern_monitor,omitempty"`
-	PatternVocab                 PatternVocab         `json:"pattern_vocab,omitempty"`
-	DoneCriteria                 *DoneCriteria        `json:"done_criteria,omitempty"`
-	Replication                  ReplicationPolicy    `json:"replication,omitempty"`
-	TriageCascade                *TriageCascade       `json:"triage_cascade,omitempty"`
-	Intake                       *IntakeConfig        `json:"intake,omitempty"`
-	TrustLadder                  TrustLadderConfig    `json:"trust_ladder,omitempty"`
-	Critic                       CriticConfig         `json:"critic,omitempty"`
+	ID                           string                 `json:"id"`
+	Goal                         string                 `json:"goal"`
+	CaseDefinition               string                 `json:"case_definition"`
+	AllowedAnswers               []string               `json:"allowed_answers"`
+	AnswerFields                 []AnswerField          `json:"answer_fields,omitempty"`
+	AllowedActions               []string               `json:"allowed_actions"`
+	Authorities                  map[string][]string    `json:"authorities"`
+	Risk                         string                 `json:"risk"`
+	SpendingLimit                float64                `json:"spending_limit"`
+	HMax                         float64                `json:"h_max"`
+	ExpertTimeLimit              float64                `json:"expert_time_limit"`
+	CannotAnswerScore            float64                `json:"cannot_answer_score"`
+	PersonMustDecideScore        float64                `json:"person_must_decide_score"`
+	PackID                       string                 `json:"pack_id"`
+	PackVersion                  string                 `json:"pack_version"`
+	CurrentConfigurationID       string                 `json:"current_configuration_id,omitempty"`
+	MaxAttempts                  int                    `json:"max_attempts"`
+	DecisionChangeRuns           int                    `json:"decision_change_runs"`
+	RandomReviewRate             float64                `json:"random_review_rate"`
+	RequireTargetStateForPreview bool                   `json:"require_target_state_for_preview"`
+	HighRiskRequiresTwoPeople    bool                   `json:"high_risk_requires_two_people"`
+	Words                        map[string]string      `json:"words,omitempty"`
+	Examples                     []map[string]any       `json:"examples,omitempty"`
+	Sources                      []map[string]any       `json:"sources,omitempty"`
+	Checks                       []map[string]any       `json:"checks,omitempty"`
+	UnitCosts                    map[string]float64     `json:"unit_costs,omitempty"`
+	HourlyReviewCost             float64                `json:"hourly_review_cost"`
+	Disabled                     bool                   `json:"disabled"`
+	DomainVersion                string                 `json:"domain_version,omitempty"`
+	Skill                        string                 `json:"skill,omitempty"`
+	OfflineRules                 []map[string]any       `json:"offline_rules,omitempty"`
+	MCP                          []MCPServer            `json:"mcp,omitempty"`
+	MaxToolSteps                 int                    `json:"max_tool_steps,omitempty"`
+	MaxTurns                     int                    `json:"max_turns,omitempty"`
+	MaxTokens                    int                    `json:"max_tokens,omitempty"`
+	MCPReadOnly                  bool                   `json:"mcp_read_only,omitempty"`
+	MutatingTools                []string               `json:"mutating_tools,omitempty"`
+	ReadOnlyTools                []string               `json:"read_only_tools,omitempty"`
+	ToolTimeoutSeconds           float64                `json:"tool_timeout_seconds,omitempty"`
+	DomainDir                    string                 `json:"domain_dir,omitempty"`
+	ExecutionMode                string                 `json:"execution_mode,omitempty"`
+	TeamMode                     string                 `json:"team_mode,omitempty"`
+	RequestedTeamMode            string                 `json:"requested_team_mode,omitempty"`
+	Specialists                  []SpecialistTemplate   `json:"specialists,omitempty"`
+	SpecialistPolicy             SpecialistPolicy       `json:"specialist_policy,omitempty"`
+	AdversarialVerifier          AdversarialVerifier    `json:"adversarial_verifier,omitempty"`
+	Escalation                   EscalationConfig       `json:"escalation,omitempty"`
+	SwarmPolicy                  SwarmPolicy            `json:"swarm_policy,omitempty"`
+	BaselineGate                 *BaselineGate          `json:"baseline_gate,omitempty"`
+	TeamOverrideReason           string                 `json:"team_override_reason,omitempty"`
+	TeamOverriddenBy             string                 `json:"team_overridden_by,omitempty"`
+	DecisionMemory               DecisionMemoryConfig   `json:"decision_memory,omitempty"`
+	Memory                       MemoryConfig           `json:"memory,omitempty"`
+	Triggers                     []TriggerSpec          `json:"triggers,omitempty"`
+	DownstreamDomains            []PipelineLink         `json:"downstream_domains,omitempty"`
+	PipelineLinks                []PipelineLink         `json:"pipeline_links,omitempty"`
+	PinnedAddons                 []string               `json:"pinned_addons,omitempty"`
+	Extends                      []string               `json:"extends,omitempty"`
+	Provenance                   *DomainProvenance      `json:"provenance,omitempty"`
+	Capabilities                 []Capability           `json:"capabilities,omitempty"`
+	Harness                      HarnessConfig          `json:"harness,omitempty"`
+	TaintPolicy                  TaintPolicy            `json:"taint_policy,omitempty"`
+	ReviewOps                    ReviewOpsConfig        `json:"review_ops,omitempty"`
+	Arbiter                      ArbiterConfig          `json:"arbiter,omitempty"`
+	CodeMode                     CodeModeConfig         `json:"code_mode,omitempty"`
+	FallbackChain                []FallbackHop          `json:"fallback_chain,omitempty"`
+	RolePrompts                  map[string]string      `json:"role_prompts,omitempty"`
+	ActionTargets                []ActionTarget         `json:"action_targets,omitempty"`
+	Scoring                      *ScoringConfig         `json:"scoring,omitempty"`
+	OutcomePull                  *OutcomePullConfig     `json:"outcome_pull,omitempty"`
+	UnknownAvailability          string                 `json:"unknown_availability,omitempty"`
+	HarmPolicy                   HarmPolicy             `json:"harm_policy,omitempty"`
+	Discovery                    DiscoveryPolicy        `json:"discovery,omitempty"`
+	GovernanceMode               string                 `json:"governance_mode,omitempty"`
+	DeferredPolicy               DeferredPolicy         `json:"deferred_policy,omitempty"`
+	PatternMonitor               PatternMonitorConfig   `json:"pattern_monitor,omitempty"`
+	PatternVocab                 PatternVocab           `json:"pattern_vocab,omitempty"`
+	DoneCriteria                 *DoneCriteria          `json:"done_criteria,omitempty"`
+	Replication                  ReplicationPolicy      `json:"replication,omitempty"`
+	TriageCascade                *TriageCascade         `json:"triage_cascade,omitempty"`
+	Intake                       *IntakeConfig          `json:"intake,omitempty"`
+	TrustLadder                  TrustLadderConfig      `json:"trust_ladder,omitempty"`
+	Critic                       CriticConfig           `json:"critic,omitempty"`
+	ToolGuardrail                checks.InjectionConfig `json:"tool_guardrail,omitempty"`
+	CommandPolicy                CommandPolicy          `json:"command_policy,omitempty"`
+	EdgeCompress                 EdgeCompressConfig     `json:"edge_compress,omitempty"`
+}
+
+// EdgeCompressConfig is the domain opt-in for prompt-cache-safe tool compression.
+type EdgeCompressConfig struct {
+	Enabled        bool   `json:"enabled,omitempty" yaml:"enabled"`
+	ByteThreshold  int    `json:"byte_threshold,omitempty" yaml:"byte_threshold"`
+	TimeoutMS      int    `json:"timeout_ms,omitempty" yaml:"timeout_ms"`
+	Model          string `json:"model,omitempty" yaml:"model"`
+	MaxOutputChars int    `json:"max_output_chars,omitempty" yaml:"max_output_chars"`
+}
+
+// CommandPolicy is the domain-declared AST shell policy for MCP stdio commands.
+type CommandPolicy struct {
+	Default string        `json:"default,omitempty" yaml:"default"`
+	Rules   []CommandRule `json:"rules,omitempty" yaml:"rules"`
+}
+
+// CommandRule is one deny, ask, or allow command pattern.
+type CommandRule struct {
+	Pattern string `json:"pattern" yaml:"pattern"`
+	Action  string `json:"action" yaml:"action"`
 }
 
 // PatternVocab is the domain-declared slice, mechanism, time, and mapping contract.
@@ -1616,14 +1644,17 @@ type AdversarialVerifier struct {
 
 // EscalationConfig hot-swaps a worker onto a stronger model after friction.
 type EscalationConfig struct {
-	Enabled             bool     `json:"enabled,omitempty" yaml:"enabled"`
-	TargetModel         string   `json:"target_model,omitempty" yaml:"target_model"`
-	TargetProvider      string   `json:"target_provider,omitempty" yaml:"target_provider"`
-	MaxEscalations      int      `json:"max_escalations,omitempty" yaml:"max_escalations"`
-	Triggers            []string `json:"triggers,omitempty" yaml:"triggers"`
-	ConfidenceThreshold float64  `json:"confidence_threshold,omitempty" yaml:"confidence_threshold"`
-	ToolErrorThreshold  int      `json:"tool_error_threshold,omitempty" yaml:"tool_error_threshold"`
-	OfflineTrigger      string   `json:"offline_trigger,omitempty" yaml:"offline_trigger"`
+	Enabled               bool     `json:"enabled,omitempty" yaml:"enabled"`
+	TargetModel           string   `json:"target_model,omitempty" yaml:"target_model"`
+	TargetProvider        string   `json:"target_provider,omitempty" yaml:"target_provider"`
+	MaxEscalations        int      `json:"max_escalations,omitempty" yaml:"max_escalations"`
+	Triggers              []string `json:"triggers,omitempty" yaml:"triggers"`
+	ConfidenceThreshold   float64  `json:"confidence_threshold,omitempty" yaml:"confidence_threshold"`
+	ToolErrorThreshold    int      `json:"tool_error_threshold,omitempty" yaml:"tool_error_threshold"`
+	EscalateAfterFailures int      `json:"escalate_after_failures,omitempty" yaml:"escalate_after_failures"`
+	BudgetPercent         float64  `json:"budget_percent,omitempty" yaml:"budget_percent"`
+	AsymmetricReview      bool     `json:"asymmetric_review,omitempty" yaml:"asymmetric_review"`
+	OfflineTrigger        string   `json:"offline_trigger,omitempty" yaml:"offline_trigger"`
 }
 
 // SwarmRosterEntry is one participating specialist or verifier on a case.

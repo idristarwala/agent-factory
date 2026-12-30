@@ -392,6 +392,37 @@ func (p *httpProvider) Name() string { return p.name }
 func (p *httpProvider) Model() string { return p.model }
 
 func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, error) {
+	breaker := DefaultBreaker(p.kind + ":" + p.model)
+	if err := breaker.Allow(); err != nil {
+		return Response{}, &ProviderError{Kind: ErrProvider, Message: err.Error()}
+	}
+	resp, err := p.completeWithLearning(ctx, req, false)
+	if err != nil {
+		breaker.Failure()
+		return resp, err
+	}
+	breaker.Success()
+	return resp, nil
+}
+
+func (p *httpProvider) completeWithLearning(ctx context.Context, req Request, adapted bool) (Response, error) {
+	req = ApplyKnownFacts(p.kind, p.model, req)
+	resp, err := p.completeUnguarded(ctx, req)
+	if err == nil || adapted {
+		return resp, err
+	}
+	capability, detail, window := ClassifyRefusal(err)
+	if capability == "" {
+		return resp, err
+	}
+	first := DefaultModelFacts().Record(ModelFact{Provider: p.kind, Model: p.model, Capability: capability, Detail: detail, ContextWindow: window})
+	if first {
+		obs.Logger(ctx).Info("learned model capability constraint", "provider", p.kind, "model", p.model, "capability", capability)
+	}
+	return p.completeWithLearning(ctx, AdaptRequest(req, capability, window), true)
+}
+
+func (p *httpProvider) completeUnguarded(ctx context.Context, req Request) (Response, error) {
 	ctx, span := obs.Start(ctx, "llm.complete")
 	span.Set("llm.provider", p.kind)
 	span.Set("llm.model", p.model)
@@ -472,6 +503,7 @@ func addUsage(a, b Usage) Usage {
 
 func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt string, jsonObject bool) (Response, error) {
 	url, payload, headers := p.buildCall(req, prompt, jsonObject)
+	payload = p.attachCacheKey(ctx, payload)
 	body, _ := json.Marshal(payload)
 	var lastErr error
 	attempts := p.retries + 1
@@ -558,6 +590,21 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 		return Response{}, lastErr
 	}
 	return Response{}, &ProviderError{Kind: ErrProvider, Message: "provider request failed"}
+}
+
+func (p *httpProvider) attachCacheKey(ctx context.Context, payload any) any {
+	body, ok := payload.(map[string]any)
+	if !ok || !shouldSendCacheKey(p.kind, p.base, p.model) {
+		return payload
+	}
+	id := CacheIdentityFrom(ctx)
+	if id.Model == "" {
+		id.Model = p.model
+	}
+	if key := PromptCacheKey(id); key != "" {
+		body["prompt_cache_key"] = key
+	}
+	return body
 }
 
 func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (string, any, map[string]string) {

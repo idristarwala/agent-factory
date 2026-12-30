@@ -123,6 +123,7 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 		}
 		client := mcpClientFromServer(server, timeout, dir, f.EgressPolicy(), !loaded.OperatorLoaded)
 		f.attachStoredOAuth(d.ID, server.Name, client)
+		f.attachMCPLease(d, server, client)
 		if err := client.Connect(ctx); err != nil {
 			for _, opened := range sess.clients {
 				_ = opened.Close()
@@ -278,6 +279,7 @@ func (f *Factory) RunTurn(caseID, message string) (TurnResult, error) {
 }
 
 func (f *Factory) runTurn(ctx context.Context, caseID, message string) (TurnResult, error) {
+	defer f.flushTokenRedactor(caseID)
 	c, err := f.getCase(caseID)
 	if err != nil {
 		return TurnResult{}, err
@@ -428,6 +430,7 @@ func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registered
 				"length":      map[string]any{"type": "integer"},
 			}, "required": []any{"artifact_id"},
 		}))
+		tools = append(tools, recallObservationTool())
 	}
 	tools = append(tools, f.memoryBuiltinTools(d)...)
 	if memoryInterfaceEnabled(d) {
@@ -654,6 +657,14 @@ func (f *Factory) runToolLoop(ctx context.Context, c model.Case, d model.Domain,
 			_ = f.saveCheckpoint(c.ID, runID, turnIndex, steps+1, "tool", checkpointFromTrace(trace))
 			traces = append(traces, trace)
 			content := fmt.Sprint(trace.Result)
+			pruned, stats := PruneToolOutput(call.Function.Name, content, h.ToolOutputMaxBytes)
+			if stats.After < stats.Before || pruned != content || len(content) > h.ToolOutputMaxBytes {
+				rec := f.archiveObservation(c, call.Function.Name, content)
+				hint, _ := json.Marshal(observationHint(rec))
+				pruned = pruned + "\n" + string(hint)
+				f.event("tool_output_pruned", map[string]any{"case_id": c.ID, "tool": call.Function.Name, "before": stats.Before, "after": stats.After, "observation_id": rec.ID})
+			}
+			content = f.compressToolOutput(ctx, d, call.Function.Name, pruned)
 			content = f.maybeSpill(c.ID, call.Function.Name, content, h)
 			messages = append(messages, stampMessage(model.ChatMessage{
 				Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: content,
@@ -665,6 +676,9 @@ func (f *Factory) runToolLoop(ctx context.Context, c model.Case, d model.Domain,
 			_ = f.save("case", c.ID, c)
 			_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
 			f.noteToolObservation(c, trace)
+			if advice := f.noteTurnFailure(c, d, traces, trace); advice != "" {
+				messages = append(messages, stampMessage(model.ChatMessage{Role: "user", Content: "Frontier diagnosis: " + advice}, "frontier", llm.AuthorityNone))
+			}
 			if f.CrashAfterSteps > 0 && steps >= f.CrashAfterSteps {
 				return loopOutcome{Usage: usage, Traces: traces}, fmt.Errorf("simulated crash after step %d", steps)
 			}
@@ -797,6 +811,9 @@ func (f *Factory) completeTurnCase(caseID string, d model.Domain, req providers.
 	if req.MaxTokens <= 0 {
 		req.MaxTokens = f.completionTokenBudget(d, providers.Usage{})
 	}
+	if promoted := f.promotedWorker(caseID); promoted != nil {
+		worker = promoted
+	}
 	resp, err := f.completeProvider(f.callContext(caseID), d, caseID, worker, req)
 	body := map[string]any{"role": "worker", "provider": worker.Name(), "model": providers.ModelOf(worker), "purpose": "turn"}
 	if usage := usageFields(resp.Usage); usage != nil {
@@ -833,6 +850,11 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 			if scanErr != nil {
 				trace.IsError = true
 				trace.Result = scanErr.Error()
+			}
+		} else if guarded, verdict := f.applyToolResultGuardrail(context.Background(), c, d, call.Function.Name, trace.Result); verdict.Triggered {
+			trace.Result = guarded
+			if verdict.Blocked {
+				trace.IsError = true
 			}
 		} else if trace.IsError {
 			_, _ = f.applyToolOutcome(d, defaultTrustAgent, call.Function.Name, "failure")

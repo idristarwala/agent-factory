@@ -2,20 +2,34 @@
 
 ## Unreleased
 
-### Security
-
-- Registered every HTTP route in a declarative security table covering method, path, read/write scopes, minimum authority, rate-limit bucket, and confined path fields. Unmapped `/api` routes fail closed with HTTP 403, and CI regenerates the table. See #543.
-
 ### Engine
 
+- Added hub-and-spoke Failure Dossier diagnosis, hot Frontier promotion after post-advice failure, and bounded asymmetric review. See #565.
+- Added a hermetic execution-tree harness, a ratcheting CI coverage floor, package-boundary checks, and `govulncheck`. See #570.
+- Added SIFT evolutionary prompt/skill optimization with regularized Bradley-Terry ranking and anti-reward-hacking path guards. Candidate symlink checks treat Windows rooted targets such as `/etc/passwd` as escapes. See #571.
+- Learned per-model capability constraints from provider refusals, cached them by provider and model, and retried the adapted request at most once. See #560.
+- Archived truncated tool observations as `obs_<sha256>` and added Unicode-safe `recall_observation` paging with case isolation. Schema v23 stores `observation_archive` and `model_facts`. See #562.
+- Pruned noisy tool output by stripping ANSI escapes, resolving carriage-return redraws, collapsing duplicate lines, and keeping a 30% head / 70% tail. Exact-read tools and `error`/`path`/`diagnostics` keys stay intact. See #563.
+- Injected a deterministic `prompt_cache_key` on OpenAI-compatible requests and skipped providers that reject the field. See #564.
+- Added opt-in `edge_compress` that compresses oversized tool outputs on a prompt copy, caches by content hash, and fails open on timeout or model error. See #566.
 - Enforced the compiled proposal JSON Schema on the final synthesis turn after MCP or Starlark tool loops, with one bounded repair retry and `schema_repair` / `schema_refused` events. See #548.
 - Replaced engine `Store.All` hot-path scans with `ListWhere` / `Find` lookups, including domain- and state-filtered discovery, drift, backtest, and active-lesson reads. See #549.
 - Restarted crashed stdio MCP servers using a generation-scoped reader so a stale process cannot mark a replacement process crashed. See #592.
+
+### Security
+
+- Added sliding-window streaming secret redaction with PEM holdback so SSE tokens cannot leak credentials split across chunks. See #561.
+- Added a two-stage tool-result prompt-injection guardrail with a deterministic pre-filter and an optional fail-closed judge. Domain packs configure `tool_guardrail.action` and `tool_guardrail.judge`. See #567.
+- Added a loopback TokenBroker that mints short-lived 32-byte bearer leases for MCP subprocesses and add-ons, registers every lease with the redactor, and keeps refresh tokens out of child environments. See #568.
+- Added a 3-state exponential-backoff circuit breaker for providers and MCP servers, an AST shell command policy that unpacks pipes, substitutions, `bash -c`, and wrappers, and a pre-install entropy secret scanner for domain packs and add-ons. See #569.
+- Upgraded `go-git`, `go-billy`, `circl`, and `golang.org/x/crypto` so `govulncheck` reports no reachable vulnerabilities. See #570.
+- Registered every HTTP route in a declarative security table covering method, path, read/write scopes, minimum authority, rate-limit bucket, and confined path fields. Unmapped `/api` routes fail closed with HTTP 403, and CI regenerates the table. See #543.
 
 ### Runtime
 
 - Bounded the OTLP export queue, dropped the oldest spans on overflow, and forwarded `OTEL_EXPORTER_OTLP_HEADERS`. See #549.
 - Added `agent-factory worker` for API-less leased job processing and `agent-factory queue list|retry|dlq` for dead-letter recovery. See #549.
+- Split Windows CI into a packages job and eight engine shards, then kept the required `windows` check as the aggregate of those jobs.
 
 ### Benchmarks
 

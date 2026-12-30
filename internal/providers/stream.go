@@ -52,6 +52,43 @@ func (c *configErrorProvider) Stream(ctx context.Context, req Request, onToken T
 }
 
 func (p *httpProvider) Stream(ctx context.Context, req Request, onToken TokenHandler) (Response, error) {
+	breaker := DefaultBreaker(p.kind + ":" + p.model)
+	if err := breaker.Allow(); err != nil {
+		return Response{}, &ProviderError{Kind: ErrProvider, Message: err.Error()}
+	}
+	resp, err := p.streamWithLearning(ctx, req, onToken, false)
+	if err != nil {
+		breaker.Failure()
+		return resp, err
+	}
+	breaker.Success()
+	return resp, nil
+}
+
+func (p *httpProvider) streamWithLearning(ctx context.Context, req Request, onToken TokenHandler, adapted bool) (Response, error) {
+	req = ApplyKnownFacts(p.kind, p.model, req)
+	if DefaultModelFacts().Has(p.kind, p.model, CapStream) {
+		return p.completeWithLearning(ctx, req, adapted)
+	}
+	resp, err := p.streamUnguarded(ctx, req, onToken)
+	if err == nil || adapted {
+		return resp, err
+	}
+	capability, detail, window := ClassifyRefusal(err)
+	if capability == "" {
+		return resp, err
+	}
+	first := DefaultModelFacts().Record(ModelFact{Provider: p.kind, Model: p.model, Capability: capability, Detail: detail, ContextWindow: window})
+	if first {
+		obs.Logger(ctx).Info("learned model capability constraint", "provider", p.kind, "model", p.model, "capability", capability)
+	}
+	if capability == CapStream {
+		return p.completeWithLearning(ctx, req, true)
+	}
+	return p.streamWithLearning(ctx, AdaptRequest(req, capability, window), onToken, true)
+}
+
+func (p *httpProvider) streamUnguarded(ctx context.Context, req Request, onToken TokenHandler) (Response, error) {
 	ctx, span := obs.Start(ctx, "llm.stream")
 	span.Set("llm.provider", p.kind)
 	span.Set("llm.model", p.model)
@@ -108,6 +145,7 @@ func (p *httpProvider) streamWithRetry(ctx context.Context, req Request, prompt 
 
 func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt string, jsonObject bool, onToken TokenHandler) (Response, error) {
 	url, payload, headers := p.buildCall(req, prompt, jsonObject)
+	payload = p.attachCacheKey(ctx, payload)
 	enableStream(p.kind, payload, url)
 	if p.kind == "gemini" {
 		url = strings.Replace(url, ":generateContent", ":streamGenerateContent", 1)

@@ -15,6 +15,7 @@ const (
 	toolLoadCapability     = "load_capability"
 	toolUnloadCapability   = "unload_capability"
 	toolReadArtifact       = "read_artifact"
+	toolRecallObservation  = "recall_observation"
 	toolRecordSurvival     = "record_survival_state"
 )
 
@@ -349,6 +350,7 @@ func (rt *capabilityRuntime) builtinTools(includeArtifacts bool) []registeredToo
 				"length":      map[string]any{"type": "integer"},
 			}, "required": []any{"artifact_id"},
 		}))
+		out = append(out, recallObservationTool())
 	}
 	return out
 }
@@ -445,6 +447,13 @@ func (f *Factory) handleBuiltinTool(c model.Case, rt *capabilityRuntime, name st
 			return nil, true, err
 		}
 		return slice, true, nil
+	case toolRecallObservation:
+		id := strings.TrimSpace(fmt.Sprint(args["id"]))
+		page, err := f.recallObservation(c, id, intFrom(args["offset"]), intFrom(args["limit"]))
+		if err != nil {
+			return nil, true, err
+		}
+		return page, true, nil
 	case toolAwaitApproval:
 		kind := strings.TrimSpace(fmt.Sprint(args["kind"]))
 		if kind == "" || kind == "<nil>" {
@@ -507,7 +516,7 @@ func intFrom(v any) int {
 
 func isBuiltinTool(name string) bool {
 	switch name {
-	case toolSearchCapabilities, toolLoadCapability, toolUnloadCapability, toolReadArtifact, toolRecordSurvival, toolMemory, toolMemorySearch, toolCompareRecords, toolWikiIngest, toolWikiGetSrc, toolWikiPut, toolWikiGet, toolWikiList, toolWikiLint, toolWikiAnswer, toolDecomposeSeries, toolScoreAnomalies, toolSliceDrilldown, toolCorrelateLogs:
+	case toolSearchCapabilities, toolLoadCapability, toolUnloadCapability, toolReadArtifact, toolRecallObservation, toolRecordSurvival, toolMemory, toolMemorySearch, toolCompareRecords, toolWikiIngest, toolWikiGetSrc, toolWikiPut, toolWikiGet, toolWikiList, toolWikiLint, toolWikiAnswer, toolDecomposeSeries, toolScoreAnomalies, toolSliceDrilldown, toolCorrelateLogs:
 		return true
 	default:
 		return false
