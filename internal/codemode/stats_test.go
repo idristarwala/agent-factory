@@ -256,11 +256,13 @@ func TestStatsChargePermutationAndCliffsDeltaWork(t *testing.T) {
 	if err := run("stats.cliffs_delta(xs[:500], xs[500:1000])"); err != nil {
 		t.Fatalf("a small contrast must run: %v", err)
 	}
-	for _, script := range []string{
-		"[stats.permutation(xs, xs, 4999) for _ in range(8)]",
-		"[stats.cliffs_delta(xs, xs) for _ in range(20)]",
-	} {
-		if err := run(script); err == nil || !strings.Contains(err.Error(), "step budget") {
+	// The bill comes before the work, so one call over the budget is refused
+	// without running it.
+	limits := codemode.AnalyticsLimits()
+	limits.MaxSteps = 200000
+	for _, script := range []string{"stats.permutation(xs, xs, 4999)", "stats.cliffs_delta(xs, xs)"} {
+		_, err := codemode.EvalPure(context.Background(), "xs = [float(i) for i in range(4000)]\nresult = "+script, nil, limits)
+		if err == nil || !strings.Contains(err.Error(), "step budget") {
 			t.Fatalf("%s must exhaust the step budget, got %v", script, err)
 		}
 	}
@@ -275,10 +277,10 @@ func TestStatsFisherExactRefusesAndChargesLargeTables(t *testing.T) {
 		return got.Value.(map[string]any)["result"], nil
 	}
 	for call, want := range map[string]string{
-		"stats.fisher_exact(100000000, 100000000, 100000000, 100000000)":          "step budget",
-		"stats.fisher_exact(9000000000000000000, 1, 1, 9000000000000000000)":      "counts must be",
-		"stats.fisher_exact(-1, 2, 3, 4)":                                         "counts must be",
-		"[stats.fisher_exact(300000, 300000, 300000, 300000) for _ in range(12)]": "step budget",
+		"stats.fisher_exact(100000000, 100000000, 100000000, 100000000)":     "step budget",
+		"stats.fisher_exact(9000000000000000000, 1, 1, 9000000000000000000)": "counts must be",
+		"stats.fisher_exact(-1, 2, 3, 4)":                                    "counts must be",
+		"stats.fisher_exact(3000000, 3000000, 3000000, 3000000)":             "step budget",
 	} {
 		if _, err := run(call); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s: want %q, got %v", call, want, err)
