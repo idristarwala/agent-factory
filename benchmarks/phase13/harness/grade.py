@@ -6,7 +6,12 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .lock import build_lock, verify_lock
 from .schema import normalize_slice, slice_tuple, vocab_from_labels
+
+HARNESS = Path(__file__).resolve().parent
+SYNONYMS = json.loads((HARNESS / "synonyms.json").read_text(encoding="utf-8"))
+THRESHOLDS = json.loads((HARNESS / "thresholds.json").read_text(encoding="utf-8"))
 
 
 def load_json(path: Path) -> Any:
@@ -37,7 +42,82 @@ def load_predictions(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _norm_text(value: Any) -> str:
+    return " ".join(str(value or "").strip().lower().replace("_", " ").replace("-", " ").split())
+
+
+def canonicalize_mechanism(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    table = SYNONYMS.get("mechanisms") or {}
+    needle = _norm_text(raw)
+    for canonical, aliases in table.items():
+        names = [_norm_text(canonical)] + [_norm_text(alias) for alias in aliases]
+        if needle in names:
+            return canonical
+    return raw
+
+
+def canonicalize_slice(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    aliases = SYNONYMS.get("slice_keys") or {}
+    reverse = {}
+    for canonical, names in aliases.items():
+        reverse[_norm_text(canonical)] = canonical
+        for name in names:
+            reverse[_norm_text(name)] = canonical
+    out: dict[str, str] = {}
+    for key, value in raw.items():
+        mapped = reverse.get(_norm_text(key), str(key))
+        text = str(value).strip()
+        if text:
+            out[mapped] = text
+    return out
+
+
+def normalize_prediction(pred: dict[str, Any]) -> dict[str, Any]:
+    """Map hypothesis text onto structured mechanism and slice fields."""
+    out = dict(pred)
+    mechanism = canonicalize_mechanism(out.get("mechanism") or "")
+    slice_vals = canonicalize_slice(out.get("slice") if isinstance(out.get("slice"), dict) else {})
+    hypothesis = str(out.get("hypothesis") or out.get("answer") or "")
+    if not mechanism and hypothesis:
+        mechanism = canonicalize_mechanism(hypothesis)
+        if mechanism == hypothesis:
+            for canonical, aliases in (SYNONYMS.get("mechanisms") or {}).items():
+                blob = _norm_text(hypothesis)
+                if any(_norm_text(alias) in blob for alias in [canonical, *aliases]):
+                    mechanism = canonical
+                    break
+    if not slice_vals and hypothesis:
+        tokens = hypothesis.replace(",", " ").split()
+        guessed: dict[str, str] = {}
+        for idx, token in enumerate(tokens[:-1]):
+            key = canonicalize_slice({token: tokens[idx + 1]})
+            guessed.update(key)
+        slice_vals = guessed
+    if mechanism:
+        out["mechanism"] = mechanism
+    if slice_vals:
+        out["slice"] = slice_vals
+    return out
+
+
+def _partial_slice(pred_slice: tuple, gold_slice: tuple) -> float:
+    if not gold_slice:
+        return 0.0
+    gold = dict(gold_slice)
+    pred = dict(pred_slice)
+    if not gold:
+        return 0.0
+    hits = sum(1 for key, value in gold.items() if pred.get(key) == value)
+    return hits / len(gold)
+
+
 def _confirmed(pred: dict[str, Any]) -> bool:
+    pred = normalize_prediction(pred)
     if pred.get("confirmed") is False:
         return False
     mechanism = str(pred.get("mechanism") or pred.get("answer") or "").strip()
@@ -59,7 +139,7 @@ def _timestamp_only(pred: dict[str, Any], vocab: dict[str, Any] | None = None) -
 def grade_predictions(labels: dict[str, Any], predictions: list[dict[str, Any]], vocab: dict[str, Any] | None = None) -> dict[str, Any]:
     vocab = vocab or vocab_from_labels(labels)
     planted = list(labels.get("patterns") or [])
-    confirmed = [p for p in predictions if _confirmed(p)]
+    confirmed = [normalize_prediction(p) for p in predictions if _confirmed(normalize_prediction(p))]
     unmatched_preds = list(range(len(confirmed)))
     matches: list[dict[str, Any]] = []
     slice_hits = 0
@@ -67,6 +147,7 @@ def grade_predictions(labels: dict[str, Any], predictions: list[dict[str, Any]],
     joint_hits = 0
     timestamp_only = 0
     duplicates = 0
+    partial_slice_scores: list[float] = []
     used_gold: set[int] = set()
 
     for pred_idx in list(unmatched_preds):
@@ -83,6 +164,7 @@ def grade_predictions(labels: dict[str, Any], predictions: list[dict[str, Any]],
             gold_mech = str(gold.get("mechanism") or "").strip()
             slice_ok = pred_slice == gold_slice and bool(gold_slice)
             mech_ok = pred_mech == gold_mech and bool(gold_mech)
+            partial_slice_scores.append(_partial_slice(pred_slice, gold_slice))
             if slice_ok or mech_ok:
                 score = (2 if slice_ok and mech_ok else 1 if slice_ok or mech_ok else 0)
                 if best is None or score > best[0]:
@@ -153,4 +235,44 @@ def grade_predictions(labels: dict[str, Any], predictions: list[dict[str, Any]],
         "matches": matches,
         "abstentions": sum(1 for p in predictions if str(p.get("mechanism") or p.get("answer") or "") in {"cannot_answer", "abstain"}),
         "errors": sum(1 for p in predictions if p.get("error")),
+        "partial_slice_diagnostic": round(sum(partial_slice_scores) / len(partial_slice_scores), 4) if partial_slice_scores else 0.0,
+        "evaluator_hash": build_lock()["hash"],
+        "thresholds": THRESHOLDS,
     }
+
+
+def grade_locked(
+    labels: dict[str, Any],
+    predictions: list[dict[str, Any]],
+    lock: dict[str, Any],
+    vocab: dict[str, Any] | None = None,
+    extra_paths: list[Path] | None = None,
+) -> dict[str, Any]:
+    verify_lock(lock, extra_paths)
+    report = grade_predictions(labels, predictions, vocab)
+    verify_lock(lock, extra_paths)
+    return report
+
+
+def null_control_fdr(reports: list[dict[str, Any]]) -> dict[str, Any]:
+    discoveries = sum(int(row.get("false_discoveries") or 0) for row in reports)
+    trials = max(1, len(reports))
+    fdr = discoveries / trials if reports else 0.0
+    # Each confirmed pattern on a null control is a false discovery.
+    confirmed = sum(int(row.get("n_confirmed_predictions") or 0) for row in reports)
+    rate = (confirmed / trials) if reports else 0.0
+    limit = float(THRESHOLDS.get("null_fdr_max") or 0.05)
+    return {
+        "null_scenarios": len(reports),
+        "false_discoveries": discoveries,
+        "confirmed_patterns": confirmed,
+        "fdr": round(rate if confirmed else fdr, 4),
+        "limit": limit,
+        "passed": rate <= limit,
+    }
+
+
+def write_report(path: Path, report: dict[str, Any]) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")

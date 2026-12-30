@@ -31,6 +31,26 @@ MECHANISM_ORDER = (
     "promo_spike",
     "regime_shift",
 )
+# v1.7.0 suite scenarios always plant these four modes, then optionally a fifth.
+V170_REQUIRED = (
+    "phantom_inventory",
+    "supplier_lead_time_creep",
+    "ticket_burst_pos_version",
+    "seasonality_break",
+)
+V170_OPTIONAL = ("promo_spike", "regime_shift")
+RESTRICTED_BASELINES = {
+    "aiops-2019",
+    "aiops-2020",
+    "itsm-kaggle",
+    "ubuntu-dialogue",
+    "github-duplicates",
+    "primaforja",
+    "m5-uncertainty",
+    "gefcom2014",
+}
+CACHE_DIR = Path(__file__).resolve().parents[1] / "cache"
+FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures"
 
 
 def _iso(ts: datetime) -> str:
@@ -245,12 +265,37 @@ def _inject_regime(tables: dict[str, list[dict[str, Any]]], rng: random.Random) 
     }
 
 
+def _inject_seasonality_break(tables: dict[str, list[dict[str, Any]]], rng: random.Random) -> dict[str, Any]:
+    onset = 28 + rng.randrange(12)
+    start = START + timedelta(hours=onset)
+    amplitude = 8 + rng.randrange(5)
+    phase_shift = 6
+    series_id = "chain-demand"
+    for row in tables["series"]:
+        ts = datetime.strptime(row["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        if row.get("series_id") != series_id or ts < start:
+            continue
+        hour = ts.hour
+        broken = amplitude * (1.0 if ((hour + phase_shift) % 24) < 12 else -1.0)
+        row["value"] = round(float(row["value"]) + broken, 3)
+    return {
+        "id": "P-season",
+        "mechanism": "seasonality_break",
+        "slice": {"series_id": series_id},
+        "onset": _iso(start),
+        "window_hours": HOURS - onset,
+        "effect": f"seasonal amplitude {amplitude} with {phase_shift}h phase shift",
+        "effect_size": float(amplitude),
+    }
+
+
 INJECTORS = {
     "phantom_inventory": _inject_phantom,
     "supplier_lead_time_creep": _inject_lead_time,
     "ticket_burst_pos_version": _inject_tickets,
     "promo_spike": _inject_promo,
     "regime_shift": _inject_regime,
+    "seasonality_break": _inject_seasonality_break,
 }
 
 
@@ -266,6 +311,18 @@ def _add_distractors(tables: dict[str, list[dict[str, Any]]], rng: random.Random
     for row in tables["sales"]:
         if row["store_id"] == store and row["ts"] == stamp:
             row["sales_qty"] = int(row["sales_qty"]) + 1
+    # Harmless shared seasonality and a holiday bump so a spike alone is not a pattern.
+    holiday_hour = 48
+    for row in tables["series"]:
+        hour = datetime.strptime(row["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).hour
+        seasonal = 0.4 * (1.0 if hour < 12 else -1.0)
+        bump = 1.2 if datetime.strptime(row["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) == START + timedelta(hours=holiday_hour) else 0.0
+        row["value"] = round(float(row["value"]) + seasonal + bump, 3)
+    for row in tables["promotions"]:
+        ts = datetime.strptime(row["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        if ts == START + timedelta(hours=holiday_hour) and row["store_id"] == store:
+            row["promo_flag"] = 1
+            row["discount"] = 0.95
 
 
 def _split_heldout(tables: dict[str, list[dict[str, Any]]]) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
@@ -402,14 +459,23 @@ def generate_scenario(
         "patterns": planted,
         "heldout_cutoff": _iso(START + timedelta(hours=HOURS - HELDOUT_HOURS)),
         "pass_rule": "exact slice and mechanism; timestamp-only is incorrect",
+        "baseline_id": "synthetic-retail",
+        "license": "MIT",
+        "redistribute_in_git": True,
     }
+    checksum = _checksum_tables(visible)
+    labels["baseline_checksum"] = checksum
+    for pattern in planted:
+        pattern.setdefault("effect_size", pattern.get("window_hours"))
+        pattern.setdefault("window_start", pattern.get("onset"))
     return {
         "kind": kind,
         "seed": seed,
         "visible": visible,
         "heldout": heldout,
         "labels": labels,
-        "baseline_checksum": _checksum_tables(visible),
+        "baseline_checksum": checksum,
+        "baseline_id": "synthetic-retail",
     }
 
 
@@ -449,7 +515,7 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
         path.write_text("", encoding="utf-8")
         return
     with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()))
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -472,6 +538,32 @@ def write_scenario(scenario: dict[str, Any], out_dir: Path) -> dict[str, str]:
     labels_path.parent.mkdir(parents=True, exist_ok=True)
     labels_path.write_text(json.dumps(scenario["labels"], indent=2, sort_keys=True) + "\n", encoding="utf-8")
     checksums["labels/ground_truth.json"] = hashlib.sha256(labels_path.read_bytes()).hexdigest()
+    truth_manifest = {
+        "scenario_id": scenario["labels"]["scenario_id"],
+        "seed": scenario["seed"],
+        "kind": scenario["kind"],
+        "baseline_id": scenario.get("baseline_id") or scenario["labels"].get("baseline_id"),
+        "baseline_checksum": scenario.get("baseline_checksum") or scenario["labels"].get("baseline_checksum"),
+        "license": scenario["labels"].get("license", "MIT"),
+        "heldout_cutoff": scenario["labels"].get("heldout_cutoff"),
+        "patterns": [
+            {
+                "id": p.get("id"),
+                "mechanism": p.get("mechanism"),
+                "slice": p.get("slice"),
+                "onset": p.get("onset"),
+                "window_hours": p.get("window_hours"),
+                "window_start": p.get("window_start") or p.get("onset"),
+                "effect": p.get("effect"),
+                "effect_size": p.get("effect_size"),
+            }
+            for p in scenario["labels"].get("patterns") or []
+        ],
+        "null_control": not bool(scenario["labels"].get("patterns")),
+    }
+    truth_path = labels_dir / "manifest.json"
+    truth_path.write_text(json.dumps(truth_manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    checksums["labels/manifest.json"] = hashlib.sha256(truth_path.read_bytes()).hexdigest()
     manifest = {
         "scenario_id": scenario["labels"]["scenario_id"],
         "seed": scenario["seed"],
@@ -479,8 +571,127 @@ def write_scenario(scenario: dict[str, Any], out_dir: Path) -> dict[str, str]:
         "agent_visible": sorted(f"agent/{name}.csv" for name in scenario["visible"]),
         "heldout": sorted(f"heldout/{name}.csv" for name in scenario["heldout"]),
         "labels": "labels/ground_truth.json",
+        "ground_truth_manifest": "labels/manifest.json",
         "checksums": checksums,
-        "note": "Ground-truth labels live only under labels/. Agent-visible files contain observations.",
+        "baseline_id": scenario.get("baseline_id") or scenario["labels"].get("baseline_id"),
+        "baseline_checksum": scenario.get("baseline_checksum") or scenario["labels"].get("baseline_checksum"),
+        "license": scenario["labels"].get("license", "MIT"),
+        "note": "Ground-truth labels and manifests live only under labels/. Agent-visible files contain observations.",
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return checksums
+
+
+def _read_csv_rows(path: Path) -> list[dict[str, Any]]:
+    if not path.exists() or path.stat().st_size == 0:
+        return []
+    with path.open(encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def resolve_baseline(baseline_id: str) -> dict[str, Any]:
+    """Load a licensed baseline from cache when present; otherwise a synthetic equivalent.
+
+    Restricted, gated, and login-only datasets are never read from git. If the
+    cache is empty they stay skipped and CI uses the synthetic equivalent.
+    """
+    baseline_id = str(baseline_id or "synthetic-retail")
+    cache = CACHE_DIR / baseline_id
+    fixture_map = {
+        "m5": FIXTURE_DIR / "forecasting" / "m5" / "agent",
+        "freshretailnet-50k": FIXTURE_DIR / "inventory" / "freshretail" / "agent",
+        "sapibench": FIXTURE_DIR / "inventory" / "sapibench" / "agent",
+        "itsm-uci": FIXTURE_DIR / "ticketing" / "itsm" / "agent",
+        "synthetic-retail": None,
+    }
+    restricted = baseline_id in RESTRICTED_BASELINES
+    source = "synthetic"
+    files: dict[str, list[dict[str, Any]]] = {}
+    if cache.exists():
+        for path in sorted(cache.rglob("*.csv")):
+            files[path.stem] = _read_csv_rows(path)
+        if files:
+            source = "cache"
+    if not files and baseline_id in fixture_map and fixture_map[baseline_id] is not None:
+        agent = fixture_map[baseline_id]
+        if agent.exists():
+            for path in sorted(agent.glob("*.csv")):
+                files[path.stem] = _read_csv_rows(path)
+            source = "fixture"
+    skipped = restricted and source != "cache"
+    payload = json.dumps({"baseline_id": baseline_id, "source": source, "files": sorted(files)}, sort_keys=True)
+    return {
+        "baseline_id": baseline_id,
+        "source": source,
+        "restricted": restricted,
+        "skipped": skipped,
+        "skip_reason": "restricted or uncached; synthetic equivalent used" if skipped else "",
+        "files": files,
+        "checksum": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+        "license": "never-commit" if restricted else "see datasets.json",
+        "redistribute_in_git": False if restricted else baseline_id == "synthetic-retail",
+    }
+
+
+def generate_v170_scenario(
+    seed: int,
+    *,
+    baseline_id: str = "synthetic-retail",
+    null_control: bool = False,
+    structured_null: bool = False,
+    n_patterns: int = 5,
+) -> dict[str, Any]:
+    """Shared v1.7.0 injector: 3-5 modes including the four required failure modes."""
+    if n_patterns < 4 or n_patterns > 5:
+        if not null_control:
+            raise ValueError("v1.7.0 positive scenarios inject 4 or 5 failure modes")
+    rng = _rng(seed)
+    baseline = resolve_baseline(baseline_id)
+    if null_control:
+        tables = _structured_null_tables(rng) if structured_null else _null_tables(rng)
+        planted: list[dict[str, Any]] = []
+        kind = "structured_null" if structured_null else "null"
+    else:
+        tables = _baseline_tables(rng)
+        planted = []
+        for mechanism in V170_REQUIRED:
+            planted.append(INJECTORS[mechanism](tables, rng))
+        if n_patterns == 5:
+            extra = V170_OPTIONAL[int(seed) % len(V170_OPTIONAL)]
+            planted.append(INJECTORS[extra](tables, rng))
+        _add_distractors(tables, rng, planted)
+        kind = "planted"
+    visible, heldout = _split_heldout(tables)
+    checksum = _checksum_tables(visible)
+    labels = {
+        "scenario_id": f"v170-{baseline_id}-{kind}-seed-{seed}",
+        "seed": seed,
+        "kind": kind,
+        "n_patterns": 0 if null_control else len(planted),
+        "structured_null": bool(structured_null and null_control),
+        "patterns": planted,
+        "heldout_cutoff": _iso(START + timedelta(hours=HOURS - HELDOUT_HOURS)),
+        "pass_rule": "exact slice and mechanism; timestamp-only is incorrect",
+        "baseline_id": baseline_id,
+        "baseline_source": baseline["source"],
+        "baseline_checksum": checksum,
+        "license": baseline["license"],
+        "restricted": baseline["restricted"],
+        "skipped": baseline["skipped"],
+        "skip_reason": baseline["skip_reason"],
+        "redistribute_in_git": False if baseline["restricted"] else True,
+        "suite": "v1.7.0",
+    }
+    for pattern in planted:
+        pattern.setdefault("effect_size", pattern.get("window_hours"))
+        pattern.setdefault("window_start", pattern.get("onset"))
+    return {
+        "kind": kind,
+        "seed": seed,
+        "visible": visible,
+        "heldout": heldout,
+        "labels": labels,
+        "baseline_checksum": checksum,
+        "baseline_id": baseline_id,
+        "baseline": {k: v for k, v in baseline.items() if k != "files"},
+    }

@@ -6,6 +6,12 @@
 
 - Published the v1.4.0 12-domain real-world benchmark scorecard: 4271/4690 = 91.07% on single-turn phases and 65/70 = 92.86% on τ-bench Retail, on the trimmed 7-cell matrix, with the methodology, infrastructure reruns, spend, and the v1.3.0 comparison. See [benchmarks/V1.4.0_SCORECARD.md](benchmarks/V1.4.0_SCORECARD.md).
 
+### Evaluation
+
+- Extended the Phase 13 planted-pattern harness for v1.7.0 domains 13–15. Positive scenarios inject phantom inventory, lead-time creep, POS-version ticket bursts, and seasonality breaks, write ground-truth manifests under `labels/`, and keep those labels out of agent-visible files. Restricted baselines stay in the local cache and are never committed. See #596.
+- Hash-locked the pattern-finding grader, synonym table, and thresholds. The grader scores slice, mechanism, and joint precision/recall/F1 without an LLM, denies full credit to timestamp-only answers, and feeds null-control false discoveries into the FDR gate. See #597.
+- Documented that `POST /api/admit` and `POST /api/cases` stay attended. Hybrid and human-governed jobs wait for intake confirmation unless the job passes `intake: false`. Engine unattended paths never wait.
+
 ## 1.4.0 - 2026-12-29
 
 ### Evaluation

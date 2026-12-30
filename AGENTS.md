@@ -25,7 +25,7 @@ Architecture diagrams, request flows, the storage ER model, and state machines a
 - `sdk/go`, `sdk/ts`, `sdk/python` — typed HTTP clients
 - `examples/` — starter domains
 - `docs/` — architecture, domain authoring, customizing, releasing, handover
-- `benchmarks/phase13/` — Phase 13 planted-pattern harness, dataset manifests, domain packs, and offline smoke
+- `benchmarks/phase13/` — Phase 13 planted-pattern harness, dataset manifests, domain packs, and offline smoke. v1.7.0 reuses `generate_v170_scenario` and the hash-locked slice/mechanism grader.
 - `benchmarks/proveit/` — v1.3.0 baselines, sealed holdouts, the FDR release gate, and the published scorecard
 
 ## Setup

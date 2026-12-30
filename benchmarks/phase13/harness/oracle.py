@@ -37,6 +37,39 @@ def detect_patterns(agent_dir: Path) -> list[dict[str, Any]]:
     return found
 
 
+def detect_v170_patterns(agent_dir: Path) -> list[dict[str, Any]]:
+    found = detect_patterns(agent_dir)
+    series = _read_csv(Path(agent_dir) / "series.csv")
+    found.extend(_seasonality(series))
+    return found
+
+
+def _seasonality(series: list[dict[str, str]]) -> list[dict[str, Any]]:
+    by_id: dict[str, list[tuple[datetime, float]]] = defaultdict(list)
+    for row in series:
+        by_id[row["series_id"]].append((_parse(row["ts"]), float(row["value"])))
+    hits = []
+    for series_id, rows in by_id.items():
+        rows.sort()
+        if len(rows) < 48:
+            continue
+        mid = len(rows) // 2
+        left = [v for _, v in rows[:mid]]
+        right = [v for _, v in rows[mid:]]
+        left_amp = (max(left) - min(left)) if left else 0.0
+        right_amp = (max(right) - min(right)) if right else 0.0
+        if right_amp - left_amp >= 8:
+            hits.append(
+                {
+                    "mechanism": "seasonality_break",
+                    "slice": {"series_id": series_id},
+                    "onset": rows[mid][0].strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "confirmed": True,
+                }
+            )
+    return hits
+
+
 def _phantom(sales: list[dict[str, str]], inventory: list[dict[str, str]]) -> list[dict[str, Any]]:
     inv = {(r["ts"], r["store_id"], r["category"], r["sku"]): int(float(r["on_hand"])) for r in inventory}
     grouped: dict[tuple[str, str, str], list[tuple[datetime, int, int]]] = defaultdict(list)
