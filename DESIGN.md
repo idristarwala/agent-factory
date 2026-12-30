@@ -210,7 +210,7 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 
 ## 24. Triage cascade and clarify-first intake
 
-**Chosen:** packs may declare `triage_cascade` so code filters items before any model call, a cheap model labels the rest, and only unsettled items reach the strong model. Discarded items are sampled with a configurable rate and seed for audit. Per-stage counts and cost feed `BudgetGuard`. Attended hybrid and human-governed jobs restate the goal and ask up to five questions before planning unless intake is disabled. Autonomous jobs and unattended runs skip intake or use a Steward stand-in and never wait for a human. Unattended runs include benchmarks, learning-curve replay, backtests, CLI batch commands, automated API runs, schedules, pipeline hops, and quickstart.
+**Chosen:** packs may declare `triage_cascade` so code filters items before any model call, a cheap model labels the rest, and only unsettled items reach the strong model. Discarded items are sampled with a configurable rate and seed for audit. Per-stage counts and cost feed `BudgetGuard`. Attended hybrid and human-governed jobs restate the goal and ask up to five questions before planning unless intake is disabled. Autonomous jobs skip intake or use a Steward stand-in and never wait for a human. `POST /api/admit` and `POST /api/cases` stay attended; automated or unattended API clients that must not pause pass `intake: false`. Engine unattended paths include benchmarks, labeled eval, learning-curve replay, CLI batch commands, schedules, pipeline hops, proposal sets, and quickstart.
 
 **Why:** sending every item to the frontier model wastes budget, and starting work before the goal is confirmed produces avoidable rework.
 ## 24. HTML report templates
