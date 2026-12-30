@@ -2,6 +2,8 @@
 
 The harness uses synthetic data only. It shows the mechanism. It does not prove value on real operational data.
 
+Forecasting excellence is scored offline with `python3 benchmarks/proveit/forecast_excellence.py` after building `agent-factory`. That script invokes the binary, labels Go fallbacks honestly, and lists metrics that need Chronos weights, LightGBM, statsforecast, restricted retail extracts, or a live OpenRouter sweep as unverified.
+
 ```bash
 ./agent-factory evaluate
 ```

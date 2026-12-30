@@ -15,10 +15,11 @@ Architecture diagrams, request flows, the storage ER model, and state machines a
 - `internal/store` — SQLite WAL and PostgreSQL
 - `internal/providers` — OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible, offline; strict `json_schema`, token streaming, fallback chains, and the USD pricing catalog
 - `internal/domains` — YAML/JSON + `SKILL.md` loader
-- `internal/mcp` — stdio and Streamable HTTP MCP client (`2024-11-05` newline-delimited JSON-RPC on stdio) with resources, prompts, list_changed refresh, resource subscribe/read, crash restart, Bearer headers, and OAuth 2.1 including interactive authorization-code + PKCE; domain `mcp` servers are connected on load and used by the worker tool loop. Pattern-finding domains also receive the built-in read-only tools `decompose_series`, `score_anomalies`, `detect_changepoints`, `score_subsequences`, `slice_drilldown`, `localize_multidim_rca`, `discover_causal_graph`, `estimate_causal_effect`, and `correlate_logs_traces`.
+- `internal/mcp` — stdio and Streamable HTTP MCP client (`2024-11-05` newline-delimited JSON-RPC on stdio) with resources, prompts, list_changed refresh, resource subscribe/read, crash restart, Bearer headers, and OAuth 2.1 including interactive authorization-code + PKCE; domain `mcp` servers are connected on load and used by the worker tool loop. Pattern-finding domains also receive the built-in read-only tools `decompose_series`, `score_anomalies`, `detect_changepoints`, `score_subsequences`, `slice_drilldown`, `localize_multidim_rca`, `discover_causal_graph`, `estimate_causal_effect`, and `correlate_logs_traces`. Forecasting domains also receive labeled tools `forecast_series`, `backtest_forecast`, `select_forecast_model`, `forecast_tsfm`, `classify_demand_pattern`, `forecast_intermittent`, `impute_stockouts`, `reconcile_hierarchy`, `calibrate_intervals`, `forecast_global_panel`, `detect_regime_shifts`, and `residual_regime_critic`. Pure-Go fallbacks are named `go-fallback` and are never reported as statsforecast, LightGBM, Chronos, or TimesFM.
+- `internal/forecast`, `internal/changepoint`, `tools/forecast_mcp` — labeled Go forecasting fallbacks, shared PELT/BOCPD change-point detectors, and an optional Python MCP sidecar for statsforecast, LightGBM, and TSFM adapters.
 - `internal/source`, `internal/predicate`, `internal/discovery`, `internal/llm` — declarative evidence connectors, shared predicate algebra, dataset comparison, and source/authority provenance
 - `internal/eval` — baselines A–F, planted-lesson gate, synthetic generator
-- `internal/timeseries`, `internal/rca`, `internal/causal` — MSTL residual anomaly scores, shared PELT/BOCPD change points, multi-dimensional RCA, and lagged causal graphs with refuted effects
+- `internal/timeseries`, `internal/rca`, `internal/causal` — MSTL residual anomaly scores, wrappers over shared `internal/changepoint` PELT/BOCPD detectors, multi-dimensional RCA, and lagged causal graphs with refuted effects
 - `internal/reports` — reusable HTML templates for findings, scorecards, and run reports
 - `internal/obs`, `internal/openapi`, `internal/supply`, `internal/domaintest` — slog/metrics/traces, embedded OpenAPI, signature verification, and domain-pack CI tests
 - `web/` — React operator UI
@@ -116,6 +117,9 @@ python3 scripts/check_prepared_scorecard.py
 ./agent-factory replication
 ./agent-factory evaluator-lock
 ./agent-factory report finding --input finding.json
+./agent-factory forecast --tool forecast_series --input forecast.json
+python3 benchmarks/proveit/forecast_excellence.py
+make forecast-test
 make check
 ```
 

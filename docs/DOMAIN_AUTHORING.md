@@ -4,7 +4,7 @@ A domain is a folder. No Go code is required. The loader in `internal/domains` r
 
 Copy a starter from `examples/` and edit the four files. Do not add field names to `internal/engine`.
 
-Pattern-finding packs may declare `pattern_vocab` with `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `fixture`, `null_fixture`, and generic `detectors` (`mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`). The grader and pack guard read that contract. Packs with `pattern_vocab` receive read-only tools for MSTL residual anomaly scoring, PELT/BOCPD change points, subsequence scoring, multi-dimensional RCA, and lagged causal graphs with refuted effects.
+Pattern-finding packs may declare `pattern_vocab` with `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `fixture`, `null_fixture`, and generic `detectors` (`mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, `pelt_intermittency`). The grader and pack guard read that contract. Packs with `pattern_vocab` receive read-only tools for MSTL residual anomaly scoring, PELT/BOCPD change points, subsequence scoring, multi-dimensional RCA, and lagged causal graphs with refuted effects. Forecasting packs should tell agents to call `forecast_series` and related tools rather than invent numbers. Domain `mcp` servers may point at `PYTHONPATH=tools python3 -m forecast_mcp`.
 
 ## Folder layout
 

@@ -141,6 +141,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runEvaluatorLock(args[1:], stdout, stderr)
 	case "report":
 		return runReport(args[1:], stdout, stderr)
+	case "forecast":
+		return runForecast(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %s\nSee agent-factory --help\n", args[0])
 		return 2
@@ -205,6 +207,7 @@ commands:
   replication          list worst-of-N replication gates [--id ID]
   evaluator-lock       list hash-locked evaluator manifests [--id ID]
   report               render a finding, scorecard, or run HTML report from structured data
+  forecast             run a labeled forecasting tool [--tool NAME] [--input FILE]
 `
 }
 

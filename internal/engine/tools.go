@@ -452,6 +452,9 @@ func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registered
 	if len(d.PatternVocab.SliceKeys) > 0 || len(d.PatternVocab.Mechanisms) > 0 {
 		tools = append(tools, f.patternBuiltinTools()...)
 	}
+	if forecastToolsEnabled(d) {
+		tools = append(tools, f.forecastBuiltinTools()...)
+	}
 	return tools, nil
 }
 
@@ -960,6 +963,16 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 		return trace
 	}
 	if result, handled, err := f.handlePatternTool(call.Function.Name, args); handled {
+		trace.DurationMS = time.Since(started).Milliseconds()
+		if err != nil {
+			trace.IsError = true
+			trace.Result = err.Error()
+			return trace
+		}
+		trace.Result = result
+		return trace
+	}
+	if result, handled, err := f.handleForecastTool(call.Function.Name, args); handled {
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
 			trace.IsError = true
