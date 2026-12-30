@@ -194,6 +194,7 @@ func (b *specialistBudget) addUsage(usage providers.Usage, cost float64) {
 	b.usage.CompletionTokens += usage.CompletionTokens
 	b.usage.ReasoningTokens += usage.ReasoningTokens
 	b.usage.TotalTokens += tokens
+	b.usage.CostUSD += usage.CostUSD
 	if b.tokens > b.policy.MaxTotalTokens {
 		b.exhausted = true
 		b.reason = "max_total_tokens"
@@ -364,6 +365,7 @@ func (f *Factory) proposeWithSpecialistsCall(c model.Case, d model.Domain, req p
 		})
 	}
 	parsed, _, err := f.synthesizeSpecialists(c, d, req, facts, lessons, outputs, policy, budget, call)
+	_, _, _, _, _, usage = budget.snapshot()
 	if err != nil {
 		if !call.DryRun {
 			_ = f.saveSpecialistTrace(c, trace)
@@ -401,6 +403,7 @@ func addUsageToProvider(a providers.Usage, b providers.Usage) providers.Usage {
 	return providers.Usage{
 		PromptTokens: a.PromptTokens + b.PromptTokens, CompletionTokens: a.CompletionTokens + b.CompletionTokens,
 		ReasoningTokens: a.ReasoningTokens + b.ReasoningTokens, TotalTokens: total,
+		CostUSD: a.CostUSD + b.CostUSD,
 	}
 }
 

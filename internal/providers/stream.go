@@ -374,6 +374,9 @@ func mergeStreamUsage(dst, src Usage) Usage {
 	if src.CacheReadInputTokens > 0 {
 		out.CacheReadInputTokens = src.CacheReadInputTokens
 	}
+	if src.CostUSD > 0 {
+		out.CostUSD = src.CostUSD
+	}
 	if src.TotalTokens > 0 {
 		out.TotalTokens = src.TotalTokens
 	} else {

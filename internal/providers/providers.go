@@ -90,6 +90,8 @@ type Usage struct {
 	TotalTokens              int `json:"total_tokens,omitempty"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
 	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
+	// CostUSD is what the provider says it charged. Zero means it did not say.
+	CostUSD float64 `json:"cost_usd,omitempty"`
 }
 
 const maxProviderBody = 16 << 20
@@ -555,6 +557,7 @@ func addUsage(a, b Usage) Usage {
 		TotalTokens:              a.TotalTokens + b.TotalTokens,
 		CacheCreationInputTokens: a.CacheCreationInputTokens + b.CacheCreationInputTokens,
 		CacheReadInputTokens:     a.CacheReadInputTokens + b.CacheReadInputTokens,
+		CostUSD:                  a.CostUSD + b.CostUSD,
 	}
 	if out.TotalTokens == 0 {
 		out.TotalTokens = out.PromptTokens + out.CompletionTokens
@@ -1448,6 +1451,9 @@ func extractUsage(raw []byte) Usage {
 	}
 	out.CacheCreationInputTokens = int(asFloat(usage["cache_creation_input_tokens"]))
 	out.CacheReadInputTokens = int(asFloat(usage["cache_read_input_tokens"]))
+	if cost := asFloat(usage["cost"]); cost > 0 {
+		out.CostUSD = cost
+	}
 	if out.TotalTokens == 0 {
 		out.TotalTokens = out.PromptTokens + out.CompletionTokens
 	}

@@ -358,6 +358,9 @@ func usageCostModel(d model.Domain, usage providers.Usage, fallback float64, mod
 	completionRate := d.UnitCosts["completion_token"]
 	tokenRate := d.UnitCosts["token"]
 	if promptRate == 0 && completionRate == 0 && tokenRate == 0 {
+		if usage.CostUSD > 0 {
+			return usage.CostUSD
+		}
 		if catalogPrompt, catalogCompletion, ok := providers.TokenRatesUSD(modelID); ok {
 			return float64(usage.PromptTokens)*catalogPrompt + float64(usage.CompletionTokens)*catalogCompletion
 		}

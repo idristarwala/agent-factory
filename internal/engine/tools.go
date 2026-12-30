@@ -854,10 +854,7 @@ func (f *Factory) completeTurnCase(caseID string, d model.Domain, req providers.
 }
 
 func (f *Factory) chargeTurnUsage(d model.Domain, usage model.TokenUsage) {
-	_ = f.settleModelCall(d, "worker", "", d.UnitCosts["propose"], providers.Usage{
-		PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens,
-		ReasoningTokens: usage.ReasoningTokens, TotalTokens: usage.TotalTokens,
-	}, false)
+	_ = f.settleModelCall(d, "worker", "", d.UnitCosts["propose"], toProviderUsage(usage), false)
 }
 
 func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Domain, tools []registeredTool, call providers.ToolCall, turn int, lessons []model.Lesson, rt *capabilityRuntime) (trace model.ToolTrace) {
@@ -1410,7 +1407,7 @@ func addUsage(a model.TokenUsage, b model.TokenUsage) model.TokenUsage {
 	return model.TokenUsage{
 		PromptTokens: a.PromptTokens + b.PromptTokens, CompletionTokens: a.CompletionTokens + b.CompletionTokens,
 		ReasoningTokens: a.ReasoningTokens + b.ReasoningTokens, TotalTokens: a.TotalTokens + b.TotalTokens,
-		Calls: a.Calls + b.Calls,
+		Calls: a.Calls + b.Calls, CostUSD: a.CostUSD + b.CostUSD,
 	}
 }
 
@@ -1421,10 +1418,10 @@ func addProviderUsage(a model.TokenUsage, p providers.Usage) model.TokenUsage {
 	}
 	return addUsage(a, model.TokenUsage{
 		PromptTokens: p.PromptTokens, CompletionTokens: p.CompletionTokens, ReasoningTokens: p.ReasoningTokens,
-		TotalTokens: total, Calls: 1,
+		TotalTokens: total, Calls: 1, CostUSD: p.CostUSD,
 	})
 }
 
 func toProviderUsage(u model.TokenUsage) providers.Usage {
-	return providers.Usage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, ReasoningTokens: u.ReasoningTokens, TotalTokens: u.TotalTokens}
+	return providers.Usage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, ReasoningTokens: u.ReasoningTokens, TotalTokens: u.TotalTokens, CostUSD: u.CostUSD}
 }
