@@ -28,6 +28,10 @@ Each JSON or JSONL row names evidence and a known `expected` answer. Multi-field
 
 The completed v0.9.0 12-phase real-world sweep, including the τ-bench Retail multi-turn MCP harness, is documented in [benchmarks/README.md](../benchmarks/README.md). Results are in [benchmarks/V0.9.0_MASTER_SCORECARD.md](../benchmarks/V0.9.0_MASTER_SCORECARD.md). The v1.4.0 sweep of the same 12 domains, on the trimmed 7-cell matrix, is in [benchmarks/V1.4.0_SCORECARD.md](../benchmarks/V1.4.0_SCORECARD.md).
 
+## Pattern-finding analysis tools
+
+Domains that declare `pattern_vocab` receive four deterministic read-only tools: `decompose_series`, `score_anomalies`, `slice_drilldown`, and `correlate_logs_traces`. The same tools are listed on the operator MCP surface. They read agent-visible records only, bound input size, and never return ground-truth labels.
+
 ## Phase 13: pattern finding and root-cause discovery
 
 Phase 13 grades dataset-level discovery. A prediction is fully correct only when both the exact slice (`store_id`, `category`, `supplier_id`, `service_node`, or the dataset's equivalent) and the root-cause mechanism match. A flagged timestamp alone is incorrect.
@@ -36,7 +40,7 @@ Phase 13 grades dataset-level discovery. A prediction is fully correct only when
 python3 benchmarks/phase13/harness/smoke.py
 ```
 
-That offline smoke injects 3–5 planted failure modes from a seed, checks a random-data null control, and scores synthetic fixtures for the ticketing, inventory, and forecasting tracks. It makes no network or LLM calls. Methodology, manifests, and download steps are in [benchmarks/phase13/README.md](../benchmarks/phase13/README.md). The offline gate is in [benchmarks/PHASE13_OFFLINE_SCORECARD.md](../benchmarks/PHASE13_OFFLINE_SCORECARD.md).
+That offline smoke injects 3–5 planted failure modes from a seed, checks a random-data null control, and scores synthetic fixtures for the ticketing, inventory, and forecasting tracks. It makes no network or LLM calls. Methodology, manifests, and download steps are in [benchmarks/phase13/README.md](../benchmarks/phase13/README.md). The offline gate is in [benchmarks/PHASE13_OFFLINE_SCORECARD.md](../benchmarks/PHASE13_OFFLINE_SCORECARD.md). v1.7.0 reuses that harness: `generate_v170_scenario` plants the four required failure modes, the grader is hash-locked, and timestamp-only answers receive no full credit. Domains 13–15 (`incident-rca`, `inventory-anomaly`, `forecast-regime`) run offline on synthetic fixtures. Restricted datasets are skipped with a recorded reason. Domain 15 reports MASE and WRMSSE next to seasonal-naive and Croston baselines.
 
 ## Prove It overview
 

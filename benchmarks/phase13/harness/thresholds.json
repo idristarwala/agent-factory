@@ -1,0 +1,9 @@
+{
+  "joint_match": "exact_slice_and_mechanism",
+  "timestamp_only_full_credit": false,
+  "partial_slice_credit": "diagnostic_only",
+  "null_fdr_max": 0.05,
+  "duplicate_credit": false,
+  "require_slice": true,
+  "require_mechanism": true
+}

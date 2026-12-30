@@ -42,6 +42,10 @@ The in-tree synthetic harness (`./agent-factory evaluate` and [docs/evaluation.m
 
 Per-cell tables, OpenRouter spend, and observed failure modes are in the master scorecard.
 
+## v1.7.0 trimmed matrix
+
+Live domains 13–15 use latest Gemini Flash workers and a frontier steward/judge. The most expensive models stay excluded unless `--include-expensive` is set. Publish the per-domain cost estimate before a live run and stop at `PHASE13_SPEND_CAP_USD`. Unattended suite runs pass `intake: false`. Autonomous runs never wait for intake or approval. Hybrid and human-governed attended jobs still wait for confirmation.
+
 ## Sweep settings
 
 Recorded on 2026-12-28, 05:04–07:11 PT.
@@ -89,7 +93,7 @@ export AGENT_FACTORY_WORKERS=0
 
 Unset roles fall back to the global provider. Per-role routing is documented in [docs/CUSTOMIZING.md](../docs/CUSTOMIZING.md).
 
-## Thirteen-phase suite
+## Fifteen-phase suite
 
 Phases 1–5 and 7–12 are single-shot labeled cases. Each item is admitted with evidence, the worker proposes once, and the proposal is scored against the gold answer. Domain folders stay declarative (`domain.yaml`, `schema.json`, `policies.yaml`, `SKILL.md`).
 
@@ -107,7 +111,9 @@ Phases 1–5 and 7–12 are single-shot labeled cases. Each item is admitted wit
 | 10 | LIA store availability | 28 | Local inventory / availability decisions |
 | 11 | Assortment optimization | 30 | Assortment answers that may call MCP solver tools |
 | 12 | CID dedup, feed repair, taxonomy | 28 × 3 = 84 | Dedup, feed repair, taxonomy assignment |
-| 13 | Planted patterns, incident RCA, inventory anomalies, forecasting regime shifts | seed-generated windows plus dataset fixtures | Exact slice and mechanism; timestamp-only is incorrect |
+| 13 | Incident clustering and root-cause analysis | AnoMod, AIOps, MSDS, ITSM, duplicate fixtures | Exact slice and mechanism; timestamp-only is incorrect |
+| 14 | Inventory anomalies, stockout censoring, shrinkage, PrimaForja EOQ | FreshRetailNet, SAPiBench, DataCo, Online Retail II, synthetic PrimaForja | Mechanism and item/vendor slice; EOQ and reorder point |
+| 15 | Forecasting, regime shifts, and hierarchy patterns | TSB-AD, M5, Monash, GEFCom fixtures | MASE/WRMSSE plus slice and mechanism |
 
 Phases 8 and 11 attach MCP solver tools. The worker may call only tools the operator marked `read_only`. Solver lookups used in this sweep were exposed that way so Propose could run them.
 

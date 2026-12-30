@@ -42,6 +42,8 @@ python3 benchmarks/phase13/scripts/grade.py \
 - promotional spike
 - regime shift
 
+`generate_v170_scenario(seed)` is the shared v1.7.0 injector for domains 13–15. Every positive scenario plants phantom inventory, lead-time creep, a POS-version ticket burst, and a seasonality break, plus an optional fifth mode. Harmless seasonality, holiday, and promotion distractors keep a spike from being enough. Ground-truth manifests live under `labels/manifest.json` with seed, baseline id and checksum, mechanism, slice, window, and effect size. Restricted or uncached baselines are skipped and replaced with the synthetic equivalent; they are never committed.
+
 The same seed, baseline, and configuration reproduce identical tables and labels. Ground truth is written only under `labels/`. Agent-visible CSVs live under `agent/`. Later hours are reserved under `heldout/` for replay.
 
 The random-data null control keeps the same schema and size, draws dimensions and outcomes independently, and labels the scenario with zero patterns. `generate_scenario(..., structured_null=True)` adds shared seasonality and autocorrelated noise without a planted mechanism. `variety=True` shuffles planted mechanisms so release seeds are not copies of development seeds.
@@ -50,9 +52,11 @@ The random-data null control keeps the same schema and size, draws dimensions an
 
 | Track | Datasets | Domain pack |
 | --- | --- | --- |
-| Ticketing and incident RCA | AnoMod, AIOps 2019/2020, MSDS, UCI/Kaggle ITSM, Ubuntu/GitHub duplicates | `domains/incident-rca` |
-| Inventory anomalies | FreshRetailNet-50K, SAPiBench, DataCo, UCI Online Retail II | `domains/inventory-anomaly` |
-| Forecasting and regime shifts | TSB-AD/TimeEval, M5, Monash/GluonTS, GEFCom | `domains/forecast-regime` |
+| Domain 13 ticketing and incident RCA | AnoMod, AIOps 2019/2020, MSDS, UCI/Kaggle ITSM, Ubuntu/GitHub duplicates | `domains/incident-rca` |
+| Domain 14 inventory anomalies | FreshRetailNet-50K, SAPiBench, DataCo, UCI Online Retail II, PrimaForja EOQ | `domains/inventory-anomaly` |
+| Domain 15 forecasting and regime shifts | TSB-AD/TimeEval, M5, Monash/GluonTS, GEFCom | `domains/forecast-regime` |
+
+PrimaForja is CC-BY-NC-4.0 and gated. CI uses `fixtures/inventory/primaforja`. MSDS is CC-BY-4.0 and downloaded at run time. Restricted, login-only, and unverified datasets are skipped with a recorded reason.
 
 Manifests with source URL, version, license, checksum, and access notes are in [manifests/datasets.json](manifests/datasets.json). Datasets that need a login, request form, or organizer terms are marked `manual_download`.
 

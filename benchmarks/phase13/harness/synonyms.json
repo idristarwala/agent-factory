@@ -1,0 +1,25 @@
+{
+  "mechanisms": {
+    "phantom_inventory": ["phantom_inventory", "phantom inventory", "ghost inventory", "on_hand without sales"],
+    "supplier_lead_time_creep": ["supplier_lead_time_creep", "lead-time creep", "lead time creep", "lead_time_drift", "lead time drift"],
+    "ticket_burst_pos_version": ["ticket_burst_pos_version", "ticket burst", "pos version burst", "pos-version ticket burst"],
+    "seasonality_break": ["seasonality_break", "seasonality break", "seasonal break", "phase shift"],
+    "promo_spike": ["promo_spike", "promotional spike", "promo spike"],
+    "regime_shift": ["regime_shift", "regime shift", "level shift"],
+    "root_cause_service": ["root_cause_service", "root cause service", "upstream failure"],
+    "stockout_censoring": ["stockout_censoring", "stockout censoring", "censored demand"],
+    "no_pattern": ["no_pattern", "no pattern", "none"]
+  },
+  "slice_keys": {
+    "store_id": ["store_id", "store", "store id"],
+    "category": ["category", "cat_id"],
+    "supplier_id": ["supplier_id", "supplier"],
+    "vendor_id": ["vendor_id", "vendor"],
+    "service_node": ["service_node", "service", "node"],
+    "pos_version": ["pos_version", "pos version"],
+    "sku": ["sku", "item"],
+    "item_id": ["item_id"],
+    "series_id": ["series_id", "series"],
+    "assignment_group": ["assignment_group", "assignment group"]
+  }
+}

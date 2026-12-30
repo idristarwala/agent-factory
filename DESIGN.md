@@ -11,6 +11,14 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 - Lesson, action, case, and work-queue state machines: Diagram 5
 - Per-role routing and domain loading: Diagram 6
 
+## Pattern-finding domains 13–15
+
+**Chosen:** reuse the Phase 13 planted-pattern harness, hash-lock the slice/mechanism grader, and score domains 13–15 in the standing suite. Restricted datasets download at run time and never enter git.
+
+**Rejected:** grading timestamp-only flags, committing non-commercial or login-only corpora, or using an LLM judge as the primary grader.
+
+**Why:** a pattern is useful only when the agent names the affected slice and the mechanism, and a leaked label or vendored restricted file would invalidate the measurement.
+
 ## Replication and evaluator lock
 
 **Chosen:** promote a pattern, lesson, or finding only when N fresh runs reproduce and the worst run meets the threshold. Hash-lock scoring rules and check files at run start and fail closed on tamper.
@@ -210,7 +218,7 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 
 ## 24. Triage cascade and clarify-first intake
 
-**Chosen:** packs may declare `triage_cascade` so code filters items before any model call, a cheap model labels the rest, and only unsettled items reach the strong model. Discarded items are sampled with a configurable rate and seed for audit. Per-stage counts and cost feed `BudgetGuard`. Attended hybrid and human-governed jobs restate the goal and ask up to five questions before planning unless intake is disabled. Autonomous jobs and unattended runs skip intake or use a Steward stand-in and never wait for a human. Unattended runs include benchmarks, learning-curve replay, backtests, CLI batch commands, automated API runs, schedules, pipeline hops, and quickstart.
+**Chosen:** packs may declare `triage_cascade` so code filters items before any model call, a cheap model labels the rest, and only unsettled items reach the strong model. Discarded items are sampled with a configurable rate and seed for audit. Per-stage counts and cost feed `BudgetGuard`. Attended hybrid and human-governed jobs restate the goal and ask up to five questions before planning unless intake is disabled. Autonomous jobs skip intake or use a Steward stand-in and never wait for a human. `POST /api/admit` and `POST /api/cases` stay attended; automated or unattended API clients that must not pause pass `intake: false`. Engine unattended paths include benchmarks, labeled eval, learning-curve replay, CLI batch commands, schedules, pipeline hops, proposal sets, and quickstart.
 
 **Why:** sending every item to the frontier model wastes budget, and starting work before the goal is confirmed produces avoidable rework.
 ## 24. HTML report templates

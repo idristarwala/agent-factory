@@ -6,6 +6,18 @@
 
 - Published the v1.4.0 12-domain real-world benchmark scorecard: 4271/4690 = 91.07% on single-turn phases and 65/70 = 92.86% on τ-bench Retail, on the trimmed 7-cell matrix, with the methodology, infrastructure reruns, spend, and the v1.3.0 comparison. See [benchmarks/V1.4.0_SCORECARD.md](benchmarks/V1.4.0_SCORECARD.md).
 
+### Evaluation
+
+- Extended the Phase 13 planted-pattern harness for v1.7.0 domains 13–15. Positive scenarios inject phantom inventory, lead-time creep, POS-version ticket bursts, and seasonality breaks, write ground-truth manifests under `labels/`, and keep those labels out of agent-visible files. Restricted baselines stay in the local cache and are never committed. See #596.
+- Hash-locked the pattern-finding grader, synonym table, and thresholds. The grader scores slice, mechanism, and joint precision/recall/F1 without an LLM, denies full credit to timestamp-only answers, and feeds null-control false discoveries into the FDR gate. See #597.
+- Extended domain packs `incident-rca`, `inventory-anomaly`, and `forecast-regime` as standing domains 13–15, with synthetic fixtures, skipped restricted datasets, PrimaForja EOQ scoring, and deterministic MASE/WRMSSE plus seasonal-naive and Croston baselines. See #598, #599, and #600.
+- Added domains 13–15 to the standing per-version suite, documented the trimmed OpenRouter matrix and per-domain cost estimates, and required unattended runs to pass `intake: false`. Scorecards record the evaluator hash. See #602 and #603.
+- Documented that `POST /api/admit` and `POST /api/cases` stay attended. Hybrid and human-governed jobs wait for intake confirmation unless the job passes `intake: false`. Engine unattended paths never wait.
+
+### Engine
+
+- Added deterministic read-only MCP tools `decompose_series`, `score_anomalies`, `slice_drilldown`, and `correlate_logs_traces`. Identical inputs return identical outputs, slice drill-down reports effect sizes with Benjamini-Hochberg correction, log/trace correlation applies explicit time-zone offsets, and tool responses never include ground-truth labels. See #601.
+
 ## 1.4.0 - 2026-12-29
 
 ### Evaluation
@@ -16,7 +28,7 @@
 ### Engine
 
 - Added a domain-declared triage cascade that filters items with deterministic rules, SQL, or Starlark, then a cheap model, then a strong model. Each run stores a seeded audit sample of discarded items, per-stage counts and cost, and a comparison with sending every item to the strong model. Stage costs go through `BudgetGuard`, and a budget cap stops the run cleanly. See #519.
-- Added clarify-first intake. Attended hybrid and human-governed jobs restate the goal, ask up to five questions, and wait for confirmation before work starts. Autonomous jobs and unattended runs skip intake or use a Steward stand-in and never pause for a human. Unattended runs include benchmarks, learning curves, backtests, CLI batch commands, automated API runs, schedules, and quickstart. Disable with `intake.enabled: false` or job `intake: false`. See #520.
+- Added clarify-first intake. Attended hybrid and human-governed jobs restate the goal, ask up to five questions, and wait for confirmation before work starts. Autonomous jobs skip intake or use a Steward stand-in and never pause for a human. `POST /api/admit` and `POST /api/cases` stay attended; automated or unattended API clients that must not pause pass `intake: false`. Engine unattended paths (benchmarks, labeled eval, learning-curve replay, CLI batch commands, schedules, pipeline hops, proposal sets, and quickstart) never wait. Disable with `intake.enabled: false` or job `intake: false`. See #520.
 - Schema v20 stores tenant-scoped `triage_runs` and `intake_records`.
 
 ### Engine

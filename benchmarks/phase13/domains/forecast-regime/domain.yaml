@@ -1,6 +1,9 @@
 id: forecast-regime
 version: "1"
 goal: Discover regime shifts, hierarchy slices, intermittent demand, and covariate thresholds
+governance_mode: autonomous
+intake:
+  enabled: false
 case_definition: forecast_origin
 answer_fields:
   - name: pattern_found

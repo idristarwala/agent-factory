@@ -440,6 +440,9 @@ func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registered
 	if len(tools) > 0 || d.CodeMode.Enabled || d.CodeMode.Analytics {
 		tools = append(tools, f.compareRecordsTool())
 	}
+	if len(d.PatternVocab.SliceKeys) > 0 || len(d.PatternVocab.Mechanisms) > 0 {
+		tools = append(tools, f.patternBuiltinTools()...)
+	}
 	return tools, nil
 }
 
@@ -903,6 +906,16 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 		}
 		trace.DurationMS = time.Since(started).Milliseconds()
 		trace.Result = map[string]any{"deferred": true, "kind": kind, "reason": args["reason"], "prompt": args["prompt"]}
+		return trace
+	}
+	if result, handled, err := f.handlePatternTool(call.Function.Name, args); handled {
+		trace.DurationMS = time.Since(started).Milliseconds()
+		if err != nil {
+			trace.IsError = true
+			trace.Result = err.Error()
+			return trace
+		}
+		trace.Result = result
 		return trace
 	}
 	if result, handled, err := f.handleCompareRecordsTool(call.Function.Name, args); handled {

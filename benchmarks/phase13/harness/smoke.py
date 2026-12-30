@@ -23,10 +23,12 @@ from harness.adapters import (  # noqa: E402
     leakage_guard,
     read_csv,
 )
-from harness.generate import generate_scenario, write_scenario  # noqa: E402
-from harness.grade import grade_predictions, load_labels  # noqa: E402
+from harness.generate import generate_scenario, generate_v170_scenario, write_scenario  # noqa: E402
+from harness.grade import grade_predictions, load_labels, null_control_fdr  # noqa: E402
 from harness.leakcheck import scan_agent_tree  # noqa: E402
-from harness.oracle import detect_patterns, write_predictions  # noqa: E402
+from harness.lock import build_lock  # noqa: E402
+from harness.oracle import detect_patterns, detect_v170_patterns, write_predictions  # noqa: E402
+from harness.suite_v170 import run_suite  # noqa: E402
 from harness.bizvalue import RETAIL_IDS, fixture_payload, load_assumptions, score_report, to_csv, validate_manifest  # noqa: E402
 from harness.public import local_status_record, run_tau_mock, vus_roc  # noqa: E402
 
@@ -188,6 +190,43 @@ def main() -> int:
         if vus <= 0:
             _fail("VUS-ROC fixture failed")
         public_status = [local_status_record(name, True) for name in ("tsb-ad", "m5-style", "tau-bench")]
+        v170 = generate_v170_scenario(13, n_patterns=5)
+        write_scenario(v170, tmp_path / "v170")
+        leaks = scan_agent_tree(tmp_path / "v170" / "agent")
+        if leaks:
+            _fail("v1.7.0 ground-truth leak: " + "; ".join(leaks))
+        if (tmp_path / "v170" / "agent" / "manifest.json").exists():
+            _fail("ground-truth manifest leaked into agent tree")
+        required = {"phantom_inventory", "supplier_lead_time_creep", "ticket_burst_pos_version", "seasonality_break"}
+        got = {p["mechanism"] for p in v170["labels"]["patterns"]}
+        if not required <= got:
+            _fail(f"v1.7.0 scenario missing required modes: {got}")
+        v170_preds = detect_v170_patterns(tmp_path / "v170" / "agent")
+        v170_report = grade_predictions(v170["labels"], v170_preds)
+        if v170_report["joint_hits"] < 4:
+            _fail(f"v1.7.0 oracle missed required patterns: {v170_report}")
+        v170_null = generate_v170_scenario(21, null_control=True)
+        write_scenario(v170_null, tmp_path / "v170-null")
+        null_preds = detect_v170_patterns(tmp_path / "v170-null" / "agent")
+        structured = generate_v170_scenario(8, null_control=True, structured_null=True)
+        write_scenario(structured, tmp_path / "v170-structured")
+        structured_preds = detect_v170_patterns(tmp_path / "v170-structured" / "agent")
+        fdr = null_control_fdr(
+            [
+                grade_predictions(v170_null["labels"], null_preds),
+                grade_predictions(structured["labels"], structured_preds),
+            ]
+        )
+        if not fdr["passed"] or null_preds or structured_preds:
+            _fail(f"v1.7.0 null FDR gate failed: {fdr} {null_preds} {structured_preds}")
+        again = generate_v170_scenario(13, n_patterns=5)
+        if again["baseline_checksum"] != v170["baseline_checksum"] or again["labels"] != v170["labels"]:
+            _fail("v1.7.0 generator is not deterministic")
+        restricted = generate_v170_scenario(13, baseline_id="primaforja")
+        if not restricted["labels"].get("skipped"):
+            _fail("restricted baseline must skip cache miss and stay uncommitted")
+        evaluator_hash = build_lock()["hash"]
+        domain_suite = run_suite(tmp_path / "domains")
     summary = {
         "phase": 13,
         "offline": True,
@@ -204,6 +243,14 @@ def main() -> int:
         "tau_mock": tau,
         "public_status": public_status,
         "passed": True,
+        "v170_joint_hits": v170_report["joint_hits"],
+        "v170_fdr": fdr,
+        "evaluator_hash": evaluator_hash,
+        "domain_suite": {
+            "domain13_joint_hits": domain_suite["domain13"]["planted"]["joint_hits"],
+            "domain14_eoq": domain_suite["domain14"]["eoq"]["passed"],
+            "domain15_mase": domain_suite["domain15"]["mase_seasonal_naive"],
+        },
     }
     out = REPO / "eval-results"
     out.mkdir(exist_ok=True)

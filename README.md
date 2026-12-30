@@ -45,7 +45,7 @@ CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 ./agent-factory quickstart
 ```
 
-The demo loads `examples/product-grouping`, proposes a grouping, records a correction, replays held-out cases to assess the lesson, activates it, and shows a later case answered as `split`. Confirm `later_answer` is `split` and `within_fifteen_minutes` is true. Offline quickstart JSON sets `mode` to `scripted_demo`. A configured live provider sets `mode` to `live`. Unattended runs, including the keyless demo, skip clarify-first intake so they finish without a person. Attended hybrid and human-governed jobs still restate the goal, ask up to five questions, and wait for confirmation.
+The demo loads `examples/product-grouping`, proposes a grouping, records a correction, replays held-out cases to assess the lesson, activates it, and shows a later case answered as `split`. Confirm `later_answer` is `split` and `within_fifteen_minutes` is true. Offline quickstart JSON sets `mode` to `scripted_demo`. A configured live provider sets `mode` to `live`. Unattended runs, including the keyless demo, skip clarify-first intake so they finish without a person. Attended hybrid and human-governed jobs, including `POST /api/admit` and `POST /api/cases`, still restate the goal, ask up to five questions, and wait for confirmation unless the job passes `intake: false`.
 
 Load a domain and open the UI:
 
@@ -441,7 +441,7 @@ The v1.4.0 sweep reran the same 12 domains on the trimmed 7-cell matrix (cells 1
 
 The v0.9.0 table further down, after the Phase 13 paragraph, is the historical 8-cell baseline.
 
-Phase 13 adds pattern finding and root-cause discovery. The planted-pattern harness injects known failure modes from a seed and grades the exact slice and mechanism. A random-data null control expects no confirmed pattern. Ticketing, inventory, and forecasting dataset manifests live under [benchmarks/phase13](benchmarks/phase13/README.md). The offline oracle gate is in [benchmarks/PHASE13_OFFLINE_SCORECARD.md](benchmarks/PHASE13_OFFLINE_SCORECARD.md). CI runs `python3 benchmarks/phase13/harness/smoke.py` with no network or LLM calls. Phase 13 unit tests parse inline YAML flow lists without PyYAML. Prove It verification accepts CRLF checkouts by hashing LF-normalized text.
+v1.7.0 adds standing domains 13–15 for incident clustering, inventory censoring, and forecast regime shifts. The shared harness plants known slices and mechanisms, grades them without an LLM, and keeps restricted datasets out of git. Phase 13 adds pattern finding and root-cause discovery. The planted-pattern harness injects known failure modes from a seed and grades the exact slice and mechanism. A random-data null control expects no confirmed pattern. Ticketing, inventory, and forecasting dataset manifests live under [benchmarks/phase13](benchmarks/phase13/README.md). The offline oracle gate is in [benchmarks/PHASE13_OFFLINE_SCORECARD.md](benchmarks/PHASE13_OFFLINE_SCORECARD.md). CI runs `python3 benchmarks/phase13/harness/smoke.py` with no network or LLM calls. Phase 13 unit tests parse inline YAML flow lists without PyYAML. Prove It verification accepts CRLF checkouts by hashing LF-normalized text.
 
 | Phase | Domain | v0.9.0 | Accuracy |
 | --- | --- | --- | --- |

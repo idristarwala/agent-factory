@@ -1,0 +1,40 @@
+{
+  "dataset": "primaforja-synthetic-fixture",
+  "license": "synthetic stand-in; PrimaForja Supply is CC-BY-NC-4.0 gated and never committed",
+  "patterns": [
+    {
+      "id": "PF1",
+      "mechanism": "supplier_lead_time_creep",
+      "slice": {"item_id": "I1", "vendor_id": "V1"}
+    },
+    {
+      "id": "PF2",
+      "mechanism": "phantom_inventory",
+      "slice": {"item_id": "I1", "vendor_id": "V1"}
+    }
+  ],
+  "oracle_predictions": [
+    {
+      "confirmed": true,
+      "id": "PF1",
+      "mechanism": "supplier_lead_time_creep",
+      "slice": {"item_id": "I1", "vendor_id": "V1"}
+    },
+    {
+      "confirmed": true,
+      "id": "PF2",
+      "mechanism": "phantom_inventory",
+      "slice": {"item_id": "I1", "vendor_id": "V1"}
+    }
+  ],
+  "eoq": {
+    "demand": 800,
+    "order_cost": 50,
+    "holding_cost": 2,
+    "order_qty": 200.0,
+    "reorder_point": 46.0,
+    "qty_tol": 1.0,
+    "mechanism": "supplier_lead_time_creep",
+    "slice": {"item_id": "I1", "vendor_id": "V1"}
+  }
+}
