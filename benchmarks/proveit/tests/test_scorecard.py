@@ -241,6 +241,59 @@ class SquashMergeScorecardTests(unittest.TestCase):
             changed_errors = verify_publication(published, expected_commit=changed, repo=repo)
             self.assertTrue(any("inputs changed" in err for err in changed_errors))
 
+    def _released_repo(self, root: Path) -> tuple[Path, Path, str]:
+        repo = root / "repo"
+        published = root / "published"
+        repo.mkdir()
+        _git(repo, "init")
+        _git(repo, "config", "user.name", "proveit")
+        _git(repo, "config", "user.email", "proveit@example.invalid")
+        (repo / "engine.go").write_text("package engine\n", encoding="utf-8")
+        (repo / ".github" / "workflows").mkdir(parents=True)
+        (repo / ".github" / "workflows" / "ci.yml").write_text("name: ci\n", encoding="utf-8")
+        (repo / "README.md").write_text("docs\n", encoding="utf-8")
+        (repo / "benchmarks").mkdir()
+        (repo / "benchmarks" / "RESULTS.md").write_text("baseline\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "release candidate")
+        evaluated = _git(repo, "rev-parse", "HEAD")
+        recorded = _recorded()
+        manifest = default_manifest("1.7.1", evaluated, recorded, repo=repo)
+        write_artifacts(published, recorded, manifest)
+        return repo, published, evaluated
+
+    def test_post_release_changes_keep_integrity_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, published, _evaluated = self._released_repo(Path(tmp))
+            changes = {
+                ".github/workflows/ci.yml": "name: ci\n# dependency bump\n",
+                "README.md": "docs updated after release\n",
+                "benchmarks/RESULTS.md": "published benchmark results\n",
+            }
+            for path, text in changes.items():
+                (repo / path).write_text(text, encoding="utf-8")
+                _git(repo, "add", path)
+                _git(repo, "commit", "-m", f"post-release {path}")
+                head = _git(repo, "rev-parse", "HEAD")
+                strict = verify_publication(published, expected_commit=head, repo=repo)
+                self.assertTrue(any("inputs changed" in err for err in strict), path)
+                relaxed = verify_publication(
+                    published,
+                    expected_commit=head,
+                    repo=repo,
+                    require_matching_inputs=False,
+                )
+                self.assertEqual(relaxed, [], path)
+
+            (published / "SCORECARD.md").write_text("tampered\n", encoding="utf-8")
+            tampered = verify_publication(
+                published,
+                expected_commit=_git(repo, "rev-parse", "HEAD"),
+                repo=repo,
+                require_matching_inputs=False,
+            )
+            self.assertTrue(any("SCORECARD.md" in err for err in tampered))
+
     def test_missing_digest_still_rejects_non_ancestor_commit(self) -> None:
         recorded = _recorded()
         manifest = default_manifest("1.3.0", "aaa1111", recorded)

@@ -320,10 +320,20 @@ def main() -> int:
     parser.add_argument("--commit", default="")
     parser.add_argument("--spend-cap-usd", type=float, default=None)
     parser.add_argument("--publish-latest", action="store_true")
+    parser.add_argument(
+        "--released",
+        action="store_true",
+        help="Verify a published scorecard's integrity without requiring the current tree to match the release inputs.",
+    )
     args = parser.parse_args()
 
     if args.verify:
-        errors = verify_publication(Path(args.verify), expected_commit=args.commit or None, require_gates=True)
+        errors = verify_publication(
+            Path(args.verify),
+            expected_commit=args.commit or None,
+            require_gates=True,
+            require_matching_inputs=not args.released,
+        )
         if errors:
             print("scorecard verification failed:", file=sys.stderr)
             for err in errors:

@@ -146,13 +146,18 @@ func TestPostgresListenNotifyWakesPeer(t *testing.T) {
 	defer cancel()
 	time.Sleep(200 * time.Millisecond)
 	a.Notify("stream", "cases/peer")
-	select {
-	case got := <-ch:
-		if got.Kind != "stream" || got.ID != "cases/peer" {
-			t.Fatalf("payload %#v", got)
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case got := <-ch:
+			// The postgres CI job runs store and engine tests against one
+			// database, so another package may wake the shared stream channel.
+			if got.Kind == "stream" && got.ID == "cases/peer" {
+				return
+			}
+		case <-deadline:
+			t.Fatal("peer LISTEN/NOTIFY wakeup timed out")
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("peer LISTEN/NOTIFY wakeup timed out")
 	}
 }
 
