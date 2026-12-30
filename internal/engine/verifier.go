@@ -361,6 +361,45 @@ func authorRoleName(c model.Case) string {
 	return "worker"
 }
 
+// ReviewProposal asks the configured proposal reviewer to approve or reject one
+// stored proposal. It does not revise the answer. Used by the planted-error
+// reviewer benchmark.
+func (f *Factory) ReviewProposal(caseID string) (map[string]any, error) {
+	c, err := f.getCase(caseID)
+	if err != nil {
+		return nil, err
+	}
+	if c.ProposalID == "" {
+		return nil, f.refuse("review", "case has no proposal to review")
+	}
+	d, err := f.getDomain(c.DomainID)
+	if err != nil {
+		return nil, err
+	}
+	prop, err := f.getProposal(c.ProposalID)
+	if err != nil {
+		return nil, err
+	}
+	facts, err := f.snapshotFacts(context.Background(), c.SnapshotID)
+	if err != nil {
+		return nil, err
+	}
+	cfg, _ := f.getConfig(c.ConfigurationID)
+	req := providers.Request{
+		Instructions:   cfg.Instructions,
+		AllowedAnswers: append([]string{}, d.AllowedAnswers...),
+		AnswerFields:   answerFieldDocs(d),
+	}
+	result, err := f.inspectProposal(c, d, prop, facts, req, 1)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"verdict": result.Verdict, "defects": result.Defects, "notes": result.Notes,
+		"provider": f.verifierProvider(d).Name(),
+	}, nil
+}
+
 func (f *Factory) inspectProposal(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int) (verifierResult, error) {
 	cfg := d.AdversarialVerifier
 	provider := f.verifierProvider(d)

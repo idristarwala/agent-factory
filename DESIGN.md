@@ -1,5 +1,14 @@
 # Decision record
 
+## Domain-agnostic lesson conflicts, field-aware replay, and reviewer measurement
+
+**Chosen:** detect lesson conflicts from numeric bounds, exact lengths, and always/never polarity; notify both speakers before either lesson is live; let domains mark unordered lists and report replay harm per field; give the lesson writer the domain field names and ask when a field is unknown; measure reviewer catch rate with planted wrong answers before changing reviewer design.
+
+**Rejected:** hard-coding one example domain's group/split vocabulary, treating list order as harm, inventing lesson fields the domain does not declare, and redesigning the reviewer from one domain's live run.
+
+**Why:** several people can give feedback in any field of work, harmless order differences should not block a useful lesson, and a reviewer change needs a measured catch rate first.
+
+
 This record answers the 16 decisions every builder has to make for the Go + TypeScript + declarative/MCP architecture.
 
 Diagrams that show how these choices run in the binary live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md):
