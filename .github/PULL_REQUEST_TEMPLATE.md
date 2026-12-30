@@ -28,4 +28,5 @@ Tick only what you ran on the latest commit. Next to anything unticked, say why.
 
 - [ ] No other open pull request changes the same files, or the overlap is explained above
 - [ ] Up to date with `main`, and CI is green
+- [ ] `gemini-review` label added, unless Antigravity built this
 - [ ] No release notes or status text added to `CLAUDE.md`, `GEMINI.md`, or other pointer files

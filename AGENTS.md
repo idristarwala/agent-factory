@@ -22,7 +22,7 @@ Claude, Grok, Codex, and Antigravity share this repository. Antigravity reviews.
 
 **Handing over**
 
-- To ask for review, get CI green, mark the pull request ready, and comment `Ready for review: <commit>`.
+- To ask for review, get CI green, mark the pull request ready, comment `Ready for review: <commit>`, and add the `gemini-review` label. Add the label again after you fix review comments. If Antigravity built the change, leave the label off and name another reviewer in the pull request.
 - If you stop early, push your work, leave the pull request in draft, and update its Handoff section with what is done, what is left, and what failed. Then comment `Released by <agent>` on the issue.
 - Take over another agent's branch only after that release comment or when Idris says so. Read the Handoff section first.
 
@@ -30,11 +30,12 @@ Claude, Grok, Codex, and Antigravity share this repository. Antigravity reviews.
 
 The reviewer is Antigravity. If Antigravity wrote the change, a different agent reviews it. Nobody reviews their own work.
 
+- Antigravity's queue is the open pull requests labeled `gemini-review`. The label marks a pull request as waiting. It does not start a review by itself.
 - Read the linked issue, the full diff, and the CI results. Run the tests for the changed packages yourself; do not rely on the author's checklist.
 - Look for, in order: broken invariants (below), wrong behavior, missing tests for refusal rules or for either storage backend, security problems, then unneeded complexity. Leave formatting to CI.
 - Put each problem in an inline comment with the file, what goes wrong, and how to trigger it. Start it with `Blocking:` or `Optional:`. Unresolved comments stop the merge.
 - Do not push fixes to the author's branch. The author replies with the fixing commit, and the reviewer resolves the comment after checking it.
-- Finish with one comment: `Review by <agent> at <commit>: ready to merge` or `Review by <agent> at <commit>: changes needed`. GitHub does not let the shared account approve its own pull requests, so this comment is the approval. New commits after it need another look.
+- Finish with one comment: `Review by <agent> at <commit>: ready to merge` or `Review by <agent> at <commit>: changes needed`. GitHub does not let the shared account approve its own pull requests, so this comment is the approval. Then remove the `gemini-review` label. New commits after it need another look.
 - Only Idris merges, once CI is green and that comment names the latest commit.
 
 ## Invariants
