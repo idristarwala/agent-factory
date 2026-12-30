@@ -123,6 +123,7 @@ func generatedRouteDescriptors() []RouteDescriptor {
 		{Method: "POST", Path: "/api/lessons/classify", ReadScope: "", WriteScope: "policy", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "POST", Path: "/api/lessons/prepare-activation", ReadScope: "", WriteScope: "policy", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "POST", Path: "/api/lessons/assess", ReadScope: "", WriteScope: "policy", MinAuthority: "", RateLimitBucket: "llm", ConfinedPathFields: nil, Public: false, Webhook: false},
+		{Method: "POST", Path: "/api/lessons/assess-estimate", ReadScope: "", WriteScope: "policy", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "POST", Path: "/api/lessons/reassess", ReadScope: "", WriteScope: "policy", MinAuthority: "owner_or_policy", RateLimitBucket: "llm", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "POST", Path: "/api/lessons/preview-activation", ReadScope: "", WriteScope: "policy", MinAuthority: "", RateLimitBucket: "llm", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/domains/{id}/holdout-split", ReadScope: "policy", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},

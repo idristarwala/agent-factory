@@ -129,6 +129,7 @@ func HTTPRoutes() []HTTPRoute {
 		{"POST", "/api/lessons/classify"},
 		{"POST", "/api/lessons/prepare-activation"},
 		{"POST", "/api/lessons/assess"},
+		{"POST", "/api/lessons/assess-estimate"},
 		{"POST", "/api/lessons/reassess"},
 		{"POST", "/api/lessons/preview-activation"},
 		{"GET", "/api/domains/{id}/holdout-split"},
