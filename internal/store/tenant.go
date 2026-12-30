@@ -118,6 +118,6 @@ func tenantTables() []string {
 		"triage_runs", "intake_records",
 		"tool_trust_records", "tool_tier_changes", "critic_reviews",
 		"wiki_sources", "wiki_pages", "wiki_lint_results",
-		"connector_secrets",
+		"connector_secrets", "observation_archive", "model_facts",
 	}
 }

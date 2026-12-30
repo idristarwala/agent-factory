@@ -11,6 +11,30 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 - Lesson, action, case, and work-queue state machines: Diagram 5
 - Per-role routing and domain loading: Diagram 6
 
+## Streaming redaction, injection guardrails, and credential leases
+
+**Chosen:** hold back a trailing window of streamed model tokens, including incomplete PEM blocks; scan tool results with a deterministic injection filter and an optional fail-closed judge; mint short-lived loopback bearer leases instead of handing MCP subprocesses refresh tokens.
+
+**Rejected:** chunk-local redaction, trusting tool output as inert data, or copying long-lived connector secrets into child environments.
+
+**Why:** secrets and injections often straddle SSE or tool-result boundaries, and a compromised subprocess should not inherit vault material.
+
+## Circuit breakers, AST command policy, and pre-install secret scanning
+
+**Chosen:** open a 3-state breaker after consecutive upstream failures, unpack shell command lines with a real AST before applying deny/ask/allow rules, and refuse domain-pack or add-on installs that contain live secrets.
+
+**Rejected:** regex-only command allowlists, and installing packs before scanning config files.
+
+**Why:** pipes, `bash -c`, and wrappers bypass naive allowlists, and flaky MCP or model endpoints otherwise cascade timeouts.
+
+## Failure dossiers, hermetic harnesses, and SIFT ranking
+
+**Chosen:** escalate lower-tier workers through a bounded Failure Dossier, then hot-promote the live model if failure recurs; run hermetic scripted-provider trees in CI; rank prompt/skill candidates with regularized Bradley-Terry scores behind path allowlists.
+
+**Rejected:** static model assignment, coverage that can silently fall, and optimizers that can edit their own eval suites.
+
+**Why:** cheap models otherwise loop, CI otherwise misses orchestration regressions, and self-editing graders manufacture false gains.
+
 ## Declarative route security
 
 **Chosen:** keep method, path, scopes, authority, rate-limit bucket, and confined path fields in one generated table, enforce it in middleware, and fail CI when a registered route is missing.

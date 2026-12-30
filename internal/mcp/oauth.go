@@ -89,6 +89,14 @@ func (c *OAuthConfig) resolvedFor(client *Client) (OAuthConfig, error) {
 	return out, nil
 }
 
+// AccessToken returns the current HTTP bearer token without exposing refresh material.
+func (c *Client) AccessToken() (string, error) {
+	if c == nil {
+		return "", fmt.Errorf("mcp client is missing")
+	}
+	return c.bearerToken(context.Background())
+}
+
 func (c *Client) bearerToken(ctx context.Context) (string, error) {
 	if c.Token != "" {
 		return c.Token, nil

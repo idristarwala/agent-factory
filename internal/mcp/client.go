@@ -14,8 +14,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/obs"
+	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/secrets"
 )
 
 const DefaultCallTimeout = 15 * time.Second
@@ -48,6 +51,10 @@ type Client struct {
 	OnOAuthToken       func(access, refresh string, expiry time.Time)
 	OnToolsChanged     func()
 	OnResourcesChanged func()
+	Env                []string
+	CommandPolicy      confine.CommandPolicy
+	LeaseID            string
+	Broker             *secrets.TokenBroker
 	cmd                *exec.Cmd
 	stdin              io.WriteCloser
 	stdout             *bufio.Reader
@@ -147,9 +154,15 @@ func (c *Client) startStdio() error {
 	if len(c.Command) == 0 {
 		return fmt.Errorf("stdio MCP server needs a command")
 	}
+	if err := c.enforceCommandPolicy(); err != nil {
+		return err
+	}
 	cmd := exec.Command(c.Command[0], c.Command[1:]...)
 	if c.Dir != "" {
 		cmd.Dir = c.Dir
+	}
+	if len(c.Env) > 0 {
+		cmd.Env = append([]string{}, c.Env...)
 	}
 	c.mu.Lock()
 	c.cmd = cmd
@@ -189,6 +202,10 @@ func (c *Client) startStdio() error {
 }
 
 func (c *Client) Close() error {
+	if c != nil && c.Broker != nil && c.LeaseID != "" {
+		c.Broker.Revoke(c.LeaseID)
+		c.LeaseID = ""
+	}
 	c.deleteHTTPSession()
 	c.mu.Lock()
 	cancel := c.listenCancel
@@ -406,6 +423,45 @@ func (c *Client) Notify(ctx context.Context, method string, params map[string]an
 }
 
 func (c *Client) Call(ctx context.Context, method string, params map[string]any) (any, error) {
+	breaker := providers.DefaultBreaker(c.breakerName())
+	if err := breaker.Allow(); err != nil {
+		return nil, err
+	}
+	value, err := c.callOnce(ctx, method, params)
+	if err != nil {
+		breaker.Failure()
+		return nil, err
+	}
+	breaker.Success()
+	return value, nil
+}
+
+func (c *Client) breakerName() string {
+	if c == nil {
+		return "mcp"
+	}
+	if c.URL != "" {
+		return "mcp:" + c.URL
+	}
+	if len(c.Command) > 0 {
+		return "mcp:" + c.Command[0]
+	}
+	return "mcp"
+}
+
+func (c *Client) enforceCommandPolicy() error {
+	if c == nil || len(c.Command) == 0 {
+		return nil
+	}
+	policy := c.CommandPolicy
+	if policy.Default == "" && len(policy.Rules) == 0 {
+		policy.Default = confine.CmdAllow
+	}
+	_, err := policy.Evaluate(strings.Join(c.Command, " "))
+	return err
+}
+
+func (c *Client) callOnce(ctx context.Context, method string, params map[string]any) (any, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
