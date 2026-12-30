@@ -470,7 +470,7 @@ func (f *Factory) ClassifyLesson(lessonID, actorID string, kind model.LessonKind
 }
 
 func (f *Factory) activeLessons() []model.Lesson {
-	all, _ := f.Store.All("lesson")
+	all, _ := f.findField("lesson", "state", string(model.LessonActive))
 	var out []model.Lesson
 	for _, raw := range all {
 		lesson, err := decode[model.Lesson](raw)
@@ -482,11 +482,11 @@ func (f *Factory) activeLessons() []model.Lesson {
 }
 
 func (f *Factory) peerLessons(candidate model.Lesson) []model.Lesson {
-	all, _ := f.Store.All("lesson")
+	all, _ := f.findDomain("lesson", candidate.DomainID)
 	var out []model.Lesson
 	for _, raw := range all {
 		lesson, err := decode[model.Lesson](raw)
-		if err != nil || lesson.ID == candidate.ID || lesson.DomainID != candidate.DomainID {
+		if err != nil || lesson.ID == candidate.ID {
 			continue
 		}
 		switch lesson.State {
@@ -1064,7 +1064,7 @@ func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 		return nil, err
 	}
 	var flaggedProps, flaggedActs, used []string
-	props, _ := f.Store.All("proposal")
+	props, _ := f.listKind("proposal")
 	for _, raw := range props {
 		prop, _ := decode[model.Proposal](raw)
 		if contains(prop.LessonIDs, lessonID) {
@@ -1082,7 +1082,7 @@ func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 			}
 		}
 	}
-	acts, _ := f.Store.All("action")
+	acts, _ := f.listKind("action")
 	for _, raw := range acts {
 		action, _ := decode[model.Action](raw)
 		if contains(action.LessonIDs, lessonID) && (action.State == model.ActionProposed || action.State == model.ActionAuthorized) {
@@ -1232,7 +1232,7 @@ func keys(m map[string][]float64) []string {
 func (f *Factory) AnswerQuestion(questionID, actorID string, choice int) (model.Feedback, error) {
 	raw, _ := f.Store.Get("question", questionID)
 	if raw == nil {
-		all, _ := f.Store.All("question")
+		all, _ := f.listKind("question")
 		for _, item := range all {
 			if fmt.Sprint(item["feedback_id"]) == questionID || fmt.Sprint(item["id"]) == questionID {
 				raw = item

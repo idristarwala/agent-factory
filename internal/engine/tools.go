@@ -744,6 +744,15 @@ func (f *Factory) runToolLoop(ctx context.Context, c model.Case, d model.Domain,
 		tools, _ = f.loopTools(d, rt)
 	}
 
+	if proposalMode {
+		finalParsed, finalReply, schemaErr := f.finalizeProposalTurn(c, d, messages, parsed, reply)
+		if schemaErr != nil {
+			_ = f.persistHarness(c.ID, rt.snapshot())
+			return loopOutcome{Usage: usage, Traces: traces, Reply: reply, Parsed: parsed}, schemaErr
+		}
+		parsed = finalParsed
+		reply = finalReply
+	}
 	if !proposalMode && isBareCustomerLabel(reply) {
 		reply = customerReplyFallback
 	}

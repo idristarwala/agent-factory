@@ -313,7 +313,7 @@ func (f *Factory) GetInvestigation(id string) (model.InvestigationRun, error) {
 }
 
 func (f *Factory) ListInvestigations(domainID string) ([]model.InvestigationRun, error) {
-	rows, err := f.Store.All("investigation_run")
+	rows, err := f.findDomain("investigation_run", domainID)
 	if err != nil {
 		return nil, err
 	}
@@ -321,9 +321,6 @@ func (f *Factory) ListInvestigations(domainID string) ([]model.InvestigationRun,
 	for _, raw := range rows {
 		run, err := decode[model.InvestigationRun](raw)
 		if err != nil {
-			continue
-		}
-		if domainID != "" && run.DomainID != domainID {
 			continue
 		}
 		out = append(out, run)
@@ -371,7 +368,7 @@ func (f *Factory) CancelInvestigation(id string) (model.InvestigationRun, error)
 }
 
 func (f *Factory) rehydrateInvestigations() error {
-	rows, err := f.Store.All("investigation_run")
+	rows, err := f.listKind("investigation_run")
 	if err != nil {
 		return err
 	}
@@ -753,7 +750,7 @@ func appendHoldoutAssignments(existing, fresh learning.HoldoutSplit) learning.Ho
 }
 
 func (f *Factory) holdoutRecords(domainID string) ([]learning.HoldoutRecord, error) {
-	rows, err := f.Store.All("case")
+	rows, err := f.findDomain("case", domainID)
 	if err != nil {
 		return nil, err
 	}
@@ -767,7 +764,7 @@ func (f *Factory) holdoutRecords(domainID string) ([]learning.HoldoutRecord, err
 	var out []learning.HoldoutRecord
 	for _, raw := range rows {
 		c, err := decode[model.Case](raw)
-		if err != nil || c.DomainID != domainID {
+		if err != nil {
 			continue
 		}
 		dup := ""
@@ -796,14 +793,14 @@ func (f *Factory) ListDiscoveryCases(domainID string) ([]model.Case, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := f.Store.All("case")
+	rows, err := f.findDomain("case", domainID)
 	if err != nil {
 		return nil, err
 	}
 	var out []model.Case
 	for _, raw := range rows {
 		c, err := decode[model.Case](raw)
-		if err != nil || c.DomainID != domainID {
+		if err != nil {
 			continue
 		}
 		if split.PartitionOf(c.ID) == learning.PartitionDiscovery || (split.PartitionOf(c.ID) == "" && len(split.Discovery) == 0) {
@@ -1164,12 +1161,12 @@ func (f *Factory) matchPattern(d model.Domain, slice string, confirmIDs []string
 }
 
 func (f *Factory) matchRecords(d model.Domain, policy model.DiscoveryPolicy) []learning.MatchRecord {
-	rows, _ := f.Store.All("case")
+	rows, _ := f.findDomain("case", d.ID)
 	tenant := f.Store.CurrentTenant()
 	var out []learning.MatchRecord
 	for _, raw := range rows {
 		c, err := decode[model.Case](raw)
-		if err != nil || c.DomainID != d.ID {
+		if err != nil {
 			continue
 		}
 		truth, ok := f.groundTruth(c, AssessOptions{HeldOut: true, IncludeProposed: true})
@@ -1195,10 +1192,10 @@ func (f *Factory) matchRecords(d model.Domain, policy model.DiscoveryPolicy) []l
 
 func (f *Factory) duplicateIndex(domainID string) map[string]string {
 	out := map[string]string{}
-	rows, _ := f.Store.All("case")
+	rows, _ := f.findDomain("case", domainID)
 	for _, raw := range rows {
 		c, err := decode[model.Case](raw)
-		if err != nil || c.DomainID != domainID || c.Metadata == nil {
+		if err != nil || c.Metadata == nil {
 			continue
 		}
 		dup := strings.TrimSpace(fmt.Sprint(c.Metadata["duplicate_of"]))
@@ -1226,7 +1223,7 @@ func (f *Factory) ConsumeHoldout(splitID, hypothesis, reason string) error {
 
 // ReassessLessons recomputes stored assessments with the stable significance test.
 func (f *Factory) ReassessLessons(domainID string) ([]map[string]any, error) {
-	rows, err := f.Store.All("lesson")
+	rows, err := f.findDomain("lesson", domainID)
 	if err != nil {
 		return nil, err
 	}
@@ -1234,9 +1231,6 @@ func (f *Factory) ReassessLessons(domainID string) ([]map[string]any, error) {
 	for _, raw := range rows {
 		lesson, err := decode[model.Lesson](raw)
 		if err != nil {
-			continue
-		}
-		if domainID != "" && lesson.DomainID != domainID {
 			continue
 		}
 		prev := map[string]any{}

@@ -48,7 +48,7 @@ func (f *Factory) MonitorConfirmedPatterns() ([]model.PatternMonitorRecord, erro
 	if _, err := f.ExpireDeferredPauses(); err != nil {
 		return nil, err
 	}
-	rows, err := f.Store.All("pattern_monitor")
+	rows, err := f.listKind("pattern_monitor")
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func (f *Factory) revalidatePattern(rec model.PatternMonitorRecord) (model.Patte
 }
 
 func (f *Factory) livePatternStats(rec model.PatternMonitorRecord) (support int, effect float64, direction string, residual float64, p float64) {
-	rows, _ := f.Store.All("case")
+	rows, _ := f.listKind("case")
 	better, worse := 0, 0
 	for _, raw := range rows {
 		c, err := decode[model.Case](raw)
@@ -235,7 +235,7 @@ func (f *Factory) postPatternWebhook(url string, alert model.PatternAlert) {
 }
 
 func (f *Factory) expirePatternLessons() error {
-	rows, err := f.Store.All("pattern_monitor")
+	rows, err := f.listKind("pattern_monitor")
 	if err != nil {
 		return err
 	}

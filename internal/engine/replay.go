@@ -45,7 +45,7 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 	}()
 	var eligible []model.Case
 	truths := map[string]any{}
-	cases, _ := f.Store.All("case")
+	cases, _ := f.listKind("case")
 	for _, raw := range cases {
 		c, err := decode[model.Case](raw)
 		if err != nil || c.DomainID != lesson.DomainID {

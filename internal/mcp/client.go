@@ -58,6 +58,7 @@ type Client struct {
 	sessionID          string
 	pending            map[int64]chan rpcResult
 	crashed            bool
+	stdioGen           uint64
 	restarts           int
 	toolsDirty         bool
 	resourcesDirty     bool
@@ -169,6 +170,8 @@ func (c *Client) startStdio() error {
 	c.stdin = stdin
 	c.stdout = bufio.NewReader(stdout)
 	c.stderr = ring
+	c.stdioGen++
+	gen := c.stdioGen
 	if c.pending == nil {
 		c.pending = map[int64]chan rpcResult{}
 	}
@@ -180,7 +183,7 @@ func (c *Client) startStdio() error {
 	c.crashed = false
 	c.mu.Unlock()
 	go c.drainStderr(stderr, ring)
-	go c.readStdout()
+	go c.readStdout(gen)
 	return nil
 }
 
@@ -398,16 +401,7 @@ func (c *Client) Notify(ctx context.Context, method string, params map[string]an
 		_, err := c.callHTTP(ctx, req)
 		return err
 	}
-	c.mu.Lock()
-	closed := c.closed || c.stdin == nil
-	stdin := c.stdin
-	c.mu.Unlock()
-	if closed {
-		return fmt.Errorf("mcp client is closed")
-	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	return writeStdioMessage(stdin, req)
+	return c.writeStdioNotify(method, params)
 }
 
 func (c *Client) Call(ctx context.Context, method string, params map[string]any) (any, error) {
@@ -442,7 +436,7 @@ func (c *Client) Call(ctx context.Context, method string, params map[string]any)
 	value, err := c.callStdio(ctx, req)
 	if err != nil && c.crashedStdio() {
 		if restartErr := c.restartStdio(ctx); restartErr != nil {
-			return nil, err
+			return nil, restartErr
 		}
 		c.mu.Lock()
 		c.next++
@@ -458,6 +452,11 @@ func (c *Client) crashedStdio() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.Transport == "stdio" && c.crashed && !c.closed
+}
+
+// StdioCrashed reports whether the current stdio process has exited.
+func (c *Client) StdioCrashed() bool {
+	return c.crashedStdio()
 }
 
 func (c *Client) ensureAlive(ctx context.Context) error {
@@ -516,7 +515,26 @@ func (c *Client) restartStdio(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return c.Notify(ctx, "notifications/initialized", map[string]any{})
+	// Write initialized on the new process directly. Notify would call
+	// ensureAlive and could nest another restart if a stale reader raced.
+	return c.writeStdioNotify("notifications/initialized", map[string]any{})
+}
+
+func (c *Client) writeStdioNotify(method string, params map[string]any) error {
+	req := map[string]any{"jsonrpc": "2.0", "method": method}
+	if params != nil {
+		req["params"] = params
+	}
+	c.mu.Lock()
+	closed := c.closed || c.stdin == nil
+	stdin := c.stdin
+	c.mu.Unlock()
+	if closed {
+		return fmt.Errorf("mcp client is closed")
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return writeStdioMessage(stdin, req)
 }
 
 func (c *Client) nextID() int {
@@ -549,6 +567,10 @@ func (c *Client) callStdio(ctx context.Context, req map[string]any) (any, error)
 	if c.closed || c.stdin == nil {
 		c.mu.Unlock()
 		return nil, fmt.Errorf("mcp client is closed")
+	}
+	if c.crashed {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("mcp stdio server crashed")
 	}
 	if c.pending == nil {
 		c.pending = map[int64]chan rpcResult{}
@@ -583,23 +605,24 @@ func (c *Client) callStdio(ctx context.Context, req map[string]any) (any, error)
 	}
 }
 
-func (c *Client) readStdout() {
+func (c *Client) readStdout(gen uint64) {
 	for {
 		c.mu.Lock()
 		stdout := c.stdout
 		closed := c.closed
 		stderr := c.stderr
+		current := c.stdioGen
 		c.mu.Unlock()
-		if stdout == nil || closed {
+		if stdout == nil || closed || current != gen {
 			return
 		}
 		line, err := stdout.ReadBytes('\n')
 		if err != nil && len(bytes.TrimSpace(line)) == 0 {
 			c.mu.Lock()
-			if !c.closed {
+			if !c.closed && c.stdioGen == gen {
 				c.crashed = true
+				c.failPendingLocked(stdioReadError(stderr, err))
 			}
-			c.failPendingLocked(stdioReadError(stderr, err))
 			c.mu.Unlock()
 			return
 		}
@@ -607,7 +630,9 @@ func (c *Client) readStdout() {
 		if len(line) == 0 {
 			if err != nil {
 				c.mu.Lock()
-				c.failPendingLocked(stdioReadError(stderr, err))
+				if c.stdioGen == gen {
+					c.failPendingLocked(stdioReadError(stderr, err))
+				}
 				c.mu.Unlock()
 				return
 			}
@@ -618,11 +643,19 @@ func (c *Client) readStdout() {
 			log.Printf("mcp stdio: ignore invalid json: %v", jsonErr)
 			if err != nil {
 				c.mu.Lock()
-				c.failPendingLocked(stdioReadError(stderr, err))
+				if c.stdioGen == gen {
+					c.failPendingLocked(stdioReadError(stderr, err))
+				}
 				c.mu.Unlock()
 				return
 			}
 			continue
+		}
+		c.mu.Lock()
+		stale := c.stdioGen != gen
+		c.mu.Unlock()
+		if stale {
+			return
 		}
 		method, _ := envelope["method"].(string)
 		if method == "ping" {

@@ -183,34 +183,11 @@ func (s *Server) requestProto(r *http.Request) string {
 	return "http"
 }
 
-func llmPath(path string) bool {
-	switch {
-	case path == "/api/propose", path == "/api/lessons/assess", path == "/api/lessons/preview-activation", path == "/api/evaluations":
-		return true
-	case path == "/api/investigations", path == "/api/triage", path == "/api/lessons/reassess", path == "/api/generality", path == "/api/proveit/discover", path == "/api/feedback":
-		return true
-	case strings.HasPrefix(path, "/api/learning-curves"), strings.HasPrefix(path, "/api/backtests"), strings.HasPrefix(path, "/api/gaps/") && strings.HasSuffix(path, "/draft"):
-		return true
-	case strings.HasSuffix(path, "/turns"), strings.HasSuffix(path, "/evaluate"), strings.Contains(path, "/specialists/"):
-		return true
-	default:
-		return false
-	}
-}
-
 func (s *Server) limitLLMByActor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.DisableRateLimit {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if llmPath(r.URL.Path) && r.Method == http.MethodPost {
-			key := actor(r).ID
-			if key == "" {
-				key = s.clientIP(r)
-			}
-			if !s.llmLimit.allow(key) {
-				writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate limit exceeded"})
+		desc, ok := LookupRoute(r.Method, r.URL.Path)
+		if ok && desc.RateLimitBucket == "llm" {
+			if !s.applyRateLimit(w, r) {
 				return
 			}
 		}
@@ -220,19 +197,9 @@ func (s *Server) limitLLMByActor(next http.Handler) http.Handler {
 
 func (s *Server) rateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.DisableRateLimit {
-			next.ServeHTTP(w, r)
-			return
-		}
-		switch {
-		case r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/oidc/login" || r.URL.Path == "/api/auth/oidc/callback":
-			if !s.loginLimit.allow(s.clientIP(r)) {
-				writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate limit exceeded"})
-				return
-			}
-		case webhookPath(r.URL.Path):
-			if !s.webhookLimit.allow(s.clientIP(r)) {
-				writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate limit exceeded"})
+		desc, ok := LookupRoute(r.Method, r.URL.Path)
+		if ok && (desc.RateLimitBucket == "login" || desc.RateLimitBucket == "webhook") {
+			if !s.applyRateLimit(w, r) {
 				return
 			}
 		}

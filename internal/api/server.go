@@ -331,6 +331,10 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if desc, ok := LookupRoute(r.Method, r.URL.Path); ok && desc.Webhook {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if webhookPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
@@ -343,6 +347,10 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			}
 		} else if origin != "" && !originOK && strings.HasPrefix(r.URL.Path, "/api/") {
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": "cross-origin request refused"})
+			return
+		}
+		if desc, ok := LookupRoute(r.Method, r.URL.Path); ok && desc.Public {
+			next.ServeHTTP(w, r)
 			return
 		}
 		if publicPath(r.URL.Path) {
@@ -380,19 +388,11 @@ func (s *Server) protect(next http.Handler) http.Handler {
 		unbind := store.BindRequestTenant(ctx)
 		defer unbind()
 		req := r.WithContext(ctx)
-		if scope := requiredScope(req); scope != "" {
-			if err := s.requireScope(req, scope); err != nil {
-				writeErr(w, err)
-				return
-			}
+		secured, ok := s.enforceRouteSecurity(w, req)
+		if !ok {
+			return
 		}
-		if privilegedMutation(req) {
-			if err := s.requireOwnerOrPolicy(req, "privileged mutation requires owner or policy authority"); err != nil {
-				writeErr(w, err)
-				return
-			}
-		}
-		next.ServeHTTP(w, req)
+		next.ServeHTTP(w, secured)
 	})
 }
 
