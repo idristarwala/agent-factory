@@ -14,6 +14,10 @@ type detectedPattern struct {
 	Support   int
 	PValue    float64
 	Effect    float64
+	QueryKind string
+	Query     string
+	Measure   string
+	SliceKeys []string
 }
 
 func asString(v any) string {

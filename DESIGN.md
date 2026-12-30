@@ -11,6 +11,14 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 - Lesson, action, case, and work-queue state machines: Diagram 5
 - Per-role routing and domain loading: Diagram 6
 
+## Specialist Starlark and SQL discovery
+
+**Chosen:** specialist discovery agents prompt a provider, emit bounded Starlark or read-only SQL using pack `pattern_vocab.slice_keys`, preflight and execute under CodeMode/SQL caps, and re-run the same query on holdout partitions. Confirmation uses Welch or Fisher tests plus directional effect replication. The FDR gate requires at least 60 null trials. Live OpenRouter scorecards stay separate from offline fixtures and refuse to start without `PHASE13_SPEND_CAP_USD`.
+
+**Rejected:** hardcoded region/store column branches, silently aliasing missing `prophet`/`lightgbm` libraries as those methods, or publishing live metrics when the live sweep was not run.
+
+**Why:** a discovery result is only honest when the agent writes and executes a bounded query, holdout replication uses that same query, and scorecards distinguish offline stand-ins from real classical libraries.
+
 ## Pattern-finding domains 13–15
 
 **Chosen:** reuse the Phase 13 planted-pattern harness, hash-lock the slice/mechanism grader, and score domains 13–15 in the standing suite. Restricted datasets download at run time and never enter git.

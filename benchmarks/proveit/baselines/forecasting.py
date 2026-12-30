@@ -61,6 +61,7 @@ def lightgbm_available() -> bool:
     try:
         import lightgbm as lgb  # type: ignore  # noqa: F401
         import numpy as np  # type: ignore  # noqa: F401
+        import sklearn  # type: ignore  # noqa: F401
     except Exception:
         return False
     return True
@@ -84,6 +85,7 @@ def lightgbm_forecast(history: Sequence[float], horizon: int, *, require_full: b
     try:
         import lightgbm as lgb  # type: ignore
         import numpy as np  # type: ignore
+        import sklearn  # type: ignore  # noqa: F401
     except Exception as exc:
         raise MissingDependency("lightgbm is required; stdlib stand-in is seasonal_naive_24") from exc
     if len(history) < 8:

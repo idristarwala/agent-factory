@@ -16,7 +16,12 @@ REPO = ROOT.parents[1]
 sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(REPO / "benchmarks" / "phase13"))
 
-from proveit.baselines.forecasting import lightgbm_forecast, prophet_forecast  # noqa: E402
+from proveit.baselines.forecasting import (  # noqa: E402
+    lightgbm_available,
+    lightgbm_forecast,
+    prophet_available,
+    prophet_forecast,
+)
 from proveit.catalog import holdout_manifest  # noqa: E402
 from proveit.fdr import clopper_pearson_interval  # noqa: E402
 from proveit.lift import compute_lift  # noqa: E402
@@ -44,9 +49,22 @@ class BaselineHonestyTests(unittest.TestCase):
         history = [40 + (i % 24) * 0.2 for i in range(72)]
         actual = [40 + (i % 24) * 0.2 for i in range(72, 80)]
         rows = run_forecast_baselines(history, 8, actual, full=False)
-        self.assertNotIn("prophet", rows)
-        self.assertNotIn("lightgbm", rows)
-        self.assertTrue({"holt_linear", "seasonal_naive_24"} & set(rows) or {"ets", "seasonal_naive"} <= set(rows))
+        if prophet_available():
+            self.assertIn("prophet", rows)
+            self.assertEqual(rows["prophet"]["status"], "ok")
+            pred = prophet_forecast(history, 8, require_full=False)
+            self.assertEqual(len(pred), 8)
+        else:
+            self.assertNotIn("prophet", rows)
+            self.assertIn("holt_linear", rows)
+        if lightgbm_available():
+            self.assertIn("lightgbm", rows)
+            self.assertEqual(rows["lightgbm"]["status"], "ok")
+            pred = lightgbm_forecast(history, 8, require_full=False)
+            self.assertEqual(len(pred), 8)
+        else:
+            self.assertNotIn("lightgbm", rows)
+            self.assertIn("seasonal_naive_24", rows)
         with mock.patch.dict(sys.modules, {"prophet": None, "pandas": None}):
             with self.assertRaises(Exception):
                 prophet_forecast(history, 8, require_full=False)

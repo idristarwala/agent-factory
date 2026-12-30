@@ -206,6 +206,18 @@ func (o *Offline) Complete(_ context.Context, req Request) (Response, error) {
 	if fail {
 		return Response{Failed: true, FailureReason: "model service unavailable"}, nil
 	}
+	if req.Purpose == "discovery_specialist" {
+		plan := map[string]any{
+			"kind":       "starlark",
+			"starlark":   offlineDiscoveryStarlark(),
+			"sql":        "",
+			"measure":    fmt.Sprint(safe.Snapshot["measure"]),
+			"slice_keys": safe.Snapshot["slice_keys"],
+			"mechanism":  "",
+		}
+		raw, _ := json.Marshal(plan)
+		return Response{Text: string(raw), Parsed: plan}, nil
+	}
 	facts, _ := safe.Snapshot["facts"].([]any)
 	cited := []string{}
 	for _, item := range facts {

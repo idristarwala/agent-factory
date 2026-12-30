@@ -40,7 +40,7 @@ flowchart TB
   Scorecard --> Release["Release publication"]
 ```
 
-Pull-request CI runs the offline path only. It uses scripted or offline providers and makes no paid model calls. The offline scorecard invokes the `agent-factory` binary (`eval` with the offline provider) and records the measured MAE. When `prophet` or `lightgbm` is unavailable, the runner labels the stdlib stand-ins `holt_linear` and `seasonal_naive_24`. A live sweep is manual, requires `PHASE13_SPEND_CAP_USD`, and is stored separately from offline fixtures.
+Pull-request CI runs the offline path only. It uses scripted or offline providers and makes no paid model calls. The offline scorecard invokes the `agent-factory` binary (`eval` with the offline provider) and records the measured MAE. When `prophet` or `lightgbm` is unavailable, the runner labels the stdlib stand-ins `holt_linear` and `seasonal_naive_24`. When those libraries are installed, the runner invokes the real `prophet`, `lightgbm`, and `statsmodels` implementations. A live sweep is manual, requires `PHASE13_SPEND_CAP_USD`, and is stored separately from offline fixtures. Scorecards omit live metrics unless the live sweep actually ran. Specialist discovery confirmation re-executes the same Starlark or SQL query on sealed holdout partitions and requires at least 60 null trials for the FDR gate.
 
 ## Reproduce the scorecard
 
