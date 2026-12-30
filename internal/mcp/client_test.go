@@ -17,6 +17,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/mcp"
+	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
 func TestStreamableHTTPListsTools(t *testing.T) {
@@ -438,6 +439,57 @@ func main() {
 	}
 }
 
+func TestUnsupportedResourcesListDoesNotOpenBreaker(t *testing.T) {
+	bin := buildToolsOnlyMCP(t)
+	client := &mcp.Client{Transport: "stdio", Command: []string{bin}}
+	if err := client.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	breaker := providers.DefaultBreaker("mcp:" + bin)
+	for i := 0; i < 8; i++ {
+		resources, err := client.ListResources(context.Background())
+		if err != nil {
+			t.Fatalf("resources/list probe %d: %v", i, err)
+		}
+		if len(resources) != 0 {
+			t.Fatalf("expected no resources, got %#v", resources)
+		}
+		tools, err := client.ListTools(context.Background())
+		if err != nil || len(tools) != 1 || tools[0].Name != "lookup" {
+			t.Fatalf("tools after probe %d: %#v %v", i, tools, err)
+		}
+	}
+	got, err := client.CallTool(context.Background(), "lookup", map[string]any{"id": "1"})
+	if err != nil || got == nil {
+		t.Fatalf("tool call %#v %v", got, err)
+	}
+	if stats := breaker.Stats(); stats.State != providers.BreakerClosed {
+		t.Fatalf("breaker opened after unsupported resources/list: %#v", stats)
+	}
+}
+
+func TestMCPTransportFailuresStillOpenBreaker(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("upstream unavailable"))
+	}))
+	defer srv.Close()
+	client := &mcp.Client{Transport: "http", URL: srv.URL, Egress: egress.LoopbackForTest()}
+	breaker := providers.DefaultBreaker("mcp:" + srv.URL)
+	var last error
+	for i := 0; i < 5; i++ {
+		_, last = client.Call(context.Background(), "tools/list", map[string]any{})
+		if last == nil {
+			t.Fatal("expected transport failure")
+		}
+	}
+	_, err := client.Call(context.Background(), "tools/list", map[string]any{})
+	if err == nil || !strings.Contains(err.Error(), "circuit breaker") {
+		t.Fatalf("expected open breaker after transport failures, last=%v next=%v stats=%#v", last, err, breaker.Stats())
+	}
+}
+
 func TestDroppedCallIsUnknownNotSuccess(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hj, ok := w.(http.Hijacker)
@@ -555,6 +607,38 @@ func main() {
 func jsonQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func buildToolsOnlyMCP(t *testing.T) string {
+	t.Helper()
+	src := `package main
+import ("bufio"; "encoding/json"; "os")
+func main() {
+  r := bufio.NewReader(os.Stdin)
+  for {
+    line, err := r.ReadBytes('\n')
+    if err != nil { return }
+    var req map[string]any
+    _ = json.Unmarshal(line, &req)
+    if req["id"] == nil { continue }
+    if req["method"] == "resources/list" || req["method"] == "resources/read" || req["method"] == "prompts/list" {
+      body, _ := json.Marshal(map[string]any{"jsonrpc":"2.0","id": req["id"], "error": map[string]any{"code": -32601, "message": "Method not found: " + req["method"].(string)}})
+      _, _ = os.Stdout.Write(append(body, '\n'))
+      continue
+    }
+    result := map[string]any{}
+    if req["method"] == "tools/list" {
+      result = map[string]any{"tools": []map[string]any{{"name": "lookup", "annotations": map[string]any{"readOnlyHint": true}}}}
+    }
+    if req["method"] == "tools/call" {
+      result = map[string]any{"content": []map[string]any{{"type": "text", "text": "ok"}}}
+    }
+    body, _ := json.Marshal(map[string]any{"jsonrpc":"2.0","id": req["id"], "result": result})
+    _, _ = os.Stdout.Write(append(body, '\n'))
+  }
+}
+`
+	return buildMCPSource(t, src)
 }
 
 func buildMCPSource(t *testing.T, src string) string {

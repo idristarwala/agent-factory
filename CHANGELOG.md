@@ -4,6 +4,11 @@
 
 This release republishes the completed work since v1.4.0 and fixes Prove It scorecard verification after squash merges. The v1.7.0 tag is unchanged. Schema remains v24.
 
+### Engine
+
+- Live discovery retries a failed Starlark or SQL plan once with the error fed back, then falls back to the pack detector and records `discovery_plan_recovered`. Swarm investigations whose partitions all fail execution finish as `failed` with `no_pattern: false` instead of a clean "no pattern" completion. See #629.
+- MCP circuit breakers ignore JSON-RPC `method not found` on optional capabilities such as `resources/list` and `prompts/list`, remember the missing capability, and still open on transport or server failures. See #630.
+
 ### Evaluation
 
 - Recorded a scorecard inputs digest over evaluated code and data, excluding published scorecard outputs. Verification accepts a rewritten commit only when that digest still matches, so a squash merge can publish the same evaluated tree. A changed engine, benchmark, dataset, or other input still fails the gate. See #621.

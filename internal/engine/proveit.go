@@ -54,6 +54,9 @@ type DiscoveryConfirmResult struct {
 	Alpha           float64          `json:"alpha"`
 	HoldoutSplitID  string           `json:"holdout_split_id,omitempty"`
 	Detector        string           `json:"detector"`
+	Recovered       bool             `json:"recovered,omitempty"`
+	Recovery        string           `json:"recovery,omitempty"`
+	OriginalError   string           `json:"original_error,omitempty"`
 }
 
 // FDRTrial is one null or planted trial after confirmation.
@@ -187,6 +190,12 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	plan, candidates, err := f.RunDiscoverySpecialist(context.Background(), d, req, discovery, "all")
 	if err != nil {
 		return result, err
+	}
+	result.Recovered = plan.Recovered
+	result.Recovery = plan.Recovery
+	result.OriginalError = plan.OriginalError
+	if plan.Recovered && plan.Recovery != "" {
+		result.Detector = "engine.discovery.specialist+" + plan.Recovery
 	}
 	raw := make([]float64, 0, len(candidates))
 	snap := snapshotHashOf(discovery)

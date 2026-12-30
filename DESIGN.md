@@ -21,11 +21,11 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## Circuit breakers, AST command policy, and pre-install secret scanning
 
-**Chosen:** open a 3-state breaker after consecutive upstream failures, unpack shell command lines with a real AST before applying deny/ask/allow rules, and refuse domain-pack or add-on installs that contain live secrets.
+**Chosen:** open a 3-state breaker after consecutive upstream failures, unpack shell command lines with a real AST before applying deny/ask/allow rules, and refuse domain-pack or add-on installs that contain live secrets. MCP breakers count transport and server failures. JSON-RPC `method not found` on optional capabilities such as `resources/list` is remembered and does not open the breaker.
 
-**Rejected:** regex-only command allowlists, and installing packs before scanning config files.
+**Rejected:** regex-only command allowlists, installing packs before scanning config files, and treating unimplemented optional MCP methods as availability failures.
 
-**Why:** pipes, `bash -c`, and wrappers bypass naive allowlists, and flaky MCP or model endpoints otherwise cascade timeouts.
+**Why:** pipes, `bash -c`, and wrappers bypass naive allowlists, and flaky MCP or model endpoints otherwise cascade timeouts. Servers that implement tools but not resources must still serve ordinary tool calls.
 
 ## Failure dossiers, hermetic harnesses, and SIFT ranking
 

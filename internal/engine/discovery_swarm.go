@@ -241,7 +241,16 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 
 	run.StopReason = stopReason
 	if run.Status != model.InvestigationBudget && run.Status != model.InvestigationCancelled {
-		run.Status, run.State = model.InvestigationCompleted, model.InvestigationCompleted
+		if swarmDiscoveryFailed(partitions, run) {
+			run.Status, run.State = model.InvestigationFailed, model.InvestigationFailed
+			run.NoPattern = false
+			run.StopReason = "execution_error"
+			if strings.TrimSpace(run.Error) == "" {
+				run.Error = "discovery execution failed"
+			}
+		} else {
+			run.Status, run.State = model.InvestigationCompleted, model.InvestigationCompleted
+		}
 	}
 	run.UpdatedAt = f.Clock.NowISO()
 	run.FinishedAt = run.UpdatedAt
@@ -258,9 +267,28 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	f.event("investigation_completed", map[string]any{
 		"id": run.ID, "domain_id": run.DomainID, "patterns": len(run.ConfirmedPatterns),
 		"no_pattern": run.NoPattern, "stop_reason": run.StopReason, "cost_usd": run.CostUSD,
-		"hypothesis_count": run.HypothesisCount,
+		"hypothesis_count": run.HypothesisCount, "status": run.Status, "error": run.Error,
 	})
 	return run, nil
+}
+
+func swarmDiscoveryFailed(partitions []model.InvestigationPartition, run model.InvestigationRun) bool {
+	if len(run.ConfirmedPatterns) > 0 {
+		return false
+	}
+	completed, failed := 0, 0
+	for _, part := range partitions {
+		switch part.Status {
+		case "completed":
+			completed++
+		case "failed":
+			failed++
+		}
+	}
+	if failed == 0 {
+		failed = len(run.FailedPartitions)
+	}
+	return failed > 0 && completed == 0
 }
 
 func (f *Factory) runPartitionSearch(ctx context.Context, run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) ([]detectedPattern, error) {

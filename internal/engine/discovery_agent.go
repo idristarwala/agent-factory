@@ -22,19 +22,86 @@ const discoverySpecialistPurpose = "discovery_specialist"
 
 // RunDiscoverySpecialist prompts a provider, executes the emitted Starlark or
 // read-only SQL under CodeMode/SQL caps, and returns scored findings.
+// Invalid model plans are repaired once, then fall back to the pack detector.
 func (f *Factory) RunDiscoverySpecialist(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, partition string) (DiscoveryQueryPlan, []detectedPattern, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	plan, err := f.promptDiscoverySpecialist(ctx, d, req, records, partition)
+	plan, err := f.promptDiscoverySpecialist(ctx, d, req, records, partition, "")
 	if err != nil {
 		return plan, nil, err
 	}
-	found, err := f.executeDiscoveryPlan(ctx, plan, d, req, records)
-	return plan, found, err
+	found, execErr := f.executeDiscoveryPlan(ctx, plan, d, req, records)
+	if execErr == nil {
+		return plan, found, nil
+	}
+	return f.recoverDiscoveryPlan(ctx, d, req, records, partition, plan, execErr)
 }
 
-func (f *Factory) promptDiscoverySpecialist(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, partition string) (DiscoveryQueryPlan, error) {
+func (f *Factory) recoverDiscoveryPlan(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, partition string, failed DiscoveryQueryPlan, cause error) (DiscoveryQueryPlan, []detectedPattern, error) {
+	original := ""
+	if cause != nil {
+		original = cause.Error()
+	}
+	repaired, repairErr := f.promptDiscoverySpecialist(ctx, d, req, records, partition, original)
+	if repairErr == nil {
+		found, execErr := f.executeDiscoveryPlan(ctx, repaired, d, req, records)
+		if execErr == nil {
+			repaired.Recovered = true
+			repaired.Recovery = "repair_retry"
+			if strings.TrimSpace(repaired.SQL) == "" && strings.TrimSpace(repaired.Starlark) == packDiscoveryStarlark() {
+				repaired.Recovery = "pack_detector"
+			}
+			repaired.OriginalError = original
+			f.recordDiscoveryRecovery(d.ID, partition, repaired)
+			return repaired, found, nil
+		}
+		if execErr != nil {
+			cause = execErr
+		}
+	}
+	fallback := failed
+	fallback.Kind = "starlark"
+	fallback.SQL = ""
+	fallback.Starlark = packDiscoveryStarlark()
+	if fallback.Measure == "" {
+		fallback.Measure = inferMeasure(req, records, d.PatternVocab)
+	}
+	if len(fallback.SliceKeys) == 0 {
+		fallback.SliceKeys = discoverySliceKeys(d, req, records)
+	}
+	found, execErr := f.executeDiscoveryPlan(ctx, fallback, d, req, records)
+	if execErr != nil {
+		fallback.Recovered = false
+		fallback.Recovery = "execution_failed"
+		fallback.OriginalError = original
+		if cause != nil {
+			return fallback, nil, fmt.Errorf("discovery execution failed: %v; pack detector: %w", cause, execErr)
+		}
+		return fallback, nil, fmt.Errorf("discovery execution failed: %w", execErr)
+	}
+	fallback.Recovered = true
+	fallback.Recovery = "pack_detector"
+	fallback.OriginalError = original
+	f.recordDiscoveryRecovery(d.ID, partition, fallback)
+	return fallback, found, nil
+}
+
+func (f *Factory) recordDiscoveryRecovery(domainID, partition string, plan DiscoveryQueryPlan) {
+	if f == nil {
+		return
+	}
+	f.event("discovery_plan_recovered", map[string]any{
+		"domain_id":      domainID,
+		"partition":      partition,
+		"recovery":       plan.Recovery,
+		"original_error": plan.OriginalError,
+		"kind":           plan.Kind,
+		"query_kind":     plan.Kind,
+	})
+}
+
+func (f *Factory) promptDiscoverySpecialist(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, partition string, repairError string) (DiscoveryQueryPlan, error) {
 	keys := discoverySliceKeys(d, req, records)
 	measure := inferMeasure(req, records, d.PatternVocab)
 	sample := records
@@ -59,9 +126,14 @@ func (f *Factory) promptDiscoverySpecialist(ctx context.Context, d model.Domain,
 	if provider == nil {
 		provider = f.workerProvider()
 	}
+	instructions := discoverySpecialistPrompt(d, req, keys, measure)
+	if strings.TrimSpace(repairError) != "" {
+		instructions += "\nThe previous plan failed: " + repairError + "\nReturn a corrected Starlark script or a single read-only SQL SELECT. Do not use Python syntax."
+		snapshot["previous_error"] = repairError
+	}
 	resp, err := provider.Complete(ctx, providers.Request{
 		Purpose:      discoverySpecialistPurpose,
-		Instructions: discoverySpecialistPrompt(d, req, keys, measure),
+		Instructions: instructions,
 		Snapshot:     snapshot,
 		JSONSchema: map[string]any{
 			"type": "object",
@@ -191,9 +263,12 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 		if err != nil {
 			return nil, err
 		}
-		raw = result.Value
+		raw = discoveryStarlarkValue(result.Value)
 		if raw == nil {
 			return nil, fmt.Errorf("starlark discovery script produced no result")
+		}
+		if !usableDiscoveryResult(raw) {
+			return nil, fmt.Errorf("starlark discovery script produced an invalid result")
 		}
 	}
 	found := parseDiscoveryFindings(raw, plan)
@@ -206,6 +281,50 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 	})
 	_ = ids.New
 	return found, nil
+}
+
+func discoveryStarlarkValue(raw any) any {
+	typed, ok := raw.(map[string]any)
+	if !ok {
+		return raw
+	}
+	if result, exists := typed["result"]; exists {
+		return result
+	}
+	if findings, exists := typed["findings"]; exists {
+		return findings
+	}
+	return raw
+}
+
+func usableDiscoveryResult(raw any) bool {
+	switch typed := raw.(type) {
+	case []map[string]any, []any:
+		return true
+	case map[string]any:
+		if findings, ok := typed["findings"]; ok {
+			return findings != nil && usableDiscoveryResult(findings)
+		}
+		if result, ok := typed["result"]; ok {
+			return result != nil && usableDiscoveryResult(result)
+		}
+		if _, ok := typed["mechanism"]; ok {
+			return true
+		}
+		if _, ok := typed["slice"]; ok {
+			return true
+		}
+		// Leftover interpreter globals are not a discovery result.
+		if _, ok := typed["records"]; ok {
+			return false
+		}
+		if _, ok := typed["detectors"]; ok {
+			return false
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 func parseDiscoveryFindings(raw any, plan DiscoveryQueryPlan) []detectedPattern {

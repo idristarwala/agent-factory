@@ -66,6 +66,15 @@ func (f *Factory) refreshMCPResources(d model.Domain, sess *mcpSession) error {
 		}
 		resources, err := client.ListResources(ctx)
 		if err != nil {
+			if mcp.IsMethodNotFound(err) || !client.SupportsResources() {
+				f.mcpMu.Lock()
+				if sess.advertised == nil {
+					sess.advertised = map[*mcp.Client]map[string]bool{}
+				}
+				sess.advertised[client] = map[string]bool{}
+				f.mcpMu.Unlock()
+				client.ClearResourcesChanged()
+			}
 			continue
 		}
 		allowed := map[string]bool{}
@@ -112,6 +121,9 @@ func (f *Factory) handleMCPResourceTool(d model.Domain, name string, args map[st
 			}
 			resources, listErr := client.ListResources(ctx)
 			if listErr != nil {
+				if mcp.IsMethodNotFound(listErr) || !client.SupportsResources() {
+					continue
+				}
 				return nil, true, listErr
 			}
 			for _, resource := range resources {

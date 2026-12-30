@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/domains"
@@ -309,9 +310,220 @@ func TestDiscoverySpecialistRejectsMutatingSQL(t *testing.T) {
 	}}
 	f.Provider = scripted
 	f.Roles.Worker = scripted
-	d := define(t, f)
-	_, _, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "bad sql"}, []map[string]any{{"id": "1", "store_id": "S1"}}, "all")
-	if err == nil {
-		t.Fatal("mutating sql must fail")
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id"}})
+	plan, _, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "bad sql"}, []map[string]any{{"id": "1", "store_id": "S1", "sales_qty": 1.0}}, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Recovered || plan.Recovery == "" {
+		t.Fatalf("mutating sql must recover without executing the mutation: %#v", plan)
+	}
+	if strings.Contains(strings.ToLower(plan.SQL), "delete") {
+		t.Fatalf("recovered plan still carries mutating sql: %#v", plan)
+	}
+}
+
+type retryDiscoveryProvider struct {
+	calls atomic.Int32
+	first map[string]any
+	next  map[string]any
+}
+
+func (s *retryDiscoveryProvider) Name() string { return "retry-discovery" }
+
+func (s *retryDiscoveryProvider) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+	if req.Purpose != "discovery_specialist" {
+		return providers.Response{Parsed: map[string]any{"answer": "complete"}}, nil
+	}
+	plan := s.next
+	if s.calls.Add(1) == 1 {
+		plan = s.first
+	}
+	raw, _ := json.Marshal(plan)
+	return providers.Response{Text: string(raw), Parsed: plan}, nil
+}
+
+type errorDiscoveryProvider struct{}
+
+func (errorDiscoveryProvider) Name() string { return "error-discovery" }
+
+func (errorDiscoveryProvider) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+	if req.Purpose == "discovery_specialist" {
+		return providers.Response{}, fmt.Errorf("discovery model unavailable")
+	}
+	return providers.Response{Parsed: map[string]any{"answer": "complete"}}, nil
+}
+
+func discoveryStarlarkFixtureRecords() []map[string]any {
+	var records []map[string]any
+	for i := 0; i < 16; i++ {
+		qty := 4.0
+		if i >= 4 {
+			qty = 0
+		}
+		records = append(records, map[string]any{"id": fmt.Sprintf("r%d", i), "store_id": "S2", "sku": "SKU-G1", "sales_qty": qty, "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", i)})
+		records = append(records, map[string]any{"id": fmt.Sprintf("c%d", i), "store_id": "S1", "sku": "SKU-D1", "sales_qty": 5.0, "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", i)})
+	}
+	return records
+}
+
+func TestDiscoverySpecialistRecoversInvalidStarlarkWithPackDetector(t *testing.T) {
+	f := openFactory(t)
+	scripted := scriptedDiscoveryProvider{plan: map[string]any{
+		"kind":     "starlark",
+		"starlark": "for rec in records:\n    if rec is None:\n        pass\nresult = findings",
+		"measure":  "sales_qty",
+	}}
+	f.Provider = scripted
+	f.Roles.Worker = scripted
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}, Mechanisms: []string{"phantom_inventory"}})
+	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "find phantom inventory", Measures: []string{"sales_qty"}, GroupBy: []string{"store_id", "sku"}}, discoveryStarlarkFixtureRecords(), "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Recovered || plan.Recovery != "pack_detector" {
+		t.Fatalf("expected pack detector recovery, got %#v", plan)
+	}
+	if plan.OriginalError == "" {
+		t.Fatal("recovery must record the original execution error")
+	}
+	if len(found) == 0 {
+		t.Fatal("pack detector fallback should still return findings")
+	}
+	events, err := f.Store.Events()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	for _, event := range events {
+		if event.Kind == "discovery_plan_recovered" {
+			seen = true
+			break
+		}
+	}
+	if !seen {
+		t.Fatal("recovery must be recorded as a discovery_plan_recovered event")
+	}
+}
+
+func TestDiscoverySpecialistRepairRetryUsesCorrectedPlan(t *testing.T) {
+	f := openFactory(t)
+	prov := &retryDiscoveryProvider{
+		first: map[string]any{"kind": "starlark", "starlark": "result =", "measure": "sales_qty"},
+		next: map[string]any{
+			"kind": "starlark",
+			"starlark": `
+findings = []
+for rec in records:
+    if str(rec.get("store_id")) == "S2" and float(rec.get("sales_qty") or 0) == 0:
+        findings.append({"mechanism": "phantom_inventory", "slice": {"store_id": "S2", "sku": str(rec.get("sku"))}, "support": 1, "effect": 1.0, "measure": "sales_qty"})
+result = findings
+`,
+			"measure": "sales_qty",
+		},
+	}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}, Mechanisms: []string{"phantom_inventory"}})
+	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "retry", Measures: []string{"sales_qty"}}, discoveryStarlarkFixtureRecords(), "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Recovered || plan.Recovery != "repair_retry" {
+		t.Fatalf("expected repair retry, got %#v calls=%d", plan, prov.calls.Load())
+	}
+	if len(found) == 0 {
+		t.Fatal("repaired plan should return findings")
+	}
+}
+
+func TestDiscoverySpecialistRecoversInvalidSQL(t *testing.T) {
+	f := openFactory(t)
+	scripted := scriptedDiscoveryProvider{plan: map[string]any{
+		"kind": "sql",
+		"sql":  "SELECT * FROM table",
+	}}
+	f.Provider = scripted
+	f.Roles.Worker = scripted
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}})
+	plan, _, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "sql", Measures: []string{"sales_qty"}}, discoveryStarlarkFixtureRecords(), "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Recovered {
+		t.Fatalf("invalid sql should recover: %#v", plan)
+	}
+}
+
+func TestDiscoverySpecialistRecoversMissingStarlarkResult(t *testing.T) {
+	f := openFactory(t)
+	scripted := scriptedDiscoveryProvider{plan: map[string]any{
+		"kind":     "starlark",
+		"starlark": "x = 1\nresult = None",
+	}}
+	f.Provider = scripted
+	f.Roles.Worker = scripted
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}})
+	plan, _, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "missing", Measures: []string{"sales_qty"}}, discoveryStarlarkFixtureRecords(), "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Recovered || !strings.Contains(plan.OriginalError, "no result") {
+		t.Fatalf("missing result should recover: %#v", plan)
+	}
+}
+
+func TestSwarmInvestigationRecoversInvalidDiscoveryPlan(t *testing.T) {
+	f := openFactory(t)
+	scripted := scriptedDiscoveryProvider{plan: map[string]any{
+		"kind":     "starlark",
+		"starlark": "try:\n    result = []",
+	}}
+	f.Provider = scripted
+	f.Roles.Worker = scripted
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}, Mechanisms: []string{"phantom_inventory"}})
+	run, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "recover swarm", Records: discoveryStarlarkFixtureRecords(),
+		Measures: []string{"sales_qty"}, Swarm: true, Wait: true, MaxRounds: 1, Intake: boolPtr(false),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != model.InvestigationCompleted {
+		t.Fatalf("recovered swarm should complete, status=%s error=%s stop=%s", run.Status, run.Error, run.StopReason)
+	}
+	if run.NoPattern && len(run.ConfirmedPatterns) == 0 && len(run.FailedPartitions) > 0 {
+		t.Fatalf("recovered swarm reported no_pattern after execution failure: %#v", run)
+	}
+}
+
+func TestSwarmInvestigationDistinguishesExecutionFailureFromNoPattern(t *testing.T) {
+	f := openFactory(t)
+	prov := errorDiscoveryProvider{}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}})
+	run, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "failed swarm", Records: discoveryStarlarkFixtureRecords(),
+		Measures: []string{"sales_qty"}, Swarm: true, Wait: true, MaxRounds: 1, Intake: boolPtr(false),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != model.InvestigationFailed {
+		t.Fatalf("execution failure must not complete as no_pattern: status=%s no_pattern=%v stop=%s error=%s", run.Status, run.NoPattern, run.StopReason, run.Error)
+	}
+	if run.NoPattern {
+		t.Fatal("failed discovery must not report no_pattern")
+	}
+	if run.StopReason != "execution_error" {
+		t.Fatalf("stop_reason=%s", run.StopReason)
+	}
+	results, err := f.InvestigationResults(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if results["status"] != model.InvestigationFailed || results["no_pattern"] != false {
+		t.Fatalf("results %#v", results)
 	}
 }

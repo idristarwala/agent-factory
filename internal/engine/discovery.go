@@ -342,6 +342,7 @@ func (f *Factory) InvestigationResults(id string) (map[string]any, error) {
 		"cost_usd": run.CostUSD, "cost_per_confirmed_finding": run.CostPerFinding,
 		"failed_partitions": run.FailedPartitions, "skipped_partitions": run.SkippedPartitions,
 		"critic_wakes": run.CriticWakes, "objective_flags": run.ObjectiveFlags, "swarm": run.Swarm,
+		"error": run.Error,
 	}, nil
 }
 
