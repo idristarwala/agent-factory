@@ -418,9 +418,28 @@ The worker loop compacts context in three lossless tiers when fill crosses `harn
 
 Runtime self-healing stays inside the same read-only tool and budget boundaries. `DetectLoops` nudges identical, oscillating, or error loops and stops if the loop continues. `RepairToolArguments` fixes minor JSON and schema mismatches, then returns the exact validation error for one bounded retry. A configured `AGENT_FACTORY_FALLBACK_MODEL` (or `AGENT_FACTORY_FALLBACK_PROVIDER`) takes over after a refusal, empty output, or unrecoverable provider error when the case still has budget. Near `max_tool_steps` or token caps, `WrapUpAtLimits` asks the worker to synthesize the best evidence-backed answer.
 
-## Real-World Benchmarks (`v0.9.0`)
+## Real-World Benchmarks
 
 The completed v0.9.0 baseline sweep scored 12 real-world phases on an 8-cell OpenRouter split-role matrix (worker vs steward/arbiter/judge). Single-shot phases 1–5 and 7–12: **4851/5360 = 90.5%**. Phase 6 τ-bench Retail multi-turn MCP: **78/80 = 97.5%**. Full methodology is in [benchmarks/README.md](benchmarks/README.md). Per-cell tables are in [benchmarks/V0.9.0_MASTER_SCORECARD.md](benchmarks/V0.9.0_MASTER_SCORECARD.md). Current-tree fixtures and the governed-learning scorecard are in [benchmarks/fixtures](benchmarks/fixtures) and [benchmarks/V1.1.0_POSTFIX_SCORECARD.md](benchmarks/V1.1.0_POSTFIX_SCORECARD.md).
+
+The v1.4.0 sweep reran the same 12 domains on the trimmed 7-cell matrix (cells 1, 3, 5, 6, 7, 8, 9) with the v1.3.0 harness and item sets. Single-turn phases 1–5 and 7–12: **4271/4690 = 91.07%**, against 4267/4690 = 90.98% on v1.3.0 (+4 items). Phase 6 τ-bench Retail multi-turn MCP: **65/70 = 92.86%**, against 55/70 on v1.3.0 and 64/70 on the previous composite (v1.3.1 recheck for cells 1, 6, 8). Issue #512 is verified fixed: τ-bench cell 1 scored 10/10 with no bare `respond` replies. Runs were unattended with `intake: false`, and infrastructure errors were rerun on fresh databases. Total OpenRouter spend: $11.31. Methodology and per-cell tables are in [benchmarks/V1.4.0_SCORECARD.md](benchmarks/V1.4.0_SCORECARD.md).
+
+| Phase | Domain | v1.4.0 | Accuracy | v1.3.0 |
+| --- | --- | --- | --- | --- |
+| 1 | Retail & catalog (ESCI, OFF, WDC) | 474/560 | 84.64% | 474/560 |
+| 2 | Health & wellness (DSLD, openFDA, PubMedQA) | 497/525 | 94.67% | 500/525 |
+| 3 | Supply chain (FreshRetailNet, SupplyGraph) | 347/350 | 99.14% | 348/350 |
+| 4 | Cybersecurity (AgentDojo, CTI, SOC) | 523/525 | 99.62% | 521/525 |
+| 5 | Finance (FinQA, FinAgent) | 323/350 | 92.29% | 321/350 |
+| 6 | τ-bench Retail multi-turn MCP (10 tasks × 7 cells) | 65/70 | 92.86% | 55/70 |
+| 7 | Last-mile delivery (Amazon route, LaDe delivery, LaDe pickup) | 475/588 | 80.78% | 482/588 |
+| 8 | Freight routing (MCP solver tools) | 210/210 | 100.00% | 210/210 |
+| 9 | Ticketing & store ops (Bitext, store ops, ticket priority) | 505/588 | 85.88% | 494/588 |
+| 10 | LIA & store availability | 192/196 | 97.96% | 189/196 |
+| 11 | Assortment optimization (MCP solver tools) | 199/210 | 94.76% | 200/210 |
+| 12 | CID dedup, feed repair, taxonomy | 526/588 | 89.46% | 528/588 |
+
+The v0.9.0 table further down, after the Phase 13 paragraph, is the historical 8-cell baseline.
 
 Phase 13 adds pattern finding and root-cause discovery. The planted-pattern harness injects known failure modes from a seed and grades the exact slice and mechanism. A random-data null control expects no confirmed pattern. Ticketing, inventory, and forecasting dataset manifests live under [benchmarks/phase13](benchmarks/phase13/README.md). The offline oracle gate is in [benchmarks/PHASE13_OFFLINE_SCORECARD.md](benchmarks/PHASE13_OFFLINE_SCORECARD.md). CI runs `python3 benchmarks/phase13/harness/smoke.py` with no network or LLM calls. Phase 13 unit tests parse inline YAML flow lists without PyYAML. Prove It verification accepts CRLF checkouts by hashing LF-normalized text.
 
@@ -452,6 +471,7 @@ Phase 13 adds pattern finding and root-cause discovery. The planted-pattern harn
 | [docs/evaluation.md](docs/evaluation.md) | Offline evaluation harness |
 | [benchmarks/README.md](benchmarks/README.md) | Real-world benchmark methodology, including Phase 13 |
 | [benchmarks/V0.9.0_MASTER_SCORECARD.md](benchmarks/V0.9.0_MASTER_SCORECARD.md) | v0.9.0 master scorecard |
+| [benchmarks/V1.4.0_SCORECARD.md](benchmarks/V1.4.0_SCORECARD.md) | v1.4.0 12-domain scorecard, methodology, and v1.3.0 comparison |
 | [benchmarks/V1.1.0_POSTFIX_SCORECARD.md](benchmarks/V1.1.0_POSTFIX_SCORECARD.md) | In-tree post-fix and governed-learning scorecard |
 | [benchmarks/phase13/README.md](benchmarks/phase13/README.md) | Phase 13 planted-pattern harness and dataset manifests |
 | [benchmarks/PHASE13_OFFLINE_SCORECARD.md](benchmarks/PHASE13_OFFLINE_SCORECARD.md) | Phase 13 offline oracle gate |

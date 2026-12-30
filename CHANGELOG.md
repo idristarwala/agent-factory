@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Benchmarks
+
+- Published the v1.4.0 12-domain real-world benchmark scorecard: 4271/4690 = 91.07% on single-turn phases and 65/70 = 92.86% on τ-bench Retail, on the trimmed 7-cell matrix, with the methodology, infrastructure reruns, spend, and the v1.3.0 comparison. See [benchmarks/V1.4.0_SCORECARD.md](benchmarks/V1.4.0_SCORECARD.md).
+
 ## 1.4.0 - 2026-12-29
 
 ### Evaluation
