@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Engine
+
+- Added labeled forecasting tools so agents orchestrate statistical models instead of inventing numbers: `forecast_series`, `backtest_forecast`, `select_forecast_model`, `forecast_tsfm`, `classify_demand_pattern`, `forecast_intermittent`, `impute_stockouts`, `reconcile_hierarchy`, `calibrate_intervals`, `forecast_global_panel`, `detect_regime_shifts`, and `residual_regime_critic`. Pure-Go fallbacks are named `go-fallback` and are never reported as statsforecast, LightGBM, Chronos, or TimesFM. Foundation-model weights fail explicitly when absent. Point-in-time cutoffs drop future observations. Shared PELT/BOCPD detectors live in `internal/changepoint`. See #655, #656, #657, #658, #659, and #660.
+
+### Evaluation
+
+- Added an optional Python MCP forecasting sidecar under `tools/forecast_mcp` and an offline Prove It forecasting-excellence section that invokes `agent-factory forecast`. Required CI stays hermetic and does not download model weights. Metrics that need Chronos, restricted M5/FreshRetailNet extracts, LightGBM, statsforecast, or a live OpenRouter sweep are reported as unverified when those dependencies are absent.
+
 ## 1.7.2 - 2026-12-30
 
 This release recovers Propose when reasoning models exhaust the completion budget, and includes the live-discovery and MCP circuit-breaker fixes already merged after v1.7.1. Schema remains v24.

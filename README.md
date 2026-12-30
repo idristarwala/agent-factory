@@ -26,6 +26,15 @@ flowchart TB
 
 Deep diagrams for request flow, learning, storage, and state machines live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+## Forecasting tools
+
+Agents orchestrate forecasting tools instead of predicting numbers themselves. Built-in tools include `forecast_series`, `backtest_forecast`, `select_forecast_model`, intermittent-demand and MinT reconciliation, conformal intervals, a global panel model, and PELT/BOCPD regime detection. The Go core ships clearly labeled `go-fallback` models. Optional real backends (`statsforecast`, LightGBM, Chronos-Bolt/Chronos-2, TimesFM) run through `tools/forecast_mcp` and fail explicitly when libraries or weights are missing.
+
+```bash
+./agent-factory forecast --tool forecast_series --input forecast.json
+python3 benchmarks/proveit/forecast_excellence.py
+```
+
 ## 15-minute keyless quickstart
 
 No account, API key, or database server is required. The standalone binary embeds the starter domain, so `quickstart` runs from any working directory. Set `AGENT_FACTORY_EXAMPLES` to load a different examples folder.

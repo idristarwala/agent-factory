@@ -7,6 +7,8 @@ The Python implementation has been replaced by the Go core, declarative domains,
 
 Architecture diagrams, request flows, the storage ER model, and state machines are in [ARCHITECTURE.md](ARCHITECTURE.md). Builder rationale is in [DESIGN.md](../DESIGN.md).
 
+Unreleased forecasting tools let agents orchestrate labeled Go fallbacks or the optional Python MCP sidecar. `forecast_tsfm` fails when weights are missing. Offline metrics: `python3 benchmarks/proveit/forecast_excellence.py`.
+
 ## Run everything
 
 ```bash

@@ -58,9 +58,24 @@ pattern_vocab:
     - mechanism: regime_shift
       group_by: [series_id]
       metric: value
-      rule: mean_shift
+      rule: pelt_level
       threshold: 8
       min_run: 6
+    - mechanism: trend_shift
+      group_by: [series_id]
+      metric: value
+      rule: pelt_slope
+      min_run: 8
+    - mechanism: seasonality_break
+      group_by: [series_id]
+      metric: value
+      rule: pelt_seasonality
+      min_run: 8
+    - mechanism: variance_spike
+      group_by: [series_id]
+      metric: value
+      rule: pelt_variance
+      min_run: 8
     - mechanism: intermittent_demand
       group_by: [series_id]
       metric: value
@@ -99,7 +114,7 @@ pattern_vocab:
     - mechanism: regime_shift
       group_by: [series_id]
       metric: value
-      rule: mean_shift
+      rule: pelt_level
       threshold: 8
       min_run: 6
 offline_rules:

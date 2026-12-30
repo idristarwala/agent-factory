@@ -2,6 +2,8 @@
 
 Read `AGENTS.md` first. Diagrams live in `docs/ARCHITECTURE.md`.
 
+Forecasting: agents orchestrate `forecast_series`, `backtest_forecast`, `select_forecast_model`, `forecast_tsfm`, intermittent demand, MinT, conformal intervals, global panel, and PELT/BOCPD tools. Go fallbacks are labeled `go-fallback`. Optional sidecar: `PYTHONPATH=tools python3 -m forecast_mcp`. Offline scorecard: `python3 benchmarks/proveit/forecast_excellence.py`.
+
 v1.3.0 Wave 1: Prove It runs classical, SQL, and single-LLM baselines on every sweep, seals per-domain holdouts, and blocks a release when null-control FDR exceeds 5%. Offline smoke: `python3 benchmarks/proveit/smoke.py`.
 v1.3.0 Wave 3: retail business-value scoring reports modeled stockout dollars, overstock carrying cost, analyst hours, and cost per correct finding. Public submission tooling writes TSB-AD, M5-style, and tau-bench files for a person to upload and never auto-submits. The adversarial challenge intakes declarative domain packs.
 v1.3.0 Wave 2: packs declare `pattern_vocab`; `POST /api/generality` publishes the generality index; the pack guard blocks engine coupling; `POST /api/learning-curves` replays six months against a frozen copy.

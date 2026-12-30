@@ -799,6 +799,7 @@ func (f *Factory) HandleOperatorMCP(actorID, method string, params map[string]an
 		tools = append(tools, trustMCPTools()...)
 		tools = append(tools, wikiMCPTools()...)
 		tools = append(tools, patternMCPTools()...)
+		tools = append(tools, forecastMCPTools()...)
 		return map[string]any{"tools": tools}, nil
 	case "tools/call":
 		return f.callFindingMCP(actorID, params)
@@ -851,6 +852,15 @@ func (f *Factory) callFindingMCP(actorID string, params map[string]any) (any, er
 		return f.callWikiMCP(actorID, name, args)
 	case "decompose_series", "score_anomalies", "slice_drilldown", "correlate_logs_traces":
 		return f.callPatternMCP(name, args)
+	case "forecast_series", "backtest_forecast", "select_forecast_model", "forecast_tsfm",
+		"classify_demand_pattern", "forecast_intermittent", "impute_stockouts", "reconcile_hierarchy",
+		"calibrate_intervals", "forecast_global_panel", "detect_regime_shifts", "residual_regime_critic":
+		got, err := f.callForecastMCP(name, args)
+		if err != nil {
+			return nil, err
+		}
+		body, _ := json.Marshal(got)
+		return map[string]any{"content": []map[string]any{{"type": "text", "text": string(body)}}}, nil
 	case "submit_finding":
 		if strings.TrimSpace(actorID) == "" {
 			return nil, fmt.Errorf("authenticated actor is required to submit a finding")
