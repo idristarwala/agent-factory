@@ -17,7 +17,7 @@ Claude, Grok, Codex, and Antigravity share this repository. Antigravity reviews.
 - Open a draft pull request after your first push and fill in the template. One issue per pull request.
 - Never push to another agent's branch, force-push a shared branch, or push to `main`.
 - To catch up, merge `origin/main` into your branch. Do not rebase after review has started.
-- Do not add release notes or status text to `CLAUDE.md`, `GEMINI.md`, or the other pointer files. Every branch editing the same paragraph is what makes them conflict. Shared rules go in this file and release notes go in `CHANGELOG.md`, added just before you ask for review.
+- Do not add release notes or status text to `CLAUDE.md`, `GEMINI.md`, or the other pointer files. Every branch editing the same paragraph is what makes them conflict. Those files carry one short copy of these rules, which `scripts/check_agent_docs.py` keeps identical, so change it in all of them together. Other shared rules go in this file and release notes go in `CHANGELOG.md`, added just before you ask for review.
 - Never skip, weaken, or delete a test to make CI pass.
 
 **Handing over**
