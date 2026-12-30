@@ -279,6 +279,6 @@ Proposal-set decide is all-or-nothing: a pin conflict, failed check, or transact
 
 ## 25. v1.7.1 real-world benchmark
 
-**Chosen:** publish the v1.7.1 15-domain OpenRouter sweep beside the earlier scorecards. Single-turn phases 1–5 and 7–12 scored 4271/4690 (91.07%), the same total as v1.4.0 on the same trimmed 7-cell matrix. Phase 6 τ-bench Retail scored 66/70 (94.29%). Pattern-finding domains 13–15 are reported separately: offline discovery recovered 3–4 of 5 planted patterns per seed, and live discovery errored on 95 of 147 runs. Failures are published as recorded. See [benchmarks/V1.7.1_SCORECARD.md](benchmarks/V1.7.1_SCORECARD.md).
+**Chosen:** publish the v1.7.1 15-domain OpenRouter sweep beside the earlier scorecards. Single-turn phases 1–5 and 7–12 scored 4271/4690 (91.07%), the same total as v1.4.0 on the same trimmed 7-cell matrix. Phase 6 τ-bench Retail scored 66/70 (94.29%). Pattern-finding domains 13–15 are reported separately: offline discovery recovered 3–4 of 5 planted patterns per seed, and live discovery errored on 95 of 147 runs. Failures are published as recorded. Those figures measured v1.7.1. v1.7.2 ships the truncation recovery from #635 and does not replace that live scorecard. See [benchmarks/V1.7.1_SCORECARD.md](benchmarks/V1.7.1_SCORECARD.md).
 
 **Why:** a release comparison is only useful when the matrix, item sets, and grading stay the same, and when product failures are recorded instead of dropped.

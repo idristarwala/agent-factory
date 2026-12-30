@@ -26,7 +26,7 @@ See `.agents/skills/running-evals/SKILL.md` and Diagram 3 in [ARCHITECTURE.md](A
 
 Each JSON or JSONL row names evidence and a known `expected` answer. Multi-field domains use an object `expected`. The scorecard reports total cases, exact-match and field-level accuracy, intervention precision and recall, false-positive rate, custom check pass rate, per-case diffs, and latency or token cost. The same runner is available at `POST /api/domains/{id}/evaluate`. `agent-factory domain test <dir>` runs the same labeled cases in an ephemeral database and fails when exact-match or check-pass rates fall below the configured thresholds. `.github/workflows/evaluation.yml` enforces those thresholds on the starter domains.
 
-The completed v0.9.0 12-phase real-world sweep, including the τ-bench Retail multi-turn MCP harness, is documented in [benchmarks/README.md](../benchmarks/README.md). Results are in [benchmarks/V0.9.0_MASTER_SCORECARD.md](../benchmarks/V0.9.0_MASTER_SCORECARD.md). The v1.4.0 sweep of the same 12 domains, on the trimmed 7-cell matrix, is in [benchmarks/V1.4.0_SCORECARD.md](../benchmarks/V1.4.0_SCORECARD.md). The v1.7.1 sweep of 15 domains, including pattern-finding domains 13–15, is in [benchmarks/V1.7.1_SCORECARD.md](../benchmarks/V1.7.1_SCORECARD.md).
+The completed v0.9.0 12-phase real-world sweep, including the τ-bench Retail multi-turn MCP harness, is documented in [benchmarks/README.md](../benchmarks/README.md). Results are in [benchmarks/V0.9.0_MASTER_SCORECARD.md](../benchmarks/V0.9.0_MASTER_SCORECARD.md). The v1.4.0 sweep of the same 12 domains, on the trimmed 7-cell matrix, is in [benchmarks/V1.4.0_SCORECARD.md](../benchmarks/V1.4.0_SCORECARD.md). The v1.7.1 sweep of 15 domains, including pattern-finding domains 13–15, is in [benchmarks/V1.7.1_SCORECARD.md](../benchmarks/V1.7.1_SCORECARD.md). Those live figures measured v1.7.1; v1.7.2 has not been re-swept.
 
 ## Pattern-finding analysis tools
 
@@ -48,7 +48,7 @@ v1.3.0 Prove It covers baselines (#492), sealed holdouts (#493), the FDR gate (#
 
 ```bash
 python3 benchmarks/proveit/reproduce.py --offline
-python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.7.1
+python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.7.2
 ```
 
 ## Prove It: baselines, sealed holdouts, and the FDR gate

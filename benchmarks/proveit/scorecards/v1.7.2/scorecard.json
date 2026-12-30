@@ -1,0 +1,60 @@
+{
+  "complete": true,
+  "csv_totals": {
+    "baseline_lift.csv": 4,
+    "business_value.csv": 21,
+    "datasets.csv": 1,
+    "false_discoveries.csv": 10,
+    "generality.csv": 7,
+    "learning_curves.csv": 12
+  },
+  "gates": {
+    "fdr_max": 0.05,
+    "fdr_passed": true,
+    "holdouts_complete": true,
+    "missing_datasets": []
+  },
+  "generality": {
+    "formula": "generality = (runnable_non_retail / n_non_retail) * mean(min(1, score_i / max(best_baseline_i, epsilon))); worst_domain reported separately; FDR > 0.05 fails the pack",
+    "generality_index": 1.0,
+    "n_non_retail": 4,
+    "runnable": 4,
+    "worst_domain": 1.0
+  },
+  "limitations": [
+    "offline fixtures are not production measurements",
+    "sealed labels are omitted",
+    "restricted datasets are not redistributed"
+  ],
+  "live": {
+    "notes": "Live sweeps are manual, require PHASE13_SPEND_CAP_USD, and are excluded from pull-request CI.",
+    "status": "not_run"
+  },
+  "mode": "offline",
+  "prior_releases": [
+    {
+      "headline": "phases 1-5 and 7-12: 4851/5360 = 90.5%; phase 6 tau-bench Retail: 78/80 = 97.5%",
+      "protocol": "historical_live",
+      "version": "0.9.0"
+    },
+    {
+      "headline": "in-tree fixture exact-match 1.000 on four starter packs",
+      "protocol": "offline_fixture",
+      "version": "1.1.0"
+    }
+  ],
+  "schema": "proveit-scorecard-v1",
+  "summary": {
+    "n_datasets": 1,
+    "n_lift_rows": 4,
+    "offline_comparisons": {
+      "inconclusive": 0,
+      "loss": 2,
+      "tie": 0,
+      "win": 2
+    },
+    "pooled_fdr": 0.0,
+    "pooled_recall": 0.625
+  },
+  "version": "1.7.2"
+}
