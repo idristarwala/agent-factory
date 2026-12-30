@@ -11,6 +11,14 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 - Lesson, action, case, and work-queue state machines: Diagram 5
 - Per-role routing and domain loading: Diagram 6
 
+## Case evidence and deliberate lesson consent
+
+**Chosen:** keep the evidence a case was submitted with across reopen and correction, reuse that evidence when live sources cannot collect it again, leave missing-evidence cases out of lesson tests and report them, list only decisions whose answer differs with and without the lesson, and require the owner to see and accept each shown before/after change.
+
+**Rejected:** recollecting inline evidence from nowhere, treating a still-wrong answer as a changed decision, and letting one Approve click assess a lesson and consent every affected case.
+
+**Why:** a correction that empties `sku` from `ABC-12` to unknown, or an activation that reopens unseen cases, destroys the record later lesson tests depend on.
+
 ## Streaming redaction, injection guardrails, and credential leases
 
 **Chosen:** hold back a trailing window of streamed model tokens, including incomplete PEM blocks; scan tool results with a deterministic injection filter and an optional fail-closed judge; mint short-lived loopback bearer leases instead of handing MCP subprocesses refresh tokens.

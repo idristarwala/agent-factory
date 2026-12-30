@@ -614,6 +614,62 @@ func DecisionWouldChange(answers []any, settled any, runs int) (bool, error) {
 	return differ > runs/2, nil
 }
 
+// MajorityAnswer returns the pre-fixed majority answer from the first `runs`
+// replayed answers. Ties keep the earliest majority candidate.
+func MajorityAnswer(answers []any, runs int) (any, error) {
+	if runs < 1 {
+		return nil, errs.Refuse("the number of runs is fixed in advance and must be positive")
+	}
+	if len(answers) < runs {
+		return nil, errs.Refuse("not enough runs to apply the pre-fixed majority rule")
+	}
+	bestCount := 0
+	var best any
+	for i, answer := range answers[:runs] {
+		count := 0
+		for _, other := range answers[:runs] {
+			if canonicalEqual(answer, other) {
+				count++
+			}
+		}
+		if count > bestCount {
+			bestCount = count
+			best = answer
+		} else if bestCount == 0 && i == 0 {
+			best = answer
+		}
+	}
+	return best, nil
+}
+
+// DecisionChanged reports whether the majority answer with the lesson differs
+// from the majority answer without it.
+func DecisionChanged(baseline, candidate []any, runs int) (bool, error) {
+	before, err := MajorityAnswer(baseline, runs)
+	if err != nil {
+		return false, err
+	}
+	after, err := MajorityAnswer(candidate, runs)
+	if err != nil {
+		return false, err
+	}
+	return !canonicalEqual(before, after), nil
+}
+
+// DecisionOutcome labels a with/without lesson change against the confirmed answer.
+func DecisionOutcome(before, after, truth any) string {
+	beforeOK := canonicalEqual(before, truth)
+	afterOK := canonicalEqual(after, truth)
+	switch {
+	case !beforeOK && afterOK:
+		return "improved"
+	case beforeOK && !afterOK:
+		return "worsened"
+	default:
+		return "changed"
+	}
+}
+
 func ScoreAnswer(kind model.AnswerKind, answer, correct any, cannot, person float64, correctIsPerson bool) float64 {
 	if kind == model.AnswerCannotAnswer {
 		if correctIsPerson {
