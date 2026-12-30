@@ -17,7 +17,13 @@ if (( total < 1 || shard < 0 || shard >= total )); then
   exit 2
 fi
 
-mapfile -t tests < <(go test ./internal/engine -list '.*' | grep '^Test' || true)
+race_args=()
+if [[ "${ENGINE_SHARD_RACE:-1}" != "0" ]]; then
+  race_args=(-race)
+fi
+
+# List with the same flags as the run, so the package is compiled once.
+mapfile -t tests < <(go test "${race_args[@]}" ./internal/engine -list '.*' | grep '^Test' || true)
 if (( ${#tests[@]} == 0 )); then
   echo "no internal/engine tests found" >&2
   exit 1
@@ -45,10 +51,6 @@ for i in "${!selected[@]}"; do
 done
 regex+=")$"
 
-race_args=()
-if [[ "${ENGINE_SHARD_RACE:-1}" != "0" ]]; then
-  race_args=(-race)
-fi
 timeout="${ENGINE_SHARD_TIMEOUT:-10m}"
 
 echo "engine shard ${shard}/${total}: ${#selected[@]} of ${#tests[@]} tests"

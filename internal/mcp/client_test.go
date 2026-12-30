@@ -434,8 +434,12 @@ func main() {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !strings.Contains(client.Stderr(), "boot warning") {
-		t.Fatalf("stderr ring=%q", client.Stderr())
+	// Another goroutine copies stderr, so it can finish after the replies.
+	for !strings.Contains(client.Stderr(), "boot warning") {
+		if time.Now().After(deadline) {
+			t.Fatalf("stderr ring=%q", client.Stderr())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

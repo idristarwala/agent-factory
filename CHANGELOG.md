@@ -34,6 +34,10 @@
 - The offline Phase 13 harness reports planted recall and FDR by discovery path. See #661.
 - Added an optional Python MCP forecasting sidecar under `tools/forecast_mcp` and an offline Prove It forecasting-excellence section that invokes `agent-factory forecast`. Required CI stays hermetic and does not download model weights. Metrics that need Chronos, restricted M5/FreshRetailNet extracts, LightGBM, statsforecast, or a live OpenRouter sweep are reported as unverified when those dependencies are absent.
 
+### CI
+
+- Pull request checks run each test once. The `postgres` job runs only the tests that open PostgreSQL, and the store tests get their own database, so they no longer roll the schema back under the engine tests. Race builds keep their own build cache, and the offline false-discovery trials run in parallel with the same results. A new push cancels the checks of the previous push, and Dependabot updates rebase only on request. See #692.
+
 ## 1.7.2 - 2026-12-30
 
 This release recovers Propose when reasoning models exhaust the completion budget, and includes the live-discovery and MCP circuit-breaker fixes already merged after v1.7.1. Schema remains v24.

@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -258,42 +259,30 @@ def run_offline_trials(null_seeds: list[int], planted_seeds: list[int]) -> list[
     sys.path.insert(0, str(PHASE13))
     from harness.generate import generate_domain_null, generate_scenario
 
-    trials = []
+    jobs = []
     for domain in pattern_finding_domains():
         domain_id = domain["id"]
         for seed in null_seeds:
             structured = seed % 2 == 0
             scenario = generate_domain_null(domain_id, seed, structured=structured)
-            discovery = tables_to_records(scenario["visible"])
-            holdout = tables_to_records(scenario["heldout"])
-            result = confirm_with_agent_factory(domain_id, discovery, holdout)
-            confirmed = list(result.get("confirmed") or [])
-            trials.append(
-                trial_from_grade(
-                    domain_id,
-                    seed,
-                    "structured_null" if structured else "null",
-                    scenario["labels"],
-                    confirmed,
-                    len(result.get("candidates") or []),
-                    int(result.get("hypotheses_tried") or 0),
-                )
-            )
+            jobs.append((domain_id, seed, "structured_null" if structured else "null", scenario))
         for seed in planted_seeds:
-            scenario = generate_scenario(seed, variety=True)
-            discovery = tables_to_records(scenario["visible"])
-            holdout = tables_to_records(scenario["heldout"])
-            result = confirm_with_agent_factory(domain_id, discovery, holdout)
-            confirmed = list(result.get("confirmed") or [])
-            trials.append(
-                trial_from_grade(
-                    domain_id,
-                    seed,
-                    "planted",
-                    scenario["labels"],
-                    confirmed,
-                    len(result.get("candidates") or []),
-                    int(result.get("hypotheses_tried") or 0),
-                )
-            )
-    return trials
+            jobs.append((domain_id, seed, "planted", generate_scenario(seed, variety=True)))
+
+    def run(job: tuple[str, int, str, dict[str, Any]]) -> dict[str, Any]:
+        domain_id, seed, kind, scenario = job
+        result = confirm_with_agent_factory(domain_id, tables_to_records(scenario["visible"]), tables_to_records(scenario["heldout"]))
+        return trial_from_grade(
+            domain_id,
+            seed,
+            kind,
+            scenario["labels"],
+            list(result.get("confirmed") or []),
+            len(result.get("candidates") or []),
+            int(result.get("hypotheses_tried") or 0),
+        )
+
+    # Each trial is its own process with its own database. map keeps the order,
+    # so the report does not depend on which trial finishes first.
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        return list(pool.map(run, jobs))
