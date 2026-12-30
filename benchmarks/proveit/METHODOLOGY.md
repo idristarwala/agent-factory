@@ -20,7 +20,8 @@ Offline fixture results and live results are reported in separate sections. Hist
 | Metric | Applies to | Direction | Notes |
 | --- | --- | --- | --- |
 | MAE, MAPE, sMAPE, pinball, RMSE, WAPE, MASE | Forecasting | Lower is better | Zero actuals stay finite |
-| Accuracy, exact match, joint F1 | Classification and pattern finding | Higher is better | Phase 13 requires exact slice and mechanism |
+| Accuracy, exact match, joint F1 | Classification and pattern finding | Higher is better | Domains 13–15 require exact slice and mechanism |
+| MASE, WRMSSE | Domain 15 forecasting | Lower is better | Compared with seasonal-naive and Croston baselines |
 | Lift | Agent Factory minus baseline, or the reverse for error metrics | Higher is better | Negative lift is published |
 | FDR | Null-control pattern finding | Lower is better | Release gate: every pattern-finding domain and the pooled result `<= 0.05` |
 | Planted recall | Planted-pattern trials | Higher is better | Floor is `0.5` |

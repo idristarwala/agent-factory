@@ -25,6 +25,7 @@ jobs:
         run: |
           python3 benchmarks/phase13/harness/smoke.py
           python3 -m unittest discover -s benchmarks/phase13/tests
+          python3 benchmarks/phase13/harness/standing.py
       - name: prove it offline smoke
         env:
           AGENT_FACTORY_BIN: ${{ github.workspace }}/agent-factory

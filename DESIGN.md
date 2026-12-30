@@ -11,6 +11,14 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 - Lesson, action, case, and work-queue state machines: Diagram 5
 - Per-role routing and domain loading: Diagram 6
 
+## Pattern-finding domains 13–15
+
+**Chosen:** reuse the Phase 13 planted-pattern harness, hash-lock the slice/mechanism grader, and score domains 13–15 in the standing suite. Restricted datasets download at run time and never enter git.
+
+**Rejected:** grading timestamp-only flags, committing non-commercial or login-only corpora, or using an LLM judge as the primary grader.
+
+**Why:** a pattern is useful only when the agent names the affected slice and the mechanism, and a leaked label or vendored restricted file would invalidate the measurement.
+
 ## Replication and evaluator lock
 
 **Chosen:** promote a pattern, lesson, or finding only when N fresh runs reproduce and the worst run meets the threshold. Hash-lock scoring rules and check files at run start and fail closed on tamper.

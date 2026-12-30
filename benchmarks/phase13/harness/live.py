@@ -14,6 +14,16 @@ EXPENSIVE_MODELS = {
     "openai/gpt-6.3-astra",
     "google/gemini-4-carbon",
 }
+TRIMMED_MATRIX = (
+    {"worker": "google/gemini-3.8-flash", "steward": "anthropic/claude-sonnet-5.6"},
+    {"worker": "google/gemini-3.8-flash", "steward": "x-ai/grok-4.7"},
+    {"worker": "openai/gpt-6-luna", "steward": "anthropic/claude-sonnet-5.6"},
+)
+DOMAIN_COST_USD = {
+    "phase-13-incident-cluster": 0.40,
+    "phase-14-inventory-censor": 0.45,
+    "phase-15-forecast-hierarchy": 0.50,
+}
 
 
 def main() -> int:
@@ -43,6 +53,11 @@ def main() -> int:
         "status": "configured",
         "note": "Spending cap and model policy passed. Drive Agent Factory and the single-LLM baseline through agent-factory eval/serve; CI never makes paid calls.",
         "baselines": ["seasonal_naive", "ets", "prophet", "lightgbm", "isolation_forest", "stl_residuals", "sql_group_by", "single_llm"],
+        "trimmed_matrix": list(TRIMMED_MATRIX),
+        "domain_cost_usd": DOMAIN_COST_USD,
+        "modes": ["autonomous", "human_governed", "hybrid"],
+        "unattended_intake": False,
+        "note_modes": "Unattended suite runs pass intake: false. Hybrid and human-governed attended jobs still wait for confirmation.",
     }
     out = Path("eval-results")
     out.mkdir(exist_ok=True)

@@ -24,6 +24,9 @@ PHASES = [
     {"id": "phase-10-lia-availability", "phase": 10, "tasks": ["classification", "single_llm"], "split": "entity"},
     {"id": "phase-11-assortment", "phase": 11, "tasks": ["tools", "single_llm"], "split": "entity"},
     {"id": "phase-12-cid-feed", "phase": 12, "tasks": ["classification", "single_llm"], "split": "family"},
+    {"id": "phase-13-incident-cluster", "phase": 13, "pack": "benchmarks/phase13/domains/incident-rca", "pattern_finding": True, "tasks": ["slice_search", "anomaly", "single_llm"], "split": "chronological"},
+    {"id": "phase-14-inventory-censor", "phase": 14, "pack": "benchmarks/phase13/domains/inventory-anomaly", "pattern_finding": True, "tasks": ["slice_search", "anomaly", "single_llm"], "split": "chronological"},
+    {"id": "phase-15-forecast-hierarchy", "phase": 15, "pack": "benchmarks/phase13/domains/forecast-regime", "pattern_finding": True, "tasks": ["forecasting", "anomaly", "slice_search", "single_llm"], "split": "chronological"},
 ]
 
 PACKS = [

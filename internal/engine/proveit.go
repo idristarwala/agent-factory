@@ -131,6 +131,9 @@ func ProveItCatalog() []ProveItDomain {
 		{ID: "phase-10-lia-availability", Phase: 10, Tasks: []string{"classification", "single_llm"}, License: "mixed-public"},
 		{ID: "phase-11-assortment", Phase: 11, Tasks: []string{"tools", "single_llm"}, License: "synthetic"},
 		{ID: "phase-12-cid-feed", Phase: 12, Tasks: []string{"classification", "single_llm"}, GroupBy: "family", License: "mixed-public"},
+		{ID: "phase-13-incident-cluster", Phase: 13, Pack: "benchmarks/phase13/domains/incident-rca", PatternFinding: true, Chronological: true, Tasks: []string{"slice_search", "anomaly", "single_llm"}, NullControls: true, License: "mixed", Redistribute: false},
+		{ID: "phase-14-inventory-censor", Phase: 14, Pack: "benchmarks/phase13/domains/inventory-anomaly", PatternFinding: true, Chronological: true, Tasks: []string{"slice_search", "anomaly", "single_llm"}, NullControls: true, License: "mixed", Redistribute: false},
+		{ID: "phase-15-forecast-hierarchy", Phase: 15, Pack: "benchmarks/phase13/domains/forecast-regime", PatternFinding: true, Chronological: true, Tasks: []string{"forecasting", "anomaly", "slice_search", "single_llm"}, NullControls: true, License: "mixed", Redistribute: false},
 	}
 	packs := []ProveItDomain{
 		{ID: "pattern-discovery", Phase: 13, Pack: "benchmarks/phase13/domains/pattern-discovery", PatternFinding: true, Chronological: true, Tasks: []string{"slice_search", "anomaly", "forecasting", "single_llm"}, NullControls: true, License: "synthetic", Redistribute: true},
@@ -246,6 +249,9 @@ func (f *Factory) patternVocab(domainID string) model.PatternVocab {
 		return d.PatternVocab
 	}
 	pack := filepath.Join(repoRootGuess(), "benchmarks", "phase13", "domains", domainID)
+	if catalog, ok := catalogByID(domainID); ok && strings.TrimSpace(catalog.Pack) != "" {
+		pack = filepath.Join(repoRootGuess(), filepath.FromSlash(catalog.Pack))
+	}
 	loaded, loadErr := domains.Load(pack)
 	if loadErr != nil {
 		return model.PatternVocab{}

@@ -307,6 +307,57 @@
       "commitment": "02c6c18fd04925990fe9b72fafe41b65338219b85b5da46a5b2e6bc9c5e47420",
       "pattern_finding": true,
       "null_controls": true
+    },
+    {
+      "domain_id": "phase-13-incident-cluster",
+      "phase": 13,
+      "split": "chronological",
+      "split_version": "v1.7.0",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "pattern_finding": true,
+      "null_controls": true,
+      "commitment": "2c663cec7f5b1812f8dfbb19bc4ca2c300fad7213f31e928fcf0ba84c8f0c7a7"
+    },
+    {
+      "domain_id": "phase-14-inventory-censor",
+      "phase": 14,
+      "split": "chronological",
+      "split_version": "v1.7.0",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "pattern_finding": true,
+      "null_controls": true,
+      "commitment": "c2a5e93f2c0267f106a2c94f325c91fa6e34a5fb5e550c7ed1339ca0cbd3fb3f"
+    },
+    {
+      "domain_id": "phase-15-forecast-hierarchy",
+      "phase": 15,
+      "split": "chronological",
+      "split_version": "v1.7.0",
+      "public_partitions": [
+        "train",
+        "development"
+      ],
+      "sealed_partitions": [
+        "holdout",
+        "release_test"
+      ],
+      "pattern_finding": true,
+      "null_controls": true,
+      "commitment": "951bca00a9eddef3e3d9cede299e5a918a0646ff5b32691b9aad38f5955dff6e"
     }
   ]
 }
