@@ -101,8 +101,8 @@ func (f *Factory) StartInvestigation(req InvestigationRequest) (model.Investigat
 		},
 		Swarm: req.Swarm || len(req.PartitionBy) > 0 || req.MaxRounds > 1, Seed: req.Seed,
 		PartitionBy: append([]string{}, req.PartitionBy...), PartitionKind: req.PartitionKind, MaxRounds: req.MaxRounds,
-		HoldoutRecords: append([]map[string]any{}, req.HoldoutRecords...),
-		CreatedAt:      now, UpdatedAt: now,
+		HoldoutRecords: append([]map[string]any{}, req.HoldoutRecords...), Scripts: append([]string{}, req.Scripts...),
+		CreatedAt: now, UpdatedAt: now,
 	}
 	if req.DoneCriteria != nil {
 		normalized, normErr := done.Normalize(*req.DoneCriteria)
@@ -226,13 +226,27 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 		return f.runSwarmInvestigation(ctx, run, req, records, snap, discoveryRecs, holdoutRecs)
 	}
 
+	if measure == "" && len(discoveryRecs) > 0 {
+		picked, options := discovery.PickMeasure(req.Question, discoveryRecs, append(append([]string{}, req.GroupBy...), timeField(req)))
+		switch {
+		case picked != "":
+			measure = picked
+			run.Measures = []string{picked}
+			run.Warning = strings.TrimSpace(run.Warning + " no measure was named, so " + picked + " was used")
+		case len(options) > 0:
+			return f.failInvestigation(run, fmt.Errorf("could not tell which column the question is about; name one as the measure: %s", strings.Join(options, ", ")))
+		default:
+			run.Warning = strings.TrimSpace(run.Warning + " the records have no numeric column, so nothing was compared")
+		}
+	}
+
 	compared, err := discovery.Compare(discoveryRecs, discovery.Options{
 		GroupBy: req.GroupBy, Measure: measure, Outcome: outcome, TimeField: timeField(req), MinSupport: 2,
 	})
 	if err != nil {
 		return f.failInvestigation(run, err)
 	}
-	patterns := rankPatterns(req.Question, compared, holdoutRecs, snap)
+	patterns := rankPatterns(req.Question, measure, compared, holdoutRecs, snap)
 	run.Patterns = patterns
 	run.NoPattern = len(patterns) == 0
 	run.Status, run.State = model.InvestigationCompleted, model.InvestigationCompleted
@@ -368,6 +382,23 @@ func (f *Factory) CancelInvestigation(id string) (model.InvestigationRun, error)
 	return run, nil
 }
 
+// requestFromRun rebuilds the request a stored run was started with, without its records.
+func requestFromRun(run model.InvestigationRun) InvestigationRequest {
+	req := InvestigationRequest{
+		DomainID: run.DomainID, Question: run.Question, Sources: run.Sources, Filters: run.Filters,
+		TimeRange: run.TimeRange, Measures: run.Measures, GroupBy: run.GroupBy,
+		Swarm: run.Swarm, Seed: run.Seed, PartitionBy: run.PartitionBy, PartitionKind: run.PartitionKind,
+		MaxRounds: run.MaxRounds, HoldoutRecords: run.HoldoutRecords, Scripts: run.Scripts,
+	}
+	if run.Budget != nil {
+		req.MaxCostUSD = asFloat(run.Budget["max_cost_usd"])
+		req.MaxWallMS = int(asFloat(run.Budget["max_wall_ms"]))
+		req.MaxRows = int(asFloat(run.Budget["max_rows"]))
+		req.MaxTokens = int(asFloat(run.Budget["max_tokens"]))
+	}
+	return req
+}
+
 func (f *Factory) rehydrateInvestigations() error {
 	rows, err := f.listKind("investigation_run")
 	if err != nil {
@@ -381,18 +412,7 @@ func (f *Factory) rehydrateInvestigations() error {
 		if run.Status != model.InvestigationQueued && run.Status != model.InvestigationRunning {
 			continue
 		}
-		req := InvestigationRequest{
-			DomainID: run.DomainID, Question: run.Question, Sources: run.Sources, Filters: run.Filters,
-			TimeRange: run.TimeRange, Measures: run.Measures, GroupBy: run.GroupBy, Wait: false,
-			Swarm: run.Swarm, Seed: run.Seed, PartitionBy: run.PartitionBy, PartitionKind: run.PartitionKind,
-			MaxRounds: run.MaxRounds, HoldoutRecords: run.HoldoutRecords,
-		}
-		if run.Budget != nil {
-			req.MaxCostUSD = asFloat(run.Budget["max_cost_usd"])
-			req.MaxWallMS = int(asFloat(run.Budget["max_wall_ms"]))
-			req.MaxRows = int(asFloat(run.Budget["max_rows"]))
-			req.MaxTokens = int(asFloat(run.Budget["max_tokens"]))
-		}
+		req := requestFromRun(run)
 		if run.SnapshotID != "" {
 			if snapRaw, err := f.Store.Get("dataset_snapshot", run.SnapshotID); err == nil && snapRaw != nil {
 				snap, _ := decode[model.DatasetSnapshot](snapRaw)
@@ -451,13 +471,13 @@ func splitHoldout(records []discovery.Record) (discoveryRecs, holdout []discover
 	return discoveryRecs, holdout, discoveryIDs, holdoutIDs
 }
 
-func rankPatterns(question string, compared discovery.Result, holdout []discovery.Record, snap model.DatasetSnapshot) []map[string]any {
+func rankPatterns(question, measure string, compared discovery.Result, holdout []discovery.Record, snap model.DatasetSnapshot) []map[string]any {
 	var out []map[string]any
 	for i, cand := range compared.Candidates {
 		status := "candidate"
 		if snap.Truncated {
 			status = "incomplete_truncated_data"
-		} else if holdoutConsistent(cand, holdout) {
+		} else if holdoutConsistent(cand, measure, holdout) {
 			status = "holdout_consistent"
 		} else if len(holdout) > 0 {
 			status = "holdout_inconsistent"
@@ -474,40 +494,21 @@ func rankPatterns(question string, compared discovery.Result, holdout []discover
 	return out
 }
 
-func holdoutConsistent(cand discovery.Candidate, holdout []discovery.Record) bool {
-	if len(holdout) == 0 {
+func holdoutConsistent(cand discovery.Candidate, measure string, holdout []discovery.Record) bool {
+	if len(holdout) == 0 || measure == "" || cand.MeasureMean == nil {
 		return false
 	}
 	inSum, inN, outSum, outN := 0.0, 0, 0.0, 0
-	measure := ""
-	if cand.MeasureMean != nil {
-		for _, rec := range holdout {
-			for key, value := range rec.Fields {
-				if key == "id" {
-					continue
-				}
-				if _, ok := cand.Slice.Dimensions[key]; ok {
-					continue
-				}
-				if _, err := parseMaybeFloat(value); err == nil {
-					measure = key
-					break
-				}
-			}
-			if measure != "" {
-				break
-			}
-		}
-	}
-	if measure == "" {
-		return false
-	}
 	for _, rec := range holdout {
+		value, ok := discovery.Number(rec.Fields[measure])
+		if !ok {
+			continue
+		}
 		if discovery.ScopeApplies(cand.Scope, rec) {
-			inSum += asFloatVal(rec.Fields[measure])
+			inSum += value
 			inN++
 		} else {
-			outSum += asFloatVal(rec.Fields[measure])
+			outSum += value
 			outN++
 		}
 	}
