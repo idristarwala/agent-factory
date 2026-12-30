@@ -8,6 +8,10 @@
 
 ### Engine
 
+- `investigate` without a measure uses the numeric column the question names, and says so. When the question does not settle it, the run fails and lists the columns to choose from instead of reporting no pattern. The holdout check now reads the measure being tested. See #705.
+- Confirming clarify-first intake keeps an investigation's measures, groups, filters, sources and limits. A plain-language success answer guides the worker instead of becoming an unknown test that always fails. See #705.
+- The specialist coordinator asks for a team with its own prompt and schema. It used to inherit the domain's strict answer schema, which left no place to return specialists. See #705.
+- Commands create the local database folder, so `load-domain` works in a new folder. See #705.
 - Added labeled forecasting tools so agents orchestrate statistical models instead of inventing numbers: `forecast_series`, `backtest_forecast`, `select_forecast_model`, `forecast_tsfm`, `classify_demand_pattern`, `forecast_intermittent`, `impute_stockouts`, `reconcile_hierarchy`, `calibrate_intervals`, `forecast_global_panel`, `detect_regime_shifts`, and `residual_regime_critic`. Pure-Go fallbacks are named `go-fallback` and are never reported as statsforecast, LightGBM, Chronos, or TimesFM. Foundation-model weights fail explicitly when absent. Point-in-time cutoffs drop future observations. Shared PELT/BOCPD detectors live in `internal/changepoint`. See #655, #656, #657, #658, #659, and #660.
 - Reopening or correcting a case keeps the evidence it was submitted with. Observe reuses that submitted evidence when live sources cannot collect the same facts again, so a correction no longer turns a present `sku` such as `ABC-12` into unknown. Lesson tests leave out cases whose evidence is missing and report those cases. See #639.
 - Activation preview lists only settled cases whose majority answer differs with and without the lesson, and labels each change `improved`, `worsened`, or `changed`. A case that stays wrong in the same way is not listed. See #641.

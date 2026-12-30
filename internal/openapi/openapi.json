@@ -650,6 +650,9 @@
             },
             "type": "array"
           },
+          "success_means": {
+            "type": "string"
+          },
           "swarm_state_id": {
             "type": "string"
           },

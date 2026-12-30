@@ -2,6 +2,12 @@
 
 Shared rules for every agent and person working here. Other agent files point to this one.
 
+## The goal
+
+> Give agent-factory a goal, and the steward builds, runs and improves the swarm of agents needed to reach it. Feedback from customers and stakeholders becomes the rules that govern the swarm.
+
+This is what the project is for. Users should not have to write agent definitions, prompts, scripts or column lists. Weigh every change against it, and do not remove or narrow it without Idris's say. The code does not do all of this yet; #704 tracks what is missing.
+
 ## Working with other agents
 
 Claude, Grok, Codex, and Antigravity share this repository. Antigravity reviews. Any of the others can build. Idris decides priorities and merges.

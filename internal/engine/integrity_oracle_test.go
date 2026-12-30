@@ -73,7 +73,7 @@ func TestHoldoutConsistentRejectsSignReversedHoldout(t *testing.T) {
 		holdout = append(holdout, discovery.Record{ID: "h" + string(rune('a'+i)), Fields: map[string]any{"store_id": "S1", "delay_days": 2.0}})
 		holdout = append(holdout, discovery.Record{ID: "r" + string(rune('a'+i)), Fields: map[string]any{"store_id": "S2", "delay_days": 10.0}})
 	}
-	if holdoutConsistent(cand, holdout) {
+	if holdoutConsistent(cand, "delay_days", holdout) {
 		t.Fatal("sign-reversed holdout must not confirm the discovery effect")
 	}
 }
