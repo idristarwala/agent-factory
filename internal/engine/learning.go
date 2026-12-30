@@ -275,6 +275,9 @@ func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Fe
 	if len(readings) == 0 {
 		readings = f.interpretReadings(fb, context)
 	}
+	if unknown, fields := f.unknownReadingField(fb, context, readings); unknown != "" && context["choice"] == nil {
+		return f.askFeedbackQuestion(fb, context, readings, learning.QuestionForUnknownField(unknown, fields))
+	}
 	if len(readings) > 1 && context["choice"] == nil {
 		q := learning.QuestionFor(readings, fmt.Sprint(context["disagreeing_case"]))
 		qid := ids.New("qst")
@@ -300,6 +303,9 @@ func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Fe
 		idx = 0
 	}
 	chosen := readings[idx]
+	if unknown, fields := f.unknownReadingField(fb, context, []learning.Reading{chosen}); unknown != "" {
+		return f.askFeedbackQuestion(fb, context, readings, learning.QuestionForUnknownField(unknown, fields))
+	}
 	if chosen.OneTime {
 		return f.answerFeedback(fb, model.FeedbackApplied, "one-time correction; it will not become a lesson")
 	}
@@ -334,9 +340,23 @@ func (f *Factory) interpretReadings(fb model.Feedback, context map[string]any) [
 	steward := f.ProviderFor(providers.RoleSteward)
 	if steward != nil && steward.Name() != "offline" {
 		domainHint, _ := context["domain_id"].(string)
+		if domainHint == "" && fb.CaseID != "" {
+			if c, cerr := f.getCase(fb.CaseID); cerr == nil {
+				domainHint = c.DomainID
+			}
+		}
+		fields := f.domainFieldNames(domainHint)
+		if context["fields"] == nil && len(fields) > 0 {
+			context["fields"] = fields
+		}
+		instructions := fb.OriginalWords
+		if len(fields) > 0 {
+			instructions = strings.TrimSpace(instructions + "\nUse only these domain field names: " + strings.Join(fields, ", ") + ". If the feedback names a field that is not in this list, ask which field was meant instead of inventing a lesson.")
+		}
 		resp, err := steward.Complete(stdctx.Background(), providers.Request{
-			Purpose: "interpret", Instructions: f.withRolePrompt(domainHint, "steward", fb.OriginalWords),
-			Snapshot: map[string]any{"feedback": fb.OriginalWords, "context": context},
+			Purpose: "interpret", Instructions: f.withRolePrompt(domainHint, "steward", instructions),
+			Snapshot:     map[string]any{"feedback": fb.OriginalWords, "context": context, "fields": fields},
+			AnswerFields: fieldDocsFromNames(fields),
 		})
 		body := map[string]any{"role": "steward", "provider": steward.Name(), "model": providers.ModelOf(steward)}
 		if usage := usageFields(resp.Usage); usage != nil {
@@ -393,6 +413,7 @@ func (f *Factory) CaptureLesson(domainID, statement, authority, origin string, s
 	if err := f.save("lesson", lesson.ID, lesson); err != nil {
 		return model.Lesson{}, err
 	}
+	f.surfaceLessonConflicts(lesson)
 	return lesson, nil
 }
 
@@ -417,6 +438,7 @@ func (f *Factory) ConfirmUnderstanding(lessonID, actorID, statement string, scop
 	if err := f.save("lesson", lesson.ID, lesson); err != nil {
 		return lesson, err
 	}
+	f.surfaceLessonConflicts(lesson)
 	return lesson, nil
 }
 
@@ -452,6 +474,7 @@ func (f *Factory) ClassifyLesson(lessonID, actorID string, kind model.LessonKind
 			if err := f.save("conflict", lesson.ID, settlement); err != nil {
 				return lesson, err
 			}
+			f.notifyLessonConflict(lesson, conflicts[0], settlement)
 			if ask, _ := settlement["ask_people"].(bool); ask || fmt.Sprint(settlement["winner"]) != lesson.ID {
 				return lesson, f.refuse("lesson", "conflict brought to the people who own the lessons")
 			}
@@ -491,7 +514,7 @@ func (f *Factory) peerLessons(candidate model.Lesson) []model.Lesson {
 			continue
 		}
 		switch lesson.State {
-		case model.LessonActive, model.LessonUnderAssessment, model.LessonUnderstood, model.LessonOnTrial:
+		case model.LessonActive, model.LessonUnderAssessment, model.LessonUnderstood, model.LessonOnTrial, model.LessonCaptured, model.LessonHeld:
 			out = append(out, lesson)
 		}
 	}
@@ -678,6 +701,13 @@ func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, b
 	result["held_out"] = true
 	result["held_out_cases"] = len(filteredBase)
 	result["lesson_id"] = lesson.ID
+	result["field_harm"] = learning.FieldHarmFromReplay(d, filteredReplay)
+	if field, _ := lesson.Scope["field"].(string); field != "" {
+		result["lesson_field"] = field
+		if harm, ok := result["field_harm"].(map[string]any); ok {
+			result["lesson_field_harm"] = harm[field]
+		}
+	}
 	if len(holdoutAudit) > 0 {
 		result["holdout"] = holdoutAudit
 	}
@@ -766,6 +796,7 @@ func (f *Factory) assessPolicyLesson(ctx stdctx.Context, lesson model.Lesson, d 
 		"baseline": baseline, "candidate": candidate, "held_out": true, "held_out_cases": len(baseline),
 		"in_scope_held_out": inScope, "out_of_scope_harm": harm, "out_of_scope_flips": outHarm, "in_scope_flipped": inFlips,
 		"h_max": d.HMax, "kind": "policy",
+		"field_harm": learning.FieldHarmFromReplay(d, replay),
 	}
 }
 
@@ -1473,6 +1504,67 @@ func readingsFromAny(v any) []learning.Reading {
 	default:
 		return nil
 	}
+}
+
+func (f *Factory) askFeedbackQuestion(fb model.Feedback, context map[string]any, readings []learning.Reading, q string) (model.Feedback, error) {
+	qid := ids.New("qst")
+	if err := f.save("question", qid, map[string]any{
+		"id": qid, "feedback_id": fb.ID, "question": q, "status": "open",
+		"readings": readingsToMaps(readings), "context": context,
+	}); err != nil {
+		return model.Feedback{}, err
+	}
+	fb.OutcomeReason = q
+	held, err := f.answerFeedback(fb, model.FeedbackAsked, q)
+	if err != nil {
+		return held, err
+	}
+	held.LookingAt = mergeLookingAt(held.LookingAt, map[string]any{"question_id": qid})
+	if err := f.save("feedback", held.ID, held); err != nil {
+		return held, err
+	}
+	return held, nil
+}
+
+func (f *Factory) unknownReadingField(fb model.Feedback, context map[string]any, readings []learning.Reading) (string, []string) {
+	domainID, _ := context["domain_id"].(string)
+	if domainID == "" && fb.CaseID != "" {
+		if c, err := f.getCase(fb.CaseID); err == nil {
+			domainID = c.DomainID
+		}
+	}
+	fields := f.domainFieldNames(domainID)
+	if len(fields) == 0 {
+		return "", fields
+	}
+	for _, reading := range readings {
+		if unknown := learning.UnknownLessonField(reading, fields); unknown != "" {
+			return unknown, fields
+		}
+	}
+	return "", fields
+}
+
+func (f *Factory) domainFieldNames(domainID string) []string {
+	if domainID == "" {
+		return nil
+	}
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return nil
+	}
+	return learning.DomainFieldNames(d)
+}
+
+func fieldDocsFromNames(fields []string) []map[string]any {
+	if len(fields) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(fields))
+	for _, name := range fields {
+		out = append(out, map[string]any{"name": name})
+	}
+	return out
 }
 
 func readingsToMaps(readings []learning.Reading) []map[string]any {

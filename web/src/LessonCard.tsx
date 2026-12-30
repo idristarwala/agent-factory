@@ -108,6 +108,14 @@ export function LessonCard({
           <h3>Held-out assessment and shadow gate</h3>
           <ul>
             <li>Assessment: {assessmentLabel(assessment.assessment ?? assessment.verdict ?? assessment.held_out ?? "not run yet")}</li>
+            {assessment.field_harm && typeof assessment.field_harm === "object" ? (
+              <li>
+                Harm by field:{" "}
+                {Object.entries(assessment.field_harm as Record<string, { broken?: number; fixed?: number }>)
+                  .map(([field, row]) => `${field} fixed ${row.fixed ?? 0}, broken ${row.broken ?? 0}`)
+                  .join("; ")}
+              </li>
+            ) : null}
             {shadow && (
               <>
                 <li>Held-out change: {displayValue(shadow.delta)}</li>

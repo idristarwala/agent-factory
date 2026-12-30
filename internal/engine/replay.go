@@ -541,7 +541,7 @@ func replayFieldDiffs(d model.Domain, answers []any, truth any) []map[string]any
 		return nil
 	}
 	if domainHasFields(d) {
-		return learning.StructuralFieldDiffs(answers[len(answers)-1], truth)
+		return learning.StructuralFieldDiffsDomain(d, answers[len(answers)-1], truth)
 	}
 	return learning.StructuralFieldDiffs(answers[len(answers)-1], truth)
 }
@@ -803,17 +803,8 @@ func scoreAgainstTruth(d model.Domain, answer, truth any) float64 {
 			}
 			return 0
 		}
-		if learning.NumericScoringEnabled(d) {
-			score, _ := learning.MixFieldScores(d, got, want)
-			return score
-		}
-		matched := 0
-		for _, field := range d.AnswerFields {
-			if scalarEqual(got[field.Name], want[field.Name]) {
-				matched++
-			}
-		}
-		return float64(matched) / float64(len(d.AnswerFields))
+		score, _ := learning.MixFieldScores(d, got, want)
+		return score
 	}
 	if learning.NumericScoringEnabled(d) {
 		return learning.ScoreAnswerConfigured(d, "", kind, answer, truth, d.CannotAnswerScore, d.PersonMustDecideScore, correctIsPerson)

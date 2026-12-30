@@ -268,91 +268,6 @@ func FindConflicts(candidate model.Lesson, active []model.Lesson) []model.Lesson
 	return found
 }
 
-func StatementsConflict(left, right string) bool {
-	a := statementIntent(left)
-	b := statementIntent(right)
-	if a.action == "" || b.action == "" {
-		return false
-	}
-	if a.subject != "" && b.subject != "" && a.subject != b.subject && a.subject != "all" && b.subject != "all" {
-		return false
-	}
-	if a.action == b.action && a.polarity != b.polarity {
-		return true
-	}
-	if oppositeActions(a.action, b.action) && a.polarity == b.polarity {
-		return true
-	}
-	if oppositeActions(a.action, b.action) && a.polarity != b.polarity {
-		return false
-	}
-	return false
-}
-
-type intent struct {
-	action   string
-	polarity int
-	subject  string
-}
-
-func statementIntent(statement string) intent {
-	lowered := strings.ToLower(strings.TrimSpace(statement))
-	out := intent{polarity: 1, subject: "all"}
-	for _, neg := range []string{"never ", "do not ", "don't ", "dont ", "not ", "no "} {
-		if strings.Contains(lowered, neg) {
-			out.polarity = -1
-			break
-		}
-	}
-	switch {
-	case containsAny(lowered, "never split", "do not split", "don't split", "keep together", "same group", "one group", "put all", "always group", "group every", "widths never matter", "widths do not matter"):
-		out.action = "group"
-		if containsAny(lowered, "never split", "do not split", "don't split", "widths never matter", "widths do not matter") {
-			out.polarity = 1
-		}
-	case containsAny(lowered, "keep separate", "keep apart", "different products", "always split", "must split", "split x", "split mixed"):
-		out.action = "split"
-	case strings.Contains(lowered, "split"):
-		out.action = "split"
-	case containsAny(lowered, "group", "together", "merge"):
-		out.action = "group"
-	}
-	if strings.Contains(lowered, "width") {
-		out.subject = "width"
-	}
-	return out
-}
-
-func oppositeActions(left, right string) bool {
-	return (left == "split" && right == "group") || (left == "group" && right == "split")
-}
-
-func containsAny(text string, needles ...string) bool {
-	for _, needle := range needles {
-		if strings.Contains(text, needle) {
-			return true
-		}
-	}
-	return false
-}
-
-func InferredAnswer(statement string) (string, bool) {
-	intent := statementIntent(statement)
-	switch intent.action {
-	case "group":
-		if intent.polarity < 0 {
-			return "split", true
-		}
-		return "grouped", true
-	case "split":
-		if intent.polarity < 0 {
-			return "grouped", true
-		}
-		return "split", true
-	}
-	return "", false
-}
-
 func LessonFingerprint(lesson model.Lesson) string {
 	payload := map[string]any{
 		"statement": lesson.Statement,
@@ -851,6 +766,37 @@ func StructuralFieldDiffs(got, want any) []map[string]any {
 	var out []map[string]any
 	for _, name := range names {
 		match := AnswersEqual(left[name], right[name])
+		out = append(out, map[string]any{"field": name, "got": left[name], "want": right[name], "match": match})
+	}
+	return out
+}
+
+// StructuralFieldDiffsDomain compares structured answers using domain field rules,
+// including unordered lists.
+func StructuralFieldDiffsDomain(d model.Domain, got, want any) []map[string]any {
+	left, _ := got.(map[string]any)
+	right, _ := want.(map[string]any)
+	if left == nil && right == nil {
+		return StructuralFieldDiffs(got, want)
+	}
+	keys := map[string]bool{}
+	for k := range left {
+		keys[k] = true
+	}
+	for k := range right {
+		keys[k] = true
+	}
+	names := make([]string, 0, len(keys))
+	for k := range keys {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	var out []map[string]any
+	for _, name := range names {
+		match := AnswersEqual(left[name], right[name])
+		if field, ok := FieldByName(d, name); ok {
+			match = FieldValuesEqual(field, left[name], right[name])
+		}
 		out = append(out, map[string]any{"field": name, "got": left[name], "want": right[name], "match": match})
 	}
 	return out
