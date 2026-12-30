@@ -11,9 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 FLOOR_PATH = ROOT / "tools" / "coverage_floor.txt"
 
 
-def main() -> int:
-    floor = float(FLOOR_PATH.read_text(encoding="utf-8").strip() or "0")
-    profile = ROOT / "coverage.out"
+def run_tests(profile: pathlib.Path) -> int:
     listed = subprocess.run(
         ["go", "list", "-f", "{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}", "./..."],
         cwd=ROOT,
@@ -22,10 +20,19 @@ def main() -> int:
         text=True,
     )
     pkgs = [p for p in listed.stdout.split() if p and not p.endswith("/internal/engine")]
-    cmd = ["go", "test", "-coverprofile", str(profile), "-count=1", *pkgs]
-    proc = subprocess.run(cmd, cwd=ROOT)
-    if proc.returncode != 0:
-        return proc.returncode
+    return subprocess.run(["go", "test", "-coverprofile", str(profile), "-count=1", *pkgs], cwd=ROOT).returncode
+
+
+def main() -> int:
+    floor = float(FLOOR_PATH.read_text(encoding="utf-8").strip() or "0")
+    profile = ROOT / "coverage.out"
+    if len(sys.argv) > 1:
+        # CI passes the profile its race run already wrote, so the tests run once.
+        profile = pathlib.Path(sys.argv[1]).resolve()
+    else:
+        code = run_tests(profile)
+        if code != 0:
+            return code
     cover = subprocess.run(
         ["go", "tool", "cover", "-func", str(profile)],
         cwd=ROOT,

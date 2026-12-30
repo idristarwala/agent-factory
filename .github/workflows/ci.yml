@@ -5,30 +5,42 @@ on:
   push:
     branches: [main]
 
+# A new push to a pull request stops the checks of the previous push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   go-packages:
     name: go-packages
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      # The race detector also turns on pointer checks. They take most of the
+      # time in the SQLite library, which is not our code.
+      GOFLAGS: -gcflags=modernc.org/...=-d=checkptr=0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
+          # Race builds get their own cache. With the default key, whichever job
+          # finished first saved it, and a small job left every other one empty.
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/ci.yml
       - name: gofmt
         run: test -z "$(gofmt -l . | grep -v '^web/' || true)"
       - name: vet
         run: go vet ./...
-      - name: lint
-        run: go vet ./...
       - name: test
         run: |
-          mapfile -t pkgs < <(go list ./... | grep -v '/internal/engine$')
-          go test -race -timeout 10m "${pkgs[@]}"
+          mapfile -t pkgs < <(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... | grep -v '/internal/engine$')
+          go test -race -timeout 10m -covermode=atomic -coverprofile=coverage.out "${pkgs[@]}"
       - name: package boundaries
         run: go run scripts/check_deps.go
       - name: coverage floor
-        run: python3 scripts/check_coverage_floor.py
+        run: python3 scripts/check_coverage_floor.py coverage.out
       - name: govulncheck
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
@@ -38,17 +50,22 @@ jobs:
     name: go-engine-${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      GOFLAGS: -gcflags=modernc.org/...=-d=checkptr=0
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/ci.yml
       - name: test engine shard
-        run: bash scripts/ci_engine_shard.sh "${{ matrix.shard }}" 8
+        run: bash scripts/ci_engine_shard.sh "${{ matrix.shard }}" 4
 
   go:
     name: go
@@ -63,11 +80,11 @@ jobs:
           test "${{ needs.go-packages.result }}" = success
           test "${{ needs.go-engine.result }}" = success
 
-  postgres-store:
-    name: postgres-store
+  postgres:
+    name: postgres
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    services: &postgres-service
+    services:
       postgres:
         image: postgres:16
         env:
@@ -81,45 +98,33 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-    env: &postgres-env
-      DATABASE_URL: postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
+    env:
+      GOFLAGS: -gcflags=modernc.org/...=-d=checkptr=0
+      POSTGRES_URL: postgres://agent:agent@127.0.0.1:5432
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
-      - run: go test -race -timeout 10m ./internal/store
-
-  postgres-engine:
-    name: postgres-engine-${{ matrix.shard }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
-    services: *postgres-service
-    env: *postgres-env
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26.x"
-      - name: test engine shard on PostgreSQL
-        run: bash scripts/ci_engine_shard.sh "${{ matrix.shard }}" 4
-
-  postgres:
-    name: postgres
-    if: ${{ always() }}
-    needs: [postgres-store, postgres-engine]
-    runs-on: ubuntu-latest
-    steps:
-      - name: require PostgreSQL shards
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/ci.yml
+      # Only the tests that open PostgreSQL. The others use SQLite and already
+      # run in go-packages and go-engine.
+      - name: engine tests on PostgreSQL
         run: |
-          echo "postgres-store=${{ needs.postgres-store.result }}"
-          echo "postgres-engine=${{ needs.postgres-engine.result }}"
-          test "${{ needs.postgres-store.result }}" = success
-          test "${{ needs.postgres-engine.result }}" = success
+          pattern="$(go run scripts/postgres_tests.go ./internal/engine)"
+          DATABASE_URL="${POSTGRES_URL}/agent_factory?sslmode=disable" \
+            go test -race -timeout 10m ./internal/engine -count=1 -run "$pattern"
+      # The store tests roll the schema back, so they need a database that no
+      # other package is using.
+      - name: store tests on PostgreSQL
+        if: ${{ !cancelled() }}
+        run: |
+          psql "${POSTGRES_URL}/agent_factory" -c 'CREATE DATABASE agent_factory_store'
+          pattern="$(go run scripts/postgres_tests.go ./internal/store)"
+          DATABASE_URL="${POSTGRES_URL}/agent_factory_store?sslmode=disable" \
+            go test -race -timeout 10m ./internal/store -count=1 -run "$pattern"
 
   web:
     name: web
@@ -148,6 +153,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/evaluation.yml
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -186,6 +194,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
+          cache: false
       - name: OpenAPI document matches generator
         run: |
           go run ./cmd/openapi-gen
@@ -201,6 +210,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
+          cache: false
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -237,6 +247,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
+      # C: is slow on these runners, and every test writes a database.
+      - name: use the fast disk for test files
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: test
         shell: bash
         run: |
@@ -258,6 +274,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
+      # C: is slow on these runners, and every test writes a database.
+      - name: use the fast disk for test files
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: test engine shard
         shell: bash
         env:

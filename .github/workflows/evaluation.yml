@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: "0 6 * * 1"
 
+# A new push to a pull request stops the checks of the previous push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   evaluate:
     runs-on: ubuntu-latest
@@ -19,6 +24,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/evaluation.yml
       - run: CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
       - run: ./agent-factory evaluate
       - name: phase 13 offline smoke

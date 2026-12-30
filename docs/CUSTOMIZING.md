@@ -132,7 +132,7 @@ Run the storage tests against Postgres:
 
 ```bash
 DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable \
-  go test ./internal/store ./internal/engine
+  go test -p 1 ./internal/store ./internal/engine
 ```
 
 Keep the five strict boundaries atomic when you change storage: single-use authorizations, durable send intentions, config activation, one decision per proposal, budget reservation.
