@@ -133,6 +133,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runProveIt(args[1:], stdout, stderr)
 	case "stats":
 		return runStats(args[1:], stdout, stderr)
+	case "pattern":
+		return runPattern(args[1:], stdout, stderr)
 	case "replication":
 		return runReplication(args[1:], stdout, stderr)
 	case "evaluator-lock":
@@ -199,6 +201,7 @@ commands:
   db rollback          roll back the latest schema migration [--to VERSION]
   proveit              run Prove It baselines, sealed holdouts, the FDR gate, or the scorecard
   stats                compute BinomialTail, rest-rate, or FDR-adjusted p-values
+  pattern              run anomaly, change-point, RCA, causal, VUS, or offline eval tools
   replication          list worst-of-N replication gates [--id ID]
   evaluator-lock       list hash-locked evaluator manifests [--id ID]
   report               render a finding, scorecard, or run HTML report from structured data

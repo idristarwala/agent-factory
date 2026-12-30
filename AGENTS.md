@@ -15,9 +15,10 @@ Architecture diagrams, request flows, the storage ER model, and state machines a
 - `internal/store` — SQLite WAL and PostgreSQL
 - `internal/providers` — OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible, offline; strict `json_schema`, token streaming, fallback chains, and the USD pricing catalog
 - `internal/domains` — YAML/JSON + `SKILL.md` loader
-- `internal/mcp` — stdio and Streamable HTTP MCP client (`2024-11-05` newline-delimited JSON-RPC on stdio) with resources, prompts, list_changed refresh, resource subscribe/read, crash restart, Bearer headers, and OAuth 2.1 including interactive authorization-code + PKCE; domain `mcp` servers are connected on load and used by the worker tool loop. Pattern-finding domains also receive the built-in read-only tools `decompose_series`, `score_anomalies`, `slice_drilldown`, and `correlate_logs_traces`.
+- `internal/mcp` — stdio and Streamable HTTP MCP client (`2024-11-05` newline-delimited JSON-RPC on stdio) with resources, prompts, list_changed refresh, resource subscribe/read, crash restart, Bearer headers, and OAuth 2.1 including interactive authorization-code + PKCE; domain `mcp` servers are connected on load and used by the worker tool loop. Pattern-finding domains also receive the built-in read-only tools `decompose_series`, `score_anomalies`, `detect_changepoints`, `score_subsequences`, `slice_drilldown`, `localize_multidim_rca`, `discover_causal_graph`, `estimate_causal_effect`, and `correlate_logs_traces`.
 - `internal/source`, `internal/predicate`, `internal/discovery`, `internal/llm` — declarative evidence connectors, shared predicate algebra, dataset comparison, and source/authority provenance
 - `internal/eval` — baselines A–F, planted-lesson gate, synthetic generator
+- `internal/timeseries`, `internal/rca`, `internal/causal` — MSTL residual anomaly scores, shared PELT/BOCPD change points, multi-dimensional RCA, and lagged causal graphs with refuted effects
 - `internal/reports` — reusable HTML templates for findings, scorecards, and run reports
 - `internal/obs`, `internal/openapi`, `internal/supply`, `internal/domaintest` — slog/metrics/traces, embedded OpenAPI, signature verification, and domain-pack CI tests
 - `web/` — React operator UI
@@ -108,6 +109,7 @@ python3 scripts/check_prepared_scorecard.py
 ./agent-factory proveit catalog
 ./agent-factory proveit scorecard
 ./agent-factory stats binomial --k 10 --n 10
+./agent-factory pattern eval
 ./agent-factory business-value --input score.json
 ./agent-factory benchmark-submit --input submission.json
 ./agent-factory challenge-intake --path benchmarks/challenges/example-late-delivery

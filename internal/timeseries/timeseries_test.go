@@ -1,0 +1,185 @@
+package timeseries
+
+import (
+	"math"
+	"testing"
+)
+
+func seasonalSeries(n, period int, amp, trend float64) []float64 {
+	out := make([]float64, n)
+	for i := 0; i < n; i++ {
+		out[i] = 10 + trend*float64(i) + amp*math.Sin(2*math.Pi*float64(i)/float64(period))
+	}
+	return out
+}
+
+func TestScoreAnomaliesFindsPlantedSpikesOnTrendAndSeason(t *testing.T) {
+	values := seasonalSeries(192, 24, 2, 0.03)
+	values[40] += 18
+	values[130] -= 16
+	got := ScoreAnomalies(values, []int{24}, 3.5)
+	if got.N != 192 {
+		t.Fatalf("n=%d", got.N)
+	}
+	if len(got.Scores) != 192 {
+		t.Fatalf("scores truncated: %d", len(got.Scores))
+	}
+	if !containsIndex(got.Point, 40) || !containsIndex(got.Point, 130) {
+		t.Fatalf("missed planted spikes: %#v", got.Point)
+	}
+	if got.ResidualMAD <= 0 {
+		t.Fatal("expected residual MAD")
+	}
+}
+
+func TestScoreAnomaliesDoesNotStopAt64(t *testing.T) {
+	values := make([]float64, 200)
+	for i := range values {
+		values[i] = 5
+	}
+	for i := 0; i < 80; i++ {
+		values[i*2+1] = 40
+	}
+	got := ScoreAnomalies(values, []int{24}, 3.5)
+	if len(got.Scores) != 200 {
+		t.Fatalf("scores truncated at %d", len(got.Scores))
+	}
+	if len(got.Point) <= 64 {
+		t.Fatalf("expected more than 64 scored anomalies, got %d", len(got.Point))
+	}
+}
+
+func TestScoreAnomaliesNullSeriesStaysQuiet(t *testing.T) {
+	values := seasonalSeries(96, 12, 1.5, 0)
+	got := ScoreAnomalies(values, []int{12}, 3.5)
+	if len(got.Point) != 0 {
+		t.Fatalf("null series flagged %d points: %#v", len(got.Point), got.Point)
+	}
+}
+
+func TestMSTLHandlesTwoSeasons(t *testing.T) {
+	n := 240
+	values := make([]float64, n)
+	for i := 0; i < n; i++ {
+		values[i] = math.Sin(2*math.Pi*float64(i)/12) + 0.6*math.Sin(2*math.Pi*float64(i)/24)
+	}
+	got := MSTL(values, []int{12, 24})
+	if len(got.Residual) != n {
+		t.Fatalf("residual n=%d", len(got.Residual))
+	}
+	if MAD(got.Residual) >= MAD(values) {
+		t.Fatalf("MSTL residual MAD %v not below raw %v", MAD(got.Residual), MAD(values))
+	}
+}
+
+func TestPELTFindsMultipleMeanShifts(t *testing.T) {
+	values := make([]float64, 90)
+	for i := 0; i < 30; i++ {
+		values[i] = 1
+		values[30+i] = 8
+		values[60+i] = 2
+	}
+	got := PELT(values, 8, 4)
+	if len(got) < 2 {
+		t.Fatalf("expected at least two change points, got %#v", got)
+	}
+	if !nearAny(got, 30, 3) || !nearAny(got, 60, 3) {
+		t.Fatalf("change points %#v missed 30/60", got)
+	}
+}
+
+func TestBOCPDFindsOnlineShift(t *testing.T) {
+	values := make([]float64, 80)
+	for i := 0; i < 40; i++ {
+		values[i] = 0.1 * float64(i%3)
+		values[40+i] = 6 + 0.1*float64(i%3)
+	}
+	got := BOCPD(values, 1.0/40.0, 0.2)
+	if len(got) == 0 {
+		t.Fatal("BOCPD found no change")
+	}
+	if !nearAny(got, 40, 6) {
+		t.Fatalf("BOCPD %#v missed shift near 40", got)
+	}
+}
+
+func TestDetectChangepointsNullHasNoHits(t *testing.T) {
+	values := make([]float64, 64)
+	for i := range values {
+		values[i] = 3
+	}
+	if got := DetectChangepoints(values, "pelt", 20); len(got) != 0 {
+		t.Fatalf("constant series produced %#v", got)
+	}
+}
+
+func TestSubsequenceScorerFlagsDiscord(t *testing.T) {
+	values := seasonalSeries(128, 16, 1, 0)
+	for i := 70; i < 78; i++ {
+		values[i] += 9
+	}
+	got := ScoreSubsequences(values, 8)
+	if len(got.Scores) != 128 {
+		t.Fatalf("scores n=%d", len(got.Scores))
+	}
+	hit := false
+	for _, idx := range got.Discords {
+		if idx >= 68 && idx <= 80 {
+			hit = true
+		}
+	}
+	if !hit {
+		t.Fatalf("discords %#v missed planted subsequence", got.Discords)
+	}
+}
+
+func TestVUSPrefersAlignedScoresAndIgnoresPAInflation(t *testing.T) {
+	n := 80
+	labels := make([]int, n)
+	good := make([]float64, n)
+	bad := make([]float64, n)
+	for i := 30; i < 38; i++ {
+		labels[i] = 1
+		good[i] = 10
+	}
+	for i := range bad {
+		bad[i] = 0.1
+	}
+	// A single hit inside a long anomaly inflates point-adjusted F1 but not VUS-PR.
+	bad[33] = 9
+	aligned := VUS(good, labels, 4)
+	weak := VUS(bad, labels, 4)
+	if aligned.VUSPR <= weak.VUSPR {
+		t.Fatalf("aligned VUS-PR %v should beat weak %v", aligned.VUSPR, weak.VUSPR)
+	}
+	if aligned.VUSROC <= 0.5 {
+		t.Fatalf("aligned VUS-ROC %v", aligned.VUSROC)
+	}
+}
+
+func TestVUSNullLabelsAreZero(t *testing.T) {
+	scores := []float64{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8}
+	labels := []int{0, 0, 0, 0, 0, 0, 0, 0}
+	got := VUS(scores, labels, 2)
+	if got.VUSPR != 0 {
+		t.Fatalf("null VUS-PR=%v", got.VUSPR)
+	}
+}
+
+func containsIndex(points []AnomalyPoint, idx int) bool {
+	for _, p := range points {
+		if p.Index == idx {
+			return true
+		}
+	}
+	return false
+}
+
+func nearAny(cps []ChangePoint, target, tol int) bool {
+	for _, cp := range cps {
+		if absInt(cp.Index-target) <= tol {
+			return true
+		}
+	}
+	return false
+}

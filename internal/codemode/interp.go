@@ -217,8 +217,9 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 	}()
 
 	predeclared := starlark.StringDict{
-		"stats": statsModule(state),
-		"range": starlark.NewBuiltin("range", boundedRange(DefaultMaxRange)),
+		"stats":   statsModule(state),
+		"pattern": patternModule(state),
+		"range":   starlark.NewBuiltin("range", boundedRange(DefaultMaxRange)),
 	}
 	if vars == nil {
 		predeclared["call"] = starlark.NewBuiltin("call", state.builtinCall)

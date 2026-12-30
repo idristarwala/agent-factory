@@ -14,7 +14,9 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 | Learning rules | `internal/learning` | Lesson transition table, conflict settlement, paired assessment |
 | Storage | `internal/store` | SQLite WAL by default; PostgreSQL when `DATABASE_URL` is a Postgres DSN |
 | Providers | `internal/providers` | Offline, OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible; per-role routing, strict `json_schema`, streaming, fallback chains, USD catalog |
-| CodeMode | `internal/codemode` | In-process Starlark evaluator for batched read-only tools and `pipeline_links` transforms; rejects huge repeats/`range` bounds before execution, charges analytics rows as `n * 64` bytes, and caps analytics runs at 20,000,000 steps |
+| CodeMode | `internal/codemode` | In-process Starlark evaluator for batched read-only tools and `pipeline_links` transforms; rejects huge repeats/`range` bounds before execution, charges analytics rows as `n * 64` bytes, and caps analytics runs at 20,000,000 steps. The `pattern` module exposes anomaly, change-point, RCA, and causal tools |
+| Time series | `internal/timeseries` | MSTL residuals, rolling residual MAD, PELT, BOCPD, Matrix Profile, Sub-PCA, VUS-PR, and VUS-ROC |
+| Root cause | `internal/rca`, `internal/causal` | Multi-dimensional KPI localization and lagged causal graphs with refuted effects |
 | Domains | `internal/domains` | Load `domain.yaml` / JSON, `schema.json`, `policies.yaml`, `SKILL.md` |
 | MCP | `internal/mcp` | JSON-RPC client over stdio or Streamable HTTP, including OAuth 2.1 PKCE and dynamic resources |
 | Sources and targets | `internal/source`, `internal/target`, `pkg/source`, `pkg/target` | Evidence lookup and outside-action send/lookup |
@@ -32,6 +34,20 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 | Quickstart | `internal/quickstart`, `examples/` | Keyless demo; starter domains embedded for any working directory; unattended, so clarify-first intake does not wait for a person |
 
 `engine.Open` binds the selected provider, then `providers.BindRoles` so `worker`, `steward`, and `judge` can each use a distinct model. `Factory.Recover` runs at open: actions left in `sent` become `unknown`, and expired work leases return to `ready`. Running workers heartbeat the lease so a long model call is not claimed twice.
+
+## Pattern analysis tools
+
+```mermaid
+flowchart LR
+  Records["Agent-visible records"] --> Tools["Pattern builtin tools"]
+  Tools --> Anomaly["score_anomalies MSTL residual MAD"]
+  Tools --> CP["detect_changepoints PELT BOCPD"]
+  Tools --> Sub["score_subsequences Matrix Profile Sub-PCA"]
+  Tools --> RCA["localize_multidim_rca"]
+  Tools --> Causal["discover_causal_graph estimate_causal_effect"]
+  Anomaly --> VUS["VUS-PR VUS-ROC"]
+  CP --> Forecast["Shared with forecasting regime detection"]
+```
 
 ## Diagram 1 — System architecture
 

@@ -40,6 +40,99 @@ def pinball(forecast: Sequence[float], actual: Sequence[float], quantile: float 
     return sum(vals) / len(vals) if vals else 0.0
 
 
+def vus_pr_roc(scores: list[float], labels: list[int], max_buffer: int = 0) -> dict[str, float]:
+    """Range-based VUS-PR and VUS-ROC. Point-adjusted F1 is intentionally omitted."""
+    n = min(len(scores), len(labels))
+    if n == 0:
+        return {"vus_pr": 0.0, "vus_roc": 0.0}
+    if max_buffer <= 0:
+        max_buffer = _mean_anomaly_length(labels[:n])
+    pr_sum = 0.0
+    roc_sum = 0.0
+    count = 0
+    for buf in range(max_buffer + 1):
+        ranged = _range_labels(labels[:n], buf)
+        pr_sum += _pr_auc(scores[:n], ranged)
+        roc_sum += _roc_auc(scores[:n], ranged)
+        count += 1
+    return {"vus_pr": pr_sum / count, "vus_roc": roc_sum / count}
+
+
+def _mean_anomaly_length(labels: list[int]) -> int:
+    total = 0
+    segs = 0
+    run = 0
+    for y in labels:
+        if y:
+            run += 1
+            continue
+        if run:
+            total += run
+            segs += 1
+            run = 0
+    if run:
+        total += run
+        segs += 1
+    if segs == 0:
+        return 1
+    return max(1, total // segs)
+
+
+def _range_labels(labels: list[int], buffer: int) -> list[int]:
+    out = [0] * len(labels)
+    for i, y in enumerate(labels):
+        if not y:
+            continue
+        start = max(0, i - buffer)
+        end = min(len(labels) - 1, i + buffer)
+        for j in range(start, end + 1):
+            out[j] = 1
+    return out
+
+
+def _rank(scores: list[float]) -> list[int]:
+    return sorted(range(len(scores)), key=lambda i: (-scores[i], i))
+
+
+def _pr_auc(scores: list[float], labels: list[int]) -> float:
+    pos = sum(1 for y in labels if y)
+    if pos == 0:
+        return 0.0
+    tp = fp = 0
+    prev_r, prev_p = 0.0, 1.0
+    auc = 0.0
+    for idx in _rank(scores):
+        if labels[idx]:
+            tp += 1
+        else:
+            fp += 1
+        recall = tp / pos
+        prec = tp / (tp + fp)
+        auc += (recall - prev_r) * (prec + prev_p) / 2
+        prev_r, prev_p = recall, prec
+    return auc
+
+
+def _roc_auc(scores: list[float], labels: list[int]) -> float:
+    pos = sum(1 for y in labels if y)
+    neg = len(labels) - pos
+    if pos == 0 or neg == 0:
+        return 0.0
+    tp = fp = 0
+    prev_fpr, prev_tpr = 0.0, 0.0
+    auc = 0.0
+    for idx in _rank(scores):
+        if labels[idx]:
+            tp += 1
+        else:
+            fp += 1
+        tpr = tp / pos
+        fpr = fp / neg
+        auc += (fpr - prev_fpr) * (tpr + prev_tpr) / 2
+        prev_fpr, prev_tpr = fpr, tpr
+    return auc
+
+
 def anomaly_scores(predicted: Iterable[int], actual: Iterable[int]) -> dict[str, float]:
     pred = list(predicted)
     gold = list(actual)

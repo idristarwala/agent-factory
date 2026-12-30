@@ -4,7 +4,7 @@ A domain is a folder. No Go code is required. The loader in `internal/domains` r
 
 Copy a starter from `examples/` and edit the four files. Do not add field names to `internal/engine`.
 
-Pattern-finding packs may declare `pattern_vocab` with `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `fixture`, `null_fixture`, and generic `detectors` (`mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`). The grader and pack guard read that contract.
+Pattern-finding packs may declare `pattern_vocab` with `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `fixture`, `null_fixture`, and generic `detectors` (`mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`). The grader and pack guard read that contract. Packs with `pattern_vocab` receive read-only tools for MSTL residual anomaly scoring, PELT/BOCPD change points, subsequence scoring, multi-dimensional RCA, and lagged causal graphs with refuted effects.
 
 ## Folder layout
 

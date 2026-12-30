@@ -6,6 +6,8 @@
 
 - Reopening or correcting a case keeps the evidence it was submitted with. Observe reuses that submitted evidence when live sources cannot collect the same facts again, so a correction no longer turns a present `sku` such as `ABC-12` into unknown. Lesson tests leave out cases whose evidence is missing and report those cases. See #639.
 - Activation preview lists only settled cases whose majority answer differs with and without the lesson, and labels each change `improved`, `worsened`, or `changed`. A case that stays wrong in the same way is not listed. See #641.
+- Upgraded `score_anomalies` to MSTL residuals with rolling residual MAD, full-series scores, and PELT/BOCPD change points. Added `detect_changepoints`, `score_subsequences`, `localize_multidim_rca`, `discover_causal_graph`, and `estimate_causal_effect` on the builtin registry, Starlark `pattern` module, and MCP bridge. Shared PELT/BOCPD lives in `internal/timeseries` for forecasting reuse. See #662, #663, and #664.
+- Prove It offline fixtures now report VUS-PR and VUS-ROC and do not use point-adjusted F1. See #662.
 
 ### UI
 

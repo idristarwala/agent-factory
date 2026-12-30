@@ -9,20 +9,28 @@ import (
 	"strings"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/causal"
 	"github.com/idristarwala/agent-factory/internal/learning"
+	"github.com/idristarwala/agent-factory/internal/rca"
+	"github.com/idristarwala/agent-factory/internal/timeseries"
 )
 
 const (
-	toolDecomposeSeries  = "decompose_series"
-	toolScoreAnomalies   = "score_anomalies"
-	toolSliceDrilldown   = "slice_drilldown"
-	toolCorrelateLogs    = "correlate_logs_traces"
-	patternMaxPoints     = 4096
-	patternMaxRecords    = 20000
-	patternMaxOutputRows = 64
-	patternDefaultPeriod = 24
-	patternZThreshold    = 3.5
-	patternSliceAlpha    = 0.05
+	toolDecomposeSeries   = "decompose_series"
+	toolScoreAnomalies    = "score_anomalies"
+	toolSliceDrilldown    = "slice_drilldown"
+	toolCorrelateLogs     = "correlate_logs_traces"
+	toolDetectChangepoint = "detect_changepoints"
+	toolScoreSubsequence  = "score_subsequences"
+	toolLocalizeRCA       = "localize_multidim_rca"
+	toolDiscoverCausal    = "discover_causal_graph"
+	toolEstimateCausal    = "estimate_causal_effect"
+	patternMaxPoints      = 4096
+	patternMaxRecords     = 20000
+	patternMaxOutputRows  = 64
+	patternDefaultPeriod  = 24
+	patternZThreshold     = 3.5
+	patternSliceAlpha     = 0.05
 )
 
 var forbiddenPatternKeys = map[string]bool{
@@ -41,12 +49,30 @@ func (f *Factory) patternBuiltinTools() []registeredTool {
 			},
 			"required": []any{"values"},
 		}),
-		builtinTool(toolScoreAnomalies, "Score point, contextual, and collective anomalies with fixed robust-z, residual, and change-point thresholds.", map[string]any{
+		builtinTool(toolScoreAnomalies, "Score the full series on MSTL residuals with rolling residual MAD. Reports VUS-ready point scores and PELT/BOCPD change points.", map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"values":    map[string]any{"type": "array"},
 				"period":    map[string]any{"type": "integer"},
+				"periods":   map[string]any{"type": "array"},
 				"threshold": map[string]any{"type": "number"},
+			},
+			"required": []any{"values"},
+		}),
+		builtinTool(toolDetectChangepoint, "Detect multiple change points with PELT offline and BOCPD online. Shared with forecasting regime tools.", map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"values":  map[string]any{"type": "array"},
+				"method":  map[string]any{"type": "string"},
+				"penalty": map[string]any{"type": "number"},
+			},
+			"required": []any{"values"},
+		}),
+		builtinTool(toolScoreSubsequence, "Score subsequence anomalies with Matrix Profile discords and Sub-PCA reconstruction error.", map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"values": map[string]any{"type": "array"},
+				"window": map[string]any{"type": "integer"},
 			},
 			"required": []any{"values"},
 		}),
@@ -59,6 +85,40 @@ func (f *Factory) patternBuiltinTools() []registeredTool {
 				"positive": map[string]any{"type": "string"},
 			},
 			"required": []any{"records", "group_by", "outcome"},
+		}),
+		builtinTool(toolLocalizeRCA, "Localize additive or ratio KPI shifts to minimal multi-dimensional root causes with explanatory power, surprise, and contribution share.", map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"records":     map[string]any{"type": "array"},
+				"dimensions":  map[string]any{"type": "array"},
+				"kpi":         map[string]any{"type": "string"},
+				"numerator":   map[string]any{"type": "string"},
+				"denominator": map[string]any{"type": "string"},
+			},
+			"required": []any{"records", "dimensions"},
+		}),
+		builtinTool(toolDiscoverCausal, "Discover a lagged causal graph with PCMCI-style partial correlations, returning directed edges, lags, and p-values.", map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"series":  map[string]any{"type": "object"},
+				"records": map[string]any{"type": "array"},
+				"columns": map[string]any{"type": "array"},
+				"max_lag": map[string]any{"type": "integer"},
+				"alpha":   map[string]any{"type": "number"},
+				"target":  map[string]any{"type": "string"},
+			},
+		}),
+		builtinTool(toolEstimateCausal, "Estimate a causal effect and run placebo, random-common-cause, and data-subset refutations.", map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"series":    map[string]any{"type": "object"},
+				"records":   map[string]any{"type": "array"},
+				"treatment": map[string]any{"type": "string"},
+				"outcome":   map[string]any{"type": "string"},
+				"controls":  map[string]any{"type": "array"},
+				"lag":       map[string]any{"type": "integer"},
+			},
+			"required": []any{"treatment", "outcome"},
 		}),
 		builtinTool(toolCorrelateLogs, "Align logs, metrics, and traces by time window and entity, applying explicit time-zone offsets.", map[string]any{
 			"type": "object",
@@ -83,8 +143,23 @@ func (f *Factory) handlePatternTool(name string, args map[string]any) (any, bool
 	case toolScoreAnomalies:
 		got, err := scoreAnomalies(args)
 		return got, true, err
+	case toolDetectChangepoint:
+		got, err := detectChangepointsTool(args)
+		return got, true, err
+	case toolScoreSubsequence:
+		got, err := scoreSubsequencesTool(args)
+		return got, true, err
 	case toolSliceDrilldown:
 		got, err := sliceDrilldown(args)
+		return got, true, err
+	case toolLocalizeRCA:
+		got, err := localizeMultidimRCA(args)
+		return got, true, err
+	case toolDiscoverCausal:
+		got, err := discoverCausalGraph(args)
+		return got, true, err
+	case toolEstimateCausal:
+		got, err := estimateCausalEffect(args)
 		return got, true, err
 	case toolCorrelateLogs:
 		got, err := correlateLogsTraces(args)
@@ -156,53 +231,95 @@ func scoreAnomalies(args map[string]any) (map[string]any, error) {
 		return nil, err
 	}
 	threshold := floatArg(args["threshold"], patternZThreshold)
-	period := intArg(args["period"], patternDefaultPeriod)
-	decomp, err := decomposeSeries(map[string]any{"values": values, "period": period})
+	periods := intSlice(args["periods"])
+	if len(periods) == 0 {
+		period := intArg(args["period"], 0)
+		if period >= 2 {
+			periods = []int{period}
+		}
+	}
+	return timeseries.ScoreAnomalies(values, periods, threshold).ScoreMap(), nil
+}
+
+func detectChangepointsTool(args map[string]any) (map[string]any, error) {
+	values, err := floatSeries(args["values"])
 	if err != nil {
 		return nil, err
 	}
-	residual := decomp["residual"].([]float64)
-	med := median(values)
-	mad := medianAbsDev(values, med)
-	if mad == 0 {
-		mad = 1
+	method := strings.TrimSpace(fmt.Sprint(args["method"]))
+	if method == "" || method == "<nil>" {
+		method = "both"
 	}
-	points := make([]map[string]any, 0)
-	collective := make([]map[string]any, 0)
-	runStart := -1
-	for i, value := range values {
-		z := math.Abs(value-med) / (1.4826 * mad)
-		residZ := math.Abs(residual[i]) / (1.4826 * mad)
-		score := math.Max(z, residZ)
-		kind := ""
-		if z >= threshold {
-			kind = "point"
-		} else if residZ >= threshold {
-			kind = "contextual"
-		}
-		if kind != "" {
-			points = append(points, map[string]any{"index": i, "score": round6(score), "kind": kind, "value": round6(value)})
-			if runStart < 0 {
-				runStart = i
-			}
-		} else if runStart >= 0 {
-			if i-runStart >= 3 {
-				collective = append(collective, map[string]any{"start": runStart, "end": i - 1, "kind": "collective"})
-			}
-			runStart = -1
-		}
-		if len(points) >= patternMaxOutputRows {
-			break
-		}
+	cps := timeseries.DetectChangepoints(values, method, floatArg(args["penalty"], 0))
+	rows := make([]map[string]any, 0, len(cps))
+	for _, cp := range cps {
+		rows = append(rows, map[string]any{"index": cp.Index, "score": cp.Score, "kind": cp.Kind, "method": cp.Method})
 	}
-	if runStart >= 0 && len(values)-runStart >= 3 {
-		collective = append(collective, map[string]any{"start": runStart, "end": len(values) - 1, "kind": "collective"})
+	return map[string]any{"change_points": rows, "method": method, "n": len(values)}, nil
+}
+
+func scoreSubsequencesTool(args map[string]any) (map[string]any, error) {
+	values, err := floatSeries(args["values"])
+	if err != nil {
+		return nil, err
 	}
-	change := changePointIndex(values)
+	got := timeseries.ScoreSubsequences(values, intArg(args["window"], 0))
 	return map[string]any{
-		"threshold": threshold, "point": points, "collective": collective,
-		"change_point": change, "n": len(values),
+		"window": got.Window, "matrix_profile": got.MatrixProfile, "sub_pca": got.SubPCA,
+		"scores": got.Scores, "discords": got.Discords, "method": got.Method, "n": got.N,
 	}, nil
+}
+
+func localizeMultidimRCA(args map[string]any) (map[string]any, error) {
+	records := rcaRecords(args["records"])
+	if len(records) > patternMaxRecords {
+		return nil, fmt.Errorf("localize_multidim_rca refuses more than %d records", patternMaxRecords)
+	}
+	got, err := rca.Localize(records, rca.Options{
+		Dimensions:  stringSlice(args["dimensions"]),
+		KPI:         cleanArg(args["kpi"]),
+		Numerator:   cleanArg(args["numerator"]),
+		Denominator: cleanArg(args["denominator"]),
+		Baseline:    cleanArg(args["baseline"]),
+		Actual:      cleanArg(args["actual"]),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return got.ResultMap(), nil
+}
+
+func discoverCausalGraph(args map[string]any) (map[string]any, error) {
+	series, err := seriesMap(args)
+	if err != nil {
+		return nil, err
+	}
+	got, err := causal.DiscoverGraph(series, intArg(args["max_lag"], causal.DefaultMaxLag), floatArg(args["alpha"], causal.DefaultAlpha))
+	if err != nil {
+		return nil, err
+	}
+	out := got.GraphMap()
+	target := strings.TrimSpace(fmt.Sprint(args["target"]))
+	if target != "" && target != "<nil>" {
+		out["ranked_causes"] = causal.RankRootCauses(series, got, target)
+		out["correlation_baseline"] = causal.CorrelationBaseline(series, target)
+	}
+	return out, nil
+}
+
+func estimateCausalEffect(args map[string]any) (map[string]any, error) {
+	series, err := seriesMap(args)
+	if err != nil {
+		return nil, err
+	}
+	treatment := strings.TrimSpace(fmt.Sprint(args["treatment"]))
+	outcome := strings.TrimSpace(fmt.Sprint(args["outcome"]))
+	lag := intArg(args["lag"], -1)
+	got, err := causal.EstimateEffectLag(series, treatment, outcome, stringSlice(args["controls"]), lag)
+	if err != nil {
+		return nil, err
+	}
+	return got.EffectMap(), nil
 }
 
 func sliceDrilldown(args map[string]any) (map[string]any, error) {
@@ -529,54 +646,6 @@ func seasonalStrength(detrended, residual []float64) float64 {
 	return s
 }
 
-func median(values []float64) float64 {
-	if len(values) == 0 {
-		return 0
-	}
-	cp := append([]float64{}, values...)
-	sort.Float64s(cp)
-	mid := len(cp) / 2
-	if len(cp)%2 == 0 {
-		return (cp[mid-1] + cp[mid]) / 2
-	}
-	return cp[mid]
-}
-
-func medianAbsDev(values []float64, med float64) float64 {
-	dev := make([]float64, len(values))
-	for i, v := range values {
-		dev[i] = math.Abs(v - med)
-	}
-	return median(dev)
-}
-
-func changePointIndex(values []float64) int {
-	if len(values) < 8 {
-		return -1
-	}
-	best, idx := 0.0, -1
-	for i := 4; i < len(values)-4; i++ {
-		left := patternMean(values[:i])
-		right := patternMean(values[i:])
-		delta := math.Abs(right - left)
-		if delta > best {
-			best, idx = delta, i
-		}
-	}
-	return idx
-}
-
-func patternMean(values []float64) float64 {
-	if len(values) == 0 {
-		return 0
-	}
-	sum := 0.0
-	for _, v := range values {
-		sum += v
-	}
-	return sum / float64(len(values))
-}
-
 func stripForbidden(rec map[string]any) map[string]any {
 	out := make(map[string]any, len(rec))
 	for k, v := range rec {
@@ -656,4 +725,75 @@ func floatArg(v any, fallback float64) float64 {
 
 func round6(v float64) float64 {
 	return math.Round(v*1e6) / 1e6
+}
+
+func cleanArg(v any) string {
+	text := strings.TrimSpace(fmt.Sprint(v))
+	if text == "<nil>" {
+		return ""
+	}
+	return text
+}
+
+func intSlice(raw any) []int {
+	switch v := raw.(type) {
+	case []int:
+		return append([]int{}, v...)
+	case []any:
+		out := make([]int, 0, len(v))
+		for _, item := range v {
+			out = append(out, intArg(item, 0))
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func rcaRecords(raw any) []rca.Record {
+	rows := rowsFromValue(raw)
+	out := make([]rca.Record, 0, len(rows))
+	for i, row := range rows {
+		clean := stripForbidden(row)
+		id := strings.TrimSpace(fmt.Sprint(clean["id"]))
+		if id == "" || id == "<nil>" {
+			id = fmt.Sprintf("r%d", i+1)
+		}
+		out = append(out, rca.Record{ID: id, Fields: clean})
+	}
+	return out
+}
+
+func seriesMap(args map[string]any) (map[string][]float64, error) {
+	if raw, ok := args["series"].(map[string]any); ok && len(raw) > 0 {
+		out := map[string][]float64{}
+		for name, vals := range raw {
+			series, err := floatSeries(vals)
+			if err != nil {
+				return nil, err
+			}
+			out[name] = series
+		}
+		return out, nil
+	}
+	rows := rowsFromValue(args["records"])
+	cols := stringSlice(args["columns"])
+	if len(rows) == 0 || len(cols) == 0 {
+		return nil, fmt.Errorf("series or records+columns are required")
+	}
+	out := map[string][]float64{}
+	for _, col := range cols {
+		out[col] = make([]float64, 0, len(rows))
+	}
+	for _, row := range rows {
+		row = stripForbidden(row)
+		for _, col := range cols {
+			f, err := toFloat(row[col])
+			if err != nil {
+				f = 0
+			}
+			out[col] = append(out[col], f)
+		}
+	}
+	return out, nil
 }

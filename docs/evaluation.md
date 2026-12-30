@@ -30,7 +30,7 @@ The completed v0.9.0 12-phase real-world sweep, including the τ-bench Retail mu
 
 ## Pattern-finding analysis tools
 
-Domains that declare `pattern_vocab` receive four deterministic read-only tools: `decompose_series`, `score_anomalies`, `slice_drilldown`, and `correlate_logs_traces`. The same tools are listed on the operator MCP surface. They read agent-visible records only, bound input size, and never return ground-truth labels.
+Domains that declare `pattern_vocab` receive deterministic read-only tools: `decompose_series`, `score_anomalies`, `detect_changepoints`, `score_subsequences`, `slice_drilldown`, `localize_multidim_rca`, `discover_causal_graph`, `estimate_causal_effect`, and `correlate_logs_traces`. The same tools are listed on the operator MCP surface and in the Starlark `pattern` module. They read agent-visible records only, bound input size, and never return ground-truth labels. Anomaly scorecards report VUS-PR and VUS-ROC. Point-adjusted F1 is not used.
 
 ## Phase 13: pattern finding and root-cause discovery
 

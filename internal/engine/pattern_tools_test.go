@@ -47,6 +47,13 @@ func TestPatternToolsDeterministicAndBounded(t *testing.T) {
 	if scored["n"] != 96 {
 		t.Fatalf("score n=%v", scored["n"])
 	}
+	if scored["method"] != "mstl_rolling_residual_mad" {
+		t.Fatalf("method=%v", scored["method"])
+	}
+	scores, _ := scored["scores"].([]float64)
+	if len(scores) != 96 {
+		t.Fatalf("expected full-series scores, got %d", len(scores))
+	}
 }
 
 func TestSliceDrilldownSignificanceAndNull(t *testing.T) {
@@ -122,7 +129,7 @@ func TestPatternMCPListsTools(t *testing.T) {
 	for _, tool := range patternMCPTools() {
 		names[tool["name"].(string)] = true
 	}
-	for _, want := range []string{toolDecomposeSeries, toolScoreAnomalies, toolSliceDrilldown, toolCorrelateLogs} {
+	for _, want := range []string{toolDecomposeSeries, toolScoreAnomalies, toolSliceDrilldown, toolCorrelateLogs, toolDetectChangepoint, toolScoreSubsequence, toolLocalizeRCA, toolDiscoverCausal, toolEstimateCausal} {
 		if !names[want] {
 			t.Fatalf("missing MCP tool %s", want)
 		}
