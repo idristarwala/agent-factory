@@ -4,7 +4,7 @@
 
 ### Discovery
 
-- Specialist discovery agents prompt a provider, emit bounded Starlark or read-only SQL from pack `pattern_vocab.slice_keys`, preflight and execute under CodeMode/SQL caps, register hypotheses, and re-run the same query on holdout partitions with Welch or Fisher tests. See #542.
+- Specialist discovery agents prompt a provider, emit bounded Starlark or read-only SQL from pack `pattern_vocab.slice_keys`, preflight and execute under CodeMode/SQL caps, register hypotheses, and re-run the same query on holdout partitions with Welch or Fisher tests. Discovery scans the full partition up to 20,000 rows under a 20,000,000-step analytics cap so later tables are not dropped. See #542.
 - Raised the Prove It FDR minimum to 60 null trials. Forecast baselines invoke `prophet`, `lightgbm`, and `statsmodels` when those libraries are installed, and keep honest stand-in names otherwise. Live OpenRouter scorecard generation requires `PHASE13_SPEND_CAP_USD` and stays separate from offline fixtures.
 
 ### Benchmarks

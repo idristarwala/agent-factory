@@ -9,6 +9,24 @@ import (
 	"github.com/idristarwala/agent-factory/internal/codemode"
 )
 
+func TestAnalyticsHardStepCapExceedsOrdinaryCodeMode(t *testing.T) {
+	script := "x = 0\nfor i in range(600000):\n    x += 1\nresult = x"
+	if _, err := codemode.EvalPure(context.Background(), script, nil, codemode.Limits{
+		Timeout: 15 * time.Second, MaxSteps: 20000000, MemoryMB: 32,
+	}); err == nil {
+		t.Fatal("ordinary CodeMode must stay under the 5e6 hard step cap")
+	}
+	got, err := codemode.EvalPure(context.Background(), script, nil, codemode.Limits{
+		Timeout: 15 * time.Second, MaxSteps: 20000000, MemoryMB: 32, Analytics: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Steps <= 5000000 {
+		t.Fatalf("analytics run used %d steps, want more than the ordinary cap", got.Steps)
+	}
+}
+
 func TestEvalPureTransformsListingsWithoutIO(t *testing.T) {
 	script := `
 skus = []

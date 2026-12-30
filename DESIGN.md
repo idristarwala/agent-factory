@@ -13,7 +13,7 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 ## Specialist Starlark and SQL discovery
 
-**Chosen:** specialist discovery agents prompt a provider, emit bounded Starlark or read-only SQL using pack `pattern_vocab.slice_keys`, preflight and execute under CodeMode/SQL caps, and re-run the same query on holdout partitions. Confirmation uses Welch or Fisher tests plus directional effect replication. The FDR gate requires at least 60 null trials. Live OpenRouter scorecards stay separate from offline fixtures and refuse to start without `PHASE13_SPEND_CAP_USD`.
+**Chosen:** specialist discovery agents prompt a provider, emit bounded Starlark or read-only SQL using pack `pattern_vocab.slice_keys`, preflight and execute under CodeMode/SQL caps, and re-run the same query on holdout partitions. Discovery scans the full partition up to 20,000 rows and uses the analytics hard step cap of 20,000,000 so multi-table Prove It snapshots finish without dropping later tables. Confirmation uses Welch or Fisher tests plus directional effect replication. The FDR gate requires at least 60 null trials. Live OpenRouter scorecards stay separate from offline fixtures and refuse to start without `PHASE13_SPEND_CAP_USD`.
 
 **Rejected:** hardcoded region/store column branches, silently aliasing missing `prophet`/`lightgbm` libraries as those methods, or publishing live metrics when the live sweep was not run.
 

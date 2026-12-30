@@ -35,7 +35,7 @@
 - Durable Streams: `PUT`/`POST`/`GET` `/api/v1/streams/events`, `/api/v1/streams/domains/{id}/events`, `/api/v1/streams/cases/{id}` with `offset`, `live=long-poll`, `live=sse`, and producer headers. Alias: `GET /api/v1/events/stream`.
 - Deferred tools: `GET /api/deferred`, `POST /api/deferred/{id}/resolve`. Pause/resume events land on the case stream.
 - Adversarial verifier: optional `adversarial_verifier` between Propose and Decide. Escalation: optional `escalation.target_model` after friction.
-- Cold verifier: optional `arbiter.cold_verifier` confirms, corrects, or rejects every cited claim before autonomous actions. CodeMode: optional `code_mode.enabled` runs an in-process Starlark read-only tool script with gas, allocation, timeout, and call-count caps. Huge repeats and `range` bounds are rejected before execution. Analytics rows charge `n * 64` bytes.
+- Cold verifier: optional `arbiter.cold_verifier` confirms, corrects, or rejects every cited claim before autonomous actions. CodeMode: optional `code_mode.enabled` runs an in-process Starlark read-only tool script with gas, allocation, timeout, and call-count caps. Huge repeats and `range` bounds are rejected before execution. Analytics rows charge `n * 64` bytes. Analytics runs may use up to 20,000,000 steps; specialist discovery scans the full partition up to 20,000 rows.
 - Bulk review: preview every change with `POST /api/approvals/bulk-preview`, then `POST /api/approvals/bulk-decide`.
 - Pins: `POST /api/decide` with `pin: true`, or `GET/POST /api/pins`. Release with `DELETE /api/pins/{id}`.
 - Proposal sets: `POST /api/proposal-sets` and atomic `POST /api/proposal-sets/{id}/decide`.

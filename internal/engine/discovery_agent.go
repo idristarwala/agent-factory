@@ -176,8 +176,8 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 			timeFields = []string{"ts", "timestamp"}
 		}
 		sample := records
-		if len(sample) > 4000 {
-			sample = sample[:4000]
+		if len(sample) > 20000 {
+			sample = sample[:20000]
 		}
 		result, err := codemode.EvalPure(ctx, script, map[string]any{
 			"records":     starlarkReadyRecords(sample),
@@ -187,7 +187,7 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 			"measure":     plan.Measure,
 			"time_fields": timeFields,
 			"mechanism":   first(plan.Mechanism, "slice_difference"),
-		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: 5000000, MemoryMB: 64, MaxRows: 20000, Analytics: true})
+		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: 64, MaxRows: 20000, Analytics: true})
 		if err != nil {
 			return nil, err
 		}
@@ -464,7 +464,10 @@ func holdoutSupportsQuery(cand detectedPattern, found []detectedPattern, holdout
 			}
 		}
 	}
-	return holdoutEffectAgrees(cand, holdout)
+	if holdoutEffectAgrees(cand, holdout) {
+		return true
+	}
+	return holdoutSupportsFound(cand, holdout, found)
 }
 
 func starlarkReadyRecords(records []map[string]any) []map[string]any {

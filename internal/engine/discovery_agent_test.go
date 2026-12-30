@@ -160,6 +160,79 @@ func TestProveItMinNullTrialsMatchesPythonGate(t *testing.T) {
 	}
 }
 
+func TestConfirmDiscoveryHoldoutKeepsPostShiftDirection(t *testing.T) {
+	f := openFactory(t)
+	var discovery, holdout []map[string]any
+	for hour := 0; hour < 72; hour++ {
+		value := 44.0
+		if hour >= 36 {
+			value = 65.0
+		}
+		discovery = append(discovery, map[string]any{
+			"table": "series", "ts": fmt.Sprintf("2026-03-%02dT%02d:00:00Z", 1+hour/24, hour%24),
+			"series_id": "chain-demand", "value": value,
+		})
+		discovery = append(discovery, map[string]any{
+			"table": "sales", "ts": fmt.Sprintf("2026-03-%02dT%02d:00:00Z", 1+hour/24, hour%24),
+			"store_id": "S1", "category": "grocery", "sku": "SKU-G1", "sales_qty": 5.0,
+		})
+	}
+	for hour := 0; hour < 24; hour++ {
+		holdout = append(holdout, map[string]any{
+			"table": "series", "ts": fmt.Sprintf("2026-03-04T%02d:00:00Z", hour),
+			"series_id": "chain-demand", "value": 65.0,
+		})
+		holdout = append(holdout, map[string]any{
+			"table": "sales", "ts": fmt.Sprintf("2026-03-04T%02d:00:00Z", hour),
+			"store_id": "S1", "category": "grocery", "sku": "SKU-G1", "sales_qty": 5.0,
+		})
+	}
+	result, err := f.ConfirmDiscovery("phase-15-forecast-hierarchy", discovery, holdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Confirmed) == 0 {
+		t.Fatalf("expected directional holdout confirmation, candidates=%#v", result.Candidates)
+	}
+}
+
+func TestConfirmDiscoveryScansFullPartitionIncludingLaterTables(t *testing.T) {
+	f := openFactory(t)
+	var discovery, holdout []map[string]any
+	for i := 0; i < 4248; i++ {
+		discovery = append(discovery, map[string]any{
+			"table": "sales", "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", i%24),
+			"store_id": "S1", "category": "grocery", "sku": "SKU-G1", "sales_qty": 5.0,
+		})
+	}
+	for hour := 0; hour < 72; hour++ {
+		value := 44.0
+		if hour >= 36 {
+			value = 65.0
+		}
+		row := map[string]any{
+			"table": "series", "ts": fmt.Sprintf("2026-03-%02dT%02d:00:00Z", 1+hour/24, hour%24),
+			"series_id": "chain-demand", "value": value,
+		}
+		discovery = append(discovery, row)
+		holdout = append(holdout, row)
+	}
+	result, err := f.ConfirmDiscovery("phase-15-forecast-hierarchy", discovery, holdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, cand := range result.Candidates {
+		if fmt.Sprint(cand["mechanism"]) == "regime_shift" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected regime_shift from later series table, got %#v", result.Candidates)
+	}
+}
+
 func TestDiscoverySpecialistRejectsMutatingSQL(t *testing.T) {
 	f := openFactory(t)
 	scripted := scriptedDiscoveryProvider{plan: map[string]any{
