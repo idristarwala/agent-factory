@@ -392,6 +392,20 @@ func (p *httpProvider) Name() string { return p.name }
 func (p *httpProvider) Model() string { return p.model }
 
 func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, error) {
+	breaker := DefaultBreaker(p.kind + ":" + p.model)
+	if err := breaker.Allow(); err != nil {
+		return Response{}, &ProviderError{Kind: ErrProvider, Message: err.Error()}
+	}
+	resp, err := p.completeUnguarded(ctx, req)
+	if err != nil {
+		breaker.Failure()
+		return resp, err
+	}
+	breaker.Success()
+	return resp, nil
+}
+
+func (p *httpProvider) completeUnguarded(ctx context.Context, req Request) (Response, error) {
 	ctx, span := obs.Start(ctx, "llm.complete")
 	span.Set("llm.provider", p.kind)
 	span.Set("llm.model", p.model)

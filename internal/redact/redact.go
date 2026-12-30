@@ -22,6 +22,7 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\bghp_[A-Za-z0-9]{8,}`),
 	regexp.MustCompile(`\bAKIA[0-9A-Z]{8,}`),
 	regexp.MustCompile(`(?i)([a-z0-9+.-]+://[^/\s:]+:)([^@/\s]+)(@)`),
+	regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]+-----.*?-----END [A-Z0-9 ]+-----`),
 }
 
 func looksSecretKey(key string) bool {
@@ -46,7 +47,7 @@ func Text(text string) string {
 		}
 		out = p.ReplaceAllString(out, "[redacted]")
 	}
-	return out
+	return redactRegistered(out)
 }
 
 func Value(v any) any {

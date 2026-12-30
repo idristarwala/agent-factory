@@ -52,6 +52,20 @@ func (c *configErrorProvider) Stream(ctx context.Context, req Request, onToken T
 }
 
 func (p *httpProvider) Stream(ctx context.Context, req Request, onToken TokenHandler) (Response, error) {
+	breaker := DefaultBreaker(p.kind + ":" + p.model)
+	if err := breaker.Allow(); err != nil {
+		return Response{}, &ProviderError{Kind: ErrProvider, Message: err.Error()}
+	}
+	resp, err := p.streamUnguarded(ctx, req, onToken)
+	if err != nil {
+		breaker.Failure()
+		return resp, err
+	}
+	breaker.Success()
+	return resp, nil
+}
+
+func (p *httpProvider) streamUnguarded(ctx context.Context, req Request, onToken TokenHandler) (Response, error) {
 	ctx, span := obs.Start(ctx, "llm.stream")
 	span.Set("llm.provider", p.kind)
 	span.Set("llm.model", p.model)

@@ -48,6 +48,10 @@ func (f *Factory) InstallAddon(actorID string, pkg model.AddonPackage, global bo
 	if err := supply.VerifyInline(); err != nil {
 		return model.InstalledAddon{}, f.refuse("addon", err.Error())
 	}
+	raw, _ := json.Marshal(pkg)
+	if hits := supply.ScanSecretText("addon.json", string(raw)); len(hits) > 0 {
+		return model.InstalledAddon{}, f.refuse("addon", "package contains secrets and cannot be installed")
+	}
 	return f.storeAddon(actorID, pkg, global)
 }
 
@@ -76,6 +80,9 @@ func (f *Factory) InstallAddonDir(actorID, dir string, global bool) (model.Insta
 		return model.InstalledAddon{}, err
 	}
 	if err := supply.VerifyDir(dir, pkg.Checksum); err != nil {
+		return model.InstalledAddon{}, f.refuse("addon", err.Error())
+	}
+	if err := supply.RefuseSecrets(dir); err != nil {
 		return model.InstalledAddon{}, f.refuse("addon", err.Error())
 	}
 	if err := f.requireAddonAuthority(actorID, ""); err != nil {

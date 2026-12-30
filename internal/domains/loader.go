@@ -95,6 +95,8 @@ type Domain struct {
 	Intake                    *model.IntakeConfig        `json:"intake,omitempty" yaml:"intake"`
 	TrustLadder               model.TrustLadderConfig    `json:"trust_ladder,omitempty" yaml:"trust_ladder"`
 	Critic                    model.CriticConfig         `json:"critic,omitempty" yaml:"critic"`
+	ToolGuardrail             checks.InjectionConfig     `json:"tool_guardrail,omitempty" yaml:"tool_guardrail"`
+	CommandPolicy             model.CommandPolicy        `json:"command_policy,omitempty" yaml:"command_policy"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -214,7 +216,34 @@ func ValidateDefinition(d *Domain) error {
 	if err := validateTriageAndIntake(d); err != nil {
 		return err
 	}
-	return validateTrustAndCritic(d)
+	if err := validateTrustAndCritic(d); err != nil {
+		return err
+	}
+	return validateV160Security(d)
+}
+
+func validateV160Security(d *Domain) error {
+	if d == nil {
+		return nil
+	}
+	switch strings.TrimSpace(d.ToolGuardrail.Action) {
+	case "", checks.InjectionActionRedact, checks.InjectionActionWarn, checks.InjectionActionBlock:
+	default:
+		return fmt.Errorf("tool_guardrail.action must be redact, warn, or block")
+	}
+	switch strings.TrimSpace(d.CommandPolicy.Default) {
+	case "", "allow", "ask", "deny":
+	default:
+		return fmt.Errorf("command_policy.default must be allow, ask, or deny")
+	}
+	for _, rule := range d.CommandPolicy.Rules {
+		switch strings.TrimSpace(rule.Action) {
+		case "allow", "ask", "deny":
+		default:
+			return fmt.Errorf("command_policy.rules action must be allow, ask, or deny")
+		}
+	}
+	return nil
 }
 
 func validateReplication(d *Domain) error {

@@ -123,6 +123,7 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 		}
 		client := mcpClientFromServer(server, timeout, dir, f.EgressPolicy(), !loaded.OperatorLoaded)
 		f.attachStoredOAuth(d.ID, server.Name, client)
+		f.attachMCPLease(d, server, client)
 		if err := client.Connect(ctx); err != nil {
 			for _, opened := range sess.clients {
 				_ = opened.Close()
@@ -278,6 +279,7 @@ func (f *Factory) RunTurn(caseID, message string) (TurnResult, error) {
 }
 
 func (f *Factory) runTurn(ctx context.Context, caseID, message string) (TurnResult, error) {
+	defer f.flushTokenRedactor(caseID)
 	c, err := f.getCase(caseID)
 	if err != nil {
 		return TurnResult{}, err
@@ -824,6 +826,11 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 			if scanErr != nil {
 				trace.IsError = true
 				trace.Result = scanErr.Error()
+			}
+		} else if guarded, verdict := f.applyToolResultGuardrail(context.Background(), c, d, call.Function.Name, trace.Result); verdict.Triggered {
+			trace.Result = guarded
+			if verdict.Blocked {
+				trace.IsError = true
 			}
 		} else if trace.IsError {
 			_, _ = f.applyToolOutcome(d, defaultTrustAgent, call.Function.Name, "failure")

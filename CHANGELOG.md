@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Security
+
+- Added sliding-window streaming secret redaction with PEM holdback so SSE tokens cannot leak credentials split across chunks. See #561.
+- Added a two-stage tool-result prompt-injection guardrail with a deterministic pre-filter and an optional fail-closed judge. Domain packs configure `tool_guardrail.action` and `tool_guardrail.judge`. See #567.
+- Added a loopback TokenBroker that mints short-lived 32-byte bearer leases for MCP subprocesses and add-ons, registers every lease with the redactor, and keeps refresh tokens out of child environments. See #568.
+- Added a 3-state exponential-backoff circuit breaker for providers and MCP servers, an AST shell command policy that unpacks pipes, substitutions, `bash -c`, and wrappers, and a pre-install entropy secret scanner for domain packs and add-ons. See #569.
+
 ### Benchmarks
 
 - Published the v1.4.0 12-domain real-world benchmark scorecard: 4271/4690 = 91.07% on single-turn phases and 65/70 = 92.86% on τ-bench Retail, on the trimmed 7-cell matrix, with the methodology, infrastructure reruns, spend, and the v1.3.0 comparison. See [benchmarks/V1.4.0_SCORECARD.md](benchmarks/V1.4.0_SCORECARD.md).

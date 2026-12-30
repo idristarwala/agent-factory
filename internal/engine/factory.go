@@ -24,9 +24,11 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
+	"github.com/idristarwala/agent-factory/internal/secrets"
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/internal/streams"
+	"github.com/idristarwala/agent-factory/internal/supply"
 	"github.com/idristarwala/agent-factory/internal/target"
 	publictarget "github.com/idristarwala/agent-factory/pkg/target"
 )
@@ -81,6 +83,11 @@ type Factory struct {
 	criticMu           *sync.Mutex
 	CriticFixture      *model.CriticFixture
 	lastCriticContext  model.CriticContext
+	broker             *secrets.TokenBroker
+	brokerLeases       map[string]string
+	redactMu           *sync.Mutex
+	tokenRedactors     map[string]*redact.StreamRedactor
+	InjectionJudge     checks.InjectionJudge
 }
 
 type replicationEvidence struct {
@@ -229,6 +236,8 @@ type DefineInput struct {
 	Intake                       *model.IntakeConfig
 	TrustLadder                  model.TrustLadderConfig `json:"trust_ladder"`
 	Critic                       model.CriticConfig      `json:"critic"`
+	ToolGuardrail                checks.InjectionConfig
+	CommandPolicy                model.CommandPolicy
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -255,7 +264,8 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		mcpMu:        &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{},
 		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
 		replicationMu: &sync.Mutex{}, replicationHoldout: map[string]replicationEvidence{},
-		criticMu: &sync.Mutex{},
+		criticMu: &sync.Mutex{}, redactMu: &sync.Mutex{}, tokenRedactors: map[string]*redact.StreamRedactor{},
+		brokerLeases: map[string]string{},
 	}
 	f.loadGovernance()
 	f.initStreams()
@@ -447,6 +457,10 @@ func (f *Factory) Close() error {
 	f.closeMCP()
 	f.closeTargets()
 	f.closeDeclaratives()
+	if f.broker != nil {
+		_ = f.broker.Close()
+		f.broker = nil
+	}
 	return f.Store.Close()
 }
 
@@ -913,6 +927,8 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		Intake:              in.Intake,
 		TrustLadder:         normalizeTrustLadder(in.TrustLadder),
 		Critic:              normalizeCritic(in.Critic),
+		ToolGuardrail:       normalizeInjectionConfig(in.ToolGuardrail),
+		CommandPolicy:       in.CommandPolicy,
 	}
 	if in.TriageCascade != nil {
 		normalized, cascadeErr := normalizeTriageCascade(in.TriageCascade)
@@ -1388,6 +1404,9 @@ func (f *Factory) loadDomainAs(callerID, dir string, people []model.Person, from
 	if err != nil {
 		return model.Domain{}, model.Configuration{}, err
 	}
+	if err := supply.RefuseSecrets(dir); err != nil {
+		return model.Domain{}, model.Configuration{}, f.refuse("LoadDomain", err.Error())
+	}
 	return f.defineLoaded(callerID, loaded, people, fromHTTP)
 }
 
@@ -1484,6 +1503,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		PatternVocab: loaded.PatternVocab, DoneCriteria: loaded.DoneCriteria, Replication: loaded.Replication,
 		TriageCascade: loaded.TriageCascade, Intake: loaded.Intake,
 		TrustLadder: loaded.TrustLadder, Critic: loaded.Critic,
+		ToolGuardrail: loaded.ToolGuardrail, CommandPolicy: loaded.CommandPolicy,
 	})
 	if err != nil {
 		return d, cfg, err

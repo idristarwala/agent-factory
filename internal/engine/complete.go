@@ -2,10 +2,12 @@ package engine
 
 import (
 	"context"
+	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
 func (f *Factory) SetTokenSink(caseID string, sink providers.TokenHandler) {
@@ -34,12 +36,52 @@ func (f *Factory) publishToken(caseID, delta string) {
 	if caseID == "" || delta == "" {
 		return
 	}
+	safe := f.redactTokenDelta(caseID, delta, false)
+	if safe == "" {
+		return
+	}
 	if sink := f.tokenSink(caseID); sink != nil {
-		sink(delta)
+		sink(safe)
 	}
 	f.appendStreamJSON(StreamCaseID(caseID), map[string]any{
-		"kind": "token", "case_id": caseID, "delta": delta, "at": f.Clock.NowISO(),
+		"kind": "token", "case_id": caseID, "delta": safe, "at": f.Clock.NowISO(),
 	})
+}
+
+func (f *Factory) flushTokenRedactor(caseID string) {
+	safe := f.redactTokenDelta(caseID, "", true)
+	if safe == "" {
+		return
+	}
+	if sink := f.tokenSink(caseID); sink != nil {
+		sink(safe)
+	}
+	f.appendStreamJSON(StreamCaseID(caseID), map[string]any{
+		"kind": "token", "case_id": caseID, "delta": safe, "at": f.Clock.NowISO(),
+	})
+}
+
+func (f *Factory) redactTokenDelta(caseID, delta string, flush bool) string {
+	if f.redactMu == nil {
+		f.redactMu = &sync.Mutex{}
+	}
+	f.redactMu.Lock()
+	defer f.redactMu.Unlock()
+	if f.tokenRedactors == nil {
+		f.tokenRedactors = map[string]*redact.StreamRedactor{}
+	}
+	r := f.tokenRedactors[caseID]
+	if r == nil {
+		r = redact.NewStreamRedactor()
+		f.tokenRedactors[caseID] = r
+	}
+	var out string
+	if flush {
+		out = r.Flush()
+		delete(f.tokenRedactors, caseID)
+		return out
+	}
+	return r.Write(delta)
 }
 
 func (f *Factory) chainedProvider(d model.Domain, primary providers.Provider) providers.Provider {
