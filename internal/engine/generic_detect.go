@@ -372,7 +372,8 @@ func holdoutEffectAgrees(p detectedPattern, holdout []map[string]any) bool {
 		return false
 	}
 	for _, rec := range holdout {
-		if _, ok := rec[measure]; !ok {
+		val, ok := measureValue(rec, measure)
+		if !ok {
 			continue
 		}
 		match := true
@@ -383,10 +384,10 @@ func holdoutEffectAgrees(p detectedPattern, holdout []map[string]any) bool {
 			}
 		}
 		if match {
-			inSum += asFloatVal(rec[measure])
+			inSum += val
 			inN++
 		} else {
-			outSum += asFloatVal(rec[measure])
+			outSum += val
 			outN++
 		}
 	}

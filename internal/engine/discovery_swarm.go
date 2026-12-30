@@ -206,7 +206,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			CriticWoke: criticWoke, CriticReason: criticReason, ArbiterVerdict: arbiter, CreatedAt: f.Clock.NowISO(),
 		}
 
-		confirmed := f.confirmSwarmPatterns(d, run, snapHash, merged, rawHoldout, snap)
+		confirmed := f.confirmSwarmPatterns(d, run, snapHash, merged, rawDiscovery, rawHoldout, snap)
 		if len(confirmed) == 0 && len(run.ConfirmedPatterns) > 0 {
 			confirmed = run.ConfirmedPatterns
 		}
@@ -330,7 +330,7 @@ func (f *Factory) runPartitionSearch(ctx context.Context, run model.Investigatio
 	return found, nil
 }
 
-func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
+func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
 	if snap.Truncated {
 		return nil
 	}
@@ -342,7 +342,12 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 	for _, cand := range candidates {
 		raws = append(raws, learning.ClampPValue(cand.PValue))
 	}
-	adjusted := learning.AdjustPValues(raws, f.discoveryPolicy(d).Correction)
+	method := f.discoveryPolicy(d).Correction
+	if method == "" || method == learning.DefaultCorrection {
+		method = "benjamini_yekutieli"
+	}
+	adjusted := learning.AdjustPValues(raws, method)
+	ebh := learning.EBHFromP(raws, f.discoveryPolicy(d).Alpha)
 	alpha := f.discoveryPolicy(d).Alpha
 	var confirmed []map[string]any
 	holdoutCache := map[string][]detectedPattern{}
@@ -356,18 +361,10 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 				keys = append(keys, key)
 			}
 		}
-		plan := DiscoveryQueryPlan{Kind: first(cand.QueryKind, "starlark"), Starlark: cand.Query, SQL: cand.Query, Measure: cand.Measure, SliceKeys: keys, Mechanism: cand.Mechanism}
-		if cand.QueryKind == "sql" {
-			plan.Starlark = ""
-		} else {
-			plan.SQL = ""
-			if plan.Starlark == "" {
-				plan.Starlark = packDiscoveryStarlark()
-			}
-		}
-		cacheKey := plan.Kind + "|" + first(plan.Starlark, plan.SQL) + "|" + fmt.Sprint(plan.SliceKeys) + "|" + plan.Measure
+		plan := candidateQueryPlan(cand, keys)
+		cacheKey := plan.Kind + "|" + discoveryPlanQuery(plan) + "|" + fmt.Sprint(plan.SliceKeys) + "|" + plan.Measure
 		holdFound, cached := holdoutCache[cacheKey]
-		if !cached {
+		if !cached && planHasQuery(plan) {
 			var holdErr error
 			holdFound, holdErr = f.executeDiscoveryPlan(context.Background(), plan, d, InvestigationRequest{Measures: []string{cand.Measure}, GroupBy: keys, PartitionBy: keys}, holdout)
 			if holdErr != nil {
@@ -375,7 +372,12 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			}
 			holdoutCache[cacheKey] = holdFound
 		}
-		holdOK := holdoutSupportsQuery(cand, holdFound, holdout)
+		holdOK := false
+		if planHasQuery(plan) {
+			holdOK = holdoutSupportsQuery(cand, holdFound, holdout)
+		} else {
+			holdOK = holdoutSupportsSlice(cand, holdout)
+		}
 		holdSupport := 0
 		for _, rec := range holdout {
 			match := true
@@ -407,9 +409,12 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			status = model.HypothesisRejected
 			verdict = harm.Verdict
 			reason = harm.Reason
-		case adjusted[i] > alpha:
+		case adjusted[i] > alpha || !ebh[i]:
 			status = model.HypothesisInconclusive
-			reason = "adjusted significance does not survive multiple-comparison control"
+			reason = "adjusted significance does not survive both e-BH and " + method + " control"
+		case !discoveryEffectPasses(cand, discovery, cand.Measure):
+			status = model.HypothesisInconclusive
+			reason = "effect size is below the practical floor"
 		case !matchOK:
 			reason = "matched comparison did not isolate a slice-specific effect"
 		default:
@@ -425,11 +430,12 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			"slice": cand.Slice, "mechanism": cand.Mechanism, "onset": cand.Onset, "support": cand.Support,
 			"effect_size": cand.Effect, "p_value": cand.PValue, "adjusted_p": adjusted[i], "hypothesis_count": family,
 			"validation_status": verdict, "confirmed": verdict == "confirmed", "reason": reason,
-			"holdout": holdOK, "harm_pass": harm.Pass,
+			"holdout": holdOK, "harm_pass": harm.Pass, "path": cand.Path, "e_value": learning.PToE(cand.PValue),
+			"correction": method,
 		}
 		if verdict == "confirmed" {
 			subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: first(cand.Query, packDiscoveryStarlark()), QueryKind: first(cand.QueryKind, "starlark"), Measure: cand.Measure})
+			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: cand.Effect, LevelShift: cand.LevelShift})
 			gate, gateErr := f.RunReplicationGate(run.DomainID, "pattern", subject, 1, true)
 			item["replication"] = gate
 			if gateErr != nil || !gate.Passed {
@@ -444,7 +450,7 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 				ID: ids.New("pat"), DomainID: run.DomainID, Statement: cand.Mechanism + " " + fmt.Sprint(cand.Slice),
 				Slice: fmt.Sprint(cand.Slice), Verdict: "supports", Reason: reason,
 				Holdout: map[string]any{"supported": holdOK, "investigation_id": run.ID},
-				RawP:    cand.PValue, AdjustedP: adjusted[i], Correction: f.discoveryPolicy(d).Correction,
+				RawP:    cand.PValue, AdjustedP: adjusted[i], Correction: method,
 				HypothesisCount: family, DiscoveryRunID: run.ID, CreatedAt: f.Clock.NowISO(),
 				Replication: &gate,
 			}

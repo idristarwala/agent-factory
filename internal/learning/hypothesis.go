@@ -51,14 +51,25 @@ func FisherExactTwoSided(a, b, c, d int) float64 {
 	if hi > n1 {
 		hi = n1
 	}
-	sum := 0.0
-	for k := lo; k <= hi; k++ {
-		lp := logHypergeometric(k, n1, n2, hits)
-		if lp <= obs+1e-12 {
-			sum += math.Exp(lp)
+	// Walk away from the observed table by the ratio of neighbouring terms, so
+	// each term costs one step however large the counts are.
+	const tie = 1e-9
+	sum := 1.0
+	rel := 0.0
+	for k := a; k < hi; k++ {
+		rel += math.Log(float64(n1-k)) + math.Log(float64(hits-k)) - math.Log(float64(k+1)) - math.Log(float64(n2-hits+k+1))
+		if rel <= tie {
+			sum += math.Exp(rel)
 		}
 	}
-	return ClampPValue(sum)
+	rel = 0
+	for k := a; k > lo; k-- {
+		rel += math.Log(float64(k)) + math.Log(float64(n2-hits+k)) - math.Log(float64(n1-k+1)) - math.Log(float64(hits-k+1))
+		if rel <= tie {
+			sum += math.Exp(rel)
+		}
+	}
+	return ClampPValue(math.Exp(obs) * sum)
 }
 
 func logHypergeometric(a, n1, n2, hits int) float64 {

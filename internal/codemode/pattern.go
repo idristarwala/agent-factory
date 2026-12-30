@@ -45,10 +45,10 @@ func patternPoints(v starlark.Value) (int, error) {
 	return 0, fmt.Errorf("expected a list of numbers")
 }
 
-// patternNumbers copies series only after their lengths are checked and billed.
+// billedNumbers copies series only after their lengths are checked and billed.
 // A script can alias one list many times, so a copy costs far more than the
-// script itself.
-func (s *evalState) patternNumbers(values ...starlark.Value) ([][]float64, error) {
+// script itself. A limit above zero also caps the length of each series.
+func (s *evalState) billedNumbers(limit int, values ...starlark.Value) ([][]float64, error) {
 	total, longest := 0, 0
 	for _, v := range values {
 		n, err := patternPoints(v)
@@ -61,8 +61,8 @@ func (s *evalState) patternNumbers(values ...starlark.Value) ([][]float64, error
 	if err := s.chargePattern(total, 0); err != nil {
 		return nil, err
 	}
-	if longest > patternMaxPoints {
-		return nil, fmt.Errorf("series longer than %d", patternMaxPoints)
+	if limit > 0 && longest > limit {
+		return nil, fmt.Errorf("series longer than %d", limit)
 	}
 	out := make([][]float64, len(values))
 	for i, v := range values {
@@ -77,7 +77,7 @@ func (s *evalState) patternNumbers(values ...starlark.Value) ([][]float64, error
 
 // patternSeries reads one bounded series. ops returns the work for n points.
 func (s *evalState) patternSeries(v starlark.Value, ops func(n int) int) ([]float64, error) {
-	got, err := s.patternNumbers(v)
+	got, err := s.billedNumbers(patternMaxPoints, v)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +244,7 @@ func (s *evalState) patternVUS(_ *starlark.Thread, _ *starlark.Builtin, args sta
 	if err := starlark.UnpackArgs("vus", args, kwargs, "scores", &scores, "labels", &labels); err != nil {
 		return nil, err
 	}
-	got, err := s.patternNumbers(scores, labels)
+	got, err := s.billedNumbers(patternMaxPoints, scores, labels)
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +338,7 @@ func (s *evalState) starlarkSeries(v starlark.Value) (map[string][]float64, erro
 		names = append(names, name)
 		values = append(values, pair[1])
 	}
-	got, err := s.patternNumbers(values...)
+	got, err := s.billedNumbers(patternMaxPoints, values...)
 	if err != nil {
 		return nil, err
 	}

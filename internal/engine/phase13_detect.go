@@ -18,6 +18,10 @@ type detectedPattern struct {
 	Query     string
 	Measure   string
 	SliceKeys []string
+	Path      string
+	// LevelShift marks a regime finding whose p-value came from levelShiftTest.
+	// Every other p-value is recomputed from the records.
+	LevelShift bool
 }
 
 func asString(v any) string {

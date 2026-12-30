@@ -1,6 +1,10 @@
 package changepoint
 
-import "testing"
+import (
+	"math"
+	"math/rand"
+	"testing"
+)
 
 func TestPELTFindsMeanShift(t *testing.T) {
 	values := make([]float64, 80)
@@ -102,5 +106,28 @@ func TestBOCPDDetectsShift(t *testing.T) {
 	got := BOCPD(values, BOCPDOptions{Hazard: 0.05, Threshold: 0.3})
 	if got.N != 50 {
 		t.Fatalf("n=%d", got.N)
+	}
+}
+
+func TestSegmentCostMatchesDirectSum(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	values := make([]float64, 200)
+	for i := range values {
+		values[i] = 1000 + rng.NormFloat64()*3
+	}
+	l2, spread := segmentCost(values, "l2"), segmentCost(values, "var")
+	for start := 0; start < len(values); start += 17 {
+		for end := start + 2; end <= len(values); end += 13 {
+			segment := values[start:end]
+			n := float64(len(segment))
+			want := variance(segment) * (n - 1)
+			if got := l2(start, end); math.Abs(got-want) > 1e-6 {
+				t.Fatalf("l2 cost of [%d:%d] = %g, want %g", start, end, got, want)
+			}
+			want = n * math.Log(variance(segment))
+			if got := spread(start, end); math.Abs(got-want) > 1e-6 {
+				t.Fatalf("var cost of [%d:%d] = %g, want %g", start, end, got, want)
+			}
+		}
 	}
 }

@@ -32,14 +32,11 @@ func PELT(values []float64, opt Options) Result {
 	if penalty <= 0 {
 		penalty = defaultPenalty(values)
 	}
-	costFn := segmentCostL2
-	if opt.Cost == "var" {
-		costFn = segmentCostVar
-	}
 	if n < minSize*2 {
 		return Result{N: n, Penalty: penalty, Means: []float64{mean(values)}}
 	}
 
+	costFn := segmentCost(values, opt.Cost)
 	f := make([]float64, n+1)
 	prev := make([]int, n+1)
 	for i := range f {
@@ -58,13 +55,13 @@ func PELT(values []float64, opt Options) Result {
 				next = append(next, s)
 				continue
 			}
-			c := f[s] + costFn(values[s:t]) + penalty
-			if c < best {
-				best = c
+			cost := f[s] + costFn(s, t)
+			if cost+penalty < best {
+				best = cost + penalty
 				bestS = s
 			}
 			// PELT prune: keep s if it can still be optimal.
-			if f[s]+costFn(values[s:t]) <= best {
+			if cost <= best {
 				next = append(next, s)
 			}
 		}
@@ -109,29 +106,30 @@ func defaultPenalty(values []float64) float64 {
 	return math.Max(3*math.Log(n)*v, 2*math.Log(n))
 }
 
-func segmentCostL2(seg []float64) float64 {
-	if len(seg) == 0 {
-		return 0
+// segmentCost returns the cost of values[start:end] in constant time. PELT
+// asks for many segments, so adding each one up again makes long series take
+// seconds. Values are centered first to keep the running sums accurate.
+func segmentCost(values []float64, kind string) func(start, end int) float64 {
+	center := mean(values)
+	sum := make([]float64, len(values)+1)
+	squares := make([]float64, len(values)+1)
+	for i, v := range values {
+		d := v - center
+		sum[i+1] = sum[i] + d
+		squares[i+1] = squares[i] + d*d
 	}
-	m := mean(seg)
-	var sse float64
-	for _, v := range seg {
-		d := v - m
-		sse += d * d
+	return func(start, end int) float64 {
+		n := float64(end - start)
+		if n < 2 {
+			return 0
+		}
+		total := sum[end] - sum[start]
+		sse := math.Max(squares[end]-squares[start]-total*total/n, 0)
+		if kind != "var" {
+			return sse
+		}
+		return n * math.Log(math.Max(sse/(n-1), 1e-12))
 	}
-	return sse
-}
-
-func segmentCostVar(seg []float64) float64 {
-	n := float64(len(seg))
-	if n < 2 {
-		return 0
-	}
-	v := variance(seg)
-	if v < 1e-12 {
-		v = 1e-12
-	}
-	return n * math.Log(v)
 }
 
 func mean(values []float64) float64 {

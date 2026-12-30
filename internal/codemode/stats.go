@@ -47,24 +47,37 @@ func (m statsModuleValue) AttrNames() []string {
 
 func statsBuiltins(state *evalState) starlark.StringDict {
 	return starlark.StringDict{
-		"count":       starlark.NewBuiltin("count", state.statCount),
-		"mean":        starlark.NewBuiltin("mean", state.statMean),
-		"median":      starlark.NewBuiltin("median", state.statMedian),
-		"variance":    starlark.NewBuiltin("variance", state.statVariance),
-		"stdev":       starlark.NewBuiltin("stdev", state.statStdev),
-		"quantile":    starlark.NewBuiltin("quantile", state.statQuantile),
-		"quantiles":   starlark.NewBuiltin("quantiles", state.statQuantiles),
-		"covariance":  starlark.NewBuiltin("covariance", state.statCovariance),
-		"correlation": starlark.NewBuiltin("correlation", state.statCorrelation),
-		"pearson":     starlark.NewBuiltin("pearson", state.statCorrelation),
-		"spearman":    starlark.NewBuiltin("spearman", state.statSpearman),
-		"zscore":      starlark.NewBuiltin("zscore", state.statZScore),
-		"zscores":     starlark.NewBuiltin("zscores", state.statZScores),
-		"trend":       starlark.NewBuiltin("trend", state.statTrend),
-		"linregress":  starlark.NewBuiltin("linregress", state.statTrend),
-		"group_by":    starlark.NewBuiltin("group_by", state.statGroupBy),
-		"sign_test":   starlark.NewBuiltin("sign_test", state.statSignTest),
-		"binomial":    starlark.NewBuiltin("binomial", state.statBinomial),
+		"count":               starlark.NewBuiltin("count", state.statCount),
+		"mean":                starlark.NewBuiltin("mean", state.statMean),
+		"median":              starlark.NewBuiltin("median", state.statMedian),
+		"variance":            starlark.NewBuiltin("variance", state.statVariance),
+		"stdev":               starlark.NewBuiltin("stdev", state.statStdev),
+		"quantile":            starlark.NewBuiltin("quantile", state.statQuantile),
+		"quantiles":           starlark.NewBuiltin("quantiles", state.statQuantiles),
+		"covariance":          starlark.NewBuiltin("covariance", state.statCovariance),
+		"correlation":         starlark.NewBuiltin("correlation", state.statCorrelation),
+		"pearson":             starlark.NewBuiltin("pearson", state.statCorrelation),
+		"spearman":            starlark.NewBuiltin("spearman", state.statSpearman),
+		"zscore":              starlark.NewBuiltin("zscore", state.statZScore),
+		"zscores":             starlark.NewBuiltin("zscores", state.statZScores),
+		"trend":               starlark.NewBuiltin("trend", state.statTrend),
+		"linregress":          starlark.NewBuiltin("linregress", state.statTrend),
+		"group_by":            starlark.NewBuiltin("group_by", state.statGroupBy),
+		"sign_test":           starlark.NewBuiltin("sign_test", state.statSignTest),
+		"binomial":            starlark.NewBuiltin("binomial", state.statBinomial),
+		"welch_t":             starlark.NewBuiltin("welch_t", state.statWelchT),
+		"welch":               starlark.NewBuiltin("welch", state.statWelchT),
+		"fisher_exact":        starlark.NewBuiltin("fisher_exact", state.statFisherExact),
+		"mann_whitney":        starlark.NewBuiltin("mann_whitney", state.statMannWhitney),
+		"permutation":         starlark.NewBuiltin("permutation", state.statPermutation),
+		"bh":                  starlark.NewBuiltin("bh", state.statBH),
+		"benjamini_hochberg":  starlark.NewBuiltin("benjamini_hochberg", state.statBH),
+		"benjamini_yekutieli": starlark.NewBuiltin("benjamini_yekutieli", state.statBY),
+		"by":                  starlark.NewBuiltin("by", state.statBY),
+		"cohens_d":            starlark.NewBuiltin("cohens_d", state.statCohensD),
+		"cliffs_delta":        starlark.NewBuiltin("cliffs_delta", state.statCliffsDelta),
+		"p_to_e":              starlark.NewBuiltin("p_to_e", state.statPToE),
+		"e_bh":                starlark.NewBuiltin("e_bh", state.statEBH),
 	}
 }
 
@@ -518,6 +531,161 @@ func (s *evalState) statBinomial(_ *starlark.Thread, _ *starlark.Builtin, args s
 		return nil, err
 	}
 	return starlark.Float(learning.BinomialTail(k, n)), nil
+}
+
+func (s *evalState) unpackPair(name string, args starlark.Tuple, kwargs []starlark.Tuple) ([]float64, []float64, error) {
+	var left, right starlark.Value
+	if err := starlark.UnpackArgs(name, args, kwargs, "xs", &left, "ys", &right); err != nil {
+		return nil, nil, err
+	}
+	got, err := s.billedNumbers(0, left, right)
+	if err != nil {
+		return nil, nil, err
+	}
+	return got[0], got[1], nil
+}
+
+func (s *evalState) statWelchT(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	xs, ys, err := s.unpackPair("welch_t", args, kwargs)
+	if err != nil {
+		return nil, err
+	}
+	return starlark.Float(learning.WelchTTest(xs, ys)), nil
+}
+
+func (s *evalState) statMannWhitney(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	xs, ys, err := s.unpackPair("mann_whitney", args, kwargs)
+	if err != nil {
+		return nil, err
+	}
+	return starlark.Float(learning.MannWhitneyU(xs, ys)), nil
+}
+
+func (s *evalState) statPermutation(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var left, right starlark.Value
+	nPerm := learning.DefaultPermutations
+	seed := 0
+	if err := starlark.UnpackArgs("permutation", args, kwargs, "xs", &left, "ys", &right, "n_perm?", &nPerm, "seed?", &seed); err != nil {
+		return nil, err
+	}
+	if nPerm < 0 {
+		return nil, fmt.Errorf("permutation: n_perm must not be negative")
+	}
+	if nPerm == 0 {
+		nPerm = learning.DefaultPermutations
+	}
+	nPerm = min(nPerm, learning.MaxPermutations)
+	got, err := s.billedNumbers(0, left, right)
+	if err != nil {
+		return nil, err
+	}
+	xs, ys := got[0], got[1]
+	if err := s.chargePattern(0, nPerm*(len(xs)+len(ys))); err != nil {
+		return nil, err
+	}
+	return starlark.Float(learning.PermutationMeanDiff(xs, ys, nPerm, int64(seed))), nil
+}
+
+func (s *evalState) statFisherExact(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var a, b, c, d int
+	if err := starlark.UnpackArgs("fisher_exact", args, kwargs, "a", &a, "b", &b, "c", &c, "d", &d); err != nil {
+		return nil, err
+	}
+	const maxCount = 1 << 28
+	for _, n := range []int{a, b, c, d} {
+		if n < 0 || n > maxCount {
+			return nil, fmt.Errorf("fisher_exact counts must be between 0 and %d", maxCount)
+		}
+	}
+	// The test walks every table with the same margins, and first adds one log
+	// term for each count in the smaller side of every margin.
+	terms := min(a, d) + min(b, c) + min(a, b) + min(c, d) + min(a+c, b+d) + 1
+	if err := s.chargePattern(0, terms*8); err != nil {
+		return nil, err
+	}
+	return starlark.Float(learning.FisherExactTwoSided(a, b, c, d)), nil
+}
+
+func (s *evalState) unpackPValues(name string, args starlark.Tuple, kwargs []starlark.Tuple) ([]float64, error) {
+	var series starlark.Value
+	if err := starlark.UnpackArgs(name, args, kwargs, "ps", &series); err != nil {
+		return nil, err
+	}
+	got, err := s.billedNumbers(0, series)
+	if err != nil {
+		return nil, err
+	}
+	return got[0], nil
+}
+
+func floatListValue(xs []float64) *starlark.List {
+	items := make([]starlark.Value, len(xs))
+	for i, x := range xs {
+		items[i] = starlark.Float(x)
+	}
+	return starlark.NewList(items)
+}
+
+func (s *evalState) statBH(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	ps, err := s.unpackPValues("bh", args, kwargs)
+	if err != nil {
+		return nil, err
+	}
+	return floatListValue(learning.AdjustPValues(ps, "benjamini_hochberg")), nil
+}
+
+func (s *evalState) statBY(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	ps, err := s.unpackPValues("benjamini_yekutieli", args, kwargs)
+	if err != nil {
+		return nil, err
+	}
+	return floatListValue(learning.AdjustPValues(ps, "benjamini_yekutieli")), nil
+}
+
+func (s *evalState) statCohensD(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	xs, ys, err := s.unpackPair("cohens_d", args, kwargs)
+	if err != nil {
+		return nil, err
+	}
+	return starlark.Float(learning.CohenD(xs, ys)), nil
+}
+
+func (s *evalState) statCliffsDelta(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	xs, ys, err := s.unpackPair("cliffs_delta", args, kwargs)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.chargePattern(0, len(xs)*len(ys)); err != nil {
+		return nil, err
+	}
+	return starlark.Float(learning.CliffsDelta(xs, ys)), nil
+}
+
+func (s *evalState) statPToE(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var p float64
+	if err := starlark.UnpackArgs("p_to_e", args, kwargs, "p", &p); err != nil {
+		return nil, err
+	}
+	return starlark.Float(learning.PToE(p)), nil
+}
+
+func (s *evalState) statEBH(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var series starlark.Value
+	alpha := learning.DefaultAlpha
+	if err := starlark.UnpackArgs("e_bh", args, kwargs, "ps", &series, "alpha?", &alpha); err != nil {
+		return nil, err
+	}
+	got, err := s.billedNumbers(0, series)
+	if err != nil {
+		return nil, err
+	}
+	ps := got[0]
+	mask := learning.EBHFromP(ps, alpha)
+	items := make([]starlark.Value, len(mask))
+	for i, hit := range mask {
+		items[i] = starlark.Bool(hit)
+	}
+	return starlark.NewList(items), nil
 }
 
 func meanFloat(xs []float64) float64 {

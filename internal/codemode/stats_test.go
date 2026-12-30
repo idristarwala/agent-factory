@@ -168,6 +168,65 @@ result = stats.group_by(rows, "store", "sales", "mean")
 	}
 }
 
+func TestStatsHypothesisTestsMatchLearningAndSciPy(t *testing.T) {
+	script := `
+xs = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+ys = [2.0, 3.0, 4.0, 5.0, 8.0, 9.0, 10.0, 12.0]
+result = {
+  "welch": stats.welch_t(xs, ys),
+  "mw": stats.mann_whitney(xs, ys),
+  "fisher": stats.fisher_exact(8, 2, 1, 5),
+  "d": stats.cohens_d(xs, ys),
+  "cliff": stats.cliffs_delta(xs, ys),
+  "bh": stats.bh([0.001, 0.008, 0.039, 0.041, 0.042, 0.06, 0.074, 0.205]),
+  "by": stats.benjamini_yekutieli([0.001, 0.008, 0.039, 0.041, 0.042, 0.06, 0.074, 0.205]),
+  "perm": stats.permutation(xs, ys, 199, 13),
+  "ebh": stats.e_bh([1e-12, 0.8, 0.9], 0.05),
+}
+`
+	got, err := codemode.EvalPure(context.Background(), script, nil, codemode.AnalyticsLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ := got.Value.(map[string]any)
+	result, _ := value["result"].(map[string]any)
+	a := []float64{1, 2, 3, 4, 5, 6, 7, 8}
+	b := []float64{2, 3, 4, 5, 8, 9, 10, 12}
+	if math.Abs(asF(result["welch"])-learning.WelchTTest(a, b)) > 1e-12 {
+		t.Fatalf("welch=%v", result["welch"])
+	}
+	if math.Abs(asF(result["welch"])-0.1938636888635604) > 1e-9 {
+		t.Fatalf("welch scipy mismatch %v", result["welch"])
+	}
+	if math.Abs(asF(result["mw"])-learning.MannWhitneyU(a, b)) > 1e-12 {
+		t.Fatalf("mw=%v", result["mw"])
+	}
+	if math.Abs(asF(result["fisher"])-0.034965034965034975) > 1e-9 {
+		t.Fatalf("fisher=%v", result["fisher"])
+	}
+	if math.Abs(asF(result["d"])-learning.CohenD(a, b)) > 1e-12 {
+		t.Fatalf("d=%v", result["d"])
+	}
+	if math.Abs(asF(result["cliff"])-(-0.359375)) > 1e-12 {
+		t.Fatalf("cliff=%v", result["cliff"])
+	}
+	bh, _ := result["bh"].([]any)
+	if len(bh) != 8 || math.Abs(asF(bh[0])-0.008) > 1e-12 {
+		t.Fatalf("bh=%#v", result["bh"])
+	}
+	by, _ := result["by"].([]any)
+	if len(by) != 8 || math.Abs(asF(by[0])-0.02174285714285714) > 1e-9 {
+		t.Fatalf("by=%#v", result["by"])
+	}
+	if !learning.ValidPValue(asF(result["perm"])) {
+		t.Fatalf("perm=%v", result["perm"])
+	}
+	ebh, _ := result["ebh"].([]any)
+	if len(ebh) != 3 || ebh[0] != true {
+		t.Fatalf("ebh=%#v", result["ebh"])
+	}
+}
+
 func asF(v any) float64 {
 	switch n := v.(type) {
 	case float64:
@@ -178,5 +237,63 @@ func asF(v any) float64 {
 		return float64(n)
 	default:
 		return math.NaN()
+	}
+}
+
+func TestStatsChargePermutationAndCliffsDeltaWork(t *testing.T) {
+	run := func(script string) error {
+		_, err := codemode.EvalPure(context.Background(), "xs = [float(i) for i in range(4000)]\nresult = "+script, nil, codemode.AnalyticsLimits())
+		return err
+	}
+	if err := run("stats.permutation(xs[:20], xs[20:40], -5)"); err == nil || !strings.Contains(err.Error(), "n_perm") {
+		t.Fatalf("a negative count must be refused, got %v", err)
+	}
+	// The resample count is capped before it is charged, so a large request on a
+	// small sample still runs.
+	if err := run("stats.permutation(xs[:20], xs[20:40], 1000000)"); err != nil {
+		t.Fatalf("a small sample must run at the cap: %v", err)
+	}
+	if err := run("stats.cliffs_delta(xs[:500], xs[500:1000])"); err != nil {
+		t.Fatalf("a small contrast must run: %v", err)
+	}
+	// The bill comes before the work, so one call over the budget is refused
+	// without running it.
+	limits := codemode.AnalyticsLimits()
+	limits.MaxSteps = 200000
+	for _, script := range []string{"stats.permutation(xs, xs, 4999)", "stats.cliffs_delta(xs, xs)"} {
+		_, err := codemode.EvalPure(context.Background(), "xs = [float(i) for i in range(4000)]\nresult = "+script, nil, limits)
+		if err == nil || !strings.Contains(err.Error(), "step budget") {
+			t.Fatalf("%s must exhaust the step budget, got %v", script, err)
+		}
+	}
+}
+
+func TestStatsFisherExactRefusesAndChargesLargeTables(t *testing.T) {
+	run := func(call string) (any, error) {
+		got, err := codemode.EvalPure(context.Background(), "result = "+call, nil, codemode.AnalyticsLimits())
+		if err != nil {
+			return nil, err
+		}
+		return got.Value.(map[string]any)["result"], nil
+	}
+	for call, want := range map[string]string{
+		"stats.fisher_exact(100000000, 100000000, 100000000, 100000000)":     "step budget",
+		"stats.fisher_exact(9000000000000000000, 1, 1, 9000000000000000000)": "counts must be",
+		"stats.fisher_exact(-1, 2, 3, 4)":                                    "counts must be",
+		"stats.fisher_exact(3000000, 3000000, 3000000, 3000000)":             "step budget",
+	} {
+		if _, err := run(call); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: want %q, got %v", call, want, err)
+		}
+	}
+	// A large table with a small cell sums few terms and stays cheap.
+	for call, want := range map[string]float64{
+		"stats.fisher_exact(3, 1, 1, 3)":             learning.FisherExactTwoSided(3, 1, 1, 3),
+		"stats.fisher_exact(5, 1000000, 9, 1000000)": learning.FisherExactTwoSided(5, 1000000, 9, 1000000),
+	} {
+		got, err := run(call)
+		if err != nil || asF(got) != want {
+			t.Fatalf("%s = %v, want %v (%v)", call, got, want, err)
+		}
 	}
 }
