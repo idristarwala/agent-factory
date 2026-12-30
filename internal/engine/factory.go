@@ -88,6 +88,7 @@ type Factory struct {
 	redactMu           *sync.Mutex
 	tokenRedactors     map[string]*redact.StreamRedactor
 	InjectionJudge     checks.InjectionJudge
+	EdgeCompressor     func(ctx context.Context, tool, raw string) (string, error)
 }
 
 type replicationEvidence struct {
@@ -238,6 +239,7 @@ type DefineInput struct {
 	Critic                       model.CriticConfig      `json:"critic"`
 	ToolGuardrail                checks.InjectionConfig
 	CommandPolicy                model.CommandPolicy
+	EdgeCompress                 model.EdgeCompressConfig
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -929,6 +931,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		Critic:              normalizeCritic(in.Critic),
 		ToolGuardrail:       normalizeInjectionConfig(in.ToolGuardrail),
 		CommandPolicy:       in.CommandPolicy,
+		EdgeCompress:        in.EdgeCompress,
 	}
 	if in.TriageCascade != nil {
 		normalized, cascadeErr := normalizeTriageCascade(in.TriageCascade)
@@ -1504,6 +1507,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		TriageCascade: loaded.TriageCascade, Intake: loaded.Intake,
 		TrustLadder: loaded.TrustLadder, Critic: loaded.Critic,
 		ToolGuardrail: loaded.ToolGuardrail, CommandPolicy: loaded.CommandPolicy,
+		EdgeCompress: loaded.EdgeCompress,
 	})
 	if err != nil {
 		return d, cfg, err

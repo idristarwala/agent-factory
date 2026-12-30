@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Engine
+
+- Learned per-model capability constraints from provider refusals, cached them by provider and model, and retried the adapted request at most once. See #560.
+- Archived truncated tool observations as `obs_<sha256>` and added Unicode-safe `recall_observation` paging with case isolation. Schema v23 stores `observation_archive` and `model_facts`. See #562.
+- Pruned noisy tool output by stripping ANSI escapes, resolving carriage-return redraws, collapsing duplicate lines, and keeping a 30% head / 70% tail. Exact-read tools and `error`/`path`/`diagnostics` keys stay intact. See #563.
+- Injected a deterministic `prompt_cache_key` on OpenAI-compatible requests and skipped providers that reject the field. See #564.
+- Added opt-in `edge_compress` that compresses oversized tool outputs on a prompt copy, caches by content hash, and fails open on timeout or model error. See #566.
+
 ### Security
 
 - Added sliding-window streaming secret redaction with PEM holdback so SSE tokens cannot leak credentials split across chunks. See #561.

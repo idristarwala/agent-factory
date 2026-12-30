@@ -76,7 +76,7 @@ Wiki memory reuses `memory.governance_mode` and domain `governance_mode`. Agents
 
 `critic.enabled` turns on the fresh-context adversarial critic. `critic.cost_threshold_usd` marks a costly action. Irreversible verbs default to send, pay, delete, publish, and overwrite. The critic sees the plan, the proposed action, and evidence references, and returns objections labeled `fact` with a source or `guess`.
 
-`tool_guardrail` scans tool results before they re-enter the model. Stage 1 is a deterministic pattern filter. `action` is `redact` (default), `warn`, or `block`. `judge: true` asks a lightweight model to distinguish quoted discussion from an active injection and fails closed on timeout or error. `command_policy` evaluates MCP stdio command lines after unpacking pipes, subshells, substitutions, `bash -c`, and wrappers, with deny winning over ask and allow.
+`tool_guardrail` scans tool results before they re-enter the model. Stage 1 is a deterministic pattern filter. `action` is `redact` (default), `warn`, or `block`. `judge: true` asks a lightweight model to distinguish quoted discussion from an active injection and fails closed on timeout or error. `command_policy` evaluates MCP stdio command lines after unpacking pipes, subshells, substitutions, `bash -c`, and wrappers, with deny winning over ask and allow. `edge_compress.enabled` compresses oversized prunable tool outputs on the outbound prompt copy only; stored history stays uncompressed.
 
 ## Annotated `domain.yaml`
 

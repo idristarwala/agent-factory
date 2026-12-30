@@ -48,6 +48,7 @@ func allMigrations() []migration {
 		{version: 20, up: (*Store).applySchemaV20, down: (*Store).MigrateDownV20},
 		{version: 21, up: (*Store).applySchemaV21, down: (*Store).MigrateDownV21},
 		{version: 22, up: (*Store).applySchemaV22, down: (*Store).MigrateDownV22},
+		{version: 23, up: (*Store).applySchemaV23, down: (*Store).MigrateDownV23},
 	}
 }
 
@@ -334,6 +335,14 @@ func (s *Store) applySchemaV22() error {
 
 func (s *Store) MigrateDownV22() error {
 	return s.execAll(schemaV22DownSQL())
+}
+
+func (s *Store) applySchemaV23() error {
+	return s.execAll(schemaV23SQL())
+}
+
+func (s *Store) MigrateDownV23() error {
+	return s.execAll(schemaV23DownSQL())
 }
 
 func (s *Store) ensureMigrationCatalog() error {
@@ -818,5 +827,39 @@ func schemaV22DownSQL() []string {
 		`DROP INDEX IF EXISTS idx_wiki_sources_domain`,
 		`DROP INDEX IF EXISTS idx_wiki_sources_hash`,
 		`DROP TABLE IF EXISTS wiki_sources`,
+	}
+}
+
+func schemaV23SQL() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS observation_archive (
+			id TEXT NOT NULL,
+			case_id TEXT NOT NULL,
+			domain_id TEXT NOT NULL,
+			content_hash TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, case_id, content_hash)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_observation_archive_case
+			ON observation_archive (tenant_id, case_id, created_at)`,
+		`CREATE TABLE IF NOT EXISTS model_facts (
+			provider TEXT NOT NULL,
+			model TEXT NOT NULL,
+			capability TEXT NOT NULL,
+			body TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, provider, model, capability)
+		)`,
+	}
+}
+
+func schemaV23DownSQL() []string {
+	return []string{
+		`DROP TABLE IF EXISTS model_facts`,
+		`DROP INDEX IF EXISTS idx_observation_archive_case`,
+		`DROP TABLE IF EXISTS observation_archive`,
 	}
 }

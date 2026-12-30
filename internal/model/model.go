@@ -310,6 +310,16 @@ type Domain struct {
 	Critic                       CriticConfig           `json:"critic,omitempty"`
 	ToolGuardrail                checks.InjectionConfig `json:"tool_guardrail,omitempty"`
 	CommandPolicy                CommandPolicy          `json:"command_policy,omitempty"`
+	EdgeCompress                 EdgeCompressConfig     `json:"edge_compress,omitempty"`
+}
+
+// EdgeCompressConfig is the domain opt-in for prompt-cache-safe tool compression.
+type EdgeCompressConfig struct {
+	Enabled        bool   `json:"enabled,omitempty" yaml:"enabled"`
+	ByteThreshold  int    `json:"byte_threshold,omitempty" yaml:"byte_threshold"`
+	TimeoutMS      int    `json:"timeout_ms,omitempty" yaml:"timeout_ms"`
+	Model          string `json:"model,omitempty" yaml:"model"`
+	MaxOutputChars int    `json:"max_output_chars,omitempty" yaml:"max_output_chars"`
 }
 
 // CommandPolicy is the domain-declared AST shell policy for MCP stdio commands.

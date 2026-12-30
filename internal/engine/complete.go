@@ -119,6 +119,12 @@ func (f *Factory) completeProvider(ctx context.Context, d model.Domain, caseID s
 	} else if caseID != "" {
 		ctx = obs.WithCaseID(ctx, caseID)
 	}
+	role := "worker"
+	modelID := ""
+	if namer, ok := provider.(interface{ Model() string }); ok {
+		modelID = namer.Model()
+	}
+	ctx = providers.WithCacheIdentity(ctx, providers.CacheIdentity{RunID: caseID, Role: role, Model: modelID})
 	chained := f.chainedProvider(d, provider)
 	if sink := f.tokenSink(caseID); sink != nil {
 		return providers.CompleteStreaming(ctx, chained, req, func(delta string) {

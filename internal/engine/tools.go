@@ -430,6 +430,7 @@ func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registered
 				"length":      map[string]any{"type": "integer"},
 			}, "required": []any{"artifact_id"},
 		}))
+		tools = append(tools, recallObservationTool())
 	}
 	tools = append(tools, f.memoryBuiltinTools(d)...)
 	if memoryInterfaceEnabled(d) {
@@ -656,6 +657,14 @@ func (f *Factory) runToolLoop(ctx context.Context, c model.Case, d model.Domain,
 			_ = f.saveCheckpoint(c.ID, runID, turnIndex, steps+1, "tool", checkpointFromTrace(trace))
 			traces = append(traces, trace)
 			content := fmt.Sprint(trace.Result)
+			pruned, stats := PruneToolOutput(call.Function.Name, content, h.ToolOutputMaxBytes)
+			if stats.After < stats.Before || pruned != content || len(content) > h.ToolOutputMaxBytes {
+				rec := f.archiveObservation(c, call.Function.Name, content)
+				hint, _ := json.Marshal(observationHint(rec))
+				pruned = pruned + "\n" + string(hint)
+				f.event("tool_output_pruned", map[string]any{"case_id": c.ID, "tool": call.Function.Name, "before": stats.Before, "after": stats.After, "observation_id": rec.ID})
+			}
+			content = f.compressToolOutput(ctx, d, call.Function.Name, pruned)
 			content = f.maybeSpill(c.ID, call.Function.Name, content, h)
 			messages = append(messages, stampMessage(model.ChatMessage{
 				Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: content,
