@@ -1,10 +1,8 @@
 package store
 
 func schemaSQL(d Dialect) []string {
-	auto := "INTEGER PRIMARY KEY AUTOINCREMENT"
 	body := "TEXT"
 	if d == Postgres {
-		auto = "BIGSERIAL PRIMARY KEY"
 		body = "JSONB"
 	}
 	return []string{
@@ -12,52 +10,66 @@ func schemaSQL(d Dialect) []string {
 			kind TEXT NOT NULL,
 			id TEXT NOT NULL,
 			body ` + body + ` NOT NULL,
-			PRIMARY KEY (kind, id)
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, kind, id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS events (
-			seq ` + auto + `,
+			seq INTEGER NOT NULL,
 			at TEXT NOT NULL,
 			kind TEXT NOT NULL,
-			body TEXT NOT NULL
+			body TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, seq)
 		)`,
 		`CREATE TABLE IF NOT EXISTS open_members (
 			domain_id TEXT NOT NULL,
 			case_kind TEXT NOT NULL,
 			member_id TEXT NOT NULL,
 			case_id TEXT NOT NULL,
-			PRIMARY KEY (domain_id, case_kind, member_id)
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, domain_id, case_kind, member_id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS decisions_by_proposal (
-			proposal_id TEXT PRIMARY KEY,
-			decision_id TEXT NOT NULL
+			proposal_id TEXT NOT NULL,
+			decision_id TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, proposal_id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS budget (
-			domain_id TEXT PRIMARY KEY,
+			domain_id TEXT NOT NULL,
 			spent_limit DOUBLE PRECISION NOT NULL,
 			reserved DOUBLE PRECISION NOT NULL,
-			committed DOUBLE PRECISION NOT NULL
+			committed DOUBLE PRECISION NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, domain_id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS reservations (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			domain_id TEXT NOT NULL,
 			amount DOUBLE PRECISION NOT NULL,
-			status TEXT NOT NULL
+			status TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS idempotency (
-			key TEXT PRIMARY KEY,
-			result TEXT NOT NULL
+			key TEXT NOT NULL,
+			result TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, key)
 		)`,
 		`CREATE TABLE IF NOT EXISTS personal (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			payload TEXT,
-			removed INTEGER NOT NULL DEFAULT 0
+			removed INTEGER NOT NULL DEFAULT 0,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS meta (
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS work_queue (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			case_id TEXT NOT NULL,
 			kind TEXT NOT NULL,
 			status TEXT NOT NULL,
@@ -66,26 +78,32 @@ func schemaSQL(d Dialect) []string {
 			lease_until TEXT,
 			attempts INTEGER NOT NULL,
 			next_attempt_at TEXT,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS schema_migrations (
 			version INTEGER PRIMARY KEY,
 			applied_at TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS credentials (
-			actor_id TEXT PRIMARY KEY,
-			token_hash TEXT NOT NULL UNIQUE,
-			created_at TEXT NOT NULL
+			actor_id TEXT NOT NULL,
+			token_hash TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, actor_id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS sessions (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			actor_id TEXT NOT NULL,
 			token_hash TEXT NOT NULL,
 			expires_at TEXT NOT NULL,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS model_usage (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			domain_id TEXT NOT NULL,
 			role TEXT NOT NULL,
 			prompt_tokens INTEGER NOT NULL,
@@ -93,7 +111,9 @@ func schemaSQL(d Dialect) []string {
 			reasoning_tokens INTEGER NOT NULL,
 			total_tokens INTEGER NOT NULL,
 			cost DOUBLE PRECISION NOT NULL,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 	}
 }
@@ -101,7 +121,7 @@ func schemaSQL(d Dialect) []string {
 func schemaV5SQL() []string {
 	return []string{
 		`CREATE TABLE IF NOT EXISTS decision_pins (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			domain_id TEXT NOT NULL,
 			subject_id TEXT NOT NULL,
 			field TEXT NOT NULL,
@@ -111,14 +131,16 @@ func schemaV5SQL() []string {
 			created_at TEXT NOT NULL,
 			released_at TEXT,
 			released_by TEXT,
-			active INTEGER NOT NULL DEFAULT 1
+			active INTEGER NOT NULL DEFAULT 1,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_decision_pins_active
 			ON decision_pins (domain_id, subject_id, field) WHERE active = 1`,
 		`CREATE INDEX IF NOT EXISTS idx_decision_pins_domain
 			ON decision_pins (domain_id, active)`,
 		`CREATE TABLE IF NOT EXISTS proposal_sets (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			domain_id TEXT NOT NULL,
 			title TEXT NOT NULL,
 			state TEXT NOT NULL,
@@ -128,7 +150,9 @@ func schemaV5SQL() []string {
 			actor_id TEXT,
 			comment TEXT,
 			hold_reason TEXT,
-			version INTEGER NOT NULL DEFAULT 1
+			version INTEGER NOT NULL DEFAULT 1,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_proposal_sets_domain
 			ON proposal_sets (domain_id, state)`,
@@ -137,17 +161,20 @@ func schemaV5SQL() []string {
 			proposal_id TEXT NOT NULL,
 			case_id TEXT NOT NULL,
 			position INTEGER NOT NULL,
-			PRIMARY KEY (set_id, proposal_id)
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, set_id, proposal_id)
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_proposal_set_member_proposal
 			ON proposal_set_members (proposal_id)`,
 		`CREATE TABLE IF NOT EXISTS bulk_previews (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			actor_id TEXT NOT NULL,
 			content_hash TEXT NOT NULL,
 			body TEXT NOT NULL,
 			created_at TEXT NOT NULL,
-			used INTEGER NOT NULL DEFAULT 0
+			used INTEGER NOT NULL DEFAULT 0,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 	}
 }
@@ -155,17 +182,19 @@ func schemaV5SQL() []string {
 func schemaV6SQL() []string {
 	return []string{
 		`CREATE TABLE IF NOT EXISTS eval_runs (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			domain_id TEXT NOT NULL,
 			mode TEXT NOT NULL,
 			cases_path TEXT,
 			body TEXT NOT NULL,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_eval_runs_domain
 			ON eval_runs (domain_id, created_at)`,
 		`CREATE TABLE IF NOT EXISTS inbound_triggers (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			domain_id TEXT NOT NULL,
 			kind TEXT NOT NULL,
 			enabled INTEGER NOT NULL DEFAULT 1,
@@ -174,19 +203,23 @@ func schemaV6SQL() []string {
 			last_run_at TEXT,
 			next_run_at TEXT,
 			created_at TEXT NOT NULL,
-			updated_at TEXT NOT NULL
+			updated_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_inbound_triggers_domain
 			ON inbound_triggers (domain_id, kind, enabled)`,
 		`CREATE TABLE IF NOT EXISTS trigger_runs (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			trigger_id TEXT NOT NULL,
 			domain_id TEXT NOT NULL,
 			idempotency_key TEXT NOT NULL,
 			case_id TEXT,
 			status TEXT NOT NULL,
 			detail TEXT,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_trigger_runs_idem
 			ON trigger_runs (trigger_id, idempotency_key)`,
@@ -198,16 +231,18 @@ func schemaV6SQL() []string {
 func schemaV7SQL() []string {
 	return []string{
 		`CREATE TABLE IF NOT EXISTS case_images (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			case_id TEXT NOT NULL,
 			proposal_id TEXT,
 			body TEXT NOT NULL,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_case_images_case
 			ON case_images (case_id)`,
 		`CREATE TABLE IF NOT EXISTS lineage_edges (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			root_case_id TEXT NOT NULL,
 			parent_case_id TEXT NOT NULL,
 			parent_proposal_id TEXT,
@@ -218,7 +253,9 @@ func schemaV7SQL() []string {
 			hop_depth INTEGER NOT NULL,
 			trigger TEXT NOT NULL,
 			shadow INTEGER NOT NULL DEFAULT 0,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_lineage_parent_link
 			ON lineage_edges (parent_case_id, link_id)`,
@@ -227,23 +264,27 @@ func schemaV7SQL() []string {
 		`CREATE INDEX IF NOT EXISTS idx_lineage_child
 			ON lineage_edges (child_case_id)`,
 		`CREATE TABLE IF NOT EXISTS addons (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			name TEXT NOT NULL,
 			version TEXT NOT NULL,
 			checksum TEXT NOT NULL,
 			body TEXT NOT NULL,
 			reviewed INTEGER NOT NULL DEFAULT 0,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_addons_name_version
 			ON addons (name, version)`,
 		`CREATE TABLE IF NOT EXISTS addon_pins (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			domain_id TEXT NOT NULL,
 			addon_name TEXT NOT NULL,
 			version TEXT NOT NULL,
 			pinned_by TEXT,
-			pinned_at TEXT NOT NULL
+			pinned_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_addon_pins_domain_name
 			ON addon_pins (domain_id, addon_name)`,
@@ -253,7 +294,7 @@ func schemaV7SQL() []string {
 func schemaV9SQL() []string {
 	return []string{
 		`CREATE TABLE IF NOT EXISTS case_board_messages (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			case_id TEXT NOT NULL,
 			seq INTEGER NOT NULL,
 			author_id TEXT NOT NULL,
@@ -263,7 +304,9 @@ func schemaV9SQL() []string {
 			kind TEXT NOT NULL,
 			body TEXT NOT NULL,
 			token_usage TEXT NOT NULL,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_case_board_case_seq
 			ON case_board_messages (case_id, seq)`,
@@ -275,7 +318,7 @@ func schemaV9SQL() []string {
 func schemaV10SQL() []string {
 	return []string{
 		`CREATE TABLE IF NOT EXISTS memories (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			domain_id TEXT NOT NULL,
 			path TEXT NOT NULL,
 			kind TEXT NOT NULL,
@@ -295,14 +338,16 @@ func schemaV10SQL() []string {
 			utility_score DOUBLE PRECISION NOT NULL DEFAULT 0,
 			configuration_id TEXT,
 			policy_altering INTEGER NOT NULL DEFAULT 0,
-			recommended_answer TEXT
+			recommended_answer TEXT,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_memories_domain_path
 			ON memories (domain_id, path)`,
 		`CREATE INDEX IF NOT EXISTS idx_memories_domain_kind
 			ON memories (domain_id, kind, quarantined, archived)`,
 		`CREATE TABLE IF NOT EXISTS anti_precedents (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			domain_id TEXT NOT NULL,
 			case_id TEXT NOT NULL,
 			proposal_id TEXT,
@@ -310,26 +355,32 @@ func schemaV10SQL() []string {
 			rationale TEXT NOT NULL,
 			actor_id TEXT,
 			created_at TEXT NOT NULL,
-			evidence_hash TEXT
+			evidence_hash TEXT,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_anti_precedents_domain
 			ON anti_precedents (domain_id, case_id)`,
 		`CREATE TABLE IF NOT EXISTS memory_embeddings (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			domain_id TEXT NOT NULL,
 			configuration_id TEXT,
 			vector TEXT NOT NULL,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_memory_embeddings_domain
 			ON memory_embeddings (domain_id)`,
 		`CREATE TABLE IF NOT EXISTS memory_recalls (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			domain_id TEXT NOT NULL,
 			case_id TEXT NOT NULL,
 			memory_id TEXT NOT NULL,
 			source TEXT NOT NULL,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_memory_recalls_case
 			ON memory_recalls (case_id, memory_id)`,
@@ -341,37 +392,43 @@ func schemaV10SQL() []string {
 func schemaV11SQL() []string {
 	return []string{
 		`CREATE TABLE IF NOT EXISTS api_tokens (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			actor_id TEXT NOT NULL,
 			name TEXT NOT NULL,
-			token_hash TEXT NOT NULL UNIQUE,
+			token_hash TEXT NOT NULL,
 			scopes TEXT NOT NULL,
 			expires_at TEXT,
 			revoked_at TEXT,
 			created_at TEXT NOT NULL,
-			last_used_at TEXT
+			last_used_at TEXT,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_api_tokens_actor
 			ON api_tokens (actor_id, revoked_at)`,
 		`CREATE TABLE IF NOT EXISTS review_claims (
-			case_id TEXT PRIMARY KEY,
+			case_id TEXT NOT NULL,
 			claimed_by TEXT NOT NULL,
 			claimed_until TEXT NOT NULL,
 			claimed_at TEXT NOT NULL,
 			session_id TEXT,
-			renewed_at TEXT
+			renewed_at TEXT,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, case_id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_review_claims_actor
 			ON review_claims (claimed_by, claimed_until)`,
 		`CREATE TABLE IF NOT EXISTS oidc_states (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			nonce TEXT NOT NULL,
 			code_verifier TEXT NOT NULL,
 			created_at TEXT NOT NULL,
-			expires_at TEXT NOT NULL
+			expires_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS force_overrides (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			kind TEXT NOT NULL,
 			subject_id TEXT NOT NULL,
 			domain_id TEXT NOT NULL,
@@ -385,7 +442,9 @@ func schemaV11SQL() []string {
 			second_session_id TEXT,
 			second_signature TEXT,
 			created_at TEXT NOT NULL,
-			settled_at TEXT
+			settled_at TEXT,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_force_overrides_subject
 			ON force_overrides (kind, subject_id, status)`,
@@ -395,12 +454,14 @@ func schemaV11SQL() []string {
 func schemaV12SQL() []string {
 	return []string{
 		`CREATE TABLE IF NOT EXISTS durable_streams (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			content_type TEXT NOT NULL,
 			closed INTEGER NOT NULL DEFAULT 0,
 			next_seq INTEGER NOT NULL DEFAULT 1,
 			created_at TEXT NOT NULL,
-			closed_at TEXT
+			closed_at TEXT,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS stream_messages (
 			stream_id TEXT NOT NULL,
@@ -411,7 +472,8 @@ func schemaV12SQL() []string {
 			producer_id TEXT,
 			producer_epoch INTEGER,
 			producer_seq INTEGER,
-			PRIMARY KEY (stream_id, seq)
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, stream_id, seq)
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_stream_messages_offset
 			ON stream_messages (stream_id, offset_token)`,
@@ -424,10 +486,11 @@ func schemaV12SQL() []string {
 			last_seq INTEGER NOT NULL,
 			last_offset TEXT,
 			closed INTEGER NOT NULL DEFAULT 0,
-			PRIMARY KEY (stream_id, producer_id)
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, stream_id, producer_id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS deferred_tool_requests (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			case_id TEXT NOT NULL,
 			run_id TEXT NOT NULL,
 			turn INTEGER NOT NULL,
@@ -439,14 +502,16 @@ func schemaV12SQL() []string {
 			result TEXT,
 			created_at TEXT NOT NULL,
 			resolved_at TEXT,
-			resolved_by TEXT
+			resolved_by TEXT,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_deferred_tool_case
 			ON deferred_tool_requests (case_id, status)`,
 		`CREATE INDEX IF NOT EXISTS idx_deferred_tool_status
 			ON deferred_tool_requests (status, created_at)`,
 		`CREATE TABLE IF NOT EXISTS step_checkpoints (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			case_id TEXT NOT NULL,
 			run_id TEXT NOT NULL,
 			turn_index INTEGER NOT NULL,
@@ -454,7 +519,9 @@ func schemaV12SQL() []string {
 			kind TEXT NOT NULL,
 			status TEXT NOT NULL,
 			payload TEXT NOT NULL,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_step_checkpoints_unique
 			ON step_checkpoints (case_id, run_id, turn_index, step, kind)`,
@@ -473,11 +540,13 @@ func schemaV13SQL() []string {
 			retired_at TEXT
 		)`,
 		`CREATE TABLE IF NOT EXISTS archive_runs (
-			id TEXT PRIMARY KEY,
+			id TEXT NOT NULL,
 			kind TEXT NOT NULL,
 			destination TEXT NOT NULL,
 			row_count INTEGER NOT NULL,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_archive_runs_kind
 			ON archive_runs (kind, created_at)`,

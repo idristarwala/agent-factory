@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -134,16 +137,79 @@ func TestDiscoverySpecialistExecutesReadOnlySQL(t *testing.T) {
 
 func TestDiscoverySpecialistHoldoutReexecutesQuery(t *testing.T) {
 	f := openFactory(t)
-	d := define(t, f)
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{
+		SliceKeys:  []string{"store_id", "category", "sku"},
+		Mechanisms: []string{"phantom_inventory", "regime_shift"},
+	})
 	discovery, holdout := plantedPhase13RecordsForEngine()
-	result, err := f.ConfirmDiscovery("pattern-discovery", discovery, holdout)
+	result, err := f.ConfirmDiscovery(d.ID, discovery, holdout)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Detector != "engine.discovery.specialist" {
 		t.Fatalf("detector %s", result.Detector)
 	}
-	_ = d
+}
+
+func defineDiscoveryDomain(t *testing.T, f *engine.Factory, vocab model.PatternVocab) model.Domain {
+	t.Helper()
+	d, _, err := f.Define(engine.DefineInput{
+		Goal: "discover", Authorities: map[string][]string{"owner": {"decide", "act", "policy"}},
+		People: []model.Person{owner()}, AllowedAnswers: []string{"yes", "no"}, AllowedActions: []string{"mark"},
+		CaseDefinition: "row", Risk: "low", SpendingLimit: 50, HMax: 0.05, ExpertTimeLimit: 20,
+		Sources: []map[string]any{{"name": "x"}}, Checks: []map[string]any{{"name": "format"}},
+		RandomReviewRate: engine.Float64Ptr(-1),
+		PatternVocab:     vocab,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func loadDiscoveryPackBySliceKey(t *testing.T, f *engine.Factory, key string) model.Domain {
+	t.Helper()
+	root := filepath.Join("..", "..", "benchmarks", "phase13", "domains")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		loaded, loadErr := domains.Load(filepath.Join(root, entry.Name()))
+		if loadErr != nil {
+			continue
+		}
+		matched := false
+		for _, sliceKey := range loaded.PatternVocab.SliceKeys {
+			if sliceKey == key {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		hasShift := false
+		for _, detector := range loaded.PatternVocab.Detectors {
+			if detector.Mechanism == "regime_shift" && detector.Metric == "value" {
+				hasShift = true
+				break
+			}
+		}
+		if !hasShift {
+			continue
+		}
+		d, _, defErr := f.LoadDomain(filepath.Join(root, entry.Name()), []model.Person{{ID: "owner-1", Name: "Owner", Authorities: []string{"owner", "expert", "clerk"}}})
+		if defErr != nil {
+			t.Fatal(defErr)
+		}
+		return d
+	}
+	t.Fatalf("no discovery pack declares slice key %s", key)
+	return model.Domain{}
 }
 
 func plantedPhase13RecordsForEngine() (discovery, holdout []map[string]any) {
@@ -187,7 +253,8 @@ func TestConfirmDiscoveryHoldoutKeepsPostShiftDirection(t *testing.T) {
 			"store_id": "S1", "category": "grocery", "sku": "SKU-G1", "sales_qty": 5.0,
 		})
 	}
-	result, err := f.ConfirmDiscovery("phase-15-forecast-hierarchy", discovery, holdout)
+	d := loadDiscoveryPackBySliceKey(t, f, "series_id")
+	result, err := f.ConfirmDiscovery(d.ID, discovery, holdout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +284,8 @@ func TestConfirmDiscoveryScansFullPartitionIncludingLaterTables(t *testing.T) {
 		discovery = append(discovery, row)
 		holdout = append(holdout, row)
 	}
-	result, err := f.ConfirmDiscovery("phase-15-forecast-hierarchy", discovery, holdout)
+	d := loadDiscoveryPackBySliceKey(t, f, "series_id")
+	result, err := f.ConfirmDiscovery(d.ID, discovery, holdout)
 	if err != nil {
 		t.Fatal(err)
 	}

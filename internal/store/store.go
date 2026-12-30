@@ -844,15 +844,22 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 	}
 	return s.retryBusy(func() error {
 		hot := extractHotColumns("event", "", raw, s.currentTenantID())
-		var seq int64
-		if err := s.db.QueryRow(s.q(`SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE COALESCE(tenant_id, '') = ?`), hot.TenantID).Scan(&seq); err != nil {
-			return err
+		var last error
+		for attempt := 0; attempt < 8; attempt++ {
+			var seq int64
+			if err := s.db.QueryRow(s.q(`SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE COALESCE(tenant_id, '') = ?`), hot.TenantID).Scan(&seq); err != nil {
+				return err
+			}
+			_, last = s.db.Exec(s.q(`INSERT INTO events(seq, at, kind, body, tenant_id, domain_id) VALUES (?, ?, ?, ?, ?, ?)`), seq, at, kind, string(raw), hot.TenantID, emptyToNil(hot.DomainID))
+			if last == nil {
+				s.Notify("event", hot.DomainID)
+				return nil
+			}
+			if !isUniqueConflict(last) {
+				return last
+			}
 		}
-		_, err := s.db.Exec(s.q(`INSERT INTO events(seq, at, kind, body, tenant_id, domain_id) VALUES (?, ?, ?, ?, ?, ?)`), seq, at, kind, string(raw), hot.TenantID, emptyToNil(hot.DomainID))
-		if err == nil {
-			s.Notify("event", hot.DomainID)
-		}
-		return err
+		return last
 	})
 }
 
@@ -977,6 +984,14 @@ func IsBusy(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "sqlite_busy") || strings.Contains(msg, "busy_snapshot")
+}
+
+func isUniqueConflict(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unique constraint") || strings.Contains(msg, "duplicate key") || strings.Contains(msg, "sqlstate 23505")
 }
 
 func (s *Store) retryBusy(fn func() error) error {
