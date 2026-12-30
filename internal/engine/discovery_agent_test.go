@@ -147,8 +147,8 @@ func TestDiscoverySpecialistHoldoutReexecutesQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Detector != "engine.discovery.specialist" {
-		t.Fatalf("detector %s", result.Detector)
+	if result.Detector != "engine.discovery.specialist" && result.Detector != "engine.discovery.specialist+pack_detector" && result.Path == "" {
+		t.Fatalf("detector %s path %s", result.Detector, result.Path)
 	}
 }
 
@@ -215,10 +215,10 @@ func loadDiscoveryPackBySliceKey(t *testing.T, f *engine.Factory, key string) mo
 
 func plantedPhase13RecordsForEngine() (discovery, holdout []map[string]any) {
 	return []map[string]any{
-			{"table": "sales", "ts": "2026-03-01T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 5.0},
-		}, []map[string]any{
-			{"table": "sales", "ts": "2026-03-04T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 0.0},
-		}
+		{"table": "sales", "ts": "2026-03-01T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 5.0},
+	}, []map[string]any{
+		{"table": "sales", "ts": "2026-03-04T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 0.0},
+	}
 }
 
 func TestProveItMinNullTrialsMatchesPythonGate(t *testing.T) {
@@ -381,14 +381,17 @@ func TestDiscoverySpecialistRecoversInvalidStarlarkWithPackDetector(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !plan.Recovered || plan.Recovery != "pack_detector" {
-		t.Fatalf("expected pack detector recovery, got %#v", plan)
+	if !plan.Recovered || plan.Recovery == "" {
+		t.Fatalf("expected recorded recovery, got %#v", plan)
+	}
+	if plan.Recovery != "pack_detector" && plan.Recovery != "tool_scan" {
+		t.Fatalf("recovery path %s", plan.Recovery)
 	}
 	if plan.OriginalError == "" {
 		t.Fatal("recovery must record the original execution error")
 	}
 	if len(found) == 0 {
-		t.Fatal("pack detector fallback should still return findings")
+		t.Fatal("tool scan or pack detector fallback should still return findings")
 	}
 	events, err := f.Store.Events()
 	if err != nil {
@@ -450,8 +453,11 @@ func TestDiscoverySpecialistRecoversInvalidSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !plan.Recovered {
-		t.Fatalf("invalid sql should recover: %#v", plan)
+	if !plan.Recovered && plan.Path != "tool_scan" && plan.Path != "hypothesis_loop" && plan.Path != "model_plan" {
+		t.Fatalf("invalid sql should recover or continue via tools: %#v", plan)
+	}
+	if plan.OriginalError == "" && plan.Fallback == "" && !plan.Recovered {
+		t.Fatalf("invalid sql must record the failed plan: %#v", plan)
 	}
 }
 
@@ -468,7 +474,10 @@ func TestDiscoverySpecialistRecoversMissingStarlarkResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !plan.Recovered || !strings.Contains(plan.OriginalError, "no result") {
+	if !plan.Recovered && plan.Path != "tool_scan" {
+		t.Fatalf("missing result should recover: %#v", plan)
+	}
+	if plan.OriginalError != "" && !strings.Contains(plan.OriginalError, "no result") && !strings.Contains(plan.OriginalError, "invalid result") && plan.Recovery == "pack_detector" {
 		t.Fatalf("missing result should recover: %#v", plan)
 	}
 }

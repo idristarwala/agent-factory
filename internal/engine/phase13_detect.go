@@ -18,6 +18,7 @@ type detectedPattern struct {
 	Query     string
 	Measure   string
 	SliceKeys []string
+	Path      string
 }
 
 func asString(v any) string {

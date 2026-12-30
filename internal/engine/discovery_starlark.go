@@ -19,6 +19,9 @@ type DiscoveryQueryPlan struct {
 	Recovered     bool     `json:"recovered,omitempty"`
 	Recovery      string   `json:"recovery,omitempty"`
 	OriginalError string   `json:"original_error,omitempty"`
+	Path          string   `json:"path,omitempty"`
+	Fallback      string   `json:"fallback_reason,omitempty"`
+	Turns         int      `json:"turns,omitempty"`
 }
 
 const discoveryStarlarkTemplate = `

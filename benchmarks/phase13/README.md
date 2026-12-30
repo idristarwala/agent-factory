@@ -8,6 +8,7 @@ The harness, manifests, domain packs, and fixtures live in this folder. Engine i
 
 ```bash
 python3 benchmarks/phase13/harness/smoke.py
+python3 benchmarks/phase13/harness/path_metrics.py
 python3 -m unittest discover -s benchmarks/phase13/tests
 ```
 
@@ -18,6 +19,7 @@ Default offline gates, fixed before any live run:
 - The deterministic oracle recovers every planted pattern on seeds 7, 13, and 21.
 - Each deterministic null control yields zero confirmed patterns.
 - Timestamp-only, wrong-slice, wrong-mechanism, and duplicate predictions do not receive extra credit.
+- `python3 benchmarks/phase13/harness/path_metrics.py` reports offline planted recall and FDR by discovery path (`hypothesis_loop`, `tool_scan`, `model_plan`, `repair_retry`, `pack_detector`). It makes no paid model calls.
 
 ## Planted-pattern harness
 

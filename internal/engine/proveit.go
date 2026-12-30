@@ -57,6 +57,8 @@ type DiscoveryConfirmResult struct {
 	Recovered       bool             `json:"recovered,omitempty"`
 	Recovery        string           `json:"recovery,omitempty"`
 	OriginalError   string           `json:"original_error,omitempty"`
+	Path            string           `json:"path,omitempty"`
+	Fallback        string           `json:"fallback_reason,omitempty"`
 }
 
 // FDRTrial is one null or planted trial after confirmation.
@@ -194,6 +196,8 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	result.Recovered = plan.Recovered
 	result.Recovery = plan.Recovery
 	result.OriginalError = plan.OriginalError
+	result.Path = first(plan.Path, "hypothesis_loop")
+	result.Fallback = plan.Fallback
 	if plan.Recovered && plan.Recovery != "" {
 		result.Detector = "engine.discovery.specialist+" + plan.Recovery
 	}
@@ -228,7 +232,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 			"mechanism": cand.Mechanism, "slice": cand.Slice, "onset": cand.Onset,
 			"support": cand.Support, "raw_p": raw[i], "adjusted_p": adjusted[i],
 			"correction": learning.DefaultCorrection, "confirmed": false,
-			"query_kind": plan.Kind,
+			"query_kind": plan.Kind, "path": first(cand.Path, result.Path),
 		}
 		result.Candidates = append(result.Candidates, row)
 		if adjusted[i] > learning.DefaultAlpha {

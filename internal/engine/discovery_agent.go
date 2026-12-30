@@ -20,71 +20,11 @@ import (
 
 const discoverySpecialistPurpose = "discovery_specialist"
 
-// RunDiscoverySpecialist prompts a provider, executes the emitted Starlark or
-// read-only SQL under CodeMode/SQL caps, and returns scored findings.
-// Invalid model plans are repaired once, then fall back to the pack detector.
+// RunDiscoverySpecialist runs a bounded tool-using hypothesis loop, verifies
+// slice-level findings, and falls back to the pack detector only as a recorded
+// safety net. Invalid, empty, truncated, or nested plans stay inside the loop.
 func (f *Factory) RunDiscoverySpecialist(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, partition string) (DiscoveryQueryPlan, []detectedPattern, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	plan, err := f.promptDiscoverySpecialist(ctx, d, req, records, partition, "")
-	if err != nil {
-		return plan, nil, err
-	}
-	found, execErr := f.executeDiscoveryPlan(ctx, plan, d, req, records)
-	if execErr == nil {
-		return plan, found, nil
-	}
-	return f.recoverDiscoveryPlan(ctx, d, req, records, partition, plan, execErr)
-}
-
-func (f *Factory) recoverDiscoveryPlan(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, partition string, failed DiscoveryQueryPlan, cause error) (DiscoveryQueryPlan, []detectedPattern, error) {
-	original := ""
-	if cause != nil {
-		original = cause.Error()
-	}
-	repaired, repairErr := f.promptDiscoverySpecialist(ctx, d, req, records, partition, original)
-	if repairErr == nil {
-		found, execErr := f.executeDiscoveryPlan(ctx, repaired, d, req, records)
-		if execErr == nil {
-			repaired.Recovered = true
-			repaired.Recovery = "repair_retry"
-			if strings.TrimSpace(repaired.SQL) == "" && strings.TrimSpace(repaired.Starlark) == packDiscoveryStarlark() {
-				repaired.Recovery = "pack_detector"
-			}
-			repaired.OriginalError = original
-			f.recordDiscoveryRecovery(d.ID, partition, repaired)
-			return repaired, found, nil
-		}
-		if execErr != nil {
-			cause = execErr
-		}
-	}
-	fallback := failed
-	fallback.Kind = "starlark"
-	fallback.SQL = ""
-	fallback.Starlark = packDiscoveryStarlark()
-	if fallback.Measure == "" {
-		fallback.Measure = inferMeasure(req, records, d.PatternVocab)
-	}
-	if len(fallback.SliceKeys) == 0 {
-		fallback.SliceKeys = discoverySliceKeys(d, req, records)
-	}
-	found, execErr := f.executeDiscoveryPlan(ctx, fallback, d, req, records)
-	if execErr != nil {
-		fallback.Recovered = false
-		fallback.Recovery = "execution_failed"
-		fallback.OriginalError = original
-		if cause != nil {
-			return fallback, nil, fmt.Errorf("discovery execution failed: %v; pack detector: %w", cause, execErr)
-		}
-		return fallback, nil, fmt.Errorf("discovery execution failed: %w", execErr)
-	}
-	fallback.Recovered = true
-	fallback.Recovery = "pack_detector"
-	fallback.OriginalError = original
-	f.recordDiscoveryRecovery(d.ID, partition, fallback)
-	return fallback, found, nil
+	return f.runDiscoveryHypothesisLoop(ctx, d, req, records, partition)
 }
 
 func (f *Factory) recordDiscoveryRecovery(domainID, partition string, plan DiscoveryQueryPlan) {
@@ -92,96 +32,15 @@ func (f *Factory) recordDiscoveryRecovery(domainID, partition string, plan Disco
 		return
 	}
 	f.event("discovery_plan_recovered", map[string]any{
-		"domain_id":      domainID,
-		"partition":      partition,
-		"recovery":       plan.Recovery,
-		"original_error": plan.OriginalError,
-		"kind":           plan.Kind,
-		"query_kind":     plan.Kind,
+		"domain_id":       domainID,
+		"partition":       partition,
+		"recovery":        plan.Recovery,
+		"original_error":  plan.OriginalError,
+		"kind":            plan.Kind,
+		"query_kind":      plan.Kind,
+		"path":            plan.Path,
+		"fallback_reason": plan.Fallback,
 	})
-}
-
-func (f *Factory) promptDiscoverySpecialist(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, partition string, repairError string) (DiscoveryQueryPlan, error) {
-	keys := discoverySliceKeys(d, req, records)
-	measure := inferMeasure(req, records, d.PatternVocab)
-	sample := records
-	if len(sample) > 8 {
-		sample = sample[:8]
-	}
-	snapshot := map[string]any{
-		"question":     req.Question,
-		"partition":    partition,
-		"slice_keys":   keys,
-		"group_by":     req.GroupBy,
-		"measure":      measure,
-		"measures":     req.Measures,
-		"mechanisms":   d.PatternVocab.Mechanisms,
-		"time_fields":  d.PatternVocab.TimeFields,
-		"detectors":    detectorMaps(d.PatternVocab),
-		"sample":       sample,
-		"record_count": len(records),
-		"sql_table":    "records",
-	}
-	provider := f.Provider
-	if provider == nil {
-		provider = f.workerProvider()
-	}
-	instructions := discoverySpecialistPrompt(d, req, keys, measure)
-	if strings.TrimSpace(repairError) != "" {
-		instructions += "\nThe previous plan failed: " + repairError + "\nReturn a corrected Starlark script or a single read-only SQL SELECT. Do not use Python syntax."
-		snapshot["previous_error"] = repairError
-	}
-	resp, err := provider.Complete(ctx, providers.Request{
-		Purpose:      discoverySpecialistPurpose,
-		Instructions: instructions,
-		Snapshot:     snapshot,
-		JSONSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"kind":       map[string]any{"type": "string"},
-				"starlark":   map[string]any{"type": "string"},
-				"sql":        map[string]any{"type": "string"},
-				"measure":    map[string]any{"type": "string"},
-				"mechanism":  map[string]any{"type": "string"},
-				"slice_keys": map[string]any{"type": "array"},
-			},
-		},
-		JSONSchemaName: "discovery_query_plan",
-	})
-	plan := DiscoveryQueryPlan{SliceKeys: keys, Measure: measure}
-	if err == nil {
-		plan = parseDiscoveryPlan(resp, plan)
-	}
-	if strings.TrimSpace(plan.Starlark) == "" && strings.TrimSpace(plan.SQL) == "" {
-		if provider != nil && provider.Name() != "offline" && err != nil {
-			return plan, err
-		}
-		plan.Kind = "starlark"
-		plan.Starlark = packDiscoveryStarlark()
-	}
-	if plan.Kind == "" {
-		if plan.SQL != "" && plan.Starlark == "" {
-			plan.Kind = "sql"
-		} else {
-			plan.Kind = "starlark"
-		}
-	}
-	if plan.Measure == "" {
-		plan.Measure = measure
-	}
-	if len(plan.SliceKeys) == 0 {
-		plan.SliceKeys = keys
-	}
-	return plan, nil
-}
-
-func discoverySpecialistPrompt(d model.Domain, req InvestigationRequest, keys []string, measure string) string {
-	return strings.TrimSpace(fmt.Sprintf(`You are a specialist discovery agent. Write one bounded Starlark script and/or one read-only SQL SELECT over table records.
-Use only pack slice_keys %v and measure %q. Do not hard-code column names that are absent from slice_keys.
-Question: %s
-Return JSON with kind, starlark, sql, measure, mechanism, and slice_keys.
-Starlark globals: records, detectors, slice_keys, group_by, measure, time_fields, mechanism.
-SQL must be a single SELECT or WITH query. Caps: 8192-byte scripts, 32 tool calls, 20000 rows.`, keys, measure, req.Question))
 }
 
 func parseDiscoveryPlan(resp providers.Response, fallback DiscoveryQueryPlan) DiscoveryQueryPlan {
@@ -190,6 +49,7 @@ func parseDiscoveryPlan(resp providers.Response, fallback DiscoveryQueryPlan) Di
 	if src == nil && strings.TrimSpace(resp.Text) != "" {
 		_ = json.Unmarshal([]byte(resp.Text), &src)
 	}
+	src = unwrapDiscoveryPlan(src)
 	if src == nil {
 		return plan
 	}
@@ -212,6 +72,61 @@ func parseDiscoveryPlan(resp providers.Response, fallback DiscoveryQueryPlan) Di
 		plan.SliceKeys = keys
 	}
 	return plan
+}
+
+func unwrapDiscoveryPlan(src map[string]any) map[string]any {
+	if src == nil {
+		return nil
+	}
+	if planHasFields(src) {
+		return src
+	}
+	if nested := nestedPlanMap(src["answer"]); nested != nil {
+		return unwrapDiscoveryPlan(nested)
+	}
+	if nested := nestedPlanMap(src["plan"]); nested != nil {
+		return unwrapDiscoveryPlan(nested)
+	}
+	if nested := nestedPlanMap(src["result"]); nested != nil {
+		return unwrapDiscoveryPlan(nested)
+	}
+	return src
+}
+
+func planHasFields(src map[string]any) bool {
+	if src == nil {
+		return false
+	}
+	for _, key := range []string{"starlark", "sql", "kind", "findings"} {
+		if v, ok := src[key]; ok && strings.TrimSpace(fmt.Sprint(v)) != "" && fmt.Sprint(v) != "<nil>" {
+			return true
+		}
+	}
+	return false
+}
+
+func nestedPlanMap(v any) map[string]any {
+	switch typed := v.(type) {
+	case map[string]any:
+		return typed
+	case string:
+		text := strings.TrimSpace(typed)
+		if text == "" {
+			return nil
+		}
+		var nested map[string]any
+		if json.Unmarshal([]byte(text), &nested) == nil {
+			return nested
+		}
+		start := strings.Index(text, "{")
+		end := strings.LastIndex(text, "}")
+		if start >= 0 && end > start {
+			if json.Unmarshal([]byte(text[start:end+1]), &nested) == nil {
+				return nested
+			}
+		}
+	}
+	return nil
 }
 
 func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req InvestigationRequest, records []map[string]any) ([]detectedPattern, error) {

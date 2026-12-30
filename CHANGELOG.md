@@ -10,10 +10,17 @@
 - Domains may mark an answer field as an unordered list. Replay assessments report harm per field so an owner can see whether the lesson's own field got worse. See #647.
 - The lesson-writing helper receives the domain's field names. An unknown field produces a clarifying question instead of a lesson. See #648.
 - Offline evaluation plants right and wrong answers across starter domains and reports reviewer catch rate and false-rejection rate without changing reviewer design. See #649.
+- Discovery specialists run a bounded 3–5 turn hypothesis loop: registered scan tools, targeted Starlark or SQL tests, a hypothesis ledger, holdout/FDR verification, and a critic that blocks unsupported mechanism claims. Empty, nested, truncated, or summary-only plans continue the loop or fall back to the pack detector, and every fallback is recorded with a reason. See #661.
+- Discovery structured-output schemas declare `slice_keys` items. Nested plans inside `answer` are parsed. Empty slice values are rejected, and generic findings are capped. See #661.
+- CodeMode `stats` exposes Welch t, Fisher exact, Mann-Whitney, permutation tests, Benjamini-Hochberg, Benjamini-Yekutieli, Cohen's d, Cliff's delta, p-to-e calibration, and e-BH. Swarm confirmation uses Benjamini-Yekutieli and e-BH across adaptive rounds, with a minimum effect-size gate. See #665.
 
 ### UI
 
 - Approve and activate no longer assesses a lesson and accepts every affected case in one click. The owner sees each changed case before and after, accepts those cases deliberately, and nothing unseen is sent as consent. See #640.
+
+### Evaluation
+
+- The offline Phase 13 harness reports planted recall and FDR by discovery path. See #661.
 
 ## 1.7.2 - 2026-12-30
 

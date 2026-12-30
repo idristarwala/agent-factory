@@ -342,7 +342,12 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 	for _, cand := range candidates {
 		raws = append(raws, learning.ClampPValue(cand.PValue))
 	}
-	adjusted := learning.AdjustPValues(raws, f.discoveryPolicy(d).Correction)
+	method := f.discoveryPolicy(d).Correction
+	if method == "" || method == learning.DefaultCorrection {
+		method = "benjamini_yekutieli"
+	}
+	adjusted := learning.AdjustPValues(raws, method)
+	ebh := learning.EBHFromP(raws, f.discoveryPolicy(d).Alpha)
 	alpha := f.discoveryPolicy(d).Alpha
 	var confirmed []map[string]any
 	holdoutCache := map[string][]detectedPattern{}
@@ -407,9 +412,9 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			status = model.HypothesisRejected
 			verdict = harm.Verdict
 			reason = harm.Reason
-		case adjusted[i] > alpha:
+		case adjusted[i] > alpha && !ebh[i]:
 			status = model.HypothesisInconclusive
-			reason = "adjusted significance does not survive multiple-comparison control"
+			reason = "adjusted significance does not survive anytime-valid e-BH or Benjamini-Yekutieli control"
 		case !matchOK:
 			reason = "matched comparison did not isolate a slice-specific effect"
 		default:
@@ -425,7 +430,8 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			"slice": cand.Slice, "mechanism": cand.Mechanism, "onset": cand.Onset, "support": cand.Support,
 			"effect_size": cand.Effect, "p_value": cand.PValue, "adjusted_p": adjusted[i], "hypothesis_count": family,
 			"validation_status": verdict, "confirmed": verdict == "confirmed", "reason": reason,
-			"holdout": holdOK, "harm_pass": harm.Pass,
+			"holdout": holdOK, "harm_pass": harm.Pass, "path": cand.Path, "e_value": learning.PToE(cand.PValue),
+			"correction": method,
 		}
 		if verdict == "confirmed" {
 			subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
