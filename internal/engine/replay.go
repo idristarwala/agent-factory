@@ -577,7 +577,7 @@ func (f *Factory) replayAnswerUsage(ctx context.Context, c model.Case, d model.D
 		"tool_traces": readOnlyToolTraces(c.ToolTraces), "decision_memory": memorySnippets,
 	}
 	req := providers.Request{
-		Purpose: "replay", Instructions: redact.Text(cfg.Instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
+		Instructions: redact.Text(cfg.Instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
 		Lessons: lessons, LessonGuidance: lessonGuidance(applicable),
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 		AnswerFields: answerFieldDocs(d), Images: providerImages(images), DecisionMemory: memorySnippets,
