@@ -329,6 +329,17 @@ func tableSignals(table discoveryTable, dims []string, measure string) []discove
 				bestScore, bestGap, bestAt = score, gap, i
 			}
 		}
+		if at := breakPoint(g.vals); at > 0 && n == len(g.vals) {
+			// One series on its own: tell a jump in level from a change in its swings.
+			gap, swing, moved, swings := describeBreak(g.vals, at)
+			if moved {
+				add("level_change_over_time", abs(gap)/sd, gap, at)
+			}
+			if swings {
+				add("swing_change_over_time", math.Max(1, abs(swing)/sd), swing, at)
+			}
+			continue
+		}
 		add("level_change_over_time", 2*bestScore/sd, bestGap, bestAt)
 		// The longest run of zeros. In a column that is mostly zero, such as a
 		// flag, a run of zeros is the normal state.
@@ -441,6 +452,13 @@ func seriesChangeTest(hit detectedPattern, records []map[string]any, measure str
 		values[i] = pt.val
 	}
 	p, effect := levelShiftTest(values, bestSplit(values))
+	if at := breakPoint(values); at > 0 {
+		// A name for a change has to match what changed.
+		_, _, moved, swings := describeBreak(values, at)
+		if kind := changeKind(hit.Mechanism); kind == "level" && !moved || kind == "swing" && !swings {
+			return 1, effect
+		}
+	}
 	return math.Min(1, 2*math.Min(p, suddenBreakTest(values))), effect
 }
 
@@ -449,7 +467,48 @@ func seriesChangeTest(hit detectedPattern, records []map[string]any, measure str
 // has steady steps, so drift alone does not look like a break. Every position is
 // tested against its own past, and the p-value is multiplied by their number.
 func suddenBreakTest(values []float64) float64 {
-	best := 1.0
+	p, _ := suddenBreak(values)
+	return p
+}
+
+// breakPoint is where a sudden break happened, or zero when there was none.
+func breakPoint(values []float64) int {
+	if p, at := suddenBreak(values); p <= learning.DefaultAlpha {
+		return at
+	}
+	return 0
+}
+
+// describeBreak says what changed at a break. The level moved when the jump is
+// larger than the swings around it. The swings changed when they doubled or halved.
+func describeBreak(values []float64, at int) (gap, swing float64, moved, swings bool) {
+	before, after := values[:at], values[at:]
+	was, is := spreadOf(before), spreadOf(after)
+	gap, swing = meanOf(after)-meanOf(before), is-was
+	return gap, swing, abs(gap) >= math.Max(was, is), is >= 2*was || was >= 2*is
+}
+
+// changeKind groups the names for a change over time by what must have changed.
+func changeKind(mechanism string) string {
+	switch mechanism {
+	case "regime_shift", "trend_shift":
+		return "level"
+	case "seasonality_break", "variance_spike":
+		return "swing"
+	}
+	return ""
+}
+
+func spreadOf(values []float64) float64 {
+	mean, total := meanOf(values), 0.0
+	for _, v := range values {
+		total += (v - mean) * (v - mean)
+	}
+	return math.Sqrt(total / float64(len(values)))
+}
+
+func suddenBreak(values []float64) (float64, int) {
+	best, at := 1.0, 0
 	n, mean, sq := 0.0, 0.0, 0.0
 	for i := 1; i+profileLasting <= len(values); i++ {
 		step := values[i] - values[i-1]
@@ -458,7 +517,11 @@ func suddenBreakTest(values []float64) float64 {
 			before, after := meanOf(values[i-profileLasting:i]), meanOf(values[i:i+profileLasting])
 			lasts := (after-before)*step > 0 && abs(after-before) >= abs(step)/2
 			if lasts && sd > 0 {
-				best = math.Min(best, learning.StudentTTwoSided((step-mean)/(sd*math.Sqrt(1+1/n)), n-1))
+				// The first break sets the point. Later steps are judged against a past
+				// that already contains it.
+				if p := learning.StudentTTwoSided((step-mean)/(sd*math.Sqrt(1+1/n)), n-1); p < best {
+					best, at = p, i
+				}
 			}
 		}
 		n++
@@ -467,7 +530,7 @@ func suddenBreakTest(values []float64) float64 {
 		sq += delta * (step - mean)
 	}
 	// Zero means "not computed" to the callers.
-	return math.Min(1, math.Max(best*float64(len(values)), 1e-300))
+	return math.Min(1, math.Max(best*float64(len(values)), 1e-300)), at
 }
 
 func bestSplit(values []float64) int {

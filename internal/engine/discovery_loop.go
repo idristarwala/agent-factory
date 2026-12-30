@@ -121,7 +121,12 @@ func (f *Factory) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain
 		for _, hit := range filterDiscoveryFindings(found, records, parsed) {
 			known := false
 			for _, old := range modelFindings {
-				known = known || (old.Mechanism == hit.Mechanism && fmt.Sprint(old.Slice) == fmt.Sprint(hit.Slice))
+				if fmt.Sprint(old.Slice) != fmt.Sprint(hit.Slice) {
+					continue
+				}
+				// One change in one series gets one name.
+				sameChange := old.LevelShift && hit.LevelShift && old.Measure == hit.Measure && changeKind(old.Mechanism) == changeKind(hit.Mechanism)
+				known = known || old.Mechanism == hit.Mechanism || sameChange
 			}
 			if known {
 				continue
@@ -282,8 +287,10 @@ func (f *Factory) addPackDetectorFindings(ctx context.Context, d model.Domain, r
 				continue
 			}
 			known = true
-			if old.QueryKind == discoveryKindClaim && !old.LevelShift && !stillHolds(old, records) {
-				// The event is over, so only a query can repeat it on later rows.
+			if old.QueryKind == discoveryKindClaim && !old.LevelShift {
+				// The model named what this field already has a check for. Use that
+				// check as the query, so the holdout can repeat it.
+				hit.Path = old.Path
 				out[i] = hit
 			}
 		}
@@ -292,28 +299,6 @@ func (f *Factory) addPackDetectorFindings(ctx context.Context, d model.Domain, r
 		}
 	}
 	return out
-}
-
-// stillHolds repeats a slice test on the latest quarter of the discovery rows.
-func stillHolds(hit detectedPattern, records []map[string]any) bool {
-	stamps := []string{}
-	for _, rec := range records {
-		if _, ok := measureValue(rec, hit.Measure); ok {
-			stamps = append(stamps, stampOf(rec, []string{"ts", "timestamp"}))
-		}
-	}
-	if len(stamps) == 0 {
-		return false
-	}
-	sort.Strings(stamps)
-	from := stamps[len(stamps)*3/4]
-	latest := []map[string]any{}
-	for _, rec := range records {
-		if stampOf(rec, []string{"ts", "timestamp"}) >= from {
-			latest = append(latest, rec)
-		}
-	}
-	return holdoutSupportsSlice(hit, latest)
 }
 
 func (f *Factory) fallbackPackDetector(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, partition string, plan DiscoveryQueryPlan, cause error) (DiscoveryQueryPlan, []detectedPattern, error) {
@@ -501,7 +486,7 @@ Goal: %s
 
 What you have:
 - tables: every kind of row, its slice_columns with example values, and its numeric measures. All of these columns are open to you. The pack suggests slice_keys %v and measure %q, but do not stop there.
-- signals: slices that stand out, strongest first. "differs_from_rest" compares a slice with other rows. "level_change_over_time" and "run_of_zeros" compare a slice with its own past. These are leads, not proof. Weak ones are usually noise.
+- signals: slices that stand out, strongest first. "differs_from_rest" compares a slice with other rows. "level_change_over_time" and "run_of_zeros" compare a slice with its own past. "swing_change_over_time" means the ups and downs changed around a similar or new level, as when a repeating cycle breaks. These are leads, not proof. Weak ones are usually noise.
 - detectors: checks this field already uses, if any. ledger: what earlier turns supported or rejected.
 
 There can be several separate patterns, in different tables. Propose every one the signals support, in one answer. If the data looks like noise, return empty lists. That is a good answer.
@@ -516,7 +501,7 @@ Rules:
 - Take mechanism from the mechanisms list, and pick the most specific name that fits. One series can have more than one mechanism, such as a level shift and a changed cycle.
 - The engine computes p-values and repeats each check on data you cannot see. Do not report a p-value.
 - Report what looks abnormal. A slice that has always differed is usually how things normally work, so report it only when the goal asks about such differences.
-- Use series_over_time to name a change: a lasting jump in level, a new or shifted repeating cycle, or both.
+- Name a change over time by its signals. A level change alone is a jump in level. A swing change alone is a changed cycle or spread, not a jump. When both signals are present, report both.
 - For an event that ended, such as a run of zeros or a burst, use "tests", not "findings".
 - Do not repeat a ledger entry. After a rejection, try something different or stop.
 

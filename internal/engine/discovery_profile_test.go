@@ -263,3 +263,42 @@ result = [{"mechanism": "regime_shift", "slice": {"site": "west"}, "effect": sum
 		t.Fatalf("%#v %v", found, err)
 	}
 }
+
+func TestSignalsTellAChangedCycleFromAJump(t *testing.T) {
+	shapes := func(level, swing float64) string {
+		rng, values := rand.New(rand.NewSource(2)), make([]float64, 72)
+		for i := range values {
+			values[i] = 40 + rng.NormFloat64()/3
+			if i >= 30 {
+				values[i] += level + swing*float64(1-2*((i/12)%2))
+			}
+		}
+		out := []string{}
+		for _, sig := range scanDiscoverySignals(profileDiscoveryTables(seriesRecords(values), nil)) {
+			out = append(out, sig.Shape)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := shapes(20, 0); got != "level_change_over_time" {
+		t.Fatalf("jump: %s", got)
+	}
+	if got := shapes(0, 9); got != "swing_change_over_time" {
+		t.Fatalf("cycle: %s", got)
+	}
+	cycle := make([]float64, 72)
+	for i := range cycle {
+		cycle[i] = 40 + float64(i%3)/3
+		if i >= 30 {
+			cycle[i] += 9 * float64(1-2*((i/12)%2))
+		}
+	}
+	for name, ok := range map[string]bool{"seasonality_break": true, "regime_shift": false} {
+		hit := detectedPattern{Mechanism: name, Slice: map[string]any{"series": "a"}}
+		if p, _ := seriesChangeTest(hit, seriesRecords(cycle), "value"); (p < 1e-3) != ok {
+			t.Fatalf("%s on a changed cycle gave p=%g", name, p)
+		}
+	}
+	if got := shapes(25, 9); !strings.Contains(got, "level") || !strings.Contains(got, "swing") {
+		t.Fatalf("both: %s", got)
+	}
+}
