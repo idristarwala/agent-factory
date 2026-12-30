@@ -500,6 +500,7 @@ v1.7.0 adds standing domains 13–15 for incident clustering, inventory censorin
 | [docs/HANDOVER.md](docs/HANDOVER.md) | Run, test, known limits |
 | [docs/RELEASING.md](docs/RELEASING.md) | `make release-prep`; tag release with `-ldflags`; full-history scorecard verify; dispatch an existing tag |
 | [AGENTS.md](AGENTS.md) | Canonical instructions for humans and coding agents |
+| [docs/agents/](docs/agents/repo-map.md) | Detailed notes for each area, listed in `AGENTS.md` |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Build, test, and branch/PR workflow, including merged-head deletion |
 | [llms.txt](llms.txt) | Short map for language models |
 

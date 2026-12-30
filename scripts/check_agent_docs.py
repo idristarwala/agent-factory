@@ -37,6 +37,11 @@ REQUIRED_INVARIANTS = [
     "FOR UPDATE SKIP LOCKED",
 ]
 
+# Antigravity cuts files at 24,000 bytes and Codex stops at 32 KiB by default.
+MAX_CANONICAL_BYTES = 16_000
+MAX_ALIGNED_BYTES = 4_000
+MAX_TOPIC_BYTES = 20_000
+
 SHARED_RULES = re.compile(r"<!-- shared-agent-rules:start -->\n.*?<!-- shared-agent-rules:end -->", re.DOTALL)
 
 
@@ -55,6 +60,24 @@ def shared_rules_errors(texts: dict[str, str]) -> list[str]:
     return errors
 
 
+def size_error(name: str, size: int, limit: int) -> list[str]:
+    if size <= limit:
+        return []
+    return [f"{name} is {size} bytes, over its {limit}-byte limit; move detail to docs/agents/ or CHANGELOG.md"]
+
+
+def topic_errors(canonical: str, topics: dict[str, int]) -> list[str]:
+    """Report topic files that are too large, unlisted in AGENTS.md, or listed but missing."""
+    errors: list[str] = []
+    for name, size in topics.items():
+        errors.extend(size_error(name, size, MAX_TOPIC_BYTES))
+        if f"`{name}`" not in canonical:
+            errors.append(f"AGENTS.md does not list {name}")
+    for name in sorted(set(re.findall(r"`(docs/agents/[^`/]+\.md)`", canonical)) - set(topics)):
+        errors.append(f"AGENTS.md lists missing file {name}")
+    return errors
+
+
 def main() -> int:
     errors: list[str] = []
     errors.extend(
@@ -62,7 +85,12 @@ def main() -> int:
             {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8") for p in ALIGNED if p.exists()}
         )
     )
+    errors.extend(size_error("AGENTS.md", (ROOT / "AGENTS.md").stat().st_size, MAX_CANONICAL_BYTES))
+    topics = {p.relative_to(ROOT).as_posix(): p.stat().st_size for p in sorted((ROOT / "docs" / "agents").glob("*.md"))}
+    errors.extend(topic_errors(CANONICAL, topics))
     for path in ALIGNED:
+        if path.exists():
+            errors.extend(size_error(path.relative_to(ROOT).as_posix(), path.stat().st_size, MAX_ALIGNED_BYTES))
         if not path.exists():
             errors.append(f"missing aligned file {path.relative_to(ROOT).as_posix()}")
             continue
