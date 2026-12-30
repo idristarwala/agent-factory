@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tools"))
+
+from forecast_mcp.backends import MissingBackend, forecast_series, forecast_tsfm  # noqa: E402
+from forecast_mcp.server import handle_rpc  # noqa: E402
+
+
+class SidecarTests(unittest.TestCase):
+    def test_initialize_and_list(self) -> None:
+        init = handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertEqual(init["result"]["protocolVersion"], "2024-11-05")
+        listed = handle_rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        names = {tool["name"] for tool in listed["result"]["tools"]}
+        self.assertIn("forecast_series", names)
+        self.assertIn("forecast_tsfm", names)
+
+    def test_fallback_is_labeled(self) -> None:
+        got = forecast_series({"values": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], "horizon": 3, "backend": "python-stdlib"})
+        self.assertTrue(got["fallback"])
+        self.assertNotEqual(got["engine"], "statsforecast")
+
+    def test_statsforecast_backend_fails_when_missing(self) -> None:
+        try:
+            import statsforecast  # noqa: F401
+        except Exception:
+            with self.assertRaises(MissingBackend):
+                forecast_series({"values": [1, 2, 3, 4, 5, 6, 7, 8], "horizon": 2, "backend": "statsforecast"})
+        else:
+            got = forecast_series({"values": list(range(24)), "horizon": 3, "backend": "statsforecast", "period": 7})
+            self.assertEqual(got["engine"], "statsforecast")
+            self.assertFalse(got["fallback"])
+
+    def test_tsfm_fails_without_weights(self) -> None:
+        env_dir = os.environ.pop("AGENT_FACTORY_TSFM_MODEL_DIR", None)
+        env_url = os.environ.pop("AGENT_FACTORY_TSFM_HTTP_URL", None)
+        try:
+            with self.assertRaises(MissingBackend):
+                forecast_tsfm({"values": [1, 2, 3, 4], "horizon": 2})
+        finally:
+            if env_dir is not None:
+                os.environ["AGENT_FACTORY_TSFM_MODEL_DIR"] = env_dir
+            if env_url is not None:
+                os.environ["AGENT_FACTORY_TSFM_HTTP_URL"] = env_url
+
+    def test_stdio_roundtrip(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-m", "forecast_mcp"],
+            cwd=str(ROOT / "tools"),
+            input='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n',
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        lines = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        self.assertEqual(lines[0]["result"]["serverInfo"]["name"], "agent-factory-forecast")
+        self.assertGreaterEqual(len(lines[1]["result"]["tools"]), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

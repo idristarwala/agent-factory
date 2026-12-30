@@ -1,4 +1,4 @@
-.PHONY: help web go-build build test lint format vet typecheck quickstart evaluate check docs-check check-docs release-prep clean
+.PHONY: help web go-build build test lint format vet typecheck quickstart evaluate check docs-check check-docs release-prep clean forecast-test forecast-eval
 
 VERSION ?= dev
 COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
@@ -58,6 +58,13 @@ release-prep:
 	AGENT_FACTORY_BIN=$(CURDIR)/agent-factory python3 benchmarks/proveit/reproduce.py --offline --version $(VERSION) --commit $(SCORECARD_COMMIT) --out benchmarks/proveit/scorecards/v$(VERSION) --publish-latest
 	python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v$(VERSION) --commit $(SCORECARD_COMMIT)
 	python3 scripts/check_prepared_scorecard.py $(VERSION)
+
+forecast-test:
+	go test ./internal/forecast ./internal/changepoint
+	PYTHONPATH=tools python3 -m unittest discover -s tools/forecast_mcp/tests
+
+forecast-eval: go-build
+	AGENT_FACTORY_BIN=$(CURDIR)/agent-factory python3 benchmarks/proveit/forecast_excellence.py
 
 check: lint vet test docs-check
 
