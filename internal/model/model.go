@@ -304,6 +304,7 @@ type Domain struct {
 	PatternVocab                 PatternVocab           `json:"pattern_vocab,omitempty"`
 	DoneCriteria                 *DoneCriteria          `json:"done_criteria,omitempty"`
 	Replication                  ReplicationPolicy      `json:"replication,omitempty"`
+	Replay                       ReplayPolicy           `json:"replay,omitempty"`
 	TriageCascade                *TriageCascade         `json:"triage_cascade,omitempty"`
 	Intake                       *IntakeConfig          `json:"intake,omitempty"`
 	TrustLadder                  TrustLadderConfig      `json:"trust_ladder,omitempty"`
@@ -1341,19 +1342,32 @@ type CheckBacktestFlip struct {
 	Detail     string `json:"detail,omitempty"`
 }
 
+// ReplayPolicy configures held-out lesson replay.
+type ReplayPolicy struct {
+	Workers               int     `json:"workers,omitempty" yaml:"workers"`
+	MaxMissingRate        float64 `json:"max_missing_rate,omitempty" yaml:"max_missing_rate"`
+	EarlyStop             *bool   `json:"early_stop,omitempty" yaml:"early_stop"`
+	EstimateTokensPerCall int     `json:"estimate_tokens_per_call,omitempty" yaml:"estimate_tokens_per_call"`
+}
+
 // ReplayProgress reports bounded concurrent held-out replay.
 type ReplayProgress struct {
-	ID         string `json:"id"`
-	LessonID   string `json:"lesson_id"`
-	DomainID   string `json:"domain_id"`
-	Total      int    `json:"total"`
-	Completed  int    `json:"completed"`
-	Failed     int    `json:"failed"`
-	Workers    int    `json:"workers"`
-	Status     string `json:"status"`
-	UpdatedAt  string `json:"updated_at"`
-	StartedAt  string `json:"started_at"`
-	FinishedAt string `json:"finished_at,omitempty"`
+	ID              string  `json:"id"`
+	LessonID        string  `json:"lesson_id"`
+	DomainID        string  `json:"domain_id"`
+	Total           int     `json:"total"`
+	Completed       int     `json:"completed"`
+	Failed          int     `json:"failed"`
+	Missing         int     `json:"missing"`
+	Workers         int     `json:"workers"`
+	Status          string  `json:"status"`
+	UpdatedAt       string  `json:"updated_at"`
+	StartedAt       string  `json:"started_at"`
+	FinishedAt      string  `json:"finished_at,omitempty"`
+	ExpectedCostUSD float64 `json:"expected_cost_usd,omitempty"`
+	CostUSD         float64 `json:"cost_usd,omitempty"`
+	EarlyStopped    bool    `json:"early_stopped,omitempty"`
+	Resumed         bool    `json:"resumed,omitempty"`
 }
 
 type StandingPermission struct {

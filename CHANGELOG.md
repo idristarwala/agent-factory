@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Engine
+
+- Held-out lesson replay retries a failed or truncated answer, keeps finished cases, and can resume a stopped test. The assessment reports `missing_cases`; too many missing cases make the verdict `inconclusive`. See #643.
+- Replay budget follows tokens actually used. A test that reaches the domain spending limit stops cleanly and keeps finished cases. See #644.
+- Domain `replay.workers` sets replay parallelism. `POST /api/lessons/assess-estimate` reports expected cost before a test starts. Replay stops early once the paired result is statistically clear. Replication repeats reuse stored no-lesson baseline answers. See #645.
+- Activation checks consent, authority, and harm limits before any replication repeat starts. See #646.
+
 ## 1.7.2 - 2026-12-30
 
 This release recovers Propose when reasoning models exhaust the completion budget, and includes the live-discovery and MCP circuit-breaker fixes already merged after v1.7.1. Schema remains v24.

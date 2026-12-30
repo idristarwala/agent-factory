@@ -506,6 +506,11 @@ replication:
   n: 3
   threshold: 1
   cost_usd: 0.01
+replay:
+  workers: 4
+  max_missing_rate: 0.2
+  early_stop: true
+  estimate_tokens_per_call: 512
 done_criteria:
   checks:
     - id: holdout

@@ -562,6 +562,54 @@ func AssessPairs(baseline, candidate map[string][]float64, repeats int) (map[str
 	}, nil
 }
 
+func pairVerdict(fixed, broken int, p float64) string {
+	changed := fixed + broken
+	if changed == 0 {
+		return "inconclusive"
+	}
+	if ValidPValue(p) && p <= Alpha && fixed > broken {
+		return "supports"
+	}
+	if broken > fixed {
+		return "against"
+	}
+	return "inconclusive"
+}
+
+// ReplayOutcomeDetermined reports whether remaining held-out cases cannot change
+// the paired sign-test verdict. Early stop uses this conservative bound so the
+// declared alpha is not inflated by optional stopping.
+func ReplayOutcomeDetermined(fixed, broken, unchanged, remaining int) bool {
+	if remaining <= 0 {
+		return true
+	}
+	bestP := 1.0
+	if fixed+remaining+broken > 0 {
+		bestP = binomialTail(fixed+remaining, fixed+remaining+broken)
+	}
+	worstP := 1.0
+	if fixed+broken+remaining > 0 {
+		worstP = binomialTail(fixed, fixed+broken+remaining)
+	}
+	best := pairVerdict(fixed+remaining, broken, bestP)
+	worst := pairVerdict(fixed, broken+remaining, worstP)
+	_ = unchanged
+	return best == worst && best != "inconclusive"
+}
+
+// HarmAlreadyExceeds reports whether remaining cases cannot bring harm back
+// within hMax even if every remaining case is unchanged.
+func HarmAlreadyExceeds(broken, evaluated, remaining int, hMax float64) bool {
+	if hMax < 0 {
+		return false
+	}
+	denom := evaluated + remaining
+	if denom <= 0 {
+		return false
+	}
+	return float64(broken)/float64(denom) > hMax
+}
+
 func PairedGainAndHarm(baseline, candidate, identicalA, identicalB map[string][]float64) map[string]any {
 	base := perCase(baseline)
 	cand := perCase(candidate)

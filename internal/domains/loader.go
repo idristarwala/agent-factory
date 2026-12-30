@@ -91,6 +91,7 @@ type Domain struct {
 	PatternVocab              model.PatternVocab         `json:"pattern_vocab,omitempty" yaml:"pattern_vocab"`
 	DoneCriteria              *model.DoneCriteria        `json:"done_criteria,omitempty" yaml:"done_criteria"`
 	Replication               model.ReplicationPolicy    `json:"replication,omitempty" yaml:"replication"`
+	Replay                    model.ReplayPolicy         `json:"replay,omitempty" yaml:"replay"`
 	TriageCascade             *model.TriageCascade       `json:"triage_cascade,omitempty" yaml:"triage_cascade"`
 	Intake                    *model.IntakeConfig        `json:"intake,omitempty" yaml:"intake"`
 	TrustLadder               model.TrustLadderConfig    `json:"trust_ladder,omitempty" yaml:"trust_ladder"`
@@ -214,6 +215,9 @@ func ValidateDefinition(d *Domain) error {
 	if err := validateReplication(d); err != nil {
 		return err
 	}
+	if err := validateReplay(d); err != nil {
+		return err
+	}
 	if err := validateTriageAndIntake(d); err != nil {
 		return err
 	}
@@ -259,6 +263,22 @@ func validateReplication(d *Domain) error {
 	}
 	if d.Replication.CostUSD < 0 {
 		return fmt.Errorf("replication.cost_usd must be non-negative")
+	}
+	return nil
+}
+
+func validateReplay(d *Domain) error {
+	if d == nil {
+		return nil
+	}
+	if d.Replay.Workers < 0 {
+		return fmt.Errorf("replay.workers must be at least 1")
+	}
+	if d.Replay.MaxMissingRate < 0 || d.Replay.MaxMissingRate > 1 {
+		return fmt.Errorf("replay.max_missing_rate must be between 0 and 1")
+	}
+	if d.Replay.EstimateTokensPerCall < 0 {
+		return fmt.Errorf("replay.estimate_tokens_per_call must be non-negative")
 	}
 	return nil
 }
