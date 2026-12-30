@@ -36,6 +36,14 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 **Why:** a correction that empties `sku` from `ABC-12` to unknown, or an activation that reopens unseen cases, destroys the record later lesson tests depend on.
 
+## Anomaly scoring, multi-dimensional RCA, and causal graphs
+
+**Chosen:** score anomalies on MSTL residuals with rolling residual MAD; detect change points with the shared `internal/changepoint` PELT and BOCPD detectors; localize KPI shifts with explanatory power and surprise; discover lagged causal edges and refute estimated effects. Report VUS-PR and VUS-ROC.
+
+**Rejected:** one global MAD, a 64-row score cap, a single mean-scan change point, ranking overlapping slices by raw effect size, timestamp-only log alignment, and point-adjusted F1.
+
+**Why:** residual scale, multi-change-point regimes, minimal root-cause cuboids, and lagged causes are what the v1.7.2 inventory and incident misses required.
+
 ## Streaming redaction, injection guardrails, and credential leases
 
 **Chosen:** hold back a trailing window of streamed model tokens, including incomplete PEM blocks; scan tool results with a deterministic injection filter and an optional fail-closed judge; mint short-lived loopback bearer leases instead of handing MCP subprocesses refresh tokens.

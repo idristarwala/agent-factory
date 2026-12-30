@@ -850,7 +850,9 @@ func (f *Factory) callFindingMCP(actorID string, params map[string]any) (any, er
 		return f.callTrustMCP(name, args)
 	case "ingest_wiki_source", "get_wiki_source", "modify_wiki_source", "put_wiki_page", "get_wiki_page", "list_wiki_pages", "lint_wiki_page", "wiki_answer":
 		return f.callWikiMCP(actorID, name, args)
-	case "decompose_series", "score_anomalies", "slice_drilldown", "correlate_logs_traces":
+	case "decompose_series", "score_anomalies", "slice_drilldown", "correlate_logs_traces",
+		"detect_changepoints", "score_subsequences", "localize_multidim_rca",
+		"discover_causal_graph", "estimate_causal_effect":
 		return f.callPatternMCP(name, args)
 	case "forecast_series", "backtest_forecast", "select_forecast_model", "forecast_tsfm",
 		"classify_demand_pattern", "forecast_intermittent", "impute_stockouts", "reconcile_hierarchy",

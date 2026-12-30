@@ -102,21 +102,6 @@ func (s *evalState) chargeRows(n int) error {
 	return s.accountBytes(bytes)
 }
 
-// analyticsOpsPerStep prices native arithmetic: this many inner-loop operations
-// cost one charged step.
-const analyticsOpsPerStep = 64
-
-// chargeWork charges arithmetic that is larger than the rows it reads.
-func (s *evalState) chargeWork(ops int) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.stepsCharged += ops / analyticsOpsPerStep
-	if s.maxChargedSteps > 0 && s.stepsCharged > s.maxChargedSteps {
-		return fmt.Errorf("code_mode exceeded analytics step budget")
-	}
-	return nil
-}
-
 func (s *evalState) accountBytes(n int) error {
 	if n < 0 {
 		n = 0
@@ -553,18 +538,11 @@ func (s *evalState) unpackPair(name string, args starlark.Tuple, kwargs []starla
 	if err := starlark.UnpackArgs(name, args, kwargs, "xs", &left, "ys", &right); err != nil {
 		return nil, nil, err
 	}
-	xs, err := numericList(left)
+	got, err := s.billedNumbers(0, left, right)
 	if err != nil {
 		return nil, nil, err
 	}
-	ys, err := numericList(right)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := s.chargeRows(len(xs) + len(ys)); err != nil {
-		return nil, nil, err
-	}
-	return xs, ys, nil
+	return got[0], got[1], nil
 }
 
 func (s *evalState) statWelchT(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -590,14 +568,6 @@ func (s *evalState) statPermutation(_ *starlark.Thread, _ *starlark.Builtin, arg
 	if err := starlark.UnpackArgs("permutation", args, kwargs, "xs", &left, "ys", &right, "n_perm?", &nPerm, "seed?", &seed); err != nil {
 		return nil, err
 	}
-	xs, err := numericList(left)
-	if err != nil {
-		return nil, err
-	}
-	ys, err := numericList(right)
-	if err != nil {
-		return nil, err
-	}
 	if nPerm < 0 {
 		return nil, fmt.Errorf("permutation: n_perm must not be negative")
 	}
@@ -605,10 +575,12 @@ func (s *evalState) statPermutation(_ *starlark.Thread, _ *starlark.Builtin, arg
 		nPerm = learning.DefaultPermutations
 	}
 	nPerm = min(nPerm, learning.MaxPermutations)
-	if err := s.chargeRows(len(xs) + len(ys)); err != nil {
+	got, err := s.billedNumbers(0, left, right)
+	if err != nil {
 		return nil, err
 	}
-	if err := s.chargeWork(nPerm * (len(xs) + len(ys))); err != nil {
+	xs, ys := got[0], got[1]
+	if err := s.chargePattern(0, nPerm*(len(xs)+len(ys))); err != nil {
 		return nil, err
 	}
 	return starlark.Float(learning.PermutationMeanDiff(xs, ys, nPerm, int64(seed))), nil
@@ -619,6 +591,18 @@ func (s *evalState) statFisherExact(_ *starlark.Thread, _ *starlark.Builtin, arg
 	if err := starlark.UnpackArgs("fisher_exact", args, kwargs, "a", &a, "b", &b, "c", &c, "d", &d); err != nil {
 		return nil, err
 	}
+	const maxCount = 1 << 28
+	for _, n := range []int{a, b, c, d} {
+		if n < 0 || n > maxCount {
+			return nil, fmt.Errorf("fisher_exact counts must be between 0 and %d", maxCount)
+		}
+	}
+	// The test walks every table with the same margins, and first adds one log
+	// term for each count in the smaller side of every margin.
+	terms := min(a, d) + min(b, c) + min(a, b) + min(c, d) + min(a+c, b+d) + 1
+	if err := s.chargePattern(0, terms*8); err != nil {
+		return nil, err
+	}
 	return starlark.Float(learning.FisherExactTwoSided(a, b, c, d)), nil
 }
 
@@ -627,14 +611,11 @@ func (s *evalState) unpackPValues(name string, args starlark.Tuple, kwargs []sta
 	if err := starlark.UnpackArgs(name, args, kwargs, "ps", &series); err != nil {
 		return nil, err
 	}
-	ps, err := numericList(series)
+	got, err := s.billedNumbers(0, series)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.chargeRows(len(ps)); err != nil {
-		return nil, err
-	}
-	return ps, nil
+	return got[0], nil
 }
 
 func floatListValue(xs []float64) *starlark.List {
@@ -674,7 +655,7 @@ func (s *evalState) statCliffsDelta(_ *starlark.Thread, _ *starlark.Builtin, arg
 	if err != nil {
 		return nil, err
 	}
-	if err := s.chargeWork(len(xs) * len(ys)); err != nil {
+	if err := s.chargePattern(0, len(xs)*len(ys)); err != nil {
 		return nil, err
 	}
 	return starlark.Float(learning.CliffsDelta(xs, ys)), nil
@@ -694,13 +675,11 @@ func (s *evalState) statEBH(_ *starlark.Thread, _ *starlark.Builtin, args starla
 	if err := starlark.UnpackArgs("e_bh", args, kwargs, "ps", &series, "alpha?", &alpha); err != nil {
 		return nil, err
 	}
-	ps, err := numericList(series)
+	got, err := s.billedNumbers(0, series)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.chargeRows(len(ps)); err != nil {
-		return nil, err
-	}
+	ps := got[0]
 	mask := learning.EBHFromP(ps, alpha)
 	items := make([]starlark.Value, len(mask))
 	for i, hit := range mask {

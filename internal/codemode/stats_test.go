@@ -265,3 +265,33 @@ func TestStatsChargePermutationAndCliffsDeltaWork(t *testing.T) {
 		}
 	}
 }
+
+func TestStatsFisherExactRefusesAndChargesLargeTables(t *testing.T) {
+	run := func(call string) (any, error) {
+		got, err := codemode.EvalPure(context.Background(), "result = "+call, nil, codemode.AnalyticsLimits())
+		if err != nil {
+			return nil, err
+		}
+		return got.Value.(map[string]any)["result"], nil
+	}
+	for call, want := range map[string]string{
+		"stats.fisher_exact(100000000, 100000000, 100000000, 100000000)":          "step budget",
+		"stats.fisher_exact(9000000000000000000, 1, 1, 9000000000000000000)":      "counts must be",
+		"stats.fisher_exact(-1, 2, 3, 4)":                                         "counts must be",
+		"[stats.fisher_exact(300000, 300000, 300000, 300000) for _ in range(12)]": "step budget",
+	} {
+		if _, err := run(call); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: want %q, got %v", call, want, err)
+		}
+	}
+	// A large table with a small cell sums few terms and stays cheap.
+	for call, want := range map[string]float64{
+		"stats.fisher_exact(3, 1, 1, 3)":             learning.FisherExactTwoSided(3, 1, 1, 3),
+		"stats.fisher_exact(5, 1000000, 9, 1000000)": learning.FisherExactTwoSided(5, 1000000, 9, 1000000),
+	} {
+		got, err := run(call)
+		if err != nil || asF(got) != want {
+			t.Fatalf("%s = %v, want %v (%v)", call, got, want, err)
+		}
+	}
+}

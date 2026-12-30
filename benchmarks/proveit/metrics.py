@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from typing import Iterable, Sequence
 
@@ -38,6 +39,100 @@ def pinball(forecast: Sequence[float], actual: Sequence[float], quantile: float 
         err = a - f
         vals.append(quantile * err if err >= 0 else (quantile - 1.0) * err)
     return sum(vals) / len(vals) if vals else 0.0
+
+
+def vus_pr_roc(scores: list[float], labels: list[int], max_buffer: int = 0) -> dict[str, float]:
+    """Range-based VUS-PR and VUS-ROC. Point-adjusted F1 is intentionally omitted."""
+    n = min(len(scores), len(labels))
+    if n == 0:
+        return {"vus_pr": 0.0, "vus_roc": 0.0}
+    if max_buffer <= 0:
+        max_buffer = _mean_anomaly_length(labels[:n])
+    if n >= 8:
+        max_buffer = min(max_buffer, n // 4)
+    pr_sum = 0.0
+    roc_sum = 0.0
+    count = roc_count = 0
+    for buf in range(max_buffer + 1):
+        ranged = _range_labels(labels[:n], buf)
+        pr_sum += _pr_auc(scores[:n], ranged)
+        # ROC is undefined when the widened label leaves no normal points.
+        if not all(ranged):
+            roc_sum += _roc_auc(scores[:n], ranged)
+            roc_count += 1
+        count += 1
+    return {"vus_pr": pr_sum / count, "vus_roc": roc_sum / max(roc_count, 1)}
+
+
+def _mean_anomaly_length(labels: list[int]) -> int:
+    total = 0
+    segs = 0
+    run = 0
+    for y in labels:
+        if y:
+            run += 1
+            continue
+        if run:
+            total += run
+            segs += 1
+            run = 0
+    if run:
+        total += run
+        segs += 1
+    if segs == 0:
+        return 1
+    return max(1, total // segs)
+
+
+def _range_labels(labels: list[int], buffer: int) -> list[int]:
+    out = [0] * len(labels)
+    for i, y in enumerate(labels):
+        if not y:
+            continue
+        start = max(0, i - buffer)
+        end = min(len(labels) - 1, i + buffer)
+        for j in range(start, end + 1):
+            out[j] = 1
+    return out
+
+
+def _rank_groups(scores: list[float]) -> list[list[int]]:
+    """Indexes by descending score. Equal scores share one group."""
+    order = sorted(range(len(scores)), key=lambda i: -scores[i])
+    return [list(group) for _, group in itertools.groupby(order, key=lambda i: scores[i])]
+
+
+def _pr_auc(scores: list[float], labels: list[int]) -> float:
+    pos = sum(1 for y in labels if y)
+    if pos == 0:
+        return 0.0
+    tp = seen = 0
+    auc = 0.0
+    for group in _rank_groups(scores):
+        gained = sum(1 for idx in group if labels[idx])
+        tp += gained
+        seen += len(group)
+        auc += gained / pos * tp / seen
+    return auc
+
+
+def _roc_auc(scores: list[float], labels: list[int]) -> float:
+    pos = sum(1 for y in labels if y)
+    neg = len(labels) - pos
+    if pos == 0 or neg == 0:
+        return 0.0
+    tp = fp = 0
+    prev_fpr, prev_tpr = 0.0, 0.0
+    auc = 0.0
+    for group in _rank_groups(scores):
+        gained = sum(1 for idx in group if labels[idx])
+        tp += gained
+        fp += len(group) - gained
+        tpr = tp / pos
+        fpr = fp / neg
+        auc += (fpr - prev_fpr) * (tpr + prev_tpr) / 2
+        prev_fpr, prev_tpr = fpr, tpr
+    return auc
 
 
 def anomaly_scores(predicted: Iterable[int], actual: Iterable[int]) -> dict[str, float]:

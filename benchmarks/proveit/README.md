@@ -27,7 +27,7 @@ python3 benchmarks/proveit/smoke.py
 python3 -m unittest discover -s benchmarks/proveit/tests
 ```
 
-The smoke runner is deterministic, uses no network, and makes no paid model calls. It checks sealed-holdout coverage, runs lightweight baseline equivalents, and scores the Agent Factory discovery path on null and planted trials.
+The smoke runner is deterministic, uses no network, and makes no paid model calls. It checks sealed-holdout coverage, runs lightweight baseline equivalents, scores the Agent Factory discovery path on null and planted trials, and runs `agent-factory pattern eval` for VUS-PR, VUS-ROC, multi-dimensional RCA F1, and causal top-1/top-3 accuracy.
 
 ## Baselines
 

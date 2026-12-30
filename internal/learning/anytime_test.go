@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+	"time"
 )
 
 func TestWelchMannWhitneyFisherMatchSciPy(t *testing.T) {
@@ -160,5 +161,44 @@ func assertCloseSliceTol(t *testing.T, got, want []float64, tol float64) {
 		if math.Abs(got[i]-want[i]) > tol {
 			t.Fatalf("index %d got %g want %g", i, got[i], want[i])
 		}
+	}
+}
+
+func TestFisherExactMatchesTheDirectSum(t *testing.T) {
+	direct := func(a, b, c, d int) float64 {
+		n1, n2, hits := a+b, c+d, a+c
+		obs, sum := logHypergeometric(a, n1, n2, hits), 0.0
+		for k := max(0, hits-n2); k <= min(hits, n1); k++ {
+			if lp := logHypergeometric(k, n1, n2, hits); lp <= obs+1e-9 {
+				sum += math.Exp(lp)
+			}
+		}
+		return ClampPValue(sum)
+	}
+	for a := 0; a <= 9; a++ {
+		for b := 0; b <= 9; b += 3 {
+			for c := 0; c <= 9; c++ {
+				for d := 1; d <= 40; d += 13 {
+					if a+b == 0 {
+						continue
+					}
+					got, want := FisherExactTwoSided(a, b, c, d), direct(a, b, c, d)
+					if math.Abs(got-want) > 1e-9*want {
+						t.Fatalf("[%d %d %d %d] = %g, want %g", a, b, c, d, got, want)
+					}
+				}
+			}
+		}
+	}
+	if got, want := FisherExactTwoSided(520, 480, 430, 570), direct(520, 480, 430, 570); math.Abs(got-want) > 1e-8*want {
+		t.Fatalf("large table %g, want %g", got, want)
+	}
+	// 1,200,000 rows took minutes when every term was built from scratch.
+	start := time.Now()
+	if p := FisherExactTwoSided(300000, 300000, 300000, 300000); math.Abs(p-1) > 1e-6 {
+		t.Fatalf("balanced table p=%g", p)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("took %s", took)
 	}
 }

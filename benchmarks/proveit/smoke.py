@@ -16,6 +16,7 @@ sys.path.insert(0, str(REPO / "benchmarks" / "phase13"))
 from proveit.catalog import missing_holdouts, missing_null_controls  # noqa: E402
 from proveit.fdr import evaluate_gate, run_offline_trials  # noqa: E402
 from proveit.holdouts import coverage_errors, refuse_pr_sealed_access  # noqa: E402
+from proveit.pattern_eval import run_pattern_eval  # noqa: E402
 from proveit.runner import run_offline_suite  # noqa: E402
 
 
@@ -30,6 +31,7 @@ def main() -> int:
         refuse_pr_sealed_access("offline_check")
     except PermissionError as exc:
         errors.append(str(exc))
+    pattern: dict = {}
     suite = run_offline_suite()
     for name, row in suite["forecasts"].items():
         if row["status"] != "ok":
@@ -44,11 +46,16 @@ def main() -> int:
         errors.append("baseline runner omitted modeled retail business value")
     if "agent_factory" not in (biz.get("methods") or {}):
         errors.append("business value omitted agent_factory")
+    try:
+        pattern = run_pattern_eval()
+    except Exception as exc:
+        pattern = {"error": str(exc)}
+        errors.append(f"pattern eval failed: {exc}")
     trials = run_offline_trials(null_seeds=list(range(100, 160)), planted_seeds=[7, 13])
     gate = evaluate_gate(trials)
     out = REPO / "eval-results"
     out.mkdir(exist_ok=True)
-    report = {"baselines": suite, "fdr_gate": gate, "errors": errors}
+    report = {"baselines": suite, "pattern_eval": pattern, "fdr_gate": gate, "errors": errors}
     (out / "proveit-smoke.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     if errors:
         print("proveit smoke failed:", "; ".join(errors), file=sys.stderr)
