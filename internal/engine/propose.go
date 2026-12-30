@@ -163,6 +163,17 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 			c = updated
 		}
 		if truncatedAnswer(resp) {
+			recovered, recoveryReservation, recoveryErr := f.recoverTruncatedProposal(c, d, req, facts, lessons, reservation, cost, resp)
+			if recoveryErr != nil {
+				return model.Proposal{}, recoveryErr
+			}
+			resp = recovered
+			reservation = recoveryReservation
+			if updated, reloadErr := f.getCase(caseID); reloadErr == nil {
+				c = updated
+			}
+		}
+		if truncatedAnswer(resp) {
 			_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 			return model.Proposal{}, f.refuse("Propose", "the answer is incomplete: model output was truncated")
 		}

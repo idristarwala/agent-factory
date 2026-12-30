@@ -47,12 +47,12 @@ Pull-request CI runs the offline path only. It uses scripted or offline provider
 ```bash
 CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 python3 benchmarks/proveit/reproduce.py --offline
-make release-prep VERSION=1.7.1
-python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.7.1
-python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.7.1 --commit "$(git rev-parse HEAD)"
+make release-prep VERSION=1.7.2
+python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.7.2
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.7.2 --commit "$(git rev-parse HEAD)"
 ```
 
-The latest stable link is [benchmarks/PROVEIT_SCORECARD.md](../benchmarks/PROVEIT_SCORECARD.md). Versioned artifacts live under `benchmarks/proveit/scorecards/v1.7.1/`. Metric definitions are in [benchmarks/proveit/METHODOLOGY.md](../benchmarks/proveit/METHODOLOGY.md).
+The latest stable link is [benchmarks/PROVEIT_SCORECARD.md](../benchmarks/PROVEIT_SCORECARD.md). Versioned artifacts live under `benchmarks/proveit/scorecards/v1.7.2/`. Metric definitions are in [benchmarks/proveit/METHODOLOGY.md](../benchmarks/proveit/METHODOLOGY.md).
 
 HTTP: `GET /api/proveit/scorecard`, `GET /api/proveit/scorecards`, `GET /api/proveit/scorecard/{version}`, `POST /api/proveit/scorecard`. CLI: `agent-factory proveit scorecard`.
 

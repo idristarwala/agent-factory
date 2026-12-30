@@ -1,0 +1,5 @@
+dataset_id,method,metric,higher_is_better,agent_factory,baseline,lift,relative_lift,ci_low,ci_high,comparison,status
+offline-forecast-fixture,ets,mae,false,0.435714,0.813077,0.377363,0.464117,0.216552,0.575435,win,ok
+offline-forecast-fixture,holt_linear,mae,false,0.435714,0.813077,0.377363,0.464117,0.216552,0.575435,win,ok
+offline-forecast-fixture,seasonal_naive,mae,false,0.435714,0.000000,-0.435714,-1.000000,-0.671429,-0.200000,loss,ok
+offline-forecast-fixture,seasonal_naive_24,mae,false,0.435714,0.000000,-0.435714,-1.000000,-0.671429,-0.200000,loss,ok

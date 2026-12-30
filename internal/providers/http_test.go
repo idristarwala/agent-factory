@@ -216,6 +216,41 @@ func TestTruncatedCompletionRetriesWithEscalatedMaxTokens(t *testing.T) {
 	}
 }
 
+func TestSkipTruncationRetryDoesNotEscalateAgain(t *testing.T) {
+	var calls atomic.Int32
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"message":       map[string]string{"content": `{"answer":"comp`},
+				"finish_reason": "length",
+			}},
+			"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 64, "total_tokens": 74},
+		})
+	}))
+	defer srv.Close()
+	resp, err := providers.NewOpenAI(srv.URL, "k", "mock").Complete(context.Background(), providers.Request{
+		MaxTokens: 1024, ReasoningEffort: "none", SkipTruncationRetry: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("recovery must not escalate tokens again, calls=%d", calls.Load())
+	}
+	if !resp.Truncated {
+		t.Fatalf("expected truncated response, got %#v", resp)
+	}
+	if got["max_tokens"] != float64(1024) {
+		t.Fatalf("max_tokens=%v", got["max_tokens"])
+	}
+	if got["reasoning_effort"] != "none" {
+		t.Fatalf("reasoning_effort=%v", got["reasoning_effort"])
+	}
+}
+
 func TestRetryAfterHTTPDateThenSuccess(t *testing.T) {
 	t.Setenv("AGENT_FACTORY_RETRY_BASE", "1ms")
 	var calls atomic.Int32

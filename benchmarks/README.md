@@ -45,7 +45,7 @@ Per-cell tables, OpenRouter spend, and observed failure modes are in the master 
 
 ## v1.7.1 sweep
 
-The v1.7.1 sweep ran the 12 standing domains plus pattern-finding domains 13–15 on the same trimmed 7-cell matrix as v1.4.0. Single-turn phases 1–5 and 7–12 scored 4271/4690 (91.07%), the same total as v1.4.0, with 24 last-mile Amazon route answers rejected as truncated. Phase 6 τ-bench Retail scored 66/70 (94.29%). Offline discovery on domains 13–15 recovered 3–4 of 5 planted patterns per seed. Live discovery errored on 95 of 147 runs and scored 31/315 planted joint hits. Results, methodology, and the v1.4.0 comparison are in [V1.7.1_SCORECARD.md](V1.7.1_SCORECARD.md).
+The v1.7.1 sweep ran the 12 standing domains plus pattern-finding domains 13–15 on the same trimmed 7-cell matrix as v1.4.0. Those live figures measured binary `agent-factory 1.7.1`. Single-turn phases 1–5 and 7–12 scored 4271/4690 (91.07%), the same total as v1.4.0, with 24 last-mile Amazon route answers rejected as truncated. Phase 6 τ-bench Retail scored 66/70 (94.29%). Offline discovery on domains 13–15 recovered 3–4 of 5 planted patterns per seed. Live discovery errored on 95 of 147 runs and scored 31/315 planted joint hits. Results, methodology, and the v1.4.0 comparison are in [V1.7.1_SCORECARD.md](V1.7.1_SCORECARD.md). v1.7.2 recovers truncated Propose answers and has not been re-swept live.
 
 ## v1.7.0 trimmed matrix
 
@@ -250,8 +250,8 @@ Local exporters cover TSB-AD, M5-style forecasting, and tau-bench. Details are i
 
 ```bash
 python3 benchmarks/proveit/reproduce.py --offline
-python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.7.1
-python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.7.1 --commit "$(git rev-parse HEAD)"
+python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.7.2
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.7.2 --commit "$(git rev-parse HEAD)"
 ```
 
 That strict check is for release preparation and tagged releases. After the version is tagged, ordinary evaluation adds `--released`.

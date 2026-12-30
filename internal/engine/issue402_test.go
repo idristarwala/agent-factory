@@ -117,8 +117,11 @@ func TestTruncationRetryHonorsEscalationCap(t *testing.T) {
 	if _, err := f.Propose(c.ID, ""); err == nil || !strings.Contains(err.Error(), "truncated") {
 		t.Fatalf("expected truncated refusal, got %v", err)
 	}
-	if live.calls != 1 {
-		t.Fatalf("already-capped budget should not retry, calls=%d tokens=%v", live.calls, live.tokens)
+	if live.calls != 2 {
+		t.Fatalf("capped budget should try one compact recovery, calls=%d tokens=%v", live.calls, live.tokens)
+	}
+	if !strings.Contains(live.prompts[1], "Truncation recovery") {
+		t.Fatalf("recovery prompt missing: %s", live.prompts[1])
 	}
 }
 
@@ -145,6 +148,127 @@ func TestTruncationRetryRespectsCaseBudget(t *testing.T) {
 	}
 	if live.calls != 1 {
 		t.Fatalf("retry should stop when the case budget is exhausted, calls=%d", live.calls)
+	}
+}
+
+func TestTruncationRecoverySucceedsAfterEscalation(t *testing.T) {
+	live := &issue402Provider{fn: func(n int, req providers.Request) (providers.Response, error) {
+		if n < 3 {
+			return providers.Response{
+				Text: `{"answer":"comp`, Truncated: true, FinishReason: "length",
+				Usage: providers.Usage{PromptTokens: 12, CompletionTokens: 64, ReasoningTokens: 60, TotalTokens: 76},
+			}, nil
+		}
+		if !strings.Contains(req.Instructions, "Truncation recovery") {
+			t.Fatalf("recovery prompt missing: %s", req.Instructions)
+		}
+		if req.ReasoningEffort != "none" || !req.SkipTruncationRetry {
+			t.Fatalf("recovery request effort=%q skip=%v", req.ReasoningEffort, req.SkipTruncationRetry)
+		}
+		return validAnswer(req), nil
+	}}
+	f := openScripted(t, live)
+	d := define(t, f)
+	attach(f, d.ID)
+	c, err := f.Admit(d.ID, "parcel-1", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Observe(c.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prop.Answer != "complete" || !prop.Complete {
+		t.Fatalf("proposal=%#v", prop)
+	}
+	if live.calls != 3 {
+		t.Fatalf("calls=%d tokens=%v", live.calls, live.tokens)
+	}
+	if live.tokens[1] <= live.tokens[0] {
+		t.Fatalf("expected token escalation before recovery, tokens=%v", live.tokens)
+	}
+	events, err := f.Store.Events()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawRetry, sawRecovery bool
+	var usageEvents int
+	for _, ev := range events {
+		switch ev.Kind {
+		case "truncation_retry":
+			sawRetry = true
+		case "truncation_recovery":
+			sawRecovery = true
+		case "model_call":
+			usageEvents++
+		}
+	}
+	if !sawRetry || !sawRecovery {
+		t.Fatalf("missing recovery events retry=%v recovery=%v", sawRetry, sawRecovery)
+	}
+	if usageEvents < 3 {
+		t.Fatalf("expected usage recorded for every attempt, model_call=%d", usageEvents)
+	}
+}
+
+func TestTruncationRecoveryFinalFailureNeverAcceptsIncomplete(t *testing.T) {
+	live := &issue402Provider{fn: func(n int, req providers.Request) (providers.Response, error) {
+		parsed := map[string]any{"answer": "complete", "reasons": []any{"partial"}, "doubt": 0.9, "cited_evidence": []any{}}
+		return providers.Response{
+			Text: `{"answer":"complete"`, Parsed: parsed, Truncated: true, FinishReason: "length",
+			Usage: providers.Usage{PromptTokens: 8, CompletionTokens: 64, ReasoningTokens: 60, TotalTokens: 72},
+		}, nil
+	}}
+	f := openScripted(t, live)
+	d := define(t, f)
+	attach(f, d.ID)
+	c, _ := f.Admit(d.ID, "parcel-1", nil, "")
+	_, _ = f.Observe(c.ID, nil)
+	prop, err := f.Propose(c.ID, "")
+	if err == nil || !strings.Contains(err.Error(), "truncated") {
+		t.Fatalf("expected truncated refusal, got prop=%#v err=%v", prop, err)
+	}
+	if prop.Complete || prop.ID != "" {
+		t.Fatalf("truncated output must not become a proposal: %#v", prop)
+	}
+	if live.calls != 3 {
+		t.Fatalf("expected escalate then one recovery, calls=%d", live.calls)
+	}
+	got, getErr := f.CaseForCritic(c.ID)
+	if getErr != nil {
+		t.Fatal(getErr)
+	}
+	if got.ProposalID != "" {
+		t.Fatalf("case stored a proposal from truncated output: %s", got.ProposalID)
+	}
+}
+
+func TestTruncationRecoveryRespectsCaseBudget(t *testing.T) {
+	live := &issue402Provider{fn: func(n int, req providers.Request) (providers.Response, error) {
+		return providers.Response{Text: `{"answer":"comp`, Truncated: true, FinishReason: "length"}, nil
+	}}
+	f := openScripted(t, live)
+	d, _, err := f.Define(engine.DefineInput{
+		Goal: "parcel", Authorities: map[string][]string{"owner": {"decide"}, "clerk": {"decide"}},
+		People: []model.Person{owner()}, AllowedAnswers: []string{"complete", "incomplete", "cannot_answer"},
+		CaseDefinition: "parcel", Risk: "low", SpendingLimit: 2, HMax: 0.05, ExpertTimeLimit: 20,
+		RandomReviewRate: engine.Float64Ptr(-1),
+		Sources:          []map[string]any{{"name": "weight"}, {"name": "destination"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attach(f, d.ID)
+	c, _ := f.Admit(d.ID, "parcel-1", nil, "")
+	_, _ = f.Observe(c.ID, nil)
+	if _, err := f.Propose(c.ID, ""); err == nil || !strings.Contains(err.Error(), "truncated") {
+		t.Fatalf("expected budget-blocked truncation, got %v", err)
+	}
+	if live.calls != 2 {
+		t.Fatalf("recovery should stop when the remaining budget cannot pay for it, calls=%d", live.calls)
 	}
 }
 
