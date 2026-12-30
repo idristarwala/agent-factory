@@ -1,0 +1,25 @@
+# Forecasting MCP sidecar
+
+Optional stdio MCP server for real forecasting libraries.
+
+```bash
+PYTHONPATH=tools python3 -m forecast_mcp
+```
+
+Domain packs can declare:
+
+```yaml
+mcp:
+  - name: forecast
+    transport: stdio
+    command: python3
+    args: ["-m", "forecast_mcp"]
+    read_only_tools: [forecast_series, forecast_tsfm, forecast_global_panel]
+```
+
+Set `PYTHONPATH` to the repository `tools` directory when launching the sidecar.
+
+- `statsforecast`, LightGBM, Chronos, and TimesFM are optional.
+- Requesting a missing backend fails. The sidecar never labels a stdlib fallback as statsforecast, LightGBM, or Chronos.
+- Foundation-model weights come from `AGENT_FACTORY_TSFM_MODEL_DIR` or `AGENT_FACTORY_TSFM_HTTP_URL`. Missing weights fail explicitly.
+- Required CI does not install these libraries or download weights.

@@ -2,6 +2,10 @@
 
 Read `AGENTS.md` first. Diagrams live in `docs/ARCHITECTURE.md`.
 
+Forecasting: agents orchestrate `forecast_series`, `backtest_forecast`, `select_forecast_model`, `forecast_tsfm`, intermittent demand, MinT, conformal intervals, global panel, and PELT/BOCPD tools. Go fallbacks are labeled `go-fallback`. Optional sidecar: `PYTHONPATH=tools python3 -m forecast_mcp`. Offline scorecard: `python3 benchmarks/proveit/forecast_excellence.py`.
+
+Unreleased: reopen and correction keep the evidence a case was submitted with. Lesson tests leave out cases with missing evidence and report them. Activation preview lists only cases whose answer differs with and without the lesson, with before/after values and improved or worsened labels. The operator UI does not assess and accept every affected case in one click.
+
 Unreleased: lesson conflict checks no longer hard-code one domain's group/split wording; both speakers are notified when lessons disagree, including before either is live. Domains may mark unordered list fields, and replay reports harm per field. The lesson writer receives domain field names and asks when a field is unknown. `./agent-factory evaluate` plants right and wrong answers and reports reviewer catch rate and false-rejection rate without changing reviewer design.
 
 v1.3.0 Wave 1: Prove It runs classical, SQL, and single-LLM baselines on every sweep, seals per-domain holdouts, and blocks a release when null-control FDR exceeds 5%. Offline smoke: `python3 benchmarks/proveit/smoke.py`.

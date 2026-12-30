@@ -11,6 +11,14 @@
 
 This record answers the 16 decisions every builder has to make for the Go + TypeScript + declarative/MCP architecture.
 
+## Tool-orchestrated forecasting
+
+**Chosen:** agents call labeled forecasting tools. Real statistical, LightGBM, and foundation-model backends run in an optional Python MCP sidecar. The Go core stays usable without Python through clearly named `go-fallback` models. Requesting `statsforecast`, `lightgbm`, `chronos`, or `timesfm` fails when that backend is absent. Foundation-model weights are optional and fail explicitly. Point-in-time cutoffs drop future observations.
+
+**Rejected:** letting the language model invent numeric forecasts, silently substituting a Go or stdlib fallback while naming it AutoETS/Chronos/LightGBM, or downloading foundation-model weights in required CI.
+
+**Why:** raw LLM numeric prediction underperforms seasonal naive, and a mislabeled fallback would make Prove It scores dishonest.
+
 Diagrams that show how these choices run in the binary live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md):
 
 - System architecture: Diagram 1
