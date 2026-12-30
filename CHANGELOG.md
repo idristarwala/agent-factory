@@ -10,6 +10,8 @@
 
 - `investigate` without a measure uses the numeric column the question names, and says so. When the question does not settle it, the run fails and lists the columns to choose from instead of reporting no pattern. The holdout check now reads the measure being tested. See #705.
 - Spending uses the charge the provider reports when it reports one. Models missing from the price list used to be counted at $100 per million tokens, so a domain could stop after a few cents of real use. A call that reports no charge is still priced from its tokens (#713).
+- `agent-factory build --goal TEXT --cases FILE` lets the steward design, test, and correct the agents a goal needs. It keeps a team only when the team beats one agent on past cases the steward never saw. `run` answers new cases and `improve` lets the steward change the team from settled answers. Also on `/api/swarms/builds` and in the SDKs (#706, #707).
+- The coordinator can add agents while a case is running, within the team's caps (#707).
 - Confirming clarify-first intake keeps an investigation's measures, groups, filters, sources and limits. A plain-language success answer guides the worker instead of becoming an unknown test that always fails. See #705.
 - The specialist coordinator asks for a team with its own prompt and schema. It used to inherit the domain's strict answer schema, which left no place to return specialists. See #705.
 - Commands create the local database folder, so `load-domain` works in a new folder. See #705.

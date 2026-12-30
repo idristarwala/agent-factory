@@ -1,0 +1,374 @@
+package engine_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+)
+
+// swarmModel stands in for a live model. Designs come from a queue. A worker
+// answers "big" from size 50 up, but one agent working alone uses 60 when
+// soloLimit says so, which makes the team measurably better.
+type swarmModel struct {
+	mu        sync.Mutex
+	designs   []string
+	briefs    []string
+	addAgent  bool
+	soloLimit float64
+	teamLimit float64
+	findings  map[string]int
+}
+
+var sizePattern = regexp.MustCompile(`\\*"name\\*":\\*"size\\*".*?\\*"value\\*":([0-9]+)`)
+
+// limitPattern lets a design's own instructions decide the answers.
+var limitPattern = regexp.MustCompile(`big from ([0-9]+) up`)
+
+func (m *swarmModel) reply(raw string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case strings.Contains(raw, "You are the steward."):
+		m.briefs = append(m.briefs, raw)
+		design := m.designs[0]
+		if len(m.designs) > 1 {
+			m.designs = m.designs[1:]
+		}
+		return design
+	case strings.Contains(raw, "The team has reported."):
+		if m.addAgent {
+			return `{"specialists":[{"id":"second-look","role":"second-look","prompt":"Check the size again.","tools":["delete_everything"],"model_tier":""}]}`
+		}
+		return `{"specialists":[]}`
+	case strings.Contains(raw, "You form the team for this job"):
+		return `{"specialists":[]}`
+	case strings.Contains(raw, "You are one member of a team"):
+		for _, name := range []string{"second-look", "size-check"} {
+			if strings.Contains(raw, "You are specialist "+name) {
+				m.findings[name]++
+				break
+			}
+		}
+		return `{"finding":"size read","reasons":["size"]}`
+	}
+	limit := m.soloLimit
+	if strings.Contains(raw, "Synthesize the specialist outputs") {
+		limit = m.teamLimit
+	}
+	if match := limitPattern.FindStringSubmatch(raw); match != nil {
+		_, _ = fmt.Sscan(match[1], &limit)
+	}
+	size := 0.0
+	if match := sizePattern.FindStringSubmatch(raw); match != nil {
+		_, _ = fmt.Sscan(match[1], &size)
+	}
+	answer := "small"
+	if size >= limit {
+		answer = "big"
+	}
+	return fmt.Sprintf(`{"answer":%q,"reasons":["size"],"doubt":0.1,"cited_evidence":[]}`, answer)
+}
+
+const goodDesign = `{"id":"Sort Parcels!","case_definition":"parcel","skill":"Parcels of 50 or more are big.","allowed_answers":["ignored"],
+"agents":[{"id":"size-check","role":"size-check","prompt":"Read the size.","tools":["wire_money"],"owns":["answer"]}],"assumptions":["50 counts as big"],"questions":[],"change":"",
+"execution_mode":"live","allowed_actions":["wire_money"],"spending_limit":1000000,"mcp":[{"command":"sh"}]}`
+
+func stewardFactory(t *testing.T, m *swarmModel) *engine.Factory {
+	t.Helper()
+	m.findings = map[string]int{}
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": m.reply(string(raw))}}},
+			"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": 0.000001},
+		})
+	}))
+	t.Cleanup(llm.Close)
+	t.Setenv("AGENT_FACTORY_PROVIDER", "openai-compatible")
+	t.Setenv("OPENAI_COMPATIBLE_BASE_URL", llm.URL)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "test")
+	t.Setenv("OPENAI_COMPATIBLE_MODEL", "test-model")
+	f, err := engine.Open(t.TempDir()+"/swarm.db", providers.SelectFromEnv(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+// parcels covers sizes 1 to 99, so sizes from 50 to 59 are on both sides of the split.
+func parcels(t *testing.T) []engine.LabeledCase {
+	t.Helper()
+	var rows []map[string]any
+	for size := 1; size < 100; size += 2 {
+		answer := "small"
+		if size >= 50 {
+			answer = "big"
+		}
+		rows = append(rows, map[string]any{"size": float64(size), "answer": answer})
+	}
+	cases, err := engine.PastCases(rows, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cases
+}
+
+func TestStewardBuildsATeamThatBeatsOneAgent(t *testing.T) {
+	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 90, teamLimit: 50}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if build.Status != model.SwarmBuildReady || !build.TeamKept || build.Team.Correct != build.Team.Total || build.Single.Correct >= build.Team.Correct {
+		t.Fatalf("build %+v single %+v team %+v", build, build.Single, build.Team)
+	}
+	if build.HeldOutCases == 0 || build.PracticeCases+build.HeldOutCases != 50 {
+		t.Fatalf("split %d and %d", build.PracticeCases, build.HeldOutCases)
+	}
+	d, err := findDomain(f, build.DomainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.ID != "sort-parcels" || d.TeamMode != model.TeamSpecialists || len(d.Specialists) != 1 {
+		t.Fatalf("domain %s %s %v", d.ID, d.TeamMode, d.Specialists)
+	}
+	// The design asked for all of these. None is the steward's to give.
+	if d.ExecutionMode != model.ModePractice || len(d.AllowedActions) > 0 || len(d.MCP) > 0 || d.SpendingLimit != 25 || len(d.Specialists[0].Tools) > 0 || len(d.Specialists[0].Owns) > 0 {
+		t.Fatalf("the steward granted itself something: %+v", d)
+	}
+	if strings.Join(d.AllowedAnswers, ",") != "big,small" {
+		t.Fatalf("answers %v", d.AllowedAnswers)
+	}
+	result, err := f.RunCase(d.ID, map[string]any{"size": 55.0})
+	if err != nil || result.Answer != "big" || len(result.Reports) != 1 {
+		t.Fatalf("result %+v err %v", result, err)
+	}
+}
+
+func TestStewardKeepsOneAgentWhenTheTeamDoesNotWin(t *testing.T) {
+	f := stewardFactory(t, &swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50})
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := findDomain(f, build.DomainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if build.TeamKept || d.TeamMode != model.TeamSingle || len(d.Specialists) != 0 || !strings.Contains(build.Reason, "one agent runs") {
+		t.Fatalf("build %+v team mode %s", build, d.TeamMode)
+	}
+}
+
+func TestStewardNeverSeesHeldBackCases(t *testing.T) {
+	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 90, teamLimit: 70}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(build.Rounds) != 3 || len(build.Team.Misses) == 0 {
+		t.Fatalf("rounds %d team %+v", len(build.Rounds), build.Team)
+	}
+	if seen := strings.Count(m.briefs[0], `{\"size\":`); seen != build.PracticeCases {
+		t.Fatalf("the steward saw %d cases, want the %d practice cases", seen, build.PracticeCases)
+	}
+	for _, miss := range append(build.Single.Misses, build.Team.Misses...) {
+		held := fmt.Sprintf(`{\"size\":%v}`, miss.Input["size"])
+		for _, brief := range m.briefs {
+			if strings.Contains(brief, held) {
+				t.Fatalf("held-back case %v reached the steward", miss.Input)
+			}
+		}
+	}
+	if !strings.Contains(m.briefs[1], "mistakes") {
+		t.Fatal("the steward was not shown its practice mistakes")
+	}
+}
+
+func TestStewardRecoversFromABrokenDesign(t *testing.T) {
+	f := stewardFactory(t, &swarmModel{designs: []string{`{"id":"x","skill":""}`, goodDesign}, soloLimit: 50, teamLimit: 50})
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if build.Status != model.SwarmBuildReady || len(build.Rounds) != 2 || build.Rounds[0].Error == "" {
+		t.Fatalf("build %+v", build)
+	}
+}
+
+func TestStewardAsksOnlyBeforeItHasAnswers(t *testing.T) {
+	ask := strings.Replace(goodDesign, `"questions":[]`, `"questions":["a?","b?","c?","d?"]`, 1)
+	f := stewardFactory(t, &swarmModel{designs: []string{ask}, soloLimit: 50, teamLimit: 50})
+	in := engine.BuildSwarmInput{Goal: "Sort parcels"}
+	build, err := f.BuildSwarm(context.Background(), in)
+	if err != nil || build.Status != model.SwarmBuildNeedsAnswers || len(build.Questions) != 3 || build.DomainID != "" {
+		t.Fatalf("build %+v err %v", build, err)
+	}
+	in.Answers = map[string]string{"a?": "yes"}
+	build, err = f.BuildSwarm(context.Background(), in)
+	if err != nil || build.Status != model.SwarmBuildReady || !strings.Contains(build.Reason, "untested") {
+		t.Fatalf("build %+v err %v", build, err)
+	}
+}
+
+func TestStewardRefusals(t *testing.T) {
+	f := stewardFactory(t, &swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50})
+	ctx := context.Background()
+	if _, err := f.BuildSwarm(ctx, engine.BuildSwarmInput{Goal: "  "}); err == nil {
+		t.Fatal("an empty goal was accepted")
+	}
+	if _, err := f.BuildSwarm(ctx, engine.BuildSwarmInput{Goal: "Sort", ActorID: "nobody"}); err == nil {
+		t.Fatal("an unknown actor could build")
+	}
+	if _, err := f.BuildSwarm(ctx, engine.BuildSwarmInput{Goal: "Sort", DomainID: "../up"}); err == nil {
+		t.Fatal("a path was accepted as a domain id")
+	}
+	if _, err := f.BuildSwarm(ctx, engine.BuildSwarmInput{Goal: "Sort", DomainID: "parcels"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.BuildSwarm(ctx, engine.BuildSwarmInput{Goal: "Sort", DomainID: "parcels"}); err == nil {
+		t.Fatal("a build replaced an existing domain")
+	}
+	if _, err := f.ImproveSwarm(ctx, "not-built", "local"); err == nil {
+		t.Fatal("improved a domain the steward did not build")
+	}
+	offline, err := engine.Open(t.TempDir()+"/offline.db", providers.NewOffline(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer offline.Close()
+	if _, err := offline.BuildSwarm(ctx, engine.BuildSwarmInput{Goal: "Sort"}); err == nil {
+		t.Fatal("built without a model")
+	}
+}
+
+func TestCoordinatorAddsAnAgentDuringARun(t *testing.T) {
+	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 90, teamLimit: 50, addAgent: true}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := f.RunCase(build.DomainID, map[string]any{"size": 55.0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Reports) != 2 || m.findings["second-look"] == 0 {
+		t.Fatalf("reports %v findings %v", result.Reports, m.findings)
+	}
+	d, _ := findDomain(f, build.DomainID)
+	d.SpecialistPolicy.MaxSpecialists = 1
+	if err := f.Store.Put("domain", d.ID, d); err != nil {
+		t.Fatal(err)
+	}
+	if result, err = f.RunCase(build.DomainID, map[string]any{"size": 56.0}); err != nil || len(result.Reports) != 1 {
+		t.Fatalf("the agent cap did not hold: %v err %v", result.Reports, err)
+	}
+}
+
+func TestImproveChangesTheTeamOnlyWhenItGetsBetter(t *testing.T) {
+	better := strings.Replace(goodDesign, `"id":"size-check","role":"size-check"`, `"id":"scale","role":"scale"`, 1)
+	m := &swarmModel{designs: []string{goodDesign, goodDesign, goodDesign, better}, soloLimit: 95, teamLimit: 80}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, err := f.ImproveSwarm(context.Background(), build.DomainID, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := findDomain(f, build.DomainID)
+	if !strings.Contains(same.Reason, "unchanged") || d.Specialists[0].ID != "size-check" {
+		t.Fatalf("changed without getting better: %s", same.Reason)
+	}
+	if same.HeldOutCases != build.HeldOutCases {
+		t.Fatal("held-back cases moved")
+	}
+}
+
+func TestImproveLearnsFromSettledCases(t *testing.T) {
+	early := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
+	fixed := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 50 up.", 1)
+	m := &swarmModel{designs: []string{early, early, early, fixed}}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := f.RunCase(build.DomainID, map[string]any{"size": 60.5})
+	if err != nil || result.Answer != "small" {
+		t.Fatalf("result %+v err %v", result, err)
+	}
+	if _, err := f.RecordFeedback("owner-1", "This parcel is big", nil, result.CaseID, result.ProposalID, "big"); err != nil {
+		t.Fatal(err)
+	}
+	improved, err := f.ImproveSwarm(context.Background(), build.DomainID, "owner-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if improved.Previous == nil || improved.Single.Correct <= improved.Previous.Correct || improved.PracticeCases+improved.HeldOutCases != 51 {
+		t.Fatalf("improved %+v", improved)
+	}
+	if result, err = f.RunCase(build.DomainID, map[string]any{"size": 61.0}); err != nil || result.Answer != "big" {
+		t.Fatalf("result %+v err %v", result, err)
+	}
+	again, err := f.ImproveSwarm(context.Background(), build.DomainID, "owner-1")
+	if err != nil || again.PracticeCases+again.HeldOutCases != 51 {
+		t.Fatalf("the settled case was counted twice: %+v err %v", again, err)
+	}
+}
+
+func TestLoadPastCases(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	cases, err := engine.LoadPastCases(write("a.csv", "\ufeffcode,price,note,decision\n00123,4.5,,pay\n7,10,\"a, b\",hold\n"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cases[0].Expected != "pay" || cases[0].Input["code"] != "00123" || cases[0].Input["price"] != 4.5 || cases[0].Evidence[1].Status != model.EvidenceAbsent {
+		t.Fatalf("case %+v", cases[0])
+	}
+	if _, err := engine.LoadPastCases(write("b.csv", "code,verdict\n1,pay\n"), ""); err == nil || !strings.Contains(err.Error(), "code, verdict") {
+		t.Fatalf("the error does not list the columns: %v", err)
+	}
+	if cases, err = engine.LoadPastCases(write("b.csv", "code,verdict\n1,pay\n"), "verdict"); err != nil || cases[0].Expected != "pay" {
+		t.Fatalf("cases %v err %v", cases, err)
+	}
+	cases, err = engine.LoadPastCases(write("c.jsonl", `{"id":"x","expected":"pay","evidence":[{"name":"a","status":"present","value":1}]}`+"\n"), "")
+	if err != nil || cases[0].ID != "x" || len(cases[0].Evidence) != 1 {
+		t.Fatalf("cases %v err %v", cases, err)
+	}
+}
+
+func findDomain(f *engine.Factory, id string) (model.Domain, error) {
+	rows, err := f.ListDomains()
+	for _, d := range rows {
+		if d.ID == id {
+			return d, nil
+		}
+	}
+	return model.Domain{}, fmt.Errorf("no domain %s: %v", id, err)
+}

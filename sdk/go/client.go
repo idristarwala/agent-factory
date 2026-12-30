@@ -531,6 +531,27 @@ func (c *Client) StartInvestigation(body map[string]any) (map[string]any, error)
 	return out, err
 }
 
+// BuildSwarm is POST /api/v1/swarms/builds. The steward works in the background.
+func (c *Client) BuildSwarm(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/swarms/builds", body, &out)
+	return out, err
+}
+
+// GetSwarmBuild is GET /api/v1/swarms/builds/{id}.
+func (c *Client) GetSwarmBuild(id string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/swarms/builds/"+url.PathEscape(id), &out)
+	return out, err
+}
+
+// ImproveSwarm is POST /api/v1/domains/{id}/improve.
+func (c *Client) ImproveSwarm(domainID string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/domains/"+url.PathEscape(domainID)+"/improve", map[string]any{}, &out)
+	return out, err
+}
+
 // ListInvestigations is GET /api/v1/investigations.
 func (c *Client) ListInvestigations(domainID string) (any, error) {
 	var out any

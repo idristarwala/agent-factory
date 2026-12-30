@@ -290,7 +290,7 @@ func (f *Factory) runSpecialistsBounded(c model.Case, d model.Domain, req provid
 				return
 			}
 			if !call.DryRun {
-				_, _ = f.appendBoard(c, d, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindFinding, fmt.Sprintf("%s finding: %v", first(spec.Role, spec.ID), run.Answer), nil, nil, run.Usage, false)
+				_, _ = f.appendBoard(c, d, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindFinding, fmt.Sprintf("%s finding: %v", first(spec.Role, spec.ID), runContribution(run)), nil, nil, run.Usage, false)
 				_ = f.parkSpecialist(c, d, spec, false)
 				f.recordRosterUsage(c, spec, run.Usage, "idle", "parked", false)
 			}
@@ -343,6 +343,23 @@ func (f *Factory) proposeWithSpecialistsCall(c model.Case, d model.Domain, req p
 			_ = f.saveSpecialistTrace(c, trace)
 		}
 		return providers.Response{}, fatal
+	}
+	for round := 2; round <= policy.MaxRounds; round++ {
+		added := f.addSpecialists(c, d, req, planned, runs, budget, call)
+		if len(added) == 0 {
+			break
+		}
+		planned = append(planned, added...)
+		f.extendRoster(c, added, call.DryRun)
+		moreOutputs, moreRuns, moreFatal := f.runSpecialistsBounded(c, d, req, facts, lessons, added, policy, budget, call)
+		outputs, runs = append(outputs, moreOutputs...), append(runs, moreRuns...)
+		trace.Runs = append(trace.Runs, moreRuns...)
+		if moreFatal != nil {
+			if !call.DryRun {
+				_ = f.saveSpecialistTrace(c, trace)
+			}
+			return providers.Response{}, moreFatal
+		}
 	}
 	budget.mu.Lock()
 	if budget.capped {
@@ -423,7 +440,7 @@ func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Re
 		f.recordModelCall(d.ID, "coordinator", worker, resp)
 		budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, worker))
 		if err == nil && resp.Parsed != nil {
-			if extra := specialistsFromParsed(resp.Parsed); len(extra) > 0 {
+			if extra := reportLike(d.Specialists, specialistsFromParsed(resp.Parsed)); len(extra) > 0 {
 				templates = mergeSpecialists(templates, extra)
 			}
 		}
@@ -438,6 +455,58 @@ func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Re
 		budget.capped = true
 	}
 	return templates
+}
+
+// addSpecialists shows the coordinator what the team reported and returns the
+// new agents it wants for this case. Agents that already ran are not repeated.
+func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Request, planned []model.SpecialistTemplate, runs []model.SpecialistRun, budget *specialistBudget, call specialistCall) []model.SpecialistTemplate {
+	worker := f.ProviderFor("worker")
+	room := budget.policy.MaxSpecialists - len(planned)
+	if worker.Name() == "offline" || room <= 0 || !budget.canSpawnSafe() {
+		return nil
+	}
+	reports := make([]map[string]any, 0, len(runs))
+	for _, run := range runs {
+		reports = append(reports, map[string]any{"role": run.Role, "status": run.Status, "report": runContribution(run)})
+	}
+	review := coordinatorRequest(req)
+	ask := redact.Text("The team has reported. Add agents only for a gap or a contradiction that would change the answer, and only new roles. Return an empty specialists array when the reports are enough. Reports: " + fmt.Sprint(reports))
+	review.Instructions += "\n" + ask
+	if len(review.Messages) > 0 {
+		review.Messages = append(review.Messages, providers.Message{Role: "user", Content: ask})
+	}
+	resp, err := worker.Complete(call.context(), review)
+	f.recordModelCall(d.ID, "coordinator", worker, resp)
+	budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, worker))
+	if err != nil || resp.Parsed == nil {
+		return nil
+	}
+	merged := mergeSpecialists(planned, reportLike(d.Specialists, specialistsFromParsed(resp.Parsed)))
+	added := merged[len(mergeSpecialists(planned, nil)):]
+	if len(added) > room {
+		added = added[:room]
+	}
+	if len(added) > 0 && !call.DryRun {
+		f.event("specialists_added", map[string]any{"case_id": c.ID, "domain_id": d.ID, "count": len(added)})
+	}
+	return added
+}
+
+// reportLike gives agents created during a run the same output contract as the
+// domain's own team.
+func reportLike(team, created []model.SpecialistTemplate) []model.SpecialistTemplate {
+	for _, spec := range team {
+		if spec.Reports != model.ReportsFinding {
+			return created
+		}
+	}
+	if len(team) == 0 {
+		return created
+	}
+	for i := range created {
+		created[i].Reports = model.ReportsFinding
+	}
+	return created
 }
 
 // coordinatorRequest asks for a team. The case's own answer contract is dropped,
@@ -551,6 +620,9 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		specialistReq.Instructions += "\nRelevant case board:\n" + boardCtx
 	}
 	specialistReq.Tools = toolDefs(scoped)
+	if spec.Reports == model.ReportsFinding {
+		specialistReq = findingRequest(specialistReq, spec)
+	}
 	var usage model.TokenUsage
 	turns := 0
 	var traces []model.ToolTrace
@@ -604,6 +676,10 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 	}
 	if parsed != nil {
 		run.Answer = parsed["answer"]
+		if spec.Reports == model.ReportsFinding {
+			run.Answer = nil
+			run.Finding = asString(parsed["finding"])
+		}
 		run.Reasons = stringSlice(parsed["reasons"])
 	}
 	run.Usage = usage
@@ -613,6 +689,23 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 	run.FinishedAt = f.Clock.NowISO()
 	f.event("specialist_run", map[string]any{"case_id": c.ID, "role": run.Role, "status": run.Status, "turns": turns})
 	return run
+}
+
+// findingRequest swaps the case's answer contract for a single finding.
+func findingRequest(req providers.Request, spec model.SpecialistTemplate) providers.Request {
+	req.Purpose = providers.PurposeFinding
+	req.AllowedAnswers, req.AnswerFields = nil, nil
+	text := map[string]any{"type": "string"}
+	req.JSONSchemaName = "agent_factory_finding"
+	req.JSONSchema = map[string]any{
+		"type": "object", "additionalProperties": false, "required": []any{"finding", "reasons"},
+		"properties": map[string]any{"finding": text, "reasons": map[string]any{"type": "array", "items": text}},
+	}
+	if len(req.Messages) > 0 {
+		brief := providers.FindingPrompt + " Your brief: " + first(spec.Role, spec.ID) + ". " + spec.Prompt
+		req.Messages = append(append([]providers.Message{}, req.Messages...), providers.Message{Role: "user", Content: redact.Text(brief)})
+	}
+	return req
 }
 
 func (f *Factory) applicableLessonsFrom(c model.Case, d model.Domain, facts []model.Evidence) []model.Lesson {
@@ -642,7 +735,7 @@ func (f *Factory) offlineSpecialistAnswer(d model.Domain, spec model.SpecialistT
 func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, outputs []model.SpecialistRun, policy model.SpecialistPolicy, budget *specialistBudget, call specialistCall) (map[string]any, providers.Usage, error) {
 	usable := []model.SpecialistRun{}
 	for _, run := range outputs {
-		if run.Answer != nil && run.Status == "completed" {
+		if (run.Answer != nil || run.Finding != "") && run.Status == "completed" {
 			usable = append(usable, run)
 		}
 	}
@@ -702,7 +795,13 @@ func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req provid
 	synthReq.Purpose = "synthesize"
 	docs := make([]map[string]any, 0, len(usable))
 	for _, run := range usable {
-		docs = append(docs, map[string]any{"role": run.Role, "answer": run.Answer, "reasons": run.Reasons})
+		doc := map[string]any{"role": run.Role, "reasons": run.Reasons}
+		if run.Finding != "" {
+			doc["finding"] = run.Finding
+		} else {
+			doc["answer"] = run.Answer
+		}
+		docs = append(docs, doc)
 	}
 	synthReq.Instructions = redact.Text(req.Instructions + "\nSynthesize the specialist outputs into one final proposal. Specialist outputs: " + fmt.Sprint(docs))
 	worker := f.ProviderFor("worker")
@@ -717,6 +816,9 @@ func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req provid
 	}
 	if resp.Failed || resp.Parsed == nil || resp.Parsed["answer"] == nil {
 		answer := majorityAnswer(usable)
+		if answer == nil {
+			return nil, resp.Usage, nil
+		}
 		return map[string]any{"answer": answer, "reasons": []any{"specialist majority fallback"}, "doubt": 0.3, "cited_evidence": cited}, resp.Usage, nil
 	}
 	if resp.Parsed["reasons"] == nil {
@@ -725,11 +827,21 @@ func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req provid
 	return resp.Parsed, resp.Usage, nil
 }
 
+func runContribution(run model.SpecialistRun) any {
+	if run.Finding != "" {
+		return run.Finding
+	}
+	return run.Answer
+}
+
 func majorityAnswer(runs []model.SpecialistRun) any {
 	counts := map[string]int{}
 	values := map[string]any{}
 	best, bestN := "", 0
 	for _, run := range runs {
+		if run.Answer == nil {
+			continue
+		}
 		key := fmt.Sprint(run.Answer)
 		counts[key]++
 		values[key] = run.Answer

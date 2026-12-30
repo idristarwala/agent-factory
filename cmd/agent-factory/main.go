@@ -77,6 +77,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runLabeledEval(args[1:], stdout, stderr)
 	case "lessons":
 		return runLessons(stdout, stderr)
+	case "build":
+		return runBuild(args[1:], stdout, stderr)
+	case "improve":
+		return runImprove(args[1:], stdout, stderr)
+	case "run":
+		return runCases(args[1:], stdout, stderr)
 	case "load-domain":
 		return runLoadDomain(args[1:], stdout, stderr)
 	case "domain":
@@ -169,6 +175,9 @@ commands:
   evaluate             run the offline evaluation harness [--live]
   eval                 score a domain against labeled past cases [--domain ID] [--cases FILE] [--live]
   lessons              list stored lessons
+  build --goal TEXT [--cases FILE] let the steward build and test the agents a goal needs
+  run --domain ID --cases FILE     answer new cases with a built domain
+  improve --domain ID  let the steward change a team it built, from settled answers
   load-domain <dir>    load and validate a declarative domain folder
   domain resolve <dir> print the effective merged domain pack [--json]
   domain test <dir>    validate a domain pack and score eval-cases in an ephemeral DB
