@@ -31,6 +31,7 @@ This release ships v1.7.0 pattern-finding domains 13–15, v1.5.0 platform harde
 - Added a loopback TokenBroker that mints short-lived 32-byte bearer leases for MCP subprocesses and add-ons, registers every lease with the redactor, and keeps refresh tokens out of child environments. See #568.
 - Added a 3-state exponential-backoff circuit breaker for providers and MCP servers, an AST shell command policy that unpacks pipes, substitutions, `bash -c`, and wrappers, and a pre-install entropy secret scanner for domain packs and add-ons. See #569.
 - Upgraded `go-git`, `go-billy`, `circl`, and `golang.org/x/crypto` so `govulncheck` reports no reachable vulnerabilities. See #570.
+- Upgraded `sigstore-go`, `go-tuf/v2`, Rekor, timestamp-authority, in-toto, gRPC, and `go-openapi/swag/yamlutils` so `govulncheck` reports no reachable vulnerabilities in the Sigstore verification path.
 - Registered every HTTP route in a declarative security table covering method, path, read/write scopes, minimum authority, rate-limit bucket, and confined path fields. Unmapped `/api` routes fail closed with HTTP 403, and CI regenerates the table. See #543.
 
 ### Runtime
