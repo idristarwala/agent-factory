@@ -106,6 +106,80 @@ func BuildFailureDossier(goal, artifact string, errors []string) FailureDossier 
 	return d
 }
 
+func (f *Factory) caseEscalator(c model.Case, d model.Domain) *EscalatingModel {
+	if f.escalateMu == nil {
+		f.escalateMu = &sync.Mutex{}
+	}
+	f.escalateMu.Lock()
+	defer f.escalateMu.Unlock()
+	if f.caseEscalation == nil {
+		f.caseEscalation = map[string]*EscalatingModel{}
+	}
+	if existing := f.caseEscalation[c.ID]; existing != nil {
+		return existing
+	}
+	after := d.Escalation.EscalateAfterFailures
+	if after <= 0 {
+		after = d.Escalation.ToolErrorThreshold
+	}
+	model := NewEscalatingModel(f.ProviderFor("worker"), f.escalationProvider(d), after)
+	f.caseEscalation[c.ID] = model
+	return model
+}
+
+func (f *Factory) promotedWorker(caseID string) providers.Provider {
+	if f == nil || f.escalateMu == nil {
+		return nil
+	}
+	f.escalateMu.Lock()
+	esc := f.caseEscalation[caseID]
+	f.escalateMu.Unlock()
+	if esc == nil || !esc.Promoted() {
+		return nil
+	}
+	return esc.Provider()
+}
+
+func (f *Factory) noteTurnFailure(c model.Case, d model.Domain, traces []model.ToolTrace, trace model.ToolTrace) string {
+	if !d.Escalation.Enabled && d.Escalation.TargetModel == "" && f.FrontierAdvisor == nil && f.EscalationProvider == nil {
+		return ""
+	}
+	esc := f.caseEscalator(c, d)
+	if !trace.IsError {
+		return ""
+	}
+	needAdvice, promoted := esc.RecordFailure()
+	if !needAdvice && d.Escalation.BudgetPercent > 0 && d.MaxTokens > 0 {
+		if float64(c.TokenUsage.TotalTokens) >= float64(d.MaxTokens)*d.Escalation.BudgetPercent/100 {
+			needAdvice = !esc.Promoted()
+		}
+	}
+	if promoted {
+		f.event("frontier_hot_promote", map[string]any{"case_id": c.ID, "domain_id": d.ID, "model": providers.ModelOf(esc.Provider())})
+		return ""
+	}
+	if !needAdvice {
+		return ""
+	}
+	var errors []string
+	for _, item := range traces {
+		if item.IsError {
+			errors = append(errors, fmt.Sprint(item.Result))
+		}
+	}
+	dossier := BuildFailureDossier(d.Goal, fmt.Sprint(trace.Result), errors)
+	advice, err := f.adviseFromDossier(context.Background(), d, dossier)
+	esc.MarkAdvised()
+	if err != nil {
+		f.event("failure_dossier_failed", map[string]any{"case_id": c.ID, "error": err.Error()})
+		return ""
+	}
+	if d.Escalation.AsymmetricReview {
+		_, _ = f.asymmetricReview(context.Background(), d, fmt.Sprint(trace.Result))
+	}
+	return advice
+}
+
 func (f *Factory) adviseFromDossier(ctx context.Context, d model.Domain, dossier FailureDossier) (string, error) {
 	provider := f.escalationProvider(d)
 	if f.FrontierAdvisor != nil {

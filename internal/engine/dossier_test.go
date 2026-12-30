@@ -81,6 +81,33 @@ func TestAsymmetricReviewHonorsTokenCap(t *testing.T) {
 	}
 }
 
+func TestNoteTurnFailureAdvisesThenPromotes(t *testing.T) {
+	worker := &dossierProvider{name: "flash", text: "retry"}
+	frontier := &dossierProvider{name: "frontier", text: "narrow the query"}
+	dir := t.TempDir()
+	f, err := Open(filepath.Join(dir, "factory.db"), worker, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	f.FrontierAdvisor = frontier
+	f.EscalationProvider = frontier
+	d := model.Domain{ID: "dom", Goal: "recover", Escalation: model.EscalationConfig{Enabled: true, EscalateAfterFailures: 2, TargetModel: "frontier"}}
+	c := model.Case{ID: "case-esc", DomainID: d.ID}
+	fail := model.ToolTrace{ToolName: "lookup", IsError: true, Result: "timeout"}
+	if advice := f.noteTurnFailure(c, d, []model.ToolTrace{fail}, fail); advice != "" {
+		t.Fatal("first failure should not advise")
+	}
+	advice := f.noteTurnFailure(c, d, []model.ToolTrace{fail, fail}, fail)
+	if advice == "" {
+		t.Fatal("expected frontier advice after consecutive failures")
+	}
+	_ = f.noteTurnFailure(c, d, []model.ToolTrace{fail, fail, fail}, fail)
+	if f.promotedWorker(c.ID) == nil {
+		t.Fatal("expected hot promotion after post-advice failure")
+	}
+}
+
 func TestEscalatingModelRace(t *testing.T) {
 	worker := &dossierProvider{name: "flash", text: "ok"}
 	frontier := &dossierProvider{name: "frontier", text: "ok"}

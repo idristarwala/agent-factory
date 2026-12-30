@@ -1644,14 +1644,17 @@ type AdversarialVerifier struct {
 
 // EscalationConfig hot-swaps a worker onto a stronger model after friction.
 type EscalationConfig struct {
-	Enabled             bool     `json:"enabled,omitempty" yaml:"enabled"`
-	TargetModel         string   `json:"target_model,omitempty" yaml:"target_model"`
-	TargetProvider      string   `json:"target_provider,omitempty" yaml:"target_provider"`
-	MaxEscalations      int      `json:"max_escalations,omitempty" yaml:"max_escalations"`
-	Triggers            []string `json:"triggers,omitempty" yaml:"triggers"`
-	ConfidenceThreshold float64  `json:"confidence_threshold,omitempty" yaml:"confidence_threshold"`
-	ToolErrorThreshold  int      `json:"tool_error_threshold,omitempty" yaml:"tool_error_threshold"`
-	OfflineTrigger      string   `json:"offline_trigger,omitempty" yaml:"offline_trigger"`
+	Enabled               bool     `json:"enabled,omitempty" yaml:"enabled"`
+	TargetModel           string   `json:"target_model,omitempty" yaml:"target_model"`
+	TargetProvider        string   `json:"target_provider,omitempty" yaml:"target_provider"`
+	MaxEscalations        int      `json:"max_escalations,omitempty" yaml:"max_escalations"`
+	Triggers              []string `json:"triggers,omitempty" yaml:"triggers"`
+	ConfidenceThreshold   float64  `json:"confidence_threshold,omitempty" yaml:"confidence_threshold"`
+	ToolErrorThreshold    int      `json:"tool_error_threshold,omitempty" yaml:"tool_error_threshold"`
+	EscalateAfterFailures int      `json:"escalate_after_failures,omitempty" yaml:"escalate_after_failures"`
+	BudgetPercent         float64  `json:"budget_percent,omitempty" yaml:"budget_percent"`
+	AsymmetricReview      bool     `json:"asymmetric_review,omitempty" yaml:"asymmetric_review"`
+	OfflineTrigger        string   `json:"offline_trigger,omitempty" yaml:"offline_trigger"`
 }
 
 // SwarmRosterEntry is one participating specialist or verifier on a case.

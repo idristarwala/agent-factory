@@ -90,6 +90,8 @@ type Factory struct {
 	InjectionJudge     checks.InjectionJudge
 	EdgeCompressor     func(ctx context.Context, tool, raw string) (string, error)
 	FrontierAdvisor    providers.Provider
+	escalateMu         *sync.Mutex
+	caseEscalation     map[string]*EscalatingModel
 }
 
 type replicationEvidence struct {
@@ -268,6 +270,7 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
 		replicationMu: &sync.Mutex{}, replicationHoldout: map[string]replicationEvidence{},
 		criticMu: &sync.Mutex{}, redactMu: &sync.Mutex{}, tokenRedactors: map[string]*redact.StreamRedactor{},
+		escalateMu: &sync.Mutex{}, caseEscalation: map[string]*EscalatingModel{},
 		brokerLeases: map[string]string{},
 	}
 	f.loadGovernance()

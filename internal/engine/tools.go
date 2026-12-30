@@ -676,6 +676,9 @@ func (f *Factory) runToolLoop(ctx context.Context, c model.Case, d model.Domain,
 			_ = f.save("case", c.ID, c)
 			_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
 			f.noteToolObservation(c, trace)
+			if advice := f.noteTurnFailure(c, d, traces, trace); advice != "" {
+				messages = append(messages, stampMessage(model.ChatMessage{Role: "user", Content: "Frontier diagnosis: " + advice}, "frontier", llm.AuthorityNone))
+			}
 			if f.CrashAfterSteps > 0 && steps >= f.CrashAfterSteps {
 				return loopOutcome{Usage: usage, Traces: traces}, fmt.Errorf("simulated crash after step %d", steps)
 			}
@@ -798,6 +801,9 @@ func (f *Factory) completeTurnCase(caseID string, d model.Domain, req providers.
 	worker := f.ProviderFor("worker")
 	if req.MaxTokens <= 0 {
 		req.MaxTokens = f.completionTokenBudget(d, providers.Usage{})
+	}
+	if promoted := f.promotedWorker(caseID); promoted != nil {
+		worker = promoted
 	}
 	resp, err := f.completeProvider(f.callContext(caseID), d, caseID, worker, req)
 	body := map[string]any{"role": "worker", "provider": worker.Name(), "model": providers.ModelOf(worker), "purpose": "turn"}
