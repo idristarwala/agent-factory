@@ -31,7 +31,7 @@
 
 ### CI
 
-- Pull request checks run each test once. The `postgres` job runs only the tests that open PostgreSQL, and the store tests get their own database, so they no longer roll the schema back under the engine tests. Race builds keep their own build cache, and the offline false-discovery trials run in parallel with the same results. See #692.
+- Pull request checks run each test once. The `postgres` job runs only the tests that open PostgreSQL, and the store tests get their own database, so they no longer roll the schema back under the engine tests. Race builds keep their own build cache, and the offline false-discovery trials run in parallel with the same results. A new push cancels the checks of the previous push, and Dependabot updates rebase only on request. See #692.
 
 ## 1.7.2 - 2026-12-30
 
