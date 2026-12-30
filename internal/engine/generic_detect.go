@@ -341,28 +341,17 @@ func holdoutEffectAgrees(p detectedPattern, holdout []map[string]any) bool {
 		return false
 	}
 	inSum, inN, outSum, outN := 0.0, 0, 0.0, 0
-	measure := ""
-	for _, rec := range holdout {
-		for key, value := range rec {
-			if key == "id" || key == "table" || key == "ts" || key == "timestamp" {
-				continue
-			}
-			if _, ok := p.Slice[key]; ok {
-				continue
-			}
-			if _, err := parseMaybeFloat(value); err == nil {
-				measure = key
-				break
-			}
-		}
-		if measure != "" {
-			break
-		}
+	measure := strings.TrimSpace(p.Measure)
+	if measure == "" || !holdoutHasField(holdout, measure) {
+		measure = inferHoldoutMeasure(p, holdout)
 	}
 	if measure == "" {
 		return false
 	}
 	for _, rec := range holdout {
+		if _, ok := rec[measure]; !ok {
+			continue
+		}
 		match := true
 		for k, v := range p.Slice {
 			if asString(rec[k]) != asString(v) {
@@ -389,6 +378,50 @@ func holdoutEffectAgrees(p detectedPattern, holdout []map[string]any) bool {
 		return abs(effect) > 0
 	}
 	return (effect > 0) == (p.Effect > 0) && abs(effect) > 0
+}
+
+func holdoutHasField(holdout []map[string]any, field string) bool {
+	for _, rec := range holdout {
+		if _, ok := rec[field]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func inferHoldoutMeasure(p detectedPattern, holdout []map[string]any) string {
+	preferred := []string{"sales_qty", "value", "actual_lead_hours", "ticket_count", "delay_days", "on_hand"}
+	for _, key := range preferred {
+		if _, sliced := p.Slice[key]; sliced {
+			continue
+		}
+		if holdoutHasField(holdout, key) {
+			return key
+		}
+	}
+	keys := map[string]bool{}
+	for _, rec := range holdout {
+		for key, value := range rec {
+			if key == "id" || key == "table" || key == "ts" || key == "timestamp" {
+				continue
+			}
+			if _, ok := p.Slice[key]; ok {
+				continue
+			}
+			if _, err := parseMaybeFloat(value); err == nil {
+				keys[key] = true
+			}
+		}
+	}
+	ordered := make([]string, 0, len(keys))
+	for key := range keys {
+		ordered = append(ordered, key)
+	}
+	sort.Strings(ordered)
+	if len(ordered) == 0 {
+		return ""
+	}
+	return ordered[0]
 }
 
 func parseMaybeFloat(v any) (float64, error) {

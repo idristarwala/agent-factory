@@ -303,18 +303,9 @@ def run_live(spend_cap: float | None) -> dict[str, Any]:
         raise SystemExit("live sweep requires --spend-cap-usd or PHASE13_SPEND_CAP_USD")
     if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
         raise SystemExit("live sweep is refused in CI")
-    proc = subprocess.run(
-        [sys.executable, str(REPO / "benchmarks" / "phase13" / "harness" / "live.py"), "--spend-cap-usd", str(cap)],
-        cwd=str(REPO),
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        raise SystemExit(proc.stderr or proc.stdout or "live sweep failed")
-    payload = json.loads(proc.stdout)
-    payload["status"] = "recorded"
-    payload["notes"] = "Live results are stored separately from offline fixtures."
-    return payload
+    from proveit.live import run_live_sweep
+
+    return run_live_sweep(cap)
 
 
 def main() -> int:

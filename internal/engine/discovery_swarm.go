@@ -119,7 +119,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			if len(followSlice) > 0 {
 				subset = filterSlice(subset, followSlice)
 			}
-			found, execErr := f.runPartitionSearch(run, d, round, claimed, subset, snapHash, req)
+			found, execErr := f.runPartitionSearch(ctx, run, d, round, claimed, subset, snapHash, req)
 			actual := item.EstimatedCost
 			guard.Commit(item.EstimatedCost, actual)
 			claimed.Findings = patternsToMaps(found)
@@ -192,15 +192,11 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 					"reason": "promising lead needs a narrower slice", "from": lead.Slice, "to": narrowed, "mechanism": lead.Mechanism,
 				})
 				followSlice = narrowed
-			} else if region, store := lead.Slice["region"], lead.Slice["store"]; region != nil && store == nil {
-				if storeID := responsibleStore(rawDiscovery, asString(region)); storeID != "" {
-					next := copyMap(lead.Slice)
-					next["store"] = storeID
-					followUps = append(followUps, map[string]any{
-						"reason": "regional anomaly requires the responsible store", "from": lead.Slice, "to": next,
-					})
-					followSlice = next
-				}
+			} else if next := narrowBySliceKeys(lead, rawDiscovery, d.PatternVocab.SliceKeys); len(next) > len(lead.Slice) {
+				followUps = append(followUps, map[string]any{
+					"reason": "promising lead needs a narrower pack slice", "from": lead.Slice, "to": next, "mechanism": lead.Mechanism,
+				})
+				followSlice = next
 			}
 		}
 
@@ -211,6 +207,9 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		}
 
 		confirmed := f.confirmSwarmPatterns(d, run, snapHash, merged, rawHoldout, snap)
+		if len(confirmed) == 0 && len(run.ConfirmedPatterns) > 0 {
+			confirmed = run.ConfirmedPatterns
+		}
 		run.ConfirmedPatterns = confirmed
 		run.Patterns = confirmed
 		run.HypothesisCount, _ = f.Store.CountTriedHypotheses(run.DomainID, run.ID)
@@ -220,7 +219,8 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		}
 		run.NoPattern = len(confirmed) == 0
 
-		if round > 1 && len(followUps) == 0 && !criticWoke && (len(confirmed) > 0 || stall >= policy.CriticStallRounds) {
+		criticPending := criticEnabled(policy) && stall < policy.CriticStallRounds && round < maxRounds
+		if round > 1 && len(followUps) == 0 && !criticWoke && !criticPending && (len(confirmed) > 0 || stall >= policy.CriticStallRounds) {
 			stopReason = "converged"
 			roundRec.StopReason = stopReason
 			_ = f.Store.PutRound(roundRec)
@@ -263,19 +263,16 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	return run, nil
 }
 
-func (f *Factory) runPartitionSearch(run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) ([]detectedPattern, error) {
-	script := "findings = []\n"
-	pre := PreflightStarlark(script, records)
-	if !pre.OK {
-		return nil, fmt.Errorf("preflight: %s", pre.Error)
+func (f *Factory) runPartitionSearch(ctx context.Context, run model.InvestigationRun, d model.Domain, round int, part model.InvestigationPartition, records []map[string]any, snapHash string, req InvestigationRequest) ([]detectedPattern, error) {
+	if cases, err := f.ListDiscoveryCases(run.DomainID); err == nil && len(cases) > 0 && len(req.Records) == 0 {
+		records = casesToDiscoveryRecords(cases)
+		records = filterPartitionRecords(records, part)
 	}
-	found := detectRecords(records, d.PatternVocab)
-	if len(found) == 0 {
-		found = detectGeneric(records, req)
+	plan, found, err := f.RunDiscoverySpecialist(ctx, d, req, records, part.PartitionKey)
+	if err != nil {
+		return nil, err
 	}
-	if round == 1 {
-		found = coarsenRegional(found, records)
-	}
+	_ = plan
 	sort.Slice(found, func(i, j int) bool {
 		if found[i].Effect == found[j].Effect {
 			return found[i].Mechanism < found[j].Mechanism
@@ -298,11 +295,10 @@ func (f *Factory) runPartitionSearch(run model.InvestigationRun, d model.Domain,
 		_, _ = f.PostInvestigationFinding(model.InvestigationFinding{
 			InvestigationID: run.ID, DomainID: run.DomainID, Round: round, AuthorID: part.PartitionKey, AuthorRole: "specialist",
 			Kind: model.FindingKindFinding, Hypothesis: statement, Slice: hit.Slice, Mechanism: hit.Mechanism,
-			Statistics: map[string]any{"p_value": hit.PValue, "effect_size": hit.Effect, "support": hit.Support},
+			Statistics: map[string]any{"p_value": hit.PValue, "effect_size": hit.Effect, "support": hit.Support, "query_kind": hit.QueryKind, "query": hit.Query},
 			Confidence: 1 - hit.PValue, ExecutionStatus: model.ExecutionOK, Body: statement,
 		}, false)
 	}
-	_ = d
 	return found, nil
 }
 
@@ -321,9 +317,37 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 	adjusted := learning.AdjustPValues(raws, f.discoveryPolicy(d).Correction)
 	alpha := f.discoveryPolicy(d).Alpha
 	var confirmed []map[string]any
-	holdoutFound := detectRecords(holdout, d.PatternVocab)
+	holdoutCache := map[string][]detectedPattern{}
 	for i, cand := range candidates {
-		holdOK := holdoutSupportsFound(cand, holdout, holdoutFound)
+		keys := append([]string{}, cand.SliceKeys...)
+		if len(keys) == 0 {
+			keys = append(keys, d.PatternVocab.SliceKeys...)
+		}
+		if len(keys) == 0 {
+			for key := range cand.Slice {
+				keys = append(keys, key)
+			}
+		}
+		plan := DiscoveryQueryPlan{Kind: first(cand.QueryKind, "starlark"), Starlark: cand.Query, SQL: cand.Query, Measure: cand.Measure, SliceKeys: keys, Mechanism: cand.Mechanism}
+		if cand.QueryKind == "sql" {
+			plan.Starlark = ""
+		} else {
+			plan.SQL = ""
+			if plan.Starlark == "" {
+				plan.Starlark = packDiscoveryStarlark()
+			}
+		}
+		cacheKey := plan.Kind + "|" + first(plan.Starlark, plan.SQL) + "|" + fmt.Sprint(plan.SliceKeys) + "|" + plan.Measure
+		holdFound, cached := holdoutCache[cacheKey]
+		if !cached {
+			var holdErr error
+			holdFound, holdErr = f.executeDiscoveryPlan(context.Background(), plan, d, InvestigationRequest{Measures: []string{cand.Measure}, GroupBy: keys, PartitionBy: keys}, holdout)
+			if holdErr != nil {
+				holdFound = nil
+			}
+			holdoutCache[cacheKey] = holdFound
+		}
+		holdOK := holdoutSupportsQuery(cand, holdFound, holdout)
 		holdSupport := 0
 		for _, rec := range holdout {
 			match := true
@@ -377,7 +401,7 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 		}
 		if verdict == "confirmed" {
 			subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab})
+			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: first(cand.Query, packDiscoveryStarlark()), QueryKind: first(cand.QueryKind, "starlark"), Measure: cand.Measure})
 			gate, gateErr := f.RunReplicationGate(run.DomainID, "pattern", subject, 1, true)
 			item["replication"] = gate
 			if gateErr != nil || !gate.Passed {
@@ -574,100 +598,47 @@ func detectGeneric(records []map[string]any, req InvestigationRequest) []detecte
 	return out
 }
 
-func coarsenRegional(found []detectedPattern, records []map[string]any) []detectedPattern {
-	if len(found) == 0 {
-		return found
+func narrowBySliceKeys(hit detectedPattern, records []map[string]any, keys []string) map[string]any {
+	next := copyMap(hit.Slice)
+	if len(keys) == 0 {
+		keys = inferCategoricalKeys(records)
 	}
-	// Round 1 reports a coarser regional lead when store-level structure exists.
-	hasRegion := false
-	for _, rec := range records {
-		if asString(rec["region"]) != "" && asString(rec["store"]) != "" {
-			hasRegion = true
-			break
-		}
-	}
-	if !hasRegion {
-		return found
-	}
-	var out []detectedPattern
-	for _, hit := range found {
-		if store := asString(hit.Slice["store"]); store != "" {
-			region := regionForStore(records, store)
-			if region != "" {
-				coarse := copyMap(hit.Slice)
-				delete(coarse, "store")
-				coarse["region"] = region
-				hit.Slice = coarse
-			}
-		}
-		out = append(out, hit)
-	}
-	return out
-}
-
-func regionForStore(records []map[string]any, store string) string {
-	for _, rec := range records {
-		if asString(rec["store"]) == store {
-			return asString(rec["region"])
-		}
-	}
-	return ""
-}
-
-func responsibleStore(records []map[string]any, region string) string {
-	counts := map[string]int{}
-	for _, rec := range records {
-		if asString(rec["region"]) != region {
+	for _, key := range keys {
+		if asString(next[key]) != "" {
 			continue
 		}
-		if asFloatVal(rec["late"]) == 1 || asFloatVal(rec["delay_days"]) >= 8 || asString(rec["late"]) == "true" {
-			counts[asString(rec["store"])]++
-		}
-	}
-	best, n := "", 0
-	for store, c := range counts {
-		if c > n || (c == n && store < best) {
-			best, n = store, c
-		}
-	}
-	return best
-}
-
-func narrowSlice(hit detectedPattern, records []map[string]any) map[string]any {
-	next := copyMap(hit.Slice)
-	if asString(next["sku"]) != "" {
-		return next
-	}
-	skus := map[string]int{}
-	for _, rec := range records {
-		match := true
-		for k, v := range hit.Slice {
-			if asString(rec[k]) != "" && asString(rec[k]) != asString(v) {
-				match = false
-				break
+		counts := map[string]int{}
+		for _, rec := range records {
+			if !sliceMatches(hit.Slice, rec) {
+				continue
+			}
+			if v := asString(rec[key]); v != "" {
+				counts[v]++
 			}
 		}
-		if match && asString(rec["sku"]) != "" {
-			skus[asString(rec["sku"])]++
+		best, n := "", 0
+		for value, c := range counts {
+			if c > n || (c == n && value < best) {
+				best, n = value, c
+			}
 		}
-	}
-	best, n := "", 0
-	for sku, c := range skus {
-		if c > n {
-			best, n = sku, c
+		if best != "" {
+			next[key] = best
+			return next
 		}
-	}
-	if best != "" {
-		next["sku"] = best
 	}
 	return next
 }
 
+func narrowSlice(hit detectedPattern, records []map[string]any) map[string]any {
+	return narrowBySliceKeys(hit, records, nil)
+}
+
 func mergePatterns(found []detectedPattern, all []map[string]any) []detectedPattern {
-	cross := detectRecords(all, model.PatternVocab{})
+	_ = all
 	seen := map[string]bool{}
 	var out []detectedPattern
-	for _, hit := range append(found, cross...) {
+	for _, hit := range found {
 		key := hit.Mechanism + fmt.Sprint(canonicalSlice(hit.Slice))
 		if seen[key] {
 			continue
@@ -690,9 +661,8 @@ func bestEffect(found []detectedPattern) float64 {
 
 func holdoutBestEffect(found []detectedPattern, holdout []map[string]any) float64 {
 	best := 0.0
-	holdoutFound := detectRecords(holdout, model.PatternVocab{})
 	for _, hit := range found {
-		if holdoutSupportsFound(hit, holdout, holdoutFound) && abs(hit.Effect) > best {
+		if holdoutEffectAgrees(hit, holdout) && abs(hit.Effect) > best {
 			best = abs(hit.Effect)
 		}
 	}

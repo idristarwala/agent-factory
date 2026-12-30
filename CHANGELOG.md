@@ -31,6 +31,11 @@
 
 - Migrated stateful SQLite and PostgreSQL tables to composite `(tenant_id, ...)` primary keys with `tenant_id NOT NULL DEFAULT ''`. Schema v23 rewrites unique indexes to lead with `tenant_id`, stops `\x1f` scoped-id prefixing, and tenant-isolates LISTEN/NOTIFY, retention, sessions, and idempotency lookup. Two tenants can reuse the same domain IDs, actor IDs, and stream names. See #544.
 
+### Discovery
+
+- Specialist discovery agents prompt a provider, emit bounded Starlark or read-only SQL from pack `pattern_vocab.slice_keys`, preflight and execute under CodeMode/SQL caps, register hypotheses, and re-run the same query on holdout partitions with Welch or Fisher tests. Discovery scans the full partition up to 20,000 rows under a 20,000,000-step analytics cap so later tables are not dropped. See #542.
+- Raised the Prove It FDR minimum to 60 null trials. Forecast baselines invoke `prophet`, `lightgbm`, and `statsmodels` when those libraries are installed, and keep honest stand-in names otherwise. Live OpenRouter scorecard generation requires `PHASE13_SPEND_CAP_USD` and stays separate from offline fixtures.
+
 ### Benchmarks
 
 - Published the v1.4.0 12-domain real-world benchmark scorecard: 4271/4690 = 91.07% on single-turn phases and 65/70 = 92.86% on τ-bench Retail, on the trimmed 7-cell matrix, with the methodology, infrastructure reruns, spend, and the v1.3.0 comparison. See [benchmarks/V1.4.0_SCORECARD.md](benchmarks/V1.4.0_SCORECARD.md).

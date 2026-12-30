@@ -88,6 +88,10 @@ type replicationEvidence struct {
 	Mechanism string
 	Holdout   []map[string]any
 	Vocab     model.PatternVocab
+	SliceKeys []string
+	Query     string
+	QueryKind string
+	Measure   string
 }
 
 const (

@@ -15,6 +15,7 @@ const (
 	DefaultAnalyticsMaxRows  = 20000
 	HardMaxRows              = 100000
 	HardMaxSteps             = 5000000
+	HardAnalyticsMaxSteps    = 20000000
 )
 
 type statsModuleValue struct {

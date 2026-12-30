@@ -184,6 +184,26 @@ class LiveGuardTests(unittest.TestCase):
                 os.environ["CI"] = old
             os.environ.pop("PHASE13_SPEND_CAP_USD", None)
 
+    def test_live_refuses_without_api_key(self) -> None:
+        from proveit.live import refuse_live
+
+        old_ci = os.environ.pop("CI", None)
+        old_gha = os.environ.pop("GITHUB_ACTIONS", None)
+        old_key = os.environ.pop("OPENAI_COMPATIBLE_API_KEY", None)
+        old_or = os.environ.pop("OPENROUTER_API_KEY", None)
+        try:
+            with self.assertRaises(SystemExit):
+                refuse_live(1.0, "google/gemini-3.8-flash")
+        finally:
+            if old_ci is not None:
+                os.environ["CI"] = old_ci
+            if old_gha is not None:
+                os.environ["GITHUB_ACTIONS"] = old_gha
+            if old_key is not None:
+                os.environ["OPENAI_COMPATIBLE_API_KEY"] = old_key
+            if old_or is not None:
+                os.environ["OPENROUTER_API_KEY"] = old_or
+
 
 if __name__ == "__main__":
     unittest.main()

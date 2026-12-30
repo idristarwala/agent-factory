@@ -722,5 +722,5 @@ def default_manifest(version: str, commit: str, recorded: dict[str, Any]) -> dic
         "spend_cap_usd": recorded.get("spend_cap_usd"),
         "dependency_versions": recorded.get("dependency_versions") or {},
         "thresholds": recorded.get("thresholds")
-        or {"fdr_max": 0.05, "min_null_trials": 8, "min_planted_recall": 0.5},
+        or {"fdr_max": 0.05, "min_null_trials": 60, "min_planted_recall": 0.5},
     }
