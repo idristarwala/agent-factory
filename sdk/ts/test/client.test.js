@@ -50,6 +50,12 @@ test("typed client reads public contracts", async () => {
     const body = await client.streamTurn("case-1", "hi", (chunk) => chunks.push(chunk));
     assert.match(body, /Hi/);
     assert.ok(chunks.length > 0);
+    const events = [];
+    for await (const event of client.iterateStreamTurn("case-1", "hi")) {
+      events.push(event);
+    }
+    assert.ok(events.length > 0);
+    assert.match(events[0].data, /Hi/);
   } finally {
     server.close();
   }

@@ -98,8 +98,23 @@ export function CheckDraftsPanel() {
       )}
       {backtest && (
         <article className="card" aria-label="Check draft backtest">
-          <h3>Backtest result</h3>
-          <pre className="draft-check">{JSON.stringify(backtest, null, 2)}</pre>
+          <h3>Backtest scorecard</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Metric</th>
+                <th>Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {["precision", "recall", "false_positive_rate", "false_negative_rate", "flips", "historical_cutoff_enforced"].map((key) => (
+                <tr key={key}>
+                  <td>{key}</td>
+                  <td>{String(backtest[key] ?? "n/a")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </article>
       )}
     </section>

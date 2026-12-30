@@ -210,7 +210,8 @@ describe("enterprise admin UI", () => {
       return jsonResponse([]);
     });
     render(<App />);
-    expect(await screen.findByRole("button", { name: "Identity" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Admin & Security" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Admin & Security" }));
     await user.click(screen.getByRole("button", { name: "Identity" }));
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Identity, tokens, and sessions" })).toBeTruthy();

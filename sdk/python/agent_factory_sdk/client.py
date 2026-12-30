@@ -6,7 +6,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any
+from typing import Any, Iterator
 
 
 class AgentFactoryClient:
@@ -95,6 +95,42 @@ class AgentFactoryClient:
                     if on_chunk is not None:
                         on_chunk(text)
                 return "".join(parts)
+        except urllib.error.HTTPError as err:
+            detail = err.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"agent-factory POST {path}: HTTP {err.code}: {detail}") from err
+
+    def iter_stream_turn(self, case_id: str, message: str) -> Iterator[dict[str, str]]:
+        data = json.dumps({"message": message}).encode("utf-8")
+        path = "/api/v1/cases/" + urllib.parse.quote(case_id, safe="") + "/turns?stream=1"
+        req = urllib.request.Request(self.base_url + path, data=data, method="POST")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("Accept", "text/event-stream")
+        if self.token:
+            req.add_header("Authorization", "Bearer " + self.token)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                event = "message"
+                payload = ""
+                buf = ""
+                while True:
+                    chunk = resp.read(1024)
+                    if not chunk:
+                        break
+                    buf += chunk.decode("utf-8")
+                    while "\n" in buf:
+                        line, buf = buf.split("\n", 1)
+                        line = line.rstrip("\r")
+                        if line.startswith("event:"):
+                            event = line[6:].strip()
+                        elif line.startswith("data:"):
+                            payload += ("\n" if payload else "") + line[5:].strip()
+                        elif line == "":
+                            if payload or event != "message":
+                                yield {"event": event, "data": payload}
+                            event = "message"
+                            payload = ""
+                if payload:
+                    yield {"event": event, "data": payload}
         except urllib.error.HTTPError as err:
             detail = err.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"agent-factory POST {path}: HTTP {err.code}: {detail}") from err

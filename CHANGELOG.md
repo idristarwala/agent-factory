@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### UI
+
+- Grouped the operator workbench into four role-gated workspaces and added investigation, forecasting, point-in-time backtest, and check-draft scorecard views. See #546.
+
+### API
+
+- Generated typed OpenAPI 3.1 request and response schemas from Go structs, and added incremental SSE iterators to the Go, TypeScript, and Python SDKs. See #547.
+
 ### Benchmarks
 
 - Published the v1.4.0 12-domain real-world benchmark scorecard: 4271/4690 = 91.07% on single-turn phases and 65/70 = 92.86% on τ-bench Retail, on the trimmed 7-cell matrix, with the methodology, infrastructure reruns, spend, and the v1.3.0 comparison. See [benchmarks/V1.4.0_SCORECARD.md](benchmarks/V1.4.0_SCORECARD.md).

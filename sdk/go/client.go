@@ -2,7 +2,9 @@
 package agentfactory
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -259,6 +261,82 @@ func (c *Client) StreamTurnFunc(caseID, message string, onChunk func(string)) (s
 		}
 	}
 	return body.String(), nil
+}
+
+// StreamEvent is one SSE frame from a streamed turn.
+type StreamEvent struct {
+	Event string
+	Data  string
+}
+
+// StreamTurnEvents yields SSE events as chunks arrive. Cancel ctx to stop reading.
+func (c *Client) StreamTurnEvents(ctx context.Context, caseID, message string) (<-chan StreamEvent, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	payload, err := json.Marshal(map[string]any{"message": message})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/api/v1/cases/"+url.PathEscape(caseID)+"/turns?stream=1", bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("agent-factory POST stream turn: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	out := make(chan StreamEvent)
+	go func() {
+		defer close(out)
+		defer resp.Body.Close()
+		reader := bufio.NewReader(resp.Body)
+		event := StreamEvent{Event: "message"}
+		for {
+			line, readErr := reader.ReadString('\n')
+			if len(line) > 0 {
+				trim := strings.TrimRight(line, "\r\n")
+				switch {
+				case strings.HasPrefix(trim, "event:"):
+					event.Event = strings.TrimSpace(strings.TrimPrefix(trim, "event:"))
+				case strings.HasPrefix(trim, "data:"):
+					if event.Data != "" {
+						event.Data += "\n"
+					}
+					event.Data += strings.TrimSpace(strings.TrimPrefix(trim, "data:"))
+				case trim == "":
+					if event.Data != "" || event.Event != "message" {
+						select {
+						case <-ctx.Done():
+							return
+						case out <- event:
+						}
+					}
+					event = StreamEvent{Event: "message"}
+				}
+			}
+			if readErr != nil {
+				if event.Data != "" {
+					select {
+					case <-ctx.Done():
+					case out <- event:
+					}
+				}
+				return
+			}
+		}
+	}()
+	return out, nil
 }
 
 // ReadStream is GET /api/v1/streams/cases/{id}.

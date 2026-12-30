@@ -54,7 +54,7 @@ Load a domain and open the UI:
 ./agent-factory serve --addr 127.0.0.1:8765
 ```
 
-Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. The operator workbench is URL-routed (`/domains/:id/proposals/:propId`, `/cases/:caseId`, `/lessons/:lessonId`, `/patterns`, `/patterns/:id`), tails Durable Streams with persisted offsets, and supports keyboard triage. The review screen shows proposed answers, evidence, checks, and lesson impact in plain language. `GET /healthz` returns `{"ok":true}`. `GET /readyz` checks database connectivity, schema version 22, and MCP health. `GET /metrics` is the Prometheus scrape and requires operator auth once credentials exist. Data routes require that credential.
+Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. The operator workbench is URL-routed (`/domains/:id/proposals/:propId`, `/cases/:caseId`, `/lessons/:lessonId`, `/patterns`, `/patterns/:id`), tails Durable Streams with persisted offsets, and supports keyboard triage. Top-level navigation groups views into Review & Triage, Learning & Patterns, Discovery & Forecasting, and Admin & Security, and hides workspaces the signed-in role cannot use. The review screen shows proposed answers, evidence, checks, and lesson impact in plain language. `GET /healthz` returns `{"ok":true}`. `GET /readyz` checks database connectivity, schema version 22, and MCP health. `GET /metrics` is the Prometheus scrape and requires operator auth once credentials exist. Data routes require that credential.
 
 Connect an approved-change target before Execute:
 

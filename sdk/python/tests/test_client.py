@@ -71,6 +71,9 @@ class ClientTest(unittest.TestCase):
         body = self.client.stream_turn("case-1", "hi", chunks.append)
         self.assertIn("Hi", body)
         self.assertTrue(chunks)
+        events = list(self.client.iter_stream_turn("case-1", "hi"))
+        self.assertTrue(events)
+        self.assertIn("Hi", events[0]["data"])
 
 
 @unittest.skipUnless(os.environ.get("AGENT_FACTORY_LIVE_URL") and os.environ.get("AGENT_FACTORY_LIVE_TOKEN"), "live server env is unset")

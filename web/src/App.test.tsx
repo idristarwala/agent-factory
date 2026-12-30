@@ -127,6 +127,7 @@ describe("business review UI", () => {
     expect(screen.getByRole("button", { name: "Submit corrected answer" })).toBeTruthy();
     expect(screen.getByLabelText("Stakeholder feedback")).toBeTruthy();
 
+    await user.click(screen.getByRole("button", { name: "Learning & Patterns" }));
     await user.click(screen.getByRole("button", { name: "Lessons" }));
     expect(await screen.findByRole("heading", { name: "Split listings when widths differ" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Inspect lesson" }));
@@ -281,6 +282,7 @@ describe("business review UI", () => {
     expect(screen.getByText("Execution mode: practice")).toBeTruthy();
     expect(screen.getByText("Shadow delivery")).toBeTruthy();
     expect(screen.getByText("Agreement rate: 1")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Discovery & Forecasting" }));
     await user.click(screen.getByRole("button", { name: "Specialists" }));
     expect(await screen.findByRole("heading", { name: "Specialist teams" })).toBeTruthy();
     expect(screen.getByText("Spawned: 2")).toBeTruthy();
@@ -409,7 +411,8 @@ describe("business review UI", () => {
     });
 
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Evaluate" }));
+    await user.click(await screen.findByRole("button", { name: "Discovery & Forecasting" }));
+    await user.click(screen.getByRole("button", { name: "Evaluate" }));
     expect(await screen.findByText("Pre-launch evaluation")).toBeTruthy();
     expect(screen.getByText("Exact-match rate: 1")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open Prove It HTML scorecard" })).toHaveAttribute("href", "/api/proveit/scorecard/report");
@@ -420,6 +423,7 @@ describe("business review UI", () => {
     expect(screen.getByText("Decision memory for product-grouping")).toBeTruthy();
     expect(screen.getByText("webhook hook-1")).toBeTruthy();
 
+    await user.click(screen.getByRole("button", { name: "Review & Triage" }));
     await user.click(screen.getByRole("button", { name: "Actions" }));
     expect(await screen.findByText("Readback: matched")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Verify delivery" })).toBeTruthy();
@@ -463,7 +467,8 @@ describe("business review UI", () => {
     });
 
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Domains" }));
+    await user.click(await screen.findByRole("button", { name: "Admin & Security" }));
+    await user.click(screen.getByRole("button", { name: "Domains" }));
     expect(await screen.findByRole("heading", { name: "Domains" })).toBeTruthy();
     expect(screen.getByText("Extends: ../catalog-base")).toBeTruthy();
     expect(screen.getByText("Inheritance lineage")).toBeTruthy();

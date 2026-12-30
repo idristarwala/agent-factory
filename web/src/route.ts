@@ -24,7 +24,7 @@ export function parseRoute(pathname: string): RouteMatch {
   if (pattern) {
     return { kind: "pattern", patternId: decodeURIComponent(pattern[1]) };
   }
-  const tab = path.match(/^\/([a-z-]+)$/);
+  const tab = path.match(/^\/([a-z0-9-]+)$/);
   if (tab && tab[1] !== "cases" && tab[1] !== "lessons") {
     return { kind: "tab", tab: tab[1] };
   }
