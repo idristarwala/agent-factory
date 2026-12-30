@@ -1,5 +1,10 @@
 export type Json = Record<string, unknown>;
 
+export type StreamEvent = {
+  event: string;
+  data: string;
+};
+
 export class AgentFactoryClient {
   constructor(
     public readonly baseUrl: string,
@@ -109,6 +114,52 @@ export class AgentFactoryClient {
       onChunk?.(text);
     }
     return body;
+  }
+
+  async *iterateStreamTurn(caseId: string, message: string): AsyncIterable<StreamEvent> {
+    const headers: Record<string, string> = { Accept: "text/event-stream", "Content-Type": "application/json" };
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const resp = await this.fetchImpl(this.url(`/api/v1/cases/${encodeURIComponent(caseId)}/turns?stream=1`), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ message }),
+    });
+    if (!resp.ok) {
+      throw new Error(`agent-factory POST stream turn: HTTP ${resp.status}: ${await resp.text()}`);
+    }
+    if (!resp.body) {
+      return;
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let event = "message";
+    let data = "";
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) {
+        break;
+      }
+      buffer += decoder.decode(chunk.value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (line.startsWith("event:")) {
+          event = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          data += (data ? "\n" : "") + line.slice(5).trim();
+        } else if (line === "") {
+          if (data || event !== "message") {
+            yield { event, data };
+          }
+          event = "message";
+          data = "";
+        }
+      }
+    }
+    if (data) {
+      yield { event, data };
+    }
   }
 
   readStream(caseId: string, offset = "-1"): Promise<string> {

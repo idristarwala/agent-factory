@@ -143,11 +143,15 @@ jobs:
       - run: python3 scripts/check_release_workflow.py
       - run: python3 scripts/generate_routedef.py && git diff --exit-code internal/api/routedef_table.go
       - run: python3 scripts/check_store_all.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
       - name: OpenAPI document matches generator
         run: |
-          python3 scripts/generate_openapi.py
+          go run ./cmd/openapi-gen
           git diff --exit-code internal/openapi/openapi.json
           python3 -c 'import json,sys; v=json.load(open("internal/openapi/openapi.json"))["info"]["version"]; sys.exit(0 if v=="1.3.3" else "OpenAPI info.version %s != 1.3.3" % v)'
+          python3 scripts/check_openapi_typed.py
 
   sdks:
     name: sdks

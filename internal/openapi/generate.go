@@ -1,0 +1,341 @@
+package openapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"regexp"
+	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/model"
+)
+
+var pathParamRE = regexp.MustCompile(`\{([^}]+)\}`)
+
+// Route is one catalogued HTTP operation.
+type Route struct {
+	Method string
+	Path   string
+}
+
+type schemaDoc map[string]any
+
+// Generate builds a typed OpenAPI 3.1 document from routes and Go structs.
+func Generate(routes []Route) ([]byte, error) {
+	components := schemaDoc{}
+	addStruct(components, "Error", reflect.TypeOf(struct {
+		Error string `json:"error"`
+	}{}))
+	addStruct(components, "Case", reflect.TypeOf(model.Case{}))
+	addStruct(components, "Proposal", reflect.TypeOf(model.Proposal{}))
+	addStruct(components, "Lesson", reflect.TypeOf(model.Lesson{}))
+	addStruct(components, "Person", reflect.TypeOf(model.Person{}))
+	addStruct(components, "Domain", reflect.TypeOf(model.Domain{}))
+	addStruct(components, "Action", reflect.TypeOf(model.Action{}))
+	addStruct(components, "Decision", reflect.TypeOf(model.Decision{}))
+	addStruct(components, "APIToken", reflect.TypeOf(model.APIToken{}))
+	components["LoginRequest"] = objectSchema([]string{"token"}, schemaDoc{"token": schemaDoc{"type": "string"}})
+	components["LoadDomainRequest"] = objectSchema(nil, schemaDoc{
+		"path": schemaDoc{"type": "string"}, "domain": ref("Domain"), "people": schemaDoc{"type": "array", "items": ref("Person")},
+	})
+	components["AdmitRequest"] = objectSchema([]string{"domain_id", "item_id"}, schemaDoc{
+		"domain_id": schemaDoc{"type": "string"}, "item_id": schemaDoc{"type": "string"},
+		"auto_advance": schemaDoc{"type": "boolean"}, "intake": schemaDoc{"type": "boolean"},
+		"input":    schemaDoc{"type": "object", "additionalProperties": true},
+		"metadata": schemaDoc{"type": "object", "additionalProperties": true},
+		"evidence": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true, "properties": schemaDoc{
+			"name": schemaDoc{"type": "string"}, "status": schemaDoc{"type": "string"}, "value": schemaDoc{},
+		}}},
+	})
+	components["DecideRequest"] = objectSchema([]string{"proposal_id", "verdict"}, schemaDoc{
+		"proposal_id": schemaDoc{"type": "string"}, "verdict": schemaDoc{"type": "string", "enum": []any{"accept", "reject"}},
+		"pin": schemaDoc{"type": "boolean"}, "comment": schemaDoc{"type": "string"},
+	})
+	components["TurnRequest"] = objectSchema(nil, schemaDoc{"message": schemaDoc{"type": "string"}, "content": schemaDoc{"type": "string"}})
+	components["IssueTokenRequest"] = objectSchema(nil, schemaDoc{
+		"actor_id": schemaDoc{"type": "string"}, "name": schemaDoc{"type": "string"},
+		"scopes": schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}}, "expires_at": schemaDoc{"type": "string"},
+	})
+	components["Health"] = objectSchema([]string{"ok"}, schemaDoc{"ok": schemaDoc{"type": "boolean"}})
+	components["Ready"] = objectSchema([]string{"ok"}, schemaDoc{
+		"ok": schemaDoc{"type": "boolean"}, "schema_version": schemaDoc{"type": "string"}, "database": schemaDoc{"type": "string"},
+	})
+	components["Status"] = objectSchema(nil, schemaDoc{
+		"counts":   schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "integer"}},
+		"provider": schemaDoc{"type": "string"}, "token_usage": schemaDoc{"type": "object", "additionalProperties": true},
+	})
+	components["Investigation"] = objectSchema([]string{"id"}, schemaDoc{
+		"id": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"}, "question": schemaDoc{"type": "string"},
+		"status": schemaDoc{"type": "string"}, "created_at": schemaDoc{"type": "string"},
+	})
+	components["Backtest"] = objectSchema([]string{"id"}, schemaDoc{
+		"id": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"}, "as_of": schemaDoc{"type": "string"},
+		"score": schemaDoc{"type": "number"},
+	})
+	components["CheckBacktest"] = objectSchema(nil, schemaDoc{
+		"precision": schemaDoc{"type": "number"}, "recall": schemaDoc{"type": "number"},
+		"false_positive_rate": schemaDoc{"type": "number"}, "false_negative_rate": schemaDoc{"type": "number"},
+		"flips": schemaDoc{"type": "integer"},
+	})
+	components["Ack"] = objectSchema([]string{"ok"}, schemaDoc{"ok": schemaDoc{"type": "boolean"}, "id": schemaDoc{"type": "string"}})
+	components["JSONPayload"] = objectSchema(nil, schemaDoc{
+		"id": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"}, "status": schemaDoc{"type": "string"},
+	})
+
+	paths := schemaDoc{}
+	for _, route := range routes {
+		pathItem, _ := paths[route.Path].(schemaDoc)
+		if pathItem == nil {
+			pathItem = schemaDoc{}
+		}
+		pathItem[strings.ToLower(route.Method)] = operation(route)
+		paths[route.Path] = pathItem
+	}
+
+	doc := schemaDoc{
+		"openapi": "3.1.0",
+		"info": schemaDoc{
+			"title":       "Agent Factory API",
+			"version":     "1.3.3",
+			"description": "HTTP API for Agent Factory. Every /api route is also available under /api/v1. Authenticate with a bearer token or session cookie except for the public health, OpenAPI, login, OIDC, and webhook routes.",
+		},
+		"servers": []any{schemaDoc{"url": "/"}},
+		"paths":   paths,
+		"components": schemaDoc{
+			"schemas": components,
+			"securitySchemes": schemaDoc{
+				"bearerAuth": schemaDoc{"type": "http", "scheme": "bearer"},
+				"cookieAuth": schemaDoc{"type": "apiKey", "in": "cookie", "name": "af_session"},
+			},
+		},
+		"security": []any{schemaDoc{"bearerAuth": []any{}}, schemaDoc{"cookieAuth": []any{}}},
+	}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(raw, '\n'), nil
+}
+
+func operation(route Route) schemaDoc {
+	op := schemaDoc{
+		"operationId": operationID(route.Method, route.Path),
+		"summary":     route.Method + " " + route.Path,
+		"responses": schemaDoc{
+			"200": schemaDoc{
+				"description": "Success",
+				"content": schemaDoc{
+					"application/json": schemaDoc{"schema": responseSchema(route)},
+				},
+			},
+			"401": schemaDoc{"description": "Unauthenticated", "content": schemaDoc{"application/json": schemaDoc{"schema": ref("Error")}}},
+			"403": schemaDoc{"description": "Forbidden", "content": schemaDoc{"application/json": schemaDoc{"schema": ref("Error")}}},
+		},
+	}
+	if params := pathParams(route.Path); len(params) > 0 {
+		op["parameters"] = params
+	}
+	if route.Method == "GET" || route.Method == "HEAD" {
+		op["parameters"] = appendParams(op["parameters"], queryParams())
+	}
+	if route.Method == "POST" || route.Method == "PUT" {
+		op["requestBody"] = schemaDoc{
+			"required": false,
+			"content":  schemaDoc{"application/json": schemaDoc{"schema": requestSchema(route)}},
+		}
+	}
+	if isPublic(route) {
+		op["security"] = []any{}
+	}
+	return op
+}
+
+func requestSchema(route Route) schemaDoc {
+	switch {
+	case route.Path == "/api/auth/login":
+		return ref("LoginRequest")
+	case route.Path == "/api/domains/load":
+		return ref("LoadDomainRequest")
+	case route.Path == "/api/cases" || route.Path == "/api/admit":
+		return ref("AdmitRequest")
+	case route.Path == "/api/decide":
+		return ref("DecideRequest")
+	case strings.HasSuffix(route.Path, "/turns"):
+		return ref("TurnRequest")
+	case route.Path == "/api/tokens":
+		return ref("IssueTokenRequest")
+	case route.Path == "/api/actors":
+		return ref("Person")
+	case route.Path == "/api/investigations":
+		return ref("Investigation")
+	case route.Path == "/api/backtests" || route.Path == "/api/backtests/rolling":
+		return ref("Backtest")
+	case strings.Contains(route.Path, "backtest"):
+		return ref("CheckBacktest")
+	default:
+		return ref("JSONPayload")
+	}
+}
+
+func responseSchema(route Route) schemaDoc {
+	switch {
+	case route.Path == "/healthz":
+		return ref("Health")
+	case route.Path == "/readyz":
+		return ref("Ready")
+	case route.Path == "/api/status" || route.Path == "/api/metrics":
+		return ref("Status")
+	case route.Path == "/api/cases" || strings.HasPrefix(route.Path, "/api/cases/"):
+		if route.Method == "GET" && route.Path == "/api/cases" {
+			return schemaDoc{"type": "array", "items": ref("Case")}
+		}
+		return ref("Case")
+	case route.Path == "/api/proposals" || strings.HasPrefix(route.Path, "/api/proposals"):
+		if route.Path == "/api/proposals" {
+			return schemaDoc{"type": "array", "items": ref("Proposal")}
+		}
+		return ref("Proposal")
+	case route.Path == "/api/lessons" || strings.HasPrefix(route.Path, "/api/lessons"):
+		if route.Path == "/api/lessons" {
+			return schemaDoc{"type": "array", "items": ref("Lesson")}
+		}
+		return ref("Lesson")
+	case route.Path == "/api/domains" || strings.HasPrefix(route.Path, "/api/domains"):
+		if route.Path == "/api/domains" && route.Method == "GET" {
+			return schemaDoc{"type": "array", "items": ref("Domain")}
+		}
+		return ref("Domain")
+	case route.Path == "/api/investigations" || strings.HasPrefix(route.Path, "/api/investigations"):
+		if route.Path == "/api/investigations" && route.Method == "GET" {
+			return schemaDoc{"type": "array", "items": ref("Investigation")}
+		}
+		return ref("Investigation")
+	case strings.HasPrefix(route.Path, "/api/backtests"):
+		return ref("Backtest")
+	case strings.Contains(route.Path, "backtest"):
+		return ref("CheckBacktest")
+	case route.Path == "/api/auth/me" || route.Path == "/api/auth/login":
+		return ref("Person")
+	default:
+		if route.Method == "GET" && !strings.Contains(route.Path, "{") {
+			return schemaDoc{"type": "array", "items": ref("JSONPayload")}
+		}
+		return ref("JSONPayload")
+	}
+}
+
+func addStruct(dst schemaDoc, name string, typ reflect.Type) {
+	dst[name] = schemaFromType(typ, map[reflect.Type]bool{})
+}
+
+func schemaFromType(typ reflect.Type, seen map[reflect.Type]bool) schemaDoc {
+	for typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	switch typ.Kind() {
+	case reflect.String:
+		return schemaDoc{"type": "string"}
+	case reflect.Bool:
+		return schemaDoc{"type": "boolean"}
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint64:
+		return schemaDoc{"type": "integer"}
+	case reflect.Float32, reflect.Float64:
+		return schemaDoc{"type": "number"}
+	case reflect.Slice, reflect.Array:
+		return schemaDoc{"type": "array", "items": schemaFromType(typ.Elem(), seen)}
+	case reflect.Map:
+		return schemaDoc{"type": "object", "additionalProperties": schemaFromType(typ.Elem(), seen)}
+	case reflect.Interface:
+		return schemaDoc{"description": "JSON value"}
+	case reflect.Struct:
+		if seen[typ] {
+			return schemaDoc{"type": "object", "additionalProperties": true}
+		}
+		seen[typ] = true
+		props := schemaDoc{}
+		var required []string
+		for i := 0; i < typ.NumField(); i++ {
+			field := typ.Field(i)
+			if field.PkgPath != "" {
+				continue
+			}
+			tag := field.Tag.Get("json")
+			if tag == "-" {
+				continue
+			}
+			name, opts, _ := strings.Cut(tag, ",")
+			if name == "" {
+				name = field.Name
+			}
+			props[name] = schemaFromType(field.Type, seen)
+			if !strings.Contains(opts, "omitempty") {
+				required = append(required, name)
+			}
+		}
+		out := schemaDoc{"type": "object", "additionalProperties": false, "properties": props}
+		if len(required) > 0 {
+			out["required"] = required
+		}
+		return out
+	default:
+		return schemaDoc{"description": fmt.Sprintf("%s value", typ.Kind())}
+	}
+}
+
+func objectSchema(required []string, props schemaDoc) schemaDoc {
+	out := schemaDoc{"type": "object", "additionalProperties": false, "properties": props}
+	if len(required) > 0 {
+		out["required"] = required
+	}
+	return out
+}
+
+func ref(name string) schemaDoc {
+	return schemaDoc{"$ref": "#/components/schemas/" + name}
+}
+
+func pathParams(path string) []any {
+	var out []any
+	for _, match := range pathParamRE.FindAllStringSubmatch(path, -1) {
+		out = append(out, schemaDoc{"name": match[1], "in": "path", "required": true, "schema": schemaDoc{"type": "string"}})
+	}
+	return out
+}
+
+func queryParams() []any {
+	return []any{
+		schemaDoc{"name": "limit", "in": "query", "schema": schemaDoc{"type": "integer"}},
+		schemaDoc{"name": "offset", "in": "query", "schema": schemaDoc{"type": "integer"}},
+		schemaDoc{"name": "cursor", "in": "query", "schema": schemaDoc{"type": "string"}},
+		schemaDoc{"name": "status", "in": "query", "schema": schemaDoc{"type": "string"}},
+		schemaDoc{"name": "domain_id", "in": "query", "schema": schemaDoc{"type": "string"}},
+	}
+}
+
+func appendParams(existing any, extra []any) []any {
+	var out []any
+	if items, ok := existing.([]any); ok {
+		out = append(out, items...)
+	}
+	return append(out, extra...)
+}
+
+func operationID(method, path string) string {
+	cleaned := strings.Trim(path, "/")
+	cleaned = strings.ReplaceAll(cleaned, "/", "_")
+	cleaned = strings.ReplaceAll(cleaned, "{", "")
+	cleaned = strings.ReplaceAll(cleaned, "}", "")
+	cleaned = strings.ReplaceAll(cleaned, "-", "_")
+	if cleaned == "" {
+		cleaned = "root"
+	}
+	return strings.ToLower(method) + "_" + cleaned
+}
+
+func isPublic(route Route) bool {
+	switch route.Path {
+	case "/healthz", "/readyz", "/api/openapi.json", "/api/v1/openapi.json", "/api/auth/login", "/api/auth/oidc", "/api/auth/oidc/login", "/api/auth/oidc/callback", "/api/mcp/oauth/callback":
+		return true
+	}
+	return strings.Contains(route.Path, "/triggers/webhook/")
+}

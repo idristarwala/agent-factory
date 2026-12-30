@@ -19,6 +19,14 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 **Why:** a new route must not ship fail-open.
 
+## Operator workspaces and typed OpenAPI
+
+**Chosen:** group operator views into four role-gated workspaces, generate OpenAPI 3.1 schemas from Go structs, and yield SSE events incrementally from each SDK.
+
+**Rejected:** a flat top bar of every operator view, or untyped `{"type":"object"}` OpenAPI stubs.
+
+**Why:** clerks should not see admin controls, and clients need typed contracts plus real streaming.
+
 ## Pattern-finding domains 13–15
 
 **Chosen:** reuse the Phase 13 planted-pattern harness, hash-lock the slice/mechanism grader, and score domains 13–15 in the standing suite. Restricted datasets download at run time and never enter git.
