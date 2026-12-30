@@ -225,3 +225,167 @@ This release ships v1.7.0 pattern-finding domains 13–15, v1.5.0 platform harde
 - Marked the published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards as superseded. Those artifacts did not execute Agent Factory; offline fixture results recorded a hardcoded Agent Factory MAE of 0.4. See #528.
 - Drove the Prove It offline scorecard through `agent-factory eval`, paired bootstrap CIs with N≥50, Clopper-Pearson FDR intervals over 60 null trials, honest `holt_linear` / `seasonal_naive_24` stand-ins, SHA-256 holdout commitments, and no `oracle_predictions` fallback in generality scoring. See #528.
 - Removed hardcoded Phase 13 detectors, oracle label reads, prompt-string metric rigging, and regime peeking from `internal/engine`. Discovery now uses pack-declared generic detectors and `discovery.Compare`. Empty holdouts and empty release-holdout maps fail closed. See #529.
+
+## Notes moved from the agent instruction files
+
+These notes used to sit in `AGENTS.md`, `CLAUDE.md`, and `GEMINI.md`. They are kept word for word, grouped by version, and may repeat entries above. Notes that name no version sit with the ones they followed.
+
+### Unreleased at the time of the move
+
+- Unreleased work keeps submitted case evidence across reopen and correction, leaves missing-evidence cases out of lesson tests, lists only answers that change with a lesson, and requires the owner to accept each shown before/after change.
+- Unreleased fixes also keep the bootstrap owner token bound to the same person across restarts and add provider settings for extra request headers, `max_completion_tokens`, and Gemini content roles.
+- Unreleased forecasting tools (`forecast_series` and related) are labeled `go-fallback` unless the optional Python sidecar runs a real backend.
+- It also adds domain-agnostic lesson conflicts, unordered-list scoring, per-field replay harm, field-aware lesson writing, and a planted-answer reviewer measurement.
+- Unreleased work also retries failed lesson-replay answers, charges replay by tokens used, estimates cost before a test, and checks consent before replication repeats.
+- Unreleased fixes also keep `AGENT_FACTORY_BOOTSTRAP_TOKEN` bound to the same owner across restarts when two owners exist, and add provider settings for extra request headers, `max_completion_tokens`, and Gemini content roles.
+
+### v1.7.2
+
+- v1.7.2 recovers Propose when a reasoning model exhausts the completion budget: after one doubled-token retry, Propose makes one compact recovery call and never accepts a truncated answer as a complete proposal.
+
+### v1.7.1
+
+- v1.7.1 verifies Prove It scorecards after squash merges by matching an inputs digest when the recorded commit was rewritten.
+- After a version is tagged, ordinary evaluation checks published scorecard integrity without requiring later commits to match that release digest.
+- Live discovery recovers from invalid Starlark or SQL plans by retrying once and falling back to the pack detector, and swarm investigations distinguish execution failure from `no_pattern`.
+- MCP circuit breakers ignore unimplemented optional methods such as `resources/list`.
+
+### v1.7.0
+
+- v1.7.0 adds standing pattern-finding domains 13–15, a hash-locked slice/mechanism grader, and a dataset catalog that never commits restricted data.
+
+### v1.6.0
+
+- v1.6.0 adds streaming secret redaction, tool-result injection guardrails, TokenBroker leases, circuit breakers, AST command policy, pre-install secret scanning, model-capability self-learning, observation recall, tool-output pruning, sticky prompt cache keys, edge compression, Failure Dossier escalation, a hermetic execution-tree harness, CI coverage and dependency gates, and SIFT evolutionary optimization.
+
+### v1.5.0
+
+- v1.5.0 registers every HTTP route in a declarative security table, confines declared filesystem fields in middleware, enforces compiled proposal JSON Schema after tool loops, pushdowns engine list queries, bounds OTLP export, and adds `agent-factory worker` plus `agent-factory queue list|retry|dlq`.
+- v1.5.0 groups the operator UI into four role-gated workspaces, generates typed OpenAPI 3.1 schemas from Go structs, and exposes incremental SSE iterators in the Go, TypeScript, and Python SDKs.
+- Schema v23 stores `observation_archive` and `model_facts`.
+- Schema v24 stores composite `(tenant_id, ...)` primary keys on stateful tables and sealed `connector_secrets`.
+- Keyless Sigstore verification uses `sigstore-go` with an embedded TUF-pinned trusted root and mandatory OIDC issuer/SAN policy.
+
+### v1.4.0
+
+- v1.4.0 adds a done-criteria contract: tasks and jobs declare machine-checkable success checks (metric threshold, passing test, artifact exists/parses) in the domain pack or on admit; the engine evaluates them outside the agent loop when completion is claimed; a failing check keeps the run open within attempt limits or ends it as `incomplete`; unchecked tasks keep prior behavior and are flagged in the event log.
+- Schema v18 stores `done_evaluations`.
+- v1.4.0 promotes a pattern, lesson, or finding only after N fresh replications (default N=3, configurable as `replication.n`) judged by the worst run; a failed or errored replication counts as failure, and budget exhaustion leaves the candidate unpromoted.
+- Benchmark, scorecard, and release reports show worst-of-N, mean, and N.
+- v1.4.0 hash-locks scoring rules, graders, done-criteria checks, thresholds, and holdout manifests at run start; a changed evaluator fails with `evaluator_tampered` naming the paths, and agent tools cannot write those paths.
+- Schema v19 stores `replication_gates` and `evaluator_locks`.
+- v1.4.0 adds a triage cascade (deterministic filters, then a cheap model, then a strong model) with a seeded audit sample of discarded items and per-stage cost, plus clarify-first intake that restates the goal and asks up to five questions before work starts in hybrid and human-governed modes.
+- Unattended runs never wait for intake confirmation.
+- Schema v20 stores `triage_runs` and `intake_records`.
+- v1.4.0 adds a trust ladder that assigns each tool `allowed`, `not_yet`, or `never`, scans tool inputs and outputs for secrets, and requires approval for destructive send, pay, and delete outside autonomous mode.
+- v1.4.0 adds a fresh-context critic before costly or irreversible actions.
+- Schema v21 stores `tool_trust_records`, `tool_tier_changes`, and `critic_reviews`.
+- v1.4.0 adds a wiki memory layer: agents keep cited summary pages over immutable content-hashed raw sources; a citation validator flags uncited or mismatched numbers, dates, and names; answers that rely on flagged claims are marked unverified.
+- Schema v22 stores `wiki_sources`, `wiki_pages`, and `wiki_lint_results`.
+- v1.4.0 renders findings, scorecards, and run reports from reusable HTML templates and structured JSON.
+
+### v1.3.3
+
+- v1.3.3 hardens keyless Sigstore verification so a bundle digest must match the pack, Rekor roots are checkpoint-signed, Fulcio intermediates and integratedTime are honored, and OIDC issuer/SAN policy is enforced.
+- v1.3.3 scopes tenant isolation to request context instead of goroutine IDs.
+- v1.3.3 fails closed on token scopes, requires owner or policy authority for privileged mutations, keeps holdout splits append-only, and keys rate limits by the authenticated actor.
+- v1.3.3 confines scorecard and public-benchmark writes to `AGENT_FACTORY_ALLOWED_ROOT` and requires owner or policy authority.
+- The published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards did not execute Agent Factory; those artifacts remain superseded; the v1.3.3 scorecard is generated by the offline pipeline that invokes the `agent-factory` binary.
+- The offline scorecard pipeline invokes the `agent-factory` binary and records measured results, including weaker scores.
+- `internal/engine` does not hard-code Phase 13 column detectors or read oracle labels; specialist discovery agents run a bounded tool-using hypothesis loop over registered scan tools, including labeled forecasting and regime tools when the domain enables them, test slice hypotheses with Starlark or read-only SQL from pack `pattern_vocab.slice_keys`, and re-execute that query on holdout partitions with Welch, Fisher, Mann-Whitney, or permutation tests.
+- Empty, nested, truncated, or summary-only plans continue the loop or fall back to the pack detector and record `discovery_plan_recovered` with a reason.
+- Swarm confirmation uses Benjamini-Yekutieli and anytime-valid e-BH.
+- Prove It FDR uses at least 60 null trials.
+- Discovery scans the full partition up to 20,000 rows under a 20,000,000-step analytics cap.
+- v1.3.3 keeps multi-field Propose per-field reasons and citations unless a lesson or verifier changes that field.
+- v1.3.3 also carries the point-in-time as-of cutoff on the backtest call context, tests discovery slices against the rest rate with Welch or Mann-Whitney for continuous measures, and rejects huge Starlark repeats and `range` bounds before execution.
+- v1.3.3 confines scorecard and submission HTTP writes to the allowed root and requires owner or policy authority.
+- The offline scorecard pipeline invokes the `agent-factory` binary and records measured results.
+- Discovery confirmation uses pack-declared generic detectors and does not read oracle labels.
+- v1.3.3 carries the point-in-time cutoff on the backtest call context, tests discovery slices against the rest rate, and rejects huge Starlark repeats before execution.
+- Phase 13 tests parse YAML flow lists without PyYAML, Prove It finds agent-factory.exe, and scorecard hashes ignore CRLF.
+- OpenAPI info.version is 1.3.3 and StreamTurn delivers SSE chunks incrementally.
+- Schema version is 24.
+- Release SHA256SUMS includes scorecard artifacts.
+- v1.3.3 keeps SQL ORDER BY direction, unique Gemini tool-call IDs, a pinned Postgres migration lock, process-DEK sealing, and `proveit release-gate`.
+- v1.3.3 binds the MCP OAuth callback to a SameSite=Lax state cookie, scopes Git tokens by host, and refuses unreviewed declared add-on pins.
+- v1.3.3 lets consented policy lessons activate, honors settled conflicts, and captures approved patterns as field predicates.
+- v1.3.3 repairs standing-permission grants, quorum 202 pending, check-draft backtests, and pattern review rendering.
+
+### v1.3.2
+
+- v1.3.2 stops multi-turn workers from sending a bare action label such as `respond` or empty content to the customer: the turn loop treats a `respond` tool call or ReAct action as the user-visible reply, re-prompts with a bounded retry when the model emits only a label, and records paired `tool_call`/`tool_result` events for every completed tool observation, including resume.
+
+### v1.3.1
+
+- v1.3.1 publishes the patch scorecard for the tagged tool-call pairing fix and lets `workflow_dispatch` copy a missing versioned scorecard from `main` without moving the tag.
+
+### v1.3.0
+
+- v1.3.0 Wave 4 publishes a reproducible Prove It scorecard for every release from recorded results: versioned JSON, CSVs, a run manifest, and Markdown, with a release-blocking publication gate.
+- Offline reproduction needs no paid model calls.
+- A live sweep is manual and cost-capped.
+- v1.3.0 Wave 2 adds cross-field generality, pack-declared pattern vocabularies, a blocking domain-pack guard, and chronological learning-curve replay against a frozen copy, scored through the Wave 1 sealed-holdout and baseline machinery.
+- v1.3.0 Wave 3 adds retail business-value scoring (stockout dollars, overstock carrying cost, analyst hours, and cost per correct finding), local public-benchmark submission files for TSB-AD, M5-style forecasting, and tau-bench, and an adversarial domain-pack challenge.
+- Submission tooling writes files for a person to upload and never auto-submits.
+- v1.3.0 Wave 1 adds classical, SQL, and single-LLM baselines on every benchmark sweep, sealed per-domain holdouts with a fresh release test set, and a release-blocking false-discovery gate at FDR 5% or less.
+- Confirmation reuses `learning.BinomialTail`, Benjamini-Hochberg FDR, holdout splits, and the hypothesis ledger.
+
+### v1.2.0
+
+- v1.2.0 Wave 5 adds authenticated finding submission, a pattern review UI, confirmed-pattern monitoring and expiry alerts, provider message normalization, and governance-mode control of human-approval deferrals.
+- v1.2.0 Wave 4 adds a collaborative discovery swarm: shared findings with `execution_status`, a pre-flight Code Fixer, parallel specialists with bounded concurrency, iterative follow-up rounds, a Critic stall-detector and objective check, a durable hypothesis ledger, partitioned search, and cost-aware scheduling with a hard budget guard outside the agent loop.
+- Confirmed swarm patterns appear on the pattern review page and enter decay monitoring.
+- Confirmed patterns still pass FDR, holdout, and harm-tolerance checks.
+- v1.2.0 Wave 1 fixes the lesson significance test with a log-space binomial tail, adds Benjamini-Hochberg multiple-comparison control, immutable discovery/validation/test holdout splits, bounded statistical harm tolerance, and matched-control pattern validation.
+- CodeMode `stats.binomial` calls `learning.BinomialTail`.
+- CodeMode `stats.sign_test` calls `learning.TwoSidedBinomial`.
+- v1.2.0 Wave 2 adds dataset field comparison, paginated SQL reads with loud truncation, CodeMode statistics for larger datasets, and first-class dataset investigation runs.
+- v1.2.0 Wave 3 scores numeric forecasts by closeness, ingests live outcomes into candidate lessons, enforces point-in-time backtest cutoffs, and applies relative numeric lesson adjustments.
+
+### v1.1.0
+
+- v1.1.0 Wave 1 rehydrates persisted domains on `Factory.Open` and on a second Postgres worker, and adds gas-capped Starlark `pipeline_links` transforms.
+- v1.1.0 Wave 3 adds governed check backtesting, leave-one-out drift attribution, interactive MCP OAuth 2.1 with PKCE and RFC 9728 discovery, dynamic MCP resource listing/subscription/reading during Propose, private Git `extends` auth, and Fulcio/Rekor Sigstore verification.
+- v1.1.0 Wave 4 adds the enterprise admin UI for identity, quorum, standing permissions, check drafts, memory hygiene, and OIDC SSO, plus a complete OpenAPI 3.1 route catalog and typed Go/TypeScript/Python SDKs.
+- v1.1.0 Wave 2 adds multi-node scheduler leases, Postgres LISTEN/NOTIFY, versioned `db migrate|status|rollback`, context-threaded tenant scope, and blocking Windows CI.
+- v1.1.0 Wave 2 adds scheduler leases, versioned migrations, and strict tenant context.
+- v1.1.0 Wave 4 adds the enterprise admin UI and complete OpenAPI/SDK coverage.
+- v1.1.0 Wave 3 adds check backtesting, leave-one-out drift attribution, interactive MCP OAuth 2.1, dynamic MCP resources, private Git extends auth, and Fulcio/Rekor verification.
+- v1.1.0 Wave 1 rehydrates persisted domains across restarts and multi-node Postgres workers without disturbing live scheduler leases, and adds Starlark `pipeline_links` transforms.
+
+### v1.0.1
+
+- v1.0.1 Wave A hardens Postgres atomicity, Durable Stream redaction, KMS DEK caching, tenant isolation, retention/backup, and metrics auth.
+- v1.0.1 Wave B hardens the engine: Starlark CodeMode, predicate overlap, swarm verification order, memory hygiene, and residual learning, compaction, review, and authorization fixes.
+- v1.0.1 Wave C hardens source env expansion, provider schemas/streaming, supply-chain digests, restart rehydration, and egress.
+- v1.0.1 Wave D hardens token scopes, OIDC, path confinement, rate limits, SDKs, and the operator UI.
+- v1.0.1 Wave B hardens the engine around Starlark CodeMode, predicate overlap, swarm verification order, and memory hygiene.
+
+### Feature summary
+
+- v1.4.0 worst-of-N replication and hash-locked evaluators
+- v1.4.0 done-criteria contracts
+- v1.4.0 triage cascades and clarify-first intake that unattended runs never wait on
+- v1.4.0 trust-ladder tool permissions and a fresh-context adversarial critic
+- v1.4.0 wiki memory
+- v1.4.0 HTML report templates
+- v1.3.3 multi-field Propose that keeps per-field reasons and citations unless a lesson or verifier changes that field
+- v1.3.3 context-scoped point-in-time cutoffs, rest-rate and Welch/Mann-Whitney discovery tests, and Starlark pre-exec allocation guards
+- v1.3.2 multi-turn reply guarding so a bare `respond` label or empty content is never forwarded to the customer
+- paired tool-call/tool-result event logging
+- v1.3.1 patch scorecard publication
+- v1.3.0 Wave 4 reproducible Prove It scorecard publication
+- v1.3.0 Wave 2 cross-field generality, pack-declared pattern vocabularies, the domain-pack guard, and chronological learning-curve replay
+- v1.3.0 Wave 3 retail business-value scoring, public benchmark submission files, and the adversarial domain-pack challenge
+- v1.3.0 Wave 1 Prove It baselines, sealed holdouts, and a 5% FDR release gate
+- v1.2.0 Wave 5 finding submission, pattern review, confirmed-pattern monitoring, provider message normalization with strict tool-call pairing, and governance-mode deferrals
+- v1.2.0 Wave 4 collaborative discovery swarm (shared findings, pre-flight Code Fixer, parallel specialists, iterative rounds, Critic stall-detector, hypothesis ledger, partitioned search, and a hard budget guard)
+- v1.2.0 Wave 1 statistically sound discovery (stable binomial p-values shared with CodeMode stats, FDR control, holdout splits, bounded harm tolerance, matched controls)
+- v1.2.0 Wave 2 dataset comparison, paginated SQL reads, CodeMode statistics, and dataset investigation runs
+- v1.2.0 Wave 3 numeric forecast scoring, live outcome learning, point-in-time backtests, and relative numeric lesson adjustments
+- v1.1.0 Wave 1 domain rehydration and Starlark `pipeline_links` transforms
+- v1.1.0 Wave 3 on top of v1.1.0 Wave 4 enterprise admin UI and full OpenAPI/SDKs, v1.1.0 Wave 2 multi-node leases, LISTEN/NOTIFY, versioned migrations, and strict tenant scope, v1.0.1 GA Hardening Waves A, B, C, and D, and v1.0.0 Waves A, B, and C in `README.md` and `AGENTS.md`, including strict domain-compiled `json_schema` outputs, SSE token streaming, role prompts, provider fallback chains, the USD pricing catalog, the cold skeptical verifier, Starlark CodeMode, MCP resources/prompts/OAuth 2.1, signed outbound HTTP targets, schema v22 wiki, trust-ladder, triage, replication, and done-criteria tables, schema v17 business-value and submission tables, schema v16 Prove It runs, sealed-holdout access logs, and release freezes, envelope encryption, retention archival, online `db backup`, optional tenant isolation, structured slog, Prometheus `/metrics`, OpenTelemetry traces, deep `/readyz`, OpenAPI 3.1, typed Go/TypeScript/Python SDKs, and Ed25519/cosign supply-chain checks
+- v0.13.0 review operations, identity, Durable Streams, deferred tools, and the operator workbench
+- v0.12.0 sources, predicates, provenance, drift, MineGaps, split-half replay, and memory hygiene
+- v0.11.0 swarm coordination and harness primitives

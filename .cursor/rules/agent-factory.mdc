@@ -25,7 +25,5 @@ Antigravity's queue is the open pull requests labeled `gemini-review`.
 3. Put each problem in an inline comment that starts with `Blocking:` or `Optional:`. Do not push fixes to the author's branch.
 4. Finish with `Review by <agent> at <commit>: ready to merge` or `Review by <agent> at <commit>: changes needed`, then remove the `gemini-review` label.
 
-Do not add release notes or status text to this file.
+`AGENTS.md` also lists the build and test commands and which `docs/agents/` file to read for each area. Do not add release notes or status text to this file.
 <!-- shared-agent-rules:end -->
-
-Follow the canonical instructions in `AGENTS.md`. That file is the source of truth for repo map, commands, invariants, and contribution rules.

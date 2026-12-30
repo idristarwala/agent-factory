@@ -1,0 +1,97 @@
+# Commands and release checks
+
+Read this when you need a CLI command that is not in `AGENTS.md`, or you are preparing or checking a release. `docs/RELEASING.md` has the full release steps.
+
+## All commands
+
+```bash
+make build
+make test
+make check-docs
+cd web && npm ci && npm run typecheck && npm run build
+CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
+gofmt -l .
+go vet ./...
+go test -race ./...
+./agent-factory version
+./agent-factory quickstart
+./agent-factory serve --addr 127.0.0.1:8765
+./agent-factory serve --addr 127.0.0.1:8765 --no-workers
+./agent-factory worker
+./agent-factory queue list
+./agent-factory queue dlq
+./agent-factory queue retry --id <id>
+./agent-factory serve --targets-config .agent-factory/targets.yaml
+./agent-factory serve --http-target warehouse=http://127.0.0.1:9090/apply
+./agent-factory answer-question <id> --choice 0
+./agent-factory decide --proposal <id> --verdict accept
+./agent-factory set-mode --domain <id> --mode practice
+./agent-factory shadow-summary --domain <id>
+./agent-factory baseline-gate --domain <id>
+./agent-factory promote-specialists --domain <id>
+./agent-factory addon install --path examples/addons/price-checks
+./agent-factory addon list
+./agent-factory addon inspect --name price-checks --version 1.0.0
+./agent-factory addon pin --domain <id> --name price-checks --version 1.0.0
+./agent-factory addon remove --name price-checks --version 1.0.0
+./agent-factory diagnose --domain <id> --window 24h
+./agent-factory drift --domain <id>
+./agent-factory drift --domain <id> --attribution
+./agent-factory backtest-check --draft <id>
+./agent-factory investigate --domain <id> --question "what patterns explain late deliveries?" --records records.json
+./agent-factory investigation --id <id> --results
+./agent-factory investigation-cancel --id <id>
+./agent-factory reassess-lessons --domain <id>
+./agent-factory generality --root benchmarks/phase13/domains
+./agent-factory learning-curve --dataset retail-inventory --scenario stable --months 6
+./agent-factory triage --domain <id> --items items.json
+./agent-factory intake-confirm --id <id> --restatement "corrected goal"
+python3 benchmarks/phase13/harness/generality.py
+python3 benchmarks/phase13/harness/pack_guard.py --binary ./agent-factory
+./agent-factory mcp oauth --domain <id> --server <name>
+./agent-factory db backup --out .agent-factory/backup.db
+./agent-factory db retain
+./agent-factory db rotate-keys
+./agent-factory db migrate
+./agent-factory db status
+./agent-factory db rollback
+./agent-factory issue-token --actor owner-1
+./agent-factory evaluate
+./agent-factory evaluate --live
+./agent-factory eval --domain <id> --cases <file.jsonl>
+./agent-factory load-domain examples/product-grouping
+./agent-factory domain resolve examples/product-grouping --json
+./agent-factory domain test examples/product-grouping
+./agent-factory --help
+python3 scripts/check_agent_docs.py
+python3 benchmarks/phase13/harness/smoke.py
+python3 benchmarks/proveit/smoke.py
+python3 benchmarks/proveit/reproduce.py --offline
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.7.2 --commit "$(git rev-parse HEAD)"
+make release-prep VERSION=1.7.2
+python3 scripts/check_prepared_scorecard.py
+./agent-factory proveit catalog
+./agent-factory proveit scorecard
+./agent-factory stats binomial --k 10 --n 10
+./agent-factory pattern eval
+./agent-factory business-value --input score.json
+./agent-factory benchmark-submit --input submission.json
+./agent-factory challenge-intake --path benchmarks/challenges/example-late-delivery
+./agent-factory replication
+./agent-factory evaluator-lock
+./agent-factory report finding --input finding.json
+./agent-factory forecast --tool forecast_series --input forecast.json
+python3 benchmarks/proveit/forecast_excellence.py
+make forecast-test
+make check
+```
+
+## What the build, test, and release commands do
+
+The documented web command used by CI and the drift check is:
+
+```bash
+npm ci && npm run typecheck && npm run build
+```
+
+`make build` runs that web build, copies `web/dist` into `internal/webui/dist`, and compiles `./cmd/agent-factory`. `make test` runs `go test -race ./...`. `make check-docs` runs `python3 scripts/check_agent_docs.py`. Phase 13 offline discovery is `python3 benchmarks/phase13/harness/smoke.py`. Prove It offline smoke is `python3 benchmarks/proveit/smoke.py`. `./agent-factory evaluate` also writes `eval-results/reviewer.json` with planted-answer reviewer catch rate and false-rejection rate. Phase 13 tests parse pack vocabularies without PyYAML. Prove It binary lookup accepts `agent-factory.exe`. Scorecard verification hashes LF-normalized CSV bytes. Prove It scorecard reproduction is `python3 benchmarks/proveit/reproduce.py --offline`. Generate the versioned scorecard before tagging with `make release-prep VERSION=x.y.z`. Release preparation and tagged releases verify the committed scorecard with `python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/vX.Y.Z --commit "$(git rev-parse HEAD)"` from a full clone. After `vX.Y.Z` is tagged, ordinary evaluate runs add `--released` so later workflow, documentation, dependency, and benchmark-result commits still check scorecard integrity without requiring the release inputs digest to match HEAD. Evaluate and agent-docs fail when the prepared version has no scorecard (`python3 scripts/check_prepared_scorecard.py`). The release workflow checks out the tag with full history and tags. `workflow_dispatch` on `.github/workflows/release.yml` publishes an existing `vX.Y.Z` tag without moving it. If that tag tree lacks `scorecards/vX.Y.Z`, dispatch copies the directory from the dispatching ref (`main`) and still requires the manifest commit to equal the tag commit, be an ancestor of it, or match the tag tree's scorecard inputs digest. Every other gate runs against the tag's code. Live Phase 13 and Prove It runs need `PHASE13_SPEND_CAP_USD`.
