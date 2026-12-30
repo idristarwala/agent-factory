@@ -37,9 +37,31 @@ REQUIRED_INVARIANTS = [
     "FOR UPDATE SKIP LOCKED",
 ]
 
+SHARED_RULES = re.compile(r"<!-- shared-agent-rules:start -->\n.*?<!-- shared-agent-rules:end -->", re.DOTALL)
+
+
+def shared_rules_errors(texts: dict[str, str]) -> list[str]:
+    """Report files whose shared rules block is missing or differs from the first one."""
+    errors: list[str] = []
+    expected: tuple[str, str] | None = None
+    for name, text in texts.items():
+        blocks = SHARED_RULES.findall(text)
+        if len(blocks) != 1:
+            errors.append(f"{name} needs exactly one shared-agent-rules block, found {len(blocks)}")
+        elif expected is None:
+            expected = (name, blocks[0])
+        elif blocks[0] != expected[1]:
+            errors.append(f"{name} shared-agent-rules block differs from {expected[0]}")
+    return errors
+
 
 def main() -> int:
     errors: list[str] = []
+    errors.extend(
+        shared_rules_errors(
+            {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8") for p in ALIGNED if p.exists()}
+        )
+    )
     for path in ALIGNED:
         if not path.exists():
             errors.append(f"missing aligned file {path.relative_to(ROOT).as_posix()}")
