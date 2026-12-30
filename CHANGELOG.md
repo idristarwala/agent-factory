@@ -4,6 +4,11 @@
 
 This release republishes the completed work since v1.4.0 and fixes Prove It scorecard verification after squash merges. The v1.7.0 tag is unchanged. Schema remains v24.
 
+### Engine
+
+- Live discovery retries a failed Starlark or SQL plan once with the error fed back, then falls back to the pack detector and records `discovery_plan_recovered`. Swarm investigations whose partitions all fail execution finish as `failed` with `no_pattern: false` instead of a clean "no pattern" completion. See #629.
+- MCP circuit breakers ignore JSON-RPC `method not found` on optional capabilities such as `resources/list` and `prompts/list`, remember the missing capability, and still open on transport or server failures. See #630.
+
 ### Evaluation
 
 - Published the v1.7.1 15-domain real-world benchmark scorecard: 4271/4690 = 91.07% on single-turn phases, the same total as v1.4.0, and 66/70 = 94.29% on τ-bench Retail, on the trimmed 7-cell matrix. It adds offline and live pattern-finding results for domains 13–15, the methodology, OpenRouter spend, and the v1.4.0 comparison. See #627 and #628.

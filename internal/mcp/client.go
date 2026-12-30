@@ -72,6 +72,9 @@ type Client struct {
 	resourcesDirty     bool
 	oauth              *oauthState
 	listenCancel       context.CancelFunc
+	serverCaps         map[string]any
+	capsKnown          bool
+	unsupported        map[string]bool
 }
 
 type Tool struct {
@@ -126,7 +129,7 @@ func (c *Client) Connect(ctx context.Context) error {
 			return err
 		}
 	}
-	_, err := c.Call(ctx, "initialize", map[string]any{
+	raw, err := c.Call(ctx, "initialize", map[string]any{
 		"protocolVersion": "2024-11-05",
 		"capabilities": map[string]any{
 			"roots":     map[string]any{"listChanged": false},
@@ -140,6 +143,7 @@ func (c *Client) Connect(ctx context.Context) error {
 		_ = c.Close()
 		return err
 	}
+	c.rememberInitialize(raw)
 	if err := c.Notify(ctx, "notifications/initialized", map[string]any{}); err != nil {
 		_ = c.Close()
 		return err
@@ -427,8 +431,19 @@ func (c *Client) Call(ctx context.Context, method string, params map[string]any)
 	if err := breaker.Allow(); err != nil {
 		return nil, err
 	}
+	if c.methodUnsupported(method) {
+		breaker.Success()
+		return nil, methodNotFoundError(method)
+	}
 	value, err := c.callOnce(ctx, method, params)
 	if err != nil {
+		if IsMethodNotFound(err) && optionalCapabilityMethod(method) {
+			c.markUnsupported(method)
+			// The server answered. An unimplemented optional method is not a
+			// transport or availability failure.
+			breaker.Success()
+			return nil, err
+		}
 		breaker.Failure()
 		return nil, err
 	}
@@ -444,9 +459,90 @@ func (c *Client) breakerName() string {
 		return "mcp:" + c.URL
 	}
 	if len(c.Command) > 0 {
-		return "mcp:" + c.Command[0]
+		return "mcp:" + strings.Join(c.Command, " ")
 	}
 	return "mcp"
+}
+
+func (c *Client) rememberInitialize(raw any) {
+	if c == nil {
+		return
+	}
+	doc, _ := raw.(map[string]any)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.unsupported = map[string]bool{}
+	c.serverCaps = nil
+	c.capsKnown = false
+	if doc == nil {
+		return
+	}
+	caps, ok := doc["capabilities"].(map[string]any)
+	if !ok {
+		return
+	}
+	c.capsKnown = true
+	c.serverCaps = caps
+	if _, has := caps["resources"]; !has {
+		c.unsupported["resources/list"] = true
+		c.unsupported["resources/read"] = true
+		c.unsupported["resources/subscribe"] = true
+		c.unsupported["resources/unsubscribe"] = true
+		c.unsupported["resources/templates/list"] = true
+	}
+	if _, has := caps["prompts"]; !has {
+		c.unsupported["prompts/list"] = true
+		c.unsupported["prompts/get"] = true
+	}
+}
+
+func (c *Client) methodUnsupported(method string) bool {
+	if c == nil || method == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.unsupported[method]
+}
+
+func (c *Client) markUnsupported(method string) {
+	if c == nil || method == "" {
+		return
+	}
+	c.mu.Lock()
+	if c.unsupported == nil {
+		c.unsupported = map[string]bool{}
+	}
+	c.unsupported[method] = true
+	if strings.HasPrefix(method, "resources/") {
+		c.unsupported["resources/list"] = true
+		c.unsupported["resources/read"] = true
+		c.unsupported["resources/subscribe"] = true
+		c.unsupported["resources/unsubscribe"] = true
+	}
+	if strings.HasPrefix(method, "prompts/") {
+		c.unsupported["prompts/list"] = true
+		c.unsupported["prompts/get"] = true
+	}
+	c.mu.Unlock()
+}
+
+// SupportsResources reports whether the server advertised or has not yet
+// refused MCP resources. Unknown capability maps still probe once.
+func (c *Client) SupportsResources() bool {
+	if c == nil {
+		return false
+	}
+	return !c.methodUnsupported("resources/list")
+}
+
+// SupportsPrompts reports whether the server advertised or has not yet
+// refused MCP prompts.
+func (c *Client) SupportsPrompts() bool {
+	if c == nil {
+		return false
+	}
+	return !c.methodUnsupported("prompts/list")
 }
 
 func (c *Client) enforceCommandPolicy() error {
@@ -561,7 +657,7 @@ func (c *Client) restartStdio(ctx context.Context) error {
 		c.mu.Unlock()
 		return err
 	}
-	_, err := c.callStdio(ctx, map[string]any{
+	raw, err := c.callStdio(ctx, map[string]any{
 		"jsonrpc": "2.0", "id": c.nextID(), "method": "initialize",
 		"params": map[string]any{
 			"protocolVersion": "2024-11-05",
@@ -572,6 +668,7 @@ func (c *Client) restartStdio(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	c.rememberInitialize(raw)
 	// Write initialized on the new process directly. Notify would call
 	// ensureAlive and could nest another restart if a stale reader raced.
 	return c.writeStdioNotify("notifications/initialized", map[string]any{})
@@ -747,7 +844,7 @@ func (c *Client) readStdout(gen uint64) {
 			continue
 		}
 		if envelope["error"] != nil {
-			ch <- rpcResult{err: fmt.Errorf("mcp error: %v", envelope["error"])}
+			ch <- rpcResult{err: rpcErrorFrom(envelope["error"])}
 			continue
 		}
 		ch <- rpcResult{value: envelope["result"]}
@@ -871,7 +968,7 @@ func parseRPCEnvelope(raw []byte) (any, error) {
 		return nil, err
 	}
 	if envelope["error"] != nil {
-		return nil, fmt.Errorf("mcp error: %v", envelope["error"])
+		return nil, rpcErrorFrom(envelope["error"])
 	}
 	return envelope["result"], nil
 }
@@ -941,7 +1038,7 @@ func (c *Client) parseSSEData(raw string, wantID any) (any, bool, error) {
 		return nil, false, nil
 	}
 	if envelope["error"] != nil {
-		return nil, true, fmt.Errorf("mcp error: %v", envelope["error"])
+		return nil, true, rpcErrorFrom(envelope["error"])
 	}
 	return envelope["result"], true, nil
 }

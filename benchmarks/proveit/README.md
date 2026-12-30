@@ -39,4 +39,4 @@ Release sweeps install the pinned libraries in `requirements.txt` and run season
 
 ## FDR gate
 
-Null trials include independent random data and structured noise. FDR is the average false-discovery proportion. Each pattern-finding domain and the pooled result must be `<= 0.05`. Planted recall must meet the pre-registered floor. The gate calls `agent-factory proveit discover`, which uses the engine detector, hypothesis ledger, FDR correction, and holdout confirmation.
+Null trials include independent random data and structured noise. FDR is the average false-discovery proportion. Each pattern-finding domain and the pooled result must be `<= 0.05`. Planted recall must meet the pre-registered floor. The gate calls `agent-factory proveit discover`, which uses the engine detector, hypothesis ledger, FDR correction, and holdout confirmation. Live specialist plans that fail preflight or execution retry once and fall back to the pack detector.

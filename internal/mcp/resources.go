@@ -35,6 +35,9 @@ func (c *Client) SubscribeResource(ctx context.Context, uri string) error {
 	if strings.TrimSpace(uri) == "" {
 		return fmt.Errorf("resource uri is required")
 	}
+	if !c.SupportsResources() {
+		return methodNotFoundError("resources/subscribe")
+	}
 	_, err := c.Call(ctx, "resources/subscribe", map[string]any{"uri": uri})
 	return err
 }
@@ -48,8 +51,14 @@ func (c *Client) UnsubscribeResource(ctx context.Context, uri string) error {
 }
 
 func (c *Client) ListResources(ctx context.Context) ([]Resource, error) {
+	if !c.SupportsResources() {
+		return nil, nil
+	}
 	raw, err := c.Call(ctx, "resources/list", map[string]any{})
 	if err != nil {
+		if IsMethodNotFound(err) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	var parsed struct {
@@ -66,6 +75,9 @@ func (c *Client) ReadResource(ctx context.Context, uri string) ([]ResourceConten
 	if strings.TrimSpace(uri) == "" {
 		return nil, fmt.Errorf("resource uri is required")
 	}
+	if !c.SupportsResources() {
+		return nil, methodNotFoundError("resources/read")
+	}
 	raw, err := c.Call(ctx, "resources/read", map[string]any{"uri": uri})
 	if err != nil {
 		return nil, err
@@ -81,8 +93,14 @@ func (c *Client) ReadResource(ctx context.Context, uri string) ([]ResourceConten
 }
 
 func (c *Client) ListPrompts(ctx context.Context) ([]Prompt, error) {
+	if !c.SupportsPrompts() {
+		return nil, nil
+	}
 	raw, err := c.Call(ctx, "prompts/list", map[string]any{})
 	if err != nil {
+		if IsMethodNotFound(err) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	var parsed struct {
@@ -98,6 +116,9 @@ func (c *Client) ListPrompts(ctx context.Context) ([]Prompt, error) {
 func (c *Client) GetPrompt(ctx context.Context, name string, args map[string]any) (any, error) {
 	if strings.TrimSpace(name) == "" {
 		return nil, fmt.Errorf("prompt name is required")
+	}
+	if !c.SupportsPrompts() {
+		return nil, methodNotFoundError("prompts/get")
 	}
 	if args == nil {
 		args = map[string]any{}

@@ -10,12 +10,15 @@ import (
 
 // DiscoveryQueryPlan is the bounded query a specialist emits for one partition.
 type DiscoveryQueryPlan struct {
-	Kind      string   `json:"kind"`
-	Starlark  string   `json:"starlark,omitempty"`
-	SQL       string   `json:"sql,omitempty"`
-	Measure   string   `json:"measure,omitempty"`
-	SliceKeys []string `json:"slice_keys,omitempty"`
-	Mechanism string   `json:"mechanism,omitempty"`
+	Kind          string   `json:"kind"`
+	Starlark      string   `json:"starlark,omitempty"`
+	SQL           string   `json:"sql,omitempty"`
+	Measure       string   `json:"measure,omitempty"`
+	SliceKeys     []string `json:"slice_keys,omitempty"`
+	Mechanism     string   `json:"mechanism,omitempty"`
+	Recovered     bool     `json:"recovered,omitempty"`
+	Recovery      string   `json:"recovery,omitempty"`
+	OriginalError string   `json:"original_error,omitempty"`
 }
 
 const discoveryStarlarkTemplate = `
