@@ -8,6 +8,8 @@ Unreleased: reopen and correction keep the evidence a case was submitted with. L
 
 Unreleased: lesson conflict checks no longer hard-code one domain's group/split wording; both speakers are notified when lessons disagree, including before either is live. Domains may mark unordered list fields, and replay reports harm per field. The lesson writer receives domain field names and asks when a field is unknown. `./agent-factory evaluate` plants right and wrong answers and reports reviewer catch rate and false-rejection rate without changing reviewer design.
 
+Unreleased: `score_anomalies` uses MSTL residuals and rolling residual MAD; `detect_changepoints` shares PELT/BOCPD with forecasting; `localize_multidim_rca` returns minimal cuboids; `discover_causal_graph` and `estimate_causal_effect` separate upstream causes from downstream symptoms. Prove It reports VUS-PR and VUS-ROC.
+
 v1.3.0 Wave 1: Prove It runs classical, SQL, and single-LLM baselines on every sweep, seals per-domain holdouts, and blocks a release when null-control FDR exceeds 5%. Offline smoke: `python3 benchmarks/proveit/smoke.py`.
 v1.3.0 Wave 3: retail business-value scoring reports modeled stockout dollars, overstock carrying cost, analyst hours, and cost per correct finding. Public submission tooling writes TSB-AD, M5-style, and tau-bench files for a person to upload and never auto-submits. The adversarial challenge intakes declarative domain packs.
 v1.3.0 Wave 2: packs declare `pattern_vocab`; `POST /api/generality` publishes the generality index; the pack guard blocks engine coupling; `POST /api/learning-curves` replays six months against a frozen copy.

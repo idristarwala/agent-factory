@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -46,6 +47,13 @@ func TestPatternToolsDeterministicAndBounded(t *testing.T) {
 	}
 	if scored["n"] != 96 {
 		t.Fatalf("score n=%v", scored["n"])
+	}
+	if scored["method"] != "mstl_rolling_residual_mad" {
+		t.Fatalf("method=%v", scored["method"])
+	}
+	scores, _ := scored["scores"].([]float64)
+	if len(scores) != 96 {
+		t.Fatalf("expected full-series scores, got %d", len(scores))
 	}
 }
 
@@ -122,7 +130,7 @@ func TestPatternMCPListsTools(t *testing.T) {
 	for _, tool := range patternMCPTools() {
 		names[tool["name"].(string)] = true
 	}
-	for _, want := range []string{toolDecomposeSeries, toolScoreAnomalies, toolSliceDrilldown, toolCorrelateLogs} {
+	for _, want := range []string{toolDecomposeSeries, toolScoreAnomalies, toolSliceDrilldown, toolCorrelateLogs, toolDetectChangepoint, toolScoreSubsequence, toolLocalizeRCA, toolDiscoverCausal, toolEstimateCausal} {
 		if !names[want] {
 			t.Fatalf("missing MCP tool %s", want)
 		}
@@ -139,4 +147,46 @@ func containsForbidden(text string) bool {
 		}
 	}
 	return false
+}
+
+func TestCausalToolsRefuseUnusableSeries(t *testing.T) {
+	numbers := func(n int) []any {
+		out := make([]any, n)
+		for i := range out {
+			out[i] = float64(i * 7 % 13)
+		}
+		return out
+	}
+	rows := func(n int, bad any) []any {
+		out := make([]any, n)
+		for i := range out {
+			out[i] = map[string]any{"a": float64(i % 5), "b": float64(i % 3)}
+		}
+		out[1].(map[string]any)["b"] = bad
+		return out
+	}
+	many := map[string]any{}
+	for i := 0; i < 25; i++ {
+		many[fmt.Sprintf("v%d", i)] = numbers(30)
+	}
+	for name, args := range map[string]map[string]any{
+		"missing value": {"records": rows(30, nil), "columns": []any{"a", "b"}},
+		"unknown value": {"records": rows(30, "unknown"), "columns": []any{"a", "b"}},
+		"NaN value":     {"records": rows(30, "NaN"), "columns": []any{"a", "b"}},
+		"NaN series":    {"series": map[string]any{"a": []any{"NaN", 1.0}, "b": []any{1.0, 2.0}}},
+		"too many rows": {"records": rows(patternMaxRecords+1, 1.0), "columns": []any{"a", "b"}},
+		"too many vars": {"series": many},
+		"only labels":   {"series": map[string]any{"mechanism": numbers(30), "ground_truth": numbers(30)}},
+	} {
+		if got, err := discoverCausalGraph(args); err == nil {
+			t.Errorf("%s was accepted: %v", name, got)
+		}
+	}
+	got, err := discoverCausalGraph(map[string]any{"series": map[string]any{"a": numbers(30), "b": numbers(30), "ground_truth": numbers(30)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nodes := fmt.Sprint(got["nodes"]); nodes != "[a b]" {
+		t.Fatalf("label column reached the graph: %s", nodes)
+	}
 }
