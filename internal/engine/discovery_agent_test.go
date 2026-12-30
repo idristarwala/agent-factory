@@ -215,10 +215,10 @@ func loadDiscoveryPackBySliceKey(t *testing.T, f *engine.Factory, key string) mo
 
 func plantedPhase13RecordsForEngine() (discovery, holdout []map[string]any) {
 	return []map[string]any{
-		{"table": "sales", "ts": "2026-03-01T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 5.0},
-	}, []map[string]any{
-		{"table": "sales", "ts": "2026-03-04T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 0.0},
-	}
+			{"table": "sales", "ts": "2026-03-01T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 5.0},
+		}, []map[string]any{
+			{"table": "sales", "ts": "2026-03-04T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 0.0},
+		}
 }
 
 func TestProveItMinNullTrialsMatchesPythonGate(t *testing.T) {
