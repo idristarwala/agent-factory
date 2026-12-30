@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -597,48 +598,117 @@ func findingsFromForecastResult(tool string, raw any, records []map[string]any, 
 	if payload == nil {
 		return nil
 	}
-	slice := forecastSeriesSlice(records, keys)
+	slice := forecastSeriesSlice(records, keys, measure)
 	if !sliceHasValues(slice) {
 		return nil
 	}
+	var indexes []int
 	switch tool {
 	case "residual_regime_critic":
-		confirmed, _ := payload["confirmed"].(bool)
-		if !confirmed {
-			return nil
+		if confirmed, _ := payload["confirmed"].(bool); confirmed {
+			indexes = append(indexes, int(asFloatVal(payload["index"])))
 		}
-		return []detectedPattern{{
-			Mechanism: "regime_shift", Slice: slice, Support: len(seriesFromRecords(records, measure)),
-			Effect: asFloatVal(payload["effect"]), Measure: measure, SliceKeys: append([]string{}, keys...),
-			QueryKind: "tool", Query: tool, Path: discoveryPathToolScan,
-		}}
 	case "detect_regime_shifts":
-		regs := extractToolRows(payload["regimes"])
-		if len(regs) == 0 {
-			return nil
+		for _, row := range findingsFromAny(payload["regimes"]) {
+			indexes = append(indexes, int(asFloatVal(row["index"])))
 		}
-		best := regs[0]
-		for _, row := range regs[1:] {
-			if abs(asFloatVal(row["effect"])) > abs(asFloatVal(best["effect"])) {
-				best = row
-			}
+	}
+	values := seriesFromRecords(records, measure)
+	best := detectedPattern{PValue: 1}
+	for _, idx := range indexes {
+		p, effect := levelShiftTest(values, idx)
+		if p >= best.PValue {
+			continue
 		}
-		return []detectedPattern{{
-			Mechanism: "regime_shift", Slice: slice, Support: len(seriesFromRecords(records, measure)),
-			Effect: asFloatVal(best["effect"]), Onset: asString(best["index"]), Measure: measure,
+		best = detectedPattern{
+			Mechanism: "regime_shift", Slice: slice, Support: len(values), PValue: p, Effect: effect,
+			Onset: seriesStampAt(records, measure, idx), Measure: measure,
 			SliceKeys: append([]string{}, keys...), QueryKind: "tool", Query: tool, Path: discoveryPathToolScan,
-		}}
-	default:
+		}
+	}
+	if best.PValue > learning.DefaultAlpha {
 		return nil
 	}
+	return []detectedPattern{best}
 }
 
-func forecastSeriesSlice(records []map[string]any, keys []string) map[string]any {
+// levelShiftTest compares one series before and after a change point. A regime
+// claim is about time, so a slice-versus-rest test does not apply to it. Block
+// means absorb lag-1 autocorrelation, and the p-value is multiplied by the
+// number of positions the change-point search could have picked.
+func levelShiftTest(values []float64, index int) (float64, float64) {
+	if index < 2 || index > len(values)-2 {
+		return 1, 0
+	}
+	before, after := values[:index], values[index:]
+	left, right := meanOf(before), meanOf(after)
+	effect := right - left
+	if !learning.PassesEffectSize(before, after, learning.DefaultEffectD, learning.DefaultCliff) {
+		return 1, effect
+	}
+	cross, total := 0.0, 0.0
+	for _, segment := range []struct {
+		values []float64
+		mean   float64
+	}{{before, left}, {after, right}} {
+		for i, v := range segment.values {
+			total += (v - segment.mean) * (v - segment.mean)
+			if i > 0 {
+				cross += (v - segment.mean) * (segment.values[i-1] - segment.mean)
+			}
+		}
+	}
+	block := 1
+	if total > 0 {
+		r := math.Min(math.Max(cross/total, 0), 0.95)
+		block = int(math.Ceil((1+r)/(1-r) - 1e-9))
+	}
+	p := learning.WelchTTest(blockMeans(before, block), blockMeans(after, block))
+	// Zero means "not computed" to the callers, so an exact separation keeps a
+	// tiny positive value.
+	return math.Min(1, math.Max(p*float64(len(values)-1), 1e-300)), effect
+}
+
+func meanOf(values []float64) float64 {
+	sum := 0.0
+	for _, v := range values {
+		sum += v
+	}
+	return sum / float64(len(values))
+}
+
+func blockMeans(values []float64, size int) []float64 {
+	out := make([]float64, 0, len(values)/size)
+	for i := 0; i+size <= len(values); i += size {
+		out = append(out, meanOf(values[i:i+size]))
+	}
+	return out
+}
+
+func seriesStampAt(records []map[string]any, measure string, index int) string {
+	for _, rec := range records {
+		if _, ok := rec[measure]; !ok {
+			continue
+		}
+		if index == 0 {
+			return stampOf(rec, []string{"ts", "timestamp"})
+		}
+		index--
+	}
+	return ""
+}
+
+// forecastSeriesSlice names the one series that carries the measure. Rows from
+// other tables do not contribute values, so they cannot name the series.
+func forecastSeriesSlice(records []map[string]any, keys []string, measure string) map[string]any {
 	candidates := append([]string{"series_id"}, keys...)
 	for _, key := range candidates {
 		seen := map[string]bool{}
 		var only string
 		for _, rec := range records {
+			if rec[measure] == nil {
+				continue
+			}
 			val := strings.TrimSpace(asString(rec[key]))
 			if val == "" {
 				continue
@@ -879,6 +949,9 @@ func verifyDiscoveryFindings(found []detectedPattern, records []map[string]any, 
 func splitMeasure(hit detectedPattern, records []map[string]any, measure string) ([]float64, []float64) {
 	in, rest := []float64{}, []float64{}
 	for _, rec := range records {
+		if rec[measure] == nil {
+			continue
+		}
 		val := asFloatVal(rec[measure])
 		if sliceMatches(hit.Slice, rec) {
 			in = append(in, val)

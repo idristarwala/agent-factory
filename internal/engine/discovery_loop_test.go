@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/rand"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -420,4 +421,39 @@ func sliceNonEmpty(slice map[string]any) bool {
 		}
 	}
 	return true
+}
+
+func TestDiscoveryDoesNotTestRegimeAgainstRowsWithoutTheMeasure(t *testing.T) {
+	run := func(shift float64) []map[string]any {
+		t.Helper()
+		f := openFactory(t)
+		d := loadDiscoveryPackBySliceKey(t, f, "series_id")
+		rng := rand.New(rand.NewSource(101))
+		var records []map[string]any
+		for hour := 0; hour < 72; hour++ {
+			ts := fmt.Sprintf("2026-03-%02dT%02d:00:00Z", 1+hour/24, hour%24)
+			value := 40 + 2*rng.Float64()
+			if hour >= 36 {
+				value += shift
+			}
+			records = append(records,
+				map[string]any{"table": "sales", "ts": ts, "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 5.0},
+				map[string]any{"table": "series", "ts": ts, "series_id": "chain-demand", "value": value},
+			)
+		}
+		result, err := f.ConfirmDiscovery(d.ID, records, records)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Confirmed
+	}
+	if got := run(0); len(got) != 0 {
+		t.Fatalf("a flat series must not confirm a pattern: %#v", got)
+	}
+	for _, row := range run(20) {
+		if row["mechanism"] == "regime_shift" {
+			return
+		}
+	}
+	t.Fatal("a real level shift must still be confirmed")
 }

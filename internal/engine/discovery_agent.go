@@ -332,9 +332,13 @@ func discoverySlicePValue(hit detectedPattern, records []map[string]any, measure
 	inHits, inN, outHits, outN := 0, 0, 0, 0
 	binary := true
 	for _, rec := range records {
+		// A row from another table has no value for this measure. It is not a zero.
+		if rec[measure] == nil {
+			continue
+		}
 		match := sliceMatches(hit.Slice, rec)
 		val := asFloatVal(rec[measure])
-		if rec[measure] != nil && val != 0 && val != 1 {
+		if val != 0 && val != 1 {
 			binary = false
 		}
 		if match {
