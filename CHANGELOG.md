@@ -4,6 +4,9 @@
 
 ### Engine
 
+- Added hub-and-spoke Failure Dossier diagnosis, hot Frontier promotion after post-advice failure, and bounded asymmetric review. See #565.
+- Added a hermetic execution-tree harness, a ratcheting CI coverage floor, package-boundary checks, and `govulncheck`. See #570.
+- Added SIFT evolutionary prompt/skill optimization with regularized Bradley-Terry ranking and anti-reward-hacking path guards. See #571.
 - Learned per-model capability constraints from provider refusals, cached them by provider and model, and retried the adapted request at most once. See #560.
 - Archived truncated tool observations as `obs_<sha256>` and added Unicode-safe `recall_observation` paging with case isolation. Schema v23 stores `observation_archive` and `model_facts`. See #562.
 - Pruned noisy tool output by stripping ANSI escapes, resolving carriage-return redraws, collapsing duplicate lines, and keeping a 30% head / 70% tail. Exact-read tools and `error`/`path`/`diagnostics` keys stay intact. See #563.

@@ -27,6 +27,14 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 
 **Why:** pipes, `bash -c`, and wrappers bypass naive allowlists, and flaky MCP or model endpoints otherwise cascade timeouts.
 
+## Failure dossiers, hermetic harnesses, and SIFT ranking
+
+**Chosen:** escalate lower-tier workers through a bounded Failure Dossier, then hot-promote the live model if failure recurs; run hermetic scripted-provider trees in CI; rank prompt/skill candidates with regularized Bradley-Terry scores behind path allowlists.
+
+**Rejected:** static model assignment, coverage that can silently fall, and optimizers that can edit their own eval suites.
+
+**Why:** cheap models otherwise loop, CI otherwise misses orchestration regressions, and self-editing graders manufacture false gains.
+
 ## Pattern-finding domains 13–15
 
 **Chosen:** reuse the Phase 13 planted-pattern harness, hash-lock the slice/mechanism grader, and score domains 13–15 in the standing suite. Restricted datasets download at run time and never enter git.

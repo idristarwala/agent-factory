@@ -89,6 +89,7 @@ type Factory struct {
 	tokenRedactors     map[string]*redact.StreamRedactor
 	InjectionJudge     checks.InjectionJudge
 	EdgeCompressor     func(ctx context.Context, tool, raw string) (string, error)
+	FrontierAdvisor    providers.Provider
 }
 
 type replicationEvidence struct {
