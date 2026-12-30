@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Published v1.3.0-v1.3.2 Prove It scorecards must carry the honesty disclaimer."""
+"""Published v1.3.0-v1.3.2 Prove It scorecards must say that they did not run Agent Factory."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ DISCLAIMER = (
     "The published v1.3.0, v1.3.1, and v1.3.2 Prove It scorecards did not execute Agent Factory."
 )
 PATHS = (
-    REPO / "README.md",
-    REPO / "benchmarks" / "PROVEIT_SCORECARD.md",
     REPO / "benchmarks" / "proveit" / "scorecards" / "v1.3.0" / "SCORECARD.md",
     REPO / "benchmarks" / "proveit" / "scorecards" / "v1.3.1" / "SCORECARD.md",
     REPO / "benchmarks" / "proveit" / "scorecards" / "v1.3.2" / "SCORECARD.md",

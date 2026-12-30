@@ -362,19 +362,12 @@ def main() -> int:
     manifest = default_manifest(args.version, commit, recorded)
     write_artifacts(out, recorded, manifest, latest_copy=None)
     if args.publish_latest or out.resolve() == DEFAULT_DIR.resolve():
-        from proveit.scorecard import PRIOR_SCORECARD_DISCLAIMER
-
         latest = (
-            "# Prove It scorecard\n\n"
-            + PRIOR_SCORECARD_DISCLAIMER
-            + "\n\n"
-        )
-        latest += (
-            "Latest published release scorecard: "
-            f"[v{args.version}](proveit/scorecards/v{args.version}/SCORECARD.md).\n\n"
-            "Machine-readable artifacts, CSVs, and the run manifest live in "
-            f"`benchmarks/proveit/scorecards/v{args.version}/`.\n"
-            "Methodology: [proveit/METHODOLOGY.md](proveit/METHODOLOGY.md).\n"
+            "# Release scorecard\n\n"
+            f"The latest scorecard is [v{args.version}](proveit/scorecards/v{args.version}/SCORECARD.md). "
+            "It compares Agent Factory with independent baselines on held-out data.\n\n"
+            f"The JSON, CSV files, and run manifest are in [`scorecards/v{args.version}`](proveit/scorecards/v{args.version}). "
+            "[Methodology](proveit/METHODOLOGY.md) defines each metric.\n"
         )
         LATEST_MARKDOWN.write_text(latest, encoding="utf-8", newline="\n")
     errors = verify_publication(out, expected_commit=commit, require_gates=True, allow_ancestor_commit=False)

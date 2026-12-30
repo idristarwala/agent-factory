@@ -1,0 +1,73 @@
+# Patterns and forecasting
+
+Most work in Agent Factory is one case at a time. These tools look at a whole dataset, to find a recurring cause or to forecast a series.
+
+## Investigate a dataset
+
+Pattern discovery is experimental. With live models it still misses most known patterns, so treat a result as a lead to check. Measured results are in [Benchmarks](../benchmarks/README.md#pattern-discovery).
+
+Load a domain that suits the data, then ask a question:
+
+```bash
+./agent-factory load-domain benchmarks/phase13/domains/incident-rca
+./agent-factory investigate --domain incident-rca \
+  --question "Which service and release explain the late tickets?" \
+  --records records.json
+./agent-factory investigation --id <id> --results
+```
+
+An investigation returns ranked patterns, an explicit "no pattern" result, or an execution error. Each pattern names the affected slice, such as a store or a version, and the likely mechanism.
+
+### How a pattern is confirmed
+
+1. The records are split. Agents search one part, and the other is held back.
+2. Every idea an agent tests is counted, so trying many ideas raises the bar.
+3. Statistics are computed from the records by ordinary code, never taken from a model's answer.
+4. A pattern must hold on the held-back records, be large enough to matter, and pass a false-discovery correction.
+
+Confirmed patterns appear under **Learning & Patterns** for review. Approving one drafts a lesson but does not activate it. Agent Factory checks confirmed patterns again over time and raises an alert when one stops holding.
+
+Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget.
+
+Findings from other tools can be submitted with `POST /api/findings`. They go through the same confirmation.
+
+### Analysis tools
+
+Domains that declare `pattern_vocab` give agents these read-only tools. They are also available with `agent-factory pattern`.
+
+| Tool | Purpose |
+| --- | --- |
+| `decompose_series` | Split a series into trend, seasonality, and remainder |
+| `score_anomalies` | Score unusual points after removing trend and seasonality |
+| `detect_changepoints` | Find where a series changes level, slope, or variance |
+| `score_subsequences` | Find unusual stretches |
+| `slice_drilldown` | Compare one slice with the rest |
+| `localize_multidim_rca` | Find the smallest combination of dimensions behind a change |
+| `discover_causal_graph`, `estimate_causal_effect` | Suggest lagged causes and try to refute them |
+| `correlate_logs_traces` | Line up logs and traces |
+
+## Forecast a series
+
+Agents call statistical tools for numbers and do not predict them directly.
+
+```bash
+./agent-factory forecast --tool forecast_series --input forecast.json
+```
+
+| Tool | Purpose |
+| --- | --- |
+| `forecast_series` | Forecast one series |
+| `backtest_forecast`, `select_forecast_model` | Compare models on past data and pick one |
+| `forecast_intermittent`, `classify_demand_pattern` | Handle demand with many zeros |
+| `impute_stockouts` | Estimate demand hidden by stockouts |
+| `reconcile_hierarchy` | Make forecasts add up across a hierarchy |
+| `calibrate_intervals` | Produce prediction intervals |
+| `forecast_global_panel` | Fit one model across many series |
+| `forecast_tsfm` | Use a time-series foundation model |
+| `detect_regime_shifts` | Find changes in behavior |
+
+The built-in Go models are labeled `go-fallback` in every result. For statsforecast, LightGBM, Chronos, or TimesFM, run the optional [Python sidecar](../tools/forecast_mcp/README.md). Requesting a model that is not installed returns an error, not a substitute.
+
+## Learn from outcomes
+
+Send actual values to `POST /api/outcomes`. They are matched with earlier predictions, and a sustained error drafts a lesson for approval. `GET /api/calibration` shows forecast accuracy, and `POST /api/backtests` replays the past using only the data available at the time.

@@ -1,6 +1,6 @@
-# Starter domain templates
+# Example domains
 
-Each folder is a declarative domain. The Go core loads them without domain-specific code.
+Each folder is a complete domain. Copy one as a starting point for your own.
 
 | Folder | Case | Outside action |
 | --- | --- | --- |
@@ -16,10 +16,11 @@ Each folder is a declarative domain. The Go core loads them without domain-speci
 - `policies.yaml` — harm limits and approval notes
 - `SKILL.md` — procedural rubric used by propose, check, and evaluation
 
-Copy a folder, change the files, and load it with the same loader. Do not edit the foundation to add a field of work.
+Test a domain, then load it:
 
 ```bash
+./agent-factory domain test examples/product-grouping
 ./agent-factory load-domain examples/product-grouping
 ```
 
-Annotated files, inline evidence, and MCP declarations are in `docs/DOMAIN_AUTHORING.md`.
+[Domain authoring](../docs/DOMAIN_AUTHORING.md) explains every field.
