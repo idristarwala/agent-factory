@@ -1205,7 +1205,7 @@ func buildPrompt(req Request) string {
 	b, _ := json.Marshal(safe)
 	switch req.Purpose {
 	case "interpret":
-		return "Return a JSON object with key readings (array). Each reading has statement (string), scope (object with kind string and optional field/equals/case_id), effect (object), and one_time (boolean). Do not use scope kind all unless the feedback clearly applies to every case in the domain. Input: " + string(b)
+		return "Return a JSON object with key readings (array). Each reading has statement (string), scope (object with kind string and optional field/equals/case_id), effect (object), and one_time (boolean). Do not use scope kind all unless the feedback clearly applies to every case in the domain. Use only the domain field names supplied in fields or answer_fields. If the feedback names a field that is not in that list, do not invent a lesson; the engine will ask a clarifying question. Input: " + string(b)
 	case "assess":
 		return "Return a JSON object with keys verdict (string), notes (string). verdict must be one of supports, reject, needs_revision, undetermined, inconclusive. Input: " + string(b)
 	default:

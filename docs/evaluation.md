@@ -6,7 +6,7 @@ The harness uses synthetic data only. It shows the mechanism. It does not prove 
 ./agent-factory evaluate
 ```
 
-That generates cases into `eval-data/`, runs baselines A–F with five repeats, and runs the planted-lesson gate. Reports land in `eval-results/`, including `eval-results/planted.json`.
+That generates cases into `eval-data/`, runs baselines A–F with five repeats, runs the planted-lesson gate, and measures the proposal reviewer with planted right and wrong answers. Reports land in `eval-results/`, including `eval-results/planted.json` and `eval-results/reviewer.json`. The reviewer report records catch rate and false-rejection rate across starter domains. It measures the current reviewer and does not change reviewer design.
 
 Baselines A–F compare how answers change as lessons, checks, and review routing are added. The planted-lesson gate sends each planted lesson through the real replay assessment path. It must keep a harmful lesson from becoming active and must allow a useful lesson to become active.
 
