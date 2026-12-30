@@ -2,10 +2,15 @@
 
 ## Unreleased
 
+### Security
+
+- The first-start owner token stays bound to the same person across restarts, including when `AGENT_FACTORY_BOOTSTRAP_TOKEN` is set and a second owner exists. Restarts no longer fail with a unique constraint error. See #650.
+
 ### Engine
 
 - Reopening or correcting a case keeps the evidence it was submitted with. Observe reuses that submitted evidence when live sources cannot collect the same facts again, so a correction no longer turns a present `sku` such as `ABC-12` into unknown. Lesson tests leave out cases whose evidence is missing and report those cases. See #639.
 - Activation preview lists only settled cases whose majority answer differs with and without the lesson, and labels each change `improved`, `worsened`, or `changed`. A case that stays wrong in the same way is not listed. See #641.
+- Provider settings accept extra request headers, can send the completion budget as `max_completion_tokens`, and Gemini single-message contents include `role`. Header values are treated as secrets and are never logged or returned by the API. See #651.
 
 ### UI
 

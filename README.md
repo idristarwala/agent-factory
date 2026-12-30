@@ -54,7 +54,7 @@ Load a domain and open the UI:
 ./agent-factory serve --addr 127.0.0.1:8765
 ```
 
-Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. The operator workbench is URL-routed (`/domains/:id/proposals/:propId`, `/cases/:caseId`, `/lessons/:lessonId`, `/patterns`, `/patterns/:id`), tails Durable Streams with persisted offsets, and supports keyboard triage. Top-level navigation groups views into Review & Triage, Learning & Patterns, Discovery & Forecasting, and Admin & Security, and hides workspaces the signed-in role cannot use. The review screen shows proposed answers, evidence, checks, and lesson impact in plain language. `GET /healthz` returns `{"ok":true}`. `GET /readyz` checks database connectivity, schema version 24, and MCP health. `GET /metrics` is the Prometheus scrape and requires operator auth once credentials exist. Data routes require that credential.
+Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. That token stays bound to the same owner across restarts, even when a second owner exists. The operator workbench is URL-routed (`/domains/:id/proposals/:propId`, `/cases/:caseId`, `/lessons/:lessonId`, `/patterns`, `/patterns/:id`), tails Durable Streams with persisted offsets, and supports keyboard triage. Top-level navigation groups views into Review & Triage, Learning & Patterns, Discovery & Forecasting, and Admin & Security, and hides workspaces the signed-in role cannot use. The review screen shows proposed answers, evidence, checks, and lesson impact in plain language. `GET /healthz` returns `{"ok":true}`. `GET /readyz` checks database connectivity, schema version 24, and MCP health. `GET /metrics` is the Prometheus scrape and requires operator auth once credentials exist. Data routes require that credential.
 
 Connect an approved-change target before Execute:
 
@@ -116,6 +116,9 @@ Shared request options:
 
 - `AGENT_FACTORY_MAX_TOKENS` (default `8192`, or `16384` for reasoning models). Provider-specific values such as `OPENAI_COMPATIBLE_MAX_TOKENS` win over the global value. Domain `max_tokens` overrides the provider default for that pack. Truncated completions retry once with a doubled budget, capped at `16384` (`32768` when reasoning tokens are observed), if the case still has budget.
 - `AGENT_FACTORY_REASONING_EFFORT` or a provider-specific override. Allowed values: `low`, `medium`, `high`, `minimal`, `none`, `xhigh`. The field is omitted when unset.
+- Extra request headers: `AGENT_FACTORY_PROVIDER_HEADERS`, provider-specific values such as `OPENAI_COMPATIBLE_HEADERS`, or `AGENT_FACTORY_<ROLE>_HEADERS`. Use a JSON object or `Name: Value` pairs. Header values are secrets: they are sent on provider calls and never logged or returned by the API.
+- `AGENT_FACTORY_MAX_TOKENS_FIELD=max_completion_tokens` or `AGENT_FACTORY_USE_MAX_COMPLETION_TOKENS=1` sends the OpenAI-style completion budget as `max_completion_tokens`. Provider-specific and role-specific overrides win. The default field remains `max_tokens`.
+- Gemini requests always include a `role` on every contents entry, including a single user message.
 - `AGENT_FACTORY_HTTP_TIMEOUT` or `OPENAI_COMPATIBLE_TIMEOUT` (default `90s`; seconds or a duration such as `2m`).
 - `AGENT_FACTORY_HTTP_READ_TIMEOUT` (default `180s` when the HTTP timeout is unset). This covers long response-body reads. Transient `unexpected EOF` and body-read deadline errors are retried.
 - `AGENT_FACTORY_HTTP_RETRIES` (default `6`). Retryable statuses: 429, 502, 503, 504. Backoff honors `Retry-After` (delta-seconds and HTTP-date), otherwise jittered exponential delay from `AGENT_FACTORY_RETRY_BASE` and capped by `AGENT_FACTORY_RETRY_MAX` (default `60s`). Exhausted provider `429` responses map to HTTP `429`.
@@ -123,7 +126,7 @@ Shared request options:
 - `agent-factory worker` runs leased jobs without exposing an HTTP API. `agent-factory queue list|dlq|retry` inspects and recovers dead-lettered jobs.
 - HTTP authorization uses a declarative per-route security table. Unmapped `/api` routes return 403.
 
-Per-role overrides: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`, plus optional `AGENT_FACTORY_<ROLE>_PROVIDER`, `_BASE_URL`, `_API_KEY`, `_MAX_TOKENS`, and `_REASONING_EFFORT`. Unset roles fall back to the global provider.
+Per-role overrides: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`, plus optional `AGENT_FACTORY_<ROLE>_PROVIDER`, `_BASE_URL`, `_API_KEY`, `_MAX_TOKENS`, `_REASONING_EFFORT`, `_HEADERS`, `_MAX_TOKENS_FIELD`, and `_USE_MAX_COMPLETION_TOKENS`. Unset roles fall back to the global provider.
 
 Propose compiles domain answers into a strict provider `json_schema`. `POST /api/cases/{id}/turns?stream=1` streams SSE tokens. `AGENT_FACTORY_FALLBACK_CHAIN` lists secondary gateways for outage, 429, or 5xx. Token cost uses `unit_costs` when the domain sets them, otherwise the built-in USD catalog.
 
