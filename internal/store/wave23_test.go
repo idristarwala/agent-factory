@@ -3,10 +3,10 @@ package store_test
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/store"
 )
@@ -31,6 +31,62 @@ func TestSchemaV23CompositeTenantKeys(t *testing.T) {
 		}
 		if err := st.Migrate(); err != nil {
 			t.Fatal(err)
+		}
+		_ = st.Close()
+	}
+}
+
+func TestSchemaV23RollbackAfterSharedTenantIDs(t *testing.T) {
+	for _, dsn := range backends(t) {
+		st, err := store.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := st.For(store.WithTenant(context.Background(), "tenant-a"))
+		b := st.For(store.WithTenant(context.Background(), "tenant-b"))
+		if err := a.Put("domain", "shared", map[string]any{"id": "shared", "owner": "a"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Put("domain", "shared", map[string]any{"id": "shared", "owner": "b"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := a.EnsureStream("events", "application/json", "2026-12-29T00:00:00.000000000Z"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := b.EnsureStream("events", "application/json", "2026-12-29T00:00:00.000000000Z"); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.AppendEvent("2026-12-29T00:00:00.000000000Z", "created", map[string]any{"id": "a"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.AppendEvent("2026-12-29T00:00:00.000000000Z", "created", map[string]any{"id": "b"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Rollback(22); err != nil {
+			t.Fatalf("%s rollback: %v", dsn, err)
+		}
+		if err := st.Migrate(); err != nil {
+			t.Fatalf("%s remigrate: %v", dsn, err)
+		}
+		got, err := a.Get("domain", "shared")
+		if err != nil || got == nil || got["owner"] != "a" {
+			t.Fatalf("%s tenant A after remigrate %#v %v", dsn, got, err)
+		}
+		_ = st.Close()
+	}
+}
+
+func TestRetainKeepsTenantFilterBeforeOrderBy(t *testing.T) {
+	for _, dsn := range backends(t) {
+		st, err := store.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.AppendEvent("2020-01-01T00:00:00.000000000Z", "old", map[string]any{"n": 1}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Retain(store.RetentionPolicy{EventsTTL: 24 * time.Hour, ArchiveDir: t.TempDir()}, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)); err != nil {
+			t.Fatalf("%s retain: %v", dsn, err)
 		}
 		_ = st.Close()
 	}
@@ -183,7 +239,7 @@ func TestConnectorSecretsFailClosedWithoutKey(t *testing.T) {
 
 func assertCompositePK(t *testing.T, st *store.Store, table string, want []string) {
 	t.Helper()
-	if os.Getenv("DATABASE_URL") != "" && strings.Contains(stDSN(st), "postgres") {
+	if st.Dialect() == store.Postgres {
 		rows, err := st.DB().Query(`
 			SELECT a.attname
 			FROM pg_index i
@@ -245,8 +301,4 @@ func assertCompositePK(t *testing.T, st *store.Store, table string, want []strin
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("%s pk %v want %v", table, got, want)
 	}
-}
-
-func stDSN(st *store.Store) string {
-	return ""
 }

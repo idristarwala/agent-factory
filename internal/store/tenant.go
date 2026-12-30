@@ -80,13 +80,25 @@ func (s *Store) currentTenantID() string {
 
 func (s *Store) withTenant(query string, args []any) (string, []any) {
 	tenant := s.currentTenantID()
-	upper := strings.ToUpper(query)
-	if strings.Contains(upper, " WHERE ") {
-		query += ` AND COALESCE(tenant_id, '') = ?`
+	insertAt := tenantClauseIndex(query)
+	head, tail := query[:insertAt], query[insertAt:]
+	if strings.Contains(strings.ToUpper(head), " WHERE ") {
+		query = head + ` AND COALESCE(tenant_id, '') = ?` + tail
 	} else {
-		query += ` WHERE COALESCE(tenant_id, '') = ?`
+		query = head + ` WHERE COALESCE(tenant_id, '') = ?` + tail
 	}
 	return query, append(append([]any{}, args...), tenant)
+}
+
+func tenantClauseIndex(query string) int {
+	upper := strings.ToUpper(query)
+	cut := len(query)
+	for _, kw := range []string{" GROUP BY ", " HAVING ", " ORDER BY ", " LIMIT ", " OFFSET ", " UNION ", " FOR UPDATE"} {
+		if i := strings.Index(upper, kw); i >= 0 && i < cut {
+			cut = i
+		}
+	}
+	return cut
 }
 
 func tenantTables() []string {

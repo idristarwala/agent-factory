@@ -129,9 +129,6 @@ func (s *Store) applySchemaV23() error {
 	}); err != nil {
 		return err
 	}
-	if err := s.unprefixScopedIDs(); err != nil {
-		return err
-	}
 	for _, item := range compositePKTables() {
 		exists, err := s.tableExists(item.table)
 		if err != nil {
@@ -146,6 +143,9 @@ func (s *Store) applySchemaV23() error {
 		if err := s.enforceCompositePK(item.table, item.cols); err != nil {
 			return fmt.Errorf("%s composite pk: %w", item.table, err)
 		}
+	}
+	if err := s.unprefixScopedIDs(); err != nil {
+		return err
 	}
 	if err := s.rewriteTenantUniqueIndexes(true); err != nil {
 		return err
@@ -187,6 +187,9 @@ func (s *Store) recreateSecondaryIndexes() error {
 }
 
 func (s *Store) MigrateDownV23() error {
+	if err := s.rescopeLegacyKeys(); err != nil {
+		return err
+	}
 	if err := s.rewriteTenantUniqueIndexes(false); err != nil {
 		return err
 	}
@@ -474,16 +477,8 @@ func (s *Store) dropPostgresUniqueOnColumn(table, column string) error {
 }
 
 func (s *Store) unprefixScopedIDs() error {
-	type target struct {
-		table string
-		col   string
-	}
-	for _, item := range []target{
-		{"records", "id"},
-		{"durable_streams", "id"},
-		{"stream_messages", "stream_id"},
-		{"stream_producers", "stream_id"},
-	} {
+	seen := map[string]bool{}
+	for _, item := range compositePKTables() {
 		exists, err := s.tableExists(item.table)
 		if err != nil {
 			return err
@@ -494,11 +489,155 @@ func (s *Store) unprefixScopedIDs() error {
 		if err := s.normalizeTenantColumn(item.table); err != nil {
 			return err
 		}
-		if err := s.unprefixColumn(item.table, item.col); err != nil {
-			return err
+		for _, col := range item.cols {
+			if integerKeyColumn(col) {
+				continue
+			}
+			key := item.table + "." + col
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if err := s.unprefixColumn(item.table, col); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+func integerKeyColumn(col string) bool {
+	switch col {
+	case "seq", "turn_index", "step", "round", "position":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Store) rescopeLegacyKeys() error {
+	for _, item := range compositePKTables() {
+		if item.table == "connector_secrets" {
+			continue
+		}
+		exists, err := s.tableExists(item.table)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		if err := s.rescopeTableKeys(item.table, item.cols); err != nil {
+			return fmt.Errorf("rescope %s: %w", item.table, err)
+		}
+	}
+	for _, idx := range tenantUniqueIndexes() {
+		if len(idx.oldCols) == 0 {
+			continue
+		}
+		exists, err := s.tableExists(idx.table)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		if err := s.rescopeTableKeys(idx.table, idx.oldCols); err != nil {
+			return fmt.Errorf("rescope %s: %w", idx.name, err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) rescopeTableKeys(table string, cols []string) error {
+	filtered := make([]string, 0, len(cols))
+	for _, col := range cols {
+		if col == "tenant_id" {
+			continue
+		}
+		filtered = append(filtered, col)
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+	dup, err := s.hasDuplicateKeys(table, filtered)
+	if err != nil || !dup {
+		return err
+	}
+	prefixed := false
+	for i := len(filtered) - 1; i >= 0; i-- {
+		if integerKeyColumn(filtered[i]) {
+			continue
+		}
+		if err := s.prefixTenantColumn(table, filtered[i]); err != nil {
+			return err
+		}
+		prefixed = true
+		break
+	}
+	dup, err = s.hasDuplicateKeys(table, filtered)
+	if err != nil || !dup {
+		return err
+	}
+	if !prefixed {
+		for _, col := range filtered {
+			if integerKeyColumn(col) {
+				return s.renumberIntegerColumn(table, col)
+			}
+		}
+	}
+	return fmt.Errorf("%s still has duplicate keys %v after tenant rescope", table, filtered)
+}
+
+func (s *Store) hasDuplicateKeys(table string, cols []string) (bool, error) {
+	query := `SELECT 1 FROM ` + table + ` GROUP BY ` + strings.Join(cols, ", ") + ` HAVING COUNT(*) > 1 LIMIT 1`
+	var n int
+	err := s.db.QueryRow(query).Scan(&n)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *Store) prefixTenantColumn(table, col string) error {
+	if s.dialect == Postgres {
+		_, err := s.db.Exec(`UPDATE `+table+` SET `+col+` = tenant_id || $1 || `+col+` WHERE COALESCE(tenant_id, '') != '' AND POSITION($2 IN `+col+`) = 0`, "\x1f", "\x1f")
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE `+table+` SET `+col+` = tenant_id || ? || `+col+` WHERE COALESCE(tenant_id, '') != '' AND INSTR(`+col+`, ?) = 0`, "\x1f", "\x1f")
+	return err
+}
+
+func (s *Store) renumberIntegerColumn(table, col string) error {
+	rows, err := s.db.Query(`SELECT COALESCE(tenant_id, ''), ` + col + ` FROM ` + table + ` ORDER BY tenant_id, ` + col)
+	if err != nil {
+		return err
+	}
+	type pair struct {
+		tenant string
+		seq    int64
+	}
+	var items []pair
+	for rows.Next() {
+		var item pair
+		if err := rows.Scan(&item.tenant, &item.seq); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+	for i, item := range items {
+		if _, err := s.db.Exec(s.q(`UPDATE `+table+` SET `+col+` = ? WHERE COALESCE(tenant_id, '') = ? AND `+col+` = ?`), -(i + 1), item.tenant, item.seq); err != nil {
+			return err
+		}
+	}
+	_, err = s.db.Exec(`UPDATE ` + table + ` SET ` + col + ` = -` + col + ` WHERE ` + col + ` < 0`)
+	return err
 }
 
 func (s *Store) unprefixColumn(table, col string) error {
@@ -527,10 +666,11 @@ func (s *Store) unprefixColumn(table, col string) error {
 		if !ok {
 			continue
 		}
+		storedTenant := item.tenant
 		if item.tenant == "" {
 			item.tenant = tenant
 		}
-		if _, err := s.db.Exec(s.q(`UPDATE `+table+` SET `+col+` = ?, tenant_id = ? WHERE `+col+` = ?`), raw, item.tenant, item.id); err != nil {
+		if _, err := s.db.Exec(s.q(`UPDATE `+table+` SET `+col+` = ?, tenant_id = ? WHERE `+col+` = ? AND COALESCE(tenant_id, '') = ?`), raw, item.tenant, item.id, storedTenant); err != nil {
 			return err
 		}
 	}
