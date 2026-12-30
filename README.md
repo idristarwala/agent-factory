@@ -54,7 +54,7 @@ Load a domain and open the UI:
 ./agent-factory serve --addr 127.0.0.1:8765
 ```
 
-Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. The operator workbench is URL-routed (`/domains/:id/proposals/:propId`, `/cases/:caseId`, `/lessons/:lessonId`, `/patterns`, `/patterns/:id`), tails Durable Streams with persisted offsets, and supports keyboard triage. The review screen shows proposed answers, evidence, checks, and lesson impact in plain language. `GET /healthz` returns `{"ok":true}`. `GET /readyz` checks database connectivity, schema version 22, and MCP health. `GET /metrics` is the Prometheus scrape and requires operator auth once credentials exist. Data routes require that credential.
+Then visit `http://127.0.0.1:8765` and sign in with the bootstrap owner token printed by `serve`, or with `AGENT_FACTORY_BOOTSTRAP_TOKEN`. The operator workbench is URL-routed (`/domains/:id/proposals/:propId`, `/cases/:caseId`, `/lessons/:lessonId`, `/patterns`, `/patterns/:id`), tails Durable Streams with persisted offsets, and supports keyboard triage. The review screen shows proposed answers, evidence, checks, and lesson impact in plain language. `GET /healthz` returns `{"ok":true}`. `GET /readyz` checks database connectivity, schema version 23, and MCP health. `GET /metrics` is the Prometheus scrape and requires operator auth once credentials exist. Data routes require that credential.
 
 Connect an approved-change target before Execute:
 
@@ -136,7 +136,7 @@ Production: `DATABASE_URL=postgres://...`
 | Isolation | WAL, `MaxOpenConns(1)`, process mutex around `Store.Tx`, `_txlock=immediate`, busy retry up to 12 times | `SERIALIZABLE` transactions, serialization retry up to 8 times, `MaxOpenConns(16)` |
 | Work claim | `LIMIT 1` under the SQLite write lock | `FOR UPDATE SKIP LOCKED LIMIT 1` |
 | Lease | Default 30s (`AGENT_FACTORY_LEASE_SECONDS`). Heartbeat every lease/3, default 10s (`AGENT_FACTORY_HEARTBEAT`). Expired leases return to `ready`. | Same lease and heartbeat settings |
-| Schema | Versioned once-only migrations through schema v22 under a lock, stamps `schema_version` `22`, promotes hot `records` columns, adds `scheduler_leases`, and stamps `tenant_id` on tenant-scoped tables | Same runner with Postgres advisory locks, `JSONB` bodies, and `LISTEN/NOTIFY` |
+| Schema | Versioned once-only migrations through schema v23 under a lock, stamps `schema_version` `23`, uses composite `(tenant_id, ...)` primary keys, and stores sealed `connector_secrets` | Same runner with Postgres advisory locks, `JSONB` bodies, and `LISTEN/NOTIFY` |
 | Lifecycle | Request-context tenant scope stamps and strictly filters `tenant_id`. `agent-factory db migrate|status|rollback` manage schema versions. `agent-factory db backup` runs SQLite `VACUUM INTO`. `agent-factory db retain` archives expired rows. | `db backup` requires `pg_dump` and passes `PGPASSWORD` through the environment. Same retention, tenant, and migration commands. |
 | Shutdown | `SIGINT`/`SIGTERM` stop HTTP, the scheduler, and the worker pool, then close the factory | Same |
 
@@ -206,7 +206,7 @@ Every `/api/...` route is also available as `/api/v1/...`. The tables mark true 
 | Method | Path | Kind | Purpose |
 | --- | --- | --- | --- |
 | GET | `/healthz` | canonical | Liveness |
-| GET | `/readyz` | canonical | Deep readiness: database, schema version 22, MCP health |
+| GET | `/readyz` | canonical | Deep readiness: database, schema version 23, MCP health |
 | GET | `/metrics` | canonical | Prometheus scrape (`text/plain; version=0.0.4`); operator auth when credentials exist |
 | GET | `/api/v1/openapi.json` | canonical | Embedded OpenAPI 3.1 document covering every registered HTTP route |
 | GET | `/api/auth/oidc` | canonical | Public OIDC SSO configuration without secrets |

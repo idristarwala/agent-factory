@@ -36,6 +36,9 @@ type sigstoreBundle struct {
 // VerifyKeylessBundle checks a Fulcio certificate chain, payload signature,
 // and Rekor inclusion proof from a cosign/Sigstore bundle.
 func VerifyKeylessBundle(raw []byte, digest string) error {
+	if !airgapOverrideConfigured() {
+		return verifyKeylessWithSigstoreGo(raw, digest)
+	}
 	bundle, err := parseSigstoreBundle(raw)
 	if err != nil {
 		return err
@@ -403,7 +406,7 @@ func payloadMatchesDigest(payload []byte, digest string) bool {
 func enforceKeylessIdentity(leaf *x509.Certificate) error {
 	issuer := strings.TrimSpace(os.Getenv("AGENT_FACTORY_TRUSTED_OIDC_ISSUER"))
 	san := strings.TrimSpace(os.Getenv("AGENT_FACTORY_TRUSTED_SIGNER_SAN"))
-	if Required() && (issuer == "" || san == "") {
+	if issuer == "" || san == "" {
 		return fmt.Errorf("keyless verification requires AGENT_FACTORY_TRUSTED_OIDC_ISSUER and AGENT_FACTORY_TRUSTED_SIGNER_SAN")
 	}
 	if issuer != "" && !leafHasOIDCIssuer(leaf, issuer) {

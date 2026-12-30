@@ -16,8 +16,8 @@ func (s *Store) PutCaseImage(img model.ImageEvidence, proposalID, createdAt stri
 	}
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO case_images(id, case_id, proposal_id, body, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET proposal_id = excluded.proposal_id, body = excluded.body, tenant_id = excluded.tenant_id`),
-			img.ID, img.CaseID, emptyToNil(proposalID), string(raw), createdAt, emptyToNil(s.currentTenantID()))
+			ON CONFLICT(tenant_id, id) DO UPDATE SET proposal_id = excluded.proposal_id, body = excluded.body`),
+			img.ID, img.CaseID, emptyToNil(proposalID), string(raw), createdAt, s.currentTenantID())
 		return err
 	})
 }
@@ -28,8 +28,8 @@ func (s *Store) PutCaseImageTx(tx *sql.Tx, img model.ImageEvidence, proposalID, 
 		return err
 	}
 	_, err = tx.Exec(s.q(`INSERT INTO case_images(id, case_id, proposal_id, body, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET proposal_id = excluded.proposal_id, body = excluded.body, tenant_id = excluded.tenant_id`),
-		img.ID, img.CaseID, emptyToNil(proposalID), string(raw), createdAt, emptyToNil(s.currentTenantID()))
+		ON CONFLICT(tenant_id, id) DO UPDATE SET proposal_id = excluded.proposal_id, body = excluded.body`),
+		img.ID, img.CaseID, emptyToNil(proposalID), string(raw), createdAt, s.currentTenantID())
 	return err
 }
 
@@ -71,9 +71,9 @@ func (s *Store) BindImagesToProposal(caseID, proposalID string) error {
 func (s *Store) PutLineageEdge(edge model.LineageEdge) (model.LineageEdge, bool, error) {
 	res, err := s.db.Exec(s.q(`INSERT INTO lineage_edges(id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(parent_case_id, link_id) DO NOTHING`),
+		ON CONFLICT(tenant_id, parent_case_id, link_id) DO NOTHING`),
 		edge.ID, edge.RootCaseID, edge.ParentCaseID, emptyToNil(edge.ParentProposalID), edge.ChildCaseID, edge.LinkID,
-		edge.FromDomainID, edge.ToDomainID, edge.HopDepth, edge.Trigger, boolToInt(edge.Shadow), edge.CreatedAt, emptyToNil(s.currentTenantID()))
+		edge.FromDomainID, edge.ToDomainID, edge.HopDepth, edge.Trigger, boolToInt(edge.Shadow), edge.CreatedAt, s.currentTenantID())
 	if err != nil {
 		if existing, getErr := s.LineageEdgeByParentLink(edge.ParentCaseID, edge.LinkID); getErr == nil && existing != nil {
 			return *existing, false, nil
@@ -137,8 +137,8 @@ func (s *Store) PutAddon(addon model.InstalledAddon) error {
 	}
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO addons(id, name, version, checksum, body, reviewed, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET checksum = excluded.checksum, body = excluded.body, reviewed = excluded.reviewed, tenant_id = excluded.tenant_id`),
-			addon.ID, addon.Name, addon.Version, addon.Checksum, string(raw), boolToInt(addon.Reviewed), addon.InstalledAt, emptyToNil(s.currentTenantID()))
+			ON CONFLICT(tenant_id, id) DO UPDATE SET checksum = excluded.checksum, body = excluded.body, reviewed = excluded.reviewed`),
+			addon.ID, addon.Name, addon.Version, addon.Checksum, string(raw), boolToInt(addon.Reviewed), addon.InstalledAt, s.currentTenantID())
 		return err
 	})
 }
@@ -193,8 +193,8 @@ func (s *Store) DeleteAddon(name, version string) error {
 func (s *Store) PutAddonPin(pin model.AddonPin) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO addon_pins(id, domain_id, addon_name, version, pinned_by, pinned_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(domain_id, addon_name) DO UPDATE SET version = excluded.version, pinned_by = excluded.pinned_by, pinned_at = excluded.pinned_at, id = excluded.id, tenant_id = excluded.tenant_id`),
-			pin.ID, pin.DomainID, pin.AddonName, pin.Version, emptyToNil(pin.PinnedBy), pin.PinnedAt, emptyToNil(s.currentTenantID()))
+			ON CONFLICT(tenant_id, domain_id, addon_name) DO UPDATE SET version = excluded.version, pinned_by = excluded.pinned_by, pinned_at = excluded.pinned_at, id = excluded.id`),
+			pin.ID, pin.DomainID, pin.AddonName, pin.Version, emptyToNil(pin.PinnedBy), pin.PinnedAt, s.currentTenantID())
 		return err
 	})
 }

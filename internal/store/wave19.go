@@ -20,7 +20,7 @@ func (s *Store) PutReplicationGate(rec model.ReplicationGate) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO replication_gates(id, domain_id, subject_kind, subject_id, status, body, created_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET status = excluded.status, body = excluded.body`),
+			ON CONFLICT(tenant_id, id) DO UPDATE SET status = excluded.status, body = excluded.body`),
 			rec.ID, rec.DomainID, rec.SubjectKind, rec.SubjectID, status, string(raw), rec.CreatedAt, s.tenantKey())
 		return err
 	})
@@ -68,7 +68,7 @@ func (s *Store) PutEvaluatorLock(rec model.EvaluatorLock) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO evaluator_locks(id, run_kind, run_id, hash, status, body, created_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET hash = excluded.hash, status = excluded.status, body = excluded.body`),
+			ON CONFLICT(tenant_id, id) DO UPDATE SET hash = excluded.hash, status = excluded.status, body = excluded.body`),
 			rec.ID, rec.RunKind, rec.RunID, rec.Hash, rec.Status, string(raw), rec.CreatedAt, s.tenantKey())
 		return err
 	})

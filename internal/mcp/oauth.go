@@ -192,7 +192,39 @@ func (c *Client) oauthAccessToken(ctx context.Context, force bool) (string, erro
 	if c.oauth.token.RefreshToken == "" {
 		c.oauth.token.RefreshToken = refresh
 	}
+	if c.OnOAuthToken != nil {
+		c.OnOAuthToken(c.oauth.token.AccessToken, c.oauth.token.RefreshToken, c.oauth.token.Expiry)
+	}
 	return parsed.AccessToken, nil
+}
+
+// ExportOAuthTokens returns the in-memory access and refresh tokens.
+func (c *Client) ExportOAuthTokens() (access, refresh string, expiry time.Time) {
+	if c == nil || c.oauth == nil {
+		if c != nil && c.OAuth != nil {
+			return "", c.OAuth.RefreshToken, time.Time{}
+		}
+		return "", "", time.Time{}
+	}
+	c.oauth.mu.Lock()
+	defer c.oauth.mu.Unlock()
+	return c.oauth.token.AccessToken, c.oauth.token.RefreshToken, c.oauth.token.Expiry
+}
+
+// ImportOAuthTokens restores previously persisted access and refresh tokens.
+func (c *Client) ImportOAuthTokens(access, refresh string, expiry time.Time) {
+	if c == nil {
+		return
+	}
+	if c.oauth == nil {
+		c.oauth = &oauthState{}
+	}
+	c.oauth.mu.Lock()
+	defer c.oauth.mu.Unlock()
+	c.oauth.token = oauthToken{AccessToken: access, RefreshToken: refresh, Expiry: expiry}
+	if c.OAuth != nil && refresh != "" {
+		c.OAuth.RefreshToken = refresh
+	}
 }
 
 func (c *Client) applyHTTPAuth(ctx context.Context, req *http.Request) error {

@@ -10,7 +10,7 @@ import (
 )
 
 // CurrentSchemaVersion is the stamped schema_version.
-const CurrentSchemaVersion = "22"
+const CurrentSchemaVersion = "23"
 
 // Ping verifies database connectivity.
 func (s *Store) Ping(ctx context.Context) error {
@@ -99,7 +99,9 @@ func (s *Store) CountActiveLessons() (map[string]int, int, error) {
 
 // UsageByDomainRole totals tokens grouped by domain and role.
 func (s *Store) UsageByDomainRole() ([]UsageRow, error) {
-	rows, err := s.reader().Query(`SELECT domain_id, role, COALESCE(SUM(total_tokens),0) FROM model_usage GROUP BY domain_id, role`)
+	query, args := s.withTenant(`SELECT domain_id, role, COALESCE(SUM(total_tokens),0) FROM model_usage`, nil)
+	query += ` GROUP BY domain_id, role`
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}

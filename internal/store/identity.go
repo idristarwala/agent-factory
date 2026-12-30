@@ -67,9 +67,9 @@ func (s *Store) PutAPIToken(tok APIToken) error {
 	}
 	_, err = s.db.Exec(s.q(`INSERT INTO api_tokens(id, actor_id, name, token_hash, scopes, expires_at, revoked_at, created_at, last_used_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET actor_id = excluded.actor_id, name = excluded.name, token_hash = excluded.token_hash,
-		scopes = excluded.scopes, expires_at = excluded.expires_at, revoked_at = excluded.revoked_at, last_used_at = excluded.last_used_at, tenant_id = excluded.tenant_id`),
-		tok.ID, tok.ActorID, tok.Name, tok.TokenHash, string(scopes), nullIfEmpty(tok.ExpiresAt), nullIfEmpty(tok.RevokedAt), tok.CreatedAt, nullIfEmpty(tok.LastUsedAt), emptyToNil(tenant))
+		ON CONFLICT(tenant_id, id) DO UPDATE SET actor_id = excluded.actor_id, name = excluded.name, token_hash = excluded.token_hash,
+		scopes = excluded.scopes, expires_at = excluded.expires_at, revoked_at = excluded.revoked_at, last_used_at = excluded.last_used_at`),
+		tok.ID, tok.ActorID, tok.Name, tok.TokenHash, string(scopes), nullIfEmpty(tok.ExpiresAt), nullIfEmpty(tok.RevokedAt), tok.CreatedAt, nullIfEmpty(tok.LastUsedAt), tenant)
 	return err
 }
 
@@ -156,9 +156,9 @@ func (s *Store) ListSessions(actorID string) ([]SessionRow, error) {
 func (s *Store) PutReviewClaim(claim ReviewClaim) error {
 	_, err := s.db.Exec(s.q(`INSERT INTO review_claims(case_id, claimed_by, claimed_until, claimed_at, session_id, renewed_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(case_id) DO UPDATE SET claimed_by = excluded.claimed_by, claimed_until = excluded.claimed_until,
-		claimed_at = excluded.claimed_at, session_id = excluded.session_id, renewed_at = excluded.renewed_at, tenant_id = excluded.tenant_id`),
-		claim.CaseID, claim.ClaimedBy, claim.ClaimedUntil, claim.ClaimedAt, nullIfEmpty(claim.SessionID), nullIfEmpty(claim.RenewedAt), emptyToNil(s.currentTenantID()))
+		ON CONFLICT(tenant_id, case_id) DO UPDATE SET claimed_by = excluded.claimed_by, claimed_until = excluded.claimed_until,
+		claimed_at = excluded.claimed_at, session_id = excluded.session_id, renewed_at = excluded.renewed_at`),
+		claim.CaseID, claim.ClaimedBy, claim.ClaimedUntil, claim.ClaimedAt, nullIfEmpty(claim.SessionID), nullIfEmpty(claim.RenewedAt), s.currentTenantID())
 	return err
 }
 
@@ -206,16 +206,16 @@ func (s *Store) ListReviewClaims() ([]ReviewClaim, error) {
 }
 
 func (s *Store) PutOIDCState(id, nonce, verifier, createdAt, expiresAt string) error {
-	_, err := s.db.Exec(s.q(`INSERT INTO oidc_states(id, nonce, code_verifier, created_at, expires_at) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET nonce = excluded.nonce, code_verifier = excluded.code_verifier, expires_at = excluded.expires_at`),
-		id, nonce, verifier, createdAt, expiresAt)
+	_, err := s.db.Exec(s.q(`INSERT INTO oidc_states(id, nonce, code_verifier, created_at, expires_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(tenant_id, id) DO UPDATE SET nonce = excluded.nonce, code_verifier = excluded.code_verifier, expires_at = excluded.expires_at`),
+		id, nonce, verifier, createdAt, expiresAt, s.currentTenantID())
 	return err
 }
 
 func (s *Store) TakeOIDCState(id string) (nonce, verifier, expiresAt string, err error) {
 	err = s.retryBusy(func() error {
 		nonce, verifier, expiresAt = "", "", ""
-		scanErr := s.db.QueryRow(s.q(`DELETE FROM oidc_states WHERE id = ? RETURNING nonce, code_verifier, expires_at`), id).Scan(&nonce, &verifier, &expiresAt)
+		scanErr := s.db.QueryRow(s.q(`DELETE FROM oidc_states WHERE id = ? AND COALESCE(tenant_id, '') = ? RETURNING nonce, code_verifier, expires_at`), id, s.currentTenantID()).Scan(&nonce, &verifier, &expiresAt)
 		if scanErr == sql.ErrNoRows {
 			return nil
 		}
@@ -227,10 +227,10 @@ func (s *Store) TakeOIDCState(id string) (nonce, verifier, expiresAt string, err
 func (s *Store) PutForceOverride(row ForceOverride) error {
 	_, err := s.db.Exec(s.q(`INSERT INTO force_overrides(id, kind, subject_id, domain_id, actor_id, session_id, signature, reason, payload, status, second_actor_id, second_session_id, second_signature, created_at, settled_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET status = excluded.status, second_actor_id = excluded.second_actor_id, second_session_id = excluded.second_session_id,
+		ON CONFLICT(tenant_id, id) DO UPDATE SET status = excluded.status, second_actor_id = excluded.second_actor_id, second_session_id = excluded.second_session_id,
 		second_signature = excluded.second_signature, settled_at = excluded.settled_at`),
 		row.ID, row.Kind, row.SubjectID, row.DomainID, row.ActorID, nullIfEmpty(row.SessionID), row.Signature, row.Reason, row.Payload, row.Status,
-		nullIfEmpty(row.SecondActorID), nullIfEmpty(row.SecondSessionID), nullIfEmpty(row.SecondSignature), row.CreatedAt, nullIfEmpty(row.SettledAt), emptyToNil(s.currentTenantID()))
+		nullIfEmpty(row.SecondActorID), nullIfEmpty(row.SecondSessionID), nullIfEmpty(row.SecondSignature), row.CreatedAt, nullIfEmpty(row.SettledAt), s.currentTenantID())
 	return err
 }
 

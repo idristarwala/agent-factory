@@ -23,7 +23,7 @@ func (s *Store) PutToolTrust(rec model.ToolTrustRecord) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO tool_trust_records(id, domain_id, agent_id, tool_name, tier, body, updated_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET tier = excluded.tier, body = excluded.body, updated_at = excluded.updated_at`),
+			ON CONFLICT(tenant_id, id) DO UPDATE SET tier = excluded.tier, body = excluded.body, updated_at = excluded.updated_at`),
 			rec.ID, rec.DomainID, rec.AgentID, rec.ToolName, rec.Tier, string(raw), rec.UpdatedAt, s.tenantKey())
 		return err
 	})
@@ -94,7 +94,7 @@ func (s *Store) PutCriticReview(rec model.CriticReview) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO critic_reviews(id, case_id, domain_id, action_id, decision, body, created_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET decision = excluded.decision, body = excluded.body`),
+			ON CONFLICT(tenant_id, id) DO UPDATE SET decision = excluded.decision, body = excluded.body`),
 			rec.ID, rec.CaseID, rec.DomainID, rec.ActionID, rec.Decision, string(raw), rec.CreatedAt, s.tenantKey())
 		return err
 	})

@@ -17,8 +17,8 @@ func (s *Store) PutEvalRun(run model.EvalRun) error {
 	}
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO eval_runs(id, domain_id, mode, cases_path, body, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET body = excluded.body`),
-			run.ID, run.DomainID, run.Mode, emptyToNil(run.CasesPath), string(raw), run.CreatedAt, emptyToNil(s.currentTenantID()))
+			ON CONFLICT(tenant_id, id) DO UPDATE SET body = excluded.body`),
+			run.ID, run.DomainID, run.Mode, emptyToNil(run.CasesPath), string(raw), run.CreatedAt, s.currentTenantID())
 		return err
 	})
 }
@@ -89,9 +89,9 @@ func (s *Store) PutTrigger(tr model.InboundTrigger) error {
 		return err
 	}
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO inbound_triggers(id, domain_id, kind, enabled, spec, secret, last_run_at, next_run_at, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET
+		_, err := s.db.Exec(s.q(`INSERT INTO inbound_triggers(id, domain_id, kind, enabled, spec, secret, last_run_at, next_run_at, created_at, updated_at, tenant_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(tenant_id, id) DO UPDATE SET
 				domain_id = excluded.domain_id,
 				kind = excluded.kind,
 				enabled = excluded.enabled,
@@ -101,7 +101,7 @@ func (s *Store) PutTrigger(tr model.InboundTrigger) error {
 				next_run_at = excluded.next_run_at,
 				updated_at = excluded.updated_at`),
 			tr.ID, tr.DomainID, tr.Kind, enabled, string(raw), emptyToNil(sealed),
-			emptyToNil(tr.LastRunAt), emptyToNil(tr.NextRunAt), tr.CreatedAt, tr.UpdatedAt)
+			emptyToNil(tr.LastRunAt), emptyToNil(tr.NextRunAt), tr.CreatedAt, tr.UpdatedAt, s.currentTenantID())
 		return err
 	})
 }
@@ -112,7 +112,7 @@ func (s *Store) GetTrigger(id string) (*model.InboundTrigger, error) {
 	var enabled int
 	var tr model.InboundTrigger
 	err := s.reader().QueryRow(s.q(`SELECT id, domain_id, kind, enabled, spec, secret, last_run_at, next_run_at, created_at, updated_at
-		FROM inbound_triggers WHERE id = ?`), id).Scan(
+		FROM inbound_triggers WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID()).Scan(
 		&tr.ID, &tr.DomainID, &tr.Kind, &enabled, &spec, &secret, &last, &next, &tr.CreatedAt, &tr.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -229,7 +229,7 @@ func (s *Store) PutTriggerRun(run model.TriggerRun) (model.TriggerRun, bool, err
 	err := s.Tx(func(tx *sql.Tx) error {
 		var id, triggerID, domainID, key, caseID, status, detail, created string
 		err := tx.QueryRow(s.q(`SELECT id, trigger_id, domain_id, idempotency_key, COALESCE(case_id, ''), status, COALESCE(detail, ''), created_at
-			FROM trigger_runs WHERE trigger_id = ? AND idempotency_key = ?`), run.TriggerID, run.IdempotencyKey).
+			FROM trigger_runs WHERE trigger_id = ? AND idempotency_key = ? AND COALESCE(tenant_id, '') = ?`), run.TriggerID, run.IdempotencyKey, s.currentTenantID()).
 			Scan(&id, &triggerID, &domainID, &key, &caseID, &status, &detail, &created)
 		if err == nil {
 			existing = model.TriggerRun{ID: id, TriggerID: triggerID, DomainID: domainID, IdempotencyKey: key, CaseID: caseID, Status: status, Detail: detail, CreatedAt: created}
@@ -238,9 +238,9 @@ func (s *Store) PutTriggerRun(run model.TriggerRun) (model.TriggerRun, bool, err
 		if err != sql.ErrNoRows {
 			return err
 		}
-		_, err = tx.Exec(s.q(`INSERT INTO trigger_runs(id, trigger_id, domain_id, idempotency_key, case_id, status, detail, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
-			run.ID, run.TriggerID, run.DomainID, run.IdempotencyKey, emptyToNil(run.CaseID), run.Status, emptyToNil(run.Detail), run.CreatedAt)
+		_, err = tx.Exec(s.q(`INSERT INTO trigger_runs(id, trigger_id, domain_id, idempotency_key, case_id, status, detail, created_at, tenant_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			run.ID, run.TriggerID, run.DomainID, run.IdempotencyKey, emptyToNil(run.CaseID), run.Status, emptyToNil(run.Detail), run.CreatedAt, s.currentTenantID())
 		if err != nil {
 			return err
 		}
@@ -263,8 +263,8 @@ func (s *Store) ListTriggerRuns(domainID, triggerID string, limit int) ([]model.
 	if limit <= 0 {
 		limit = 50
 	}
-	query := `SELECT id, trigger_id, domain_id, idempotency_key, COALESCE(case_id, ''), status, COALESCE(detail, ''), created_at FROM trigger_runs WHERE 1=1`
-	args := []any{}
+	query := `SELECT id, trigger_id, domain_id, idempotency_key, COALESCE(case_id, ''), status, COALESCE(detail, ''), created_at FROM trigger_runs WHERE COALESCE(tenant_id, '') = ?`
+	args := []any{s.currentTenantID()}
 	if domainID != "" {
 		query += ` AND domain_id = ?`
 		args = append(args, domainID)
@@ -295,7 +295,7 @@ func (s *Store) ClaimScheduleFire(triggerID, windowKey, now string) (bool, error
 	claimed := false
 	err := s.Tx(func(tx *sql.Tx) error {
 		var existing string
-		err := tx.QueryRow(s.q(`SELECT id FROM trigger_runs WHERE trigger_id = ? AND idempotency_key = ?`), triggerID, windowKey).Scan(&existing)
+		err := tx.QueryRow(s.q(`SELECT id FROM trigger_runs WHERE trigger_id = ? AND idempotency_key = ? AND COALESCE(tenant_id, '') = ?`), triggerID, windowKey, s.currentTenantID()).Scan(&existing)
 		if err == nil {
 			claimed = false
 			return nil
@@ -303,7 +303,7 @@ func (s *Store) ClaimScheduleFire(triggerID, windowKey, now string) (bool, error
 		if err != sql.ErrNoRows {
 			return err
 		}
-		_, err = tx.Exec(s.q(`UPDATE inbound_triggers SET last_run_at = ?, updated_at = ? WHERE id = ? AND enabled = 1`), now, now, triggerID)
+		_, err = tx.Exec(s.q(`UPDATE inbound_triggers SET last_run_at = ?, updated_at = ? WHERE id = ? AND enabled = 1 AND COALESCE(tenant_id, '') = ?`), now, now, triggerID, s.currentTenantID())
 		if err != nil {
 			return err
 		}

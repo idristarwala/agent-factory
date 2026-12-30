@@ -16,7 +16,7 @@ func (s *Store) PutBusinessValueRun(rec model.BusinessValueRun) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO business_value_runs(id, dataset_id, method, body, created_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET body = excluded.body, dataset_id = excluded.dataset_id, method = excluded.method`),
+			ON CONFLICT(tenant_id, id) DO UPDATE SET body = excluded.body, dataset_id = excluded.dataset_id, method = excluded.method`),
 			rec.ID, rec.DatasetID, rec.Method, string(raw), rec.CreatedAt, s.tenantKey())
 		return err
 	})
@@ -60,7 +60,7 @@ func (s *Store) PutPublicSubmission(rec model.PublicSubmission) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO public_submissions(id, benchmark, status, body, created_at, updated_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET status = excluded.status, body = excluded.body, updated_at = excluded.updated_at`),
+			ON CONFLICT(tenant_id, id) DO UPDATE SET status = excluded.status, body = excluded.body, updated_at = excluded.updated_at`),
 			rec.ID, rec.Benchmark, rec.Status, string(raw), rec.CreatedAt, rec.UpdatedAt, s.tenantKey())
 		return err
 	})
@@ -104,7 +104,7 @@ func (s *Store) PutChallengePack(rec model.ChallengePackRecord) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO challenge_packs(id, name, status, body, created_at, updated_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET status = excluded.status, body = excluded.body, updated_at = excluded.updated_at`),
+			ON CONFLICT(tenant_id, id) DO UPDATE SET status = excluded.status, body = excluded.body, updated_at = excluded.updated_at`),
 			rec.ID, rec.Name, rec.Status, string(raw), rec.CreatedAt, rec.UpdatedAt, s.tenantKey())
 		return err
 	})

@@ -234,8 +234,8 @@ func (s *Store) archiveQuery(kind, query, cutoff string, policy RetentionPolicy,
 	if _, err := s.db.Exec(s.q(delQuery), delArgs...); err != nil {
 		return ArchiveResult{}, err
 	}
-	_, _ = s.db.Exec(s.q(`INSERT INTO archive_runs(id, kind, destination, row_count, created_at) VALUES (?, ?, ?, ?, ?)`),
-		ids.New("arch"), kind, dest, count, clock.Format(time.Now().UTC()))
+	_, _ = s.db.Exec(s.q(`INSERT INTO archive_runs(id, kind, destination, row_count, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?)`),
+		ids.New("arch"), kind, dest, count, clock.Format(time.Now().UTC()), s.currentTenantID())
 	return ArchiveResult{Kind: kind, Rows: count, Destination: dest}, nil
 }
 
@@ -356,7 +356,11 @@ func (s *Store) RotateSecrets() (int, error) {
 		}
 		n++
 	}
-	return n, nil
+	rotated, err := s.rotateConnectorSecrets()
+	if err != nil {
+		return n, err
+	}
+	return n + rotated, nil
 }
 
 // SaveEncryptionKey stores a wrapped process DEK.

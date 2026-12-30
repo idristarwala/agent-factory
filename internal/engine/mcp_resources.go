@@ -214,6 +214,9 @@ func (f *Factory) FinishMCPOAuth(state, code string) (map[string]any, error) {
 	if err := pending.Client.CompleteAuthorization(context.Background(), pending.Request, code); err != nil {
 		return nil, err
 	}
+	if err := f.persistOAuthTokens(pending.DomainID, pending.Server, pending.Client); err != nil {
+		return nil, err
+	}
 	f.oauthMu.Lock()
 	if f.oauthClients == nil {
 		f.oauthClients = map[string]*mcp.Client{}

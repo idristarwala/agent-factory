@@ -14,8 +14,9 @@ const notifyChannel = "agent_factory_wakeup"
 
 // NotifyPayload is one cross-node wakeup.
 type NotifyPayload struct {
-	Kind string
-	ID   string
+	Kind   string
+	ID     string
+	Tenant string
 }
 
 type notifyHub struct {
@@ -37,10 +38,16 @@ func (h *notifyHub) subscribe(kind string) (<-chan NotifyPayload, func()) {
 		defer h.mu.Unlock()
 		cur := h.subs[kind]
 		out := cur[:0]
+		found := false
 		for _, item := range cur {
 			if item != ch {
 				out = append(out, item)
+			} else {
+				found = true
 			}
+		}
+		if found {
+			close(ch)
 		}
 		if len(out) == 0 {
 			delete(h.subs, kind)
@@ -69,17 +76,14 @@ func (s *Store) Notify(kind, id string) {
 	if s == nil {
 		return
 	}
-	payload := NotifyPayload{Kind: strings.TrimSpace(kind), ID: strings.TrimSpace(id)}
-	if tenant := s.currentTenantID(); tenant != "" {
-		payload.ID = tenant + ":" + payload.ID
-	}
+	payload := NotifyPayload{Kind: strings.TrimSpace(kind), ID: strings.TrimSpace(id), Tenant: s.currentTenantID()}
 	if s.hub != nil {
 		s.hub.publish(payload)
 	}
 	if s.dialect != Postgres || s.db == nil {
 		return
 	}
-	body := payload.Kind + ":" + payload.ID
+	body := payload.Tenant + "\x1f" + payload.Kind + ":" + payload.ID
 	_ = s.retryBusy(func() error {
 		_, err := s.db.Exec(`SELECT pg_notify($1, $2)`, notifyChannel, body)
 		return err
@@ -93,7 +97,22 @@ func (s *Store) SubscribeNotify(kind string) (<-chan NotifyPayload, func()) {
 		close(ch)
 		return ch, func() {}
 	}
-	return s.hub.subscribe(kind)
+	inner, cancel := s.hub.subscribe(kind)
+	out := make(chan NotifyPayload, 8)
+	tenant := s.currentTenantID()
+	go func() {
+		defer close(out)
+		for payload := range inner {
+			if payload.Tenant != tenant {
+				continue
+			}
+			select {
+			case out <- payload:
+			default:
+			}
+		}
+	}()
+	return out, cancel
 }
 
 func (s *Store) startListener() {
@@ -149,12 +168,17 @@ func (s *Store) listenOnce(ctx context.Context) error {
 		if notification == nil {
 			continue
 		}
-		kind, id, ok := strings.Cut(notification.Payload, ":")
+		tenant, rest, hasTenant := strings.Cut(notification.Payload, "\x1f")
+		if !hasTenant {
+			rest = notification.Payload
+			tenant = ""
+		}
+		kind, id, ok := strings.Cut(rest, ":")
 		if !ok {
-			kind = notification.Payload
+			kind = rest
 		}
 		if s.hub != nil {
-			s.hub.publish(NotifyPayload{Kind: kind, ID: id})
+			s.hub.publish(NotifyPayload{Kind: kind, ID: id, Tenant: tenant})
 		}
 	}
 }

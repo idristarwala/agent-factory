@@ -402,9 +402,8 @@ func (s *Store) Put(kind, id string, body any) error {
 			return err
 		}
 		_, err := s.db.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at
-			WHERE COALESCE(records.tenant_id, '') = COALESCE(excluded.tenant_id, '')`),
-			kind, storedID, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), emptyToNil(hot.TenantID))
+			ON CONFLICT(tenant_id, kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at`),
+			kind, storedID, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), hot.TenantID)
 		return err
 	})
 }
@@ -424,9 +423,8 @@ func (s *Store) PutTx(tx *sql.Tx, kind, id string, body any) error {
 		return err
 	}
 	_, err = tx.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at
-		WHERE COALESCE(records.tenant_id, '') = COALESCE(excluded.tenant_id, '')`),
-		kind, storedID, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), emptyToNil(hot.TenantID))
+		ON CONFLICT(tenant_id, kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at`),
+		kind, storedID, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), hot.TenantID)
 	return err
 }
 
@@ -846,7 +844,11 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 	}
 	return s.retryBusy(func() error {
 		hot := extractHotColumns("event", "", raw, s.currentTenantID())
-		_, err := s.db.Exec(s.q(`INSERT INTO events(at, kind, body, tenant_id, domain_id) VALUES (?, ?, ?, ?, ?)`), at, kind, string(raw), emptyToNil(hot.TenantID), emptyToNil(hot.DomainID))
+		var seq int64
+		if err := s.db.QueryRow(s.q(`SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE COALESCE(tenant_id, '') = ?`), hot.TenantID).Scan(&seq); err != nil {
+			return err
+		}
+		_, err := s.db.Exec(s.q(`INSERT INTO events(seq, at, kind, body, tenant_id, domain_id) VALUES (?, ?, ?, ?, ?, ?)`), seq, at, kind, string(raw), hot.TenantID, emptyToNil(hot.DomainID))
 		if err == nil {
 			s.Notify("event", hot.DomainID)
 		}
@@ -855,12 +857,8 @@ func (s *Store) AppendEvent(at, kind string, body map[string]any) error {
 }
 
 func (s *Store) Events() ([]model.Event, error) {
-	query := `SELECT seq, at, kind, body FROM events`
-	args := []any{}
-	if tenant := s.currentTenantID(); tenant != "" {
-		query += ` WHERE tenant_id = ?`
-		args = append(args, tenant)
-	}
+	query := `SELECT seq, at, kind, body FROM events WHERE COALESCE(tenant_id, '') = ?`
+	args := []any{s.currentTenantID()}
 	query += ` ORDER BY seq`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -998,22 +996,11 @@ func (s *Store) retryBusy(fn func() error) error {
 
 func (s *Store) refuseForeignRecord(kind, id string) error {
 	var tenant sql.NullString
-	err := s.reader().QueryRow(s.q(`SELECT tenant_id FROM records WHERE kind = ? AND id = ?`), kind, id).Scan(&tenant)
+	err := s.reader().QueryRow(s.q(`SELECT tenant_id FROM records WHERE kind = ? AND id = ? AND COALESCE(tenant_id, '') = ?`), kind, id, s.currentTenantID()).Scan(&tenant)
 	if err == sql.ErrNoRows {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	current := s.currentTenantID()
-	existing := ""
-	if tenant.Valid {
-		existing = tenant.String
-	}
-	if existing != current {
-		return fmt.Errorf("record belongs to another tenant")
-	}
-	return nil
+	return err
 }
 
 func (s *Store) Lookup(key string) (map[string]any, error) {
@@ -1050,26 +1037,26 @@ func (s *Store) Remember(key string, result map[string]any) (map[string]any, err
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(s.q(`INSERT INTO idempotency(key, result, created_at, tenant_id) VALUES (?, ?, ?, ?)`), key, string(raw), clock.Format(time.Now().UTC()), emptyToNil(s.currentTenantID()))
+		_, err = tx.Exec(s.q(`INSERT INTO idempotency(key, result, created_at, tenant_id) VALUES (?, ?, ?, ?)`), key, string(raw), clock.Format(time.Now().UTC()), s.currentTenantID())
 		return err
 	})
 	return existing, err
 }
 
 func (s *Store) StorePersonal(id, payload string) error {
-	_, err := s.db.Exec(s.q(`INSERT INTO personal(id, payload, removed) VALUES (?, ?, 0)
-		ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, removed = 0`), id, payload)
+	_, err := s.db.Exec(s.q(`INSERT INTO personal(id, payload, removed, tenant_id) VALUES (?, ?, 0, ?)
+		ON CONFLICT(tenant_id, id) DO UPDATE SET payload = excluded.payload, removed = 0`), id, payload, s.currentTenantID())
 	return err
 }
 
 func (s *Store) DeletePersonal(id string) error {
-	_, err := s.db.Exec(s.q(`UPDATE personal SET payload = NULL, removed = 1 WHERE id = ?`), id)
+	_, err := s.db.Exec(s.q(`UPDATE personal SET payload = NULL, removed = 1 WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID())
 	return err
 }
 
 func (s *Store) PersonalRemoved(id string) (bool, error) {
 	var removed int
-	err := s.reader().QueryRow(s.q(`SELECT removed FROM personal WHERE id = ?`), id).Scan(&removed)
+	err := s.reader().QueryRow(s.q(`SELECT removed FROM personal WHERE id = ? AND COALESCE(tenant_id, '') = ?`), id, s.currentTenantID()).Scan(&removed)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -1125,13 +1112,14 @@ func (s *Store) SetMeta(key, value string) error {
 
 func (s *Store) PutCredential(actorID, tokenHash, createdAt string) error {
 	_, err := s.db.Exec(s.q(`INSERT INTO credentials(actor_id, token_hash, created_at, tenant_id) VALUES (?, ?, ?, ?)
-		ON CONFLICT(actor_id) DO UPDATE SET token_hash = excluded.token_hash, created_at = excluded.created_at, tenant_id = excluded.tenant_id`), actorID, tokenHash, createdAt, emptyToNil(s.currentTenantID()))
+		ON CONFLICT(tenant_id, actor_id) DO UPDATE SET token_hash = excluded.token_hash, created_at = excluded.created_at`), actorID, tokenHash, createdAt, s.currentTenantID())
 	return err
 }
 
 func (s *Store) ActorByTokenHash(tokenHash string) (string, error) {
 	var actorID string
-	err := s.reader().QueryRow(s.q(`SELECT actor_id FROM credentials WHERE token_hash = ?`), tokenHash).Scan(&actorID)
+	query, args := s.withTenant(`SELECT actor_id FROM credentials WHERE token_hash = ?`, []any{tokenHash})
+	err := s.reader().QueryRow(s.q(query), args...).Scan(&actorID)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -1140,29 +1128,26 @@ func (s *Store) ActorByTokenHash(tokenHash string) (string, error) {
 
 func (s *Store) CredentialCount() (int, error) {
 	var n int
-	err := s.reader().QueryRow(`SELECT COUNT(*) FROM credentials`).Scan(&n)
+	query, args := s.withTenant(`SELECT COUNT(*) FROM credentials`, nil)
+	err := s.reader().QueryRow(s.q(query), args...).Scan(&n)
 	return n, err
 }
 
 func (s *Store) HasCredential(actorID string) (bool, error) {
 	var n int
-	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM credentials WHERE actor_id = ?`), actorID).Scan(&n)
+	query, args := s.withTenant(`SELECT COUNT(*) FROM credentials WHERE actor_id = ?`, []any{actorID})
+	err := s.reader().QueryRow(s.q(query), args...).Scan(&n)
 	return n > 0, err
 }
 
 func (s *Store) PutSession(id, actorID, tokenHash, expiresAt, createdAt string) error {
 	_, err := s.db.Exec(s.q(`INSERT INTO sessions(id, actor_id, token_hash, expires_at, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET actor_id = excluded.actor_id, token_hash = excluded.token_hash, expires_at = excluded.expires_at`), id, actorID, tokenHash, expiresAt, createdAt, emptyToNil(s.currentTenantID()))
+		ON CONFLICT(tenant_id, id) DO UPDATE SET actor_id = excluded.actor_id, token_hash = excluded.token_hash, expires_at = excluded.expires_at`), id, actorID, tokenHash, expiresAt, createdAt, s.currentTenantID())
 	return err
 }
 
 func (s *Store) GetSession(id string) (actorID, tokenHash, expiresAt string, err error) {
-	query := `SELECT actor_id, token_hash, expires_at FROM sessions WHERE id = ?`
-	args := []any{id}
-	if tenant := s.currentTenantID(); tenant != "" {
-		query += ` AND tenant_id = ?`
-		args = append(args, tenant)
-	}
+	query, args := s.withTenant(`SELECT actor_id, token_hash, expires_at FROM sessions WHERE id = ?`, []any{id})
 	err = s.reader().QueryRow(s.q(query), args...).Scan(&actorID, &tokenHash, &expiresAt)
 	if err == sql.ErrNoRows {
 		return "", "", "", nil
@@ -1171,6 +1156,7 @@ func (s *Store) GetSession(id string) (actorID, tokenHash, expiresAt string, err
 }
 
 func (s *Store) DeleteSession(id string) error {
-	_, err := s.db.Exec(s.q(`DELETE FROM sessions WHERE id = ?`), id)
+	query, args := s.withTenant(`DELETE FROM sessions WHERE id = ?`, []any{id})
+	_, err := s.db.Exec(s.q(query), args...)
 	return err
 }
