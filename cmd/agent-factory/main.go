@@ -604,10 +604,17 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	reviewer, err := eval.RunReviewerCatch(os.TempDir())
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	_ = os.MkdirAll("eval-results", 0o755)
 	b, _ := json.MarshalIndent(planted, "", "  ")
 	_ = os.WriteFile("eval-results/planted.json", b, 0o644)
-	out := map[string]any{"experiment": report, "planted": planted}
+	rb, _ := json.MarshalIndent(reviewer, "", "  ")
+	_ = os.WriteFile("eval-results/reviewer.json", rb, 0o644)
+	out := map[string]any{"experiment": report, "planted": planted, "reviewer": reviewer}
 	if *live {
 		liveReport, err := eval.RunLiveComparison(7, "eval-results")
 		if err != nil {

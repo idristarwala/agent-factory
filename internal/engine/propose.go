@@ -10,7 +10,6 @@ import (
 	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
-	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/llm"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
@@ -510,9 +509,12 @@ func applyOfflineRules(rules []map[string]any, facts []model.Evidence, lessons [
 			}
 		}
 	}
-	if inferred, ok := learning.InferredAnswer(lessonText); ok && contains(allowed, inferred) {
-		if inferred == "grouped" || strings.Contains(lessonText, "never split") || strings.Contains(lessonText, "same group") || strings.Contains(lessonText, "one group") {
-			return inferred, []any{"offline rule: lesson statement"}
+	for _, rule := range rules {
+		when, _ := rule["when"].(string)
+		answer, _ := rule["answer"].(string)
+		needle, _ := rule["lesson"].(string)
+		if when == "lesson_contains" && needle != "" && strings.Contains(lessonText, strings.ToLower(needle)) {
+			return answer, []any{"offline rule: lesson contains"}
 		}
 	}
 	for _, rule := range rules {
@@ -1104,6 +1106,7 @@ func answerFieldDocs(d model.Domain) []map[string]any {
 		out = append(out, map[string]any{
 			"name": field.Name, "type": field.Type, "required": field.Required,
 			"description": field.Description, "enum": field.Enum, "pattern": field.Pattern,
+			"unordered": field.Unordered,
 		})
 	}
 	return out

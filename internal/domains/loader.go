@@ -623,7 +623,7 @@ func validateAnswerFields(fields []model.AnswerField) error {
 		}
 		seen[name] = true
 		switch strings.ToLower(strings.TrimSpace(field.Type)) {
-		case "", "string", "number", "boolean", "enum":
+		case "", "string", "number", "boolean", "enum", "list", "array":
 		default:
 			return fmt.Errorf("answer field %s: unknown type %q", name, field.Type)
 		}
