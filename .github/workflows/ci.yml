@@ -63,10 +63,11 @@ jobs:
           test "${{ needs.go-packages.result }}" = success
           test "${{ needs.go-engine.result }}" = success
 
-  postgres:
-    name: postgres
+  postgres-store:
+    name: postgres-store
     runs-on: ubuntu-latest
-    services:
+    timeout-minutes: 15
+    services: &postgres-service
       postgres:
         image: postgres:16
         env:
@@ -80,14 +81,45 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-    env:
+    env: &postgres-env
       DATABASE_URL: postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
-      - run: go test -race -timeout 15m ./internal/store ./internal/engine
+      - run: go test -race -timeout 10m ./internal/store
+
+  postgres-engine:
+    name: postgres-engine-${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    services: *postgres-service
+    env: *postgres-env
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: test engine shard on PostgreSQL
+        run: bash scripts/ci_engine_shard.sh "${{ matrix.shard }}" 4
+
+  postgres:
+    name: postgres
+    if: ${{ always() }}
+    needs: [postgres-store, postgres-engine]
+    runs-on: ubuntu-latest
+    steps:
+      - name: require PostgreSQL shards
+        run: |
+          echo "postgres-store=${{ needs.postgres-store.result }}"
+          echo "postgres-engine=${{ needs.postgres-engine.result }}"
+          test "${{ needs.postgres-store.result }}" = success
+          test "${{ needs.postgres-engine.result }}" = success
 
   web:
     name: web
