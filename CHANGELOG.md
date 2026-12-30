@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 - 2026-12-30
+
+This release ships v1.7.0 pattern-finding domains 13–15, v1.5.0 platform hardening, and v1.6.0 Blitz Adoption on one tree. Schema v23 stores `observation_archive` and `model_facts`. Schema v24 stores composite `(tenant_id, ...)` primary keys and sealed `connector_secrets`.
 
 ### Security
 
