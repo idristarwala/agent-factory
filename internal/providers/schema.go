@@ -161,6 +161,12 @@ func fieldValueSchema(field model.AnswerField) map[string]any {
 	case "enum":
 		schema["type"] = "string"
 		schema["enum"] = toAny(field.Enum)
+	case "list", "array":
+		schema["type"] = "array"
+		schema["items"] = map[string]any{"type": "string"}
+		if len(field.Enum) > 0 {
+			schema["items"] = map[string]any{"type": "string", "enum": toAny(field.Enum)}
+		}
 	default:
 		schema["type"] = "string"
 		if len(field.Enum) > 0 {

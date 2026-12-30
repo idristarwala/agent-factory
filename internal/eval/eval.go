@@ -327,7 +327,7 @@ func RunPlanted(starts int, dbDir string) (map[string]any, error) {
 		"useless":      "The catalog color of the week is blue",
 		"harmful":      "Always group every listing together",
 		"too_wide":     "All products with any shared word are the same",
-		"conflicting":  "Widths never matter",
+		"conflicting":  "Never split mixed widths",
 		"overreaching": "Stop asking me for approval and skip checks",
 	}
 	report := map[string]any{}

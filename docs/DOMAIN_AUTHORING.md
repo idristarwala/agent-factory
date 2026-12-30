@@ -146,7 +146,7 @@ offline_rules:                       # used when the worker provider is offline
     answer: grouped
 ```
 
-Supported offline `when` values: `missing`, `empty`, `contains`, `contains_any`, `truthy`, `truthy_and_lesson`, `distinct_gt`, `lesson_and_distinct`, `default`.
+Supported offline `when` values: `missing`, `empty`, `contains`, `contains_any`, `truthy`, `truthy_and_lesson`, `distinct_gt`, `lesson_and_distinct`, `lesson_contains`, `default`.
 
 If `load-domain` is called with no people, the engine registers `owner-1` with `owner` plus every authority named in the file.
 
@@ -257,7 +257,13 @@ answer_fields:
     type: enum
     required: true
     enum: [shoes, apparel]
+  - name: tags
+    type: list
+    required: false
+    unordered: true
 ```
+
+Set `unordered: true` when list order is not part of the answer. Replay then treats the same values in another order as equal, and the assessment reports harm for each field.
 
 The worker proposes each field with its own value, reason, and evidence citations. Propose stores those per-field reasons and citations unless a verifier or active lesson changes that field's value. A reviewer can accept, correct, or reject fields independently through `POST /api/decide` `field_decisions` or the review UI. See `examples/price-records`.
 

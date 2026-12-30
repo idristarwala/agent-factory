@@ -337,7 +337,7 @@ func MixOrExact(d model.Domain, answer, truth any) float64 {
 		want, _ := truth.(map[string]any)
 		matched := 0
 		for _, field := range d.AnswerFields {
-			if AnswersEqual(got[field.Name], want[field.Name]) || scalarNumericEqual(got[field.Name], want[field.Name]) {
+			if FieldValuesEqual(field, got[field.Name], want[field.Name]) {
 				matched++
 			}
 		}
@@ -363,12 +363,129 @@ func MixFieldScores(d model.Domain, got, want map[string]any) (float64, map[stri
 			ns := ScoreNumeric(got[field.Name], want[field.Name], spec)
 			score = ns.Score
 			details[field.Name] = ns
-		} else if AnswersEqual(got[field.Name], want[field.Name]) || scalarNumericEqual(got[field.Name], want[field.Name]) {
+		} else if FieldValuesEqual(field, got[field.Name], want[field.Name]) {
 			score = 1
 		}
 		total += score
 	}
 	return total / float64(len(d.AnswerFields)), details
+}
+
+// FieldValuesEqual compares one answer field, ignoring order when the domain
+// marks the field as an unordered list.
+func FieldValuesEqual(field model.AnswerField, got, want any) bool {
+	if field.Unordered {
+		return UnorderedEqual(got, want)
+	}
+	return AnswersEqual(got, want) || scalarNumericEqual(got, want)
+}
+
+// FieldByName returns the declared answer field, if any.
+func FieldByName(d model.Domain, name string) (model.AnswerField, bool) {
+	for _, field := range d.AnswerFields {
+		if field.Name == name {
+			return field, true
+		}
+	}
+	return model.AnswerField{}, false
+}
+
+// UnorderedEqual treats two list values as equal when they contain the same
+// items, regardless of order. Non-lists fall back to exact comparison.
+func UnorderedEqual(a, b any) bool {
+	left, lok := asList(a)
+	right, rok := asList(b)
+	if !lok || !rok {
+		return AnswersEqual(a, b) || scalarNumericEqual(a, b)
+	}
+	if len(left) != len(right) {
+		return false
+	}
+	used := make([]bool, len(right))
+	for _, item := range left {
+		found := false
+		for i, other := range right {
+			if used[i] {
+				continue
+			}
+			if AnswersEqual(item, other) || scalarNumericEqual(item, other) {
+				used[i] = true
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func asList(v any) ([]any, bool) {
+	switch t := v.(type) {
+	case []any:
+		return t, true
+	case []string:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = item
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+// FieldHarmFromReplay counts, for each answer field, how many held-out cases
+// got worse or better after the candidate lesson.
+func FieldHarmFromReplay(d model.Domain, replay map[string]any) map[string]any {
+	out := map[string]any{}
+	if len(d.AnswerFields) == 0 || len(replay) == 0 {
+		return out
+	}
+	type counts struct {
+		Broken    int `json:"broken"`
+		Fixed     int `json:"fixed"`
+		Unchanged int `json:"unchanged"`
+	}
+	stats := map[string]*counts{}
+	for _, field := range d.AnswerFields {
+		stats[field.Name] = &counts{}
+	}
+	for _, raw := range replay {
+		row, _ := raw.(map[string]any)
+		if row == nil {
+			continue
+		}
+		truth := row["ground_truth"]
+		baseAnswers, _ := row["baseline_answers"].([]any)
+		candAnswers, _ := row["candidate_answers"].([]any)
+		if len(baseAnswers) == 0 || len(candAnswers) == 0 {
+			continue
+		}
+		want, _ := truth.(map[string]any)
+		base, _ := baseAnswers[len(baseAnswers)-1].(map[string]any)
+		cand, _ := candAnswers[len(candAnswers)-1].(map[string]any)
+		if want == nil {
+			continue
+		}
+		for _, field := range d.AnswerFields {
+			before := FieldValuesEqual(field, base[field.Name], want[field.Name])
+			after := FieldValuesEqual(field, cand[field.Name], want[field.Name])
+			switch {
+			case before && !after:
+				stats[field.Name].Broken++
+			case !before && after:
+				stats[field.Name].Fixed++
+			default:
+				stats[field.Name].Unchanged++
+			}
+		}
+	}
+	for name, item := range stats {
+		out[name] = map[string]any{"broken": item.Broken, "fixed": item.Fixed, "unchanged": item.Unchanged}
+	}
+	return out
 }
 
 func scalarNumericEqual(a, b any) bool {

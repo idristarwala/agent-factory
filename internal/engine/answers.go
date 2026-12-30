@@ -124,6 +124,12 @@ func validateFieldValue(spec model.AnswerField, value any) error {
 		if !contains(spec.Enum, got) {
 			return fmt.Errorf("field %s is not in the allowed set", spec.Name)
 		}
+	case "list", "array":
+		if _, ok := value.([]any); !ok {
+			if _, ok := value.([]string); !ok {
+				return fmt.Errorf("field %s must be a list", spec.Name)
+			}
+		}
 	}
 	if len(spec.Enum) > 0 && spec.Type != "enum" {
 		got := fmt.Sprint(value)

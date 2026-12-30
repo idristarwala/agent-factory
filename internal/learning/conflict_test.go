@@ -21,17 +21,17 @@ func TestPlainLanguageConflictsWithoutFixedAnswers(t *testing.T) {
 		t.Fatalf("plain-language split conflict missed: %#v", found)
 	}
 
-	grouped := model.Lesson{
-		ID: "les-group", Statement: "Put all products in one group", Scope: map[string]any{"kind": "all"},
+	atMost := model.Lesson{
+		ID: "les-max", Statement: "at most 6", Scope: map[string]any{"kind": "all"},
 		Effect: map[string]any{},
 	}
-	separate := model.Lesson{
-		ID: "les-sep", Statement: "Keep separate products apart", Scope: map[string]any{"kind": "all"},
+	atLeast := model.Lesson{
+		ID: "les-min", Statement: "at least 8", Scope: map[string]any{"kind": "all"},
 		Effect: map[string]any{},
 	}
-	found = learning.FindConflicts(separate, []model.Lesson{grouped})
-	if len(found) != 1 || found[0].ID != grouped.ID {
-		t.Fatalf("plain-language grouping conflict missed: %#v", found)
+	found = learning.FindConflicts(atLeast, []model.Lesson{atMost})
+	if len(found) != 1 || found[0].ID != atMost.ID {
+		t.Fatalf("numeric bound conflict missed: %#v", found)
 	}
 }
 
