@@ -174,6 +174,13 @@ func TestStdioRestartsAfterCrashAndHonorsListChanged(t *testing.T) {
 		t.Fatal("expected tools/list_changed")
 	}
 	client.ClearToolsChanged()
+	crashDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(crashDeadline) && !client.StdioCrashed() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !client.StdioCrashed() {
+		t.Fatal("expected stdio crash after list_changed")
+	}
 	tools, err = client.ListTools(context.Background())
 	if err != nil || len(tools) != 1 || tools[0].Name != "judge" {
 		t.Fatalf("after crash restart %#v %v", tools, err)

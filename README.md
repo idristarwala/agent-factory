@@ -120,6 +120,8 @@ Shared request options:
 - `AGENT_FACTORY_HTTP_READ_TIMEOUT` (default `180s` when the HTTP timeout is unset). This covers long response-body reads. Transient `unexpected EOF` and body-read deadline errors are retried.
 - `AGENT_FACTORY_HTTP_RETRIES` (default `6`). Retryable statuses: 429, 502, 503, 504. Backoff honors `Retry-After` (delta-seconds and HTTP-date), otherwise jittered exponential delay from `AGENT_FACTORY_RETRY_BASE` and capped by `AGENT_FACTORY_RETRY_MAX` (default `60s`). Exhausted provider `429` responses map to HTTP `429`.
 - `AGENT_FACTORY_WORKERS` sets `serve` pool size. `0` or `serve --no-workers` disables background workers.
+- `agent-factory worker` runs leased jobs without exposing an HTTP API. `agent-factory queue list|dlq|retry` inspects and recovers dead-lettered jobs.
+- HTTP authorization uses a declarative per-route security table. Unmapped `/api` routes return 403.
 
 Per-role overrides: `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, `AGENT_FACTORY_JUDGE_MODEL`, plus optional `AGENT_FACTORY_<ROLE>_PROVIDER`, `_BASE_URL`, `_API_KEY`, `_MAX_TOKENS`, and `_REASONING_EFFORT`. Unset roles fall back to the global provider.
 

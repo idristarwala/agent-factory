@@ -224,7 +224,7 @@ func (f *Factory) ListStandingPermissions(domainID string) ([]model.StandingPerm
 	if domainID != "" {
 		raws, err = f.Store.Find("permission", "domain_id", domainID)
 	} else {
-		raws, err = f.Store.All("permission")
+		raws, err = f.listKind("permission")
 	}
 	if err != nil {
 		return nil, err

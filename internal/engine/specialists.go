@@ -729,7 +729,7 @@ func filterSpecialistTools(tools []registeredTool, allowed []string) []registere
 }
 
 func (f *Factory) ListSpecialistTraces(caseID, domainID string) ([]model.SpecialistTrace, error) {
-	rows, err := f.Store.All("specialist_trace")
+	rows, err := f.listKind("specialist_trace")
 	if err != nil {
 		return nil, err
 	}
@@ -769,7 +769,7 @@ func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []strin
 		return model.BaselineGate{}, err
 	}
 	policy := normalizeSpecialistPolicy(d.SpecialistPolicy)
-	cases, _ := f.Store.All("case")
+	cases, _ := f.listKind("case")
 	var reports []map[string]any
 	var singleScores, teamScores []float64
 	var singleCost, teamCost, singleLat, teamLat float64

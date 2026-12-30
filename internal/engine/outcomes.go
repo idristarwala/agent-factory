@@ -136,7 +136,7 @@ func (f *Factory) RecordOutcomeBatch(actorID string, items []OutcomeInput) ([]mo
 }
 
 func (f *Factory) ListOutcomes(domainID string) ([]model.LiveOutcome, error) {
-	rows, err := f.Store.All("live_outcome")
+	rows, err := f.listKind("live_outcome")
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +155,7 @@ func (f *Factory) ListOutcomes(domainID string) ([]model.LiveOutcome, error) {
 }
 
 func (f *Factory) ListPredictions(domainID string) ([]model.LivePrediction, error) {
-	rows, err := f.Store.All("live_prediction")
+	rows, err := f.listKind("live_prediction")
 	if err != nil {
 		return nil, err
 	}

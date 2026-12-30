@@ -68,7 +68,7 @@ func (f *Factory) ListPatternReviews(domainID, status, since string, minConfiden
 			seen[finding.PatternID] = true
 		}
 	}
-	rows, err := f.Store.All("pattern")
+	rows, err := f.listKind("pattern")
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +263,7 @@ func (f *Factory) appendPatternAudit(patternID, findingID, action, actorID, reas
 }
 
 func (f *Factory) auditFor(id string) []model.PatternReviewAction {
-	rows, _ := f.Store.All("pattern_audit")
+	rows, _ := f.listKind("pattern_audit")
 	var out []model.PatternReviewAction
 	for _, raw := range rows {
 		item, err := decode[model.PatternReviewAction](raw)
@@ -279,7 +279,7 @@ func (f *Factory) auditFor(id string) []model.PatternReviewAction {
 }
 
 func (f *Factory) monitorFor(patternID, findingID string) *model.PatternMonitorRecord {
-	rows, _ := f.Store.All("pattern_monitor")
+	rows, _ := f.listKind("pattern_monitor")
 	for _, raw := range rows {
 		item, err := decode[model.PatternMonitorRecord](raw)
 		if err != nil {
@@ -294,7 +294,7 @@ func (f *Factory) monitorFor(patternID, findingID string) *model.PatternMonitorR
 }
 
 func (f *Factory) alertsFor(patternID, findingID string) []model.PatternAlert {
-	rows, _ := f.Store.All("pattern_alert")
+	rows, _ := f.listKind("pattern_alert")
 	var out []model.PatternAlert
 	for _, raw := range rows {
 		item, err := decode[model.PatternAlert](raw)
@@ -309,7 +309,7 @@ func (f *Factory) alertsFor(patternID, findingID string) []model.PatternAlert {
 }
 
 func (f *Factory) ListPatternAlerts(domainID string) ([]model.PatternAlert, error) {
-	rows, err := f.Store.All("pattern_alert")
+	rows, err := f.listKind("pattern_alert")
 	if err != nil {
 		return nil, err
 	}

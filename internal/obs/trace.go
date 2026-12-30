@@ -34,14 +34,19 @@ type tracerConfig struct {
 	disabled bool
 	endpoint string
 	service  string
+	headers  map[string]string
+	maxQueue int
 	client   *http.Client
 }
+
+const defaultOTLPQueueSize = 2048
 
 var (
 	traceMu     sync.Mutex
 	traceCfg    tracerConfig
 	exportQueue []*Span
 	exportOnce  sync.Once
+	droppedSpan int
 )
 
 func init() {
@@ -70,6 +75,57 @@ func ConfigureFromEnv() {
 	if traceCfg.client == nil {
 		traceCfg.client = &http.Client{Timeout: 5 * time.Second}
 	}
+	traceCfg.headers = parseOTLPHeaders(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS"))
+	if len(traceCfg.headers) == 0 {
+		traceCfg.headers = parseOTLPHeaders(os.Getenv("OTEL_EXPORTER_OTLP_HEADERS"))
+	}
+	traceCfg.maxQueue = defaultOTLPQueueSize
+	if raw := strings.TrimSpace(os.Getenv("OTEL_BSP_MAX_QUEUE_SIZE")); raw != "" {
+		if n, err := parsePositiveInt(raw); err == nil {
+			traceCfg.maxQueue = n
+		}
+	}
+}
+
+func parsePositiveInt(raw string) (int, error) {
+	n := 0
+	for _, r := range raw {
+		if r < '0' || r > '9' {
+			return 0, fmt.Errorf("invalid integer")
+		}
+		n = n*10 + int(r-'0')
+	}
+	if n <= 0 {
+		return 0, fmt.Errorf("invalid integer")
+	}
+	return n, nil
+}
+
+func parseOTLPHeaders(raw string) map[string]string {
+	out := map[string]string{}
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		key, value, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		if key != "" {
+			out[key] = value
+		}
+	}
+	return out
+}
+
+// DroppedSpans reports how many spans were discarded because the ring buffer was full.
+func DroppedSpans() int {
+	traceMu.Lock()
+	defer traceMu.Unlock()
+	return droppedSpan
 }
 
 func exporterEnabled() bool {
@@ -242,6 +298,14 @@ func enqueue(span *Span) {
 		go exportLoop()
 	})
 	traceMu.Lock()
+	maxQueue := traceCfg.maxQueue
+	if maxQueue <= 0 {
+		maxQueue = defaultOTLPQueueSize
+	}
+	if len(exportQueue) >= maxQueue {
+		exportQueue = exportQueue[1:]
+		droppedSpan++
+	}
 	exportQueue = append(exportQueue, span)
 	traceMu.Unlock()
 }
@@ -262,6 +326,7 @@ func flushExport() {
 	service := traceCfg.service
 	client := traceCfg.client
 	disabled := traceCfg.disabled
+	headers := traceCfg.headers
 	traceMu.Unlock()
 	if disabled || endpoint == "" || len(batch) == 0 || client == nil {
 		return
@@ -276,6 +341,9 @@ func flushExport() {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return

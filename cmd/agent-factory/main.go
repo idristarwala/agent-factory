@@ -63,6 +63,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runQuickstart(args[1:], stdout, stderr)
 	case "serve":
 		return runServe(args[1:], stderr)
+	case "worker":
+		return runWorker(args[1:], stderr)
+	case "queue":
+		return runQueue(args[1:], stdout, stderr)
 	case "status":
 		return runStatus(stdout, stderr)
 	case "explain":
@@ -154,6 +158,8 @@ commands:
   quickstart           run the keyless starter demo
   serve                serve the HTTP API and operator UI
                        [--targets-config file] [--http-target name=url]
+  worker               run API-less leased job workers [--concurrency N]
+  queue                inspect or recover the work queue: list|retry|dlq
   status               print case counts
   explain <id>         explain a stored record
   evaluate             run the offline evaluation harness [--live]

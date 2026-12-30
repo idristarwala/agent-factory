@@ -96,7 +96,7 @@ func (f *Factory) GetGenerality(id string) (model.GeneralityReport, error) {
 }
 
 func (f *Factory) ListGenerality() ([]model.GeneralityReport, error) {
-	rows, err := f.Store.All(generalityKind)
+	rows, err := f.listKind(generalityKind)
 	if err != nil {
 		return nil, err
 	}

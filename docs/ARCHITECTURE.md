@@ -9,7 +9,7 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 
 | Layer | Package | Role |
 | --- | --- | --- |
-| Process entry | `cmd/agent-factory` | CLI commands, `serve`, version flags |
+| Process entry | `cmd/agent-factory` | CLI commands, `serve`, `worker`, `queue`, version flags |
 | Engine | `internal/engine` | Sixteen operations, authority, learning, actions, recovery |
 | Learning rules | `internal/learning` | Lesson transition table, conflict settlement, paired assessment |
 | Storage | `internal/store` | SQLite WAL by default; PostgreSQL when `DATABASE_URL` is a Postgres DSN |
@@ -22,7 +22,7 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 | Context provenance | `internal/llm` | Source and authority on every prompt segment |
 | Public embedding | `pkg/factory` | Open a factory and register custom sources and action targets |
 | Workers | `internal/worker` | Four goroutines by default; claim, advance, complete or fail |
-| HTTP | `internal/api` | JSON API plus SPA fallback |
+| HTTP | `internal/api` | JSON API plus SPA fallback; declarative per-route security table |
 | UI | `web/` copied into `internal/webui/dist` | `go:embed` of the built operator UI |
 | Reports | `internal/reports` | Embedded HTML templates for findings, scorecards, and run reports |
 | Eval | `internal/eval` | Synthetic baselines A–F, the planted-lesson gate, and optional live comparison |
@@ -129,7 +129,7 @@ The engine exposes these operations. HTTP names match the CLI/API surface where 
 | Live drift | drift monitor, circuit-breaker | `GET /api/drift`, `GET /api/circuit-breakers` |
 | Recover | `Recover` | runs on `engine.Open` |
 
-Public routes: `GET /healthz`, `GET /readyz`, `GET /api/v1/openapi.json`, static UI assets, `POST /api/auth/login`, and webhook ingest at `POST /api/domains/{id}/triggers/webhook/{trigger_id}`. `GET /metrics` requires operator auth when credentials exist. Every other `/api` route requires a bearer token or session cookie. Read routes include `/api/status`, `/api/metrics`, `/api/cases`, `/api/cases/{id}`, `/api/cases/{id}/board`, `/api/cases/{id}/roster`, `/api/cases/{id}/trajectory`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`, `/api/domains`, `/api/shadow`, `/api/specialists`, `/api/pins`, `/api/proposal-sets`, `/api/approvals/groups`, `/api/drift`, `/api/gaps`, `/api/circuit-breakers`, `/api/notifications`, and `/api/auth/me`. Every `/api/...` route is also available under `/api/v1/`. `POST /api/cases` admits a case and may attach inline evidence in the same transaction. `POST /api/cases/{id}/turns` appends a user message and runs the MCP tool loop. The HTTP API refuses a stdio MCP `command` unless it is listed in `AGENT_FACTORY_MCP_COMMAND_ALLOWLIST`. Propose and turn loops call only operator-marked `read_only` tools. `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` leaves advancement to the API. Grouped route tables live in [README.md](../README.md).
+Public routes: `GET /healthz`, `GET /readyz`, `GET /api/v1/openapi.json`, static UI assets, `POST /api/auth/login`, and webhook ingest at `POST /api/domains/{id}/triggers/webhook/{trigger_id}`. `GET /metrics` requires operator auth when credentials exist. Every other `/api` route requires a bearer token or session cookie. Authorization, rate-limit buckets, and confined path fields come from the declarative route security table; an unmapped `/api` path returns 403. Read routes include `/api/status`, `/api/metrics`, `/api/cases`, `/api/cases/{id}`, `/api/cases/{id}/board`, `/api/cases/{id}/roster`, `/api/cases/{id}/trajectory`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`, `/api/domains`, `/api/shadow`, `/api/specialists`, `/api/pins`, `/api/proposal-sets`, `/api/approvals/groups`, `/api/drift`, `/api/gaps`, `/api/circuit-breakers`, `/api/notifications`, and `/api/auth/me`. Every `/api/...` route is also available under `/api/v1/`. `POST /api/cases` admits a case and may attach inline evidence in the same transaction. `POST /api/cases/{id}/turns` appends a user message and runs the MCP tool loop. The HTTP API refuses a stdio MCP `command` unless it is listed in `AGENT_FACTORY_MCP_COMMAND_ALLOWLIST`. Propose and turn loops call only operator-marked `read_only` tools. `serve --no-workers` or `AGENT_FACTORY_WORKERS=0` leaves advancement to the API. Grouped route tables live in [README.md](../README.md).
 
 A domain `execution_mode` of `practice` or `shadow` keeps the same proposal and approval path, then records the payload that would have been sent. Specialist-team Propose is used only after the single-agent baseline gate passes or an owner override is stored. Multi-specialist cases write an append-only Case Board. An optional adversarial verifier runs after Propose and before Decide.
 

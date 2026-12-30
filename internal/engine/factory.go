@@ -386,7 +386,7 @@ func (f *Factory) rehydrateDomains() error {
 	if err := f.rehydratePeople(); err != nil {
 		return err
 	}
-	rows, err := f.Store.All("domain")
+	rows, err := f.listKind("domain")
 	if err != nil {
 		return err
 	}
@@ -1049,7 +1049,7 @@ func (f *Factory) LessonRuntimeActive(lesson model.Lesson) bool {
 }
 
 func (f *Factory) LessonViews() ([]map[string]any, error) {
-	rows, err := f.Store.All("lesson")
+	rows, err := f.listKind("lesson")
 	if err != nil {
 		return nil, err
 	}

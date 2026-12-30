@@ -12,6 +12,9 @@
 - Pruned noisy tool output by stripping ANSI escapes, resolving carriage-return redraws, collapsing duplicate lines, and keeping a 30% head / 70% tail. Exact-read tools and `error`/`path`/`diagnostics` keys stay intact. See #563.
 - Injected a deterministic `prompt_cache_key` on OpenAI-compatible requests and skipped providers that reject the field. See #564.
 - Added opt-in `edge_compress` that compresses oversized tool outputs on a prompt copy, caches by content hash, and fails open on timeout or model error. See #566.
+- Enforced the compiled proposal JSON Schema on the final synthesis turn after MCP or Starlark tool loops, with one bounded repair retry and `schema_repair` / `schema_refused` events. See #548.
+- Replaced engine `Store.All` hot-path scans with `ListWhere` / `Find` lookups, including domain- and state-filtered discovery, drift, backtest, and active-lesson reads. See #549.
+- Restarted crashed stdio MCP servers using a generation-scoped reader so a stale process cannot mark a replacement process crashed. See #592.
 
 ### Security
 
@@ -19,6 +22,12 @@
 - Added a two-stage tool-result prompt-injection guardrail with a deterministic pre-filter and an optional fail-closed judge. Domain packs configure `tool_guardrail.action` and `tool_guardrail.judge`. See #567.
 - Added a loopback TokenBroker that mints short-lived 32-byte bearer leases for MCP subprocesses and add-ons, registers every lease with the redactor, and keeps refresh tokens out of child environments. See #568.
 - Added a 3-state exponential-backoff circuit breaker for providers and MCP servers, an AST shell command policy that unpacks pipes, substitutions, `bash -c`, and wrappers, and a pre-install entropy secret scanner for domain packs and add-ons. See #569.
+- Registered every HTTP route in a declarative security table covering method, path, read/write scopes, minimum authority, rate-limit bucket, and confined path fields. Unmapped `/api` routes fail closed with HTTP 403, and CI regenerates the table. See #543.
+
+### Runtime
+
+- Bounded the OTLP export queue, dropped the oldest spans on overflow, and forwarded `OTEL_EXPORTER_OTLP_HEADERS`. See #549.
+- Added `agent-factory worker` for API-less leased job processing and `agent-factory queue list|retry|dlq` for dead-letter recovery. See #549.
 
 ### Benchmarks
 

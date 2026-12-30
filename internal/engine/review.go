@@ -391,7 +391,7 @@ func (f *Factory) maybeCalibrationVote(proposalID, actorID, verdict, comment, st
 }
 
 func (f *Factory) CalibrationReport(domainID string) (model.CalibrationReport, error) {
-	all, err := f.Store.All("calibration_review")
+	all, err := f.listKind("calibration_review")
 	if err != nil {
 		return model.CalibrationReport{}, err
 	}

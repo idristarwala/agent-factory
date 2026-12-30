@@ -50,7 +50,7 @@ func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
 		}
 	}
 
-	decisions, _ := f.Store.All("decision")
+	decisions, _ := f.listKind("decision")
 	for _, raw := range decisions {
 		dec, err := decode[model.Decision](raw)
 		if err != nil {
@@ -71,7 +71,7 @@ func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
 		}
 	}
 
-	props, _ := f.Store.All("proposal")
+	props, _ := f.listKind("proposal")
 	for _, raw := range props {
 		prop, err := decode[model.Proposal](raw)
 		if err != nil {
@@ -203,7 +203,7 @@ func uniqueGapStrings(in []string) []string {
 }
 
 func (f *Factory) ListGaps(domainID string) ([]model.Gap, error) {
-	all, err := f.Store.All("gap")
+	all, err := f.listKind("gap")
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +419,7 @@ func fallbackGapCheck(gap model.Gap) map[string]any {
 }
 
 func (f *Factory) ListCheckDrafts(domainID string) ([]model.CheckDraft, error) {
-	all, err := f.Store.All("check_draft")
+	all, err := f.listKind("check_draft")
 	if err != nil {
 		return nil, err
 	}
