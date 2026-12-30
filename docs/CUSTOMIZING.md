@@ -71,11 +71,11 @@ export AGENT_FACTORY_MAX_TOKENS=8192
 export AGENT_FACTORY_HTTP_TIMEOUT=90s
 ```
 
-OpenAI-style Propose calls send `max_tokens` and a strict `response_format.json_schema` compiled from the domain answers. If the gateway rejects the schema, the client retries with `json_object` and then without `response_format`. Optional `reasoning_effort` is sent only when configured. `AGENT_FACTORY_FALLBACK_CHAIN` lists secondary `kind` or `kind:model` hops used on outage, timeout, 429, or 5xx.
+OpenAI-style Propose calls send `max_tokens` and a strict `response_format.json_schema` compiled from the domain answers. Set `AGENT_FACTORY_MAX_TOKENS_FIELD=max_completion_tokens` or `AGENT_FACTORY_USE_MAX_COMPLETION_TOKENS=1` when a gateway requires `max_completion_tokens`; `OPENAI_MAX_TOKENS_FIELD`, `OPENAI_COMPATIBLE_MAX_TOKENS_FIELD`, and `AGENT_FACTORY_<ROLE>_MAX_TOKENS_FIELD` override the global field. Extra request headers come from `AGENT_FACTORY_PROVIDER_HEADERS`, `OPENAI_HEADERS`, `ANTHROPIC_HEADERS`, `GEMINI_HEADERS`, `XAI_HEADERS`, `OPENAI_COMPATIBLE_HEADERS`, or `AGENT_FACTORY_<ROLE>_HEADERS` as a JSON object or `Name: Value` pairs. Header values are treated as secrets and are never logged or returned by the API. Native Gemini contents always include `role`. If the gateway rejects the schema, the client retries with `json_object` and then without `response_format`. Optional `reasoning_effort` is sent only when configured. `AGENT_FACTORY_FALLBACK_CHAIN` lists secondary `kind` or `kind:model` hops used on outage, timeout, 429, or 5xx.
 
 ## Per-role providers
 
-`worker` answers Propose. `steward` interprets feedback. `judge` adds notes during Assess. Each role can override model, provider, base URL, key, max tokens, and reasoning effort.
+`worker` answers Propose. `steward` interprets feedback. `judge` adds notes during Assess. Each role can override model, provider, base URL, key, max tokens, reasoning effort, extra headers, and the completion-token field name.
 
 Fast worker plus stronger steward and judge, all through OpenRouter:
 
