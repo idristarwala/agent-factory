@@ -22,6 +22,10 @@ func TestForecastToolsRegisterAndStayLabeled(t *testing.T) {
 	if !forecastToolsEnabled(d) {
 		t.Fatal("forecasting task should enable tools")
 	}
+	numeric := model.Domain{Scoring: &model.ScoringConfig{Mode: "numeric"}}
+	if forecastToolsEnabled(numeric) {
+		t.Fatal("numeric scoring alone must not add forecasting tools")
+	}
 	got, handled, err := f.handleForecastTool(forecast.ToolForecastSeries, map[string]any{
 		"values":  []any{1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0},
 		"horizon": 3, "period": 7,

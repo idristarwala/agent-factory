@@ -84,7 +84,7 @@ func forecastToolsEnabled(d model.Domain) bool {
 			return true
 		}
 	}
-	return d.Scoring != nil && strings.EqualFold(d.Scoring.Mode, "numeric")
+	return false
 }
 
 func (f *Factory) handleForecastTool(name string, args map[string]any) (any, bool, error) {

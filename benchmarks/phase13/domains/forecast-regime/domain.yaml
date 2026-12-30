@@ -58,6 +58,12 @@ pattern_vocab:
     - mechanism: regime_shift
       group_by: [series_id]
       metric: value
+      rule: mean_shift
+      threshold: 8
+      min_run: 6
+    - mechanism: regime_shift
+      group_by: [series_id]
+      metric: value
       rule: pelt_level
       threshold: 8
       min_run: 6
@@ -114,7 +120,7 @@ pattern_vocab:
     - mechanism: regime_shift
       group_by: [series_id]
       metric: value
-      rule: pelt_level
+      rule: mean_shift
       threshold: 8
       min_run: 6
 offline_rules:
