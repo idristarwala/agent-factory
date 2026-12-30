@@ -798,6 +798,7 @@ func (f *Factory) HandleOperatorMCP(actorID, method string, params map[string]an
 		tools := append(append(findingMCPTools(), doneMCPTools()...), triageIntakeMCPTools()...)
 		tools = append(tools, trustMCPTools()...)
 		tools = append(tools, wikiMCPTools()...)
+		tools = append(tools, patternMCPTools()...)
 		return map[string]any{"tools": tools}, nil
 	case "tools/call":
 		return f.callFindingMCP(actorID, params)
@@ -848,6 +849,8 @@ func (f *Factory) callFindingMCP(actorID string, params map[string]any) (any, er
 		return f.callTrustMCP(name, args)
 	case "ingest_wiki_source", "get_wiki_source", "modify_wiki_source", "put_wiki_page", "get_wiki_page", "list_wiki_pages", "lint_wiki_page", "wiki_answer":
 		return f.callWikiMCP(actorID, name, args)
+	case "decompose_series", "score_anomalies", "slice_drilldown", "correlate_logs_traces":
+		return f.callPatternMCP(name, args)
 	case "submit_finding":
 		if strings.TrimSpace(actorID) == "" {
 			return nil, fmt.Errorf("authenticated actor is required to submit a finding")

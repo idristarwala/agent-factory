@@ -14,6 +14,10 @@
 - Added domains 13–15 to the standing per-version suite, documented the trimmed OpenRouter matrix and per-domain cost estimates, and required unattended runs to pass `intake: false`. Scorecards record the evaluator hash. See #602 and #603.
 - Documented that `POST /api/admit` and `POST /api/cases` stay attended. Hybrid and human-governed jobs wait for intake confirmation unless the job passes `intake: false`. Engine unattended paths never wait.
 
+### Engine
+
+- Added deterministic read-only MCP tools `decompose_series`, `score_anomalies`, `slice_drilldown`, and `correlate_logs_traces`. Identical inputs return identical outputs, slice drill-down reports effect sizes with Benjamini-Hochberg correction, log/trace correlation applies explicit time-zone offsets, and tool responses never include ground-truth labels. See #601.
+
 ## 1.4.0 - 2026-12-29
 
 ### Evaluation
