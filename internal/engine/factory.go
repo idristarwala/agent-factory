@@ -240,6 +240,7 @@ type DefineInput struct {
 	PatternVocab                 model.PatternVocab
 	DoneCriteria                 *model.DoneCriteria
 	Replication                  model.ReplicationPolicy
+	Replay                       model.ReplayPolicy
 	TriageCascade                *model.TriageCascade
 	Intake                       *model.IntakeConfig
 	TrustLadder                  model.TrustLadderConfig `json:"trust_ladder"`
@@ -944,6 +945,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		PatternVocab:        in.PatternVocab,
 		DoneCriteria:        in.DoneCriteria,
 		Replication:         in.Replication,
+		Replay:              in.Replay,
 		TriageCascade:       in.TriageCascade,
 		Intake:              in.Intake,
 		TrustLadder:         normalizeTrustLadder(in.TrustLadder),
@@ -1529,7 +1531,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		Scoring:     loaded.Scoring, OutcomePull: loaded.OutcomePull, UnknownAvailability: loaded.UnknownAvailability,
 		HarmPolicy: loaded.HarmPolicy, Discovery: loaded.Discovery,
 		GovernanceMode: loaded.GovernanceMode, DeferredPolicy: loaded.DeferredPolicy, PatternMonitor: loaded.PatternMonitor,
-		PatternVocab: loaded.PatternVocab, DoneCriteria: loaded.DoneCriteria, Replication: loaded.Replication,
+		PatternVocab: loaded.PatternVocab, DoneCriteria: loaded.DoneCriteria, Replication: loaded.Replication, Replay: loaded.Replay,
 		TriageCascade: loaded.TriageCascade, Intake: loaded.Intake,
 		TrustLadder: loaded.TrustLadder, Critic: loaded.Critic,
 		ToolGuardrail: loaded.ToolGuardrail, CommandPolicy: loaded.CommandPolicy,
