@@ -73,7 +73,7 @@ def topic_errors(canonical: str, topics: dict[str, int]) -> list[str]:
         errors.extend(size_error(name, size, MAX_TOPIC_BYTES))
         if f"`{name}`" not in canonical:
             errors.append(f"AGENTS.md does not list {name}")
-    for name in sorted(set(re.findall(r"`(docs/agents/[^`/]+\.md)`", canonical)) - set(topics)):
+    for name in sorted(set(re.findall(r"docs/agents/[^`\s)]+\.md", canonical)) - set(topics)):
         errors.append(f"AGENTS.md lists missing file {name}")
     return errors
 
@@ -86,14 +86,13 @@ def main() -> int:
         )
     )
     errors.extend(size_error("AGENTS.md", (ROOT / "AGENTS.md").stat().st_size, MAX_CANONICAL_BYTES))
-    topics = {p.relative_to(ROOT).as_posix(): p.stat().st_size for p in sorted((ROOT / "docs" / "agents").glob("*.md"))}
+    topics = {p.relative_to(ROOT).as_posix(): p.stat().st_size for p in sorted((ROOT / "docs" / "agents").rglob("*.md"))}
     errors.extend(topic_errors(CANONICAL, topics))
     for path in ALIGNED:
-        if path.exists():
-            errors.extend(size_error(path.relative_to(ROOT).as_posix(), path.stat().st_size, MAX_ALIGNED_BYTES))
         if not path.exists():
             errors.append(f"missing aligned file {path.relative_to(ROOT).as_posix()}")
             continue
+        errors.extend(size_error(path.relative_to(ROOT).as_posix(), path.stat().st_size, MAX_ALIGNED_BYTES))
         text = path.read_text(encoding="utf-8")
         if "AGENTS.md" not in text and text.strip() != CANONICAL.strip():
             errors.append(f"{path.relative_to(ROOT).as_posix()} neither points to nor mirrors AGENTS.md")
