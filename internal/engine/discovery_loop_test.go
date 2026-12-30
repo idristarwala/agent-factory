@@ -324,6 +324,41 @@ result = findings
 	}
 }
 
+func TestDiscoveryKeepsDetectorMechanismsOutsideVocabList(t *testing.T) {
+	f := openFactory(t)
+	d := loadDiscoveryPackBySliceKey(t, f, "sku")
+	var records []map[string]any
+	for hour := 0; hour < 72; hour++ {
+		value := 44.0
+		if hour >= 36 {
+			value = 65.0
+		}
+		records = append(records, map[string]any{
+			"table": "series", "ts": fmt.Sprintf("2026-03-%02dT%02d:00:00Z", 1+hour/24, hour%24),
+			"series_id": "chain-demand", "value": value,
+		})
+		qty := 5.0
+		if hour >= 10 {
+			qty = 0
+		}
+		records = append(records, map[string]any{
+			"table": "sales", "ts": fmt.Sprintf("2026-03-%02dT%02d:00:00Z", 1+hour/24, hour%24),
+			"store_id": "S2", "category": "dairy", "sku": "SKU-D2", "sales_qty": qty,
+		})
+	}
+	_, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "detector mechanisms", Measures: []string{"sales_qty"}, GroupBy: d.PatternVocab.SliceKeys}, records, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, hit := range found {
+		seen[hit.Mechanism] = true
+	}
+	if !seen["phantom_inventory"] || !seen["regime_shift"] {
+		t.Fatalf("detector mechanisms must survive the critic: %#v", found)
+	}
+}
+
 func sliceNonEmpty(slice map[string]any) bool {
 	if len(slice) == 0 {
 		return false

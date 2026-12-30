@@ -407,7 +407,7 @@ func (f *Factory) scanDiscoveryTools(d model.Domain, req InvestigationRequest, r
 		}
 		note["result"] = summarizeToolResult(raw)
 		notes = append(notes, note)
-		found = append(found, findingsFromToolResult(tool.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: firstMechanism(d)})...)
+		found = append(found, findingsFromToolResult(tool.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
 	}
 	return filterDiscoveryFindings(found, records, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure}), notes
 }
@@ -435,7 +435,7 @@ func (f *Factory) executeDiscoveryToolCalls(d model.Domain, req InvestigationReq
 		}
 		note["result"] = summarizeToolResult(raw)
 		notes = append(notes, note)
-		found = append(found, findingsFromToolResult(call.Function.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: firstMechanism(d)})...)
+		found = append(found, findingsFromToolResult(call.Function.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
 	}
 	return found, notes
 }
@@ -752,6 +752,11 @@ func (f *Factory) criticDiscoveryFindings(ctx context.Context, d model.Domain, r
 	for _, mech := range d.PatternVocab.Mechanisms {
 		allowed[mech] = true
 	}
+	for _, det := range d.PatternVocab.Detectors {
+		if det.Mechanism != "" {
+			allowed[det.Mechanism] = true
+		}
+	}
 	kept := make([]detectedPattern, 0, len(found))
 	for _, hit := range found {
 		if !sliceHasValues(hit.Slice) {
@@ -877,13 +882,6 @@ func stampFindingPath(found []detectedPattern, path string) {
 			found[i].Path = path
 		}
 	}
-}
-
-func firstMechanism(d model.Domain) string {
-	if len(d.PatternVocab.Mechanisms) > 0 {
-		return d.PatternVocab.Mechanisms[0]
-	}
-	return "slice_difference"
 }
 
 func toolNames(tools []providers.ToolDef) []string {
