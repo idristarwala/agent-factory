@@ -105,8 +105,7 @@ func (s *Store) PutWikiPage(rec model.WikiPage) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO wiki_pages(id, domain_id, path, status, body, created_at, updated_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET path = excluded.path, status = excluded.status, body = excluded.body, updated_at = excluded.updated_at
-			WHERE wiki_pages.tenant_id = excluded.tenant_id`),
+			ON CONFLICT(tenant_id, id) DO UPDATE SET path = excluded.path, status = excluded.status, body = excluded.body, updated_at = excluded.updated_at`),
 			rec.ID, rec.DomainID, rec.Path, rec.Status, string(raw), rec.CreatedAt, rec.UpdatedAt, s.tenantKey())
 		return err
 	})
@@ -168,8 +167,7 @@ func (s *Store) PutWikiLintResult(rec model.WikiLintResult) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO wiki_lint_results(id, domain_id, page_id, status, body, created_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET status = excluded.status, body = excluded.body
-			WHERE wiki_lint_results.tenant_id = excluded.tenant_id`),
+			ON CONFLICT(tenant_id, id) DO UPDATE SET status = excluded.status, body = excluded.body`),
 			rec.ID, rec.DomainID, rec.PageID, rec.Status, string(raw), rec.CreatedAt, s.tenantKey())
 		return err
 	})

@@ -1,10 +1,12 @@
 package agentfactory
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestClientReadsPublicContracts(t *testing.T) {
@@ -76,5 +78,41 @@ func TestStreamTurnInvokesChunkCallback(t *testing.T) {
 	}
 	if len(chunks) == 0 || body == "" {
 		t.Fatalf("chunks=%v body=%q", chunks, body)
+	}
+}
+
+func TestStreamTurnEventsYieldIncrementally(t *testing.T) {
+	started := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/cases/case-1/turns", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		_, _ = w.Write([]byte("event: token\ndata: Hel\n\n"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		close(started)
+		time.Sleep(40 * time.Millisecond)
+		_, _ = w.Write([]byte("event: done\ndata: {\"reply\":\"Hello\"}\n\n"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	client := New(srv.URL, "tok")
+	events, err := client.StreamTurnEvents(context.Background(), "case-1", "hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := <-events
+	if first.Event != "token" || first.Data != "Hel" {
+		t.Fatalf("first %#v", first)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("server did not flush the first event")
+	}
+	second := <-events
+	if second.Event != "done" {
+		t.Fatalf("second %#v", second)
 	}
 }

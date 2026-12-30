@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,7 +22,7 @@ import (
 
 const (
 	ProveItFDRMax           = 0.05
-	ProveItMinNullTrials    = 8
+	ProveItMinNullTrials    = 60
 	ProveItMinPlantedRecall = 0.5
 	ProveItKindBaseline     = "baseline"
 	ProveItKindHoldout      = "holdout"
@@ -175,16 +176,27 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	}
 	result := DiscoveryConfirmResult{
 		DomainID: domainID, Correction: learning.DefaultCorrection, Alpha: learning.DefaultAlpha,
-		Detector: "engine.discovery.Compare", Candidates: []map[string]any{}, Confirmed: []map[string]any{},
+		Detector: "engine.discovery.specialist", Candidates: []map[string]any{}, Confirmed: []map[string]any{},
 	}
 	vocab := f.patternVocab(domainID)
-	candidates := detectRecords(discovery, vocab)
+	d := model.Domain{ID: domainID, PatternVocab: vocab}
+	if loaded, err := f.getDomain(domainID); err == nil {
+		d = loaded
+	}
+	req := InvestigationRequest{DomainID: domainID, Question: "confirm discovery", GroupBy: vocab.SliceKeys}
+	plan, candidates, err := f.RunDiscoverySpecialist(context.Background(), d, req, discovery, "all")
+	if err != nil {
+		return result, err
+	}
 	raw := make([]float64, 0, len(candidates))
 	snap := snapshotHashOf(discovery)
 	invID := "proveit-" + domainID
 	for _, cand := range candidates {
-		p := patternRawP(cand)
-		raw = append(raw, p)
+		p := cand.PValue
+		if p <= 0 || p > 1 {
+			p = patternRawP(cand)
+		}
+		raw = append(raw, learning.ClampPValue(p))
 		_, _, err := f.RegisterHypothesis(domainID, invID, snap, cand.Slice, cand.Mechanism, "proveit", cand.Mechanism, "proveit", 1, false)
 		if err != nil {
 			return result, err
@@ -200,7 +212,6 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	if len(holdoutRecords) == 0 {
 		return result, f.refuse("ConfirmDiscovery", "holdout records are required")
 	}
-	holdoutFound := detectRecords(holdoutRecords, vocab)
 	split := learning.SplitHoldout(domainID, domainID, holdoutIndex(discovery, holdoutRecords), true)
 	result.HoldoutSplitID = split.ID
 	for i, cand := range candidates {
@@ -208,18 +219,20 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 			"mechanism": cand.Mechanism, "slice": cand.Slice, "onset": cand.Onset,
 			"support": cand.Support, "raw_p": raw[i], "adjusted_p": adjusted[i],
 			"correction": learning.DefaultCorrection, "confirmed": false,
+			"query_kind": plan.Kind,
 		}
 		result.Candidates = append(result.Candidates, row)
 		if adjusted[i] > learning.DefaultAlpha {
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}
-		if !holdoutSupportsFound(cand, holdoutRecords, holdoutFound) {
+		holdOK, _, holdErr := f.replicateDiscoveryHoldout(plan, cand, holdoutRecords, d, req)
+		if holdErr != nil || !holdOK {
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}
 		subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab})
+		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab, SliceKeys: plan.SliceKeys, Query: first(plan.Starlark, plan.SQL), QueryKind: plan.Kind, Measure: first(cand.Measure, plan.Measure)})
 		gate, gateErr := f.RunReplicationGate(domainID, "pattern", subject, 1, true)
 		row["replication"] = gate
 		if gateErr != nil || !gate.Passed {

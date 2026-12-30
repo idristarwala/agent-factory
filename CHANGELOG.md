@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 - 2026-12-30
+
+This release ships v1.7.0 pattern-finding domains 13–15, v1.5.0 platform hardening, and v1.6.0 Blitz Adoption on one tree. Schema v23 stores `observation_archive` and `model_facts`. Schema v24 stores composite `(tenant_id, ...)` primary keys and sealed `connector_secrets`.
+
+### Security
+
+- Registered every HTTP route in a declarative security table covering method, path, read/write scopes, minimum authority, rate-limit bucket, and confined path fields. Unmapped `/api` routes fail closed with HTTP 403, and CI regenerates the table. See #543.
+- Replaced hand-rolled keyless Sigstore verification with `sigstore-go` and an embedded TUF-pinned trusted root. Keyless packs fail closed unless `AGENT_FACTORY_TRUSTED_OIDC_ISSUER` and `AGENT_FACTORY_TRUSTED_SIGNER_SAN` are set. Air-gap overrides remain `AGENT_FACTORY_FULCIO_ROOTS` and `AGENT_FACTORY_REKOR_PUBKEYS`. Optional online TUF refresh requires `AGENT_FACTORY_SIGSTORE_TUF_REFRESH=1`. See #545.
+- Sealed ActionTarget tokens/headers and MCP OAuth access/refresh tokens in tenant-scoped `connector_secrets`. Connector credentials refuse plaintext persistence when `AGENT_FACTORY_MASTER_KEY` / KMS is unset. `db rotate-keys` re-wraps vault rows. See #545.
 
 ### Engine
 
@@ -23,6 +31,7 @@
 - Added a loopback TokenBroker that mints short-lived 32-byte bearer leases for MCP subprocesses and add-ons, registers every lease with the redactor, and keeps refresh tokens out of child environments. See #568.
 - Added a 3-state exponential-backoff circuit breaker for providers and MCP servers, an AST shell command policy that unpacks pipes, substitutions, `bash -c`, and wrappers, and a pre-install entropy secret scanner for domain packs and add-ons. See #569.
 - Upgraded `go-git`, `go-billy`, `circl`, and `golang.org/x/crypto` so `govulncheck` reports no reachable vulnerabilities. See #570.
+- Upgraded `sigstore-go`, `go-tuf/v2`, Rekor, timestamp-authority, in-toto, gRPC, and `go-openapi/swag/yamlutils` so `govulncheck` reports no reachable vulnerabilities in the Sigstore verification path.
 - Registered every HTTP route in a declarative security table covering method, path, read/write scopes, minimum authority, rate-limit bucket, and confined path fields. Unmapped `/api` routes fail closed with HTTP 403, and CI regenerates the table. See #543.
 
 ### Runtime
@@ -30,6 +39,23 @@
 - Bounded the OTLP export queue, dropped the oldest spans on overflow, and forwarded `OTEL_EXPORTER_OTLP_HEADERS`. See #549.
 - Added `agent-factory worker` for API-less leased job processing and `agent-factory queue list|retry|dlq` for dead-letter recovery. See #549.
 - Split Windows CI into a packages job and eight engine shards, then kept the required `windows` check as the aggregate of those jobs.
+
+### UI
+
+- Grouped the operator workbench into four role-gated workspaces and added investigation, forecasting, point-in-time backtest, and check-draft scorecard views. See #546.
+
+### API
+
+- Generated typed OpenAPI 3.1 request and response schemas from Go structs, and added incremental SSE iterators to the Go, TypeScript, and Python SDKs. See #547.
+
+### Storage
+
+- Migrated stateful SQLite and PostgreSQL tables to composite `(tenant_id, ...)` primary keys with `tenant_id NOT NULL DEFAULT ''`. Schema v24 rewrites unique indexes to lead with `tenant_id`, stops `\x1f` scoped-id prefixing, and tenant-isolates LISTEN/NOTIFY, retention, sessions, and idempotency lookup. Two tenants can reuse the same domain IDs, actor IDs, and stream names. See #544.
+
+### Discovery
+
+- Specialist discovery agents prompt a provider, emit bounded Starlark or read-only SQL from pack `pattern_vocab.slice_keys`, preflight and execute under CodeMode/SQL caps, register hypotheses, and re-run the same query on holdout partitions with Welch or Fisher tests. Discovery scans the full partition up to 20,000 rows under a 20,000,000-step analytics cap so later tables are not dropped. See #542.
+- Raised the Prove It FDR minimum to 60 null trials. Forecast baselines invoke `prophet`, `lightgbm`, and `statsmodels` when those libraries are installed, and keep honest stand-in names otherwise. Live OpenRouter scorecard generation requires `PHASE13_SPEND_CAP_USD` and stays separate from offline fixtures.
 
 ### Benchmarks
 

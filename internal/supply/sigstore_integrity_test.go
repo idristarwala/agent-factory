@@ -125,7 +125,8 @@ func TestFulcioIntermediateChainAndIntegratedTime(t *testing.T) {
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "sigstore-leaf"},
 		NotBefore: time.Now().Add(-2 * time.Hour), NotAfter: time.Now().Add(-time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
-		EmailAddresses: []string{"signer@example.com"},
+		EmailAddresses:  []string{"signer@example.com"},
+		ExtraExtensions: []pkix.Extension{issuerExtension("https://accounts.example.com")},
 	}
 	fx := mintFulcio(t, leafTmpl, interCert, interKey)
 	// mintFulcio wrote its own root; replace with the real root that signed the intermediate.

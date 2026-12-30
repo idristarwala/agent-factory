@@ -16,7 +16,7 @@ func (s *Store) PutDoneEvaluation(rec model.DoneEvaluation) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO done_evaluations(id, domain_id, subject_kind, subject_id, status, body, created_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET status = excluded.status, body = excluded.body`),
+			ON CONFLICT(tenant_id, id) DO UPDATE SET status = excluded.status, body = excluded.body`),
 			rec.ID, rec.DomainID, rec.SubjectKind, rec.SubjectID, rec.Status, string(raw), rec.CreatedAt, s.tenantKey())
 		return err
 	})

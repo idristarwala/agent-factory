@@ -153,7 +153,7 @@ func (s *Store) PutFinding(f model.InvestigationFinding) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO investigation_findings(id, investigation_id, domain_id, round, author_id, kind, execution_status, body, created_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET body = excluded.body, execution_status = excluded.execution_status, kind = excluded.kind`),
+			ON CONFLICT(tenant_id, id) DO UPDATE SET body = excluded.body, execution_status = excluded.execution_status, kind = excluded.kind`),
 			f.ID, f.InvestigationID, f.DomainID, f.Round, f.AuthorID, f.Kind, f.ExecutionStatus, string(raw), f.CreatedAt, s.tenantKey())
 		return err
 	})
@@ -191,7 +191,7 @@ func (s *Store) PutRound(r model.InvestigationRound) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO investigation_rounds(id, investigation_id, round, body, created_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(investigation_id, round, tenant_id) DO UPDATE SET body = excluded.body`),
+			ON CONFLICT(tenant_id, investigation_id, round) DO UPDATE SET body = excluded.body`),
 			r.ID, r.InvestigationID, r.Round, string(raw), r.CreatedAt, s.tenantKey())
 		return err
 	})
@@ -229,7 +229,7 @@ func (s *Store) PutPartition(p model.InvestigationPartition) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO investigation_partitions(id, investigation_id, partition_key, status, holder, fencing_token, lease_until, body, created_at, updated_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(investigation_id, partition_key, tenant_id) DO UPDATE SET status = excluded.status, holder = excluded.holder, fencing_token = excluded.fencing_token, lease_until = excluded.lease_until, body = excluded.body, updated_at = excluded.updated_at`),
+			ON CONFLICT(tenant_id, investigation_id, partition_key) DO UPDATE SET status = excluded.status, holder = excluded.holder, fencing_token = excluded.fencing_token, lease_until = excluded.lease_until, body = excluded.body, updated_at = excluded.updated_at`),
 			p.ID, p.InvestigationID, p.PartitionKey, p.Status, p.Holder, p.FencingToken, p.LeaseUntil, string(raw), p.CreatedAt, p.UpdatedAt, s.tenantKey())
 		return err
 	})

@@ -48,8 +48,10 @@ var timestampColumns = []struct {
 func schemaV8SQL() []string {
 	return []string{
 		`CREATE TABLE IF NOT EXISTS governance_state (
-			key TEXT PRIMARY KEY,
-			value TEXT NOT NULL
+			key TEXT NOT NULL,
+			value TEXT NOT NULL,
+			tenant_id TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, key)
 		)`,
 	}
 }

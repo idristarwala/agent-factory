@@ -27,13 +27,13 @@ func (s *Store) PutPinTx(tx *sql.Tx, pin model.DecisionPin) error {
 	}
 	_, err = tx.Exec(s.q(`INSERT INTO decision_pins(id, domain_id, subject_id, field, value, reason, actor_id, created_at, released_at, released_by, active, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
+		ON CONFLICT(tenant_id, id) DO UPDATE SET
 			value = excluded.value,
 			reason = excluded.reason,
 			released_at = excluded.released_at,
 			released_by = excluded.released_by,
 			active = excluded.active`),
-		pin.ID, pin.DomainID, pin.SubjectID, pin.Field, string(raw), pin.Reason, pin.ActorID, pin.CreatedAt, emptyToNil(pin.ReleasedAt), emptyToNil(pin.ReleasedBy), active, emptyToNil(s.currentTenantID()))
+		pin.ID, pin.DomainID, pin.SubjectID, pin.Field, string(raw), pin.Reason, pin.ActorID, pin.CreatedAt, emptyToNil(pin.ReleasedAt), emptyToNil(pin.ReleasedBy), active, s.currentTenantID())
 	return err
 }
 
@@ -174,7 +174,7 @@ func (s *Store) scanPin(row pinScanner) (model.DecisionPin, error) {
 func (s *Store) PutProposalSetTx(tx *sql.Tx, set model.ProposalSet) error {
 	_, err := tx.Exec(s.q(`INSERT INTO proposal_sets(id, domain_id, title, state, manifest, created_at, decided_at, actor_id, comment, hold_reason, version, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
+		ON CONFLICT(tenant_id, id) DO UPDATE SET
 			title = excluded.title,
 			state = excluded.state,
 			manifest = excluded.manifest,
@@ -183,12 +183,12 @@ func (s *Store) PutProposalSetTx(tx *sql.Tx, set model.ProposalSet) error {
 			comment = excluded.comment,
 			hold_reason = excluded.hold_reason,
 			version = excluded.version`),
-		set.ID, set.DomainID, set.Title, set.State, set.Manifest, set.CreatedAt, emptyToNil(set.DecidedAt), emptyToNil(set.ActorID), emptyToNil(set.Comment), emptyToNil(set.HoldReason), set.Version, emptyToNil(s.currentTenantID()))
+		set.ID, set.DomainID, set.Title, set.State, set.Manifest, set.CreatedAt, emptyToNil(set.DecidedAt), emptyToNil(set.ActorID), emptyToNil(set.Comment), emptyToNil(set.HoldReason), set.Version, s.currentTenantID())
 	return err
 }
 
 func (s *Store) PutProposalSetMemberTx(tx *sql.Tx, setID, proposalID, caseID string, position int) error {
-	_, err := tx.Exec(s.q(`INSERT INTO proposal_set_members(set_id, proposal_id, case_id, position) VALUES (?, ?, ?, ?)`), setID, proposalID, caseID, position)
+	_, err := tx.Exec(s.q(`INSERT INTO proposal_set_members(set_id, proposal_id, case_id, position, tenant_id) VALUES (?, ?, ?, ?, ?)`), setID, proposalID, caseID, position, s.currentTenantID())
 	return err
 }
 
@@ -378,9 +378,9 @@ func (s *Store) PutBulkPreview(preview model.BulkPreview) error {
 		used = 1
 	}
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`INSERT INTO bulk_previews(id, actor_id, content_hash, body, created_at, used) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET body = excluded.body, used = excluded.used, content_hash = excluded.content_hash`),
-			preview.ID, preview.ActorID, preview.ContentHash, string(raw), preview.CreatedAt, used)
+		_, err := s.db.Exec(s.q(`INSERT INTO bulk_previews(id, actor_id, content_hash, body, created_at, used, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(tenant_id, id) DO UPDATE SET body = excluded.body, used = excluded.used, content_hash = excluded.content_hash`),
+			preview.ID, preview.ActorID, preview.ContentHash, string(raw), preview.CreatedAt, used, s.currentTenantID())
 		return err
 	})
 }

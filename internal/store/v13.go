@@ -194,7 +194,7 @@ func (s *Store) backfillRecordHotColumns() error {
 		hot := extractHotColumns(item.kind, item.id, []byte(item.body), s.currentTenantID())
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(s.q(`UPDATE records SET domain_id = ?, state = ?, case_id = ?, created_at = ?, tenant_id = COALESCE(NULLIF(tenant_id, ''), ?) WHERE kind = ? AND id = ?`),
-				emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), emptyToNil(hot.TenantID), item.kind, item.id)
+				emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), hot.TenantID, item.kind, item.id)
 			return err
 		}); err != nil {
 			return err
@@ -274,12 +274,9 @@ func hotColumnName(field string) string {
 
 func (s *Store) tenantClause(alias string) (string, []any) {
 	tenant := s.currentTenantID()
-	if tenant == "" {
-		return "", nil
-	}
 	col := "tenant_id"
 	if alias != "" {
 		col = alias + ".tenant_id"
 	}
-	return ` AND ` + col + ` = ?`, []any{tenant}
+	return ` AND COALESCE(` + col + `, '') = ?`, []any{tenant}
 }

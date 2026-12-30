@@ -31,6 +31,9 @@ import { OIDCPanel } from "./OIDCPanel";
 import { PatternReview } from "./PatternReview";
 import { TriagePanel } from "./TriagePanel";
 import { TeamPanel } from "./TeamPanel";
+import { InvestigationsPanel } from "./InvestigationsPanel";
+import { ForecastingPanel } from "./ForecastingPanel";
+import { tabs, visibleWorkspaces, workspaceForTab, type TabId, type WorkspaceId } from "./workspaces";
 import { actionStateLabel, caseConditionLabel } from "./format";
 import type {
   ActivationPreview,
@@ -58,35 +61,9 @@ import type {
   ImageEvidence,
 } from "./types";
 
-const tabs = [
-  { id: "proposals", label: "Review answers" },
-  { id: "bulk", label: "Bulk review" },
-  { id: "sets", label: "Sets" },
-  { id: "pins", label: "Pins" },
-  { id: "lessons", label: "Lessons" },
-  { id: "cases", label: "Cases" },
-  { id: "conflicts", label: "Conflicts" },
-  { id: "actions", label: "Actions" },
-  { id: "practice", label: "Practice" },
-  { id: "team", label: "Specialists" },
-  { id: "evaluate", label: "Evaluate" },
-  { id: "triggers", label: "Triggers" },
-  { id: "addons", label: "Add-ons" },
-  { id: "domains", label: "Domains" },
-  { id: "drift", label: "Drift" },
-  { id: "patterns", label: "Patterns" },
-  { id: "triage", label: "Triage" },
-  { id: "identity", label: "Identity" },
-  { id: "quorum", label: "Quorum" },
-  { id: "standing", label: "Standing" },
-  { id: "drafts", label: "Check drafts" },
-  { id: "memory", label: "Memory" },
-  { id: "wiki", label: "Wiki" },
-  { id: "sso", label: "SSO" },
-] as const;
-
 export function App() {
-  const [tab, setTab] = useState<(typeof tabs)[number]["id"]>("proposals");
+  const [tab, setTab] = useState<TabId>("proposals");
+  const [workspace, setWorkspace] = useState<WorkspaceId>("review");
   const [status, setStatus] = useState<Row | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [error, setError] = useState("");
@@ -336,7 +313,9 @@ export function App() {
           setPatternDetail(detail);
         })();
       } else if (route.kind === "tab" && tabs.some((item) => item.id === route.tab)) {
-        setTab(route.tab as (typeof tabs)[number]["id"]);
+        const next = route.tab as TabId;
+        setTab(next);
+        setWorkspace(workspaceForTab(next));
       }
     };
     if (!principal) {
@@ -689,14 +668,32 @@ export function App() {
           Sign out
         </button>
       </header>
+      <nav aria-label="Workspaces">
+        {visibleWorkspaces(principal.role, principal.authorities).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            aria-pressed={workspace === item.id}
+            onClick={() => {
+              setWorkspace(item.id);
+              const first = item.tabs[0];
+              setTab(first.id);
+              navigateTo(first.id === "proposals" ? "/" : `/${first.id}`);
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
       <nav aria-label="Primary">
-        {tabs.map((item) => (
+        {(visibleWorkspaces(principal.role, principal.authorities).find((item) => item.id === workspace)?.tabs ?? []).map((item) => (
           <button
             key={item.id}
             type="button"
             aria-pressed={tab === item.id}
             onClick={() => {
               setTab(item.id);
+              setWorkspace(workspaceForTab(item.id));
               navigateTo(item.id === "proposals" ? "/" : `/${item.id}`);
             }}
           >
@@ -1361,6 +1358,9 @@ export function App() {
       {tab === "quorum" && <QuorumPanel />}
       {tab === "standing" && <StandingPermissionsPanel domains={domains} />}
       {tab === "drafts" && <CheckDraftsPanel />}
+      {tab === "investigations" && <InvestigationsPanel />}
+      {tab === "forecasting" && <ForecastingPanel mode="forecasting" />}
+      {tab === "backtests" && <ForecastingPanel mode="backtests" />}
       {tab === "memory" && <MemoryHygienePanel domains={domains} />}
       {tab === "wiki" && <WikiPanel domains={domains} />}
       {tab === "sso" && <OIDCPanel />}

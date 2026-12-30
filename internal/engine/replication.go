@@ -138,10 +138,25 @@ func (f *Factory) rescoreDetectedPattern(subjectID string) (bool, float64, error
 	if !ok || len(evidence.Holdout) == 0 {
 		return false, 0, fmt.Errorf("replication holdout is unavailable")
 	}
-	found := detectRecords(evidence.Holdout, evidence.Vocab)
-	cand := detectedPattern{Slice: evidence.Slice, Mechanism: evidence.Mechanism}
-	if !holdoutSupportsFound(cand, evidence.Holdout, found) {
-		return false, 0, nil
+	d := model.Domain{PatternVocab: evidence.Vocab}
+	keys := append([]string{}, evidence.SliceKeys...)
+	if len(keys) == 0 {
+		keys = append(keys, evidence.Vocab.SliceKeys...)
+	}
+	if len(keys) == 0 {
+		for key := range evidence.Slice {
+			keys = append(keys, key)
+		}
+	}
+	plan := DiscoveryQueryPlan{Kind: first(evidence.QueryKind, "starlark"), Starlark: first(evidence.Query, packDiscoveryStarlark()), SliceKeys: keys, Mechanism: evidence.Mechanism, Measure: evidence.Measure}
+	if plan.Kind == "sql" {
+		plan.SQL = evidence.Query
+		plan.Starlark = ""
+	}
+	cand := detectedPattern{Slice: evidence.Slice, Mechanism: evidence.Mechanism, QueryKind: plan.Kind, Query: first(plan.Starlark, plan.SQL), Measure: evidence.Measure, SliceKeys: keys}
+	ok, _, err := f.replicateDiscoveryHoldout(plan, cand, evidence.Holdout, d, InvestigationRequest{GroupBy: keys, Measures: []string{evidence.Measure}})
+	if err != nil || !ok {
+		return false, 0, err
 	}
 	return true, 1, nil
 }

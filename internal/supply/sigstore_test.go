@@ -61,7 +61,8 @@ func mintFulcio(t *testing.T, leafTmpl *x509.Certificate, parent *x509.Certifica
 			SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "sigstore-leaf"},
 			NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
 			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
-			EmailAddresses: []string{"signer@example.com"},
+			EmailAddresses:  []string{"signer@example.com"},
+			ExtraExtensions: []pkix.Extension{issuerExtension("https://accounts.example.com")},
 		}
 	}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, parent, &leafKey.PublicKey, parentKey)
@@ -83,6 +84,8 @@ func mintFulcio(t *testing.T, leafTmpl *x509.Certificate, parent *x509.Certifica
 	}
 	t.Setenv("AGENT_FACTORY_FULCIO_ROOTS", rootPath)
 	t.Setenv("AGENT_FACTORY_REKOR_PUBKEYS", rekorPath)
+	t.Setenv("AGENT_FACTORY_TRUSTED_OIDC_ISSUER", "https://accounts.example.com")
+	t.Setenv("AGENT_FACTORY_TRUSTED_SIGNER_SAN", "signer@example.com")
 	return testFulcio{
 		dir: dir, rootPath: rootPath, rekorKey: rekorKey, leafKey: leafKey,
 		leafDER: leafDER, leafPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})),

@@ -403,6 +403,9 @@ func (c *Client) CompleteAuthorization(ctx context.Context, req AuthorizationReq
 	c.OAuth.TokenURL = tokenURL
 	c.OAuth.RefreshToken = parsed.RefreshToken
 	c.OAuth.GrantType = "authorization_code"
+	if c.OnOAuthToken != nil {
+		c.OnOAuthToken(c.oauth.token.AccessToken, c.oauth.token.RefreshToken, c.oauth.token.Expiry)
+	}
 	return nil
 }
 

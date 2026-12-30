@@ -15,7 +15,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[1]
-SCORECARD_VERSION = "1.4.0"
+SCORECARD_VERSION = "1.7.0"
 LATEST_MARKDOWN = REPO / "benchmarks" / "PROVEIT_SCORECARD.md"
 DEFAULT_DIR = ROOT / "scorecards" / f"v{SCORECARD_VERSION}"
 PRIOR_SCORECARD_DISCLAIMER = (
@@ -722,5 +722,5 @@ def default_manifest(version: str, commit: str, recorded: dict[str, Any]) -> dic
         "spend_cap_usd": recorded.get("spend_cap_usd"),
         "dependency_versions": recorded.get("dependency_versions") or {},
         "thresholds": recorded.get("thresholds")
-        or {"fdr_max": 0.05, "min_null_trials": 8, "min_planted_recall": 0.5},
+        or {"fdr_max": 0.05, "min_null_trials": 60, "min_planted_recall": 0.5},
     }

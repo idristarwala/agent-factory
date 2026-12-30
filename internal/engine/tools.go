@@ -122,7 +122,13 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 			}
 		}
 		client := mcpClientFromServer(server, timeout, dir, f.EgressPolicy(), !loaded.OperatorLoaded)
+		if token, err := f.Store.GetConnectorSecret("mcp_token", d.ID+"/"+server.Name, "token"); err == nil && token != "" && client.Token == "" {
+			client.Token = token
+		}
 		f.attachStoredOAuth(d.ID, server.Name, client)
+		if err := f.restoreOAuthTokens(d.ID, server.Name, client); err != nil {
+			return nil, err
+		}
 		f.attachMCPLease(d, server, client)
 		if err := client.Connect(ctx); err != nil {
 			for _, opened := range sess.clients {

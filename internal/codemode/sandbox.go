@@ -49,8 +49,12 @@ func (l Limits) withDefaults() Limits {
 			l.MaxSteps = l.CPUSeconds * DefaultMaxSteps
 		}
 	}
-	if l.MaxSteps > HardMaxSteps {
-		l.MaxSteps = HardMaxSteps
+	hardSteps := HardMaxSteps
+	if l.Analytics {
+		hardSteps = HardAnalyticsMaxSteps
+	}
+	if l.MaxSteps > hardSteps {
+		l.MaxSteps = hardSteps
 	}
 	if l.MaxScript <= 0 {
 		l.MaxScript = DefaultMaxScript

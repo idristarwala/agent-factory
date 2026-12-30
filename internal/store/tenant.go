@@ -80,16 +80,25 @@ func (s *Store) currentTenantID() string {
 
 func (s *Store) withTenant(query string, args []any) (string, []any) {
 	tenant := s.currentTenantID()
-	if tenant == "" {
-		return query, args
-	}
-	upper := strings.ToUpper(query)
-	if strings.Contains(upper, " WHERE ") {
-		query += ` AND tenant_id = ?`
+	insertAt := tenantClauseIndex(query)
+	head, tail := query[:insertAt], query[insertAt:]
+	if strings.Contains(strings.ToUpper(head), " WHERE ") {
+		query = head + ` AND COALESCE(tenant_id, '') = ?` + tail
 	} else {
-		query += ` WHERE tenant_id = ?`
+		query = head + ` WHERE COALESCE(tenant_id, '') = ?` + tail
 	}
 	return query, append(append([]any{}, args...), tenant)
+}
+
+func tenantClauseIndex(query string) int {
+	upper := strings.ToUpper(query)
+	cut := len(query)
+	for _, kw := range []string{" GROUP BY ", " HAVING ", " ORDER BY ", " LIMIT ", " OFFSET ", " UNION ", " FOR UPDATE"} {
+		if i := strings.Index(upper, kw); i >= 0 && i < cut {
+			cut = i
+		}
+	}
+	return cut
 }
 
 func tenantTables() []string {
@@ -109,6 +118,6 @@ func tenantTables() []string {
 		"triage_runs", "intake_records",
 		"tool_trust_records", "tool_tier_changes", "critic_reviews",
 		"wiki_sources", "wiki_pages", "wiki_lint_results",
-		"observation_archive", "model_facts",
+		"connector_secrets", "observation_archive", "model_facts",
 	}
 }

@@ -52,7 +52,7 @@ func (s *Store) PutProveItRun(run ProveItRun) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO proveit_runs(id, kind, domain_id, status, body, created_at, updated_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, domain_id = excluded.domain_id, status = excluded.status,
+			ON CONFLICT(tenant_id, id) DO UPDATE SET kind = excluded.kind, domain_id = excluded.domain_id, status = excluded.status,
 			body = excluded.body, updated_at = excluded.updated_at`),
 			run.ID, run.Kind, run.DomainID, run.Status, string(raw), run.CreatedAt, run.UpdatedAt, tenant)
 		return err
@@ -188,7 +188,7 @@ func (s *Store) PutReleaseFreeze(row ReleaseFreeze) error {
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(`INSERT INTO release_freezes(id, release_id, config_hash, status, body, created_at, updated_at, tenant_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET config_hash = excluded.config_hash, status = excluded.status,
+			ON CONFLICT(tenant_id, id) DO UPDATE SET config_hash = excluded.config_hash, status = excluded.status,
 			body = excluded.body, updated_at = excluded.updated_at`),
 			row.ID, row.ReleaseID, row.ConfigHash, row.Status, string(raw), row.CreatedAt, row.UpdatedAt, tenant)
 		return err

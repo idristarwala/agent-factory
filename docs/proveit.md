@@ -40,19 +40,19 @@ flowchart TB
   Scorecard --> Release["Release publication"]
 ```
 
-Pull-request CI runs the offline path only. It uses scripted or offline providers and makes no paid model calls. The offline scorecard invokes the `agent-factory` binary (`eval` with the offline provider) and records the measured MAE. When `prophet` or `lightgbm` is unavailable, the runner labels the stdlib stand-ins `holt_linear` and `seasonal_naive_24`. A live sweep is manual, requires `PHASE13_SPEND_CAP_USD`, and is stored separately from offline fixtures.
+Pull-request CI runs the offline path only. It uses scripted or offline providers and makes no paid model calls. The offline scorecard invokes the `agent-factory` binary (`eval` with the offline provider) and records the measured MAE. When `prophet` or `lightgbm` is unavailable, the runner labels the stdlib stand-ins `holt_linear` and `seasonal_naive_24`. When those libraries are installed, the runner invokes the real `prophet`, `lightgbm`, and `statsmodels` implementations. A live sweep is manual, requires `PHASE13_SPEND_CAP_USD`, and is stored separately from offline fixtures. Scorecards omit live metrics unless the live sweep actually ran. Specialist discovery confirmation re-executes the same Starlark or SQL query on sealed holdout partitions and requires at least 60 null trials for the FDR gate.
 
 ## Reproduce the scorecard
 
 ```bash
 CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 python3 benchmarks/proveit/reproduce.py --offline
-make release-prep VERSION=1.4.0
-python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.4.0
-python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.4.0 --commit "$(git rev-parse HEAD)"
+make release-prep VERSION=1.7.0
+python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.7.0
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.7.0 --commit "$(git rev-parse HEAD)"
 ```
 
-The latest stable link is [benchmarks/PROVEIT_SCORECARD.md](../benchmarks/PROVEIT_SCORECARD.md). Versioned artifacts live under `benchmarks/proveit/scorecards/v1.4.0/`. Metric definitions are in [benchmarks/proveit/METHODOLOGY.md](../benchmarks/proveit/METHODOLOGY.md).
+The latest stable link is [benchmarks/PROVEIT_SCORECARD.md](../benchmarks/PROVEIT_SCORECARD.md). Versioned artifacts live under `benchmarks/proveit/scorecards/v1.7.0/`. Metric definitions are in [benchmarks/proveit/METHODOLOGY.md](../benchmarks/proveit/METHODOLOGY.md).
 
 HTTP: `GET /api/proveit/scorecard`, `GET /api/proveit/scorecards`, `GET /api/proveit/scorecard/{version}`, `POST /api/proveit/scorecard`. CLI: `agent-factory proveit scorecard`.
 
