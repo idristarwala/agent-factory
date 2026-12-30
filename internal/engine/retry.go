@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -8,6 +9,23 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
+
+type proposeCallKey struct{}
+
+func withProposeCall(ctx context.Context, req providers.Request) context.Context {
+	if ctx == nil {
+		ctx = liveContext()
+	}
+	return context.WithValue(ctx, proposeCallKey{}, req)
+}
+
+func proposeCallFrom(ctx context.Context) (providers.Request, bool) {
+	if ctx == nil {
+		return providers.Request{}, false
+	}
+	req, ok := ctx.Value(proposeCallKey{}).(providers.Request)
+	return req, ok
+}
 
 func (f *Factory) completeProposal(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, reservation string, cost float64) (providers.Response, string, error) {
 	resp, err := f.runProposeModel(c, d, req, facts, lessons)
@@ -19,9 +37,37 @@ func (f *Factory) completeProposal(c model.Case, d model.Domain, req providers.R
 		return resp, reservation, nil
 	}
 	nextTokens := providers.EscalateMaxTokens(req.MaxTokens, reasoningObserved(f.ProviderFor("worker"), resp))
-	if nextTokens <= req.MaxTokens {
-		return resp, reservation, nil
+	if nextTokens > req.MaxTokens {
+		if err := f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false); err != nil {
+			return resp, "", err
+		}
+		if !f.canAffordRetry(d, c, cost, resp.Usage) {
+			return resp, "", f.refuse("Propose", "the answer is incomplete: model output was truncated")
+		}
+		nextReservation, err := f.ReserveBudget(d.ID, cost)
+		if err != nil {
+			return resp, "", f.refuse("Propose", "the answer is incomplete: model output was truncated")
+		}
+		req.MaxTokens = nextTokens
+		f.event("truncation_retry", map[string]any{"case_id": c.ID, "max_tokens": nextTokens, "finish_reason": resp.FinishReason})
+		retried, retryErr := f.runProposeModel(c, d, req, facts, lessons)
+		if retryErr != nil {
+			_ = f.settleModelCall(d, "worker", nextReservation, cost, retried.Usage, true)
+			return retried, "", f.failModelCallErr(c, d, first(retryErr.Error(), "model service failed"), retryErr)
+		}
+		resp = retried
+		reservation = nextReservation
+		if !truncatedAnswer(resp) {
+			return resp, reservation, nil
+		}
 	}
+	return f.recoverTruncatedProposal(c, d, req, facts, lessons, reservation, cost, resp)
+}
+
+// recoverTruncatedProposal gives the model one compact chance to emit a complete
+// answer after token escalation still truncated, or when the budget is already
+// at the escalation cap. The truncated output is never treated as a proposal.
+func (f *Factory) recoverTruncatedProposal(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, reservation string, cost float64, resp providers.Response) (providers.Response, string, error) {
 	if err := f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false); err != nil {
 		return resp, "", err
 	}
@@ -32,14 +78,23 @@ func (f *Factory) completeProposal(c model.Case, d model.Domain, req providers.R
 	if err != nil {
 		return resp, "", f.refuse("Propose", "the answer is incomplete: model output was truncated")
 	}
-	req.MaxTokens = nextTokens
-	f.event("truncation_retry", map[string]any{"case_id": c.ID, "max_tokens": nextTokens, "finish_reason": resp.FinishReason})
-	retried, retryErr := f.runProposeModel(c, d, req, facts, lessons)
-	if retryErr != nil {
-		_ = f.settleModelCall(d, "worker", nextReservation, cost, retried.Usage, true)
-		return retried, "", f.failModelCallErr(c, d, first(retryErr.Error(), "model service failed"), retryErr)
+	req.Instructions = strings.TrimSpace(req.Instructions + "\n" + truncationRecoveryPrompt())
+	req.ReasoningEffort = "none"
+	req.SkipTruncationRetry = true
+	f.event("truncation_recovery", map[string]any{
+		"case_id": c.ID, "max_tokens": req.MaxTokens, "finish_reason": resp.FinishReason,
+		"reasoning_tokens": resp.Usage.ReasoningTokens, "completion_tokens": resp.Usage.CompletionTokens,
+	})
+	recovered, recoverErr := f.runProposeModel(c, d, req, facts, lessons)
+	if recoverErr != nil {
+		_ = f.settleModelCall(d, "worker", nextReservation, cost, recovered.Usage, true)
+		return recovered, "", f.failModelCallErr(c, d, first(recoverErr.Error(), "model service failed"), recoverErr)
 	}
-	return retried, nextReservation, nil
+	return recovered, nextReservation, nil
+}
+
+func truncationRecoveryPrompt() string {
+	return "Truncation recovery: the previous completion hit the output-token limit before a complete answer was produced. Reasoning consumed the budget. Return a complete JSON proposal now. Do not continue hidden reasoning. Do not repeat the truncated text."
 }
 
 func (f *Factory) runProposeModel(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {

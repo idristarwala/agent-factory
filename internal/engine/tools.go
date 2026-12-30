@@ -567,9 +567,23 @@ func (f *Factory) runToolLoop(ctx context.Context, c model.Case, d model.Domain,
 			Tools: f.advertiseTools(tools), Messages: toProviderMessages(repairChatToolPairing(messages)),
 			Images: providerImages(f.caseImages(c)), MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
 		}
+		if override, ok := proposeCallFrom(ctx); ok {
+			if override.MaxTokens > 0 {
+				req.MaxTokens = override.MaxTokens
+			}
+			if strings.TrimSpace(override.Instructions) != "" {
+				req.Instructions = redact.Text(override.Instructions)
+			}
+			req.ReasoningEffort = override.ReasoningEffort
+			req.SkipTruncationRetry = override.SkipTruncationRetry
+		}
 		var resp providers.Response
 		var err error
-		if cp := f.loadCheckpoint(c.ID, runID, turnIndex, llmStep, "llm"); cp != nil {
+		freshPropose := false
+		if override, ok := proposeCallFrom(ctx); ok {
+			freshPropose = override.SkipTruncationRetry || strings.TrimSpace(override.ReasoningEffort) != "" || (override.MaxTokens > 0 && override.MaxTokens != f.completionTokenBudget(d, providers.Usage{}))
+		}
+		if cp := f.loadCheckpoint(c.ID, runID, turnIndex, llmStep, "llm"); cp != nil && !freshPropose {
 			resp = responseFromCheckpoint(cp.Payload)
 		} else {
 			resp, err = f.completeTurnWithFallback(c, d, req)
@@ -1241,7 +1255,7 @@ func (f *Factory) proposeWithTools(c model.Case, d model.Domain, req providers.R
 	if len(c.Messages) == 0 {
 		seed = proposalUserPrompt(d, req.Snapshot, lessons)
 	}
-	loop, err := f.runToolLoop(liveContext(), c, d, seed, true)
+	loop, err := f.runToolLoop(withProposeCall(liveContext(), req), c, d, seed, true)
 	if err != nil {
 		return providers.Response{}, err
 	}

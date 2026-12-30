@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.2 - 2026-12-30
+
+This release recovers Propose when reasoning models exhaust the completion budget, and includes the live-discovery and MCP circuit-breaker fixes already merged after v1.7.1. Schema remains v24.
+
+### Engine
+
+- After token escalation still truncates, Propose makes one compact recovery call with reasoning effort `none` and refuses any answer that remains incomplete. Recovery records actual usage and stays inside existing cost, token, and time limits. See #635.
+- Live discovery retries a failed Starlark or SQL plan once with the error fed back, then falls back to the pack detector. See #629.
+- MCP circuit breakers ignore unimplemented optional methods such as `resources/list`. See #630.
+
 ## 1.7.1 - 2026-12-30
 
 This release republishes the completed work since v1.4.0 and fixes Prove It scorecard verification after squash merges. The v1.7.0 tag is unchanged. Schema remains v24.

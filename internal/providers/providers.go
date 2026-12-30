@@ -37,6 +37,12 @@ type Request struct {
 	MaxTokens         int              `json:"max_tokens,omitempty"`
 	JSONSchema        map[string]any   `json:"json_schema,omitempty"`
 	JSONSchemaName    string           `json:"json_schema_name,omitempty"`
+	// ReasoningEffort overrides the provider default for one call when set.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// SkipTruncationRetry stops the provider from doubling max_tokens after a
+	// truncated completion. Propose uses this on the compact recovery call so
+	// token escalation cannot repeat without a bound.
+	SkipTruncationRetry bool `json:"skip_truncation_retry,omitempty"`
 }
 
 // ImagePart is one validated image passed to a multimodal provider.
@@ -470,8 +476,11 @@ func (p *httpProvider) completeUnguarded(ctx context.Context, req Request) (Resp
 	if !resp.Truncated {
 		return resp, nil
 	}
+	if req.SkipTruncationRetry {
+		return resp, nil
+	}
 	current := p.tokenBudget(req)
-	reasoning := p.reasoningEffort != "" || IsReasoningModel(p.model) || resp.Usage.ReasoningTokens > 0
+	reasoning := p.effort(req) != "" || IsReasoningModel(p.model) || resp.Usage.ReasoningTokens > 0
 	next := EscalateMaxTokens(current, reasoning)
 	if next <= current {
 		return resp, nil
@@ -495,7 +504,14 @@ func (p *httpProvider) tokenBudget(req Request) int {
 	if p.maxTokens > 0 {
 		return p.maxTokens
 	}
-	return DefaultCompletionTokens(p.model, p.reasoningEffort)
+	return DefaultCompletionTokens(p.model, p.effort(req))
+}
+
+func (p *httpProvider) effort(req Request) string {
+	if v := strings.TrimSpace(req.ReasoningEffort); v != "" {
+		return v
+	}
+	return p.reasoningEffort
 }
 
 func addUsage(a, b Usage) Usage {
@@ -683,9 +699,9 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 		if len(req.Tools) > 0 {
 			payload["tools"] = req.Tools
 		}
-		if p.reasoningEffort != "" {
-			payload["reasoning_effort"] = p.reasoningEffort
-			payload["reasoning"] = map[string]any{"effort": p.reasoningEffort}
+		if effort := p.effort(req); effort != "" {
+			payload["reasoning_effort"] = effort
+			payload["reasoning"] = map[string]any{"effort": effort}
 		}
 		if p.key != "" {
 			headers["Authorization"] = "Bearer " + p.key
