@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/api"
 	"github.com/idristarwala/agent-factory/internal/openapi"
@@ -47,8 +49,16 @@ func TestOpenAPICoversEveryRegisteredRoute(t *testing.T) {
 		req := httptest.NewRequest(route.Method, path, strings.NewReader("{}"))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
+		cancel := func() {}
+		if strings.HasSuffix(route.Path, "/stream") {
+			// A live stream stays open until the client leaves.
+			var ctx context.Context
+			ctx, cancel = context.WithTimeout(req.Context(), time.Second)
+			req = req.WithContext(ctx)
+		}
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
+		cancel()
 		if rec.Code == http.StatusNotFound && strings.Contains(rec.Body.String(), "404 page not found") {
 			t.Errorf("mux has no handler for %s %s", route.Method, route.Path)
 		}

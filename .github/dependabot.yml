@@ -1,14 +1,20 @@
 version: 2
+# Rebasing every open update after each merge to main starts a full set of
+# checks per update and holds up other pull requests. Comment
+# "@dependabot rebase" on an update when you are ready to merge it.
 updates:
   - package-ecosystem: gomod
     directory: "/"
     schedule:
       interval: weekly
+    rebase-strategy: disabled
   - package-ecosystem: npm
     directory: "/web"
     schedule:
       interval: weekly
+    rebase-strategy: disabled
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: weekly
+    rebase-strategy: disabled

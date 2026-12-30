@@ -212,12 +212,26 @@ func insertRows(t *testing.T, db *sql.DB, table string, n int) {
 	if _, err := db.Exec(`DELETE FROM ` + table); err != nil {
 		t.Fatal(err)
 	}
+	// One transaction. A commit per row is a disk sync per row, and 10,000 of
+	// those took more than 11 minutes on the Windows runners.
+	query := `INSERT INTO ` + table + `(id, grp, n) VALUES (?, ?, ?)`
+	if _, err := db.Exec(query, 0, "g", 0); err != nil {
+		query = `INSERT INTO ` + table + `(id, grp, n) VALUES ($1, $2, $3)`
+	} else if _, err := db.Exec(`DELETE FROM ` + table); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	for i := 1; i <= n; i++ {
-		if _, err := db.Exec(`INSERT INTO `+table+`(id, grp, n) VALUES (?, ?, ?)`, i, "g", i); err != nil {
-			if _, err2 := db.Exec(`INSERT INTO `+table+`(id, grp, n) VALUES ($1, $2, $3)`, i, "g", i); err2 != nil {
-				t.Fatal(err)
-			}
+		if _, err := tx.Exec(query, i, "g", i); err != nil {
+			t.Fatal(err)
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 }
 
