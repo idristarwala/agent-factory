@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/changepoint"
 	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -245,6 +246,28 @@ func applyGenericRule(rule string, items []map[string]any, metric string, thresh
 		if len(items) >= need {
 			return &ruleHit{onset: stampOf(items[0], timeFields), support: len(items), pValue: seriesPValue(len(items), len(items)), effect: float64(len(items))}
 		}
+	case "pelt_level", "pelt_slope", "pelt_seasonality", "pelt_variance", "pelt_intermittency":
+		values := make([]float64, len(rows))
+		for i, item := range rows {
+			values[i] = item.value
+		}
+		period := 7
+		regs := changepoint.DetectRegimes(values, period, 4)
+		want := strings.TrimPrefix(rule, "pelt_")
+		for _, reg := range regs {
+			if want == "level" && reg.Kind != "level" {
+				continue
+			}
+			if want != "level" && reg.Kind != want {
+				continue
+			}
+			onset := ""
+			if reg.Index >= 0 && reg.Index < len(rows) {
+				onset = stampOf(rows[reg.Index].row, timeFields)
+			}
+			return &ruleHit{onset: onset, support: len(rows) - reg.Index, pValue: seriesPValue(max(1, len(rows)-reg.Index), len(rows)), effect: reg.Effect}
+		}
+		return nil
 	case "residual_bias":
 		if len(rows) < max(minRun, 3) {
 			return nil
