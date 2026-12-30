@@ -1334,6 +1334,34 @@
             },
             "type": "object"
           },
+          "command_policy": {
+            "additionalProperties": false,
+            "properties": {
+              "default": {
+                "type": "string"
+              },
+              "rules": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "type": "string"
+                    },
+                    "pattern": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "pattern",
+                    "action"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
           "critic": {
             "additionalProperties": false,
             "properties": {
@@ -1564,14 +1592,44 @@
             },
             "type": "array"
           },
+          "edge_compress": {
+            "additionalProperties": false,
+            "properties": {
+              "byte_threshold": {
+                "type": "integer"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "max_output_chars": {
+                "type": "integer"
+              },
+              "model": {
+                "type": "string"
+              },
+              "timeout_ms": {
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
           "escalation": {
             "additionalProperties": false,
             "properties": {
+              "asymmetric_review": {
+                "type": "boolean"
+              },
+              "budget_percent": {
+                "type": "number"
+              },
               "confidence_threshold": {
                 "type": "number"
               },
               "enabled": {
                 "type": "boolean"
+              },
+              "escalate_after_failures": {
+                "type": "integer"
               },
               "max_escalations": {
                 "type": "integer"
@@ -2364,6 +2422,27 @@
           },
           "team_override_reason": {
             "type": "string"
+          },
+          "tool_guardrail": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "judge": {
+                "type": "boolean"
+              },
+              "max_judge_chars": {
+                "type": "integer"
+              },
+              "timeout_ms": {
+                "type": "integer"
+              }
+            },
+            "type": "object"
           },
           "tool_timeout_seconds": {
             "type": "number"
