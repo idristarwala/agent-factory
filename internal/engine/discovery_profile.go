@@ -552,32 +552,48 @@ func bestSplit(values []float64) int {
 }
 
 // dropRedundantSlices keeps one finding when two describe the same rows at
-// different widths. A broad slice goes when it is ordinary without the narrower
-// ones inside it. A narrow slice goes when it looks like the rest of a broad one.
+// different widths. A narrow slice goes when it looks like the rest of a broad
+// one, so a pattern split into pieces is reported once, whole. After that, a broad
+// slice goes when it is ordinary without the narrower ones left inside it.
 func dropRedundantSlices(found []detectedPattern, records []map[string]any, fallbackMeasure string) []detectedPattern {
 	measureOf := func(hit detectedPattern) string { return first(hit.Measure, fallbackMeasure) }
-	differs := func(hit detectedPattern, rows []map[string]any) bool {
-		in, rest := splitMeasure(hit, rows, measureOf(hit))
-		if len(in) < 2 || len(rest) < 2 {
-			return false
-		}
-		return learning.WelchTTest(in, rest) <= learning.DefaultAlpha && learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff)
-	}
 	inside := func(narrow, broad detectedPattern) bool {
 		return measureOf(narrow) == measureOf(broad) && len(narrow.Slice) > len(broad.Slice) && sliceContains(narrow.Slice, broad.Slice)
 	}
+	// comparable is false when one side has too few rows to say anything.
+	differs := func(hit detectedPattern, rows []map[string]any) (different, comparable bool) {
+		in, rest := splitMeasure(hit, rows, measureOf(hit))
+		if len(in) < 2 || len(rest) < 2 {
+			return false, false
+		}
+		return learning.WelchTTest(in, rest) <= learning.DefaultAlpha && learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff), true
+	}
 	dropped := make([]bool, len(found))
+	for i, narrow := range found {
+		for _, broad := range found {
+			if dropped[i] || !inside(narrow, broad) {
+				continue
+			}
+			within := []map[string]any{}
+			for _, rec := range records {
+				if sliceMatches(broad.Slice, rec) {
+					within = append(within, rec)
+				}
+			}
+			different, comparable := differs(narrow, within)
+			dropped[i] = comparable && !different
+		}
+	}
 	for i, broad := range found {
-		narrower := []detectedPattern{}
+		rest, narrower := []map[string]any{}, []detectedPattern{}
 		for j, other := range found {
-			if i != j && inside(other, broad) {
+			if !dropped[j] && inside(other, broad) {
 				narrower = append(narrower, other)
 			}
 		}
-		if len(narrower) == 0 {
+		if dropped[i] || len(narrower) == 0 {
 			continue
 		}
-		rest := []map[string]any{}
 		for _, rec := range records {
 			covered := false
 			for _, hit := range narrower {
@@ -587,21 +603,8 @@ func dropRedundantSlices(found []detectedPattern, records []map[string]any, fall
 				rest = append(rest, rec)
 			}
 		}
-		dropped[i] = !differs(broad, rest)
-	}
-	for i, narrow := range found {
-		for j, broad := range found {
-			if dropped[i] || dropped[j] || i == j || !inside(narrow, broad) {
-				continue
-			}
-			within := []map[string]any{}
-			for _, rec := range records {
-				if sliceMatches(broad.Slice, rec) {
-					within = append(within, rec)
-				}
-			}
-			dropped[i] = !differs(narrow, within)
-		}
+		different, _ := differs(broad, rest)
+		dropped[i] = !different
 	}
 	out := make([]detectedPattern, 0, len(found))
 	for i, hit := range found {

@@ -302,3 +302,59 @@ func TestSignalsTellAChangedCycleFromAJump(t *testing.T) {
 		t.Fatalf("both: %s", got)
 	}
 }
+
+func supplierRecords() []map[string]any {
+	rng, out := rand.New(rand.NewSource(4)), []map[string]any{}
+	for _, supplier := range []string{"a", "b", "c"} {
+		for _, store := range []string{"s1", "s2", "s3", "s4", "s5", "s6"} {
+			for i := 0; i < 18; i++ {
+				days := 5 + rng.NormFloat64()
+				if supplier == "a" {
+					days += 4
+				}
+				out = append(out, map[string]any{"ts": fmt.Sprintf("2026-01-%02d", i+1), "supplier": supplier, "store": store, "days": days})
+			}
+		}
+	}
+	return out
+}
+
+func TestAPatternSplitIntoPiecesIsReportedWhole(t *testing.T) {
+	found := []detectedPattern{{Mechanism: "late_delivery", Slice: map[string]any{"supplier": "a"}, Measure: "days"}}
+	for _, store := range []string{"s1", "s2", "s3", "s4", "s5", "s6"} {
+		found = append(found, detectedPattern{Mechanism: "late_delivery", Slice: map[string]any{"supplier": "a", "store": store}, Measure: "days"})
+	}
+	got := verifyDiscoveryFindings(found, supplierRecords(), DiscoveryQueryPlan{Measure: "days"})
+	if len(got) != 1 || len(got[0].Slice) != 1 {
+		t.Fatalf("the whole supplier is late, not separate stores: %#v", got)
+	}
+	// One late store is not a late supplier.
+	records := supplierRecords()
+	for _, rec := range records {
+		if rec["supplier"] == "a" && rec["store"] != "s1" {
+			rec["days"] = rec["days"].(float64) - 4
+		}
+	}
+	got = verifyDiscoveryFindings(found[:2], records, DiscoveryQueryPlan{Measure: "days"})
+	if len(got) != 1 || len(got[0].Slice) != 2 {
+		t.Fatalf("only one store is late: %#v", got)
+	}
+}
+
+func TestTheFieldsOwnCheckNamesAnEvent(t *testing.T) {
+	d := model.Domain{ID: "clinics", PatternVocab: model.PatternVocab{
+		Mechanisms: []string{"closed_clinic", "low_demand"},
+		Detectors:  []model.PatternDetector{{Mechanism: "closed_clinic", GroupBy: []string{"site", "clinic"}, Metric: "visits", Rule: "zero_run", MinRun: 12}},
+	}}
+	guess := map[string]any{"mechanism": "low_demand", "slice": map[string]any{"site": "south", "clinic": "south-a"}, "measure": "visits"}
+	_, found := discoverWith(t, &replyProvider{replies: []map[string]any{{"findings": []any{guess}}}}, d, clinicRecords(true))
+	names := []string{}
+	for _, hit := range found {
+		if hit.Slice["clinic"] == "south-a" {
+			names = append(names, hit.Mechanism)
+		}
+	}
+	if len(names) != 1 || names[0] != "closed_clinic" {
+		t.Fatalf("one event needs one name, the field's own: %v", names)
+	}
+}

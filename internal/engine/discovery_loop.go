@@ -294,9 +294,22 @@ func (f *Factory) addPackDetectorFindings(ctx context.Context, d model.Domain, r
 				out[i] = hit
 			}
 		}
-		if !known {
-			out = append(out, hit)
+		if known {
+			continue
 		}
+		// This field's own check names what happened in a slice. A model's other
+		// name for the same measure there is a guess at the same event, unless
+		// the two names are for different changes over time.
+		kept := out[:0]
+		for _, old := range out {
+			sameRows := fmt.Sprint(old.Slice) == fmt.Sprint(hit.Slice) && first(old.Measure, measure) == first(hit.Measure, measure)
+			is, was := changeKind(hit.Mechanism), changeKind(old.Mechanism)
+			if sameRows && (is == "" || was == "" || is == was) {
+				continue
+			}
+			kept = append(kept, old)
+		}
+		out = append(kept, hit)
 	}
 	return out
 }
@@ -1089,7 +1102,8 @@ func verifyDiscoveryFindings(found []detectedPattern, records []map[string]any, 
 		}
 		out = append(out, hit)
 	}
-	return dropRedundantSlices(capDiscoveryFindings(out), records, plan.Measure)
+	// Pieces of one pattern go first, so they cannot use up the cap.
+	return capDiscoveryFindings(dropRedundantSlices(out, records, plan.Measure))
 }
 
 // discoveryEffectPasses applies the effect-size floor to the slice against the
