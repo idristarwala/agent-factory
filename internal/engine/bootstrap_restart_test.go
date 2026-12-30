@@ -1,16 +1,20 @@
 package engine_test
 
 import (
+	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/auth"
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func TestBootstrapTokenSurvivesRepeatedRestartsWithTwoOwners(t *testing.T) {
@@ -25,9 +29,36 @@ func TestBootstrapTokenSurvivesRepeatedRestartsWithTwoOwners(t *testing.T) {
 		return
 	}
 	t.Run("postgres", func(t *testing.T) {
-		t.Setenv("AGENT_FACTORY_TENANT_ID", fmt.Sprintf("bootstrap-restart-%d", os.Getpid()))
-		runBootstrapRestartSuite(t, dsn)
+		runBootstrapRestartSuite(t, isolatedPostgresDSN(t, dsn))
 	})
+}
+
+func isolatedPostgresDSN(t *testing.T, base string) string {
+	t.Helper()
+	parsed, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := sql.Open("pgx", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	name := fmt.Sprintf("bootstrap_restart_%d", time.Now().UnixNano())
+	if _, err := admin.Exec(`CREATE DATABASE ` + name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		drop, err := sql.Open("pgx", base)
+		if err != nil {
+			return
+		}
+		defer drop.Close()
+		_, _ = drop.Exec(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, name)
+		_, _ = drop.Exec(`DROP DATABASE IF EXISTS ` + name)
+	})
+	parsed.Path = "/" + name
+	return parsed.String()
 }
 
 func runBootstrapRestartSuite(t *testing.T, dsn string) {
