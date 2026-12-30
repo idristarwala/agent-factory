@@ -104,6 +104,11 @@ func TestPlainLanguageSuccessGuidesThePlan(t *testing.T) {
 
 // The coordinator must be able to return a team through a provider that enforces its schema.
 func TestCoordinatorCanReturnATeam(t *testing.T) {
+	t.Run("operator pack", func(t *testing.T) { coordinatorReturnsATeam(t, false) })
+	t.Run("API pack", func(t *testing.T) { coordinatorReturnsATeam(t, true) })
+}
+
+func coordinatorReturnsATeam(t *testing.T, fromHTTP bool) {
 	var mu sync.Mutex
 	var planned map[string]any
 	roles := map[string]bool{}
@@ -137,6 +142,7 @@ func TestCoordinatorCanReturnATeam(t *testing.T) {
 	t.Cleanup(func() { _ = f.Close() })
 	off := false
 	d, _, err := f.Define(engine.DefineInput{
+		FromHTTP: fromHTTP, Skill: "Group listings that match.",
 		Goal: "Group synthetic listings", AllowedAnswers: []string{"grouped", "split"}, CaseDefinition: "listing_set",
 		Authorities: map[string][]string{"owner": {"decide", "policy"}}, People: []model.Person{owner()},
 		Risk: "low", SpendingLimit: 50, HMax: 0.05, ExpertTimeLimit: 20, RandomReviewRate: engine.Float64Ptr(-1),
@@ -154,6 +160,9 @@ func TestCoordinatorCanReturnATeam(t *testing.T) {
 	}
 	if _, err := f.Propose(c.ID, ""); err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(fmt.Sprint(planned["messages"]), "You form the team for this job") {
+		t.Fatalf("coordinator was not given its task: %v", planned["messages"])
 	}
 	schema := fmt.Sprint(planned["response_format"])
 	if !strings.Contains(schema, "specialists") || strings.Contains(schema, "answer_kind") {

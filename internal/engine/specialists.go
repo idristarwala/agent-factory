@@ -452,6 +452,9 @@ func coordinatorRequest(req providers.Request) providers.Request {
 	req.JSONSchema, req.JSONSchemaName = specialistPlanSchema(), "agent_factory_team"
 	req.Tools = nil
 	req.Instructions = redact.Text(req.Instructions + "\nYou are the coordinator. Spawn only the specialists needed for this case. Do not request mutating tools.")
+	if len(req.Messages) > 0 {
+		req.Messages = append(append([]providers.Message{}, req.Messages...), providers.Message{Role: "user", Content: providers.CoordinatePrompt})
+	}
 	return req
 }
 
