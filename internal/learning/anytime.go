@@ -14,8 +14,10 @@ const (
 	DefaultCliff = 0.147
 	// DefaultPermutations is the deterministic permutation-test resample count.
 	DefaultPermutations = 999
-	eCalibratorKappa    = 0.5
-	maxEValue           = 1e12
+	// MaxPermutations caps the resample count a caller can ask for.
+	MaxPermutations  = 4999
+	eCalibratorKappa = 0.5
+	maxEValue        = 1e12
 )
 
 // CohenD is the two-sample Cohen's d with pooled sample standard deviation.
@@ -69,8 +71,8 @@ func PermutationMeanDiff(a, b []float64, nPerm int, seed int64) float64 {
 	if nPerm <= 0 {
 		nPerm = DefaultPermutations
 	}
-	if nPerm > 4999 {
-		nPerm = 4999
+	if nPerm > MaxPermutations {
+		nPerm = MaxPermutations
 	}
 	obs := math.Abs(meanFloats(a) - meanFloats(b))
 	pool := make([]float64, 0, len(a)+len(b))

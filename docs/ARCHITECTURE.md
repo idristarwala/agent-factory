@@ -875,7 +875,7 @@ flowchart TB
   Follow --> Stop{"converge max rounds budget cancel"}
 ```
 
-Round 1 specialists start independently. Later rounds read peer findings. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements. Each specialist runs a bounded hypothesis loop over registered scan tools, including labeled forecasting and regime tools when the domain enables them, then targeted Starlark or SQL. Empty, nested, truncated, or summary-only plans continue the loop or fall back to the pack detector and record `discovery_plan_recovered` with a reason. Swarm confirmation uses Benjamini-Yekutieli and e-BH across rounds. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
+Round 1 specialists start independently. Later rounds read peer findings. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements. Each specialist runs a bounded hypothesis loop over registered scan tools, including labeled forecasting and regime tools when the domain enables them, then targeted Starlark or SQL. Empty, nested, truncated, or summary-only plans continue the loop or fall back to the pack detector and record `discovery_plan_recovered` with a reason. Swarm confirmation needs Benjamini-Yekutieli, e-BH, and the effect-size floor to agree. Statistics are measured on the records, never taken from the model's answer. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
 
 ## Diagram 8 — Retail scoring and public submission files
 

@@ -118,11 +118,11 @@ func TestDiscoverySpecialistExecutesReadOnlySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	records := []map[string]any{
-		{"id": "1", "store_id": "S2", "sku": "SKU-G1", "sales_qty": 0.0},
-		{"id": "2", "store_id": "S2", "sku": "SKU-G1", "sales_qty": 0.0},
-		{"id": "3", "store_id": "S1", "sku": "SKU-D1", "sales_qty": 5.0},
-		{"id": "4", "store_id": "S1", "sku": "SKU-D1", "sales_qty": 6.0},
+	var records []map[string]any
+	for i := 0; i < 8; i++ {
+		records = append(records,
+			map[string]any{"id": fmt.Sprint(2 * i), "store_id": "S2", "sku": "SKU-G1", "sales_qty": 0.0},
+			map[string]any{"id": fmt.Sprint(2*i + 1), "store_id": "S1", "sku": "SKU-D1", "sales_qty": 5.0 + float64(i%2)})
 	}
 	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "sql", Measures: []string{"sales_qty"}}, records, "all")
 	if err != nil {
@@ -147,8 +147,10 @@ func TestDiscoverySpecialistHoldoutReexecutesQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Detector != "engine.discovery.specialist" && result.Detector != "engine.discovery.specialist+pack_detector" && result.Path == "" {
-		t.Fatalf("detector %s path %s", result.Detector, result.Path)
+	// The offline provider returns no plan, so the pack detector runs and the
+	// result says so.
+	if result.Detector != "engine.discovery.specialist+pack_detector" || result.Path != "pack_detector" || result.Recovery != "pack_detector" {
+		t.Fatalf("detector %s path %s recovery %s", result.Detector, result.Path, result.Recovery)
 	}
 }
 
@@ -367,7 +369,7 @@ func discoveryStarlarkFixtureRecords() []map[string]any {
 	return records
 }
 
-func TestDiscoverySpecialistRecoversInvalidStarlarkWithPackDetector(t *testing.T) {
+func TestDiscoverySpecialistRecoversInvalidStarlarkWithToolScan(t *testing.T) {
 	f := openFactory(t)
 	scripted := scriptedDiscoveryProvider{plan: map[string]any{
 		"kind":     "starlark",
@@ -381,17 +383,15 @@ func TestDiscoverySpecialistRecoversInvalidStarlarkWithPackDetector(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !plan.Recovered || plan.Recovery == "" {
-		t.Fatalf("expected recorded recovery, got %#v", plan)
+	// The scan already found the planted slice, so the pack detector is not needed.
+	if !plan.Recovered || plan.Recovery != "tool_scan" || plan.Path != "tool_scan" || plan.Fallback != "execution_error" {
+		t.Fatalf("expected tool scan recovery, got %#v", plan)
 	}
-	if plan.Recovery != "pack_detector" && plan.Recovery != "tool_scan" {
-		t.Fatalf("recovery path %s", plan.Recovery)
-	}
-	if plan.OriginalError == "" {
-		t.Fatal("recovery must record the original execution error")
+	if !strings.Contains(plan.OriginalError, "starlark preflight") {
+		t.Fatalf("recovery must record the original execution error, got %q", plan.OriginalError)
 	}
 	if len(found) == 0 {
-		t.Fatal("tool scan or pack detector fallback should still return findings")
+		t.Fatal("tool scan recovery should still return findings")
 	}
 	events, err := f.Store.Events()
 	if err != nil {
@@ -453,11 +453,8 @@ func TestDiscoverySpecialistRecoversInvalidSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !plan.Recovered && plan.Path != "tool_scan" && plan.Path != "hypothesis_loop" && plan.Path != "model_plan" {
-		t.Fatalf("invalid sql should recover or continue via tools: %#v", plan)
-	}
-	if plan.OriginalError == "" && plan.Fallback == "" && !plan.Recovered {
-		t.Fatalf("invalid sql must record the failed plan: %#v", plan)
+	if !plan.Recovered {
+		t.Fatalf("invalid sql should recover: %#v", plan)
 	}
 }
 
@@ -474,10 +471,7 @@ func TestDiscoverySpecialistRecoversMissingStarlarkResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !plan.Recovered && plan.Path != "tool_scan" {
-		t.Fatalf("missing result should recover: %#v", plan)
-	}
-	if plan.OriginalError != "" && !strings.Contains(plan.OriginalError, "no result") && !strings.Contains(plan.OriginalError, "invalid result") && plan.Recovery == "pack_detector" {
+	if !plan.Recovered || !strings.Contains(plan.OriginalError, "no result") {
 		t.Fatalf("missing result should recover: %#v", plan)
 	}
 }

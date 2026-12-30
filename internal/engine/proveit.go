@@ -216,6 +216,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 		}
 	}
 	adjusted := learning.AdjustPValues(raw, learning.DefaultCorrection)
+	ebh := learning.EBHFromP(raw, learning.DefaultAlpha)
 	tried, err := f.ListHypotheses(domainID, invID)
 	if err != nil {
 		return result, err
@@ -232,20 +233,20 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 			"mechanism": cand.Mechanism, "slice": cand.Slice, "onset": cand.Onset,
 			"support": cand.Support, "raw_p": raw[i], "adjusted_p": adjusted[i],
 			"correction": learning.DefaultCorrection, "confirmed": false,
-			"query_kind": plan.Kind, "path": first(cand.Path, result.Path),
+			"query_kind": first(cand.QueryKind, plan.Kind), "path": first(cand.Path, result.Path),
 		}
 		result.Candidates = append(result.Candidates, row)
-		if adjusted[i] > learning.DefaultAlpha {
+		if adjusted[i] > learning.DefaultAlpha || !ebh[i] || !discoveryEffectPasses(cand, discovery, first(cand.Measure, plan.Measure)) {
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}
-		holdOK, _, holdErr := f.replicateDiscoveryHoldout(plan, cand, holdoutRecords, d, req)
+		holdOK, _, holdErr := f.replicateDiscoveryHoldout(candidateQueryPlan(cand, plan.SliceKeys), cand, holdoutRecords, d, req)
 		if holdErr != nil || !holdOK {
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}
 		subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab, SliceKeys: plan.SliceKeys, Query: first(plan.Starlark, plan.SQL), QueryKind: plan.Kind, Measure: first(cand.Measure, plan.Measure)})
+		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: first(cand.Measure, plan.Measure), Effect: cand.Effect, LevelShift: cand.LevelShift})
 		gate, gateErr := f.RunReplicationGate(domainID, "pattern", subject, 1, true)
 		row["replication"] = gate
 		if gateErr != nil || !gate.Passed {

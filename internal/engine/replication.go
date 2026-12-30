@@ -148,12 +148,12 @@ func (f *Factory) rescoreDetectedPattern(subjectID string) (bool, float64, error
 			keys = append(keys, key)
 		}
 	}
-	plan := DiscoveryQueryPlan{Kind: first(evidence.QueryKind, "starlark"), Starlark: first(evidence.Query, packDiscoveryStarlark()), SliceKeys: keys, Mechanism: evidence.Mechanism, Measure: evidence.Measure}
-	if plan.Kind == "sql" {
-		plan.SQL = evidence.Query
-		plan.Starlark = ""
+	cand := detectedPattern{Slice: evidence.Slice, Mechanism: evidence.Mechanism, QueryKind: evidence.QueryKind, Query: evidence.Query, Measure: evidence.Measure, SliceKeys: keys, LevelShift: evidence.LevelShift}
+	plan := candidateQueryPlan(cand, keys)
+	if !planHasQuery(plan) {
+		// Without a query to run again, the slice test needs the direction.
+		cand.Effect = evidence.Effect
 	}
-	cand := detectedPattern{Slice: evidence.Slice, Mechanism: evidence.Mechanism, QueryKind: plan.Kind, Query: first(plan.Starlark, plan.SQL), Measure: evidence.Measure, SliceKeys: keys}
 	ok, _, err := f.replicateDiscoveryHoldout(plan, cand, evidence.Holdout, d, InvestigationRequest{GroupBy: keys, Measures: []string{evidence.Measure}})
 	if err != nil || !ok {
 		return false, 0, err

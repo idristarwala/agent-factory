@@ -239,3 +239,29 @@ func asF(v any) float64 {
 		return math.NaN()
 	}
 }
+
+func TestStatsChargePermutationAndCliffsDeltaWork(t *testing.T) {
+	run := func(script string) error {
+		_, err := codemode.EvalPure(context.Background(), "xs = [float(i) for i in range(4000)]\nresult = "+script, nil, codemode.AnalyticsLimits())
+		return err
+	}
+	if err := run("stats.permutation(xs[:20], xs[20:40], -5)"); err == nil || !strings.Contains(err.Error(), "n_perm") {
+		t.Fatalf("a negative count must be refused, got %v", err)
+	}
+	// The resample count is capped before it is charged, so a large request on a
+	// small sample still runs.
+	if err := run("stats.permutation(xs[:20], xs[20:40], 1000000)"); err != nil {
+		t.Fatalf("a small sample must run at the cap: %v", err)
+	}
+	if err := run("stats.cliffs_delta(xs[:500], xs[500:1000])"); err != nil {
+		t.Fatalf("a small contrast must run: %v", err)
+	}
+	for _, script := range []string{
+		"[stats.permutation(xs, xs, 4999) for _ in range(8)]",
+		"[stats.cliffs_delta(xs, xs) for _ in range(20)]",
+	} {
+		if err := run(script); err == nil || !strings.Contains(err.Error(), "step budget") {
+			t.Fatalf("%s must exhaust the step budget, got %v", script, err)
+		}
+	}
+}

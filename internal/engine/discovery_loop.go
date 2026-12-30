@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/learning"
@@ -26,6 +27,10 @@ const (
 	discoveryPathFallback  = "pack_detector"
 	discoveryPathModelPlan = "model_plan"
 )
+
+// discoveryKindClaim marks a slice the model named without a query. The engine
+// tests the slice itself, on the discovery rows and again on the holdout rows.
+const discoveryKindClaim = "slice_claim"
 
 type discoveryLedgerEntry struct {
 	Hypothesis string
@@ -85,7 +90,11 @@ func (f *Factory) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain
 			}
 		}
 		parsed := parseDiscoveryPlan(resp, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure})
-		if direct := findingsFromModelResponse(resp, parsed); hasSliceFindings(direct) {
+		if direct := findingsFromModelResponse(resp, parsed); !planHasQuery(parsed) && hasSliceFindings(direct) {
+			parsed.Kind = discoveryKindClaim
+			for i := range direct {
+				direct[i].QueryKind = discoveryKindClaim
+			}
 			direct = filterDiscoveryFindings(direct, records, parsed)
 			path := discoveryPathModelPlan
 			if turn > 1 {
@@ -122,13 +131,12 @@ func (f *Factory) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain
 			continue
 		}
 		path := discoveryPathModelPlan
-		if strings.TrimSpace(parsed.Starlark) == packDiscoveryStarlark() {
+		parsed.Kind = discoveryPlanKind(parsed)
+		if parsed.Kind == "starlark" && strings.TrimSpace(parsed.Starlark) == packDiscoveryStarlark() {
 			path = discoveryPathFallback
 		}
-		if turn > 1 {
+		if turn > 1 && path != discoveryPathFallback {
 			path = discoveryPathRepair
-			parsed.Recovered = true
-			parsed.Recovery = discoveryPathRepair
 		}
 		for i := range found {
 			found[i].Path = path
@@ -140,7 +148,7 @@ func (f *Factory) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain
 		plan.Turns = turn
 		if turn > 1 {
 			plan.Recovered = true
-			plan.Recovery = discoveryPathRepair
+			plan.Recovery = path
 			if lastErr != nil {
 				plan.OriginalError = lastErr.Error()
 			}
@@ -499,13 +507,6 @@ func defaultDiscoveryToolArgs(tool registeredTool, records []map[string]any, key
 	if _, ok := props["rows"]; ok {
 		args["rows"] = records
 	}
-	if _, required := tool.InputSchema["required"]; required {
-		for _, key := range stringSlice(tool.InputSchema["required"]) {
-			if _, ok := args[key]; !ok {
-				return nil
-			}
-		}
-	}
 	if _, ok := props["logs"]; ok {
 		logs, metrics, traces := splitTelemetry(records)
 		if len(logs)+len(metrics)+len(traces) == 0 {
@@ -514,6 +515,11 @@ func defaultDiscoveryToolArgs(tool registeredTool, records []map[string]any, key
 		args["logs"] = logs
 		args["metrics"] = metrics
 		args["traces"] = traces
+	}
+	for _, key := range stringSlice(tool.InputSchema["required"]) {
+		if _, ok := args[key]; !ok {
+			return nil
+		}
 	}
 	if len(args) == 0 {
 		return nil
@@ -578,7 +584,7 @@ func firstPresentMeasure(records []map[string]any, names ...string) string {
 			continue
 		}
 		for _, rec := range records {
-			if _, ok := rec[name]; ok {
+			if _, ok := measureValue(rec, name); ok {
 				return name
 			}
 		}
@@ -623,7 +629,7 @@ func findingsFromForecastResult(tool string, raw any, records []map[string]any, 
 		best = detectedPattern{
 			Mechanism: "regime_shift", Slice: slice, Support: len(values), PValue: p, Effect: effect,
 			Onset: seriesStampAt(records, measure, idx), Measure: measure,
-			SliceKeys: append([]string{}, keys...), QueryKind: "tool", Query: tool, Path: discoveryPathToolScan,
+			SliceKeys: append([]string{}, keys...), QueryKind: "tool", Query: tool, Path: discoveryPathToolScan, LevelShift: true,
 		}
 	}
 	if best.PValue > learning.DefaultAlpha {
@@ -687,7 +693,7 @@ func blockMeans(values []float64, size int) []float64 {
 
 func seriesStampAt(records []map[string]any, measure string, index int) string {
 	for _, rec := range records {
-		if _, ok := rec[measure]; !ok {
+		if _, ok := measureValue(rec, measure); !ok {
 			continue
 		}
 		if index == 0 {
@@ -706,7 +712,7 @@ func forecastSeriesSlice(records []map[string]any, keys []string, measure string
 		seen := map[string]bool{}
 		var only string
 		for _, rec := range records {
-			if rec[measure] == nil {
+			if _, ok := measureValue(rec, measure); !ok {
 				continue
 			}
 			val := strings.TrimSpace(asString(rec[key]))
@@ -731,15 +737,25 @@ func forecastSeriesSlice(records []map[string]any, keys []string, measure string
 func seriesFromRecords(records []map[string]any, measure string) []float64 {
 	out := make([]float64, 0, len(records))
 	for _, rec := range records {
-		if measure == "" {
-			continue
+		if v, ok := measureValue(rec, measure); ok {
+			out = append(out, v)
 		}
-		if _, ok := rec[measure]; !ok {
-			continue
-		}
-		out = append(out, asFloatVal(rec[measure]))
 	}
 	return out
+}
+
+// measureValue returns the measure a row carries. A null, missing, or
+// non-numeric cell is not an observation, and it is never a zero.
+func measureValue(rec map[string]any, measure string) (float64, bool) {
+	raw := rec[measure]
+	if measure == "" || raw == nil {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(asString(raw), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v, true
 }
 
 func splitTelemetry(records []map[string]any) (logs, metrics, traces []map[string]any) {
@@ -908,51 +924,54 @@ func capDiscoveryFindings(found []detectedPattern) []detectedPattern {
 	return out
 }
 
+// verifyDiscoveryFindings keeps a finding only when Benjamini-Yekutieli and
+// e-BH both reject it and the slice clears the effect-size floor. An empty
+// result is a valid answer: nothing survived.
 func verifyDiscoveryFindings(found []detectedPattern, records []map[string]any, plan DiscoveryQueryPlan) []detectedPattern {
 	if len(found) == 0 {
 		return found
 	}
+	found = scoreDiscoveryFindings(found, records, plan)
 	raw := make([]float64, len(found))
 	for i, hit := range found {
-		p := hit.PValue
-		if p <= 0 || p > 1 {
-			p = discoverySlicePValue(hit, records, first(hit.Measure, plan.Measure))
-			found[i].PValue = p
-		}
-		raw[i] = learning.ClampPValue(p)
+		raw[i] = learning.ClampPValue(hit.PValue)
 	}
 	adjusted := learning.AdjustPValues(raw, "benjamini_yekutieli")
 	ebh := learning.EBHFromP(raw, learning.DefaultAlpha)
 	out := make([]detectedPattern, 0, len(found))
 	for i, hit := range found {
-		in, rest := splitMeasure(hit, records, first(hit.Measure, plan.Measure))
-		if len(in) >= 2 && len(rest) >= 2 && !learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff) {
+		if adjusted[i] > learning.DefaultAlpha || !ebh[i] {
 			continue
 		}
-		if adjusted[i] > learning.DefaultAlpha && !ebh[i] && hit.PValue > learning.DefaultAlpha {
+		if !discoveryEffectPasses(hit, records, first(hit.Measure, plan.Measure)) {
 			continue
 		}
 		out = append(out, hit)
 	}
-	if len(out) == 0 {
-		// Keep slice-level candidates for the caller's later holdout/FDR gate
-		// when every local p-value is still being recomputed downstream.
-		for _, hit := range found {
-			if hit.Support >= 2 && abs(hit.Effect) > 0 {
-				out = append(out, hit)
-			}
-		}
-	}
 	return capDiscoveryFindings(out)
+}
+
+// discoveryEffectPasses applies the effect-size floor to the slice against the
+// rest. A level shift is a claim about time that levelShiftTest already gated,
+// and a slice with no comparison rows has no contrast to measure.
+func discoveryEffectPasses(hit detectedPattern, records []map[string]any, measure string) bool {
+	if hit.LevelShift {
+		return true
+	}
+	in, rest := splitMeasure(hit, records, measure)
+	if len(in) < 2 || len(rest) < 2 {
+		return true
+	}
+	return learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff)
 }
 
 func splitMeasure(hit detectedPattern, records []map[string]any, measure string) ([]float64, []float64) {
 	in, rest := []float64{}, []float64{}
 	for _, rec := range records {
-		if rec[measure] == nil {
+		val, ok := measureValue(rec, measure)
+		if !ok {
 			continue
 		}
-		val := asFloatVal(rec[measure])
 		if sliceMatches(hit.Slice, rec) {
 			in = append(in, val)
 		} else {

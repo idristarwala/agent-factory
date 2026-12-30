@@ -97,12 +97,52 @@ func planHasFields(src map[string]any) bool {
 	if src == nil {
 		return false
 	}
-	for _, key := range []string{"starlark", "sql", "kind", "findings"} {
-		if v, ok := src[key]; ok && strings.TrimSpace(fmt.Sprint(v)) != "" && fmt.Sprint(v) != "<nil>" {
+	for _, key := range []string{"starlark", "sql"} {
+		if v, ok := src[key].(string); ok && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	for _, row := range findingsFromAny(src["findings"]) {
+		if len(row) > 0 {
 			return true
 		}
 	}
 	return false
+}
+
+// discoveryPlanKind follows the query the plan carries, because a model can
+// label its plan with the wrong kind or with none.
+func discoveryPlanKind(plan DiscoveryQueryPlan) string {
+	starlark, sql := strings.TrimSpace(plan.Starlark) != "", strings.TrimSpace(plan.SQL) != ""
+	switch {
+	case plan.Kind == "sql" && sql, sql && !starlark:
+		return "sql"
+	case starlark:
+		return "starlark"
+	}
+	return first(plan.Kind, "starlark")
+}
+
+func discoveryPlanQuery(plan DiscoveryQueryPlan) string {
+	if discoveryPlanKind(plan) == "sql" {
+		return plan.SQL
+	}
+	return plan.Starlark
+}
+
+// candidateQueryPlan returns the plan that found one candidate, so the holdout
+// repeats that query and no other.
+func candidateQueryPlan(cand detectedPattern, keys []string) DiscoveryQueryPlan {
+	plan := DiscoveryQueryPlan{Kind: cand.QueryKind, Measure: cand.Measure, SliceKeys: keys, Mechanism: cand.Mechanism}
+	switch cand.QueryKind {
+	case "tool", discoveryKindClaim:
+	case "sql":
+		plan.SQL = cand.Query
+	default:
+		plan.Kind = "starlark"
+		plan.Starlark = cand.Query
+	}
+	return plan
 }
 
 func nestedPlanMap(v any) map[string]any {
@@ -130,7 +170,11 @@ func nestedPlanMap(v any) map[string]any {
 }
 
 func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req InvestigationRequest, records []map[string]any) ([]detectedPattern, error) {
+	if !planHasQuery(plan) {
+		return nil, fmt.Errorf("discovery plan has no query to run")
+	}
 	var raw any
+	plan.Kind = discoveryPlanKind(plan)
 	switch plan.Kind {
 	case "sql":
 		pre := PreflightSQL(plan.SQL, records)
@@ -148,9 +192,6 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 		raw = rows
 	default:
 		script := plan.Starlark
-		if strings.TrimSpace(script) == "" {
-			script = packDiscoveryStarlark()
-		}
 		pre := PreflightStarlark(script, records)
 		if !pre.OK {
 			return nil, fmt.Errorf("starlark preflight: %s", pre.Error)
@@ -280,7 +321,7 @@ func parseDiscoveryFindings(raw any, plan DiscoveryQueryPlan) []detectedPattern 
 			PValue:    asFloatVal(row["p_value"]),
 			Effect:    effect,
 			QueryKind: plan.Kind,
-			Query:     first(plan.Starlark, plan.SQL),
+			Query:     discoveryPlanQuery(plan),
 			Measure:   first(asString(row["measure"]), plan.Measure),
 			SliceKeys: append([]string{}, plan.SliceKeys...),
 		})
@@ -313,15 +354,30 @@ func findingsFromAny(raw any) []map[string]any {
 	}
 }
 
+// scoreDiscoveryFindings measures every finding on the records. A p-value or
+// support that arrives with a finding is a claim, whoever wrote it, so it never
+// reaches the gates. A slice named without its own query also gets its effect
+// from the records.
 func scoreDiscoveryFindings(found []detectedPattern, records []map[string]any, plan DiscoveryQueryPlan) []detectedPattern {
 	out := make([]detectedPattern, 0, len(found))
 	for _, hit := range found {
-		if hit.PValue <= 0 || hit.PValue > 1 {
-			hit.PValue = discoverySlicePValue(hit, records, first(hit.Measure, plan.Measure))
+		if hit.LevelShift {
+			out = append(out, hit)
+			continue
 		}
-		if hit.Support == 0 {
-			hit.Support = sliceSupport(hit, records)
+		measure := first(hit.Measure, plan.Measure)
+		rows := sliceSupport(hit, records)
+		if hit.Support <= 0 || hit.Support > rows {
+			hit.Support = rows
 		}
+		if hit.QueryKind == "tool" || hit.QueryKind == discoveryKindClaim {
+			hit.Support = rows
+			hit.Effect = 0
+			if in, rest := splitMeasure(hit, records, measure); len(in) > 0 && len(rest) > 0 {
+				hit.Effect = meanOf(in) - meanOf(rest)
+			}
+		}
+		hit.PValue = discoverySlicePValue(hit, records, measure)
 		out = append(out, hit)
 	}
 	return out
@@ -333,11 +389,11 @@ func discoverySlicePValue(hit detectedPattern, records []map[string]any, measure
 	binary := true
 	for _, rec := range records {
 		// A row from another table has no value for this measure. It is not a zero.
-		if rec[measure] == nil {
+		val, ok := measureValue(rec, measure)
+		if !ok {
 			continue
 		}
 		match := sliceMatches(hit.Slice, rec)
-		val := asFloatVal(rec[measure])
 		if val != 0 && val != 1 {
 			binary = false
 		}
@@ -479,6 +535,9 @@ func (f *Factory) replicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand detect
 	if len(holdout) == 0 {
 		return false, cand, nil
 	}
+	if !planHasQuery(plan) {
+		return holdoutSupportsSlice(cand, holdout), cand, nil
+	}
 	found, err := f.executeDiscoveryPlan(context.Background(), plan, d, req, holdout)
 	if err != nil {
 		return false, cand, err
@@ -487,6 +546,23 @@ func (f *Factory) replicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand detect
 		return true, cand, nil
 	}
 	return false, cand, nil
+}
+
+// holdoutSupportsSlice repeats the slice test on the holdout rows for a finding
+// that has no query to run again. The slice must differ from the rest in the
+// same direction. A level shift has no comparison slice, so its series only has
+// to be present.
+func holdoutSupportsSlice(cand detectedPattern, holdout []map[string]any) bool {
+	if cand.LevelShift {
+		return holdoutEffectAgrees(cand, holdout)
+	}
+	in, rest := splitMeasure(cand, holdout, cand.Measure)
+	if len(in) < 2 || len(rest) < 2 || cand.Effect == 0 {
+		return false
+	}
+	return (meanOf(in) > meanOf(rest)) == (cand.Effect > 0) &&
+		learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff) &&
+		discoverySlicePValue(cand, holdout, cand.Measure) <= learning.DefaultAlpha
 }
 
 func holdoutSupportsQuery(cand detectedPattern, found []detectedPattern, holdout []map[string]any) bool {

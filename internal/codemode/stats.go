@@ -102,6 +102,21 @@ func (s *evalState) chargeRows(n int) error {
 	return s.accountBytes(bytes)
 }
 
+// analyticsOpsPerStep prices native arithmetic: this many inner-loop operations
+// cost one charged step.
+const analyticsOpsPerStep = 64
+
+// chargeWork charges arithmetic that is larger than the rows it reads.
+func (s *evalState) chargeWork(ops int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stepsCharged += ops / analyticsOpsPerStep
+	if s.maxChargedSteps > 0 && s.stepsCharged > s.maxChargedSteps {
+		return fmt.Errorf("code_mode exceeded analytics step budget")
+	}
+	return nil
+}
+
 func (s *evalState) accountBytes(n int) error {
 	if n < 0 {
 		n = 0
@@ -583,7 +598,17 @@ func (s *evalState) statPermutation(_ *starlark.Thread, _ *starlark.Builtin, arg
 	if err != nil {
 		return nil, err
 	}
-	if err := s.chargeRows(len(xs) + len(ys) + nPerm); err != nil {
+	if nPerm < 0 {
+		return nil, fmt.Errorf("permutation: n_perm must not be negative")
+	}
+	if nPerm == 0 {
+		nPerm = learning.DefaultPermutations
+	}
+	nPerm = min(nPerm, learning.MaxPermutations)
+	if err := s.chargeRows(len(xs) + len(ys)); err != nil {
+		return nil, err
+	}
+	if err := s.chargeWork(nPerm * (len(xs) + len(ys))); err != nil {
 		return nil, err
 	}
 	return starlark.Float(learning.PermutationMeanDiff(xs, ys, nPerm, int64(seed))), nil
@@ -647,6 +672,9 @@ func (s *evalState) statCohensD(_ *starlark.Thread, _ *starlark.Builtin, args st
 func (s *evalState) statCliffsDelta(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	xs, ys, err := s.unpackPair("cliffs_delta", args, kwargs)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.chargeWork(len(xs) * len(ys)); err != nil {
 		return nil, err
 	}
 	return starlark.Float(learning.CliffsDelta(xs, ys)), nil
