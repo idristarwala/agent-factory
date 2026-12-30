@@ -4,10 +4,16 @@
 
 ### Engine
 
+- Reopening or correcting a case keeps the evidence it was submitted with. Observe reuses that submitted evidence when live sources cannot collect the same facts again, so a correction no longer turns a present `sku` such as `ABC-12` into unknown. Lesson tests leave out cases whose evidence is missing and report those cases. See #639.
+- Activation preview lists only settled cases whose majority answer differs with and without the lesson, and labels each change `improved`, `worsened`, or `changed`. A case that stays wrong in the same way is not listed. See #641.
 - Held-out lesson replay retries a failed or truncated answer, keeps finished cases, and can resume a stopped test. The assessment reports `missing_cases`; too many missing cases make the verdict `inconclusive`. See #643.
 - Replay budget follows tokens actually used. A test that reaches the domain spending limit stops cleanly and keeps finished cases. See #644.
-- Domain `replay.workers` sets replay parallelism. `POST /api/lessons/assess-estimate` reports expected cost before a test starts. Replay stops early once the paired result is statistically clear. Replication repeats reuse stored no-lesson baseline answers. See #645.
+- Domain `replay.workers` sets replay parallelism. `POST /api/lessons/assess-estimate` reports expected cost before a test starts. Replay stops early once the paired result is statistically clear. Replication repeats reuse stored no-lesson baseline answers. Preview still lists every settled decision that would change. See #645.
 - Activation checks consent, authority, and harm limits before any replication repeat starts. See #646.
+
+### UI
+
+- Approve and activate no longer assesses a lesson and accepts every affected case in one click. The owner sees each changed case before and after, accepts those cases deliberately, and nothing unseen is sent as consent. See #640.
 
 ## 1.7.2 - 2026-12-30
 

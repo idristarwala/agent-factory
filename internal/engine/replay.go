@@ -36,6 +36,7 @@ type replayReport struct {
 	Workers         int
 	BaselineReused  bool
 	Resumed         bool
+	Excluded        []map[string]any
 }
 
 type replayCheckpoint struct {
@@ -115,7 +116,7 @@ func (f *Factory) EstimateLessonReplay(lessonID string, opts AssessOptions) (map
 	if err != nil {
 		return nil, err
 	}
-	eligible, _, err := f.eligibleReplayCases(lesson, opts)
+	eligible, _, _, err := f.eligibleReplayCases(lesson, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +134,7 @@ func (f *Factory) EstimateLessonReplay(lessonID string, opts AssessOptions) (map
 	}, nil
 }
 
-func (f *Factory) eligibleReplayCases(lesson model.Lesson, opts AssessOptions) ([]model.Case, map[string]any, error) {
+func (f *Factory) eligibleReplayCases(lesson model.Lesson, opts AssessOptions) ([]model.Case, map[string]any, []map[string]any, error) {
 	wanted := map[string]bool{}
 	for _, id := range opts.HeldOutCaseIDs {
 		if id != "" {
@@ -142,7 +143,9 @@ func (f *Factory) eligibleReplayCases(lesson model.Lesson, opts AssessOptions) (
 	}
 	var eligible []model.Case
 	truths := map[string]any{}
+	var excluded []map[string]any
 	cases, _ := f.listKind("case")
+	ctx := liveContext()
 	for _, raw := range cases {
 		c, err := decode[model.Case](raw)
 		if err != nil || c.DomainID != lesson.DomainID {
@@ -162,10 +165,11 @@ func (f *Factory) eligibleReplayCases(lesson model.Lesson, opts AssessOptions) (
 		if len(wanted) > 0 && !wanted[c.ID] {
 			continue
 		}
-		if c.SnapshotID == "" {
+		if !f.heldOutCaseEligible(c, opts) {
 			continue
 		}
-		if !f.heldOutCaseEligible(c, opts) {
+		if missing, reason := f.caseEvidenceMissing(ctx, c); missing {
+			excluded = append(excluded, map[string]any{"case_id": c.ID, "reason": reason})
 			continue
 		}
 		truth, ok := f.groundTruth(c, opts)
@@ -175,7 +179,7 @@ func (f *Factory) eligibleReplayCases(lesson model.Lesson, opts AssessOptions) (
 		eligible = append(eligible, c)
 		truths[c.ID] = truth
 	}
-	return eligible, truths, nil
+	return eligible, truths, excluded, nil
 }
 
 func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts AssessOptions) (map[string][]float64, map[string][]float64, map[string]any, replayReport, error) {
@@ -191,10 +195,11 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 	if err != nil {
 		return nil, nil, nil, report, err
 	}
-	eligible, truths, err := f.eligibleReplayCases(lesson, opts)
+	eligible, truths, excluded, err := f.eligibleReplayCases(lesson, opts)
 	if err != nil {
 		return nil, nil, nil, report, err
 	}
+	report.Excluded = excludedMissingEvidence(excluded)
 	workers := replayWorkerCount(d, opts, len(eligible))
 	estimate, _ := f.EstimateLessonReplay(lesson.ID, opts)
 	expectedCost := asFloat(estimate["expected_cost_usd"])

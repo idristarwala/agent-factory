@@ -4,6 +4,7 @@ import (
 	stdctx "context"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
@@ -569,6 +570,7 @@ func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, b
 	}
 	opts.HeldOut = true
 	replayedBase, replayedCand, replay, report, err := f.replayHeldOut(ctx, lesson, opts)
+	excluded := report.Excluded
 	if err != nil {
 		return nil, err
 	}
@@ -606,11 +608,14 @@ func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, b
 		if opts.RequireHoldout || lessonNeedsHoldout(lesson) {
 			reason = "insufficient holdout data"
 		}
+		if len(excluded) > 0 {
+			reason = "held-out cases were excluded because evidence is missing"
+		}
 		result := map[string]any{
 			"verdict": "inconclusive", "reason": reason,
 			"repeats": learning.AssessRepeats, "replay": true, "configuration_id": cfg.ID,
 			"lesson_fingerprint": learning.LessonFingerprint(lesson), "domain_fingerprint": learning.DomainFingerprint(d, cfg),
-			"holdout": holdoutAudit,
+			"holdout": holdoutAudit, "excluded_missing_evidence": excludedMissingEvidence(excluded),
 		}
 		attachReplayReport(result, report, d, minHeldOutCases(opts))
 		f.recordJudge(lesson, result, 0)
@@ -644,6 +649,9 @@ func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, b
 	if lesson.Kind == model.LessonPolicy {
 		result := f.assessPolicyLesson(ctx, lesson, d, cfg, filteredBase, filteredCand, filteredReplay, inScope, minHeldOutCases(opts))
 		attachReplayReport(result, report, d, minHeldOutCases(opts))
+		if len(excluded) > 0 {
+			result["excluded_missing_evidence"] = excludedMissingEvidence(excluded)
+		}
 		lesson.Evidence = result
 		if err := f.save("lesson", lesson.ID, lesson); err != nil {
 			return nil, err
@@ -672,6 +680,9 @@ func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, b
 	result["lesson_id"] = lesson.ID
 	if len(holdoutAudit) > 0 {
 		result["holdout"] = holdoutAudit
+	}
+	if len(excluded) > 0 {
+		result["excluded_missing_evidence"] = excludedMissingEvidence(excluded)
 	}
 	runID := first(opts.DiscoveryRunID, lesson.DiscoveryRunID)
 	f.applyFamilyCorrection(result, runID, opts.HypothesisCount)
@@ -784,6 +795,16 @@ func attachReplayReport(result map[string]any, report replayReport, d model.Doma
 	}
 }
 
+func padReplayAnswers(answers []any, runs int) []any {
+	if runs < 1 || len(answers) == 0 {
+		return answers
+	}
+	for len(answers) < runs {
+		answers = append(answers, answers[len(answers)-1])
+	}
+	return answers
+}
+
 func minHeldOutCases(opts AssessOptions) int {
 	if len(opts.HeldOutCaseIDs) > 0 {
 		return 1
@@ -867,6 +888,7 @@ func (f *Factory) PreviewActivation(lessonID string, settled map[string]any, can
 }
 
 func (f *Factory) previewActivation(ctx stdctx.Context, lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
+	_ = ctx
 	_ = settled
 	_ = candidateRuns
 	_ = baseline
@@ -888,48 +910,55 @@ func (f *Factory) previewActivation(ctx stdctx.Context, lessonID string, settled
 	if reason := f.assessmentFresh(lesson, d, cfg); reason != "" {
 		return nil, f.refuse("Preview", reason)
 	}
+	if err := f.completePreviewReplay(ctx, lesson, d, cfg); err != nil {
+		return nil, err
+	}
+	lesson, err = f.getLesson(lessonID)
+	if err != nil {
+		return nil, err
+	}
 	replay := asMap(lesson.Evidence["replay_cases"])
 	var changed []string
+	var details []map[string]any
 	runsNeeded := d.DecisionChangeRuns
 	if runsNeeded < 1 {
 		runsNeeded = 5
 	}
-	for caseID, raw := range replay {
-		row := asMap(raw)
+	caseIDs := make([]string, 0, len(replay))
+	for caseID := range replay {
+		caseIDs = append(caseIDs, caseID)
+	}
+	sort.Strings(caseIDs)
+	for _, caseID := range caseIDs {
+		row := asMap(replay[caseID])
 		if row == nil {
 			continue
 		}
-		answers := anySlice(row["candidate_answers"])
-		truth := row["ground_truth"]
-		if len(answers) < runsNeeded {
-			for len(answers) < runsNeeded && len(answers) > 0 {
-				answers = append(answers, answers[len(answers)-1])
-			}
-		}
-		ok, err := learning.DecisionWouldChange(answers, truth, runsNeeded)
-		if err == nil && ok {
-			changed = append(changed, caseID)
+		answers := padReplayAnswers(anySlice(row["candidate_answers"]), runsNeeded)
+		baseAnswers := padReplayAnswers(anySlice(row["baseline_answers"]), runsNeeded)
+		if len(answers) < runsNeeded || len(baseAnswers) < runsNeeded {
 			continue
 		}
-		if lesson.Kind == model.LessonPolicy {
-			baseAnswers := anySlice(row["baseline_answers"])
-			if len(answers) > 0 && len(baseAnswers) > 0 && !answersEqual(answers[0], baseAnswers[0]) {
-				c, cerr := f.getCase(caseID)
-				if cerr == nil {
-					facts, _ := f.snapshotFacts(ctx, c.SnapshotID)
-					if f.lessonApplies(lesson, c.ID, facts) {
-						changed = append(changed, caseID)
-					}
-				}
-			}
+		changedNow, err := learning.DecisionChanged(baseAnswers, answers, runsNeeded)
+		if err != nil || !changedNow {
+			continue
 		}
+		before, _ := learning.MajorityAnswer(baseAnswers, runsNeeded)
+		after, _ := learning.MajorityAnswer(answers, runsNeeded)
+		truth := row["ground_truth"]
+		changed = append(changed, caseID)
+		details = append(details, map[string]any{
+			"case_id": caseID, "before": before, "after": after, "ground_truth": truth,
+			"outcome": learning.DecisionOutcome(before, after, truth),
+		})
 	}
 	base := floatMap(lesson.Evidence["baseline"])
 	cand := floatMap(lesson.Evidence["candidate"])
 	odd, even := splitHalfRuns(base)
 	paired := learning.PairedGainAndHarm(base, cand, odd, even)
 	preview := map[string]any{
-		"lesson_id": lessonID, "changed_settled_decisions": changed, "harm": paired["harm"],
+		"lesson_id": lessonID, "changed_settled_decisions": changed, "changed_decisions": details,
+		"harm":       paired["harm"],
 		"noise_harm": paired["noise_harm"], "delta": paired["delta"], "h_max": d.HMax,
 		"source": "assessment", "configuration_id": cfg.ID,
 		"lesson_fingerprint": lesson.Evidence["lesson_fingerprint"],
@@ -940,6 +969,77 @@ func (f *Factory) previewActivation(ctx stdctx.Context, lessonID string, settled
 		return nil, err
 	}
 	return preview, nil
+}
+
+// completePreviewReplay fills held-out cases that assessment skipped after an
+// early stop, so the owner still sees every settled decision that would change.
+func (f *Factory) completePreviewReplay(ctx stdctx.Context, lesson model.Lesson, d model.Domain, cfg model.Configuration) error {
+	if lesson.Evidence == nil {
+		return nil
+	}
+	replay := asMap(lesson.Evidence["replay_cases"])
+	if replay == nil {
+		replay = map[string]any{}
+	}
+	eligible, truths, _, err := f.eligibleReplayCases(lesson, AssessOptions{HeldOut: true})
+	if err != nil {
+		return err
+	}
+	missing := false
+	for _, c := range eligible {
+		if _, ok := replay[c.ID]; !ok {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return nil
+	}
+	base := floatMap(lesson.Evidence["baseline"])
+	cand := floatMap(lesson.Evidence["candidate"])
+	reserve := f.replayCallReserve(d)
+	for _, c := range eligible {
+		if _, ok := replay[c.ID]; ok {
+			continue
+		}
+		truth := truths[c.ID]
+		var baseRuns, candRuns []float64
+		var baseAnswers, candAnswers []any
+		cached := f.storedBaselineAnswers(lesson)[c.ID]
+		for i := 0; i < learning.AssessRepeats; i++ {
+			var baseAnswer any
+			if len(cached) > i {
+				baseAnswer = cached[i]
+			} else {
+				answer, _, _, callErr := f.replayPaidAnswer(ctx, d, c, cfg, nil, reserve)
+				if callErr != nil {
+					return callErr
+				}
+				baseAnswer = answer
+			}
+			candAnswer, _, _, callErr := f.replayPaidAnswer(ctx, d, c, cfg, &lesson, reserve)
+			if callErr != nil {
+				return callErr
+			}
+			baseAnswers = append(baseAnswers, baseAnswer)
+			candAnswers = append(candAnswers, candAnswer)
+			baseRuns = append(baseRuns, scoreAgainstTruth(d, baseAnswer, truth))
+			candRuns = append(candRuns, scoreAgainstTruth(d, candAnswer, truth))
+		}
+		base[c.ID] = baseRuns
+		cand[c.ID] = candRuns
+		replay[c.ID] = map[string]any{
+			"ground_truth": truth, "baseline_answers": baseAnswers, "candidate_answers": candAnswers,
+			"baseline_scores": baseRuns, "candidate_scores": candRuns,
+			"field_diffs": replayFieldDiffs(d, candAnswers, truth),
+			"in_scope":    f.replayCaseInScope(ctx, lesson, c),
+		}
+	}
+	lesson.Evidence["replay_cases"] = replay
+	lesson.Evidence["baseline"] = base
+	lesson.Evidence["candidate"] = cand
+	lesson.Evidence["held_out_cases"] = len(base)
+	return f.save("lesson", lesson.ID, lesson)
 }
 
 func (f *Factory) ActivateLesson(lessonID, actorID string, consented []string) (model.Configuration, error) {

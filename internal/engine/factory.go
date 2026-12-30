@@ -1182,6 +1182,9 @@ func (f *Factory) AdmitCase(in AdmitOptions) (model.Case, error) {
 	if len(records) == 0 {
 		records = in.Observations
 	}
+	if len(records) > 0 {
+		c.SubmittedEvidence = submittedFromInline(records)
+	}
 	autoAdvance := true
 	if in.AutoAdvance != nil {
 		autoAdvance = *in.AutoAdvance
@@ -1360,6 +1363,10 @@ func (f *Factory) Reopen(caseID, reason string) (model.Case, error) {
 		}
 	}
 	c.Condition = model.CaseInProgress
+	if c.SnapshotID != "" {
+		c.RetainedSnapshotID = c.SnapshotID
+		f.rememberSnapshotEvidence(&c)
+	}
 	c.SnapshotID, c.ProposalID, c.EvidenceVersion = "", "", ""
 	c.UpdatedAt = f.Clock.NowISO()
 	now := c.UpdatedAt
@@ -1673,10 +1680,28 @@ func (f *Factory) observe(ctx context.Context, caseID string, names []string, re
 				return model.Snapshot{}, err
 			}
 		}
+		f.rememberSubmittedEvidence(&c, records)
 	} else {
+		if len(c.SubmittedEvidence) == 0 {
+			f.rememberSnapshotEvidence(&c)
+		}
 		for _, name := range names {
-			if err := saveFact(lookupReq(name)); err != nil {
+			if err := saveFact(f.reuseRetainedLookup(c, lookupReq(name))); err != nil {
 				return model.Snapshot{}, err
+			}
+		}
+		for name, kept := range f.retainedFactsByName(c) {
+			seen := false
+			for _, existing := range names {
+				if existing == name {
+					seen = true
+					break
+				}
+			}
+			if !seen {
+				if err := saveFact(kept); err != nil {
+					return model.Snapshot{}, err
+				}
 			}
 		}
 	}
