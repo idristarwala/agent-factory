@@ -6,6 +6,10 @@
 
 - Published the v1.4.0 12-domain real-world benchmark scorecard: 4271/4690 = 91.07% on single-turn phases and 65/70 = 92.86% on τ-bench Retail, on the trimmed 7-cell matrix, with the methodology, infrastructure reruns, spend, and the v1.3.0 comparison. See [benchmarks/V1.4.0_SCORECARD.md](benchmarks/V1.4.0_SCORECARD.md).
 
+### Engine
+
+- Added deterministic read-only MCP tools `decompose_series`, `score_anomalies`, `slice_drilldown`, and `correlate_logs_traces`. Identical inputs return identical outputs, slice drill-down reports effect sizes with Benjamini-Hochberg correction, log/trace correlation applies explicit time-zone offsets, and tool responses never include ground-truth labels. See #601.
+
 ## 1.4.0 - 2026-12-29
 
 ### Evaluation

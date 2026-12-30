@@ -28,6 +28,10 @@ Each JSON or JSONL row names evidence and a known `expected` answer. Multi-field
 
 The completed v0.9.0 12-phase real-world sweep, including the τ-bench Retail multi-turn MCP harness, is documented in [benchmarks/README.md](../benchmarks/README.md). Results are in [benchmarks/V0.9.0_MASTER_SCORECARD.md](../benchmarks/V0.9.0_MASTER_SCORECARD.md). The v1.4.0 sweep of the same 12 domains, on the trimmed 7-cell matrix, is in [benchmarks/V1.4.0_SCORECARD.md](../benchmarks/V1.4.0_SCORECARD.md).
 
+## Pattern-finding analysis tools
+
+Domains that declare `pattern_vocab` receive four deterministic read-only tools: `decompose_series`, `score_anomalies`, `slice_drilldown`, and `correlate_logs_traces`. The same tools are listed on the operator MCP surface. They read agent-visible records only, bound input size, and never return ground-truth labels.
+
 ## Phase 13: pattern finding and root-cause discovery
 
 Phase 13 grades dataset-level discovery. A prediction is fully correct only when both the exact slice (`store_id`, `category`, `supplier_id`, `service_node`, or the dataset's equivalent) and the root-cause mechanism match. A flagged timestamp alone is incorrect.
