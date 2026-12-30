@@ -14,6 +14,8 @@ const (
 	patternMaxPoints = 4096
 	// patternOpsPerStep converts inner-loop operations into execution steps.
 	patternOpsPerStep = 64
+	// patternCellBytes is the memory one copied record cell takes.
+	patternCellBytes = 64
 )
 
 // chargePattern bills input rows and the loops a helper is about to run.
@@ -34,19 +36,52 @@ func (s *evalState) chargePattern(points, ops int) error {
 	return nil
 }
 
+// patternPoints returns the length of one series without copying it.
+func patternPoints(v starlark.Value) (int, error) {
+	switch v.(type) {
+	case *starlark.List, starlark.Tuple:
+		return starlark.Len(v), nil
+	}
+	return 0, fmt.Errorf("expected a list of numbers")
+}
+
+// patternNumbers copies series only after their lengths are checked and billed.
+// A script can alias one list many times, so a copy costs far more than the
+// script itself.
+func (s *evalState) patternNumbers(values ...starlark.Value) ([][]float64, error) {
+	total, longest := 0, 0
+	for _, v := range values {
+		n, err := patternPoints(v)
+		if err != nil {
+			return nil, err
+		}
+		total += n
+		longest = max(longest, n)
+	}
+	if err := s.chargePattern(total, 0); err != nil {
+		return nil, err
+	}
+	if longest > patternMaxPoints {
+		return nil, fmt.Errorf("series longer than %d", patternMaxPoints)
+	}
+	out := make([][]float64, len(values))
+	for i, v := range values {
+		xs, err := numericList(v)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = xs
+	}
+	return out, nil
+}
+
 // patternSeries reads one bounded series. ops returns the work for n points.
 func (s *evalState) patternSeries(v starlark.Value, ops func(n int) int) ([]float64, error) {
-	xs, err := numericList(v)
+	got, err := s.patternNumbers(v)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.chargePattern(len(xs), 0); err != nil {
-		return nil, err
-	}
-	if len(xs) > patternMaxPoints {
-		return nil, fmt.Errorf("series longer than %d", patternMaxPoints)
-	}
-	return xs, s.chargePattern(0, ops(len(xs)))
+	return got[0], s.chargePattern(0, ops(len(got[0])))
 }
 
 type patternModuleValue struct {
@@ -142,15 +177,18 @@ func (s *evalState) patternLocalize(_ *starlark.Thread, _ *starlark.Builtin, arg
 	if err := starlark.UnpackArgs("localize_multidim_rca", args, kwargs, "records", &records, "dimensions", &dimensions, "kpi?", &kpi, "numerator?", &numerator, "denominator?", &denominator); err != nil {
 		return nil, err
 	}
-	recs := starlarkRecords(records)
-	dims := starlarkStrings(dimensions)
+	dims, err := starlarkDimensions(dimensions)
+	if err != nil {
+		return nil, err
+	}
+	recs, err := s.starlarkRecords(records)
+	if err != nil {
+		return nil, err
+	}
 	// Records are grouped once for every set of one, two, or three dimensions.
 	d := len(dims)
-	if d > rca.MaxDimensions {
-		return nil, fmt.Errorf("localize_multidim_rca refuses more than %d dimensions", rca.MaxDimensions)
-	}
 	groupings := d + d*(d-1)/2 + d*(d-1)*(d-2)/6
-	if err := s.chargePattern(len(recs), len(recs)*groupings*64); err != nil {
+	if err := s.chargePattern(0, len(recs)*groupings*64); err != nil {
 		return nil, err
 	}
 	got, err := rca.Localize(recs, rca.Options{Dimensions: dims, KPI: kpi, Numerator: numerator, Denominator: denominator})
@@ -165,12 +203,12 @@ func (s *evalState) patternDiscoverCausal(_ *starlark.Thread, _ *starlark.Builti
 	if err := starlark.UnpackArgs("discover_causal_graph", args, kwargs, "series", &series); err != nil {
 		return nil, err
 	}
-	parsed, err := starlarkSeries(series)
+	parsed, err := s.starlarkSeries(series)
 	if err != nil {
 		return nil, err
 	}
 	v, n := len(parsed), longestSeries(parsed)
-	if err := s.chargeSeries(parsed, causal.DefaultMaxLag*v*v*(n+v*v*v)); err != nil {
+	if err := s.chargePattern(0, causal.DefaultMaxLag*v*v*(n+v*v*v)); err != nil {
 		return nil, err
 	}
 	got, err := causal.DiscoverGraph(parsed, causal.DefaultMaxLag, causal.DefaultAlpha)
@@ -186,11 +224,11 @@ func (s *evalState) patternEstimateCausal(_ *starlark.Thread, _ *starlark.Builti
 	if err := starlark.UnpackArgs("estimate_causal_effect", args, kwargs, "series", &series, "treatment", &treatment, "outcome", &outcome); err != nil {
 		return nil, err
 	}
-	parsed, err := starlarkSeries(series)
+	parsed, err := s.starlarkSeries(series)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.chargeSeries(parsed, longestSeries(parsed)*64); err != nil {
+	if err := s.chargePattern(0, longestSeries(parsed)*64); err != nil {
 		return nil, err
 	}
 	got, err := causal.EstimateEffect(parsed, treatment, outcome, nil)
@@ -206,21 +244,12 @@ func (s *evalState) patternVUS(_ *starlark.Thread, _ *starlark.Builtin, args sta
 	if err := starlark.UnpackArgs("vus", args, kwargs, "scores", &scores, "labels", &labels); err != nil {
 		return nil, err
 	}
-	xs, err := numericList(scores)
+	got, err := s.patternNumbers(scores, labels)
 	if err != nil {
 		return nil, err
 	}
-	ysRaw, err := numericList(labels)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.chargePattern(len(xs)+len(ysRaw), 0); err != nil {
-		return nil, err
-	}
+	xs, ysRaw := got[0], got[1]
 	n := len(xs)
-	if n > patternMaxPoints || len(ysRaw) > patternMaxPoints {
-		return nil, fmt.Errorf("series longer than %d", patternMaxPoints)
-	}
 	// The curves are drawn again for up to n/4 label widths.
 	if err := s.chargePattern(0, n*(n/4+1)*4); err != nil {
 		return nil, err
@@ -231,61 +260,91 @@ func (s *evalState) patternVUS(_ *starlark.Thread, _ *starlark.Builtin, args sta
 			ys[i] = 1
 		}
 	}
-	got := timeseries.VUS(xs, ys, 0)
-	return toStarlark(map[string]any{"vus_pr": got.VUSPR, "vus_roc": got.VUSROC, "max_buffer": got.MaxBuffer, "n": got.N})
+	vus := timeseries.VUS(xs, ys, 0)
+	return toStarlark(map[string]any{"vus_pr": vus.VUSPR, "vus_roc": vus.VUSROC, "max_buffer": vus.MaxBuffer, "n": vus.N})
 }
 
-func starlarkRecords(v starlark.Value) []rca.Record {
+// starlarkRecords copies rows after billing them. Each row is billed for its
+// cells before they are copied, and a cell must be a plain value, because one
+// large row or nested list can be aliased across every record.
+func (s *evalState) starlarkRecords(v starlark.Value) ([]rca.Record, error) {
 	list, ok := v.(*starlark.List)
 	if !ok {
-		return nil
+		return nil, fmt.Errorf("records must be a list of dicts")
+	}
+	if err := s.chargePattern(list.Len(), 0); err != nil {
+		return nil, err
 	}
 	out := make([]rca.Record, 0, list.Len())
-	iter := list.Iterate()
-	defer iter.Done()
-	var item starlark.Value
-	i := 0
-	for iter.Next(&item) {
-		i++
-		fields := map[string]any{}
-		if dict, ok := item.(*starlark.Dict); ok {
-			for _, pair := range dict.Items() {
-				fields[keyText(pair[0])] = fromStarlark(pair[1])
-			}
+	for i := 0; i < list.Len(); i++ {
+		dict, ok := list.Index(i).(*starlark.Dict)
+		if !ok {
+			return nil, fmt.Errorf("records must be a list of dicts")
 		}
-		out = append(out, rca.Record{ID: fmt.Sprintf("r%d", i), Fields: fields})
+		if err := s.accountBytes(dict.Len() * patternCellBytes); err != nil {
+			return nil, err
+		}
+		fields := make(map[string]any, dict.Len())
+		for key, cell := range dict.Entries() {
+			name, err := scalarText(key)
+			if err != nil {
+				return nil, err
+			}
+			if !isScalar(cell) {
+				return nil, fmt.Errorf("record field %s must be a plain value, not a %s", name, cell.Type())
+			}
+			fields[name] = fromStarlark(cell)
+		}
+		out = append(out, rca.Record{ID: fmt.Sprintf("r%d", i+1), Fields: fields})
 	}
-	return out
+	return out, nil
 }
 
-func starlarkStrings(v starlark.Value) []string {
+func starlarkDimensions(v starlark.Value) ([]string, error) {
 	list, ok := v.(*starlark.List)
 	if !ok {
-		return nil
+		return nil, nil
+	}
+	if list.Len() > rca.MaxDimensions {
+		return nil, fmt.Errorf("localize_multidim_rca refuses more than %d dimensions", rca.MaxDimensions)
 	}
 	out := make([]string, 0, list.Len())
-	iter := list.Iterate()
-	defer iter.Done()
-	var item starlark.Value
-	for iter.Next(&item) {
-		out = append(out, keyText(item))
+	for i := 0; i < list.Len(); i++ {
+		name, err := scalarText(list.Index(i))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, name)
 	}
-	return out
+	return out, nil
 }
 
-func starlarkSeries(v starlark.Value) (map[string][]float64, error) {
+// starlarkSeries reads named series after checking how many there are.
+func (s *evalState) starlarkSeries(v starlark.Value) (map[string][]float64, error) {
 	dict, ok := v.(*starlark.Dict)
 	if !ok {
 		return nil, fmt.Errorf("series must be a dict of lists")
 	}
-	out := map[string][]float64{}
+	if dict.Len() > causal.MaxVars {
+		return nil, fmt.Errorf("causal helpers refuse more than %d series", causal.MaxVars)
+	}
+	names := make([]string, 0, dict.Len())
+	values := make([]starlark.Value, 0, dict.Len())
 	for _, pair := range dict.Items() {
-		name := keyText(pair[0])
-		xs, err := numericList(pair[1])
+		name, err := scalarText(pair[0])
 		if err != nil {
 			return nil, err
 		}
-		out[name] = xs
+		names = append(names, name)
+		values = append(values, pair[1])
+	}
+	got, err := s.patternNumbers(values...)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]float64, len(names))
+	for i, name := range names {
+		out[name] = got[i]
 	}
 	return out, nil
 }
@@ -298,29 +357,24 @@ func longestSeries(series map[string][]float64) int {
 	return longest
 }
 
-func (s *evalState) chargeSeries(series map[string][]float64, ops int) error {
-	points := 0
-	for _, xs := range series {
-		points += len(xs)
+func isScalar(v starlark.Value) bool {
+	switch v.(type) {
+	case starlark.String, starlark.Int, starlark.Float, starlark.Bool, starlark.NoneType:
+		return true
 	}
-	if err := s.chargePattern(points, 0); err != nil {
-		return err
-	}
-	if longestSeries(series) > patternMaxPoints {
-		return fmt.Errorf("series longer than %d", patternMaxPoints)
-	}
-	if len(series) > causal.MaxVars {
-		return fmt.Errorf("causal helpers refuse more than %d series", causal.MaxVars)
-	}
-	return s.chargePattern(0, ops)
+	return false
 }
 
-// keyText returns the text of a string and the printed form of anything else.
-func keyText(v starlark.Value) string {
+// scalarText returns the text of a string and the printed form of another plain
+// value. Printing a container could cost more than the script that built it.
+func scalarText(v starlark.Value) (string, error) {
 	if text, ok := starlark.AsString(v); ok {
-		return text
+		return text, nil
 	}
-	return v.String()
+	if !isScalar(v) {
+		return "", fmt.Errorf("a name must be a plain value, not a %s", v.Type())
+	}
+	return v.String(), nil
 }
 
 func intsToAny(in []int) []any {
