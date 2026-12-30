@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ from proveit.scorecard import (  # noqa: E402
     format_number,
     regenerate_from_csv,
     scan_publication,
+    scorecard_inputs_sha256,
     verify_publication,
     write_artifacts,
 )
@@ -163,6 +165,90 @@ class CrossPlatformTests(unittest.TestCase):
     def test_default_manifest_records_supplied_commit(self) -> None:
         manifest = default_manifest("1.3.3", "abc123", {})
         self.assertEqual(manifest["commit"], "abc123")
+
+
+def _git(repo: Path, *args: str) -> str:
+    env = os.environ.copy()
+    env.update(
+        {
+            "GIT_AUTHOR_NAME": "proveit",
+            "GIT_AUTHOR_EMAIL": "proveit@example.invalid",
+            "GIT_COMMITTER_NAME": "proveit",
+            "GIT_COMMITTER_EMAIL": "proveit@example.invalid",
+        }
+    )
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=str(repo),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise AssertionError(proc.stderr or proc.stdout or "git failed")
+    return proc.stdout.strip()
+
+
+class SquashMergeScorecardTests(unittest.TestCase):
+    def test_squash_merge_accepts_equivalent_inputs_and_rejects_changes(self) -> None:
+        recorded = _recorded()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            published = root / "published"
+            repo.mkdir()
+            _git(repo, "init")
+            _git(repo, "config", "user.name", "proveit")
+            _git(repo, "config", "user.email", "proveit@example.invalid")
+            (repo / "engine.go").write_text("package engine\n", encoding="utf-8")
+            _git(repo, "add", "engine.go")
+            _git(repo, "commit", "-m", "base")
+            base = _git(repo, "rev-parse", "HEAD")
+            _git(repo, "checkout", "-b", "release")
+            (repo / "engine.go").write_text("package engine\n// evaluated\n", encoding="utf-8")
+            _git(repo, "add", "engine.go")
+            _git(repo, "commit", "-m", "evaluate candidate")
+            evaluated = _git(repo, "rev-parse", "HEAD")
+            manifest = default_manifest("1.7.1", evaluated, recorded, repo=repo)
+            self.assertEqual(manifest["inputs_sha256"], scorecard_inputs_sha256(evaluated, repo))
+            write_artifacts(published, recorded, manifest)
+
+            # Squash rewrite: same evaluated tree, parent is the pre-branch base.
+            _git(repo, "checkout", "--detach", base)
+            (repo / "engine.go").write_text("package engine\n// evaluated\n", encoding="utf-8")
+            scorecard_dir = repo / "benchmarks" / "proveit" / "scorecards" / "v1.7.1"
+            scorecard_dir.mkdir(parents=True)
+            (scorecard_dir / "manifest.json").write_text("{}\n", encoding="utf-8")
+            (repo / "benchmarks" / "PROVEIT_SCORECARD.md").write_text("published\n", encoding="utf-8")
+            _git(repo, "add", "engine.go", "benchmarks")
+            _git(repo, "commit", "-m", "squash merge")
+            squash = _git(repo, "rev-parse", "HEAD")
+            ancestor = subprocess.run(
+                ["git", "merge-base", "--is-ancestor", evaluated, squash],
+                cwd=str(repo),
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(ancestor.returncode, 0)
+            errors = verify_publication(published, expected_commit=squash, repo=repo)
+            self.assertEqual(errors, [])
+
+            (repo / "engine.go").write_text("package engine\n// changed after evaluation\n", encoding="utf-8")
+            _git(repo, "add", "engine.go")
+            _git(repo, "commit", "-m", "unrelated code change")
+            changed = _git(repo, "rev-parse", "HEAD")
+            changed_errors = verify_publication(published, expected_commit=changed, repo=repo)
+            self.assertTrue(any("inputs changed" in err for err in changed_errors))
+
+    def test_missing_digest_still_rejects_non_ancestor_commit(self) -> None:
+        recorded = _recorded()
+        manifest = default_manifest("1.3.0", "aaa1111", recorded)
+        manifest.pop("inputs_sha256", None)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_artifacts(Path(tmp), recorded, manifest)
+            errors = verify_publication(Path(tmp), expected_commit="bbb2222")
+        self.assertTrue(any("does not match" in err for err in errors))
 
 
 class LiveGuardTests(unittest.TestCase):

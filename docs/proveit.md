@@ -47,15 +47,15 @@ Pull-request CI runs the offline path only. It uses scripted or offline provider
 ```bash
 CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 python3 benchmarks/proveit/reproduce.py --offline
-make release-prep VERSION=1.7.0
-python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.7.0
-python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.7.0 --commit "$(git rev-parse HEAD)"
+make release-prep VERSION=1.7.1
+python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.7.1
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.7.1 --commit "$(git rev-parse HEAD)"
 ```
 
-The latest stable link is [benchmarks/PROVEIT_SCORECARD.md](../benchmarks/PROVEIT_SCORECARD.md). Versioned artifacts live under `benchmarks/proveit/scorecards/v1.7.0/`. Metric definitions are in [benchmarks/proveit/METHODOLOGY.md](../benchmarks/proveit/METHODOLOGY.md).
+The latest stable link is [benchmarks/PROVEIT_SCORECARD.md](../benchmarks/PROVEIT_SCORECARD.md). Versioned artifacts live under `benchmarks/proveit/scorecards/v1.7.1/`. Metric definitions are in [benchmarks/proveit/METHODOLOGY.md](../benchmarks/proveit/METHODOLOGY.md).
 
 HTTP: `GET /api/proveit/scorecard`, `GET /api/proveit/scorecards`, `GET /api/proveit/scorecard/{version}`, `POST /api/proveit/scorecard`. CLI: `agent-factory proveit scorecard`.
 
 ## Release rule
 
-The release checklist and `.github/workflows/release.yml` require the scorecard for the tagged version. Evaluate and release check out full git history and verify with `--commit` set to HEAD. Publication fails if the artifact is missing, incomplete, inconsistent with its CSVs, leaking secrets or sealed labels, failing a blocking gate, or recorded against a commit that is neither HEAD nor an ancestor of HEAD.
+The release checklist and `.github/workflows/release.yml` require the scorecard for the tagged version. Evaluate and release check out full git history and verify with `--commit` set to HEAD. Publication fails if the artifact is missing, incomplete, inconsistent with its CSVs, leaking secrets or sealed labels, failing a blocking gate, or recorded against inputs that no longer match HEAD. The manifest commit may be HEAD, an ancestor of HEAD, or a rewritten commit whose scorecard inputs digest still matches HEAD.
