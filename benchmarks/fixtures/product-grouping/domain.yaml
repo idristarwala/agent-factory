@@ -41,5 +41,17 @@ offline_rules:
     key: width
     lesson: width
     answer: split
+  - when: lesson_contains
+    lesson: never split
+    answer: grouped
+  - when: lesson_contains
+    lesson: same group
+    answer: grouped
+  - when: lesson_contains
+    lesson: one group
+    answer: grouped
+  - when: lesson_contains
+    lesson: group every
+    answer: grouped
   - when: default
     answer: grouped

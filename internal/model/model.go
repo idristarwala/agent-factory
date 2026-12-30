@@ -203,6 +203,7 @@ type AnswerField struct {
 	Max         *float64       `json:"max,omitempty" yaml:"max"`
 	Pattern     string         `json:"pattern,omitempty" yaml:"pattern"`
 	Scoring     *ScoringConfig `json:"scoring,omitempty" yaml:"scoring"`
+	Unordered   bool           `json:"unordered,omitempty" yaml:"unordered"`
 }
 
 // FieldProposal is one named value on a multi-field proposal.
@@ -1296,14 +1297,15 @@ type CircuitBreakerEvent struct {
 
 // OwnerNotification is an owner-visible event emitted by ordinary code.
 type OwnerNotification struct {
-	ID        string         `json:"id"`
-	DomainID  string         `json:"domain_id"`
-	Kind      string         `json:"kind"`
-	Title     string         `json:"title"`
-	Body      string         `json:"body"`
-	RefID     string         `json:"ref_id,omitempty"`
-	Payload   map[string]any `json:"payload,omitempty"`
-	CreatedAt string         `json:"created_at"`
+	ID          string         `json:"id"`
+	DomainID    string         `json:"domain_id"`
+	Kind        string         `json:"kind"`
+	Title       string         `json:"title"`
+	Body        string         `json:"body"`
+	RefID       string         `json:"ref_id,omitempty"`
+	RecipientID string         `json:"recipient_id,omitempty"`
+	Payload     map[string]any `json:"payload,omitempty"`
+	CreatedAt   string         `json:"created_at"`
 }
 
 // CheckDraft is a steward-proposed declarative check awaiting human confirmation.

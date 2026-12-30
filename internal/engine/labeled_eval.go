@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
@@ -289,7 +290,7 @@ func (f *Factory) evaluateLabeledOnFactory(d model.Domain, casesPath, mode strin
 			want, _ := asStructuredMap(item.Expected)
 			for _, field := range d.AnswerFields {
 				fieldTotal++
-				if scalarEqual(got[field.Name], want[field.Name]) {
+				if learning.FieldValuesEqual(field, got[field.Name], want[field.Name]) {
 					fieldHits++
 				}
 			}
