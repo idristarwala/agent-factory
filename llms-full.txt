@@ -57,6 +57,7 @@ Delivery verify records matched, not_matched, or still_waiting. Undo is availabl
 Labeled eval, decision memory, and signed triggers are documented in AGENTS.md.
 The v0.9.0 real-world benchmark sweep scored 4851/5360 (90.5%) on single-shot phases 1-5 and 7-12, and 78/80 (97.5%) on Phase 6 tau-bench Retail. See benchmarks/README.md.
 The v1.4.0 real-world benchmark sweep, on the trimmed 7-cell matrix, scored 4271/4690 (91.07%) on single-shot phases 1-5 and 7-12, and 65/70 (92.86%) on Phase 6 tau-bench Retail. See benchmarks/V1.4.0_SCORECARD.md.
+The v1.7.1 real-world benchmark sweep covered 15 domains on the same trimmed 7-cell matrix. It scored 4271/4690 (91.07%) on single-shot phases 1-5 and 7-12, the same total as v1.4.0, and 66/70 (94.29%) on Phase 6 tau-bench Retail. Live pattern discovery on domains 13-15 errored on 95 of 147 runs and scored 31/315 planted joint hits. See benchmarks/V1.7.1_SCORECARD.md.
 Phase 13 grades pattern finding and root-cause discovery. The planted-pattern harness injects known failure modes from a seed and scores the exact slice and mechanism. Offline smoke: python3 benchmarks/phase13/harness/smoke.py.
 HTTP path loads need AGENT_FACTORY_ALLOWED_ROOT. Outbound tool and image fetches use the SSRF-safe client. Webhooks require a timestamp unless raw_hmac_compat is set.
 Image evidence, linked-domain lineage, and versioned add-ons ship in v0.9.0.
@@ -116,5 +117,6 @@ Specialist teams use specialist_policy caps and a single-agent baseline gate.
 - benchmarks/README.md
 - benchmarks/V0.9.0_MASTER_SCORECARD.md
 - benchmarks/V1.4.0_SCORECARD.md
+- benchmarks/V1.7.1_SCORECARD.md
 - benchmarks/phase13/README.md
 - benchmarks/PHASE13_OFFLINE_SCORECARD.md

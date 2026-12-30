@@ -8,6 +8,7 @@ This folder holds the completed Agent Factory **v0.9.0** 12-phase real-world ben
 | --- | --- | --- | --- | --- |
 | v0.9.0 | [V0.9.0_MASTER_SCORECARD.md](V0.9.0_MASTER_SCORECARD.md) | 8 cells | 4851/5360 = 90.5% | 78/80 = 97.5% |
 | v1.4.0 | [V1.4.0_SCORECARD.md](V1.4.0_SCORECARD.md) | trimmed 7 cells (1, 3, 5, 6, 7, 8, 9) | 4271/4690 = 91.07% (v1.3.0, same cells: 4267/4690 = 90.98%) | 65/70 = 92.86% (v1.3.0: 55/70) |
+| v1.7.1 | [V1.7.1_SCORECARD.md](V1.7.1_SCORECARD.md) | trimmed 7 cells (1, 3, 5, 6, 7, 8, 9), 15 domains | 4271/4690 = 91.07% (v1.4.0, same cells: 4271/4690 = 91.07%) | 66/70 = 94.29% (v1.4.0: 65/70) |
 
 The two rows use different cell matrices and item counts, so compare each version with the baseline named in its own scorecard.
 
@@ -41,6 +42,10 @@ The in-tree synthetic harness (`./agent-factory evaluate` and [docs/evaluation.m
 | 12 | CID dedup, feed repair, taxonomy | 598/672 | 89.0% |
 
 Per-cell tables, OpenRouter spend, and observed failure modes are in the master scorecard.
+
+## v1.7.1 sweep
+
+The v1.7.1 sweep ran the 12 standing domains plus pattern-finding domains 13–15 on the same trimmed 7-cell matrix as v1.4.0. Single-turn phases 1–5 and 7–12 scored 4271/4690 (91.07%), the same total as v1.4.0, with 24 last-mile Amazon route answers rejected as truncated. Phase 6 τ-bench Retail scored 66/70 (94.29%). Offline discovery on domains 13–15 recovered 3–4 of 5 planted patterns per seed. Live discovery errored on 95 of 147 runs and scored 31/315 planted joint hits. Results, methodology, and the v1.4.0 comparison are in [V1.7.1_SCORECARD.md](V1.7.1_SCORECARD.md).
 
 ## v1.7.0 trimmed matrix
 

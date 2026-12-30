@@ -441,6 +441,8 @@ The v1.4.0 sweep reran the same 12 domains on the trimmed 7-cell matrix (cells 1
 | 11 | Assortment optimization (MCP solver tools) | 199/210 | 94.76% | 200/210 |
 | 12 | CID dedup, feed repair, taxonomy | 526/588 | 89.46% | 528/588 |
 
+The v1.7.1 sweep ran 15 domains on the same trimmed 7-cell matrix. Single-turn phases 1–5 and 7–12: **4271/4690 = 91.07%**, the same total as v1.4.0. Phase 6 τ-bench Retail: **66/70 = 94.29%**, against 65/70 on v1.4.0. On pattern-finding domains 13–15, offline discovery recovered 3–4 of 5 planted patterns per seed; live discovery errored on 95 of 147 runs, mostly invalid model-written Starlark, and scored 31/315 planted joint hits (issue #629). Two τ-bench misses involved an MCP circuit breaker opened by repeated `resources/list` probes (issue #630). Total OpenRouter spend: $8.99. Methodology and per-cell tables are in [benchmarks/V1.7.1_SCORECARD.md](benchmarks/V1.7.1_SCORECARD.md).
+
 The v0.9.0 table further down, after the Phase 13 paragraph, is the historical 8-cell baseline.
 
 v1.7.0 adds standing domains 13–15 for incident clustering, inventory censoring, and forecast regime shifts. The shared harness plants known slices and mechanisms, grades them without an LLM, and keeps restricted datasets out of git. Phase 13 adds pattern finding and root-cause discovery. The planted-pattern harness injects known failure modes from a seed and grades the exact slice and mechanism. A random-data null control expects no confirmed pattern. Ticketing, inventory, and forecasting dataset manifests live under [benchmarks/phase13](benchmarks/phase13/README.md). The offline oracle gate is in [benchmarks/PHASE13_OFFLINE_SCORECARD.md](benchmarks/PHASE13_OFFLINE_SCORECARD.md). CI runs `python3 benchmarks/phase13/harness/smoke.py` with no network or LLM calls. Phase 13 unit tests parse inline YAML flow lists without PyYAML. Prove It verification accepts CRLF checkouts by hashing LF-normalized text. Release verification accepts a squash-merged commit when the evaluated inputs digest still matches, and rejects a stale scorecard if code or data changed. After a version is tagged, ordinary evaluation keeps checking the published scorecard's integrity without requiring later commits to match that release digest.
@@ -474,6 +476,7 @@ v1.7.0 adds standing domains 13–15 for incident clustering, inventory censorin
 | [benchmarks/README.md](benchmarks/README.md) | Real-world benchmark methodology, including Phase 13 |
 | [benchmarks/V0.9.0_MASTER_SCORECARD.md](benchmarks/V0.9.0_MASTER_SCORECARD.md) | v0.9.0 master scorecard |
 | [benchmarks/V1.4.0_SCORECARD.md](benchmarks/V1.4.0_SCORECARD.md) | v1.4.0 12-domain scorecard, methodology, and v1.3.0 comparison |
+| [benchmarks/V1.7.1_SCORECARD.md](benchmarks/V1.7.1_SCORECARD.md) | v1.7.1 15-domain scorecard, methodology, pattern-finding results, and v1.4.0 comparison |
 | [benchmarks/V1.1.0_POSTFIX_SCORECARD.md](benchmarks/V1.1.0_POSTFIX_SCORECARD.md) | In-tree post-fix and governed-learning scorecard |
 | [benchmarks/phase13/README.md](benchmarks/phase13/README.md) | Phase 13 planted-pattern harness and dataset manifests |
 | [benchmarks/PHASE13_OFFLINE_SCORECARD.md](benchmarks/PHASE13_OFFLINE_SCORECARD.md) | Phase 13 offline oracle gate |
