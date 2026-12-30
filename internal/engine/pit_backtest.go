@@ -41,7 +41,7 @@ func (f *Factory) RunPointInTimeBacktest(req PointInTimeRequest) (model.PointInT
 	for _, id := range req.CaseIDs {
 		wanted[id] = true
 	}
-	if lessons, lesErr := f.Store.All("lesson"); lesErr == nil {
+	if lessons, lesErr := f.findDomain("lesson", req.DomainID); lesErr == nil {
 		for _, raw := range lessons {
 			lesson, decErr := decode[model.Lesson](raw)
 			if decErr != nil {
@@ -52,7 +52,7 @@ func (f *Factory) RunPointInTimeBacktest(req PointInTimeRequest) (model.PointInT
 			}
 		}
 	}
-	cases, _ := f.Store.All("case")
+	cases, _ := f.findDomain("case", d.ID)
 	report := model.PointInTimeBacktest{
 		ID: ids.New("pbt"), DomainID: d.ID, AsOf: req.AsOf, Horizon: req.Horizon,
 		TrainingCutoff: first(req.TrainingCutoff, req.AsOf), UnknownAvailability: policy,
@@ -123,7 +123,7 @@ func (f *Factory) RunRollingOriginBacktest(domainID, horizon string, cutoffs []s
 }
 
 func (f *Factory) ListPointInTimeBacktests(domainID string) ([]model.PointInTimeBacktest, error) {
-	rows, err := f.Store.All("point_in_time_backtest")
+	rows, err := f.listKind("point_in_time_backtest")
 	if err != nil {
 		return nil, err
 	}

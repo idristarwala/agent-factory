@@ -29,7 +29,7 @@ func (f *Factory) requirePolicyActor(actorID, op string) (model.Person, error) {
 }
 
 func (f *Factory) ListDomains() ([]model.Domain, error) {
-	rows, err := f.Store.All("domain")
+	rows, err := f.listKind("domain")
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +105,7 @@ func (f *Factory) recordShadowDelivery(d model.Domain, action model.Action, payl
 }
 
 func (f *Factory) ListShadowRecords(domainID string) ([]model.ShadowRecord, error) {
-	rows, err := f.Store.All("shadow_record")
+	rows, err := f.listKind("shadow_record")
 	if err != nil {
 		return nil, err
 	}

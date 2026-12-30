@@ -184,7 +184,7 @@ func (f *Factory) allPeople() []model.Person {
 		out = append(out, p)
 	}
 	f.mu.RUnlock()
-	rows, _ := f.Store.All("person")
+	rows, _ := f.listKind("person")
 	for _, raw := range rows {
 		p, err := decode[model.Person](raw)
 		if err != nil || p.ID == "" || seen[p.ID] {

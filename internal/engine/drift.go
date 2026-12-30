@@ -217,7 +217,7 @@ func (f *Factory) loadDriftSamples() []model.DriftSample {
 		return out
 	}
 	f.driftMu.Unlock()
-	all, _ := f.Store.All("drift_sample")
+	all, _ := f.listKind("drift_sample")
 	out := make([]model.DriftSample, 0, len(all))
 	for _, raw := range all {
 		sample, err := decode[model.DriftSample](raw)
@@ -625,7 +625,7 @@ func (f *Factory) pauseLessonAutomatic(lessonID, reason string) (map[string]any,
 
 func (f *Factory) flagLessonWork(lessonID, reason string) ([]string, []string) {
 	var flaggedProps, flaggedActs []string
-	props, _ := f.Store.All("proposal")
+	props, _ := f.listKind("proposal")
 	for _, raw := range props {
 		prop, _ := decode[model.Proposal](raw)
 		if !contains(prop.LessonIDs, lessonID) {
@@ -640,7 +640,7 @@ func (f *Factory) flagLessonWork(lessonID, reason string) ([]string, []string) {
 			}
 		}
 	}
-	acts, _ := f.Store.All("action")
+	acts, _ := f.listKind("action")
 	for _, raw := range acts {
 		action, _ := decode[model.Action](raw)
 		if contains(action.LessonIDs, lessonID) && (action.State == model.ActionProposed || action.State == model.ActionAuthorized) {
@@ -655,7 +655,7 @@ func (f *Factory) flagLessonWork(lessonID, reason string) ([]string, []string) {
 }
 
 func (f *Factory) ListDriftMetrics(domainID string) ([]model.DriftMetric, error) {
-	all, err := f.Store.All("drift_metric")
+	all, err := f.findDomain("drift_metric", domainID)
 	if err != nil {
 		return nil, err
 	}
@@ -675,7 +675,7 @@ func (f *Factory) ListDriftMetrics(domainID string) ([]model.DriftMetric, error)
 }
 
 func (f *Factory) ListCircuitBreakers(domainID string) ([]model.CircuitBreakerEvent, error) {
-	all, err := f.Store.All("circuit_breaker")
+	all, err := f.findDomain("circuit_breaker", domainID)
 	if err != nil {
 		return nil, err
 	}
@@ -695,7 +695,7 @@ func (f *Factory) ListCircuitBreakers(domainID string) ([]model.CircuitBreakerEv
 }
 
 func (f *Factory) ListOwnerNotifications(domainID string) ([]model.OwnerNotification, error) {
-	all, err := f.Store.All("owner_notification")
+	all, err := f.findDomain("owner_notification", domainID)
 	if err != nil {
 		return nil, err
 	}

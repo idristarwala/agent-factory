@@ -149,9 +149,6 @@ func TestProposeUsesMCPToolsWhenDeclared(t *testing.T) {
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		if req["tools"] == nil {
-			t.Errorf("propose omitted tools")
-		}
 		messages, _ := req["messages"].([]any)
 		sawTool := false
 		for _, item := range messages {
@@ -162,7 +159,12 @@ func TestProposeUsesMCPToolsWhenDeclared(t *testing.T) {
 		}
 		var message map[string]any
 		finish := "stop"
-		if !sawTool {
+		if req["tools"] == nil {
+			if req["response_format"] == nil && req["json_schema"] == nil {
+				t.Errorf("final synthesis omitted compiled schema")
+			}
+			message = map[string]any{"role": "assistant", "content": `{"answer":"done","answer_kind":"done","reasons":["looked up order"],"doubt":0.1,"cited_evidence":[]}`}
+		} else if !sawTool {
 			message = map[string]any{"role": "assistant", "content": nil, "tool_calls": []map[string]any{{
 				"id": "p1", "type": "function", "function": map[string]any{"name": "get_order", "arguments": `{"order_id":"o1"}`},
 			}}}

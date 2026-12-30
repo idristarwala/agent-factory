@@ -8,7 +8,7 @@ import (
 )
 
 func (f *Factory) rehydratePeople() error {
-	rows, err := f.Store.All("person")
+	rows, err := f.listKind("person")
 	if err != nil {
 		return err
 	}

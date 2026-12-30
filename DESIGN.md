@@ -11,6 +11,14 @@ Diagrams that show how these choices run in the binary live in [docs/ARCHITECTUR
 - Lesson, action, case, and work-queue state machines: Diagram 5
 - Per-role routing and domain loading: Diagram 6
 
+## Declarative route security
+
+**Chosen:** keep method, path, scopes, authority, rate-limit bucket, and confined path fields in one generated table, enforce it in middleware, and fail CI when a registered route is missing.
+
+**Rejected:** ad-hoc string switches in `scopes.go` and `limit.go`, or leaving path confinement only inside individual handlers.
+
+**Why:** a new route must not ship fail-open.
+
 ## Pattern-finding domains 13–15
 
 **Chosen:** reuse the Phase 13 planted-pattern harness, hash-lock the slice/mechanism grader, and score domains 13–15 in the standing suite. Restricted datasets download at run time and never enter git.

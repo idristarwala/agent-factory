@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Security
+
+- Registered every HTTP route in a declarative security table covering method, path, read/write scopes, minimum authority, rate-limit bucket, and confined path fields. Unmapped `/api` routes fail closed with HTTP 403, and CI regenerates the table. See #543.
+
+### Engine
+
+- Enforced the compiled proposal JSON Schema on the final synthesis turn after MCP or Starlark tool loops, with one bounded repair retry and `schema_repair` / `schema_refused` events. See #548.
+- Replaced engine `Store.All` hot-path scans with `ListWhere` / `Find` lookups, including domain- and state-filtered discovery, drift, backtest, and active-lesson reads. See #549.
+- Restarted crashed stdio MCP servers using a generation-scoped reader so a stale process cannot mark a replacement process crashed. See #592.
+
+### Runtime
+
+- Bounded the OTLP export queue, dropped the oldest spans on overflow, and forwarded `OTEL_EXPORTER_OTLP_HEADERS`. See #549.
+- Added `agent-factory worker` for API-less leased job processing and `agent-factory queue list|retry|dlq` for dead-letter recovery. See #549.
+
 ### Benchmarks
 
 - Published the v1.4.0 12-domain real-world benchmark scorecard: 4271/4690 = 91.07% on single-turn phases and 65/70 = 92.86% on τ-bench Retail, on the trimmed 7-cell matrix, with the methodology, infrastructure reruns, spend, and the v1.3.0 comparison. See [benchmarks/V1.4.0_SCORECARD.md](benchmarks/V1.4.0_SCORECARD.md).

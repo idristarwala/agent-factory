@@ -58,7 +58,7 @@ func (f *Factory) BacktestCheckDraft(draftID string) (model.CheckBacktest, error
 }
 
 func (f *Factory) scoreCheckBacktest(domainID, draftID string, spec checks.Spec) (model.CheckBacktest, error) {
-	cases, err := f.Store.All("case")
+	cases, err := f.findDomain("case", domainID)
 	if err != nil {
 		return model.CheckBacktest{}, err
 	}
@@ -69,7 +69,7 @@ func (f *Factory) scoreCheckBacktest(domainID, draftID string, spec checks.Spec)
 	}
 	for _, raw := range cases {
 		c, err := decode[model.Case](raw)
-		if err != nil || c.DomainID != domainID || c.DecisionID == "" || c.ProposalID == "" {
+		if err != nil || c.DecisionID == "" || c.ProposalID == "" {
 			continue
 		}
 		decRaw, _ := f.Store.Get("decision", c.DecisionID)
@@ -155,7 +155,7 @@ func historicalDecisionLabel(dec model.Decision) string {
 }
 
 func (f *Factory) ListCheckBacktests(domainID string) ([]model.CheckBacktest, error) {
-	all, err := f.Store.All("check_backtest")
+	all, err := f.findDomain("check_backtest", domainID)
 	if err != nil {
 		return nil, err
 	}

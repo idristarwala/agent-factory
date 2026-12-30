@@ -254,7 +254,7 @@ func (f *Factory) GetLearningCurve(id string) (model.LearningCurveRun, error) {
 }
 
 func (f *Factory) ListLearningCurves() ([]model.LearningCurveRun, error) {
-	rows, err := f.Store.All(learningCurveKind)
+	rows, err := f.listKind(learningCurveKind)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +275,7 @@ func (f *Factory) openCurveCopy(dsn, name string, frozen bool, dataset string) (
 	if err != nil {
 		return nil, err
 	}
-	if existing, getErr := fac.Store.All("domain"); getErr == nil && len(existing) > 0 {
+	if existing, getErr := fac.listKind("domain"); getErr == nil && len(existing) > 0 {
 		d, decErr := decode[model.Domain](existing[0])
 		if decErr == nil && d.ID != "" {
 			return &curveCopy{name: name, factory: fac, clock: clk, domain: d, frozen: frozen, lessons: curveLessonIDs(fac)}, nil
@@ -542,7 +542,7 @@ func visibleCurve(series []curvePoint, asOf time.Time) []curvePoint {
 }
 
 func curveSeriesMetrics(copy *curveCopy, series []curvePoint) ([]float64, []float64, map[int][]float64, map[int][]float64) {
-	rows, _ := copy.factory.Store.All("curve_prediction")
+	rows, _ := copy.factory.listKind("curve_prediction")
 	byAsOf := map[string]float64{}
 	for _, raw := range rows {
 		if n, ok := learning.ParseScoreNumber(raw["forecast"]); ok {
@@ -588,7 +588,7 @@ func lastPrediction(copy *curveCopy) float64 {
 	if copy.hasPred {
 		return copy.lastPred
 	}
-	rows, _ := copy.factory.Store.All("curve_prediction")
+	rows, _ := copy.factory.listKind("curve_prediction")
 	var best float64
 	var bestAt string
 	for _, raw := range rows {
@@ -606,7 +606,7 @@ func lastPrediction(copy *curveCopy) float64 {
 }
 
 func curveLessonIDs(f *Factory) []string {
-	rows, _ := f.Store.All("lesson")
+	rows, _ := f.listKind("lesson")
 	var idsOut []string
 	for _, raw := range rows {
 		lesson, err := decode[model.Lesson](raw)
@@ -623,7 +623,7 @@ func markRecentSupport(copy *curveCopy, support string) {
 		return
 	}
 	copy.lastSupport = support
-	rows, _ := copy.factory.Store.All("case")
+	rows, _ := copy.factory.listKind("case")
 	for _, raw := range rows {
 		c, err := decode[model.Case](raw)
 		if err != nil || c.DomainID != copy.domain.ID {
@@ -651,7 +651,7 @@ func lessonStillApplied(copy *curveCopy, point curvePoint) bool {
 }
 
 func lessonExpired(copy *curveCopy) bool {
-	rows, _ := copy.factory.Store.All("pattern_monitor")
+	rows, _ := copy.factory.listKind("pattern_monitor")
 	for _, raw := range rows {
 		rec, err := decode[model.PatternMonitorRecord](raw)
 		if err == nil && rec.State == model.PatternExpired {

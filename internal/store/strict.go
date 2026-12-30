@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
@@ -391,6 +392,90 @@ func (s *Store) DeadLetterWork(workID, token string) error {
 			raw["fencing_token"] = ""
 			raw["worker_id"] = ""
 			raw["lease_until"] = ""
+			return s.PutTx(tx, "work", workID, raw)
+		}
+		return nil
+	})
+}
+
+func scanWorkRows(rows *sql.Rows) ([]model.WorkItem, error) {
+	var out []model.WorkItem
+	for rows.Next() {
+		var item model.WorkItem
+		var fencing, worker, lease, next sql.NullString
+		if err := rows.Scan(&item.ID, &item.CaseID, &item.Kind, &item.Status, &fencing, &worker, &lease, &item.Attempts, &next, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		item.FencingToken = fencing.String
+		item.WorkerID = worker.String
+		item.LeaseUntil = lease.String
+		item.NextAttemptAt = next.String
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// ListWorkQueue returns work items, optionally filtered by status.
+func (s *Store) ListWorkQueue(status string, limit, offset int) ([]model.WorkItem, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	query := `SELECT id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at FROM work_queue WHERE 1=1`
+	args := []any{}
+	if strings.TrimSpace(status) != "" {
+		query += ` AND status = ?`
+		args = append(args, status)
+	}
+	if clause, extra := s.tenantClause(""); clause != "" {
+		query += clause
+		args = append(args, extra...)
+	}
+	query += ` ORDER BY created_at, id LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
+	var out []model.WorkItem
+	err := s.retryBusy(func() error {
+		rows, err := s.reader().Query(s.q(query), args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		got, err := scanWorkRows(rows)
+		out = got
+		return err
+	})
+	return out, err
+}
+
+// RetryDeadWork moves a dead-lettered job back to ready.
+func (s *Store) RetryDeadWork(workID string) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		query := `UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = NULL WHERE id = ? AND status = 'dead'`
+		args := []any{workID}
+		if clause, extra := s.tenantClause(""); clause != "" {
+			query += clause
+			args = append(args, extra...)
+		}
+		res, err := tx.Exec(s.q(query), args...)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		if n == 0 {
+			return fmt.Errorf("dead-letter job %s was not found", workID)
+		}
+		raw, err := s.GetTx(tx, "work", workID)
+		if err != nil {
+			return err
+		}
+		if raw != nil {
+			raw["status"] = "ready"
+			raw["fencing_token"] = ""
+			raw["worker_id"] = ""
+			raw["lease_until"] = ""
+			raw["next_attempt_at"] = ""
 			return s.PutTx(tx, "work", workID, raw)
 		}
 		return nil

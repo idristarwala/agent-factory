@@ -164,7 +164,7 @@ func (f *Factory) GetFinding(id string) (model.FindingSubmission, error) {
 }
 
 func (f *Factory) ListFindings(domainID, status string) ([]model.FindingSubmission, error) {
-	rows, err := f.Store.All("finding")
+	rows, err := f.listKind("finding")
 	if err != nil {
 		return nil, err
 	}

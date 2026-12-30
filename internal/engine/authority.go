@@ -207,7 +207,7 @@ func (f *Factory) ExtendFreedom(permissionID, actorID string) (model.StandingPer
 	if perm.Withdrawn {
 		return perm, f.refuse("standing", "a withdrawn standing permission cannot be extended")
 	}
-	cases, _ := f.Store.All("case")
+	cases, _ := f.listKind("case")
 	n := 0
 	for _, raw := range cases {
 		c, err := decode[model.Case](raw)
@@ -390,13 +390,13 @@ func (f *Factory) DeletePersonal(id, actorID string) (map[string]any, error) {
 		return nil, err
 	}
 	var lessons, tests []string
-	allLessons, _ := f.Store.All("lesson")
+	allLessons, _ := f.listKind("lesson")
 	for _, raw := range allLessons {
 		if containsText(raw, id) {
 			lessons = append(lessons, fmt.Sprint(raw["id"]))
 		}
 	}
-	allTests, _ := f.Store.All("testset")
+	allTests, _ := f.listKind("testset")
 	for _, raw := range allTests {
 		if containsText(raw, id) {
 			tests = append(tests, fmt.Sprint(raw["id"]))
@@ -441,7 +441,7 @@ func (f *Factory) ExportRecord(clearance model.Sensitivity) []map[string]any {
 		}
 	}
 	var out []map[string]any
-	all, _ := f.Store.All("evidence")
+	all, _ := f.listKind("evidence")
 	for _, raw := range all {
 		sens := model.Sensitivity(fmt.Sprint(raw["sensitivity"]))
 		if allowed[sens] && sens != model.SensitivitySecret {
