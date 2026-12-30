@@ -1,6 +1,6 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useMemo, useState } from "react";
 import { assessmentLabel, displayValue, lessonStateLabel, scopeLines } from "./format";
-import type { ActivationPreview, LessonExplain, LessonView } from "./types";
+import type { ActivationPreview, ChangedDecision, LessonExplain, LessonView } from "./types";
 
 type Props = {
   lesson: LessonView;
@@ -9,12 +9,22 @@ type Props = {
   busy?: boolean;
   onInspect: () => void;
   onAssess: () => void;
-  onApprove: (force: boolean, overrideReason: string) => void;
+  onApprove: (force: boolean, overrideReason: string, acceptedCaseIds: string[]) => void;
   onReject: () => void;
   onPause: () => void;
   onConfirm: (statement: string, scopeText: string) => void;
   onClassify: (kind: string) => void;
 };
+
+function changedDecisions(preview: ActivationPreview | null): ChangedDecision[] {
+  if (!preview) {
+    return [];
+  }
+  if (preview.changed_decisions && preview.changed_decisions.length > 0) {
+    return preview.changed_decisions;
+  }
+  return (preview.changed_settled_decisions ?? []).map((caseId) => ({ case_id: caseId }));
+}
 
 export function LessonCard({
   lesson,
@@ -34,16 +44,22 @@ export function LessonCard({
   const scope = (detail?.scope ?? lesson.scope) as Record<string, unknown> | undefined;
   const assessment = detail?.assessment ?? lesson.evidence ?? {};
   const shadow = preview ?? (detail?.activation_preview as ActivationPreview | null);
+  const decisions = useMemo(() => changedDecisions(shadow), [shadow]);
   const [editStatement, setEditStatement] = useState(statement);
   const [scopeText, setScopeText] = useState(JSON.stringify(scope ?? { kind: "all" }));
   const [kind, setKind] = useState(String(lesson.kind || "judgment"));
   const [force, setForce] = useState(false);
   const [overrideReason, setOverrideReason] = useState("");
+  const [accepted, setAccepted] = useState<Record<string, boolean>>({});
 
   function submitConfirm(event: FormEvent) {
     event.preventDefault();
     onConfirm(editStatement, scopeText);
   }
+
+  const acceptedIds = decisions.map((item) => String(item.case_id ?? "")).filter((id) => id && accepted[id]);
+  const reviewReady = Boolean(shadow) && decisions.every((item) => accepted[String(item.case_id ?? "")]);
+  const approveDisabled = Boolean(busy) || (force && !overrideReason.trim()) || !reviewReady;
 
   return (
     <article className="card" aria-label={`Lesson ${statement}`}>
@@ -97,14 +113,41 @@ export function LessonCard({
                 <li>Held-out change: {displayValue(shadow.delta)}</li>
                 <li>Harm: {displayValue(shadow.harm)} (limit {displayValue(shadow.h_max)})</li>
                 <li>
-                  Settled decisions that would change:{" "}
-                  {(shadow.changed_settled_decisions ?? []).length === 0
-                    ? "none"
-                    : (shadow.changed_settled_decisions ?? []).join(", ")}
+                  Settled decisions that would change: {decisions.length === 0 ? "none" : `${decisions.length} case${decisions.length === 1 ? "" : "s"}`}
                 </li>
               </>
             )}
           </ul>
+          {shadow && decisions.length > 0 && (
+            <div className="changed-decisions">
+              <h4>Review each changed decision</h4>
+              <p>Accept a change only after you have seen the answer before and after this lesson.</p>
+              <ul>
+                {decisions.map((item) => {
+                  const caseId = String(item.case_id ?? "");
+                  return (
+                    <li key={caseId} className="changed-decision">
+                      <p>
+                        Case {caseId}
+                        {item.outcome ? ` · ${item.outcome}` : ""}
+                      </p>
+                      <p>Before: {displayValue(item.before)}</p>
+                      <p>After: {displayValue(item.after)}</p>
+                      <label className="inline">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(accepted[caseId])}
+                          onChange={(event) => setAccepted((current) => ({ ...current, [caseId]: event.target.checked }))}
+                        />
+                        Accept this change
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+          {!shadow && <p>Check what this would change before approving. Nothing is accepted until that list is shown.</p>}
         </section>
       )}
       <label className="inline">
@@ -121,7 +164,12 @@ export function LessonCard({
         <button type="button" onClick={onAssess} disabled={busy}>
           {busy ? "Working…" : "Check what this would change"}
         </button>
-        <button type="button" className="primary" onClick={() => onApprove(force, overrideReason)} disabled={busy || (force && !overrideReason.trim())}>
+        <button
+          type="button"
+          className="primary"
+          onClick={() => onApprove(force, overrideReason, acceptedIds)}
+          disabled={approveDisabled}
+        >
           Approve and activate
         </button>
         <button type="button" onClick={onPause} disabled={busy}>

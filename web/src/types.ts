@@ -238,9 +238,18 @@ export type LessonExplain = {
   runtime_active?: boolean;
 };
 
+export type ChangedDecision = {
+  case_id?: string;
+  before?: unknown;
+  after?: unknown;
+  ground_truth?: unknown;
+  outcome?: string;
+};
+
 export type ActivationPreview = {
   lesson_id?: string;
   changed_settled_decisions?: string[];
+  changed_decisions?: ChangedDecision[];
   harm?: number;
   noise_harm?: number;
   delta?: number;

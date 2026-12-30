@@ -292,6 +292,7 @@ sequenceDiagram
   Person->>Engine: assess held-out cases
   Engine->>Engine: replay each case with and without the lesson
   Engine->>Engine: exclude origin case family and final cases
+  Engine->>Engine: skip and report cases with missing evidence
   Engine->>Engine: score both runs against human-confirmed answers
   Engine->>Engine: paired AssessPairs at least 5 repeats
   Engine->>Judge: purpose assess
@@ -299,9 +300,9 @@ sequenceDiagram
   Engine->>Store: evidence on the lesson
 
   Person->>Engine: preview-activation
-  Engine->>Store: activation_preview changed decisions and harm
+  Engine->>Store: activation_preview changed decisions with before and after
 
-  Person->>Engine: activate consented_case_ids
+  Person->>Engine: activate consented_case_ids after reviewing each shown change
   Engine->>Store: atomic new configuration lesson active
   Engine-->>Person: configuration
 
