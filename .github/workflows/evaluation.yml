@@ -26,6 +26,8 @@ jobs:
           python3 benchmarks/phase13/harness/smoke.py
           python3 -m unittest discover -s benchmarks/phase13/tests
           python3 benchmarks/phase13/harness/standing.py
+      - name: forecasting sidecar unit tests
+        run: PYTHONPATH=tools python3 -m unittest discover -s tools/forecast_mcp/tests
       - name: prove it offline smoke
         env:
           AGENT_FACTORY_BIN: ${{ github.workspace }}/agent-factory
@@ -36,6 +38,7 @@ jobs:
           python3 benchmarks/proveit/reproduce.py --offline --out /tmp/proveit-scorecard-b --commit "$GITHUB_SHA"
           diff -ru /tmp/proveit-scorecard-a /tmp/proveit-scorecard-b
           python3 scripts/check_prepared_scorecard.py
+          python3 benchmarks/proveit/forecast_excellence.py
           VERSION="$(python3 -c 'import sys; sys.path.insert(0, "benchmarks"); from proveit.scorecard import SCORECARD_VERSION; print(SCORECARD_VERSION)')"
           python3 benchmarks/proveit/reproduce.py --from-csv "benchmarks/proveit/scorecards/v${VERSION}" --out /tmp/proveit-from-csv
           diff -u "benchmarks/proveit/scorecards/v${VERSION}/SCORECARD.md" /tmp/proveit-from-csv/SCORECARD.md

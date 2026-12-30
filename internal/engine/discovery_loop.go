@@ -251,7 +251,7 @@ func (f *Factory) promptDiscoveryLoop(ctx context.Context, d model.Domain, req I
 	if len(sample) > 8 {
 		sample = sample[:8]
 	}
-	tools := f.discoveryToolDefs()
+	tools := f.discoveryToolDefs(d)
 	snapshot := map[string]any{
 		"question":     req.Question,
 		"partition":    partition,
@@ -350,7 +350,7 @@ func discoveryPlanSchema() map[string]any {
 func discoveryLoopPrompt(d model.Domain, req InvestigationRequest, keys []string, measure string, turn int) string {
 	return strings.TrimSpace(fmt.Sprintf(`You are a specialist discovery agent in a bounded hypothesis loop (turn %d of %d).
 First read the deterministic scan tools, then form slice-level hypotheses, then test them.
-Call registered read-only tools when useful. You may also return one bounded Starlark script and/or one read-only SQL SELECT over table records.
+Call registered read-only tools when useful, including pattern scan tools and labeled forecasting or regime tools. You may also return one bounded Starlark script and/or one read-only SQL SELECT over table records.
 Use only pack slice_keys %v and measure %q. Do not hard-code column names that are absent from slice_keys.
 Reject empty slice values. Do not claim a mechanism without a slice and supporting statistic.
 A query that returns only totals or confirms nothing is not success.
@@ -360,14 +360,17 @@ Starlark globals: records, detectors, slice_keys, group_by, measure, time_fields
 SQL must be a single SELECT or WITH query. Caps: 8192-byte scripts, 32 tool calls, 20000 rows.`, turn, discoveryLoopMaxTurns, keys, measure, req.Question))
 }
 
-func (f *Factory) discoveryRegistryTools() []registeredTool {
+func (f *Factory) discoveryRegistryTools(d model.Domain) []registeredTool {
 	tools := append([]registeredTool{}, f.patternBuiltinTools()...)
 	tools = append(tools, f.compareRecordsTool())
+	if forecastToolsEnabled(d) {
+		tools = append(tools, f.forecastBuiltinTools()...)
+	}
 	return tools
 }
 
-func (f *Factory) discoveryToolDefs() []providers.ToolDef {
-	registered := f.discoveryRegistryTools()
+func (f *Factory) discoveryToolDefs(d model.Domain) []providers.ToolDef {
+	registered := f.discoveryRegistryTools(d)
 	out := make([]providers.ToolDef, 0, len(registered))
 	for _, tool := range registered {
 		out = append(out, providers.ToolDef{Type: "function", Function: providers.ToolFunction{Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema}})
@@ -382,6 +385,9 @@ func (f *Factory) callDiscoveryRegistryTool(name string, args map[string]any) (a
 	if got, handled, err := f.handleCompareRecordsTool(name, args); handled {
 		return got, err
 	}
+	if got, handled, err := f.handleForecastTool(name, args); handled {
+		return got, err
+	}
 	return nil, fmt.Errorf("unknown discovery tool %s", name)
 }
 
@@ -389,9 +395,12 @@ func (f *Factory) scanDiscoveryTools(d model.Domain, req InvestigationRequest, r
 	notes := []map[string]any{}
 	found := []detectedPattern{}
 	called := 0
-	for _, tool := range f.discoveryRegistryTools() {
+	for _, tool := range f.discoveryRegistryTools(d) {
 		if called >= discoveryLoopMaxTools {
 			break
+		}
+		if skipDiscoveryForecastScan(tool.Name) {
+			continue
 		}
 		args := defaultDiscoveryToolArgs(tool, records, keys, measure, req)
 		if args == nil {
@@ -408,6 +417,7 @@ func (f *Factory) scanDiscoveryTools(d model.Domain, req InvestigationRequest, r
 		note["result"] = summarizeToolResult(raw)
 		notes = append(notes, note)
 		found = append(found, findingsFromToolResult(tool.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
+		found = append(found, findingsFromForecastResult(tool.Name, raw, records, keys, measure)...)
 	}
 	return filterDiscoveryFindings(found, records, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure}), notes
 }
@@ -436,6 +446,7 @@ func (f *Factory) executeDiscoveryToolCalls(d model.Domain, req InvestigationReq
 		note["result"] = summarizeToolResult(raw)
 		notes = append(notes, note)
 		found = append(found, findingsFromToolResult(call.Function.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
+		found = append(found, findingsFromForecastResult(call.Function.Name, raw, records, keys, measure)...)
 	}
 	return found, notes
 }
@@ -467,6 +478,32 @@ func defaultDiscoveryToolArgs(tool registeredTool, records []map[string]any, key
 			return nil
 		}
 		args["values"] = values
+	}
+	if _, ok := props["history"]; ok {
+		values := seriesFromRecords(records, measure)
+		if len(values) == 0 {
+			return nil
+		}
+		args["history"] = values
+	}
+	if _, ok := props["sales"]; ok {
+		sales := seriesFromRecords(records, firstPresentMeasure(records, "sales_qty", measure))
+		inventory := seriesFromRecords(records, firstPresentMeasure(records, "on_hand", "inventory"))
+		if len(sales) == 0 || len(inventory) == 0 {
+			return nil
+		}
+		args["sales"] = sales
+		args["inventory"] = inventory
+	}
+	if _, ok := props["rows"]; ok {
+		args["rows"] = records
+	}
+	if _, required := tool.InputSchema["required"]; required {
+		for _, key := range stringSlice(tool.InputSchema["required"]) {
+			if _, ok := args[key]; !ok {
+				return nil
+			}
+		}
 	}
 	if _, ok := props["logs"]; ok {
 		logs, metrics, traces := splitTelemetry(records)
@@ -504,6 +541,11 @@ func mergeDiscoveryToolArgs(args map[string]any, records []map[string]any, keys 
 			args["values"] = values
 		}
 	}
+	if _, ok := args["history"]; !ok {
+		if values := seriesFromRecords(records, measure); len(values) > 0 {
+			args["history"] = values
+		}
+	}
 	_ = req
 	return args
 }
@@ -514,6 +556,106 @@ func schemaProperties(schema map[string]any) map[string]any {
 	}
 	props, _ := schema["properties"].(map[string]any)
 	return props
+}
+
+func skipDiscoveryForecastScan(name string) bool {
+	switch name {
+	case "detect_regime_shifts", "residual_regime_critic":
+		return false
+	case "forecast_series", "backtest_forecast", "select_forecast_model", "forecast_tsfm",
+		"classify_demand_pattern", "forecast_intermittent", "impute_stockouts", "reconcile_hierarchy",
+		"calibrate_intervals", "forecast_global_panel":
+		return true
+	default:
+		return false
+	}
+}
+
+func firstPresentMeasure(records []map[string]any, names ...string) string {
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		for _, rec := range records {
+			if _, ok := rec[name]; ok {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+func findingsFromForecastResult(tool string, raw any, records []map[string]any, keys []string, measure string) []detectedPattern {
+	payload, _ := raw.(map[string]any)
+	if payload == nil {
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			return nil
+		}
+		_ = json.Unmarshal(encoded, &payload)
+	}
+	if payload == nil {
+		return nil
+	}
+	slice := forecastSeriesSlice(records, keys)
+	if !sliceHasValues(slice) {
+		return nil
+	}
+	switch tool {
+	case "residual_regime_critic":
+		confirmed, _ := payload["confirmed"].(bool)
+		if !confirmed {
+			return nil
+		}
+		return []detectedPattern{{
+			Mechanism: "regime_shift", Slice: slice, Support: len(seriesFromRecords(records, measure)),
+			Effect: asFloatVal(payload["effect"]), Measure: measure, SliceKeys: append([]string{}, keys...),
+			QueryKind: "tool", Query: tool, Path: discoveryPathToolScan,
+		}}
+	case "detect_regime_shifts":
+		regs := extractToolRows(payload["regimes"])
+		if len(regs) == 0 {
+			return nil
+		}
+		best := regs[0]
+		for _, row := range regs[1:] {
+			if abs(asFloatVal(row["effect"])) > abs(asFloatVal(best["effect"])) {
+				best = row
+			}
+		}
+		return []detectedPattern{{
+			Mechanism: "regime_shift", Slice: slice, Support: len(seriesFromRecords(records, measure)),
+			Effect: asFloatVal(best["effect"]), Onset: asString(best["index"]), Measure: measure,
+			SliceKeys: append([]string{}, keys...), QueryKind: "tool", Query: tool, Path: discoveryPathToolScan,
+		}}
+	default:
+		return nil
+	}
+}
+
+func forecastSeriesSlice(records []map[string]any, keys []string) map[string]any {
+	candidates := append([]string{"series_id"}, keys...)
+	for _, key := range candidates {
+		seen := map[string]bool{}
+		var only string
+		for _, rec := range records {
+			val := strings.TrimSpace(asString(rec[key]))
+			if val == "" {
+				continue
+			}
+			if !seen[val] {
+				seen[val] = true
+				only = val
+			}
+			if len(seen) > 1 {
+				break
+			}
+		}
+		if len(seen) == 1 {
+			return map[string]any{key: only}
+		}
+	}
+	return nil
 }
 
 func seriesFromRecords(records []map[string]any, measure string) []float64 {

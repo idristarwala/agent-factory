@@ -324,6 +324,57 @@ result = findings
 	}
 }
 
+func TestDiscoveryLoopAdvertisesForecastTools(t *testing.T) {
+	f := openFactory(t)
+	var sawRegimeTool bool
+	prov := &recordingDiscoveryProvider{handler: func(n int, req providers.Request) (providers.Response, error) {
+		if req.Purpose == "discovery_critic" {
+			return providers.Response{Parsed: map[string]any{"blocked": []any{}}}, nil
+		}
+		for _, tool := range req.Tools {
+			if tool.Function.Name == "detect_regime_shifts" {
+				sawRegimeTool = true
+			}
+		}
+		if n == 1 {
+			return providers.Response{ToolCalls: []providers.ToolCall{{
+				ID: "r1", Type: "function",
+				Function: providers.ToolCallFunction{Name: "detect_regime_shifts", Arguments: `{}`},
+			}}}, nil
+		}
+		plan := map[string]any{"kind": "starlark", "starlark": "result = []", "measure": "value"}
+		raw, _ := json.Marshal(plan)
+		return providers.Response{Text: string(raw), Parsed: plan}, nil
+	}}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"series_id"}, Mechanisms: []string{"regime_shift"}})
+	var records []map[string]any
+	for hour := 0; hour < 48; hour++ {
+		value := 10.0
+		if hour >= 24 {
+			value = 30.0
+		}
+		records = append(records, map[string]any{"series_id": "chain-demand", "value": value, "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", hour%24)})
+	}
+	_, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "regime", Measures: []string{"value"}, GroupBy: []string{"series_id"}}, records, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sawRegimeTool {
+		t.Fatal("discovery loop must advertise detect_regime_shifts")
+	}
+	ok := false
+	for _, hit := range found {
+		if hit.Mechanism == "regime_shift" && fmt.Sprint(hit.Slice["series_id"]) == "chain-demand" {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Fatalf("regime tool findings missing: %#v", found)
+	}
+}
+
 func TestDiscoveryKeepsDetectorMechanismsOutsideVocabList(t *testing.T) {
 	f := openFactory(t)
 	d := loadDiscoveryPackBySliceKey(t, f, "sku")

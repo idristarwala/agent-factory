@@ -17,6 +17,7 @@ Related reading: [DESIGN.md](../DESIGN.md), [DOMAIN_AUTHORING.md](DOMAIN_AUTHORI
 | CodeMode | `internal/codemode` | In-process Starlark evaluator for batched read-only tools and `pipeline_links` transforms; rejects huge repeats/`range` bounds before execution, charges analytics rows as `n * 64` bytes, and caps analytics runs at 20,000,000 steps |
 | Domains | `internal/domains` | Load `domain.yaml` / JSON, `schema.json`, `policies.yaml`, `SKILL.md` |
 | MCP | `internal/mcp` | JSON-RPC client over stdio or Streamable HTTP, including OAuth 2.1 PKCE and dynamic resources |
+| Forecasting | `internal/forecast`, `internal/changepoint`, `tools/forecast_mcp` | Labeled Go fallbacks, shared PELT/BOCPD detectors, optional Python MCP sidecar for statsforecast, LightGBM, and TSFM adapters |
 | Sources and targets | `internal/source`, `internal/target`, `pkg/source`, `pkg/target` | Evidence lookup and outside-action send/lookup |
 | Predicate algebra | `internal/predicate` | Shared checks and lesson-scope expressions |
 | Context provenance | `internal/llm` | Source and authority on every prompt segment |
@@ -46,6 +47,7 @@ flowchart TB
     Roles["Role router worker steward judge"]
     Loader["Domain loader YAML JSON SKILL.md"]
     MCP["MCP client stdio or Streamable HTTP"]
+    Forecast["Forecast tools go-fallback or Python sidecar"]
     Broker["TokenBroker loopback leases"]
     Redact["StreamRedactor holdback"]
     Sources["Registered sources"]
@@ -62,6 +64,8 @@ flowchart TB
   Engine --> Sources
   Engine --> Targets
   Engine --> MCP
+  Engine --> Forecast
+  MCP --> Forecast
   MCP --> Broker
   Engine --> Redact
   Engine --> Store
@@ -871,7 +875,7 @@ flowchart TB
   Follow --> Stop{"converge max rounds budget cancel"}
 ```
 
-Round 1 specialists start independently. Later rounds read peer findings. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements. Each specialist runs a bounded hypothesis loop over registered scan tools, then targeted Starlark or SQL. Empty, nested, truncated, or summary-only plans continue the loop or fall back to the pack detector and record `discovery_plan_recovered` with a reason. Swarm confirmation uses Benjamini-Yekutieli and e-BH across rounds. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
+Round 1 specialists start independently. Later rounds read peer findings. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements. Each specialist runs a bounded hypothesis loop over registered scan tools, including labeled forecasting and regime tools when the domain enables them, then targeted Starlark or SQL. Empty, nested, truncated, or summary-only plans continue the loop or fall back to the pack detector and record `discovery_plan_recovered` with a reason. Swarm confirmation uses Benjamini-Yekutieli and e-BH across rounds. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
 
 ## Diagram 8 — Retail scoring and public submission files
 

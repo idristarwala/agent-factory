@@ -1,0 +1,327 @@
+"""Forecast backends. Real libraries are used only when installed.
+
+A missing optional library never silently becomes statsforecast, LightGBM,
+Chronos, or TimesFM. Stdlib fallbacks are labeled python-stdlib-fallback.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any, Sequence
+
+
+class MissingBackend(RuntimeError):
+    pass
+
+
+def _floats(values: Sequence[Any]) -> list[float]:
+    out = []
+    for item in values:
+        if isinstance(item, dict):
+            out.append(float(item.get("value", item.get("y", 0.0))))
+        else:
+            out.append(float(item))
+    return out
+
+
+def seasonal_naive(history: Sequence[float], horizon: int, period: int) -> list[float]:
+    if not history:
+        return [0.0] * horizon
+    period = max(1, period)
+    out = []
+    for step in range(horizon):
+        idx = len(history) - period + (step % period)
+        if idx < 0:
+            idx = len(history) - 1
+        out.append(float(history[idx]))
+    return out
+
+
+def holt_winters(history: Sequence[float], horizon: int, period: int) -> list[float]:
+    values = [float(v) for v in history]
+    n = len(values)
+    if n == 0:
+        return [0.0] * horizon
+    if period < 2 or n < period * 2:
+        return holt_linear(values, horizon)
+    alpha, beta, gamma = 0.3, 0.05, 0.2
+    avg = sum(values[:period]) / period
+    season = [values[i] - avg for i in range(period)]
+    level = avg
+    trend = ((sum(values[period : min(n, period * 2)]) / max(1, min(n, period * 2) - period)) - avg) / period
+    for i, y in enumerate(values):
+        s = season[i % period]
+        prev = level
+        level = alpha * (y - s) + (1 - alpha) * (level + trend)
+        trend = beta * (level - prev) + (1 - beta) * trend
+        season[i % period] = gamma * (y - level) + (1 - gamma) * s
+    return [level + (h + 1) * trend + season[(n + h) % period] for h in range(horizon)]
+
+
+def holt_linear(history: Sequence[float], horizon: int) -> list[float]:
+    if not history:
+        return [0.0] * horizon
+    alpha, beta = 0.4, 0.2
+    level = float(history[0])
+    trend = float(history[1] - history[0]) if len(history) > 1 else 0.0
+    for value in history[1:]:
+        prev = level
+        level = alpha * float(value) + (1 - alpha) * (level + trend)
+        trend = beta * (level - prev) + (1 - beta) * trend
+    return [level + (step + 1) * trend for step in range(horizon)]
+
+
+def detect_period(values: Sequence[float]) -> int:
+    n = len(values)
+    if n < 8:
+        return 1
+    mean = sum(values) / n
+    denom = sum((v - mean) ** 2 for v in values) or 1.0
+    best_lag, best = 1, -1.0
+    for lag in range(2, min(60, n // 2) + 1):
+        num = sum((values[i] - mean) * (values[i - lag] - mean) for i in range(lag, n))
+        acf = num / denom
+        if acf > best:
+            best, best_lag = acf, lag
+    return best_lag if best >= 0.2 else 1
+
+
+def statsforecast_available() -> bool:
+    try:
+        import statsforecast  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+def lightgbm_available() -> bool:
+    try:
+        import lightgbm  # noqa: F401
+        import numpy  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+def chronos_available() -> bool:
+    try:
+        import chronos  # noqa: F401
+        import torch  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+def forecast_series(args: dict[str, Any]) -> dict[str, Any]:
+    history = _floats(args.get("values") or args.get("history") or [])
+    horizon = int(args.get("horizon") or 8)
+    period = int(args.get("period") or 0) or detect_period(history)
+    backend = str(args.get("backend") or os.environ.get("AGENT_FACTORY_FORECAST_BACKEND") or "auto")
+    model = str(args.get("model") or "auto")
+    if backend in {"statsforecast", "auto"} and statsforecast_available() and backend != "go-fallback":
+        return _statsforecast(history, horizon, period, model)
+    if backend == "statsforecast":
+        raise MissingBackend("statsforecast is required; refusing to present a fallback as statsforecast")
+    point = holt_winters(history, horizon, period) if model in {"auto", "holt_winters", "autoets", "ets"} else seasonal_naive(history, horizon, period)
+    return {
+        "engine": "python-stdlib-fallback",
+        "model": "python-stdlib-fallback-holt_winters",
+        "fallback": True,
+        "fallback_note": "statsforecast is not installed; this is not AutoETS/AutoARIMA/Theta/MSTL",
+        "point": point,
+        "period": period,
+        "horizon": horizon,
+    }
+
+
+def _statsforecast(history: list[float], horizon: int, period: int, model: str) -> dict[str, Any]:
+    import pandas as pd
+    from statsforecast import StatsForecast
+    from statsforecast.models import AutoARIMA, AutoETS, AutoTheta, MSTL
+
+    frame = pd.DataFrame({"unique_id": ["s"] * len(history), "ds": list(range(len(history))), "y": history})
+    models = []
+    if model in {"auto", "autoets", "holt_winters", "ets"}:
+        models.append(AutoETS(season_length=max(1, period)))
+    elif model in {"autoarima", "arima"}:
+        models.append(AutoARIMA(season_length=max(1, period)))
+    elif model in {"theta", "autotheta"}:
+        models.append(AutoTheta(season_length=max(1, period)))
+    elif model == "mstl":
+        models.append(MSTL(season_length=[max(2, period)]))
+    else:
+        models.append(AutoETS(season_length=max(1, period)))
+    sf = StatsForecast(models=models, freq=1, n_jobs=1)
+    pred = sf.forecast(df=frame, h=horizon, level=[80, 90])
+    col = [c for c in pred.columns if c not in {"unique_id", "ds"}][0]
+    point = [float(v) for v in pred[col].tolist()]
+    return {
+        "engine": "statsforecast",
+        "model": col,
+        "fallback": False,
+        "point": point,
+        "period": period,
+        "horizon": horizon,
+        "library_version": __import__("statsforecast").__version__,
+    }
+
+
+def forecast_tsfm(args: dict[str, Any]) -> dict[str, Any]:
+    history = _floats(args.get("values") or args.get("history") or [])
+    horizon = int(args.get("horizon") or 8)
+    model = str(args.get("model") or os.environ.get("AGENT_FACTORY_TSFM_MODEL") or "chronos-bolt")
+    weights = os.environ.get("AGENT_FACTORY_TSFM_MODEL_DIR", "").strip()
+    http_url = os.environ.get("AGENT_FACTORY_TSFM_HTTP_URL", "").strip()
+    if http_url:
+        return _tsfm_http(http_url, history, horizon, model, args.get("covariates") or {})
+    if not weights or not os.path.isdir(weights):
+        raise MissingBackend("tsfm weights missing: set AGENT_FACTORY_TSFM_MODEL_DIR or AGENT_FACTORY_TSFM_HTTP_URL")
+    if not chronos_available() and "timesfm" not in model:
+        raise MissingBackend("chronos/torch is not installed; refusing to substitute a statistical fallback")
+    return _chronos_local(weights, history, horizon, model, args.get("covariates") or {})
+
+
+def _tsfm_http(url: str, history: list[float], horizon: int, model: str, covariates: Any) -> dict[str, Any]:
+    import json
+    import urllib.request
+
+    payload = json.dumps({"history": history, "horizon": horizon, "model": model, "covariates": covariates}).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    if not body.get("point"):
+        raise MissingBackend("tsfm http adapter returned no point forecast")
+    body.setdefault("engine", "http-adapter")
+    body.setdefault("model", model)
+    body["fallback"] = False
+    return body
+
+
+def _chronos_local(weights: str, history: list[float], horizon: int, model: str, covariates: Any) -> dict[str, Any]:
+    import time
+
+    started = time.perf_counter()
+    try:
+        from chronos import BaseChronosPipeline
+        import torch
+    except Exception as exc:
+        raise MissingBackend("chronos runtime missing") from exc
+    pipeline = BaseChronosPipeline.from_pretrained(weights, device_map="cpu", torch_dtype=torch.float32)
+    context = torch.tensor(history, dtype=torch.float32)
+    quantiles, mean = pipeline.predict_quantiles(context=context, prediction_length=horizon, quantile_levels=[0.1, 0.5, 0.9])
+    point = [float(v) for v in mean[0].tolist()]
+    latency_ms = (time.perf_counter() - started) * 1000
+    return {
+        "engine": "chronos",
+        "model": model,
+        "fallback": False,
+        "point": point,
+        "quantiles": {
+            "0.10": [float(v) for v in quantiles[0, :, 0].tolist()],
+            "0.50": [float(v) for v in quantiles[0, :, 1].tolist()],
+            "0.90": [float(v) for v in quantiles[0, :, 2].tolist()],
+        },
+        "covariates_supported": bool(covariates),
+        "latency_ms": latency_ms,
+        "weights": weights,
+    }
+
+
+def forecast_global_panel(args: dict[str, Any]) -> dict[str, Any]:
+    backend = str(args.get("backend") or "auto")
+    if backend in {"lightgbm", "auto"} and lightgbm_available() and backend != "go-fallback":
+        return _lightgbm_panel(args)
+    if backend == "lightgbm":
+        raise MissingBackend("lightgbm is required; refusing to present a fallback as LightGBM")
+    rows = args.get("rows") or []
+    return {
+        "engine": "python-stdlib-fallback",
+        "model": "python-stdlib-fallback-panel",
+        "fallback": True,
+        "fallback_note": "lightgbm is not installed",
+        "n": len(rows),
+    }
+
+
+def _lightgbm_panel(args: dict[str, Any]) -> dict[str, Any]:
+    import lightgbm as lgb
+    import numpy as np
+
+    rows = list(args.get("rows") or [])
+    horizon = int(args.get("horizon") or 8)
+    cutoff = int(args.get("cutoff_time") or 0)
+    train = [r for r in rows if not cutoff or int(r.get("t", r.get("time", 0))) <= cutoff]
+    if len(train) < 16:
+        raise MissingBackend("not enough panel rows")
+    by: dict[str, list[dict[str, Any]]] = {}
+    for row in train:
+        by.setdefault(str(row.get("series_id") or row.get("sku") or "s"), []).append(row)
+    xs, ys = [], []
+    for series in by.values():
+        series = sorted(series, key=lambda r: int(r.get("t", r.get("time", 0))))
+        ys_s = [float(r.get("y", r.get("value", 0))) for r in series]
+        for i in range(7, len(series)):
+            xs.append(
+                [
+                    ys_s[i - 1],
+                    ys_s[i - 7],
+                    sum(ys_s[i - 7 : i]) / 7,
+                    int(series[i].get("t", i)) % 7,
+                    float(series[i].get("price") or 0),
+                    float(series[i].get("promo") or 0),
+                    float(series[i].get("holiday") or 0),
+                ]
+            )
+            ys.append(ys_s[i])
+    model = lgb.LGBMRegressor(objective="tweedie", n_estimators=40, random_state=13, verbosity=-1)
+    model.fit(np.array(xs), np.array(ys))
+    point = {}
+    for sid, series in by.items():
+        series = sorted(series, key=lambda r: int(r.get("t", r.get("time", 0))))
+        hist = [float(r.get("y", r.get("value", 0))) for r in series]
+        last = series[-1]
+        fc = []
+        for h in range(horizon):
+            feat = [
+                hist[-1],
+                hist[-7] if len(hist) >= 7 else hist[-1],
+                sum(hist[-7:]) / min(7, len(hist)),
+                (int(last.get("t", len(hist))) + h + 1) % 7,
+                float(last.get("price") or 0),
+                0.0,
+                0.0,
+            ]
+            pred = max(0.0, float(model.predict(np.array([feat]))[0]))
+            fc.append(pred)
+            hist.append(pred)
+        point[sid] = fc
+    importance = model.feature_importances_.tolist()
+    names = ["lag1", "lag7", "roll7", "dow", "price", "promo", "holiday"]
+    drivers = sorted(
+        [{"feature": n, "weight": float(w)} for n, w in zip(names, importance)],
+        key=lambda row: abs(row["weight"]),
+        reverse=True,
+    )
+    return {
+        "engine": "lightgbm",
+        "model": "lightgbm-tweedie",
+        "fallback": False,
+        "point": point,
+        "drivers": drivers,
+        "library_version": lgb.__version__,
+    }
+
+
+HANDLERS = {
+    "forecast_series": forecast_series,
+    "forecast_tsfm": forecast_tsfm,
+    "forecast_global_panel": forecast_global_panel,
+}
+
+
+def handle(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    fn = HANDLERS.get(name)
+    if fn is None:
+        # Remaining tools stay on the labeled Go fallback via agent-factory forecast.
+        raise MissingBackend(f"sidecar tool {name} is served by the Go fallback unless a real backend is requested")
+    return fn(args or {})
