@@ -6,7 +6,7 @@ import { HomePage } from "./HomePage";
 import { Menu } from "./Menu";
 import { loadNeeds, needsCount, noNeeds, type Needs } from "./needs";
 import { NeedsYouPage } from "./NeedsYouPage";
-import { answerPath, casePath, lessonPath, navigateTo, parseRoute, patternPath, proposalPath } from "./route";
+import { answerPath, casePath, rulePath, lessonPath, navigateTo, parseRoute, patternPath, proposalPath } from "./route";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { subscribeStream } from "./streams";
 import { ConflictsPanel } from "./ConflictsPanel";
@@ -22,6 +22,7 @@ import { ImageGallery } from "./ImageGallery";
 import { LineagePanel } from "./LineagePanel";
 import { PinsPanel } from "./PinsPanel";
 import { PracticePanel } from "./PracticePanel";
+import { RulesPage } from "./RulesPage";
 import { ReviewCard } from "./ReviewCard";
 import { SetReview } from "./SetReview";
 import { SignIn } from "./SignIn";
@@ -37,7 +38,7 @@ import { TriagePanel } from "./TriagePanel";
 import { TeamPanel } from "./TeamPanel";
 import { InvestigationsPanel } from "./InvestigationsPanel";
 import { ForecastingPanel } from "./ForecastingPanel";
-import { menuForTab, ownerOrPolicy, pages, roleRank, tabs, type TabId } from "./workspaces";
+import { menuForTab, ownerOrPolicy, pages, tabs, type TabId } from "./workspaces";
 import { actionStateLabel, caseConditionLabel } from "./format";
 import type {
   ActivationPreview,
@@ -68,6 +69,8 @@ import type {
 export function App() {
   const [tab, setTab] = useState<TabId>("home");
   const [focusAnswer, setFocusAnswer] = useState("");
+  const [focusRule, setFocusRule] = useState("");
+  const [version, setVersion] = useState(0);
   const [needs, setNeeds] = useState<Needs>(noNeeds);
   const [needsLoaded, setNeedsLoaded] = useState(false);
   /** Goes up at each sign-out, so an answer to the previous person's request is dropped. */
@@ -136,7 +139,7 @@ export function App() {
 
   async function refreshNeeds() {
     const asked = visit.current;
-    const loaded = await loadNeeds(roleRank(principal?.role, principal?.authorities) >= 2);
+    const loaded = await loadNeeds();
     if (asked !== visit.current) {
       return;
     }
@@ -151,7 +154,7 @@ export function App() {
       setStatus((await getJSON("/api/status")) as Row);
       const loadedDomains = (await getJSON("/api/domains")) as DomainView[];
       setDomains(Array.isArray(loadedDomains) ? loadedDomains : []);
-      if (next === "home" || next === "needs-you" || next === "advanced") {
+      if (next === "home" || next === "needs-you" || next === "rules" || next === "advanced") {
         setRows([]);
         return;
       }
@@ -307,6 +310,7 @@ export function App() {
     setNeeds(noNeeds);
     setNeedsLoaded(false);
     setFocusAnswer("");
+    setFocusRule("");
     setProposalDetails({});
     setLessonDetails({});
     setLessonPreviews({});
@@ -334,6 +338,9 @@ export function App() {
       } else if (route.kind === "answer") {
         setFocusAnswer(route.proposalId);
         setTab("needs-you");
+      } else if (route.kind === "rule") {
+        setFocusRule(route.ruleId);
+        setTab("rules");
       } else if (route.kind === "case") {
         setTab("cases");
         void (async () => {
@@ -351,6 +358,7 @@ export function App() {
         })();
       } else if (route.kind === "tab" && pages.some((item) => item === route.tab)) {
         setFocusAnswer("");
+        setFocusRule("");
         setTab(route.tab as TabId);
       } else if (route.kind === "home") {
         setTab("home");
@@ -375,6 +383,7 @@ export function App() {
         return;
       }
       lastStreamRefresh.current = now;
+      setVersion((current) => current + 1);
       void refresh(tab);
     });
   }, [principal, tab]);
@@ -393,7 +402,7 @@ export function App() {
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
         return;
       }
-      if (event.key === "?" && tab !== "home" && tab !== "needs-you" && tab !== "advanced") {
+      if (event.key === "?" && tab !== "home" && tab !== "needs-you" && tab !== "rules" && tab !== "advanced") {
         event.preventDefault();
         setShortcutsOpen(true);
         return;
@@ -694,7 +703,7 @@ export function App() {
     navigateTo(next === "home" ? "/" : `/${next}`);
   };
 
-  if (tab === "home" || tab === "needs-you" || tab === "advanced") {
+  if (tab === "home" || tab === "needs-you" || tab === "rules" || tab === "advanced") {
     return (
       <div className="shell">
         <Menu principal={principal} tab={tab} waiting={needsCount(needs)} onOpen={open} onSignOut={() => void signOut()} />
@@ -738,8 +747,21 @@ export function App() {
               domains={domains}
               focusId={focusAnswer}
               onChanged={refreshNeeds}
+              onOpenRule={(id) => navigateTo(rulePath(id))}
               onOpen={open}
               onOpenDetail={(row) => navigateTo(proposalPath(String(row.domain_id ?? domains[0]?.id ?? "domain"), String(row.id ?? "")))}
+            />
+          )}
+          {tab === "rules" && status === null && <p className="column">Loading…</p>}
+          {tab === "rules" && status !== null && (
+            <RulesPage
+              domains={domains}
+              focusId={focusRule}
+              canChange={ownerOrPolicy(principal.authorities)}
+              version={version}
+              onOpenRule={(id) => navigateTo(rulePath(id))}
+              onBack={() => open("rules")}
+              onChanged={refreshNeeds}
             />
           )}
           {tab === "advanced" && <AdvancedPage principal={principal} onOpen={open} />}

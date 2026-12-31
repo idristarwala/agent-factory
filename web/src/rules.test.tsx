@@ -1,0 +1,106 @@
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
+import { ruleCount, ruleScore } from "./rules";
+
+const rules = [
+  { id: "r-on", statement: "Bills go to billing", source: "supplied", from: "You", state: "on", impact: { verdict: "helpful", compared: 50, right_with: 47, right_without: 43, fixed: 5, broken: 1 } },
+  { id: "r-bad", statement: "Night requests are low urgency", source: "discovered", from: "Found by the factory", state: "paused", why: "It made results worse", impact: { verdict: "harmful", compared: 50, right_with: 42, right_without: 47, fixed: 0, broken: 5 } },
+  { id: "r-wait", statement: "Refunds over $200 go to a manager", source: "discovered", from: "Found by the factory", state: "waiting", why: "It affects money", impact: { verdict: "too_early", compared: 0 } },
+  { id: "r-clash", statement: "Bills go to finance", source: "feedback", from: "Feedback from Ana", state: "waiting", why: "It disagrees with another rule", conflicts_with: ["r-on"], words: "send <b>bills</b> to finance" },
+];
+
+function serve(path: string, role = "owner", failRules = false) {
+  window.history.replaceState({}, "", path);
+  const posts: { url: string; body: unknown }[] = [];
+  const routes: Record<string, unknown> = {
+    "/api/auth/me": { id: "p", name: "Person", role, authorities: [role] },
+    "/api/status": { counts: {} },
+    "/api/domains": [{ id: "support", goal: "Sort requests" }],
+    "/api/domains/support/rules": rules,
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input).split("?")[0];
+      if (init?.method === "POST") {
+        posts.push({ url, body: JSON.parse(String(init.body)) });
+      }
+      const bad = failRules && url.endsWith("/rules");
+      return Promise.resolve({ ok: !bad, status: bad ? 500 : 200, statusText: "", text: async () => JSON.stringify(bad ? { error: "down" } : (routes[url] ?? [])) } as Response);
+    }),
+  );
+  render(<App />);
+  return posts;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.history.replaceState({}, "", "/");
+});
+
+describe("rules", () => {
+  it("lists what waits first, with source, score and count, and filters by source", async () => {
+    serve("/rules");
+    const user = userEvent.setup();
+    const list = await screen.findByRole("region", { name: "All rules" });
+    expect(within(list).getAllByRole("listitem")[0].textContent).toContain("Refunds over $200");
+    expect(within(list).getByRole("button", { name: /Bills go to billing From you\. 4 more right in 50 tests\. Helpful/ })).toBeTruthy();
+    expect(within(list).getByRole("button", { name: /5 more wrong in 50 tests\. Making results worse/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "From feedback" }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("counts waiting rules as things that need a person", async () => {
+    serve("/");
+    expect(await screen.findByRole("button", { name: /Review 2 rules/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Needs you 2/ })).toBeTruthy();
+  });
+
+  it("pauses a rule from the list", async () => {
+    const posts = serve("/rules");
+    await userEvent.click(await screen.findByRole("switch", { name: /Bills go to billing/ }));
+    await waitFor(() => expect(posts).toEqual([{ url: "/api/rules/r-on/pause", body: {} }]));
+  });
+
+  it("asks for a reason before turning on a harmful rule", async () => {
+    const posts = serve("/rules");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("switch", { name: /Night requests/ }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Night requests are low urgency" })).toBeTruthy();
+    expect(posts).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Turn it on anyway" }));
+    expect(screen.getByRole("button", { name: "Turn it on anyway" })).toBeDisabled();
+    await user.type(screen.getByLabelText(/Why should your agents follow it/), "New night team");
+    await user.click(screen.getByRole("button", { name: "Turn it on anyway" }));
+    await waitFor(() => expect(posts).toEqual([{ url: "/api/rules/r-bad/approve", body: { reason: "New night team" } }]));
+  });
+
+  it("settles two rules that disagree, and shows people's words as text", async () => {
+    const posts = serve("/rules/r-clash");
+    expect(await screen.findByText("“send <b>bills</b> to finance”")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    const choice = screen.getByRole("region", { name: "Choose one rule" });
+    await userEvent.click(within(choice).getByRole("button", { name: /Bills go to billing/ }));
+    await waitFor(() => expect(posts[0]).toMatchObject({ url: "/api/conflicts/r-clash/settle", body: { winner: "r-on" } }));
+  });
+
+  it("lets others read rules but not change them", async () => {
+    serve("/rules/r-wait", "clerk");
+    expect(await screen.findByText("Only an owner can change rules.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
+  it("does not call the list empty when it failed to load", async () => {
+    serve("/rules", "owner", true);
+    expect((await screen.findByRole("alert")).textContent).toContain("could not be loaded");
+    expect(screen.queryByText(/There are no rules yet/)).toBeNull();
+  });
+
+  it("never scores a rule that was not compared", () => {
+    expect(ruleScore({ impact: { verdict: "helpful", compared: 0 } }).label).toBe("Not measured yet");
+    expect(ruleCount({})).toBe("");
+  });
+});

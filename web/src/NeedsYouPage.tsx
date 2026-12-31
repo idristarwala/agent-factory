@@ -3,6 +3,7 @@ import { postJSON } from "./api";
 import { AnswerCheck, type AnswerResult } from "./AnswerCheck";
 import { needsCount, type Needs } from "./needs";
 import { countOf, plainName } from "./plain";
+import { ruleSource } from "./rules";
 import type { DomainView, Row } from "./types";
 import type { TabId } from "./workspaces";
 
@@ -14,10 +15,11 @@ type Props = {
   onChanged: () => Promise<void>;
   onOpen: (tab: TabId) => void;
   onOpenDetail: (row: Row) => void;
+  onOpenRule: (id: string) => void;
 };
 
 /** Shows one answer at a time, plus any question or step the agents stopped at. */
-export function NeedsYouPage({ needs, loaded, domains, focusId, onChanged, onOpen, onOpenDetail }: Props) {
+export function NeedsYouPage({ needs, loaded, domains, focusId, onChanged, onOpen, onOpenDetail, onOpenRule }: Props) {
   const [currentId, setCurrentId] = useState(focusId);
   const [skipped, setSkipped] = useState<string[]>([]);
   const [result, setResult] = useState<AnswerResult | null>(null);
@@ -95,7 +97,7 @@ export function NeedsYouPage({ needs, loaded, domains, focusId, onChanged, onOpe
             Next
           </button>
           {result.rule && (
-            <button type="button" onClick={() => onOpen("lessons")}>
+            <button type="button" onClick={() => onOpen("rules")}>
               See all rules
             </button>
           )}
@@ -155,6 +157,23 @@ export function NeedsYouPage({ needs, loaded, domains, focusId, onChanged, onOpe
           </section>
         );
       })}
+      {needs.rules.length > 0 && (
+        <section aria-label="Rules waiting for you">
+          <h2 className="list-label">Rules waiting for you</h2>
+          <ul className="list">
+            {needs.rules.map((rule) => (
+              <li key={rule.id}>
+                <button type="button" className="row" onClick={() => onOpenRule(String(rule.id))}>
+                  <span className="row-text">
+                    <span className="row-title">{rule.statement}</span> <span className="row-detail">{[ruleSource(rule), rule.why].filter(Boolean).join(". ")}</span>
+                  </span>
+                  <span className="row-arrow" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </>
   );
 

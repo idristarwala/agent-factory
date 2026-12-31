@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { getJSON, postJSON } from "./api";
 import { ImageGallery } from "./ImageGallery";
 import { evidenceLine, isPractice, plainAnswer, plainName, requestFact, requestTitle, suggestionLead } from "./plain";
+import { ruleSource } from "./rules";
 import { coerceValue, proposalFields } from "./ReviewCard";
 import type { DomainView, ExplainView, FieldDecision, Proposal, Row } from "./types";
 
@@ -145,7 +146,9 @@ export function AnswerCheck({ row, domains, left, onDone, onSkip, onOpenDetail }
   const facts = (detail.evidence ?? []).filter((fact) => fact !== request);
   const checks = detail.checks?.length ? detail.checks : (view.check_results ?? []);
   const open = checks.filter((check) => check.finding !== "passed");
-  const rules = (detail.lessons ?? []).map((lesson) => String(lesson.statement ?? "")).filter(Boolean);
+  const rules = view.rules
+    ? view.rules.map((rule) => `${rule.statement} (${ruleSource(rule)})`)
+    : (detail.lessons ?? []).map((lesson) => String(lesson.statement ?? "")).filter(Boolean);
   const pinned = (detail.pin_conflicts ?? view.pin_conflicts ?? []).length > 0;
   const reasons = Array.isArray(view.reasons) ? view.reasons : [];
   const title = requestTitle(detail);
