@@ -110,17 +110,24 @@ func pitSeries(args map[string]any) ([]float64, CutoffResult, error) {
 		if err != nil {
 			return nil, cut, fmt.Errorf("inventory cannot be read: %w", err)
 		}
-		if len(inventory) != len(values) {
-			return nil, cut, fmt.Errorf("inventory has %d periods and the series has %d", len(inventory), len(values))
-		}
-		// The same cutoff keeps each stock level beside its own period.
-		stock, err := ApplyCutoff(inventory, stamps, asOf, cutoff, false)
+		stockLevels, useStock, err := periodStock(values, inventory)
 		if err != nil {
 			return nil, cut, err
 		}
-		// Weeks with nothing to sell say nothing about demand.
-		filled, windows, _ := ImputeStockouts(cut.Values, stock.Values)
-		cut.Values, cut.ImputedStockouts = filled, windows
+		if useStock {
+			// Align on the full series first so a boundary reading stays with its
+			// period, then apply the same cutoff that dropped future flows.
+			stock, err := ApplyCutoff(stockLevels, stamps, asOf, cutoff, false)
+			if err != nil {
+				return nil, cut, err
+			}
+			if len(stock.Values) != len(cut.Values) {
+				return nil, cut, fmt.Errorf("inventory cutoff left %d periods and the series has %d", len(stock.Values), len(cut.Values))
+			}
+			// Weeks with nothing to sell say nothing about demand.
+			filled, windows, _ := ImputeStockouts(cut.Values, stock.Values)
+			cut.Values, cut.ImputedStockouts = filled, windows
+		}
 	}
 	if len(cut.Values) == 0 {
 		return nil, cut, fmt.Errorf("no observations remain at or before the cutoff")
@@ -394,7 +401,11 @@ func toolImpute(args map[string]any) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("inventory is required for stockout imputation")
 	}
-	imputed, windows, flags := ImputeStockouts(sales, inv)
+	stock, err := stockForSales(sales, inv)
+	if err != nil {
+		return nil, err
+	}
+	imputed, windows, flags := ImputeStockouts(sales, stock)
 	return map[string]any{
 		"engine": EngineGoFallback, "fallback": true, "imputed": imputed,
 		"windows": windows, "censored": flags, "n_windows": len(windows),
@@ -562,6 +573,40 @@ func holdoutMASE(series []float64, horizon, period int) float64 {
 	actual := series[len(series)-horizon:]
 	point := HoltWinters(train, horizon, period)
 	return MASE(actual, point, train, period)
+}
+
+// periodStock maps stock readings onto the series periods.
+// Same length: one reading per period.
+// One extra reading: levels sit at both ends of each period, so period i uses
+// the level at its start and the last level is the close after the last flow.
+// Series one longer than inventory: the series is those level readings, so the
+// shorter companion is period flow and is not used as stock.
+func periodStock(series, inventory []float64) (stock []float64, useStock bool, err error) {
+	switch {
+	case len(inventory) == len(series):
+		return inventory, true, nil
+	case len(inventory) == len(series)+1:
+		return append([]float64{}, inventory[:len(series)]...), true, nil
+	case len(series) == len(inventory)+1:
+		return nil, false, nil
+	default:
+		return nil, false, inventoryShapeError(len(inventory), len(series))
+	}
+}
+
+// stockForSales aligns inventory to a sales series for stockout imputation.
+// Sales stay the period flows, so inventory may match that length or hold one
+// extra boundary level. A longer sales series is not treated as stock levels.
+func stockForSales(sales, inventory []float64) ([]float64, error) {
+	if len(inventory) == len(sales) || len(inventory) == len(sales)+1 {
+		stock, _, err := periodStock(sales, inventory)
+		return stock, err
+	}
+	return nil, inventoryShapeError(len(inventory), len(sales))
+}
+
+func inventoryShapeError(invN, seriesN int) error {
+	return fmt.Errorf("inventory has %d values and the series has %d; expected one stock level per period, or one more stock level than flows because a level is recorded at each end of a period", invN, seriesN)
 }
 
 func firstArg(args map[string]any, keys ...string) any {

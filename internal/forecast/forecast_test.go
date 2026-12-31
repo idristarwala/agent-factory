@@ -196,3 +196,94 @@ func TestInventoryStaysBesideItsPeriod(t *testing.T) {
 		t.Fatalf("an empty inventory is no inventory: %v", err)
 	}
 }
+
+func TestEightFlowsAcceptNineStockLevels(t *testing.T) {
+	flows := []any{12.0, 9.0, 11.0, 8.0, 10.0, 7.0, 9.0, 6.0}
+	levels := []any{40.0, 28.0, 19.0, 30.0, 22.0, 12.0, 25.0, 16.0, 10.0}
+	for _, tool := range []string{
+		ToolForecastSeries, ToolSelectForecastModel, ToolClassifyDemand,
+		ToolForecastIntermittent, ToolDetectRegimes, ToolResidualCritic,
+	} {
+		if _, err := Handle(tool, map[string]any{
+			"values": flows, "inventory": levels, "horizon": 2.0, "model": "arima",
+		}); err != nil {
+			t.Fatalf("%s rejected 8 flows with 9 levels: %v", tool, err)
+		}
+	}
+
+	// Period i uses the level at its start. The last of the nine levels is the
+	// close after the last flow, so a stockout is kept beside the matching week.
+	sold := []any{10.0, 0.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0}
+	boundary := []any{5.0, 0.0, 0.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0}
+	got, cut, err := pitSeries(map[string]any{"values": sold, "inventory": boundary})
+	if err != nil || len(got) != 8 || got[1] == 0 || len(cut.ImputedStockouts) != 1 || cut.ImputedStockouts[0].Start != 1 {
+		t.Fatalf("aligned stockouts series=%v windows=%v err=%v", got, cut.ImputedStockouts, err)
+	}
+
+	// Start-of-period alignment: the first week opened empty, so that week is
+	// the stockout. Dropping the opening level instead would miss it.
+	openedEmpty := []any{0.0, 10.0, 10.0}
+	openedLevels := []any{0.0, 5.0, 5.0, 5.0}
+	got, cut, err = pitSeries(map[string]any{"values": openedEmpty, "inventory": openedLevels})
+	if err != nil || len(cut.ImputedStockouts) != 1 || cut.ImputedStockouts[0].Start != 0 || got[0] == 0 {
+		t.Fatalf("opening stockout series=%v windows=%v err=%v", got, cut.ImputedStockouts, err)
+	}
+
+	imputed, err := Handle(ToolImputeStockouts, map[string]any{"sales": sold, "inventory": boundary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := imputed.(map[string]any)
+	if row["n_windows"] != 1 {
+		t.Fatalf("impute_stockouts missed the aligned stockout: %#v", row)
+	}
+
+	// Forecasting the nine Friday levels may also pass the eight weekly flows.
+	if _, err := Handle(ToolForecastSeries, map[string]any{
+		"values": levels, "inventory": flows, "horizon": 2.0, "model": "arima",
+	}); err != nil {
+		t.Fatalf("9 levels with 8 flows were rejected: %v", err)
+	}
+}
+
+func TestBoundaryStockKeepsCutoffAlignment(t *testing.T) {
+	values := []any{}
+	inventory := []any{8.0}
+	for day := 1; day <= 8; day++ {
+		sold, close := 10.0, 6.0
+		if day == 2 {
+			close = 0.0
+		}
+		if day == 3 {
+			sold, close = 0.0, 0.0
+		}
+		values = append(values, map[string]any{"ts": fmt.Sprintf("2026-01-%02d", day), "value": sold})
+		inventory = append(inventory, close)
+	}
+	got, cut, err := pitSeries(map[string]any{"values": values, "inventory": inventory, "as_of": "2026-01-06"})
+	if err != nil || len(got) != 6 || got[2] == 0 || len(cut.ImputedStockouts) != 1 || cut.ImputedStockouts[0].Start != 2 {
+		t.Fatalf("cutoff series=%v windows=%v err=%v", got, cut.ImputedStockouts, err)
+	}
+}
+
+func TestMismatchedStockShapeNamesExpectedLengths(t *testing.T) {
+	flows := []any{12.0, 9.0, 11.0, 8.0, 10.0, 7.0, 9.0, 6.0}
+	for _, bad := range [][]any{{1.0, 2.0, 3.0}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0}} {
+		_, err := Handle(ToolForecastSeries, map[string]any{"values": flows, "inventory": bad, "horizon": 2.0, "model": "arima"})
+		if err == nil || !strings.Contains(err.Error(), "inventory has") || !strings.Contains(err.Error(), "one more stock level than flows") {
+			t.Fatalf("mismatch %v: %v", bad, err)
+		}
+		_, err = Handle(ToolImputeStockouts, map[string]any{"sales": flows, "inventory": bad})
+		if err == nil || !strings.Contains(err.Error(), "one more stock level than flows") {
+			t.Fatalf("impute mismatch %v: %v", bad, err)
+		}
+	}
+	// Imputation still needs one stock reading per sales period, or one extra
+	// boundary level. Nine sales with eight inventory values is not that shape.
+	_, err := Handle(ToolImputeStockouts, map[string]any{
+		"sales": []any{1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0}, "inventory": flows,
+	})
+	if err == nil || !strings.Contains(err.Error(), "inventory has") {
+		t.Fatalf("impute accepted 9 sales with 8 inventory values: %v", err)
+	}
+}
