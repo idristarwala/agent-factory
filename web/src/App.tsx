@@ -782,6 +782,7 @@ export function App() {
               onOpenAgent={(domainId, agentId) => navigateTo(agentPath(domainId, agentId))}
               onOpenCase={(id) => navigateTo(casePath(id))}
               onBack={() => open("agents")}
+              onRetry={refreshNeeds}
             />
           )}
           {tab === "advanced" && <AdvancedPage principal={principal} onOpen={open} />}

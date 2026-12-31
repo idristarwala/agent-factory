@@ -14,6 +14,8 @@ type Props = {
   onOpenAgent: (domainId: string, agentId: string) => void;
   onOpenCase: (caseId: string) => void;
   onBack: () => void;
+  /** Loads the test results again. */
+  onRetry: () => Promise<void>;
 };
 
 /** Loads a list again when its address or the version changes. An older answer never replaces a newer one. */
@@ -47,7 +49,7 @@ function LoadProblem({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-export function AgentsPage({ domains, needs, focus, version, onOpenAgent, onOpenCase, onBack }: Props) {
+export function AgentsPage({ domains, needs, focus, version, onOpenAgent, onOpenCase, onBack, onRetry }: Props) {
   const builds = useRows<SwarmBuildView>("/api/swarms/builds", version);
 
   if (focus) {
@@ -85,7 +87,15 @@ export function AgentsPage({ domains, needs, focus, version, onOpenAgent, onOpen
         <h1>{only ? only.view.title : "Agents"}</h1>
         <p>{only ? lead(only.view) : domains.length === 0 ? "There are no agents yet, because no goal is set up." : "Who works on each of your goals."}</p>
       </header>
-      {unsure && <LoadProblem text="Some test results could not be loaded." onRetry={builds.retry} />}
+      {unsure && (
+        <LoadProblem
+          text="Some test results could not be loaded."
+          onRetry={() => {
+            builds.retry();
+            void onRetry();
+          }}
+        />
+      )}
       {views.map(({ domain, view }) => (
         <section key={String(domain.id)} className="stack" aria-label={domain.goal || String(domain.id)}>
           {!only && (
@@ -216,7 +226,7 @@ function AgentDetail({ domain, agent, version, onOpenCase }: { domain: DomainVie
         {work.length > 0 && (
           <ul className="list">
             {work.map(({ run, caseId, time }, index) => (
-              <li key={run.id ?? index}>
+              <li key={run.id || `${caseId}-${index}`}>
                 <button type="button" className="row" onClick={() => onOpenCase(caseId)}>
                   <span className="row-text">
                     <span className="row-title clamp">{run.status === "completed" ? (run.finding ? findingText(run.finding) : plainAnswer(run.answer)) : unfinished(run.status)}</span>{" "}

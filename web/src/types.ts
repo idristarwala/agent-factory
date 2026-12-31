@@ -340,6 +340,7 @@ export type SwarmBuildView = {
   step?: string;
   reason?: string;
   agents?: AgentView[];
+  team_kept?: boolean;
   team_required?: boolean;
   single?: SwarmScoreView;
   team?: SwarmScoreView;

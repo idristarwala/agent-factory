@@ -26,14 +26,15 @@ const traces = [
   { id: "t2", case_id: "c2", created_at: "2026-01-02", runs: [{ id: "r2", role: "Finds what the customer wants", status: "budget_exhausted" }, { id: "r3", role: "urgency-judge", status: "completed", finding: "NOT_URGENT" }] },
 ];
 
-function serve(path: string, domains: unknown[], builds: unknown = [build], authority = "owner") {
+function serve(path: string, domains: unknown[], builds: unknown = [build], tests: unknown = []) {
   window.history.replaceState({}, "", path);
   const routes: Record<string, unknown> = {
-    "/api/auth/me": { id: "p", name: "Person", role: authority, authorities: [authority] },
+    "/api/auth/me": { id: "p", name: "Person", role: "owner", authorities: ["owner"] },
     "/api/status": { counts: {} },
     "/api/domains": domains,
     "/api/swarms/builds": builds,
     "/api/specialists": traces,
+    "/api/evaluations": tests,
   };
   vi.stubGlobal(
     "fetch",
@@ -44,6 +45,7 @@ function serve(path: string, domains: unknown[], builds: unknown = [build], auth
     }),
   );
   render(<App />);
+  return routes;
 }
 
 afterEach(() => {
@@ -99,6 +101,15 @@ describe("agents screen", () => {
     expect(screen.getByRole("button", { name: /Request reader/ })).toBeTruthy();
   });
 
+  it("loads the test results again when asked", async () => {
+    const routes = serve("/agents", [team], [], "fails");
+    expect(await screen.findByText("Test results could not be loaded.")).toBeTruthy();
+    routes["/api/evaluations"] = [{ domain_id: "support", created_at: "2026-01-01", scorecard: { total_cases: 40, exact_match_rate: 0.9 } }];
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Together they got 36 of 40 right in the latest test.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("names each goal when there are several, and says when an agent is gone", async () => {
     serve("/agents", [team, { id: "other", goal: "Group products" }]);
     expect(await screen.findByRole("heading", { level: 1, name: "Agents" })).toBeTruthy();
@@ -123,6 +134,9 @@ describe("what a goal's agents are doing", () => {
     expect(comparison(team, [rejected, build]).group?.right).toBe(47);
     const others = { ...team, specialists: [{ id: "someone-else" }] };
     expect(comparison(others, [build]).group).toBeNull();
+    // A group chosen per request is not the fixed group that was tested.
+    expect(comparison({ ...team, specialists: [] }, [{ ...build, team_kept: true }]).group).toBeNull();
+    expect(comparison(single, [{ ...build, team_kept: false }]).one?.right).toBe(41);
     const retested = { ...team, baseline_gate: { status: "passed", case_count: 20, single_accuracy: 0.5, specialist_accuracy: 0.75, evaluated_at: "2026-03-01" } };
     expect(summary(retested, [build], []).lead).toBe("Together they got 15 of 20 right. One agent alone got 10. That is a small test, so take it as an early sign.");
   });
@@ -135,7 +149,7 @@ describe("what a goal's agents are doing", () => {
 
   it("compares answers with several parts part by part", () => {
     const parts = { ...build, single: { correct: 5, total: 10, fields: 40, fields_correct: 30 }, team: { correct: 5, total: 10, fields: 40, fields_correct: 35 } };
-    expect(summary(team, [parts], []).lead).toBe("Together they got 35 of 40 details right. One agent alone got 30.");
+    expect(summary(team, [parts], []).lead).toBe("Together they got 35 of 40 details right. One agent alone got 30. That is a small test, so take it as an early sign.");
   });
 
   it("reports a running or stopped improvement, and rough cost", () => {

@@ -29,7 +29,8 @@ export function agentJob(agent: AgentView): string {
   return (agent.prompt ?? "").trim().split(/(?<=[.!?])\s/)[0];
 }
 
-export type Count = { right: number; total: number; of: string };
+/** `requests` is the size of the test, which is smaller than `total` when each answer has several parts. */
+export type Count = { right: number; total: number; requests: number; of: string };
 
 /** Answers with several parts are compared part by part, as the server does. */
 function countIn(score: SwarmScoreView | null | undefined): Count | null {
@@ -37,9 +38,9 @@ function countIn(score: SwarmScoreView | null | undefined): Count | null {
     return null;
   }
   if ((score.fields ?? 0) > 0) {
-    return { right: score.fields_correct ?? 0, total: score.fields ?? 0, of: "details" };
+    return { right: score.fields_correct ?? 0, total: score.fields ?? 0, requests: score.total ?? 0, of: "details" };
   }
-  return (score.total ?? 0) > 0 ? { right: score.correct ?? 0, total: score.total ?? 0, of: "" } : null;
+  return (score.total ?? 0) > 0 ? { right: score.correct ?? 0, total: score.total ?? 0, requests: score.total ?? 0, of: "" } : null;
 }
 
 export function countText(count: Count | TestResult): string {
@@ -59,11 +60,11 @@ export function comparison(domain: DomainView, builds: SwarmBuildView[]): Compar
     .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))[0];
   const ids = (list: AgentView[] | undefined) => (list ?? []).map((agent) => agent.id).sort().join("|");
   // Someone can load other agents by hand after the build. Its scores say nothing about those.
-  const same = build !== undefined && (agents.length === 0 || ids(build.agents) === ids(agents));
+  const same = build !== undefined && (agents.length === 0 ? !groupWorks(domain) && !build.team_kept : ids(build.agents) === ids(agents));
   const gate = domain.baseline_gate;
   const cases = gate?.case_count ?? 0;
   if (gate && cases > 0 && (!same || String(gate.evaluated_at ?? "") > String(build.finished_at ?? ""))) {
-    const part = (rate: number | undefined): Count => ({ right: Math.round((rate ?? 0) * cases), total: cases, of: "" });
+    const part = (rate: number | undefined): Count => ({ right: Math.round((rate ?? 0) * cases), total: cases, requests: cases, of: "" });
     return { ...nothing, one: part(gate.single_accuracy), group: part(gate.specialist_accuracy), size: agents.length };
   }
   if (!same) {
@@ -78,7 +79,7 @@ const fairTest = 30;
 
 /** A few requests can come out either way by luck. */
 function early(count: Count | TestResult): string {
-  return count.total < fairTest ? " That is a small test, so take it as an early sign." : "";
+  return ("requests" in count ? count.requests : count.total) < fairTest ? " That is a small test, so take it as an early sign." : "";
 }
 
 export type Summary = { title: string; lead: string; compared: Comparison; group: boolean };
