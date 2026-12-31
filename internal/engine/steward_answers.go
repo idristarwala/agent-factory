@@ -62,7 +62,7 @@ func (r *stewardRun) checkPractice(ctx context.Context, scores ...*practiceScore
 // is the money in USD that has to be left.
 func (r *stewardRun) checkAnswers(ctx context.Context, reserve float64, groups ...graded) {
 	if r.asked == nil {
-		r.asked, r.compared = map[string]bool{}, map[string]bool{}
+		r.asked, r.compared, r.skipped = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	}
 	var doubts []doubt
 	for _, group := range groups {
@@ -105,6 +105,7 @@ func (r *stewardRun) checkAnswers(ctx context.Context, reserve float64, groups .
 	}
 	if r.contradicted*2 > len(r.compared) {
 		r.build.AnswersNote = fmt.Sprintf("the evidence seems to contradict %d of %d past answers, so the goal and the past answers may not mean the same thing; they were used as given", r.contradicted, len(r.compared))
+		r.takeBack(groups)
 		return
 	}
 	for _, check := range found {
@@ -309,6 +310,38 @@ func (r *stewardRun) apply(check model.AnswerCheck) {
 	setAnswer(r.heldOut, check.CaseID, check.Answer)
 }
 
+// takeBack puts every past answer that this run questioned back in use. Checks
+// of earlier runs stay, and so does what a person settled. A design that was
+// already scored without a doubtful case cannot be scored on it again, so such a
+// case stays out of the practice of this run, and all designs stay comparable.
+func (r *stewardRun) takeBack(groups []graded) {
+	shown, unseen := r.sides(r.trial, 0)
+	groups = append(slices.Clone(groups), graded{shown, []*model.SwarmScore{&r.bestScore.shown}}, graded{unseen, []*model.SwarmScore{&r.bestScore.unseen}})
+	mine := r.checks[r.earlier:]
+	r.checks = slices.Clone(r.checks[:r.earlier])
+	for _, check := range mine {
+		if check.LeftOut() {
+			r.skipped[check.CaseID] = true
+			continue
+		}
+		back, done := check, map[*model.SwarmScore]bool{}
+		back.Recorded, back.Answer = check.Answer, check.Recorded
+		for _, group := range groups {
+			if !slices.ContainsFunc(group.cases, func(item LabeledCase) bool { return item.ID == check.CaseID }) {
+				continue
+			}
+			for _, score := range group.scores {
+				if score != nil && score.Total > 0 && !done[score] {
+					done[score] = true
+					r.regrade(score, back)
+				}
+			}
+		}
+		setAnswer(r.practice, check.CaseID, check.Recorded)
+		setAnswer(r.heldOut, check.CaseID, check.Recorded)
+	}
+}
+
 func setAnswer(cases []LabeledCase, caseID string, answer any) bool {
 	found := false
 	for i := range cases {
@@ -348,7 +381,7 @@ func (r *stewardRun) regrade(score *model.SwarmScore, check model.AnswerCheck) {
 	}
 	d := model.Domain{AnswerFields: r.fields}
 	got, at := check.Recorded, slices.IndexFunc(score.Misses, func(miss model.SwarmMiss) bool { return miss.CaseID == check.CaseID })
-	missed := model.SwarmMiss{CaseID: check.CaseID, Got: got}
+	missed := model.SwarmMiss{CaseID: check.CaseID, Input: check.Input, Got: got}
 	if at >= 0 {
 		missed = score.Misses[at]
 		got = missed.Got
@@ -421,6 +454,9 @@ func (r *stewardRun) keepSettled(domainID string) error {
 		}
 		if own := r.checkOf(check.CaseID); own != nil {
 			*own = check
+		} else {
+			// Another run questioned it.
+			r.checks = append(r.checks, check)
 		}
 		setAnswer(r.practice, check.CaseID, check.Answer)
 		setAnswer(r.heldOut, check.CaseID, check.Answer)
@@ -542,7 +578,12 @@ func fitsAnswers(design swarmDesign, answer any) error {
 	if noAnswer(answer) {
 		return fmt.Errorf("give the right answer")
 	}
-	answers, fields, err := answerShape(append(append([]LabeledCase{}, design.Practice...), design.HeldOut...))
+	known := append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
+	for _, check := range design.Checks {
+		// An answer that agents corrected everywhere is still one people gave.
+		known = append(known, LabeledCase{Expected: check.Recorded})
+	}
+	answers, fields, err := answerShape(known)
 	if err != nil {
 		return err
 	}

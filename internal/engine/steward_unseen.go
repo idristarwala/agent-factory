@@ -57,7 +57,7 @@ func hideCases(practice []LabeledCase, hidden []int, from int) []int {
 // out the cases whose right answer nobody knows yet.
 func (r *stewardRun) sides(cases []LabeledCase, from int) (shown, unseen []LabeledCase) {
 	for i, item := range cases {
-		if check := r.checkOf(item.ID); check != nil && check.LeftOut() {
+		if check := r.checkOf(item.ID); check != nil && check.LeftOut() || r.skipped[item.ID] {
 			continue
 		}
 		if slices.Contains(r.unseen, from+i) {

@@ -92,7 +92,7 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	if left <= 0 {
 		return nil, f.refuse("ImproveSwarm", "the domain has used its spending limit, so nothing is left for an improvement")
 	}
-	run := &stewardRun{f: f, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, unseen: design.Unseen, maySpend: left, answers: answers, fields: fields, bestDraft: design.Draft, seen: design.SeenCases, current: design, rules: rules, checks: design.Checks}
+	run := &stewardRun{f: f, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, unseen: design.Unseen, maySpend: left, answers: answers, fields: fields, bestDraft: design.Draft, seen: design.SeenCases, current: design, rules: rules, checks: design.Checks, earlier: len(design.Checks)}
 	run.settleWaiting()
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "improve", DomainID: domainID, Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: actorID, CreatedAt: f.Clock.NowISO(),
@@ -104,7 +104,7 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 func (r *stewardRun) improve(ctx context.Context) error {
 	draft, teamKept := r.current.Draft, r.current.TeamKept
 	asked := newTeamRules(r.rules, r.current.TeamRules)
-	if len(r.heldOut) == 0 && len(asked) == 0 {
+	if len(usable(r.heldOut, r.checks)) == 0 && len(asked) == 0 {
 		return r.unchanged("there are too few settled cases to compare designs")
 	}
 	current, err := r.f.stewardDomain(r.in, draft, r.answers, r.fields)

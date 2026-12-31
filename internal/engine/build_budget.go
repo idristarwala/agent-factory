@@ -183,6 +183,9 @@ func (p *paidProvider) Complete(ctx context.Context, req providers.Request) (pro
 	defer func() { p.budget.pay(p.kind, held, cost) }()
 	if ledger := p.budget.domain; ledger.reserve != nil {
 		reservation, err := ledger.reserve(held)
+		if err != nil && p.kind == checkCalls {
+			return providers.Response{}, err
+		}
 		if err != nil {
 			return providers.Response{}, p.budget.refuse()
 		}

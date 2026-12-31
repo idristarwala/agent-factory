@@ -300,6 +300,10 @@ type stewardRun struct {
 	// asked remembers every one that was questioned, by case and answer.
 	checks []model.AnswerCheck
 	asked  map[string]bool
+	// earlier is how many checks are from earlier runs. skipped are practice
+	// cases that no design of this run is scored on any more.
+	earlier int
+	skipped map[string]bool
 	// contradicted counts the past answers this run found wrong or doubtful,
 	// among the compared cases.
 	contradicted int
@@ -411,8 +415,8 @@ func (r *stewardRun) tryOut(ctx context.Context, def *domains.Domain, team bool,
 			return score
 		}
 		all := score.all()
-		r.caseUSD = all.CostUSD / float64(len(probe))
-		r.trial = r.practice[:r.affordable(all.Tokens/len(probe), len(probe), tries)]
+		r.caseUSD = all.CostUSD / float64(max(1, all.Total))
+		r.trial = r.practice[:r.affordable(all.Tokens/max(1, all.Total), len(probe), tries)]
 		if rest := r.trial[len(probe):]; len(rest) > 0 && answered(&all) == nil {
 			r.step(fmt.Sprintf("%s on %d past cases", doing, len(r.trial)))
 			score = score.plus(r.scorePractice(answer, rest, len(probe)))
@@ -421,7 +425,7 @@ func (r *stewardRun) tryOut(ctx context.Context, def *domains.Domain, team bool,
 	}
 	r.step(fmt.Sprintf("%s on %d past cases", doing, len(r.trial)))
 	score := r.scorePractice(answer, r.trial, 0)
-	r.caseUSD = math.Max(r.caseUSD, score.all().CostUSD/float64(len(r.trial)))
+	r.caseUSD = math.Max(r.caseUSD, score.all().CostUSD/float64(max(1, score.all().Total)))
 	return score
 }
 
@@ -610,6 +614,11 @@ func (r *stewardRun) adopt() error {
 			teamRules = append(teamRules, rule.ID)
 		}
 	}
+	r.f.designMu.Lock()
+	defer r.f.designMu.Unlock()
+	if err := r.keepSettled(d.ID); err != nil {
+		return err
+	}
 	r.build.AnswerChecks = append([]model.AnswerCheck{}, r.checks...)
 	r.build.Reason = buildSummary(r.build)
 	r.judge()
@@ -623,11 +632,6 @@ func (r *stewardRun) adopt() error {
 		r.build.Reason += practiceGap(r.bestScore.all(), *result)
 	}
 	r.build.Reason += answersSummary(r.build)
-	r.f.designMu.Lock()
-	defer r.f.designMu.Unlock()
-	if err := r.keepSettled(d.ID); err != nil {
-		return err
-	}
 	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Unseen: r.unseen, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, Checks: r.checks, RulesCheckedAt: r.current.RulesCheckedAt, UpdatedAt: r.f.Clock.NowISO()}
 	record.Input.Cases = nil
 	if r.build.Kind == "build" {

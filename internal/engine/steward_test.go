@@ -48,6 +48,8 @@ type swarmModel struct {
 	cost float64
 	// costOnceDesigned replaces cost after the steward's next design.
 	costOnceDesigned float64
+	// whileDesigning runs during each design call.
+	whileDesigning func()
 	// readings answer the steward's questions about feedback, in order.
 	readings []string
 	// readRule answers them from the request instead.
@@ -103,6 +105,9 @@ func (m *swarmModel) reply(raw string) string {
 		return `{"causes":["the limit is too high: sizes from 50 to 59 were called small"]}`
 	case strings.Contains(raw, "You are the steward."):
 		m.briefs = append(m.briefs, raw)
+		if m.whileDesigning != nil {
+			m.whileDesigning()
+		}
 		if m.costOnceDesigned > 0 {
 			m.cost = m.costOnceDesigned
 		}

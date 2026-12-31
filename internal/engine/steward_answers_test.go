@@ -162,3 +162,133 @@ func TestManyWrongPastAnswersAreUsedAsGiven(t *testing.T) {
 		t.Fatalf("%s", raw)
 	}
 }
+
+// sidesOf reads which past cases a build practiced on and which it held back.
+func sidesOf(t *testing.T, f *engine.Factory, domainID string) (practice, heldOut []engine.LabeledCase) {
+	t.Helper()
+	var design struct {
+		Practice []engine.LabeledCase `json:"practice"`
+		HeldOut  []engine.LabeledCase `json:"held_out"`
+	}
+	raw, err := f.Store.Get("swarm_design", domainID)
+	if err == nil {
+		var doc []byte
+		if doc, err = json.Marshal(raw); err == nil {
+			err = json.Unmarshal(doc, &design)
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return design.Practice, design.HeldOut
+}
+
+func swapped(answer any) any { return map[any]any{"small": "big", "big": "small"}[answer] }
+
+// relabel swaps the answers of some cases.
+func relabel(cases []engine.LabeledCase, wrong []engine.LabeledCase) []engine.LabeledCase {
+	ids := map[string]bool{}
+	for _, item := range wrong {
+		ids[item.ID] = true
+	}
+	out := append([]engine.LabeledCase{}, cases...)
+	for i := range out {
+		if ids[out[i].ID] {
+			out[i].Expected = swapped(out[i].Expected)
+		}
+	}
+	return out
+}
+
+func TestCorrectionsAreTakenBackWhenMostAnswersLookWrong(t *testing.T) {
+	for _, governance := range []string{model.GovernanceAutonomous, model.GovernanceHumanGoverned} {
+		t.Run(governance, func(t *testing.T) {
+			m := &swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50, check: sizeCheck}
+			f := stewardFactory(t, m)
+			in := engine.BuildSwarmInput{Goal: "Sort parcels", Cases: fewParcels(t), MaxRounds: 1, Governance: governance}
+			clean, err := f.BuildSwarm(context.Background(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Under half of the practice answers are wrong, and every held-back one.
+			practice, heldOut := sidesOf(t, f, clean.DomainID)
+			wrong := append(append([]engine.LabeledCase{}, practice[:len(practice)/2]...), heldOut...)
+			in.Cases = relabel(in.Cases, wrong)
+			build, err := f.BuildSwarm(context.Background(), in)
+			if err != nil || build.Status != model.SwarmBuildReady {
+				t.Fatalf("%s: %s, err %v", build.Status, build.Reason, err)
+			}
+			if !strings.Contains(build.Reason, "used as given") || strings.Contains(build.Reason, "corrected") || strings.Contains(build.Reason, "has to settle") || len(build.AnswerChecks) != 0 || build.AsGiven != nil {
+				t.Fatalf("%s: %+v", build.Reason, build.AnswerChecks)
+			}
+			given := map[string]any{}
+			for _, item := range in.Cases {
+				given[item.ID] = item.Expected
+			}
+			practice, heldOut = sidesOf(t, f, build.DomainID)
+			for _, item := range append(practice, heldOut...) {
+				if item.Expected != given[item.ID] {
+					t.Fatalf("case %s keeps a correction that was taken back", item.ID)
+				}
+			}
+		})
+	}
+}
+
+func TestNoDesignIsAdoptedWithoutAComparison(t *testing.T) {
+	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50, check: sizeCheck}
+	f := stewardFactory(t, m)
+	in := engine.BuildSwarmInput{Goal: "Sort parcels", Cases: fewParcels(t), MaxRounds: 1, Governance: model.GovernanceHumanGoverned}
+	clean, err := f.BuildSwarm(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, heldOut := sidesOf(t, f, clean.DomainID)
+	in.Cases = relabel(in.Cases, heldOut)
+	build, err := f.BuildSwarm(context.Background(), in)
+	if err != nil || len(build.AnswerChecks) != len(heldOut) || build.AnswerChecks[0].Status != model.AnswerWaiting {
+		t.Fatalf("%s: %+v err %v", build.Reason, build.AnswerChecks, err)
+	}
+	before, _ := findDomain(f, build.DomainID)
+	// The current design now does badly on practice, and the new one does well.
+	m.soloLimit, m.teamLimit = 90, 90
+	m.designs = []string{strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 50 up.", 1)}
+	improved, err := f.ImproveSwarm(context.Background(), build.DomainID, "local")
+	if err != nil || !strings.Contains(improved.Reason, "unchanged: there are too few settled cases") {
+		t.Fatalf("%s err %v", improved.Reason, err)
+	}
+	if after, _ := findDomain(f, build.DomainID); after.CurrentConfigurationID != before.CurrentConfigurationID {
+		t.Fatal("a design was adopted without a comparison")
+	}
+}
+
+func TestASettledAnswerFromAnotherRunIsKept(t *testing.T) {
+	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 90, teamLimit: 90, check: sizeCheck}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t), MaxRounds: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	practice, _ := sidesOf(t, f, build.DomainID)
+	settled := model.AnswerCheck{CaseID: practice[0].ID, Recorded: practice[0].Expected, Suggested: swapped(practice[0].Expected), Answer: practice[0].Expected, Status: model.AnswerSettled, DecidedBy: "ana"}
+	// While this run designs, another one questions an answer and a person settles it.
+	m.designs = []string{strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 50 up.", 1)}
+	m.whileDesigning = func() {
+		raw, err := f.Store.Get("swarm_design", build.DomainID)
+		if err == nil {
+			raw["checks"] = []model.AnswerCheck{settled}
+			err = f.Store.Put("swarm_design", build.DomainID, raw)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	improved, err := f.ImproveSwarm(context.Background(), build.DomainID, "local")
+	if err != nil || strings.Contains(improved.Reason, "unchanged") {
+		t.Fatalf("%s err %v", improved.Reason, err)
+	}
+	checks, err := f.PastAnswers(build.DomainID)
+	if err != nil || len(checks) != 1 || checks[0].DecidedBy != "ana" || len(improved.AnswerChecks) != 1 {
+		t.Fatalf("%+v, in the record %+v, err %v", checks, improved.AnswerChecks, err)
+	}
+}
