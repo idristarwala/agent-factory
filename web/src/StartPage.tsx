@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent } from "react";
 import { postJSON } from "./api";
-import { exampleNote, mostAnswers, type BuildRequest } from "./builds";
+import { exampleNote, money, mostAnswers, parseSpendingLimit, type BuildRequest } from "./builds";
 import { columnsOf, isLabeled, likelyAnswer, readExamples, withAnswer } from "./examples";
 import { countOf, plainName, plainValue } from "./plain";
 import type { Row, SwarmBuildView } from "./types";
@@ -18,16 +18,19 @@ type Props = {
   first: string;
   /** False when the server says it has no model at all. */
   connected: boolean;
+  /** Factory default used when the spending-limit field is left empty. */
+  defaultLimit: number;
   onStarted: (build: SwarmBuildView, request: BuildRequest) => void;
 };
 
-export function StartPage({ first, connected, onStarted }: Props) {
+export function StartPage({ first, connected, defaultLimit, onStarted }: Props) {
   const [goal, setGoal] = useState(first);
   const [rows, setRows] = useState<Row[]>([]);
   const [fileName, setFileName] = useState("");
   const [fileError, setFileError] = useState("");
   const [column, setColumn] = useState("");
   const [rules, setRules] = useState("");
+  const [limitText, setLimitText] = useState("");
   const [asking, setAsking] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -38,7 +41,9 @@ export function StartPage({ first, connected, onStarted }: Props) {
   const examples = labeled ? rows : column ? withAnswer(rows, column) : [];
   const skipped = column ? rows.length - examples.length : 0;
   const known = rules.split("\n").map((line) => line.trim()).filter(Boolean);
-  const ready = goal.trim() !== "" && (rows.length === 0 || examples.length > 0);
+  const parsedLimit = parseSpendingLimit(limitText);
+  const chosenLimit = parsedLimit.value ?? defaultLimit;
+  const ready = goal.trim() !== "" && (rows.length === 0 || examples.length > 0) && !parsedLimit.error;
 
   async function choose(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -66,6 +71,9 @@ export function StartPage({ first, connected, onStarted }: Props) {
 
   async function start() {
     const request: BuildRequest = { goal: goal.trim(), cases: examples, answer_column: column, rules: known, ...(asking && { governance_mode: "human_governed" }) };
+    if (parsedLimit.value != null) {
+      request.spending_limit = parsedLimit.value;
+    }
     setError("");
     setBusy(true);
     try {
@@ -167,6 +175,26 @@ export function StartPage({ first, connected, onStarted }: Props) {
             <textarea rows={3} value={rules} onChange={(event) => setRules(event.target.value)} />
             <span className="row-detail">Optional. Write one on each line, such as “Refunds over $200 go to a manager”.</span>
           </label>
+          <label>
+            Spending limit
+            <input
+              type="number"
+              min="0.01"
+              step="any"
+              inputMode="decimal"
+              value={limitText}
+              onChange={(event) => setLimitText(event.target.value)}
+              placeholder={String(defaultLimit)}
+            />
+            <span className="row-detail">
+              Optional. USD this build and the new agents may spend. Leave it empty to use {money(defaultLimit)}.
+            </span>
+          </label>
+          {parsedLimit.error && (
+            <p role="alert" className="row-warning">
+              {parsedLimit.error}
+            </p>
+          )}
           {examples.length > 0 && (
             <div className="row panel">
               <span className="row-text" id="ask-first">
@@ -185,12 +213,20 @@ export function StartPage({ first, connected, onStarted }: Props) {
           )}
         </fieldset>
       </form>
-      {confirming && <Confirm examples={examples.length} busy={busy} onStart={() => void start()} onCancel={() => setConfirming(false)} />}
+      {confirming && (
+        <Confirm examples={examples.length} limit={chosenLimit} busy={busy} onStart={() => void start()} onCancel={() => setConfirming(false)} />
+      )}
     </div>
   );
 }
 
-function Confirm({ examples, busy, onStart, onCancel }: { examples: number; busy: boolean; onStart: () => void; onCancel: () => void }) {
+function Confirm({
+  examples,
+  limit,
+  busy,
+  onStart,
+  onCancel,
+}: { examples: number; limit: number; busy: boolean; onStart: () => void; onCancel: () => void }) {
   return (
     <section className="panel panel-question" aria-label="Before it starts">
       <h2 className="field-title">This spends money</h2>
@@ -201,7 +237,7 @@ function Confirm({ examples, busy, onStart, onCancel }: { examples: number; busy
             ? `With ${countOf(examples, "example")}, it can try up to ${mostAnswers(examples)} answers, and a group of agents uses several calls for each. More examples cost more.`
             : "Without examples it only designs the agents, so it costs little."}
         </li>
-        <li>It stops when it has spent about $25. You cannot stop it by hand before that.</li>
+        <li>It stops when it has spent about {money(limit)}. You cannot stop it by hand before that.</li>
         <li>Your goal{examples > 0 ? ", rules and examples are" : " and rules are"} sent to the AI model you connected.</li>
         <li>Nothing your agents decide is sent out. They start in practice only.</li>
       </ul>

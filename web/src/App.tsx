@@ -9,7 +9,7 @@ import { loadNeeds, needsCount, noNeeds, type Needs } from "./needs";
 import { NeedsYouPage } from "./NeedsYouPage";
 import { agentPath, answerPath, buildPath, casePath, rulePath, lessonPath, navigateTo, parseRoute, patternPath, proposalPath } from "./route";
 import { StartPage } from "./StartPage";
-import type { BuildRequest } from "./builds";
+import { factoryBuildLimit, type BuildRequest } from "./builds";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { subscribeStream } from "./streams";
 import { ConflictsPanel } from "./ConflictsPanel";
@@ -816,7 +816,13 @@ export function App() {
           )}
           {tab === "start" &&
             (canBuild ? (
-              <StartPage key={firstGoal} first={firstGoal} connected={status?.provider !== "offline"} onStarted={followBuild} />
+              <StartPage
+                key={firstGoal}
+                first={firstGoal}
+                connected={status?.provider !== "offline"}
+                defaultLimit={factoryBuildLimit(status)}
+                onStarted={followBuild}
+              />
             ) : (
               <p className="column">Only an owner can start a goal, because it spends money.</p>
             ))}
