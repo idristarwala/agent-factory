@@ -106,7 +106,7 @@ func TestStewardGivesAnAgentWebSearch(t *testing.T) {
 	if gemini.searches != 0 || len(gemini.maySearch) != 0 {
 		t.Fatalf("the web was open while past cases were tried: %d searches, offered to %v", gemini.searches, gemini.maySearch)
 	}
-	if !strings.Contains(build.Reason, "can search the web, which was off in these tests") {
+	if !strings.Contains(build.Reason, "can search the web, which was off while past cases were tried") {
 		t.Fatalf("the result does not say how it was tested: %s", build.Reason)
 	}
 	d, err := findDomain(f, build.DomainID)
