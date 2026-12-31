@@ -1404,10 +1404,10 @@ func toolTimeout(d model.Domain, loaded LoadedDomain) time.Duration {
 }
 
 func addUsage(a model.TokenUsage, b model.TokenUsage) model.TokenUsage {
+	sum := providers.AddUsage(toProviderUsage(a), toProviderUsage(b))
 	return model.TokenUsage{
-		PromptTokens: a.PromptTokens + b.PromptTokens, CompletionTokens: a.CompletionTokens + b.CompletionTokens,
-		ReasoningTokens: a.ReasoningTokens + b.ReasoningTokens, TotalTokens: a.TotalTokens + b.TotalTokens,
-		Calls: a.Calls + b.Calls, CostUSD: a.CostUSD + b.CostUSD,
+		PromptTokens: sum.PromptTokens, CompletionTokens: sum.CompletionTokens, ReasoningTokens: sum.ReasoningTokens,
+		TotalTokens: sum.TotalTokens, Calls: a.Calls + b.Calls, CostUSD: sum.CostUSD, Unpriced: model.UnpricedTokens(sum.Unpriced),
 	}
 }
 
@@ -1418,10 +1418,10 @@ func addProviderUsage(a model.TokenUsage, p providers.Usage) model.TokenUsage {
 	}
 	return addUsage(a, model.TokenUsage{
 		PromptTokens: p.PromptTokens, CompletionTokens: p.CompletionTokens, ReasoningTokens: p.ReasoningTokens,
-		TotalTokens: total, Calls: 1, CostUSD: p.CostUSD,
+		TotalTokens: total, Calls: 1, CostUSD: p.CostUSD, Unpriced: model.UnpricedTokens(p.Unpriced),
 	})
 }
 
 func toProviderUsage(u model.TokenUsage) providers.Usage {
-	return providers.Usage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, ReasoningTokens: u.ReasoningTokens, TotalTokens: u.TotalTokens, CostUSD: u.CostUSD}
+	return providers.Usage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, ReasoningTokens: u.ReasoningTokens, TotalTokens: u.TotalTokens, CostUSD: u.CostUSD, Unpriced: providers.UnpricedTokens(u.Unpriced)}
 }

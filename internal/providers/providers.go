@@ -92,7 +92,26 @@ type Usage struct {
 	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
 	// CostUSD is what the provider says it charged. Zero means it did not say.
 	CostUSD float64 `json:"cost_usd,omitempty"`
+	// Unpriced holds the tokens of a sum that no provider gave a charge for.
+	Unpriced UnpricedTokens `json:"-"`
 }
+
+// UnpricedTokens is set only on sums. A single call is priced as a whole.
+type UnpricedTokens struct {
+	Summed                    bool
+	Prompt, Completion, Total int
+}
+
+func (u Usage) unpriced() UnpricedTokens {
+	if u.Unpriced.Summed || u.CostUSD > 0 {
+		return u.Unpriced
+	}
+	return UnpricedTokens{Prompt: u.PromptTokens, Completion: u.CompletionTokens, Total: max(u.TotalTokens, u.PromptTokens+u.CompletionTokens)}
+}
+
+// AddUsage sums two calls. Calls without a reported charge keep their tokens
+// apart, so a reported charge never makes them free.
+func AddUsage(a, b Usage) Usage { return addUsage(a, b) }
 
 const maxProviderBody = 16 << 20
 
@@ -550,6 +569,7 @@ func (p *httpProvider) effort(req Request) string {
 }
 
 func addUsage(a, b Usage) Usage {
+	left, right := a.unpriced(), b.unpriced()
 	out := Usage{
 		PromptTokens:             a.PromptTokens + b.PromptTokens,
 		CompletionTokens:         a.CompletionTokens + b.CompletionTokens,
@@ -558,6 +578,10 @@ func addUsage(a, b Usage) Usage {
 		CacheCreationInputTokens: a.CacheCreationInputTokens + b.CacheCreationInputTokens,
 		CacheReadInputTokens:     a.CacheReadInputTokens + b.CacheReadInputTokens,
 		CostUSD:                  a.CostUSD + b.CostUSD,
+		Unpriced: UnpricedTokens{
+			Summed: true, Prompt: left.Prompt + right.Prompt,
+			Completion: left.Completion + right.Completion, Total: left.Total + right.Total,
+		},
 	}
 	if out.TotalTokens == 0 {
 		out.TotalTokens = out.PromptTokens + out.CompletionTokens

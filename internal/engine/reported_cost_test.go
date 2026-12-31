@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/engine"
@@ -17,17 +18,24 @@ func TestSpendingUsesTheCostTheProviderReports(t *testing.T) {
 		name  string
 		team  bool
 		costs map[string]float64
+		mute  int // the call that comes back without a charge
 		want  float64
 	}{
 		{name: "one agent", want: 0.0002},
 		{name: "team", team: true, want: 0.0006},
+		{name: "team with one call unpriced", team: true, mute: 2, want: 0.5004},
 		{name: "operator price wins", costs: map[string]float64{"token": 0.00001}, want: 0.05},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
 			llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				usage := map[string]any{"prompt_tokens": 4000, "completion_tokens": 1000, "total_tokens": 5000, "cost": 0.0002}
+				if int(calls.Add(1)) == tc.mute {
+					delete(usage, "cost")
+				}
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": `{"answer":"grouped","reasons":["same"],"doubt":0.1,"cited_evidence":[]}`}}},
-					"usage":   map[string]any{"prompt_tokens": 4000, "completion_tokens": 1000, "total_tokens": 5000, "cost": 0.0002},
+					"usage":   usage,
 				})
 			}))
 			t.Cleanup(llm.Close)
@@ -70,6 +78,13 @@ func TestSpendingUsesTheCostTheProviderReports(t *testing.T) {
 			}
 			if got := fmt.Sprintf("%.6f", budget["committed"]); got != fmt.Sprintf("%.6f", tc.want) {
 				t.Fatalf("spending %v, want %v", budget, tc.want)
+			}
+			if !tc.team {
+				return
+			}
+			traces, err := f.ListSpecialistTraces(c.ID, d.ID)
+			if err != nil || len(traces) != 1 || traces[0].TotalTokens != 15000 {
+				t.Fatalf("the trace leaves out a call: %+v %v", traces, err)
 			}
 		})
 	}

@@ -355,7 +355,7 @@ func readSSETokens(kind string, r io.Reader, onToken TokenHandler) (string, Usag
 
 func mergeStreamUsage(dst, src Usage) Usage {
 	if src.PromptTokens == 0 && src.CompletionTokens == 0 && src.TotalTokens == 0 && src.ReasoningTokens == 0 &&
-		src.CacheCreationInputTokens == 0 && src.CacheReadInputTokens == 0 {
+		src.CacheCreationInputTokens == 0 && src.CacheReadInputTokens == 0 && src.CostUSD == 0 {
 		return dst
 	}
 	out := dst
@@ -400,7 +400,7 @@ func extractStreamDelta(kind string, raw []byte, acc *streamToolAcc) (string, Us
 		text, _ := delta["text"].(string)
 		finish, _ := payload["stop_reason"].(string)
 		if msg, ok := payload["message"].(map[string]any); ok {
-			if u := extractUsage(mustJSON(msg)); u.TotalTokens > 0 || u.PromptTokens > 0 || u.CompletionTokens > 0 {
+			if u := extractUsage(mustJSON(msg)); u.TotalTokens > 0 || u.PromptTokens > 0 || u.CompletionTokens > 0 || u.CostUSD > 0 {
 				usage = mergeStreamUsage(usage, u)
 			}
 		}
