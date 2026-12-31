@@ -1,6 +1,6 @@
 # Agent Factory
 
-> An open source platform for running AI agents on operational work. Agents propose answers, code checks them, and people control what changes. Corrections in plain language become tested lessons. It ships as one Go binary with a CLI, an HTTP API, workers, and a web UI.
+> An open source platform for running AI agents on operational work. Agents propose answers, code checks them, and people control what changes. Corrections in plain language become tested rules. It ships as one Go binary with a CLI, an HTTP API, workers, and a web UI.
 
 A domain is a folder of files that describes one kind of work. The worker model proposes, the steward interprets feedback, and the judge comments on lesson tests. Evidence is `present`, `absent`, `unknown`, or `failed`. SQLite is the default store, and PostgreSQL supports several nodes.
 

@@ -12,9 +12,9 @@ Today you describe the work in a small folder of files, called a domain. Buildin
 
 ## Features
 
-- **Learns from corrections.** Plain-language feedback becomes a scoped lesson. Each lesson is replayed on held-out cases, and its owner sees every decision it would change before it goes live.
+- **Learns from corrections.** Plain-language feedback becomes a rule with a clear scope. Each rule is tested on held-out cases, and its owner sees every decision it would change before it goes live.
 - **People stay in charge.** Outside changes go through preview, approval, a single-use authorization, and a confirmed receipt. Neither feedback nor model output can widen an agent's permissions.
-- **Explains every answer.** Evidence, checks, decisions, and lessons are recorded, so an explanation is read from the record and never invented by a model.
+- **Explains every answer.** Evidence, checks, decisions, and rules are recorded, so an explanation is read from the record and never invented by a model.
 - **Works in any field.** A domain is a folder of YAML, JSON Schema, and Markdown. No engine code changes.
 - **Uses the models you choose.** OpenAI, Anthropic, Gemini, xAI, and any OpenAI-compatible gateway, with a separate model for each role if you want one.
 - **Connects to your systems.** MCP servers, HTTP, GraphQL, and SQL sources, signed webhooks, and schedules.
@@ -32,7 +32,7 @@ make build
 ./agent-factory quickstart
 ```
 
-The demo groups product listings, takes a correction, tests the lesson on held-out cases, activates it, and answers a later case the new way. It uses a built-in offline provider, so it makes no model calls.
+The demo groups product listings, takes a correction, tests the new rule on held-out cases, activates it, and answers a later case the new way. It uses a built-in offline provider, so it makes no model calls.
 
 To explore the web UI with the same data:
 
@@ -53,17 +53,19 @@ flowchart LR
   Check --> Decide["Person or standing permission decides"]
   Decide --> Act["Approved change is sent and confirmed"]
   Decide --> Feedback["Correction in plain language"]
-  Feedback --> Test["Lesson is tested on past cases"]
+  Feedback --> Test["New rule is tested on past cases"]
   Test --> Approve["Owner approves"]
   Approve --> Propose
 ```
 
 | Role | What it does |
 | --- | --- |
-| Worker | Proposes an answer from the evidence and the active lessons |
-| Steward | Turns feedback into a precise lesson and drafts improvements |
-| Judge | Comments on lesson tests. The pass or fail gate is statistical and runs in ordinary code |
-| Specialists | Split a case or an investigation between several agents that share a board |
+| Worker | Proposes an answer from the evidence and the active rules |
+| Steward | Turns feedback into a precise rule and drafts improvements |
+| Judge | Comments on rule tests. The pass or fail gate is statistical and runs in ordinary code |
+| Specialist agents | Split a case or an investigation between several agents that share a board |
+
+The CLI, API, and domain files call a rule a `lesson`. [Names in the app](docs/getting-started.md#names-in-the-app) lists the other differences.
 
 [Architecture](docs/ARCHITECTURE.md) covers the request flow, storage, and state machines.
 
