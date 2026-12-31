@@ -98,6 +98,7 @@ func sameAsTodayAnswer(d model.Domain, item LabeledCase, fields []string) (any, 
 // caseFacts is the evidence the baseline may read. Observations stand in when
 // there is no evidence list. Input is used only when neither list is present.
 // Failed, unknown, and absent facts stay marked, so they are not treated as values.
+// An omitted status is unknown, the same default the rest of the engine uses.
 func caseFacts(item LabeledCase) map[string]any {
 	evidence := item.Evidence
 	if len(evidence) == 0 {
@@ -108,15 +109,15 @@ func caseFacts(item LabeledCase) map[string]any {
 	}
 	out := map[string]any{}
 	for _, ev := range evidence {
-		if ev.Status == "" || ev.Status == model.EvidencePresent {
+		if ev.Status == model.EvidencePresent {
 			out[ev.Name] = ev.Value
 			continue
 		}
-		state := map[string]any{"evidence_status": ev.Status}
-		if ev.Value != nil {
-			state["value"] = ev.Value
+		status := ev.Status
+		if status == "" {
+			status = model.EvidenceUnknown
 		}
-		out[ev.Name] = state
+		out[ev.Name] = map[string]any{"evidence_status": status}
 	}
 	return out
 }

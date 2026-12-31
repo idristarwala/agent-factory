@@ -13,6 +13,7 @@ func TestNumericEvalScorecardIncludesSameAsToday(t *testing.T) {
 	body := `{"observations":[{"name":"history","status":"present","value":"100, 100","source":"series","sensitivity":"internal"}],"expected":{"forecast":104,"category":"shoes"}}
 {"id":"skip","input":{"sku":"x"},"expected":{"forecast":104,"category":"shoes"}}
 {"observations":[{"name":"history","status":"failed","value":"100, 100","source":"series","sensitivity":"internal"}],"input":{"history":"100, 100"},"expected":{"forecast":104,"category":"shoes"}}
+{"observations":[{"name":"history","value":"100, 100","source":"series","sensitivity":"internal"}],"input":{"history":"100, 100"},"expected":{"forecast":104,"category":"shoes"}}
 `
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)

@@ -37,6 +37,18 @@ func TestLatestKnownValueReadsTheLastNumber(t *testing.T) {
 	if _, ok := latestKnownValue(unknownObs, "answer"); ok {
 		t.Fatal("unknown observations must not fall back to input")
 	}
+	omitted := LabeledCase{ID: "i", Observations: []InlineEvidence{{Name: "history", Value: "100, 100"}}, Input: map[string]any{"history": "100, 100"}, Expected: 104.0}
+	if _, ok := latestKnownValue(omitted, "answer"); ok {
+		t.Fatal("an omitted evidence status is unknown, not today's value")
+	}
+	facts := caseFacts(omitted)
+	state, _ := facts["history"].(map[string]any)
+	if state["evidence_status"] != model.EvidenceUnknown {
+		t.Fatalf("omitted status %v", facts["history"])
+	}
+	if _, kept := state["value"]; kept {
+		t.Fatal("unknown evidence must not keep its value")
+	}
 	postal := LabeledCase{ID: "h", Input: map[string]any{"postal_code": "94107", "category": "a"}, Expected: 10.0}
 	if _, ok := latestKnownValue(postal, "answer"); ok {
 		t.Fatal("a postal code is not a prior series")
