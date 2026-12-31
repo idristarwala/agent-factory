@@ -32,6 +32,31 @@ type TrustLadderConfig struct {
 	DestructiveActions    []string          `json:"destructive_actions,omitempty" yaml:"destructive_actions"`
 }
 
+// Arbiter destructive-action verdicts. Only an explicit approve lets the action proceed.
+const (
+	ArbiterVerdictApprove = "approve"
+	ArbiterVerdictReject  = "reject"
+)
+
+// ArbiterReceipt is the durable record of one autonomous destructive-action decision.
+type ArbiterReceipt struct {
+	ID         string         `json:"id"`
+	CaseID     string         `json:"case_id"`
+	DomainID   string         `json:"domain_id"`
+	Subject    string         `json:"subject"`
+	Policy     string         `json:"policy"`
+	Verdict    string         `json:"verdict"`
+	Reason     string         `json:"reason"`
+	Confidence float64        `json:"confidence"`
+	Approved   bool           `json:"approved"`
+	Provider   string         `json:"provider,omitempty"`
+	Model      string         `json:"model,omitempty"`
+	CostUSD    float64        `json:"cost_usd"`
+	Usage      map[string]any `json:"usage,omitempty"`
+	Source     string         `json:"source"`
+	CreatedAt  string         `json:"created_at"`
+}
+
 // ToolTrustRecord is the per-agent, per-domain track record for one tool.
 type ToolTrustRecord struct {
 	ID             string `json:"id"`
