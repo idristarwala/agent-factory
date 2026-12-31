@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJSON, postJSON } from "./api";
-import { buildResult, buildSteps, keptOld, keptReason, mostAnswers, readable, type BuildRequest } from "./builds";
+import { buildResult, buildSteps, goodEnough, keptOld, keptReason, mostAnswers, readable, type BuildRequest } from "./builds";
 import type { SwarmBuildView } from "./types";
 
 const wait = 4000;
@@ -70,7 +70,7 @@ export function BuildPage({ id, request, canBuild, onStarted, onStartOver, onAge
   const kept = keptOld(build);
   const titles: Record<string, [string, string]> = {
     building: [improving ? "Improving your agents" : "Building your agents", "This can take several minutes. You can close this page and find it again on Home."],
-    ready: kept ? ["Nothing changed", keptReason(build)] : [improving ? "Your agents are improved" : "Your agents are built", buildResult(build)],
+    ready: kept ? ["Nothing changed", keptReason(build)] : [`${improving ? "Your agents are improved" : "Your agents are built"}${goodEnough(build) ? "" : ", but not good enough yet"}`, buildResult(build)],
     needs_answers: ["The factory has a question", "It stopped, because it cannot choose without you."],
     failed: [improving ? "Your agents were not improved" : "Your agents were not built", build.reason || "No reason was recorded."],
   };
@@ -219,7 +219,7 @@ function Questions({
       <p className="row-detail">
         This starts the build and spends money with your AI provider
         {examples > 0 ? `, for up to ${mostAnswers(examples)} answers. ` : ". "}
-        There is no firm spending limit for a build yet, and it cannot be stopped.
+        It stops when it has spent about $25. You cannot stop it by hand before that.
       </p>
       {error && (
         <p role="alert" className="row-warning">

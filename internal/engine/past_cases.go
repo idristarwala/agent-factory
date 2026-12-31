@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -311,7 +312,15 @@ func answerShape(cases []LabeledCase) ([]string, []model.AnswerField, error) {
 	return nil, []model.AnswerField{fieldShape("answer", values, len(cases))}, nil
 }
 
+// noAnswer says whether a field was left blank. A blank is a missing value, so
+// it does not make a column of numbers into text.
+func noAnswer(value any) bool {
+	text, isText := value.(string)
+	return value == nil || isText && strings.TrimSpace(text) == ""
+}
+
 func fieldShape(name string, values []any, cases int) model.AnswerField {
+	values = slices.DeleteFunc(slices.Clone(values), noAnswer)
 	field := model.AnswerField{Name: name, Type: "string", Required: len(values) == cases}
 	numbers, bools := 0, 0
 	distinct := map[string]bool{}
@@ -325,6 +334,7 @@ func fieldShape(name string, values []any, cases int) model.AnswerField {
 		distinct[fmt.Sprint(value)] = true
 	}
 	switch {
+	case len(values) == 0:
 	case numbers == len(values):
 		field.Type = "number"
 	case bools == len(values):

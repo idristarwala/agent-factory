@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -357,7 +358,7 @@ func (f *Factory) proposeWithSpecialistsCall(c model.Case, d model.Domain, req p
 		return providers.Response{}, fatal
 	}
 	for round := 2; round <= policy.MaxRounds; round++ {
-		added, asks := f.addSpecialists(c, d, req, planned, outputs, budget, call)
+		added, asks := f.addSpecialists(c, d, req, planned, withLostRuns(outputs, runs), budget, call)
 		before := len(runs)
 		outputs, runs = talk.settle(planned, outputs, runs, asks)
 		trace.Runs = append(trace.Runs, runs[before:]...)
@@ -454,6 +455,9 @@ func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Re
 		resp, err := steward.Complete(call.context(), planReq)
 		f.recordModelCall(d.ID, "coordinator", steward, resp)
 		budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, steward))
+		if resp.Parsed == nil {
+			resp.Parsed = providers.ExtractJSONObject(resp.Text)
+		}
 		if err == nil && resp.Parsed != nil {
 			if extra := reportLike(d.Specialists, specialistsFromParsed(resp.Parsed)); len(extra) > 0 {
 				templates = mergeSpecialists(templates, extra)
@@ -472,6 +476,23 @@ func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Re
 	return templates
 }
 
+// withLostRuns adds the agents that left no report, so the coordinator knows
+// what is missing and why.
+func withLostRuns(outputs, runs []model.SpecialistRun) []model.SpecialistRun {
+	heard := map[string]bool{}
+	for _, run := range outputs {
+		heard[first(run.Agent, run.Role)] = true
+	}
+	out := slices.Clone(outputs)
+	for _, run := range runs {
+		if who := first(run.Agent, run.Role); !heard[who] {
+			heard[who] = true
+			out = append(out, run)
+		}
+	}
+	return out
+}
+
 // addSpecialists shows the coordinator what the team reported and returns the
 // new agents it wants for this case. Agents that already ran are not repeated.
 func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Request, planned []model.SpecialistTemplate, runs []model.SpecialistRun, budget *specialistBudget, call specialistCall) ([]model.SpecialistTemplate, []model.TeamQuestion) {
@@ -483,7 +504,11 @@ func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Req
 	}
 	reports := make([]map[string]any, 0, len(runs))
 	for _, run := range runs {
-		reports = append(reports, map[string]any{"role": run.Role, "status": run.Status, "report": runContribution(run)})
+		report := map[string]any{"role": run.Role, "status": run.Status, "report": runContribution(run)}
+		if run.Status != "completed" && run.Detail != "" {
+			report["why"] = run.Detail
+		}
+		reports = append(reports, report)
 	}
 	review := coordinatorRequest(req)
 	ask := redact.Text("The team has reported. Add agents only for a gap or a contradiction that would change the answer, and only new roles. Return an empty specialists array when the reports are enough. Reports: " + fmt.Sprint(reports))
@@ -498,6 +523,9 @@ func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Req
 	resp, err := steward.Complete(call.context(), review)
 	f.recordModelCall(d.ID, "coordinator", steward, resp)
 	budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, steward))
+	if resp.Parsed == nil {
+		resp.Parsed = providers.ExtractJSONObject(resp.Text)
+	}
 	if err != nil || resp.Parsed == nil {
 		return nil, nil
 	}

@@ -42,7 +42,7 @@ import { TriagePanel } from "./TriagePanel";
 import { TeamPanel } from "./TeamPanel";
 import { InvestigationsPanel } from "./InvestigationsPanel";
 import { ForecastingPanel } from "./ForecastingPanel";
-import { menuForTab, ownerOrPolicy, pages, tabs, type TabId } from "./workspaces";
+import { isOwner, menuForTab, ownerOrPolicy, pages, tabs, type TabId } from "./workspaces";
 import { actionStateLabel, caseConditionLabel } from "./format";
 import type {
   ActivationPreview,
@@ -735,7 +735,7 @@ export function App() {
     setBuildRequests((all) => ({ ...all, [String(build.id)]: request }));
     navigateTo(buildPath(String(build.id)));
   };
-  const canBuild = ownerOrPolicy(principal.authorities);
+  const canBuild = isOwner(principal.authorities);
 
   if (plainPages.has(tab)) {
     return (

@@ -349,6 +349,8 @@ export type SwarmBuildView = {
   agents?: AgentView[];
   team_kept?: boolean;
   team_required?: boolean;
+  /** Whether the final test was good enough. Missing when nothing was tested. */
+  goal_met?: boolean;
   single?: SwarmScoreView;
   team?: SwarmScoreView;
   created_at?: string;

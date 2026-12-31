@@ -161,6 +161,12 @@ func (s *Server) enforceRouteSecurity(w http.ResponseWriter, r *http.Request) (*
 			return r, false
 		}
 	}
+	if desc.MinAuthority == "owner" {
+		if err := s.requireOwner(r, "only an owner can build or change a team"); err != nil {
+			writeErr(w, err)
+			return r, false
+		}
+	}
 	if desc.MinAuthority == "owner_or_policy" {
 		if err := s.requireOwnerOrPolicy(r, "privileged mutation requires owner or policy authority"); err != nil {
 			writeErr(w, err)
