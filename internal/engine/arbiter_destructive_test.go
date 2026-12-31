@@ -15,16 +15,17 @@ import (
 )
 
 type arbiterFake struct {
-	name    string
-	model   string
-	verdict map[string]any
-	text    string
-	err     error
-	failed  bool
-	failWhy string
-	wait    bool
-	calls   int
-	lastReq providers.Request
+	name      string
+	model     string
+	verdict   map[string]any
+	text      string
+	err       error
+	failed    bool
+	failWhy   string
+	truncated bool
+	wait      bool
+	calls     int
+	lastReq   providers.Request
 }
 
 func (p *arbiterFake) Name() string {
@@ -59,7 +60,7 @@ func (p *arbiterFake) Complete(ctx context.Context, req providers.Request) (prov
 		text = fmt.Sprint(p.verdict)
 	}
 	return providers.Response{
-		Text: text, Parsed: p.verdict,
+		Text: text, Parsed: p.verdict, Truncated: p.truncated,
 		Usage: providers.Usage{PromptTokens: 11, CompletionTokens: 7, TotalTokens: 18, CostUSD: 0.002},
 	}, nil
 }
@@ -131,7 +132,7 @@ func lastArbiterReceipt(t *testing.T, f *Factory, caseID string) model.ArbiterRe
 func TestAutonomousDefaultDestructivePolicyDenies(t *testing.T) {
 	f := openTrustFactory(t)
 	d := defineArbiterDomain(t, f, "", model.ArbiterConfig{})
-	if got := normalizeTrustLadder(d.TrustLadder).DestructivePolicy; got != model.DestructivePolicyDeny {
+	if d.TrustLadder.DestructivePolicy != model.DestructivePolicyDeny {
 		t.Fatalf("stored default policy=%q", d.TrustLadder.DestructivePolicy)
 	}
 	trace := sendTrace(f, d, "c-default-deny")
@@ -324,5 +325,115 @@ func TestArbiterReceiptPersistsOnPostgres(t *testing.T) {
 	rec := lastArbiterReceipt(t, f, caseID)
 	if rec.Reason != "postgres path" || rec.Model == "" {
 		t.Fatalf("postgres receipt=%#v", rec)
+	}
+}
+
+func TestArbiterRejectsUnknownOrOfflineProviderOnLiveFactory(t *testing.T) {
+	live := &arbiterFake{name: "openai", verdict: map[string]any{"verdict": "approve", "reason": "should not run", "confidence": 0.9}}
+	f, err := Open(filepath.Join(t.TempDir(), "live.db"), live, clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+
+	dOffline := defineArbiterDomain(t, f, model.DestructivePolicyArbitrate, model.ArbiterConfig{Provider: "offline", OfflineVerdict: "approve"})
+	if trace := sendTrace(f, dOffline, "c-live-offline-provider"); !destructiveBlocked(trace) {
+		t.Fatalf("live factory honored offline arbiter fixture: %#v", trace)
+	}
+	if live.calls != 0 {
+		t.Fatalf("offline provider still called a model: %d", live.calls)
+	}
+
+	dUnknown := defineArbiterDomain(t, f, model.DestructivePolicyArbitrate, model.ArbiterConfig{Provider: "opnai", OfflineVerdict: "approve"})
+	if trace := sendTrace(f, dUnknown, "c-live-unknown-provider"); !destructiveBlocked(trace) {
+		t.Fatalf("unknown arbiter provider must reject: %#v", trace)
+	}
+}
+
+func TestArbiterDoesNotUseGeneralFallback(t *testing.T) {
+	primary := &arbiterFake{err: &providers.ProviderError{Kind: providers.ErrTimeout, Message: "deadline"}}
+	fallback := &arbiterFake{model: "fallback-model", verdict: map[string]any{"verdict": "approve", "reason": "fallback approved", "confidence": 0.9}}
+	f := openTrustFactory(t)
+	f.ArbiterProvider = primary
+	f.Fallback = fallback
+	d := defineArbiterDomain(t, f, model.DestructivePolicyArbitrate, model.ArbiterConfig{})
+	if trace := sendTrace(f, d, "c-no-fallback"); !destructiveBlocked(trace) {
+		t.Fatalf("fallback approved a destructive action: %#v", trace)
+	}
+	if fallback.calls != 0 {
+		t.Fatalf("general fallback was called: %d", fallback.calls)
+	}
+	rec := lastArbiterReceipt(t, f, "c-no-fallback")
+	if rec.Approved || rec.Model == "fallback-model" {
+		t.Fatalf("receipt attributed fallback: %#v", rec)
+	}
+}
+
+func TestArbiterFailClosedOnEvidenceLoadAndBadVerdict(t *testing.T) {
+	f := openTrustFactory(t)
+	approve := &arbiterFake{verdict: map[string]any{"verdict": "approve", "reason": "missing evidence", "confidence": 0.9}}
+	f.ArbiterProvider = approve
+	d := defineArbiterDomain(t, f, model.DestructivePolicyArbitrate, model.ArbiterConfig{})
+	trace := f.executeToolCall(liveContext(), model.Case{ID: "c-bad-snap", DomainID: d.ID, SnapshotID: "missing-snapshot"}, d, trustTools(), providers.ToolCall{
+		ID: "t-send", Function: providers.ToolCallFunction{Name: "send", Arguments: `{"to":"ops"}`},
+	}, 1, nil, nil)
+	if !destructiveBlocked(trace) {
+		t.Fatalf("missing snapshot must reject: %#v", trace)
+	}
+	if approve.calls != 0 {
+		t.Fatalf("arbiter was called without evidence: %d", approve.calls)
+	}
+
+	f.ArbiterProvider = &arbiterFake{verdict: map[string]any{"verdict": "approve", "reason": true, "confidence": 0.9}}
+	if trace := sendTrace(f, d, "c-bad-reason"); !destructiveBlocked(trace) {
+		t.Fatalf("non-string reason must reject: %#v", trace)
+	}
+	f.ArbiterProvider = &arbiterFake{verdict: map[string]any{"verdict": "approve", "reason": "ok", "confidence": 99.0}}
+	if trace := sendTrace(f, d, "c-bad-confidence"); !destructiveBlocked(trace) {
+		t.Fatalf("out-of-range confidence must reject: %#v", trace)
+	}
+	f.ArbiterProvider = &arbiterFake{text: `considered {"verdict":"approve","reason":"ok","confidence":0.9} but reject`, verdict: nil}
+	if trace := sendTrace(f, d, "c-prose"); !destructiveBlocked(trace) {
+		t.Fatalf("prose with embedded JSON must reject: %#v", trace)
+	}
+	f.ArbiterProvider = &arbiterFake{truncated: true, verdict: map[string]any{"verdict": "approve", "reason": "cut off", "confidence": 0.9}}
+	if trace := sendTrace(f, d, "c-truncated"); !destructiveBlocked(trace) || !strings.Contains(fmt.Sprint(trace.Result), "truncated") {
+		t.Fatalf("truncated verdict must reject: %#v", trace)
+	}
+}
+
+func TestArbiterReceiptSaveFailureRejects(t *testing.T) {
+	f := openTrustFactory(t)
+	f.ArbiterProvider = &arbiterFake{verdict: map[string]any{"verdict": "approve", "reason": "ok", "confidence": 0.8}}
+	d := defineArbiterDomain(t, f, model.DestructivePolicyArbitrate, model.ArbiterConfig{})
+	f.SaveHook = func(kind, id string) error {
+		if kind == "arbiter_receipt" {
+			return fmt.Errorf("disk full")
+		}
+		return nil
+	}
+	if trace := sendTrace(f, d, "c-save-fail"); !destructiveBlocked(trace) || !strings.Contains(fmt.Sprint(trace.Result), "receipt save failed") {
+		t.Fatalf("receipt save failure must reject: %#v", trace)
+	}
+	ev := lastArbiterEvent(t, f)
+	if ev.Body["approved"] != false || ev.Body["verdict"] != "reject" || ev.Body["reason"] != "receipt save failed" {
+		t.Fatalf("save-failure event=%#v", ev.Body)
+	}
+}
+
+func TestArbiterExecuteGateUsesModelVerdict(t *testing.T) {
+	f := openTrustFactory(t)
+	f.ArbiterProvider = &arbiterFake{verdict: map[string]any{"verdict": "reject", "reason": "execute path", "confidence": 0.7}}
+	d := defineArbiterDomain(t, f, model.DestructivePolicyArbitrate, model.ArbiterConfig{})
+	c, err := f.Admit(d.ID, "item-1", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.destructiveExecuteGate(c, d, model.Action{ID: "act-send", Target: "mail", Reversibility: model.Irreversible}, map[string]any{"send": "notice"}); err == nil {
+		t.Fatal("execute gate should reject")
+	}
+	rec := lastArbiterReceipt(t, f, c.ID)
+	if rec.Approved || rec.Reason != "execute path" {
+		t.Fatalf("execute receipt=%#v", rec)
 	}
 }
