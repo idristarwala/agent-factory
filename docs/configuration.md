@@ -6,6 +6,7 @@ Agent Factory is configured with environment variables and command flags. With n
 - [Models per role](#models-per-role)
 - [Request options](#request-options)
 - [Storage](#storage)
+- [Goal builds](#goal-builds)
 - [Workers](#workers)
 - [Server and network](#server-and-network)
 - [Secrets and signatures](#secrets-and-signatures)
@@ -96,6 +97,14 @@ export DATABASE_URL="postgres://user:pass@host:5432/agent_factory?sslmode=requir
 Schema migrations run automatically and only once. `agent-factory db status` shows them, and `db rollback` reverts the latest.
 
 Set `AGENT_FACTORY_TENANT_ID` to isolate one tenant's rows in a shared database.
+
+## Goal builds
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD` | `25` | Spending limit in USD for a goal build that does not set one. Must be greater than zero. `agent-factory build --spending-limit`, `spending_limit` on `POST /api/swarms/builds`, and the web build form override it for one build |
+
+The chosen limit is stored on the build record and becomes the new domain's spending limit.
 
 ## Workers
 

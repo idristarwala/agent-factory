@@ -7,9 +7,35 @@ export type BuildRequest = {
   cases: Row[];
   answer_column: string;
   rules: string[];
+  spending_limit?: number;
   /** Left out when agents settle past answers that look wrong. */
   governance_mode?: "human_governed";
 };
+
+/** Built-in fallback when the server does not report a factory default. */
+export const builtInBuildLimit = 25;
+
+export function money(usd: number): string {
+  return Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
+}
+
+export function factoryBuildLimit(status: { default_build_limit_usd?: unknown } | null | undefined): number {
+  const value = Number(status?.default_build_limit_usd);
+  return Number.isFinite(value) && value > 0 ? value : builtInBuildLimit;
+}
+
+/** Empty means the factory default. Zero and negative values are refused. */
+export function parseSpendingLimit(text: string): { value?: number; error?: string } {
+  const trimmed = text.trim();
+  if (trimmed === "") {
+    return {};
+  }
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value <= 0) {
+    return { error: "A spending limit must be greater than zero." };
+  }
+  return { value };
+}
 
 /** The server takes at most three designs unless told otherwise. */
 const designs = 3;

@@ -32,6 +32,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	domain := fs.String("domain", "", "name for the new domain")
 	rounds := fs.Int("rounds", 0, "designs the steward may try, default 3")
 	agents := fs.Int("max-agents", 0, "most agents the steward may create, default 4")
+	limit := fs.Float64("spending-limit", 0, "USD the build and the new domain may spend; default AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD or 25")
 	ask := fs.Bool("ask-me", false, "a person settles past answers that look wrong; without it, agents do")
 	asJSON := fs.Bool("json", false, "print the full build record")
 	var rules, replies textList
@@ -41,10 +42,22 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if strings.TrimSpace(*goal) == "" {
-		fmt.Fprintln(stderr, "usage: agent-factory build --goal TEXT [--cases FILE] [--answer COLUMN] [--rule TEXT] [--ask-me] [--json]")
+		fmt.Fprintln(stderr, "usage: agent-factory build --goal TEXT [--cases FILE] [--answer COLUMN] [--rule TEXT] [--spending-limit USD] [--ask-me] [--json]")
 		return 2
 	}
-	in := engine.BuildSwarmInput{Goal: *goal, Rules: rules, DomainID: *domain, ActorID: "local", MaxRounds: *rounds, MaxAgents: *agents}
+	limitSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "spending-limit" {
+			limitSet = true
+		}
+	})
+	if limitSet {
+		if err := engine.CheckBuildSpendingLimit(*limit); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	}
+	in := engine.BuildSwarmInput{Goal: *goal, Rules: rules, DomainID: *domain, ActorID: "local", MaxRounds: *rounds, MaxAgents: *agents, SpendingLimit: *limit}
 	if *ask {
 		in.Governance = model.GovernanceHumanGoverned
 	}
@@ -136,6 +149,9 @@ func printBuild(out io.Writer, build model.SwarmBuild) {
 	}
 	fmt.Fprintf(out, "Built %s in practice mode: nothing it decides leaves the factory.\n", build.DomainID)
 	fmt.Fprintf(out, "Result: %s.\n", build.Reason)
+	if build.SpendingLimit > 0 {
+		fmt.Fprintf(out, "Spending limit: $%g.\n", build.SpendingLimit)
+	}
 	for _, agent := range build.Agents {
 		if !build.TeamKept {
 			fmt.Fprintf(out, "  designed, not in use: %s\n", agent.ID)

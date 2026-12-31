@@ -367,6 +367,8 @@ export type SwarmBuildView = {
   team_required?: boolean;
   /** Whether the final test was good enough. Missing when nothing was tested. */
   goal_met?: boolean;
+  spending_limit?: number;
+  cost_usd?: number;
   answer_checks?: AnswerCheckView[];
   single?: SwarmScoreView;
   team?: SwarmScoreView;

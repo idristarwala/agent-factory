@@ -567,20 +567,19 @@ func (s *Server) sessionCookie(r *http.Request, value string, ttl time.Duration)
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	domains, _ := s.fac(r).ListDomains()
-	writeJSON(w, 200, map[string]any{
+	status := map[string]any{
 		"counts": s.fac(r).CaseCounts(""), "provider": s.fac(r).Provider.Name(),
 		"token_usage": s.fac(r).TokenUsage(), "targets": s.fac(r).ListTargetNames(),
 		"domains": domains,
-	})
+	}
+	if limit, err := engine.DefaultBuildLimitUSD(); err == nil {
+		status["default_build_limit_usd"] = limit
+	}
+	writeJSON(w, 200, status)
 }
 
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
-	domains, _ := s.fac(r).ListDomains()
-	writeJSON(w, 200, map[string]any{
-		"counts": s.fac(r).CaseCounts(""), "provider": s.fac(r).Provider.Name(),
-		"token_usage": s.fac(r).TokenUsage(), "targets": s.fac(r).ListTargetNames(),
-		"domains": domains,
-	})
+	s.status(w, r)
 }
 
 func (s *Server) cases(w http.ResponseWriter, r *http.Request) {

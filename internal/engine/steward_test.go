@@ -264,6 +264,9 @@ func TestStewardBuildsATeamThatBeatsOneAgent(t *testing.T) {
 	if d.ExecutionMode != model.ModePractice || len(d.AllowedActions) > 0 || len(d.MCP) > 0 || d.SpendingLimit != 25 || len(d.Specialists[0].Tools) > 0 || len(d.Specialists[0].Owns) > 0 {
 		t.Fatalf("the steward granted itself something: %+v", d)
 	}
+	if build.SpendingLimit != 25 {
+		t.Fatalf("build record limit %v", build.SpendingLimit)
+	}
 	if strings.Join(d.AllowedAnswers, ",") != "big,small" {
 		t.Fatalf("answers %v", d.AllowedAnswers)
 	}
