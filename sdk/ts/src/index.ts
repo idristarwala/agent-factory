@@ -271,6 +271,16 @@ export class AgentFactoryClient {
     return this.request("GET", `/api/v1/swarms/builds/${encodeURIComponent(id)}`);
   }
 
+  /** Past answers the evidence contradicts, and what became of them. */
+  pastAnswers(domainId: string): Promise<Json[]> {
+    return this.request("GET", `/api/v1/domains/${encodeURIComponent(domainId)}/past-answers`);
+  }
+
+  /** Only "set" uses the answer. */
+  settlePastAnswer(domainId: string, caseId: string, choice: "restore" | "accept" | "set", answer: unknown = null): Promise<Json> {
+    return this.request("POST", `/api/v1/domains/${encodeURIComponent(domainId)}/past-answers`, { case_id: caseId, choice, answer });
+  }
+
   /** Every rule with its source and whether it helps or harms. */
   listRules(domainId: string): Promise<Json[]> {
     return this.request("GET", `/api/v1/domains/${encodeURIComponent(domainId)}/rules`);

@@ -53,6 +53,7 @@ describe("starting a goal", () => {
     await user.selectOptions(screen.getByLabelText("Which column has the right answer?"), "Team");
     expect(screen.getByText(/1 row has no answer and will be left out/)).toBeTruthy();
     expect(screen.getByText("The first one is answered “returns”.")).toBeTruthy();
+    await user.click(screen.getByRole("switch", { name: /Ask me before changing a past answer/ }));
     await user.type(screen.getByLabelText(/Rules you already know/), "Bills go to billing{enter}{enter}Be quick");
     await user.click(screen.getByRole("button", { name: "Build my agents" }));
 
@@ -78,6 +79,7 @@ describe("starting a goal", () => {
           ],
           answer_column: "Team",
           rules: ["Bills go to billing", "Be quick"],
+          governance_mode: "human_governed",
         },
       },
     ]);
@@ -149,9 +151,38 @@ describe("following a build", () => {
     expect(screen.queryByText("What should your agents do?")).toBeNull();
   });
 
+  it("shows past answers the agents corrected, and lets an owner put one back", async () => {
+    const check = { case_id: "past-1", input: { title: "Red mug" }, recorded: { color: "blue", size: "L" }, suggested: { color: "red", size: "L" }, answer: { color: "red", size: "L" }, status: "corrected", reason: "The title says red." };
+    const { posts } = serve("/builds/b1", {
+      "/api/swarms/builds/b1": { ...building, domain_id: "d", status: "ready", answer_checks: [check] },
+      "/api/domains/d/past-answers": [check],
+      "POST /api/domains/d/past-answers": { ...check, status: "settled", answer: check.recorded },
+    });
+    const list = await screen.findByRole("region", { name: "Past answers that looked wrong" });
+    expect(list).toHaveTextContent("Color: old answer blue new answer red");
+    expect(list).not.toHaveTextContent("Size");
+    expect(list).toHaveTextContent("The new answer is in use.");
+    await userEvent.setup().click(within(list).getByRole("button", { name: "Use the old answer for Red mug" }));
+    expect(await within(list).findByText(/The old answer is in use/)).toBeTruthy();
+    expect(posts).toEqual([{ url: "/api/domains/d/past-answers", body: { case_id: "past-1", choice: "restore" } }]);
+  });
+
+  it("asks to settle a past answer that waits, and lets only an owner do it", async () => {
+    const check = { case_id: "past-1", input: { title: "Red mug" }, recorded: "blue", suggested: "red", status: "waiting", reason: "The title says red." };
+    const routes = { "/api/swarms/builds/b1": { ...building, domain_id: "d", status: "ready", answer_checks: [check] }, "/api/domains/d/past-answers": [check] };
+    serve("/builds/b1", routes);
+    expect(await screen.findByRole("heading", { name: "1 past answer to settle" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Use the new answer for Red mug" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Use the old answer for Red mug" })).toBeEnabled();
+    cleanup();
+    serve("/builds/b1", routes, "expert");
+    expect(await screen.findByRole("heading", { name: "1 past answer to settle" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /answer for Red mug/ })).toBeNull();
+  });
+
   it("says when a change was dropped, without the score of the dropped design", async () => {
     const improve = { ...building, kind: "improve", assumptions: ["Late means 30 days"] };
-    serve("/builds/b1", { "/api/swarms/builds/b1": { ...improve, status: "ready", reason: "unchanged: the new design did not do better on the held-back cases", single: { correct: 2, total: 8 } } });
+    serve("/builds/b1", { "/api/swarms/builds/b1": { ...improve, status: "ready", reason: "unchanged: the new design did not do better on the held-back cases; past answers corrected because the evidence contradicts them: 1", single: { correct: 2, total: 8 } } });
     expect(await screen.findByRole("heading", { level: 1, name: "Nothing changed" })).toBeTruthy();
     expect(screen.getByText("The agents you had are still in use, because the new design did not do better on examples they had not seen.")).toBeTruthy();
     expect(screen.queryByText(/2 of 8|Late means/)).toBeNull();

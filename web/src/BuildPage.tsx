@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getJSON, postJSON } from "./api";
 import { buildResult, buildSteps, goodEnough, keptOld, keptReason, money, mostAnswers, readable, type BuildRequest } from "./builds";
+import { PastAnswers } from "./PastAnswers";
 import type { SwarmBuildView } from "./types";
 
 const wait = 4000;
@@ -124,6 +125,7 @@ export function BuildPage({ id, request, canBuild, onStarted, onStartOver, onAge
           </ul>
         </section>
       )}
+      {build.status === "ready" && build.domain_id && (build.answer_checks?.length ?? 0) > 0 && <PastAnswers domainId={build.domain_id} canChange={canBuild} />}
       {build.status === "ready" && (
         <div className="actions">
           <button type="button" className="primary" onClick={onAgents}>

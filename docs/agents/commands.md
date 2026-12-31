@@ -15,7 +15,7 @@ go vet ./...
 go test -race ./...
 ./agent-factory version
 ./agent-factory quickstart
-./agent-factory build --goal TEXT [--cases FILE] [--spending-limit USD]
+./agent-factory build --goal TEXT [--cases FILE] [--spending-limit USD] [--ask-me]
 ./agent-factory serve --addr 127.0.0.1:8765
 ./agent-factory serve --addr 127.0.0.1:8765 --no-workers
 ./agent-factory worker
@@ -26,6 +26,8 @@ go test -race ./...
 ./agent-factory serve --http-target warehouse=http://127.0.0.1:9090/apply
 ./agent-factory answer-question <id> --choice 0
 ./agent-factory feedback --case <id> --answer <answer> --words "why"
+./agent-factory past-answers --domain <id>
+./agent-factory past-answers --domain <id> --restore <case>
 ./agent-factory rules --domain <id>
 ./agent-factory rules --domain <id> --add "a rule in plain words"
 ./agent-factory rules --domain <id> --approve <rule>

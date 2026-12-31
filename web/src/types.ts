@@ -333,6 +333,18 @@ export type SwarmScoreView = {
   cost_usd?: number;
 };
 
+/** A past answer that the evidence contradicts, and what became of it. */
+export type AnswerCheckView = {
+  case_id?: string;
+  input?: Row;
+  recorded?: unknown;
+  suggested?: unknown;
+  /** "corrected" by agents, "waiting" for a person, "unsettled" when the checks disagreed, or "settled" by a person. */
+  status?: string;
+  reason?: string;
+  answer?: unknown;
+};
+
 export type SwarmBuildView = {
   id?: string;
   /** "build" for a new goal, "improve" for a change to one that is already running. */
@@ -353,6 +365,7 @@ export type SwarmBuildView = {
   goal_met?: boolean;
   spending_limit?: number;
   cost_usd?: number;
+  answer_checks?: AnswerCheckView[];
   single?: SwarmScoreView;
   team?: SwarmScoreView;
   created_at?: string;

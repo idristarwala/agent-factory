@@ -33,6 +33,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	rounds := fs.Int("rounds", 0, "designs the steward may try, default 3")
 	agents := fs.Int("max-agents", 0, "most agents the steward may create, default 4")
 	limit := fs.Float64("spending-limit", 0, "USD the build and the new domain may spend; default AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD or 25")
+	ask := fs.Bool("ask-me", false, "a person settles past answers that look wrong; without it, agents do")
 	asJSON := fs.Bool("json", false, "print the full build record")
 	var rules, replies textList
 	fs.Var(&rules, "rule", "a rule you already know; repeat for more")
@@ -41,7 +42,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if strings.TrimSpace(*goal) == "" {
-		fmt.Fprintln(stderr, "usage: agent-factory build --goal TEXT [--cases FILE] [--answer COLUMN] [--rule TEXT] [--spending-limit USD] [--json]")
+		fmt.Fprintln(stderr, "usage: agent-factory build --goal TEXT [--cases FILE] [--answer COLUMN] [--rule TEXT] [--spending-limit USD] [--ask-me] [--json]")
 		return 2
 	}
 	limitSet := false
@@ -57,6 +58,9 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	in := engine.BuildSwarmInput{Goal: *goal, Rules: rules, DomainID: *domain, ActorID: "local", MaxRounds: *rounds, MaxAgents: *agents, SpendingLimit: *limit}
+	if *ask {
+		in.Governance = model.GovernanceHumanGoverned
+	}
 	for _, reply := range replies {
 		question, text, ok := strings.Cut(reply, "=")
 		if !ok {

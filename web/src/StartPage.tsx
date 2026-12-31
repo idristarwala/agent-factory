@@ -31,6 +31,7 @@ export function StartPage({ first, connected, defaultLimit, onStarted }: Props) 
   const [column, setColumn] = useState("");
   const [rules, setRules] = useState("");
   const [limitText, setLimitText] = useState("");
+  const [asking, setAsking] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -69,7 +70,7 @@ export function StartPage({ first, connected, defaultLimit, onStarted }: Props) 
   }
 
   async function start() {
-    const request: BuildRequest = { goal: goal.trim(), cases: examples, answer_column: column, rules: known };
+    const request: BuildRequest = { goal: goal.trim(), cases: examples, answer_column: column, rules: known, ...(asking && { governance_mode: "human_governed" }) };
     if (parsedLimit.value != null) {
       request.spending_limit = parsedLimit.value;
     }
@@ -193,6 +194,15 @@ export function StartPage({ first, connected, defaultLimit, onStarted }: Props) 
             <p role="alert" className="row-warning">
               {parsedLimit.error}
             </p>
+          )}
+          {examples.length > 0 && (
+            <div className="row panel">
+              <span className="row-text" id="ask-first">
+                <span className="row-title">Ask me before changing a past answer</span>
+                <span className="row-detail">When this is off, your agents correct past answers that the evidence contradicts. You can undo each one.</span>
+              </span>
+              <button type="button" role="switch" className="switch" aria-checked={asking} aria-labelledby="ask-first" onClick={() => setAsking(!asking)} />
+            </div>
           )}
           {!confirming && (
             <div className="actions">

@@ -29,6 +29,7 @@ func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 		Answers       map[string]string `json:"answers"`
 		MaxRounds     int               `json:"max_rounds"`
 		MaxAgents     int               `json:"max_agents"`
+		Governance    string            `json:"governance_mode"`
 		SpendingLimit *float64          `json:"spending_limit"`
 	}
 	if err := readJSON(r, &in); err != nil {
@@ -37,7 +38,7 @@ func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 	}
 	req := engine.BuildSwarmInput{
 		Goal: in.Goal, DomainID: in.DomainID, Rules: in.Rules, Answers: in.Answers, ActorID: actor(r).ID,
-		MaxRounds: in.MaxRounds, MaxAgents: in.MaxAgents,
+		MaxRounds: in.MaxRounds, MaxAgents: in.MaxAgents, Governance: in.Governance,
 	}
 	if in.SpendingLimit != nil {
 		if err := engine.CheckBuildSpendingLimit(*in.SpendingLimit); err != nil {
@@ -65,4 +66,28 @@ func (s *Server) improveSwarm(w http.ResponseWriter, r *http.Request, domainID s
 	}
 	build, err := s.fac(r).StartSwarmImprove(domainID, actor(r).ID)
 	writeResult(w, build, err)
+}
+
+// pastAnswers serves /api/domains/{id}/past-answers: the past answers the
+// evidence contradicts, and a person's choice about one of them.
+func (s *Server) pastAnswers(w http.ResponseWriter, r *http.Request, domainID string) {
+	switch r.Method {
+	case http.MethodGet:
+		checks, err := s.fac(r).PastAnswers(domainID)
+		writeResult(w, checks, err)
+	case http.MethodPost:
+		var in struct {
+			CaseID string `json:"case_id"`
+			Choice string `json:"choice"`
+			Answer any    `json:"answer"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		check, err := s.fac(r).SettlePastAnswer(domainID, in.CaseID, actor(r).ID, in.Choice, in.Answer)
+		writeResult(w, check, err)
+	default:
+		writeMethod(w, "GET or POST /api/domains/{id}/past-answers")
+	}
 }
