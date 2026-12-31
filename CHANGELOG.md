@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Docs
+
+- Any building agent may merge after Antigravity's ready-to-merge review, and each agent labels the issues and pull requests it claims. See #773.
+
+### Security
+
+- Stdio MCP servers no longer inherit the factory process environment. Children receive an OS allowlist plus declared `mcp[].env` values, including `${secret:NAME}` references. `inherit_env: true` is an explicit opt-in that logs a warning. HTTP-loaded domains cannot set loader, search-path, or interpreter-startup names in `mcp[].env`. See #759.
+
 ### Engine
 
 - The owner can set a goal build's spending limit. `agent-factory build --spending-limit USD`, `spending_limit` on `POST /api/swarms/builds`, and the web build form take a positive USD amount. Builds that omit it use `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25 when that is unset. Zero and negative values are refused. The build record and the app show the limit. See #769.
