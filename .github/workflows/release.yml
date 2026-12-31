@@ -16,7 +16,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
@@ -57,10 +57,10 @@ jobs:
           git checkout "${DISPATCH_SHA}" -- "$SCORECARD"
           test -d "$SCORECARD"
           test -f "${SCORECARD}/manifest.json"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.26.x"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -136,7 +136,7 @@ jobs:
           test -f "$notes"
           echo "notes=${notes}" >> "$GITHUB_OUTPUT"
         id: notes
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.ident.outputs.tag }}
           body_path: ${{ steps.notes.outputs.notes }}
