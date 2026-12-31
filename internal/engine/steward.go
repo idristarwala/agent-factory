@@ -153,12 +153,17 @@ func (r *stewardRun) readRules(ctx context.Context) error {
 	}
 	r.step("Reading the rules you gave")
 	for _, words := range r.in.Rules {
-		lesson, err := r.f.suppliedRule(ctx, model.Domain{Goal: r.in.Goal}, buildCaller(r.in.ActorID), words)
+		lesson, err := r.f.suppliedRule(ctx, model.Domain{Goal: r.in.Goal}, buildCaller(r.in.ActorID), words, r.rules)
 		if err != nil {
 			return err
 		}
+		if len(lesson.ConflictsWith) > 0 || lesson.WaitReason != "" {
+			r.waiting = append(r.waiting, lesson)
+			continue
+		}
 		r.rules = append(r.rules, lesson)
 	}
+	r.in.Rules = ruleStatements(r.rules)
 	return nil
 }
 
@@ -212,6 +217,8 @@ type stewardRun struct {
 	current swarmDesign
 	// rules are on while designs are tried, exactly as they will be later.
 	rules []model.Lesson
+	// waiting are supplied rules a person has to look at before they go on.
+	waiting []model.Lesson
 }
 
 // design drafts, loads, and tries designs until one gets every practice case
@@ -314,6 +321,7 @@ func (r *stewardRun) adopt() error {
 	}
 	r.build.DomainID, r.build.Status = d.ID, model.SwarmBuildReady
 	if r.build.Kind == "build" {
+		r.rules = append(r.rules, r.waiting...)
 		r.f.ruleMu.Lock()
 		for i := range r.rules {
 			r.rules[i].DomainID = d.ID

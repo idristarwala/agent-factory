@@ -4,11 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/secrets"
 )
 
 const soloDesign = `{"id":"parcels","case_definition":"parcel","skill":"Sort parcels by size.","allowed_answers":[],"agents":[],"assumptions":[],"questions":[],"change":""}`
@@ -400,5 +403,150 @@ func TestPostgresKeepsRulesAndTheirEffect(t *testing.T) {
 	run("small", 0)
 	if rules, err := f.ListRules(build.DomainID); err != nil || len(rules) != 1 || rules[0].State != model.RulePaused || rules[0].Source != model.RuleSupplied {
 		t.Fatalf("rules %+v: %v", rules, err)
+	}
+}
+
+// ruleIDs finds the rules the steward was shown when it read a new one.
+var ruleIDs = regexp.MustCompile(`les_[A-Za-z0-9]+`)
+
+func TestAnUnsettledConflictStaysOpen(t *testing.T) {
+	m := &swarmModel{soloLimit: 60, teamLimit: 60, readings: []string{reading("x", "answers", "none")}}
+	f := ruleFactory(t, m, "Parcels are big from 50 up.")
+	old := onlyRule(t, f)
+	m.readings = []string{reading("x", "answers", "none", old.ID)}
+	newer, err := f.SupplyRule(context.Background(), "parcels", "ana", "Parcels are big from 70 up.")
+	if err != nil || newer.State != model.RuleWaiting {
+		t.Fatalf("rule %+v: %v", newer, err)
+	}
+	if err := f.RegisterPerson(model.Person{ID: "eve", Name: "Eve", Authorities: []string{"expert"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.SettleConflict(newer.ID, "eve", newer.ID, "I prefer it"); err == nil {
+		t.Fatal("someone who cannot set policy settled a rule conflict")
+	}
+	// A third rule the newer one also contradicts goes on before anyone chooses.
+	m.readings = []string{reading("x", "answers", "none")}
+	third, err := f.SupplyRule(context.Background(), "parcels", "ana", "Parcels are big from 55 up.")
+	if err != nil || third.State != model.RuleOn {
+		t.Fatalf("rule %+v: %v", third, err)
+	}
+	raw, _ := f.Store.Get("lesson", newer.ID)
+	raw["conflicts_with"] = []string{old.ID, third.ID}
+	if err := f.Store.Put("lesson", newer.ID, raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ChooseRule(newer.ID, "ana", "the policy changed"); err == nil || !strings.Contains(err.Error(), "55") {
+		t.Fatalf("the second conflict was not named: %v", err)
+	}
+	if conflict, _ := f.Store.Get("conflict", newer.ID); conflict["status"] != "open" {
+		t.Fatalf("conflict %+v", conflict)
+	}
+	if rules, _ := f.ListRules("parcels"); len(rules) != 3 {
+		t.Fatalf("rules %+v", rules)
+	} else {
+		for _, rule := range rules {
+			if rule.ID == old.ID && rule.State != model.RuleOn {
+				t.Fatal("the older rule went off although nothing was settled")
+			}
+		}
+	}
+	if _, err := f.PauseRule(third.ID, "ana"); err != nil {
+		t.Fatal(err)
+	}
+	if chosen, err := f.ChooseRule(newer.ID, "ana", "the policy changed"); err != nil || chosen.State != model.RuleOn {
+		t.Fatalf("chosen %+v: %v", chosen, err)
+	}
+}
+
+func TestAnOwnersFeedbackWaitsWhenTheDraftedRuleTouchesPeople(t *testing.T) {
+	for affects, why := range map[string]string{"money": "money", "customers": "customers", "maybe": "may affect"} {
+		m := &swarmModel{soloLimit: 60, teamLimit: 60, readings: []string{reading("Parcels are big from 50 up.", "answers", affects)}}
+		f := ruleFactory(t, m)
+		correct(t, f, "ana", answer(t, f, 54).CaseID, "50 and over is big.", "big")
+		learn(t, f)
+		if rule := onlyRule(t, f); rule.State != model.RuleWaiting || !strings.Contains(rule.Why, why) {
+			t.Fatalf("%s: rule %+v", affects, rule)
+		}
+	}
+}
+
+func TestARuleNobodyComparedWaits(t *testing.T) {
+	m := &swarmModel{soloLimit: 60, teamLimit: 60, readings: []string{reading("x", "answers", "none")}}
+	f := ruleFactory(t, m, "Parcels are big from 50 up.")
+	m.readings = []string{"no idea"}
+	rule, err := f.SupplyRule(context.Background(), "parcels", "ana", "Parcels are big from 70 up.")
+	if err != nil || rule.State != model.RuleWaiting || !strings.Contains(rule.Why, "compared") {
+		t.Fatalf("rule %+v: %v", rule, err)
+	}
+	if approved, err := f.ApproveRule(rule.ID, "ana", "checked"); err != nil || approved.State != model.RuleOn {
+		t.Fatalf("approved %+v: %v", approved, err)
+	}
+}
+
+func TestContradictingRulesGivenTogetherDoNotBothGoOn(t *testing.T) {
+	read := func(m *swarmModel) {
+		// The steward contradicts whatever rule it is shown.
+		m.readRule = func(raw string) string { return reading("x", "answers", "none", ruleIDs.FindAllString(raw, -1)...) }
+	}
+	count := func(f *engine.Factory) (on, waiting int) {
+		rules, err := f.ListRules("parcels")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rule := range rules {
+			switch rule.State {
+			case model.RuleOn:
+				on++
+			case model.RuleWaiting:
+				waiting++
+			}
+		}
+		return on, waiting
+	}
+	m := &swarmModel{soloLimit: 60, teamLimit: 60}
+	read(m)
+	f := ruleFactory(t, m, "Parcels are big from 50 up.", "Parcels are big from 70 up.")
+	if on, waiting := count(f); on != 1 || waiting != 1 {
+		t.Fatalf("given with the goal: %d on, %d waiting", on, waiting)
+	}
+	if strings.Contains(m.briefs[0], "from 70 up") {
+		t.Fatal("the steward designed for a rule that is not on")
+	}
+
+	m = &swarmModel{soloLimit: 60, teamLimit: 60}
+	read(m)
+	f = ruleFactory(t, m)
+	var wg sync.WaitGroup
+	for _, words := range []string{"Parcels are big from 50 up.", "Parcels are big from 70 up."} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := f.SupplyRule(context.Background(), "parcels", "ana", words); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if on, waiting := count(f); on != 1 || waiting != 1 {
+		t.Fatalf("supplied at once: %d on, %d waiting", on, waiting)
+	}
+}
+
+func TestTestingRulesKeepsTheHomeEncryptionKey(t *testing.T) {
+	t.Setenv(secrets.MasterKeyEnv, "0123456789abcdef0123456789abcdef")
+	secrets.ResetDEKCacheForTest()
+	t.Cleanup(secrets.ResetDEKCacheForTest)
+	f := ruleFactory(t, &swarmModel{soloLimit: 1000, teamLimit: 1000, found: `{"rules":[{"statement":"Parcels are big from 50 up.","about":"answers","affects":"none"}]}`})
+	_, before, _, err := f.Store.ActiveEncryptionKey()
+	if err != nil || before == "" {
+		t.Fatalf("no key: %v", err)
+	}
+	learn(t, f)
+	secrets.ResetDEKCacheForTest()
+	if err := secrets.EnsureProcessDEK(); err != nil {
+		t.Fatalf("the key is looked for in a deleted store: %v", err)
+	}
+	if _, after, _, err := f.Store.ActiveEncryptionKey(); err != nil || after != before {
+		t.Fatalf("the home key changed: %v", err)
 	}
 }

@@ -24,6 +24,13 @@ go test -race ./...
 ./agent-factory serve --targets-config .agent-factory/targets.yaml
 ./agent-factory serve --http-target warehouse=http://127.0.0.1:9090/apply
 ./agent-factory answer-question <id> --choice 0
+./agent-factory feedback --case <id> --answer <answer> --words "why"
+./agent-factory rules --domain <id>
+./agent-factory rules --domain <id> --add "a rule in plain words"
+./agent-factory rules --domain <id> --approve <rule>
+./agent-factory rules --domain <id> --pause <rule>
+./agent-factory rules --domain <id> --choose <rule>
+./agent-factory rules --domain <id> --learn
 ./agent-factory decide --proposal <id> --verdict accept
 ./agent-factory set-mode --domain <id> --mode practice
 ./agent-factory shadow-summary --domain <id>

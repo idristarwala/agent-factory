@@ -36,6 +36,8 @@ type swarmModel struct {
 	slow      time.Duration
 	// readings answer the steward's questions about feedback, in order.
 	readings []string
+	// readRule answers them from the request instead.
+	readRule func(raw string) string
 	// found answers the steward's search for missing rules.
 	found string
 	// rulePrompts keeps what the steward was shown about rules.
@@ -53,6 +55,9 @@ func (m *swarmModel) reply(raw string) string {
 	switch {
 	case strings.Contains(raw, "Decide whether a person's words hold a rule") || strings.Contains(raw, "Decide whether a person\\u0027s words hold a rule"):
 		m.rulePrompts = append(m.rulePrompts, raw)
+		if m.readRule != nil {
+			return m.readRule(raw)
+		}
 		reading := m.readings[0]
 		if len(m.readings) > 1 {
 			m.readings = m.readings[1:]

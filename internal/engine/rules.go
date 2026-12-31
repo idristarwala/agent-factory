@@ -219,19 +219,86 @@ func (f *Factory) SupplyRule(ctx context.Context, domainID, actorID, words strin
 	if err := f.requireRuleAuthority(actorID, d); err != nil {
 		return model.Rule{}, err
 	}
-	lesson, err := f.suppliedRule(ctx, d, buildCaller(actorID), words)
-	if err != nil {
-		return model.Rule{}, err
+	for try := 1; ; try++ {
+		known := f.rulesInPlay(d)
+		lesson, err := f.suppliedRule(ctx, d, buildCaller(actorID), words, known)
+		if err != nil {
+			return model.Rule{}, err
+		}
+		f.ruleMu.Lock()
+		if d, err = f.getDomain(domainID); err != nil {
+			f.ruleMu.Unlock()
+			return model.Rule{}, err
+		}
+		// Another rule may have arrived while the steward compared this one.
+		if f.stewardLive() && hasNewRule(f.rulesInPlay(d), known) {
+			if try < 3 {
+				f.ruleMu.Unlock()
+				continue
+			}
+			lesson.WaitReason = "other rules kept changing while it was compared with them"
+		}
+		lesson, err = f.adoptSuppliedRule(lesson)
+		f.ruleMu.Unlock()
+		return f.ruleView(lesson), err
 	}
-	f.ruleMu.Lock()
-	defer f.ruleMu.Unlock()
-	lesson, err = f.adoptSuppliedRule(lesson)
-	return f.ruleView(lesson), err
 }
 
-// suppliedRule reads a supplied rule without storing it. The person's own
-// words stay the rule.
-func (f *Factory) suppliedRule(ctx context.Context, d model.Domain, actorID, words string) (model.Lesson, error) {
+// rulesInPlay are the rules that are on and those being tested, which may go on
+// next. A new rule is compared with all of them.
+func (f *Factory) rulesInPlay(d model.Domain) []model.Lesson {
+	out := f.activeRules(d)
+	rules, err := f.domainRules(d.ID)
+	if err != nil {
+		return out
+	}
+	for _, rule := range rules {
+		if ruleState(rule) == model.RuleTesting {
+			out = append(out, rule)
+		}
+	}
+	return out
+}
+
+// keepRead stores a rule the steward read, for testing. When another rule arrived
+// during the reading, nobody has compared the two, so a person decides.
+func (f *Factory) keepRead(lesson model.Lesson, known []model.Lesson, report *model.RuleReport) error {
+	f.ruleMu.Lock()
+	defer f.ruleMu.Unlock()
+	d, err := f.getDomain(lesson.DomainID)
+	if err != nil {
+		return err
+	}
+	if hasNewRule(f.rulesInPlay(d), known) {
+		lesson.WaitReason = "another rule arrived while it was compared with the others"
+	}
+	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		return err
+	}
+	report.Added = append(report.Added, f.ruleView(lesson))
+	if lesson.WaitReason != "" {
+		f.tellOwner(lesson, "A rule waits for your approval", lesson.WaitReason)
+		report.Waiting = append(report.Waiting, f.ruleView(lesson))
+	}
+	return nil
+}
+
+func hasNewRule(now, known []model.Lesson) bool {
+	seen := map[string]bool{}
+	for _, rule := range known {
+		seen[rule.ID] = true
+	}
+	for _, rule := range now {
+		if !seen[rule.ID] {
+			return true
+		}
+	}
+	return false
+}
+
+// suppliedRule reads a supplied rule without storing it, and compares it with
+// the known ones. The person's own words stay the rule.
+func (f *Factory) suppliedRule(ctx context.Context, d model.Domain, actorID, words string, known []model.Lesson) (model.Lesson, error) {
 	words = strings.TrimSpace(words)
 	if words == "" {
 		return model.Lesson{}, f.refuse("Rules", "a rule needs some words")
@@ -242,10 +309,13 @@ func (f *Factory) suppliedRule(ctx context.Context, d model.Domain, actorID, wor
 	lesson := f.newRule(d.ID, words, model.RuleSupplied)
 	lesson.SourceActorID = actorID
 	if f.stewardLive() {
-		// Without a reading the rule still governs answers; only its topic is unknown.
-		if reading, err := f.readRule(ctx, d, map[string]any{"rule": words}); err == nil {
+		reading, err := f.readRule(ctx, d, map[string]any{"rule": words}, known)
+		if err == nil {
 			lesson.About, lesson.Affects = reading.About, reading.Affects
 			lesson.ConflictsWith = reading.ConflictsWith
+		} else if len(known) > 0 {
+			// It may contradict a rule that is on, and nobody has checked.
+			lesson.WaitReason = "it could not be compared with the other rules"
 		}
 	}
 	return lesson, nil
@@ -257,6 +327,10 @@ func (f *Factory) adoptSuppliedRule(lesson model.Lesson) (model.Lesson, error) {
 	}
 	if other, clash := f.ruleConflict(lesson); clash {
 		return f.holdForConflict(lesson, other)
+	}
+	if lesson.WaitReason != "" {
+		f.tellOwner(lesson, "A rule waits for your approval", lesson.WaitReason)
+		return lesson, nil
 	}
 	return f.switchOnRule(lesson, first(lesson.SourceActorID, "local"))
 }
@@ -389,13 +463,19 @@ func (f *Factory) switchOnRule(lesson model.Lesson, actorID string) (model.Lesso
 	return lesson, nil
 }
 
-// ruleConflict finds a rule that is on and says something else about the same cases.
-func (f *Factory) ruleConflict(lesson model.Lesson) (model.Lesson, bool) {
+// ruleConflict finds a rule that is on and says something else about the same
+// cases, leaving out the ones that are about to go off.
+func (f *Factory) ruleConflict(lesson model.Lesson, leaving ...string) (model.Lesson, bool) {
 	d, err := f.getDomain(lesson.DomainID)
 	if err != nil {
 		return model.Lesson{}, false
 	}
-	active := f.activeRules(d)
+	active := []model.Lesson{}
+	for _, other := range f.activeRules(d) {
+		if !contains(leaving, other.ID) {
+			active = append(active, other)
+		}
+	}
 	for _, other := range active {
 		if other.ID != lesson.ID && (contains(lesson.ConflictsWith, other.ID) || contains(other.ConflictsWith, lesson.ID)) {
 			return other, true
@@ -419,8 +499,8 @@ func (f *Factory) holdForConflict(lesson, other model.Lesson) (model.Lesson, err
 	return lesson, nil
 }
 
-// settleRules acts on a settled conflict: the losing rule goes off, and the
-// winner goes on when the person may set policy.
+// settleRules acts on a person's choice between two rules: the losing rule goes
+// off and the winner goes on. It refuses before it changes either one.
 func (f *Factory) settleRules(conflict map[string]any, winnerID, actorID string) error {
 	left, right := asString(conflict["id"]), asString(conflict["other_id"])
 	if left == "" || right == "" || (winnerID != left && winnerID != right) {
@@ -445,8 +525,16 @@ func (f *Factory) settleRules(conflict map[string]any, winnerID, actorID string)
 		return err
 	}
 	// Lessons with no source keep the older flow, where activation is its own step.
-	if winner.About == "" || loser.About == "" || !f.canSetRules(actorID, d) {
+	if winner.About == "" || loser.About == "" {
 		return nil
+	}
+	if !f.canSetRules(actorID, d) {
+		return f.refuse("Rules", "a rule needs someone who can set policy for this domain")
+	}
+	if winner.State != model.LessonActive {
+		if other, clash := f.ruleConflict(winner, loserID); clash {
+			return f.refuse("Rules", "it also contradicts another rule that is on: "+other.Statement+". Pause that rule first")
+		}
 	}
 	if loser.State == model.LessonActive {
 		if _, err := f.pauseLessonAs(loserID, actorID, "a person chose another rule over it: "+winner.Statement); err != nil {
@@ -461,21 +549,18 @@ func (f *Factory) settleRules(conflict map[string]any, winnerID, actorID string)
 	if winner.State == model.LessonActive {
 		return nil
 	}
-	if other, clash := f.ruleConflict(winner); clash {
-		_, err := f.holdForConflict(winner, other)
-		return err
-	}
 	_, err = f.switchOnRule(winner, actorID)
 	return err
 }
 
 // ruleVerdict compares cases only the rule got right with cases only its
-// absence got right. The rest say nothing about it.
-func ruleVerdict(fixed, broken, compared int, alpha float64) string {
+// absence got right. The rest say nothing about it. Trying many rules makes a
+// lucky one likelier, so helpAlpha may be stricter; harm never gets harder to see.
+func ruleVerdict(fixed, broken, compared int, helpAlpha float64) string {
 	switch {
-	case signTest(fixed, broken) <= alpha:
+	case signTest(fixed, broken) <= helpAlpha:
 		return model.RuleHelpful
-	case signTest(broken, fixed) <= alpha:
+	case signTest(broken, fixed) <= ruleAlpha:
 		return model.RuleHarmful
 	case compared >= ruleMinNeutral:
 		return model.RuleNeutral

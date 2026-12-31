@@ -13,6 +13,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 // LabeledCase is one past case with a known ground-truth answer.
@@ -138,7 +139,12 @@ func (f *Factory) scratchEvalFactory(d model.Domain, mode string) (*Factory, fun
 	if mode != "live" {
 		provider = providers.NewOffline()
 	}
-	scratch, err := Open(filepath.Join(dir, "eval.db"), provider, f.Clock)
+	st, err := store.OpenThrowaway(filepath.Join(dir, "eval.db"))
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	scratch, err := openWith(st, provider, f.Clock)
 	if err != nil {
 		cleanup()
 		return nil, nil, err

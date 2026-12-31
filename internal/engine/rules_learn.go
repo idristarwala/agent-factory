@@ -168,7 +168,8 @@ func (f *Factory) rulesFromFeedback(ctx context.Context, d model.Domain, report 
 		if fb.CaseID != "" {
 			f.describeCase(fb, brief)
 		}
-		reading, err := f.readRule(ctx, d, brief)
+		known := f.rulesInPlay(d)
+		reading, err := f.readRule(ctx, d, brief, known)
 		if errors.Is(err, errRuleBudget) {
 			report.Notes = append(report.Notes, "feedback waits to be read: "+err.Error())
 			return nil
@@ -189,11 +190,10 @@ func (f *Factory) rulesFromFeedback(ctx context.Context, d model.Domain, report 
 			lesson := f.newRule(d.ID, reading.Statement, model.RuleFeedback)
 			lesson.SourceActorID, lesson.OriginFeedbackID, lesson.OriginCaseID = fb.SpeakerID, fb.ID, fb.CaseID
 			lesson.About, lesson.Affects, lesson.ConflictsWith = reading.About, reading.Affects, reading.ConflictsWith
-			if err := f.save("lesson", lesson.ID, lesson); err != nil {
+			if err := f.keepRead(lesson, known, report); err != nil {
 				return err
 			}
 			fb.RuleStatus, fb.RuleID = "rule", lesson.ID
-			report.Added = append(report.Added, f.ruleView(lesson))
 		}
 		if err := f.save("feedback", fb.ID, fb); err != nil {
 			return err
@@ -222,9 +222,9 @@ func (f *Factory) describeCase(fb model.Feedback, brief map[string]any) {
 	}
 }
 
-func ruleBrief(f *Factory, d model.Domain, extra map[string]any) map[string]any {
+func ruleBrief(d model.Domain, known []model.Lesson, extra map[string]any) map[string]any {
 	rules := []map[string]any{}
-	for _, rule := range f.activeRules(d) {
+	for _, rule := range known {
 		rules = append(rules, map[string]any{"id": rule.ID, "statement": rule.Statement})
 	}
 	brief := map[string]any{"goal": d.Goal, "instructions": d.Skill, "allowed_answers": d.AllowedAnswers, "rules_already_on": rules}
@@ -237,14 +237,14 @@ func ruleBrief(f *Factory, d model.Domain, extra map[string]any) map[string]any 
 	return brief
 }
 
-func (f *Factory) askForRules(ctx context.Context, d model.Domain, purpose string, extra map[string]any) (map[string]any, error) {
+func (f *Factory) askForRules(ctx context.Context, d model.Domain, purpose string, extra map[string]any, known []model.Lesson) (map[string]any, error) {
 	reservation, err := f.ReserveBudget(d.ID, 0.01)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errRuleBudget, err)
 	}
 	steward := f.ProviderFor(providers.RoleSteward)
 	resp, err := steward.Complete(ctx, providers.Request{
-		Purpose: purpose, Snapshot: asMap(redact.Value(canonicalReport(ruleBrief(f, d, extra)))), MaxTokens: 8000,
+		Purpose: purpose, Snapshot: asMap(redact.Value(canonicalReport(ruleBrief(d, known, extra)))), MaxTokens: 8000,
 	})
 	f.recordModelCall(d.ID, "steward", steward, resp)
 	if settleErr := f.settleModelCall(d, providers.RoleSteward, reservation, 0, resp.Usage, err != nil); settleErr != nil {
@@ -263,17 +263,17 @@ func (f *Factory) askForRules(ctx context.Context, d model.Domain, purpose strin
 	return parsed, nil
 }
 
-func (f *Factory) readRule(ctx context.Context, d model.Domain, extra map[string]any) (ruleReading, error) {
-	parsed, err := f.askForRules(ctx, d, providers.PurposeReadRule, extra)
+func (f *Factory) readRule(ctx context.Context, d model.Domain, extra map[string]any, known []model.Lesson) (ruleReading, error) {
+	parsed, err := f.askForRules(ctx, d, providers.PurposeReadRule, extra, known)
 	if err != nil {
 		return ruleReading{}, err
 	}
-	return f.parseRuleReading(d, parsed), nil
+	return parseRuleReading(known, parsed), nil
 }
 
 // parseRuleReading keeps only known values. Anything unclear about what a rule
 // affects counts as something a person must see.
-func (f *Factory) parseRuleReading(d model.Domain, parsed map[string]any) ruleReading {
+func parseRuleReading(known []model.Lesson, parsed map[string]any) ruleReading {
 	out := ruleReading{Statement: strings.TrimSpace(asString(parsed["statement"])), About: "answers", Affects: "unclear", FindingID: asString(parsed["finding_id"])}
 	isRule, _ := parsed["is_rule"].(bool)
 	out.IsRule = isRule && out.Statement != ""
@@ -284,7 +284,7 @@ func (f *Factory) parseRuleReading(d model.Domain, parsed map[string]any) ruleRe
 	case "none", "money", "permissions", "customers":
 		out.Affects = affects
 	}
-	for _, rule := range f.activeRules(d) {
+	for _, rule := range known {
 		if contains(stringSlice(parsed["conflicts_with"]), rule.ID) {
 			out.ConflictsWith = append(out.ConflictsWith, rule.ID)
 		}
@@ -342,7 +342,8 @@ func (f *Factory) discoverRules(ctx context.Context, d model.Domain, design swar
 	if extra["mistakes"] == nil && len(findings) == 0 {
 		return nil
 	}
-	parsed, err := f.askForRules(ctx, d, providers.PurposeFindRules, extra)
+	inPlay := f.rulesInPlay(d)
+	parsed, err := f.askForRules(ctx, d, providers.PurposeFindRules, extra, inPlay)
 	if err != nil {
 		return err
 	}
@@ -357,7 +358,7 @@ func (f *Factory) discoverRules(ctx context.Context, d model.Domain, design swar
 			continue
 		}
 		fields["is_rule"] = true
-		reading := f.parseRuleReading(d, fields)
+		reading := parseRuleReading(inPlay, fields)
 		if !reading.IsRule || reading.About == model.RuleAboutTeam || said[strings.ToLower(reading.Statement)] || learning.AsksToWidenPower(reading.Statement) {
 			continue
 		}
@@ -373,10 +374,10 @@ func (f *Factory) discoverRules(ctx context.Context, d model.Domain, design swar
 				lesson.UntrustedSource = lesson.UntrustedSource || outside
 			}
 		}
-		if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		if err := f.keepRead(lesson, inPlay, report); err != nil {
 			return err
 		}
-		report.Added = append(report.Added, f.ruleView(lesson))
+		inPlay = append(inPlay, lesson)
 	}
 	return nil
 }
@@ -413,7 +414,7 @@ func (f *Factory) testRules(ctx context.Context, d model.Domain, design swarmDes
 	}
 	discovered := 0
 	for _, rule := range rules {
-		if rule.Source == model.RuleDiscovered && rule.About != "" {
+		if rule.Source == model.RuleDiscovered && rule.About != "" && rule.State != model.LessonClosed {
 			discovered++
 		}
 	}
@@ -540,6 +541,11 @@ func (f *Factory) whyRuleWaits(rule model.Lesson, d model.Domain, impact model.R
 		switch {
 		case !f.canSetRules(rule.SourceActorID, d):
 			return "someone who can set policy has to approve what this person said"
+		// The steward wrote this wording, so the person has not approved it yet.
+		case rule.Source == model.RuleFeedback && mayTouchPeople(rule) != "":
+			return mayTouchPeople(rule)
+		case rule.Source == model.RuleFeedback && impact.Error != "":
+			return "it could not be tested: " + impact.Error
 		case impact.Broken > impact.Fixed:
 			return fmt.Sprintf("it makes %d settled cases wrong and %d right", impact.Broken, impact.Fixed)
 		}
@@ -548,10 +554,8 @@ func (f *Factory) whyRuleWaits(rule model.Lesson, d model.Domain, impact model.R
 	switch {
 	case rule.UntrustedSource:
 		return "it rests on a finding from outside the factory"
-	case rule.Affects == "money" || rule.Affects == "permissions" || rule.Affects == "customers":
-		return "it affects " + rule.Affects
-	case rule.Affects != "none" || consequential.MatchString(rule.Statement):
-		return "it may affect money, permissions or customers"
+	case mayTouchPeople(rule) != "":
+		return mayTouchPeople(rule)
 	case !strings.EqualFold(d.Risk, "low"):
 		return "this domain is not marked low risk"
 	case impact.Error != "":
@@ -562,6 +566,17 @@ func (f *Factory) whyRuleWaits(rule model.Lesson, d model.Domain, impact model.R
 		return fmt.Sprintf("it did not help: %d settled cases fixed and %d broken out of %d", impact.Fixed, impact.Broken, impact.Compared)
 	case float64(impact.Broken) > d.HMax*float64(impact.Compared):
 		return "it breaks more settled cases than this domain's harm limit allows"
+	}
+	return ""
+}
+
+// mayTouchPeople says how a rule could reach money, permissions or customers.
+func mayTouchPeople(rule model.Lesson) string {
+	switch {
+	case rule.Affects == "money" || rule.Affects == "permissions" || rule.Affects == "customers":
+		return "it affects " + rule.Affects
+	case rule.Affects != "none" || consequential.MatchString(rule.Statement):
+		return "it may affect money, permissions or customers"
 	}
 	return ""
 }

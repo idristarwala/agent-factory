@@ -1464,6 +1464,10 @@ func (f *Factory) SettleConflict(conflictID, actorID, winner, reason string) (ma
 	if _, err := f.getLesson(winner); err != nil {
 		return nil, err
 	}
+	// Act on the rules first: a choice that could not be carried out stays open.
+	if err := f.settleRules(raw, winner, actorID); err != nil {
+		return nil, err
+	}
 	raw["winner"] = winner
 	raw["ask_people"] = false
 	raw["settled_by"] = actorID
@@ -1474,7 +1478,7 @@ func (f *Factory) SettleConflict(conflictID, actorID, winner, reason string) (ma
 		return nil, err
 	}
 	f.event("settle_conflict", map[string]any{"conflict_id": conflictID, "winner": winner, "actor_id": actorID})
-	return raw, f.settleRules(raw, winner, actorID)
+	return raw, nil
 }
 
 func storedReadings(context map[string]any) []learning.Reading {
