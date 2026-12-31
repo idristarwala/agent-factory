@@ -175,7 +175,11 @@ func (f *Factory) applyReview(rule model.Lesson, review model.RuleReview, replac
 		}
 		leaving = append(leaving, other.ID)
 	}
-	rule.Review = &review
+	if rule.Review = &review; review.Approved && needsTest {
+		// This only lets the test start. A rule that needs approval after it is
+		// reviewed again, with the results.
+		rule.Review = nil
+	}
 	switch {
 	case !review.Approved:
 		rule.State, rule.WaitReason = model.LessonPaused, ""

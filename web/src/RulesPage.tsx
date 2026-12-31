@@ -327,7 +327,7 @@ function RuleDetail({
   const harmful = isHarmful(rule);
   const conflict = others.length > 0;
   const pair = others.length === 1 ? openConflict(conflicts, rule, others[0]) : undefined;
-  const canTurnOn = rule.state === "waiting" || rule.state === "paused" || (rule.state === "testing" && impact !== null);
+  const canTurnOn = rule.state === "waiting" || rule.state === "paused" || (rule.state === "testing" && (impact !== null || !!rule.impact?.error));
   const facts = [
     ["Where it came from", ruleFrom(rule)],
     rule.outside ? ["Based on", "Information from outside the factory"] : null,

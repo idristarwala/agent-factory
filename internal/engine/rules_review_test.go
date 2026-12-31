@@ -171,6 +171,44 @@ func TestNoReviewOverrulesTheTests(t *testing.T) {
 	}
 }
 
+func TestApprovalBeforeTheTestIsNotApprovalOfTheResults(t *testing.T) {
+	for name, tc := range map[string]struct {
+		statement string
+		second    bool
+		state     string
+		reviews   int
+	}{
+		"approved again":       {"Parcels are big from 50 up.", true, model.RuleOn, 2},
+		"refused with results": {"Parcels are big from 50 up.", false, model.RulePaused, 2},
+		"the tests say no":     {"Parcels are big from 2000 up.", true, model.RuleTesting, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := &swarmModel{soloLimit: 1000, teamLimit: 1000, found: discovered(tc.statement, "money")}
+			f := ruleFactory(t, m)
+			learn(t, f)
+			rule := onlyRule(t, f)
+			// Another rule arrived while this one was compared, so it was not tested.
+			rewrite(t, f, "lesson", rule.ID, map[string]any{"impact": nil, "wait_reason": "another rule arrived while it was compared with the others"})
+			rewrite(t, f, "domain", "parcels", map[string]any{"governance_mode": model.GovernanceAutonomous})
+			m.found = `{"rules":[]}`
+			m.review = func(prompt string) string {
+				return decision(tc.second || strings.Contains(prompt, "not tested yet"), "I looked at it.")(prompt)
+			}
+			learn(t, f)
+			rule = onlyRule(t, f)
+			if rule.State != tc.state || len(m.ruleReviews) != tc.reviews || (rule.Review != nil) != (tc.reviews == 2) {
+				t.Fatalf("%d reviews, rule %+v review %+v", len(m.ruleReviews), rule, rule.Review)
+			}
+			if !strings.Contains(m.ruleReviews[0], "not tested yet") {
+				t.Fatalf("the first review saw %s", m.ruleReviews[0])
+			}
+			if tc.reviews == 2 && (!strings.Contains(m.ruleReviews[1], "cases_compared") || !strings.Contains(m.ruleReviews[1], "it affects")) {
+				t.Fatalf("the second review saw %s", m.ruleReviews[1])
+			}
+		})
+	}
+}
+
 func TestTheReviewerHearsThatARuleRestsOnOutsideInformation(t *testing.T) {
 	m := &swarmModel{soloLimit: 1000, teamLimit: 1000, found: discovered("Parcels are big from 50 up.", "none"), review: decision(true, "The tests bear it out.")}
 	f := ruleFactory(t, m)
