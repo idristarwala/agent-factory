@@ -104,6 +104,9 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	r.step(fmt.Sprintf("Checking the current design on %d settled cases", len(r.practice)))
 	score := r.f.scoreDefinition(ctx, current, r.rules, r.practice, teamKept)
 	r.build.TotalTokens += score.Tokens
+	if err := answered(&score); err != nil {
+		return err
+	}
 	if score.Correct == score.Total && len(asked) == 0 {
 		return r.unchanged("the current design gets every practice case right")
 	}
@@ -129,6 +132,9 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	}
 	previous := r.f.scoreDefinition(ctx, current, r.rules, r.heldOut, teamKept)
 	r.build.Previous, r.build.TotalTokens = &previous, r.build.TotalTokens+previous.Tokens
+	if err := answered(&previous); err != nil {
+		return err
+	}
 	r.build.TeamKept = false
 	r.examine(ctx)
 	after := *r.build.Single

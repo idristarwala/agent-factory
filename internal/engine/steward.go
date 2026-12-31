@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -50,6 +51,9 @@ type BuildSwarmInput struct {
 	SpendingLimit float64
 }
 
+// answerRetries are the pauses before a past case that got no answer is tried again.
+var answerRetries = []time.Duration{time.Second, 4 * time.Second, 15 * time.Second}
+
 type stewardDraftDomain struct {
 	ID             string
 	CaseDefinition string
@@ -59,13 +63,14 @@ type stewardDraftDomain struct {
 	Assumptions    []string
 	Questions      []string
 	Change         string
+	Tools          []string
 }
 
 // BuildSwarm lets the steward turn a goal into a working domain. It drafts the
 // instructions and the agents, tries them on past cases, corrects its own
 // mistakes, and measures the result on cases it never saw. The team is kept
 // only when it beats one agent there. The new domain starts in practice mode
-// with no tools, permissions, or outside actions.
+// with no permissions or outside actions, and no tools but those in stewardGrants.
 func (f *Factory) BuildSwarm(ctx context.Context, in BuildSwarmInput) (model.SwarmBuild, error) {
 	run, err := f.prepareBuild(in)
 	if err != nil {
@@ -140,6 +145,9 @@ func (r *stewardRun) create(ctx context.Context) error {
 		r.build.Status = model.SwarmBuildFailed
 		r.build.Reason = first(r.build.Reason, "no design loaded: "+lastRoundError(r.build.Rounds))
 		return nil
+	}
+	if err := answered(&r.bestScore); err != nil {
+		return err
 	}
 	r.examine(ctx)
 	return r.adopt()
@@ -270,7 +278,7 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 		if r.best == nil || score.Better(r.bestScore) {
 			r.best, r.bestDraft, r.bestScore = def, draft, score
 		}
-		if score.Correct == score.Total {
+		if score.Correct == score.Total || answered(&score) != nil {
 			return
 		}
 		feedback = mistakeFeedback(draft, score)
@@ -314,7 +322,30 @@ func (r *stewardRun) examine(ctx context.Context) {
 	r.build.TeamKept = r.build.TeamRequired || team.Better(single)
 }
 
+// answered fails a build whose agents mostly got no answer from the model,
+// because such a test says nothing about the design.
+func answered(scores ...*model.SwarmScore) error {
+	for _, score := range scores {
+		if score != nil && score.Errors*2 > score.Total {
+			return fmt.Errorf("the model gave no answer on %d of %d past cases, so the design could not be tested: %s", score.Errors, score.Total, lastError(score.Misses))
+		}
+	}
+	return nil
+}
+
+func lastError(misses []model.SwarmMiss) string {
+	for i := len(misses) - 1; i >= 0; i-- {
+		if misses[i].Error != "" {
+			return misses[i].Error
+		}
+	}
+	return "no reason given"
+}
+
 func (r *stewardRun) adopt() error {
+	if err := answered(r.build.Single, r.build.Team); err != nil {
+		return err
+	}
 	d, err := r.f.adoptDefinition(r.in, r.best, r.build)
 	if err != nil {
 		return err
@@ -435,7 +466,7 @@ func (f *Factory) askSteward(ctx context.Context, steward providers.Provider, in
 		}
 		examples = append(examples, map[string]any{"input": caseInput(item), "answer": item.Expected})
 	}
-	brief := map[string]any{"goal": in.Goal, "past_cases": examples, "max_agents": in.MaxAgents}
+	brief := map[string]any{"goal": in.Goal, "past_cases": examples, "max_agents": in.MaxAgents, "available_tools": stewardTools()}
 	if len(answers) > 0 {
 		brief["known_answers"] = answers
 	}
@@ -453,17 +484,34 @@ func (f *Factory) askSteward(ctx context.Context, steward providers.Provider, in
 	}
 	req := providers.Request{
 		Purpose: providers.PurposeSteward, Snapshot: asMap(redact.Value(canonicalReport(brief))), MaxTokens: 12000,
-		JSONSchema: stewardSchema(), JSONSchemaName: "agent_factory_design",
+		JSONSchema: stewardSchema(), JSONSchemaName: "agent_factory_design", SkipTruncationRetry: true,
 	}
 	resp, err := steward.Complete(ctx, req)
 	f.recordModelCall("", "steward", steward, resp)
 	tokens := resp.Usage.TotalTokens
+	if err == nil && resp.Truncated {
+		// A reasoning model can spend the whole reply thinking. Asking again the
+		// same way ends the same way, so ask for the answer without the thinking.
+		req.MaxTokens = 24000
+		for _, effort := range []string{"none", "low"} {
+			req.ReasoningEffort = effort
+			resp, err = steward.Complete(ctx, req)
+			f.recordModelCall("", "steward", steward, resp)
+			tokens += resp.Usage.TotalTokens
+			if err == nil {
+				break
+			}
+		}
+	}
 	if err != nil {
 		return stewardDraftDomain{}, tokens, fmt.Errorf("the steward model call failed: %w", err)
 	}
 	parsed := resp.Parsed
 	if parsed == nil {
 		parsed = providers.ExtractJSONObject(resp.Text)
+	}
+	if parsed == nil && resp.Truncated {
+		return stewardDraftDomain{}, tokens, fmt.Errorf("the steward's reply was cut off before the design was complete")
 	}
 	if resp.Failed || parsed == nil {
 		return stewardDraftDomain{}, tokens, fmt.Errorf("the steward did not return a design: %s", first(resp.FailureReason, "the reply was not a JSON object"))
@@ -476,13 +524,13 @@ func stewardSchema() map[string]any {
 	texts := map[string]any{"type": "array", "items": text}
 	return map[string]any{
 		"type": "object", "additionalProperties": false,
-		"required": []any{"id", "case_definition", "skill", "allowed_answers", "agents", "assumptions", "questions", "change"},
+		"required": []any{"id", "case_definition", "skill", "allowed_answers", "tools", "agents", "assumptions", "questions", "change"},
 		"properties": map[string]any{
 			"id": text, "case_definition": text, "skill": text, "allowed_answers": texts,
-			"assumptions": texts, "questions": texts, "change": text,
+			"assumptions": texts, "questions": texts, "change": text, "tools": texts,
 			"agents": map[string]any{"type": "array", "items": map[string]any{
-				"type": "object", "additionalProperties": false, "required": []any{"id", "role", "prompt"},
-				"properties": map[string]any{"id": text, "role": text, "prompt": text},
+				"type": "object", "additionalProperties": false, "required": []any{"id", "role", "prompt", "tools"},
+				"properties": map[string]any{"id": text, "role": text, "prompt": text, "tools": texts},
 			}},
 		},
 	}
@@ -495,7 +543,7 @@ func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain 
 		ID: slugID(asString(parsed["id"])), CaseDefinition: strings.TrimSpace(asString(parsed["case_definition"])),
 		Skill: strings.TrimSpace(asString(parsed["skill"])), Answers: stringSlice(parsed["allowed_answers"]),
 		Assumptions: stringSlice(parsed["assumptions"]), Questions: stringSlice(parsed["questions"]),
-		Change: strings.TrimSpace(asString(parsed["change"])),
+		Change: strings.TrimSpace(asString(parsed["change"])), Tools: stringSlice(parsed["tools"]),
 	}
 	if len(draft.Questions) > 3 {
 		draft.Questions = draft.Questions[:3]
@@ -507,17 +555,19 @@ func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain 
 			continue
 		}
 		seen[id] = true
-		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward"})
+		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward", Tools: grantable(spec.Tools)})
+		draft.Tools = append(draft.Tools, spec.Tools...)
 	}
+	draft.Tools = grantable(draft.Tools)
 	return draft
 }
 
 func draftDoc(draft stewardDraftDomain) map[string]any {
 	agents := []map[string]any{}
 	for _, agent := range draft.Agents {
-		agents = append(agents, map[string]any{"id": agent.ID, "role": agent.Role, "prompt": agent.Prompt})
+		agents = append(agents, map[string]any{"id": agent.ID, "role": agent.Role, "prompt": agent.Prompt, "tools": agent.Tools})
 	}
-	return map[string]any{"id": draft.ID, "case_definition": draft.CaseDefinition, "skill": draft.Skill, "agents": agents}
+	return map[string]any{"id": draft.ID, "case_definition": draft.CaseDefinition, "skill": draft.Skill, "tools": draft.Tools, "agents": agents}
 }
 
 func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, answers []string, fields []model.AnswerField) (*domains.Domain, error) {
@@ -554,6 +604,11 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 			MaxSpecialists: in.MaxAgents, MaxTotalTokens: 60000, MaxCostUSD: 2, MaxWallTimeSeconds: 180, RequireBaselineGate: &optional,
 			MaxRounds: 2,
 		},
+	}
+	if len(draft.Tools) > 0 {
+		def.PatternVocab.Tasks, def.PatternVocab.Tools = []string{"forecasting"}, draft.Tools
+		// Every tool call is another turn that rereads the case.
+		def.SpecialistPolicy.MaxTotalTokens, def.SpecialistPolicy.MaxTurnsPerSpecialist = 200000, 6
 	}
 	return def, domains.ValidateDefinition(def)
 }
@@ -634,6 +689,8 @@ func (f *Factory) scoreCases(ctx context.Context, domainID string, cases []Label
 		total.Correct += part.Correct
 		total.Fields += part.Fields
 		total.FieldsCorrect += part.FieldsCorrect
+		total.Numbers += part.Numbers
+		total.Closeness += part.Closeness
 		total.Total += part.Total
 		total.Errors += part.Errors
 		total.Tokens += part.Tokens
@@ -663,14 +720,25 @@ func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []Label
 		score.Errors = len(cases)
 		return score
 	}
+	score.Numbers = len(cases) * len(numberFields(d))
 	for i, item := range cases {
 		prop, caseID, err := scratch.answerPastCase(ctx, d, item, fmt.Sprintf("past-%d", i))
-		if err != nil {
-			// One retry, so a dropped connection is not scored as a wrong answer.
-			prop, caseID, err = scratch.answerPastCase(ctx, d, item, fmt.Sprintf("past-%d-again", i))
+		for try := 0; err != nil && try < len(answerRetries) && ctx.Err() == nil; try++ {
+			// A dropped connection or a busy provider is not a wrong answer. A
+			// refused reply gets one more chance, then counts as one.
+			// After two cases without an answer the provider is down, so stop waiting.
+			if (!gotNoAnswer(err) && try > 0) || score.Errors >= 2 {
+				break
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(answerRetries[try]):
+			}
+			prop, caseID, err = scratch.answerPastCase(ctx, d, item, fmt.Sprintf("past-%d-again-%d", i, try))
 		}
 		if err == nil {
 			score.FieldsCorrect += matchingFields(prop.Answer, item.Expected)
+			score.Closeness += closeness(d, prop.Answer, item.Expected)
 		}
 		if err == nil && pastAnswerMatches(d, prop.Answer, item.Expected) {
 			score.Correct++
@@ -678,8 +746,10 @@ func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []Label
 		}
 		miss := model.SwarmMiss{CaseID: item.ID, Input: caseInput(item), Expected: item.Expected, Got: prop.Answer}
 		if err != nil {
-			score.Errors++
 			miss.Error = err.Error()
+			if gotNoAnswer(err) {
+				score.Errors++
+			}
 		}
 		if team && caseID != "" {
 			miss.Reports = scratch.teamReports(caseID)
@@ -711,7 +781,18 @@ func pastAnswerMatches(d model.Domain, got, want any) bool {
 			want = map[string]any{d.AnswerFields[0].Name: want}
 		}
 	}
-	return answersEqual(got, want) || fmt.Sprint(got) == fmt.Sprint(want)
+	return answersEqual(got, want) || sameText(got, want)
+}
+
+var spaceAroundSeparator = regexp.MustCompile(`\s*([;,:|+/=])\s*`)
+
+// sameText ignores spacing around separators, so "a+b;c" is as right as
+// "a+b; c". A space between two words still counts: "1 2" is not "12".
+func sameText(got, want any) bool {
+	plain := func(value any) string {
+		return strings.Join(strings.Fields(spaceAroundSeparator.ReplaceAllString(fmt.Sprint(value), "$1")), " ")
+	}
+	return plain(got) == plain(want)
 }
 
 func matchingFields(got, want any) int {
@@ -720,11 +801,46 @@ func matchingFields(got, want any) int {
 	right := 0
 	for name, value := range expected {
 		answer, ok := given[name]
-		if ok && (answersEqual(answer, value) || fmt.Sprint(answer) == fmt.Sprint(value)) {
+		if ok && (answersEqual(answer, value) || sameText(answer, value)) {
 			right++
 		}
 	}
 	return right
+}
+
+func numberFields(d model.Domain) []string {
+	var names []string
+	for _, field := range d.AnswerFields {
+		if field.Type == "number" {
+			names = append(names, field.Name)
+		}
+	}
+	return names
+}
+
+// closeness adds up how near each number came to the known one.
+func closeness(d model.Domain, got, want any) float64 {
+	expected, structured := asStructuredMap(want)
+	if !structured {
+		expected = map[string]any{}
+		if len(d.AnswerFields) == 1 {
+			expected[d.AnswerFields[0].Name] = want
+		}
+	}
+	given, _ := asStructuredMap(got)
+	sum := 0.0
+	for _, name := range numberFields(d) {
+		answer, ok := numericValue(given[name])
+		known, wanted := numericValue(expected[name])
+		switch {
+		case !ok || !wanted || math.IsNaN(answer):
+		case answer == known:
+			sum++
+		case known != 0:
+			sum += math.Max(0, 1-math.Abs(answer-known)/math.Abs(known))
+		}
+	}
+	return sum
 }
 
 func (f *Factory) teamReports(caseID string) []map[string]any {

@@ -1,7 +1,9 @@
 package forecast
 
 import (
+	"fmt"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -163,5 +165,34 @@ func TestGlobalPanelUsesPromo(t *testing.T) {
 	}
 	if len(fc.Drivers) == 0 {
 		t.Fatal("missing drivers")
+	}
+}
+
+func TestInventoryStaysBesideItsPeriod(t *testing.T) {
+	// The first row is after the cutoff, so dropping it must drop its stock too.
+	values := []any{map[string]any{"ts": "2026-02-01", "value": 50.0}}
+	inventory := []any{0.0}
+	for day := 1; day <= 9; day++ {
+		sold, stock := 10.0, 5.0
+		if day == 9 {
+			sold, stock = 0, 0
+		}
+		values = append(values, map[string]any{"ts": fmt.Sprintf("2026-01-%02d", day), "value": sold})
+		inventory = append(inventory, stock)
+	}
+	args := map[string]any{"values": values, "inventory": inventory, "as_of": "2026-01-31"}
+	got, cut, err := pitSeries(args)
+	if err != nil || len(got) != 9 || got[8] != 10 || len(cut.ImputedStockouts) != 1 {
+		t.Fatalf("series %v, stockouts %v, %v", got, cut.ImputedStockouts, err)
+	}
+	for _, bad := range []any{[]any{1.0, 2.0}, "lots", []any{"many"}} {
+		args["inventory"] = bad
+		if _, _, err := pitSeries(args); err == nil || !strings.Contains(err.Error(), "inventory") {
+			t.Fatalf("inventory %v was ignored: %v", bad, err)
+		}
+	}
+	args["inventory"] = []any{}
+	if _, _, err := pitSeries(args); err != nil {
+		t.Fatalf("an empty inventory is no inventory: %v", err)
 	}
 }

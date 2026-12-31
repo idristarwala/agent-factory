@@ -1273,13 +1273,14 @@ id: a short lowercase name for this job, with hyphens.
 case_definition: one or two words for what one case is.
 skill: the working instructions every agent reads. Write the rules you can infer from the goal, the known rules and the past cases: thresholds, precedence when rules collide, how to treat missing values, and what each allowed answer means. Test each rule against every past case before you write it. Prefer the simplest rule that fits all of them.
 allowed_answers: the answers a case can end with. Keep the known answers when they are given.
-agents: the agents to create, or an empty list when one agent can do the whole job. Give each agent one distinct check or question, name the evidence it should read, and tell it what to report. Agents report findings and the factory's own coordinator combines them into the answer, so do not create a coordinator or a decider.
+agents: the agents to create, or an empty list when one agent can do the whole job. Give each agent one distinct check or question, name the evidence it should read, and tell it what to report. Give an agent only the tools it needs, by name. The agents work at the same time and cannot see each other's reports, so none may depend on another's result. Agents report findings and the factory's own coordinator combines them into the answer, so do not create a coordinator or a decider.
+tools: names from available_tools that the job needs, or an empty list. They only calculate. Use them whenever the answer is a forecast, because a model must not guess numbers a tool can work out. In the skill, say which tool to call, with which evidence names (pass values_from and, when stock is known, inventory_from, instead of copying numbers) and which horizon, and how to turn its result into the answer.
 assumptions: choices you made that a person may want to check. Always include each threshold or precedence the past cases leave open, with the value you chose.
 questions: at most three questions, only when no sensible design is possible without the answer. Otherwise leave it empty.
 change: one sentence on what you changed from the previous design and why. Leave it empty for the first design.
 known_rules reach every agent on their own, so design for them and do not copy them into the skill. When a known rule says who should work on or check a case, create that agent.
 When a previous design and its mistakes are given, fix the cause of the mistakes. Add an agent, drop one, or rewrite an instruction. Do not list individual past cases as rules.
-You cannot grant tools, permissions, spending or outside actions.`
+You cannot grant other tools, permissions, spending or outside actions.`
 
 // PurposeReadRule asks the steward whether a person's words hold a rule.
 const PurposeReadRule = "read_rule"

@@ -105,6 +105,23 @@ func pitSeries(args map[string]any) ([]float64, CutoffResult, error) {
 	if err != nil {
 		return nil, cut, err
 	}
+	if given, isList := args["inventory"].([]any); args["inventory"] != nil && (!isList || len(given) > 0) {
+		inventory, _, err := ParseSeries(args["inventory"])
+		if err != nil {
+			return nil, cut, fmt.Errorf("inventory cannot be read: %w", err)
+		}
+		if len(inventory) != len(values) {
+			return nil, cut, fmt.Errorf("inventory has %d periods and the series has %d", len(inventory), len(values))
+		}
+		// The same cutoff keeps each stock level beside its own period.
+		stock, err := ApplyCutoff(inventory, stamps, asOf, cutoff, false)
+		if err != nil {
+			return nil, cut, err
+		}
+		// Weeks with nothing to sell say nothing about demand.
+		filled, windows, _ := ImputeStockouts(cut.Values, stock.Values)
+		cut.Values, cut.ImputedStockouts = filled, windows
+	}
 	if len(cut.Values) == 0 {
 		return nil, cut, fmt.Errorf("no observations remain at or before the cutoff")
 	}
