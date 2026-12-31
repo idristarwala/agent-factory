@@ -13,8 +13,9 @@ import (
 // buildBudget is the one spending limit of a steward build. The steward and
 // every throwaway factory pay from it. A call sets aside the price of the
 // dearest call of its kind so far, and the first call of a kind runs alone, so
-// parallel calls cannot pass the limit together. One call that costs more than
-// any before it still can.
+// parallel calls cannot pass the limit together. A new design can cost more, so
+// its first call runs alone too. One call that costs more than any before it
+// can still pass the limit.
 type buildBudget struct {
 	mu   sync.Mutex
 	paid *sync.Cond
@@ -24,7 +25,9 @@ type buildBudget struct {
 	spent, held float64
 	running     int
 	dearest     map[string]float64
-	refused     bool
+	// known tells for which kinds the dearest call so far predicts the next one.
+	known   map[string]bool
+	refused bool
 	// domain is set when the money belongs to a domain that already works. Each
 	// call then reserves its price there first, so an improvement, other
 	// improvements and live cases cannot pass the domain's limit together.
@@ -43,7 +46,7 @@ type buildBudgetKey struct{}
 
 func withBuildBudget(ctx context.Context, limit float64) (context.Context, *buildBudget) {
 	ctx, stop := context.WithCancel(ctx)
-	budget := &buildBudget{limit: limit, stop: stop, dearest: map[string]float64{}}
+	budget := &buildBudget{limit: limit, stop: stop, dearest: map[string]float64{}, known: map[string]bool{}}
 	budget.paid = sync.NewCond(&budget.mu)
 	return context.WithValue(ctx, buildBudgetKey{}, budget), budget
 }
@@ -54,7 +57,7 @@ func (b *buildBudget) take(kind string) (float64, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for {
-		price, known := b.dearest[kind]
+		price, known := b.dearest[kind], b.known[kind]
 		switch {
 		case b.refused:
 			return 0, b.err()
@@ -64,6 +67,10 @@ func (b *buildBudget) take(kind string) (float64, error) {
 			b.running++
 			return price, nil
 		case b.running == 0 || b.spent+price > b.limit || b.spent >= b.limit:
+			if kind == checkCalls {
+				// A build can finish without this check, so it does not end for one.
+				return 0, b.err()
+			}
 			b.refused = true
 			b.stop()
 			b.paid.Broadcast()
@@ -81,8 +88,16 @@ func (b *buildBudget) pay(kind string, held, cost float64) {
 		b.held = 0
 	}
 	b.spent += cost
-	b.dearest[kind] = math.Max(b.dearest[kind], cost)
+	b.dearest[kind], b.known[kind] = math.Max(b.dearest[kind], cost), true
 	b.paid.Broadcast()
+}
+
+// newDesign makes the next team call run alone, because it shows what the calls
+// of the new design cost.
+func (b *buildBudget) newDesign() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.known[teamCalls] = false
 }
 
 // refuse ends the build's spending.
@@ -178,6 +193,9 @@ func (p *paidProvider) Complete(ctx context.Context, req providers.Request) (pro
 	defer func() { p.budget.pay(p.kind, held, cost) }()
 	if ledger := p.budget.domain; ledger.reserve != nil {
 		reservation, err := ledger.reserve(held)
+		if err != nil && p.kind == checkCalls {
+			return providers.Response{}, err
+		}
 		if err != nil {
 			return providers.Response{}, p.budget.refuse()
 		}
@@ -195,4 +213,6 @@ func (p *paidProvider) Complete(ctx context.Context, req providers.Request) (pro
 const (
 	stewardCalls = "steward"
 	teamCalls    = "team"
+	// checkCalls judge past answers. They only use money that nothing else needs.
+	checkCalls = "check"
 )

@@ -71,6 +71,7 @@ p.row-detail { margin: 0.6rem 0 0; }
 .step-done::after { content: ""; display: block; width: 0.35rem; height: 0.65rem; margin: 0.15rem auto 0; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .step-now { border-color: var(--accent); background: radial-gradient(var(--accent) 35%, transparent 40%); }
 .footnote { color: var(--soft); font-size: 0.875rem; margin: 0; padding: 0 1.5rem; }
+.list + .footnote { margin-top: 0.75rem; }
 .section-heading h2 { font-size: 1.5rem; font-weight: 600; margin: 0; }
 .section-heading p { color: var(--soft); margin: 0.4rem 0 0; }
 .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }

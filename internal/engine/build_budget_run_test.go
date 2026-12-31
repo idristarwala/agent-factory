@@ -22,7 +22,8 @@ func buildWithin(t *testing.T, m *swarmModel, limit float64) (*engine.Factory, m
 		t.Fatal(err)
 	}
 	t.Logf("limit %v: %s, %s, spent %v, rounds %d", limit, build.Status, build.Reason, build.CostUSD, len(build.Rounds))
-	if build.CostUSD > limit {
+	// Adding many small prices leaves a rounding error.
+	if build.CostUSD > limit+1e-9 {
 		t.Fatalf("spent %v of %v", build.CostUSD, limit)
 	}
 	return f, build
