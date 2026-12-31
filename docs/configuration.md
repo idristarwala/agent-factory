@@ -1,0 +1,153 @@
+# Configuration
+
+Agent Factory is configured with environment variables and command flags. With nothing set, it uses the offline provider, a local SQLite file, and `127.0.0.1:8765`.
+
+- [Model providers](#model-providers)
+- [Models per role](#models-per-role)
+- [Request options](#request-options)
+- [Storage](#storage)
+- [Workers](#workers)
+- [Server and network](#server-and-network)
+- [Secrets and signatures](#secrets-and-signatures)
+- [Retention and backup](#retention-and-backup)
+- [Logs, metrics, and traces](#logs-metrics-and-traces)
+
+## Model providers
+
+Set the variables for one provider:
+
+| Provider | Variables |
+| --- | --- |
+| OpenAI | `OPENAI_API_KEY`, optional `OPENAI_BASE_URL`, `OPENAI_MODEL`, `OPENAI_MAX_TOKENS` |
+| Anthropic | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL`, `ANTHROPIC_MAX_TOKENS` |
+| Google Gemini | `GEMINI_API_KEY` or `GOOGLE_API_KEY`, optional `GEMINI_MODEL`, `GEMINI_MAX_TOKENS` |
+| xAI | `XAI_API_KEY`, optional `XAI_MODEL`, `XAI_MAX_TOKENS` |
+| OpenAI-compatible gateway | `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL` |
+
+If several are set, the first match wins in this order: OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible. Set `AGENT_FACTORY_PROVIDER` to `openai`, `anthropic`, `gemini`, `xai`, `openai-compatible`, or `offline` to choose one yourself.
+
+The offline provider is deterministic and makes no network calls. It answers from the `offline_rules` in a domain, which makes it useful for demos and tests.
+
+## Models per role
+
+Three roles call models. The **worker** proposes answers, the **steward** interprets feedback, and the **judge** comments on lesson tests. Each can use its own model. This example uses a fast worker and stronger models for the other two through OpenRouter:
+
+```bash
+export AGENT_FACTORY_PROVIDER=openai-compatible
+export OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1
+export OPENAI_COMPATIBLE_API_KEY="$OPENROUTER_API_KEY"
+export OPENAI_COMPATIBLE_MODEL=google/gemini-2.5-flash-lite
+export AGENT_FACTORY_WORKER_MODEL=google/gemini-2.5-flash-lite
+export AGENT_FACTORY_STEWARD_MODEL=anthropic/claude-haiku-5.5
+export AGENT_FACTORY_JUDGE_MODEL=anthropic/claude-haiku-5.5
+```
+
+Roles can also use different providers:
+
+```bash
+export AGENT_FACTORY_WORKER_PROVIDER=gemini
+export AGENT_FACTORY_STEWARD_PROVIDER=anthropic
+export AGENT_FACTORY_JUDGE_PROVIDER=openai
+```
+
+For each role, `AGENT_FACTORY_<ROLE>_` accepts the suffixes `PROVIDER`, `MODEL`, `BASE_URL`, `API_KEY`, `MAX_TOKENS`, `REASONING_EFFORT`, `HEADERS`, `MAX_TOKENS_FIELD`, and `USE_MAX_COMPLETION_TOKENS`. Anything unset falls back to the global provider.
+
+## Request options
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AGENT_FACTORY_MAX_TOKENS` | `8192`, or `16384` for reasoning models | Completion budget. Provider values and a domain's `max_tokens` override it |
+| `AGENT_FACTORY_REASONING_EFFORT` | unset | `none`, `minimal`, `low`, `medium`, `high`, or `xhigh` |
+| `AGENT_FACTORY_MAX_TOKENS_FIELD` | `max_tokens` | Set to `max_completion_tokens` for gateways that require it |
+| `AGENT_FACTORY_PROVIDER_HEADERS` | unset | Extra request headers, as a JSON object or `Name: Value` pairs. Values are treated as secrets |
+| `AGENT_FACTORY_HTTP_TIMEOUT` | `90s` | Request timeout, in seconds or as a duration such as `2m` |
+| `AGENT_FACTORY_HTTP_READ_TIMEOUT` | `180s` | Time to read a long response when the timeout above is unset |
+| `AGENT_FACTORY_HTTP_RETRIES` | `6` | Retries for status 429, 502, 503, and 504, and for interrupted responses |
+| `AGENT_FACTORY_RETRY_BASE` | `200ms`, or `1s` after status 429 | First retry delay. Later delays grow with jitter |
+| `AGENT_FACTORY_RETRY_MAX` | `60s` | Longest retry delay |
+| `AGENT_FACTORY_FALLBACK_CHAIN` | unset | Backup providers to try after an outage, timeout, 429, or 5xx, written as `kind` or `kind:model` |
+| `AGENT_FACTORY_FALLBACK_MODEL` | unset | Model that takes over after a refusal, an empty answer, or an unrecoverable error |
+| `AGENT_FACTORY_MAX_TOOL_STEPS` | `15` | Most tool steps in one worker loop |
+| `AGENT_FACTORY_TOOL_TIMEOUT` | `15s` | Timeout for one tool call |
+
+`Retry-After` is honored. If an answer is cut off, the request is retried once with twice the budget, then once more in a compact form. An answer that is still incomplete is refused, never stored.
+
+Costs come from a built-in price list unless the domain sets `unit_costs`.
+
+## Storage
+
+SQLite is the default and needs no setup. The file is `.agent-factory/factory.db`. Set `AGENT_FACTORY_DB` to move it.
+
+Use PostgreSQL to run more than one node:
+
+```bash
+export DATABASE_URL="postgres://user:pass@host:5432/agent_factory?sslmode=require"
+./agent-factory serve
+```
+
+| | SQLite | PostgreSQL |
+| --- | --- | --- |
+| Best for | One machine | Several nodes |
+| Claiming work | Under the write lock | `FOR UPDATE SKIP LOCKED` |
+| Backup | Built in | Needs `pg_dump` on the path |
+
+Schema migrations run automatically and only once. `agent-factory db status` shows them, and `db rollback` reverts the latest.
+
+Set `AGENT_FACTORY_TENANT_ID` to isolate one tenant's rows in a shared database.
+
+## Workers
+
+`serve` starts a pool of four workers. `agent-factory worker` runs workers without the HTTP API, which lets you scale them separately.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AGENT_FACTORY_WORKERS` | `4` | Pool size. `0`, or `serve --no-workers`, turns workers off |
+| `AGENT_FACTORY_LEASE_SECONDS` | `30` | How long a job is held before another worker may take it |
+| `AGENT_FACTORY_HEARTBEAT` | one third of the lease | How often a running job renews its lease |
+| `AGENT_FACTORY_SCHEDULER` | on | `0` turns off scheduled triggers and monitoring on this node |
+
+`agent-factory queue list|dlq|retry` inspects and recovers failed jobs. A restart never resends an outside action whose result is unknown.
+
+## Server and network
+
+| Variable | Purpose |
+| --- | --- |
+| `AGENT_FACTORY_BOOTSTRAP_TOKEN` | Owner token for the first start. It stays with the same owner across restarts |
+| `AGENT_FACTORY_ALLOWED_ROOT` | Folder that HTTP callers may load files from. Unset means inline payloads only |
+| `AGENT_FACTORY_ALLOWED_ORIGINS` | Extra browser origins that may change data |
+| `AGENT_FACTORY_EGRESS_ALLOWLIST` | Private hosts that tools and add-ons may reach |
+| `AGENT_FACTORY_MCP_COMMAND_ALLOWLIST` | Local MCP commands that HTTP-loaded domains may start |
+| `AGENT_FACTORY_READ_ONLY_TOOLS` | Tools that HTTP-loaded domains may treat as read-only |
+| `AGENT_FACTORY_TRUSTED_PROXIES` | Proxies allowed to set `X-Forwarded-Proto` |
+| `AGENT_FACTORY_RATE_LIMIT_LOGIN`, `_WEBHOOK`, `_LLM` | Requests per minute. Defaults: 20, 120, and 180. `0` turns a limit off |
+| `AGENT_FACTORY_TARGETS_CONFIG`, `AGENT_FACTORY_HTTP_TARGET` | Systems that approved changes are sent to. See [Customizing](CUSTOMIZING.md#connect-an-action-target) |
+
+Single sign-on uses `AGENT_FACTORY_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`, `_REDIRECT_URL`, and `_AUTHORITY_MAP`. The map from identity-provider groups to roles is required.
+
+[Security](security.md) explains how these settings work together.
+
+## Secrets and signatures
+
+| Variable | Purpose |
+| --- | --- |
+| `AGENT_FACTORY_MASTER_KEY` or `AGENT_FACTORY_KMS_KEY_ID` | Encrypts stored webhook, session, and connector secrets |
+| `AGENT_FACTORY_MASTER_KEY_PREVIOUS` | Previous key, used while rotating with `agent-factory db rotate-keys` |
+| `AGENT_FACTORY_SOURCE_SECRET_*` | Header secrets for evidence sources and MCP servers |
+| `AGENT_FACTORY_SOURCE_DSN_*` | Connection strings for SQL sources |
+| `AGENT_FACTORY_TRUSTED_KEYS` | Keys trusted to sign add-ons and remote domains |
+| `AGENT_FACTORY_REQUIRE_SIGNATURES` | Requires signatures on add-ons and remote domains |
+
+## Retention and backup
+
+`agent-factory db backup --out FILE` writes a copy while the server runs. `agent-factory db retain` archives expired rows.
+
+Set how long to keep each kind of row with `AGENT_FACTORY_RETENTION_EVENTS`, `_WORK`, `_SESSIONS`, and `_IDEMPOTENCY`. Archives go to `AGENT_FACTORY_ARCHIVE_DIR` or `AGENT_FACTORY_ARCHIVE_S3_BUCKET`.
+
+## Logs, metrics, and traces
+
+| Setting | Purpose |
+| --- | --- |
+| `AGENT_FACTORY_LOG_LEVEL`, `AGENT_FACTORY_LOG_FORMAT=json` | Log level and structured output |
+| `GET /metrics` | Prometheus metrics. Needs an operator credential |
+| `GET /healthz`, `GET /readyz` | Liveness and readiness checks |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Sends OpenTelemetry traces |

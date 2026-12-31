@@ -1,0 +1,85 @@
+# Security
+
+Agent Factory assumes that models, evidence, and tool results can be wrong or hostile. They can influence a proposal. They cannot change permissions, checks, or where a change is sent.
+
+## Authentication
+
+- The server listens on `127.0.0.1:8765` unless you pass another `--addr`.
+- API callers send `Authorization: Bearer <token>`. Browsers sign in with `POST /api/auth/login` and receive a session cookie that lasts 12 hours and is `HttpOnly` and `SameSite=Strict`. It is also `Secure` over TLS.
+- Tokens and sessions are stored as SHA-256 hashes. Named tokens can be scoped, can expire, and can be revoked. A scoped token cannot create a broader one.
+- The server ignores any `actor_id` a caller claims and uses the signed-in identity.
+- Single sign-on through OIDC is optional. Groups must be mapped to roles explicitly, and an unmapped group never becomes `owner` or `policy`.
+
+## Roles and permissions
+
+| Role | Rank |
+| --- | --- |
+| `owner`, `policy` | 3 |
+| `expert` | 2 |
+| `clerk` | 1 |
+
+A domain grants actions such as `decide`, `act`, and `policy` to roles. Every `/api` route is listed in one security table with its scopes and required role, and a route missing from that table returns `403`.
+
+These steps always need more than a normal role:
+
+- Activating a lesson that failed its test needs `owner` or `policy` and a written reason.
+- Approving an outside change needs `act` or `decide` in that domain, or a standing permission.
+- Domains can require two people for high-risk changes. The second approval must come from a different person and session.
+
+## Outside changes
+
+A change moves through preview, authorize, execute, and settle.
+
+- An authorization works once. It is void if the facts it relied on have changed.
+- The intention to send is saved before anything is sent. After a crash or lost reply, the result is `unknown`, and the change is never resent blindly.
+- Only the operator can register a target. The HTTP API cannot.
+- If a target is missing, the send is refused and the approval stays unused.
+- Practice mode records what would have been sent and never contacts the target.
+- Targets can receive HMAC-SHA256 signatures and an `Idempotency-Key`.
+
+## Tools
+
+- While proposing an answer, an agent can call only tools the operator marked read-only.
+- The trust ladder sets each tool to `allowed`, `not_yet`, or `never`. A tool loses trust after a violation or a leaked secret.
+- Tool results are scanned for prompt injection before they reach the model.
+- Domains loaded over HTTP cannot start local MCP commands unless you allow the command by name. They also cannot carry inline MCP credentials.
+- Domains loaded from disk by the operator can start local processes, which inherit the server's environment. Load only folders you trust.
+
+## Network access
+
+Add-ons, HTTP MCP servers, remote domains, and image downloads share one client that refuses loopback, private, link-local, and carrier-grade NAT addresses, including after a redirect. List exceptions in `AGENT_FACTORY_EGRESS_ALLOWLIST`. Credentials are dropped when a redirect leaves the original host.
+
+Action targets are different. The operator configures them, so private addresses are allowed.
+
+Files that HTTP callers load must be inside `AGENT_FACTORY_ALLOWED_ROOT`. When it is unset, callers must send content inline.
+
+## Browser and webhook requests
+
+- Requests that change data are refused when they come from another site, unless its origin is in `AGENT_FACTORY_ALLOWED_ORIGINS`.
+- Webhooks must carry an HMAC-SHA256 signature and, by default, a signed timestamp. A repeated idempotency key returns the first run.
+- Sign-in, webhooks, and routes that call models are rate limited.
+
+## Secrets
+
+- Set `AGENT_FACTORY_MASTER_KEY` or `AGENT_FACTORY_KMS_KEY_ID` in production. Stored webhook, session, and connector secrets are then encrypted with AES-256-GCM. Rotate keys with `agent-factory db rotate-keys`.
+- Secrets are removed from logs, tool traces, and streamed output.
+- Evidence marked secret is never sent to a model.
+- Domains and add-ons that contain live secrets are refused at install.
+
+## Images
+
+Image evidence must be an `https://` URL on a public host, or an inline PNG, JPEG, WebP, or GIF. SVG, `file://`, and URLs with credentials are refused. Remote images are copied when the case opens, so a later change at the source has no effect.
+
+## Signed packages
+
+Add-ons and remote domains can be signed with Ed25519, RSA, or Sigstore. Set `AGENT_FACTORY_TRUSTED_KEYS`, and set `AGENT_FACTORY_REQUIRE_SIGNATURES` to refuse unsigned packages. Keyless Sigstore signatures are also checked against the issuer and identity you configure.
+
+## Production checklist
+
+- [ ] Put the server behind TLS, and list the proxy in `AGENT_FACTORY_TRUSTED_PROXIES`.
+- [ ] Set a master key or KMS key.
+- [ ] Give each person and service its own token, or use single sign-on.
+- [ ] Set `AGENT_FACTORY_ALLOWED_ROOT` if HTTP callers load domains from disk.
+- [ ] Keep `AGENT_FACTORY_EGRESS_ALLOWLIST` as short as possible.
+- [ ] Try each new domain in practice mode first.
+- [ ] Back up the database and test the restore.

@@ -1,6 +1,6 @@
 # Evaluation, Prove It, forecasting, and benchmarks
 
-Read this when you change scoring, scorecards, backtests, live outcomes, or benchmark submissions. `docs/evaluation.md` and `docs/proveit.md` explain how to run them. The forecasting tools and their `go-fallback` labels are listed in `docs/agents/repo-map.md`.
+Read this when you change scoring, scorecards, backtests, live outcomes, or benchmark submissions. `docs/evaluation.md` explains how to run them. The forecasting tools and their `go-fallback` labels are listed in `docs/agents/repo-map.md`.
 
 - Pre-launch eval: `agent-factory eval --domain <id> --cases <file>` and `POST /api/domains/{id}/evaluate` score labeled past cases in an ephemeral scratch database cloned from the current domain, configuration, and active lessons, then persist only the `EvalRun` scorecard. Scorecards include exact-match, field-level accuracy, intervention precision/recall, false-positive rate, check pass rate, per-case diffs, and latency/cost.
 - Evaluator lock: benchmark sweeps, labeled eval, release evaluation, and scorecard generation hash-lock scoring rules and check files. `GET /api/evaluator-locks` and `GET /api/evaluator-locks/{id}` return the manifest. Tamper fails with `evaluator_tampered`. Scorecards show `evaluator_hash`.
@@ -22,4 +22,4 @@ Read this when you change scoring, scorecards, backtests, live outcomes, or benc
 
 ## Benchmark figures
 
-The v1.7.1 15-domain real-world benchmark scorecard is in `benchmarks/V1.7.1_SCORECARD.md`. Those live figures measured v1.7.1; v1.7.2 has not been re-swept.
+The v1.7.1 15-domain real-world benchmark scorecard is in `benchmarks/results/v1.7.1.md`. Those live figures measured v1.7.1; v1.7.2 has not been re-swept.

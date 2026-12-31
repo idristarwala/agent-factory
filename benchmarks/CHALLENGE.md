@@ -46,7 +46,7 @@ Public proposals attach labels in the pack or describe them in the issue. Privat
 
 ## Private holdout route
 
-Email or otherwise deliver private labels to the maintainers out of band. Record the pack through the same intake API with `private_holdout: true`. Do not attach those labels to the public issue.
+Agree on a private channel with the maintainers and send the labels there. Record the pack through the same intake API with `private_holdout: true`. Do not attach those labels to the public issue.
 
 ## Example pack
 

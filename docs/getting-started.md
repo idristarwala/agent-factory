@@ -1,0 +1,110 @@
+# Getting started
+
+This guide takes you from a fresh checkout to your own domain running on a live model.
+
+## 1. Install
+
+Download a binary from the [releases page](https://github.com/idristarwala/agent-factory/releases), or build from source with Go 1.26 or later and Node 22 or later:
+
+```bash
+git clone https://github.com/idristarwala/agent-factory
+cd agent-factory
+make build
+./agent-factory version
+```
+
+`make build` compiles the web UI, embeds it, and builds one static binary.
+
+## 2. Run the demo
+
+```bash
+./agent-factory quickstart
+```
+
+The demo loads the product-grouping example and runs the whole loop with the offline provider:
+
+1. The agent groups a set of listings.
+2. A reviewer says that different widths are different products.
+3. The lesson is tested on held-out cases and activated.
+4. A later case is answered as `split`.
+
+In the JSON output, `first_answer` is `grouped` and `later_answer` is `split`. `mode` is `scripted_demo` for the offline provider and `live` when a model provider is configured.
+
+Run `./agent-factory quickstart --serve` to open the same data in the web UI.
+
+## 3. Connect a model
+
+Set one provider key. For example:
+
+```bash
+export OPENAI_API_KEY=...
+export OPENAI_MODEL=gpt-4o-mini
+```
+
+You can use a different model for each role, or a gateway such as OpenRouter. See [Configuration](configuration.md#model-providers).
+
+## 4. Load a domain
+
+A domain is a folder that describes one kind of work. Copy an example and edit it:
+
+```bash
+cp -r examples/support-requests my-domain
+./agent-factory domain test my-domain
+./agent-factory load-domain my-domain
+```
+
+| File | Purpose |
+| --- | --- |
+| `domain.yaml` | Goal, allowed answers, authorities, and limits |
+| `schema.json` | The shape of a case record |
+| `policies.yaml` | Harm limits and approval notes |
+| `SKILL.md` | Instructions the agent follows |
+
+[Domain authoring](DOMAIN_AUTHORING.md) explains every field.
+
+## 5. Start the server
+
+```bash
+./agent-factory serve
+```
+
+Open <http://127.0.0.1:8765> and sign in with the owner token printed by `serve`. To choose the token yourself, set `AGENT_FACTORY_BOOTSTRAP_TOKEN` before the first start.
+
+The web UI groups its views into four workspaces and shows only those your role can use:
+
+- **Review & Triage:** proposals, evidence, checks, and decisions
+- **Learning & Patterns:** lessons, their tests, and discovered patterns
+- **Discovery & Forecasting:** investigations and forecasts
+- **Admin & Security:** people, tokens, permissions, and sign-in
+
+## 6. Submit a case
+
+```bash
+curl -sS http://127.0.0.1:8765/api/cases \
+  -H "Authorization: Bearer $AGENT_FACTORY_BOOTSTRAP_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "domain_id": "support-requests",
+    "item_id": "ticket-1001",
+    "intake": false,
+    "evidence": [
+      {"name": "text", "status": "present", "value": "My parcel arrived damaged."},
+      {"name": "damaged", "status": "present", "value": true}
+    ]
+  }'
+```
+
+By default a new case restates the goal and waits for you to confirm it. `"intake": false` skips that step, which suits automated callers.
+
+A worker proposes an answer, the checks run, and the case appears in the review queue.
+
+## 7. Correct an answer
+
+In the review screen, correct the answer and say why in plain language. Agent Factory restates the lesson, tests it on past cases, and shows each decision it would change. The lesson takes effect only after you approve it.
+
+## Next steps
+
+- Score your domain on past cases: [Evaluation](evaluation.md#score-your-own-domain)
+- Send approved changes to a real system: [Customizing](CUSTOMIZING.md#connect-an-action-target)
+- Try changes without sending them: [Practice mode](DOMAIN_AUTHORING.md#practice-mode-and-specialist-teams)
+- Run on several nodes with PostgreSQL: [Configuration](configuration.md#storage)
