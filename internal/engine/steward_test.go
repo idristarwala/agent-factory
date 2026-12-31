@@ -49,6 +49,8 @@ type swarmModel struct {
 	slow  time.Duration
 	// cost is what each call is charged, in USD.
 	cost float64
+	// tokens is what each call reports. Zero means 10.
+	tokens int
 	// costOnceDesigned replaces cost after the steward's next design.
 	costOnceDesigned float64
 	// costOnSecondDesign replaces cost when the steward is asked for a second design.
@@ -82,6 +84,15 @@ func (m *swarmModel) charge() float64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return max(m.cost, 0.000001)
+}
+
+func (m *swarmModel) usageTokens() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.tokens > 0 {
+		return m.tokens
+	}
+	return 10
 }
 
 func (m *swarmModel) reply(raw string) string {
@@ -216,13 +227,14 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 		if cutOff && (strings.Contains(text, "You are the steward.") || strings.Contains(text, "Find out why this design got past cases wrong")) && !strings.Contains(text, `"reasoning_effort":"none"`) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"choices": []any{map[string]any{"finish_reason": "length", "message": map[string]any{"content": ""}}},
-				"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": 0.000001},
+				"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": m.usageTokens(), "cost": 0.000001},
 			})
 			return
 		}
+		used := m.usageTokens()
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": m.reply(text)}}},
-			"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": m.charge()},
+			"usage":   map[string]any{"prompt_tokens": used / 2, "completion_tokens": used - used/2, "total_tokens": used, "cost": m.charge()},
 		})
 	}))
 	t.Cleanup(llm.Close)

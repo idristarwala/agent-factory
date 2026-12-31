@@ -68,6 +68,9 @@ type BuildSwarmInput struct {
 	ActorID   string
 	MaxRounds int
 	MaxAgents int
+	// MaxTokens is the token cap for this build. Zero uses the factory default,
+	// scaled up when the spending limit is above the factory default. A negative
+	// value is refused.
 	MaxTokens int
 	// Governance says who settles changes inside the domain: agents
 	// (autonomous, the default) or a person (hybrid and human_governed).
@@ -164,7 +167,7 @@ func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "build", Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: in.ActorID, CreatedAt: f.Clock.NowISO(),
 		PracticeCases: len(practice), HeldOutCases: len(heldOut), Agents: []model.SpecialistTemplate{}, Rounds: []model.SwarmBuildRound{},
-		SpendingLimit: in.SpendingLimit,
+		SpendingLimit: in.SpendingLimit, MaxTokens: in.MaxTokens,
 	}
 	return run, nil
 }
@@ -269,6 +272,7 @@ func (r *stewardRun) finish(ctx context.Context, work func(context.Context) erro
 	if err != nil {
 		r.build.Reason += "; what it cost could not be charged to the domain: " + err.Error()
 	}
+	r.noteTokenLimit()
 	return r.f.saveBuild(r.build)
 }
 
@@ -366,6 +370,8 @@ type stewardRun struct {
 	scoredHeldOut []LabeledCase
 	// checkTokens is what the checks used. They run side by side.
 	checkTokens atomic.Int64
+	// tokenStopped is set when the token cap, not the spending limit, ended design work.
+	tokenStopped bool
 }
 
 // design drafts, loads, and tries designs until one gets every practice case
@@ -377,7 +383,8 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 			return
 		}
 		if r.build.TotalTokens >= r.in.MaxTokens {
-			r.build.Reason = "the build reached its token limit"
+			r.tokenStopped = true
+			r.build.Reason = r.tokenLimitReason()
 			return
 		}
 		// A design and a study of its mistakes are two calls. Another try must
@@ -556,6 +563,24 @@ func (r *stewardRun) stopWhy(ctx context.Context) string {
 		return "the build was cancelled"
 	}
 	return ""
+}
+
+func (r *stewardRun) tokenLimitReason() string {
+	return fmt.Sprintf("the build reached its token limit of %d", r.in.MaxTokens)
+}
+
+func (r *stewardRun) noteTokenLimit() {
+	if !r.tokenStopped {
+		return
+	}
+	note := r.tokenLimitReason()
+	if r.build.Reason == "" {
+		r.build.Reason = note
+		return
+	}
+	if !strings.Contains(r.build.Reason, "token limit") {
+		r.build.Reason += "; " + note
+	}
 }
 
 func (r *stewardRun) unfinishedTest(ctx context.Context) string {
@@ -809,8 +834,8 @@ func buildDefaults(in BuildSwarmInput) (BuildSwarmInput, error) {
 	if in.MaxAgents <= 0 {
 		in.MaxAgents = defaultBuildAgents
 	}
-	if in.MaxTokens <= 0 {
-		in.MaxTokens = defaultBuildTokens
+	if in.MaxTokens < 0 {
+		return in, fmt.Errorf("a token limit must be greater than zero")
 	}
 	if in.SpendingLimit < 0 || (in.SpendingLimit != 0 && !validBuildLimit(in.SpendingLimit)) {
 		return in, fmt.Errorf("a spending limit must be greater than zero")
@@ -821,6 +846,17 @@ func buildDefaults(in BuildSwarmInput) (BuildSwarmInput, error) {
 			return in, err
 		}
 		in.SpendingLimit = limit
+	}
+	if in.MaxTokens == 0 {
+		tokens, err := DefaultBuildTokens()
+		if err != nil {
+			return in, err
+		}
+		factoryLimit, err := DefaultBuildLimitUSD()
+		if err != nil {
+			return in, err
+		}
+		in.MaxTokens = scaleBuildTokens(tokens, in.SpendingLimit, factoryLimit)
 	}
 	if in.MinSkill == 0 {
 		in.MinSkill = defaultMinSkill

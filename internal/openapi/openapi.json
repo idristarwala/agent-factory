@@ -3751,6 +3751,9 @@
           "default_build_limit_usd": {
             "type": "number"
           },
+          "default_build_tokens": {
+            "type": "integer"
+          },
           "provider": {
             "type": "string"
           },
@@ -3935,6 +3938,9 @@
           },
           "kind": {
             "type": "string"
+          },
+          "max_tokens": {
+            "type": "integer"
           },
           "min_skill": {
             "type": "number"
@@ -4181,6 +4187,11 @@
             "type": "integer"
           },
           "max_rounds": {
+            "type": "integer"
+          },
+          "max_tokens": {
+            "description": "Tokens the build may use. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_TOKENS, or 3000000, scaled up when the spending limit is above the factory default. The spending limit remains the hard stop on money.",
+            "exclusiveMinimum": 0,
             "type": "integer"
           },
           "min_skill": {
