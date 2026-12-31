@@ -12,6 +12,7 @@
 
 ### Engine
 
+- The owner can set a goal build's spending limit. `agent-factory build --spending-limit USD`, `spending_limit` on `POST /api/swarms/builds`, and the web build form take a positive USD amount. Builds that omit it use `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25 when that is unset. Zero and negative values are refused. The build record and the app show the limit. See #769.
 - The agents correct past answers that the evidence contradicts. A separate check, which is not told which answer is the past one, has to rule the past answer out twice. Every correction keeps the original, the reason and who decided, and can be undone. The build also shows the score against the answers as given. New builds are `autonomous`; with `--ask-me` or `governance_mode` a person settles these answers instead. `agent-factory past-answers`, `/api/domains/{id}/past-answers`, and the SDKs. See #747.
 - Practice runs in a steward build, and in lesson tests, start faster. Each one works in a database of its own, which is now a copy of an empty one instead of being created table by table. See #747.
 - Gemini workers can call the forecasting tools. Native Gemini and OpenRouter Gemini models such as `google/gemini-3.8-flash` receive tool schemas rewritten into Gemini's accepted subset, including array `items`. Other providers keep the original schemas. See #770.
