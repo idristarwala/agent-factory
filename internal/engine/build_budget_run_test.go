@@ -2,8 +2,10 @@ package engine_test
 
 import (
 	"context"
+	"math"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/engine"
@@ -128,5 +130,53 @@ func TestAFallbackModelPaysFromTheBuildBudget(t *testing.T) {
 	}
 	if build.Status != model.SwarmBuildFailed || !strings.Contains(build.Reason, "spending limit") || build.CostUSD < 0.5 || build.CostUSD > 1 {
 		t.Fatalf("%s: %s, spent %v", build.Status, build.Reason, build.CostUSD)
+	}
+}
+
+// Improvements that run side by side share what the domain has left.
+func TestImprovementsShareTheDomainsMoney(t *testing.T) {
+	early := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
+	m := &swarmModel{designs: []string{early}}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: fewParcels(t), MaxRounds: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := findDomain(f, build.DomainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := f.BudgetSnapshot(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const price, left = 0.1, 2.0
+	d.SpendingLimit = before["used"] + left
+	if err := f.Store.Put("domain", d.ID, d); err != nil {
+		t.Fatal(err)
+	}
+	m.cost = price
+	var wg sync.WaitGroup
+	costs := make([]float64, 3)
+	for i := range costs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			improved, err := f.ImproveSwarm(context.Background(), d.ID, "local")
+			if err != nil {
+				t.Error(err)
+			}
+			costs[i] = improved.CostUSD
+		}()
+	}
+	wg.Wait()
+	after, err := f.BudgetSnapshot(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spent, total := after["committed"]-before["committed"], costs[0]+costs[1]+costs[2]
+	// The first call of each run has no known price yet, so it can go past the limit once.
+	if spent > left+price*float64(len(costs))+1e-9 || spent < left/2 || math.Abs(spent-total) > 1e-9 || math.Abs(after["reserved"]) > 1e-9 {
+		t.Fatalf("spent %v of %v, runs say %v, %v", spent, left, costs, after)
 	}
 }

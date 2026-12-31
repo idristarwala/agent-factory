@@ -44,3 +44,13 @@ func TestAddingScoresKeepsEveryCount(t *testing.T) {
 		t.Fatalf("share %v of %+v", both.Share(), both)
 	}
 }
+
+func TestANumberWrittenAsTextIsNotCountedTwice(t *testing.T) {
+	d := model.Domain{AnswerFields: []model.AnswerField{{Name: "code", Type: "string"}, {Name: "weight", Type: "number"}}}
+	got, want := map[string]any{"code": "x", "weight": "100.0"}, map[string]any{"code": "a", "weight": 100.0}
+	near, exact := closeness(d, got, want)
+	score := model.SwarmScore{Total: 1, Fields: 2, FieldsCorrect: matchingFields(got, want), Numbers: 1, NumbersExact: exact, Closeness: near}
+	if score.Share() != 0.5 {
+		t.Fatalf("share %v of %+v", score.Share(), score)
+	}
+}

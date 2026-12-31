@@ -219,7 +219,7 @@ function Questions({
       <p className="row-detail">
         This starts the build and spends money with your AI provider
         {examples > 0 ? `, for up to ${mostAnswers(examples)} answers. ` : ". "}
-        It stops when it has spent $25. You cannot stop it by hand before that.
+        It stops when it has spent about $25. You cannot stop it by hand before that.
       </p>
       {error && (
         <p role="alert" className="row-warning">

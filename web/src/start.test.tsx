@@ -59,7 +59,7 @@ describe("starting a goal", () => {
     const confirm = screen.getByRole("region", { name: "Before it starts" });
     expect(confirm).toHaveTextContent("This spends money");
     expect(confirm).toHaveTextContent("With 2 examples, it can try up to 6 answers");
-    expect(confirm).toHaveTextContent("stops when it has spent $25");
+    expect(confirm).toHaveTextContent("stops when it has spent about $25");
     expect(within(confirm).getByRole("button", { name: "Not yet" })).toHaveFocus();
     expect(screen.getByLabelText("Your goal")).toBeDisabled();
     expect(posts).toEqual([]);

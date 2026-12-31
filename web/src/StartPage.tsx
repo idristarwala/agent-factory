@@ -191,7 +191,7 @@ function Confirm({ examples, busy, onStart, onCancel }: { examples: number; busy
             ? `With ${countOf(examples, "example")}, it can try up to ${mostAnswers(examples)} answers, and a group of agents uses several calls for each. More examples cost more.`
             : "Without examples it only designs the agents, so it costs little."}
         </li>
-        <li>It stops when it has spent $25. You cannot stop it by hand before that.</li>
+        <li>It stops when it has spent about $25. You cannot stop it by hand before that.</li>
         <li>Your goal{examples > 0 ? ", rules and examples are" : " and rules are"} sent to the AI model you connected.</li>
         <li>Nothing your agents decide is sent out. They start in practice only.</li>
       </ul>

@@ -199,29 +199,37 @@ func (r *stewardRun) start(work func(context.Context) error) (model.SwarmBuild, 
 func (r *stewardRun) finish(ctx context.Context, work func(context.Context) error) (model.SwarmBuild, error) {
 	ctx, r.budget = withBuildBudget(withPictures(ctx), r.maySpend)
 	defer r.budget.stop()
+	if r.build.Kind == "improve" {
+		r.budget.domain = domainBudget{
+			reserve: func(amount float64) (string, error) { return r.f.ReserveBudget(r.build.DomainID, amount) },
+			settle:  r.f.Store.SettleBudget,
+		}
+	}
 	if err := work(ctx); err != nil {
 		r.build.Status, r.build.Reason = model.SwarmBuildFailed, err.Error()
 	}
 	r.build.Step, r.build.CostUSD = "", r.budget.total()
-	if err := r.f.chargeBuild(r.build); err != nil {
+	err := r.budget.unpaid
+	if r.build.Kind == "build" {
+		err = r.f.chargeBuild(r.build)
+	}
+	if err != nil {
 		r.build.Reason += "; what it cost could not be charged to the domain: " + err.Error()
 	}
 	return r.f.saveBuild(r.build)
 }
 
-// chargeBuild counts what a build or improvement cost against its domain.
+// chargeBuild counts what a build cost against the domain it made. An
+// improvement pays call by call instead, because its domain is in use.
 func (f *Factory) chargeBuild(build model.SwarmBuild) error {
 	if build.CostUSD <= 0 {
 		return nil
 	}
-	if _, err := f.getDomain(build.DomainID); err != nil {
+	d, err := f.getDomain(build.DomainID)
+	if err != nil {
 		return nil // The build failed before it made a domain.
 	}
-	reservation, err := f.ReserveBudget(build.DomainID, 0)
-	if err != nil {
-		return err
-	}
-	return f.Store.SettleBudget(reservation, &build.CostUSD)
+	return f.Store.RecordSpending(d.ID, build.CostUSD, d.SpendingLimit)
 }
 
 // step records progress, so a person watching sees what is happening.
@@ -1125,7 +1133,9 @@ func closeness(d model.Domain, got, want any) (float64, int) {
 		case !ok || !wanted || math.IsNaN(answer):
 		case answer == known:
 			sum++
-			exact++
+			if answersEqual(given[name], expected[name]) || sameText(given[name], expected[name]) {
+				exact++ // As matchingFields counts it.
+			}
 		case known != 0:
 			sum += math.Max(0, 1-math.Abs(answer-known)/math.Abs(known))
 		}
@@ -1216,7 +1226,7 @@ func (r *stewardRun) judge() {
 	why := ""
 	if common, right := commonAnswer(r.practice, r.heldOut); result.Share() < goalRate {
 		why = fmt.Sprintf("the held-back answers are %.0f%% right, and the goal needs %.0f%%", math.Floor(100*result.Share()), 100*goalRate)
-	} else if common != "" && result.Correct <= right && result.Correct < result.Total {
+	} else if common != "" && result.Numbers == 0 && result.Correct <= right && result.Correct < result.Total {
 		why = fmt.Sprintf("always answering %q would get %d of %d right", common, right, result.Total)
 	}
 	met := why == ""
