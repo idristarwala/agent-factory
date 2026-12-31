@@ -191,6 +191,12 @@ func meanFloats(xs []float64) float64 {
 	return sum / float64(len(xs))
 }
 
+// StudentTTwoSided is the two-sided tail of Student's t for callers that build
+// their own statistic.
+func StudentTTwoSided(t, df float64) float64 {
+	return studentTTwoSided(t, df)
+}
+
 func studentTTwoSided(t, df float64) float64 {
 	if math.IsNaN(t) || math.IsInf(t, 0) || df <= 0 {
 		return 1
