@@ -13,6 +13,7 @@ The data is generated, and these seeds were not used while tuning. There are 12 
 | DeepSeek V4.1 Flash and the detector | not run | 135/180 (75%) | not run | 8 |
 
 - An earlier build of the current version was run on seeds 81–86 and 91–96. The detector found 117/180, Qwen 136/180 with 16 wrong findings, and DeepSeek 132/180 with 6. Most of Qwen's wrong findings named a past event as a lasting shift, which the current version no longer does.
+- After review the rule for past events was tightened. The detector found the same 126/180 with no wrong findings. A second Qwen run on the same data found 137/180 with 5 wrong findings.
 - On data with no pattern there were no wrong findings: 0 in 18 Qwen runs on that earlier build, and 0 in 60 detector runs on the current version. DeepSeek had 0 in 3 runs on an older version, which is too few to say much.
 - One run cost about $0.001 with Qwen and $0.003 with DeepSeek.
 
