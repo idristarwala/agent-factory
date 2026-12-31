@@ -16,5 +16,6 @@ Read this when you change investigations, pattern review or monitoring, or the s
 - Prove It FDR uses at least 60 null trials.
 - Discovery scans the full partition up to 20,000 rows under a 20,000,000-step analytics cap.
 - Confirmed patterns still pass FDR, holdout, and harm-tolerance checks.
+- An event that is over cannot repeat on later rows. `endedEvent` in `internal/engine/discovery_event.go` accepts one only when it is a single unbroken stretch, far from every other reading of the slice, with normal readings before and after it, and p is at most alpha/100. The holdout then only has to contain the slice. The finding carries `event_over: true` and a reason that says later data did not repeat it. Keep that label wherever the finding is shown.
 - CodeMode `stats.binomial` calls `learning.BinomialTail`.
 - CodeMode `stats.sign_test` calls `learning.TwoSidedBinomial`.

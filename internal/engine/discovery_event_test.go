@@ -1,0 +1,138 @@
+package engine
+
+import (
+	"fmt"
+	"math"
+	"math/rand"
+	"path/filepath"
+	"testing"
+
+	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/providers"
+)
+
+// ticketRows has two ordinary stores and one with a burst from hour 20 to 38. The
+// burst is over long before the later rows start.
+func ticketRows(seed int64, burst float64) (discovery, later []map[string]any) {
+	rng := rand.New(rand.NewSource(seed))
+	for hour := 0; hour < 96; hour++ {
+		for _, store := range []string{"S1", "S2", "S3"} {
+			count := float64(1 + rng.Intn(2))
+			if store == "S2" && hour >= 20 && hour < 38 {
+				count += burst
+			}
+			row := map[string]any{"ts": fmt.Sprintf("2026-03-%02dT%02d:00:00Z", 1+hour/24, hour%24), "store_id": store, "pos_version": "pos-1", "service_node": "gateway", "ticket_count": count}
+			if hour < 72 {
+				discovery = append(discovery, row)
+			} else {
+				later = append(later, row)
+			}
+		}
+	}
+	return discovery, later
+}
+
+func TestABurstThatIsOverIsConfirmedAndLabeled(t *testing.T) {
+	// The later rows are ordinary, so whether their average is a little above or
+	// below the other stores must not decide anything.
+	for seed := int64(1); seed <= 8; seed++ {
+		f, err := Open(filepath.Join(t.TempDir(), "factory.db"), providers.NewOffline(), clock.NewFrozen())
+		if err != nil {
+			t.Fatal(err)
+		}
+		discovery, later := ticketRows(seed, 9)
+		result, err := f.ConfirmDiscovery("incident-rca", discovery, later)
+		_ = f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Confirmed) != 1 || result.Confirmed[0]["event_over"] != true || result.Confirmed[0]["reason"] != eventOverReason {
+			t.Fatalf("seed %d: %#v", seed, result.Confirmed)
+		}
+	}
+}
+
+func TestOrdinaryLaterRowsDoNotConfirmAFinding(t *testing.T) {
+	hit := detectedPattern{Mechanism: "slice_difference", Slice: map[string]any{"store_id": "S2"}, Measure: "ticket_count", Effect: 2, Support: 72, QueryKind: "starlark"}
+	passed := 0
+	for seed := int64(1); seed <= 40; seed++ {
+		_, later := ticketRows(seed, 0)
+		if holdoutSupportsQuery(hit, nil, later) {
+			passed++
+		}
+	}
+	if passed > 4 {
+		t.Fatalf("%d of 40 ordinary holdouts confirmed a finding", passed)
+	}
+	_, later := ticketRows(1, 0)
+	for _, rec := range later {
+		if rec["store_id"] == "S2" {
+			rec["ticket_count"] = rec["ticket_count"].(float64) + 2
+		}
+	}
+	if !holdoutSupportsQuery(hit, nil, later) {
+		t.Fatal("a difference that repeats must be confirmed")
+	}
+}
+
+func TestOnlyAClearStartAndStopIsAPastEvent(t *testing.T) {
+	event := func(values []float64) bool {
+		// The p-value is taken as passed, so this tests the shape on its own.
+		return endedEvent(detectedPattern{Slice: map[string]any{"series": "a"}, PValue: 1e-9}, seriesRecords(values), "value")
+	}
+	block := func(from, to int, by float64) []float64 {
+		rng, out := rand.New(rand.NewSource(5)), make([]float64, 72)
+		for i := range out {
+			out[i] = 20 + rng.NormFloat64()
+			if i >= from && i < to {
+				out[i] += by
+			}
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		values []float64
+		want   bool
+	}{
+		"burst":            {block(20, 26, 15), true},
+		"long stockout":    {block(12, 60, -20), true},
+		"still going":      {block(20, 72, 15), false},
+		"over at the end":  {block(60, 71, 15), false},
+		"two readings":     {block(20, 22, 15), false},
+		"there from start": {block(0, 30, 15), false},
+	} {
+		if got := event(c.values); got != c.want {
+			t.Errorf("%s: got %v", name, got)
+		}
+	}
+	if endedEvent(detectedPattern{Slice: map[string]any{"series": "a"}, PValue: 0.01}, seriesRecords(block(20, 26, 15)), "value") {
+		t.Error("weak evidence is not enough when later data cannot repeat the event")
+	}
+
+	// Data that wanders or cycles has high and low stretches, but no event.
+	for name, step := range map[string]func(rng *rand.Rand, i int, last float64) float64{
+		"noise":      func(rng *rand.Rand, _ int, _ float64) float64 { return rng.NormFloat64() },
+		"wandering":  func(rng *rand.Rand, _ int, last float64) float64 { return last + rng.NormFloat64() },
+		"persistent": func(rng *rand.Rand, _ int, last float64) float64 { return 0.9*last + rng.NormFloat64() },
+		"daily cycle": func(rng *rand.Rand, i int, _ float64) float64 {
+			return 5*math.Sin(float64(i)/24*2*math.Pi) + rng.NormFloat64()
+		},
+		"counts": func(rng *rand.Rand, _ int, _ float64) float64 { return float64(rng.Intn(4)) },
+	} {
+		rng, wrong := rand.New(rand.NewSource(9)), 0
+		for run := 0; run < 1000; run++ {
+			values, last := make([]float64, 72), 0.0
+			for i := range values {
+				last = step(rng, i, last)
+				values[i] = last
+			}
+			if event(values) {
+				wrong++
+			}
+		}
+		if wrong > 5 {
+			t.Errorf("%s: %d of 1000 series without an event were called one", name, wrong)
+		}
+		t.Logf("%s: %d of 1000", name, wrong)
+	}
+}

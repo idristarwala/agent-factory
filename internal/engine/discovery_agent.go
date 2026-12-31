@@ -620,6 +620,9 @@ func (f *Factory) replicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand detect
 // same direction. A level shift has no comparison slice, so its series only has
 // to be present.
 func holdoutSupportsSlice(cand detectedPattern, holdout []map[string]any) bool {
+	if cand.EventOver {
+		return sliceStillReports(cand, holdout)
+	}
 	if cand.LevelShift {
 		return holdoutEffectAgrees(cand, holdout)
 	}
@@ -645,8 +648,8 @@ func holdoutSupportsQuery(cand detectedPattern, found []detectedPattern, holdout
 			}
 		}
 	}
-	if holdoutEffectAgrees(cand, holdout) {
-		return true
+	if cand.EventOver {
+		return sliceStillReports(cand, holdout)
 	}
 	return holdoutSupportsFound(cand, holdout, found)
 }

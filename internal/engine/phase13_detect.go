@@ -22,6 +22,9 @@ type detectedPattern struct {
 	// LevelShift marks a regime finding whose p-value came from levelShiftTest.
 	// Every other p-value is recomputed from the records.
 	LevelShift bool
+	// EventOver marks an event that clearly started and stopped before the
+	// holdout, so later rows cannot repeat it. See endedEvent.
+	EventOver bool
 }
 
 func asString(v any) string {
