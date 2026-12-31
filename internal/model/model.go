@@ -944,7 +944,7 @@ type Proposal struct {
 	ColdVerifierRounds  int              `json:"cold_verifier_rounds,omitempty"`
 	ColdVerifierClaims  []ColdClaim      `json:"cold_verifier_claims,omitempty"`
 	LessonAdjustments   []map[string]any `json:"lesson_adjustments,omitempty"`
-	// Rules are the rules this answer followed and where each came from.
+	// Rules are the rules in force for this answer and where each came from.
 	Rules []RuleRef `json:"rules,omitempty"`
 }
 

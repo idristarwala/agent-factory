@@ -45,7 +45,7 @@ type RuleImpact struct {
 	MeasuredAt string  `json:"measured_at"`
 }
 
-// RuleRef names a rule a result followed, as it was at that moment.
+// RuleRef names a rule that was in force for a result, as it was at that moment.
 type RuleRef struct {
 	ID        string `json:"id"`
 	Statement string `json:"statement"`
