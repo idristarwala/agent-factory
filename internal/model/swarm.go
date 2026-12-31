@@ -1,5 +1,7 @@
 package model
 
+import "fmt"
+
 const (
 	// SwarmBuildRunning means the steward is still working.
 	SwarmBuildRunning = "building"
@@ -58,11 +60,14 @@ type SwarmBuildRound struct {
 
 // SwarmScore counts answers that matched the known answer.
 type SwarmScore struct {
-	Correct int         `json:"correct"`
-	Total   int         `json:"total"`
-	Errors  int         `json:"errors,omitempty"`
-	Tokens  int         `json:"tokens"`
-	Misses  []SwarmMiss `json:"misses,omitempty"`
+	Correct int `json:"correct"`
+	Total   int `json:"total"`
+	// Fields counts the parts of answers that have named fields.
+	Fields        int         `json:"fields,omitempty"`
+	FieldsCorrect int         `json:"fields_correct,omitempty"`
+	Errors        int         `json:"errors,omitempty"`
+	Tokens        int         `json:"tokens"`
+	Misses        []SwarmMiss `json:"misses,omitempty"`
 }
 
 // SwarmMiss is one case the design answered wrongly.
@@ -75,8 +80,30 @@ type SwarmMiss struct {
 	Reports  []map[string]any `json:"reports,omitempty"`
 }
 
-// Rate is the share of cases answered correctly.
+// Tally puts the score in words, such as "7 of 8", with fields when answers have them.
+func (s SwarmScore) Tally() string {
+	text := fmt.Sprintf("%d of %d", s.Correct, s.Total)
+	if s.Fields > 0 {
+		text += fmt.Sprintf(" (%d of %d fields)", s.FieldsCorrect, s.Fields)
+	}
+	return text
+}
+
+// Better says whether s beats other on the same cases. Answers with named fields
+// are compared field by field, so an answer that is nearly right counts for more.
+func (s SwarmScore) Better(other SwarmScore) bool {
+	if s.FieldsCorrect != other.FieldsCorrect {
+		return s.FieldsCorrect > other.FieldsCorrect
+	}
+	return s.Correct > other.Correct
+}
+
+// Rate is the share answered correctly: of fields when answers have them,
+// otherwise of cases.
 func (s SwarmScore) Rate() float64 {
+	if s.Fields > 0 {
+		return float64(s.FieldsCorrect) / float64(s.Fields)
+	}
 	if s.Total == 0 {
 		return 0
 	}

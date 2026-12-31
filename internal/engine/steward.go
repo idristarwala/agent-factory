@@ -178,7 +178,7 @@ type stewardRun struct {
 	build             model.SwarmBuild
 	best              *domains.Domain
 	bestDraft         stewardDraftDomain
-	bestCorrect       int
+	bestScore         model.SwarmScore
 	seen              []string
 	saveErr           error
 	// current is the design being improved.
@@ -231,8 +231,8 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 		r.build.TotalTokens += score.Tokens
 		record.Practice = &score
 		r.build.Rounds = append(r.build.Rounds, record)
-		if r.best == nil || score.Correct > r.bestCorrect {
-			r.best, r.bestDraft, r.bestCorrect = def, draft, score.Correct
+		if r.best == nil || score.Better(r.bestScore) {
+			r.best, r.bestDraft, r.bestScore = def, draft, score
 		}
 		if score.Correct == score.Total {
 			return
@@ -244,7 +244,7 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 func mistakeFeedback(draft stewardDraftDomain, score model.SwarmScore) map[string]any {
 	return map[string]any{
 		"previous_design": draftDoc(draft), "mistakes": trimMisses(score.Misses),
-		"score": fmt.Sprintf("%d of %d past cases right", score.Correct, score.Total),
+		"score": score.Tally() + " past cases right",
 	}
 }
 
@@ -272,7 +272,7 @@ func (r *stewardRun) examine(ctx context.Context) {
 		return
 	}
 	r.build.Team, r.build.TotalTokens = &team, r.build.TotalTokens+team.Tokens
-	r.build.TeamKept = team.Correct > single.Correct
+	r.build.TeamKept = team.Better(single)
 }
 
 func (r *stewardRun) adopt() error {
@@ -282,7 +282,7 @@ func (r *stewardRun) adopt() error {
 	}
 	r.build.DomainID, r.build.Status = d.ID, model.SwarmBuildReady
 	if r.build.Reason = buildSummary(r.build); r.build.Previous != nil {
-		r.build.Reason += fmt.Sprintf("; the previous design got %d", r.build.Previous.Correct)
+		r.build.Reason += "; the previous design got " + r.build.Previous.Tally()
 	}
 	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, UpdatedAt: r.f.Clock.NowISO()}
 	record.Input.Cases = nil
@@ -552,6 +552,8 @@ func (f *Factory) scoreDefinition(ctx context.Context, def *domains.Domain, case
 	total := model.SwarmScore{}
 	for _, part := range parts {
 		total.Correct += part.Correct
+		total.Fields += part.Fields
+		total.FieldsCorrect += part.FieldsCorrect
 		total.Total += part.Total
 		total.Errors += part.Errors
 		total.Tokens += part.Tokens
@@ -562,6 +564,10 @@ func (f *Factory) scoreDefinition(ctx context.Context, def *domains.Domain, case
 
 func (f *Factory) scoreShard(ctx context.Context, def *domains.Domain, cases []LabeledCase, team bool) model.SwarmScore {
 	score := model.SwarmScore{Total: len(cases)}
+	for _, item := range cases {
+		want, _ := asStructuredMap(item.Expected)
+		score.Fields += len(want)
+	}
 	scratch, cleanup, err := f.stewardScratch(def, team)
 	if err != nil {
 		score.Errors = len(cases)
@@ -581,6 +587,9 @@ func (f *Factory) scoreShard(ctx context.Context, def *domains.Domain, cases []L
 		if err != nil {
 			// One retry, so a dropped connection is not scored as a wrong answer.
 			prop, caseID, err = scratch.answerPastCase(ctx, d, item, fmt.Sprintf("past-%d-again", i))
+		}
+		if err == nil {
+			score.FieldsCorrect += matchingFields(prop.Answer, item.Expected)
 		}
 		if err == nil && pastAnswerMatches(d, prop.Answer, item.Expected) {
 			score.Correct++
@@ -620,6 +629,19 @@ func pastAnswerMatches(d model.Domain, got, want any) bool {
 		}
 	}
 	return answersEqual(got, want) || fmt.Sprint(got) == fmt.Sprint(want)
+}
+
+func matchingFields(got, want any) int {
+	expected, _ := asStructuredMap(want)
+	given, _ := asStructuredMap(got)
+	right := 0
+	for name, value := range expected {
+		answer, ok := given[name]
+		if ok && (answersEqual(answer, value) || fmt.Sprint(answer) == fmt.Sprint(value)) {
+			right++
+		}
+	}
+	return right
 }
 
 func (f *Factory) teamReports(caseID string) []map[string]any {
@@ -666,11 +688,11 @@ func buildSummary(build model.SwarmBuild) string {
 	case build.Single == nil:
 		return "untested: there were too few past cases to hold any back"
 	case build.TeamKept:
-		return fmt.Sprintf("the team got %d of %d held-back cases right, one agent got %d", build.Team.Correct, build.Team.Total, build.Single.Correct)
+		return "the team got " + build.Team.Tally() + " held-back cases right, one agent got " + build.Single.Tally()
 	case build.Team != nil:
-		return fmt.Sprintf("one agent runs: it got %d of %d held-back cases right, the team got %d", build.Single.Correct, build.Single.Total, build.Team.Correct)
+		return "one agent runs: it got " + build.Single.Tally() + " held-back cases right, the team got " + build.Team.Tally()
 	default:
-		return fmt.Sprintf("one agent got %d of %d held-back cases right", build.Single.Correct, build.Single.Total)
+		return "one agent got " + build.Single.Tally() + " held-back cases right"
 	}
 }
 

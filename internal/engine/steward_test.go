@@ -27,6 +27,7 @@ type swarmModel struct {
 	designs   []string
 	briefs    []string
 	addAgent  bool
+	fields    bool
 	soloLimit float64
 	teamLimit float64
 	findings  map[string]int
@@ -78,6 +79,9 @@ func (m *swarmModel) reply(raw string) string {
 	answer := "small"
 	if size >= limit {
 		answer = "big"
+	}
+	if m.fields {
+		return fmt.Sprintf(`{"answer":{"code":"P-%v","kind":%q},"fields":[{"name":"code","value":"P-%v","reason":"size","cited_evidence":[]},{"name":"kind","value":%q,"reason":"size","cited_evidence":[]}],"reasons":["size"],"doubt":0.1,"cited_evidence":[]}`, size, answer, size, answer)
 	}
 	return fmt.Sprintf(`{"answer":%q,"reasons":["size"],"doubt":0.1,"cited_evidence":[]}`, answer)
 }
@@ -157,6 +161,27 @@ func TestStewardBuildsATeamThatBeatsOneAgent(t *testing.T) {
 	result, err := f.RunCase(d.ID, map[string]any{"size": 55.0})
 	if err != nil || result.Answer != "big" || len(result.Reports) != 1 {
 		t.Fatalf("result %+v err %v", result, err)
+	}
+}
+
+// Extracted answers are nearly all different, and most mistakes touch one field.
+func TestStewardComparesAnswersWithNamedFields(t *testing.T) {
+	var cases []engine.LabeledCase
+	for _, item := range parcels(t) {
+		size := 0
+		for _, fact := range item.Evidence {
+			_, _ = fmt.Sscan(fmt.Sprint(fact.Value), &size)
+		}
+		item.Expected = map[string]any{"code": fmt.Sprintf("P-%d", size), "kind": item.Expected}
+		cases = append(cases, item)
+	}
+	f := stewardFactory(t, &swarmModel{designs: []string{goodDesign}, fields: true, soloLimit: 60, teamLimit: 50})
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: cases})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if build.HeldOutCases != 16 || !build.TeamKept || build.Team.FieldsCorrect != 32 || build.Single.FieldsCorrect >= 32 || build.Single.FieldsCorrect < 16 {
+		t.Fatalf("held back %d, kept %v, %s", build.HeldOutCases, build.TeamKept, build.Reason)
 	}
 }
 

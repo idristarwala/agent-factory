@@ -186,8 +186,9 @@ func sortedKeys(row map[string]any) []string {
 }
 
 // splitPastCases keeps about a third of the cases away from the steward. Every
-// answer keeps at least one example on the steward's side, and cases with the
-// same input stay on one side so a held-back case is never a repeat.
+// answer keeps at least one example on the steward's side, unless most answers
+// are unique, as extracted attributes are. Cases with the same input stay on one
+// side so a held-back case is never a repeat.
 func splitPastCases(cases []LabeledCase) (practice, heldOut []LabeledCase) {
 	type group struct {
 		key   string
@@ -208,11 +209,16 @@ func splitPastCases(cases []LabeledCase) (practice, heldOut []LabeledCase) {
 	if len(groups) >= 6 {
 		want = len(groups) / 3
 	}
+	distinct := map[string]bool{}
+	for _, g := range groups {
+		distinct[fmt.Sprint(g.cases[0].Expected)] = true
+	}
+	open := len(distinct)*2 > len(groups)
 	seen := map[string]bool{}
 	held := 0
 	for _, g := range groups {
 		answer := fmt.Sprint(g.cases[0].Expected)
-		if !seen[answer] || held >= want {
+		if !open && !seen[answer] || held >= want {
 			seen[answer] = true
 			practice = append(practice, g.cases...)
 			continue

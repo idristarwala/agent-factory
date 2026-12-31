@@ -104,7 +104,7 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	if score.Correct == score.Total {
 		return r.unchanged("the current design gets every practice case right")
 	}
-	r.best, r.bestCorrect = current, score.Correct
+	r.best, r.bestScore = current, score
 	feedback := mistakeFeedback(draft, score)
 	if created := r.f.agentsCreatedDuringRuns(r.build.DomainID, draft.Agents); len(created) > 0 {
 		feedback["agents_added_during_runs"] = created
@@ -117,11 +117,11 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	r.build.Previous, r.build.TotalTokens = &previous, r.build.TotalTokens+previous.Tokens
 	r.build.TeamKept = false
 	r.examine(ctx)
-	after := r.build.Single.Correct
+	after := *r.build.Single
 	if r.build.TeamKept {
-		after = r.build.Team.Correct
+		after = *r.build.Team
 	}
-	if after <= previous.Correct {
+	if !after.Better(previous) {
 		return r.unchanged("the new design did not do better on the held-back cases")
 	}
 	return r.adopt()

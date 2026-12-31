@@ -3490,6 +3490,12 @@
                     "errors": {
                       "type": "integer"
                     },
+                    "fields": {
+                      "type": "integer"
+                    },
+                    "fields_correct": {
+                      "type": "integer"
+                    },
                     "misses": {
                       "items": {
                         "additionalProperties": false,
