@@ -291,7 +291,7 @@ describe("business review UI", () => {
     expect(screen.getByText("Execution mode: practice")).toBeTruthy();
     expect(screen.getByText("Shadow delivery")).toBeTruthy();
     expect(screen.getByText("Agreement rate: 1")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Agents" }));
+    await openAdvanced(user, /Agents in detail/);
     expect(await screen.findByRole("heading", { name: "Specialist teams" })).toBeTruthy();
     expect(screen.getByText("Spawned: 2")).toBeTruthy();
     expect(screen.getByText("reader — completed — split")).toBeTruthy();

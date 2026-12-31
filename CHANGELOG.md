@@ -48,6 +48,7 @@
 - Needs you checks one answer at a time and shows what was looked up before the suggestion. A reason given with a correction becomes a suggested rule. See #715.
 - `GET /api/proposals?status=pending` leaves out proposals whose case has ended or has a newer proposal, so a corrected answer does not return to the queue. See #715.
 - Rules has its own plain screen. Each rule shows where it came from and whether it helps, and owners can add, approve, pause, or choose between rules that disagree. Rules that wait for a person also show under Needs you. The older lessons screen is under Advanced. See #724.
+- Agents has its own plain screen. It lists who works on each goal, how the group did against one agent on the same test, and what each agent was told and did lately. A test on fewer than 30 requests is called an early sign. The older specialist screen is under Advanced. See #733.
 - Approve and activate no longer assesses a lesson and accepts every affected case in one click. The owner sees each changed case before and after, accepts those cases deliberately, and nothing unseen is sent as consent. See #640.
 
 ### Evaluation
