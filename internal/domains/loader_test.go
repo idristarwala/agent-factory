@@ -1,6 +1,7 @@
 package domains_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,5 +86,70 @@ func TestUnknownForecastingToolRefused(t *testing.T) {
 	d.PatternVocab.Tools = []string{"forecast_series"}
 	if err := domains.ValidateDefinition(d); err != nil {
 		t.Fatalf("a named tool was refused: %v", err)
+	}
+}
+
+func TestLoadDomainParsesMCPEnv(t *testing.T) {
+	dir := t.TempDir()
+	body := `id: mcp-env-load
+goal: load mcp env
+case_definition: item
+allowed_answers: [ok]
+spending_limit: 10
+h_max: 0.1
+expert_time_limit: 5
+mcp:
+  - name: catalog
+    transport: stdio
+    command: ./catalog-mcp
+    env:
+      CATALOG_TOKEN: "${secret:AGENT_FACTORY_SOURCE_SECRET_CATALOG}"
+      PLAIN_FLAG: "yes"
+    inherit_env: false
+`
+	if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# MCP\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := domains.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.MCP) != 1 || loaded.MCP[0].Env["PLAIN_FLAG"] != "yes" || loaded.MCP[0].Env["CATALOG_TOKEN"] != "${secret:AGENT_FACTORY_SOURCE_SECRET_CATALOG}" {
+		t.Fatalf("mcp env %#v", loaded.MCP)
+	}
+	if loaded.MCP[0].InheritEnv {
+		t.Fatal("inherit_env should stay false")
+	}
+}
+
+func TestLoadDomainRefusesInvalidMCPEnvNames(t *testing.T) {
+	for _, name := range []string{"", "FOO=BAR", "FOO-BAR", "1BAD"} {
+		dir := t.TempDir()
+		body := fmt.Sprintf(`id: mcp-env-bad
+goal: load mcp env
+case_definition: item
+allowed_answers: [ok]
+spending_limit: 10
+h_max: 0.1
+expert_time_limit: 5
+mcp:
+  - name: catalog
+    transport: stdio
+    command: ./catalog-mcp
+    env:
+      %q: "x"
+`, name)
+		if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# MCP\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := domains.Load(dir); err == nil {
+			t.Fatalf("env name %q should be refused", name)
+		}
 	}
 }

@@ -6,6 +6,14 @@
 
 - A steward build estimates the final held-back test from the measured cost of a past case, with a safety margin, and skips or shrinks that test when the remaining budget cannot cover it. If a build stops after a design has been scored, that design is kept and marked as not finally tested. See #771.
 
+### Docs
+
+- Any building agent may merge after Antigravity's ready-to-merge review, and each agent labels the issues and pull requests it claims. See #773.
+
+### Security
+
+- Stdio MCP servers no longer inherit the factory process environment. Children receive an OS allowlist plus declared `mcp[].env` values, including `${secret:NAME}` references. `inherit_env: true` is an explicit opt-in that logs a warning. HTTP-loaded domains cannot set loader, search-path, or interpreter-startup names in `mcp[].env`. See #759.
+
 ## 1.8.0 - 2026-12-31
 
 ### Security
