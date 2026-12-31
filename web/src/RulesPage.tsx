@@ -42,8 +42,10 @@ export function RulesPage({ domains, focusId, canChange, version, onOpenRule, on
   const [adding, setAdding] = useState(false);
   const domainKey = domains.map((domain) => String(domain.id)).join("|");
 
+  const newest = useRef(0);
   /** Null when the rules could not be read, which says nothing about what they do now. */
   const load = useCallback(async (): Promise<Rule[] | null> => {
+    const turn = ++newest.current;
     let found: Rule[] | null = null;
     const ids = domainKey.split("|").filter(Boolean);
     try {
@@ -53,11 +55,16 @@ export function RulesPage({ domains, focusId, canChange, version, onOpenRule, on
         ...ids.map(async (id) => asRows(await getJSON(`/api/domains/${id}/rules`)) as Rule[]),
       ]);
       found = (lists as Rule[][]).flatMap((list, index) => list.map((rule) => ({ ...rule, domain_id: rule.domain_id ?? ids[index] })));
-      setRules(found);
-      setConflicts(open as RuleConflict[]);
-      setLoadError("");
+      // A slow, older answer must not replace a newer one.
+      if (turn === newest.current) {
+        setRules(found);
+        setConflicts(open as RuleConflict[]);
+        setLoadError("");
+      }
     } catch (err) {
-      setLoadError(message(err));
+      if (turn === newest.current) {
+        setLoadError(message(err));
+      }
     }
     setLoaded(true);
     return found;

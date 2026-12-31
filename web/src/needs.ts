@@ -15,7 +15,8 @@ export type Needs = {
 
 export const noNeeds: Needs = { answers: [], answersTotal: 0, questions: [], steps: [], rules: [], tests: [], problems: [] };
 
-export async function loadNeeds(): Promise<Needs> {
+/** Waiting rules count only for someone who can decide them. */
+export async function loadNeeds(canChangeRules: boolean): Promise<Needs> {
   const problems: string[] = [];
   async function load(path: string, name: string): Promise<unknown> {
     try {
@@ -34,7 +35,7 @@ export async function loadNeeds(): Promise<Needs> {
     load("/api/proposals?status=pending&limit=50", "answers"),
     load("/api/questions?limit=50", "questions"),
     load("/api/deferred?status=pending", "steps to approve"),
-    loadRules(),
+    canChangeRules ? loadRules() : [],
     load("/api/evaluations", "test results"),
   ]);
   const answerRows = asRows(answers);

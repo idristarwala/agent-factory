@@ -139,7 +139,7 @@ export function App() {
 
   async function refreshNeeds() {
     const asked = visit.current;
-    const loaded = await loadNeeds();
+    const loaded = await loadNeeds(ownerOrPolicy(principal?.authorities));
     if (asked !== visit.current) {
       return;
     }
@@ -307,6 +307,7 @@ export function App() {
     setPrincipal(null);
     setStatus(null);
     setRows([]);
+    setDomains([]);
     setNeeds(noNeeds);
     setNeedsLoaded(false);
     setFocusAnswer("");

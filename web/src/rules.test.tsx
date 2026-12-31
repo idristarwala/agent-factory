@@ -67,6 +67,12 @@ describe("rules", () => {
     expect(screen.getByRole("button", { name: /Needs you 3/ })).toBeTruthy();
   });
 
+  it("does not count waiting rules for someone who cannot decide them", async () => {
+    serve("/", "expert");
+    expect(await screen.findByRole("heading", { level: 1 })).toBeTruthy();
+    expect(await screen.findByText("Nothing needs you right now.")).toBeTruthy();
+  });
+
   it("pauses a rule from the list", async () => {
     const posts = serve("/rules");
     await userEvent.click(await screen.findByRole("switch", { name: /Bills go to billing/ }));
