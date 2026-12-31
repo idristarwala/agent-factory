@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -344,5 +345,60 @@ func TestLearningStopsAtTheSpendingLimit(t *testing.T) {
 	}
 	if report = learn(t, f); len(report.SwitchedOn) != 1 {
 		t.Fatalf("the feedback was lost: %+v", report)
+	}
+}
+
+func TestOnlyPolicyActorsChangeRules(t *testing.T) {
+	f := ruleFactory(t, &swarmModel{soloLimit: 60, teamLimit: 60}, "Parcels are big from 50 up.")
+	rule := onlyRule(t, f)
+	for _, authority := range []string{"expert", "clerk", "customer", "policy"} {
+		id := authority + "-9"
+		if err := f.RegisterPerson(model.Person{ID: id, Name: id, Authorities: []string{authority}}); err != nil {
+			t.Fatal(err)
+		}
+		_, supply := f.SupplyRule(context.Background(), "parcels", id, "Parcels over 90 are big.")
+		_, pause := f.PauseRule(rule.ID, id)
+		_, approve := f.ApproveRule(rule.ID, id, "needed")
+		_, learned := f.LearnRules(context.Background(), "parcels", id, false)
+		for change, err := range map[string]error{"supply": supply, "pause": pause, "approve": approve, "learn": learned} {
+			if allowed := authority == "policy"; (err == nil) != allowed {
+				t.Fatalf("%s %s: %v", authority, change, err)
+			}
+		}
+	}
+}
+
+func TestPostgresKeepsRulesAndTheirEffect(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	m := &swarmModel{designs: []string{soloDesign}, soloLimit: 60, teamLimit: 60}
+	f := stewardFactoryAt(t, m, dsn)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(want string, rules int) {
+		t.Helper()
+		// Each check opens the factory again, so only the database carries the rule.
+		f = stewardFactoryAt(t, m, dsn)
+		got, err := f.RunCase(build.DomainID, map[string]any{"size": 54.0})
+		if err != nil || got.Answer != want || len(got.Rules) != rules {
+			t.Fatalf("want %s under %d rules, got %+v: %v", want, rules, got, err)
+		}
+	}
+	run("small", 0)
+	rule, err := f.SupplyRule(context.Background(), build.DomainID, "local", "Parcels are big from 50 up.")
+	if err != nil || rule.State != model.RuleOn {
+		t.Fatalf("rule %+v: %v", rule, err)
+	}
+	run("big", 1)
+	if _, err := f.PauseRule(rule.ID, "local"); err != nil {
+		t.Fatal(err)
+	}
+	run("small", 0)
+	if rules, err := f.ListRules(build.DomainID); err != nil || len(rules) != 1 || rules[0].State != model.RulePaused || rules[0].Source != model.RuleSupplied {
+		t.Fatalf("rules %+v: %v", rules, err)
 	}
 }

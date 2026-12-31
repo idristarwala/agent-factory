@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/idristarwala/agent-factory/internal/model"
 )
 
 func TestRuleRoutes(t *testing.T) {
-	_, srv, token := startAPI(t, "rules.db")
+	f, srv, token := startAPI(t, "rules.db")
 	for _, path := range []string{"/api/domains/missing/rules", "/api/domains/missing/rules/learn", "/api/rules/les_missing/approve", "/api/rules/les_missing/pause"} {
 		if code, _ := postStatus(t, "", srv.URL+path, map[string]any{"statement": "x"}); code != http.StatusUnauthorized {
 			t.Fatalf("unsigned %s got %d", path, code)
@@ -32,5 +34,21 @@ func TestRuleRoutes(t *testing.T) {
 	}
 	if code, body = postStatus(t, token, srv.URL+"/api/domains/parcels/rules/learn", map[string]any{}); code == http.StatusOK || !strings.Contains(fmt.Sprint(body), "connect a provider") {
 		t.Fatalf("learning without a model: %d %s", code, fmt.Sprint(body))
+	}
+	if err := f.RegisterPerson(model.Person{ID: "expert-1", Name: "Expert", Authorities: []string{"expert"}}); err != nil {
+		t.Fatal(err)
+	}
+	expert, err := f.IssueToken("expert-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := f.ListRules("parcels")
+	if err != nil || len(rules) != 1 {
+		t.Fatalf("rules %+v: %v", rules, err)
+	}
+	for _, path := range []string{"/api/domains/parcels/rules", "/api/domains/parcels/rules/learn", "/api/rules/" + rules[0].ID + "/approve", "/api/rules/" + rules[0].ID + "/pause"} {
+		if code, body := postStatus(t, expert, srv.URL+path, map[string]any{"statement": "Parcels over 90 are big."}); code != http.StatusForbidden {
+			t.Fatalf("an expert reached %s: %d %s", path, code, fmt.Sprint(body))
+		}
 	}
 }
