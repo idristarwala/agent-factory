@@ -1,3 +1,5 @@
+import type { RuleRef } from "./rules";
+
 export type Row = Record<string, unknown>;
 
 export type Principal = {
@@ -44,6 +46,7 @@ export type Proposal = {
   reasons?: string[];
   doubt?: number;
   lesson_ids?: string[];
+  rules?: RuleRef[];
   fields?: FieldProposal[];
   check_results?: CheckResult[];
   pin_conflicts?: PinConflict[];

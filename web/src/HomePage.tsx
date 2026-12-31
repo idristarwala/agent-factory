@@ -44,7 +44,7 @@ export function HomePage({ needs, loaded, domains, finished, canChangeMode, onOp
   }
 
   const only = domains.length === 1 ? domains[0] : null;
-  const total = needsCount(needs) + needs.rules.length;
+  const total = needsCount(needs);
   const waiting = total === 0 ? "Nothing needs you right now" : `${countOf(total, "thing needs", "things need")} you`;
   const more = needs.answersTotal - answers.length;
 
@@ -91,9 +91,9 @@ export function HomePage({ needs, loaded, domains, finished, canChangeMode, onOp
             )}
             {needs.rules.length > 0 && (
               <HomeRow
-                title={`Review ${countOf(needs.rules.length, "suggested rule")}`}
+                title={`Review ${countOf(needs.rules.length, "rule")}`}
                 detail={String(needs.rules[0].statement ?? "")}
-                onClick={() => onOpen("lessons")}
+                onClick={() => onOpen("rules")}
               />
             )}
           </ul>

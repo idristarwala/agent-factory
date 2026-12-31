@@ -33,8 +33,8 @@ describe("role-gated workspaces", () => {
     expect(visible.map((item) => item.id)).toEqual(["review", "learning", "discovery", "admin"]);
   });
 
-  it("keeps Agents and Rules out of a clerk's menu", () => {
-    expect(visibleMenu("clerk", ["decide"]).map((item) => item.label)).toEqual(["Home", "Needs you", "Advanced"]);
+  it("keeps Agents out of a clerk's menu", () => {
+    expect(visibleMenu("clerk", ["decide"]).map((item) => item.label)).toEqual(["Home", "Needs you", "Rules", "Advanced"]);
   });
 
   it("gives every screen its own plain name", () => {
