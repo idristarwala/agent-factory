@@ -53,15 +53,26 @@ func IsReasoningModel(model string) bool {
 	if n == "" {
 		return false
 	}
-	for _, prefix := range []string{"o1", "o3", "o4", "gpt-5", "claude-haiku-5", "grok-4.3", "grok-4.5", "grok-4.6", "grok-4.7"} {
-		if n == prefix || strings.HasPrefix(n, prefix+"-") || strings.Contains(n, "/"+prefix) || strings.Contains(n, "/"+prefix+"-") {
-			return true
-		}
+	if ofFamily(n, "o1", "o3", "o4", "gpt-5", "gpt-6", "claude-haiku-5", "grok-4.3", "grok-4.5", "grok-4.6", "grok-4.7") {
+		return true
 	}
 	return strings.Contains(n, "reason") ||
 		strings.Contains(n, "thinking") ||
 		strings.Contains(n, "deepseek-r") ||
 		strings.Contains(n, "qwq")
+}
+
+// ofFamily reports whether a model id, with or without a gateway's prefix, is
+// one of these families or a version of one, such as gpt-6 for openai/gpt-6.1-sol.
+func ofFamily(model string, families ...string) bool {
+	id := strings.ToLower(strings.TrimSpace(model))
+	id = id[strings.LastIndex(id, "/")+1:]
+	for _, family := range families {
+		if rest, ok := strings.CutPrefix(id, family); ok && (rest == "" || strings.ContainsRune("-.:", rune(rest[0]))) {
+			return true
+		}
+	}
+	return false
 }
 
 // EscalateMaxTokens doubles the completion budget for one truncation retry,

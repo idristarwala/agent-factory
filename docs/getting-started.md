@@ -38,7 +38,7 @@ Set one provider key. For example:
 
 ```bash
 export OPENAI_API_KEY=...
-export OPENAI_MODEL=gpt-4o-mini
+export OPENAI_MODEL=gpt-6-luna
 ```
 
 You can use a different model for each role, or a gateway such as OpenRouter. See [Configuration](configuration.md#model-providers).

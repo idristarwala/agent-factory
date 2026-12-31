@@ -462,7 +462,20 @@ func (p *httpProvider) completionTokensField() string {
 	if strings.EqualFold(strings.TrimSpace(p.maxTokensField), "max_completion_tokens") {
 		return "max_completion_tokens"
 	}
+	// OpenAI's own reasoning models refuse max_tokens.
+	if p.maxTokensField == "" && p.name == "openai" && ofFamily(p.model, "o1", "o3", "o4", "gpt-5", "gpt-6") {
+		return "max_completion_tokens"
+	}
 	return "max_tokens"
+}
+
+// chatEffort is the reasoning effort for a chat completion. From GPT-5.4,
+// OpenAI accepts function tools there only without reasoning.
+func (p *httpProvider) chatEffort(req Request) string {
+	if p.name == "openai" && len(req.Tools) > 0 && ofFamily(p.model, "gpt-5.4", "gpt-5.5", "gpt-6") {
+		return "none"
+	}
+	return p.effort(req)
 }
 
 func (p *httpProvider) applyExtraHeaders(headers map[string]string) {
@@ -799,9 +812,12 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 				payload["tools"] = req.Tools
 			}
 		}
-		if effort := p.effort(req); effort != "" {
+		if effort := p.chatEffort(req); effort != "" {
 			payload["reasoning_effort"] = effort
-			payload["reasoning"] = map[string]any{"effort": effort}
+			if p.name != "openai" {
+				// Gateways read this form. OpenAI refuses fields it does not know.
+				payload["reasoning"] = map[string]any{"effort": effort}
+			}
 		}
 		if p.key != "" {
 			headers["Authorization"] = "Bearer " + p.key

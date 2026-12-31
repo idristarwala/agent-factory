@@ -176,8 +176,8 @@ func TestReasoningModelUsesHigherDefaultMaxTokens(t *testing.T) {
 	if _, err := providers.NewOpenAI(srv.URL, "k", "o3-mini").Complete(context.Background(), providers.Request{}); err != nil {
 		t.Fatal(err)
 	}
-	if got["max_tokens"] != float64(16384) {
-		t.Fatalf("reasoning max_tokens=%v", got["max_tokens"])
+	if got["max_completion_tokens"] != float64(16384) {
+		t.Fatalf("reasoning max_completion_tokens=%v", got["max_completion_tokens"])
 	}
 }
 

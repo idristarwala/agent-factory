@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"bytes"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -30,5 +33,25 @@ func TestUsageCostDoesNotDoubleBillOpenAIReasoningTokens(t *testing.T) {
 	want = 0.15 + 0.60
 	if got < want-1e-9 || got > want+1e-9 {
 		t.Fatalf("catalog cost=%v want %v", got, want)
+	}
+}
+
+func TestAModelWithoutAPriceWarnsOnce(t *testing.T) {
+	var logs bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	usage := providers.Usage{PromptTokens: 10, CompletionTokens: 10, TotalTokens: 20}
+	for range 2 {
+		if got := usageCostModel(model.Domain{}, usage, 0, "model-nobody-priced"); got < 0.0019 {
+			t.Fatalf("an unknown price must count high, got %v", got)
+		}
+	}
+	if got := strings.Count(logs.String(), "model=model-nobody-priced"); got != 1 {
+		t.Fatalf("warned %d times: %s", got, logs.String())
+	}
+	usageCostModel(model.Domain{}, usage, 0, "gpt-6-luna")
+	if strings.Contains(logs.String(), "gpt-6-luna") {
+		t.Fatal("warned about a model with a price")
 	}
 }

@@ -26,12 +26,14 @@ func TestLookupPriceCatalogAndPrefix(t *testing.T) {
 
 func TestLookupPriceTakesTheLongestMatch(t *testing.T) {
 	for id, want := range map[string]float64{
-		"gpt-4o-mini-2024-07-18":           0.15,
-		"gemini-3.5-flash-lite":            0.30,
-		"google/gemini-3.5-flash-lite-001": 0.30,
-		"claude-opus-5-6":                  4.00,
-		"anthropic/claude-haiku-5.5":       0.10,
-		"x-ai/grok-4.7":                    2.00,
+		"gpt-4o-mini-2024-07-18":                0.15,
+		"gemini-3.5-flash-lite":                 0.30,
+		"google/gemini-3.5-flash-lite-001":      0.30,
+		"claude-opus-5-6":                       4.00,
+		"anthropic/claude-haiku-5.5":            0.10,
+		"x-ai/grok-4.7":                         2.00,
+		"openrouter/anthropic/claude-haiku-5.5": 0.10,
+		"gpt-6-luna":                            0.10,
 	} {
 		price, ok := providers.LookupPrice(id)
 		if !ok || price.PromptUSDPerMillion != want {
@@ -47,14 +49,15 @@ func TestDefaultModelsAreCurrentAndPriced(t *testing.T) {
 		if _, ok := providers.LookupPrice(id); !ok {
 			t.Errorf("%s default %q has no price", kind, id)
 		}
-		if id == "claude-3-5-haiku-latest" || id == "gemini-2.0-flash" || id == "grok-2-latest" {
+		if id == "gpt-4o-mini" || id == "claude-3-5-haiku-latest" || id == "gemini-2.0-flash" || id == "grok-2-latest" {
 			t.Errorf("%s default %q is shut down", kind, id)
 		}
 	}
 }
 
 func TestThinkingModelsGetRoomToAnswer(t *testing.T) {
-	for id, want := range map[string]bool{"claude-haiku-5-5": true, "grok-4.3": true, "x-ai/grok-4.7": true, "gemini-3.5-flash-lite": false, "gpt-4o-mini": false} {
+	for id, want := range map[string]bool{"claude-haiku-5-5": true, "grok-4.3": true, "x-ai/grok-4.7": true, "gemini-3.5-flash-lite": false, "gpt-4o-mini": false,
+		"claude-haiku-5.5": true, "openrouter/anthropic/claude-haiku-5.5": true, "gpt-6-luna": true, "gpt-5.4-mini": true, "openai/gpt-6.1-sol": true, "o3-mini": true, "gpt-50": false} {
 		if got := providers.IsReasoningModel(id); got != want {
 			t.Errorf("%s: reasoning=%v, want %v", id, got, want)
 		}
