@@ -58,6 +58,11 @@ func nextDemand(raw string) float64 {
 
 func demandFactory(t *testing.T, answer func(raw string) float64) *engine.Factory {
 	t.Helper()
+	return demandFactoryFunc(t, answer)
+}
+
+func demandFactoryFunc(t *testing.T, answer func(raw string) float64) *engine.Factory {
+	t.Helper()
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		raw := string(body)
@@ -164,19 +169,50 @@ func TestLowClosenessStillReportsBaseline(t *testing.T) {
 }
 
 func TestImproveDefaultsMinSkill(t *testing.T) {
-	f := demandFactory(t, lastSales)
+	betterDesign := strings.Replace(demandDesign, "Forecast tomorrow's demand.", "Forecast tomorrow's demand from the recent trend.", 1)
+	improving := false
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		raw := string(body)
+		answer := lastSales(raw)
+		if strings.Contains(raw, "from the recent trend") {
+			answer = nextDemand(raw)
+		}
+		content := fmt.Sprintf(`{"answer":{"answer":%v},"answer_kind":"answered","fields":[{"name":"answer","value":%v,"reason":"n","cited_evidence":[]}],"reasons":["n"],"doubt":0.1,"cited_evidence":[]}`, answer, answer)
+		if strings.Contains(raw, "You are the steward.") {
+			content = demandDesign
+			if improving {
+				content = betterDesign
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": content}}},
+			"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": 0.000001},
+		})
+	}))
+	t.Cleanup(llm.Close)
+	t.Setenv("AGENT_FACTORY_PROVIDER", "openai-compatible")
+	t.Setenv("OPENAI_COMPATIBLE_BASE_URL", llm.URL)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "test")
+	t.Setenv("OPENAI_COMPATIBLE_MODEL", "test-model-demand")
+	f, err := engine.Open(t.TempDir()+"/demand.db", providers.SelectFromEnv(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
 	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Forecast demand", Cases: demandCases(t), MaxRounds: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
+	improving = true
 	improved, err := f.ImproveSwarm(context.Background(), build.DomainID, "local")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if improved.MinSkill != nil && *improved.MinSkill != 0.10 {
-		t.Fatalf("improve min skill %v", improved.MinSkill)
+	if strings.HasPrefix(improved.Reason, "unchanged") {
+		t.Fatalf("improve should adopt the better design: %s", improved.Reason)
 	}
-	if improved.Baseline != nil && (improved.MinSkill == nil || *improved.MinSkill != 0.10) {
-		t.Fatalf("an improve that scores the baseline should default min skill, got %v", improved.MinSkill)
+	if improved.Baseline == nil || improved.MinSkill == nil || *improved.MinSkill != 0.10 {
+		t.Fatalf("improve should score the baseline and default min skill: baseline %v min skill %v reason %s", improved.Baseline, improved.MinSkill, improved.Reason)
 	}
 }

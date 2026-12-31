@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -46,36 +48,6 @@ func scoreSameAsToday(d model.Domain, cases []LabeledCase) (model.SwarmScore, in
 	return score, score.Total
 }
 
-func numericExpected(cases []LabeledCase) bool {
-	return len(numericFieldNames(cases)) > 0 && allNumericExpected(cases)
-}
-
-func allNumericExpected(cases []LabeledCase) bool {
-	if len(cases) == 0 {
-		return false
-	}
-	for _, item := range cases {
-		if _, structured := asStructuredMap(item.Expected); structured {
-			found := false
-			fields, _ := asStructuredMap(item.Expected)
-			for _, value := range fields {
-				if _, ok := numericValue(value); ok {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return false
-			}
-			continue
-		}
-		if _, ok := numericValue(item.Expected); !ok {
-			return false
-		}
-	}
-	return true
-}
-
 func numericFieldNames(cases []LabeledCase) []string {
 	seen := map[string]bool{}
 	var names []string
@@ -83,14 +55,14 @@ func numericFieldNames(cases []LabeledCase) []string {
 	for _, item := range cases {
 		if fields, structured := asStructuredMap(item.Expected); structured {
 			for name, value := range fields {
-				if _, ok := numericValue(value); ok && !seen[name] {
+				if _, ok := strictNumber(value); ok && !seen[name] {
 					seen[name] = true
 					names = append(names, name)
 				}
 			}
 			continue
 		}
-		if _, ok := numericValue(item.Expected); ok {
+		if _, ok := strictNumber(item.Expected); ok {
 			scalar = true
 		}
 	}
@@ -251,28 +223,43 @@ func plainNumber(value any) (float64, bool) {
 			return 0, false
 		}
 	}
-	switch value.(type) {
-	case float64, float32, int, int64:
-		n, ok := numericValue(value)
-		return n, ok && !math.IsNaN(n) && !math.IsInf(n, 0)
-	}
-	n, ok := numericValue(value)
-	if !ok || math.IsNaN(n) || math.IsInf(n, 0) {
+	return strictNumber(value)
+}
+
+// strictNumber accepts a real number or a string that is only a number.
+// Digit-prefixed text such as "1-day" or "2026-12-31" is not a number.
+func strictNumber(value any) (float64, bool) {
+	if value == nil {
 		return 0, false
 	}
-	text, isText := value.(string)
-	if isText {
-		text = strings.TrimSpace(text)
+	if state, ok := value.(map[string]any); ok {
+		if _, marked := state["evidence_status"]; marked {
+			return 0, false
+		}
+	}
+	switch t := value.(type) {
+	case float64:
+		return t, !math.IsNaN(t) && !math.IsInf(t, 0)
+	case float32:
+		n := float64(t)
+		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
+	case int:
+		return float64(t), true
+	case int64:
+		return float64(t), true
+	case json.Number:
+		n, err := t.Float64()
+		return n, err == nil && !math.IsNaN(n) && !math.IsInf(n, 0)
+	case string:
+		text := strings.TrimSpace(t)
 		if text == "" {
 			return 0, false
 		}
-		for _, r := range text {
-			if (r < '0' || r > '9') && r != '.' && r != '-' && r != '+' {
-				return 0, false
-			}
-		}
+		n, err := strconv.ParseFloat(text, 64)
+		return n, err == nil && !math.IsNaN(n) && !math.IsInf(n, 0)
+	default:
+		return 0, false
 	}
-	return n, true
 }
 
 func domainWithNumbers(d model.Domain, cases []LabeledCase) model.Domain {
@@ -312,11 +299,46 @@ func comparedIndexes(d model.Domain, cases []LabeledCase) []int {
 	return indexes
 }
 
-func caseNearKey(item LabeledCase, index int) string {
-	if item.ID != "" {
-		return item.ID
+// comparedScored is comparedIndexes on the cases that are still in use, keeping
+// each case's index in the slice that was scored.
+func comparedScored(d model.Domain, scored []LabeledCase, checks []model.AnswerCheck) []int {
+	d = domainWithNumbers(d, scored)
+	fields := numberFields(d)
+	var indexes []int
+	for _, i := range stillScored(scored, checks) {
+		if _, ok := sameAsTodayAnswer(d, scored[i], fields); ok {
+			indexes = append(indexes, i)
+		}
 	}
+	return indexes
+}
+
+func nearKeyIn(cases []LabeledCase, caseID string) (string, bool) {
+	if caseID == "" {
+		return "", false
+	}
+	for i, item := range cases {
+		if item.ID == caseID {
+			return caseNearKey(item, i), true
+		}
+	}
+	return "", false
+}
+
+func caseNearKey(_ LabeledCase, index int) string {
 	return fmt.Sprintf("#%d", index)
+}
+
+// stillScored keeps the indexes of scored cases that are still in use.
+func stillScored(scored []LabeledCase, checks []model.AnswerCheck) []int {
+	var indexes []int
+	for i, item := range scored {
+		if check := findCheck(checks, item.ID); check != nil && check.LeftOut() {
+			continue
+		}
+		indexes = append(indexes, i)
+	}
+	return indexes
 }
 
 func closenessOn(score model.SwarmScore, cases []LabeledCase, indexes []int) float64 {

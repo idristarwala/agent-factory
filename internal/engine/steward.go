@@ -322,6 +322,9 @@ type stewardRun struct {
 	// among the compared cases.
 	contradicted int
 	compared     map[string]bool
+	// scoredHeldOut is the usable held-back slice the final test scored.
+	// Near is keyed by each case's index in this slice.
+	scoredHeldOut []LabeledCase
 	// checkTokens is what the checks used. They run side by side.
 	checkTokens atomic.Int64
 }
@@ -532,6 +535,7 @@ func (r *stewardRun) examine(ctx context.Context) {
 	r.build.TeamRequired = len(aboutTeam(r.rules)) > 0 && len(r.bestDraft.Agents) > 0
 	r.build.TeamKept = r.build.TeamRequired
 	heldOut := usable(r.heldOut, r.checks)
+	r.scoredHeldOut = heldOut
 	if len(heldOut) == 0 {
 		return
 	}
@@ -1354,7 +1358,11 @@ func (r *stewardRun) beatSameAsToday(result model.SwarmScore) string {
 	if minSkill == 0 {
 		minSkill = defaultMinSkill
 	}
-	designRate := closenessOn(result, heldOut, comparedIndexes(d, heldOut))
+	scored := r.scoredHeldOut
+	if len(scored) == 0 {
+		scored = heldOut
+	}
+	designRate := closenessOn(result, scored, comparedScored(d, scored, r.checks))
 	baseRate := baseline.Rate()
 	skill := skillOver(designRate, baseRate)
 	r.build.Baseline = &baseline

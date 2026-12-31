@@ -94,6 +94,70 @@ func TestBaselineUsesTheAnswerInUse(t *testing.T) {
 	}
 }
 
+func TestNearKeysStayWithTheScoredCase(t *testing.T) {
+	d := model.Domain{AnswerFields: []model.AnswerField{{Name: "answer", Type: "number"}}}
+	scored := []LabeledCase{
+		{ID: "c1", Input: map[string]any{"history": "100, 100"}, Expected: 104.0},
+		{ID: "", Input: map[string]any{"history": "100, 100"}, Expected: 104.0},
+		{ID: "", Input: map[string]any{"history": "100, 100"}, Expected: 104.0},
+		{ID: "dup", Input: map[string]any{"history": "100, 100"}, Expected: 104.0},
+		{ID: "dup", Input: map[string]any{"history": "110, 110"}, Expected: 114.0},
+	}
+	score := model.SwarmScore{Total: 5, Numbers: 5, Near: map[string]float64{}}
+	for i := range scored {
+		score.Near[caseNearKey(scored[i], i)] = float64(i) / 10
+	}
+	if score.Near["#3"] == score.Near["#4"] {
+		t.Fatal("duplicate ids must keep separate closeness")
+	}
+	checks := []model.AnswerCheck{{CaseID: "c1", Status: model.AnswerWaiting, Recorded: 104.0}}
+	indexes := comparedScored(d, scored, checks)
+	if len(indexes) != 4 || indexes[0] != 1 || indexes[3] != 4 {
+		t.Fatalf("left-out case shifted indexes: %v", indexes)
+	}
+	rate := closenessOn(score, scored, indexes)
+	want := (0.1 + 0.2 + 0.3 + 0.4) / 4
+	if math.Abs(rate-want) > 1e-12 {
+		t.Fatalf("design rate %v want %v", rate, want)
+	}
+}
+
+func TestDigitPrefixedTextIsNotANumber(t *testing.T) {
+	for _, text := range []string{"1-day", "12-pack", "1-high", "2026-12-31", "123-456"} {
+		if _, ok := plainNumber(text); ok {
+			t.Fatalf("%q should not be a number", text)
+		}
+	}
+	if n, ok := plainNumber("104.5"); !ok || n != 104.5 {
+		t.Fatalf("numeric text %v %v", n, ok)
+	}
+	dated := []LabeledCase{{
+		ID: "a", Input: map[string]any{"today": 100.0, "history": "1, 2"},
+		Expected: map[string]any{"due": "2026-12-31", "action": "hold"},
+	}}
+	if names := numericFieldNames(dated); len(names) != 0 {
+		t.Fatalf("a date field made the domain numeric: %v", names)
+	}
+	scalar := []LabeledCase{{ID: "b", Input: map[string]any{"today": 100.0}, Expected: "1-day"}}
+	if names := numericFieldNames(scalar); len(names) != 0 {
+		t.Fatalf("digit-prefixed text made the domain numeric: %v", names)
+	}
+	item := LabeledCase{ID: "c", Input: map[string]any{"today": "2026-12-31", "last": "123-456"}, Expected: 10.0}
+	if _, ok := latestKnownValue(item, "answer"); ok {
+		t.Fatal("a date or dashed code is not today's value")
+	}
+}
+
+func TestBuildDefaultsMinSkill(t *testing.T) {
+	in, err := buildDefaults(BuildSwarmInput{Goal: "Forecast demand"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.MinSkill != defaultMinSkill {
+		t.Fatalf("min skill %v", in.MinSkill)
+	}
+}
+
 func TestSkillOverBaseline(t *testing.T) {
 	// Repeating 100 when the answer is 104 is about 96% close.
 	base := 1 - 4.0/104.0
