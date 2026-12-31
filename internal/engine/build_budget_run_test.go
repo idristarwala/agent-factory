@@ -70,8 +70,12 @@ func TestAnImprovementThatRunsOutOfMoneyChangesNothing(t *testing.T) {
 	// is tested on held-back cases, under a limit the owner raised.
 	fixed := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 50 up.", 1)
 	for _, limit := range []float64{4, 5.2} {
+		used, err := f.BudgetSnapshot(before.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
 		d := before
-		d.SpendingLimit = limit
+		d.SpendingLimit = limit + used["used"]
 		if err := f.Store.Put("domain", d.ID, d); err != nil {
 			t.Fatal(err)
 		}
@@ -92,6 +96,15 @@ func TestAnImprovementThatRunsOutOfMoneyChangesNothing(t *testing.T) {
 		if improved.Previous != nil || improved.Single != nil || improved.Team != nil {
 			t.Fatalf("a half-finished test was recorded: %+v", improved)
 		}
+	}
+	// Every attempt was charged to the domain, so it has nothing left to spend.
+	d := before
+	d.SpendingLimit = 0.5
+	if err := f.Store.Put("domain", d.ID, d); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ImproveSwarm(context.Background(), d.ID, "local"); err == nil || !strings.Contains(err.Error(), "has used its spending limit") {
+		t.Fatalf("an improvement started without money: %v", err)
 	}
 	after, err := findDomain(f, build.DomainID)
 	if err != nil || after.CurrentConfigurationID != before.CurrentConfigurationID {

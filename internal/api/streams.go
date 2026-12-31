@@ -421,6 +421,15 @@ func (s *Server) requireStreamMutator(r *http.Request) error {
 	return s.requireOwnerOrPolicy(r, "stream writes require owner or policy authority")
 }
 
+func (s *Server) requireOwner(r *http.Request, reason string) error {
+	for _, role := range actor(r).Authorities {
+		if role == "owner" {
+			return nil
+		}
+	}
+	return errs.NewForbidden(reason)
+}
+
 func (s *Server) requireOwnerOrPolicy(r *http.Request, reason string) error {
 	person := actor(r)
 	for _, role := range person.Authorities {

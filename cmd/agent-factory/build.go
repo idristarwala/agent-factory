@@ -133,6 +133,10 @@ func printBuild(out io.Writer, build model.SwarmBuild) {
 	fmt.Fprintf(out, "Built %s in practice mode: nothing it decides leaves the factory.\n", build.DomainID)
 	fmt.Fprintf(out, "Result: %s.\n", build.Reason)
 	for _, agent := range build.Agents {
+		if !build.TeamKept {
+			fmt.Fprintf(out, "  designed, not in use: %s\n", agent.ID)
+			continue
+		}
 		fmt.Fprintf(out, "  agent %s: %s\n", agent.ID, agent.Prompt)
 	}
 	for _, note := range build.Assumptions {

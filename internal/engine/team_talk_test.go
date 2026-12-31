@@ -121,3 +121,38 @@ func TestAnAgentWithoutAReportIsAskedOnceMore(t *testing.T) {
 		}
 	}
 }
+
+// plainCoordinator returns its plan as text, without the parsed form.
+type plainCoordinator struct{ asked []string }
+
+func (*plainCoordinator) Name() string { return "plain" }
+
+func (p *plainCoordinator) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+	p.asked = append(p.asked, req.Instructions)
+	return providers.Response{Text: "Here is the plan:\n```json\n" + `{"specialists":[{"id":"counter","role":"counter","prompt":"Count the boxes."}]}` + "\n```"}, nil
+}
+
+func TestTheCoordinatorHearsWhyAnAgentFailed(t *testing.T) {
+	f := openTrustFactory(t)
+	d := defineTrustDomain(t, f, model.GovernanceHybrid, model.TrustLadderConfig{}, model.CriticConfig{})
+	coordinator := &plainCoordinator{}
+	f.Roles.Steward = coordinator
+	budget := &specialistBudget{policy: model.SpecialistPolicy{MaxSpecialists: 4, MaxTotalTokens: 1000, MaxCostUSD: 1}, started: time.Now()}
+	c := model.Case{ID: "c1", DomainID: d.ID}
+	call := specialistCall{DryRun: true}
+
+	planned := f.planSpecialists(c, d, providers.Request{}, nil, nil, budget, call)
+	if len(planned) != 1 || planned[0].ID != "counter" {
+		t.Fatalf("a plan written as text was dropped: %+v", planned)
+	}
+	outputs := []model.SpecialistRun{{Agent: "reader", Role: "reader", Status: "completed", Finding: "two boxes"}}
+	runs := []model.SpecialistRun{{Agent: "reader", Role: "reader", Status: "completed", Finding: "an older reply"}, {Agent: "weigher", Role: "weigher", Status: "failed", Detail: "the scale tool timed out"}}
+	added, _ := f.addSpecialists(c, d, providers.Request{}, []model.SpecialistTemplate{{ID: "reader", Role: "reader"}, {ID: "weigher", Role: "weigher"}}, withLostRuns(outputs, runs), budget, call)
+	if len(added) != 1 || added[0].ID != "counter" {
+		t.Fatalf("an agent asked for in text was dropped: %+v", added)
+	}
+	ask := coordinator.asked[len(coordinator.asked)-1]
+	if !strings.Contains(ask, "the scale tool timed out") || !strings.Contains(ask, "two boxes") || strings.Contains(ask, "an older reply") {
+		t.Fatalf("the coordinator was told: %s", ask)
+	}
+}

@@ -26,7 +26,7 @@ func privilegedMutation(r *http.Request) bool {
 		return false
 	}
 	desc, ok := LookupRoute(r.Method, r.URL.Path)
-	return ok && desc.MinAuthority == "owner_or_policy"
+	return ok && desc.MinAuthority != ""
 }
 
 func forbidWiderScopes(r *http.Request, requested []string) error {
