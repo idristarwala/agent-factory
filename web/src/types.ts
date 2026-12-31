@@ -370,6 +370,8 @@ export type SwarmBuildView = {
   /** Whether the final test was good enough. Missing when nothing was tested. */
   goal_met?: boolean;
   spending_limit?: number;
+  max_tokens?: number;
+  total_tokens?: number;
   cost_usd?: number;
   answer_checks?: AnswerCheckView[];
   single?: SwarmScoreView;

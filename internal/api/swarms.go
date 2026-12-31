@@ -32,6 +32,7 @@ func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 		MinSkill      float64           `json:"min_skill"`
 		Governance    string            `json:"governance_mode"`
 		SpendingLimit *float64          `json:"spending_limit"`
+		MaxTokens     *int              `json:"max_tokens"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -47,6 +48,13 @@ func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.SpendingLimit = *in.SpendingLimit
+	}
+	if in.MaxTokens != nil {
+		if err := engine.CheckBuildTokenLimit(*in.MaxTokens); err != nil {
+			writeErr(w, errs.Refuse(err.Error()))
+			return
+		}
+		req.MaxTokens = *in.MaxTokens
 	}
 	if len(in.Cases) > 0 {
 		cases, err := engine.PastCases(in.Cases, in.AnswerColumn)

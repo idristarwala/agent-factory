@@ -32,6 +32,16 @@ func TestSwarmBuildRoutes(t *testing.T) {
 	if code == http.StatusOK || !strings.Contains(fmt.Sprint(body), "connect a provider") {
 		t.Fatalf("a positive spending_limit should reach the steward: %d %s", code, body)
 	}
+	for _, tokens := range []any{0, -4} {
+		code, body = postStatus(t, token, srv.URL+"/api/swarms/builds", map[string]any{"goal": "Sort parcels", "max_tokens": tokens})
+		if code == http.StatusOK || !strings.Contains(fmt.Sprint(body), "greater than zero") {
+			t.Fatalf("max_tokens %v: %d %s", tokens, code, body)
+		}
+	}
+	code, body = postStatus(t, token, srv.URL+"/api/swarms/builds", map[string]any{"goal": "Sort parcels", "max_tokens": 4000000})
+	if code == http.StatusOK || !strings.Contains(fmt.Sprint(body), "connect a provider") {
+		t.Fatalf("a positive max_tokens should reach the steward: %d %s", code, body)
+	}
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/swarms/builds/build_missing", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(req)
