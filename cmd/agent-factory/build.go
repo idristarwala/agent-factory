@@ -32,7 +32,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	domain := fs.String("domain", "", "name for the new domain")
 	rounds := fs.Int("rounds", 0, "designs the steward may try, default 3")
 	agents := fs.Int("max-agents", 0, "most agents the steward may create, default 4")
-	ask := fs.Bool("ask-me", false, "a person settles past answers that look wrong; without it, agents do")
+	ask := fs.Bool("ask-me", false, "a person settles past answers that look wrong and approves rules; without it, agents do")
 	asJSON := fs.Bool("json", false, "print the full build record")
 	var rules, replies textList
 	fs.Var(&rules, "rule", "a rule you already know; repeat for more")

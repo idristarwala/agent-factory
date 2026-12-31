@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { asRows, getJSON, postJSON } from "./api";
-import { isHarmful, measured, openConflict, rivals, ruleCount, ruleFrom, ruleScore, ruleSource, ruleSources, ruleState, ruleWhy, type Rule, type RuleConflict } from "./rules";
+import { isHarmful, measured, openConflict, rivals, ruleCount, ruleFrom, ruleReview, ruleScore, ruleSource, ruleSources, ruleState, ruleWhy, type Rule, type RuleConflict } from "./rules";
 import type { DomainView } from "./types";
 
 type Props = {
@@ -330,7 +330,9 @@ function RuleDetail({
   const canTurnOn = rule.state === "waiting" || rule.state === "paused";
   const facts = [
     ["Where it came from", ruleFrom(rule)],
+    rule.outside ? ["Based on", "Information from outside the factory"] : null,
     ["Right now", ruleState(rule)],
+    ruleReview(rule) ? ["Who decided", ruleReview(rule)] : null,
     rule.words && rule.words !== rule.statement ? ["What was said", `“${rule.words}”`] : null,
     impact ? ["Result", `${ruleScore(rule).label}. ${ruleCount(rule)} It fixed ${impact.fixed ?? 0} and broke ${impact.broken ?? 0}.`] : null,
     rule.about === "team" ? ["What it is about", "Who works on a request, not the answer"] : null,

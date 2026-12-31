@@ -45,6 +45,16 @@ type RuleImpact struct {
 	MeasuredAt string  `json:"measured_at"`
 }
 
+// RuleReview is what an agent that did not write a rule decided about it.
+type RuleReview struct {
+	Approved bool   `json:"approved"`
+	Reason   string `json:"reason"`
+	By       string `json:"by"`
+	At       string `json:"at,omitempty"`
+	// Failed counts the reviews that gave no usable answer.
+	Failed int `json:"failed,omitempty"`
+}
+
 // RuleRef names a rule that was in force for a result, as it was at that moment.
 type RuleRef struct {
 	ID        string `json:"id"`
@@ -62,16 +72,19 @@ type Rule struct {
 	// Why explains a rule that is waiting or paused.
 	Why string `json:"why,omitempty"`
 	// Words is what the person originally said.
-	Words         string      `json:"words,omitempty"`
-	About         string      `json:"about,omitempty"`
-	Affects       string      `json:"affects,omitempty"`
-	ActorID       string      `json:"actor_id,omitempty"`
-	CaseID        string      `json:"case_id,omitempty"`
-	FindingID     string      `json:"finding_id,omitempty"`
-	ConflictsWith []string    `json:"conflicts_with,omitempty"`
-	ApprovedBy    string      `json:"approved_by,omitempty"`
-	Impact        *RuleImpact `json:"impact,omitempty"`
-	CreatedAt     string      `json:"created_at"`
+	Words         string   `json:"words,omitempty"`
+	About         string   `json:"about,omitempty"`
+	Affects       string   `json:"affects,omitempty"`
+	ActorID       string   `json:"actor_id,omitempty"`
+	CaseID        string   `json:"case_id,omitempty"`
+	FindingID     string   `json:"finding_id,omitempty"`
+	ConflictsWith []string `json:"conflicts_with,omitempty"`
+	ApprovedBy    string   `json:"approved_by,omitempty"`
+	// Outside means the rule may rest on information from outside the factory.
+	Outside   bool        `json:"outside,omitempty"`
+	Review    *RuleReview `json:"review,omitempty"`
+	Impact    *RuleImpact `json:"impact,omitempty"`
+	CreatedAt string      `json:"created_at"`
 }
 
 // RuleReport says what one round of learning changed.

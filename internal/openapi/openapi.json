@@ -3040,6 +3040,32 @@
             },
             "type": "array"
           },
+          "review": {
+            "additionalProperties": false,
+            "properties": {
+              "approved": {
+                "type": "boolean"
+              },
+              "at": {
+                "type": "string"
+              },
+              "by": {
+                "type": "string"
+              },
+              "failed": {
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "approved",
+              "reason",
+              "by"
+            ],
+            "type": "object"
+          },
           "scope": {
             "additionalProperties": {
               "description": "JSON value"
@@ -3610,6 +3636,35 @@
               "broken",
               "runs",
               "measured_at"
+            ],
+            "type": "object"
+          },
+          "outside": {
+            "type": "boolean"
+          },
+          "review": {
+            "additionalProperties": false,
+            "properties": {
+              "approved": {
+                "type": "boolean"
+              },
+              "at": {
+                "type": "string"
+              },
+              "by": {
+                "type": "string"
+              },
+              "failed": {
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "approved",
+              "reason",
+              "by"
             ],
             "type": "object"
           },

@@ -167,15 +167,13 @@ export function StartPage({ first, connected, onStarted }: Props) {
             <textarea rows={3} value={rules} onChange={(event) => setRules(event.target.value)} />
             <span className="row-detail">Optional. Write one on each line, such as “Refunds over $200 go to a manager”.</span>
           </label>
-          {examples.length > 0 && (
-            <div className="row panel">
-              <span className="row-text" id="ask-first">
-                <span className="row-title">Ask me before changing a past answer</span>
-                <span className="row-detail">When this is off, your agents correct past answers that the evidence contradicts. You can undo each one.</span>
-              </span>
-              <button type="button" role="switch" className="switch" aria-checked={asking} aria-labelledby="ask-first" onClick={() => setAsking(!asking)} />
-            </div>
-          )}
+          <div className="row panel">
+            <span className="row-text" id="ask-first">
+              <span className="row-title">Ask me before changing answers or rules</span>
+              <span className="row-detail">When this is off, your agents correct past answers that the evidence contradicts and approve the rules they find. You can undo each one.</span>
+            </span>
+            <button type="button" role="switch" className="switch" aria-checked={asking} aria-labelledby="ask-first" onClick={() => setAsking(!asking)} />
+          </div>
           {!confirming && (
             <div className="actions">
               <button type="submit" className="primary" disabled={!ready}>

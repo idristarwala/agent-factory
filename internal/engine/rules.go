@@ -64,7 +64,15 @@ func (f *Factory) ruleView(lesson model.Lesson) model.Rule {
 		RuleRef: f.ruleRef(lesson), DomainID: lesson.DomainID, State: ruleState(lesson), Why: lesson.WaitReason,
 		About: lesson.About, Affects: lesson.Affects, ActorID: lesson.SourceActorID, CaseID: lesson.OriginCaseID,
 		FindingID: lesson.SourceFindingID, ConflictsWith: lesson.ConflictsWith, ApprovedBy: lesson.ActivatedBy,
-		Impact: lesson.Impact, CreatedAt: lesson.CreatedAt,
+		Outside: lesson.UntrustedSource, Review: lesson.Review, Impact: lesson.Impact, CreatedAt: lesson.CreatedAt,
+	}
+	if rule.Review != nil && rule.Review.By == "" {
+		rule.Review = nil // Nobody has decided yet.
+	}
+	if rule.State == model.RuleTesting && lesson.Impact != nil {
+		if d, err := f.getDomain(lesson.DomainID); err == nil {
+			rule.Why = testsAgainst(lesson, d, *lesson.Impact)
+		}
 	}
 	if rule.State == model.RulePaused {
 		rule.Why = first(asString(lesson.Evidence["pause_reason"]), rule.Why)
@@ -279,7 +287,7 @@ func (f *Factory) keepRead(lesson model.Lesson, known []model.Lesson, report *mo
 	}
 	report.Added = append(report.Added, f.ruleView(lesson))
 	if lesson.WaitReason != "" {
-		f.tellOwner(lesson, "A rule waits for your approval", lesson.WaitReason)
+		f.askOwner(lesson)
 		report.Waiting = append(report.Waiting, f.ruleView(lesson))
 	}
 	return nil
@@ -331,7 +339,7 @@ func (f *Factory) adoptSuppliedRule(lesson model.Lesson) (model.Lesson, error) {
 		return f.holdForConflict(lesson, other)
 	}
 	if lesson.WaitReason != "" {
-		f.tellOwner(lesson, "A rule waits for your approval", lesson.WaitReason)
+		f.askOwner(lesson)
 		return lesson, nil
 	}
 	return f.switchOnRule(lesson, first(lesson.SourceActorID, "local"))
@@ -517,7 +525,8 @@ func (f *Factory) ruleConflict(lesson model.Lesson, leaving ...string) (model.Le
 	return model.Lesson{}, false
 }
 
-// holdForConflict leaves both rules as they are and asks a person to choose.
+// holdForConflict leaves both rules as they are until a person chooses, or the
+// reviewing agent in a domain where agents decide.
 func (f *Factory) holdForConflict(lesson, other model.Lesson) (model.Lesson, error) {
 	lesson.WaitReason = "it contradicts a rule that is on: " + other.Statement
 	lesson.ConflictsWith = appendUnique(lesson.ConflictsWith, other.ID)
@@ -525,7 +534,9 @@ func (f *Factory) holdForConflict(lesson, other model.Lesson) (model.Lesson, err
 	if err := f.save("lesson", lesson.ID, lesson); err != nil {
 		return lesson, err
 	}
-	f.recordLessonConflict(lesson, other)
+	if d, err := f.getDomain(lesson.DomainID); err != nil || !agentsDecide(d) {
+		f.recordLessonConflict(lesson, other)
+	}
 	return lesson, nil
 }
 
@@ -569,6 +580,8 @@ func (f *Factory) settleRules(conflict map[string]any, winnerID, actorID string)
 			return f.refuse("Rules", "it also contradicts another rule that is on: "+other.Statement+". Pause that rule first")
 		}
 	}
+	// Agents may not replace what a person chose.
+	winner.PolicyConfirmedBy = first(actorID, "local")
 	if loser.State == model.LessonActive {
 		if _, err := f.pauseLessonAs(loserID, actorID, "a person chose another rule over it: "+winner.Statement); err != nil {
 			return err
@@ -580,7 +593,7 @@ func (f *Factory) settleRules(conflict map[string]any, winnerID, actorID string)
 		}
 	}
 	if winner.State == model.LessonActive {
-		return nil
+		return f.save("lesson", winner.ID, winner)
 	}
 	_, err = f.switchOnRule(winner, actorID)
 	return err

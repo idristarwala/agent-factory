@@ -33,7 +33,7 @@ func ruleFactory(t *testing.T, m *swarmModel, rules ...string) *engine.Factory {
 			t.Fatal(err)
 		}
 	}
-	if _, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", DomainID: "parcels", Cases: parcels(t), Rules: rules}); err != nil {
+	if _, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", DomainID: "parcels", Cases: parcels(t), Rules: rules, Governance: first(m.governance, model.GovernanceHybrid)}); err != nil {
 		t.Fatal(err)
 	}
 	return f

@@ -21,6 +21,8 @@ export type Rule = RuleRef & {
   about?: string;
   conflicts_with?: string[];
   approved_by?: string;
+  outside?: boolean;
+  review?: { approved?: boolean; reason?: string; by?: string; at?: string };
   impact?: RuleImpact;
   created_at?: string;
 };
@@ -39,6 +41,12 @@ export function ruleSource(rule: RuleRef): string {
 /** Who or what the rule came from, for the rule's own page. */
 export function ruleFrom(rule: RuleRef): string {
   return rule.from || ruleSource(rule);
+}
+
+/** What the reviewing agent decided and why, or nothing when no agent reviewed the rule. */
+export function ruleReview(rule: Rule): string {
+  const reason = (rule.review?.reason ?? "").trim();
+  return reason ? `An agent ${rule.review?.approved ? "approved" : "refused"} it: ${reason}` : "";
 }
 
 /** Null until the rule has been compared on at least one finished request. */

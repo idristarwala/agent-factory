@@ -1050,14 +1050,16 @@ type Lesson struct {
 	DiscoveryRunID    string         `json:"discovery_run_id,omitempty"`
 	HoldoutSplitID    string         `json:"holdout_split_id,omitempty"`
 	// Source is supplied, discovered, or feedback for a rule that governs the swarm.
-	Source          string      `json:"source,omitempty"`
-	SourceActorID   string      `json:"source_actor_id,omitempty"`
-	SourceFindingID string      `json:"source_finding_id,omitempty"`
-	About           string      `json:"about,omitempty"`
-	Affects         string      `json:"affects,omitempty"`
-	WaitReason      string      `json:"wait_reason,omitempty"`
-	ConflictsWith   []string    `json:"conflicts_with,omitempty"`
-	Impact          *RuleImpact `json:"impact,omitempty"`
+	Source          string `json:"source,omitempty"`
+	SourceActorID   string `json:"source_actor_id,omitempty"`
+	SourceFindingID string `json:"source_finding_id,omitempty"`
+	About           string `json:"about,omitempty"`
+	Affects         string `json:"affects,omitempty"`
+	WaitReason      string `json:"wait_reason,omitempty"`
+	// Review is a reviewing agent's decision, in domains where agents decide.
+	Review        *RuleReview `json:"review,omitempty"`
+	ConflictsWith []string    `json:"conflicts_with,omitempty"`
+	Impact        *RuleImpact `json:"impact,omitempty"`
 }
 
 type Action struct {
