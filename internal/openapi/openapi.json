@@ -239,6 +239,48 @@
         ],
         "type": "object"
       },
+      "AnswerCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "description": "JSON value"
+          },
+          "case_id": {
+            "type": "string"
+          },
+          "decided_at": {
+            "type": "string"
+          },
+          "decided_by": {
+            "type": "string"
+          },
+          "input": {
+            "additionalProperties": {
+              "description": "JSON value"
+            },
+            "type": "object"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recorded": {
+            "description": "JSON value"
+          },
+          "status": {
+            "type": "string"
+          },
+          "suggested": {
+            "description": "JSON value"
+          }
+        },
+        "required": [
+          "case_id",
+          "recorded",
+          "suggested",
+          "status"
+        ],
+        "type": "object"
+      },
       "Backtest": {
         "additionalProperties": false,
         "properties": {
@@ -3684,6 +3726,58 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "answer_checks": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "answer": {
+                  "description": "JSON value"
+                },
+                "case_id": {
+                  "type": "string"
+                },
+                "decided_at": {
+                  "type": "string"
+                },
+                "decided_by": {
+                  "type": "string"
+                },
+                "input": {
+                  "additionalProperties": {
+                    "description": "JSON value"
+                  },
+                  "type": "object"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "recorded": {
+                  "description": "JSON value"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "suggested": {
+                  "description": "JSON value"
+                }
+              },
+              "required": [
+                "case_id",
+                "recorded",
+                "suggested",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "answers_note": {
+            "type": "string"
+          },
+          "as_given": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "assumptions": {
             "items": {
@@ -11132,6 +11226,148 @@
           }
         },
         "summary": "POST /api/domains/{id}/mode"
+      }
+    },
+    "/api/domains/{id}/past-answers": {
+      "get": {
+        "operationId": "get_api_domains_id_past_answers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AnswerCheck"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/domains/{id}/past-answers"
+      },
+      "post": {
+        "operationId": "post_api_domains_id_past_answers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerCheck"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/domains/{id}/past-answers"
       }
     },
     "/api/domains/{id}/pins": {

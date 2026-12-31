@@ -545,6 +545,21 @@ func (c *Client) GetSwarmBuild(id string) (map[string]any, error) {
 	return out, err
 }
 
+// PastAnswers is GET /api/v1/domains/{id}/past-answers.
+func (c *Client) PastAnswers(domainID string) ([]map[string]any, error) {
+	var out []map[string]any
+	err := c.get("/api/v1/domains/"+url.PathEscape(domainID)+"/past-answers", &out)
+	return out, err
+}
+
+// SettlePastAnswer is POST /api/v1/domains/{id}/past-answers. The choice is
+// "restore", "accept" or "set", and answer is only used by "set".
+func (c *Client) SettlePastAnswer(domainID, caseID, choice string, answer any) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/domains/"+url.PathEscape(domainID)+"/past-answers", map[string]any{"case_id": caseID, "choice": choice, "answer": answer}, &out)
+	return out, err
+}
+
 // ListRules is GET /api/v1/domains/{id}/rules.
 func (c *Client) ListRules(domainID string) ([]map[string]any, error) {
 	var out []map[string]any

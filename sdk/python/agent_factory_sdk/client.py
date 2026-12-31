@@ -493,6 +493,15 @@ class AgentFactoryClient:
     def get_swarm_build(self, build_id: str) -> dict[str, Any]:
         return self._request("GET", "/api/v1/swarms/builds/" + urllib.parse.quote(build_id, safe=""))
 
+    def past_answers(self, domain_id: str) -> Any:
+        """Past answers the evidence contradicts, and what became of them."""
+        return self._request("GET", "/api/v1/domains/" + urllib.parse.quote(domain_id, safe="") + "/past-answers")
+
+    def settle_past_answer(self, domain_id: str, case_id: str, choice: str, answer: Any = None) -> dict[str, Any]:
+        """choice is "restore", "accept" or "set". Only "set" uses answer."""
+        body = {"case_id": case_id, "choice": choice, "answer": answer}
+        return self._request("POST", "/api/v1/domains/" + urllib.parse.quote(domain_id, safe="") + "/past-answers", body)
+
     def list_rules(self, domain_id: str) -> Any:
         """Every rule with its source and whether it helps or harms."""
         return self._request("GET", "/api/v1/domains/" + urllib.parse.quote(domain_id, safe="") + "/rules")
