@@ -81,6 +81,9 @@ func (m *swarmModel) reply(raw string) string {
 		if m.readRule != nil {
 			return m.readRule(raw)
 		}
+		if len(m.readings) == 0 {
+			return "I cannot tell."
+		}
 		reading := m.readings[0]
 		if len(m.readings) > 1 {
 			m.readings = m.readings[1:]
