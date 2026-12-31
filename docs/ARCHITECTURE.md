@@ -1005,7 +1005,7 @@ The scorer never writes labels into agent-visible files. Submission tooling neve
 
 ## Web UI
 
-`web/` is a React and TypeScript single-page app that uses only the HTTP API. It is compiled into the binary. `serve` refuses to start if the UI was not built. Views are grouped into four workspaces, and each role sees only those it can use. Multi-specialist cases have a case board that shows messages, the team, and a graph of findings, checks, and decisions.
+`web/` is a React and TypeScript single-page app that uses only the HTTP API. It is compiled into the binary. `serve` refuses to start if the UI was not built. The menu has Home, Needs you, Agents, Rules, and Advanced, which holds every other screen. Each role sees only the screens it can use. The app uses plain words for some technical names, which [Getting started](getting-started.md#names-in-the-app) lists. Multi-specialist cases have a case board that shows messages, the team, and a graph of findings, checks, and decisions.
 
 ## Invariants
 
