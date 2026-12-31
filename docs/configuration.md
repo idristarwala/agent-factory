@@ -42,6 +42,8 @@ export AGENT_FACTORY_STEWARD_MODEL=anthropic/claude-haiku-5.5
 export AGENT_FACTORY_JUDGE_MODEL=anthropic/claude-haiku-5.5
 ```
 
+Gemini models need tool schemas in Gemini's accepted subset. Agent Factory rewrites those schemas for the native Gemini provider and for OpenAI-compatible Gemini model names such as `google/gemini-3.8-flash`. Other models on the same gateway keep the original JSON Schema.
+
 Roles can also use different providers:
 
 ```bash

@@ -15,12 +15,15 @@ import (
 )
 
 func (f *Factory) forecastBuiltinTools() []registeredTool {
+	numberSeries := func() map[string]any {
+		return map[string]any{"type": "array", "items": map[string]any{"type": "number"}}
+	}
 	schemaValues := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"values":        map[string]any{"type": "array"},
-			"history":       map[string]any{"type": "array"},
-			"inventory":     map[string]any{"type": "array", "description": "Stock for the same periods. Periods with no stock and no sales are filled in before fitting."},
+			"values":        numberSeries(),
+			"history":       numberSeries(),
+			"inventory":     map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "Stock for the same periods. Periods with no stock and no sales are filled in before fitting."},
 			"horizon":       map[string]any{"type": "integer"},
 			"period":        map[string]any{"type": "integer"},
 			"model":         map[string]any{"type": "string"},
@@ -28,7 +31,7 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 			"as_of":         map[string]any{"type": "string"},
 			"cutoff_index":  map[string]any{"type": "integer"},
 			"refuse_future": map[string]any{"type": "boolean"},
-			"quantiles":     map[string]any{"type": "array"},
+			"quantiles":     numberSeries(),
 		},
 	}
 	tools := []registeredTool{
@@ -41,15 +44,23 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 		builtinTool(forecast.ToolImputeStockouts, "Flag zero-sales with zero-inventory windows and impute censored demand before fitting.", map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"sales":     map[string]any{"type": "array"},
-				"values":    map[string]any{"type": "array"},
-				"inventory": map[string]any{"type": "array"},
+				"sales":     map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
+				"values":    map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
+				"inventory": map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
 			},
 		}),
 		builtinTool(forecast.ToolReconcileHierarchy, "Reconcile hierarchical forecasts with MinT OLS and optional non-negativity so children sum to parents.", map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"nodes":        map[string]any{"type": "array"},
+				"nodes": map[string]any{"type": "array", "items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"id":       map[string]any{"type": "string"},
+						"parent":   map[string]any{"type": "string"},
+						"forecast": map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
+					},
+					"required": []any{"id", "forecast"},
+				}},
 				"non_negative": map[string]any{"type": "boolean"},
 			},
 			"required": []any{"nodes"},
@@ -57,11 +68,11 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 		builtinTool(forecast.ToolCalibrateIntervals, "Calibrate forecast intervals with split conformal, EnbPI, or adaptive conformal inference.", map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"point":        map[string]any{"type": "array"},
-				"values":       map[string]any{"type": "array"},
-				"calib_actual": map[string]any{"type": "array"},
-				"calib_pred":   map[string]any{"type": "array"},
-				"holdout":      map[string]any{"type": "array"},
+				"point":        map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
+				"values":       map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
+				"calib_actual": map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
+				"calib_pred":   map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
+				"holdout":      map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
 				"method":       map[string]any{"type": "string"},
 				"alpha":        map[string]any{"type": "number"},
 				"horizon":      map[string]any{"type": "integer"},
@@ -70,7 +81,17 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 		builtinTool(forecast.ToolForecastGlobalPanel, "Fit a global panel forecaster with lag, calendar, price, and promotion features. The Go path is labeled go-fallback-panel, never LightGBM.", map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"rows":        map[string]any{"type": "array"},
+				"rows": map[string]any{"type": "array", "items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"series_id": map[string]any{"type": "string"},
+						"t":         map[string]any{"type": "integer"},
+						"y":         map[string]any{"type": "number"},
+						"price":     map[string]any{"type": "number"},
+						"promo":     map[string]any{"type": "number"},
+						"holiday":   map[string]any{"type": "number"},
+					},
+				}},
 				"horizon":     map[string]any{"type": "integer"},
 				"cutoff_time": map[string]any{"type": "integer"},
 				"backend":     map[string]any{"type": "string"},

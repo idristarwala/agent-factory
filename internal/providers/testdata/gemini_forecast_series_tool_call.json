@@ -1,0 +1,28 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "functionCall": {
+              "name": "forecast_series",
+              "args": {
+                "values": [12, 15, 14, 18, 21, 19, 22, 24],
+                "horizon": 2,
+                "period": 4
+              }
+            },
+            "thoughtSignature": "forecast-sig-1"
+          }
+        ]
+      },
+      "finishReason": "STOP"
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 80,
+    "candidatesTokenCount": 24,
+    "totalTokenCount": 104
+  }
+}
