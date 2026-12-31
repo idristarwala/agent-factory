@@ -15,9 +15,11 @@ mcp:
     command: python3
     args: ["-m", "forecast_mcp"]
     read_only_tools: [forecast_series, forecast_tsfm, forecast_global_panel]
+    env:
+      PYTHONPATH: tools
 ```
 
-Set `PYTHONPATH` to the repository `tools` directory when launching the sidecar.
+Stdio MCP children do not inherit the factory environment. Declare `PYTHONPATH` (and any model directory variables the sidecar needs) in `env`.
 
 - `statsforecast`, LightGBM, Chronos, and TimesFM are optional.
 - Requesting a missing backend fails. The sidecar never labels a stdlib fallback as statsforecast, LightGBM, or Chronos.
