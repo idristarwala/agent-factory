@@ -8,12 +8,14 @@ export type BuildRequest = {
   answer_column: string;
   rules: string[];
   spending_limit?: number;
+  max_tokens?: number;
   /** Left out when agents settle past answers that look wrong. */
   governance_mode?: "human_governed";
 };
 
 /** Built-in fallback when the server does not report a factory default. */
 export const builtInBuildLimit = 25;
+export const builtInBuildTokens = 3_000_000;
 
 export function money(usd: number): string {
   return Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
@@ -22,6 +24,11 @@ export function money(usd: number): string {
 export function factoryBuildLimit(status: { default_build_limit_usd?: unknown } | null | undefined): number {
   const value = Number(status?.default_build_limit_usd);
   return Number.isFinite(value) && value > 0 ? value : builtInBuildLimit;
+}
+
+export function factoryBuildTokens(status: { default_build_tokens?: unknown } | null | undefined): number {
+  const value = Number(status?.default_build_tokens);
+  return Number.isInteger(value) && value > 0 ? value : builtInBuildTokens;
 }
 
 /** Empty means the factory default. Zero and negative values are refused. */
@@ -35,6 +42,27 @@ export function parseSpendingLimit(text: string): { value?: number; error?: stri
     return { error: "A spending limit must be greater than zero." };
   }
   return { value };
+}
+
+/** Empty means the factory default. Zero, fractions, and negative values are refused. */
+export function parseTokenLimit(text: string): { value?: number; error?: string } {
+  const trimmed = text.trim();
+  if (trimmed === "") {
+    return {};
+  }
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value <= 0) {
+    return { error: "A token limit must be a whole number greater than zero." };
+  }
+  return { value };
+}
+
+/** The omitted token cap grows with a spending limit above the factory default. */
+export function scaledBuildTokens(base: number, spending: number, factoryLimit: number): number {
+  if (!(base > 0) || !(factoryLimit > 0) || !(spending > factoryLimit)) {
+    return base;
+  }
+  return Math.max(base, Math.round(base * (spending / factoryLimit)));
 }
 
 /** The server takes at most three designs unless told otherwise. */
