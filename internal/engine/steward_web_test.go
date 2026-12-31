@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -12,7 +13,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/engine"
-	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -20,13 +21,20 @@ const searchDesign = `{"id":"recall-watch","case_definition":"product","skill":"
 "agents":[{"id":"searcher","role":"searcher","prompt":"Look the recall up.","tools":["web_search"],"after":[]},
 {"id":"reader","role":"reader","prompt":"Read the case.","tools":[],"after":[]}],"assumptions":[],"questions":[],"change":""}`
 
-// stewardGemini plays the steward and its team. Only the team gets the answer
-// right, so the team is kept. It counts searches and notes who could search.
+// The improved design searches nothing and reads the product's name with care.
+var carefulDesign = strings.NewReplacer(`["web_search"]`, `[]`, "Say whether", "Carefully say whether").Replace(searchDesign)
+
+// stewardGemini plays the steward and its team. One agent alone is always wrong,
+// the first team always says yes, and the improved team is always right. It
+// counts searches and notes who could search.
 type stewardGemini struct {
 	mu        sync.Mutex
 	searches  int
 	brief     string
 	maySearch map[string]int
+	improving bool
+	spawning  bool
+	helped    bool
 }
 
 func (g *stewardGemini) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -36,11 +44,12 @@ func (g *stewardGemini) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	who := "coordinator"
-	for _, name := range []string{"Look the recall up.", "Read the case."} {
+	for _, name := range []string{"Look the recall up.", "Read the case.", "Help out."} {
 		if strings.Contains(body, "You are one member of a team") && strings.Contains(body, name) {
 			who = name
 		}
 	}
+	g.helped = g.helped || who == "Help out."
 	part, meta := map[string]any{}, map[string]any{}
 	offered := strings.Contains(body, `"name":"web_search"`) && strings.Contains(body, `"functionDeclarations"`)
 	if offered {
@@ -56,16 +65,22 @@ func (g *stewardGemini) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.Contains(body, "You are the steward."):
 		g.brief = body
 		part["text"] = searchDesign
+		if g.improving {
+			part["text"] = carefulDesign
+		}
 	case strings.Contains(body, "You form the team"), strings.Contains(body, "The team has reported."):
 		part["text"] = `{"specialists":[]}`
+		if g.spawning && strings.Contains(body, "You form the team") {
+			part["text"] = `{"specialists":[{"id":"helper","role":"helper","prompt":"Help out.","tools":[]}]}`
+		}
 	case who == "Look the recall up." && offered && !strings.Contains(body, `"functionResponse"`):
 		part["functionCall"] = map[string]any{"name": "web_search", "args": map[string]any{"query": "Was the widget recalled?"}}
 	case who != "coordinator":
 		part["text"] = `{"finding":"RECALLED","reasons":["report"]}`
 	case strings.Contains(body, "Synthesize the specialist outputs"):
-		part["text"] = `{"answer":"yes","answer_kind":"yes","reasons":["team"],"doubt":0.1,"cited_evidence":[]}`
+		part["text"] = recallAnswer(!strings.Contains(body, "Carefully") || !strings.Contains(body, "safe-"))
 	default:
-		part["text"] = `{"answer":"no","answer_kind":"no","reasons":["guess"],"doubt":0.1,"cited_evidence":[]}`
+		part["text"] = recallAnswer(strings.Contains(body, "safe-"))
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"candidates":    []any{map[string]any{"content": map[string]any{"parts": []any{part}}, "finishReason": "STOP", "groundingMetadata": meta}},
@@ -73,13 +88,24 @@ func (g *stewardGemini) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func recallAnswer(yes bool) string {
+	answer := "no"
+	if yes {
+		answer = "yes"
+	}
+	return `{"answer":"` + answer + `","answer_kind":"` + answer + `","reasons":["report"],"doubt":0.1,"cited_evidence":[]}`
+}
+
 func recallCases(t *testing.T) []engine.LabeledCase {
 	t.Helper()
 	var rows []map[string]any
 	for i := 0; i < 12; i++ {
-		rows = append(rows, map[string]any{"product": ids.New("widget"), "answer": "yes"})
+		row := map[string]any{"product": fmt.Sprintf("widget-%d", i), "answer": "yes"}
+		if i%2 == 1 {
+			row = map[string]any{"product": fmt.Sprintf("safe-%d", i), "answer": "no"}
+		}
+		rows = append(rows, row)
 	}
-	rows[0]["answer"] = "no"
 	cases, err := engine.PastCases(rows, "")
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +142,7 @@ func TestStewardGivesAnAgentWebSearch(t *testing.T) {
 	if !d.WebSearch.Enabled || len(d.PatternVocab.Tools) != 0 || len(d.PatternVocab.Tasks) != 0 {
 		t.Fatalf("web search %v, forecasting %+v", d.WebSearch.Enabled, d.PatternVocab)
 	}
+	gemini.spawning = true
 	auto := false
 	c, err := f.AdmitCase(engine.AdmitOptions{DomainID: d.ID, ItemID: "new", AutoAdvance: &auto, Unattended: true,
 		Evidence: []engine.InlineEvidence{{Name: "product", Value: "widget", Status: "present"}}})
@@ -128,8 +155,8 @@ func TestStewardGivesAnAgentWebSearch(t *testing.T) {
 	if gemini.searches != 1 || gemini.maySearch["Look the recall up."] == 0 {
 		t.Fatalf("%d searches, offered to %v", gemini.searches, gemini.maySearch)
 	}
-	if gemini.maySearch["Read the case."] != 0 {
-		t.Fatal("an agent the steward gave no web search could search")
+	if !gemini.helped || gemini.maySearch["Read the case."] != 0 || gemini.maySearch["Help out."] != 0 {
+		t.Fatalf("an agent that was not given web search could search, or the helper never ran: %v", gemini.maySearch)
 	}
 	// An improvement keeps the owner's choice.
 	for _, on := range []bool{true, false} {
@@ -140,6 +167,18 @@ func TestStewardGivesAnAgentWebSearch(t *testing.T) {
 		if kept, grantable, err := f.ImprovementWebSearch(d.ID); err != nil || kept != on || grantable != on {
 			t.Fatalf("the owner set %v: kept %v, grantable %v, %v", on, kept, grantable, err)
 		}
+	}
+	// It is still kept after a design without web search has been adopted.
+	gemini.improving, gemini.spawning = true, false
+	improved, err := f.ImproveSwarm(context.Background(), d.ID, "")
+	if err != nil || improved.Status != model.SwarmBuildReady || strings.HasPrefix(improved.Reason, "unchanged") {
+		t.Fatalf("the better design was not adopted: %s: %s %v", improved.Status, improved.Reason, err)
+	}
+	if strings.Contains(improved.Reason, "search the web") {
+		t.Fatalf("the result claims a web search that is off: %s", improved.Reason)
+	}
+	if kept, grantable, err := f.ImprovementWebSearch(d.ID); err != nil || kept || grantable {
+		t.Fatalf("the owner's choice was forgotten: kept %v, grantable %v, %v", kept, grantable, err)
 	}
 }
 

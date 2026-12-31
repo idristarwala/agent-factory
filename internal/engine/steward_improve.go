@@ -26,6 +26,9 @@ type swarmDesign struct {
 	// Checks are the past answers that were questioned. Practice and HeldOut
 	// hold the answer in use, and a check keeps the one that was given.
 	Checks []model.AnswerCheck `json:"checks,omitempty"`
+	// WebSearchOff remembers that the owner switched off web search the steward
+	// had granted, also after a design without it was adopted.
+	WebSearchOff bool `json:"web_search_off,omitempty"`
 	// RulesCheckedAt is how many settled cases there were at the last look for rules.
 	RulesCheckedAt int    `json:"rules_checked_at,omitempty"`
 	UpdatedAt      string `json:"updated_at"`
@@ -80,7 +83,8 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	// The owner may have changed these since the build.
 	in.SpendingLimit, in.Governance = d.SpendingLimit, domainGovernanceMode(d)
 	granted := contains(design.Draft.Tools, toolWebSearch)
-	in.webOff, in.webOn = granted && !d.WebSearch.Enabled, !granted && d.WebSearch.Enabled
+	in.webOff = !d.WebSearch.Enabled && (granted || design.WebSearchOff)
+	in.webOn = d.WebSearch.Enabled && !granted
 	in.Cases = append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
 	answers, fields, err := answerShape(in.Cases)
 	if err != nil {

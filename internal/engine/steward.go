@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -773,7 +774,7 @@ func (r *stewardRun) adopt() error {
 	} else if r.finalNote != "" {
 		r.build.Reason += "; " + r.finalNote
 	}
-	if r.best.WebSearch.Enabled {
+	if r.searchesTheWeb() {
 		r.build.Reason += "; its agents can search the web, which was off while past cases were tried"
 	}
 	r.judge()
@@ -787,12 +788,22 @@ func (r *stewardRun) adopt() error {
 		r.build.Reason += practiceGap(r.bestScore.all(), *result)
 	}
 	r.build.Reason += answersSummary(r.build)
-	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Unseen: r.unseen, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, Checks: r.checks, RulesCheckedAt: r.current.RulesCheckedAt, UpdatedAt: r.f.Clock.NowISO()}
+	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Unseen: r.unseen, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, Checks: r.checks, RulesCheckedAt: r.current.RulesCheckedAt, WebSearchOff: r.in.webOff, UpdatedAt: r.f.Clock.NowISO()}
 	record.Input.Cases = nil
 	if r.build.Kind == "build" {
 		record.RulesCheckedAt = len(r.practice) + len(r.heldOut)
 	}
 	return r.f.save("swarm_design", d.ID, record)
+}
+
+// searchesTheWeb says whether anyone in the adopted design can use web search.
+func (r *stewardRun) searchesTheWeb() bool {
+	if !r.build.TeamKept {
+		return r.best.WebSearch.Enabled
+	}
+	return r.best.WebSearch.Enabled && slices.ContainsFunc(r.best.Specialists, func(agent model.SpecialistTemplate) bool {
+		return contains(agent.Tools, toolWebSearch)
+	})
 }
 
 func buildDefaults(in BuildSwarmInput) (BuildSwarmInput, error) {
