@@ -474,6 +474,7 @@ func (f *Factory) runToolLoop(ctx context.Context, c model.Case, d model.Domain,
 		facts, _ = f.snapshotFacts(ctx, c.SnapshotID)
 	}
 	applicable := f.applicableLessons(ctx, cfg, c.ID, facts)
+	cfg.Instructions = withRules(cfg.Instructions, applicable)
 	lessons := f.activeLessonStatements(ctx, cfg, c.ID, facts)
 	_, memorySnippets := f.retrieveDecisionMemory(ctx, c, d, facts)
 	retryReasons := retryReasonsFrom(c)

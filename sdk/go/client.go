@@ -545,6 +545,41 @@ func (c *Client) GetSwarmBuild(id string) (map[string]any, error) {
 	return out, err
 }
 
+// ListRules is GET /api/v1/domains/{id}/rules.
+func (c *Client) ListRules(domainID string) ([]map[string]any, error) {
+	var out []map[string]any
+	err := c.get("/api/v1/domains/"+url.PathEscape(domainID)+"/rules", &out)
+	return out, err
+}
+
+// AddRule is POST /api/v1/domains/{id}/rules.
+func (c *Client) AddRule(domainID, statement string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/domains/"+url.PathEscape(domainID)+"/rules", map[string]any{"statement": statement}, &out)
+	return out, err
+}
+
+// LearnRules is POST /api/v1/domains/{id}/rules/learn. It works in the background.
+func (c *Client) LearnRules(domainID string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/domains/"+url.PathEscape(domainID)+"/rules/learn", map[string]any{}, &out)
+	return out, err
+}
+
+// ApproveRule is POST /api/v1/rules/{id}/approve.
+func (c *Client) ApproveRule(ruleID, reason string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/rules/"+url.PathEscape(ruleID)+"/approve", map[string]any{"reason": reason}, &out)
+	return out, err
+}
+
+// PauseRule is POST /api/v1/rules/{id}/pause.
+func (c *Client) PauseRule(ruleID string) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/rules/"+url.PathEscape(ruleID)+"/pause", map[string]any{}, &out)
+	return out, err
+}
+
 // ImproveSwarm is POST /api/v1/domains/{id}/improve.
 func (c *Client) ImproveSwarm(domainID string) (map[string]any, error) {
 	var out map[string]any

@@ -192,6 +192,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/streams", s.streams)
 	mux.HandleFunc("/api/events/stream", s.eventsStreamAlias)
 	mux.HandleFunc("GET /api/swarms/builds", s.listSwarmBuilds)
+	mux.HandleFunc("POST /api/rules/{id}/approve", s.approveRule)
+	mux.HandleFunc("POST /api/rules/{id}/pause", s.pauseRule)
 	mux.HandleFunc("POST /api/swarms/builds", s.startSwarmBuild)
 	mux.HandleFunc("GET /api/swarms/builds/{id}", s.swarmBuild)
 	mux.HandleFunc("GET /api/investigations", s.investigations)

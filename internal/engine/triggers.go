@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/auth"
@@ -285,6 +286,10 @@ func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 		defer ticker.Stop()
 		defer heartbeat.Stop()
 		defer func() { _ = f.Store.ReleaseLease(schedulerLeaseName, holder) }()
+		// Learning makes slow model calls, so it runs beside the lease heartbeat.
+		learnCtx, stopLearning := context.WithCancel(context.Background())
+		defer stopLearning()
+		var learning atomic.Bool
 		lastMine := time.Time{}
 		tryLead := func(runJobs bool) {
 			_, held, err := f.Store.AcquireLease(schedulerLeaseName, holder, fence, schedulerLeaseTTL, f.Clock.Now())
@@ -296,6 +301,14 @@ func (f *Factory) StartScheduler(stop <-chan struct{}) *sync.WaitGroup {
 				return
 			}
 			if runJobs {
+				if learning.CompareAndSwap(false, true) {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						defer learning.Store(false)
+						f.learnInBackground(learnCtx)
+					}()
+				}
 				if lastMine.IsZero() {
 					lastMine = time.Now()
 					f.runSchedulerTick(&lastMine)

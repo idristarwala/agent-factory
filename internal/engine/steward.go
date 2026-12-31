@@ -14,9 +14,11 @@ import (
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 const (
@@ -99,6 +101,11 @@ func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
 	if steward.Name() == "offline" {
 		return nil, f.refuse("BuildSwarm", "the steward needs a model; connect a provider first")
 	}
+	for _, words := range in.Rules {
+		if learning.AsksToWidenPower(words) {
+			return nil, f.refuse("BuildSwarm", "a rule cannot widen access or skip safeguards")
+		}
+	}
 	if in.DomainID != "" {
 		if in.DomainID != slugID(in.DomainID) {
 			return nil, f.refuse("BuildSwarm", "a domain id uses lowercase letters, digits, and hyphens")
@@ -122,6 +129,9 @@ func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
 }
 
 func (r *stewardRun) create(ctx context.Context) error {
+	if err := r.readRules(ctx); err != nil {
+		return err
+	}
 	r.design(ctx, map[string]any{})
 	if r.build.Status == model.SwarmBuildNeedsAnswers {
 		return nil
@@ -133,6 +143,28 @@ func (r *stewardRun) create(ctx context.Context) error {
 	}
 	r.examine(ctx)
 	return r.adopt()
+}
+
+// readRules prepares the rules supplied with the goal. A rule that contradicts
+// an earlier one is left for a person once the domain exists.
+func (r *stewardRun) readRules(ctx context.Context) error {
+	if len(r.in.Rules) == 0 {
+		return nil
+	}
+	r.step("Reading the rules you gave")
+	for _, words := range r.in.Rules {
+		lesson, err := r.f.suppliedRule(ctx, model.Domain{Goal: r.in.Goal}, buildCaller(r.in.ActorID), words, r.rules)
+		if err != nil {
+			return err
+		}
+		if len(lesson.ConflictsWith) > 0 || lesson.WaitReason != "" {
+			r.waiting = append(r.waiting, lesson)
+			continue
+		}
+		r.rules = append(r.rules, lesson)
+	}
+	r.in.Rules = ruleStatements(r.rules)
+	return nil
 }
 
 // start saves the record and does the work in the background.
@@ -183,6 +215,10 @@ type stewardRun struct {
 	saveErr           error
 	// current is the design being improved.
 	current swarmDesign
+	// rules are on while designs are tried, exactly as they will be later.
+	rules []model.Lesson
+	// waiting are supplied rules a person has to look at before they go on.
+	waiting []model.Lesson
 }
 
 // design drafts, loads, and tries designs until one gets every practice case
@@ -227,7 +263,7 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 			return
 		}
 		r.step(fmt.Sprintf("Trying design %d on %d past cases", round, len(r.practice)))
-		score := r.f.scoreDefinition(ctx, def, r.practice, len(draft.Agents) > 0)
+		score := r.f.scoreDefinition(ctx, def, r.rules, r.practice, len(draft.Agents) > 0)
 		r.build.TotalTokens += score.Tokens
 		record.Practice = &score
 		r.build.Rounds = append(r.build.Rounds, record)
@@ -252,6 +288,9 @@ func mistakeFeedback(draft stewardDraftDomain, score model.SwarmScore) map[strin
 func (r *stewardRun) examine(ctx context.Context) {
 	r.build.Agents = append([]model.SpecialistTemplate{}, r.bestDraft.Agents...)
 	r.build.Assumptions = r.bestDraft.Assumptions
+	// A person's rule about who checks a case decides over the score.
+	r.build.TeamRequired = len(aboutTeam(r.rules)) > 0 && len(r.bestDraft.Agents) > 0
+	r.build.TeamKept = r.build.TeamRequired
 	if len(r.heldOut) == 0 {
 		return
 	}
@@ -261,10 +300,10 @@ func (r *stewardRun) examine(ctx context.Context) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		single = r.f.scoreDefinition(ctx, r.best, r.heldOut, false)
+		single = r.f.scoreDefinition(ctx, r.best, r.rules, r.heldOut, false)
 	}()
 	if len(r.bestDraft.Agents) > 0 {
-		team = r.f.scoreDefinition(ctx, r.best, r.heldOut, true)
+		team = r.f.scoreDefinition(ctx, r.best, r.rules, r.heldOut, true)
 	}
 	wg.Wait()
 	r.build.Single, r.build.TotalTokens = &single, r.build.TotalTokens+single.Tokens
@@ -272,7 +311,7 @@ func (r *stewardRun) examine(ctx context.Context) {
 		return
 	}
 	r.build.Team, r.build.TotalTokens = &team, r.build.TotalTokens+team.Tokens
-	r.build.TeamKept = team.Better(single)
+	r.build.TeamKept = r.build.TeamRequired || team.Better(single)
 }
 
 func (r *stewardRun) adopt() error {
@@ -281,11 +320,38 @@ func (r *stewardRun) adopt() error {
 		return err
 	}
 	r.build.DomainID, r.build.Status = d.ID, model.SwarmBuildReady
+	if r.build.Kind == "build" {
+		r.rules = append(r.rules, r.waiting...)
+		r.f.ruleMu.Lock()
+		for i := range r.rules {
+			r.rules[i].DomainID = d.ID
+			if r.rules[i], err = r.f.adoptSuppliedRule(r.rules[i]); err != nil {
+				break
+			}
+		}
+		r.f.ruleMu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	teamRules := []string{}
+	for _, rule := range r.rules {
+		r.build.Rules = append(r.build.Rules, r.f.ruleRef(rule))
+	}
+	for _, rule := range aboutTeam(r.rules) {
+		// The steward did not design for a rule that waits, so it still has to.
+		if rule.State == model.LessonActive {
+			teamRules = append(teamRules, rule.ID)
+		}
+	}
 	if r.build.Reason = buildSummary(r.build); r.build.Previous != nil {
 		r.build.Reason += "; the previous design got " + r.build.Previous.Tally()
 	}
-	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, UpdatedAt: r.f.Clock.NowISO()}
+	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, RulesCheckedAt: r.current.RulesCheckedAt, UpdatedAt: r.f.Clock.NowISO()}
 	record.Input.Cases = nil
+	if r.build.Kind == "build" {
+		record.RulesCheckedAt = len(r.practice) + len(r.heldOut)
+	}
 	return r.f.save("swarm_design", d.ID, record)
 }
 
@@ -441,7 +507,7 @@ func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain 
 			continue
 		}
 		seen[id] = true
-		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding})
+		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward"})
 	}
 	return draft
 }
@@ -495,7 +561,7 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 // tryDefinition loads the design into a throwaway factory, so a broken one
 // never reaches the person's own.
 func (f *Factory) tryDefinition(def *domains.Domain) error {
-	_, cleanup, err := f.stewardScratch(def, false)
+	_, cleanup, err := f.stewardScratch(def, false, nil)
 	if err != nil {
 		return err
 	}
@@ -503,12 +569,17 @@ func (f *Factory) tryDefinition(def *domains.Domain) error {
 	return nil
 }
 
-func (f *Factory) stewardScratch(def *domains.Domain, team bool) (*Factory, func(), error) {
+func (f *Factory) stewardScratch(def *domains.Domain, team bool, rules []model.Lesson) (*Factory, func(), error) {
 	dir, err := os.MkdirTemp("", "af-build-*")
 	if err != nil {
 		return nil, nil, err
 	}
-	scratch, err := Open(filepath.Join(dir, "build.db"), f.Provider, f.Clock)
+	st, err := store.OpenThrowaway(filepath.Join(dir, "build.db"))
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, nil, err
+	}
+	scratch, err := openWith(st, f.Provider, f.Clock)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, nil, err
@@ -526,11 +597,20 @@ func (f *Factory) stewardScratch(def *domains.Domain, team bool) (*Factory, func
 		cleanup()
 		return nil, nil, err
 	}
+	if err := scratch.installRules(def.ID, rules); err != nil {
+		cleanup()
+		return nil, nil, err
+	}
 	return scratch, cleanup, nil
 }
 
 // scoreDefinition answers cases in throwaway factories and counts the right answers.
-func (f *Factory) scoreDefinition(ctx context.Context, def *domains.Domain, cases []LabeledCase, team bool) model.SwarmScore {
+func (f *Factory) scoreDefinition(ctx context.Context, def *domains.Domain, rules []model.Lesson, cases []LabeledCase, team bool) model.SwarmScore {
+	return f.scoreCases(ctx, def.ID, cases, team, func() (*Factory, func(), error) { return f.stewardScratch(def, team, rules) })
+}
+
+// scoreCases spreads the cases over several throwaway factories.
+func (f *Factory) scoreCases(ctx context.Context, domainID string, cases []LabeledCase, team bool, open func() (*Factory, func(), error)) model.SwarmScore {
 	shards := buildShards
 	if len(cases) < shards {
 		shards = len(cases)
@@ -545,7 +625,7 @@ func (f *Factory) scoreDefinition(ctx context.Context, def *domains.Domain, case
 		wg.Add(1)
 		go func(shard int, own []LabeledCase) {
 			defer wg.Done()
-			parts[shard] = f.scoreShard(ctx, def, own, team)
+			parts[shard] = f.scoreShard(ctx, domainID, own, team, open)
 		}(shard, own)
 	}
 	wg.Wait()
@@ -557,18 +637,19 @@ func (f *Factory) scoreDefinition(ctx context.Context, def *domains.Domain, case
 		total.Total += part.Total
 		total.Errors += part.Errors
 		total.Tokens += part.Tokens
+		total.CostUSD += part.CostUSD
 		total.Misses = append(total.Misses, part.Misses...)
 	}
 	return total
 }
 
-func (f *Factory) scoreShard(ctx context.Context, def *domains.Domain, cases []LabeledCase, team bool) model.SwarmScore {
+func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []LabeledCase, team bool, open func() (*Factory, func(), error)) model.SwarmScore {
 	score := model.SwarmScore{Total: len(cases)}
 	for _, item := range cases {
 		want, _ := asStructuredMap(item.Expected)
 		score.Fields += len(want)
 	}
-	scratch, cleanup, err := f.stewardScratch(def, team)
+	scratch, cleanup, err := open()
 	if err != nil {
 		score.Errors = len(cases)
 		for _, item := range cases {
@@ -577,7 +658,7 @@ func (f *Factory) scoreShard(ctx context.Context, def *domains.Domain, cases []L
 		return score
 	}
 	defer cleanup()
-	d, err := scratch.getDomain(def.ID)
+	d, err := scratch.getDomain(domainID)
 	if err != nil {
 		score.Errors = len(cases)
 		return score
@@ -605,7 +686,9 @@ func (f *Factory) scoreShard(ctx context.Context, def *domains.Domain, cases []L
 		}
 		score.Misses = append(score.Misses, miss)
 	}
-	score.Tokens = scratch.TokenUsage()["total_tokens"]
+	if used, err := scratch.Store.UsageTotals(""); err == nil {
+		score.Tokens, score.CostUSD = int(used["total_tokens"]), used["cost"]
+	}
 	return score
 }
 
@@ -676,8 +759,12 @@ func (f *Factory) adoptDefinition(in BuildSwarmInput, def *domains.Domain, build
 		return d, err
 	}
 	d.BaselineGate = &model.BaselineGate{
-		Status: model.GatePassed, DomainID: d.ID, CaseCount: build.Team.Total, EvaluatedAt: f.Clock.NowISO(), Fingerprint: d.DomainVersion,
-		SingleAccuracy: build.Single.Rate(), SpecialistAccuracy: build.Team.Rate(), AccuracyDelta: build.Team.Rate() - build.Single.Rate(),
+		Status: model.GatePassed, DomainID: d.ID, EvaluatedAt: f.Clock.NowISO(), Fingerprint: d.DomainVersion,
+	}
+	if build.Team != nil {
+		d.BaselineGate.CaseCount = build.Team.Total
+		d.BaselineGate.SingleAccuracy, d.BaselineGate.SpecialistAccuracy = build.Single.Rate(), build.Team.Rate()
+		d.BaselineGate.AccuracyDelta = build.Team.Rate() - build.Single.Rate()
 	}
 	d.TeamMode = model.TeamSpecialists
 	return d, f.save("domain", d.ID, d)
@@ -685,6 +772,10 @@ func (f *Factory) adoptDefinition(in BuildSwarmInput, def *domains.Domain, build
 
 func buildSummary(build model.SwarmBuild) string {
 	switch {
+	case build.TeamRequired && build.Team == nil:
+		return "untested: the team runs because a rule asks for it"
+	case build.TeamRequired:
+		return "the team runs because a rule asks for it: it got " + build.Team.Tally() + " held-back cases right, one agent got " + build.Single.Tally()
 	case build.Single == nil:
 		return "untested: there were too few past cases to hold any back"
 	case build.TeamKept:
@@ -740,7 +831,9 @@ type CaseResult struct {
 	Answer     any              `json:"answer,omitempty"`
 	Reasons    []string         `json:"reasons,omitempty"`
 	Reports    []map[string]any `json:"reports,omitempty"`
-	Error      string           `json:"error,omitempty"`
+	// Rules are the rules the answer followed and where each came from.
+	Rules []model.RuleRef `json:"rules,omitempty"`
+	Error string          `json:"error,omitempty"`
 }
 
 // RunCase admits one plain record and answers it. The answer waits for review like any other.
@@ -764,5 +857,6 @@ func (f *Factory) RunCase(domainID string, record map[string]any) (CaseResult, e
 		return out, err
 	}
 	out.ProposalID, out.Answer, out.Reasons, out.Reports = prop.ID, prop.Answer, prop.Reasons, f.teamReports(c.ID)
+	out.Rules = prop.Rules
 	return out, nil
 }

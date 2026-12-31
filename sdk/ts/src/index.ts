@@ -271,6 +271,28 @@ export class AgentFactoryClient {
     return this.request("GET", `/api/v1/swarms/builds/${encodeURIComponent(id)}`);
   }
 
+  /** Every rule with its source and whether it helps or harms. */
+  listRules(domainId: string): Promise<Json[]> {
+    return this.request("GET", `/api/v1/domains/${encodeURIComponent(domainId)}/rules`);
+  }
+
+  addRule(domainId: string, statement: string): Promise<Json> {
+    return this.request("POST", `/api/v1/domains/${encodeURIComponent(domainId)}/rules`, { statement });
+  }
+
+  /** Read new feedback and look for new rules in the background. */
+  learnRules(domainId: string): Promise<Json> {
+    return this.request("POST", `/api/v1/domains/${encodeURIComponent(domainId)}/rules/learn`, {});
+  }
+
+  approveRule(ruleId: string, reason = ""): Promise<Json> {
+    return this.request("POST", `/api/v1/rules/${encodeURIComponent(ruleId)}/approve`, { reason });
+  }
+
+  pauseRule(ruleId: string): Promise<Json> {
+    return this.request("POST", `/api/v1/rules/${encodeURIComponent(ruleId)}/pause`, {});
+  }
+
   improveSwarm(domainId: string): Promise<Json> {
     return this.request("POST", `/api/v1/domains/${encodeURIComponent(domainId)}/improve`, {});
   }

@@ -493,6 +493,23 @@ class AgentFactoryClient:
     def get_swarm_build(self, build_id: str) -> dict[str, Any]:
         return self._request("GET", "/api/v1/swarms/builds/" + urllib.parse.quote(build_id, safe=""))
 
+    def list_rules(self, domain_id: str) -> Any:
+        """Every rule with its source and whether it helps or harms."""
+        return self._request("GET", "/api/v1/domains/" + urllib.parse.quote(domain_id, safe="") + "/rules")
+
+    def add_rule(self, domain_id: str, statement: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/domains/" + urllib.parse.quote(domain_id, safe="") + "/rules", {"statement": statement})
+
+    def learn_rules(self, domain_id: str) -> dict[str, Any]:
+        """Read new feedback and look for new rules in the background."""
+        return self._request("POST", "/api/v1/domains/" + urllib.parse.quote(domain_id, safe="") + "/rules/learn", {})
+
+    def approve_rule(self, rule_id: str, reason: str = "") -> dict[str, Any]:
+        return self._request("POST", "/api/v1/rules/" + urllib.parse.quote(rule_id, safe="") + "/approve", {"reason": reason})
+
+    def pause_rule(self, rule_id: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/rules/" + urllib.parse.quote(rule_id, safe="") + "/pause", {})
+
     def improve_swarm(self, domain_id: str) -> dict[str, Any]:
         return self._request("POST", "/api/v1/domains/" + urllib.parse.quote(domain_id, safe="") + "/improve", {})
 
