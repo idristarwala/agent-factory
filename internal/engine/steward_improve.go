@@ -79,6 +79,8 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	in.ActorID, in.DomainID, in.Rules = actorID, domainID, ruleStatements(rules)
 	// The owner may have changed these since the build.
 	in.SpendingLimit, in.Governance = d.SpendingLimit, domainGovernanceMode(d)
+	granted := contains(design.Draft.Tools, toolWebSearch)
+	in.webOff, in.webOn = granted && !d.WebSearch.Enabled, !granted && d.WebSearch.Enabled
 	in.Cases = append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
 	answers, fields, err := answerShape(in.Cases)
 	if err != nil {

@@ -82,7 +82,7 @@ func TestOnlyOfferedForecastToolsRun(t *testing.T) {
 		t.Fatal("an agent with no tools ran one")
 	}
 	draft := parseStewardDraft(map[string]any{"tools": []any{forecast.ToolForecastTSFM}, "agents": []any{
-		map[string]any{"id": "a", "role": "a", "prompt": "Forecast.", "tools": []any{forecast.ToolForecastTSFM}}}}, 3)
+		map[string]any{"id": "a", "role": "a", "prompt": "Forecast.", "tools": []any{forecast.ToolForecastTSFM}}}}, 3, stewardGrants)
 	if len(draft.Agents) != 1 || len(draft.Tools) > 0 || len(draft.Agents[0].Tools) > 0 {
 		t.Fatalf("the draft was granted %v and %+v", draft.Tools, draft.Agents)
 	}

@@ -1,0 +1,170 @@
+package engine_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/idristarwala/agent-factory/internal/domains"
+	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/providers"
+)
+
+const searchDesign = `{"id":"recall-watch","case_definition":"product","skill":"Say whether the product was recalled.","allowed_answers":[],"tools":[],
+"agents":[{"id":"searcher","role":"searcher","prompt":"Look the recall up.","tools":["web_search"],"after":[]},
+{"id":"reader","role":"reader","prompt":"Read the case.","tools":[],"after":[]}],"assumptions":[],"questions":[],"change":""}`
+
+// stewardGemini plays the steward and its team. Only the team gets the answer
+// right, so the team is kept. It counts searches and notes who could search.
+type stewardGemini struct {
+	mu        sync.Mutex
+	searches  int
+	brief     string
+	maySearch map[string]int
+}
+
+func (g *stewardGemini) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var doc json.RawMessage
+	_ = json.NewDecoder(r.Body).Decode(&doc)
+	body := string(doc)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	who := "coordinator"
+	for _, name := range []string{"Look the recall up.", "Read the case."} {
+		if strings.Contains(body, "You are one member of a team") && strings.Contains(body, name) {
+			who = name
+		}
+	}
+	part, meta := map[string]any{}, map[string]any{}
+	offered := strings.Contains(body, `"name":"web_search"`) && strings.Contains(body, `"functionDeclarations"`)
+	if offered {
+		g.maySearch[who]++
+	}
+	switch {
+	case strings.Contains(body, `"google_search"`):
+		g.searches++
+		part["text"] = claim
+		meta["webSearchQueries"] = []string{"widget recall"}
+		meta["groundingChunks"] = []any{map[string]any{"web": map[string]any{"uri": "https://news.example/recall", "title": "news.example"}}}
+		meta["groundingSupports"] = []any{map[string]any{"segment": map[string]any{"endIndex": len(claim), "text": claim}, "groundingChunkIndices": []int{0}}}
+	case strings.Contains(body, "You are the steward."):
+		g.brief = body
+		part["text"] = searchDesign
+	case strings.Contains(body, "You form the team"), strings.Contains(body, "The team has reported."):
+		part["text"] = `{"specialists":[]}`
+	case who == "Look the recall up." && offered && !strings.Contains(body, `"functionResponse"`):
+		part["functionCall"] = map[string]any{"name": "web_search", "args": map[string]any{"query": "Was the widget recalled?"}}
+	case who != "coordinator":
+		part["text"] = `{"finding":"RECALLED","reasons":["report"]}`
+	case strings.Contains(body, "Synthesize the specialist outputs"):
+		part["text"] = `{"answer":"yes","answer_kind":"yes","reasons":["team"],"doubt":0.1,"cited_evidence":[]}`
+	default:
+		part["text"] = `{"answer":"no","answer_kind":"no","reasons":["guess"],"doubt":0.1,"cited_evidence":[]}`
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"candidates":    []any{map[string]any{"content": map[string]any{"parts": []any{part}}, "finishReason": "STOP", "groundingMetadata": meta}},
+		"usageMetadata": map[string]any{"promptTokenCount": 100, "candidatesTokenCount": 10, "totalTokenCount": 110},
+	})
+}
+
+func recallCases(t *testing.T) []engine.LabeledCase {
+	t.Helper()
+	var rows []map[string]any
+	for i := 0; i < 12; i++ {
+		rows = append(rows, map[string]any{"product": ids.New("widget"), "answer": "yes"})
+	}
+	rows[0]["answer"] = "no"
+	cases, err := engine.PastCases(rows, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cases
+}
+
+func TestStewardGivesAnAgentWebSearch(t *testing.T) {
+	gemini := &stewardGemini{maySearch: map[string]int{}}
+	llm := httptest.NewServer(gemini)
+	t.Cleanup(llm.Close)
+	f, err := engine.Open(t.TempDir()+"/web.db", providers.NewGemini(llm.URL, "k", "gemini-3.8-flash"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Spot recalls", Cases: recallCases(t), MaxRounds: 1})
+	if err != nil || !build.TeamKept {
+		t.Fatalf("kept %v: %s %v", build.TeamKept, build.Reason, err)
+	}
+	if !strings.Contains(gemini.brief, "Search the web for current") {
+		t.Fatal("the steward was not told about web search")
+	}
+	if gemini.searches != 0 || len(gemini.maySearch) != 0 {
+		t.Fatalf("the web was open while past cases were tried: %d searches, offered to %v", gemini.searches, gemini.maySearch)
+	}
+	if !strings.Contains(build.Reason, "can search the web, which was off in these tests") {
+		t.Fatalf("the result does not say how it was tested: %s", build.Reason)
+	}
+	d, err := findDomain(f, build.DomainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.WebSearch.Enabled || len(d.PatternVocab.Tools) != 0 || len(d.PatternVocab.Tasks) != 0 {
+		t.Fatalf("web search %v, forecasting %+v", d.WebSearch.Enabled, d.PatternVocab)
+	}
+	auto := false
+	c, err := f.AdmitCase(engine.AdmitOptions{DomainID: d.ID, ItemID: "new", AutoAdvance: &auto, Unattended: true,
+		Evidence: []engine.InlineEvidence{{Name: "product", Value: "widget", Status: "present"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Propose(c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if gemini.searches != 1 || gemini.maySearch["Look the recall up."] == 0 {
+		t.Fatalf("%d searches, offered to %v", gemini.searches, gemini.maySearch)
+	}
+	if gemini.maySearch["Read the case."] != 0 {
+		t.Fatal("an agent the steward gave no web search could search")
+	}
+	// An improvement keeps the owner's choice.
+	for _, on := range []bool{true, false} {
+		d.WebSearch.Enabled = on
+		if err := f.Store.Put("domain", d.ID, d); err != nil {
+			t.Fatal(err)
+		}
+		if kept, grantable, err := f.ImprovementWebSearch(d.ID); err != nil || kept != on || grantable != on {
+			t.Fatalf("the owner set %v: kept %v, grantable %v, %v", on, kept, grantable, err)
+		}
+	}
+}
+
+func TestStewardIsOfferedWebSearchOnlyWithGemini(t *testing.T) {
+	if got := engine.StewardGrantsFor(providers.NewOpenAICompatible("other", "http://localhost", "k", "m")); slices.Contains(got, "web_search") {
+		t.Fatalf("offered %v", got)
+	}
+	if got := engine.StewardGrantsFor(providers.NewGemini("http://localhost", "k", "gemini-3.8-flash")); !slices.Contains(got, "web_search") {
+		t.Fatalf("offered %v", got)
+	}
+}
+
+// The turn itself holds 1 of the 1.02 dollars, so no money is left for a search.
+func TestAWebSearchNeedsRoomInTheBudget(t *testing.T) {
+	gemini := &fakeGemini{cite: func(string) string { return "product" }}
+	f, _, c := webCase(t, gemini, func(d *domains.Domain) { d.SpendingLimit = 1.02 })
+	_, _ = f.Propose(c.ID, "")
+	if gemini.searches != 0 {
+		t.Fatalf("%d searches went past the spending limit", gemini.searches)
+	}
+	if !strings.Contains(strings.Join(gemini.bodies, "\n"), "no search was made") {
+		t.Fatal("the agent was not told why")
+	}
+	spent, err := f.Store.BudgetSnapshot("recalls", 1.02)
+	if err != nil || spent["reserved"] != 0 {
+		t.Fatalf("money is still held: %v %v", spent, err)
+	}
+}

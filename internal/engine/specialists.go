@@ -672,7 +672,9 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		return run
 	}
 	tools, _ := f.domainTools(d)
-	if !asOfActive(call.context()) {
+	// An agent the steward made searches only when the steward gave it the tool.
+	mayWeb := spec.CreatedBy != "steward" || contains(spec.Tools, toolWebSearch)
+	if mayWeb && !asOfActive(call.context()) {
 		tools = append(tools, f.webSearchTools(d)...)
 	}
 	scoped := append(filterSpecialistTools(tools, spec.Tools), f.namedForecastTools(d, spec.Tools)...)
