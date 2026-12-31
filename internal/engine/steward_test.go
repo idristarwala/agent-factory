@@ -35,6 +35,12 @@ type swarmModel struct {
 	reviews   int
 	// cutOff ends the steward's reply early unless it is asked not to think.
 	cutOff bool
+	// studies are the requests that ask what caused the mistakes.
+	studies []string
+	// teamRaws are the requests to the team's agents, in order.
+	teamRaws []string
+	// asks gives an agent a question to put to a teammate every time it reports.
+	asks map[string]string
 	// down refuses every call that is not a design, like a provider without credit.
 	down bool
 	slow time.Duration
@@ -70,6 +76,9 @@ func (m *swarmModel) reply(raw string) string {
 	case strings.Contains(raw, "Look for general rules this job is missing"):
 		m.rulePrompts = append(m.rulePrompts, raw)
 		return first(m.found, `{"rules":[]}`)
+	case strings.Contains(raw, "Find out why this design got past cases wrong"):
+		m.studies = append(m.studies, raw)
+		return `{"causes":["the limit is too high: sizes from 50 to 59 were called small"]}`
 	case strings.Contains(raw, "You are the steward."):
 		m.briefs = append(m.briefs, raw)
 		design := m.designs[0]
@@ -86,6 +95,7 @@ func (m *swarmModel) reply(raw string) string {
 	case strings.Contains(raw, "You form the team for this job"):
 		return `{"specialists":[]}`
 	case strings.Contains(raw, "You are one member of a team"):
+		m.teamRaws = append(m.teamRaws, raw)
 		time.Sleep(m.slow)
 		for _, name := range []string{"second-look", "size-check"} {
 			if strings.Contains(raw, "You are specialist "+name) {
@@ -93,7 +103,12 @@ func (m *swarmModel) reply(raw string) string {
 				break
 			}
 		}
-		return `{"finding":"size read","reasons":["size"]}`
+		for who, question := range m.asks {
+			if strings.Contains(raw, "You are specialist "+who) {
+				return fmt.Sprintf(`{"finding":"size read by %s","reasons":["size"],"questions":[%s]}`, who, question)
+			}
+		}
+		return `{"finding":"size read","reasons":["size"],"questions":[]}`
 	}
 	limit := m.soloLimit
 	if strings.Contains(raw, "Synthesize the specialist outputs") {
@@ -148,7 +163,7 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 			http.Error(w, `{"error":{"message":"out of credit"}}`, http.StatusPaymentRequired)
 			return
 		}
-		if m.cutOff && strings.Contains(string(raw), "You are the steward.") && !strings.Contains(string(raw), `"reasoning_effort":"none"`) {
+		if m.cutOff && (strings.Contains(string(raw), "You are the steward.") || strings.Contains(string(raw), "Find out why this design got past cases wrong")) && !strings.Contains(string(raw), `"reasoning_effort":"none"`) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"choices": []any{map[string]any{"finish_reason": "length", "message": map[string]any{"content": ""}}},
 				"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": 0.000001},

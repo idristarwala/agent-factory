@@ -320,6 +320,7 @@ Fields for specialists that share a case board:
 ```yaml
 swarm_policy:
   max_board_rounds: 16
+  max_replies: 2
   max_case_tokens: 16000
   discovery_rounds: 3
   share_findings: true
@@ -344,7 +345,12 @@ specialists:
     owns: [group_id]
     must_not_touch: [policy_flag]
     done_criteria: [group_id is set]
+  - id: checker
+    role: checker
+    after: [matcher]
 ```
+
+An agent with `after` starts when those agents have reported, and reads the reports on the board first. Agents without it start together. `max_replies` is how many rounds of answers the team may give to questions its agents ask each other; `0`, the default, turns questions off.
 
 Idle specialists park until `@mentioned` or handed off. The operator UI Case Board, Roster, and Graph tabs read `GET /api/cases/{id}/board`.
 
