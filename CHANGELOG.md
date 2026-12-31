@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Store
+
+- Lesson withdrawal and pause look up affected proposals and actions in the indexed `lesson_usage` table. Schema version 25 backfills that table from existing records. Tenant filters are bound with typed helpers, including the default empty tenant, and store tests cover every migration up and down on SQLite and PostgreSQL. See #761.
+
 ## 1.9.0 - 2026-12-31
 
 ### Docs

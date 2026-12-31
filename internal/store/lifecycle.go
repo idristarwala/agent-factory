@@ -190,7 +190,7 @@ func (s *Store) Retain(policy RetentionPolicy, now time.Time) ([]ArchiveResult, 
 }
 
 func (s *Store) archiveQuery(kind, query, cutoff string, policy RetentionPolicy, scan func(*sql.Rows) (map[string]any, error), del, delArg string) (ArchiveResult, error) {
-	query, args := s.withTenant(query, []any{cutoff})
+	query, args := s.bindTenant(query, []any{cutoff}, "", true)
 	rows, err := s.db.Query(s.q(query), args...)
 	if err != nil {
 		return ArchiveResult{}, err
@@ -230,7 +230,7 @@ func (s *Store) archiveQuery(kind, query, cutoff string, policy RetentionPolicy,
 	if err != nil {
 		return ArchiveResult{}, err
 	}
-	delQuery, delArgs := s.withTenant(del, []any{delArg})
+	delQuery, delArgs := s.bindTenant(del, []any{delArg}, "", true)
 	if _, err := s.db.Exec(s.q(delQuery), delArgs...); err != nil {
 		return ArchiveResult{}, err
 	}

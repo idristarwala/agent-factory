@@ -187,7 +187,7 @@ type pendingProposal struct {
 }
 
 func (f *Factory) pendingReviewProposals(domainID string) ([]pendingProposal, error) {
-	rows, err := f.listKind("proposal")
+	rows, _, err := f.Store.PendingProposals(0, 0, "")
 	if err != nil {
 		return nil, err
 	}

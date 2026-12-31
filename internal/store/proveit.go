@@ -61,12 +61,7 @@ func (s *Store) PutProveItRun(run ProveItRun) error {
 
 // GetProveItRun loads one run in the current tenant.
 func (s *Store) GetProveItRun(id string) (*ProveItRun, error) {
-	query := `SELECT id, kind, domain_id, status, body, created_at, updated_at, tenant_id FROM proveit_runs WHERE id = ?`
-	args := []any{id}
-	if tenant := s.tenantKey(); tenant != "" {
-		query += ` AND tenant_id = ?`
-		args = append(args, tenant)
-	}
+	query, args := s.bindTenant(`SELECT id, kind, domain_id, status, body, created_at, updated_at, tenant_id FROM proveit_runs WHERE id = ?`, []any{id}, "", true)
 	var run ProveItRun
 	var body string
 	err := s.reader().QueryRow(s.q(query), args...).Scan(&run.ID, &run.Kind, &run.DomainID, &run.Status, &body, &run.CreatedAt, &run.UpdatedAt, &run.TenantID)
@@ -91,10 +86,8 @@ func (s *Store) ListProveItRuns(kind string) ([]ProveItRun, error) {
 		where = append(where, `kind = ?`)
 		args = append(args, kind)
 	}
-	if tenant := s.tenantKey(); tenant != "" {
-		where = append(where, `tenant_id = ?`)
-		args = append(args, tenant)
-	}
+	where = append(where, `COALESCE(tenant_id, '') = ?`)
+	args = append(args, s.tenantKey())
 	if len(where) > 0 {
 		query += ` WHERE ` + where[0]
 		for i := 1; i < len(where); i++ {
@@ -149,10 +142,8 @@ func (s *Store) ListSealedHoldoutAccess(domainID string) ([]SealedHoldoutAccess,
 		where = append(where, `domain_id = ?`)
 		args = append(args, domainID)
 	}
-	if tenant := s.tenantKey(); tenant != "" {
-		where = append(where, `tenant_id = ?`)
-		args = append(args, tenant)
-	}
+	where = append(where, `COALESCE(tenant_id, '') = ?`)
+	args = append(args, s.tenantKey())
 	if len(where) > 0 {
 		query += ` WHERE ` + where[0]
 		for i := 1; i < len(where); i++ {
@@ -197,12 +188,7 @@ func (s *Store) PutReleaseFreeze(row ReleaseFreeze) error {
 
 // GetReleaseFreeze loads the freeze for a release id.
 func (s *Store) GetReleaseFreeze(releaseID string) (*ReleaseFreeze, error) {
-	query := `SELECT id, release_id, config_hash, status, body, created_at, updated_at, tenant_id FROM release_freezes WHERE release_id = ?`
-	args := []any{releaseID}
-	if tenant := s.tenantKey(); tenant != "" {
-		query += ` AND tenant_id = ?`
-		args = append(args, tenant)
-	}
+	query, args := s.bindTenant(`SELECT id, release_id, config_hash, status, body, created_at, updated_at, tenant_id FROM release_freezes WHERE release_id = ?`, []any{releaseID}, "", true)
 	var row ReleaseFreeze
 	var body string
 	err := s.reader().QueryRow(s.q(query), args...).Scan(&row.ID, &row.ReleaseID, &row.ConfigHash, &row.Status, &body, &row.CreatedAt, &row.UpdatedAt, &row.TenantID)
@@ -220,12 +206,7 @@ func (s *Store) GetReleaseFreeze(releaseID string) (*ReleaseFreeze, error) {
 
 // ListReleaseFreezes returns freeze records newest first.
 func (s *Store) ListReleaseFreezes() ([]ReleaseFreeze, error) {
-	query := `SELECT id, release_id, config_hash, status, body, created_at, updated_at, tenant_id FROM release_freezes`
-	args := []any{}
-	if tenant := s.tenantKey(); tenant != "" {
-		query += ` WHERE tenant_id = ?`
-		args = append(args, tenant)
-	}
+	query, args := s.bindTenant(`SELECT id, release_id, config_hash, status, body, created_at, updated_at, tenant_id FROM release_freezes`, nil, "", false)
 	query += ` ORDER BY created_at DESC, id DESC`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {

@@ -78,27 +78,26 @@ func (s *Store) currentTenantID() string {
 	return strings.TrimSpace(os.Getenv(tenantEnv))
 }
 
-func (s *Store) withTenant(query string, args []any) (string, []any) {
-	tenant := s.currentTenantID()
-	insertAt := tenantClauseIndex(query)
-	head, tail := query[:insertAt], query[insertAt:]
-	if strings.Contains(strings.ToUpper(head), " WHERE ") {
-		query = head + ` AND COALESCE(tenant_id, '') = ?` + tail
-	} else {
-		query = head + ` WHERE COALESCE(tenant_id, '') = ?` + tail
+func (s *Store) tenantPredicate(alias string) (string, []any) {
+	col := "tenant_id"
+	if alias != "" {
+		col = alias + ".tenant_id"
 	}
-	return query, append(append([]any{}, args...), tenant)
+	return `COALESCE(` + col + `, '') = ?`, []any{s.currentTenantID()}
 }
 
-func tenantClauseIndex(query string) int {
-	upper := strings.ToUpper(query)
-	cut := len(query)
-	for _, kw := range []string{" GROUP BY ", " HAVING ", " ORDER BY ", " LIMIT ", " OFFSET ", " UNION ", " FOR UPDATE"} {
-		if i := strings.Index(upper, kw); i >= 0 && i < cut {
-			cut = i
-		}
+// bindTenant appends the tenant predicate. hasWhere is true when query already
+// contains a WHERE clause, so callers never rely on SQL keyword slicing.
+func (s *Store) bindTenant(query string, args []any, alias string, hasWhere bool) (string, []any) {
+	pred, extra := s.tenantPredicate(alias)
+	if hasWhere {
+		query += ` AND ` + pred
+	} else {
+		query += ` WHERE ` + pred
 	}
-	return cut
+	out := append([]any{}, args...)
+	out = append(out, extra...)
+	return query, out
 }
 
 func tenantTables() []string {
@@ -119,5 +118,6 @@ func tenantTables() []string {
 		"tool_trust_records", "tool_tier_changes", "critic_reviews",
 		"wiki_sources", "wiki_pages", "wiki_lint_results",
 		"connector_secrets", "observation_archive", "model_facts",
+		"lesson_usage",
 	}
 }
