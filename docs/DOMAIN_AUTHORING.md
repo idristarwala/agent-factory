@@ -336,7 +336,7 @@ adversarial_verifier:
   confidence_threshold: 0.6
 escalation:
   enabled: true
-  target_model: grok-2-latest
+  target_model: grok-4.7
   max_escalations: 1
   triggers: [conflicting_evidence, repeated_tool_errors, low_confidence, verifier_rejection]
 specialists:

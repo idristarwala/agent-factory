@@ -170,7 +170,7 @@ func buildNamed(kind, model, baseURL, apiKey, role string) Provider {
 			apiKey = os.Getenv("XAI_API_KEY")
 		}
 		if model == "" {
-			model = env("XAI_MODEL", "grok-2-latest")
+			model = env("XAI_MODEL", "grok-4.3")
 		}
 		return newHTTP("xai", baseURL, apiKey, model, "openai", opt)
 	case "openai-compatible":

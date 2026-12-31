@@ -47,8 +47,16 @@ func TestDefaultModelsAreCurrentAndPriced(t *testing.T) {
 		if _, ok := providers.LookupPrice(id); !ok {
 			t.Errorf("%s default %q has no price", kind, id)
 		}
-		if id == "claude-3-5-haiku-latest" || id == "gemini-2.0-flash" {
+		if id == "claude-3-5-haiku-latest" || id == "gemini-2.0-flash" || id == "grok-2-latest" {
 			t.Errorf("%s default %q is shut down", kind, id)
+		}
+	}
+}
+
+func TestThinkingModelsGetRoomToAnswer(t *testing.T) {
+	for id, want := range map[string]bool{"claude-haiku-5-5": true, "grok-4.3": true, "x-ai/grok-4.7": true, "gemini-3.5-flash-lite": false, "gpt-4o-mini": false} {
+		if got := providers.IsReasoningModel(id); got != want {
+			t.Errorf("%s: reasoning=%v, want %v", id, got, want)
 		}
 	}
 }

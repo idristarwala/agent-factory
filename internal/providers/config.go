@@ -53,7 +53,7 @@ func IsReasoningModel(model string) bool {
 	if n == "" {
 		return false
 	}
-	for _, prefix := range []string{"o1", "o3", "o4", "gpt-5", "claude-haiku-5"} {
+	for _, prefix := range []string{"o1", "o3", "o4", "gpt-5", "claude-haiku-5", "grok-4.3", "grok-4.5", "grok-4.6", "grok-4.7"} {
 		if n == prefix || strings.HasPrefix(n, prefix+"-") || strings.Contains(n, "/"+prefix) || strings.Contains(n, "/"+prefix+"-") {
 			return true
 		}
