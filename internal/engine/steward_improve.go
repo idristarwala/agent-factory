@@ -72,7 +72,7 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 		return nil, err
 	}
 	rules := f.activeRules(d)
-	in := design.Input
+	in := buildDefaults(design.Input)
 	in.ActorID, in.DomainID, in.Rules = actorID, domainID, ruleStatements(rules)
 	// The owner may have changed the limit since the build.
 	in.SpendingLimit = d.SpendingLimit

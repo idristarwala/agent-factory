@@ -1105,6 +1105,9 @@
                     "metric": {
                       "type": "string"
                     },
+                    "min_skill": {
+                      "type": "number"
+                    },
                     "missing_policy": {
                       "type": "string"
                     },
@@ -3682,6 +3685,13 @@
             },
             "type": "array"
           },
+          "baseline": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "baseline_rate": {
+            "type": "number"
+          },
           "cost_usd": {
             "type": "number"
           },
@@ -3690,6 +3700,9 @@
           },
           "created_by": {
             "type": "string"
+          },
+          "design_rate": {
+            "type": "number"
           },
           "domain_id": {
             "type": "string"
@@ -3711,6 +3724,9 @@
           },
           "kind": {
             "type": "string"
+          },
+          "min_skill": {
+            "type": "number"
           },
           "practice_cases": {
             "type": "integer"
@@ -3877,6 +3893,9 @@
           "single": {
             "additionalProperties": true,
             "type": "object"
+          },
+          "skill": {
+            "type": "number"
           },
           "status": {
             "type": "string"

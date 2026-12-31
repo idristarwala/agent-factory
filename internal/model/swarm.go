@@ -43,12 +43,22 @@ type SwarmBuild struct {
 	Single        *SwarmScore `json:"single,omitempty"`
 	Team          *SwarmScore `json:"team,omitempty"`
 	// Previous is the replaced design's score on the same held-back cases.
-	Previous    *SwarmScore `json:"previous,omitempty"`
-	TotalTokens int         `json:"total_tokens"`
+	Previous *SwarmScore `json:"previous,omitempty"`
+	// Baseline is the same-as-today score on held-back numeric cases that have a
+	// prior value. Cases with no prior value are left out.
+	Baseline *SwarmScore `json:"baseline,omitempty"`
+	// DesignRate, BaselineRate and Skill compare the design with that baseline
+	// on the same cases. Skill is 1 - designError/baselineError.
+	DesignRate   *float64 `json:"design_rate,omitempty"`
+	BaselineRate *float64 `json:"baseline_rate,omitempty"`
+	Skill        *float64 `json:"skill,omitempty"`
+	MinSkill     *float64 `json:"min_skill,omitempty"`
+	TotalTokens  int      `json:"total_tokens"`
 	// CostUSD is everything the build spent. Its spending limit holds for this sum.
 	CostUSD float64 `json:"cost_usd,omitempty"`
-	// GoalMet says whether enough held-back answers were right, and more than one
-	// fixed answer would get. It is empty when nothing was tested.
+	// GoalMet says whether enough held-back answers were right, more than one
+	// fixed answer would get, and a numeric design beat repeating today's value
+	// by MinSkill. It is empty when nothing was tested.
 	GoalMet *bool `json:"goal_met,omitempty"`
 	// Rules were supplied with the goal or are already on for the domain.
 	Rules      []RuleRef `json:"rules,omitempty"`
@@ -88,6 +98,9 @@ type SwarmScore struct {
 	Tokens       int         `json:"tokens"`
 	CostUSD      float64     `json:"cost_usd,omitempty"`
 	Misses       []SwarmMiss `json:"misses,omitempty"`
+	// Near is how close each case came. It stays off the record; the goal check
+	// uses it to compare the design with a baseline on the same cases.
+	Near map[string]float64 `json:"-"`
 }
 
 // SwarmMiss is one case the design answered wrongly.

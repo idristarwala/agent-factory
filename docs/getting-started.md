@@ -52,7 +52,7 @@ Save some past cases with the answer a person gave, as CSV, JSON, or JSONL. Then
 ./agent-factory run --domain supplier-contract-routing --cases new.jsonl
 ```
 
-The steward writes the instructions, tests them on cases it held back, and corrects its mistakes. It creates a team of agents, decides who works after whom, and lets them read each other's reports and ask each other questions. It keeps the team only when the team beats one agent on those cases. The build prints the domain id to use with `run`. A field that holds an image link (`https://`, ending in `.jpg`, `.jpeg`, `.png`, `.webp`, or `.gif`) or an inline image is shown to every agent as a picture, so use a model that can read images. If the data leaves something open, the steward asks, and you answer with `--reply "question=answer"`.
+The steward writes the instructions, tests them on cases it held back, and corrects its mistakes. For a numeric goal, the result also says how close the design came, how close repeating today's value would have been, and the skill over that baseline. It creates a team of agents, decides who works after whom, and lets them read each other's reports and ask each other questions. It keeps the team only when the team beats one agent on those cases. The build prints the domain id to use with `run`. A field that holds an image link (`https://`, ending in `.jpg`, `.jpeg`, `.png`, `.webp`, or `.gif`) or an inline image is shown to every agent as a picture, so use a model that can read images. If the data leaves something open, the steward asks, and you answer with `--reply "question=answer"`.
 
 When a result is wrong, correct it and say why:
 

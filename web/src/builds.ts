@@ -92,17 +92,43 @@ export function goodEnough(build: SwarmBuildView): boolean {
   return build.goal_met ?? (!score || score.right / score.total >= reliable);
 }
 
+function closeText(score: SwarmScoreView | undefined): string | undefined {
+  if (!score || (score.numbers ?? 0) <= 0 || score.closeness == null) {
+    return undefined;
+  }
+  return `${Math.round((100 * score.closeness) / (score.numbers ?? 1))}% close`;
+}
+
+function baselineText(build: SwarmBuildView): string {
+  if (build.baseline_rate == null || build.skill == null) {
+    return "";
+  }
+  const design = build.design_rate != null ? `${Math.round(100 * build.design_rate)}% close` : "the design";
+  return ` ${design} against ${Math.round(100 * build.baseline_rate)}% for repeating today's value, skill ${Math.round(100 * build.skill)}%.`;
+}
+
 export function buildResult(build: SwarmBuildView): string {
-  const score = countIn(finalScore(build));
+  const raw = finalScore(build);
+  const score = countIn(raw);
   if (!score) {
     return "They are not tested, because there were too few examples to keep some aside. Check their answers with care.";
   }
-  const text = `They got ${countText(score)} on examples they had not seen.`;
+  const close = closeText(raw);
+  const text = close
+    ? `They were ${close} on examples they had not seen.`
+    : `They got ${countText(score)} on examples they had not seen.`;
+  const compared = baselineText(build);
   if (!goodEnough(build)) {
-    const why = score.right / score.total < reliable ? "too many mistakes to rely on" : "no better than always giving the most common answer";
-    return `${text} That is ${why}. More examples, or a rule you know, can help.`;
+    const why =
+      build.baseline != null
+        ? "no better than repeating today's value"
+        : score.right / score.total < reliable
+          ? "too many mistakes to rely on"
+          : "no better than always giving the most common answer";
+    return `${text}${compared} That is ${why}. More examples, or a rule you know, can help.`;
   }
-  return score.requests < 30 ? `${text} That is a small test, so take it as an early sign.` : text;
+  const early = score.requests < 30 ? " That is a small test, so take it as an early sign." : "";
+  return `${text}${compared}${early}`;
 }
 
 /** Builds that still need attention. An answered question starts a newer build for the same goal. */

@@ -329,6 +329,8 @@ export type SwarmScoreView = {
   total?: number;
   fields?: number;
   fields_correct?: number;
+  numbers?: number;
+  closeness?: number;
   tokens?: number;
   cost_usd?: number;
 };
@@ -353,6 +355,11 @@ export type SwarmBuildView = {
   goal_met?: boolean;
   single?: SwarmScoreView;
   team?: SwarmScoreView;
+  baseline?: SwarmScoreView;
+  design_rate?: number;
+  baseline_rate?: number;
+  skill?: number;
+  min_skill?: number;
   created_at?: string;
   finished_at?: string;
 };

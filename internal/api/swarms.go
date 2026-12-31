@@ -29,6 +29,7 @@ func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 		Answers      map[string]string `json:"answers"`
 		MaxRounds    int               `json:"max_rounds"`
 		MaxAgents    int               `json:"max_agents"`
+		MinSkill     float64           `json:"min_skill"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -36,7 +37,7 @@ func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 	}
 	req := engine.BuildSwarmInput{
 		Goal: in.Goal, DomainID: in.DomainID, Rules: in.Rules, Answers: in.Answers, ActorID: actor(r).ID,
-		MaxRounds: in.MaxRounds, MaxAgents: in.MaxAgents,
+		MaxRounds: in.MaxRounds, MaxAgents: in.MaxAgents, MinSkill: in.MinSkill,
 	}
 	if len(in.Cases) > 0 {
 		cases, err := engine.PastCases(in.Cases, in.AnswerColumn)
