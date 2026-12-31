@@ -771,7 +771,11 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			}
 		}
 		if len(req.Tools) > 0 {
-			payload["tools"] = req.Tools
+			if needsGeminiToolSchema(p.kind, p.model) {
+				payload["tools"] = geminiSafeOpenAITools(req.Tools)
+			} else {
+				payload["tools"] = req.Tools
+			}
 		}
 		if effort := p.effort(req); effort != "" {
 			payload["reasoning_effort"] = effort
@@ -1582,90 +1586,6 @@ func readProviderBody(r io.Reader, cap int64) ([]byte, error) {
 		return nil, fmt.Errorf("provider response exceeded %d bytes", cap)
 	}
 	return raw, nil
-}
-
-func sanitizeGeminiSchema(v any) any {
-	switch t := v.(type) {
-	case map[string]any:
-		if len(t) == 0 {
-			return map[string]any{"type": "string"}
-		}
-		out := make(map[string]any, len(t))
-		for k, item := range t {
-			if k == "$schema" || k == "additionalProperties" {
-				continue
-			}
-			if k == "type" {
-				if union, ok := item.([]any); ok {
-					out[k] = firstGeminiType(union)
-					continue
-				}
-			}
-			out[k] = sanitizeGeminiSchema(item)
-		}
-		if rawAny, ok := out["anyOf"].([]any); ok {
-			var kept []any
-			nullable := false
-			for _, item := range rawAny {
-				m, _ := item.(map[string]any)
-				if m != nil && fmt.Sprint(m["type"]) == "null" {
-					nullable = true
-					continue
-				}
-				kept = append(kept, item)
-			}
-			if nullable {
-				out["nullable"] = true
-				if len(kept) == 1 {
-					if only, ok := kept[0].(map[string]any); ok {
-						for key, value := range only {
-							if _, exists := out[key]; !exists {
-								out[key] = value
-							}
-						}
-						delete(out, "anyOf")
-					} else {
-						out["anyOf"] = kept
-					}
-				} else if len(kept) == 0 {
-					delete(out, "anyOf")
-					if _, hasType := out["type"]; !hasType {
-						out["type"] = "string"
-					}
-				} else {
-					out["anyOf"] = kept
-				}
-			}
-		}
-		if _, ok := out["type"]; !ok {
-			if _, hasProps := out["properties"]; hasProps {
-				out["type"] = "object"
-			} else if _, hasAny := out["anyOf"]; !hasAny {
-				if _, hasEnum := out["enum"]; hasEnum {
-					out["type"] = "string"
-				}
-			}
-		}
-		return out
-	case []any:
-		out := make([]any, len(t))
-		for i, item := range t {
-			out[i] = sanitizeGeminiSchema(item)
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-func firstGeminiType(union []any) string {
-	for _, item := range union {
-		text := strings.TrimSpace(fmt.Sprint(item))
-		if text != "" && text != "null" {
-			return text
-		}
-	}
-	return "string"
 }
 
 func asFloat(v any) float64 {

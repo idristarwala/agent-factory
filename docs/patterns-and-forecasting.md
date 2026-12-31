@@ -70,6 +70,8 @@ Agents call statistical tools for numbers and do not predict them directly.
 
 The built-in Go models are labeled `go-fallback` in every result. For statsforecast, LightGBM, Chronos, or TimesFM, run the optional [Python sidecar](../tools/forecast_mcp/README.md). Requesting a model that is not installed returns an error, not a substitute.
 
+Gemini workers, including OpenRouter models named `google/gemini-…`, receive these tool schemas in Gemini's accepted subset so a forecasting build can call them. Other providers still see the original JSON Schema.
+
 ## Learn from outcomes
 
 Send actual values to `POST /api/outcomes`. They are matched with earlier predictions, and a sustained error drafts a rule for approval. `GET /api/calibration` shows forecast accuracy, and `POST /api/backtests` replays the past using only the data available at the time.
