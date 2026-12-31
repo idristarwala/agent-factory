@@ -92,6 +92,9 @@ func (s *Server) domainWave2(w http.ResponseWriter, r *http.Request, path string
 	}
 	domainID := parts[0]
 	switch parts[1] {
+	case "improve":
+		s.improveSwarm(w, r, domainID)
+		return true
 	case "evaluate":
 		s.domainEvaluate(w, r, domainID)
 		return true

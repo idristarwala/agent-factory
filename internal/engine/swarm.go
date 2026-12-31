@@ -12,15 +12,31 @@ func (f *Factory) beginSwarmCase(c model.Case, d model.Domain, specs []model.Spe
 	state, _ := f.loadSwarmState(c)
 	state.Roster = []model.SwarmRosterEntry{}
 	for _, spec := range specs {
-		state.Roster = append(state.Roster, model.SwarmRosterEntry{
-			ID: first(spec.ID, spec.Role), Role: first(spec.Role, spec.ID), Model: first(spec.ModelTier, providers.ModelOf(f.ProviderFor("worker"))),
-			Owns: append([]string{}, spec.Owns...), MustNotTouch: append([]string{}, spec.MustNotTouch...),
-			DoneCriteria: append([]string{}, spec.DoneCriteria...), Status: "idle", Parked: true, ToolStatus: "parked",
-		})
+		state.Roster = append(state.Roster, f.rosterEntry(spec))
 	}
 	_ = f.saveSwarmState(c, state, false)
 	_, _ = f.appendBoard(c, d, "coordinator", "coordinator", model.BoardKindHandoff,
 		"case brief: "+d.Goal, nil, nil, model.TokenUsage{}, false)
+}
+
+func (f *Factory) rosterEntry(spec model.SpecialistTemplate) model.SwarmRosterEntry {
+	return model.SwarmRosterEntry{
+		ID: first(spec.ID, spec.Role), Role: first(spec.Role, spec.ID), Model: first(spec.ModelTier, providers.ModelOf(f.ProviderFor("worker"))),
+		Owns: append([]string{}, spec.Owns...), MustNotTouch: append([]string{}, spec.MustNotTouch...),
+		DoneCriteria: append([]string{}, spec.DoneCriteria...), Status: "idle", Parked: true, ToolStatus: "parked",
+	}
+}
+
+// extendRoster records agents the coordinator added while the case was running.
+func (f *Factory) extendRoster(c model.Case, added []model.SpecialistTemplate, dryRun bool) {
+	if dryRun {
+		return
+	}
+	state, _ := f.loadSwarmState(c)
+	for _, spec := range added {
+		state.Roster = append(state.Roster, f.rosterEntry(spec))
+	}
+	_ = f.saveSwarmState(c, state, false)
 }
 
 func (f *Factory) finishProposeSwarm(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, prop model.Proposal) (model.Proposal, error) {

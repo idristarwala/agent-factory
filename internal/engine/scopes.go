@@ -169,6 +169,10 @@ func scopedBrief(spec model.SpecialistTemplate) string {
 		b.WriteString(strings.Join(spec.DoneCriteria, "; "))
 		b.WriteString(".")
 	}
+	if spec.Reports == model.ReportsFinding {
+		b.WriteString(" Use only the tools you are given. Report your finding to the coordinator.")
+		return b.String()
+	}
 	b.WriteString(" Use only the tools you are given. Return JSON with keys answer, reasons, doubt, cited_evidence.")
 	return b.String()
 }

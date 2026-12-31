@@ -639,6 +639,9 @@ type SpecialistTemplate struct {
 	Owns          []string         `json:"owns,omitempty" yaml:"owns"`
 	MustNotTouch  []string         `json:"must_not_touch,omitempty" yaml:"must_not_touch"`
 	DoneCriteria  []string         `json:"done_criteria,omitempty" yaml:"done_criteria"`
+	// Reports set to "finding" makes the agent report one finding for the
+	// coordinator to combine, instead of answering the whole case.
+	Reports string `json:"reports,omitempty" yaml:"reports"`
 }
 
 // SpecialistPolicy holds hard per-case caps and the single-agent promotion gate.
@@ -653,6 +656,9 @@ type SpecialistPolicy struct {
 	MinAccuracyDelta      float64 `json:"min_accuracy_delta,omitempty" yaml:"min_accuracy_delta"`
 	Synthesize            string  `json:"synthesize,omitempty" yaml:"synthesize"`
 	MaxConcurrency        int     `json:"max_concurrency,omitempty" yaml:"max_concurrency"`
+	// MaxRounds above 1 lets the coordinator read the reports and add agents
+	// while a case is running. Every other cap still applies.
+	MaxRounds int `json:"max_rounds,omitempty" yaml:"max_rounds"`
 }
 
 // BaselineGate is the stored head-to-head specialist vs single-agent report.
@@ -1194,6 +1200,7 @@ type SpecialistRun struct {
 	Tools      []string    `json:"tools,omitempty"`
 	ModelTier  string      `json:"model_tier,omitempty"`
 	Answer     any         `json:"answer,omitempty"`
+	Finding    string      `json:"finding,omitempty"`
 	Reasons    []string    `json:"reasons,omitempty"`
 	Usage      TokenUsage  `json:"usage,omitempty"`
 	Cost       float64     `json:"cost,omitempty"`

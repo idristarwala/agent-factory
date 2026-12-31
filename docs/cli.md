@@ -13,6 +13,14 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 | `status` | Show case counts |
 | `version` | Show the version and commit |
 
+## From a goal to agents
+
+| Command | Purpose |
+| --- | --- |
+| `build --goal TEXT --cases FILE [--rule TEXT] [--reply Q=A] [--max-agents N] [--rounds N]` | Let the steward design, test, and correct the agents a goal needs, from past cases with known answers |
+| `run --domain ID --cases FILE` | Answer new cases and print one JSON result per line |
+| `improve --domain ID` | Let the steward change the agents from settled answers |
+
 ## Domains
 
 | Command | Purpose |
