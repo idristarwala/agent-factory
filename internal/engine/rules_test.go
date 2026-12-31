@@ -499,6 +499,9 @@ func TestContradictingRulesGivenTogetherDoNotBothGoOn(t *testing.T) {
 				on++
 			case model.RuleWaiting:
 				waiting++
+				if len(rule.ConflictsWith) == 0 {
+					t.Fatalf("it waits for another reason: %+v", rule)
+				}
 			}
 		}
 		return on, waiting
@@ -548,5 +551,91 @@ func TestTestingRulesKeepsTheHomeEncryptionKey(t *testing.T) {
 	}
 	if _, after, _, err := f.Store.ActiveEncryptionKey(); err != nil || after != before {
 		t.Fatalf("the home key changed: %v", err)
+	}
+}
+
+func TestAWithdrawnRuleCannotWinAConflict(t *testing.T) {
+	m := &swarmModel{soloLimit: 60, teamLimit: 60, readings: []string{reading("x", "answers", "none")}}
+	f := ruleFactory(t, m, "Parcels are big from 50 up.")
+	old := onlyRule(t, f)
+	m.readings = []string{reading("x", "answers", "none", old.ID)}
+	newer, err := f.SupplyRule(context.Background(), "parcels", "ana", "Parcels are big from 70 up.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WithdrawLesson(newer.ID, "ana"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ChooseRule(newer.ID, "ana", "I changed my mind"); err == nil {
+		t.Fatal("a withdrawn rule won")
+	}
+	if got := answer(t, f, 64); got.Answer != "big" || len(got.Rules) != 1 || got.Rules[0].ID != old.ID {
+		t.Fatalf("the refused choice switched the older rule off: %+v", got)
+	}
+}
+
+func TestDiscoveredRulesAreComparedWithEachOther(t *testing.T) {
+	for name, second := range map[string]func(string) string{
+		"contradicts": func(raw string) string { return reading("x", "answers", "none", ruleIDs.FindAllString(raw, -1)...) },
+		"unreadable":  func(string) string { return "no idea" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := ruleFactory(t, &swarmModel{soloLimit: 1000, teamLimit: 1000, readRule: second, found: `{"rules":[
+				{"statement":"Parcels are big from 50 up.","about":"answers","affects":"none"},
+				{"statement":"Parcels are big from 52 up.","about":"answers","affects":"none"}]}`})
+			learn(t, f)
+			rules, err := f.ListRules("parcels")
+			if err != nil || len(rules) != 2 {
+				t.Fatalf("rules %+v: %v", rules, err)
+			}
+			for _, rule := range rules {
+				want := model.RuleOn
+				if strings.Contains(rule.Statement, "52") {
+					want = model.RuleWaiting
+				}
+				if rule.State != want || (name == "contradicts" && want == model.RuleWaiting && len(rule.ConflictsWith) == 0) {
+					t.Fatalf("rule %+v", rule)
+				}
+			}
+		})
+	}
+}
+
+func TestATeamRuleThatWaitedStillShapesTheTeam(t *testing.T) {
+	m := &swarmModel{designs: []string{soloDesign, goodDesign}, soloLimit: 50, teamLimit: 50}
+	m.readRule = func(raw string) string { return reading("x", "team", "none", ruleIDs.FindAllString(raw, -1)...) }
+	f := ruleFactory(t, m, "Never use more than one agent.", "Always have someone check the size.")
+	rules, err := f.ListRules("parcels")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range rules {
+		if rule.State == model.RuleWaiting {
+			if _, err := f.ChooseRule(rule.ID, "ana", "size matters most"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	learn(t, f)
+	if last := m.briefs[len(m.briefs)-1]; len(m.briefs) < 2 || !strings.Contains(last, "Always have someone check the size.") {
+		t.Fatal("the steward never designed for the rule that waited")
+	}
+}
+
+func TestRulesGivenWithAGoalAreRead(t *testing.T) {
+	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 60, teamLimit: 60, readings: []string{reading("x", "answers", "money"), reading("x", "team", "none")}}
+	f := ruleFactory(t, m, "Parcels are big from 50 up.", "Always have someone check the size.")
+	rules, err := f.ListRules("parcels")
+	if err != nil || len(rules) != 2 {
+		t.Fatalf("rules %+v: %v", rules, err)
+	}
+	for _, rule := range rules {
+		about, affects := "answers", "money"
+		if strings.HasPrefix(rule.Statement, "Always") {
+			about, affects = model.RuleAboutTeam, "none"
+		}
+		if rule.State != model.RuleOn || rule.About != about || rule.Affects != affects {
+			t.Fatalf("rule %+v", rule)
+		}
 	}
 }

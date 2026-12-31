@@ -426,8 +426,9 @@ func (f *Factory) ruleForChange(ruleID, actorID string) (model.Lesson, model.Dom
 // switchOnRule adds the rule to a new configuration, so results before and
 // after it stay separate. The caller holds ruleMu and has settled conflicts.
 func (f *Factory) switchOnRule(lesson model.Lesson, actorID string) (model.Lesson, error) {
-	if learning.AsksToWidenPower(lesson.Statement) {
-		return lesson, f.refuse("Rules", "a rule cannot widen access or skip safeguards")
+	lesson, err := f.asActive(lesson)
+	if err != nil {
+		return lesson, err
 	}
 	d, err := f.getDomain(lesson.DomainID)
 	if err != nil {
@@ -436,16 +437,6 @@ func (f *Factory) switchOnRule(lesson model.Lesson, actorID string) (model.Lesso
 	current, err := f.getConfig(d.CurrentConfigurationID)
 	if err != nil {
 		return lesson, err
-	}
-	next := map[model.LessonState]model.LessonState{
-		model.LessonCaptured: model.LessonUnderstood, model.LessonUnderstood: model.LessonUnderAssessment,
-		model.LessonOnTrial: model.LessonUnderAssessment, model.LessonHeld: model.LessonUnderAssessment,
-		model.LessonUnderAssessment: model.LessonActive, model.LessonPaused: model.LessonActive,
-	}
-	for lesson.State != model.LessonActive {
-		if err := learning.Transition(&lesson, next[lesson.State]); err != nil {
-			return lesson, f.refuse("Rules", err.Error())
-		}
 	}
 	if lesson.Kind == "" {
 		lesson.Kind = model.LessonPolicy
@@ -460,6 +451,27 @@ func (f *Factory) switchOnRule(lesson model.Lesson, actorID string) (model.Lesso
 		return lesson, err
 	}
 	f.event("activate", map[string]any{"lesson_id": lesson.ID, "configuration_id": cfg.ID, "activated_by": actorID, "source": lesson.Source})
+	return lesson, nil
+}
+
+// asActive returns the rule as it would be when on, or why it cannot go on.
+func (f *Factory) asActive(lesson model.Lesson) (model.Lesson, error) {
+	if lesson.State == model.LessonClosed {
+		return lesson, f.refuse("Rules", "this rule was switched off for good; add it again instead")
+	}
+	if learning.AsksToWidenPower(lesson.Statement) {
+		return lesson, f.refuse("Rules", "a rule cannot widen access or skip safeguards")
+	}
+	next := map[model.LessonState]model.LessonState{
+		model.LessonCaptured: model.LessonUnderstood, model.LessonUnderstood: model.LessonUnderAssessment,
+		model.LessonOnTrial: model.LessonUnderAssessment, model.LessonHeld: model.LessonUnderAssessment,
+		model.LessonUnderAssessment: model.LessonActive, model.LessonPaused: model.LessonActive,
+	}
+	for lesson.State != model.LessonActive {
+		if err := learning.Transition(&lesson, next[lesson.State]); err != nil {
+			return lesson, f.refuse("Rules", err.Error())
+		}
+	}
 	return lesson, nil
 }
 
@@ -532,6 +544,9 @@ func (f *Factory) settleRules(conflict map[string]any, winnerID, actorID string)
 		return f.refuse("Rules", "a rule needs someone who can set policy for this domain")
 	}
 	if winner.State != model.LessonActive {
+		if _, err := f.asActive(winner); err != nil {
+			return err
+		}
 		if other, clash := f.ruleConflict(winner, loserID); clash {
 			return f.refuse("Rules", "it also contradicts another rule that is on: "+other.Statement+". Pause that rule first")
 		}

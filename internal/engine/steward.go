@@ -339,7 +339,10 @@ func (r *stewardRun) adopt() error {
 		r.build.Rules = append(r.build.Rules, r.f.ruleRef(rule))
 	}
 	for _, rule := range aboutTeam(r.rules) {
-		teamRules = append(teamRules, rule.ID)
+		// The steward did not design for a rule that waits, so it still has to.
+		if rule.State == model.LessonActive {
+			teamRules = append(teamRules, rule.ID)
+		}
 	}
 	if r.build.Reason = buildSummary(r.build); r.build.Previous != nil {
 		r.build.Reason += "; the previous design got " + r.build.Previous.Tally()

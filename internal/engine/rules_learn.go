@@ -238,17 +238,23 @@ func ruleBrief(d model.Domain, known []model.Lesson, extra map[string]any) map[s
 }
 
 func (f *Factory) askForRules(ctx context.Context, d model.Domain, purpose string, extra map[string]any, known []model.Lesson) (map[string]any, error) {
-	reservation, err := f.ReserveBudget(d.ID, 0.01)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errRuleBudget, err)
+	// Rules given with a goal are read before the domain, and its limit, exist.
+	reservation := ""
+	if d.ID != "" {
+		var err error
+		if reservation, err = f.ReserveBudget(d.ID, 0.01); err != nil {
+			return nil, fmt.Errorf("%w: %v", errRuleBudget, err)
+		}
 	}
 	steward := f.ProviderFor(providers.RoleSteward)
 	resp, err := steward.Complete(ctx, providers.Request{
 		Purpose: purpose, Snapshot: asMap(redact.Value(canonicalReport(ruleBrief(d, known, extra)))), MaxTokens: 8000,
 	})
 	f.recordModelCall(d.ID, "steward", steward, resp)
-	if settleErr := f.settleModelCall(d, providers.RoleSteward, reservation, 0, resp.Usage, err != nil); settleErr != nil {
-		return nil, settleErr
+	if d.ID != "" {
+		if settleErr := f.settleModelCall(d, providers.RoleSteward, reservation, 0, resp.Usage, err != nil); settleErr != nil {
+			return nil, settleErr
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("the steward model call failed: %w", err)
@@ -352,6 +358,7 @@ func (f *Factory) discoverRules(ctx context.Context, d model.Domain, design swar
 		said[strings.ToLower(rule.Statement)] = true
 	}
 	added := 0
+	var kept []model.Lesson
 	for _, item := range anySlice(parsed["rules"]) {
 		fields := asMap(item)
 		if fields == nil || added == maxDiscoveredRules {
@@ -374,10 +381,18 @@ func (f *Factory) discoverRules(ctx context.Context, d model.Domain, design swar
 				lesson.UntrustedSource = lesson.UntrustedSource || outside
 			}
 		}
-		if err := f.keepRead(lesson, inPlay, report); err != nil {
+		if len(kept) > 0 {
+			// The steward wrote these together, before the earlier ones had an ID to name.
+			if again, err := f.readRule(ctx, d, map[string]any{"rule": lesson.Statement}, kept); err != nil {
+				lesson.WaitReason = "it could not be compared with the other rules"
+			} else {
+				lesson.ConflictsWith = append(lesson.ConflictsWith, again.ConflictsWith...)
+			}
+		}
+		if err := f.keepRead(lesson, append(append([]model.Lesson{}, inPlay...), kept...), report); err != nil {
 			return err
 		}
-		inPlay = append(inPlay, lesson)
+		kept = append(kept, lesson)
 	}
 	return nil
 }
