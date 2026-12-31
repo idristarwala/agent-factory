@@ -330,7 +330,7 @@ swarm_policy:
 adversarial_verifier:
   enabled: true
   provider: anthropic
-  model: claude-3-5-haiku-latest
+  model: claude-haiku-5-5
   max_verifier_rounds: 2
   risk_tiers: [high]
   confidence_threshold: 0.6

@@ -19,8 +19,8 @@ Set the variables for one provider:
 | Provider | Variables |
 | --- | --- |
 | OpenAI | `OPENAI_API_KEY`, optional `OPENAI_BASE_URL`, `OPENAI_MODEL`, `OPENAI_MAX_TOKENS` |
-| Anthropic | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL`, `ANTHROPIC_MAX_TOKENS` |
-| Google Gemini | `GEMINI_API_KEY` or `GOOGLE_API_KEY`, optional `GEMINI_MODEL`, `GEMINI_MAX_TOKENS` |
+| Anthropic | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL` (default `claude-haiku-5-5`), `ANTHROPIC_MAX_TOKENS` |
+| Google Gemini | `GEMINI_API_KEY` or `GOOGLE_API_KEY`, optional `GEMINI_MODEL` (default `gemini-3.5-flash-lite`), `GEMINI_MAX_TOKENS` |
 | xAI | `XAI_API_KEY`, optional `XAI_MODEL`, `XAI_MAX_TOKENS` |
 | OpenAI-compatible gateway | `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL` |
 

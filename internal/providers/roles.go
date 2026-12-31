@@ -143,7 +143,7 @@ func buildNamed(kind, model, baseURL, apiKey, role string) Provider {
 			apiKey = os.Getenv("ANTHROPIC_API_KEY")
 		}
 		if model == "" {
-			model = env("ANTHROPIC_MODEL", "claude-3-5-haiku-latest")
+			model = env("ANTHROPIC_MODEL", "claude-haiku-5-5")
 		}
 		return newHTTP("anthropic", baseURL, apiKey, model, "anthropic", opt)
 	case "gemini":
@@ -158,7 +158,7 @@ func buildNamed(kind, model, baseURL, apiKey, role string) Provider {
 			baseURL = env("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com")
 		}
 		if model == "" {
-			model = env("GEMINI_MODEL", "gemini-2.0-flash")
+			model = env("GEMINI_MODEL", "gemini-3.5-flash-lite")
 		}
 		return newHTTP("gemini", baseURL, apiKey, model, "gemini", opt)
 	case "xai", "grok":

@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -368,12 +370,25 @@ func usageCostModel(d model.Domain, usage providers.Usage, fallback float64, mod
 		if catalogPrompt, catalogCompletion, ok := providers.TokenRatesUSD(modelID); ok {
 			return float64(usage.PromptTokens)*catalogPrompt + float64(usage.CompletionTokens)*catalogCompletion
 		}
+		warnUnpriced(modelID)
 		tokenRate = 0.0001
 	}
 	if tokenRate > 0 && promptRate == 0 && completionRate == 0 {
 		return float64(total) * tokenRate
 	}
 	return float64(usage.PromptTokens)*promptRate + float64(usage.CompletionTokens)*completionRate
+}
+
+var unpricedModels sync.Map
+
+// warnUnpriced says once per model that its cost is a high placeholder.
+func warnUnpriced(modelID string) {
+	if modelID == "" {
+		return
+	}
+	if _, seen := unpricedModels.LoadOrStore(modelID, true); !seen {
+		slog.Warn("model has no known price, counting $100 per million tokens; set unit_costs in the domain", "model", modelID)
+	}
 }
 
 func usageFields(u providers.Usage) map[string]any {
