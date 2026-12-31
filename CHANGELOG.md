@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Engine
+
+- A steward build estimates the final held-back test from the measured cost of a past case, with a safety margin, and skips or shrinks that test when the remaining budget cannot cover it. If a build stops after a design has been scored, that design is kept and marked as not finally tested. See #771.
+
 ## 1.8.0 - 2026-12-31
 
 ### Security

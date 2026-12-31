@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -42,6 +43,12 @@ const (
 	stalledBuildAfter = 30 * time.Minute
 	// goalRate is the share of held-back answers that must be right.
 	goalRate = 0.8
+	// finalTestMargin is extra room kept for the held-back test, because later
+	// cases can cost more than the ones already measured.
+	finalTestMargin = 1.5
+	// minFinalTestCases is the smallest held-back subset that can still say
+	// something about a design. The operator UI uses the same floor.
+	minFinalTestCases = 6
 )
 
 // BuildSwarmInput is all the steward needs: a goal, and past cases when there are any.
@@ -141,26 +148,49 @@ func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
 
 func (r *stewardRun) create(ctx context.Context) error {
 	if err := r.readRules(ctx); err != nil {
-		return err
+		return r.keepOrFail(ctx, err)
 	}
 	r.design(ctx, map[string]any{})
-	if err := r.budget.exceeded(); err != nil {
-		return err
-	}
 	if r.build.Status == model.SwarmBuildNeedsAnswers {
 		return nil
 	}
 	if r.best == nil {
 		r.build.Status = model.SwarmBuildFailed
-		r.build.Reason = first(r.build.Reason, "no design loaded: "+lastRoundError(r.build.Rounds))
+		r.build.Reason = first(r.stopWhy(ctx), first(r.build.Reason, "no design loaded: "+lastRoundError(r.build.Rounds)))
 		return nil
 	}
 	practice := r.bestScore.all()
 	if err := answered(&practice); err != nil {
 		return err
 	}
+	if why := r.stopWhy(ctx); why != "" {
+		return r.keepUntested(why)
+	}
+	if err := r.prepareFinalTest(); err != nil {
+		return r.keepUntested(err.Error())
+	}
 	r.examine(ctx)
+	if why := r.unfinishedTest(ctx); why != "" {
+		return r.keepUntested(why)
+	}
 	return r.adopt()
+}
+
+// keepOrFail keeps a scored design when the build stops, and fails only when
+// there is nothing scored to keep.
+func (r *stewardRun) keepOrFail(ctx context.Context, err error) error {
+	if r.best == nil {
+		return err
+	}
+	practice := r.bestScore.all()
+	if answered(&practice) != nil {
+		return err
+	}
+	why := r.stopWhy(ctx)
+	if why == "" {
+		why = err.Error()
+	}
+	return r.keepUntested(why)
 }
 
 // readRules prepares the rules supplied with the goal. A rule that contradicts
@@ -281,6 +311,13 @@ type stewardRun struct {
 	maySpend float64
 	budget   *buildBudget
 	caseUSD  float64
+	// finalTest is the held-back cases the final test will use. Nil means every
+	// held-back case, unless the test was skipped.
+	finalTest []LabeledCase
+	// finalNote records why the final test was shrunk.
+	finalNote string
+	// untestedWhy is set when the best design is kept without a finished final test.
+	untestedWhy string
 	// current is the design being improved.
 	current swarmDesign
 	// rules are on while designs are tried, exactly as they will be later.
@@ -293,8 +330,12 @@ type stewardRun struct {
 // right or the rounds run out. It keeps the best one.
 func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 	for round := 1; round <= r.in.MaxRounds; round++ {
-		if ctx.Err() != nil || r.build.TotalTokens >= r.in.MaxTokens {
-			r.build.Reason = "the build reached its token or time limit"
+		if ctx.Err() != nil {
+			r.build.Reason = r.stopWhy(ctx)
+			return
+		}
+		if r.build.TotalTokens >= r.in.MaxTokens {
+			r.build.Reason = "the build reached its token limit"
 			return
 		}
 		// A design and a study of its mistakes are two calls. Another try must
@@ -405,13 +446,89 @@ func (r *stewardRun) tryOut(ctx context.Context, def *domains.Domain, team bool,
 }
 
 // testUSD is about what the test on held-back cases will cost: one agent and a
-// team, and the current design when there is one.
+// team, and the current design when there is one. The safety margin covers
+// cases that cost more than the ones already measured.
 func (r *stewardRun) testUSD() float64 {
+	return r.finalTestUSD(len(r.heldOut))
+}
+
+func (r *stewardRun) finalTestUSD(cases int) float64 {
 	designs := 2
 	if r.build.Kind == "improve" {
 		designs = 3
 	}
-	return r.caseUSD * float64(designs*len(r.heldOut))
+	return r.caseUSD * float64(designs*cases) * finalTestMargin
+}
+
+// prepareFinalTest decides whether the held-back test can run. It uses the
+// measured cost of a past case, with a safety margin. A smaller test runs only
+// when enough held-back cases remain for the score to mean something.
+func (r *stewardRun) prepareFinalTest() error {
+	r.finalTest, r.finalNote = r.heldOut, ""
+	if len(r.heldOut) == 0 || r.caseUSD <= 0 {
+		return nil
+	}
+	need, left := r.testUSD(), r.budget.remaining()
+	if left+1e-9 >= need {
+		return nil
+	}
+	per := need / float64(len(r.heldOut))
+	can := 0
+	if per > 0 {
+		can = int(left / per)
+	}
+	if len(r.heldOut) > minFinalTestCases && can >= minFinalTestCases {
+		r.finalTest = append([]LabeledCase{}, r.heldOut[:can]...)
+		r.finalNote = fmt.Sprintf("the final test used %d of %d held-back cases, because the remaining budget could not cover the full test", can, len(r.heldOut))
+		return nil
+	}
+	return fmt.Errorf("the final test was skipped: remaining budget $%.2f cannot cover about $%.2f for %d held-back cases", left, need, len(r.heldOut))
+}
+
+func (r *stewardRun) casesForFinalTest() []LabeledCase {
+	if r.finalTest != nil {
+		return r.finalTest
+	}
+	return r.heldOut
+}
+
+// stopWhy is why the build cannot go on. An empty string means it can.
+func (r *stewardRun) stopWhy(ctx context.Context) string {
+	if err := r.budget.exceeded(); err != nil {
+		return err.Error()
+	}
+	if err := ctx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "the build reached its time limit"
+		}
+		return "the build was cancelled"
+	}
+	return ""
+}
+
+func (r *stewardRun) unfinishedTest(ctx context.Context) string {
+	if why := r.stopWhy(ctx); why != "" {
+		return why
+	}
+	if len(r.casesForFinalTest()) > 0 && r.build.Single == nil {
+		return "the final test did not finish"
+	}
+	if err := answered(r.build.Single, r.build.Team); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// keepUntested saves the best design scored so far and marks it as not finally
+// tested. A half-finished held-back score is thrown away.
+func (r *stewardRun) keepUntested(why string) error {
+	r.untestedWhy = why
+	r.build.Single, r.build.Team, r.build.Previous = nil, nil, nil
+	r.build.Agents = append([]model.SpecialistTemplate{}, r.bestDraft.Agents...)
+	r.build.Assumptions = r.bestDraft.Assumptions
+	r.build.TeamRequired = len(aboutTeam(r.rules)) > 0 && len(r.bestDraft.Agents) > 0
+	r.build.TeamKept = r.build.TeamRequired
+	return r.adopt()
 }
 
 // affordable says how many practice cases each try can use.
@@ -492,19 +609,20 @@ func (r *stewardRun) examine(ctx context.Context) {
 	// A person's rule about who checks a case decides over the score.
 	r.build.TeamRequired = len(aboutTeam(r.rules)) > 0 && len(r.bestDraft.Agents) > 0
 	r.build.TeamKept = r.build.TeamRequired
-	if len(r.heldOut) == 0 {
+	held := r.casesForFinalTest()
+	if len(held) == 0 {
 		return
 	}
-	r.step(fmt.Sprintf("Testing on %d past cases the steward has not seen", len(r.heldOut)))
+	r.step(fmt.Sprintf("Testing on %d past cases the steward has not seen", len(held)))
 	var single, team model.SwarmScore
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		single = r.f.scoreDefinition(ctx, r.best, r.rules, r.heldOut, false)
+		single = r.f.scoreDefinition(ctx, r.best, r.rules, held, false)
 	}()
 	if len(r.bestDraft.Agents) > 0 {
-		team = r.f.scoreDefinition(ctx, r.best, r.rules, r.heldOut, true)
+		team = r.f.scoreDefinition(ctx, r.best, r.rules, held, true)
 	}
 	wg.Wait()
 	r.build.TotalTokens += single.Tokens + team.Tokens
@@ -540,8 +658,10 @@ func lastError(misses []model.SwarmMiss) string {
 }
 
 func (r *stewardRun) adopt() error {
-	if err := r.budget.exceeded(); err != nil {
-		return err
+	if r.untestedWhy == "" {
+		if err := r.budget.exceeded(); err != nil {
+			return err
+		}
 	}
 	if err := answered(r.build.Single, r.build.Team); err != nil {
 		return err
@@ -576,6 +696,11 @@ func (r *stewardRun) adopt() error {
 		}
 	}
 	r.build.Reason = buildSummary(r.build)
+	if r.untestedWhy != "" {
+		r.build.Reason = untestedSummary(r.build) + ", because " + r.untestedWhy
+	} else if r.finalNote != "" {
+		r.build.Reason += "; " + r.finalNote
+	}
 	r.judge()
 	if r.build.Previous != nil {
 		r.build.Reason += "; the previous design got " + r.build.Previous.Tally()
@@ -616,7 +741,7 @@ func (f *Factory) saveBuild(build model.SwarmBuild) (model.SwarmBuild, error) {
 	if err := f.save("swarm_build", build.ID, build); err != nil {
 		return build, err
 	}
-	f.event("swarm_build", map[string]any{"build_id": build.ID, "domain_id": build.DomainID, "status": build.Status, "agents": len(build.Agents), "team_kept": build.TeamKept})
+	f.event("swarm_build", map[string]any{"build_id": build.ID, "domain_id": build.DomainID, "status": build.Status, "agents": len(build.Agents), "team_kept": build.TeamKept, "reason": build.Reason})
 	return build, nil
 }
 
@@ -1224,7 +1349,7 @@ func (r *stewardRun) judge() {
 		return
 	}
 	why := ""
-	if common, right := commonAnswer(r.practice, r.heldOut); result.Share() < goalRate {
+	if common, right := commonAnswer(r.practice, r.casesForFinalTest()); result.Share() < goalRate {
 		why = fmt.Sprintf("the held-back answers are %.0f%% right, and the goal needs %.0f%%", math.Floor(100*result.Share()), 100*goalRate)
 	} else if common != "" && result.Numbers == 0 && result.Correct <= right && result.Correct < result.Total {
 		why = fmt.Sprintf("always answering %q would get %d of %d right", common, right, result.Total)
@@ -1255,6 +1380,17 @@ func commonAnswer(practice, heldOut []LabeledCase) (string, int) {
 		}
 	}
 	return common, right
+}
+
+func untestedSummary(build model.SwarmBuild) string {
+	switch {
+	case build.TeamRequired:
+		return "not finally tested: the team runs because a rule asks for it"
+	case len(build.Agents) > 0:
+		return "not finally tested: one agent answers and the team waits until a test shows that it helps"
+	default:
+		return "not finally tested"
+	}
 }
 
 func buildSummary(build model.SwarmBuild) string {

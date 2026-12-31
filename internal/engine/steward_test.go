@@ -48,6 +48,8 @@ type swarmModel struct {
 	cost float64
 	// costOnceDesigned replaces cost after the steward's next design.
 	costOnceDesigned float64
+	// costOnSecondDesign replaces cost when the steward is asked for a second design.
+	costOnSecondDesign float64
 	// readings answer the steward's questions about feedback, in order.
 	readings []string
 	// readRule answers them from the request instead.
@@ -93,6 +95,9 @@ func (m *swarmModel) reply(raw string) string {
 		m.briefs = append(m.briefs, raw)
 		if m.costOnceDesigned > 0 {
 			m.cost = m.costOnceDesigned
+		}
+		if len(m.briefs) > 1 && m.costOnSecondDesign > 0 {
+			m.cost = m.costOnSecondDesign
 		}
 		design := m.designs[0]
 		if len(m.designs) > 1 {

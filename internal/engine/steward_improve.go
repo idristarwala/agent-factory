@@ -108,8 +108,8 @@ func (r *stewardRun) improve(ctx context.Context) error {
 		return err
 	}
 	score := r.tryOut(ctx, current, teamKept, r.in.MaxRounds+1, "Checking the current design")
-	if err := r.budget.exceeded(); err != nil {
-		return err
+	if why := r.stopWhy(ctx); why != "" {
+		return r.unchanged(why + "; the current design stays in use")
 	}
 	all := score.all()
 	if err := answered(&all); err != nil {
@@ -131,8 +131,8 @@ func (r *stewardRun) improve(ctx context.Context) error {
 		r.best = nil
 	}
 	r.design(ctx, feedback)
-	if err := r.budget.exceeded(); err != nil {
-		return err
+	if why := r.stopWhy(ctx); why != "" {
+		return r.unchanged(why + "; the current design stays in use")
 	}
 	if r.best == nil {
 		return r.unchanged(first(r.build.Reason, "no new design loaded"))
@@ -142,12 +142,18 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	}
 	if len(r.heldOut) == 0 {
 		r.examine(ctx)
+		if why := r.unfinishedTest(ctx); why != "" {
+			return r.unchanged(why + "; the current design stays in use")
+		}
 		return r.adopt()
 	}
-	previous := r.f.scoreDefinition(ctx, current, r.rules, r.heldOut, teamKept)
+	if err := r.prepareFinalTest(); err != nil {
+		return r.unchanged(err.Error() + "; the current design stays in use")
+	}
+	previous := r.f.scoreDefinition(ctx, current, r.rules, r.casesForFinalTest(), teamKept)
 	r.build.TotalTokens += previous.Tokens
-	if err := r.budget.exceeded(); err != nil {
-		return err
+	if why := r.stopWhy(ctx); why != "" {
+		return r.unchanged(why + "; the current design stays in use")
 	}
 	r.build.Previous = &previous
 	if err := answered(&previous); err != nil {
@@ -155,8 +161,8 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	}
 	r.build.TeamKept = false
 	r.examine(ctx)
-	if err := r.budget.exceeded(); err != nil {
-		return err
+	if why := r.unfinishedTest(ctx); why != "" {
+		return r.unchanged(why + "; the current design stays in use")
 	}
 	after := *r.build.Single
 	if r.build.TeamKept {
