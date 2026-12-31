@@ -6,7 +6,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
@@ -343,9 +345,25 @@ func (f *Factory) newRule(domainID, statement, source string) model.Lesson {
 	return model.Lesson{
 		ID: ids.New("les"), DomainID: domainID, Statement: learning.ScrubPersonal(strings.TrimSpace(statement)),
 		Scope: map[string]any{"kind": "all"}, Authority: authority, Owner: authority, State: model.LessonCaptured,
-		Evidence: map[string]any{}, Effect: map[string]any{}, RelatedLessonIDs: []string{}, CreatedAt: f.Clock.NowISO(),
+		Evidence: map[string]any{}, Effect: map[string]any{}, RelatedLessonIDs: []string{}, CreatedAt: f.ruleTime(domainID),
 		Provenance: provenance, Source: source, About: "answers",
 	}
+}
+
+// ruleTime is now, or just after the domain's newest rule when the clock has
+// not moved since. Rules are read in the order they were made, and a coarse
+// clock gives two of them the same time.
+func (f *Factory) ruleTime(domainID string) string {
+	now := f.Clock.NowISO()
+	rules, err := f.domainRules(domainID)
+	if err != nil || len(rules) == 0 || rules[len(rules)-1].CreatedAt < now {
+		return now
+	}
+	last, err := clock.Parse(rules[len(rules)-1].CreatedAt)
+	if err != nil {
+		return now
+	}
+	return clock.Format(last.Add(time.Nanosecond))
 }
 
 // ApproveRule switches on a rule that waits for a person, or that was paused.

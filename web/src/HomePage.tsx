@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
-import { getJSON } from "./api";
+import { currentScore } from "./agents";
+import { asRows, getJSON } from "./api";
+import { openBuilds, plainStep } from "./builds";
 import { needsCount, type Needs } from "./needs";
-import { countOf, isPractice, latestTest, requestTitle } from "./plain";
-import type { DomainView, ExplainView, Row } from "./types";
+import { countOf, isPractice, requestTitle } from "./plain";
+import { starters } from "./StartPage";
+import type { DomainView, ExplainView, Row, SwarmBuildView } from "./types";
 import type { TabId } from "./workspaces";
 
 type Props = {
@@ -14,11 +17,28 @@ type Props = {
   onOpenAnswer: (id: string) => void;
   onOpen: (tab: TabId) => void;
   onMode: (domainId: string, mode: "practice" | "live") => void;
+  onStart: (goal: string) => void;
+  onOpenBuild: (id: string) => void;
+  /** Changes when new work arrives, so builds load again. */
+  version: number;
 };
 
 const shown = 3;
 
-export function HomePage({ needs, loaded, domains, finished, canChangeMode, onOpenAnswer, onOpen, onMode }: Props) {
+export function HomePage({ needs, loaded, domains, finished, canChangeMode, onOpenAnswer, onOpen, onMode, onStart, onOpenBuild, version }: Props) {
+  /** Undefined until they are read, and null when they could not be, so a running build or a test is never missed in silence. */
+  const [allBuilds, setAllBuilds] = useState<SwarmBuildView[] | null | undefined>(undefined);
+  useEffect(() => {
+    let current = true;
+    getJSON("/api/swarms/builds").then(
+      (data) => current && setAllBuilds(asRows(data) as SwarmBuildView[]),
+      () => current && setAllBuilds(null),
+    );
+    return () => {
+      current = false;
+    };
+  }, [version]);
+  const builds = openBuilds(allBuilds ?? []);
   const [titles, setTitles] = useState<Record<string, string>>({});
   const answers = needs.answers.slice(0, shown);
   const answerKey = answers.map((row) => String(row.id)).join("|");
@@ -39,8 +59,35 @@ export function HomePage({ needs, loaded, domains, finished, canChangeMode, onOp
     };
   }, [answerKey]);
 
-  if (!loaded) {
+  if (!loaded || allBuilds === undefined) {
     return <p className="column">Loading…</p>;
+  }
+
+  // Whoever may change modes may also start a goal: both are for an owner.
+  const problems = allBuilds === null ? [...needs.problems, "goals being built"] : needs.problems;
+  const firstVisit = domains.length === 0 && canChangeMode && builds.length === 0 && needsCount(needs) === 0 && problems.length === 0;
+  if (firstVisit) {
+    return (
+      <div className="column">
+        <header className="page-heading">
+          <h1>What should your agents do?</h1>
+          <p>Describe a goal. The factory builds the agents, tests them, and asks you when it is unsure.</p>
+        </header>
+        <section aria-label="Start from an example">
+          <h2 className="list-label">Start from an example</h2>
+          <ul className="list">
+            {starters.map((item) => (
+              <HomeRow key={item.title} title={item.title} detail={item.detail} onClick={() => onStart(item.goal)} />
+            ))}
+          </ul>
+        </section>
+        <div>
+          <button type="button" className="primary" onClick={() => onStart("")}>
+            Describe my own goal
+          </button>
+        </div>
+      </div>
+    );
   }
 
   const only = domains.length === 1 ? domains[0] : null;
@@ -53,12 +100,12 @@ export function HomePage({ needs, loaded, domains, finished, canChangeMode, onOp
       <header className="page-heading">
         <h1>{only?.goal || waiting}</h1>
         {only?.goal && <p>{waiting}.</p>}
-        {domains.length === 0 && <p>No goal is set up yet. Ask the person who runs Agent Factory to add one.</p>}
+        {domains.length === 0 && !canChangeMode && <p>No goal is set up yet. Ask the person who runs Agent Factory to add one.</p>}
       </header>
 
-      {needs.problems.length > 0 && (
+      {problems.length > 0 && (
         <p role="alert" className="notice notice-warning">
-          Some things could not be loaded: {needs.problems.join(", ")}. There may be more waiting for you than is shown here.
+          Some things could not be loaded: {problems.join(", ")}. There may be more waiting for you than is shown here.
         </p>
       )}
 
@@ -100,47 +147,72 @@ export function HomePage({ needs, loaded, domains, finished, canChangeMode, onOp
         </section>
       )}
 
-      {only && <TestCard domain={only} needs={needs} />}
+      {builds.length > 0 && (
+        <section aria-label="Being built">
+          <h2 className="list-label">Being built</h2>
+          <ul className="list">
+            {builds.map((build) => (
+              <HomeRow
+                key={String(build.id)}
+                title={build.goal ?? "A new goal"}
+                detail={build.status === "needs_answers" ? "Stopped. The factory has a question." : plainStep(build.step)}
+                onClick={() => onOpenBuild(String(build.id))}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {only && <TestCard domain={only} needs={needs} builds={allBuilds} />}
 
       {domains.length > 0 && (
         <section aria-label={only ? "Right now" : "Your goals"}>
           {!only && <h2 className="list-label">Your goals</h2>}
           <ul className="list">
             {domains.map((domain) => (
-              <GoalRow key={String(domain.id)} domain={domain} needs={needs} named={!only} canChangeMode={canChangeMode} onMode={onMode} />
+              <GoalRow key={String(domain.id)} domain={domain} needs={needs} builds={allBuilds} named={!only} canChangeMode={canChangeMode} onMode={onMode} />
             ))}
             <HomeRow title="Finished so far" value={countOf(finished, "request")} onClick={() => onOpen("cases")} />
           </ul>
         </section>
       )}
+      {canChangeMode && (
+        <div>
+          <button type="button" onClick={() => onStart("")}>
+            {domains.length > 0 ? "Start another goal" : "Start a goal"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
-function testLine(domain: DomainView, needs: Needs): string {
-  if (needs.problems.includes("test results")) {
-    return "Test results could not be loaded.";
-  }
-  const test = latestTest(needs.tests, domain.id);
-  return test ? `${test.right} of ${test.total} test requests answered correctly.` : "Not tested yet.";
+type Tested = { domain: DomainView; needs: Needs; builds: SwarmBuildView[] | null };
+
+function testOf({ domain, needs, builds }: Tested) {
+  const score = currentScore(domain, builds ?? [], needs.tests);
+  const unread = score === null && (builds === null || needs.problems.includes("test results"));
+  const what = score && "of" in score && score.of ? `${score.of} answered` : "test requests answered";
+  const line = unread ? "Test results could not be loaded." : score ? `${score.right} of ${score.total} ${what} correctly.` : "Not tested yet.";
+  return { score, unread, what, line };
 }
 
-function TestCard({ domain, needs }: { domain: DomainView; needs: Needs }) {
-  const test = latestTest(needs.tests, domain.id);
-  if (!test || needs.problems.includes("test results")) {
+function TestCard(props: Tested) {
+  const { score, unread, what, line } = testOf(props);
+  if (!score) {
     return (
       <section className="panel" aria-label="Test result">
-        <p>{testLine(domain, needs)}</p>
-        {!test && !needs.problems.includes("test results") && (
-          <p className="row-detail">We do not know yet how often your agents are right, so check their answers with care.</p>
-        )}
+        <p>{line}</p>
+        {!unread && <p className="row-detail">We do not know yet how often your agents are right, so check their answers with care.</p>}
       </section>
     );
   }
   return (
     <section className="panel panel-result" aria-label="Test result">
-      <strong className="big-number">{test.right}</strong>
-      <span>of {test.total} test requests answered correctly</span>
+      <strong className="big-number">{score.right}</strong>
+      <span>
+        of {score.total} {what} correctly
+      </span>
     </section>
   );
 }
@@ -148,12 +220,14 @@ function TestCard({ domain, needs }: { domain: DomainView; needs: Needs }) {
 function GoalRow({
   domain,
   needs,
+  builds,
   named,
   canChangeMode,
   onMode,
 }: {
   domain: DomainView;
   needs: Needs;
+  builds: SwarmBuildView[] | null;
   named: boolean;
   canChangeMode: boolean;
   onMode: Props["onMode"];
@@ -168,7 +242,7 @@ function GoalRow({
       <div className="row">
         <span className="row-text">
           <span className="row-title">{named ? name : "Practice only"}</span>
-          <span className="row-detail">{named ? `${testLine(domain, needs)} ${effect}` : (practice ? "On. Agents keep working, but nothing is sent out." : "Off. Approved changes can be sent out.")}</span>
+          <span className="row-detail">{named ? `${testOf({ domain, needs, builds }).line} ${effect}` : (practice ? "On. Agents keep working, but nothing is sent out." : "Off. Approved changes can be sent out.")}</span>
         </span>
         {canChangeMode ? (
           <>

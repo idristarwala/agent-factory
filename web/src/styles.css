@@ -53,6 +53,23 @@ p.row-detail { margin: 0.6rem 0 0; }
 .row-arrow { width: 0.45rem; height: 0.45rem; border: solid var(--soft); border-width: 2px 2px 0 0; transform: rotate(45deg); flex: none; }
 .row-confirm { padding: 0 1.5rem 1rem; }
 .row-confirm p { margin: 0; }
+.plain-set { border: 0; margin: 0; padding: 0; min-width: 0; }
+.plain-set:disabled { opacity: 0.6; }
+.field-title { font-size: 1rem; font-weight: 600; margin: 0; }
+.panel > .field-gap { margin-top: 1rem; }
+.field-title + .row-detail { margin-top: 0.4rem; }
+.change-form .panel label { gap: 0.6rem; }
+.plain-points { margin: 1rem 0 0; padding-left: 1.2rem; }
+.plain-points li + li { margin-top: 0.5rem; }
+.goal-label { margin: 0; }
+.file-button { display: inline-flex; flex-direction: row; cursor: pointer; background: var(--fill); border-radius: 999px; font-weight: 500; padding: 0.6rem 1rem; }
+.file-button:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.question { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; }
+.question label { width: 100%; font-weight: 600; gap: 0.6rem; }
+.step-mark { box-sizing: border-box; flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; border: 2px solid var(--line); }
+.step-done { border-color: var(--accent); background: var(--accent); }
+.step-done::after { content: ""; display: block; width: 0.35rem; height: 0.65rem; margin: 0.15rem auto 0; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.step-now { border-color: var(--accent); background: radial-gradient(var(--accent) 35%, transparent 40%); }
 .footnote { color: var(--soft); font-size: 0.875rem; margin: 0; padding: 0 1.5rem; }
 .section-heading h2 { font-size: 1.5rem; font-weight: 600; margin: 0; }
 .section-heading p { color: var(--soft); margin: 0.4rem 0 0; }

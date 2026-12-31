@@ -7,11 +7,14 @@ import { HomePage } from "./HomePage";
 import { Menu } from "./Menu";
 import { loadNeeds, needsCount, noNeeds, type Needs } from "./needs";
 import { NeedsYouPage } from "./NeedsYouPage";
-import { agentPath, answerPath, casePath, rulePath, lessonPath, navigateTo, parseRoute, patternPath, proposalPath } from "./route";
+import { agentPath, answerPath, buildPath, casePath, rulePath, lessonPath, navigateTo, parseRoute, patternPath, proposalPath } from "./route";
+import { StartPage } from "./StartPage";
+import type { BuildRequest } from "./builds";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { subscribeStream } from "./streams";
 import { ConflictsPanel } from "./ConflictsPanel";
 import { QuestionsPanel } from "./QuestionsPanel";
+import { BuildPage } from "./BuildPage";
 import { BulkReview } from "./BulkReview";
 import { EvalPanel } from "./EvalPanel";
 import { LessonCard } from "./LessonCard";
@@ -54,6 +57,7 @@ import type {
   ShadowSummary,
   SpecialistTrace,
   ReviewGroup,
+  SwarmBuildView,
   BulkPreview,
   ProposalSetView,
   PinView,
@@ -67,11 +71,17 @@ import type {
   ImageEvidence,
 } from "./types";
 
+/** Screens in the simple layout. The rest open from Advanced. */
+const plainPages = new Set<TabId>(["home", "needs-you", "agents", "start", "build", "rules", "advanced"]);
+
 export function App() {
   const [tab, setTab] = useState<TabId>("home");
   const [focusAnswer, setFocusAnswer] = useState("");
   const [focusRule, setFocusRule] = useState("");
   const [focusAgent, setFocusAgent] = useState<{ domainId: string; agentId: string } | null>(null);
+  const [focusBuild, setFocusBuild] = useState("");
+  const [firstGoal, setFirstGoal] = useState("");
+  const [buildRequests, setBuildRequests] = useState<Record<string, BuildRequest>>({});
   const [version, setVersion] = useState(0);
   const [needs, setNeeds] = useState<Needs>(noNeeds);
   const [needsLoaded, setNeedsLoaded] = useState(false);
@@ -156,7 +166,7 @@ export function App() {
       setStatus((await getJSON("/api/status")) as Row);
       const loadedDomains = (await getJSON("/api/domains")) as DomainView[];
       setDomains(Array.isArray(loadedDomains) ? loadedDomains : []);
-      if (next === "home" || next === "needs-you" || next === "agents" || next === "rules" || next === "advanced") {
+      if (plainPages.has(next)) {
         setRows([]);
         return;
       }
@@ -315,6 +325,9 @@ export function App() {
     setFocusAnswer("");
     setFocusRule("");
     setFocusAgent(null);
+    setFocusBuild("");
+    setFirstGoal("");
+    setBuildRequests({});
     setProposalDetails({});
     setLessonDetails({});
     setLessonPreviews({});
@@ -348,6 +361,9 @@ export function App() {
       } else if (route.kind === "agent") {
         setFocusAgent({ domainId: route.domainId, agentId: route.agentId });
         setTab("agents");
+      } else if (route.kind === "build") {
+        setFocusBuild(route.buildId);
+        setTab("build");
       } else if (route.kind === "case") {
         setTab("cases");
         void (async () => {
@@ -410,7 +426,7 @@ export function App() {
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
         return;
       }
-      if (event.key === "?" && tab !== "home" && tab !== "needs-you" && tab !== "agents" && tab !== "rules" && tab !== "advanced") {
+      if (event.key === "?" && !plainPages.has(tab)) {
         event.preventDefault();
         setShortcutsOpen(true);
         return;
@@ -711,7 +727,17 @@ export function App() {
     navigateTo(next === "home" ? "/" : `/${next}`);
   };
 
-  if (tab === "home" || tab === "needs-you" || tab === "agents" || tab === "rules" || tab === "advanced") {
+  const startGoal = (goal: string) => {
+    setFirstGoal(goal);
+    open("start");
+  };
+  const followBuild = (build: SwarmBuildView, request: BuildRequest) => {
+    setBuildRequests((all) => ({ ...all, [String(build.id)]: request }));
+    navigateTo(buildPath(String(build.id)));
+  };
+  const canBuild = ownerOrPolicy(principal.authorities);
+
+  if (plainPages.has(tab)) {
     return (
       <div className="shell">
         <Menu principal={principal} tab={tab} waiting={needsCount(needs)} onOpen={open} onSignOut={() => void signOut()} />
@@ -735,6 +761,9 @@ export function App() {
               canChangeMode={ownerOrPolicy(principal.authorities)}
               onOpenAnswer={(id) => navigateTo(answerPath(id))}
               onOpen={open}
+              onStart={startGoal}
+              onOpenBuild={(id) => navigateTo(buildPath(id))}
+              version={version}
               onMode={(domainId, mode) => {
                 void (async () => {
                   try {
@@ -783,6 +812,24 @@ export function App() {
               onOpenCase={(id) => navigateTo(casePath(id))}
               onBack={() => open("agents")}
               onRetry={refreshNeeds}
+            />
+          )}
+          {tab === "start" &&
+            (canBuild ? (
+              <StartPage key={firstGoal} first={firstGoal} connected={status?.provider !== "offline"} onStarted={followBuild} />
+            ) : (
+              <p className="column">Only an owner can start a goal, because it spends money.</p>
+            ))}
+          {tab === "build" && (
+            <BuildPage
+              key={focusBuild}
+              id={focusBuild}
+              request={buildRequests[focusBuild]}
+              canBuild={canBuild}
+              onStarted={followBuild}
+              onStartOver={startGoal}
+              onAgents={() => open("agents")}
+              onFinished={() => void refresh("build")}
             />
           )}
           {tab === "advanced" && <AdvancedPage principal={principal} onOpen={open} />}

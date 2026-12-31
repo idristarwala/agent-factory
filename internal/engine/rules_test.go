@@ -8,7 +8,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/secrets"
@@ -583,6 +585,7 @@ func TestDiscoveredRulesAreComparedWithEachOther(t *testing.T) {
 			f := ruleFactory(t, &swarmModel{soloLimit: 1000, teamLimit: 1000, readRule: second, found: `{"rules":[
 				{"statement":"Parcels are big from 50 up.","about":"answers","affects":"none"},
 				{"statement":"Parcels are big from 52 up.","about":"answers","affects":"none"}]}`})
+			f.Clock = &clock.Frozen{T: time.Now()} // both rules are made at the same moment
 			learn(t, f)
 			rules, err := f.ListRules("parcels")
 			if err != nil || len(rules) != 2 {

@@ -152,10 +152,17 @@ describe("what a goal's agents are doing", () => {
     expect(summary(team, [parts], []).lead).toBe("Together they got 35 of 40 details right. One agent alone got 30. That is a small test, so take it as an early sign.");
   });
 
+  it("settles a tie on details by whole answers", () => {
+    const tie = (whole: number) => ({ correct: whole, total: 10, fields: 40, fields_correct: 30 });
+    expect(summary(single, [{ ...build, single: tie(5), team: tie(7) }], []).lead).toContain("A group did better");
+  });
+
   it("reports a running or stopped improvement, and rough cost", () => {
     expect(buildNews(team, [{ ...build, status: "building", step: "Trying design 1" }])).toBe("The factory is trying to improve this. Trying design 1.");
     expect(buildNews(team, [{ ...build, status: "failed", reason: "no money left" }])).toContain("nothing changed: no money left");
     expect(buildNews(team, [build])).toBe("");
+    expect(buildNews(team, [{ ...build, status: "failed", reason: "" }])).toContain("no reason was recorded");
+    expect(effortText(0.4)).toBe("Costs less");
     expect([effortText(null), effortText(1.2), effortText(2), effortText(3.4)]).toEqual(["", "Costs about the same", "Costs about twice as much", "Costs about three times as much"]);
     expect(agentJob({ id: "a", role: "checks non-faulty items" })).toBe("Checks non-faulty items");
     expect(madeBy({ specialists: agents, specialist_policy: { max_rounds: 2 } })).toContain("It can call in others for a single request.");

@@ -6,6 +6,8 @@ export type TabId =
   | "advanced"
   | "rules"
   | "agents"
+  | "start"
+  | "build"
   | "proposals"
   | "bulk"
   | "sets"
@@ -101,7 +103,7 @@ export const workspaces: Workspace[] = [
 
 export const tabs = workspaces.flatMap((workspace) => workspace.tabs);
 
-export const pages: TabId[] = ["home", "needs-you", "agents", "rules", "advanced", ...tabs.map((tab) => tab.id)];
+export const pages: TabId[] = ["home", "needs-you", "agents", "start", "rules", "advanced", ...tabs.map((tab) => tab.id)];
 
 export type MenuId = "home" | "needs-you" | "agents" | "rules" | "advanced";
 
@@ -120,6 +122,9 @@ export function visibleMenu(role: string | undefined, authorities: string[] | un
 }
 
 export function menuForTab(tab: TabId): MenuId {
+  if (tab === "start" || tab === "build") {
+    return "home";
+  }
   return menu.find((item) => item.id === tab)?.id ?? "advanced";
 }
 
