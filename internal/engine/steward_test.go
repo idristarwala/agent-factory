@@ -34,6 +34,12 @@ type swarmModel struct {
 	findings  map[string]int
 	reviews   int
 	slow      time.Duration
+	// readings answer the steward's questions about feedback, in order.
+	readings []string
+	// found answers the steward's search for missing rules.
+	found string
+	// rulePrompts keeps what the steward was shown about rules.
+	rulePrompts []string
 }
 
 var sizePattern = regexp.MustCompile(`\\*"name\\*":\\*"size\\*".*?\\*"value\\*":([0-9]+)`)
@@ -45,6 +51,16 @@ func (m *swarmModel) reply(raw string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
+	case strings.Contains(raw, "Decide whether a person's words hold a rule") || strings.Contains(raw, "Decide whether a person\\u0027s words hold a rule"):
+		m.rulePrompts = append(m.rulePrompts, raw)
+		reading := m.readings[0]
+		if len(m.readings) > 1 {
+			m.readings = m.readings[1:]
+		}
+		return reading
+	case strings.Contains(raw, "Look for general rules this job is missing"):
+		m.rulePrompts = append(m.rulePrompts, raw)
+		return first(m.found, `{"rules":[]}`)
 	case strings.Contains(raw, "You are the steward."):
 		m.briefs = append(m.briefs, raw)
 		design := m.designs[0]
@@ -89,6 +105,15 @@ func (m *swarmModel) reply(raw string) string {
 		return fmt.Sprintf(`{"answer":{"code":"P-%v","kind":%q},"fields":[{"name":"code","value":"P-%v","reason":"size","cited_evidence":[]},{"name":"kind","value":%q,"reason":"size","cited_evidence":[]}],"reasons":["size"],"doubt":0.1,"cited_evidence":[]}`, size, answer, size, answer)
 	}
 	return fmt.Sprintf(`{"answer":%q,"reasons":["size"],"doubt":0.1,"cited_evidence":[]}`, answer)
+}
+
+func first(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 const goodDesign = `{"id":"Sort Parcels!","case_definition":"parcel","skill":"Parcels of 50 or more are big.","allowed_answers":["ignored"],

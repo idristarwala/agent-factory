@@ -313,6 +313,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	if prop.LessonIDs == nil {
 		prop.LessonIDs = []string{}
 	}
+	prop.Rules = f.ruleRefs(prop.LessonIDs)
 	snap.UsedByProposalID = prop.ID
 	if err := f.save("snapshot", snap.ID, snap); err != nil {
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)

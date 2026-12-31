@@ -149,6 +149,7 @@ func (f *Factory) ReviewPattern(id, actorID, action, reason, note string) (Patte
 		}
 		lesson.UntrustedSource = view.Untrusted
 		lesson.Provenance = "pattern_review"
+		lesson.Source, lesson.SourceFindingID = model.RuleDiscovered, view.ID
 		_ = f.save("lesson", lesson.ID, lesson)
 		if findingErr == nil {
 			finding.LessonID = lesson.ID

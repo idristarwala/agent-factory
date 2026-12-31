@@ -34,7 +34,9 @@ type SwarmBuild struct {
 	// Agents is the team the steward designed. TeamKept says whether it runs.
 	Agents   []SpecialistTemplate `json:"agents"`
 	TeamKept bool                 `json:"team_kept"`
-	Rounds   []SwarmBuildRound    `json:"rounds"`
+	// TeamRequired means a person's rule asks for the team, whatever the score.
+	TeamRequired bool              `json:"team_required,omitempty"`
+	Rounds       []SwarmBuildRound `json:"rounds"`
 	// PracticeCases were shown to the steward. HeldOutCases never were.
 	PracticeCases int         `json:"practice_cases"`
 	HeldOutCases  int         `json:"held_out_cases"`
@@ -43,10 +45,12 @@ type SwarmBuild struct {
 	// Previous is the replaced design's score on the same held-back cases.
 	Previous    *SwarmScore `json:"previous,omitempty"`
 	TotalTokens int         `json:"total_tokens"`
-	CreatedBy   string      `json:"created_by,omitempty"`
-	CreatedAt   string      `json:"created_at"`
-	UpdatedAt   string      `json:"updated_at,omitempty"`
-	FinishedAt  string      `json:"finished_at,omitempty"`
+	// Rules were supplied with the goal or are already on for the domain.
+	Rules      []RuleRef `json:"rules,omitempty"`
+	CreatedBy  string    `json:"created_by,omitempty"`
+	CreatedAt  string    `json:"created_at"`
+	UpdatedAt  string    `json:"updated_at,omitempty"`
+	FinishedAt string    `json:"finished_at,omitempty"`
 }
 
 // SwarmBuildRound is one design the steward tried.
@@ -67,6 +71,7 @@ type SwarmScore struct {
 	FieldsCorrect int         `json:"fields_correct,omitempty"`
 	Errors        int         `json:"errors,omitempty"`
 	Tokens        int         `json:"tokens"`
+	CostUSD       float64     `json:"cost_usd,omitempty"`
 	Misses        []SwarmMiss `json:"misses,omitempty"`
 }
 

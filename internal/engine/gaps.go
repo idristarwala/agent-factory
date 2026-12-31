@@ -272,7 +272,7 @@ func (f *Factory) DraftFromGap(gapID, actorID, draftKind string) (map[string]any
 		if err != nil {
 			return nil, err
 		}
-		lesson.Provenance = "steward"
+		lesson.Provenance, lesson.Source = "steward", model.RuleDiscovered
 		if len(gap.ExampleCaseIDs) > 0 {
 			lesson.OriginCaseID = gap.ExampleCaseIDs[0]
 			lesson.DiscoveryCaseIDs = append([]string{}, gap.ExampleCaseIDs...)

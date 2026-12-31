@@ -500,6 +500,9 @@ func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Req
 // reportLike gives agents created during a run the same output contract as the
 // domain's own team.
 func reportLike(team, created []model.SpecialistTemplate) []model.SpecialistTemplate {
+	for i := range created {
+		created[i].CreatedBy = "coordinator"
+	}
 	for _, spec := range team {
 		if spec.Reports != model.ReportsFinding {
 			return created

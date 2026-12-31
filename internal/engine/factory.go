@@ -34,6 +34,10 @@ import (
 )
 
 type Factory struct {
+	// ruleMu orders changes to which rules are on. learnMu keeps one round of
+	// learning at a time.
+	ruleMu, learnMu    *sync.Mutex
+	learnedAt          time.Time
 	Store              *store.Store
 	Provider           providers.Provider
 	Roles              providers.RoleSet
@@ -275,7 +279,8 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
 		tokenSinks: map[string]providers.TokenHandler{}, runtimeReady: map[string]bool{},
 		investCancel: map[string]context.CancelFunc{},
-		mcpMu:        &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{},
+		ruleMu:       &sync.Mutex{}, learnMu: &sync.Mutex{},
+		mcpMu: &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{},
 		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
 		replicationMu: &sync.Mutex{}, replicationHoldout: map[string]replicationEvidence{},
 		criticMu: &sync.Mutex{}, redactMu: &sync.Mutex{}, tokenRedactors: map[string]*redact.StreamRedactor{},

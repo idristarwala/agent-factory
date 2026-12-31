@@ -642,6 +642,8 @@ type SpecialistTemplate struct {
 	// Reports set to "finding" makes the agent report one finding for the
 	// coordinator to combine, instead of answering the whole case.
 	Reports string `json:"reports,omitempty" yaml:"reports"`
+	// CreatedBy is steward or coordinator for an agent the factory made itself.
+	CreatedBy string `json:"created_by,omitempty" yaml:"-"`
 }
 
 // SpecialistPolicy holds hard per-case caps and the single-agent promotion gate.
@@ -942,6 +944,8 @@ type Proposal struct {
 	ColdVerifierRounds  int              `json:"cold_verifier_rounds,omitempty"`
 	ColdVerifierClaims  []ColdClaim      `json:"cold_verifier_claims,omitempty"`
 	LessonAdjustments   []map[string]any `json:"lesson_adjustments,omitempty"`
+	// Rules are the rules this answer followed and where each came from.
+	Rules []RuleRef `json:"rules,omitempty"`
 }
 
 // ColdClaim is one cited claim judged by the cold verifier.
@@ -1003,6 +1007,10 @@ type Feedback struct {
 	CreatedAt     string           `json:"created_at"`
 	Outcome       *FeedbackOutcome `json:"outcome,omitempty"`
 	OutcomeReason string           `json:"outcome_reason,omitempty"`
+	// RuleStatus is pending until the steward has read the words for a rule.
+	RuleStatus   string `json:"rule_status,omitempty"`
+	RuleID       string `json:"rule_id,omitempty"`
+	RuleAttempts int    `json:"rule_attempts,omitempty"`
 }
 
 type Lesson struct {
@@ -1034,6 +1042,15 @@ type Lesson struct {
 	DiscoveryCaseIDs  []string       `json:"discovery_case_ids,omitempty"`
 	DiscoveryRunID    string         `json:"discovery_run_id,omitempty"`
 	HoldoutSplitID    string         `json:"holdout_split_id,omitempty"`
+	// Source is supplied, discovered, or feedback for a rule that governs the swarm.
+	Source          string      `json:"source,omitempty"`
+	SourceActorID   string      `json:"source_actor_id,omitempty"`
+	SourceFindingID string      `json:"source_finding_id,omitempty"`
+	About           string      `json:"about,omitempty"`
+	Affects         string      `json:"affects,omitempty"`
+	WaitReason      string      `json:"wait_reason,omitempty"`
+	ConflictsWith   []string    `json:"conflicts_with,omitempty"`
+	Impact          *RuleImpact `json:"impact,omitempty"`
 }
 
 type Action struct {

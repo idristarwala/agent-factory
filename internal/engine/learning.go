@@ -61,8 +61,9 @@ func (f *Factory) RecordFeedbackPin(speaker, words string, lookingAt map[string]
 			if err := f.applyHumanCorrection(c, d, speaker, words, correction, pin, pinReason); err != nil {
 				return fb, err
 			}
-			return f.answerFeedback(fb, model.FeedbackApplied, "authorized correction recorded as the accepted answer")
+			return f.answerFeedback(f.awaitRule(fb), model.FeedbackApplied, "authorized correction recorded as the accepted answer")
 		}
+		fb = f.awaitRule(fb)
 		return f.answerFeedback(fb, model.FeedbackHeld, "the speaker lacks authority; the correction was passed to someone who has it")
 	}
 	context := map[string]any{"case_id": caseID, "correction": correction}
@@ -330,6 +331,7 @@ func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Fe
 	}
 	lesson.Effect = chosen.Effect
 	lesson.OriginCaseID = fb.CaseID
+	lesson.Source, lesson.SourceActorID = model.RuleFeedback, fb.SpeakerID
 	if err := f.save("lesson", lesson.ID, lesson); err != nil {
 		return fb, err
 	}
@@ -1472,7 +1474,7 @@ func (f *Factory) SettleConflict(conflictID, actorID, winner, reason string) (ma
 		return nil, err
 	}
 	f.event("settle_conflict", map[string]any{"conflict_id": conflictID, "winner": winner, "actor_id": actorID})
-	return raw, nil
+	return raw, f.settleRules(raw, winner, actorID)
 }
 
 func storedReadings(context map[string]any) []learning.Reading {

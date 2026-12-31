@@ -20,7 +20,11 @@ type swarmDesign struct {
 	Draft     stewardDraftDomain `json:"draft"`
 	TeamKept  bool               `json:"team_kept"`
 	SeenCases []string           `json:"seen_cases,omitempty"`
-	UpdatedAt string             `json:"updated_at"`
+	// TeamRules are the rules about the team this design already answers to.
+	TeamRules []string `json:"team_rules,omitempty"`
+	// RulesCheckedAt is how many settled cases there were at the last look for rules.
+	RulesCheckedAt int    `json:"rules_checked_at,omitempty"`
+	UpdatedAt      string `json:"updated_at"`
 }
 
 // ImproveSwarm lets the steward change a team it built, using answers people
@@ -56,38 +60,30 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	if steward.Name() == "offline" {
 		return nil, f.refuse("ImproveSwarm", "the steward needs a model; connect a provider first")
 	}
-	raw, err := f.Store.Get("swarm_design", domainID)
+	known, err := f.loadDesign(domainID)
 	if err != nil {
 		return nil, err
 	}
-	if raw == nil {
+	if known.Draft.Skill == "" {
 		return nil, f.refuse("ImproveSwarm", "the steward did not build domain "+domainID)
 	}
-	design, err := decode[swarmDesign](raw)
+	d, err := f.getDomain(domainID)
 	if err != nil {
 		return nil, err
 	}
-	settled, seen, err := f.settledCases(domainID, design.SeenCases)
+	design, err := f.domainCases(domainID)
 	if err != nil {
 		return nil, err
 	}
-	if len(settled) > 0 {
-		// Saved before the steward sees a case, so its side holds even when this
-		// run changes nothing or stops halfway.
-		design.Practice, design.HeldOut = extendSplit(design.Practice, design.HeldOut, settled)
-		design.SeenCases, design.UpdatedAt = seen, f.Clock.NowISO()
-		if err := f.save("swarm_design", domainID, design); err != nil {
-			return nil, err
-		}
-	}
+	rules := f.activeRules(d)
 	in := design.Input
-	in.ActorID, in.DomainID = actorID, domainID
+	in.ActorID, in.DomainID, in.Rules = actorID, domainID, ruleStatements(rules)
 	in.Cases = append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
 	answers, fields, err := answerShape(in.Cases)
 	if err != nil {
 		return nil, f.refuse("ImproveSwarm", err.Error())
 	}
-	run := &stewardRun{f: f, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, answers: answers, fields: fields, bestDraft: design.Draft, seen: seen, current: design}
+	run := &stewardRun{f: f, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, answers: answers, fields: fields, bestDraft: design.Draft, seen: design.SeenCases, current: design, rules: rules}
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "improve", DomainID: domainID, Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: actorID, CreatedAt: f.Clock.NowISO(),
 		PracticeCases: len(run.practice), HeldOutCases: len(run.heldOut), Agents: design.Draft.Agents, TeamKept: design.TeamKept, Rounds: []model.SwarmBuildRound{},
@@ -97,7 +93,8 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 
 func (r *stewardRun) improve(ctx context.Context) error {
 	draft, teamKept := r.current.Draft, r.current.TeamKept
-	if len(r.heldOut) == 0 {
+	asked := newTeamRules(r.rules, r.current.TeamRules)
+	if len(r.heldOut) == 0 && len(asked) == 0 {
 		return r.unchanged("there are too few settled cases to compare designs")
 	}
 	current, err := r.f.stewardDomain(r.in, draft, r.answers, r.fields)
@@ -105,9 +102,9 @@ func (r *stewardRun) improve(ctx context.Context) error {
 		return err
 	}
 	r.step(fmt.Sprintf("Checking the current design on %d settled cases", len(r.practice)))
-	score := r.f.scoreDefinition(ctx, current, r.practice, teamKept)
+	score := r.f.scoreDefinition(ctx, current, r.rules, r.practice, teamKept)
 	r.build.TotalTokens += score.Tokens
-	if score.Correct == score.Total {
+	if score.Correct == score.Total && len(asked) == 0 {
 		return r.unchanged("the current design gets every practice case right")
 	}
 	r.best, r.bestScore = current, score
@@ -115,11 +112,22 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	if created := r.f.agentsCreatedDuringRuns(r.build.DomainID, draft.Agents); len(created) > 0 {
 		feedback["agents_added_during_runs"] = created
 	}
+	if len(asked) > 0 {
+		feedback["new_rules_about_the_team"] = ruleStatements(asked)
+		r.best = nil
+	}
 	r.design(ctx, feedback)
+	if r.best == nil {
+		return r.unchanged("no new design loaded")
+	}
 	if r.best == current {
 		return r.unchanged("no new design did better on the practice cases")
 	}
-	previous := r.f.scoreDefinition(ctx, current, r.heldOut, teamKept)
+	if len(r.heldOut) == 0 {
+		r.examine(ctx)
+		return r.adopt()
+	}
+	previous := r.f.scoreDefinition(ctx, current, r.rules, r.heldOut, teamKept)
 	r.build.Previous, r.build.TotalTokens = &previous, r.build.TotalTokens+previous.Tokens
 	r.build.TeamKept = false
 	r.examine(ctx)
@@ -127,7 +135,7 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	if r.build.TeamKept {
 		after = *r.build.Team
 	}
-	if !after.Better(previous) {
+	if previous.Better(after) || (!after.Better(previous) && len(asked) == 0) {
 		return r.unchanged("the new design did not do better on the held-back cases")
 	}
 	return r.adopt()
