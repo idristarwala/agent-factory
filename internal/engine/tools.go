@@ -12,6 +12,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/errs"
+	"github.com/idristarwala/agent-factory/internal/forecast"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/llm"
 	"github.com/idristarwala/agent-factory/internal/mcp"
@@ -453,7 +454,7 @@ func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registered
 		tools = append(tools, f.patternBuiltinTools()...)
 	}
 	if forecastToolsEnabled(d) {
-		tools = append(tools, f.forecastBuiltinTools()...)
+		tools = append(tools, f.domainForecastTools(d)...)
 	}
 	return tools, nil
 }
@@ -970,7 +971,14 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 		trace.Result = result
 		return trace
 	}
-	if result, handled, err := f.handleForecastTool(call.Function.Name, args); handled {
+	// A model can name any tool, so only one this agent was offered may run.
+	if ok && contains(forecast.ToolNames(), call.Function.Name) {
+		args, err := f.fillSeries(ctx, c, args)
+		var result any
+		if err == nil {
+			result, _, err = f.handleForecastTool(call.Function.Name, args)
+			result = withoutEcho(result)
+		}
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
 			trace.IsError = true

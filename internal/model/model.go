@@ -349,6 +349,8 @@ type PatternVocab struct {
 	Fixture      string            `json:"fixture,omitempty" yaml:"fixture"`
 	NullFixture  string            `json:"null_fixture,omitempty" yaml:"null_fixture"`
 	Detectors    []PatternDetector `json:"detectors,omitempty" yaml:"detectors"`
+	// Tools limits which forecasting tools the domain's agents get. Empty allows all of them.
+	Tools []string `json:"tools,omitempty" yaml:"tools"`
 }
 
 // PatternDetector is a domain-independent rule a pack can bind to its own columns.

@@ -48,3 +48,15 @@ func TestExtendSplitKeepsSidesAndGrowsBoth(t *testing.T) {
 		t.Fatalf("the first example of a new answer was held back: %d and %d", len(p), len(h))
 	}
 }
+
+func TestSpacingDoesNotMakeAnAnswerWrong(t *testing.T) {
+	d := model.Domain{AnswerFields: []model.AnswerField{{Name: "groups", Type: "string"}, {Name: "size", Type: "string"}}}
+	want := map[string]any{"groups": "L1+L2; L3+L4", "size": "12 oz"}
+	near := map[string]any{"groups": "L1+L2;L3+L4", "size": "12 oz"}
+	if !pastAnswerMatches(d, near, want) || matchingFields(near, want) != 2 {
+		t.Fatal("a missing space made a right answer wrong")
+	}
+	if wrong := map[string]any{"groups": "L1+L3; L2+L4", "size": "12 fl oz"}; pastAnswerMatches(d, wrong, want) || matchingFields(wrong, want) != 0 {
+		t.Fatal("a different answer was accepted")
+	}
+}

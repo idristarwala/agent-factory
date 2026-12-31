@@ -532,7 +532,7 @@ func (f *Factory) discoveryRegistryTools(d model.Domain) []registeredTool {
 	tools := append([]registeredTool{}, f.patternBuiltinTools()...)
 	tools = append(tools, f.compareRecordsTool())
 	if forecastToolsEnabled(d) {
-		tools = append(tools, f.forecastBuiltinTools()...)
+		tools = append(tools, f.domainForecastTools(d)...)
 	}
 	return tools
 }
@@ -546,14 +546,15 @@ func (f *Factory) discoveryToolDefs(d model.Domain) []providers.ToolDef {
 	return out
 }
 
-func (f *Factory) callDiscoveryRegistryTool(name string, args map[string]any) (any, error) {
+func (f *Factory) callDiscoveryRegistryTool(d model.Domain, name string, args map[string]any) (any, error) {
 	if got, handled, err := f.handlePatternTool(name, args); handled {
 		return got, err
 	}
 	if got, handled, err := f.handleCompareRecordsTool(name, args); handled {
 		return got, err
 	}
-	if got, handled, err := f.handleForecastTool(name, args); handled {
+	if _, offered := findTool(f.domainForecastTools(d), name); offered {
+		got, _, err := f.handleForecastTool(name, args)
 		return got, err
 	}
 	return nil, fmt.Errorf("unknown discovery tool %s", name)
@@ -575,7 +576,7 @@ func (f *Factory) scanDiscoveryTools(d model.Domain, req InvestigationRequest, r
 			continue
 		}
 		called++
-		raw, err := f.callDiscoveryRegistryTool(tool.Name, args)
+		raw, err := f.callDiscoveryRegistryTool(d, tool.Name, args)
 		note := map[string]any{"tool": tool.Name, "ok": err == nil}
 		if err != nil {
 			note["error"] = err.Error()
@@ -604,7 +605,7 @@ func (f *Factory) executeDiscoveryToolCalls(d model.Domain, req InvestigationReq
 			_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 		}
 		args = mergeDiscoveryToolArgs(args, records, keys, measure, req)
-		raw, err := f.callDiscoveryRegistryTool(call.Function.Name, args)
+		raw, err := f.callDiscoveryRegistryTool(d, call.Function.Name, args)
 		note := map[string]any{"tool": call.Function.Name, "ok": err == nil}
 		if err != nil {
 			note["error"] = err.Error()

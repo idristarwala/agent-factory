@@ -67,12 +67,16 @@ type SwarmScore struct {
 	Correct int `json:"correct"`
 	Total   int `json:"total"`
 	// Fields counts the parts of answers that have named fields.
-	Fields        int         `json:"fields,omitempty"`
-	FieldsCorrect int         `json:"fields_correct,omitempty"`
-	Errors        int         `json:"errors,omitempty"`
-	Tokens        int         `json:"tokens"`
-	CostUSD       float64     `json:"cost_usd,omitempty"`
-	Misses        []SwarmMiss `json:"misses,omitempty"`
+	Fields        int `json:"fields,omitempty"`
+	FieldsCorrect int `json:"fields_correct,omitempty"`
+	// Numbers counts numeric answers. Closeness adds up how near each one came:
+	// 1 is exact, 0 is off by the whole amount or more.
+	Numbers   int         `json:"numbers,omitempty"`
+	Closeness float64     `json:"closeness,omitempty"`
+	Errors    int         `json:"errors,omitempty"`
+	Tokens    int         `json:"tokens"`
+	CostUSD   float64     `json:"cost_usd,omitempty"`
+	Misses    []SwarmMiss `json:"misses,omitempty"`
 }
 
 // SwarmMiss is one case the design answered wrongly.
@@ -91,21 +95,52 @@ func (s SwarmScore) Tally() string {
 	if s.Fields > 0 {
 		text += fmt.Sprintf(" (%d of %d fields)", s.FieldsCorrect, s.Fields)
 	}
+	if s.Numbers > 0 {
+		text += fmt.Sprintf(", numbers %.1f%% close on average", 100*s.Closeness/float64(s.Numbers))
+	}
+	if s.Errors > 0 {
+		text += fmt.Sprintf(", %d without an answer", s.Errors)
+	}
 	return text
 }
 
 // Better says whether s beats other on the same cases. Answers with named fields
 // are compared field by field, so an answer that is nearly right counts for more.
+// Numbers are compared by how close they came, because a forecast is never exact.
+//
+// A case that got no answer says nothing about the design, because the provider
+// may have been down. The other side is given those cases, so an outage never
+// decides the comparison.
 func (s SwarmScore) Better(other SwarmScore) bool {
+	other = other.withMissingAnswersRight()
+	if gap := s.Closeness - other.Closeness; s.Numbers > 0 && (gap > 1e-9 || gap < -1e-9) {
+		return gap > 0
+	}
 	if s.FieldsCorrect != other.FieldsCorrect {
 		return s.FieldsCorrect > other.FieldsCorrect
 	}
 	return s.Correct > other.Correct
 }
 
+// withMissingAnswersRight is the best score s could have had if every case that
+// got no answer had been answered perfectly.
+func (s SwarmScore) withMissingAnswersRight() SwarmScore {
+	if s.Errors <= 0 || s.Total <= 0 {
+		return s
+	}
+	missing := func(parts int) int { return (s.Errors*parts + s.Total - 1) / s.Total }
+	s.Correct = min(s.Correct+s.Errors, s.Total)
+	s.FieldsCorrect = min(s.FieldsCorrect+missing(s.Fields), s.Fields)
+	s.Closeness = min(s.Closeness+float64(missing(s.Numbers)), float64(s.Numbers))
+	return s
+}
+
 // Rate is the share answered correctly: of fields when answers have them,
-// otherwise of cases.
+// otherwise of cases. For numbers it is how close they came on average.
 func (s SwarmScore) Rate() float64 {
+	if s.Numbers > 0 {
+		return s.Closeness / float64(s.Numbers)
+	}
 	if s.Fields > 0 {
 		return float64(s.FieldsCorrect) / float64(s.Fields)
 	}
