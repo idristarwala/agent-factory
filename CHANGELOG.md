@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.8.0 - 2026-12-31
+
 ### Security
 
 - The first-start owner token stays bound to the same person across restarts, including when `AGENT_FACTORY_BOOTSTRAP_TOKEN` is set and a second owner exists. Restarts no longer fail with a unique constraint error. See #650.
