@@ -189,6 +189,19 @@ func (s *evalState) statCount(_ *starlark.Thread, _ *starlark.Builtin, args star
 	return starlark.MakeInt(len(xs)), nil
 }
 
+// statSum is the global sum. Starlark has none, and models expect one.
+func (s *evalState) statSum(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	xs, err := s.unpackSeries("sum", args, kwargs)
+	if err != nil {
+		return nil, err
+	}
+	total := 0.0
+	for _, x := range xs {
+		total += x
+	}
+	return starlark.Float(total), nil
+}
+
 func (s *evalState) statMean(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	xs, err := s.unpackSeries("mean", args, kwargs)
 	if err != nil {

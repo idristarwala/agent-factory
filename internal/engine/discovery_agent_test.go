@@ -373,7 +373,7 @@ func TestDiscoverySpecialistRecoversInvalidStarlarkWithToolScan(t *testing.T) {
 	f := openFactory(t)
 	scripted := scriptedDiscoveryProvider{plan: map[string]any{
 		"kind":     "starlark",
-		"starlark": "for rec in records:\n    if rec is None:\n        pass\nresult = findings",
+		"starlark": "import statistics\nresult = statistics.mean(records)",
 		"measure":  "sales_qty",
 	}}
 	f.Provider = scripted

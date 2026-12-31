@@ -26,6 +26,10 @@ func repairScript(script string) string {
 	s = strings.TrimPrefix(s, "```python")
 	s = strings.TrimPrefix(s, "```")
 	s = strings.TrimSuffix(s, "```")
+	// Models write Python. Starlark has no "is" operator and None is a singleton,
+	// so the comparison means the same thing.
+	s = strings.ReplaceAll(s, " is not None", " != None")
+	s = strings.ReplaceAll(s, " is None", " == None")
 	return strings.TrimSpace(s)
 }
 
