@@ -4,6 +4,7 @@ export type TabId =
   | "home"
   | "needs-you"
   | "advanced"
+  | "rules"
   | "proposals"
   | "bulk"
   | "sets"
@@ -61,7 +62,7 @@ export const workspaces: Workspace[] = [
     label: "Rules and knowledge",
     minRole: "expert",
     tabs: [
-      { id: "lessons", label: "Lessons", title: "Rules" },
+      { id: "lessons", label: "Lessons", title: "Rules in detail" },
       { id: "patterns", label: "Patterns", title: "Patterns found" },
       { id: "drift", label: "Drift", title: "Quality warnings" },
       { id: "memory", label: "Memory", title: "What it remembers" },
@@ -99,15 +100,15 @@ export const workspaces: Workspace[] = [
 
 export const tabs = workspaces.flatMap((workspace) => workspace.tabs);
 
-export const pages: TabId[] = ["home", "needs-you", "advanced", ...tabs.map((tab) => tab.id)];
+export const pages: TabId[] = ["home", "needs-you", "rules", "advanced", ...tabs.map((tab) => tab.id)];
 
-export type MenuId = "home" | "needs-you" | "team" | "lessons" | "advanced";
+export type MenuId = "home" | "needs-you" | "team" | "rules" | "advanced";
 
 const menu: { id: MenuId; label: string }[] = [
   { id: "home", label: "Home" },
   { id: "needs-you", label: "Needs you" },
   { id: "team", label: "Agents" },
-  { id: "lessons", label: "Rules" },
+  { id: "rules", label: "Rules" },
   { id: "advanced", label: "Advanced" },
 ];
 
@@ -130,6 +131,11 @@ export function roleRank(role: string | undefined, authorities: string[] | undef
     return 2;
   }
   return 1;
+}
+
+/** The server lets only these authorities change modes and rules. An admin manages people and tokens instead. */
+export function ownerOrPolicy(authorities: string[] | undefined): boolean {
+  return (authorities ?? []).some((item) => item === "owner" || item === "policy");
 }
 
 export function visibleWorkspaces(role: string | undefined, authorities: string[] | undefined): Workspace[] {

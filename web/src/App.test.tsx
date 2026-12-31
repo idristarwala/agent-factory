@@ -136,7 +136,7 @@ describe("business review UI", () => {
     expect(screen.getByRole("button", { name: "Submit corrected answer" })).toBeTruthy();
     expect(screen.getByLabelText("Stakeholder feedback")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Rules" }));
+    await openAdvanced(user, /Lessons$/);
     expect(await screen.findByRole("heading", { name: "Split listings when widths differ" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Inspect lesson" }));
     expect(await screen.findByText("field: width")).toBeTruthy();

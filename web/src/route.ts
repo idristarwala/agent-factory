@@ -2,6 +2,7 @@ export type RouteMatch =
   | { kind: "home" }
   | { kind: "proposal"; domainId: string; proposalId: string }
   | { kind: "answer"; proposalId: string }
+  | { kind: "rule"; ruleId: string }
   | { kind: "case"; caseId: string }
   | { kind: "lesson"; lessonId: string }
   | { kind: "pattern"; patternId: string }
@@ -16,6 +17,10 @@ export function parseRoute(pathname: string): RouteMatch {
   const answer = path.match(/^\/needs-you\/([^/]+)$/);
   if (answer) {
     return { kind: "answer", proposalId: decodeURIComponent(answer[1]) };
+  }
+  const rule = path.match(/^\/rules\/([^/]+)$/);
+  if (rule) {
+    return { kind: "rule", ruleId: decodeURIComponent(rule[1]) };
   }
   const caseMatch = path.match(/^\/cases\/([^/]+)$/);
   if (caseMatch) {
@@ -51,6 +56,10 @@ export function proposalPath(domainId: string, proposalId: string): string {
 
 export function answerPath(proposalId: string): string {
   return `/needs-you/${encodeURIComponent(proposalId)}`;
+}
+
+export function rulePath(ruleId: string): string {
+  return `/rules/${encodeURIComponent(ruleId)}`;
 }
 
 export function casePath(caseId: string): string {
