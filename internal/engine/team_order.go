@@ -10,8 +10,13 @@ import (
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
-// maxEarlierReport keeps one long report from crowding out the case itself.
-const maxEarlierReport = 12000
+// minReportRoom is how much of a report other agents always see. On a longer
+// case it is half the length of the case, so no report crowds out the case itself.
+const minReportRoom = 12000
+
+func reportRoom(c model.Case, facts []model.Evidence) int {
+	return max(minReportRoom, (len(toolResultText(c.Input))+len(toolResultText(factDocs(facts))))/2)
+}
 
 // runTeam runs the agents stage by stage. An agent that names others in After
 // starts when they have reported, and reads everything on the board so far.
@@ -45,7 +50,7 @@ func (f *Factory) runTeam(c model.Case, d model.Domain, req providers.Request, f
 		}
 		for _, run := range stageRuns {
 			if run.Status == "completed" {
-				reports[run.Agent], posted = reportText(run), append(posted, run.Agent)
+				reports[run.Agent], posted = reportText(run, reportRoom(c, facts)), append(posted, run.Agent)
 			}
 		}
 	}
@@ -71,7 +76,7 @@ func onlyPlanned(planned []model.SpecialistTemplate) []model.SpecialistTemplate 
 	return team
 }
 
-func reportText(run model.SpecialistRun) string {
+func reportText(run model.SpecialistRun, room int) string {
 	text := run.Finding
 	if text == "" && run.Answer != nil {
 		text = toolResultText(run.Answer)
@@ -80,8 +85,8 @@ func reportText(run model.SpecialistRun) string {
 		text += "\nReasons: " + strings.Join(run.Reasons, "; ")
 	}
 	text = redact.Text(text)
-	if len(text) > maxEarlierReport {
-		text = strings.ToValidUTF8(text[:maxEarlierReport], "") + " (cut short)"
+	if len(text) > room {
+		text = strings.ToValidUTF8(text[:room], "") + " (cut short)"
 	}
 	return text
 }

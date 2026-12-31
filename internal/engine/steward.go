@@ -34,7 +34,10 @@ const (
 	// probeCases show what a case costs before the rest are tried.
 	probeCases = 8
 	// teamReplies is how often agents may answer each other on one case.
-	teamReplies       = 2
+	teamReplies = 2
+	// maxCaseTokens and maxCaseSeconds bound a team however long the case is.
+	maxCaseTokens     = 2_000_000
+	maxCaseSeconds    = 3600
 	stalledBuildAfter = 30 * time.Minute
 )
 
@@ -720,21 +723,39 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 			MaxRounds: 2,
 		},
 	}
+	policy := &def.SpecialistPolicy
 	if len(draft.Agents) > 1 {
 		def.SwarmPolicy.MaxReplies = teamReplies
 	}
 	if len(draft.Tools) > 0 {
 		def.PatternVocab.Tasks, def.PatternVocab.Tools = []string{"forecasting"}, draft.Tools
 		// Every tool call is another turn that rereads the case.
-		def.SpecialistPolicy.MaxTotalTokens, def.SpecialistPolicy.MaxTurnsPerSpecialist = 200000, 6
+		policy.MaxTotalTokens, policy.MaxTurnsPerSpecialist = 200000, 6
 	}
 	for _, agent := range draft.Agents {
 		if len(agent.After) > 0 {
 			// Agents that wait for others take longer and read more.
-			def.SpecialistPolicy.MaxTotalTokens, def.SpecialistPolicy.MaxWallTimeSeconds = max(def.SpecialistPolicy.MaxTotalTokens, 120000), 360
+			policy.MaxTotalTokens, policy.MaxWallTimeSeconds = max(policy.MaxTotalTokens, 120000), 360
 		}
 	}
+	// Every agent reads the whole case, so a long case needs higher limits.
+	if need := caseRoom(in.Cases, len(draft.Agents), policy.MaxTurnsPerSpecialist); need > policy.MaxTotalTokens {
+		policy.MaxWallTimeSeconds = min(policy.MaxWallTimeSeconds*float64(need)/float64(policy.MaxTotalTokens), maxCaseSeconds)
+		policy.MaxTotalTokens = need
+	}
 	return def, domains.ValidateDefinition(def)
+}
+
+// caseRoom is how many tokens a team needs for the longest of the cases: enough
+// for each agent and the coordinator to read it, think about it and reply to
+// others. The limit in USD still holds.
+func caseRoom(cases []LabeledCase, agents, turns int) int {
+	longest := 0
+	for _, item := range cases {
+		longest = max(longest, len(toolResultText(caseInput(item))))
+	}
+	const charsPerToken, readings = 3, 10
+	return min(longest/charsPerToken*max(readings, 2*turns)*(agents+1), maxCaseTokens)
 }
 
 // tryDefinition loads the design into a throwaway factory, so a broken one
@@ -979,6 +1000,9 @@ func (f *Factory) teamReports(caseID string) []map[string]any {
 	var out []map[string]any
 	for _, run := range traces[len(traces)-1].Runs {
 		report := map[string]any{"agent": first(run.Agent, run.Role), "report": runContribution(run)}
+		if run.Status != "completed" {
+			report["stopped"] = first(run.Detail, run.Status)
+		}
 		if len(run.Asks) > 0 {
 			report["asks"] = run.Asks
 		}

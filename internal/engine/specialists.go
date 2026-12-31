@@ -301,6 +301,14 @@ func (f *Factory) runSpecialistsBounded(c model.Case, d model.Domain, req provid
 	var outputs, runs []model.SpecialistRun
 	for i := range results {
 		if results[i].run.Role == "" && results[i].run.Status == "" {
+			// Agents that a limit left out stay on record, so nobody blames their work.
+			_, _, _, _, reason, _ := budget.snapshot()
+			if call.context().Err() != nil {
+				reason = "max_wall_time_seconds"
+			}
+			runs = append(runs, model.SpecialistRun{
+				Agent: first(planned[i].ID, planned[i].Role), Role: first(planned[i].Role, planned[i].ID), Status: "budget_exhausted", Detail: first(reason, "the case was stopped"),
+			})
 			continue
 		}
 		runs = append(runs, results[i].run)
