@@ -30,7 +30,7 @@ The offline provider is deterministic and makes no network calls. It answers fro
 
 ## Models per role
 
-Three roles call models. The **worker** proposes answers, the **steward** interprets feedback, and the **judge** comments on lesson tests. Each can use its own model. This example uses a fast worker and stronger models for the other two through OpenRouter:
+Three roles call models. The **worker** proposes answers, the **steward** interprets feedback, and the **judge** comments on rule tests. Each can use its own model. This example uses a fast worker and stronger models for the other two through OpenRouter:
 
 ```bash
 export AGENT_FACTORY_PROVIDER=openai-compatible

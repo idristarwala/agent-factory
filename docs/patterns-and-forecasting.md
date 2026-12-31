@@ -4,7 +4,7 @@ Most work in Agent Factory is one case at a time. These tools look at a whole da
 
 ## Investigate a dataset
 
-Pattern discovery is experimental. With live models it finds about two in three known patterns, and some findings are wrong, so treat a result as a lead to check. Measured results are in [Benchmarks](../benchmarks/README.md#pattern-discovery).
+Pattern discovery is experimental. With live models it finds about three in four known patterns, and some findings are wrong, so treat a result as a lead to check. Measured results are in [Benchmarks](../benchmarks/README.md#pattern-discovery).
 
 Load a domain that suits the data, then ask a question:
 
@@ -27,7 +27,7 @@ An investigation returns ranked patterns, an explicit "no pattern" result, or an
 3. Statistics are computed from the records by ordinary code, never taken from a model's answer.
 4. A pattern must hold on the held-back records, be large enough to matter, and pass a false-discovery correction.
 
-Confirmed patterns appear under **Learning & Patterns** for review. Approving one drafts a lesson but does not activate it. Agent Factory checks confirmed patterns again over time and raises an alert when one stops holding.
+Confirmed patterns appear under **Advanced**, in **Patterns found**, for review. Approving one drafts a rule but does not activate it. Agent Factory checks confirmed patterns again over time and raises an alert when one stops holding.
 
 Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget.
 
@@ -72,4 +72,4 @@ The built-in Go models are labeled `go-fallback` in every result. For statsforec
 
 ## Learn from outcomes
 
-Send actual values to `POST /api/outcomes`. They are matched with earlier predictions, and a sustained error drafts a lesson for approval. `GET /api/calibration` shows forecast accuracy, and `POST /api/backtests` replays the past using only the data available at the time.
+Send actual values to `POST /api/outcomes`. They are matched with earlier predictions, and a sustained error drafts a rule for approval. `GET /api/calibration` shows forecast accuracy, and `POST /api/backtests` replays the past using only the data available at the time.

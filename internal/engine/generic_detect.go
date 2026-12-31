@@ -353,17 +353,14 @@ func holdoutSupportsFound(p detectedPattern, holdout []map[string]any, found []d
 			}
 		}
 	}
-	if p.Mechanism == "zero_run" && matched >= 8 && zeros*2 >= matched {
-		return true
-	}
-	return matched >= 8 && p.Support >= 8
+	return p.Mechanism == "zero_run" && matched >= 8 && zeros*2 >= matched
 }
 
 func holdoutEffectAgrees(p detectedPattern, holdout []map[string]any) bool {
 	if len(p.Slice) == 0 {
 		return false
 	}
-	inSum, inN, outSum, outN := 0.0, 0, 0.0, 0
+	in, out := []float64{}, []float64{}
 	measure := strings.TrimSpace(p.Measure)
 	if measure == "" || !holdoutHasField(holdout, measure) {
 		measure = inferHoldoutMeasure(p, holdout)
@@ -384,20 +381,23 @@ func holdoutEffectAgrees(p detectedPattern, holdout []map[string]any) bool {
 			}
 		}
 		if match {
-			inSum += val
-			inN++
+			in = append(in, val)
 		} else {
-			outSum += val
-			outN++
+			out = append(out, val)
 		}
 	}
-	if inN < 2 {
+	if len(in) < 2 {
 		return false
 	}
-	if outN < 1 {
-		return inN >= 8
+	if len(out) < 1 {
+		return len(in) >= 8
 	}
-	effect := inSum/float64(inN) - outSum/float64(outN)
+	// Two ordinary averages always differ a little, and half the time in the right
+	// direction. The difference must be significant and large enough to matter.
+	if len(out) >= 2 && (learning.WelchTTest(in, out) > learning.DefaultAlpha || !learning.PassesEffectSize(in, out, learning.DefaultEffectD, learning.DefaultCliff)) {
+		return false
+	}
+	effect := meanOf(in) - meanOf(out)
 	if p.Effect == 0 {
 		return abs(effect) > 0
 	}
