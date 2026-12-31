@@ -123,8 +123,8 @@ func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
 			return nil, f.refuse("BuildSwarm", "a rule cannot widen access or skip safeguards")
 		}
 	}
-	if in.MinSkill < 0 {
-		return nil, f.refuse("BuildSwarm", "min skill cannot be negative")
+	if math.IsNaN(in.MinSkill) || math.IsInf(in.MinSkill, 0) || in.MinSkill < 0 {
+		return nil, f.refuse("BuildSwarm", "min skill must be a finite number that is not negative")
 	}
 	if in.DomainID != "" {
 		if in.DomainID != slugID(in.DomainID) {
@@ -957,14 +957,16 @@ func (f *Factory) scoreCases(ctx context.Context, domainID string, cases []Label
 	var wg sync.WaitGroup
 	for shard := 0; shard < shards; shard++ {
 		var own []LabeledCase
+		var keys []string
 		for i := shard; i < len(cases); i += shards {
 			own = append(own, cases[i])
+			keys = append(keys, fmt.Sprintf("%d", i))
 		}
 		wg.Add(1)
-		go func(shard int, own []LabeledCase) {
+		go func(shard int, own []LabeledCase, keys []string) {
 			defer wg.Done()
-			parts[shard] = f.scoreShard(ctx, domainID, own, team, open)
-		}(shard, own)
+			parts[shard] = f.scoreShard(ctx, domainID, own, keys, team, open)
+		}(shard, own, keys)
 	}
 	wg.Wait()
 	return addScores(parts...)
@@ -996,17 +998,23 @@ func addScores(parts ...model.SwarmScore) model.SwarmScore {
 	return total
 }
 
-func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []LabeledCase, team bool, open func() (*Factory, func(), error)) model.SwarmScore {
+func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []LabeledCase, keys []string, team bool, open func() (*Factory, func(), error)) model.SwarmScore {
 	score := model.SwarmScore{Total: len(cases), Near: map[string]float64{}}
 	for _, item := range cases {
 		want, _ := asStructuredMap(item.Expected)
 		score.Fields += len(want)
 	}
+	nearKey := func(i int, item LabeledCase) string {
+		if i < len(keys) && keys[i] != "" {
+			return keys[i]
+		}
+		return fmt.Sprintf("%d", i)
+	}
 	scratch, cleanup, err := open()
 	if err != nil {
 		score.Errors = len(cases)
-		for _, item := range cases {
-			score.Near[item.ID] = 0
+		for i, item := range cases {
+			score.Near[nearKey(i, item)] = 0
 			score.Misses = append(score.Misses, model.SwarmMiss{CaseID: item.ID, Expected: item.Expected, Error: err.Error()})
 		}
 		return score
@@ -1015,8 +1023,8 @@ func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []Label
 	d, err := scratch.getDomain(domainID)
 	if err != nil {
 		score.Errors = len(cases)
-		for _, item := range cases {
-			score.Near[item.ID] = 0
+		for i, item := range cases {
+			score.Near[nearKey(i, item)] = 0
 		}
 		return score
 	}
@@ -1040,9 +1048,9 @@ func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []Label
 			score.FieldsCorrect += matchingFields(prop.Answer, item.Expected)
 			near, exact := closeness(d, prop.Answer, item.Expected)
 			score.Closeness, score.NumbersExact = score.Closeness+near, score.NumbersExact+exact
-			score.Near[item.ID] = near
+			score.Near[nearKey(i, item)] = near
 		} else {
-			score.Near[item.ID] = 0
+			score.Near[nearKey(i, item)] = 0
 		}
 		if err == nil && pastAnswerMatches(d, prop.Answer, item.Expected) {
 			score.Correct++
@@ -1255,8 +1263,11 @@ func (r *stewardRun) judge() {
 		why = fmt.Sprintf("the held-back answers are %.0f%% right, and the goal needs %.0f%%", math.Floor(100*result.Share()), 100*goalRate)
 	} else if common != "" && result.Numbers == 0 && result.Correct <= right && result.Correct < result.Total {
 		why = fmt.Sprintf("always answering %q would get %d of %d right", common, right, result.Total)
-	} else if result.Numbers > 0 {
-		why = r.beatSameAsToday(*result)
+	}
+	if result.Numbers > 0 {
+		if skillWhy := r.beatSameAsToday(*result); why == "" {
+			why = skillWhy
+		}
 	}
 	met := why == ""
 	if r.build.GoalMet = &met; !met {
@@ -1281,10 +1292,7 @@ func (r *stewardRun) beatSameAsToday(result model.SwarmScore) string {
 	if minSkill == 0 {
 		minSkill = defaultMinSkill
 	}
-	if d.Scoring != nil && d.Scoring.MinSkill != nil && r.in.MinSkill == defaultMinSkill {
-		minSkill = *d.Scoring.MinSkill
-	}
-	designRate := closenessOn(result, comparedIDs(d, r.heldOut))
+	designRate := closenessOn(result, comparedIndexes(d, r.heldOut))
 	baseRate := baseline.Rate()
 	skill := skillOver(designRate, baseRate)
 	r.build.Baseline = &baseline

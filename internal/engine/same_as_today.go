@@ -1,14 +1,16 @@
 package engine
 
 import (
+	"fmt"
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
-// seriesNames are the case fields that usually hold the history a forecast reads.
-var seriesNames = []string{"history", "values", "sales", "series", "demand", "units"}
+// seriesNames are the case fields that usually hold a history of numbers.
+var seriesNames = []string{"history", "values", "series"}
 
 // todayNames are the case fields that hold the latest known value on its own.
 var todayNames = []string{"today", "current", "last", "latest", "previous", "last_value", "yesterday", "now"}
@@ -22,7 +24,7 @@ func scoreSameAsToday(d model.Domain, cases []LabeledCase) (model.SwarmScore, in
 	if len(fields) == 0 {
 		return score, 0
 	}
-	for _, item := range cases {
+	for i, item := range cases {
 		answer, ok := sameAsTodayAnswer(d, item, fields)
 		if !ok {
 			continue
@@ -37,36 +39,66 @@ func scoreSameAsToday(d model.Domain, cases []LabeledCase) (model.SwarmScore, in
 		if pastAnswerMatches(d, asNumberAnswer(d, answer), item.Expected) {
 			score.Correct++
 		} else {
-			score.Misses = append(score.Misses, model.SwarmMiss{CaseID: item.ID, Input: caseInput(item), Expected: item.Expected, Got: answer})
+			score.Misses = append(score.Misses, model.SwarmMiss{CaseID: item.ID, Input: caseFacts(item), Expected: item.Expected, Got: answer})
 		}
-		score.Near[item.ID] = near
+		score.Near[fmt.Sprintf("%d", i)] = near
 	}
 	return score, score.Total
 }
 
 func numericExpected(cases []LabeledCase) bool {
+	return len(numericFieldNames(cases)) > 0 && allNumericExpected(cases)
+}
+
+func allNumericExpected(cases []LabeledCase) bool {
 	if len(cases) == 0 {
 		return false
 	}
 	for _, item := range cases {
-		if _, ok := numericValue(item.Expected); !ok {
-			if fields, structured := asStructuredMap(item.Expected); structured {
-				found := false
-				for _, value := range fields {
-					if _, ok := numericValue(value); ok {
-						found = true
-						break
-					}
+		if _, structured := asStructuredMap(item.Expected); structured {
+			found := false
+			fields, _ := asStructuredMap(item.Expected)
+			for _, value := range fields {
+				if _, ok := numericValue(value); ok {
+					found = true
+					break
 				}
-				if !found {
-					return false
-				}
-				continue
 			}
+			if !found {
+				return false
+			}
+			continue
+		}
+		if _, ok := numericValue(item.Expected); !ok {
 			return false
 		}
 	}
 	return true
+}
+
+func numericFieldNames(cases []LabeledCase) []string {
+	seen := map[string]bool{}
+	var names []string
+	scalar := false
+	for _, item := range cases {
+		if fields, structured := asStructuredMap(item.Expected); structured {
+			for name, value := range fields {
+				if _, ok := numericValue(value); ok && !seen[name] {
+					seen[name] = true
+					names = append(names, name)
+				}
+			}
+			continue
+		}
+		if _, ok := numericValue(item.Expected); ok {
+			scalar = true
+		}
+	}
+	sort.Strings(names)
+	if scalar && len(names) == 0 {
+		return []string{"answer"}
+	}
+	return names
 }
 
 func sameAsTodayAnswer(d model.Domain, item LabeledCase, fields []string) (any, bool) {
@@ -91,13 +123,36 @@ func sameAsTodayAnswer(d model.Domain, item LabeledCase, fields []string) (any, 
 	return out, true
 }
 
+// caseFacts is the evidence the baseline may read. Observations stand in when
+// there is no evidence list. Input is used only when neither list is present.
+// Failed, unknown, and absent facts stay marked, so they are not treated as values.
+func caseFacts(item LabeledCase) map[string]any {
+	evidence := item.Evidence
+	if len(evidence) == 0 {
+		evidence = item.Observations
+	}
+	if len(evidence) == 0 {
+		return item.Input
+	}
+	out := map[string]any{}
+	for _, ev := range evidence {
+		if ev.Status == "" || ev.Status == model.EvidencePresent {
+			out[ev.Name] = ev.Value
+			continue
+		}
+		state := map[string]any{"evidence_status": ev.Status}
+		if ev.Value != nil {
+			state["value"] = ev.Value
+		}
+		out[ev.Name] = state
+	}
+	return out
+}
+
 // latestKnownValue is the last number the case already knew for this field.
 // Unknown or failed evidence is not a value.
 func latestKnownValue(item LabeledCase, field string) (float64, bool) {
-	input := caseInput(item)
-	if len(input) == 0 {
-		input = item.Input
-	}
+	input := caseFacts(item)
 	if value, ok := lastNumber(input[field]); ok {
 		return value, true
 	}
@@ -131,7 +186,7 @@ func latestKnownValue(item LabeledCase, field string) (float64, bool) {
 
 func skipBaselineField(name string) bool {
 	switch strings.ToLower(name) {
-	case "id", "sku", "item_id", "case_id", "name":
+	case "id", "item_id", "case_id", "name":
 		return true
 	}
 	return false
@@ -153,6 +208,16 @@ func seriesLast(value any) (float64, bool) {
 			return 0, false
 		}
 	}
+	if text, ok := value.(string); ok {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return 0, false
+		}
+		if !strings.HasPrefix(text, "[") && !strings.ContainsAny(text, ",;| \t\n") {
+			// A lone numeric string such as a postal code is not a series.
+			return 0, false
+		}
+	}
 	parsed, err := seriesNumbers(value)
 	if err != nil {
 		return 0, false
@@ -167,7 +232,11 @@ func seriesLast(value any) (float64, bool) {
 		if len(numbers) == 0 {
 			return 0, false
 		}
-		return numbers[len(numbers)-1], true
+		n := numbers[len(numbers)-1]
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0, false
+		}
+		return n, true
 	default:
 		return 0, false
 	}
@@ -191,7 +260,6 @@ func plainNumber(value any) (float64, bool) {
 	if !ok || math.IsNaN(n) || math.IsInf(n, 0) {
 		return 0, false
 	}
-	// A lone number written as text is a value. A word is not.
 	text, isText := value.(string)
 	if isText {
 		text = strings.TrimSpace(text)
@@ -211,10 +279,14 @@ func domainWithNumbers(d model.Domain, cases []LabeledCase) model.Domain {
 	if len(numberFields(d)) > 0 {
 		return d
 	}
-	if !numericExpected(cases) {
+	names := numericFieldNames(cases)
+	if len(names) == 0 {
 		return d
 	}
-	d.AnswerFields = append(append([]model.AnswerField{}, d.AnswerFields...), model.AnswerField{Name: "answer", Type: "number"})
+	d.AnswerFields = append([]model.AnswerField{}, d.AnswerFields...)
+	for _, name := range names {
+		d.AnswerFields = append(d.AnswerFields, model.AnswerField{Name: name, Type: "number"})
+	}
 	return d
 }
 
@@ -228,32 +300,32 @@ func asNumberAnswer(d model.Domain, value any) any {
 	return value
 }
 
-func comparedIDs(d model.Domain, cases []LabeledCase) []string {
+func comparedIndexes(d model.Domain, cases []LabeledCase) []int {
 	d = domainWithNumbers(d, cases)
 	fields := numberFields(d)
-	var ids []string
-	for _, item := range cases {
+	var indexes []int
+	for i, item := range cases {
 		if _, ok := sameAsTodayAnswer(d, item, fields); ok {
-			ids = append(ids, item.ID)
+			indexes = append(indexes, i)
 		}
 	}
-	return ids
+	return indexes
 }
 
-func closenessOn(score model.SwarmScore, ids []string) float64 {
-	if len(ids) == 0 {
+func closenessOn(score model.SwarmScore, indexes []int) float64 {
+	if len(indexes) == 0 {
 		return 0
 	}
 	sum := 0.0
-	for _, id := range ids {
-		sum += score.Near[id]
+	for _, i := range indexes {
+		sum += score.Near[fmt.Sprintf("%d", i)]
 	}
 	numbers := score.Numbers
 	if score.Total > 0 && numbers > 0 {
 		per := float64(numbers) / float64(score.Total)
-		return sum / (float64(len(ids)) * per)
+		return sum / (float64(len(indexes)) * per)
 	}
-	return sum / float64(len(ids))
+	return sum / float64(len(indexes))
 }
 
 // skillOver is 1 - designError/baselineError. Error is 1 - closeness.

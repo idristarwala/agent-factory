@@ -104,7 +104,8 @@ function baselineText(build: SwarmBuildView): string {
     return "";
   }
   const design = build.design_rate != null ? `${Math.round(100 * build.design_rate)}% close` : "the design";
-  return ` ${design} against ${Math.round(100 * build.baseline_rate)}% for repeating today's value, skill ${Math.round(100 * build.skill)}%.`;
+  const need = build.min_skill != null ? ` (needs ${Math.round(100 * build.min_skill)}%)` : "";
+  return ` ${design} against ${Math.round(100 * build.baseline_rate)}% for repeating today's value, skill ${Math.round(100 * build.skill)}%${need}.`;
 }
 
 export function buildResult(build: SwarmBuildView): string {
@@ -119,12 +120,12 @@ export function buildResult(build: SwarmBuildView): string {
     : `They got ${countText(score)} on examples they had not seen.`;
   const compared = baselineText(build);
   if (!goodEnough(build)) {
-    const why =
-      build.baseline != null
-        ? "no better than repeating today's value"
-        : score.right / score.total < reliable
-          ? "too many mistakes to rely on"
-          : "no better than always giving the most common answer";
+    const missedSkill = build.skill != null && build.min_skill != null && build.skill < build.min_skill;
+    const why = missedSkill
+      ? "no better than repeating today's value"
+      : score.right / score.total < reliable
+        ? "too many mistakes to rely on"
+        : "no better than always giving the most common answer";
     return `${text}${compared} That is ${why}. More examples, or a rule you know, can help.`;
   }
   const early = score.requests < 30 ? " That is a small test, so take it as an early sign." : "";

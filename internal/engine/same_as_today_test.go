@@ -25,6 +25,22 @@ func TestLatestKnownValueReadsTheLastNumber(t *testing.T) {
 	if _, ok := latestKnownValue(failed, "answer"); ok {
 		t.Fatal("failed evidence is not today's value")
 	}
+	observed := LabeledCase{ID: "e", Observations: []InlineEvidence{{Name: "history", Status: model.EvidencePresent, Value: "7, 8, 9"}}, Input: map[string]any{}, Expected: 10.0}
+	if got, ok := latestKnownValue(observed, "answer"); !ok || got != 9 {
+		t.Fatalf("present observations %v %v", got, ok)
+	}
+	failedObs := LabeledCase{ID: "f", Observations: []InlineEvidence{{Name: "sales", Status: model.EvidenceFailed, Value: "1, 2, 3"}}, Input: map[string]any{"sales": "1, 2, 3"}, Expected: 4.0}
+	if _, ok := latestKnownValue(failedObs, "answer"); ok {
+		t.Fatal("failed observations must not fall back to input")
+	}
+	unknownObs := LabeledCase{ID: "g", Observations: []InlineEvidence{{Name: "sales", Status: model.EvidenceUnknown}}, Input: map[string]any{"sales": "1, 2, 3"}, Expected: 4.0}
+	if _, ok := latestKnownValue(unknownObs, "answer"); ok {
+		t.Fatal("unknown observations must not fall back to input")
+	}
+	postal := LabeledCase{ID: "h", Input: map[string]any{"postal_code": "94107", "category": "a"}, Expected: 10.0}
+	if _, ok := latestKnownValue(postal, "answer"); ok {
+		t.Fatal("a postal code is not a prior series")
+	}
 }
 
 func TestSameAsTodayLeavesOutCasesWithNoPrior(t *testing.T) {
@@ -40,6 +56,24 @@ func TestSameAsTodayLeavesOutCasesWithNoPrior(t *testing.T) {
 	want := 1 - 4.0/104.0
 	if math.Abs(score.Rate()-want) > 1e-9 {
 		t.Fatalf("baseline rate %v want %v", score.Rate(), want)
+	}
+}
+
+func TestStructuredForecastUsesItsOwnField(t *testing.T) {
+	d := model.Domain{}
+	cases := []LabeledCase{{ID: "a", Input: map[string]any{"history": "100, 100"}, Expected: map[string]any{"forecast": 104.0}}}
+	score, compared := scoreSameAsToday(d, cases)
+	if compared != 1 {
+		t.Fatalf("compared %d", compared)
+	}
+	want := 1 - 4.0/104.0
+	if math.Abs(score.Rate()-want) > 1e-9 {
+		t.Fatalf("baseline rate %v want %v", score.Rate(), want)
+	}
+	scored := domainWithNumbers(d, cases)
+	near, _ := closeness(scored, asNumberAnswer(scored, map[string]any{"forecast": 999999.0}), asNumberAnswer(scored, cases[0].Expected))
+	if near != 0 {
+		t.Fatalf("a wild forecast scored %v", near)
 	}
 }
 

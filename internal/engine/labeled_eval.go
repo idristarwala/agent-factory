@@ -402,14 +402,14 @@ func addSameAsToday(scorecard map[string]any, d model.Domain, cases []LabeledCas
 	if compared == 0 {
 		return
 	}
-	want := map[string]bool{}
-	for _, id := range comparedIDs(d, cases) {
-		want[id] = true
+	want := map[int]bool{}
+	for _, i := range comparedIndexes(d, cases) {
+		want[i] = true
 	}
 	designNear, numbers := 0.0, 0.0
 	fields := numberFields(d)
 	for i, item := range cases {
-		if i >= len(perCase) || !want[item.ID] {
+		if i >= len(perCase) || !want[i] {
 			continue
 		}
 		row := perCase[i]

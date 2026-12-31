@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -20,8 +21,7 @@ import (
 const demandDesign = `{"id":"daily-demand","case_definition":"product","skill":"Forecast tomorrow's demand.","allowed_answers":[],"tools":[],
 "agents":[],"assumptions":[],"questions":[],"change":""}`
 
-var salesJSON = regexp.MustCompile(`\\?"sales\\?"\s*:\s*\\?"([^"\\]+)\\?"`)
-var nextJSON = regexp.MustCompile(`\\?"next\\?"\s*:\s*([0-9]+(?:\.[0-9]+)?)`)
+var historyJSON = regexp.MustCompile(`\\?"history\\?"\s*:\s*\\?"([^"\\]+)\\?"`)
 
 func demandCases(t *testing.T) []engine.LabeledCase {
 	t.Helper()
@@ -30,10 +30,9 @@ func demandCases(t *testing.T) []engine.LabeledCase {
 		today := 100.0 + float64(i)
 		next := today + 4
 		rows = append(rows, map[string]any{
-			"sales":  fmt.Sprintf("%.0f, %.0f, %.0f", today-2, today-1, today),
-			"next":   next,
-			"sku":    fmt.Sprintf("p-%d", i),
-			"answer": next,
+			"history": fmt.Sprintf("%.0f, %.0f, %.0f", today-2, today-1, today),
+			"sku":     fmt.Sprintf("p-%d", i),
+			"answer":  next,
 		})
 	}
 	cases, err := engine.PastCases(rows, "answer")
@@ -44,7 +43,7 @@ func demandCases(t *testing.T) []engine.LabeledCase {
 }
 
 func lastSales(raw string) float64 {
-	matches := salesJSON.FindAllStringSubmatch(raw, -1)
+	matches := historyJSON.FindAllStringSubmatch(raw, -1)
 	if len(matches) == 0 {
 		return 0
 	}
@@ -54,12 +53,7 @@ func lastSales(raw string) float64 {
 }
 
 func nextDemand(raw string) float64 {
-	matches := nextJSON.FindAllStringSubmatch(raw, -1)
-	if len(matches) == 0 {
-		return lastSales(raw) + 4
-	}
-	n, _ := strconv.ParseFloat(matches[len(matches)-1][1], 64)
-	return n
+	return lastSales(raw) + 4
 }
 
 func demandFactory(t *testing.T, answer func(raw string) float64) *engine.Factory {
@@ -120,5 +114,69 @@ func TestADesignThatBeatsTodayMeetsTheGoal(t *testing.T) {
 	}
 	if build.Skill == nil || build.DesignRate == nil || build.BaselineRate == nil || *build.Skill < 0.10 || *build.DesignRate <= *build.BaselineRate {
 		t.Fatalf("design %v baseline %v skill %v", build.DesignRate, build.BaselineRate, build.Skill)
+	}
+}
+
+func TestMinSkillRefusesInvalidValues(t *testing.T) {
+	f := demandFactory(t, lastSales)
+	for _, skill := range []float64{-0.1, math.NaN(), math.Inf(1)} {
+		if _, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Forecast demand", Cases: demandCases(t), MinSkill: skill}); err == nil {
+			t.Fatalf("min skill %v should be refused", skill)
+		}
+	}
+}
+
+func TestCustomMinSkillChangesTheGoalCheck(t *testing.T) {
+	slight := func(raw string) float64 { return lastSales(raw) + 0.2 }
+	strict := demandFactory(t, slight)
+	build, err := strict.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Forecast demand", Cases: demandCases(t), MaxRounds: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if build.GoalMet == nil || *build.GoalMet || build.Skill == nil || *build.Skill >= 0.10 {
+		t.Fatalf("about 5%% skill should miss the default margin: skill %v met %v reason %s", build.Skill, build.GoalMet, build.Reason)
+	}
+	loose := demandFactory(t, slight)
+	passed, err := loose.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Forecast demand", DomainID: "demand-loose", Cases: demandCases(t), MaxRounds: 1, MinSkill: 0.02})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if passed.GoalMet == nil || !*passed.GoalMet {
+		t.Fatalf("the same design should pass a 2%% margin: skill %v reason %s", passed.Skill, passed.Reason)
+	}
+}
+
+func TestLowClosenessStillReportsBaseline(t *testing.T) {
+	f := demandFactory(t, func(raw string) float64 { return lastSales(raw) - 40 })
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Forecast demand", Cases: demandCases(t), MaxRounds: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if build.GoalMet == nil || *build.GoalMet {
+		t.Fatalf("a poor forecast should miss the goal: %s", build.Reason)
+	}
+	if build.Baseline == nil || build.Skill == nil || build.DesignRate == nil || build.BaselineRate == nil {
+		t.Fatalf("baseline and skill should still be reported: %+v", build)
+	}
+	if !strings.Contains(build.Reason, "held-back answers") {
+		t.Fatalf("the closeness failure should stay first: %s", build.Reason)
+	}
+}
+
+func TestImproveDefaultsMinSkill(t *testing.T) {
+	f := demandFactory(t, lastSales)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Forecast demand", Cases: demandCases(t), MaxRounds: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	improved, err := f.ImproveSwarm(context.Background(), build.DomainID, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if improved.MinSkill != nil && *improved.MinSkill != 0.10 {
+		t.Fatalf("improve min skill %v", improved.MinSkill)
+	}
+	if improved.Baseline != nil && (improved.MinSkill == nil || *improved.MinSkill != 0.10) {
+		t.Fatalf("an improve that scores the baseline should default min skill, got %v", improved.MinSkill)
 	}
 }

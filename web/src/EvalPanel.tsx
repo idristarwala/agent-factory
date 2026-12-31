@@ -61,6 +61,9 @@ export function EvalPanel({ domains, runs, onRun }: Props) {
             <p>Domain: {String(run.domain_id)}</p>
             <p>Cases: {String(card.total_cases ?? 0)}</p>
             <p>Exact-match rate: {String(card.exact_match_rate ?? 0)}</p>
+            {card.design_rate != null && <p>Design score: {String(card.design_rate)}</p>}
+            {card.baseline_rate != null && <p>Same as today: {String(card.baseline_rate)}</p>}
+            {card.skill != null && <p>Skill over baseline: {String(card.skill)}</p>}
             <p>Field-level accuracy: {String(card.field_level_accuracy ?? 0)}</p>
             <p>Intervention precision: {String(card.precision_intervention ?? 0)}</p>
             <p>Intervention recall: {String(card.recall_intervention ?? 0)}</p>
