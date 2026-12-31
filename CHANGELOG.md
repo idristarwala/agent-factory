@@ -6,6 +6,8 @@
 
 - For numeric and forecast goals, "goal met" now requires beating the naive "same as today" baseline. Repeating today's value often already scores about 96% closeness, so 80% closeness was not enough. Each held-back case with a prior value is also scored by repeating that value. Goal met needs the design's error to be at least 10% lower than that baseline, unless `--min-skill` or `min_skill` sets another margin. Cases with no prior value are left out. Build results, the CLI, the API, and the web UI show the design score, the baseline score, and the skill. See #772.
 
+## 1.9.0 - 2026-12-31
+
 ### Docs
 
 - Any building agent may merge after Antigravity's ready-to-merge review, and each agent labels the issues and pull requests it claims. See #773.
