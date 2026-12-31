@@ -49,12 +49,7 @@ func (f *Factory) StartSwarmImprove(domainID, actorID string) (model.SwarmBuild,
 }
 
 func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) {
-	if actorID != "" && actorID != "local" {
-		if _, err := f.requirePolicyActor(actorID, "ImproveSwarm"); err != nil {
-			return nil, err
-		}
-	}
-	if err := f.authorizeDefine(buildCaller(actorID)); err != nil {
+	if err := f.requireBuilder(actorID, "ImproveSwarm"); err != nil {
 		return nil, err
 	}
 	steward := f.ProviderFor(providers.RoleSteward)
@@ -86,7 +81,15 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	if err != nil {
 		return nil, f.refuse("ImproveSwarm", err.Error())
 	}
-	run := &stewardRun{f: f, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, unseen: design.Unseen, answers: answers, fields: fields, bestDraft: design.Draft, seen: design.SeenCases, current: design, rules: rules}
+	budget, err := f.BudgetSnapshot(domainID)
+	if err != nil {
+		return nil, err
+	}
+	left := d.SpendingLimit - budget["used"]
+	if left <= 0 {
+		return nil, f.refuse("ImproveSwarm", "the domain has used its spending limit, so nothing is left for an improvement")
+	}
+	run := &stewardRun{f: f, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, unseen: design.Unseen, maySpend: left, answers: answers, fields: fields, bestDraft: design.Draft, seen: design.SeenCases, current: design, rules: rules}
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "improve", DomainID: domainID, Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: actorID, CreatedAt: f.Clock.NowISO(),
 		PracticeCases: len(run.practice), HeldOutCases: len(run.heldOut), Agents: design.Draft.Agents, TeamKept: design.TeamKept, Rounds: []model.SwarmBuildRound{},

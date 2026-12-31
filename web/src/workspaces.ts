@@ -139,6 +139,11 @@ export function roleRank(role: string | undefined, authorities: string[] | undef
   return 1;
 }
 
+/** Building or improving agents defines a goal, which only an owner may do. */
+export function isOwner(authorities: string[] | undefined): boolean {
+  return (authorities ?? []).includes("owner");
+}
+
 /** The server lets only these authorities change modes and rules. An admin manages people and tokens instead. */
 export function ownerOrPolicy(authorities: string[] | undefined): boolean {
   return (authorities ?? []).some((item) => item === "owner" || item === "policy");

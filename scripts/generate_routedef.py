@@ -90,6 +90,10 @@ def required_scope(method: str, path: str) -> str:
     return "policy"
 
 
+# These define a domain, which only an owner may do.
+OWNER_ONLY = {("POST", "/api/swarms/builds"), ("POST", "/api/domains/{id}/improve")}
+
+
 def privileged(method: str, path: str) -> bool:
     if method in {"GET", "HEAD", "OPTIONS"}:
         return False
@@ -205,6 +209,8 @@ def main() -> int:
         read_scope = scope if method in {"GET", "HEAD"} else ""
         write_scope = scope if method not in {"GET", "HEAD", "OPTIONS"} else ""
         min_auth = "owner_or_policy" if privileged(method, path) else ""
+        if (method, path) in OWNER_ONLY:
+            min_auth = "owner"
         bucket = rate_bucket(method, path)
         fields = confined(method, path)
         field_src = "nil"

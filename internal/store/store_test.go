@@ -108,6 +108,39 @@ func TestBudgetNeverExceedsLimit(t *testing.T) {
 	}
 }
 
+func TestSpendingIsRecordedPastTheLimit(t *testing.T) {
+	for _, dsn := range backends(t) {
+		st, err := store.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		domainID := "dom-" + filepath.Base(dsn) + "-" + t.Name()
+		start, err := st.BudgetSnapshot(domainID, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := st.RecordSpending(domainID, 1, 5); err != nil {
+					t.Errorf("%s: %v", dsn, err)
+				}
+			}()
+		}
+		wg.Wait()
+		snap, err := st.BudgetSnapshot(domainID, 5)
+		if err != nil || snap["committed"]-start["committed"] != 8 || snap["reserved"] != start["reserved"] {
+			t.Fatalf("%s: %v, err %v", dsn, snap, err)
+		}
+		if _, err := st.ReserveBudget(domainID, 0, 5); err == nil {
+			t.Fatalf("%s: more could be spent", dsn)
+		}
+		_ = st.Close()
+	}
+}
+
 func TestClaimWorkDistinct(t *testing.T) {
 	for _, dsn := range backends(t) {
 		st, err := store.Open(dsn)
