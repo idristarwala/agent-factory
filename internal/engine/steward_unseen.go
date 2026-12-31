@@ -53,9 +53,13 @@ func hideCases(practice []LabeledCase, hidden []int, from int) []int {
 	return out
 }
 
-// sides splits a run of practice cases that starts at position from.
+// sides splits a run of practice cases that starts at position from. It leaves
+// out the cases whose right answer nobody knows yet.
 func (r *stewardRun) sides(cases []LabeledCase, from int) (shown, unseen []LabeledCase) {
 	for i, item := range cases {
+		if check := r.checkOf(item.ID); check != nil && check.LeftOut() {
+			continue
+		}
 		if slices.Contains(r.unseen, from+i) {
 			unseen = append(unseen, item)
 		} else {

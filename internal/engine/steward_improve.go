@@ -23,6 +23,9 @@ type swarmDesign struct {
 	SeenCases []string           `json:"seen_cases,omitempty"`
 	// TeamRules are the rules about the team this design already answers to.
 	TeamRules []string `json:"team_rules,omitempty"`
+	// Checks are the past answers that were questioned. Practice and HeldOut
+	// hold the answer in use, and a check keeps the one that was given.
+	Checks []model.AnswerCheck `json:"checks,omitempty"`
 	// RulesCheckedAt is how many settled cases there were at the last look for rules.
 	RulesCheckedAt int    `json:"rules_checked_at,omitempty"`
 	UpdatedAt      string `json:"updated_at"`
@@ -74,8 +77,8 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	rules := f.activeRules(d)
 	in := design.Input
 	in.ActorID, in.DomainID, in.Rules = actorID, domainID, ruleStatements(rules)
-	// The owner may have changed the limit since the build.
-	in.SpendingLimit = d.SpendingLimit
+	// The owner may have changed these since the build.
+	in.SpendingLimit, in.Governance = d.SpendingLimit, domainGovernanceMode(d)
 	in.Cases = append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
 	answers, fields, err := answerShape(in.Cases)
 	if err != nil {
@@ -89,7 +92,8 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	if left <= 0 {
 		return nil, f.refuse("ImproveSwarm", "the domain has used its spending limit, so nothing is left for an improvement")
 	}
-	run := &stewardRun{f: f, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, unseen: design.Unseen, maySpend: left, answers: answers, fields: fields, bestDraft: design.Draft, seen: design.SeenCases, current: design, rules: rules}
+	run := &stewardRun{f: f, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, unseen: design.Unseen, maySpend: left, answers: answers, fields: fields, bestDraft: design.Draft, seen: design.SeenCases, current: design, rules: rules, checks: design.Checks}
+	run.settleWaiting()
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "improve", DomainID: domainID, Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: actorID, CreatedAt: f.Clock.NowISO(),
 		PracticeCases: len(run.practice), HeldOutCases: len(run.heldOut), Agents: design.Draft.Agents, TeamKept: design.TeamKept, Rounds: []model.SwarmBuildRound{},
@@ -115,7 +119,8 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	if err := answered(&all); err != nil {
 		return err
 	}
-	if all.Correct == all.Total && len(asked) == 0 {
+	r.checkPractice(ctx, &score)
+	if all = score.all(); all.Correct == all.Total && len(asked) == 0 {
 		return r.unchanged("the current design gets every practice case right")
 	}
 	r.best, r.bestScore = current, score
@@ -140,11 +145,12 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	if r.best == current {
 		return r.unchanged(first(r.build.Reason, "no new design did better on the practice cases"))
 	}
-	if len(r.heldOut) == 0 {
+	heldOut := usable(r.heldOut, r.checks)
+	if len(heldOut) == 0 {
 		r.examine(ctx)
 		return r.adopt()
 	}
-	previous := r.f.scoreDefinition(ctx, current, r.rules, r.heldOut, teamKept)
+	previous := r.f.scoreDefinition(ctx, current, r.rules, heldOut, teamKept)
 	r.build.TotalTokens += previous.Tokens
 	if err := r.budget.exceeded(); err != nil {
 		return err
@@ -171,7 +177,9 @@ func (r *stewardRun) improve(ctx context.Context) error {
 func (r *stewardRun) unchanged(why string) error {
 	r.build.Status, r.build.Reason = model.SwarmBuildReady, "unchanged: "+why
 	r.build.Agents, r.build.TeamKept = r.current.Draft.Agents, r.current.TeamKept
-	return nil
+	r.build.AnswerChecks = append([]model.AnswerCheck{}, r.checks...)
+	r.build.Reason += answersSummary(r.build)
+	return r.saveChecks()
 }
 
 // settledCases turns cases people have decided into labeled cases.

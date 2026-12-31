@@ -64,6 +64,10 @@ func (b *buildBudget) take(kind string) (float64, error) {
 			b.running++
 			return price, nil
 		case b.running == 0 || b.spent+price > b.limit || b.spent >= b.limit:
+			if kind == checkCalls {
+				// A build can finish without this check, so it does not end for one.
+				return 0, b.err()
+			}
 			b.refused = true
 			b.stop()
 			b.paid.Broadcast()
@@ -185,4 +189,6 @@ func (p *paidProvider) Complete(ctx context.Context, req providers.Request) (pro
 const (
 	stewardCalls = "steward"
 	teamCalls    = "team"
+	// checkCalls judge past answers. They only use money that nothing else needs.
+	checkCalls = "check"
 )

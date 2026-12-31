@@ -54,6 +54,9 @@ type swarmModel struct {
 	readRule func(raw string) string
 	// found answers the steward's search for missing rules.
 	found string
+	// check answers the checks of past answers, and checks keeps what they were shown.
+	check  func(raw string) string
+	checks []string
 	// rulePrompts keeps what the steward was shown about rules.
 	rulePrompts []string
 }
@@ -83,6 +86,12 @@ func (m *swarmModel) reply(raw string) string {
 			m.readings = m.readings[1:]
 		}
 		return reading
+	case strings.Contains(raw, "Two answers were given for one case"):
+		m.checks = append(m.checks, raw)
+		if m.check == nil {
+			return `{"verdicts":[]}`
+		}
+		return m.check(raw)
 	case strings.Contains(raw, "Look for general rules this job is missing"):
 		m.rulePrompts = append(m.rulePrompts, raw)
 		return first(m.found, `{"rules":[]}`)

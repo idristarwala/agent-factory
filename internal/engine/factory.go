@@ -37,7 +37,9 @@ type Factory struct {
 	// ruleMu orders changes to which rules are on. learnMu keeps one round of
 	// learning at a time.
 	ruleMu, learnMu *sync.Mutex
-	learnedAt       time.Time
+	// designMu is held only while a saved swarm design is read and written back.
+	designMu  *sync.Mutex
+	learnedAt time.Time
 	// build is the budget a steward build's throwaway factory pays from.
 	build              *buildBudget
 	Store              *store.Store
@@ -285,7 +287,7 @@ func openWith(st *store.Store, provider providers.Provider, clk clock.Clock) (*F
 		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
 		tokenSinks: map[string]providers.TokenHandler{}, runtimeReady: map[string]bool{},
 		investCancel: map[string]context.CancelFunc{},
-		ruleMu:       &sync.Mutex{}, learnMu: &sync.Mutex{},
+		ruleMu:       &sync.Mutex{}, learnMu: &sync.Mutex{}, designMu: &sync.Mutex{},
 		mcpMu: &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{},
 		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
 		replicationMu: &sync.Mutex{}, replicationHoldout: map[string]replicationEvidence{},

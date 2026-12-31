@@ -104,6 +104,7 @@ def privileged(method: str, path: str) -> bool:
             path.endswith("/improve"),
             path.startswith("/api/rules/"),
             path.startswith("/api/domains/") and "/rules" in path,
+            path.endswith("/past-answers"),
             path.startswith("/api/proveit/"),
             path == "/api/lessons/reassess",
             path == "/api/generality",

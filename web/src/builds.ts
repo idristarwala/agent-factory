@@ -7,6 +7,8 @@ export type BuildRequest = {
   cases: Row[];
   answer_column: string;
   rules: string[];
+  /** Left out when agents settle past answers that look wrong. */
+  governance_mode?: "human_governed";
 };
 
 /** The server takes at most three designs unless told otherwise. */
@@ -80,7 +82,7 @@ export function keptOld(build: SwarmBuildView): boolean {
 }
 
 export function keptReason(build: SwarmBuildView): string {
-  const why = plainStep((build.reason ?? "").replace(/^unchanged:?\s*/, ""))
+  const why = plainStep((build.reason ?? "").replace(/^unchanged:?\s*/, "").split("; ")[0])
     .replace(/the held-back cases/g, "examples they had not seen")
     .replace(/practice case\b/g, "practice example");
   return `The agents you had are still in use${why ? `, because ${why}` : ""}.`;
