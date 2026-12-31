@@ -15,7 +15,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[1]
-SCORECARD_VERSION = "1.8.0"
+SCORECARD_VERSION = "1.9.0"
 LATEST_MARKDOWN = REPO / "benchmarks" / "PROVEIT_SCORECARD.md"
 DEFAULT_DIR = ROOT / "scorecards" / f"v{SCORECARD_VERSION}"
 PRIOR_SCORECARD_DISCLAIMER = (

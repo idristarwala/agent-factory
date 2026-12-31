@@ -52,6 +52,9 @@ func (c *configErrorProvider) Stream(ctx context.Context, req Request, onToken T
 }
 
 func (p *httpProvider) Stream(ctx context.Context, req Request, onToken TokenHandler) (Response, error) {
+	if req.WebSearch {
+		return p.Complete(ctx, req)
+	}
 	breaker := DefaultBreaker(p.kind + ":" + p.model)
 	if err := breaker.Allow(); err != nil {
 		return Response{}, &ProviderError{Kind: ErrProvider, Message: err.Error()}

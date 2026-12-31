@@ -240,6 +240,9 @@ func (f *Factory) agentsCreatedDuringRuns(domainID string, team []model.Speciali
 	}
 	uses, prompts := map[string]int{}, map[string]string{}
 	for _, trace := range traces {
+		if f.readTheWeb(model.Case{ID: trace.CaseID}) {
+			continue
+		}
 		for _, run := range trace.Runs {
 			if !known[run.Role] {
 				uses[run.Role]++

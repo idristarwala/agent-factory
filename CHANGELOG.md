@@ -5,6 +5,9 @@
 ### Engine
 
 - A steward build estimates the final held-back test from the measured cost of a past case, with a safety margin, and skips or shrinks that test when the remaining budget cannot cover it. If a build stops after a design has been scored, that design is kept and marked as not finally tested. See #771.
+- Agents can search the web with Gemini when a domain sets `web_search: { enabled: true }`. Each claim carries the id of its page, answers cite these ids, and the proposal lists the pages in `web_sources`. A page that was not found while working on the same case is refused. Search fees count toward the spending limit. The factory does not learn from a case that searched the web. See #748.
+
+## 1.9.0 - 2026-12-31
 
 ### Docs
 

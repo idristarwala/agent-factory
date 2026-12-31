@@ -16,8 +16,8 @@ Offline runs are deterministic, use no network, and make no model calls.
 ## Check a published scorecard
 
 ```bash
-python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.8.0
-python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.8.0 \
+python3 benchmarks/proveit/reproduce.py --from-csv benchmarks/proveit/scorecards/v1.9.0
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.9.0 \
   --commit "$(git rev-parse HEAD)" --released
 ```
 

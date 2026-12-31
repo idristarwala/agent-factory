@@ -118,7 +118,7 @@ func (f *Factory) inspectCold(c model.Case, d model.Domain, prop model.Proposal,
 		Purpose: "cold_verify",
 		Instructions: f.withRolePrompt(d.ID, "arbiter",
 			"You are an independent cold skeptical verifier. You receive raw case evidence, active policy, and the proposed decision. You do not receive the worker chain-of-thought. Confirm, correct, or reject every cited claim. Return JSON with keys verdict (confirm, correct, or reject), claims (array of {id, status, note} covering every cited evidence id), corrected_answer, notes."),
-		Snapshot: map[string]any{
+		Snapshot: f.withWebSources(c.ID, prop.CitedEvidence, map[string]any{
 			"facts":           factDocs(facts),
 			"policy":          d.Skill,
 			"goal":            d.Goal,
@@ -129,7 +129,7 @@ func (f *Factory) inspectCold(c model.Case, d model.Domain, prop model.Proposal,
 			"fields":          prop.Fields,
 			"lessons":         append([]string{}, lessons...),
 			"round":           round,
-		},
+		}),
 		Lessons:        append([]string{}, lessons...),
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...),
 		AnswerFields:   answerFieldDocs(d),
@@ -419,9 +419,9 @@ func (f *Factory) inspectProposal(c model.Case, d model.Domain, prop model.Propo
 	verifyReq := req
 	verifyReq.Purpose = "verify"
 	verifyReq.Instructions = redact.Text(f.withRolePrompt(d.ID, "verifier", req.Instructions+"\nYou are an independent adversarial verifier. Inspect the proposal, cited evidence, and tool traces. Return JSON with keys verdict (approve or reject), defects (array of citations), notes. Verifiers report; authors fix. Do not rewrite the answer."))
-	verifyReq.Snapshot = map[string]any{
+	verifyReq.Snapshot = f.withWebSources(c.ID, prop.CitedEvidence, map[string]any{
 		"proposal": prop, "facts": factDocs(facts), "tool_traces": c.ToolTraces, "cited_evidence": prop.CitedEvidence,
-	}
+	})
 	resp, err := f.completeProvider(f.callContext(c.ID), d, c.ID, provider, verifyReq)
 	f.recordModelCall(d.ID, "verifier", provider, resp)
 	if err != nil {

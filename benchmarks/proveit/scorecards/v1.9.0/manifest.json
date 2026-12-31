@@ -1,0 +1,106 @@
+{
+  "commit": "bb613a8270553033c3819b1cbb5b5b7c2f0eb48a",
+  "configuration": {
+    "months": 6,
+    "null_trials": 60,
+    "provider": "offline",
+    "seeds": [
+      7,
+      13
+    ]
+  },
+  "csv_sha256": {
+    "baseline_lift.csv": "e8f408981dd492179b5c228b0853159fd786ca05c20e8a878403c06487c164fe",
+    "business_value.csv": "46d93f23afbd7f434d8f6b41c3db49904dd82bff6489bf9895f5da9157c2a8b4",
+    "datasets.csv": "faaccde80b7554deaaf7a310fdfcab688e99778ec76707e685f632e3e4a6ea30",
+    "false_discoveries.csv": "d9a166583e18d2d456167c7bf279c49d20634a7e15fac1e6b8ca3bc6b032a48f",
+    "generality.csv": "58f047e6b5daeb756c58b0886d63d0e980c68bee5a956694a45b4ff1b464a364",
+    "learning_curves.csv": "dced9385629ba2581ddb9881d83786bac41ab08fa7fa3bb51a3a9eef1962c61c"
+  },
+  "dataset_checksums": {
+    "energy-load": "828074028e38c5508fd99f678d1f14cccccfda4828544fcbebcaf732fc548aff",
+    "finance-anomaly": "968947041a6ad3484aa4967eb76ec9f059243da84bea0267d4a2687b8d93009b",
+    "forecast-regime": "b7f04e20c89346ca76f6c73b1f8183f9c24a332e456b531fc79679b88cb81d99",
+    "healthcare-ops": "438430248d54833f2399d2bf294a2a145e5aef47e5459712fa04ad6b722ac6dd",
+    "incident-rca": "99ba0fd777bfe27bedb62e7a490d6e834548eebad4c764d9b07b013d3692052e",
+    "inventory-anomaly": "efeb4f09b6f4e2c620bdbb032427d49e3b98652742ada01410cf2776f1936858",
+    "pattern-discovery": "02b36d2d571ccdc0926f17ac3ff2ee34a52a1673ac5ab800046c1838d10379a0",
+    "phase-1-retail-catalog": "3313b026adbd613527588469265b7df9e04319d0ad3d4fdeb7c1e44ebb88205f",
+    "phase-10-lia-availability": "2d1dd68509e51b66901df67fea1620c8b7623cf8aa39f043dbcdc70bbe7b535b",
+    "phase-11-assortment": "130303c8501ee00fc661f09540b657981dbf2d1081bbd316eddf727bf761ad09",
+    "phase-12-cid-feed": "5375f6b904b07b173fbcbcfd110a5c750ce6874a37e26a9aaf20d729c3a92005",
+    "phase-13-incident-cluster": "b41f2ef0425f3d28f78a414dedb544fe2a40de698e820a8d7c5aaed734fd003e",
+    "phase-14-inventory-censor": "a7dd3075d71ae4388e370052d73ebf088f2ead9a35ed0c9df4972e5813f09a3e",
+    "phase-15-forecast-hierarchy": "f107ce69427f18bb98ab0840a2d6326e41406c5bbae92680ff8e47229990bcad",
+    "phase-2-health-wellness": "46ef1e1feecf8ce358b11d97d6e41d9d5bed71ef1d8140edbe31552b4db46f39",
+    "phase-3-supply-chain": "5be7d6addbe7f7cafdebcb7eb976aaebf698e78f2d29938ca1b244838666e73b",
+    "phase-4-cybersecurity": "205125065743866c4ceac0443fb48b786cabef01da8312cfd53a56494f9a9f60",
+    "phase-5-finance": "8cc60b5f8a89d80c5c59a3728f1d35bea76db610a02358da63c9a10ac0789641",
+    "phase-6-taubench-retail": "6f79ba8e73c1a6a319d60be0b3b8dd337c8105f249e18a047968b4ea8a807da9",
+    "phase-7-last-mile": "d19919d7637a24dc2dbef91182ead292ae93baf3eaeac130273a05426046ac63",
+    "phase-8-freight-routing": "026583e3e3e4c525d68f0b39c5bd1ff00e36473639374c4c308146d2a163abb6",
+    "phase-9-ticketing": "ba12877337a1badaa5ae4d966f074cd05b9ef5496e66ef291ad9072b538630c8"
+  },
+  "dataset_versions": {
+    "energy-load": "v1.3.0-offline-fixture",
+    "finance-anomaly": "v1.3.0-offline-fixture",
+    "forecast-regime": "v1.3.0-offline-fixture",
+    "healthcare-ops": "v1.3.0-offline-fixture",
+    "incident-rca": "v1.3.0-offline-fixture",
+    "inventory-anomaly": "v1.3.0-offline-fixture",
+    "pattern-discovery": "v1.3.0-offline-fixture",
+    "phase-1-retail-catalog": "v1.3.0-offline-fixture",
+    "phase-10-lia-availability": "v1.3.0-offline-fixture",
+    "phase-11-assortment": "v1.3.0-offline-fixture",
+    "phase-12-cid-feed": "v1.3.0-offline-fixture",
+    "phase-13-incident-cluster": "v1.3.0-offline-fixture",
+    "phase-14-inventory-censor": "v1.3.0-offline-fixture",
+    "phase-15-forecast-hierarchy": "v1.3.0-offline-fixture",
+    "phase-2-health-wellness": "v1.3.0-offline-fixture",
+    "phase-3-supply-chain": "v1.3.0-offline-fixture",
+    "phase-4-cybersecurity": "v1.3.0-offline-fixture",
+    "phase-5-finance": "v1.3.0-offline-fixture",
+    "phase-6-taubench-retail": "v1.3.0-offline-fixture",
+    "phase-7-last-mile": "v1.3.0-offline-fixture",
+    "phase-8-freight-routing": "v1.3.0-offline-fixture",
+    "phase-9-ticketing": "v1.3.0-offline-fixture"
+  },
+  "dependency_versions": {
+    "platform": "posix",
+    "python": "3.13.18"
+  },
+  "domain_pack_hashes": {
+    "energy-load": "977d2218ebba746dbfef3c9e4735a1f7fb2b9a8e5754c22cac06939cb7ddae79",
+    "finance-anomaly": "bfc7cf2ca50506a5e53a303903592456d150c7c401df46cbc925c48e6abee770",
+    "forecast-regime": "5291e7407c76eb85e823a0c4b7f185b2b274c7613b1e55674d2fb60f64593964",
+    "healthcare-ops": "2833dd9944174c0ec10cfdb3a80629d3ea85c2197f5d16d344e9085d7e365127",
+    "incident-rca": "f03e6b369769cf78b0147ed7b736b977bd28ae7f82a180389314e7879198567b",
+    "inventory-anomaly": "8fcd59e957b9b63bc110decd1f005a360e2d08f0af4d55c05824c3609f03d497",
+    "pattern-discovery": "64522c9af899e8f5aec83c5cb20d2ff9df4a4824da4e87ddf9f605b6c99967ee"
+  },
+  "inputs_sha256": "c4780b6152877d03dc79809375f9a581350b41e687ca6d08ad1f91350a64289d",
+  "markdown_sha256": "68e7238d83a952defbae505dca2a052c5fcc8d7a8af24e78cec4271d1e736a27",
+  "mode": "offline",
+  "models": {
+    "agent_factory": "offline",
+    "binary_invoked": true,
+    "provider": "offline",
+    "single_llm": "scripted"
+  },
+  "public_seeds": [
+    7,
+    13,
+    21,
+    99
+  ],
+  "retired_seeds": [],
+  "schema": "proveit-manifest-v1",
+  "scorecard_sha256": "c590f782bb1419d2bd2dc3dc9c22588efdafa1e36f1451a1ade66706a05d95d5",
+  "spend_cap_usd": null,
+  "thresholds": {
+    "fdr_max": 0.05,
+    "min_null_trials": 60,
+    "min_planted_recall": 0.5
+  },
+  "version": "1.9.0"
+}
