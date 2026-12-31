@@ -18,6 +18,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 const (
@@ -562,7 +563,12 @@ func (f *Factory) stewardScratch(def *domains.Domain, team bool, rules []model.L
 	if err != nil {
 		return nil, nil, err
 	}
-	scratch, err := Open(filepath.Join(dir, "build.db"), f.Provider, f.Clock)
+	st, err := store.OpenThrowaway(filepath.Join(dir, "build.db"))
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, nil, err
+	}
+	scratch, err := openWith(st, f.Provider, f.Clock)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, nil, err

@@ -263,6 +263,10 @@ func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, e
 	if err != nil {
 		return nil, err
 	}
+	return openWith(st, provider, clk)
+}
+
+func openWith(st *store.Store, provider providers.Provider, clk clock.Clock) (*Factory, error) {
 	if provider == nil {
 		provider = providers.SelectFromEnv()
 	}
