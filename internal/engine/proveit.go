@@ -188,7 +188,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	if loaded, err := f.getDomain(domainID); err == nil {
 		d = loaded
 	}
-	req := InvestigationRequest{DomainID: domainID, Question: "confirm discovery", GroupBy: vocab.SliceKeys}
+	req := InvestigationRequest{DomainID: domainID, Question: "Find every real pattern in this data.", GroupBy: vocab.SliceKeys}
 	plan, candidates, err := f.RunDiscoverySpecialist(context.Background(), d, req, discovery, "all")
 	if err != nil {
 		return result, err
