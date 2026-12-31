@@ -62,6 +62,7 @@ func Generate(routes []Route) ([]byte, error) {
 		"answers":    schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "string"}},
 		"max_rounds": schemaDoc{"type": "integer"}, "max_agents": schemaDoc{"type": "integer"},
 		"governance_mode": schemaDoc{"type": "string"},
+		"min_skill":       schemaDoc{"type": "number", "description": "How much lower a numeric design's error must be than repeating today's value. Default 0.10."},
 		"spending_limit":  schemaDoc{"type": "number", "exclusiveMinimum": 0, "description": "USD the build and the new domain may spend. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD, or 25."},
 	})
 	components["IssueTokenRequest"] = objectSchema(nil, schemaDoc{

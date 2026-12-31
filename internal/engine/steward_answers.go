@@ -117,7 +117,7 @@ func (r *stewardRun) checkAnswers(ctx context.Context, reserve float64, groups .
 				continue
 			}
 			for _, score := range group.scores {
-				r.regrade(score, *check)
+				r.regrade(score, *check, group.cases)
 			}
 		}
 		r.apply(*check)
@@ -333,7 +333,7 @@ func (r *stewardRun) takeBack(groups []graded) {
 			for _, score := range group.scores {
 				if score != nil && score.Total > 0 && !done[score] {
 					done[score] = true
-					r.regrade(score, back)
+					r.regrade(score, back, group.cases)
 				}
 			}
 		}
@@ -375,7 +375,7 @@ func usable(cases []LabeledCase, checks []model.AnswerCheck) []LabeledCase {
 }
 
 // regrade moves one case of a score from the past answer to the outcome of its check.
-func (r *stewardRun) regrade(score *model.SwarmScore, check model.AnswerCheck) {
+func (r *stewardRun) regrade(score *model.SwarmScore, check model.AnswerCheck, cases []LabeledCase) {
 	if score == nil {
 		return
 	}
@@ -396,9 +396,19 @@ func (r *stewardRun) regrade(score *model.SwarmScore, check model.AnswerCheck) {
 		if noReply && score.Errors > 0 {
 			score.Errors--
 		}
+		if score.Near != nil {
+			if key, ok := nearKeyIn(cases, check.CaseID); ok {
+				delete(score.Near, key)
+			}
+		}
 		return
 	}
 	after := gradeAnswer(d, got, check.Answer, noReply)
+	if score.Near != nil {
+		if key, ok := nearKeyIn(cases, check.CaseID); ok {
+			score.Near[key] = after.Closeness
+		}
+	}
 	score.Total, score.Correct = score.Total+1, score.Correct+after.Correct
 	score.Fields, score.FieldsCorrect = score.Fields+after.Fields, score.FieldsCorrect+after.FieldsCorrect
 	score.Numbers, score.NumbersExact, score.Closeness = score.Numbers+after.Numbers, score.NumbersExact+after.NumbersExact, score.Closeness+after.Closeness

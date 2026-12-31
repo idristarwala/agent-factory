@@ -78,7 +78,10 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 		return nil, err
 	}
 	rules := f.activeRules(d)
-	in := design.Input
+	in, err := buildDefaults(design.Input)
+	if err != nil {
+		return nil, f.refuse("ImproveSwarm", err.Error())
+	}
 	in.ActorID, in.DomainID, in.Rules = actorID, domainID, ruleStatements(rules)
 	// The owner may have changed these since the build.
 	in.SpendingLimit, in.Governance = d.SpendingLimit, domainGovernanceMode(d)
