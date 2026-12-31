@@ -87,7 +87,7 @@ export function NeedsYouPage({ needs, loaded, domains, focusId, onChanged, onOpe
         )}
         {result.ruleError && (
           <p role="alert" className="notice notice-warning">
-            Your answer is saved, but your reason could not be turned into a rule: {result.ruleError}
+            Your answer is saved, but your reason did not become a rule: {result.ruleError}
           </p>
         )}
         <div className="actions">

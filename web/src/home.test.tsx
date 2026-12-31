@@ -8,6 +8,9 @@ type Call = { method: string; url: string; body: Record<string, unknown> };
 
 const goal = "Decide who handles a support request";
 
+const applied = { outcome: "applied", outcome_reason: "authorized correction recorded as the accepted answer" };
+const captured = { outcome: "held", outcome_reason: "lesson candidate captured; confirm the statement and scope" };
+
 function serve(overrides: Record<string, unknown> = {}, failing: string[] = []) {
   const calls: Call[] = [];
   const routes: Record<string, unknown> = {
@@ -38,6 +41,8 @@ function serve(overrides: Record<string, unknown> = {}, failing: string[] = []) 
       evidence: [{ id: "e5", name: "text", status: "present", value: "Second request" }],
       checks: [],
     },
+    "POST /api/corrections": applied,
+    "POST /api/feedback": captured,
     ...overrides,
   };
   vi.stubGlobal(
@@ -47,7 +52,7 @@ function serve(overrides: Record<string, unknown> = {}, failing: string[] = []) 
       const method = init?.method ?? "GET";
       calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : {} });
       const bad = failing.includes(`${method} ${url}`);
-      const body = bad ? { error: "refused" } : method === "GET" ? (routes[url] ?? []) : { ok: true };
+      const body = bad ? { error: "refused" } : method === "GET" ? (routes[url] ?? []) : (routes[`${method} ${url}`] ?? { ok: true });
       return Promise.resolve({ ok: !bad, status: bad ? 409 : 200, statusText: "", text: async () => JSON.stringify(body) } as Response);
     }),
   );
@@ -159,7 +164,8 @@ describe("answer check", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("heading", { name: "Saved. Your agents will learn from this" })).toBeTruthy();
     expect(server.posts().map((call) => call.url)).toEqual(["/api/corrections", "/api/feedback"]);
-    expect(server.posts()[0].body).toMatchObject({ case_id: "case-1", proposal_id: "prop-1", correction: "returns:high" });
+    expect(server.posts()[0].body).toMatchObject({ case_id: "case-1", proposal_id: "prop-1", correction: "returns:high", words: "The corrected answer is returns:high" });
+    expect(server.posts()[1].body.words).toBe("Damaged parcels go to returns");
   });
 
   it("does not claim a rule was made when only the answer was saved", async () => {
@@ -169,8 +175,37 @@ describe("answer check", () => {
     await user.click(screen.getByRole("radio", { name: "Returns, high" }));
     await user.type(screen.getByLabelText(/Why\?/), "Because");
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("could not be turned into a rule");
+    expect((await screen.findByRole("alert")).textContent).toContain("did not become a rule");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Saved");
+  });
+
+  it.each([
+    ["asked", "the feedback is vague; a clearer statement is needed"],
+    ["declined", "feedback cannot increase access, authority, spending, or freedom from review"],
+    ["applied", "one-time correction; it will not become a lesson"],
+    ["held", "no domain context for a lesson"],
+  ])("does not claim a rule when the server answers %s", async (outcome, outcome_reason) => {
+    serve({ "POST /api/feedback": { outcome, outcome_reason } });
+    const user = await openFirst();
+    await user.click(screen.getByRole("button", { name: "No, change it" }));
+    await user.click(screen.getByRole("radio", { name: "Returns, high" }));
+    await user.type(screen.getByLabelText(/Why\?/), "Too high");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(`did not become a rule: ${outcome_reason}`);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Saved");
+    expect(screen.queryByRole("region", { name: "Suggested rule" })).toBeNull();
+  });
+
+  it.each(["asked", "declined", "held"])("does not claim a change was saved when the server answers %s", async (outcome) => {
+    const server = serve({ "POST /api/corrections": { outcome, outcome_reason: "not recorded" } });
+    const user = await openFirst();
+    await user.click(screen.getByRole("button", { name: "No, change it" }));
+    await user.click(screen.getByRole("radio", { name: "Returns, high" }));
+    await user.type(screen.getByLabelText(/Why\?/), "Damaged parcels go to returns");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("This was not saved: not recorded");
+    expect(screen.getByRole("heading", { name: "What is the right answer?" })).toBeTruthy();
+    expect(server.posts().map((call) => call.url)).toEqual(["/api/corrections"]);
   });
 
   it("keeps the answer on screen when saving is refused", async () => {

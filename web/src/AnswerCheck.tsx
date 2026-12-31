@@ -5,6 +5,14 @@ import { evidenceLine, isPractice, plainAnswer, plainName, requestFact, requestT
 import { coerceValue, proposalFields } from "./ReviewCard";
 import type { DomainView, ExplainView, FieldDecision, Proposal, Row } from "./types";
 
+/** The server answers 200 even when it did not act, and says so in `outcome`. */
+type FeedbackResult = { outcome?: string; outcome_reason?: string };
+
+/** "held" is also used when nothing was captured, so only the captured wording counts as a rule. */
+function madeRule(result: FeedbackResult): boolean {
+  return result.outcome === "held" && (result.outcome_reason ?? "").startsWith("lesson candidate captured");
+}
+
 export type AnswerResult =
   | { kind: "accepted"; answer: string }
   | { kind: "rejected" }
@@ -312,14 +320,30 @@ function ChangeAnswer({
         await postJSON("/api/decide", { proposal_id: id, verdict: "accept", comment: words || "Corrected in review", field_decisions: decisions });
         answer = changed.map((field) => `${plainName(field.name)}: ${values[String(field.name)]}`).join(", ");
       } else {
-        await postJSON("/api/corrections", { case_id: caseId, proposal_id: id, correction: choice.trim(), words: words || `Corrected answer: ${choice.trim()}` });
+        // The server reads these words before it saves, and can refuse because of them. The person's own reason goes to feedback below.
+        const saved = (await postJSON("/api/corrections", {
+          case_id: caseId,
+          proposal_id: id,
+          correction: choice.trim(),
+          words: `The corrected answer is ${choice.trim()}`,
+        })) as FeedbackResult;
+        if (saved.outcome !== "applied") {
+          throw new Error(saved.outcome_reason || "the change was not accepted");
+        }
       }
       if (!words) {
         return { kind: "changed", answer };
       }
       try {
-        await postJSON("/api/feedback", { words, case_id: caseId, proposal_id: id, looking_at: { proposal_id: id, case_id: caseId } });
-        return { kind: "changed", answer, rule: words };
+        const heard = (await postJSON("/api/feedback", {
+          words,
+          case_id: caseId,
+          proposal_id: id,
+          looking_at: { proposal_id: id, case_id: caseId },
+        })) as FeedbackResult;
+        return madeRule(heard)
+          ? { kind: "changed", answer, rule: words }
+          : { kind: "changed", answer, ruleError: heard.outcome_reason || "no rule was made" };
       } catch (err) {
         return { kind: "changed", answer, ruleError: message(err) };
       }
