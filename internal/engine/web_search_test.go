@@ -135,8 +135,12 @@ func assertCitesTheWeb(t *testing.T, f *engine.Factory, prop model.Proposal, cal
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Every call uses 110 tokens at the default rate. The search adds its fee.
-	tokens := float64(calls) * 110 * 0.0001
+	// Every call reads 100 tokens and writes 10. The search adds its fee.
+	price, ok := providers.LookupPrice("gemini-3.8-flash")
+	if !ok {
+		t.Fatal("the test model has no price")
+	}
+	tokens := float64(calls) * (100*price.PromptUSDPerMillion + 10*price.CompletionUSDPerMillion) / 1e6
 	if got := spent["committed"]; math.Abs(got-tokens-0.014) > 1e-9 {
 		t.Fatalf("%d calls and one search cost %v: %v", calls, tokens+0.014, spent)
 	}
