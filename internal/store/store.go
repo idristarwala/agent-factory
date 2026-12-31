@@ -45,7 +45,22 @@ type FieldFilter struct {
 }
 
 func Open(dsn string) (*Store, error) {
-	return openStore(dsn, true)
+	st, err := openStore(dsn, true)
+	if err != nil {
+		return nil, err
+	}
+	secrets.BindKeyPersister(st)
+	if err := secrets.EnsureProcessDEK(); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	return st, nil
+}
+
+// OpenThrowaway opens a SQLite file that is deleted after use. It never waits
+// for the disk, and the process keeps saving its encryption key where it did.
+func OpenThrowaway(path string) (*Store, error) {
+	return openStore(path+"?_pragma=synchronous(0)", true)
 }
 
 func openStore(dsn string, migrate bool) (*Store, error) {
@@ -101,11 +116,6 @@ func openStore(dsn string, migrate bool) (*Store, error) {
 	}
 	if migrate {
 		if err := s.migrate(); err != nil {
-			_ = db.Close()
-			return nil, err
-		}
-		secrets.BindKeyPersister(s)
-		if err := secrets.EnsureProcessDEK(); err != nil {
 			_ = db.Close()
 			return nil, err
 		}

@@ -2363,6 +2363,9 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "created_by": {
+                  "type": "string"
+                },
                 "done_criteria": {
                   "items": {
                     "type": "string"
@@ -2829,7 +2832,13 @@
       "Lesson": {
         "additionalProperties": false,
         "properties": {
+          "about": {
+            "type": "string"
+          },
           "activated_by": {
+            "type": "string"
+          },
+          "affects": {
             "type": "string"
           },
           "authority": {
@@ -2837,6 +2846,12 @@
           },
           "configuration_id": {
             "type": "string"
+          },
+          "conflicts_with": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "created_at": {
             "type": "string"
@@ -2873,6 +2888,58 @@
           },
           "id": {
             "type": "string"
+          },
+          "impact": {
+            "additionalProperties": false,
+            "properties": {
+              "broken": {
+                "type": "integer"
+              },
+              "broken_cases": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "compared": {
+                "type": "integer"
+              },
+              "cost_usd": {
+                "type": "number"
+              },
+              "error": {
+                "type": "string"
+              },
+              "fixed": {
+                "type": "integer"
+              },
+              "measured_at": {
+                "type": "string"
+              },
+              "right_with": {
+                "type": "integer"
+              },
+              "right_without": {
+                "type": "integer"
+              },
+              "runs": {
+                "type": "integer"
+              },
+              "verdict": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "verdict",
+              "compared",
+              "right_with",
+              "right_without",
+              "fixed",
+              "broken",
+              "runs",
+              "measured_at"
+            ],
+            "type": "object"
           },
           "kind": {
             "type": "string"
@@ -2913,6 +2980,15 @@
             },
             "type": "object"
           },
+          "source": {
+            "type": "string"
+          },
+          "source_actor_id": {
+            "type": "string"
+          },
+          "source_finding_id": {
+            "type": "string"
+          },
           "state": {
             "type": "string"
           },
@@ -2930,6 +3006,9 @@
           },
           "untrusted_source": {
             "type": "boolean"
+          },
+          "wait_reason": {
+            "type": "string"
           }
         },
         "required": [
@@ -3277,6 +3356,33 @@
             },
             "type": "array"
           },
+          "rules": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "statement": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "statement",
+                "source",
+                "from"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "snapshot_id": {
             "type": "string"
           },
@@ -3332,6 +3438,133 @@
         ],
         "type": "object"
       },
+      "Rule": {
+        "additionalProperties": false,
+        "properties": {
+          "RuleRef": {
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "statement": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "statement",
+              "source",
+              "from"
+            ],
+            "type": "object"
+          },
+          "about": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "affects": {
+            "type": "string"
+          },
+          "approved_by": {
+            "type": "string"
+          },
+          "case_id": {
+            "type": "string"
+          },
+          "conflicts_with": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "domain_id": {
+            "type": "string"
+          },
+          "finding_id": {
+            "type": "string"
+          },
+          "impact": {
+            "additionalProperties": false,
+            "properties": {
+              "broken": {
+                "type": "integer"
+              },
+              "broken_cases": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "compared": {
+                "type": "integer"
+              },
+              "cost_usd": {
+                "type": "number"
+              },
+              "error": {
+                "type": "string"
+              },
+              "fixed": {
+                "type": "integer"
+              },
+              "measured_at": {
+                "type": "string"
+              },
+              "right_with": {
+                "type": "integer"
+              },
+              "right_without": {
+                "type": "integer"
+              },
+              "runs": {
+                "type": "integer"
+              },
+              "verdict": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "verdict",
+              "compared",
+              "right_with",
+              "right_without",
+              "fixed",
+              "broken",
+              "runs",
+              "measured_at"
+            ],
+            "type": "object"
+          },
+          "state": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          },
+          "words": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "RuleRef",
+          "domain_id",
+          "state",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "Status": {
         "additionalProperties": false,
         "properties": {
@@ -3358,6 +3591,9 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "created_by": {
+                  "type": "string"
+                },
                 "done_criteria": {
                   "items": {
                     "type": "string"
@@ -3487,6 +3723,9 @@
                     "correct": {
                       "type": "integer"
                     },
+                    "cost_usd": {
+                      "type": "number"
+                    },
                     "errors": {
                       "type": "integer"
                     },
@@ -3562,6 +3801,33 @@
             },
             "type": "array"
           },
+          "rules": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "statement": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "statement",
+                "source",
+                "from"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "single": {
             "additionalProperties": true,
             "type": "object"
@@ -3577,6 +3843,9 @@
             "type": "object"
           },
           "team_kept": {
+            "type": "boolean"
+          },
+          "team_required": {
             "type": "boolean"
           },
           "total_tokens": {
@@ -11142,6 +11411,214 @@
           }
         },
         "summary": "POST /api/domains/{id}/pipelines"
+      }
+    },
+    "/api/domains/{id}/rules": {
+      "get": {
+        "operationId": "get_api_domains_id_rules",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Rule"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/domains/{id}/rules"
+      },
+      "post": {
+        "operationId": "post_api_domains_id_rules",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/domains/{id}/rules"
+      }
+    },
+    "/api/domains/{id}/rules/learn": {
+      "post": {
+        "operationId": "post_api_domains_id_rules_learn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "domain_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/domains/{id}/rules/learn"
       }
     },
     "/api/domains/{id}/tool-tiers": {
@@ -19519,6 +19996,122 @@
           }
         },
         "summary": "POST /api/review/tick"
+      }
+    },
+    "/api/rules/{id}/approve": {
+      "post": {
+        "operationId": "post_api_rules_id_approve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/rules/{id}/approve"
+      }
+    },
+    "/api/rules/{id}/pause": {
+      "post": {
+        "operationId": "post_api_rules_id_pause",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/rules/{id}/pause"
       }
     },
     "/api/sessions": {

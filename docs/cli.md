@@ -19,6 +19,8 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 | --- | --- |
 | `build --goal TEXT --cases FILE [--rule TEXT] [--reply Q=A] [--max-agents N] [--rounds N]` | Let the steward design, test, and correct the agents a goal needs, from past cases with known answers |
 | `run --domain ID --cases FILE` | Answer new cases and print one JSON result per line |
+| `feedback --case ID --answer TEXT --words TEXT` | Correct a result and say why. The reason can become a rule |
+| `rules --domain ID [--add TEXT] [--learn] [--approve ID] [--pause ID] [--choose ID]` | List the rules with their source and score, or change them |
 | `improve --domain ID` | Let the steward change the agents from settled answers |
 
 ## Domains

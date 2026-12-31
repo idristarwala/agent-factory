@@ -585,6 +585,10 @@ func (f *Factory) maybeTripPermissionBreaker(domainID, standingID string) error 
 }
 
 func (f *Factory) pauseLessonAutomatic(lessonID, reason string) (map[string]any, error) {
+	return f.pauseLessonAs(lessonID, circuitActor, reason)
+}
+
+func (f *Factory) pauseLessonAs(lessonID, actor, reason string) (map[string]any, error) {
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return nil, err
@@ -612,12 +616,16 @@ func (f *Factory) pauseLessonAutomatic(lessonID, reason string) (map[string]any,
 	if lesson.Evidence == nil {
 		lesson.Evidence = map[string]any{}
 	}
-	lesson.Evidence["paused_by"] = circuitActor
+	lesson.Evidence["paused_by"] = actor
 	lesson.Evidence["pause_reason"] = reason
 	if err := f.Store.ActivateConfiguration(d, lesson, cfg); err != nil {
 		return nil, err
 	}
-	flaggedProps, flaggedActs := f.flagLessonWork(lessonID, "a lesson it used was paused by the live harm circuit-breaker")
+	flag := "a lesson it used was paused by the live harm circuit-breaker"
+	if actor != circuitActor {
+		flag = "a rule it followed was paused: " + reason
+	}
+	flaggedProps, flaggedActs := f.flagLessonWork(lessonID, flag)
 	result := map[string]any{"configuration_id": cfg.ID, "flagged_proposals": flaggedProps, "flagged_actions": flaggedActs, "reason": reason}
 	f.event("pause_lesson", result)
 	return result, nil

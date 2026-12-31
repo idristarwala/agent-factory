@@ -13,7 +13,11 @@ func (f *Factory) surfaceLessonConflicts(lesson model.Lesson) {
 	if len(conflicts) == 0 {
 		return
 	}
-	other := conflicts[0]
+	f.recordLessonConflict(lesson, conflicts[0])
+}
+
+// recordLessonConflict opens the conflict and tells both people.
+func (f *Factory) recordLessonConflict(lesson, other model.Lesson) {
 	if existing, _ := f.Store.Get("conflict", lesson.ID); existing != nil {
 		f.notifyLessonConflict(lesson, other, existing)
 		return

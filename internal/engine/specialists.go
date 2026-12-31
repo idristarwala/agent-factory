@@ -500,6 +500,9 @@ func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Req
 // reportLike gives agents created during a run the same output contract as the
 // domain's own team.
 func reportLike(team, created []model.SpecialistTemplate) []model.SpecialistTemplate {
+	for i := range created {
+		created[i].CreatedBy = "coordinator"
+	}
 	for _, spec := range team {
 		if spec.Reports != model.ReportsFinding {
 			return created
@@ -931,7 +934,7 @@ func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []strin
 		facts, _ := f.SnapshotFacts(c.SnapshotID)
 		lessons := f.activeLessonStatements(liveContext(), cfg, c.ID, facts)
 		req := providers.Request{
-			Instructions: cfg.Instructions, Snapshot: map[string]any{"facts": factDocs(facts), "input": c.Input},
+			Instructions: withRules(cfg.Instructions, f.applicableLessons(liveContext(), cfg, c.ID, facts)), Snapshot: map[string]any{"facts": factDocs(facts), "input": c.Input},
 			Lessons: lessons, AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 			AnswerFields: answerFieldDocs(d),
 		}

@@ -54,6 +54,15 @@ Save some past cases with the answer a person gave, as CSV, JSON, or JSONL. Then
 
 The steward writes the instructions, tests them on cases it held back, and corrects its mistakes. It creates a team of agents and keeps it only when the team beats one agent on those cases. The build prints the domain id to use with `run`. If the data leaves something open, the steward asks, and you answer with `--reply "question=answer"`.
 
+When a result is wrong, correct it and say why:
+
+```bash
+./agent-factory feedback --case CASE_ID --answer finance_review --words "Finance has to look when we must pay in fewer than 30 days."
+./agent-factory rules --domain supplier-contract-routing
+```
+
+The reason becomes a rule for every agent. `rules` shows where each rule came from and whether it helps or harms. Pass rules you already know to `build` with `--rule`.
+
 You can also write the definition yourself, as the next step shows.
 
 ## 5. Or load your own domain

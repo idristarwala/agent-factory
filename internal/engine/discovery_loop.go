@@ -408,6 +408,9 @@ func (f *Factory) promptDiscoveryLoop(ctx context.Context, d model.Domain, req I
 		"ledger":       ledgerMaps(ledger),
 		"tools":        toolNames(tools),
 	}
+	if rules := f.activeRuleStatements(d.ID); len(rules) > 0 {
+		snapshot["rules"] = rules
+	}
 	if lastErr != nil {
 		snapshot["previous_error"] = lastErr.Error()
 	}
