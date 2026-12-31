@@ -808,6 +808,7 @@ export function App() {
               needs={needs}
               focus={focusAgent}
               version={version}
+              canChange={canBuild}
               onOpenAgent={(domainId, agentId) => navigateTo(agentPath(domainId, agentId))}
               onOpenCase={(id) => navigateTo(casePath(id))}
               onBack={() => open("agents")}

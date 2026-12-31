@@ -192,8 +192,8 @@ func (f *Factory) RunReplicationGate(domainID, subjectKind, subjectID string, ba
 		N: n, Threshold: threshold, Runs: []model.ReplicationRun{}, CreatedAt: f.Clock.NowISO(),
 		TenantID: f.Store.CurrentTenant(),
 	}
-	guard := NewBudgetGuard(d.SpendingLimit)
-	if snap, snapErr := f.Store.BudgetSnapshot(domainID, d.SpendingLimit); snapErr == nil {
+	guard := NewBudgetGuard(d.LimitUSD())
+	if snap, snapErr := f.Store.BudgetSnapshot(domainID, d.LimitUSD()); snapErr == nil {
 		if used := snap["used"]; used > 0 {
 			_ = guard.Reserve(used)
 			guard.Commit(used, used)
@@ -205,7 +205,7 @@ func (f *Factory) RunReplicationGate(domainID, subjectKind, subjectID string, ba
 	}
 	runs := make([]replication.Run, 0, n)
 	for i := 0; i < n; i++ {
-		if d.SpendingLimit > 0 && !guard.Reserve(cost) {
+		if d.LimitUSD() > 0 && !guard.Reserve(cost) {
 			gate.BudgetExhausted = true
 			gate.Passed = false
 			gate.Reason = "replication stopped at the run budget; candidate stays unpromoted"
@@ -234,9 +234,9 @@ func (f *Factory) RunReplicationGate(domainID, subjectKind, subjectID string, ba
 			Index: result.Index, Seed: result.Seed, SessionID: result.SessionID,
 			Score: result.Score, Passed: result.Passed, Error: result.Error, DoneOK: result.DoneOK,
 		})
-		if d.SpendingLimit > 0 {
+		if d.LimitUSD() > 0 {
 			guard.Commit(cost, cost)
-			if reservation, reserveErr := f.Store.ReserveBudget(domainID, cost, d.SpendingLimit); reserveErr == nil {
+			if reservation, reserveErr := f.Store.ReserveBudget(domainID, cost, d.LimitUSD()); reserveErr == nil {
 				_ = f.Store.SettleBudget(reservation, &cost)
 			} else {
 				gate.BudgetExhausted = true

@@ -351,6 +351,14 @@ export type AnswerCheckView = {
   answer?: unknown;
 };
 
+/** What a goal has spent, in dollars. The limit is 0 when there is none. */
+export type SpendingView = {
+  domain_id?: string;
+  spending_limit?: number;
+  unlimited_spending?: boolean;
+  spent_usd?: number;
+};
+
 export type SwarmBuildView = {
   id?: string;
   /** "build" for a new goal, "improve" for a change to one that is already running. */
@@ -370,6 +378,7 @@ export type SwarmBuildView = {
   /** Whether the final test was good enough. Missing when nothing was tested. */
   goal_met?: boolean;
   spending_limit?: number;
+  unlimited_spending?: boolean;
   max_tokens?: number;
   total_tokens?: number;
   cost_usd?: number;

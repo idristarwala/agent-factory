@@ -6,6 +6,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/model"
 )
 
 // DefaultBuildLimitEnv is the factory-wide spending limit for a goal build
@@ -35,7 +37,7 @@ func CheckBuildSpendingLimit(limit float64) error {
 }
 
 func validBuildLimit(limit float64) bool {
-	return !math.IsNaN(limit) && !math.IsInf(limit, 0) && limit > 0
+	return limit > 0 && limit < model.NoLimitUSD
 }
 
 // DefaultBuildTokensEnv is the factory-wide token cap for a goal build that
