@@ -132,6 +132,11 @@ export function roleRank(role: string | undefined, authorities: string[] | undef
   return 1;
 }
 
+/** The server lets only these authorities change modes and rules. An admin manages people and tokens instead. */
+export function ownerOrPolicy(authorities: string[] | undefined): boolean {
+  return (authorities ?? []).some((item) => item === "owner" || item === "policy");
+}
+
 export function visibleWorkspaces(role: string | undefined, authorities: string[] | undefined): Workspace[] {
   const rank = roleRank(role, authorities);
   return workspaces.filter((workspace) => {

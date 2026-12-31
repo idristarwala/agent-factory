@@ -109,6 +109,13 @@ describe("home", () => {
     expect(screen.queryByRole("button", { name: /Needs you 2/ })).toBeNull();
   });
 
+  it("does not offer the practice switch to someone who only manages people", async () => {
+    serve({ "/api/auth/me": { id: "a", name: "Admin", role: "admin", authorities: ["admin"] } });
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: goal });
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
   it("says so when part of the list could not be loaded", async () => {
     serve({ "/api/proposals": { items: [], total: 0 } }, ["GET /api/deferred"]);
     render(<App />);

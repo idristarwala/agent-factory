@@ -37,7 +37,7 @@ import { TriagePanel } from "./TriagePanel";
 import { TeamPanel } from "./TeamPanel";
 import { InvestigationsPanel } from "./InvestigationsPanel";
 import { ForecastingPanel } from "./ForecastingPanel";
-import { menuForTab, pages, roleRank, tabs, type TabId } from "./workspaces";
+import { menuForTab, ownerOrPolicy, pages, roleRank, tabs, type TabId } from "./workspaces";
 import { actionStateLabel, caseConditionLabel } from "./format";
 import type {
   ActivationPreview,
@@ -70,6 +70,8 @@ export function App() {
   const [focusAnswer, setFocusAnswer] = useState("");
   const [needs, setNeeds] = useState<Needs>(noNeeds);
   const [needsLoaded, setNeedsLoaded] = useState(false);
+  /** Goes up at each sign-out, so an answer to the previous person's request is dropped. */
+  const visit = useRef(0);
   const [status, setStatus] = useState<Row | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [error, setError] = useState("");
@@ -133,7 +135,12 @@ export function App() {
   }
 
   async function refreshNeeds() {
-    setNeeds(await loadNeeds(roleRank(principal?.role, principal?.authorities) >= 2));
+    const asked = visit.current;
+    const loaded = await loadNeeds(roleRank(principal?.role, principal?.authorities) >= 2);
+    if (asked !== visit.current) {
+      return;
+    }
+    setNeeds(loaded);
     setNeedsLoaded(true);
   }
 
@@ -293,12 +300,16 @@ export function App() {
 
   /** Leaves nothing of this person's on screen for whoever signs in next. */
   const forgetPerson = useCallback(() => {
+    visit.current += 1;
     setPrincipal(null);
     setStatus(null);
     setRows([]);
     setNeeds(noNeeds);
     setNeedsLoaded(false);
     setFocusAnswer("");
+    setProposalDetails({});
+    setLessonDetails({});
+    setLessonPreviews({});
   }, []);
 
   useEffect(() => {
@@ -439,9 +450,6 @@ export function App() {
       setError(err instanceof Error ? err.message : String(err));
     }
     forgetPerson();
-    setProposalDetails({});
-    setLessonDetails({});
-    setLessonPreviews({});
   }
 
   async function openProposal(id: string) {
@@ -707,7 +715,7 @@ export function App() {
               loaded={needsLoaded && status !== null}
               domains={domains}
               finished={Number(counts.completed ?? 0)}
-              canChangeMode={roleRank(principal.role, principal.authorities) >= 3}
+              canChangeMode={ownerOrPolicy(principal.authorities)}
               onOpenAnswer={(id) => navigateTo(answerPath(id))}
               onOpen={open}
               onMode={(domainId, mode) => {
