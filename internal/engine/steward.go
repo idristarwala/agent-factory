@@ -195,7 +195,7 @@ func (r *stewardRun) start(work func(context.Context) error) (model.SwarmBuild, 
 }
 
 func (r *stewardRun) finish(ctx context.Context, work func(context.Context) error) (model.SwarmBuild, error) {
-	if err := work(ctx); err != nil {
+	if err := work(withPictures(ctx)); err != nil {
 		r.build.Status, r.build.Reason = model.SwarmBuildFailed, err.Error()
 	}
 	r.build.Step = ""
@@ -564,6 +564,9 @@ func (f *Factory) askSteward(ctx context.Context, steward providers.Provider, in
 		examples = append(examples, map[string]any{"input": caseInput(item), "answer": item.Expected})
 	}
 	brief := map[string]any{"goal": in.Goal, "past_cases": examples, "max_agents": in.MaxAgents, "available_tools": stewardTools()}
+	if fields := imageFields(practice); len(fields) > 0 {
+		brief["image_fields"] = fields
+	}
 	if len(answers) > 0 {
 		brief["known_answers"] = answers
 	}
@@ -752,7 +755,7 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 func caseRoom(cases []LabeledCase, agents, turns int) int {
 	longest := 0
 	for _, item := range cases {
-		longest = max(longest, len(toolResultText(caseInput(item))))
+		longest = max(longest, len(toolResultText(caseInput(item)))+imageChars*len(item.Images))
 	}
 	const charsPerToken, readings = 3, 10
 	return min(longest/charsPerToken*max(readings, 2*turns)*(agents+1), maxCaseTokens)
@@ -811,6 +814,7 @@ func (f *Factory) scoreDefinition(ctx context.Context, def *domains.Domain, rule
 
 // scoreCases spreads the cases over several throwaway factories.
 func (f *Factory) scoreCases(ctx context.Context, domainID string, cases []LabeledCase, team bool, open func() (*Factory, func(), error)) model.SwarmScore {
+	cases = f.openImages(ctx, cases)
 	shards := buildShards
 	if len(cases) < shards {
 		shards = len(cases)
@@ -916,7 +920,7 @@ func (f *Factory) answerPastCase(ctx context.Context, d model.Domain, item Label
 		return model.Proposal{}, "", err
 	}
 	auto := false
-	c, err := f.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: itemID, AutoAdvance: &auto, Input: item.Input, Evidence: item.Evidence, Unattended: true})
+	c, err := f.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: itemID, AutoAdvance: &auto, Input: item.Input, Evidence: item.Evidence, Images: item.Images, Unattended: true})
 	if err != nil {
 		return model.Proposal{}, "", err
 	}
@@ -1118,8 +1122,8 @@ func (f *Factory) RunCase(domainID string, record map[string]any) (CaseResult, e
 		return CaseResult{}, err
 	}
 	auto := false
-	item := withEvidence(LabeledCase{Input: record})
-	c, err := f.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: ids.New("item"), AutoAdvance: &auto, Input: item.Input, Evidence: item.Evidence, Unattended: true})
+	item := f.openImages(liveContext(), []LabeledCase{withEvidence(LabeledCase{Input: record})})[0]
+	c, err := f.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: ids.New("item"), AutoAdvance: &auto, Input: item.Input, Evidence: item.Evidence, Images: item.Images, Unattended: true})
 	if err != nil {
 		return CaseResult{}, err
 	}

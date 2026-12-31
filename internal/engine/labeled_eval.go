@@ -24,9 +24,11 @@ type LabeledCase struct {
 	Metadata     map[string]any   `json:"metadata,omitempty"`
 	Evidence     []InlineEvidence `json:"evidence,omitempty"`
 	Observations []InlineEvidence `json:"observations,omitempty"`
-	Expected     any              `json:"expected"`
-	Intervention *bool            `json:"intervention,omitempty"`
-	CleanControl *bool            `json:"clean_control,omitempty"`
+	// Images are the pictures every agent on the case sees.
+	Images       []model.ImageEvidence `json:"images,omitempty"`
+	Expected     any                   `json:"expected"`
+	Intervention *bool                 `json:"intervention,omitempty"`
+	CleanControl *bool                 `json:"clean_control,omitempty"`
 }
 
 func LoadLabeledCases(path string) ([]LabeledCase, error) {
@@ -256,7 +258,7 @@ func (f *Factory) evaluateLabeledOnFactory(d model.Domain, casesPath, mode strin
 		admitted, err := f.AdmitCase(AdmitOptions{
 			DomainID: d.ID, ItemID: itemID, AutoAdvance: &auto, Input: item.Input,
 			Metadata: map[string]any{"eval_run_id": runID, "eval": true}, Evidence: evidence,
-			Unattended: true,
+			Images: item.Images, Unattended: true,
 		})
 		row := map[string]any{"id": first(item.ID, itemID), "expected": item.Expected}
 		if err != nil {

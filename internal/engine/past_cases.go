@@ -96,6 +96,8 @@ func withEvidence(item LabeledCase) LabeledCase {
 	if len(item.Evidence) == 0 {
 		item.Evidence = item.Observations
 	}
+	item.Observations = nil
+	item, broken := takeImages(item)
 	if len(item.Evidence) > 0 {
 		return item
 	}
@@ -106,6 +108,7 @@ func withEvidence(item LabeledCase) LabeledCase {
 		}
 		item.Evidence = append(item.Evidence, InlineEvidence{Name: key, Status: status, Value: value, Source: "past_cases", Sensitivity: model.SensitivityInternal})
 	}
+	item.Evidence = markFailedImages(item.Evidence, broken)
 	return item
 }
 
@@ -254,7 +257,17 @@ func extendSplit(practice, heldOut, cases []LabeledCase) ([]LabeledCase, []Label
 }
 
 func inputKey(item LabeledCase) string {
-	key, _ := canonical.Hash(caseInput(item))
+	input := caseInput(item)
+	key, _ := canonical.Hash(input)
+	for _, img := range item.Images {
+		// A field that holds the image already tells it apart, and still does once
+		// the case is settled and the link has become a stored copy.
+		if _, ok := input[img.Name]; ok {
+			continue
+		}
+		link, _ := canonical.Hash(img.URL)
+		key += link
+	}
 	return key
 }
 

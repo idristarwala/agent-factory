@@ -623,6 +623,7 @@ func signTest(wins, losses int) float64 {
 // measureRule answers the same settled cases with and without one rule, in
 // throwaway factories. Of several runs it keeps the least favorable.
 func (f *Factory) measureRule(ctx context.Context, d model.Domain, rule model.Lesson, cases []LabeledCase, runs int, alpha float64) (model.RuleImpact, error) {
+	ctx = withPictures(ctx)
 	impact := model.RuleImpact{Verdict: model.RuleTooEarly, Runs: runs, MeasuredAt: f.Clock.NowISO()}
 	if len(cases) > ruleMaxCases {
 		cases = cases[len(cases)-ruleMaxCases:]
