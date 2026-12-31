@@ -25,7 +25,7 @@ The demo loads the product-grouping example and runs the whole loop with the off
 
 1. The agent groups a set of listings.
 2. A reviewer says that different widths are different products.
-3. The lesson is tested on held-out cases and activated.
+3. The rule is tested on held-out cases and activated.
 4. A later case is answered as `split`.
 
 In the JSON output, `first_answer` is `grouped` and `later_answer` is `split`. `mode` is `scripted_demo` for the offline provider and `live` when a model provider is configured.
