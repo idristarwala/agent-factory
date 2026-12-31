@@ -259,6 +259,9 @@ func TestASavedPastEventKeepsItsLabel(t *testing.T) {
 	if !view.EventOver || view.Reason != eventOverReason {
 		t.Fatalf("a reader must see that later data did not repeat it: %#v", view)
 	}
+	if view.Monitor != nil {
+		t.Fatal("a past event must not be watched, because normal new rows would expire it")
+	}
 	list, err := f.ListPatternReviews(d.ID, "", "", 0)
 	if err != nil || len(list) != 1 || !list[0].EventOver {
 		t.Fatalf("%#v %v", list, err)

@@ -229,6 +229,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	split := learning.SplitHoldout(domainID, domainID, holdoutIndex(discovery, holdoutRecords), true)
 	result.HoldoutSplitID = split.ID
 	for i, cand := range candidates {
+		cand.Measure = first(cand.Measure, plan.Measure)
 		row := map[string]any{
 			"mechanism": cand.Mechanism, "slice": cand.Slice, "onset": cand.Onset,
 			"support": cand.Support, "raw_p": raw[i], "adjusted_p": adjusted[i],

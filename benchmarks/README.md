@@ -34,6 +34,8 @@ Pattern discovery is measured separately. Known patterns are planted in syntheti
 | Qwen4 35B and the detector | 134/180 (74%) | 5 | 0 |
 | DeepSeek V4.1 Flash and the detector | 135/180 (75%) | 8 | 0 |
 
+The last column comes from 60 detector runs, 18 Qwen runs and 3 DeepSeek runs. The Qwen and DeepSeek runs used earlier builds.
+
 The target is 75%, so results are at the target but not clearly above it, and this feature is still experimental. [Live pattern discovery results](results/pattern-discovery-live.md) explain the method and what is missed.
 
 ### Earlier results
