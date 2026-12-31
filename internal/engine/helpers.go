@@ -346,6 +346,10 @@ func (f *Factory) usageCostFor(d model.Domain, usage providers.Usage, fallback f
 }
 
 func usageCostModel(d model.Domain, usage providers.Usage, fallback float64, modelID string) float64 {
+	if fee := usage.ToolUSD; fee > 0 {
+		usage.ToolUSD = 0
+		return fee + usageCostModel(d, usage, fallback, modelID)
+	}
 	total := usage.TotalTokens
 	if total == 0 {
 		// OpenAI completion_tokens already includes reasoning_tokens.
