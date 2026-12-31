@@ -68,16 +68,10 @@ func (f *Factory) attachMCPLease(d model.Domain, server domains.MCPServer, clien
 	if err != nil {
 		return
 	}
-	drop := []string{}
-	if server.TokenEnv != "" {
-		drop = append(drop, server.TokenEnv)
-	}
-	if server.OAuth != nil {
-		drop = append(drop, server.OAuth.RefreshTokenEnv, server.OAuth.ClientSecretEnv, server.OAuth.ClientIDEnv)
-	}
-	client.Env = secrets.SanitizeEnv(os.Environ(), broker.URL(), token, provider, drop)
 	client.Broker = broker
 	client.LeaseID = id
+	client.LeaseToken = token
+	client.LeaseProvider = provider
 }
 
 func commandPolicyFromDomain(d model.Domain) confine.CommandPolicy {

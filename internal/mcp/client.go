@@ -52,8 +52,11 @@ type Client struct {
 	OnToolsChanged     func()
 	OnResourcesChanged func()
 	Env                []string
+	InheritEnv         bool
 	CommandPolicy      confine.CommandPolicy
 	LeaseID            string
+	LeaseToken         string
+	LeaseProvider      string
 	Broker             *secrets.TokenBroker
 	cmd                *exec.Cmd
 	stdin              io.WriteCloser
@@ -165,9 +168,10 @@ func (c *Client) startStdio() error {
 	if c.Dir != "" {
 		cmd.Dir = c.Dir
 	}
-	if len(c.Env) > 0 {
-		cmd.Env = append([]string{}, c.Env...)
+	if c.InheritEnv {
+		log.Printf("mcp stdio %s: inherit_env is set; the child receives the factory process environment", strings.Join(c.Command, " "))
 	}
+	cmd.Env = c.stdioEnviron()
 	c.mu.Lock()
 	c.cmd = cmd
 	c.mu.Unlock()

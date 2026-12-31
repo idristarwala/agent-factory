@@ -136,6 +136,8 @@ type MCPServer struct {
 	TokenEnv      string            `json:"token_env,omitempty" yaml:"token_env"`
 	Headers       map[string]string `json:"headers,omitempty" yaml:"headers"`
 	HeadersEnv    map[string]string `json:"headers_env,omitempty" yaml:"headers_env"`
+	Env           map[string]string `json:"env,omitempty" yaml:"env"`
+	InheritEnv    bool              `json:"inherit_env,omitempty" yaml:"inherit_env"`
 	OAuth         *MCPOAuth         `json:"oauth,omitempty" yaml:"oauth"`
 }
 
@@ -188,6 +190,9 @@ func ValidateDefinition(d *Domain) error {
 		return err
 	}
 	if err := validateSources(d.Sources); err != nil {
+		return err
+	}
+	if err := validateMCPServers(d.MCP); err != nil {
 		return err
 	}
 	if err := validateTaintPolicy(d); err != nil {
@@ -426,6 +431,9 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	if err := validateSources(manifest.Sources); err != nil {
 		return nil, err
 	}
+	if err := validateMCPServers(manifest.MCP); err != nil {
+		return nil, err
+	}
 	if err := validateTaintPolicy(manifest); err != nil {
 		return nil, err
 	}
@@ -483,6 +491,18 @@ func validateLoadedChecks(d *Domain) error {
 func validateSources(raw []map[string]any) error {
 	_, err := source.ParseAll(raw)
 	return err
+}
+
+func validateMCPServers(servers []MCPServer) error {
+	for _, server := range servers {
+		for key := range server.Env {
+			name := strings.TrimSpace(key)
+			if name == "" || strings.Contains(name, "=") {
+				return fmt.Errorf("mcp env name %q is invalid", key)
+			}
+		}
+	}
+	return nil
 }
 
 func validateTaintPolicy(d *Domain) error {

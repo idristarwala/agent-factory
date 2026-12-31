@@ -87,8 +87,31 @@ func refuseHTTPMCPEnv(servers []domains.MCPServer) error {
 				return err
 			}
 		}
+		if server.InheritEnv {
+			return fmt.Errorf("HTTP API MCP servers cannot set inherit_env")
+		}
+		for key, value := range server.Env {
+			for _, secretName := range mcpSecretRefs(value) {
+				if err := check(secretName); err != nil {
+					return fmt.Errorf("HTTP API MCP env %s must use AGENT_FACTORY_SOURCE_SECRET_*", key)
+				}
+			}
+		}
 	}
 	return nil
+}
+
+func mcpSecretRefs(value string) []string {
+	value = strings.TrimSpace(value)
+	const prefix = "${secret:"
+	if !strings.HasPrefix(value, prefix) || !strings.HasSuffix(value, "}") {
+		return nil
+	}
+	name := strings.TrimSuffix(strings.TrimPrefix(value, prefix), "}")
+	if name == "" {
+		return nil
+	}
+	return []string{name}
 }
 
 func refuseHTTPFallbackBaseURL(hops []model.FallbackHop) error {

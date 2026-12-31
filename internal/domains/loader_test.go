@@ -87,3 +87,39 @@ func TestUnknownForecastingToolRefused(t *testing.T) {
 		t.Fatalf("a named tool was refused: %v", err)
 	}
 }
+
+func TestLoadDomainParsesMCPEnv(t *testing.T) {
+	dir := t.TempDir()
+	body := `id: mcp-env-load
+goal: load mcp env
+case_definition: item
+allowed_answers: [ok]
+spending_limit: 10
+h_max: 0.1
+expert_time_limit: 5
+mcp:
+  - name: catalog
+    transport: stdio
+    command: ./catalog-mcp
+    env:
+      CATALOG_TOKEN: "${secret:AGENT_FACTORY_SOURCE_SECRET_CATALOG}"
+      PLAIN_FLAG: "yes"
+    inherit_env: false
+`
+	if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# MCP\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := domains.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.MCP) != 1 || loaded.MCP[0].Env["PLAIN_FLAG"] != "yes" || loaded.MCP[0].Env["CATALOG_TOKEN"] != "${secret:AGENT_FACTORY_SOURCE_SECRET_CATALOG}" {
+		t.Fatalf("mcp env %#v", loaded.MCP)
+	}
+	if loaded.MCP[0].InheritEnv {
+		t.Fatal("inherit_env should stay false")
+	}
+}
