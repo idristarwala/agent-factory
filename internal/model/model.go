@@ -829,6 +829,15 @@ type TokenUsage struct {
 	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`
 	TotalTokens      int `json:"total_tokens,omitempty"`
 	Calls            int `json:"calls,omitempty"`
+	// CostUSD is the charge the provider reported, when it reports one.
+	CostUSD float64 `json:"cost_usd,omitempty"`
+	// Unpriced holds the tokens of a sum that no provider gave a charge for.
+	Unpriced UnpricedTokens `json:"-"`
+}
+
+type UnpricedTokens struct {
+	Summed                    bool
+	Prompt, Completion, Total int
 }
 
 type Evidence struct {

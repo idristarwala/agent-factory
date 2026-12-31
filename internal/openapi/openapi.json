@@ -736,6 +736,9 @@
                     "completion_tokens": {
                       "type": "integer"
                     },
+                    "cost_usd": {
+                      "type": "number"
+                    },
                     "prompt_tokens": {
                       "type": "integer"
                     },
