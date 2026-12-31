@@ -301,6 +301,14 @@ func (f *Factory) runSpecialistsBounded(c model.Case, d model.Domain, req provid
 	var outputs, runs []model.SpecialistRun
 	for i := range results {
 		if results[i].run.Role == "" && results[i].run.Status == "" {
+			// Agents that a limit left out stay on record, so nobody blames their work.
+			_, _, _, _, reason, _ := budget.snapshot()
+			if call.context().Err() != nil {
+				reason = "max_wall_time_seconds"
+			}
+			runs = append(runs, model.SpecialistRun{
+				Agent: first(planned[i].ID, planned[i].Role), Role: first(planned[i].Role, planned[i].ID), Status: "budget_exhausted", Detail: first(reason, "the case was stopped"),
+			})
 			continue
 		}
 		runs = append(runs, results[i].run)
@@ -688,6 +696,17 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 			if parsed == nil {
 				parsed = providers.ExtractJSONObject(resp.Text)
 			}
+			if !reported(spec, parsed) {
+				var used providers.Usage
+				parsed, used = f.askForReport(call.context(), d, worker, specialistReq, budget)
+				usage = addProviderUsage(usage, used)
+			}
+			if !reported(spec, parsed) {
+				run.Status, run.Detail = "failed", "the agent left no report"
+				if truncatedAnswer(resp) {
+					run.Detail = "the agent's reply was cut off before it reported"
+				}
+			}
 			break
 		}
 		for _, call := range resp.ToolCalls {
@@ -723,6 +742,46 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 	run.FinishedAt = f.Clock.NowISO()
 	f.event("specialist_run", map[string]any{"case_id": c.ID, "role": run.Role, "status": run.Status, "turns": turns})
 	return run
+}
+
+func reported(spec model.SpecialistTemplate, parsed map[string]any) bool {
+	if spec.Reports == model.ReportsFinding {
+		return strings.TrimSpace(asString(parsed["finding"])) != ""
+	}
+	return parsed != nil
+}
+
+// askForReport asks an agent that left no report once more. A model that spent
+// its whole reply reasoning does so again when asked the same way, so this asks
+// for the report without the reasoning.
+func (f *Factory) askForReport(ctx context.Context, d model.Domain, worker providers.Provider, req providers.Request, budget *specialistBudget) (map[string]any, providers.Usage) {
+	ask := "Your last reply ended without a report. Send the complete report now, as short as it can be, in the JSON format you were asked for."
+	req.Tools, req.SkipTruncationRetry = nil, true
+	req.MaxTokens = max(req.MaxTokens, providers.ReasoningMaxTokens)
+	req.Instructions = strings.TrimSpace(req.Instructions + "\n" + ask)
+	if len(req.Messages) > 0 {
+		req.Messages = append(append([]providers.Message{}, req.Messages...), providers.Message{Role: "user", Content: ask})
+	}
+	var used providers.Usage
+	for _, effort := range []string{"none", "low"} {
+		if _, _, _, exhausted, _, _ := budget.snapshot(); exhausted || budget.hitWall() || ctx.Err() != nil {
+			break
+		}
+		req.ReasoningEffort = effort
+		resp, err := worker.Complete(ctx, req)
+		f.recordModelCall(d.ID, "specialist", worker, resp)
+		budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, worker))
+		used = providers.AddUsage(used, resp.Usage)
+		// Some models refuse to turn their reasoning off.
+		if err != nil || resp.Failed {
+			continue
+		}
+		if resp.Parsed != nil {
+			return resp.Parsed, used
+		}
+		return providers.ExtractJSONObject(resp.Text), used
+	}
+	return nil, used
 }
 
 // toolResultText gives the model JSON, not Go's print format.
