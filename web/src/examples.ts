@@ -105,7 +105,10 @@ export function readExamples(name: string, raw: string): Row[] {
 
 /** Records written for the factory already say which part is the answer. */
 export function isLabeled(row: Row): boolean {
-  return "expected" in row && (row.input != null || row.evidence != null || row.observations != null);
+  const { input, evidence, observations } = row;
+  // A spreadsheet can have a plain column with one of these names. That is not such a record.
+  const shaped = (input == null || (typeof input === "object" && !Array.isArray(input))) && [evidence, observations].every((list) => list == null || Array.isArray(list));
+  return "expected" in row && shaped && (input != null || evidence != null || observations != null);
 }
 
 export function columnsOf(rows: Row[]): string[] {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJSON, postJSON } from "./api";
-import { buildResult, buildSteps, mostAnswers, readable, type BuildRequest } from "./builds";
+import { buildResult, buildSteps, keptOld, keptReason, mostAnswers, readable, type BuildRequest } from "./builds";
 import type { SwarmBuildView } from "./types";
 
 const wait = 4000;
@@ -66,11 +66,13 @@ export function BuildPage({ id, request, canBuild, onStarted, onStartOver, onAge
     return <div className="column">{problem || <p>Loading…</p>}</div>;
   }
 
+  const improving = build.kind === "improve";
+  const kept = keptOld(build);
   const titles: Record<string, [string, string]> = {
-    building: ["Building your agents", "This can take several minutes. You can close this page and find it again on Home."],
-    ready: ["Your agents are built", buildResult(build)],
+    building: [improving ? "Improving your agents" : "Building your agents", "This can take several minutes. You can close this page and find it again on Home."],
+    ready: kept ? ["Nothing changed", keptReason(build)] : [improving ? "Your agents are improved" : "Your agents are built", buildResult(build)],
     needs_answers: ["The factory has a question", "It stopped, because it cannot choose without you."],
-    failed: ["Your agents were not built", build.reason || "No reason was recorded."],
+    failed: [improving ? "Your agents were not improved" : "Your agents were not built", build.reason || "No reason was recorded."],
   };
   const [title, lead] = titles[build.status ?? ""] ?? ["Building your agents", ""];
   const steps = buildSteps(build);
@@ -105,7 +107,7 @@ export function BuildPage({ id, request, canBuild, onStarted, onStartOver, onAge
           ))}
         </ol>
       )}
-      {build.status === "ready" && (build.assumptions?.length ?? 0) > 0 && (
+      {build.status === "ready" && !kept && (build.assumptions?.length ?? 0) > 0 && (
         <section className="panel" aria-label="What the factory assumed">
           <h2 className="field-title">What the factory assumed</h2>
           <p className="row-detail">If one is wrong, add a rule that says what is right.</p>
@@ -123,7 +125,7 @@ export function BuildPage({ id, request, canBuild, onStarted, onStartOver, onAge
           </button>
         </div>
       )}
-      {build.status === "failed" && canBuild && (
+      {build.status === "failed" && canBuild && !improving && (
         <div className="actions">
           <button type="button" className="primary" onClick={() => onStartOver(build.goal ?? "")}>
             Try again
@@ -142,6 +144,7 @@ function Questions({
   onStartOver,
 }: { build: SwarmBuildView } & Pick<Props, "request" | "canBuild" | "onStarted" | "onStartOver">) {
   const questions = build.questions ?? [];
+  const improving = build.kind === "improve";
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -156,11 +159,13 @@ function Questions({
           ))}
         </ul>
         <p>
-          {canBuild
-            ? "Your examples were not kept after you left this page. Start again, and put the answers in your goal or your rules."
+          {improving
+            ? "Your agents keep working as before. To answer, add a rule that says what is right."
+            : canBuild
+            ? "What you added was not kept after you left this page. Start again, and put the answers in your goal or your rules."
             : "Only an owner can answer, because that starts the build again."}
         </p>
-        {canBuild && (
+        {canBuild && !improving && (
           <div className="actions">
             <button type="button" className="primary" onClick={() => onStartOver(build.goal ?? "")}>
               Start again

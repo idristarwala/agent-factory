@@ -26,8 +26,8 @@ type Props = {
 const shown = 3;
 
 export function HomePage({ needs, loaded, domains, finished, canChangeMode, onOpenAnswer, onOpen, onMode, onStart, onOpenBuild, version }: Props) {
-  /** Null when they could not be read, so a tested goal is not called untested. */
-  const [allBuilds, setAllBuilds] = useState<SwarmBuildView[] | null>([]);
+  /** Undefined until they are read, and null when they could not be, so a running build or a test is never missed in silence. */
+  const [allBuilds, setAllBuilds] = useState<SwarmBuildView[] | null | undefined>(undefined);
   useEffect(() => {
     let current = true;
     getJSON("/api/swarms/builds").then(
@@ -59,12 +59,13 @@ export function HomePage({ needs, loaded, domains, finished, canChangeMode, onOp
     };
   }, [answerKey]);
 
-  if (!loaded) {
+  if (!loaded || allBuilds === undefined) {
     return <p className="column">Loading…</p>;
   }
 
   // Whoever may change modes may also start a goal: both are for an owner.
-  const firstVisit = domains.length === 0 && canChangeMode && builds.length === 0 && needsCount(needs) === 0 && needs.problems.length === 0;
+  const problems = allBuilds === null ? [...needs.problems, "goals being built"] : needs.problems;
+  const firstVisit = domains.length === 0 && canChangeMode && builds.length === 0 && needsCount(needs) === 0 && problems.length === 0;
   if (firstVisit) {
     return (
       <div className="column">
@@ -102,9 +103,9 @@ export function HomePage({ needs, loaded, domains, finished, canChangeMode, onOp
         {domains.length === 0 && !canChangeMode && <p>No goal is set up yet. Ask the person who runs Agent Factory to add one.</p>}
       </header>
 
-      {needs.problems.length > 0 && (
+      {problems.length > 0 && (
         <p role="alert" className="notice notice-warning">
-          Some things could not be loaded: {needs.problems.join(", ")}. There may be more waiting for you than is shown here.
+          Some things could not be loaded: {problems.join(", ")}. There may be more waiting for you than is shown here.
         </p>
       )}
 

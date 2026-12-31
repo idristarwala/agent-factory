@@ -335,6 +335,8 @@ export type SwarmScoreView = {
 
 export type SwarmBuildView = {
   id?: string;
+  /** "build" for a new goal, "improve" for a change to one that is already running. */
+  kind?: string;
   domain_id?: string;
   goal?: string;
   status?: string;

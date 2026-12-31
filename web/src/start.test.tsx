@@ -124,6 +124,24 @@ describe("following a build", () => {
     expect(await screen.findByText("Test results could not be loaded.")).toBeTruthy();
   });
 
+  it("does not take unread builds for a first visit", async () => {
+    serve("/", { "/api/swarms/builds": "fails" });
+    expect(await screen.findByText(/could not be loaded: goals being built/)).toBeTruthy();
+    expect(screen.queryByText("What should your agents do?")).toBeNull();
+  });
+
+  it("says when a change was dropped, without the score of the dropped design", async () => {
+    const improve = { ...building, kind: "improve", assumptions: ["Late means 30 days"] };
+    serve("/builds/b1", { "/api/swarms/builds/b1": { ...improve, status: "ready", reason: "unchanged: the new design did not do better on the held-back cases", single: { correct: 2, total: 8 } } });
+    expect(await screen.findByRole("heading", { level: 1, name: "Nothing changed" })).toBeTruthy();
+    expect(screen.getByText("The agents you had are still in use, because the new design did not do better on examples they had not seen.")).toBeTruthy();
+    expect(screen.queryByText(/2 of 8|Late means/)).toBeNull();
+    cleanup();
+    serve("/builds/b1", { "/api/swarms/builds/b1": { ...improve, status: "failed", reason: "the model stopped" } });
+    expect(await screen.findByRole("heading", { level: 1, name: "Your agents were not improved" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("keeps reading until the build ends, then says how good the agents are", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { routes } = serve("/builds/b1", { "/api/swarms/builds/b1": building });
@@ -160,7 +178,7 @@ describe("following a build", () => {
   it("says when the examples are gone, and why a build failed", async () => {
     serve("/builds/b1", { "/api/swarms/builds/b1": { ...building, status: "needs_answers", questions: ["Who?"] } });
     const user = userEvent.setup();
-    expect(await screen.findByText(/Your examples were not kept/)).toBeTruthy();
+    expect(await screen.findByText(/What you added was not kept/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Start again" }));
     expect(await screen.findByLabelText("Your goal")).toHaveValue("Sort requests");
     cleanup();
@@ -178,7 +196,10 @@ describe("reading examples and builds", () => {
     expect(() => readExamples("a.txt", "hello")).toThrow("could not be read");
     expect(() => readExamples("a.csv", " ")).toThrow("empty");
     expect(isLabeled({ input: { a: 1 }, expected: "x" })).toBe(true);
+    expect(isLabeled({ evidence: [], expected: "x" })).toBe(true);
     expect(isLabeled({ a: 1, expected: "x" })).toBe(false);
+    expect(readExamples("a.csv", "input,expected\nBroken item,returns\n").some(isLabeled)).toBe(false);
+    expect(likelyAnswer(["input", "expected"])).toBe("expected");
     expect([likelyAnswer(["a", "label", "answer"]), likelyAnswer(["Answer"]), likelyAnswer(["a"])]).toEqual(["answer", "Answer", ""]);
   });
 

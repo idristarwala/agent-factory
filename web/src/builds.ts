@@ -74,6 +74,18 @@ function finalScore(build: SwarmBuildView): SwarmScoreView | undefined {
   return build.team_kept ? build.team : build.single;
 }
 
+/** The factory tried a change and kept the agents that were there. The scores are then those of the change it dropped. */
+export function keptOld(build: SwarmBuildView): boolean {
+  return build.status === "ready" && (build.reason ?? "").startsWith("unchanged");
+}
+
+export function keptReason(build: SwarmBuildView): string {
+  const why = plainStep((build.reason ?? "").replace(/^unchanged:?\s*/, ""))
+    .replace(/the held-back cases/g, "examples they had not seen")
+    .replace(/practice case\b/g, "practice example");
+  return `The agents you had are still in use${why ? `, because ${why}` : ""}.`;
+}
+
 export function buildResult(build: SwarmBuildView): string {
   const score = countIn(finalScore(build));
   if (!score) {
