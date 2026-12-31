@@ -1,6 +1,6 @@
-# Prove It methodology
+# Release scorecard methodology
 
-This document defines every metric on the v1.3.0 Prove It scorecard, the direction of improvement, aggregation, intervals, error handling, holdout rules, and limitations.
+This document defines every metric on the Prove It scorecard, the direction of improvement, aggregation, intervals, error handling, holdout rules, and limitations.
 
 The scorecard is generated from recorded run output by `python3 benchmarks/proveit/reproduce.py`. Pull-request CI uses the offline mode. A live sweep is manual and requires `PHASE13_SPEND_CAP_USD`.
 
@@ -13,7 +13,7 @@ Each comparable row is a **win**, **tie**, **loss**, or **inconclusive** differe
 - **loss**: Agent Factory is worse by more than `1e-6`, and a published interval does not contain zero.
 - **inconclusive**: a method failed, a pair is `not_applicable`, a score is missing, or the confidence interval contains zero.
 
-Offline fixture results and live results are reported in separate sections. Historical v0.9.0 and v1.1.0 scorecards used different protocols and are listed as prior-release references.
+Offline fixture results and live results are reported in separate sections.
 
 ## Metrics
 
