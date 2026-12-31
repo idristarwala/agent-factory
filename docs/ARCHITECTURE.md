@@ -899,7 +899,7 @@ A domain folder supplies goal, case definition, allowed answers and actions, aut
 - **Tool loop.** The worker calls tools and reads results until it gives a final answer or reaches `max_tool_steps`, which defaults to 15. It may call only tools the operator marked `read_only`.
 - **Context.** Large tool outputs are stored as artifacts and paged on demand. Long conversations are compacted without losing evidence ids or case constraints.
 - **Recovery.** The loop detects repeated calls, repairs small argument errors, falls back to another model after a refusal, and wraps up near its limits.
-- **Boundaries.** The HTTP API refuses a stdio `command` unless it is listed in `AGENT_FACTORY_MCP_COMMAND_ALLOWLIST`. Changes to outside systems still go through preview, authorize, execute, and settle.
+- **Boundaries.** The HTTP API refuses a stdio `command` unless it is listed in `AGENT_FACTORY_MCP_COMMAND_ALLOWLIST`. Stdio children receive an OS environment allowlist plus declared `env` values, not the factory process environment. Changes to outside systems still go through preview, authorize, execute, and settle.
 
 Domains without MCP servers use a single model call. Messages, tool traces, and token usage are stored on the case.
 
