@@ -2,11 +2,12 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { asRows, deleteJSON, getJSON, pageMeta, postJSON, setUnauthorizedHandler } from "./api";
 import { CaseDetail } from "./CaseDetail";
 import { AdvancedPage } from "./AdvancedPage";
+import { AgentsPage } from "./AgentsPage";
 import { HomePage } from "./HomePage";
 import { Menu } from "./Menu";
 import { loadNeeds, needsCount, noNeeds, type Needs } from "./needs";
 import { NeedsYouPage } from "./NeedsYouPage";
-import { answerPath, casePath, rulePath, lessonPath, navigateTo, parseRoute, patternPath, proposalPath } from "./route";
+import { agentPath, answerPath, casePath, rulePath, lessonPath, navigateTo, parseRoute, patternPath, proposalPath } from "./route";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { subscribeStream } from "./streams";
 import { ConflictsPanel } from "./ConflictsPanel";
@@ -70,6 +71,7 @@ export function App() {
   const [tab, setTab] = useState<TabId>("home");
   const [focusAnswer, setFocusAnswer] = useState("");
   const [focusRule, setFocusRule] = useState("");
+  const [focusAgent, setFocusAgent] = useState<{ domainId: string; agentId: string } | null>(null);
   const [version, setVersion] = useState(0);
   const [needs, setNeeds] = useState<Needs>(noNeeds);
   const [needsLoaded, setNeedsLoaded] = useState(false);
@@ -154,7 +156,7 @@ export function App() {
       setStatus((await getJSON("/api/status")) as Row);
       const loadedDomains = (await getJSON("/api/domains")) as DomainView[];
       setDomains(Array.isArray(loadedDomains) ? loadedDomains : []);
-      if (next === "home" || next === "needs-you" || next === "rules" || next === "advanced") {
+      if (next === "home" || next === "needs-you" || next === "agents" || next === "rules" || next === "advanced") {
         setRows([]);
         return;
       }
@@ -312,6 +314,7 @@ export function App() {
     setNeedsLoaded(false);
     setFocusAnswer("");
     setFocusRule("");
+    setFocusAgent(null);
     setProposalDetails({});
     setLessonDetails({});
     setLessonPreviews({});
@@ -342,6 +345,9 @@ export function App() {
       } else if (route.kind === "rule") {
         setFocusRule(route.ruleId);
         setTab("rules");
+      } else if (route.kind === "agent") {
+        setFocusAgent({ domainId: route.domainId, agentId: route.agentId });
+        setTab("agents");
       } else if (route.kind === "case") {
         setTab("cases");
         void (async () => {
@@ -360,6 +366,7 @@ export function App() {
       } else if (route.kind === "tab" && pages.some((item) => item === route.tab)) {
         setFocusAnswer("");
         setFocusRule("");
+        setFocusAgent(null);
         setTab(route.tab as TabId);
       } else if (route.kind === "home") {
         setTab("home");
@@ -403,7 +410,7 @@ export function App() {
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
         return;
       }
-      if (event.key === "?" && tab !== "home" && tab !== "needs-you" && tab !== "rules" && tab !== "advanced") {
+      if (event.key === "?" && tab !== "home" && tab !== "needs-you" && tab !== "agents" && tab !== "rules" && tab !== "advanced") {
         event.preventDefault();
         setShortcutsOpen(true);
         return;
@@ -704,7 +711,7 @@ export function App() {
     navigateTo(next === "home" ? "/" : `/${next}`);
   };
 
-  if (tab === "home" || tab === "needs-you" || tab === "rules" || tab === "advanced") {
+  if (tab === "home" || tab === "needs-you" || tab === "agents" || tab === "rules" || tab === "advanced") {
     return (
       <div className="shell">
         <Menu principal={principal} tab={tab} waiting={needsCount(needs)} onOpen={open} onSignOut={() => void signOut()} />
@@ -763,6 +770,18 @@ export function App() {
               onOpenRule={(id) => navigateTo(rulePath(id))}
               onBack={() => open("rules")}
               onChanged={refreshNeeds}
+            />
+          )}
+          {tab === "agents" && (status === null || !needsLoaded) && <p className="column">Loading…</p>}
+          {tab === "agents" && status !== null && needsLoaded && (
+            <AgentsPage
+              domains={domains}
+              needs={needs}
+              focus={focusAgent}
+              version={version}
+              onOpenAgent={(domainId, agentId) => navigateTo(agentPath(domainId, agentId))}
+              onOpenCase={(id) => navigateTo(casePath(id))}
+              onBack={() => open("agents")}
             />
           )}
           {tab === "advanced" && <AdvancedPage principal={principal} onOpen={open} />}

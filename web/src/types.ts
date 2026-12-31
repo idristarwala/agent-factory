@@ -270,6 +270,9 @@ export type DomainView = {
   team_mode?: string;
   requested_team_mode?: string;
   baseline_gate?: BaselineGate | null;
+  specialists?: AgentView[];
+  specialist_policy?: { require_baseline_gate?: boolean; max_rounds?: number };
+  adversarial_verifier?: { enabled?: boolean };
   extends?: string[];
   provenance?: {
     chain?: Array<{
@@ -312,8 +315,42 @@ export type ShadowSummary = {
   fail?: boolean;
 };
 
+export type AgentView = {
+  id?: string;
+  role?: string;
+  prompt?: string;
+  tools?: string[];
+  reports?: string;
+  created_by?: string;
+};
+
+export type SwarmScoreView = {
+  correct?: number;
+  total?: number;
+  fields?: number;
+  fields_correct?: number;
+  tokens?: number;
+  cost_usd?: number;
+};
+
+export type SwarmBuildView = {
+  id?: string;
+  domain_id?: string;
+  status?: string;
+  step?: string;
+  reason?: string;
+  agents?: AgentView[];
+  team_required?: boolean;
+  single?: SwarmScoreView;
+  team?: SwarmScoreView;
+  created_at?: string;
+  finished_at?: string;
+};
+
 export type BaselineGate = {
   status?: string;
+  case_count?: number;
+  evaluated_at?: string;
   single_accuracy?: number;
   specialist_accuracy?: number;
   accuracy_delta?: number;
@@ -405,5 +442,6 @@ export type SpecialistTrace = {
   budget_exhausted?: boolean;
   exhausted_reason?: string;
   synthesized_answer?: unknown;
-  runs?: Array<{ id?: string; role?: string; status?: string; answer?: unknown }>;
+  created_at?: string;
+  runs?: Array<{ id?: string; role?: string; status?: string; answer?: unknown; finding?: string; detail?: string }>;
 };

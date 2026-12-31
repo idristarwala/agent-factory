@@ -3,6 +3,7 @@ export type RouteMatch =
   | { kind: "proposal"; domainId: string; proposalId: string }
   | { kind: "answer"; proposalId: string }
   | { kind: "rule"; ruleId: string }
+  | { kind: "agent"; domainId: string; agentId: string }
   | { kind: "case"; caseId: string }
   | { kind: "lesson"; lessonId: string }
   | { kind: "pattern"; patternId: string }
@@ -21,6 +22,10 @@ export function parseRoute(pathname: string): RouteMatch {
   const rule = path.match(/^\/rules\/([^/]+)$/);
   if (rule) {
     return { kind: "rule", ruleId: decodeURIComponent(rule[1]) };
+  }
+  const agent = path.match(/^\/agents\/([^/]+)\/([^/]+)$/);
+  if (agent) {
+    return { kind: "agent", domainId: decodeURIComponent(agent[1]), agentId: decodeURIComponent(agent[2]) };
   }
   const caseMatch = path.match(/^\/cases\/([^/]+)$/);
   if (caseMatch) {
@@ -60,6 +65,10 @@ export function answerPath(proposalId: string): string {
 
 export function rulePath(ruleId: string): string {
   return `/rules/${encodeURIComponent(ruleId)}`;
+}
+
+export function agentPath(domainId: string, agentId: string): string {
+  return `/agents/${encodeURIComponent(domainId)}/${encodeURIComponent(agentId)}`;
 }
 
 export function casePath(caseId: string): string {
