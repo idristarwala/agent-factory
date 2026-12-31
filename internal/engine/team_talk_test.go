@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -81,5 +82,42 @@ func TestALongReportReachesTheNextAgentWhole(t *testing.T) {
 	}
 	if text := reportText(report, reportRoom(short, nil)); !strings.Contains(text, "cut short") {
 		t.Fatal("a report crowds out a short case")
+	}
+}
+
+// wordless is a model that spends its reply reasoning unless told not to.
+type wordless struct {
+	quiet    bool
+	requests []providers.Request
+}
+
+func (*wordless) Name() string { return "wordless" }
+
+func (w *wordless) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+	w.requests = append(w.requests, req)
+	if !w.quiet && req.ReasoningEffort == "none" {
+		return providers.Response{Text: `{"finding":"two boxes","reasons":["counted"]}`, Usage: providers.Usage{TotalTokens: 5}}, nil
+	}
+	return providers.Response{Truncated: true, FinishReason: "length", Usage: providers.Usage{TotalTokens: 5}}, nil
+}
+
+func TestAnAgentWithoutAReportIsAskedOnceMore(t *testing.T) {
+	for _, quiet := range []bool{false, true} {
+		f := openTrustFactory(t)
+		d := defineTrustDomain(t, f, model.GovernanceHybrid, model.TrustLadderConfig{}, model.CriticConfig{})
+		worker := &wordless{quiet: quiet}
+		f.Roles.Worker = worker
+		policy := model.SpecialistPolicy{MaxSpecialists: 1, MaxTurnsPerSpecialist: 2, MaxTotalTokens: 1000, MaxCostUSD: 1, MaxConcurrency: 1}
+		spec := model.SpecialistTemplate{ID: "counter", Role: "counter", Prompt: "Count.", Reports: model.ReportsFinding}
+		run := f.runSpecialist(model.Case{ID: "c1", DomainID: d.ID}, d, providers.Request{}, nil, nil, spec, policy, &specialistBudget{policy: policy, started: time.Now()}, specialistCall{})
+		if quiet {
+			if run.Status != "failed" || run.Detail != "the agent's reply was cut off before it reported" {
+				t.Fatalf("an empty report went unnoticed: %+v", run)
+			}
+			continue
+		}
+		if run.Status != "completed" || run.Finding != "two boxes" || run.Usage.TotalTokens != 10 || len(worker.requests) != 2 {
+			t.Fatalf("%d calls: %+v", len(worker.requests), run)
+		}
 	}
 }
