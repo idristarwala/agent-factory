@@ -370,7 +370,7 @@ func TestAShortEventIsNotMergedIntoABroaderClaim(t *testing.T) {
 					sold += 12
 				}
 				sold = math.Max(1, math.Round(sold))
-				if store == "s2" && sku == "a" && i >= 20 && i < 32 {
+				if store == "s2" && sku == "a" && i >= 20 && i < 27 {
 					sold = 0
 				}
 				records = append(records, map[string]any{"store": store, "sku": sku, "sold": sold})
