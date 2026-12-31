@@ -54,6 +54,14 @@ func Generate(routes []Route) ([]byte, error) {
 		"pin": schemaDoc{"type": "boolean"}, "comment": schemaDoc{"type": "string"},
 	})
 	components["TurnRequest"] = objectSchema(nil, schemaDoc{"message": schemaDoc{"type": "string"}, "content": schemaDoc{"type": "string"}})
+	components["SwarmBuildRequest"] = objectSchema([]string{"goal"}, schemaDoc{
+		"goal": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"},
+		"cases":         schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
+		"answer_column": schemaDoc{"type": "string"}, "rules": schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
+		"answers":    schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "string"}},
+		"max_rounds": schemaDoc{"type": "integer"}, "max_agents": schemaDoc{"type": "integer"},
+		"spending_limit": schemaDoc{"type": "number", "exclusiveMinimum": 0, "description": "USD the build and the new domain may spend. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD, or 25."},
+	})
 	components["IssueTokenRequest"] = objectSchema(nil, schemaDoc{
 		"actor_id": schemaDoc{"type": "string"}, "name": schemaDoc{"type": "string"},
 		"scopes": schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}}, "expires_at": schemaDoc{"type": "string"},
@@ -65,6 +73,7 @@ func Generate(routes []Route) ([]byte, error) {
 	components["Status"] = objectSchema(nil, schemaDoc{
 		"counts":   schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "integer"}},
 		"provider": schemaDoc{"type": "string"}, "token_usage": schemaDoc{"type": "object", "additionalProperties": true},
+		"default_build_limit_usd": schemaDoc{"type": "number"},
 	})
 	components["Investigation"] = objectSchema([]string{"id"}, schemaDoc{
 		"id": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"}, "question": schemaDoc{"type": "string"},
@@ -166,6 +175,8 @@ func requestSchema(route Route) schemaDoc {
 		return ref("TurnRequest")
 	case route.Path == "/api/tokens":
 		return ref("IssueTokenRequest")
+	case route.Path == "/api/swarms/builds" && route.Method == "POST":
+		return ref("SwarmBuildRequest")
 	case route.Path == "/api/actors":
 		return ref("Person")
 	case route.Path == "/api/investigations":

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Engine
+
+- The owner can set a goal build's spending limit. `agent-factory build --spending-limit USD`, `spending_limit` on `POST /api/swarms/builds`, and the web build form take a positive USD amount. Builds that omit it use `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25 when that is unset. Zero and negative values are refused. The build record and the app show the limit. See #769.
+
 ## 1.8.0 - 2026-12-31
 
 ### Security

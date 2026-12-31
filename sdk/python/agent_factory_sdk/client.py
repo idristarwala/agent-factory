@@ -487,7 +487,10 @@ class AgentFactoryClient:
         return self._request("GET", "/api/v1/evaluator-locks/" + urllib.parse.quote(lock_id, safe=""))
 
     def build_swarm(self, body: dict[str, Any]) -> dict[str, Any]:
-        """The steward builds agents for a goal in the background. Follow it with get_swarm_build."""
+        """The steward builds agents for a goal in the background. Follow it with get_swarm_build.
+
+        body may include spending_limit (USD, greater than zero). Omitted uses the factory default.
+        """
         return self._request("POST", "/api/v1/swarms/builds", body)
 
     def get_swarm_build(self, build_id: str) -> dict[str, Any]:

@@ -62,6 +62,19 @@ func TestReportCLIRendersFindingHTML(t *testing.T) {
 	}
 }
 
+func TestBuildRejectsASpendingLimitThatIsNotPositive(t *testing.T) {
+	for _, limit := range []string{"0", "-2"} {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"build", "--goal", "Sort parcels", "--spending-limit", limit}, &stdout, &stderr)
+		if code == 0 {
+			t.Fatalf("--spending-limit %s should fail", limit)
+		}
+		if !strings.Contains(stderr.String(), "greater than zero") {
+			t.Fatalf("stderr=%s", stderr.String())
+		}
+	}
+}
+
 func TestUnknownCommandPointsToHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"nope"}, &stdout, &stderr)

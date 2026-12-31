@@ -179,7 +179,7 @@ commands:
   evaluate             run the offline evaluation harness [--live]
   eval                 score a domain against labeled past cases [--domain ID] [--cases FILE] [--live]
   lessons              list stored lessons
-  build --goal TEXT [--cases FILE] let the steward build and test the agents a goal needs
+  build --goal TEXT [--cases FILE] [--spending-limit USD] let the steward build and test the agents a goal needs
   run --domain ID --cases FILE     answer new cases with a built domain
   feedback --case ID --answer ANSWER --words TEXT  correct a result; the reason can become a rule
   rules --domain ID    show the rules, where each came from, and if it helps
@@ -248,6 +248,10 @@ func examplesDir() string {
 
 func openFactory(stderr io.Writer) (*engine.Factory, int) {
 	if err := providers.ValidateEnv(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return nil, 1
+	}
+	if _, err := engine.DefaultBuildLimitUSD(); err != nil {
 		fmt.Fprintln(stderr, err)
 		return nil, 1
 	}
@@ -327,6 +331,10 @@ func workerCount(noWorkers bool) int {
 
 func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTargets []string, stderr io.Writer) int {
 	if err := providers.ValidateEnv(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if _, err := engine.DefaultBuildLimitUSD(); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}

@@ -262,7 +262,7 @@ export class AgentFactoryClient {
     return this.request("POST", `/api/v1/deferred/${encodeURIComponent(id)}/resolve`, { approved });
   }
 
-  /** The steward builds agents for a goal in the background. Follow it with getSwarmBuild. */
+  /** The steward builds agents for a goal in the background. Follow it with getSwarmBuild. body may include spending_limit (USD, greater than zero). */
   buildSwarm(body: Json): Promise<Json> {
     return this.request("POST", "/api/v1/swarms/builds", body);
   }

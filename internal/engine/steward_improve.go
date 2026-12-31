@@ -93,6 +93,7 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "improve", DomainID: domainID, Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: actorID, CreatedAt: f.Clock.NowISO(),
 		PracticeCases: len(run.practice), HeldOutCases: len(run.heldOut), Agents: design.Draft.Agents, TeamKept: design.TeamKept, Rounds: []model.SwarmBuildRound{},
+		SpendingLimit: d.SpendingLimit,
 	}
 	return run, nil
 }

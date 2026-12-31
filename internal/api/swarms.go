@@ -21,14 +21,15 @@ func (s *Server) swarmBuild(w http.ResponseWriter, r *http.Request) {
 // startSwarmBuild returns at once; the build record shows progress.
 func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Goal         string            `json:"goal"`
-		DomainID     string            `json:"domain_id"`
-		Cases        []map[string]any  `json:"cases"`
-		AnswerColumn string            `json:"answer_column"`
-		Rules        []string          `json:"rules"`
-		Answers      map[string]string `json:"answers"`
-		MaxRounds    int               `json:"max_rounds"`
-		MaxAgents    int               `json:"max_agents"`
+		Goal          string            `json:"goal"`
+		DomainID      string            `json:"domain_id"`
+		Cases         []map[string]any  `json:"cases"`
+		AnswerColumn  string            `json:"answer_column"`
+		Rules         []string          `json:"rules"`
+		Answers       map[string]string `json:"answers"`
+		MaxRounds     int               `json:"max_rounds"`
+		MaxAgents     int               `json:"max_agents"`
+		SpendingLimit *float64          `json:"spending_limit"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -37,6 +38,13 @@ func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 	req := engine.BuildSwarmInput{
 		Goal: in.Goal, DomainID: in.DomainID, Rules: in.Rules, Answers: in.Answers, ActorID: actor(r).ID,
 		MaxRounds: in.MaxRounds, MaxAgents: in.MaxAgents,
+	}
+	if in.SpendingLimit != nil {
+		if err := engine.CheckBuildSpendingLimit(*in.SpendingLimit); err != nil {
+			writeErr(w, errs.Refuse(err.Error()))
+			return
+		}
+		req.SpendingLimit = *in.SpendingLimit
 	}
 	if len(in.Cases) > 0 {
 		cases, err := engine.PastCases(in.Cases, in.AnswerColumn)

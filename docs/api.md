@@ -39,7 +39,7 @@
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/api/domains/load` | Load a folder path under `AGENT_FACTORY_ALLOWED_ROOT` or an inline domain definition. Resolves `extends` for a folder path. Inline `extends` is refused. |
-| GET/POST | `/api/swarms/builds` `/api/swarms/builds/{id}` | Start, list, or read a build: the steward designs, tests, and corrects the agents a goal needs |
+| GET/POST | `/api/swarms/builds` `/api/swarms/builds/{id}` | Start, list, or read a build: the steward designs, tests, and corrects the agents a goal needs. POST may send `spending_limit` (USD, greater than zero). Omitted uses `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25. The build record includes `spending_limit` |
 | GET/POST | `/api/domains/{id}/rules` | List the rules that govern a domain, with source, state, and score, or add one |
 | POST | `/api/domains/{id}/rules/learn` | Read new feedback, look for new rules, and test them |
 | POST | `/api/rules/{id}/approve` `/pause` | Switch a waiting rule on, or pause one |

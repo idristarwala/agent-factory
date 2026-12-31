@@ -17,7 +17,7 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 
 | Command | Purpose |
 | --- | --- |
-| `build --goal TEXT --cases FILE [--rule TEXT] [--reply Q=A] [--max-agents N] [--rounds N]` | Let the steward design, test, and correct the agents a goal needs, from past cases with known answers |
+| `build --goal TEXT --cases FILE [--rule TEXT] [--reply Q=A] [--max-agents N] [--rounds N] [--spending-limit USD]` | Let the steward design, test, and correct the agents a goal needs, from past cases with known answers. `--spending-limit` is the USD cap for the build and the new domain. Omitted uses `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25 |
 | `run --domain ID --cases FILE` | Answer new cases and print one JSON result per line |
 | `feedback --case ID --answer TEXT --words TEXT` | Correct a result and say why. The reason can become a rule |
 | `rules --domain ID [--add TEXT] [--learn] [--approve ID] [--pause ID] [--choose ID]` | List the rules with their source and score, or change them |
