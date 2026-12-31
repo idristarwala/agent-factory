@@ -336,9 +336,14 @@ export type SwarmScoreView = {
 export type SwarmBuildView = {
   id?: string;
   domain_id?: string;
+  goal?: string;
   status?: string;
   step?: string;
   reason?: string;
+  questions?: string[];
+  assumptions?: string[];
+  rounds?: { round?: number; change?: string; error?: string; practice?: SwarmScoreView }[];
+  held_out_cases?: number;
   agents?: AgentView[];
   team_kept?: boolean;
   team_required?: boolean;

@@ -29,18 +29,18 @@ export function agentJob(agent: AgentView): string {
   return (agent.prompt ?? "").trim().split(/(?<=[.!?])\s/)[0];
 }
 
-/** `requests` is the size of the test, which is smaller than `total` when each answer has several parts. */
-export type Count = { right: number; total: number; requests: number; of: string };
+/** `requests` is the size of the test, which is smaller than `total` when each answer has several parts. `whole` counts the answers with every part right. */
+export type Count = { right: number; total: number; requests: number; whole: number; of: string };
 
 /** Answers with several parts are compared part by part, as the server does. */
-function countIn(score: SwarmScoreView | null | undefined): Count | null {
+export function countIn(score: SwarmScoreView | null | undefined): Count | null {
   if (!score) {
     return null;
   }
   if ((score.fields ?? 0) > 0) {
-    return { right: score.fields_correct ?? 0, total: score.fields ?? 0, requests: score.total ?? 0, of: "details" };
+    return { right: score.fields_correct ?? 0, total: score.fields ?? 0, requests: score.total ?? 0, whole: score.correct ?? 0, of: "details" };
   }
-  return (score.total ?? 0) > 0 ? { right: score.correct ?? 0, total: score.total ?? 0, requests: score.total ?? 0, of: "" } : null;
+  return (score.total ?? 0) > 0 ? { right: score.correct ?? 0, total: score.total ?? 0, requests: score.total ?? 0, whole: score.correct ?? 0, of: "" } : null;
 }
 
 export function countText(count: Count | TestResult): string {
@@ -64,7 +64,13 @@ export function comparison(domain: DomainView, builds: SwarmBuildView[]): Compar
   const gate = domain.baseline_gate;
   const cases = gate?.case_count ?? 0;
   if (gate && cases > 0 && (!same || String(gate.evaluated_at ?? "") > String(build.finished_at ?? ""))) {
-    const part = (rate: number | undefined): Count => ({ right: Math.round((rate ?? 0) * cases), total: cases, requests: cases, of: "" });
+    const part = (rate: number | undefined): Count => ({
+      right: Math.round((rate ?? 0) * cases),
+      total: cases,
+      requests: cases,
+      whole: Math.round((rate ?? 0) * cases),
+      of: "",
+    });
     return { ...nothing, one: part(gate.single_accuracy), group: part(gate.specialist_accuracy), size: agents.length };
   }
   if (!same) {
@@ -100,7 +106,7 @@ export function summary(domain: DomainView, builds: SwarmBuildView[], tests: Eva
     return { title, lead: (latest ? `Together they got ${countText(latest)} in the latest test.${early(latest)}` : untested) + asked, compared, group };
   }
   if (together && one) {
-    if (together.right > one.right) {
+    if (together.right > one.right || (together.right === one.right && together.whole > one.whole)) {
       return { title: "One agent, one goal", lead: "A group did better in the test, but it is not switched on." + early(together), compared, group };
     }
     const how = together.right === one.right ? "was no better" : "did worse";
@@ -111,9 +117,18 @@ export function summary(domain: DomainView, builds: SwarmBuildView[], tests: Eva
   return { title: "One agent, one goal", lead: (score ? `It got ${countText(score)} in the latest test.${early(score)}` : "Not tested yet, so check its answers with care.") + planned, compared, group };
 }
 
+/** How often the goal's agents are right: the newest full test, or else the test the factory ran when it built them. */
+export function currentScore(domain: DomainView, builds: SwarmBuildView[], tests: EvalRunView[]): Count | TestResult | null {
+  const { one, group } = comparison(domain, builds);
+  return latestTest(tests, domain.id) ?? (groupWorks(domain) ? group : one);
+}
+
 export function effortText(effort: number | null): string {
   if (effort === null) {
     return "";
+  }
+  if (effort < 0.75) {
+    return "Costs less";
   }
   const times = Math.round(effort);
   return times > 1 ? `Costs about ${times === 2 ? "twice" : `${numberWord(times).toLowerCase()} times`} as much` : "Costs about the same";
@@ -128,7 +143,7 @@ export function buildNews(domain: DomainView, builds: SwarmBuildView[]): string 
     return `The factory is trying to improve this. ${newest.step ?? ""}`.trim().replace(/[^.?!]$/, "$&.");
   }
   if (newest?.status === "failed") {
-    return `The last try to improve this did not finish, so nothing changed: ${newest.reason ?? "no reason was recorded"}`;
+    return `The last try to improve this did not finish, so nothing changed: ${newest.reason || "no reason was recorded"}`;
   }
   return "";
 }
