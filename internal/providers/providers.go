@@ -1265,6 +1265,28 @@ const PurposeCoordinate = "coordinate"
 // conversation must append it, because their prompt is built from the messages.
 const CoordinatePrompt = "You form the team for this job. Return a JSON object with key specialists: an array of {id, role, prompt, tools, model_tier}. Create only the agents the goal and this case need, give each one distinct work, and return an empty array when one agent is enough. Leave tools empty to allow every read-only tool the domain has, and leave model_tier empty for the default model. Do not answer the case."
 
+// PurposeSteward asks the steward to design a domain and its agents for a goal.
+const PurposeSteward = "steward"
+
+const stewardPrompt = `You are the steward. Turn the goal into a small team of agents that reaches it on cases nobody has seen yet. Return one JSON object with these keys.
+id: a short lowercase name for this job, with hyphens.
+case_definition: one or two words for what one case is.
+skill: the working instructions every agent reads. Write the rules you can infer from the goal, the known rules and the past cases: thresholds, precedence when rules collide, how to treat missing values, and what each allowed answer means. Test each rule against every past case before you write it. Prefer the simplest rule that fits all of them.
+allowed_answers: the answers a case can end with. Keep the known answers when they are given.
+agents: the agents to create, or an empty list when one agent can do the whole job. Give each agent one distinct check or question, name the evidence it should read, and tell it what to report. Agents report findings and the factory's own coordinator combines them into the answer, so do not create a coordinator or a decider.
+assumptions: choices you made that a person may want to check. Always include each threshold or precedence the past cases leave open, with the value you chose.
+questions: at most three questions, only when no sensible design is possible without the answer. Otherwise leave it empty.
+change: one sentence on what you changed from the previous design and why. Leave it empty for the first design.
+When a previous design and its mistakes are given, fix the cause of the mistakes. Add an agent, drop one, or rewrite an instruction. Do not list individual past cases as rules.
+You cannot grant tools, permissions, spending or outside actions.`
+
+// PurposeFinding asks one team member for its finding, not for the case's answer.
+const PurposeFinding = "finding"
+
+// FindingPrompt is the team member's task. Requests that already carry a
+// conversation must append it.
+const FindingPrompt = "You are one member of a team. Do only the job in your brief and leave the case's final answer to the coordinator. Return a JSON object with keys finding (string: what you found, with the values it rests on) and reasons (array of strings). Say so when the evidence you need is missing."
+
 func buildPrompt(req Request) string {
 	safe := redact.Value(map[string]any{
 		"purpose":             req.Purpose,
@@ -1283,6 +1305,10 @@ func buildPrompt(req Request) string {
 		return "Return a JSON object with key readings (array). Each reading has statement (string), scope (object with kind string and optional field/equals/case_id), effect (object), and one_time (boolean). Do not use scope kind all unless the feedback clearly applies to every case in the domain. Use only the domain field names supplied in fields or answer_fields. If the feedback names a field that is not in that list, do not invent a lesson; the engine will ask a clarifying question. Input: " + string(b)
 	case PurposeCoordinate:
 		return CoordinatePrompt + " Input: " + string(b)
+	case PurposeSteward:
+		return stewardPrompt + "\nInput: " + string(b)
+	case PurposeFinding:
+		return FindingPrompt + " Input: " + string(b)
 	case "assess":
 		return "Return a JSON object with keys verdict (string), notes (string). verdict must be one of supports, reject, needs_revision, undetermined, inconclusive. Input: " + string(b)
 	case "discovery_specialist", "discovery_critic":

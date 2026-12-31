@@ -1,0 +1,187 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/model"
+)
+
+type textList []string
+
+func (l *textList) String() string { return strings.Join(*l, "; ") }
+
+func (l *textList) Set(value string) error {
+	*l = append(*l, value)
+	return nil
+}
+
+func runBuild(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("build", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	goal := fs.String("goal", "", "what the agents should achieve, in plain language")
+	cases := fs.String("cases", "", "past cases with the answer a person gave: CSV, JSON, or JSONL")
+	answer := fs.String("answer", "", "column in the past cases that holds the answer")
+	domain := fs.String("domain", "", "name for the new domain")
+	rounds := fs.Int("rounds", 0, "designs the steward may try, default 3")
+	agents := fs.Int("max-agents", 0, "most agents the steward may create, default 4")
+	asJSON := fs.Bool("json", false, "print the full build record")
+	var rules, replies textList
+	fs.Var(&rules, "rule", "a rule you already know; repeat for more")
+	fs.Var(&replies, "reply", "\"question=answer\" for a question the steward asked; repeat for more")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*goal) == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory build --goal TEXT [--cases FILE] [--answer COLUMN] [--rule TEXT] [--json]")
+		return 2
+	}
+	in := engine.BuildSwarmInput{Goal: *goal, Rules: rules, DomainID: *domain, ActorID: "local", MaxRounds: *rounds, MaxAgents: *agents}
+	for _, reply := range replies {
+		question, text, ok := strings.Cut(reply, "=")
+		if !ok {
+			fmt.Fprintln(stderr, "--reply takes \"question=answer\"")
+			return 2
+		}
+		if in.Answers == nil {
+			in.Answers = map[string]string{}
+		}
+		in.Answers[strings.TrimSpace(question)] = strings.TrimSpace(text)
+	}
+	if *cases != "" {
+		loaded, err := engine.LoadPastCases(*cases, *answer)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		in.Cases = loaded
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	build, err := f.BuildSwarm(ctx, in)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if *asJSON {
+		writeIndented(stdout, build)
+	} else {
+		printBuild(stdout, build)
+	}
+	if build.Status == model.SwarmBuildFailed {
+		return 1
+	}
+	return 0
+}
+
+func runImprove(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("improve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domain := fs.String("domain", "", "domain the steward built")
+	asJSON := fs.Bool("json", false, "print the full build record")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *domain == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory improve --domain ID [--json]")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	build, err := f.ImproveSwarm(ctx, *domain, "local")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if *asJSON {
+		writeIndented(stdout, build)
+	} else {
+		fmt.Fprintf(stdout, "%s: %s\n", build.DomainID, build.Reason)
+	}
+	return 0
+}
+
+func printBuild(out io.Writer, build model.SwarmBuild) {
+	switch build.Status {
+	case model.SwarmBuildNeedsAnswers:
+		fmt.Fprintln(out, "The steward needs an answer first. Run build again with --reply \"question=answer\".")
+		for _, question := range build.Questions {
+			fmt.Fprintln(out, "  ?", question)
+		}
+		return
+	case model.SwarmBuildFailed:
+		fmt.Fprintln(out, "No working design:", build.Reason)
+		return
+	}
+	fmt.Fprintf(out, "Built %s in practice mode: nothing it decides leaves the factory.\n", build.DomainID)
+	fmt.Fprintf(out, "Result: %s.\n", build.Reason)
+	for _, agent := range build.Agents {
+		fmt.Fprintf(out, "  agent %s: %s\n", agent.ID, agent.Prompt)
+	}
+	for _, note := range build.Assumptions {
+		fmt.Fprintln(out, "  assumed:", note)
+	}
+	fmt.Fprintf(out, "Next: agent-factory run --domain %s --cases NEW_CASES\n", build.DomainID)
+}
+
+func runCases(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domain := fs.String("domain", "", "domain id")
+	cases := fs.String("cases", "", "new cases: CSV, JSON, or JSONL")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *domain == "" || *cases == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory run --domain ID --cases FILE")
+		return 2
+	}
+	rows, err := engine.LoadRecords(*cases)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	failed := 0
+	for _, row := range rows {
+		result, err := f.RunCase(*domain, row)
+		if err != nil {
+			result.Error = err.Error()
+			failed++
+		}
+		line, _ := json.Marshal(result)
+		fmt.Fprintln(stdout, string(line))
+	}
+	if failed > 0 {
+		fmt.Fprintf(stderr, "%d of %d cases failed\n", failed, len(rows))
+		return 1
+	}
+	return 0
+}
+
+func writeIndented(out io.Writer, value any) {
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(value)
+}

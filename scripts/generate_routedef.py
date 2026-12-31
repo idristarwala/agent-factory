@@ -96,6 +96,8 @@ def privileged(method: str, path: str) -> bool:
     return any(
         [
             path.startswith("/api/investigations"),
+            path.startswith("/api/swarms/"),
+            path.endswith("/improve"),
             path.startswith("/api/proveit/"),
             path == "/api/lessons/reassess",
             path == "/api/generality",
@@ -140,6 +142,8 @@ def rate_bucket(method: str, path: str) -> str:
         "/api/lessons/preview-activation",
         "/api/evaluations",
         "/api/investigations",
+        "/api/swarms/builds",
+        "/api/domains/{id}/improve",
         "/api/triage",
         "/api/lessons/reassess",
         "/api/generality",

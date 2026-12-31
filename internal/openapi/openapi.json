@@ -2329,6 +2329,9 @@
               "max_cost_usd": {
                 "type": "number"
               },
+              "max_rounds": {
+                "type": "integer"
+              },
               "max_specialists": {
                 "type": "integer"
               },
@@ -2397,6 +2400,9 @@
                   "type": "array"
                 },
                 "prompt": {
+                  "type": "string"
+                },
+                "reports": {
                   "type": "string"
                 },
                 "role": {
@@ -3343,6 +3349,256 @@
             "type": "object"
           }
         },
+        "type": "object"
+      },
+      "SwarmBuild": {
+        "additionalProperties": false,
+        "properties": {
+          "agents": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "done_criteria": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "model_tier": {
+                  "type": "string"
+                },
+                "must_not_touch": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "offline_answer": {
+                  "description": "JSON value"
+                },
+                "offline_rules": {
+                  "items": {
+                    "additionalProperties": {
+                      "description": "JSON value"
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "owns": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "prompt": {
+                  "type": "string"
+                },
+                "reports": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "tools": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id",
+                "role",
+                "prompt"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "domain_id": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "held_out_cases": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "practice_cases": {
+            "type": "integer"
+          },
+          "previous": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "questions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "rounds": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "agents": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "change": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "string"
+                },
+                "practice": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "correct": {
+                      "type": "integer"
+                    },
+                    "errors": {
+                      "type": "integer"
+                    },
+                    "fields": {
+                      "type": "integer"
+                    },
+                    "fields_correct": {
+                      "type": "integer"
+                    },
+                    "misses": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "case_id": {
+                            "type": "string"
+                          },
+                          "error": {
+                            "type": "string"
+                          },
+                          "expected": {
+                            "description": "JSON value"
+                          },
+                          "got": {
+                            "description": "JSON value"
+                          },
+                          "input": {
+                            "additionalProperties": {
+                              "description": "JSON value"
+                            },
+                            "type": "object"
+                          },
+                          "reports": {
+                            "items": {
+                              "additionalProperties": {
+                                "description": "JSON value"
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "case_id",
+                          "expected"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "tokens": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "correct",
+                    "total",
+                    "tokens"
+                  ],
+                  "type": "object"
+                },
+                "round": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "round",
+                "agents"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "single": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "status": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string"
+          },
+          "team": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "team_kept": {
+            "type": "boolean"
+          },
+          "total_tokens": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "goal",
+          "kind",
+          "status",
+          "agents",
+          "team_kept",
+          "rounds",
+          "practice_cases",
+          "held_out_cases",
+          "total_tokens",
+          "created_at"
+        ],
         "type": "object"
       },
       "TurnRequest": {
@@ -10239,6 +10495,64 @@
           }
         },
         "summary": "POST /api/domains/{id}/holdout-split"
+      }
+    },
+    "/api/domains/{id}/improve": {
+      "post": {
+        "operationId": "post_api_domains_id_improve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwarmBuild"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/domains/{id}/improve"
       }
     },
     "/api/domains/{id}/memory": {
@@ -21536,6 +21850,213 @@
           }
         },
         "summary": "PUT /api/streams/events"
+      }
+    },
+    "/api/swarms/builds": {
+      "get": {
+        "operationId": "get_api_swarms_builds",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SwarmBuild"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/swarms/builds"
+      },
+      "post": {
+        "operationId": "post_api_swarms_builds",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwarmBuild"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/swarms/builds"
+      }
+    },
+    "/api/swarms/builds/{id}": {
+      "get": {
+        "operationId": "get_api_swarms_builds_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwarmBuild"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/swarms/builds/{id}"
       }
     },
     "/api/tokens": {
