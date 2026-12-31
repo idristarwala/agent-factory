@@ -89,3 +89,67 @@ func TestStewardGetsEveryTryWithinItsBudget(t *testing.T) {
 		t.Fatalf("mistakes were studied %d times, want once before each redesign", len(m.studies))
 	}
 }
+
+const openDesign = `{"id":"sort-parcels","case_definition":"parcel","skill":"Parcels of 50 or more are big.","allowed_answers":["big","small"],"tools":[],
+"agents":[{"id":"size-check","role":"size-check","prompt":"Read the size.","tools":[],"after":[]},{"id":"second-look","role":"second-look","prompt":"Check the size again.","tools":[],"after":[]}],"assumptions":[],"questions":[],"change":""}`
+
+func TestAgentsAskAndAnswerOnTheBoard(t *testing.T) {
+	m := &swarmModel{designs: []string{openDesign}, soloLimit: 90, teamLimit: 50}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(asks map[string]string) (engine.CaseResult, []string, []string) {
+		m.mu.Lock()
+		m.asks, m.teamRaws = asks, nil
+		m.mu.Unlock()
+		result, err := f.RunCase(build.DomainID, map[string]any{"size": 55.0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		messages, err := f.ListBoard(result.CaseID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var kinds []string
+		for _, msg := range messages {
+			if msg.Kind == model.BoardKindQuestion || msg.Kind == model.BoardKindReply {
+				kinds = append(kinds, msg.AuthorID+" "+msg.Kind)
+			}
+		}
+		return result, kinds, m.teamRaws
+	}
+
+	// Agents with nothing to ask cost no extra call.
+	if _, kinds, raws := run(nil); len(raws) != 2 || len(kinds) != 0 {
+		t.Fatalf("a quiet team made %d calls and posted %v", len(raws), kinds)
+	}
+
+	result, kinds, raws := run(map[string]string{"size-check": `{"to":"@second-look","question":"Is the size in centimetres?"}`})
+	if len(raws) != 3 || strings.Join(kinds, ", ") != "size-check question, second-look reply" {
+		t.Fatalf("%d calls, board %v", len(raws), kinds)
+	}
+	if strings.Contains(raws[0]+raws[1], "case board with everyone") {
+		t.Fatal("an agent saw the others before it formed its own view")
+	}
+	woken := raws[2]
+	for _, want := range []string{"You are specialist second-look", "size-check: Is the size in centimetres?", "Report from size-check: size read by size-check", "Your teammates: size-check"} {
+		if !strings.Contains(woken, want) {
+			t.Fatalf("the woken agent did not see %q", want)
+		}
+	}
+	if len(result.Reports) != 3 || result.Reports[2]["answers"] == nil {
+		t.Fatalf("the first opinion or the reply is not on record: %v", result.Reports)
+	}
+
+	// Two agents that keep asking each other stop at the cap.
+	_, _, raws = run(map[string]string{"size-check": `{"to":"second-look","question":"Sure?"}`, "second-look": `{"to":"size-check","question":"Sure?"}`})
+	if len(raws) != 6 {
+		t.Fatalf("%d calls, want 2 reports and 2 rounds of 2 replies", len(raws))
+	}
+	// Nobody wakes for a question to a stranger or to oneself.
+	if _, kinds, raws = run(map[string]string{"size-check": `{"to":"ghost","question":"Hello?"},{"to":"size-check","question":"Hello me?"}`}); len(raws) != 2 || len(kinds) != 0 {
+		t.Fatalf("%d calls, board %v", len(raws), kinds)
+	}
+}

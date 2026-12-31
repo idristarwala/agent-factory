@@ -528,7 +528,7 @@ func validateWave2(d *Domain) error {
 	if p.MaxSpecialists < 0 || p.MaxTotalTokens < 0 || p.MaxCostUSD < 0 || p.MaxTurnsPerSpecialist < 0 || p.MaxWallTimeSeconds < 0 || p.MinHeldOutCases < 0 {
 		return fmt.Errorf("specialist_policy caps must be zero or positive")
 	}
-	if d.SwarmPolicy.MaxBoardRounds < 0 || d.SwarmPolicy.MaxCaseTokens < 0 {
+	if d.SwarmPolicy.MaxBoardRounds < 0 || d.SwarmPolicy.MaxReplies < 0 || d.SwarmPolicy.MaxCaseTokens < 0 {
 		return fmt.Errorf("swarm_policy caps must be zero or positive")
 	}
 	if d.AdversarialVerifier.MaxVerifierRounds < 0 {

@@ -39,6 +39,8 @@ type swarmModel struct {
 	studies []string
 	// teamRaws are the requests to the team's agents, in order.
 	teamRaws []string
+	// asks gives an agent a question to put to a teammate every time it reports.
+	asks map[string]string
 	// down refuses every call that is not a design, like a provider without credit.
 	down bool
 	slow time.Duration
@@ -101,7 +103,12 @@ func (m *swarmModel) reply(raw string) string {
 				break
 			}
 		}
-		return `{"finding":"size read","reasons":["size"]}`
+		for who, question := range m.asks {
+			if strings.Contains(raw, "You are specialist "+who) {
+				return fmt.Sprintf(`{"finding":"size read by %s","reasons":["size"],"questions":[%s]}`, who, question)
+			}
+		}
+		return `{"finding":"size read","reasons":["size"],"questions":[]}`
 	}
 	limit := m.soloLimit
 	if strings.Contains(raw, "Synthesize the specialist outputs") {

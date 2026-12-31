@@ -32,7 +32,9 @@ const (
 	maxStewardMisses     = 12
 	maxStewardCauses     = 6
 	// probeCases show what a case costs before the rest are tried.
-	probeCases        = 8
+	probeCases = 8
+	// teamReplies is how often agents may answer each other on one case.
+	teamReplies       = 2
 	stalledBuildAfter = 30 * time.Minute
 )
 
@@ -699,6 +701,9 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 			MaxRounds: 2,
 		},
 	}
+	if len(draft.Agents) > 1 {
+		def.SwarmPolicy.MaxReplies = teamReplies
+	}
 	if len(draft.Tools) > 0 {
 		def.PatternVocab.Tasks, def.PatternVocab.Tools = []string{"forecasting"}, draft.Tools
 		// Every tool call is another turn that rereads the case.
@@ -954,7 +959,14 @@ func (f *Factory) teamReports(caseID string) []map[string]any {
 	}
 	var out []map[string]any
 	for _, run := range traces[len(traces)-1].Runs {
-		out = append(out, map[string]any{"agent": run.Role, "report": runContribution(run)})
+		report := map[string]any{"agent": run.Role, "report": runContribution(run)}
+		if len(run.Asks) > 0 {
+			report["asks"] = run.Asks
+		}
+		if len(run.Answers) > 0 {
+			report["answers"] = run.Answers
+		}
+		out = append(out, report)
 	}
 	return out
 }

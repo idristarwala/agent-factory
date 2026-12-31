@@ -336,7 +336,11 @@ func (f *Factory) proposeWithSpecialistsCall(c model.Case, d model.Domain, req p
 		return providers.Response{}, f.refuse("Propose", err.Error())
 	}
 	f.beginSwarmCase(c, d, mergeSpecialists(d.Specialists, planned), call.DryRun)
+	talk := &teamTalk{f: f, c: c, d: d, req: req, facts: facts, lessons: lessons, policy: policy, budget: budget, call: call, left: d.SwarmPolicy.MaxReplies}
 	outputs, runs, fatal := f.runTeam(c, d, req, facts, lessons, planned, policy, budget, call)
+	if fatal == nil {
+		outputs, runs = talk.settle(planned, outputs, runs, asksOf(runs))
+	}
 	trace.Runs = append(trace.Runs, runs...)
 	if fatal != nil {
 		if !call.DryRun {
@@ -345,7 +349,10 @@ func (f *Factory) proposeWithSpecialistsCall(c model.Case, d model.Domain, req p
 		return providers.Response{}, fatal
 	}
 	for round := 2; round <= policy.MaxRounds; round++ {
-		added := f.addSpecialists(c, d, req, planned, runs, budget, call)
+		added, asks := f.addSpecialists(c, d, req, planned, outputs, budget, call)
+		before := len(runs)
+		outputs, runs = talk.settle(planned, outputs, runs, asks)
+		trace.Runs = append(trace.Runs, runs[before:]...)
 		if len(added) == 0 {
 			break
 		}
@@ -459,11 +466,12 @@ func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Re
 
 // addSpecialists shows the coordinator what the team reported and returns the
 // new agents it wants for this case. Agents that already ran are not repeated.
-func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Request, planned []model.SpecialistTemplate, runs []model.SpecialistRun, budget *specialistBudget, call specialistCall) []model.SpecialistTemplate {
+func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Request, planned []model.SpecialistTemplate, runs []model.SpecialistRun, budget *specialistBudget, call specialistCall) ([]model.SpecialistTemplate, []model.TeamQuestion) {
 	steward := f.ProviderFor(providers.RoleSteward)
 	room := budget.policy.MaxSpecialists - len(planned)
-	if steward.Name() == "offline" || room <= 0 || !budget.canSpawnSafe() {
-		return nil
+	talking := d.SwarmPolicy.MaxReplies > 0
+	if _, _, _, exhausted, _, _ := budget.snapshot(); steward.Name() == "offline" || exhausted || (room <= 0 && !talking) || (room > 0 && !budget.canSpawnSafe()) {
+		return nil, nil
 	}
 	reports := make([]map[string]any, 0, len(runs))
 	for _, run := range runs {
@@ -471,6 +479,10 @@ func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Req
 	}
 	review := coordinatorRequest(req)
 	ask := redact.Text("The team has reported. Add agents only for a gap or a contradiction that would change the answer, and only new roles. Return an empty specialists array when the reports are enough. Reports: " + fmt.Sprint(reports))
+	if talking {
+		ask += redact.Text(" When two reports disagree, or a report skipped something the answer depends on, ask the agent that can settle it in questions. Otherwise leave questions empty.")
+		review.JSONSchema = withQuestions(review.JSONSchema)
+	}
 	review.Instructions += "\n" + ask
 	if len(review.Messages) > 0 {
 		review.Messages = append(review.Messages, providers.Message{Role: "user", Content: ask})
@@ -479,7 +491,11 @@ func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Req
 	f.recordModelCall(d.ID, "coordinator", steward, resp)
 	budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, steward))
 	if err != nil || resp.Parsed == nil {
-		return nil
+		return nil, nil
+	}
+	asks := questionsFrom("coordinator", resp.Parsed)
+	if room <= 0 {
+		return nil, asks
 	}
 	created := reportLike(d.Specialists, specialistsFromParsed(resp.Parsed))
 	for i := range created {
@@ -494,7 +510,7 @@ func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Req
 	if len(added) > 0 && !call.DryRun {
 		f.event("specialists_added", map[string]any{"case_id": c.ID, "domain_id": d.ID, "count": len(added)})
 	}
-	return added
+	return added, asks
 }
 
 // reportLike gives agents created during a run the same output contract as the
@@ -630,6 +646,9 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 	specialistReq.Tools = toolDefs(scoped)
 	if spec.Reports == model.ReportsFinding {
 		specialistReq = findingRequest(specialistReq, spec)
+		if d.SwarmPolicy.MaxReplies > 0 && len(d.Specialists) > 1 {
+			specialistReq.JSONSchema = withQuestions(specialistReq.JSONSchema)
+		}
 	}
 	var usage model.TokenUsage
 	turns := 0
@@ -693,6 +712,7 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		if spec.Reports == model.ReportsFinding {
 			run.Answer = nil
 			run.Finding = asString(parsed["finding"])
+			run.Asks = questionsFrom(first(spec.ID, spec.Role), parsed)
 		}
 		run.Reasons = stringSlice(parsed["reasons"])
 	}
