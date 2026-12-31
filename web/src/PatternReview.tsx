@@ -16,6 +16,8 @@ type PatternView = Row & {
   raw_p?: number;
   adjusted_p?: number;
   holdout?: Row;
+  event_over?: boolean;
+  reason?: string;
   match?: Row;
   claimed_statistics?: Row;
   verified_statistics?: Row;
@@ -110,6 +112,7 @@ export function PatternReview({
               {(item.external || item.untrusted) && <span className="badge">Externally submitted</span>}
               {item.validation_status !== "supports" && item.verdict !== "supports" && <span className="badge">Unvalidated</span>}
               {String((item.monitor as Row | undefined)?.state ?? "") === "expired" && <span className="badge">Expired</span>}
+              {item.event_over && <span className="badge">Past event</span>}
             </li>
           ))}
         </ul>
@@ -119,6 +122,8 @@ export function PatternReview({
           <h3 id="pattern-detail-heading">{String(selected.statement ?? selected.id)}</h3>
           {(selected.external || selected.untrusted) && <p className="badge">Externally submitted, untrusted until validated</p>}
           {selected.validation_status !== "supports" && selected.verdict !== "supports" && <p className="badge">Unvalidated</p>}
+          {selected.event_over && <p className="badge">Past event, already over</p>}
+          {selected.reason && <p>Why: {selected.reason}</p>}
           <p>Slice: {String(selected.slice || "none")}</p>
           <p>Mechanism: {String(selected.mechanism || "not recorded")}</p>
           <p>

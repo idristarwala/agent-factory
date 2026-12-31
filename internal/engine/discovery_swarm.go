@@ -421,6 +421,9 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			status = model.HypothesisSupported
 			verdict = "confirmed"
 			reason = "FDR, holdout, harm tolerance, and matched comparison all passed"
+			if cand.EventOver {
+				reason = eventOverReason
+			}
 		}
 		fp := HypothesisFingerprint(cand.Slice, cand.Mechanism, "value", snapHash)
 		if row, err := f.Store.GetHypothesisByFingerprint(run.DomainID, snapHash, fp); err == nil && row != nil {
@@ -431,11 +434,11 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			"effect_size": cand.Effect, "p_value": cand.PValue, "adjusted_p": adjusted[i], "hypothesis_count": family,
 			"validation_status": verdict, "confirmed": verdict == "confirmed", "reason": reason,
 			"holdout": holdOK, "harm_pass": harm.Pass, "path": cand.Path, "e_value": learning.PToE(cand.PValue),
-			"correction": method,
+			"correction": method, "event_over": cand.EventOver,
 		}
 		if verdict == "confirmed" {
 			subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: cand.Effect, LevelShift: cand.LevelShift})
+			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: cand.Effect, LevelShift: cand.LevelShift, EventOver: cand.EventOver})
 			gate, gateErr := f.RunReplicationGate(run.DomainID, "pattern", subject, 1, true)
 			item["replication"] = gate
 			if gateErr != nil || !gate.Passed {
@@ -452,7 +455,7 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 				Holdout: map[string]any{"supported": holdOK, "investigation_id": run.ID},
 				RawP:    cand.PValue, AdjustedP: adjusted[i], Correction: method,
 				HypothesisCount: family, DiscoveryRunID: run.ID, CreatedAt: f.Clock.NowISO(),
-				Replication: &gate,
+				Replication: &gate, EventOver: cand.EventOver,
 			}
 			_ = f.save("pattern", pattern.ID, pattern)
 			item["id"] = pattern.ID
