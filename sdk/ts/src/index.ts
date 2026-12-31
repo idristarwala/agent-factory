@@ -262,6 +262,19 @@ export class AgentFactoryClient {
     return this.request("POST", `/api/v1/deferred/${encodeURIComponent(id)}/resolve`, { approved });
   }
 
+  /** The steward builds agents for a goal in the background. Follow it with getSwarmBuild. */
+  buildSwarm(body: Json): Promise<Json> {
+    return this.request("POST", "/api/v1/swarms/builds", body);
+  }
+
+  getSwarmBuild(id: string): Promise<Json> {
+    return this.request("GET", `/api/v1/swarms/builds/${encodeURIComponent(id)}`);
+  }
+
+  improveSwarm(domainId: string): Promise<Json> {
+    return this.request("POST", `/api/v1/domains/${encodeURIComponent(domainId)}/improve`, {});
+  }
+
   startInvestigation(body: Json): Promise<Json> {
     return this.request("POST", "/api/v1/investigations", body);
   }

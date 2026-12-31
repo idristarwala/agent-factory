@@ -25,7 +25,7 @@ The demo loads the product-grouping example and runs the whole loop with the off
 
 1. The agent groups a set of listings.
 2. A reviewer says that different widths are different products.
-3. The lesson is tested on held-out cases and activated.
+3. The rule is tested on held-out cases and activated.
 4. A later case is answered as `split`.
 
 In the JSON output, `first_answer` is `grouped` and `later_answer` is `split`. `mode` is `scripted_demo` for the offline provider and `live` when a model provider is configured.
@@ -43,7 +43,20 @@ export OPENAI_MODEL=gpt-4o-mini
 
 You can use a different model for each role, or a gateway such as OpenRouter. See [Configuration](configuration.md#model-providers).
 
-## 4. Load a domain
+## 4. Give it a goal
+
+Save some past cases with the answer a person gave, as CSV, JSON, or JSONL. Then state the goal:
+
+```bash
+./agent-factory build --goal "Route each supplier contract to the right decision" --cases past.csv
+./agent-factory run --domain supplier-contract-routing --cases new.jsonl
+```
+
+The steward writes the instructions, tests them on cases it held back, and corrects its mistakes. It creates a team of agents and keeps it only when the team beats one agent on those cases. The build prints the domain id to use with `run`. If the data leaves something open, the steward asks, and you answer with `--reply "question=answer"`.
+
+You can also write the definition yourself, as the next step shows.
+
+## 5. Or load your own domain
 
 A domain is a folder that describes one kind of work. Copy an example and edit it:
 
@@ -62,7 +75,7 @@ cp -r examples/support-requests my-domain
 
 [Domain authoring](DOMAIN_AUTHORING.md) explains every field.
 
-## 5. Start the server
+## 6. Start the server
 
 ```bash
 ./agent-factory serve
@@ -93,7 +106,7 @@ The app uses plain words. The CLI, API, and domain files use the technical names
 | Two-person approval | Quorum |
 | Practice only | Practice mode, or `shadow` |
 
-## 6. Submit a case
+## 7. Submit a case
 
 ```bash
 curl -sS http://127.0.0.1:8765/api/cases \
@@ -114,7 +127,7 @@ By default a new case restates the goal and waits for you to confirm it. `"intak
 
 A worker proposes an answer, the checks run, and the answer appears under **Needs you**.
 
-## 7. Correct an answer
+## 8. Correct an answer
 
 Open **Needs you**. You see what was looked up, then the suggested answer. Choose **No, change it**, give the right answer, and say why in plain language. Your reason becomes a suggested rule. Under **Rules**, Agent Factory tests it on past cases and shows each decision it would change. The rule takes effect only after you approve it.
 

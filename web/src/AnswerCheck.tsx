@@ -283,7 +283,7 @@ function ChangeAnswer({
   view: Proposal;
   caseId: string;
   choices: string[];
-  heading: React.RefObject<HTMLHeadingElement>;
+  heading: React.RefObject<HTMLHeadingElement | null>;
   error: string;
   busy: boolean;
   onBack: () => void;

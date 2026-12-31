@@ -31,6 +31,7 @@ func Generate(routes []Route) ([]byte, error) {
 	addStruct(components, "Lesson", reflect.TypeOf(model.Lesson{}))
 	addStruct(components, "Person", reflect.TypeOf(model.Person{}))
 	addStruct(components, "Domain", reflect.TypeOf(model.Domain{}))
+	addStruct(components, "SwarmBuild", reflect.TypeOf(model.SwarmBuild{}))
 	addStruct(components, "Action", reflect.TypeOf(model.Action{}))
 	addStruct(components, "Decision", reflect.TypeOf(model.Decision{}))
 	addStruct(components, "APIToken", reflect.TypeOf(model.APIToken{}))
@@ -200,6 +201,11 @@ func responseSchema(route Route) schemaDoc {
 			return schemaDoc{"type": "array", "items": ref("Lesson")}
 		}
 		return ref("Lesson")
+	case strings.HasPrefix(route.Path, "/api/swarms/builds") || strings.HasSuffix(route.Path, "/improve"):
+		if route.Path == "/api/swarms/builds" && route.Method == "GET" {
+			return schemaDoc{"type": "array", "items": ref("SwarmBuild")}
+		}
+		return ref("SwarmBuild")
 	case route.Path == "/api/domains" || strings.HasPrefix(route.Path, "/api/domains"):
 		if route.Path == "/api/domains" && route.Method == "GET" {
 			return schemaDoc{"type": "array", "items": ref("Domain")}

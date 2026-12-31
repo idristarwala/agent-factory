@@ -1,0 +1,61 @@
+package api_test
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/idristarwala/agent-factory/internal/model"
+)
+
+func TestSwarmBuildRoutes(t *testing.T) {
+	_, srv, token := startAPI(t, "swarms.db")
+	code, body := postStatus(t, token, srv.URL+"/api/swarms/builds", map[string]any{"goal": "Sort parcels"})
+	if code == http.StatusOK || !strings.Contains(fmt.Sprint(body), "connect a provider") {
+		t.Fatalf("a build without a model: %d %s", code, body)
+	}
+	code, body = postStatus(t, token, srv.URL+"/api/swarms/builds", map[string]any{"goal": "Sort parcels", "cases": []any{map[string]any{"size": 1, "verdict": "big"}}})
+	if code == http.StatusOK || !strings.Contains(fmt.Sprint(body), "size, verdict") {
+		t.Fatalf("the refusal does not list the columns: %d %s", code, body)
+	}
+	if code, _ = postStatus(t, "", srv.URL+"/api/swarms/builds", map[string]any{"goal": "Sort parcels"}); code != http.StatusUnauthorized {
+		t.Fatalf("an unsigned build got %d", code)
+	}
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/swarms/builds/build_missing", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("an unknown build got %d", resp.StatusCode)
+	}
+}
+
+func TestOnlyAnOwnerReachesTheSteward(t *testing.T) {
+	f, srv, owner := startAPI(t, "swarm-actors.db")
+	tokens := map[string]string{"owner": owner}
+	for _, authority := range []string{"policy", "expert"} {
+		id := authority + "-1"
+		if err := f.RegisterPerson(model.Person{ID: id, Name: id, Authorities: []string{authority}}); err != nil {
+			t.Fatal(err)
+		}
+		token, err := f.IssueToken(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens[authority] = token
+	}
+	for _, path := range []string{"/api/swarms/builds", "/api/domains/parcels/improve"} {
+		for authority, token := range tokens {
+			code, body := postStatus(t, token, srv.URL+path, map[string]any{"goal": "Sort parcels"})
+			// This server has no model, so an owner gets past the check and stops there.
+			reached := strings.Contains(fmt.Sprint(body), "connect a provider")
+			if code == http.StatusOK || reached != (authority == "owner") {
+				t.Fatalf("%s POST %s -> %d %v", authority, path, code, body)
+			}
+		}
+	}
+}

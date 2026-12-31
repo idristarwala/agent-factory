@@ -55,3 +55,19 @@ func TestCommandPolicyRejectsUnparsedEvasion(t *testing.T) {
 		t.Fatal("unparsed shell should fail closed")
 	}
 }
+
+func TestUnpackCommandsReadsFunctionSubstitutions(t *testing.T) {
+	for _, command := range []string{"${ rm x; }", "echo ${| rm x; }"} {
+		cmds, err := UnpackCommands(command)
+		if err != nil {
+			t.Fatalf("%q: %v", command, err)
+		}
+		found := false
+		for _, cmd := range cmds {
+			found = found || cmd == "rm"
+		}
+		if !found {
+			t.Fatalf("%q: rm not reported, got %v", command, cmds)
+		}
+	}
+}

@@ -1,0 +1,768 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/idristarwala/agent-factory/internal/domains"
+	"github.com/idristarwala/agent-factory/internal/errs"
+	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/redact"
+)
+
+const (
+	defaultBuildRounds   = 3
+	defaultBuildAgents   = 4
+	defaultBuildTokens   = 2_000_000
+	defaultBuildLimitUSD = 25.0
+	buildShards          = 8
+	maxStewardExamples   = 60
+	maxStewardMisses     = 12
+	stalledBuildAfter    = 30 * time.Minute
+)
+
+// BuildSwarmInput is all the steward needs: a goal, and past cases when there are any.
+type BuildSwarmInput struct {
+	Goal  string
+	Cases []LabeledCase
+	// Rules are known up front, in plain language.
+	Rules []string
+	// Answers reply to questions a previous build asked.
+	Answers map[string]string
+	// DomainID names the new domain. The steward picks a name when it is empty.
+	DomainID  string
+	ActorID   string
+	MaxRounds int
+	MaxAgents int
+	MaxTokens int
+	// SpendingLimit is the new domain's limit in USD.
+	SpendingLimit float64
+}
+
+type stewardDraftDomain struct {
+	ID             string
+	CaseDefinition string
+	Skill          string
+	Answers        []string
+	Agents         []model.SpecialistTemplate
+	Assumptions    []string
+	Questions      []string
+	Change         string
+}
+
+// BuildSwarm lets the steward turn a goal into a working domain. It drafts the
+// instructions and the agents, tries them on past cases, corrects its own
+// mistakes, and measures the result on cases it never saw. The team is kept
+// only when it beats one agent there. The new domain starts in practice mode
+// with no tools, permissions, or outside actions.
+func (f *Factory) BuildSwarm(ctx context.Context, in BuildSwarmInput) (model.SwarmBuild, error) {
+	run, err := f.prepareBuild(in)
+	if err != nil {
+		return model.SwarmBuild{}, err
+	}
+	return run.finish(ctx, run.create)
+}
+
+// StartSwarmBuild checks the request, then builds in the background. Read the
+// returned record again to follow it.
+func (f *Factory) StartSwarmBuild(in BuildSwarmInput) (model.SwarmBuild, error) {
+	run, err := f.prepareBuild(in)
+	if err != nil {
+		return model.SwarmBuild{}, err
+	}
+	return run.start(run.create)
+}
+
+func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
+	if in.ActorID != "" && in.ActorID != "local" {
+		if _, err := f.requirePolicyActor(in.ActorID, "BuildSwarm"); err != nil {
+			return nil, err
+		}
+	}
+	if err := f.authorizeDefine(buildCaller(in.ActorID)); err != nil {
+		return nil, err
+	}
+	in.Goal = strings.TrimSpace(in.Goal)
+	if in.Goal == "" {
+		return nil, f.refuse("BuildSwarm", "a goal is required")
+	}
+	steward := f.ProviderFor(providers.RoleSteward)
+	if steward.Name() == "offline" {
+		return nil, f.refuse("BuildSwarm", "the steward needs a model; connect a provider first")
+	}
+	if in.DomainID != "" {
+		if in.DomainID != slugID(in.DomainID) {
+			return nil, f.refuse("BuildSwarm", "a domain id uses lowercase letters, digits, and hyphens")
+		}
+		if _, err := f.getDomain(in.DomainID); err == nil {
+			return nil, f.refuse("BuildSwarm", "domain "+in.DomainID+" already exists")
+		}
+	}
+	in = buildDefaults(in)
+	answers, fields, err := answerShape(in.Cases)
+	if err != nil {
+		return nil, f.refuse("BuildSwarm", err.Error())
+	}
+	practice, heldOut := splitPastCases(in.Cases)
+	run := &stewardRun{f: f, steward: steward, in: in, practice: practice, heldOut: heldOut, answers: answers, fields: fields}
+	run.build = model.SwarmBuild{
+		ID: ids.New("build"), Kind: "build", Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: in.ActorID, CreatedAt: f.Clock.NowISO(),
+		PracticeCases: len(practice), HeldOutCases: len(heldOut), Agents: []model.SpecialistTemplate{}, Rounds: []model.SwarmBuildRound{},
+	}
+	return run, nil
+}
+
+func (r *stewardRun) create(ctx context.Context) error {
+	r.design(ctx, map[string]any{})
+	if r.build.Status == model.SwarmBuildNeedsAnswers {
+		return nil
+	}
+	if r.best == nil {
+		r.build.Status = model.SwarmBuildFailed
+		r.build.Reason = first(r.build.Reason, "no design loaded: "+lastRoundError(r.build.Rounds))
+		return nil
+	}
+	r.examine(ctx)
+	return r.adopt()
+}
+
+// start saves the record and does the work in the background.
+func (r *stewardRun) start(work func(context.Context) error) (model.SwarmBuild, error) {
+	r.step("Reading the goal and the past cases")
+	if r.saveErr != nil {
+		return r.build, r.saveErr
+	}
+	begun := r.build
+	go func() { _, _ = r.finish(context.Background(), work) }()
+	return begun, nil
+}
+
+func (r *stewardRun) finish(ctx context.Context, work func(context.Context) error) (model.SwarmBuild, error) {
+	if err := work(ctx); err != nil {
+		r.build.Status, r.build.Reason = model.SwarmBuildFailed, err.Error()
+	}
+	r.build.Step = ""
+	return r.f.saveBuild(r.build)
+}
+
+// step records progress, so a person watching sees what is happening.
+func (r *stewardRun) step(text string) {
+	r.build.Step, r.build.UpdatedAt = text, r.f.Clock.NowISO()
+	r.saveErr = r.f.save("swarm_build", r.build.ID, r.build)
+}
+
+func buildCaller(actorID string) string {
+	if actorID == "local" {
+		return ""
+	}
+	return actorID
+}
+
+// stewardRun is one build or improvement in progress.
+type stewardRun struct {
+	f                 *Factory
+	steward           providers.Provider
+	in                BuildSwarmInput
+	practice, heldOut []LabeledCase
+	answers           []string
+	fields            []model.AnswerField
+	build             model.SwarmBuild
+	best              *domains.Domain
+	bestDraft         stewardDraftDomain
+	bestScore         model.SwarmScore
+	seen              []string
+	saveErr           error
+	// current is the design being improved.
+	current swarmDesign
+}
+
+// design drafts, loads, and tries designs until one gets every practice case
+// right or the rounds run out. It keeps the best one.
+func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
+	for round := 1; round <= r.in.MaxRounds; round++ {
+		if ctx.Err() != nil || r.build.TotalTokens >= r.in.MaxTokens {
+			r.build.Reason = "the build reached its token or time limit"
+			return
+		}
+		r.step(fmt.Sprintf("Designing the agents, try %d of %d", round, r.in.MaxRounds))
+		draft, tokens, err := r.f.askSteward(ctx, r.steward, r.in, r.practice, r.answers, r.fields, feedback)
+		r.build.TotalTokens += tokens
+		record := model.SwarmBuildRound{Round: round, Change: draft.Change, Agents: []string{}}
+		if err != nil {
+			record.Error = err.Error()
+			r.build.Rounds = append(r.build.Rounds, record)
+			feedback["error"] = err.Error()
+			continue
+		}
+		if len(draft.Questions) > 0 && len(r.in.Answers) == 0 && r.best == nil {
+			r.build.Status, r.build.Questions = model.SwarmBuildNeedsAnswers, draft.Questions
+			r.build.Rounds = append(r.build.Rounds, record)
+			return
+		}
+		for _, agent := range draft.Agents {
+			record.Agents = append(record.Agents, agent.ID)
+		}
+		def, err := r.f.stewardDomain(r.in, draft, r.answers, r.fields)
+		if err == nil {
+			err = r.f.tryDefinition(def)
+		}
+		if err != nil {
+			record.Error = err.Error()
+			r.build.Rounds = append(r.build.Rounds, record)
+			feedback = map[string]any{"error": err.Error(), "previous_design": draftDoc(draft)}
+			continue
+		}
+		if len(r.practice) == 0 {
+			r.build.Rounds = append(r.build.Rounds, record)
+			r.best, r.bestDraft = def, draft
+			return
+		}
+		r.step(fmt.Sprintf("Trying design %d on %d past cases", round, len(r.practice)))
+		score := r.f.scoreDefinition(ctx, def, r.practice, len(draft.Agents) > 0)
+		r.build.TotalTokens += score.Tokens
+		record.Practice = &score
+		r.build.Rounds = append(r.build.Rounds, record)
+		if r.best == nil || score.Better(r.bestScore) {
+			r.best, r.bestDraft, r.bestScore = def, draft, score
+		}
+		if score.Correct == score.Total {
+			return
+		}
+		feedback = mistakeFeedback(draft, score)
+	}
+}
+
+func mistakeFeedback(draft stewardDraftDomain, score model.SwarmScore) map[string]any {
+	return map[string]any{
+		"previous_design": draftDoc(draft), "mistakes": trimMisses(score.Misses),
+		"score": score.Tally() + " past cases right",
+	}
+}
+
+// examine measures the best design on the held-back cases, as one agent and as a team.
+func (r *stewardRun) examine(ctx context.Context) {
+	r.build.Agents = append([]model.SpecialistTemplate{}, r.bestDraft.Agents...)
+	r.build.Assumptions = r.bestDraft.Assumptions
+	if len(r.heldOut) == 0 {
+		return
+	}
+	r.step(fmt.Sprintf("Testing on %d past cases the steward has not seen", len(r.heldOut)))
+	var single, team model.SwarmScore
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		single = r.f.scoreDefinition(ctx, r.best, r.heldOut, false)
+	}()
+	if len(r.bestDraft.Agents) > 0 {
+		team = r.f.scoreDefinition(ctx, r.best, r.heldOut, true)
+	}
+	wg.Wait()
+	r.build.Single, r.build.TotalTokens = &single, r.build.TotalTokens+single.Tokens
+	if len(r.bestDraft.Agents) == 0 {
+		return
+	}
+	r.build.Team, r.build.TotalTokens = &team, r.build.TotalTokens+team.Tokens
+	r.build.TeamKept = team.Better(single)
+}
+
+func (r *stewardRun) adopt() error {
+	d, err := r.f.adoptDefinition(r.in, r.best, r.build)
+	if err != nil {
+		return err
+	}
+	r.build.DomainID, r.build.Status = d.ID, model.SwarmBuildReady
+	if r.build.Reason = buildSummary(r.build); r.build.Previous != nil {
+		r.build.Reason += "; the previous design got " + r.build.Previous.Tally()
+	}
+	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, UpdatedAt: r.f.Clock.NowISO()}
+	record.Input.Cases = nil
+	return r.f.save("swarm_design", d.ID, record)
+}
+
+func buildDefaults(in BuildSwarmInput) BuildSwarmInput {
+	if in.MaxRounds <= 0 {
+		in.MaxRounds = defaultBuildRounds
+	}
+	if in.MaxAgents <= 0 {
+		in.MaxAgents = defaultBuildAgents
+	}
+	if in.MaxTokens <= 0 {
+		in.MaxTokens = defaultBuildTokens
+	}
+	if in.SpendingLimit <= 0 {
+		in.SpendingLimit = defaultBuildLimitUSD
+	}
+	return in
+}
+
+func (f *Factory) saveBuild(build model.SwarmBuild) (model.SwarmBuild, error) {
+	build.FinishedAt = f.Clock.NowISO()
+	build.UpdatedAt = build.FinishedAt
+	if err := f.save("swarm_build", build.ID, build); err != nil {
+		return build, err
+	}
+	f.event("swarm_build", map[string]any{"build_id": build.ID, "domain_id": build.DomainID, "status": build.Status, "agents": len(build.Agents), "team_kept": build.TeamKept})
+	return build, nil
+}
+
+// ListSwarmBuilds returns the steward's builds, newest first.
+func (f *Factory) ListSwarmBuilds(domainID string) ([]model.SwarmBuild, error) {
+	rows, err := f.listKind("swarm_build")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.SwarmBuild, 0, len(rows))
+	for _, raw := range rows {
+		build, err := decode[model.SwarmBuild](raw)
+		if err != nil {
+			return nil, err
+		}
+		if domainID == "" || build.DomainID == domainID {
+			out = append(out, f.stalledBuild(build))
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
+	return out, nil
+}
+
+// GetSwarmBuild returns one build record.
+func (f *Factory) GetSwarmBuild(id string) (model.SwarmBuild, error) {
+	raw, err := f.Store.Get("swarm_build", id)
+	if err != nil {
+		return model.SwarmBuild{}, err
+	}
+	if raw == nil {
+		return model.SwarmBuild{}, errs.NewNotFound("unknown build " + id)
+	}
+	build, err := decode[model.SwarmBuild](raw)
+	return f.stalledBuild(build), err
+}
+
+// stalledBuild reports a build that stopped with its process as failed.
+func (f *Factory) stalledBuild(build model.SwarmBuild) model.SwarmBuild {
+	if build.Status != model.SwarmBuildRunning {
+		return build
+	}
+	updated, err := time.Parse(time.RFC3339Nano, build.UpdatedAt)
+	if err == nil && f.Clock.Now().Sub(updated) > stalledBuildAfter {
+		build.Status, build.Step = model.SwarmBuildFailed, ""
+		build.Reason = "the build stopped before it finished; start it again"
+	}
+	return build
+}
+
+func (f *Factory) askSteward(ctx context.Context, steward providers.Provider, in BuildSwarmInput, practice []LabeledCase, answers []string, fields []model.AnswerField, feedback map[string]any) (stewardDraftDomain, int, error) {
+	examples := make([]map[string]any, 0, len(practice))
+	for _, item := range practice {
+		if len(examples) == maxStewardExamples {
+			break
+		}
+		examples = append(examples, map[string]any{"input": caseInput(item), "answer": item.Expected})
+	}
+	brief := map[string]any{"goal": in.Goal, "past_cases": examples, "max_agents": in.MaxAgents}
+	if len(answers) > 0 {
+		brief["known_answers"] = answers
+	}
+	if len(fields) > 0 {
+		brief["answer_fields"] = answerFieldDocs(model.Domain{AnswerFields: fields})
+	}
+	if len(in.Rules) > 0 {
+		brief["known_rules"] = in.Rules
+	}
+	if len(in.Answers) > 0 {
+		brief["answers_to_your_questions"] = in.Answers
+	}
+	for key, value := range feedback {
+		brief[key] = value
+	}
+	req := providers.Request{
+		Purpose: providers.PurposeSteward, Snapshot: asMap(redact.Value(canonicalReport(brief))), MaxTokens: 12000,
+		JSONSchema: stewardSchema(), JSONSchemaName: "agent_factory_design",
+	}
+	resp, err := steward.Complete(ctx, req)
+	f.recordModelCall("", "steward", steward, resp)
+	tokens := resp.Usage.TotalTokens
+	if err != nil {
+		return stewardDraftDomain{}, tokens, fmt.Errorf("the steward model call failed: %w", err)
+	}
+	parsed := resp.Parsed
+	if parsed == nil {
+		parsed = providers.ExtractJSONObject(resp.Text)
+	}
+	if resp.Failed || parsed == nil {
+		return stewardDraftDomain{}, tokens, fmt.Errorf("the steward did not return a design: %s", first(resp.FailureReason, "the reply was not a JSON object"))
+	}
+	return parseStewardDraft(parsed, in.MaxAgents), tokens, nil
+}
+
+func stewardSchema() map[string]any {
+	text := map[string]any{"type": "string"}
+	texts := map[string]any{"type": "array", "items": text}
+	return map[string]any{
+		"type": "object", "additionalProperties": false,
+		"required": []any{"id", "case_definition", "skill", "allowed_answers", "agents", "assumptions", "questions", "change"},
+		"properties": map[string]any{
+			"id": text, "case_definition": text, "skill": text, "allowed_answers": texts,
+			"assumptions": texts, "questions": texts, "change": text,
+			"agents": map[string]any{"type": "array", "items": map[string]any{
+				"type": "object", "additionalProperties": false, "required": []any{"id", "role", "prompt"},
+				"properties": map[string]any{"id": text, "role": text, "prompt": text},
+			}},
+		},
+	}
+}
+
+// parseStewardDraft keeps only what the steward may decide. Tools, model tiers,
+// permissions, and limits are not read, so a draft cannot grant them.
+func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain {
+	draft := stewardDraftDomain{
+		ID: slugID(asString(parsed["id"])), CaseDefinition: strings.TrimSpace(asString(parsed["case_definition"])),
+		Skill: strings.TrimSpace(asString(parsed["skill"])), Answers: stringSlice(parsed["allowed_answers"]),
+		Assumptions: stringSlice(parsed["assumptions"]), Questions: stringSlice(parsed["questions"]),
+		Change: strings.TrimSpace(asString(parsed["change"])),
+	}
+	if len(draft.Questions) > 3 {
+		draft.Questions = draft.Questions[:3]
+	}
+	seen := map[string]bool{}
+	for _, spec := range specialistsFromParsed(map[string]any{"specialists": parsed["agents"]}) {
+		id := slugID(first(spec.ID, spec.Role))
+		if id == "" || seen[id] || strings.TrimSpace(spec.Prompt) == "" || len(draft.Agents) == maxAgents {
+			continue
+		}
+		seen[id] = true
+		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding})
+	}
+	return draft
+}
+
+func draftDoc(draft stewardDraftDomain) map[string]any {
+	agents := []map[string]any{}
+	for _, agent := range draft.Agents {
+		agents = append(agents, map[string]any{"id": agent.ID, "role": agent.Role, "prompt": agent.Prompt})
+	}
+	return map[string]any{"id": draft.ID, "case_definition": draft.CaseDefinition, "skill": draft.Skill, "agents": agents}
+}
+
+func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, answers []string, fields []model.AnswerField) (*domains.Domain, error) {
+	if draft.Skill == "" {
+		return nil, fmt.Errorf("the design has no skill")
+	}
+	if len(answers) == 0 && len(fields) == 0 {
+		answers = draft.Answers
+	}
+	if len(answers) == 0 && len(fields) == 0 {
+		return nil, fmt.Errorf("the design has no allowed_answers")
+	}
+	names := map[string]bool{}
+	var sources []map[string]any
+	for _, item := range in.Cases {
+		for _, ev := range item.Evidence {
+			if !names[ev.Name] {
+				names[ev.Name] = true
+				sources = append(sources, map[string]any{"name": ev.Name})
+			}
+		}
+	}
+	sort.Slice(sources, func(i, j int) bool { return fmt.Sprint(sources[i]["name"]) < fmt.Sprint(sources[j]["name"]) })
+	optional := false
+	def := &domains.Domain{
+		ID: first(in.DomainID, f.freeDomainID(first(draft.ID, slugID(in.Goal)))), Version: "0.1.0", Goal: in.Goal,
+		CaseDefinition: first(draft.CaseDefinition, "case"), AllowedAnswers: answers, AnswerFields: fields, Skill: draft.Skill,
+		Sources: sources, Checks: []map[string]any{{"name": "format"}, {"name": "allowed"}, {"name": "citations"}},
+		// The owner can decide and correct. No agent holds an authority.
+		Authorities: map[string][]string{"owner": {"decide", "policy"}},
+		Risk:        "low", HMax: 0.05, SpendingLimit: in.SpendingLimit, ExpertTimeLimit: 40,
+		ExecutionMode: model.ModePractice, TeamMode: model.TeamSingle, Specialists: draft.Agents,
+		SpecialistPolicy: model.SpecialistPolicy{
+			MaxSpecialists: in.MaxAgents, MaxTotalTokens: 60000, MaxCostUSD: 2, MaxWallTimeSeconds: 180, RequireBaselineGate: &optional,
+			MaxRounds: 2,
+		},
+	}
+	return def, domains.ValidateDefinition(def)
+}
+
+// tryDefinition loads the design into a throwaway factory, so a broken one
+// never reaches the person's own.
+func (f *Factory) tryDefinition(def *domains.Domain) error {
+	_, cleanup, err := f.stewardScratch(def, false)
+	if err != nil {
+		return err
+	}
+	cleanup()
+	return nil
+}
+
+func (f *Factory) stewardScratch(def *domains.Domain, team bool) (*Factory, func(), error) {
+	dir, err := os.MkdirTemp("", "af-build-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	scratch, err := Open(filepath.Join(dir, "build.db"), f.Provider, f.Clock)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, nil, err
+	}
+	cleanup := func() {
+		_ = scratch.Close()
+		_ = os.RemoveAll(dir)
+	}
+	scratch.Roles = f.Roles
+	copied := *def
+	if team {
+		copied.TeamMode = model.TeamSpecialists
+	}
+	if _, _, err := scratch.LoadDomainDefinitionFromAPI("", &copied, nil); err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return scratch, cleanup, nil
+}
+
+// scoreDefinition answers cases in throwaway factories and counts the right answers.
+func (f *Factory) scoreDefinition(ctx context.Context, def *domains.Domain, cases []LabeledCase, team bool) model.SwarmScore {
+	shards := buildShards
+	if len(cases) < shards {
+		shards = len(cases)
+	}
+	parts := make([]model.SwarmScore, shards)
+	var wg sync.WaitGroup
+	for shard := 0; shard < shards; shard++ {
+		var own []LabeledCase
+		for i := shard; i < len(cases); i += shards {
+			own = append(own, cases[i])
+		}
+		wg.Add(1)
+		go func(shard int, own []LabeledCase) {
+			defer wg.Done()
+			parts[shard] = f.scoreShard(ctx, def, own, team)
+		}(shard, own)
+	}
+	wg.Wait()
+	total := model.SwarmScore{}
+	for _, part := range parts {
+		total.Correct += part.Correct
+		total.Fields += part.Fields
+		total.FieldsCorrect += part.FieldsCorrect
+		total.Total += part.Total
+		total.Errors += part.Errors
+		total.Tokens += part.Tokens
+		total.Misses = append(total.Misses, part.Misses...)
+	}
+	return total
+}
+
+func (f *Factory) scoreShard(ctx context.Context, def *domains.Domain, cases []LabeledCase, team bool) model.SwarmScore {
+	score := model.SwarmScore{Total: len(cases)}
+	for _, item := range cases {
+		want, _ := asStructuredMap(item.Expected)
+		score.Fields += len(want)
+	}
+	scratch, cleanup, err := f.stewardScratch(def, team)
+	if err != nil {
+		score.Errors = len(cases)
+		for _, item := range cases {
+			score.Misses = append(score.Misses, model.SwarmMiss{CaseID: item.ID, Expected: item.Expected, Error: err.Error()})
+		}
+		return score
+	}
+	defer cleanup()
+	d, err := scratch.getDomain(def.ID)
+	if err != nil {
+		score.Errors = len(cases)
+		return score
+	}
+	for i, item := range cases {
+		prop, caseID, err := scratch.answerPastCase(ctx, d, item, fmt.Sprintf("past-%d", i))
+		if err != nil {
+			// One retry, so a dropped connection is not scored as a wrong answer.
+			prop, caseID, err = scratch.answerPastCase(ctx, d, item, fmt.Sprintf("past-%d-again", i))
+		}
+		if err == nil {
+			score.FieldsCorrect += matchingFields(prop.Answer, item.Expected)
+		}
+		if err == nil && pastAnswerMatches(d, prop.Answer, item.Expected) {
+			score.Correct++
+			continue
+		}
+		miss := model.SwarmMiss{CaseID: item.ID, Input: caseInput(item), Expected: item.Expected, Got: prop.Answer}
+		if err != nil {
+			score.Errors++
+			miss.Error = err.Error()
+		}
+		if team && caseID != "" {
+			miss.Reports = scratch.teamReports(caseID)
+		}
+		score.Misses = append(score.Misses, miss)
+	}
+	score.Tokens = scratch.TokenUsage()["total_tokens"]
+	return score
+}
+
+func (f *Factory) answerPastCase(ctx context.Context, d model.Domain, item LabeledCase, itemID string) (model.Proposal, string, error) {
+	if err := ctx.Err(); err != nil {
+		return model.Proposal{}, "", err
+	}
+	auto := false
+	c, err := f.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: itemID, AutoAdvance: &auto, Input: item.Input, Evidence: item.Evidence, Unattended: true})
+	if err != nil {
+		return model.Proposal{}, "", err
+	}
+	prop, err := f.Propose(c.ID, "")
+	return prop, c.ID, err
+}
+
+func pastAnswerMatches(d model.Domain, got, want any) bool {
+	if domainHasFields(d) {
+		if _, structured := asStructuredMap(want); !structured && len(d.AnswerFields) == 1 {
+			want = map[string]any{d.AnswerFields[0].Name: want}
+		}
+	}
+	return answersEqual(got, want) || fmt.Sprint(got) == fmt.Sprint(want)
+}
+
+func matchingFields(got, want any) int {
+	expected, _ := asStructuredMap(want)
+	given, _ := asStructuredMap(got)
+	right := 0
+	for name, value := range expected {
+		answer, ok := given[name]
+		if ok && (answersEqual(answer, value) || fmt.Sprint(answer) == fmt.Sprint(value)) {
+			right++
+		}
+	}
+	return right
+}
+
+func (f *Factory) teamReports(caseID string) []map[string]any {
+	traces, err := f.ListSpecialistTraces(caseID, "")
+	if err != nil || len(traces) == 0 {
+		return nil
+	}
+	var out []map[string]any
+	for _, run := range traces[len(traces)-1].Runs {
+		out = append(out, map[string]any{"agent": run.Role, "report": runContribution(run)})
+	}
+	return out
+}
+
+// adoptDefinition loads the design into the person's factory. A team that beat
+// one agent runs; any other design runs as one agent.
+func (f *Factory) adoptDefinition(in BuildSwarmInput, def *domains.Domain, build model.SwarmBuild) (model.Domain, error) {
+	final := *def
+	final.SpecialistPolicy.RequireBaselineGate = nil
+	if build.Team != nil && !build.TeamKept {
+		final.Specialists = nil
+	}
+	if len(final.Specialists) > 0 {
+		// An unproven team waits at the baseline gate until past cases show it helps.
+		final.TeamMode = model.TeamSpecialists
+	}
+	if prev, prevErr := f.getDomain(final.ID); prevErr == nil {
+		final.ExecutionMode = prev.ExecutionMode
+	}
+	d, _, err := f.LoadDomainDefinitionFromAPI(buildCaller(in.ActorID), &final, nil)
+	if err != nil || !build.TeamKept {
+		return d, err
+	}
+	d.BaselineGate = &model.BaselineGate{
+		Status: model.GatePassed, DomainID: d.ID, CaseCount: build.Team.Total, EvaluatedAt: f.Clock.NowISO(), Fingerprint: d.DomainVersion,
+		SingleAccuracy: build.Single.Rate(), SpecialistAccuracy: build.Team.Rate(), AccuracyDelta: build.Team.Rate() - build.Single.Rate(),
+	}
+	d.TeamMode = model.TeamSpecialists
+	return d, f.save("domain", d.ID, d)
+}
+
+func buildSummary(build model.SwarmBuild) string {
+	switch {
+	case build.Single == nil:
+		return "untested: there were too few past cases to hold any back"
+	case build.TeamKept:
+		return "the team got " + build.Team.Tally() + " held-back cases right, one agent got " + build.Single.Tally()
+	case build.Team != nil:
+		return "one agent runs: it got " + build.Single.Tally() + " held-back cases right, the team got " + build.Team.Tally()
+	default:
+		return "one agent got " + build.Single.Tally() + " held-back cases right"
+	}
+}
+
+func trimMisses(misses []model.SwarmMiss) []model.SwarmMiss {
+	if len(misses) > maxStewardMisses {
+		return misses[:maxStewardMisses]
+	}
+	return misses
+}
+
+func lastRoundError(rounds []model.SwarmBuildRound) string {
+	for i := len(rounds) - 1; i >= 0; i-- {
+		if rounds[i].Error != "" {
+			return rounds[i].Error
+		}
+	}
+	return "unknown"
+}
+
+var slugBreak = regexp.MustCompile(`[^a-z0-9]+`)
+
+func slugID(text string) string {
+	slug := strings.Trim(slugBreak.ReplaceAllString(strings.ToLower(text), "-"), "-")
+	if len(slug) > 48 {
+		slug = strings.Trim(slug[:48], "-")
+	}
+	return slug
+}
+
+func (f *Factory) freeDomainID(base string) string {
+	base = first(base, "goal")
+	id := base
+	for n := 2; ; n++ {
+		if _, err := f.getDomain(id); err != nil {
+			return id
+		}
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+}
+
+// CaseResult is one answered case and what each agent reported.
+type CaseResult struct {
+	CaseID     string           `json:"case_id"`
+	ProposalID string           `json:"proposal_id,omitempty"`
+	Answer     any              `json:"answer,omitempty"`
+	Reasons    []string         `json:"reasons,omitempty"`
+	Reports    []map[string]any `json:"reports,omitempty"`
+	Error      string           `json:"error,omitempty"`
+}
+
+// RunCase admits one plain record and answers it. The answer waits for review like any other.
+func (f *Factory) RunCase(domainID string, record map[string]any) (CaseResult, error) {
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return CaseResult{}, err
+	}
+	auto := false
+	item := withEvidence(LabeledCase{Input: record})
+	c, err := f.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: ids.New("item"), AutoAdvance: &auto, Input: item.Input, Evidence: item.Evidence, Unattended: true})
+	if err != nil {
+		return CaseResult{}, err
+	}
+	out := CaseResult{CaseID: c.ID}
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		return out, err
+	}
+	if _, err := f.Check(prop.ID, nil); err != nil {
+		return out, err
+	}
+	out.ProposalID, out.Answer, out.Reasons, out.Reports = prop.ID, prop.Answer, prop.Reasons, f.teamReports(c.ID)
+	return out, nil
+}
