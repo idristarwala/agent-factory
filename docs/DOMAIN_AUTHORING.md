@@ -271,7 +271,7 @@ Supported metrics are `mae`, `mape`, `rmse`, `wape`, `smape`, `mase`, and `pinba
 
 | Mode | Behavior |
 | --- | --- |
-| `autonomous` | Never waits for a person. A separate agent approves or refuses new rules. Destructive actions follow `destructive_policy` |
+| `autonomous` | Never waits for a person. A separate agent approves or refuses new rules. Destructive actions follow `destructive_policy`. Unset policy is `deny`. `allow` and `approve` are explicit grants. `approve` means the owner already approved that class of action. `arbitrate` requires a real arbiter model verdict and fails closed |
 | `hybrid` (default) | Waits for a person until `deferred_policy.timeout_seconds`, then applies `deferred_policy.fallback`: `deny`, `escalate`, or `auto_arbitrate` |
 | `human_governed` | Waits for a person |
 
@@ -289,8 +289,24 @@ These optional blocks add control. [Optional runtime fields](#optional-runtime-f
 | `replication` | Number of fresh runs that must reproduce a lesson or pattern before promotion. The worst run counts. Default 3 |
 | `pattern_monitor` | Rechecks confirmed patterns and can pause or expire them |
 | `edge_compress` | Shortens large tool outputs in the prompt. Stored history is unchanged |
+| `web_search` | With `enabled: true`, agents can search the web and cite the pages they rely on. Needs a Gemini model for the worker role. Off by default. See [Web search](#web-search) |
 
 Send, pay, and delete actions need a person in `hybrid` and `human_governed` mode. Scoring rules, thresholds, and holdout lists are locked when a run starts, and agents cannot change them.
+
+## Web search
+
+```yaml
+web_search:
+  enabled: true
+```
+
+Agents get a `web_search` tool that uses Google Search through the Gemini API. A specialist with a `tools` list needs `web_search` in it. Each claim in the result carries the id of its web page. An answer cites these ids in `cited_evidence`, and the proposal lists the pages in `web_sources`. A page that was not found while working on the same case cannot be cited, and a search that finds no source returns nothing.
+
+- **Cost:** Google charges for searches on top of tokens: $14 per 1,000 searches for Gemini 3 and newer, and $35 per 1,000 prompts that search for older models. Both count toward `spending_limit`. Google's free monthly searches are not deducted.
+- **Privacy:** the question goes to Google. Agents are told to leave out names and private details, and secrets are removed.
+- **Google's terms:** they limit how long results may be stored, forbid learning from them, and require the search suggestions to be shown with an answer. The review screens show them, and the API returns them in `web_suggestions`. The factory does not learn from a case that searched the web: it never becomes a rule, a precedent, a memory, or a practice case, and rules are tested with web search off. What a person says about the answer can still become a rule. Read the [Gemini API terms](https://ai.google.dev/gemini-api/terms) before you turn this on.
+
+Web pages are untrusted, so a case that used them is marked `tainted`. Point-in-time backtests cannot search the web.
 
 ## Practice mode and specialist teams
 
@@ -366,6 +382,8 @@ fallback_chain:
 arbiter:
   cold_verifier: true
   max_contest_rounds: 2
+  # provider/model optional; unset uses the arbiter/judge role, then the default provider
+  # offline_verdict is for offline tests only and is ignored when a live arbiter model is configured
 code_mode:
   enabled: true
   timeout_ms: 2000
@@ -551,7 +569,7 @@ trust_ladder:
   default_tier: allowed
   promote_after_successes: 3
   secret_policy: block
-  destructive_policy: allow
+  destructive_policy: deny   # deny (default) | arbitrate | approve | allow
   tools:
     lookup: allowed
     draft: not_yet

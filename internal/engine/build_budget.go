@@ -145,6 +145,16 @@ func (b *buildBudget) total() float64 {
 	return b.spent
 }
 
+// remaining is what the build can still spend.
+func (b *buildBudget) remaining() float64 {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return math.Max(0, b.limit-b.spent)
+}
+
 // left is what remains after paying for calls of this kind.
 func (b *buildBudget) left(kind string, calls int) float64 {
 	b.mu.Lock()
@@ -173,6 +183,8 @@ type paidProvider struct {
 }
 
 func (p *paidProvider) Model() string { return providers.ModelOf(p.Provider) }
+
+func (p *paidProvider) SupportsWebSearch() bool { return providers.SupportsWebSearch(p.Provider) }
 
 func (p *paidProvider) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
 	held, err := p.budget.take(p.kind)

@@ -463,6 +463,7 @@ func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registered
 	if forecastToolsEnabled(d) {
 		tools = append(tools, f.domainForecastTools(d)...)
 	}
+	tools = append(tools, f.webSearchTools(d)...)
 	return tools, nil
 }
 
@@ -662,10 +663,14 @@ func (f *Factory) runToolLoop(ctx context.Context, c model.Case, d model.Domain,
 				trace = traceFromCheckpoint(cp.Payload, turnIndex, call)
 			} else if reused, ok := preservedTrace(c, call.Function.Name, parseToolArgs(call.Function.Arguments)); ok {
 				trace = reused
+				trace.Usage = nil
 				trace.Turn = turnIndex
 				trace.ToolCallID = call.ID
 			} else {
 				trace = f.executeToolCall(ctx, c, d, tools, call, turnIndex, applicable, rt)
+			}
+			if trace.Usage != nil {
+				usage = addUsage(usage, *trace.Usage)
 			}
 			if payload, ok := parseDeferredResult(trace.Result); ok {
 				_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
@@ -995,6 +1000,25 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 		trace.Result = result
 		return trace
 	}
+	if ok && call.Function.Name == toolWebSearch {
+		if err := f.guardTool(c, d, tool, args, lessons); err != nil {
+			trace.IsError = true
+			trace.Result = err.Error()
+			f.event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "reason": err.Error()})
+			return trace
+		}
+		text, spent, err := f.searchWeb(ctx, c, d, asString(args["query"]))
+		trace.DurationMS = time.Since(started).Milliseconds()
+		if spent.Calls > 0 {
+			trace.Usage = &spent
+		}
+		trace.Result = text
+		if err != nil {
+			trace.IsError = true
+			trace.Result = err.Error()
+		}
+		return trace
+	}
 	if result, handled, err := f.handleCompareRecordsTool(call.Function.Name, args); handled {
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
@@ -1063,7 +1087,7 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 		f.event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "reason": err.Error()})
 		return trace
 	}
-	if deferred, gateErr := f.destructiveToolGate(c, d, call.Function.Name, args); gateErr != nil {
+	if deferred, gateErr := f.destructiveToolGate(ctx, c, d, call.Function.Name, args); gateErr != nil {
 		trace.IsError = true
 		trace.Result = gateErr.Error()
 		trace.DurationMS = time.Since(started).Milliseconds()
@@ -1432,7 +1456,7 @@ func addUsage(a model.TokenUsage, b model.TokenUsage) model.TokenUsage {
 	sum := providers.AddUsage(toProviderUsage(a), toProviderUsage(b))
 	return model.TokenUsage{
 		PromptTokens: sum.PromptTokens, CompletionTokens: sum.CompletionTokens, ReasoningTokens: sum.ReasoningTokens,
-		TotalTokens: sum.TotalTokens, Calls: a.Calls + b.Calls, CostUSD: sum.CostUSD, Unpriced: model.UnpricedTokens(sum.Unpriced),
+		TotalTokens: sum.TotalTokens, Calls: a.Calls + b.Calls, CostUSD: sum.CostUSD, ToolUSD: sum.ToolUSD, Unpriced: model.UnpricedTokens(sum.Unpriced),
 	}
 }
 
@@ -1443,10 +1467,10 @@ func addProviderUsage(a model.TokenUsage, p providers.Usage) model.TokenUsage {
 	}
 	return addUsage(a, model.TokenUsage{
 		PromptTokens: p.PromptTokens, CompletionTokens: p.CompletionTokens, ReasoningTokens: p.ReasoningTokens,
-		TotalTokens: total, Calls: 1, CostUSD: p.CostUSD, Unpriced: model.UnpricedTokens(p.Unpriced),
+		TotalTokens: total, Calls: 1, CostUSD: p.CostUSD, ToolUSD: p.ToolUSD, Unpriced: model.UnpricedTokens(p.Unpriced),
 	})
 }
 
 func toProviderUsage(u model.TokenUsage) providers.Usage {
-	return providers.Usage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, ReasoningTokens: u.ReasoningTokens, TotalTokens: u.TotalTokens, CostUSD: u.CostUSD, Unpriced: providers.UnpricedTokens(u.Unpriced)}
+	return providers.Usage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, ReasoningTokens: u.ReasoningTokens, TotalTokens: u.TotalTokens, CostUSD: u.CostUSD, ToolUSD: u.ToolUSD, Unpriced: providers.UnpricedTokens(u.Unpriced)}
 }

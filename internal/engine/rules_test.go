@@ -642,3 +642,20 @@ func TestRulesGivenWithAGoalAreRead(t *testing.T) {
 		}
 	}
 }
+
+func TestAWebAnswerIsNotShownToTheRuleReader(t *testing.T) {
+	m := &swarmModel{soloLimit: 60, teamLimit: 60, readings: []string{reading("Parcels are big from 50 up.", "answers", "none")}}
+	f := ruleFactory(t, m)
+	wrong := answer(t, f, 54)
+	if err := f.Store.Put("web_search", "web-1", model.WebSearch{ID: "web-1", CaseID: wrong.CaseID}); err != nil {
+		t.Fatal(err)
+	}
+	correct(t, f, "ana", wrong.CaseID, "This is big, 50 and over always counts as big.", "big")
+	learn(t, f)
+	if rule := onlyRule(t, f); rule.Source != model.RuleFeedback {
+		t.Fatalf("a person's words must still count: %+v", rule)
+	}
+	if prompt := m.rulePrompts[0]; !strings.Contains(prompt, "always counts") || strings.Contains(prompt, "right_answer") || strings.Contains(prompt, "factory_answer") {
+		t.Fatalf("the steward was shown an answer from the web: %s", prompt)
+	}
+}

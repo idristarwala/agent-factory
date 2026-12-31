@@ -43,11 +43,16 @@ type swarmModel struct {
 	asks map[string]string
 	// down refuses every call that is not a design, like a provider without credit.
 	down bool
-	slow time.Duration
+	// model names the provider model, so one test's outage does not open the
+	// circuit breaker of the others.
+	model string
+	slow  time.Duration
 	// cost is what each call is charged, in USD.
 	cost float64
 	// costOnceDesigned replaces cost after the steward's next design.
 	costOnceDesigned float64
+	// costOnSecondDesign replaces cost when the steward is asked for a second design.
+	costOnSecondDesign float64
 	// whileDesigning runs during each design call.
 	whileDesigning func()
 	// readings answer the steward's questions about feedback, in order.
@@ -118,6 +123,9 @@ func (m *swarmModel) reply(raw string) string {
 		}
 		if m.costOnceDesigned > 0 {
 			m.cost = m.costOnceDesigned
+		}
+		if len(m.briefs) > 1 && m.costOnSecondDesign > 0 {
+			m.cost = m.costOnSecondDesign
 		}
 		design := m.designs[0]
 		if len(m.designs) > 1 {
@@ -197,11 +205,15 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 	m.findings = map[string]int{}
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		if m.down && !strings.Contains(string(raw), "You are the steward.") {
+		text := string(raw)
+		m.mu.Lock()
+		down, cutOff := m.down, m.cutOff
+		m.mu.Unlock()
+		if down && !strings.Contains(text, "You are the steward.") {
 			http.Error(w, `{"error":{"message":"out of credit"}}`, http.StatusPaymentRequired)
 			return
 		}
-		if m.cutOff && (strings.Contains(string(raw), "You are the steward.") || strings.Contains(string(raw), "Find out why this design got past cases wrong")) && !strings.Contains(string(raw), `"reasoning_effort":"none"`) {
+		if cutOff && (strings.Contains(text, "You are the steward.") || strings.Contains(text, "Find out why this design got past cases wrong")) && !strings.Contains(text, `"reasoning_effort":"none"`) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"choices": []any{map[string]any{"finish_reason": "length", "message": map[string]any{"content": ""}}},
 				"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": 0.000001},
@@ -209,7 +221,7 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": m.reply(string(raw))}}},
+			"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": m.reply(text)}}},
 			"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": m.charge()},
 		})
 	}))
@@ -217,7 +229,7 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 	t.Setenv("AGENT_FACTORY_PROVIDER", "openai-compatible")
 	t.Setenv("OPENAI_COMPATIBLE_BASE_URL", llm.URL)
 	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "test")
-	t.Setenv("OPENAI_COMPATIBLE_MODEL", "test-model")
+	t.Setenv("OPENAI_COMPATIBLE_MODEL", first(m.model, "test-model"))
 	if m.down {
 		// The circuit breaker is shared by model name, so keep other tests out of it.
 		t.Setenv("OPENAI_COMPATIBLE_MODEL", "test-model-down")

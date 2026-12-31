@@ -2,12 +2,21 @@
 
 ## Unreleased
 
+### Engine
+
+- In `autonomous` domains agents approve and undo rules themselves, whatever a rule is about. An agent that did not write the rule approves or refuses it, chooses between rules that contradict each other, and records its reason. A rule that makes results worse is switched off, whoever added it. A person can approve or pause any rule, and agents leave that decision alone. Domains where a person decides work as before. See #751.
+- A steward build estimates the final held-back test from the measured cost of a past case, with a safety margin, and skips or shrinks that test when the remaining budget cannot cover it. If a build stops after a design has been scored, that design is kept and marked as not finally tested. See #771.
+- Agents can search the web with Gemini when a domain sets `web_search: { enabled: true }`. Each claim carries the id of its page, answers cite these ids, and the proposal lists the pages in `web_sources`. A page that was not found while working on the same case is refused. Search fees count toward the spending limit. The factory does not learn from a case that searched the web. See #748.
+
+## 1.9.0 - 2026-12-31
+
 ### Docs
 
 - Any building agent may merge after Antigravity's ready-to-merge review, and each agent labels the issues and pull requests it claims. See #773.
 
 ### Security
 
+- Autonomous destructive actions no longer default to allow. Unset `destructive_policy` is `deny`. `arbitrate` calls the configured arbiter model and fails closed on error, timeout, budget exhaustion, unparseable output, or missing arbiter config. Each verdict is recorded with model id, reason, and cost. `offline_verdict` is ignored on live factories. Unknown or offline `arbiter.provider` values, fallback-chain hops, and evidence-load failures reject the action. See #758.
 - Stdio MCP servers no longer inherit the factory process environment. Children receive an OS allowlist plus declared `mcp[].env` values, including `${secret:NAME}` references. `inherit_env: true` is an explicit opt-in that logs a warning. HTTP-loaded domains cannot set loader, search-path, or interpreter-startup names in `mcp[].env`. See #759.
 
 ### Engine
@@ -15,7 +24,6 @@
 - The owner can set a goal build's spending limit. `agent-factory build --spending-limit USD`, `spending_limit` on `POST /api/swarms/builds`, and the web build form take a positive USD amount. Builds that omit it use `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25 when that is unset. Zero and negative values are refused. The build record and the app show the limit. See #769.
 - The agents correct past answers that the evidence contradicts. A separate check, which is not told which answer is the past one, has to rule the past answer out twice. Every correction keeps the original, the reason and who decided, and can be undone. The build also shows the score against the answers as given. New builds are `autonomous`; with `--ask-me` or `governance_mode` a person settles these answers instead. `agent-factory past-answers`, `/api/domains/{id}/past-answers`, and the SDKs. See #747.
 - Practice runs in a steward build, and in lesson tests, start faster. Each one works in a database of its own, which is now a copy of an empty one instead of being created table by table. See #747.
-- In `autonomous` domains agents approve and undo rules themselves, whatever a rule is about. An agent that did not write the rule approves or refuses it, chooses between rules that contradict each other, and records its reason. A rule that makes results worse is switched off, whoever added it. A person can approve or pause any rule, and agents leave that decision alone. Domains where a person decides work as before. See #751.
 - Gemini workers can call the forecasting tools. Native Gemini and OpenRouter Gemini models such as `google/gemini-3.8-flash` receive tool schemas rewritten into Gemini's accepted subset, including array `items`. Other providers keep the original schemas. See #770.
 
 ## 1.8.0 - 2026-12-31

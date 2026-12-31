@@ -233,7 +233,7 @@ func (f *Factory) describeCase(fb model.Feedback, brief map[string]any) {
 		}
 		brief["case"] = caseInput(item)
 	}
-	if prop, err := f.getProposal(first(fb.ProposalID, c.ProposalID)); err == nil {
+	if prop, err := f.getProposal(first(fb.ProposalID, c.ProposalID)); err == nil && !f.readTheWeb(c) {
 		brief["factory_answer"], brief["factory_reasons"] = prop.Answer, prop.Reasons
 	}
 	if truth, ok := f.groundTruth(c, AssessOptions{}); ok {

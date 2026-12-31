@@ -84,6 +84,9 @@ func (f *Factory) handleMemoryTool(c model.Case, d model.Domain, name string, ar
 func (f *Factory) MemoryCommand(c model.Case, d model.Domain, args map[string]any) (any, error) {
 	command := strings.TrimSpace(fmt.Sprint(args["command"]))
 	if command != "view" {
+		if f.readTheWeb(c) {
+			return nil, errWebNotRemembered
+		}
 		if err := f.refuseProtectedWrite(args); err != nil {
 			return nil, err
 		}
@@ -520,7 +523,7 @@ func (f *Factory) syncSettledMemory(d model.Domain) error {
 	}
 	for _, raw := range cases {
 		c, err := decode[model.Case](raw)
-		if err != nil || c.DecisionID == "" {
+		if err != nil || c.DecisionID == "" || f.readTheWeb(c) {
 			continue
 		}
 		decRaw, err := f.Store.Get("decision", c.DecisionID)

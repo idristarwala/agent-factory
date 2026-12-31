@@ -760,6 +760,9 @@ func sortLessonsByID(lessons []model.Lesson) {
 }
 
 func (f *Factory) groundTruth(c model.Case, opts AssessOptions) (any, bool) {
+	if f.readTheWeb(c) {
+		return nil, false
+	}
 	if c.DecisionID != "" {
 		raw, _ := f.Store.Get("decision", c.DecisionID)
 		if raw != nil {

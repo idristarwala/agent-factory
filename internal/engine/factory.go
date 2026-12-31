@@ -74,6 +74,7 @@ type Factory struct {
 	tokenMu            *sync.Mutex
 	tokenSinks         map[string]providers.TokenHandler
 	ArbiterProvider    providers.Provider
+	ArbiterTimeout     time.Duration
 	oauthMu            *sync.Mutex
 	oauthPending       map[string]mcpOAuthPending
 	oauthClients       map[string]*mcp.Client
@@ -260,6 +261,7 @@ type DefineInput struct {
 	ToolGuardrail                checks.InjectionConfig
 	CommandPolicy                model.CommandPolicy
 	EdgeCompress                 model.EdgeCompressConfig
+	WebSearch                    model.WebSearchConfig
 }
 
 func Open(dsn string, provider providers.Provider, clk clock.Clock) (*Factory, error) {
@@ -970,6 +972,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		ToolGuardrail:       normalizeInjectionConfig(in.ToolGuardrail),
 		CommandPolicy:       in.CommandPolicy,
 		EdgeCompress:        in.EdgeCompress,
+		WebSearch:           in.WebSearch,
 	}
 	if in.TriageCascade != nil {
 		normalized, cascadeErr := normalizeTriageCascade(in.TriageCascade)
@@ -1552,7 +1555,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		TriageCascade: loaded.TriageCascade, Intake: loaded.Intake,
 		TrustLadder: loaded.TrustLadder, Critic: loaded.Critic,
 		ToolGuardrail: loaded.ToolGuardrail, CommandPolicy: loaded.CommandPolicy,
-		EdgeCompress: loaded.EdgeCompress,
+		EdgeCompress: loaded.EdgeCompress, WebSearch: loaded.WebSearch,
 	})
 	if err != nil {
 		return d, cfg, err

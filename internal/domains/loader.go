@@ -102,6 +102,7 @@ type Domain struct {
 	ToolGuardrail             checks.InjectionConfig     `json:"tool_guardrail,omitempty" yaml:"tool_guardrail"`
 	CommandPolicy             model.CommandPolicy        `json:"command_policy,omitempty" yaml:"command_policy"`
 	EdgeCompress              model.EdgeCompressConfig   `json:"edge_compress,omitempty" yaml:"edge_compress"`
+	WebSearch                 model.WebSearchConfig      `json:"web_search,omitempty" yaml:"web_search"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -334,6 +335,11 @@ func validateTrustAndCritic(d *Domain) error {
 	default:
 		return fmt.Errorf("trust_ladder.secret_policy must be block or flag")
 	}
+	switch strings.TrimSpace(d.TrustLadder.DestructivePolicy) {
+	case "", model.DestructivePolicyAllow, model.DestructivePolicyDeny, model.DestructivePolicyArbitrate, model.DestructivePolicyApprove:
+	default:
+		return fmt.Errorf("trust_ladder.destructive_policy must be deny, arbitrate, approve, or allow")
+	}
 	if d.Critic.CostThresholdUSD < 0 {
 		return fmt.Errorf("critic.cost_threshold_usd must be zero or positive")
 	}
@@ -358,6 +364,11 @@ func validateWaveV1(d *Domain) error {
 	}
 	if d.Arbiter.MaxContestRounds < 0 {
 		return fmt.Errorf("arbiter.max_contest_rounds must be zero or positive")
+	}
+	switch strings.ToLower(strings.TrimSpace(d.Arbiter.Provider)) {
+	case "", "offline", "openai", "anthropic", "gemini", "xai", "grok", "openai-compatible":
+	default:
+		return fmt.Errorf("arbiter.provider must be a known provider name")
 	}
 	if d.CodeMode.TimeoutMS < 0 || d.CodeMode.CPUSeconds < 0 || d.CodeMode.MemoryMB < 0 || d.CodeMode.MaxSteps < 0 || d.CodeMode.MaxRows < 0 {
 		return fmt.Errorf("code_mode caps must be zero or positive")

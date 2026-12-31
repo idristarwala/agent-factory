@@ -43,6 +43,9 @@ type Request struct {
 	// truncated completion. Propose uses this on the compact recovery call so
 	// token escalation cannot repeat without a bound.
 	SkipTruncationRetry bool `json:"skip_truncation_retry,omitempty"`
+	// WebSearch lets the model search the web with the provider's own search and
+	// answer in plain text. Tools and JSONSchema are not sent with it.
+	WebSearch bool `json:"web_search,omitempty"`
 	// Patience is how long one call may take when its reply is expected to be
 	// longer than the provider's own timeout allows. A shorter value is ignored.
 	Patience time.Duration `json:"-"`
@@ -95,6 +98,9 @@ type Usage struct {
 	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
 	// CostUSD is what the provider says it charged. Zero means it did not say.
 	CostUSD float64 `json:"cost_usd,omitempty"`
+	// ToolUSD is the price of provider tools, such as web searches. It comes on
+	// top of the tokens.
+	ToolUSD float64 `json:"tool_usd,omitempty"`
 	// Unpriced holds the tokens of a sum that no provider gave a charge for.
 	Unpriced UnpricedTokens `json:"-"`
 }
@@ -127,6 +133,7 @@ type Response struct {
 	Usage         Usage          `json:"usage,omitempty"`
 	ToolCalls     []ToolCall     `json:"tool_calls,omitempty"`
 	FinishReason  string         `json:"finish_reason,omitempty"`
+	Search        *WebSearch     `json:"search,omitempty"`
 }
 
 type ErrorKind string
@@ -467,6 +474,9 @@ func (p *httpProvider) Name() string { return p.name }
 func (p *httpProvider) Model() string { return p.model }
 
 func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, error) {
+	if err := p.refuseWebSearch(req); err != nil {
+		return Response{}, err
+	}
 	breaker := DefaultBreaker(p.kind + ":" + p.model)
 	if err := breaker.Allow(); err != nil {
 		return Response{}, &ProviderError{Kind: ErrProvider, Message: err.Error()}
@@ -483,7 +493,8 @@ func (p *httpProvider) Complete(ctx context.Context, req Request) (Response, err
 func (p *httpProvider) completeWithLearning(ctx context.Context, req Request, adapted bool) (Response, error) {
 	req = ApplyKnownFacts(p.kind, p.model, req)
 	resp, err := p.completeUnguarded(ctx, req)
-	if err == nil || adapted {
+	// A refused web search says nothing about the model's other tools.
+	if err == nil || adapted || req.WebSearch {
 		return resp, err
 	}
 	capability, detail, window := ClassifyRefusal(err)
@@ -590,6 +601,7 @@ func addUsage(a, b Usage) Usage {
 		CacheCreationInputTokens: a.CacheCreationInputTokens + b.CacheCreationInputTokens,
 		CacheReadInputTokens:     a.CacheReadInputTokens + b.CacheReadInputTokens,
 		CostUSD:                  a.CostUSD + b.CostUSD,
+		ToolUSD:                  a.ToolUSD + b.ToolUSD,
 		Unpriced: UnpricedTokens{
 			Summed: true, Prompt: left.Prompt + right.Prompt,
 			Completion: left.Completion + right.Completion, Total: left.Total + right.Total,
@@ -667,7 +679,12 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 				return Response{}, lastErr
 			}
 			parsed := parseJSONObject(text)
-			return Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: extractUsage(raw), ToolCalls: toolCalls, FinishReason: finish}, nil
+			out := Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: extractUsage(raw), ToolCalls: toolCalls, FinishReason: finish}
+			if req.WebSearch {
+				out.Search = extractGeminiSearch(raw)
+				out.Usage.ToolUSD = geminiSearchFee(p.model, out.Search)
+			}
+			return out, nil
 		}
 		lastErr = p.statusError(resp.StatusCode, raw)
 		if resp.StatusCode == 429 {
@@ -742,7 +759,9 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 				"parts": []map[string]any{{"text": system}},
 			}
 		}
-		if len(req.Tools) == 0 {
+		if req.WebSearch {
+			payload["tools"] = []map[string]any{{"google_search": map[string]any{}}}
+		} else if len(req.Tools) == 0 {
 			cfg := payload["generationConfig"].(map[string]any)
 			cfg["responseMimeType"] = "application/json"
 			if req.JSONSchema != nil {
