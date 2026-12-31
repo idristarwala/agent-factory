@@ -88,6 +88,27 @@ describe("home", () => {
     expect(screen.getByText("of 50 test requests answered correctly")).toBeTruthy();
   });
 
+  it("does not count a test that has no score yet as zero right", () => {
+    expect(latestTest([{ domain_id: "a", scorecard: { total_cases: 5, exact_match_rate: null } } as never], "a")).toBeNull();
+  });
+
+  it("forgets what needs a person when they sign out", async () => {
+    const server = serve();
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText("2 things need you.");
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    server.routes["POST /api/auth/login"] = { id: "p2", name: "Next", role: "owner", authorities: ["owner"] };
+    const hold = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).startsWith("/api/proposals") ? new Promise(() => {}) : hold(input, init));
+    await user.type(await screen.findByLabelText(/token/i), "next");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await screen.findByRole("button", { name: "Sign out" });
+    expect(screen.queryByText("2 things need you.")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Needs you 2/ })).toBeNull();
+  });
+
   it("says so when part of the list could not be loaded", async () => {
     serve({ "/api/proposals": { items: [], total: 0 } }, ["GET /api/deferred"]);
     render(<App />);

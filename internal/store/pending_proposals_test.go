@@ -40,7 +40,7 @@ func TestPendingProposalsLeaveOutEndedAndReplacedWork(t *testing.T) {
 		addCase("unlinked", "in_progress", "")
 		addProposal("first", "unlinked")
 		addProposal("no-case", "missing")
-		for _, condition := range []string{"completed", "failed", "cancelled"} {
+		for _, condition := range []string{"completed", "failed", "cancelled", "incomplete"} {
 			addCase("case-"+condition, condition, "prop-"+condition)
 			addProposal("prop-"+condition, "case-"+condition)
 		}
@@ -61,7 +61,7 @@ func TestPendingProposalsLeaveOutEndedAndReplacedWork(t *testing.T) {
 		}
 		for name, want := range map[string]bool{
 			"current": true, "first": true, "no-case": true,
-			"replaced": false, "prop-completed": false, "prop-failed": false, "prop-cancelled": false, "decided": false,
+			"replaced": false, "prop-completed": false, "prop-failed": false, "prop-cancelled": false, "prop-incomplete": false, "decided": false,
 		} {
 			if got[id(name)] != want {
 				t.Errorf("%s pending=%v, want %v", name, got[id(name)], want)

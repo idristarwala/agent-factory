@@ -740,10 +740,10 @@ func (s *Store) GroupCount(kind, field, domainID string) (map[string]int, error)
 // left out once its case has ended or has moved on to a newer proposal, so a
 // corrected answer does not come back to the reviewer.
 func (s *Store) PendingProposals(limit, offset int, cursor string) ([]map[string]any, int, error) {
-	notDecided := `NOT EXISTS (SELECT 1 FROM records d WHERE d.kind = 'decision' AND ` + s.jsonFieldEquals("d.body", "proposal_id", "p.id") + `)`
+	notDecided := `NOT EXISTS (SELECT 1 FROM records d WHERE d.kind = 'decision' AND d.tenant_id = p.tenant_id AND ` + s.jsonFieldEquals("d.body", "proposal_id", "p.id") + `)`
 	caseProposal := s.jsonField("c.body", "proposal_id")
 	notDecided += ` AND NOT EXISTS (SELECT 1 FROM records c WHERE c.kind = 'case' AND c.tenant_id = p.tenant_id AND ` +
-		s.jsonFieldEquals("p.body", "case_id", "c.id") + ` AND (` + s.jsonField("c.body", "condition") + ` IN ('completed', 'failed', 'cancelled')` +
+		s.jsonFieldEquals("p.body", "case_id", "c.id") + ` AND (` + s.jsonField("c.body", "condition") + ` IN ('completed', 'failed', 'cancelled', 'incomplete')` +
 		` OR (COALESCE(` + caseProposal + `, '') <> '' AND ` + caseProposal + ` <> p.id)))`
 	countQuery := `SELECT COUNT(*) FROM records p WHERE p.kind = 'proposal' AND ` + notDecided
 	countArgs := []any{}

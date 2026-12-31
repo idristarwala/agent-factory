@@ -168,7 +168,7 @@ function GoalRow({
       <div className="row">
         <span className="row-text">
           <span className="row-title">{named ? name : "Practice only"}</span>
-          <span className="row-detail">{named ? `${testLine(domain, needs)} ${effect}` : "Agents keep working, but nothing is sent out."}</span>
+          <span className="row-detail">{named ? `${testLine(domain, needs)} ${effect}` : (practice ? "On. Agents keep working, but nothing is sent out." : "Off. Approved changes can be sent out.")}</span>
         </span>
         {canChangeMode ? (
           <>

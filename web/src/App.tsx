@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { asRows, deleteJSON, getJSON, pageMeta, postJSON, setUnauthorizedHandler } from "./api";
 import { CaseDetail } from "./CaseDetail";
 import { AdvancedPage } from "./AdvancedPage";
@@ -291,11 +291,19 @@ export function App() {
     void loadSession();
   }, []);
 
+  /** Leaves nothing of this person's on screen for whoever signs in next. */
+  const forgetPerson = useCallback(() => {
+    setPrincipal(null);
+    setStatus(null);
+    setRows([]);
+    setNeeds(noNeeds);
+    setNeedsLoaded(false);
+    setFocusAnswer("");
+  }, []);
+
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      setPrincipal(null);
-      setStatus(null);
-      setRows([]);
+      forgetPerson();
     });
     return () => setUnauthorizedHandler(null);
   }, []);
@@ -374,7 +382,7 @@ export function App() {
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
         return;
       }
-      if (event.key === "?") {
+      if (event.key === "?" && tab !== "home" && tab !== "needs-you" && tab !== "advanced") {
         event.preventDefault();
         setShortcutsOpen(true);
         return;
@@ -430,9 +438,7 @@ export function App() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-    setPrincipal(null);
-    setStatus(null);
-    setRows([]);
+    forgetPerson();
     setProposalDetails({});
     setLessonDetails({});
     setLessonPreviews({});

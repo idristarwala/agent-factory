@@ -105,7 +105,7 @@ export function latestTest(runs: EvalRunView[], domainId: unknown): TestResult |
     .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
   for (const run of mine) {
     const total = Number(run.scorecard?.total_cases);
-    const rate = Number(run.scorecard?.exact_match_rate);
+    const rate = Number(run.scorecard?.exact_match_rate ?? NaN);
     if (Number.isFinite(rate) && total > 0) {
       return { right: Math.round(rate * total), total };
     }
