@@ -308,6 +308,20 @@ def run_live(spend_cap: float | None) -> dict[str, Any]:
     return run_live_sweep(cap)
 
 
+def latest_page(version: str, mode: str) -> str:
+    """Return the page that links the newest scorecard and says what its results came from."""
+    if mode == "offline_plus_live":
+        source = "It compares Agent Factory with independent baselines. Offline fixture results and live results are reported separately."
+    else:
+        source = "It compares Agent Factory with independent baselines on offline fixtures. Live results were not run for this scorecard."
+    return (
+        "# Release scorecard\n\n"
+        f"The latest scorecard is [v{version}](proveit/scorecards/v{version}/SCORECARD.md). {source}\n\n"
+        f"The JSON, CSV files, and run manifest are in [`scorecards/v{version}`](proveit/scorecards/v{version}). "
+        "[Methodology](proveit/METHODOLOGY.md) defines each metric.\n"
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Reproduce the Prove It scorecard")
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -362,20 +376,7 @@ def main() -> int:
     manifest = default_manifest(args.version, commit, recorded)
     write_artifacts(out, recorded, manifest, latest_copy=None)
     if args.publish_latest or out.resolve() == DEFAULT_DIR.resolve():
-        from proveit.scorecard import PRIOR_SCORECARD_DISCLAIMER
-
-        latest = (
-            "# Prove It scorecard\n\n"
-            + PRIOR_SCORECARD_DISCLAIMER
-            + "\n\n"
-        )
-        latest += (
-            "Latest published release scorecard: "
-            f"[v{args.version}](proveit/scorecards/v{args.version}/SCORECARD.md).\n\n"
-            "Machine-readable artifacts, CSVs, and the run manifest live in "
-            f"`benchmarks/proveit/scorecards/v{args.version}/`.\n"
-            "Methodology: [proveit/METHODOLOGY.md](proveit/METHODOLOGY.md).\n"
-        )
+        latest = latest_page(args.version, recorded["mode"])
         LATEST_MARKDOWN.write_text(latest, encoding="utf-8", newline="\n")
     errors = verify_publication(out, expected_commit=commit, require_gates=True, allow_ancestor_commit=False)
     if errors:

@@ -1,36 +1,56 @@
 # Contributing
 
-Read `AGENTS.md` first.
+Thank you for helping to improve Agent Factory. Bug reports, documentation fixes, new example domains, and code are all welcome.
 
-## Branch and pull request workflow
+## Report a problem or suggest a change
 
-Open a pull request from a branch in this repository. After that pull request merges, `.github/workflows/branch-cleanup.yml` retargets any open pull request whose base is the merged head onto the merged pull request's base, then deletes the merged head branch. Fork heads, `main`, tags, and protected branches are never deleted.
+[Open an issue](https://github.com/idristarwala/agent-factory/issues/new/choose). For a bug, include the version from `agent-factory version`, what you ran, and what happened. Remove tokens and private data from logs first.
 
-A weekly sweep, and `workflow_dispatch` with `dry_run` defaulting to true, deletes leftover branches whose pull request was merged or closed and that have no remaining open pull request, plus branches with no pull request whose last commit is older than 14 days. The sweep keeps `main`, protected branches, `release/*`, any branch that is the head or base of an open pull request, and any branch with a commit in the last 6 hours. Every deletion or skip is logged with its reason.
+For a large change, open an issue before writing code so the approach can be agreed on.
 
-## Build and test
+## Set up
+
+You need Go 1.26 or later and Node 22 or later.
 
 ```bash
+git clone https://github.com/idristarwala/agent-factory
+cd agent-factory
 make build
-make test
-make check-docs
-cd web && npm ci && npm run typecheck && npm run build
-go vet ./...
-go test -race ./...
-python3 scripts/check_agent_docs.py
+./agent-factory quickstart
 ```
 
-PostgreSQL:
+## Test
 
 ```bash
-DATABASE_URL=postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable go test -p 1 ./internal/store ./internal/engine
+make check
+(cd web && npm ci && npm run typecheck && npm run build)
 ```
 
-## Rules
+`make check` formats, vets, and tests the Go code and checks the documentation. PostgreSQL tests are optional locally and always run in CI:
 
-- Keep the MIT license.
-- Keep evidence states distinct.
-- Keep the five strict boundaries atomic.
-- Add a domain as files, not as foundation code.
-- Update `docs/agents/commands.md` and run the drift check when commands change. Update `AGENTS.md` too if the change affects its short list.
-- Release from a tag. See `docs/RELEASING.md`. Generate the versioned scorecard with `make release-prep VERSION=x.y.z` and commit it before tagging. Evaluate and agent-docs fail when that prepared scorecard is missing. Evaluate and release checkouts need full git history so `python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/vX.Y.Z --commit "$(git rev-parse HEAD)"` can confirm the scorecard commit. If a tag already exists without its scorecard, leave the tag in place and publish it with `workflow_dispatch` from `main` after the scorecard is committed there.
+```bash
+DATABASE_URL="postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable" \
+  go test -p 1 ./internal/store ./internal/engine
+```
+
+## Open a pull request
+
+1. Branch from the latest `main` and keep to one topic.
+2. Add tests. Changes to permissions, approvals, or storage need tests for the refusal cases on both SQLite and PostgreSQL.
+3. Update the docs and the **Unreleased** section of `CHANGELOG.md`.
+4. Fill in the pull request template.
+
+Branches in this repository are deleted after their pull request merges. A weekly job also removes branches whose pull request is closed, and branches without a pull request after 14 days without a commit.
+
+## Project rules
+
+- Add a field of work as a domain folder. The engine contains no domain-specific names.
+- Keep the four evidence states distinct: `present`, `absent`, `unknown`, and `failed`.
+- Keep the [five strict boundaries](docs/ARCHITECTURE.md#strict-boundaries) atomic.
+- Contributions are released under the [MIT license](LICENSE).
+
+[AGENTS.md](AGENTS.md) has more detail on invariants and the review process. Coding agents must follow it. Maintainers can find release steps in [Releasing](docs/RELEASING.md).
+
+## Documentation style
+
+Write for someone who is new to the project. Describe how it works now. Release history belongs in the changelog, benchmark findings in `benchmarks/results/`, and bugs in issues.

@@ -27,7 +27,7 @@ Submission tooling writes files for a person to upload. It never posts to an ext
 
 ## Synthetic fixtures
 
-Committed Phase 13 files are synthetic stand-ins. Exporters refuse to write those results as official submissions.
+The fixtures in `phase13/` are synthetic. Exporters refuse to write those results as official submissions.
 
 ## Commands
 

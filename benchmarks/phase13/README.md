@@ -1,10 +1,10 @@
-# Phase 13: Pattern finding and root-cause discovery
+# Pattern discovery benchmark
 
-Phase 13 measures whether an agent can isolate the exact slice and mechanism of a recurring pattern. A flagged timestamp without `store_id`, `category`, `supplier_id`, or `service_node` does not receive full credit.
+This benchmark measures whether an agent can isolate the exact slice and mechanism of a recurring pattern. A flagged timestamp without `store_id`, `category`, `supplier_id`, or `service_node` does not receive full credit.
 
-The harness, manifests, domain packs, and fixtures live in this folder. Engine internals are unchanged. Large datasets stay out of git.
+It covers phases 13 to 15 of the [benchmark suite](../README.md). The harness, manifests, domain packs, and fixtures are in this folder. Large datasets are downloaded separately.
 
-## Offline smoke
+## Run it offline
 
 ```bash
 python3 benchmarks/phase13/harness/smoke.py
@@ -14,7 +14,7 @@ python3 -m unittest discover -s benchmarks/phase13/tests
 
 The smoke test is deterministic, uses no network, and makes no LLM calls. `.github/workflows/evaluation.yml` runs it in the `evaluate` job.
 
-Default offline gates, fixed before any live run:
+The offline gates are:
 
 - The deterministic oracle recovers every planted pattern on seeds 7, 13, and 21.
 - Each deterministic null control yields zero confirmed patterns.
@@ -44,7 +44,7 @@ python3 benchmarks/phase13/scripts/grade.py \
 - promotional spike
 - regime shift
 
-`generate_v170_scenario(seed)` is the shared v1.7.0 injector for domains 13–15. Every positive scenario plants phantom inventory, lead-time creep, a POS-version ticket burst, and a seasonality break, plus an optional fifth mode. Harmless seasonality, holiday, and promotion distractors keep a spike from being enough. Ground-truth manifests live under `labels/manifest.json` with seed, baseline id and checksum, mechanism, slice, window, and effect size. Restricted or uncached baselines are skipped and replaced with the synthetic equivalent; they are never committed.
+`generate_v170_scenario(seed)` is the shared generator for domains 13 to 15. Every positive scenario plants phantom inventory, lead-time creep, a POS-version ticket burst, and a seasonality break, plus an optional fifth mode. Harmless seasonality, holiday, and promotion distractors keep a spike from being enough. Ground-truth manifests live under `labels/manifest.json` with seed, baseline id and checksum, mechanism, slice, window, and effect size. Restricted or uncached baselines are skipped and replaced with the synthetic equivalent; they are never committed.
 
 The same seed, baseline, and configuration reproduce identical tables and labels. Ground truth is written only under `labels/`. Agent-visible CSVs live under `agent/`. Later hours are reserved under `heldout/` for replay.
 
@@ -77,13 +77,13 @@ Live scoring is opt-in. It requires a spending cap and refuses the most expensiv
 python3 benchmarks/phase13/harness/live.py --spend-cap-usd 5 --model google/gemini-3.8-flash
 ```
 
-Report slice accuracy, mechanism accuracy, joint precision/recall/F1, false discoveries, abstentions, errors, latency, tokens, and cost per dataset and model. Live thresholds are published with the scorecard after a capped run. Prove It Wave 1 adds independent baselines, sealed holdouts, and the FDR gate; see [../proveit/README.md](../proveit/README.md).
+Report slice accuracy, mechanism accuracy, joint precision/recall/F1, false discoveries, abstentions, errors, latency, tokens, and cost per dataset and model. Baselines, sealed holdouts, and the false-discovery gate are part of the [release scorecard](../proveit/README.md).
 
 ## Domain packs
 
 Each pack is a declarative folder (`domain.yaml`, `schema.json`, `policies.yaml`, `SKILL.md`) loadable by `internal/domains`. Packs may declare `pattern_vocab` with their own slice keys, mechanisms, time fields, data mappings, fixtures, and generic detectors. New fields do not add names to `internal/engine`.
 
-v1.3.0 Wave 2 adds non-retail packs `incident-rca`, `energy-load`, `finance-anomaly`, and `healthcare-ops`. CI uses synthetic fixtures. GEFCom2014 remains manual-download. Healthcare fixtures are synthetic ward identifiers only.
+The non-retail packs are `incident-rca`, `energy-load`, `finance-anomaly`, and `healthcare-ops`. CI uses synthetic fixtures, and the healthcare data is entirely synthetic.
 
 ```bash
 python3 benchmarks/phase13/harness/generality.py
@@ -98,10 +98,6 @@ python3 benchmarks/phase13/harness/pack_guard.py --binary ./agent-factory
 ## Retail business-value scoring
 
 Every retail dataset in the release sweep names a versioned cost file in `manifests/datasets.json`. Missing configuration fails validation. Changing a cost file changes the reported dollars and hours without a code change. The offline smoke scores Agent Factory, a baseline, the oracle, and no-action under low, default, and high sensitivity, then writes a deterministic CSV.
-
-## Prove It scorecard
-
-Phase 13 recorded results feed the v1.3.0 Prove It scorecard. Reproduce the offline artifact with `python3 benchmarks/proveit/reproduce.py --offline`. See [../proveit/METHODOLOGY.md](../proveit/METHODOLOGY.md) and [../PROVEIT_SCORECARD.md](../PROVEIT_SCORECARD.md).
 
 ## Public benchmark adapters
 
