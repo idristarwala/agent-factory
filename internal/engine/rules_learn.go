@@ -92,8 +92,7 @@ func (f *Factory) learnRules(ctx context.Context, domainID string, discover bool
 		if err := f.discoverRules(ctx, d, design, &report); err != nil {
 			report.Notes = append(report.Notes, "looking for new rules stopped: "+err.Error())
 		} else {
-			design.RulesCheckedAt = total
-			if err := f.save("swarm_design", domainID, design); err != nil {
+			if design, err = f.changeDesign(domainID, func(saved *swarmDesign) { saved.RulesCheckedAt = total }); err != nil {
 				return report, err
 			}
 		}
@@ -107,6 +106,8 @@ func (f *Factory) learnRules(ctx context.Context, domainID string, discover bool
 // domainCases returns the settled cases of a domain. Each keeps the side it
 // was first put on: practice cases may suggest rules, held-back cases test them.
 func (f *Factory) domainCases(domainID string) (swarmDesign, error) {
+	f.designMu.Lock()
+	defer f.designMu.Unlock()
 	raw, err := f.Store.Get("swarm_design", domainID)
 	if err != nil {
 		return swarmDesign{}, err
@@ -317,7 +318,7 @@ func (f *Factory) discoverRules(ctx context.Context, d model.Domain, design swar
 		if err != nil {
 			return err
 		}
-		practice := design.Practice
+		practice := usable(design.Practice, design.Checks)
 		if len(practice) > ruleMaxCases {
 			practice = practice[len(practice)-ruleMaxCases:]
 		}
@@ -470,9 +471,9 @@ func (f *Factory) testRules(ctx context.Context, d model.Domain, design swarmDes
 }
 
 func casesFor(rule model.Lesson, design swarmDesign) []LabeledCase {
-	pool := append([]LabeledCase{}, design.HeldOut...)
+	pool := usable(design.HeldOut, design.Checks)
 	if rule.Source != model.RuleDiscovered {
-		pool = append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
+		pool = append(usable(design.Practice, design.Checks), pool...)
 	}
 	out := pool[:0]
 	for _, item := range pool {
@@ -624,13 +625,12 @@ func (f *Factory) shapeTeam(ctx context.Context, domainID string, report *model.
 	}
 	report.Notes = append(report.Notes, "the steward went over the team for a new rule: "+build.Reason)
 	// Remember the try, so a rule the steward could not meet is not retried forever.
-	if design, err = f.loadDesign(domainID); err != nil {
-		return err
-	}
-	for _, rule := range aboutTeam(f.activeRules(d)) {
-		design.TeamRules = appendUnique(design.TeamRules, rule.ID)
-	}
-	return f.save("swarm_design", domainID, design)
+	_, err = f.changeDesign(domainID, func(saved *swarmDesign) {
+		for _, rule := range aboutTeam(f.activeRules(d)) {
+			saved.TeamRules = appendUnique(saved.TeamRules, rule.ID)
+		}
+	})
+	return err
 }
 
 func (f *Factory) loadDesign(domainID string) (swarmDesign, error) {
@@ -639,6 +639,20 @@ func (f *Factory) loadDesign(domainID string) (swarmDesign, error) {
 		return swarmDesign{}, err
 	}
 	return decode[swarmDesign](raw)
+}
+
+// changeDesign changes the design as it is saved now, so nothing that was saved
+// during a long step is lost.
+func (f *Factory) changeDesign(domainID string, change func(*swarmDesign)) (swarmDesign, error) {
+	f.designMu.Lock()
+	defer f.designMu.Unlock()
+	design, err := f.loadDesign(domainID)
+	if err != nil {
+		return design, err
+	}
+	design.DomainID = domainID
+	change(&design)
+	return design, f.save("swarm_design", domainID, design)
 }
 
 func newTeamRules(active []model.Lesson, met []string) []model.Lesson {

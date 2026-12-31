@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -59,9 +61,47 @@ func Open(dsn string) (*Store, error) {
 
 // OpenThrowaway opens a SQLite file that is deleted after use. It never waits
 // for the disk, and the process keeps saving its encryption key where it did.
+// A new file starts as a copy of an empty database, because creating every
+// table takes longer than most of the work done in one.
 func OpenThrowaway(path string) (*Store, error) {
-	return openStore(path+"?_pragma=synchronous(0)", true)
+	dsn := path + "?_pragma=synchronous(0)"
+	empty, err := emptyDatabase()
+	if err != nil {
+		return openStore(dsn, true)
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return openStore(dsn, true)
+	}
+	_, err = file.Write(empty)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	return openStore(dsn, false)
 }
+
+// emptyDatabase returns the bytes of a SQLite file that has every table and no
+// records. It is made once in a process.
+var emptyDatabase = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "agent-factory-empty-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	path := filepath.Join(dir, "empty.db")
+	st, err := openStore(path+"?_pragma=synchronous(0)", true)
+	if err != nil {
+		return nil, err
+	}
+	// Closing the last connection moves everything into the one file.
+	if err := st.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+})
 
 func openStore(dsn string, migrate bool) (*Store, error) {
 	dialect, driver, source, err := parseDSN(dsn)

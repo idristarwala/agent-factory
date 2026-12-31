@@ -28,6 +28,7 @@ export function StartPage({ first, connected, onStarted }: Props) {
   const [fileError, setFileError] = useState("");
   const [column, setColumn] = useState("");
   const [rules, setRules] = useState("");
+  const [asking, setAsking] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -64,7 +65,7 @@ export function StartPage({ first, connected, onStarted }: Props) {
   }
 
   async function start() {
-    const request: BuildRequest = { goal: goal.trim(), cases: examples, answer_column: column, rules: known };
+    const request: BuildRequest = { goal: goal.trim(), cases: examples, answer_column: column, rules: known, ...(asking && { governance_mode: "human_governed" }) };
     setError("");
     setBusy(true);
     try {
@@ -166,6 +167,15 @@ export function StartPage({ first, connected, onStarted }: Props) {
             <textarea rows={3} value={rules} onChange={(event) => setRules(event.target.value)} />
             <span className="row-detail">Optional. Write one on each line, such as “Refunds over $200 go to a manager”.</span>
           </label>
+          {examples.length > 0 && (
+            <div className="row panel">
+              <span className="row-text" id="ask-first">
+                <span className="row-title">Ask me before changing a past answer</span>
+                <span className="row-detail">When this is off, your agents correct past answers that the evidence contradicts. You can undo each one.</span>
+              </span>
+              <button type="button" role="switch" className="switch" aria-checked={asking} aria-labelledby="ask-first" onClick={() => setAsking(!asking)} />
+            </div>
+          )}
           {!confirming && (
             <div className="actions">
               <button type="submit" className="primary" disabled={!ready}>
