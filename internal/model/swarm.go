@@ -45,6 +45,8 @@ type SwarmBuild struct {
 	// Previous is the replaced design's score on the same held-back cases.
 	Previous    *SwarmScore `json:"previous,omitempty"`
 	TotalTokens int         `json:"total_tokens"`
+	// CostUSD is everything the build spent. Its spending limit holds for this sum.
+	CostUSD float64 `json:"cost_usd,omitempty"`
 	// Rules were supplied with the goal or are already on for the domain.
 	Rules      []RuleRef `json:"rules,omitempty"`
 	CreatedBy  string    `json:"created_by,omitempty"`

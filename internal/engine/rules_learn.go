@@ -249,7 +249,7 @@ func (f *Factory) askForRules(ctx context.Context, d model.Domain, purpose strin
 		}
 	}
 	steward := f.ProviderFor(providers.RoleSteward)
-	resp, err := steward.Complete(ctx, providers.Request{
+	resp, err := paidByBuild(ctx, steward, stewardCalls).Complete(ctx, providers.Request{
 		Purpose: purpose, Snapshot: asMap(redact.Value(canonicalReport(ruleBrief(d, known, extra)))), MaxTokens: 8000,
 	})
 	f.recordModelCall(d.ID, "steward", steward, resp)

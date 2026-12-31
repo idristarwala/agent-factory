@@ -43,7 +43,7 @@ func (f *Factory) escalationProvider(d model.Domain) providers.Provider {
 	cfg := normalizeEscalation(d.Escalation)
 	if cfg.TargetProvider != "" || cfg.TargetModel != "" {
 		if p := providers.SelectNamed(cfg.TargetProvider, cfg.TargetModel, "", "", "worker"); p != nil {
-			return p
+			return f.build.charge(p, teamCalls)
 		}
 	}
 	return f.ProviderFor("worker")

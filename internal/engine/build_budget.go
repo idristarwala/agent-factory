@@ -1,0 +1,147 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"sync"
+
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+)
+
+// buildBudget is the one spending limit of a steward build. The steward and
+// every throwaway factory pay from it. A call sets aside the price of the
+// dearest call of its kind so far, and the first call of a kind runs alone, so
+// parallel calls cannot pass the limit together. One call that costs more than
+// any before it still can.
+type buildBudget struct {
+	mu   sync.Mutex
+	paid *sync.Cond
+	// stop ends the build's work once a call had to be refused.
+	stop        context.CancelFunc
+	limit       float64
+	spent, held float64
+	running     int
+	dearest     map[string]float64
+	refused     bool
+}
+
+type buildBudgetKey struct{}
+
+func withBuildBudget(ctx context.Context, limit float64) (context.Context, *buildBudget) {
+	ctx, stop := context.WithCancel(ctx)
+	budget := &buildBudget{limit: limit, stop: stop, dearest: map[string]float64{}}
+	budget.paid = sync.NewCond(&budget.mu)
+	return context.WithValue(ctx, buildBudgetKey{}, budget), budget
+}
+
+// take sets money aside for one call. It waits for running calls when only the
+// money they set aside is in the way.
+func (b *buildBudget) take(kind string) (float64, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for {
+		price, known := b.dearest[kind]
+		switch {
+		case b.refused:
+			return 0, b.err()
+		case !known && b.running > 0 && b.spent < b.limit:
+		case b.spent < b.limit && b.spent+b.held+price <= b.limit:
+			b.held += price
+			b.running++
+			return price, nil
+		case b.running == 0 || b.spent+price > b.limit || b.spent >= b.limit:
+			b.refused = true
+			b.stop()
+			b.paid.Broadcast()
+			return 0, b.err()
+		}
+		b.paid.Wait()
+	}
+}
+
+func (b *buildBudget) pay(kind string, held, cost float64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.running--
+	if b.held -= held; b.running == 0 {
+		b.held = 0
+	}
+	b.spent += cost
+	b.dearest[kind] = math.Max(b.dearest[kind], cost)
+	b.paid.Broadcast()
+}
+
+func (b *buildBudget) err() error {
+	return fmt.Errorf("the build reached its spending limit of $%.2f before its tests were finished; raise the spending limit and start it again", b.limit)
+}
+
+// exceeded reports a refused call. Whatever was being measured then is only
+// half finished, so it must not decide anything.
+func (b *buildBudget) exceeded() error {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.refused {
+		return b.err()
+	}
+	return nil
+}
+
+func (b *buildBudget) total() float64 {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.spent
+}
+
+// left is what remains after paying for calls of this kind.
+func (b *buildBudget) left(kind string, calls int) float64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.limit - b.spent - float64(calls)*b.dearest[kind]
+}
+
+// paidByBuild charges a provider's calls to the build this context belongs to.
+// Other contexts get the provider back unchanged.
+func paidByBuild(ctx context.Context, provider providers.Provider, kind string) providers.Provider {
+	budget, _ := ctx.Value(buildBudgetKey{}).(*buildBudget)
+	return budget.charge(provider, kind)
+}
+
+func (b *buildBudget) charge(provider providers.Provider, kind string) providers.Provider {
+	if b == nil || provider == nil {
+		return provider
+	}
+	return &paidProvider{Provider: provider, budget: b, kind: kind}
+}
+
+type paidProvider struct {
+	providers.Provider
+	budget *buildBudget
+	kind   string
+}
+
+func (p *paidProvider) Model() string { return providers.ModelOf(p.Provider) }
+
+func (p *paidProvider) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
+	held, err := p.budget.take(p.kind)
+	if err != nil {
+		return providers.Response{}, err
+	}
+	cost := 0.0
+	defer func() { p.budget.pay(p.kind, held, cost) }()
+	resp, err := p.Provider.Complete(ctx, req)
+	cost = usageCostModel(model.Domain{}, resp.Usage, 0, p.Model())
+	return resp, err
+}
+
+const (
+	stewardCalls = "steward"
+	teamCalls    = "team"
+)

@@ -55,7 +55,7 @@ type BuildSwarmInput struct {
 	MaxRounds int
 	MaxAgents int
 	MaxTokens int
-	// SpendingLimit is the new domain's limit in USD.
+	// SpendingLimit is the new domain's limit in USD, and what building it may cost.
 	SpendingLimit float64
 }
 
@@ -146,6 +146,9 @@ func (r *stewardRun) create(ctx context.Context) error {
 		return err
 	}
 	r.design(ctx, map[string]any{})
+	if err := r.budget.exceeded(); err != nil {
+		return err
+	}
 	if r.build.Status == model.SwarmBuildNeedsAnswers {
 		return nil
 	}
@@ -196,16 +199,18 @@ func (r *stewardRun) start(work func(context.Context) error) (model.SwarmBuild, 
 }
 
 func (r *stewardRun) finish(ctx context.Context, work func(context.Context) error) (model.SwarmBuild, error) {
-	if err := work(withPictures(ctx)); err != nil {
+	ctx, r.budget = withBuildBudget(withPictures(ctx), r.in.SpendingLimit)
+	defer r.budget.stop()
+	if err := work(ctx); err != nil {
 		r.build.Status, r.build.Reason = model.SwarmBuildFailed, err.Error()
 	}
-	r.build.Step = ""
+	r.build.Step, r.build.CostUSD = "", r.budget.total()
 	return r.f.saveBuild(r.build)
 }
 
 // step records progress, so a person watching sees what is happening.
 func (r *stewardRun) step(text string) {
-	r.build.Step, r.build.UpdatedAt = text, r.f.Clock.NowISO()
+	r.build.Step, r.build.UpdatedAt, r.build.CostUSD = text, r.f.Clock.NowISO(), r.budget.total()
 	r.saveErr = r.f.save("swarm_build", r.build.ID, r.build)
 }
 
@@ -234,6 +239,9 @@ type stewardRun struct {
 	// unseen marks the practice cases the steward is not shown, by position.
 	unseen  []int
 	saveErr error
+	// budget is what the whole run may spend. caseUSD is what one past case cost.
+	budget  *buildBudget
+	caseUSD float64
 	// current is the design being improved.
 	current swarmDesign
 	// rules are on while designs are tried, exactly as they will be later.
@@ -248,6 +256,12 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 	for round := 1; round <= r.in.MaxRounds; round++ {
 		if ctx.Err() != nil || r.build.TotalTokens >= r.in.MaxTokens {
 			r.build.Reason = "the build reached its token or time limit"
+			return
+		}
+		// A design and a study of its mistakes are two calls. Another try must
+		// leave enough for the test on held-back cases.
+		if r.caseUSD > 0 && r.budget.left(stewardCalls, 2) < r.testUSD()+r.caseUSD*float64(len(r.trial)) {
+			r.build.Reason = "the spending limit left no room to try another design"
 			return
 		}
 		r.step(fmt.Sprintf("Designing the agents, try %d of %d", round, r.in.MaxRounds))
@@ -271,7 +285,7 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 		}
 		def, err := r.f.stewardDomain(r.in, draft, r.answers, r.fields)
 		if err == nil {
-			err = r.f.tryDefinition(def)
+			err = r.f.tryDefinition(ctx, def)
 		}
 		if err != nil {
 			record.Error = err.Error()
@@ -288,6 +302,11 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 			return
 		}
 		score := r.tryOut(ctx, def, len(draft.Agents) > 0, r.in.MaxRounds-round+1, fmt.Sprintf("Trying design %d", round))
+		if err := r.budget.exceeded(); err != nil {
+			record.Error = err.Error()
+			r.build.Rounds = append(r.build.Rounds, record)
+			return
+		}
 		all := score.all()
 		record.Practice = &all
 		if score.unseen.Total > 0 {
@@ -328,7 +347,11 @@ func (r *stewardRun) tryOut(ctx context.Context, def *domains.Domain, team bool,
 		probe := r.practice[:min(probeCases, len(r.practice))]
 		r.step(fmt.Sprintf("%s on %d past cases", doing, len(probe)))
 		score := r.scorePractice(answer, probe, 0)
+		if r.budget.exceeded() != nil {
+			return score
+		}
 		all := score.all()
+		r.caseUSD = all.CostUSD / float64(len(probe))
 		r.trial = r.practice[:r.affordable(all.Tokens/len(probe), len(probe), tries)]
 		if rest := r.trial[len(probe):]; len(rest) > 0 && answered(&all) == nil {
 			r.step(fmt.Sprintf("%s on %d past cases", doing, len(r.trial)))
@@ -337,16 +360,32 @@ func (r *stewardRun) tryOut(ctx context.Context, def *domains.Domain, team bool,
 		return score
 	}
 	r.step(fmt.Sprintf("%s on %d past cases", doing, len(r.trial)))
-	return r.scorePractice(answer, r.trial, 0)
+	score := r.scorePractice(answer, r.trial, 0)
+	r.caseUSD = math.Max(r.caseUSD, score.all().CostUSD/float64(len(r.trial)))
+	return score
+}
+
+// testUSD is about what the test on held-back cases will cost: one agent and a
+// team, and the current design when there is one.
+func (r *stewardRun) testUSD() float64 {
+	designs := 2
+	if r.build.Kind == "improve" {
+		designs = 3
+	}
+	return r.caseUSD * float64(designs*len(r.heldOut))
 }
 
 // affordable says how many practice cases each try can use.
 func (r *stewardRun) affordable(perCase, tested, tries int) int {
-	if perCase <= 0 {
-		return len(r.practice)
+	cases := len(r.practice)
+	if perCase > 0 {
+		cases = min(cases, tested+(r.in.MaxTokens-r.build.TotalTokens-tested*perCase*(tries-1))/(perCase*tries))
 	}
-	cases := tested + (r.in.MaxTokens-r.build.TotalTokens-tested*perCase*(tries-1))/(perCase*tries)
-	return max(tested, min(cases, len(r.practice)))
+	if r.caseUSD > 0 {
+		money := r.budget.left(stewardCalls, 2*tries) - r.testUSD() - float64(tested*(tries-1))*r.caseUSD
+		cases = min(cases, tested+int(money/(r.caseUSD*float64(tries))))
+	}
+	return max(tested, cases)
 }
 
 // studyMistakes asks what caused the mistakes before anyone designs a fix. A
@@ -429,11 +468,15 @@ func (r *stewardRun) examine(ctx context.Context) {
 		team = r.f.scoreDefinition(ctx, r.best, r.rules, r.heldOut, true)
 	}
 	wg.Wait()
-	r.build.Single, r.build.TotalTokens = &single, r.build.TotalTokens+single.Tokens
+	r.build.TotalTokens += single.Tokens + team.Tokens
+	if r.budget.exceeded() != nil {
+		return
+	}
+	r.build.Single = &single
 	if len(r.bestDraft.Agents) == 0 {
 		return
 	}
-	r.build.Team, r.build.TotalTokens = &team, r.build.TotalTokens+team.Tokens
+	r.build.Team = &team
 	r.build.TeamKept = r.build.TeamRequired || team.Better(single)
 }
 
@@ -458,6 +501,9 @@ func lastError(misses []model.SwarmMiss) string {
 }
 
 func (r *stewardRun) adopt() error {
+	if err := r.budget.exceeded(); err != nil {
+		return err
+	}
 	if err := answered(r.build.Single, r.build.Team); err != nil {
 		return err
 	}
@@ -635,7 +681,7 @@ func (f *Factory) stewardThinks(ctx context.Context, steward providers.Provider,
 	tokens := 0
 	ask := func(limit int, effort string) (providers.Response, error) {
 		req.MaxTokens, req.ReasoningEffort = limit, effort
-		resp, err := steward.Complete(ctx, req)
+		resp, err := paidByBuild(ctx, steward, stewardCalls).Complete(ctx, req)
 		f.recordModelCall("", "steward", steward, resp)
 		tokens += resp.Usage.TotalTokens
 		return resp, err
@@ -787,8 +833,8 @@ func caseRoom(cases []LabeledCase, agents, turns int) int {
 
 // tryDefinition loads the design into a throwaway factory, so a broken one
 // never reaches the person's own.
-func (f *Factory) tryDefinition(def *domains.Domain) error {
-	_, cleanup, err := f.stewardScratch(def, false, nil)
+func (f *Factory) tryDefinition(ctx context.Context, def *domains.Domain) error {
+	_, cleanup, err := f.stewardScratch(ctx, def, false, nil)
 	if err != nil {
 		return err
 	}
@@ -796,7 +842,7 @@ func (f *Factory) tryDefinition(def *domains.Domain) error {
 	return nil
 }
 
-func (f *Factory) stewardScratch(def *domains.Domain, team bool, rules []model.Lesson) (*Factory, func(), error) {
+func (f *Factory) stewardScratch(ctx context.Context, def *domains.Domain, team bool, rules []model.Lesson) (*Factory, func(), error) {
 	dir, err := os.MkdirTemp("", "af-build-*")
 	if err != nil {
 		return nil, nil, err
@@ -815,8 +861,19 @@ func (f *Factory) stewardScratch(def *domains.Domain, team bool, rules []model.L
 		_ = scratch.Close()
 		_ = os.RemoveAll(dir)
 	}
-	scratch.Roles = f.Roles
+	budget, _ := ctx.Value(buildBudgetKey{}).(*buildBudget)
+	scratch.build, scratch.Provider = budget, budget.charge(f.Provider, teamCalls)
+	scratch.Roles = providers.RoleSet{
+		Default: budget.charge(f.Roles.Default, teamCalls), Worker: budget.charge(f.Roles.Worker, teamCalls),
+		Steward: budget.charge(f.Roles.Steward, teamCalls), Judge: budget.charge(f.Roles.Judge, teamCalls),
+		Verifier: budget.charge(f.Roles.Verifier, teamCalls),
+	}
 	copied := *def
+	if copied.SpendingLimit >= copied.SpecialistPolicy.MaxCostUSD {
+		// The build's own budget is the limit here. The throwaway domain sets
+		// aside money per case, and would refuse cases the build can still pay for.
+		copied.SpendingLimit *= 2
+	}
 	if team {
 		copied.TeamMode = model.TeamSpecialists
 	}
@@ -833,7 +890,7 @@ func (f *Factory) stewardScratch(def *domains.Domain, team bool, rules []model.L
 
 // scoreDefinition answers cases in throwaway factories and counts the right answers.
 func (f *Factory) scoreDefinition(ctx context.Context, def *domains.Domain, rules []model.Lesson, cases []LabeledCase, team bool) model.SwarmScore {
-	return f.scoreCases(ctx, def.ID, cases, team, func() (*Factory, func(), error) { return f.stewardScratch(def, team, rules) })
+	return f.scoreCases(ctx, def.ID, cases, team, func() (*Factory, func(), error) { return f.stewardScratch(ctx, def, team, rules) })
 }
 
 // scoreCases spreads the cases over several throwaway factories.

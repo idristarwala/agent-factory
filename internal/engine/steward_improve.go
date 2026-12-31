@@ -79,6 +79,8 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	rules := f.activeRules(d)
 	in := design.Input
 	in.ActorID, in.DomainID, in.Rules = actorID, domainID, ruleStatements(rules)
+	// The owner may have changed the limit since the build.
+	in.SpendingLimit = d.SpendingLimit
 	in.Cases = append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
 	answers, fields, err := answerShape(in.Cases)
 	if err != nil {
@@ -103,6 +105,9 @@ func (r *stewardRun) improve(ctx context.Context) error {
 		return err
 	}
 	score := r.tryOut(ctx, current, teamKept, r.in.MaxRounds+1, "Checking the current design")
+	if err := r.budget.exceeded(); err != nil {
+		return err
+	}
 	all := score.all()
 	if err := answered(&all); err != nil {
 		return err
@@ -123,23 +128,33 @@ func (r *stewardRun) improve(ctx context.Context) error {
 		r.best = nil
 	}
 	r.design(ctx, feedback)
+	if err := r.budget.exceeded(); err != nil {
+		return err
+	}
 	if r.best == nil {
-		return r.unchanged("no new design loaded")
+		return r.unchanged(first(r.build.Reason, "no new design loaded"))
 	}
 	if r.best == current {
-		return r.unchanged("no new design did better on the practice cases")
+		return r.unchanged(first(r.build.Reason, "no new design did better on the practice cases"))
 	}
 	if len(r.heldOut) == 0 {
 		r.examine(ctx)
 		return r.adopt()
 	}
 	previous := r.f.scoreDefinition(ctx, current, r.rules, r.heldOut, teamKept)
-	r.build.Previous, r.build.TotalTokens = &previous, r.build.TotalTokens+previous.Tokens
+	r.build.TotalTokens += previous.Tokens
+	if err := r.budget.exceeded(); err != nil {
+		return err
+	}
+	r.build.Previous = &previous
 	if err := answered(&previous); err != nil {
 		return err
 	}
 	r.build.TeamKept = false
 	r.examine(ctx)
+	if err := r.budget.exceeded(); err != nil {
+		return err
+	}
 	after := *r.build.Single
 	if r.build.TeamKept {
 		after = *r.build.Team
