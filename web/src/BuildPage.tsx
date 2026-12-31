@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJSON, postJSON } from "./api";
-import { buildResult, buildSteps, goodEnough, keptOld, keptReason, mostAnswers, readable, type BuildRequest } from "./builds";
+import { buildResult, buildSteps, goodEnough, keptOld, keptReason, money, mostAnswers, readable, type BuildRequest } from "./builds";
 import { PastAnswers } from "./PastAnswers";
 import type { SwarmBuildView } from "./types";
 
@@ -89,6 +89,12 @@ export function BuildPage({ id, request, canBuild, onStarted, onStartOver, onAge
         <p className="row-detail goal-label">Your goal</p>
         <p>{build.goal}</p>
       </section>
+      {(build.spending_limit ?? 0) > 0 && (
+        <p className="row-detail">
+          Spending limit {money(build.spending_limit ?? 0)}
+          {build.cost_usd != null ? `, spent ${money(build.cost_usd)}` : ""}.
+        </p>
+      )}
       {build.status === "needs_answers" && (
         <Questions key={build.id} build={build} request={request} canBuild={canBuild} onStarted={onStarted} onStartOver={onStartOver} />
       )}
@@ -221,7 +227,7 @@ function Questions({
       <p className="row-detail">
         This starts the build and spends money with your AI provider
         {examples > 0 ? `, for up to ${mostAnswers(examples)} answers. ` : ". "}
-        It stops when it has spent about $25. You cannot stop it by hand before that.
+        It stops when it has spent about {money(request.spending_limit ?? build.spending_limit ?? 25)}. You cannot stop it by hand before that.
       </p>
       {error && (
         <p role="alert" className="row-warning">

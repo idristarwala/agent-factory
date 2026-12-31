@@ -3640,6 +3640,9 @@
             },
             "type": "object"
           },
+          "default_build_limit_usd": {
+            "type": "number"
+          },
           "provider": {
             "type": "string"
           },
@@ -3981,6 +3984,9 @@
             "additionalProperties": true,
             "type": "object"
           },
+          "spending_limit": {
+            "type": "number"
+          },
           "status": {
             "type": "string"
           },
@@ -4016,6 +4022,57 @@
           "held_out_cases",
           "total_tokens",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "SwarmBuildRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "answer_column": {
+            "type": "string"
+          },
+          "answers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "cases": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "domain_id": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "governance_mode": {
+            "type": "string"
+          },
+          "max_agents": {
+            "type": "integer"
+          },
+          "max_rounds": {
+            "type": "integer"
+          },
+          "rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "spending_limit": {
+            "description": "USD the build and the new domain may spend. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD, or 25.",
+            "exclusiveMinimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "goal"
         ],
         "type": "object"
       },
@@ -22819,7 +22876,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/JSONPayload"
+                "$ref": "#/components/schemas/SwarmBuildRequest"
               }
             }
           },
