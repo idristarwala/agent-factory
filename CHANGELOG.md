@@ -4,6 +4,12 @@
 
 ### Security
 
+- Stdio MCP servers no longer inherit the factory process environment. Children receive an OS allowlist plus declared `mcp[].env` values, including `${secret:NAME}` references. `inherit_env: true` is an explicit opt-in that logs a warning. HTTP-loaded domains cannot set loader, search-path, or interpreter-startup names in `mcp[].env`. See #759.
+
+## 1.8.0 - 2026-12-31
+
+### Security
+
 - The first-start owner token stays bound to the same person across restarts, including when `AGENT_FACTORY_BOOTSTRAP_TOKEN` is set and a second owner exists. Restarts no longer fail with a unique constraint error. See #650.
 
 ### Engine

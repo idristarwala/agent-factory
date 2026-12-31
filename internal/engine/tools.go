@@ -44,6 +44,7 @@ func mcpServersFrom(in []domains.MCPServer) []model.MCPServer {
 			Args: append([]string{}, item.Args...), URL: item.URL,
 			ReadOnlyTools: append([]string{}, item.ReadOnlyTools...),
 			TokenEnv:      item.TokenEnv, Headers: item.Headers, HeadersEnv: item.HeadersEnv,
+			Env: copyStringMap(item.Env), InheritEnv: item.InheritEnv,
 		}
 		if item.OAuth != nil {
 			server.OAuth = &model.MCPOAuth{
@@ -122,7 +123,13 @@ func (f *Factory) ensureMCP(d model.Domain) (*mcpSession, error) {
 				transport = "stdio"
 			}
 		}
-		client := mcpClientFromServer(server, timeout, dir, f.EgressPolicy(), !loaded.OperatorLoaded)
+		client, err := mcpClientFromServer(server, timeout, dir, f.EgressPolicy(), !loaded.OperatorLoaded)
+		if err != nil {
+			for _, opened := range sess.clients {
+				_ = opened.Close()
+			}
+			return nil, fmt.Errorf("mcp server %s: %w", first(server.Name, transport), err)
+		}
 		if token, err := f.Store.GetConnectorSecret("mcp_token", d.ID+"/"+server.Name, "token"); err == nil && token != "" && client.Token == "" {
 			client.Token = token
 		}
@@ -1166,6 +1173,7 @@ func mcpServerFromModel(item model.MCPServer) domains.MCPServer {
 		Name: item.Name, Transport: item.Transport, Command: item.Command, Args: item.Args, URL: item.URL,
 		ReadOnlyTools: append([]string{}, item.ReadOnlyTools...),
 		TokenEnv:      item.TokenEnv, Headers: item.Headers, HeadersEnv: item.HeadersEnv,
+		Env: copyStringMap(item.Env), InheritEnv: item.InheritEnv,
 	}
 	if item.OAuth != nil {
 		server.OAuth = &domains.MCPOAuth{
@@ -1179,7 +1187,7 @@ func mcpServerFromModel(item model.MCPServer) domains.MCPServer {
 	return server
 }
 
-func mcpClientFromServer(server domains.MCPServer, timeout time.Duration, dir string, policy egress.Policy, restrictEnv bool) *mcp.Client {
+func mcpClientFromServer(server domains.MCPServer, timeout time.Duration, dir string, policy egress.Policy, restrictEnv bool) (*mcp.Client, error) {
 	transport := server.Transport
 	if transport == "" {
 		if server.URL != "" {
@@ -1188,10 +1196,18 @@ func mcpClientFromServer(server domains.MCPServer, timeout time.Duration, dir st
 			transport = "stdio"
 		}
 	}
+	if restrictEnv && server.InheritEnv {
+		return nil, fmt.Errorf("HTTP-loaded MCP servers cannot set inherit_env")
+	}
+	env, err := mcp.ResolveDeclaredEnv(server.Env, restrictEnv, nil)
+	if err != nil {
+		return nil, err
+	}
 	client := &mcp.Client{
 		Transport: transport, Command: server.Argv(), URL: server.URL, Timeout: timeout, Dir: dir,
 		Egress: policy, Headers: server.Headers, HeadersEnv: server.HeadersEnv,
 		Token: server.Token, TokenEnv: server.TokenEnv, RestrictEnv: restrictEnv,
+		Env: env, InheritEnv: server.InheritEnv,
 	}
 	if server.OAuth != nil {
 		client.OAuth = &mcp.OAuthConfig{
@@ -1203,7 +1219,7 @@ func mcpClientFromServer(server domains.MCPServer, timeout time.Duration, dir st
 			Scopes: append([]string{}, server.OAuth.Scopes...), Audience: server.OAuth.Audience, Resource: server.OAuth.Resource,
 		}
 	}
-	return client
+	return client, nil
 }
 
 func operatorMarkedReadOnly(server domains.MCPServer, name string, d model.Domain, loaded LoadedDomain) bool {

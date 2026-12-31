@@ -1,0 +1,13 @@
+dataset,scenario,month,learning_mae,frozen_mae,baseline_mae,delta_vs_frozen
+energy-gefcom,regime,1,7.500000,10.000000,,-2.500000
+energy-gefcom,regime,2,0.000000,10.000000,,-10.000000
+energy-gefcom,regime,3,0.000000,10.000000,,-10.000000
+energy-gefcom,regime,4,20.000000,10.000000,,10.000000
+energy-gefcom,regime,5,12.500000,10.000000,,2.500000
+energy-gefcom,regime,6,10.000000,10.000000,,0.000000
+retail-inventory,stable,1,7.500000,10.000000,,-2.500000
+retail-inventory,stable,2,0.000000,10.000000,,-10.000000
+retail-inventory,stable,3,0.000000,10.000000,,-10.000000
+retail-inventory,stable,4,0.000000,10.000000,,-10.000000
+retail-inventory,stable,5,0.000000,10.000000,,-10.000000
+retail-inventory,stable,6,0.000000,10.000000,,-10.000000

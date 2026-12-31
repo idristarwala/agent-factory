@@ -22,4 +22,4 @@ Read this when you change scoring, scorecards, backtests, live outcomes, or benc
 
 ## Benchmark figures
 
-The v1.7.1 15-domain real-world benchmark scorecard is in `benchmarks/results/v1.7.1.md`. Those live figures measured v1.7.1; v1.7.2 has not been re-swept.
+The v1.7.1 15-domain real-world benchmark scorecard is in `benchmarks/results/v1.7.1.md`. Those live figures measured v1.7.1; later versions have not been re-swept.

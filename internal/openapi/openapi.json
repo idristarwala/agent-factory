@@ -1859,6 +1859,12 @@
                 "command": {
                   "type": "string"
                 },
+                "env": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
                 "headers": {
                   "additionalProperties": {
                     "type": "string"
@@ -1870,6 +1876,9 @@
                     "type": "string"
                   },
                   "type": "object"
+                },
+                "inherit_env": {
+                  "type": "boolean"
                 },
                 "name": {
                   "type": "string"

@@ -726,6 +726,8 @@ type MCPServer struct {
 	TokenEnv      string            `json:"token_env,omitempty"`
 	Headers       map[string]string `json:"headers,omitempty"`
 	HeadersEnv    map[string]string `json:"headers_env,omitempty"`
+	Env           map[string]string `json:"env,omitempty"`
+	InheritEnv    bool              `json:"inherit_env,omitempty"`
 	OAuth         *MCPOAuth         `json:"oauth,omitempty"`
 }
 
