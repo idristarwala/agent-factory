@@ -173,7 +173,10 @@ func (f *Factory) settledCases(domainID string, seen []string) ([]LabeledCase, [
 		if err != nil {
 			return nil, nil, err
 		}
-		item := LabeledCase{ID: c.ID, Input: c.Input, Expected: truth}
+		item := takeImages(LabeledCase{ID: c.ID, Input: c.Input, Expected: truth})
+		if len(item.Images) == 0 {
+			item.Images = f.caseImages(c)
+		}
 		for _, fact := range facts {
 			item.Evidence = append(item.Evidence, InlineEvidence{Name: fact.Name, Status: fact.Status, Value: fact.Value, Source: fact.Source, Sensitivity: fact.Sensitivity})
 		}

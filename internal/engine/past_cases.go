@@ -93,6 +93,7 @@ func PastCases(rows []map[string]any, answerColumn string) ([]LabeledCase, error
 
 // withEvidence gives a case one evidence item per input field when it has none.
 func withEvidence(item LabeledCase) LabeledCase {
+	item = takeImages(item)
 	if len(item.Evidence) == 0 {
 		item.Evidence = item.Observations
 	}
@@ -255,6 +256,10 @@ func extendSplit(practice, heldOut, cases []LabeledCase) ([]LabeledCase, []Label
 
 func inputKey(item LabeledCase) string {
 	key, _ := canonical.Hash(caseInput(item))
+	for _, img := range item.Images {
+		link, _ := canonical.Hash(img.URL)
+		key += link
+	}
 	return key
 }
 
