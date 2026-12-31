@@ -81,19 +81,11 @@ func (s *Store) GetProveItRun(id string) (*ProveItRun, error) {
 func (s *Store) ListProveItRuns(kind string) ([]ProveItRun, error) {
 	query := `SELECT id, kind, domain_id, status, body, created_at, updated_at, tenant_id FROM proveit_runs`
 	args := []any{}
-	where := []string{}
 	if kind != "" {
-		where = append(where, `kind = ?`)
+		query += ` WHERE kind = ?`
 		args = append(args, kind)
 	}
-	where = append(where, `COALESCE(tenant_id, '') = ?`)
-	args = append(args, s.tenantKey())
-	if len(where) > 0 {
-		query += ` WHERE ` + where[0]
-		for i := 1; i < len(where); i++ {
-			query += ` AND ` + where[i]
-		}
-	}
+	query, args = s.bindTenant(query, args, "", kind != "")
 	query += ` ORDER BY created_at DESC, id DESC`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -137,19 +129,11 @@ func (s *Store) PutSealedHoldoutAccess(row SealedHoldoutAccess) error {
 func (s *Store) ListSealedHoldoutAccess(domainID string) ([]SealedHoldoutAccess, error) {
 	query := `SELECT id, domain_id, split_id, actor_id, purpose, body, created_at, tenant_id FROM sealed_holdout_access`
 	args := []any{}
-	where := []string{}
 	if domainID != "" {
-		where = append(where, `domain_id = ?`)
+		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
 	}
-	where = append(where, `COALESCE(tenant_id, '') = ?`)
-	args = append(args, s.tenantKey())
-	if len(where) > 0 {
-		query += ` WHERE ` + where[0]
-		for i := 1; i < len(where); i++ {
-			query += ` AND ` + where[i]
-		}
-	}
+	query, args = s.bindTenant(query, args, "", domainID != "")
 	query += ` ORDER BY created_at ASC, id ASC`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {

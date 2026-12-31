@@ -26,14 +26,11 @@ func schemaV25SQL() []string {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_lesson_usage_subject
 			ON lesson_usage (tenant_id, subject_kind, subject_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_lesson_usage_lesson
-			ON lesson_usage (tenant_id, lesson_id)`,
 	}
 }
 
 func schemaV25DownSQL() []string {
 	return []string{
-		`DROP INDEX IF EXISTS idx_lesson_usage_lesson`,
 		`DROP INDEX IF EXISTS idx_lesson_usage_subject`,
 		`DROP TABLE IF EXISTS lesson_usage`,
 	}
@@ -51,31 +48,46 @@ func (s *Store) MigrateDownV25() error {
 }
 
 func (s *Store) backfillLessonUsage() error {
-	rows, err := s.db.Query(`SELECT COALESCE(tenant_id, ''), kind, id, body FROM records WHERE kind IN ('proposal', 'action')`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	type row struct {
-		tenant, kind, id, body string
-	}
-	var items []row
-	for rows.Next() {
-		var item row
-		if err := rows.Scan(&item.tenant, &item.kind, &item.id, &item.body); err != nil {
+	const batch = 200
+	lastTenant, lastKind, lastID := "", "", ""
+	for {
+		rows, err := s.db.Query(s.q(`SELECT COALESCE(tenant_id, ''), kind, id, body FROM records
+			WHERE kind IN ('proposal', 'action')
+			AND (COALESCE(tenant_id, '') > ? OR (COALESCE(tenant_id, '') = ? AND kind > ?) OR (COALESCE(tenant_id, '') = ? AND kind = ? AND id > ?))
+			ORDER BY 1, 2, 3 LIMIT ?`), lastTenant, lastTenant, lastKind, lastTenant, lastKind, lastID, batch)
+		if err != nil {
 			return err
 		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, item := range items {
-		if err := s.replaceLessonUsage(nil, item.tenant, item.kind, item.id, []byte(item.body)); err != nil {
-			return fmt.Errorf("backfill lesson_usage %s %s: %w", item.kind, item.id, err)
+		type row struct {
+			tenant, kind, id, body string
+		}
+		var items []row
+		for rows.Next() {
+			var item row
+			if err := rows.Scan(&item.tenant, &item.kind, &item.id, &item.body); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			items = append(items, item)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		_ = rows.Close()
+		if len(items) == 0 {
+			return nil
+		}
+		for _, item := range items {
+			if err := s.replaceLessonUsage(nil, item.tenant, item.kind, item.id, []byte(item.body)); err != nil {
+				return fmt.Errorf("backfill lesson_usage %s %s: %w", item.kind, item.id, err)
+			}
+			lastTenant, lastKind, lastID = item.tenant, item.kind, item.id
+		}
+		if len(items) < batch {
+			return nil
 		}
 	}
-	return nil
 }
 
 func lessonUsageKind(kind string) bool {
