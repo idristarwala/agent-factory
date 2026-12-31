@@ -677,6 +677,9 @@ func (r *stewardRun) examine(ctx context.Context) {
 	if answered(r.build.Single, r.build.Team, r.build.Previous) == nil {
 		r.checkAnswers(ctx, 0, graded{heldOut, []*model.SwarmScore{r.build.Single, r.build.Team, r.build.Previous}})
 	}
+	if r.stopWhy(ctx) != "" || answered(r.build.Single, r.build.Team, r.build.Previous) != nil {
+		return
+	}
 	result := r.build.Single
 	if r.build.Team != nil {
 		if r.build.TeamKept = r.build.TeamRequired || team.Better(single); r.build.TeamKept {

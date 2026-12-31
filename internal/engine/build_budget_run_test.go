@@ -266,6 +266,59 @@ func TestCancelDuringAnImprovementClearsHeldBackScores(t *testing.T) {
 	t.Fatal("the improvement never started its held-back test")
 }
 
+func TestProviderFailureDuringAnImprovementTestClearsHeldBackScores(t *testing.T) {
+	engine.AnswerWithoutWaiting(t)
+	early := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
+	fixed := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 50 up.", 1)
+	m := &swarmModel{designs: []string{early}, soloLimit: 90, teamLimit: 90, model: "test-model-improve-down"}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t), SpendingLimit: 40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := findDomain(f, build.DomainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.designs, m.slow = []string{fixed, fixed, fixed}, 30*time.Millisecond
+	done := make(chan model.SwarmBuild, 1)
+	go func() {
+		improved, err := f.ImproveSwarm(context.Background(), build.DomainID, "local")
+		if err != nil {
+			t.Errorf("improve: %v", err)
+		}
+		done <- improved
+	}()
+	deadline := time.Now().Add(45 * time.Second)
+	for time.Now().Before(deadline) {
+		builds, err := f.ListSwarmBuilds(build.DomainID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range builds {
+			if item.Kind == "improve" && strings.HasPrefix(item.Step, "Testing") {
+				m.mu.Lock()
+				m.down = true
+				m.mu.Unlock()
+				improved := <-done
+				if improved.Status != model.SwarmBuildReady || !strings.Contains(improved.Reason, "unchanged") {
+					t.Fatalf("%s: %s", improved.Status, improved.Reason)
+				}
+				if improved.Previous != nil || improved.Single != nil || improved.Team != nil || improved.AsGiven != nil {
+					t.Fatalf("a failed improvement test was recorded: %+v", improved)
+				}
+				after, err := findDomain(f, build.DomainID)
+				if err != nil || after.CurrentConfigurationID != before.CurrentConfigurationID {
+					t.Fatalf("the design changed: %v err %v", after.CurrentConfigurationID, err)
+				}
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the improvement never started its held-back test")
+}
+
 func TestABuildKeepsEnoughForItsFinalTest(t *testing.T) {
 	wrong := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
 	_, build := buildWithin(t, &swarmModel{designs: []string{wrong}}, 17)

@@ -43,7 +43,10 @@ type swarmModel struct {
 	asks map[string]string
 	// down refuses every call that is not a design, like a provider without credit.
 	down bool
-	slow time.Duration
+	// model names the provider model, so one test's outage does not open the
+	// circuit breaker of the others.
+	model string
+	slow  time.Duration
 	// cost is what each call is charged, in USD.
 	cost float64
 	// costOnceDesigned replaces cost after the steward's next design.
@@ -214,7 +217,7 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 	t.Setenv("AGENT_FACTORY_PROVIDER", "openai-compatible")
 	t.Setenv("OPENAI_COMPATIBLE_BASE_URL", llm.URL)
 	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "test")
-	t.Setenv("OPENAI_COMPATIBLE_MODEL", "test-model")
+	t.Setenv("OPENAI_COMPATIBLE_MODEL", first(m.model, "test-model"))
 	if m.down {
 		// The circuit breaker is shared by model name, so keep other tests out of it.
 		t.Setenv("OPENAI_COMPATIBLE_MODEL", "test-model-down")
