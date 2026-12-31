@@ -132,6 +132,9 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	}
 	previous := r.f.scoreDefinition(ctx, current, r.rules, r.heldOut, teamKept)
 	r.build.Previous, r.build.TotalTokens = &previous, r.build.TotalTokens+previous.Tokens
+	if err := answered(&previous); err != nil {
+		return err
+	}
 	r.build.TeamKept = false
 	r.examine(ctx)
 	after := *r.build.Single

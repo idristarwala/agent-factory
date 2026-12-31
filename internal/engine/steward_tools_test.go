@@ -7,22 +7,24 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/forecast"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
-const forecastDesign = `{"id":"weekly-demand","case_definition":"product","skill":"Forecast the next four weeks.","allowed_answers":[],"tools":["forecast_series","delete_everything"],
-"agents":[{"id":"forecaster","role":"forecaster","prompt":"Forecast.","tools":["forecast_series","wire_money"]}],"assumptions":[],"questions":[],"change":""}`
+const forecastDesign = `{"id":"weekly-demand","case_definition":"product","skill":"Forecast the next four weeks.","allowed_answers":[],"tools":["forecast_series","delete_everything","forecast_tsfm"],
+"agents":[{"id":"forecaster","role":"forecaster","prompt":"Forecast.","tools":["forecast_series","wire_money","forecast_tsfm"]}],"assumptions":[],"questions":[],"change":""}`
 
 // One agent guesses. The team's forecaster calls its tool on every turn that
 // still offers one, so it reports only because its last turn is kept for that.
 func TestStewardGivesItsAgentsForecastingTools(t *testing.T) {
 	var mu sync.Mutex
-	var toolResults, offered []string
+	var toolResults, offered, offeredAlone []string
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		raw := string(body)
@@ -57,6 +59,13 @@ func TestStewardGivesItsAgentsForecastingTools(t *testing.T) {
 				message = map[string]any{"content": "", "tool_calls": []any{map[string]any{"id": "c1", "type": "function", "function": map[string]any{
 					"name": "forecast_series", "arguments": `{"values_from":"sales","inventory_from":"stock","horizon":4}`}}}}
 			}
+		}
+		if !strings.Contains(raw, "You are one member of a team") {
+			mu.Lock()
+			for _, tool := range req.Tools {
+				offeredAlone = append(offeredAlone, tool.Function.Name)
+			}
+			mu.Unlock()
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": message}},
 			"usage": map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": 0.000001}})
@@ -93,6 +102,21 @@ func TestStewardGivesItsAgentsForecastingTools(t *testing.T) {
 		if name != "forecast_series" {
 			t.Fatalf("an agent was offered %s", name)
 		}
+	}
+	if !slices.Contains(offeredAlone, "forecast_series") {
+		t.Fatal("the single agent it is compared with had no tools")
+	}
+	for _, name := range offeredAlone {
+		if name != "forecast_series" && slices.Contains(forecast.ToolNames(), name) {
+			t.Fatalf("the single agent was offered %s, which the steward did not grant", name)
+		}
+	}
+	d, err := findDomain(f, build.DomainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.PatternVocab.Tools; len(got) != 1 || got[0] != "forecast_series" {
+		t.Fatalf("the built domain allows %v", got)
 	}
 	if len(toolResults) == 0 || !strings.Contains(toolResults[0], `"imputed_stockouts"`) || !strings.Contains(toolResults[0], `"point":[100,100,100,100]`) {
 		t.Fatalf("tool results %v", toolResults)

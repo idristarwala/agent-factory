@@ -620,7 +620,7 @@ Package shared checks and read-only HTTP/MCP tools in `addon.yaml` with `name`, 
 
 ## Pattern-finding domains
 
-A domain that looks for patterns across a dataset declares `pattern_vocab`, with its `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, and generic `detectors`. The available detectors are `mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, and `pelt_intermittency`.
+A domain that looks for patterns across a dataset declares `pattern_vocab`, with its `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `tools`, and generic `detectors`. The available detectors are `mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, and `pelt_intermittency`. The task `forecasting` gives the agents the forecasting tools, and `tools` limits them to the ones it names.
 
 These domains receive the [analysis tools](patterns-and-forecasting.md#analysis-tools). In a forecasting domain, tell the agent in `SKILL.md` to call `forecast_series` and related tools for numbers. Examples are in [`benchmarks/phase13/domains`](../benchmarks/phase13/domains).
 

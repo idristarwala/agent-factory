@@ -3,9 +3,11 @@ package domains_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/domains"
+	"github.com/idristarwala/agent-factory/internal/model"
 )
 
 func TestStarterTemplatesLoad(t *testing.T) {
@@ -72,5 +74,16 @@ func TestInvalidRecordRefused(t *testing.T) {
 	}
 	if err := domains.ValidateRecord(d, map[string]any{}); err == nil {
 		t.Fatal("empty record should fail schema")
+	}
+}
+
+func TestUnknownForecastingToolRefused(t *testing.T) {
+	d := &domains.Domain{PatternVocab: model.PatternVocab{Tasks: []string{"forecasting"}, Tools: []string{"forecast_serie"}}}
+	if err := domains.ValidateDefinition(d); err == nil || !strings.Contains(err.Error(), "forecast_serie") {
+		t.Fatalf("a misspelled tool was accepted: %v", err)
+	}
+	d.PatternVocab.Tools = []string{"forecast_series"}
+	if err := domains.ValidateDefinition(d); err != nil {
+		t.Fatalf("a named tool was refused: %v", err)
 	}
 }

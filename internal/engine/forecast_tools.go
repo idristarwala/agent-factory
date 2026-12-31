@@ -117,6 +117,7 @@ func (f *Factory) fillSeries(ctx context.Context, c model.Case, args map[string]
 		out[key] = value
 	}
 	var known map[string]any
+	var status map[string]model.EvidenceStatus
 	for _, name := range seriesArgs {
 		from := strings.TrimSpace(asString(args[name+"_from"]))
 		delete(out, name+"_from")
@@ -124,21 +125,19 @@ func (f *Factory) fillSeries(ctx context.Context, c model.Case, args map[string]
 			continue
 		}
 		if known == nil {
-			known = map[string]any{}
-			for key, value := range c.Input {
-				known[key] = value
-			}
+			var facts []model.Evidence
 			if c.SnapshotID != "" {
-				facts, err := f.snapshotFacts(ctx, c.SnapshotID)
-				if err != nil {
+				var err error
+				if facts, err = f.snapshotFacts(ctx, c.SnapshotID); err != nil {
 					return nil, err
 				}
-				for _, fact := range facts {
-					known[fact.Name] = fact.Value
-				}
 			}
+			known, status = knownEvidence(c.Input, facts)
 		}
 		value, ok := known[from]
+		if state := status[from]; ok && state != model.EvidencePresent {
+			return nil, fmt.Errorf("the evidence %q is %s, so it has no numbers to use", from, state)
+		}
 		if !ok {
 			names := make([]string, 0, len(known))
 			for key := range known {
@@ -156,6 +155,26 @@ func (f *Factory) fillSeries(ctx context.Context, c model.Case, args map[string]
 	return out, nil
 }
 
+// knownEvidence is what an agent may read by name, with the state of each item.
+// Secret and removed facts are left out, along with any input of the same name.
+func knownEvidence(input map[string]any, facts []model.Evidence) (map[string]any, map[string]model.EvidenceStatus) {
+	known, status := map[string]any{}, map[string]model.EvidenceStatus{}
+	for key, value := range input {
+		known[key], status[key] = value, model.EvidencePresent
+	}
+	for _, fact := range facts {
+		if skipFact(fact) {
+			delete(known, fact.Name)
+		}
+	}
+	for _, fact := range facts {
+		if !skipFact(fact) {
+			known[fact.Name], status[fact.Name] = fact.Value, fact.Status
+		}
+	}
+	return known, status
+}
+
 func seriesNumbers(value any) (any, error) {
 	text, ok := value.(string)
 	if !ok {
@@ -165,10 +184,10 @@ func seriesNumbers(value any) (any, error) {
 	if json.Unmarshal([]byte(text), &parsed) == nil {
 		return parsed, nil
 	}
-	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ';' || r == '|' || unicode.IsSpace(r) }) {
+	for i, part := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ';' || r == '|' || unicode.IsSpace(r) }) {
 		number, err := strconv.ParseFloat(part, 64)
 		if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
-			return nil, fmt.Errorf("%q is not a number", part)
+			return nil, fmt.Errorf("item %d is not a number", i+1)
 		}
 		parsed = append(parsed, number)
 	}
@@ -243,11 +262,23 @@ func stewardTools() []map[string]any {
 // namedForecastTools returns the forecasting tools an agent was given by name.
 func (f *Factory) namedForecastTools(d model.Domain, names []string) []registeredTool {
 	var out []registeredTool
-	if !forecastToolsEnabled(d) {
-		return out
-	}
-	for _, tool := range f.forecastBuiltinTools() {
+	for _, tool := range f.domainForecastTools(d) {
 		if contains(names, tool.Name) {
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
+// domainForecastTools returns the forecasting tools a domain offers its agents:
+// none, the ones it names, or all of them.
+func (f *Factory) domainForecastTools(d model.Domain) []registeredTool {
+	if !forecastToolsEnabled(d) {
+		return nil
+	}
+	var out []registeredTool
+	for _, tool := range f.forecastBuiltinTools() {
+		if len(d.PatternVocab.Tools) == 0 || contains(d.PatternVocab.Tools, tool.Name) {
 			out = append(out, tool)
 		}
 	}

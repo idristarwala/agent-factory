@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/done"
+	"github.com/idristarwala/agent-factory/internal/forecast"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/santhosh-tekuri/jsonschema/v5"
@@ -810,6 +812,11 @@ func validatePatternVocab(d *Domain) error {
 			return fmt.Errorf("pattern_vocab.mechanisms repeats %s", name)
 		}
 		seen[name] = true
+	}
+	for _, name := range d.PatternVocab.Tools {
+		if !slices.Contains(forecast.ToolNames(), name) {
+			return fmt.Errorf("pattern_vocab.tools: %q is not a forecasting tool", name)
+		}
 	}
 	for _, det := range d.PatternVocab.Detectors {
 		switch strings.TrimSpace(det.Rule) {

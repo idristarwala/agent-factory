@@ -112,9 +112,7 @@ func (s SwarmScore) Tally() string {
 // may have been down. The other side is given those cases, so an outage never
 // decides the comparison.
 func (s SwarmScore) Better(other SwarmScore) bool {
-	if other.Errors > 0 && s.Correct <= other.Correct+other.Errors {
-		return false
-	}
+	other = other.withMissingAnswersRight()
 	if gap := s.Closeness - other.Closeness; s.Numbers > 0 && (gap > 1e-9 || gap < -1e-9) {
 		return gap > 0
 	}
@@ -122,6 +120,19 @@ func (s SwarmScore) Better(other SwarmScore) bool {
 		return s.FieldsCorrect > other.FieldsCorrect
 	}
 	return s.Correct > other.Correct
+}
+
+// withMissingAnswersRight is the best score s could have had if every case that
+// got no answer had been answered perfectly.
+func (s SwarmScore) withMissingAnswersRight() SwarmScore {
+	if s.Errors <= 0 || s.Total <= 0 {
+		return s
+	}
+	missing := func(parts int) int { return (s.Errors*parts + s.Total - 1) / s.Total }
+	s.Correct = min(s.Correct+s.Errors, s.Total)
+	s.FieldsCorrect = min(s.FieldsCorrect+missing(s.Fields), s.Fields)
+	s.Closeness = min(s.Closeness+float64(missing(s.Numbers)), float64(s.Numbers))
+	return s
 }
 
 // Rate is the share answered correctly: of fields when answers have them,

@@ -2124,6 +2124,12 @@
                   "type": "string"
                 },
                 "type": "array"
+              },
+              "tools": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               }
             },
             "type": "object"

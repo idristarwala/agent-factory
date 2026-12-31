@@ -454,7 +454,7 @@ func (f *Factory) loopTools(d model.Domain, rt *capabilityRuntime) ([]registered
 		tools = append(tools, f.patternBuiltinTools()...)
 	}
 	if forecastToolsEnabled(d) {
-		tools = append(tools, f.forecastBuiltinTools()...)
+		tools = append(tools, f.domainForecastTools(d)...)
 	}
 	return tools, nil
 }
@@ -971,7 +971,8 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 		trace.Result = result
 		return trace
 	}
-	if contains(forecast.ToolNames(), call.Function.Name) {
+	// A model can name any tool, so only one this agent was offered may run.
+	if ok && contains(forecast.ToolNames(), call.Function.Name) {
 		args, err := f.fillSeries(ctx, c, args)
 		var result any
 		if err == nil {

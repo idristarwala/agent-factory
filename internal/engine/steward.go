@@ -70,7 +70,7 @@ type stewardDraftDomain struct {
 // instructions and the agents, tries them on past cases, corrects its own
 // mistakes, and measures the result on cases it never saw. The team is kept
 // only when it beats one agent there. The new domain starts in practice mode
-// with no tools, permissions, or outside actions.
+// with no permissions or outside actions, and no tools but those in stewardGrants.
 func (f *Factory) BuildSwarm(ctx context.Context, in BuildSwarmInput) (model.SwarmBuild, error) {
 	run, err := f.prepareBuild(in)
 	if err != nil {
@@ -543,7 +543,7 @@ func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain 
 		ID: slugID(asString(parsed["id"])), CaseDefinition: strings.TrimSpace(asString(parsed["case_definition"])),
 		Skill: strings.TrimSpace(asString(parsed["skill"])), Answers: stringSlice(parsed["allowed_answers"]),
 		Assumptions: stringSlice(parsed["assumptions"]), Questions: stringSlice(parsed["questions"]),
-		Change: strings.TrimSpace(asString(parsed["change"])), Tools: grantable(stringSlice(parsed["tools"])),
+		Change: strings.TrimSpace(asString(parsed["change"])), Tools: stringSlice(parsed["tools"]),
 	}
 	if len(draft.Questions) > 3 {
 		draft.Questions = draft.Questions[:3]
@@ -556,8 +556,9 @@ func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain 
 		}
 		seen[id] = true
 		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward", Tools: grantable(spec.Tools)})
-		draft.Tools = append(draft.Tools, grantable(spec.Tools)...)
+		draft.Tools = append(draft.Tools, spec.Tools...)
 	}
+	draft.Tools = grantable(draft.Tools)
 	return draft
 }
 
@@ -605,7 +606,7 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 		},
 	}
 	if len(draft.Tools) > 0 {
-		def.PatternVocab.Tasks = []string{"forecasting"}
+		def.PatternVocab.Tasks, def.PatternVocab.Tools = []string{"forecasting"}, draft.Tools
 		// Every tool call is another turn that rereads the case.
 		def.SpecialistPolicy.MaxTotalTokens, def.SpecialistPolicy.MaxTurnsPerSpecialist = 200000, 6
 	}
@@ -783,9 +784,15 @@ func pastAnswerMatches(d model.Domain, got, want any) bool {
 	return answersEqual(got, want) || sameText(got, want)
 }
 
-// sameText ignores spacing, so "a+b;c" is as right as "a+b; c".
+var spaceAroundSeparator = regexp.MustCompile(`\s*([;,:|+/=])\s*`)
+
+// sameText ignores spacing around separators, so "a+b;c" is as right as
+// "a+b; c". A space between two words still counts: "1 2" is not "12".
 func sameText(got, want any) bool {
-	return strings.Join(strings.Fields(fmt.Sprint(got)), "") == strings.Join(strings.Fields(fmt.Sprint(want)), "")
+	plain := func(value any) string {
+		return strings.Join(strings.Fields(spaceAroundSeparator.ReplaceAllString(fmt.Sprint(value), "$1")), " ")
+	}
+	return plain(got) == plain(want)
 }
 
 func matchingFields(got, want any) int {
