@@ -33,14 +33,14 @@ func TestStewardGivesItsAgentsForecastingTools(t *testing.T) {
 			Messages []struct{ Role, Content string }
 		}
 		_ = json.Unmarshal(body, &req)
-		message := map[string]any{"content": `{"answer":{"answer":10},"fields":[{"name":"answer","value":10,"reason":"guess","cited_evidence":[]}],"reasons":["guess"],"doubt":0.2,"cited_evidence":[]}`}
+		message := map[string]any{"content": `{"answer":{"answer":10},"answer_kind":"answered","fields":[{"name":"answer","value":10,"reason":"guess","cited_evidence":[]}],"reasons":["guess"],"doubt":0.2,"cited_evidence":[]}`}
 		switch {
 		case strings.Contains(raw, "You are the steward."):
 			message = map[string]any{"content": forecastDesign}
 		case strings.Contains(raw, "You form the team"), strings.Contains(raw, "The team has reported."):
 			message = map[string]any{"content": `{"specialists":[]}`}
 		case strings.Contains(raw, "Synthesize the specialist outputs") && strings.Contains(raw, "TOTAL 400"):
-			message = map[string]any{"content": `{"answer":{"answer":400},"fields":[{"name":"answer","value":400,"reason":"tool","cited_evidence":[]}],"reasons":["tool"],"doubt":0.1,"cited_evidence":[]}`}
+			message = map[string]any{"content": `{"answer":{"answer":400},"answer_kind":"answered","fields":[{"name":"answer","value":400,"reason":"tool","cited_evidence":[]}],"reasons":["tool"],"doubt":0.1,"cited_evidence":[]}`}
 		case strings.Contains(raw, "You are one member of a team"):
 			mu.Lock()
 			for _, tool := range req.Tools {
@@ -83,8 +83,8 @@ func TestStewardGivesItsAgentsForecastingTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !build.TeamKept || build.Team.Rate() < 0.9 || build.Single.Rate() > 0.1 {
-		t.Fatalf("kept %v: %s", build.TeamKept, build.Reason)
+	if !build.TeamKept || build.Team.Rate() < 0.9 || build.Single.Rate() > 0.1 || build.Single.Errors > 0 {
+		t.Fatalf("kept %v: %s: %+v", build.TeamKept, build.Reason, build.Single)
 	}
 	if got := build.Agents[0].Tools; len(got) != 1 || got[0] != "forecast_series" {
 		t.Fatalf("the steward granted %v", got)

@@ -98,13 +98,23 @@ func (s SwarmScore) Tally() string {
 	if s.Numbers > 0 {
 		text += fmt.Sprintf(", numbers %.1f%% close on average", 100*s.Closeness/float64(s.Numbers))
 	}
+	if s.Errors > 0 {
+		text += fmt.Sprintf(", %d without an answer", s.Errors)
+	}
 	return text
 }
 
 // Better says whether s beats other on the same cases. Answers with named fields
 // are compared field by field, so an answer that is nearly right counts for more.
 // Numbers are compared by how close they came, because a forecast is never exact.
+//
+// A case that got no answer says nothing about the design, because the provider
+// may have been down. The other side is given those cases, so an outage never
+// decides the comparison.
 func (s SwarmScore) Better(other SwarmScore) bool {
+	if other.Errors > 0 && s.Correct <= other.Correct+other.Errors {
+		return false
+	}
 	if gap := s.Closeness - other.Closeness; s.Numbers > 0 && (gap > 1e-9 || gap < -1e-9) {
 		return gap > 0
 	}

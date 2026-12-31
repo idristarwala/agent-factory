@@ -51,6 +51,9 @@ type BuildSwarmInput struct {
 	SpendingLimit float64
 }
 
+// answerRetries are the pauses before a past case that got no answer is tried again.
+var answerRetries = []time.Duration{time.Second, 4 * time.Second, 15 * time.Second}
+
 type stewardDraftDomain struct {
 	ID             string
 	CaseDefinition string
@@ -693,9 +696,17 @@ func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []Label
 	score.Numbers = len(cases) * len(numberFields(d))
 	for i, item := range cases {
 		prop, caseID, err := scratch.answerPastCase(ctx, d, item, fmt.Sprintf("past-%d", i))
-		if err != nil {
-			// One retry, so a dropped connection is not scored as a wrong answer.
-			prop, caseID, err = scratch.answerPastCase(ctx, d, item, fmt.Sprintf("past-%d-again", i))
+		for try := 0; err != nil && try < len(answerRetries) && ctx.Err() == nil; try++ {
+			// A dropped connection or a busy provider is not a wrong answer. A
+			// refused reply gets one more chance, then counts as one.
+			if errs.IsRefused(err) && try > 0 {
+				break
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(answerRetries[try]):
+			}
+			prop, caseID, err = scratch.answerPastCase(ctx, d, item, fmt.Sprintf("past-%d-again-%d", i, try))
 		}
 		if err == nil {
 			score.FieldsCorrect += matchingFields(prop.Answer, item.Expected)
@@ -707,8 +718,10 @@ func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []Label
 		}
 		miss := model.SwarmMiss{CaseID: item.ID, Input: caseInput(item), Expected: item.Expected, Got: prop.Answer}
 		if err != nil {
-			score.Errors++
 			miss.Error = err.Error()
+			if !errs.IsRefused(err) {
+				score.Errors++
+			}
 		}
 		if team && caseID != "" {
 			miss.Reports = scratch.teamReports(caseID)
