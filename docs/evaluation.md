@@ -37,7 +37,7 @@ This runs offline on synthetic cases and writes reports to `eval-results/`. It h
 
 ## Release scorecard
 
-Every release includes a scorecard, called Prove It, that compares Agent Factory with independent baselines on held-out data.
+Every release includes a scorecard, called Prove It, that compares Agent Factory with independent baselines. Published scorecards use offline fixtures unless they include a live section.
 
 | Part | What it measures |
 | --- | --- |

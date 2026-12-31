@@ -63,7 +63,7 @@ For each role, `AGENT_FACTORY_<ROLE>_` accepts the suffixes `PROVIDER`, `MODEL`,
 | `AGENT_FACTORY_HTTP_TIMEOUT` | `90s` | Request timeout, in seconds or as a duration such as `2m` |
 | `AGENT_FACTORY_HTTP_READ_TIMEOUT` | `180s` | Time to read a long response when the timeout above is unset |
 | `AGENT_FACTORY_HTTP_RETRIES` | `6` | Retries for status 429, 502, 503, and 504, and for interrupted responses |
-| `AGENT_FACTORY_RETRY_BASE` | `200ms` | First retry delay. Later delays grow with jitter |
+| `AGENT_FACTORY_RETRY_BASE` | `200ms`, or `1s` after status 429 | First retry delay. Later delays grow with jitter |
 | `AGENT_FACTORY_RETRY_MAX` | `60s` | Longest retry delay |
 | `AGENT_FACTORY_FALLBACK_CHAIN` | unset | Backup providers to try after an outage, timeout, 429, or 5xx, written as `kind` or `kind:model` |
 | `AGENT_FACTORY_FALLBACK_MODEL` | unset | Model that takes over after a refusal, an empty answer, or an unrecoverable error |

@@ -318,7 +318,7 @@ Conflict settlement order is higher authority, then more specific scope, then as
 
 ## Storage model
 
-Physical tables live in `internal/store/schema.go`. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. The store keeps indexed hot columns `domain_id`, `state`, `case_id`, `created_at`, and `tenant_id` beside the body, plus `scheduler_leases` for multi-node background jobs. Postgres keeps `records.body` as `JSONB` and hot `created_at` as `TIMESTAMPTZ`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
+Physical tables are defined in `internal/store`, in `schema.go` and the migrations. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. The store keeps indexed hot columns `domain_id`, `state`, `case_id`, `created_at`, and `tenant_id` beside the body, plus `scheduler_leases` for multi-node background jobs. Postgres keeps `records.body` as `JSONB` and hot `created_at` as `TIMESTAMPTZ`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
 
 ### Physical tables
 
@@ -385,6 +385,12 @@ Physical tables live in `internal/store/schema.go`. Logical entities are JSON do
 | `wiki_pages` | `(tenant_id, id)` | Cited wiki summary pages over raw sources |
 | `wiki_lint_results` | `(tenant_id, id)` | Citation lint findings for wiki pages |
 | `connector_secrets` | `(tenant_id, kind, name, field)` | Sealed ActionTarget and MCP OAuth connector credentials |
+| `hypothesis_ledger` | `(tenant_id, id)` | Every hypothesis an investigation tried, unique by data and fingerprint |
+| `investigation_findings` | `(tenant_id, id)` | Findings that specialists share during an investigation |
+| `investigation_rounds` | `(tenant_id, id)` | Coordinator rounds |
+| `investigation_partitions` | `(tenant_id, id)` | Search partitions and their leases |
+| `observation_archive` | `(tenant_id, case_id, content_hash)` | Full text of trimmed tool output, for later recall |
+| `model_facts` | `(tenant_id, provider, model, capability)` | Request options that each model accepts or refuses |
 
 ### Logical `records.kind` values
 
