@@ -3,7 +3,7 @@
 <!-- shared-agent-rules:start -->
 ## Rules for every agent
 
-Several agents share this repository. Antigravity reviews, any other agent can build, and only Idris merges. Read "Working with other agents", "Code Review Rules", and "Invariants" at the top of the root `AGENTS.md` before you change or review anything. If this file and `AGENTS.md` disagree, `AGENTS.md` wins.
+Several agents share this repository. Antigravity reviews, any other agent can build, and only Idris and Claude merge. Read "Working with other agents", "Code Review Rules", and "Invariants" at the top of the root `AGENTS.md` before you change or review anything. If this file and `AGENTS.md` disagree, `AGENTS.md` wins.
 
 **If you are building**
 
