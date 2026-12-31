@@ -40,6 +40,9 @@ type InjectionVerdict struct {
 	Reason    string         `json:"reason,omitempty"`
 }
 
+// now is the clock that times the judge.
+var now = time.Now
+
 // InjectionJudge confirms whether a Stage 1 hit is an active injection.
 // A nil judge skips Stage 2. Errors and timeouts fail closed.
 type InjectionJudge func(ctx context.Context, toolName, text string, hits []InjectionHit) (active bool, err error)
@@ -109,13 +112,19 @@ func ApplyToolResultGuardrail(ctx context.Context, cfg InjectionConfig, toolName
 		if cfg.MaxJudgeChars > 0 && len(sample) > cfg.MaxJudgeChars {
 			sample = sample[:cfg.MaxJudgeChars]
 		}
+		started := now()
 		active, err := judge(jctx, toolName, sample, hits)
-		if err != nil || jctx.Err() != nil {
+		// On a busy machine the context can learn late that its time is up, so
+		// the elapsed time decides too.
+		late := now().Sub(started) >= timeout
+		if err != nil || jctx.Err() != nil || late {
 			reason := "judge failed closed"
 			if err != nil {
 				reason = err.Error()
 			} else if jctx.Err() != nil {
 				reason = jctx.Err().Error()
+			} else {
+				reason = context.DeadlineExceeded.Error()
 			}
 			return failClosed(verdict, cfg, reason)
 		}
