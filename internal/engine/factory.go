@@ -74,6 +74,7 @@ type Factory struct {
 	tokenMu            *sync.Mutex
 	tokenSinks         map[string]providers.TokenHandler
 	ArbiterProvider    providers.Provider
+	ArbiterTimeout     time.Duration
 	oauthMu            *sync.Mutex
 	oauthPending       map[string]mcpOAuthPending
 	oauthClients       map[string]*mcp.Client

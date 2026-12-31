@@ -194,6 +194,24 @@ func TestDestructiveApprovalByGovernanceMode(t *testing.T) {
 	if _, paused := parseDeferredResult(trace.Result); paused {
 		t.Fatalf("autonomous destructive action deadlocked: %#v", trace)
 	}
+	if strings.Contains(fmt.Sprint(trace.Result), "arbiter rejected") || strings.Contains(fmt.Sprint(trace.Result), "denied by autonomous") {
+		t.Fatalf("explicit allow should still permit autonomous send: %#v", trace)
+	}
+
+	// Unset policy used to default to allow and auto-approve. It now denies.
+	fDefault := openTrustFactory(t)
+	dDefault := defineTrustDomain(t, fDefault, model.GovernanceAutonomous, model.TrustLadderConfig{
+		Enabled: true, Tools: map[string]string{"send": model.ToolTierAllowed},
+	}, model.CriticConfig{})
+	deniedDefault := fDefault.executeToolCall(liveContext(), model.Case{ID: "c-default", DomainID: dDefault.ID}, dDefault, trustTools(), providers.ToolCall{
+		ID: "t-default", Function: providers.ToolCallFunction{Name: "send", Arguments: `{}`},
+	}, 1, nil, nil)
+	if _, paused := parseDeferredResult(deniedDefault.Result); paused {
+		t.Fatalf("unset autonomous policy waited for a human: %#v", deniedDefault)
+	}
+	if !deniedDefault.IsError {
+		t.Fatalf("unset destructive policy must deny: %#v", deniedDefault)
+	}
 
 	fDeny := openTrustFactory(t)
 	dDeny := defineTrustDomain(t, fDeny, model.GovernanceAutonomous, model.TrustLadderConfig{

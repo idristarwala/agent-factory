@@ -271,7 +271,7 @@ Supported metrics are `mae`, `mape`, `rmse`, `wape`, `smape`, `mase`, and `pinba
 
 | Mode | Behavior |
 | --- | --- |
-| `autonomous` | Never waits for a person. Destructive actions follow `destructive_policy` |
+| `autonomous` | Never waits for a person. Destructive actions follow `destructive_policy`. Unset policy is `deny`. `allow` and `approve` are explicit grants. `approve` means the owner already approved that class of action. `arbitrate` requires a real arbiter model verdict and fails closed |
 | `hybrid` (default) | Waits for a person until `deferred_policy.timeout_seconds`, then applies `deferred_policy.fallback`: `deny`, `escalate`, or `auto_arbitrate` |
 | `human_governed` | Waits for a person |
 
@@ -366,6 +366,8 @@ fallback_chain:
 arbiter:
   cold_verifier: true
   max_contest_rounds: 2
+  # provider/model optional; unset uses the arbiter/judge role, then the default provider
+  # offline_verdict is for offline tests only and is ignored when a live arbiter model is configured
 code_mode:
   enabled: true
   timeout_ms: 2000
@@ -551,7 +553,7 @@ trust_ladder:
   default_tier: allowed
   promote_after_successes: 3
   secret_policy: block
-  destructive_policy: allow
+  destructive_policy: deny   # deny (default) | arbitrate | approve | allow
   tools:
     lookup: allowed
     draft: not_yet
