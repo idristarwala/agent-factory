@@ -10,7 +10,7 @@ This is what the project is for. Users should not have to write agent definition
 
 ## Working with other agents
 
-Claude, Grok, Codex, and Antigravity share this repository. Antigravity reviews. Any of the others can build. Idris decides priorities and merges.
+Claude, Grok, Codex, and Antigravity share this repository. Antigravity reviews. Any of the others can build. Idris decides priorities. Only Idris and Claude merge.
 
 **Before you start**
 
@@ -45,7 +45,7 @@ The reviewer is Antigravity. If Antigravity wrote the change, a different agent 
 - Put each problem in an inline comment with the file, what goes wrong, and how to trigger it. Start it with `Blocking:` or `Optional:`. Unresolved comments stop the merge.
 - Do not push fixes to the author's branch. The author replies with the fixing commit, and the reviewer resolves the comment after checking it.
 - Finish with one comment: `Review by <agent> at <commit>: ready to merge` or `Review by <agent> at <commit>: changes needed`. GitHub does not let the shared account approve its own pull requests, so this comment is the approval. Then remove the `gemini-review` label. New commits after it need another look.
-- Only Idris merges, once CI is green and that comment names the latest commit.
+- Only Idris and Claude merge. Claude does not need to ask Idris first, but merges only when CI is green, no review thread is unresolved, and the review comment says `ready to merge` for the latest commit.
 
 ## Invariants
 
