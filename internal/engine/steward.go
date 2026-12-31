@@ -957,6 +957,7 @@ func addScores(parts ...model.SwarmScore) model.SwarmScore {
 		total.Fields += part.Fields
 		total.FieldsCorrect += part.FieldsCorrect
 		total.Numbers += part.Numbers
+		total.NumbersExact += part.NumbersExact
 		total.Closeness += part.Closeness
 		total.Total += part.Total
 		total.Errors += part.Errors

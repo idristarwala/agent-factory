@@ -35,3 +35,12 @@ func TestABlankNumberStaysAnOptionalNumber(t *testing.T) {
 		}
 	}
 }
+
+func TestAddingScoresKeepsEveryCount(t *testing.T) {
+	// A mixed answer: every number is right and every name is wrong.
+	half := model.SwarmScore{Total: 5, Fields: 10, FieldsCorrect: 5, Numbers: 5, NumbersExact: 5, Closeness: 5}
+	both := addScores(half, half)
+	if both.NumbersExact != 10 || both.Share() != 0.5 {
+		t.Fatalf("share %v of %+v", both.Share(), both)
+	}
+}
