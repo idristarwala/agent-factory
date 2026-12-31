@@ -19,7 +19,7 @@ The offline gates are:
 - The deterministic oracle recovers every planted pattern on seeds 7, 13, and 21.
 - Each deterministic null control yields zero confirmed patterns.
 - Timestamp-only, wrong-slice, wrong-mechanism, and duplicate predictions do not receive extra credit.
-- `python3 benchmarks/phase13/harness/path_metrics.py` reports offline planted recall and FDR by discovery path (`hypothesis_loop`, `tool_scan`, `model_plan`, `repair_retry`, `pack_detector`). It makes no paid model calls.
+- `python3 benchmarks/phase13/harness/path_metrics.py` reports offline planted recall and FDR by discovery path (`hypothesis_loop`, `tool_scan`, `model_plan`, `repair_retry`, `pack_detector`) and by finding source (`model_plan`, `pack_detector`, `tool_scan`). Combined run scores can hide a fallback hit, so model-plan recall is counted only from findings whose source is `model_plan`. It makes no paid model calls.
 
 ## Planted-pattern harness
 

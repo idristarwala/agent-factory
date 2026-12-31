@@ -192,6 +192,7 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 		if pre.Repaired != "" {
 			query = pre.Repaired
 		}
+		query = repairDiscoverySQL(query, records)
 		rows, err := executeDiscoverySQL(query, records, 20000)
 		if err != nil {
 			return nil, err
@@ -222,7 +223,7 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 			"measure":     plan.Measure,
 			"time_fields": timeFields,
 			"mechanism":   first(plan.Mechanism, "slice_difference"),
-		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: 64, MaxRows: 20000, Analytics: true})
+		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: 64, MaxRows: 20000, MaxScript: discoveryMaxScript, Analytics: true})
 		if err != nil {
 			return nil, err
 		}
@@ -530,27 +531,34 @@ func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([
 		return nil, err
 	}
 	defer db.Close()
-	cols := []string{"id TEXT"}
+	cols := []string{quoteSQLIdent("id") + " TEXT"}
 	names := []string{"id"}
 	seen := map[string]bool{"id": true}
-	if len(records) > 0 {
-		for key := range records[0] {
+	extra := []string{}
+	for _, rec := range records {
+		for key := range rec {
 			if !safeSQLIdent(key) || seen[key] {
 				continue
 			}
 			seen[key] = true
-			cols = append(cols, key+" TEXT")
-			names = append(names, key)
+			extra = append(extra, key)
 		}
+	}
+	sort.Strings(extra)
+	for _, key := range extra {
+		cols = append(cols, quoteSQLIdent(key)+" TEXT")
+		names = append(names, key)
 	}
 	if _, err := db.Exec(`CREATE TABLE records (` + strings.Join(cols, ",") + `)`); err != nil {
 		return nil, err
 	}
 	placeholders := make([]string, len(names))
-	for i := range names {
+	quoted := make([]string, len(names))
+	for i, name := range names {
 		placeholders[i] = "?"
+		quoted[i] = quoteSQLIdent(name)
 	}
-	stmt := `INSERT INTO records(` + strings.Join(names, ",") + `) VALUES (` + strings.Join(placeholders, ",") + `)`
+	stmt := `INSERT INTO records(` + strings.Join(quoted, ",") + `) VALUES (` + strings.Join(placeholders, ",") + `)`
 	for i, rec := range records {
 		args := make([]any, len(names))
 		for j, name := range names {
@@ -674,6 +682,71 @@ func starlarkReadyRecords(records []map[string]any) []map[string]any {
 		out = append(out, row)
 	}
 	return out
+}
+
+func quoteSQLIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+func repairDiscoverySQL(query string, records []map[string]any) string {
+	reserved := map[string]bool{}
+	for _, rec := range records {
+		for key := range rec {
+			if sqlReservedIdent(key) {
+				reserved[key] = true
+			}
+		}
+	}
+	if len(reserved) == 0 {
+		return query
+	}
+	names := make([]string, 0, len(reserved))
+	for name := range reserved {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := query
+	for _, name := range names {
+		out = quoteBareSQLIdent(out, name)
+	}
+	return out
+}
+
+func sqlReservedIdent(name string) bool {
+	switch strings.ToLower(name) {
+	case "table", "index", "order", "group", "check", "default", "select", "from", "where":
+		return true
+	default:
+		return false
+	}
+}
+
+func quoteBareSQLIdent(query, name string) string {
+	if name == "" {
+		return query
+	}
+	var b strings.Builder
+	lowerQuery, lowerName := strings.ToLower(query), strings.ToLower(name)
+	for i := 0; i < len(query); {
+		if i+len(name) <= len(query) && lowerQuery[i:i+len(name)] == lowerName {
+			beforeOK := i == 0 || !sqlIdentByte(query[i-1])
+			after := i + len(name)
+			afterOK := after == len(query) || !sqlIdentByte(query[after])
+			quoted := i > 0 && (query[i-1] == '"' || query[i-1] == '`' || query[i-1] == '[')
+			if beforeOK && afterOK && !quoted {
+				b.WriteString(quoteSQLIdent(query[i:after]))
+				i = after
+				continue
+			}
+		}
+		b.WriteByte(query[i])
+		i++
+	}
+	return b.String()
+}
+
+func sqlIdentByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_'
 }
 
 func casesToDiscoveryRecords(cases []model.Case) []map[string]any {

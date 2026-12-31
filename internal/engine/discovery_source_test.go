@@ -1,0 +1,249 @@
+package engine_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/providers"
+)
+
+func TestModelPlanRecallOnPlantedFixture(t *testing.T) {
+	f := openFactory(t)
+	d := loadDiscoveryPackBySliceKey(t, f, "sku")
+	planted, holdout := loadPhase13(t, "planted-seed-13")
+	prov := &recordingDiscoveryProvider{handler: func(n int, req providers.Request) (providers.Response, error) {
+		if req.Purpose == "discovery_critic" {
+			return providers.Response{Parsed: map[string]any{"blocked": []any{}}}, nil
+		}
+		plan := map[string]any{
+			"findings": []any{
+				map[string]any{"mechanism": "phantom_inventory", "slice": map[string]any{"store_id": "S2", "category": "grocery", "sku": "SKU-G1"}, "measure": "sales_qty"},
+				map[string]any{"mechanism": "supplier_lead_time_creep", "slice": map[string]any{"supplier_id": "SUP-C"}, "measure": "actual_lead_hours"},
+				map[string]any{"mechanism": "ticket_burst_pos_version", "slice": map[string]any{"store_id": "S4", "pos_version": "pos-3.1", "service_node": "pos-gateway"}, "measure": "ticket_count"},
+				map[string]any{"mechanism": "promo_spike", "slice": map[string]any{"store_id": "S3", "category": "produce"}, "measure": "sales_qty"},
+				map[string]any{"mechanism": "regime_shift", "slice": map[string]any{"series_id": "chain-demand"}, "measure": "value"},
+			},
+		}
+		raw, _ := json.Marshal(plan)
+		return providers.Response{Text: string(raw), Parsed: plan}, nil
+	}}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	result, err := f.ConfirmDiscovery(d.ID, planted, holdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelHits := sourceHits(result, "model_plan")
+	if modelHits == 0 {
+		t.Fatalf("model-plan recall dropped to 0: %#v", result.BySource)
+	}
+	if modelHits < 5 {
+		t.Fatalf("model plan missed planted patterns: hits=%d confirmed=%#v", modelHits, result.Confirmed)
+	}
+	if result.BySource["pack_detector"].Confirmed != 0 {
+		t.Fatalf("fallback hits were mixed into a successful model plan: %#v", result.BySource)
+	}
+}
+
+func TestModelPlanScoreIgnoresFallbackOverlay(t *testing.T) {
+	f := openFactory(t)
+	d := loadDiscoveryPackBySliceKey(t, f, "sku")
+	planted, holdout := loadPhase13(t, "planted-seed-13")
+	prov := &recordingDiscoveryProvider{handler: func(n int, req providers.Request) (providers.Response, error) {
+		if req.Purpose == "discovery_critic" {
+			return providers.Response{Parsed: map[string]any{"blocked": []any{}}}, nil
+		}
+		plan := map[string]any{
+			"kind": "starlark",
+			"starlark": `
+findings = []
+grouped = {}
+for rec in records:
+    if rec.get("table") != "sales":
+        continue
+    key = str(rec.get("store_id")) + "|" + str(rec.get("category")) + "|" + str(rec.get("sku"))
+    grouped.setdefault(key, []).append(rec)
+for key, items in grouped.items():
+    zeros = 0
+    for rec in items:
+        if float(rec.get("sales_qty") or 0) == 0:
+            zeros += 1
+    if zeros >= 12:
+        parts = key.split("|")
+        findings.append({"mechanism": "phantom_inventory", "slice": {"store_id": parts[0], "category": parts[1], "sku": parts[2]}, "support": zeros, "effect": float(zeros), "measure": "sales_qty"})
+result = findings
+`,
+			"measure": "sales_qty",
+		}
+		raw, _ := json.Marshal(plan)
+		return providers.Response{Text: string(raw), Parsed: plan}, nil
+	}}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	result, err := f.ConfirmDiscovery(d.ID, planted, holdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sourceHits(result, "model_plan") == 0 {
+		t.Fatalf("model Starlark plan found no planted pattern: %#v", result.BySource)
+	}
+	if sourceHits(result, "pack_detector") == 0 {
+		t.Fatalf("fallback overlay was not scored separately: %#v", result.BySource)
+	}
+	if result.Path != "model_plan" {
+		t.Fatalf("run path %s", result.Path)
+	}
+}
+
+func TestModelPlanKeepsCreditWhenDetectorWidensSlice(t *testing.T) {
+	f := openFactory(t)
+	d := loadDiscoveryPackBySliceKey(t, f, "sku")
+	planted, holdout := loadPhase13(t, "planted-seed-13")
+	prov := &recordingDiscoveryProvider{handler: func(n int, req providers.Request) (providers.Response, error) {
+		if req.Purpose == "discovery_critic" {
+			return providers.Response{Parsed: map[string]any{"blocked": []any{}}}, nil
+		}
+		plan := map[string]any{
+			"kind": "starlark",
+			"starlark": `
+findings = []
+for rec in records:
+    if rec.get("sku") is None:
+        continue
+    if rec.get("store_id") == "S2" and rec.get("sku") == "SKU-G1" and float(rec.get("sales_qty") or 0) == 0:
+        findings.append({"mechanism": "phantom_inventory", "slice": {"store_id": "S2", "sku": "SKU-G1"}, "support": 1, "effect": 1.0, "measure": "sales_qty"})
+        break
+result = findings
+`,
+		}
+		raw, _ := json.Marshal(plan)
+		return providers.Response{Text: string(raw), Parsed: plan}, nil
+	}}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	result, err := f.ConfirmDiscovery(d.ID, planted, holdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range result.Confirmed {
+		if row["mechanism"] == "phantom_inventory" && row["source"] == "model_plan" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("detector widening hid the model-plan hit: %#v", result.Confirmed)
+	}
+}
+
+func TestDiscoverySQLReadsEveryTableAndQuotedNames(t *testing.T) {
+	f := openFactory(t)
+	d := loadDiscoveryPackBySliceKey(t, f, "sku")
+	planted, _ := loadPhase13(t, "planted-seed-13")
+	prov := scriptedDiscoveryProvider{plan: map[string]any{
+		"kind":    "sql",
+		"sql":     "SELECT store_id, pos_version, service_node, MAX(CAST(ticket_count AS REAL)) AS effect, COUNT(*) AS n FROM records WHERE table = 'tickets' GROUP BY store_id, pos_version, service_node",
+		"measure": "ticket_count",
+	}}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "ticket burst", Measures: []string{"ticket_count"}}, planted, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Path == "pack_detector" {
+		t.Fatalf("quoted multi-table SQL fell back: %#v", plan)
+	}
+	ok := false
+	for _, hit := range found {
+		if hit.Mechanism == "slice_difference" || hit.Mechanism == "ticket_burst_pos_version" {
+			if fmt.Sprint(hit.Slice["store_id"]) == "S4" {
+				ok = true
+			}
+		}
+		if hit.Path == "model_plan" && fmt.Sprint(hit.Slice["pos_version"]) == "pos-3.1" {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Fatalf("SQL plan missed ticket columns from a later table: path=%s found=%#v", plan.Path, found)
+	}
+}
+
+func TestDiscoveryStarlarkAllowsAnalyticsScriptLength(t *testing.T) {
+	f := openFactory(t)
+	d := loadDiscoveryPackBySliceKey(t, f, "sku")
+	planted, _ := loadPhase13(t, "planted-seed-13")
+	script := "findings = []\n" + strings.Repeat("# discovery padding keeps a realistic model script\n", 200) + `
+for rec in records:
+    if rec.get("table") == "sales" and rec.get("store_id") == "S2" and rec.get("sku") == "SKU-G1" and float(rec.get("sales_qty") or 0) == 0:
+        findings.append({"mechanism": "phantom_inventory", "slice": {"store_id": "S2", "category": "grocery", "sku": "SKU-G1"}, "support": 12, "effect": 12.0, "measure": "sales_qty"})
+        break
+result = findings
+`
+	if len(script) <= 8192 {
+		t.Fatalf("fixture script is only %d bytes", len(script))
+	}
+	prov := scriptedDiscoveryProvider{plan: map[string]any{"kind": "starlark", "starlark": script, "measure": "sales_qty"}}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "phantom", Measures: []string{"sales_qty"}}, planted, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plan.OriginalError, "exceeds 8192") {
+		t.Fatalf("analytics discovery still uses the 8192-byte script cap: %#v", plan)
+	}
+	ok := false
+	for _, hit := range found {
+		if hit.Mechanism == "phantom_inventory" && hit.Path == "model_plan" {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Fatalf("long model Starlark plan found nothing: path=%s err=%s found=%#v", plan.Path, plan.OriginalError, found)
+	}
+}
+
+func TestDiscoveryPlanExecutionIsLogged(t *testing.T) {
+	f := openFactory(t)
+	d := loadDiscoveryPackBySliceKey(t, f, "sku")
+	planted, _ := loadPhase13(t, "planted-seed-13")
+	prov := scriptedDiscoveryProvider{plan: map[string]any{
+		"kind":     "starlark",
+		"starlark": "import pandas as pd\nresult = []\n",
+	}}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	_, _, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "log", Measures: []string{"sales_qty"}}, planted, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := f.Store.Events()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.Kind == "discovery_plan_executed" {
+			if event.Body["error"] == nil {
+				t.Fatalf("failed plan was logged without its error: %#v", event.Body)
+			}
+			return
+		}
+	}
+	t.Fatal("discovery plan execution was not logged")
+}
+
+func sourceHits(result engine.DiscoveryConfirmResult, source string) int {
+	n := 0
+	for _, row := range result.Confirmed {
+		if fmt.Sprint(row["source"]) == source {
+			n++
+		}
+	}
+	return n
+}

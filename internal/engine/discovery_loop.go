@@ -95,6 +95,7 @@ func (f *Factory) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain
 		}
 		parsed := parseDiscoveryPlan(resp, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, TimeFields: d.PatternVocab.TimeFields})
 		found, tried, turnErr := f.runDiscoveryTurn(ctx, parsed, resp, d, req, records)
+		f.recordDiscoveryPlan(d.ID, partition, turn, parsed, found, turnErr)
 		if !tried {
 			if len(resp.ToolCalls) > 0 {
 				continue
@@ -301,14 +302,22 @@ func (f *Factory) addPackDetectorFindings(ctx context.Context, d model.Domain, r
 		if known {
 			continue
 		}
+		// Keep the model's source when the detector finds the same rows under a
+		// wider slice or the pack's own name. The detector still supplies the
+		// query; the finding stays a model-plan hit for scoring.
+		if src := overlappingModelPath(out, hit, measure); src != "" {
+			hit.Path = src
+		}
 		// This field's own check names what happened in a slice. A model's other
 		// name for the same measure there is a guess at the same event, unless
 		// the two names are for different changes over time.
 		kept := out[:0]
 		for _, old := range out {
-			sameRows := fmt.Sprint(old.Slice) == fmt.Sprint(hit.Slice) && first(old.Measure, measure) == first(hit.Measure, measure)
+			sameMeasure := first(old.Measure, measure) == first(hit.Measure, measure)
+			sameRows := fmt.Sprint(old.Slice) == fmt.Sprint(hit.Slice) && sameMeasure
+			nestedModel := sameMeasure && slicesOverlap(old.Slice, hit.Slice) && discoveryFindingSource(old.Path) == discoveryPathModelPlan
 			is, was := changeKind(hit.Mechanism), changeKind(old.Mechanism)
-			if sameRows && (is == "" || was == "" || is == was) {
+			if (sameRows || nestedModel) && (is == "" || was == "" || is == was) {
 				continue
 			}
 			kept = append(kept, old)
@@ -525,7 +534,73 @@ Rules:
 - For an event that ended, such as a run of zeros or a burst, use "tests", not "findings".
 - Do not repeat a ledger entry. After a rejection, try something different or stop.
 
-Starlark is not Python: no imports, classes, "is", "**", f-strings, try, or list.sort (use sorted). sum, min, max, len and the stats module work. Set result to a list of {"mechanism", "slice", "measure", "support", "effect"} computed from records. Globals: records, detectors, slice_keys, group_by, measure, time_fields, mechanism. SQL is one SELECT over table records.`, turn, discoveryLoopMaxTurns, req.Question, keys, measure))
+Starlark is not Python: no imports, classes, "is", "**", f-strings, try, or list.sort (use sorted). sum, min, max, len and the stats module work. Set result to a list of {"mechanism", "slice", "measure", "support", "effect"} computed from records. Globals: records, detectors, slice_keys, group_by, measure, time_fields, mechanism. Every row is in records, including a table column that names the source table. SQL is one SELECT over table records. Quote reserved names, such as "table".`, turn, discoveryLoopMaxTurns, req.Question, keys, measure))
+}
+
+const discoveryMaxScript = 32768
+
+func discoveryFindingSource(path string) string {
+	switch path {
+	case discoveryPathFallback:
+		return discoveryPathFallback
+	case discoveryPathToolScan:
+		return discoveryPathToolScan
+	case "":
+		return discoveryPathModelPlan
+	default:
+		return discoveryPathModelPlan
+	}
+}
+
+func slicesOverlap(a, b map[string]any) bool {
+	if !sliceHasValues(a) || !sliceHasValues(b) {
+		return false
+	}
+	return sliceContains(a, b) || sliceContains(b, a)
+}
+
+func overlappingModelPath(have []detectedPattern, hit detectedPattern, measure string) string {
+	for _, old := range have {
+		if discoveryFindingSource(old.Path) != discoveryPathModelPlan {
+			continue
+		}
+		if first(old.Measure, measure) != first(hit.Measure, measure) {
+			continue
+		}
+		if slicesOverlap(old.Slice, hit.Slice) {
+			return old.Path
+		}
+	}
+	return ""
+}
+
+func (f *Factory) recordDiscoveryPlan(domainID, partition string, turn int, plan DiscoveryQueryPlan, found []detectedPattern, err error) {
+	if f == nil {
+		return
+	}
+	payload := map[string]any{
+		"domain_id":  domainID,
+		"partition":  partition,
+		"turn":       turn,
+		"kind":       plan.Kind,
+		"measure":    plan.Measure,
+		"findings":   len(found),
+		"starlark":   clipDiscoveryText(plan.Starlark, 4000),
+		"sql":        clipDiscoveryText(plan.SQL, 2000),
+		"slice_keys": plan.SliceKeys,
+	}
+	if err != nil {
+		payload["error"] = err.Error()
+	}
+	f.event("discovery_plan_executed", payload)
+}
+
+func clipDiscoveryText(text string, limit int) string {
+	text = strings.TrimSpace(text)
+	if limit <= 0 || len(text) <= limit {
+		return text
+	}
+	return text[:limit]
 }
 
 func (f *Factory) discoveryRegistryTools(d model.Domain) []registeredTool {
