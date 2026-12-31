@@ -263,9 +263,9 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Credentials are kept from subprocesses
 
-**Decision:** Remote connector credentials are sealed in the store, and tool processes get short-lived leases in their place. Streamed text is held back briefly so that a secret split across chunks is still removed.
+**Decision:** Remote connector credentials are sealed in the store, and tool processes get short-lived leases in their place. Stdio MCP children receive a minimal OS environment allowlist plus only the variables the domain declares, including `${secret:NAME}` references. `inherit_env: true` is an explicit opt-in for a trusted local server. Streamed text is held back briefly so that a secret split across chunks is still removed.
 
-**Why:** A compromised tool should not gain lasting access.
+**Why:** A compromised tool should not gain lasting access, and it should not see factory API keys, the master key, or database DSNs unless the operator named them.
 
 ### Unknown routes are refused
 
