@@ -44,8 +44,10 @@ func looksLikeImage(value string) bool {
 
 // takeImages attaches the images a case's fields hold. A link stays readable in
 // its field. An inline image is replaced by its name, so agents get the picture
-// and not its bytes as text.
-func takeImages(item LabeledCase) LabeledCase {
+// and not its bytes as text. It also gives back what the fields with an unusable
+// image now say, for markFailedImages.
+func takeImages(item LabeledCase) (LabeledCase, map[string]bool) {
+	broken := map[string]bool{}
 	attached := append([]model.ImageEvidence{}, item.Images...)
 	take := func(field string, value any) any {
 		return replaceImages(value, func(link string) string {
@@ -55,7 +57,9 @@ func takeImages(item LabeledCase) LabeledCase {
 				hash, _ := canonical.Hash(img.URL)
 				said = "attached image " + clipRunes(hash, 12)
 				if _, err := images.Validate(img); err != nil {
-					return said + " (" + imageNotOpened + ")"
+					said += " (" + imageNotOpened + ")"
+					broken[said] = true
+					return said
 				}
 			}
 			for _, known := range attached {
@@ -81,11 +85,22 @@ func takeImages(item LabeledCase) LabeledCase {
 	for i := range evidence {
 		evidence[i].Value = take(evidence[i].Name, evidence[i].Value)
 	}
-	item.Evidence = evidence
+	item.Evidence = markFailedImages(evidence, broken)
 	if len(attached) > 0 {
 		item.Images = attached
 	}
-	return item
+	return item, broken
+}
+
+// markFailedImages says that a picture that could not be opened is failed
+// evidence, not present evidence.
+func markFailedImages(evidence []InlineEvidence, broken map[string]bool) []InlineEvidence {
+	for i := range evidence {
+		if said, ok := evidence[i].Value.(string); ok && broken[strings.TrimSpace(said)] {
+			evidence[i].Status = model.EvidenceFailed
+		}
+	}
+	return evidence
 }
 
 // replaceImages rewrites the texts in a value that hold an image.
@@ -135,6 +150,7 @@ func withPictures(ctx context.Context) context.Context {
 }
 
 func (p *pictures) open(ctx context.Context, img model.ImageEvidence, policy egress.Policy) (model.ImageEvidence, error) {
+	img.URL = strings.TrimSpace(img.URL)
 	p.mu.Lock()
 	one := p.byID[img.URL]
 	if one == nil {
@@ -224,12 +240,8 @@ func noteFailedImages(item LabeledCase, failed map[string]bool) LabeledCase {
 		input[field] = note(value)
 	}
 	item.Input = input
-	evidence := append([]InlineEvidence{}, item.Evidence...)
+	evidence := markFailedImages(append([]InlineEvidence{}, item.Evidence...), failed)
 	for i := range evidence {
-		// A picture that failed to open is not a picture that is present.
-		if link, ok := evidence[i].Value.(string); ok && failed[strings.TrimSpace(link)] {
-			evidence[i].Status = model.EvidenceFailed
-		}
 		evidence[i].Value = note(evidence[i].Value)
 	}
 	item.Evidence = evidence

@@ -177,7 +177,7 @@ func (f *Factory) settledCases(domainID string, seen []string) ([]LabeledCase, [
 		for _, fact := range facts {
 			item.Evidence = append(item.Evidence, InlineEvidence{Name: fact.Name, Status: fact.Status, Value: fact.Value, Source: fact.Source, Sensitivity: fact.Sensitivity})
 		}
-		item = takeImages(item)
+		item, _ = takeImages(item)
 		// The stored copies are what the answer was decided on.
 		if stored := f.caseImages(c); len(stored) > 0 {
 			item.Images = stored

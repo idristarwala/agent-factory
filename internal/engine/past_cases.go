@@ -97,7 +97,7 @@ func withEvidence(item LabeledCase) LabeledCase {
 		item.Evidence = item.Observations
 	}
 	item.Observations = nil
-	item = takeImages(item)
+	item, broken := takeImages(item)
 	if len(item.Evidence) > 0 {
 		return item
 	}
@@ -108,6 +108,7 @@ func withEvidence(item LabeledCase) LabeledCase {
 		}
 		item.Evidence = append(item.Evidence, InlineEvidence{Name: key, Status: status, Value: value, Source: "past_cases", Sensitivity: model.SensitivityInternal})
 	}
+	item.Evidence = markFailedImages(item.Evidence, broken)
 	return item
 }
 

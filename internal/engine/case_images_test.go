@@ -42,10 +42,45 @@ func TestFieldsThatHoldImagesAreAttached(t *testing.T) {
 	}
 	if got := cases[2]; len(got.Images) != 0 || !strings.Contains(got.Input["photo"].(string), "could not be opened") {
 		t.Fatalf("a broken image: %+v", got)
+	} else if got.Evidence[0].Name != "photo" || got.Evidence[0].Status != model.EvidenceFailed || got.Evidence[1].Status != model.EvidencePresent {
+		t.Fatalf("a broken image is not present evidence: %+v", got.Evidence)
 	}
 	for _, ev := range cases[0].Evidence {
 		if strings.Contains(strings.ToLower(ev.Name+strings.Join([]string{toText(ev.Value)}, "")), "base64") {
 			t.Fatalf("image bytes reach the agents as text: %v", ev)
+		}
+	}
+}
+
+func TestSettledFactsHoldNoImageBytes(t *testing.T) {
+	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50}
+	f := stewardFactory(t, m)
+	if _, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", DomainID: "parcels", Cases: parcels(t)}); err != nil {
+		t.Fatal(err)
+	}
+	auto := false
+	c, err := f.AdmitCase(engine.AdmitOptions{DomainID: "parcels", ItemID: "direct", AutoAdvance: &auto, Unattended: true, Evidence: []engine.InlineEvidence{
+		{Name: "size", Status: model.EvidencePresent, Value: 60.5, Source: "test", Sensitivity: model.SensitivityInternal},
+		{Name: "photo", Status: model.EvidencePresent, Value: redDot, Source: "test", Sensitivity: model.SensitivityInternal},
+		{Name: "label", Status: model.EvidencePresent, Value: "data:image/png;base64,AAAA", Source: "test", Sensitivity: model.SensitivityInternal},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.RecordFeedback("owner-1", "This parcel is big", nil, c.ID, prop.ID, "big"); err != nil {
+		t.Fatal(err)
+	}
+	settled, err := f.SettledCasesForTest("parcels")
+	if err != nil || len(settled) != 1 || len(settled[0].Images) != 1 || settled[0].Images[0].URL != redDot {
+		t.Fatalf("%v: %+v", err, settled)
+	}
+	for _, ev := range settled[0].Evidence {
+		if strings.Contains(toText(ev.Value), "base64") || (ev.Name == "label") != (ev.Status == model.EvidenceFailed) {
+			t.Fatalf("settled evidence: %+v", ev)
 		}
 	}
 }
@@ -104,8 +139,8 @@ func TestEveryAgentTheStewardBuildsSeesTheImages(t *testing.T) {
 	if _, err := f.RunCase("parcels", record); err != nil {
 		t.Fatalf("a link that cannot be opened stopped the case: %v", err)
 	}
-	if raw := strings.Join(m.teamRaws[before:], ""); !strings.Contains(raw, "could not be opened") {
-		t.Fatal("the agents were not told about the missing image")
+	if raw := strings.Join(m.teamRaws[before:], ""); !strings.Contains(raw, "could not be opened") || !strings.Contains(raw, `\"failed\"`) {
+		t.Fatal("the agents were not told that the image failed")
 	}
 }
 
@@ -120,6 +155,10 @@ func TestImagesInEvidenceAreAttachedAndNotReadAsText(t *testing.T) {
 		}
 		if got := cases[0]; len(got.Images) != 2 || got.Images[0].URL != redDot || len(got.Evidence) != 2 || strings.Contains(toText(got.Evidence[0].Value), "base64") {
 			t.Fatalf("%s: %+v", place, got)
+		}
+		cases, err = engine.PastCases([]map[string]any{{"id": "x", "expected": "ask", place: []any{map[string]any{"name": "photo", "status": "present", "value": "data:image/png;base64,AAAA"}}}}, "")
+		if err != nil || cases[0].Evidence[0].Status != model.EvidenceFailed {
+			t.Fatalf("%s: a broken image is not present evidence: %v %+v", place, err, cases)
 		}
 	}
 }
