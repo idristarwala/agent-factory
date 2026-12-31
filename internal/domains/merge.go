@@ -288,6 +288,9 @@ func materialize(merged *mergedPack) (*Domain, error) {
 	if err := validateLoadedChecks(&d); err != nil {
 		return nil, err
 	}
+	if err := validateMCPServers(d.MCP); err != nil {
+		return nil, err
+	}
 	if err := validateWave2(&d); err != nil {
 		return nil, err
 	}

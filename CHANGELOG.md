@@ -4,12 +4,19 @@
 
 ### Security
 
+- Stdio MCP servers no longer inherit the factory process environment. Children receive an OS allowlist plus declared `mcp[].env` values, including `${secret:NAME}` references. `inherit_env: true` is an explicit opt-in that logs a warning. HTTP-loaded domains cannot set loader, search-path, or interpreter-startup names in `mcp[].env`. See #759.
+
+## 1.8.0 - 2026-12-31
+
+### Security
+
 - The first-start owner token stays bound to the same person across restarts, including when `AGENT_FACTORY_BOOTSTRAP_TOKEN` is set and a second owner exists. Restarts no longer fail with a unique constraint error. See #650.
 
 ### Engine
 
 - `investigate` without a measure uses the numeric column the question names, and says so. When the question does not settle it, the run fails and lists the columns to choose from instead of reporting no pattern. The holdout check now reads the measure being tested. See #705.
 - Spending uses the charge the provider reports when it reports one. Models missing from the price list used to be counted at $100 per million tokens, so a domain could stop after a few cents of real use. A call that reports no charge is still priced from its tokens (#713).
+- Anthropic, Gemini and xAI use a current model when none is named: `claude-haiku-5-5`, `gemini-3.5-flash-lite` and `grok-4.3`. The providers no longer offer the previous defaults. The built-in price list covers current Claude, Gemini, GPT and Grok models, dated model names always get the price of the closest listed model, and a model without a known price is reported in the log. See #750.
 - `agent-factory build --goal TEXT --cases FILE` lets the steward design, test, and correct the agents a goal needs. It keeps a team only when the team beats one agent on past cases the steward never saw. `run` answers new cases and `improve` lets the steward change the team from settled answers. Also on `/api/swarms/builds` and in the SDKs (#706, #707).
 - Rules govern the swarm. Supply them with the goal, let a correction's reason become one, or let the factory discover them. Each shows its source and whether it helps or harms, measured on settled cases with and without it. `agent-factory rules` and `agent-factory feedback`, `/api/domains/{id}/rules`, and the SDKs (#708).
 - The steward can give its agents forecasting tools from a fixed list. Numeric answers are compared by how close they are, an agent keeps its last turn for its report, and a design reply that was cut off is asked for again without reasoning. See #726.

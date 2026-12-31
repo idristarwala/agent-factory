@@ -76,8 +76,8 @@ python3 scripts/check_agent_docs.py
 python3 benchmarks/phase13/harness/smoke.py
 python3 benchmarks/proveit/smoke.py
 python3 benchmarks/proveit/reproduce.py --offline
-python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.7.2 --commit "$(git rev-parse HEAD)"
-make release-prep VERSION=1.7.2
+python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.8.0 --commit "$(git rev-parse HEAD)"
+make release-prep VERSION=1.8.0
 python3 scripts/check_prepared_scorecard.py
 ./agent-factory proveit catalog
 ./agent-factory proveit scorecard

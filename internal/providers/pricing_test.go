@@ -1,6 +1,7 @@
 package providers_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -17,8 +18,45 @@ func TestLookupPriceCatalogAndPrefix(t *testing.T) {
 	if _, ok := providers.LookupPrice("offline"); ok {
 		t.Fatal("offline should not be priced")
 	}
-	prompt, completion, ok := providers.TokenRatesUSD("claude-3-5-haiku-latest")
+	prompt, completion, ok := providers.TokenRatesUSD("claude-haiku-5-5")
 	if !ok || prompt <= 0 || completion <= prompt {
 		t.Fatalf("rates prompt=%v completion=%v ok=%v", prompt, completion, ok)
+	}
+}
+
+func TestLookupPriceTakesTheLongestMatch(t *testing.T) {
+	for id, want := range map[string]float64{
+		"gpt-4o-mini-2024-07-18":           0.15,
+		"gemini-3.5-flash-lite":            0.30,
+		"google/gemini-3.5-flash-lite-001": 0.30,
+		"claude-opus-5-6":                  4.00,
+		"anthropic/claude-haiku-5.5":       0.10,
+		"x-ai/grok-4.7":                    2.00,
+	} {
+		price, ok := providers.LookupPrice(id)
+		if !ok || price.PromptUSDPerMillion != want {
+			t.Errorf("%s: price=%v ok=%v, want %v", id, price.PromptUSDPerMillion, ok, want)
+		}
+	}
+}
+
+func TestDefaultModelsAreCurrentAndPriced(t *testing.T) {
+	for _, kind := range []string{"openai", "anthropic", "gemini", "xai"} {
+		t.Setenv(strings.ToUpper(kind)+"_MODEL", "")
+		id := providers.ModelOf(providers.SelectNamed(kind, "", "", "test-key", "worker"))
+		if _, ok := providers.LookupPrice(id); !ok {
+			t.Errorf("%s default %q has no price", kind, id)
+		}
+		if id == "claude-3-5-haiku-latest" || id == "gemini-2.0-flash" || id == "grok-2-latest" {
+			t.Errorf("%s default %q is shut down", kind, id)
+		}
+	}
+}
+
+func TestThinkingModelsGetRoomToAnswer(t *testing.T) {
+	for id, want := range map[string]bool{"claude-haiku-5-5": true, "grok-4.3": true, "x-ai/grok-4.7": true, "gemini-3.5-flash-lite": false, "gpt-4o-mini": false} {
+		if got := providers.IsReasoningModel(id); got != want {
+			t.Errorf("%s: reasoning=%v, want %v", id, got, want)
+		}
 	}
 }
