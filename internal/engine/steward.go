@@ -753,7 +753,12 @@ func pastAnswerMatches(d model.Domain, got, want any) bool {
 			want = map[string]any{d.AnswerFields[0].Name: want}
 		}
 	}
-	return answersEqual(got, want) || fmt.Sprint(got) == fmt.Sprint(want)
+	return answersEqual(got, want) || sameText(got, want)
+}
+
+// sameText ignores spacing, so "a+b;c" is as right as "a+b; c".
+func sameText(got, want any) bool {
+	return strings.Join(strings.Fields(fmt.Sprint(got)), "") == strings.Join(strings.Fields(fmt.Sprint(want)), "")
 }
 
 func matchingFields(got, want any) int {
@@ -762,7 +767,7 @@ func matchingFields(got, want any) int {
 	right := 0
 	for name, value := range expected {
 		answer, ok := given[name]
-		if ok && (answersEqual(answer, value) || fmt.Sprint(answer) == fmt.Sprint(value)) {
+		if ok && (answersEqual(answer, value) || sameText(answer, value)) {
 			right++
 		}
 	}
