@@ -713,6 +713,8 @@ func compareScores(cases []LabeledCase, with, without model.SwarmScore) model.Ru
 
 // scoreRules answers cases with the domain as it runs now and exactly these rules.
 func (f *Factory) scoreRules(ctx context.Context, d model.Domain, rules []model.Lesson, cases []LabeledCase) model.SwarmScore {
+	// The mistakes made here teach the factory, and the web may hold the answers.
+	d.WebSearch.Enabled = false
 	return f.scoreCases(ctx, d.ID, cases, d.TeamMode == model.TeamSpecialists, func() (*Factory, func(), error) {
 		scratch, cleanup, err := f.scratchEvalFactory(d, "live")
 		if err != nil {

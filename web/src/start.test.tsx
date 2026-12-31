@@ -267,6 +267,7 @@ describe("reading examples and builds", () => {
   it("does not praise a poor or missing test", () => {
     expect(buildResult({ single: { correct: 20, total: 40 } })).toContain("too many mistakes to rely on");
     expect(buildResult({})).toContain("not tested");
+    expect(buildResult({ reason: "not finally tested: one agent answers and the team waits until a test shows that it helps, because the build was cancelled" })).toContain("not finally tested");
     expect(buildResult({ goal_met: false, single: { correct: 36, total: 40 } })).toContain("no better than always giving the most common answer");
     expect([goodEnough({ single: { correct: 20, total: 40 } }), goodEnough({ goal_met: true, single: { correct: 0, total: 40 } }), goodEnough({})]).toEqual([false, true, true]);
     expect(buildResult({ single: { correct: 39, total: 40 }, team: { correct: 10, total: 40 } })).toBe("They got 39 of 40 right on examples they had not seen.");

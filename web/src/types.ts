@@ -53,6 +53,8 @@ export type Proposal = {
   held_for_pin?: boolean;
   proposal_set_id?: string;
   cited_case_ids?: string[];
+  web_sources?: WebSource[];
+  web_suggestions?: string[];
   memory_citations?: Array<{
     case_id?: string;
     decision_summary?: string;
@@ -60,6 +62,8 @@ export type Proposal = {
     verdict?: string;
   }>;
 };
+
+export type WebSource = { id: string; url: string; title?: string; passages?: string[] };
 
 export type EvalRunView = {
   id?: string;

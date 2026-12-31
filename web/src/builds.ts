@@ -140,6 +140,9 @@ export function buildResult(build: SwarmBuildView): string {
   const raw = finalScore(build);
   const score = countIn(raw);
   if (!score) {
+    if ((build.reason ?? "").includes("not finally tested")) {
+      return `${readable(plainStep(build.reason))}. Check their answers with care.`;
+    }
     return "They are not tested, because there were too few examples to keep some aside. Check their answers with care.";
   }
   const close = closeText(raw);

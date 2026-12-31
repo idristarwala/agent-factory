@@ -316,6 +316,35 @@ type Domain struct {
 	ToolGuardrail                checks.InjectionConfig `json:"tool_guardrail,omitempty"`
 	CommandPolicy                CommandPolicy          `json:"command_policy,omitempty"`
 	EdgeCompress                 EdgeCompressConfig     `json:"edge_compress,omitempty"`
+	WebSearch                    WebSearchConfig        `json:"web_search,omitempty"`
+}
+
+// WebSearchConfig lets a domain's agents search the web.
+type WebSearchConfig struct {
+	Enabled bool `json:"enabled,omitempty" yaml:"enabled"`
+}
+
+// WebSearch is one search an agent ran while working on a case.
+type WebSearch struct {
+	ID       string   `json:"id"`
+	CaseID   string   `json:"case_id"`
+	Provider string   `json:"provider"`
+	Model    string   `json:"model"`
+	Query    string   `json:"query"`
+	Queries  []string `json:"queries,omitempty"`
+	// SuggestionsHTML must be shown next to the results.
+	SuggestionsHTML string      `json:"suggestions_html,omitempty"`
+	Sources         []WebSource `json:"sources"`
+	CreatedAt       string      `json:"created_at"`
+}
+
+// WebSource is a web page an answer can cite by ID. Passages are the statements
+// the search tied to it.
+type WebSource struct {
+	ID       string   `json:"id"`
+	URL      string   `json:"url"`
+	Title    string   `json:"title,omitempty"`
+	Passages []string `json:"passages,omitempty"`
 }
 
 // EdgeCompressConfig is the domain opt-in for prompt-cache-safe tool compression.
@@ -830,6 +859,8 @@ type ToolTrace struct {
 	IsError    bool           `json:"is_error"`
 	DurationMS int64          `json:"duration_ms"`
 	ToolCallID string         `json:"tool_call_id,omitempty"`
+	// Usage is what the tool itself spent, such as the model call of a web search.
+	Usage *TokenUsage `json:"usage,omitempty"`
 }
 
 type TurnRecord struct {
@@ -849,6 +880,8 @@ type TokenUsage struct {
 	Calls            int `json:"calls,omitempty"`
 	// CostUSD is the charge the provider reported, when it reports one.
 	CostUSD float64 `json:"cost_usd,omitempty"`
+	// ToolUSD is the price of provider tools, such as web searches, on top of tokens.
+	ToolUSD float64 `json:"tool_usd,omitempty"`
 	// Unpriced holds the tokens of a sum that no provider gave a charge for.
 	Unpriced UnpricedTokens `json:"-"`
 }
@@ -946,6 +979,8 @@ type Proposal struct {
 	CitedCaseIDs        []string         `json:"cited_case_ids,omitempty"`
 	RawCitedCaseIDs     []string         `json:"raw_cited_case_ids,omitempty"`
 	MemoryCitations     []MemoryCitation `json:"memory_citations,omitempty"`
+	WebSources          []WebSource      `json:"web_sources,omitempty"`
+	WebSuggestions      []string         `json:"web_suggestions,omitempty"`
 	ImageIDs            []string         `json:"image_ids,omitempty"`
 	VerifierVerdict     string           `json:"verifier_verdict,omitempty"`
 	VerifierRounds      int              `json:"verifier_rounds,omitempty"`

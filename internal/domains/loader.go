@@ -102,6 +102,7 @@ type Domain struct {
 	ToolGuardrail             checks.InjectionConfig     `json:"tool_guardrail,omitempty" yaml:"tool_guardrail"`
 	CommandPolicy             model.CommandPolicy        `json:"command_policy,omitempty" yaml:"command_policy"`
 	EdgeCompress              model.EdgeCompressConfig   `json:"edge_compress,omitempty" yaml:"edge_compress"`
+	WebSearch                 model.WebSearchConfig      `json:"web_search,omitempty" yaml:"web_search"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.

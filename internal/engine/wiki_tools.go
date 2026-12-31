@@ -109,6 +109,9 @@ func (f *Factory) handleWikiTool(c model.Case, d model.Domain, name string, args
 	default:
 		return nil, false, nil
 	}
+	if (name == toolWikiIngest || name == toolWikiPut) && f.readTheWeb(c) {
+		return nil, true, errWebNotRemembered
+	}
 	if strings.TrimSpace(fmt.Sprint(args["domain_id"])) == "" || fmt.Sprint(args["domain_id"]) == "<nil>" {
 		args["domain_id"] = d.ID
 	}
