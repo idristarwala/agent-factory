@@ -71,9 +71,7 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	if err != nil {
 		return nil, err
 	}
-	practice, heldOut := splitPastCases(settled)
-	design.Practice = append(design.Practice, practice...)
-	design.HeldOut = append(design.HeldOut, heldOut...)
+	design.Practice, design.HeldOut = extendSplit(design.Practice, design.HeldOut, settled)
 	in := design.Input
 	in.ActorID, in.DomainID = actorID, domainID
 	in.Cases = append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)

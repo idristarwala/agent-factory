@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -31,6 +32,8 @@ type swarmModel struct {
 	soloLimit float64
 	teamLimit float64
 	findings  map[string]int
+	reviews   int
+	slow      time.Duration
 }
 
 var sizePattern = regexp.MustCompile(`\\*"name\\*":\\*"size\\*".*?\\*"value\\*":([0-9]+)`)
@@ -50,6 +53,7 @@ func (m *swarmModel) reply(raw string) string {
 		}
 		return design
 	case strings.Contains(raw, "The team has reported."):
+		m.reviews++
 		if m.addAgent {
 			return `{"specialists":[{"id":"second-look","role":"second-look","prompt":"Check the size again.","tools":["delete_everything"],"model_tier":""}]}`
 		}
@@ -57,6 +61,7 @@ func (m *swarmModel) reply(raw string) string {
 	case strings.Contains(raw, "You form the team for this job"):
 		return `{"specialists":[]}`
 	case strings.Contains(raw, "You are one member of a team"):
+		time.Sleep(m.slow)
 		for _, name := range []string{"second-look", "size-check"} {
 			if strings.Contains(raw, "You are specialist "+name) {
 				m.findings[name]++
@@ -92,6 +97,11 @@ const goodDesign = `{"id":"Sort Parcels!","case_definition":"parcel","skill":"Pa
 
 func stewardFactory(t *testing.T, m *swarmModel) *engine.Factory {
 	t.Helper()
+	return stewardFactoryAt(t, m, t.TempDir()+"/swarm.db")
+}
+
+func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Factory {
+	t.Helper()
 	m.findings = map[string]int{}
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
@@ -105,7 +115,7 @@ func stewardFactory(t *testing.T, m *swarmModel) *engine.Factory {
 	t.Setenv("OPENAI_COMPATIBLE_BASE_URL", llm.URL)
 	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "test")
 	t.Setenv("OPENAI_COMPATIBLE_MODEL", "test-model")
-	f, err := engine.Open(t.TempDir()+"/swarm.db", providers.SelectFromEnv(), nil)
+	f, err := engine.Open(database, providers.SelectFromEnv(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,6 +293,100 @@ func TestStewardRefusals(t *testing.T) {
 	}
 }
 
+func TestOnlyAnOwnerCanBuildOrImprove(t *testing.T) {
+	f := stewardFactory(t, &swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50})
+	ctx := context.Background()
+	build, err := f.BuildSwarm(ctx, engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, authority := range []string{"owner", "policy", "expert", "clerk"} {
+		id := authority + "-9"
+		if err := f.RegisterPerson(model.Person{ID: id, Name: id, Authorities: []string{authority}}); err != nil {
+			t.Fatal(err)
+		}
+		_, buildErr := f.BuildSwarm(ctx, engine.BuildSwarmInput{Goal: "Sort", ActorID: id})
+		_, improveErr := f.ImproveSwarm(ctx, build.DomainID, id)
+		if allowed := authority == "owner"; (buildErr == nil) != allowed || (improveErr == nil) != allowed {
+			t.Fatalf("%s: build %v, improve %v", authority, buildErr, improveErr)
+		}
+	}
+}
+
+// askedFor records which jobs reach the model of one role.
+type askedFor struct {
+	providers.Provider
+	mu       sync.Mutex
+	purposes map[string]int
+}
+
+func (p *askedFor) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
+	p.mu.Lock()
+	p.purposes[req.Purpose]++
+	p.mu.Unlock()
+	return p.Provider.Complete(ctx, req)
+}
+
+func TestTeamPlanningRunsOnTheStewardRole(t *testing.T) {
+	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 90, teamLimit: 50, addAgent: true}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	steward := &askedFor{Provider: f.Provider, purposes: map[string]int{}}
+	worker := &askedFor{Provider: f.Provider, purposes: map[string]int{}}
+	f.Roles.Steward, f.Roles.Worker = steward, worker
+	if _, err := f.RunCase(build.DomainID, map[string]any{"size": 55.0}); err != nil {
+		t.Fatal(err)
+	}
+	if steward.purposes[providers.PurposeCoordinate] != 2 || worker.purposes[providers.PurposeCoordinate] != 0 || worker.purposes[providers.PurposeFinding] == 0 || steward.purposes[providers.PurposeFinding] != 0 {
+		t.Fatalf("steward %v worker %v", steward.purposes, worker.purposes)
+	}
+}
+
+func TestAddingAgentsStopsAtEveryCap(t *testing.T) {
+	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 90, teamLimit: 50, addAgent: true}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := findDomain(f, build.DomainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := d.SpecialistPolicy
+	// Planning and one report cost 20 tokens and 0.000002 USD.
+	for name, limit := range map[string]func(*model.SpecialistPolicy){
+		"no cap": func(*model.SpecialistPolicy) {},
+		"tokens": func(p *model.SpecialistPolicy) { p.MaxTotalTokens = 20 },
+		"cost":   func(p *model.SpecialistPolicy) { p.MaxCostUSD = 0.000002 },
+		"time":   func(p *model.SpecialistPolicy) { p.MaxWallTimeSeconds = 1 },
+	} {
+		d.SpecialistPolicy = free
+		limit(&d.SpecialistPolicy)
+		if err := f.Store.Put("domain", d.ID, d); err != nil {
+			t.Fatal(err)
+		}
+		m.reviews, m.slow = 0, 0
+		if name == "time" {
+			m.slow = 1100 * time.Millisecond
+		}
+		result, err := f.RunCase(d.ID, map[string]any{"size": 55.0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reports, reviews := 1, 0
+		if name == "no cap" {
+			reports, reviews = 2, 1
+		}
+		if len(result.Reports) != reports || m.reviews != reviews || result.Answer == nil {
+			t.Fatalf("%s: %d reports, %d reviews, answer %v", name, len(result.Reports), m.reviews, result.Answer)
+		}
+	}
+}
+
 func TestCoordinatorAddsAnAgentDuringARun(t *testing.T) {
 	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 90, teamLimit: 50, addAgent: true}
 	f := stewardFactory(t, m)
@@ -329,10 +433,23 @@ func TestImproveChangesTheTeamOnlyWhenItGetsBetter(t *testing.T) {
 }
 
 func TestImproveLearnsFromSettledCases(t *testing.T) {
+	improveLearnsFromSettledCases(t, t.TempDir()+"/swarm.db")
+}
+
+func TestPostgresKeepsBuildsAndDesigns(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	improveLearnsFromSettledCases(t, dsn)
+}
+
+func improveLearnsFromSettledCases(t *testing.T, database string) {
+	t.Helper()
 	early := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
 	fixed := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 50 up.", 1)
 	m := &swarmModel{designs: []string{early, early, early, fixed}}
-	f := stewardFactory(t, m)
+	f := stewardFactoryAt(t, m, database)
 	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
 	if err != nil {
 		t.Fatal(err)
@@ -343,6 +460,11 @@ func TestImproveLearnsFromSettledCases(t *testing.T) {
 	}
 	if _, err := f.RecordFeedback("owner-1", "This parcel is big", nil, result.CaseID, result.ProposalID, "big"); err != nil {
 		t.Fatal(err)
+	}
+	// A second factory reads the build and the design from the database alone.
+	f = stewardFactoryAt(t, m, database)
+	if saved, err := f.GetSwarmBuild(build.ID); err != nil || saved.Status != model.SwarmBuildReady || saved.DomainID != build.DomainID || saved.Single == nil {
+		t.Fatalf("saved build %+v err %v", saved, err)
 	}
 	improved, err := f.ImproveSwarm(context.Background(), build.DomainID, "owner-1")
 	if err != nil {
@@ -357,6 +479,25 @@ func TestImproveLearnsFromSettledCases(t *testing.T) {
 	again, err := f.ImproveSwarm(context.Background(), build.DomainID, "owner-1")
 	if err != nil || again.PracticeCases+again.HeldOutCases != 51 {
 		t.Fatalf("the settled case was counted twice: %+v err %v", again, err)
+	}
+}
+
+func TestImproveTellsTheStewardAboutAgentsAddedDuringRuns(t *testing.T) {
+	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 90, teamLimit: 70, addAgent: true}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.RunCase(build.DomainID, map[string]any{"size": 55.0}); err != nil {
+		t.Fatal(err)
+	}
+	m.briefs = nil
+	if _, err := f.ImproveSwarm(context.Background(), build.DomainID, "local"); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.briefs) == 0 || !strings.Contains(m.briefs[0], "agents_added_during_runs") || !strings.Contains(m.briefs[0], "second-look") {
+		t.Fatal("the steward was not told which agent the team kept adding")
 	}
 }
 

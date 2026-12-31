@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/idristarwala/agent-factory/internal/model"
 )
 
 func TestSwarmBuildRoutes(t *testing.T) {
@@ -29,5 +31,31 @@ func TestSwarmBuildRoutes(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("an unknown build got %d", resp.StatusCode)
+	}
+}
+
+func TestOnlyAnOwnerReachesTheSteward(t *testing.T) {
+	f, srv, owner := startAPI(t, "swarm-actors.db")
+	tokens := map[string]string{"owner": owner}
+	for _, authority := range []string{"policy", "expert"} {
+		id := authority + "-1"
+		if err := f.RegisterPerson(model.Person{ID: id, Name: id, Authorities: []string{authority}}); err != nil {
+			t.Fatal(err)
+		}
+		token, err := f.IssueToken(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens[authority] = token
+	}
+	for _, path := range []string{"/api/swarms/builds", "/api/domains/parcels/improve"} {
+		for authority, token := range tokens {
+			code, body := postStatus(t, token, srv.URL+path, map[string]any{"goal": "Sort parcels"})
+			// This server has no model, so an owner gets past the check and stops there.
+			reached := strings.Contains(fmt.Sprint(body), "connect a provider")
+			if code == http.StatusOK || reached != (authority == "owner") {
+				t.Fatalf("%s POST %s -> %d %v", authority, path, code, body)
+			}
+		}
 	}
 }

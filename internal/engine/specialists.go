@@ -433,12 +433,12 @@ func (f *Factory) saveSpecialistTrace(c model.Case, trace model.SpecialistTrace)
 
 func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, budget *specialistBudget, call specialistCall) []model.SpecialistTemplate {
 	templates := append([]model.SpecialistTemplate{}, d.Specialists...)
-	worker := f.ProviderFor("worker")
-	if worker.Name() != "offline" && budget.canSpawnSafe() {
+	steward := f.ProviderFor(providers.RoleSteward)
+	if steward.Name() != "offline" && budget.canSpawnSafe() {
 		planReq := coordinatorRequest(req)
-		resp, err := worker.Complete(call.context(), planReq)
-		f.recordModelCall(d.ID, "coordinator", worker, resp)
-		budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, worker))
+		resp, err := steward.Complete(call.context(), planReq)
+		f.recordModelCall(d.ID, "coordinator", steward, resp)
+		budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, steward))
 		if err == nil && resp.Parsed != nil {
 			if extra := reportLike(d.Specialists, specialistsFromParsed(resp.Parsed)); len(extra) > 0 {
 				templates = mergeSpecialists(templates, extra)
@@ -460,9 +460,9 @@ func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Re
 // addSpecialists shows the coordinator what the team reported and returns the
 // new agents it wants for this case. Agents that already ran are not repeated.
 func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Request, planned []model.SpecialistTemplate, runs []model.SpecialistRun, budget *specialistBudget, call specialistCall) []model.SpecialistTemplate {
-	worker := f.ProviderFor("worker")
+	steward := f.ProviderFor(providers.RoleSteward)
 	room := budget.policy.MaxSpecialists - len(planned)
-	if worker.Name() == "offline" || room <= 0 || !budget.canSpawnSafe() {
+	if steward.Name() == "offline" || room <= 0 || !budget.canSpawnSafe() {
 		return nil
 	}
 	reports := make([]map[string]any, 0, len(runs))
@@ -475,13 +475,18 @@ func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Req
 	if len(review.Messages) > 0 {
 		review.Messages = append(review.Messages, providers.Message{Role: "user", Content: ask})
 	}
-	resp, err := worker.Complete(call.context(), review)
-	f.recordModelCall(d.ID, "coordinator", worker, resp)
-	budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, worker))
+	resp, err := steward.Complete(call.context(), review)
+	f.recordModelCall(d.ID, "coordinator", steward, resp)
+	budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, steward))
 	if err != nil || resp.Parsed == nil {
 		return nil
 	}
-	merged := mergeSpecialists(planned, reportLike(d.Specialists, specialistsFromParsed(resp.Parsed)))
+	created := reportLike(d.Specialists, specialistsFromParsed(resp.Parsed))
+	for i := range created {
+		// The model role is the owner's to choose, so an added agent uses the default.
+		created[i].ModelTier = ""
+	}
+	merged := mergeSpecialists(planned, created)
 	added := merged[len(mergeSpecialists(planned, nil)):]
 	if len(added) > room {
 		added = added[:room]

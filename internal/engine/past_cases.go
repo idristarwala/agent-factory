@@ -109,10 +109,20 @@ func withEvidence(item LabeledCase) LabeledCase {
 	return item
 }
 
+// caseInput is the short form of a case's evidence. Anything other than present
+// evidence says so, because a failed or unknown read is not a missing value.
 func caseInput(item LabeledCase) map[string]any {
 	out := map[string]any{}
 	for _, ev := range item.Evidence {
-		out[ev.Name] = ev.Value
+		if ev.Status == "" || ev.Status == model.EvidencePresent {
+			out[ev.Name] = ev.Value
+			continue
+		}
+		state := map[string]any{"evidence_status": ev.Status}
+		if ev.Value != nil {
+			state["value"] = ev.Value
+		}
+		out[ev.Name] = state
 	}
 	if len(out) == 0 {
 		return item.Input
@@ -190,43 +200,62 @@ func sortedKeys(row map[string]any) []string {
 // are unique, as extracted attributes are. Cases with the same input stay on one
 // side so a held-back case is never a repeat.
 func splitPastCases(cases []LabeledCase) (practice, heldOut []LabeledCase) {
-	type group struct {
-		key   string
-		cases []LabeledCase
+	return extendSplit(nil, nil, cases)
+}
+
+// extendSplit adds cases to an earlier split. Inputs already on a side stay
+// there, and new ones keep the held-back share at about a third of the total.
+func extendSplit(practice, heldOut, cases []LabeledCase) ([]LabeledCase, []LabeledCase) {
+	practice, heldOut = append([]LabeledCase{}, practice...), append([]LabeledCase{}, heldOut...)
+	onPractice, onHeldOut := map[string]bool{}, map[string]bool{}
+	seen, distinct := map[string]bool{}, map[string]bool{}
+	for _, item := range heldOut {
+		onHeldOut[inputKey(item)] = true
+		distinct[fmt.Sprint(item.Expected)] = true
 	}
-	byInput := map[string]*group{}
-	var groups []*group
+	for _, item := range practice {
+		onPractice[inputKey(item)] = true
+		seen[fmt.Sprint(item.Expected)], distinct[fmt.Sprint(item.Expected)] = true, true
+	}
+	fresh := map[string][]LabeledCase{}
 	for _, item := range cases {
-		key, _ := canonical.Hash(caseInput(item))
-		if byInput[key] == nil {
-			byInput[key] = &group{key: key}
-			groups = append(groups, byInput[key])
+		switch key := inputKey(item); {
+		case onHeldOut[key]:
+			heldOut = append(heldOut, item)
+		case onPractice[key]:
+			practice = append(practice, item)
+			seen[fmt.Sprint(item.Expected)] = true
+		default:
+			fresh[key] = append(fresh[key], item)
 		}
-		byInput[key].cases = append(byInput[key].cases, item)
 	}
-	sort.Slice(groups, func(i, j int) bool { return groups[i].key < groups[j].key })
-	want := 0
-	if len(groups) >= 6 {
-		want = len(groups) / 3
+	keys := make([]string, 0, len(fresh))
+	for key, group := range fresh {
+		keys = append(keys, key)
+		distinct[fmt.Sprint(group[0].Expected)] = true
 	}
-	distinct := map[string]bool{}
-	for _, g := range groups {
-		distinct[fmt.Sprint(g.cases[0].Expected)] = true
+	sort.Strings(keys)
+	total, want := len(onPractice)+len(onHeldOut)+len(keys), 0
+	if total >= 6 {
+		want = total / 3
 	}
-	open := len(distinct)*2 > len(groups)
-	seen := map[string]bool{}
-	held := 0
-	for _, g := range groups {
-		answer := fmt.Sprint(g.cases[0].Expected)
+	open, held := len(distinct)*2 > total, len(onHeldOut)
+	for _, key := range keys {
+		answer := fmt.Sprint(fresh[key][0].Expected)
 		if !open && !seen[answer] || held >= want {
 			seen[answer] = true
-			practice = append(practice, g.cases...)
+			practice = append(practice, fresh[key]...)
 			continue
 		}
 		held++
-		heldOut = append(heldOut, g.cases...)
+		heldOut = append(heldOut, fresh[key]...)
 	}
 	return practice, heldOut
+}
+
+func inputKey(item LabeledCase) string {
+	key, _ := canonical.Hash(caseInput(item))
+	return key
 }
 
 // answerShape works out what an answer looks like from the answers people gave.
