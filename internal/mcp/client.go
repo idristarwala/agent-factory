@@ -57,6 +57,7 @@ type Client struct {
 	LeaseID            string
 	LeaseToken         string
 	LeaseProvider      string
+	DropEnv            []string
 	Broker             *secrets.TokenBroker
 	cmd                *exec.Cmd
 	stdin              io.WriteCloser

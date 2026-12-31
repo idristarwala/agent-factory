@@ -72,6 +72,22 @@ func (f *Factory) attachMCPLease(d model.Domain, server domains.MCPServer, clien
 	client.LeaseID = id
 	client.LeaseToken = token
 	client.LeaseProvider = provider
+	client.DropEnv = mcpConnectorEnvNames(server)
+}
+
+func mcpConnectorEnvNames(server domains.MCPServer) []string {
+	out := []string{}
+	if name := strings.TrimSpace(server.TokenEnv); name != "" {
+		out = append(out, name)
+	}
+	if server.OAuth != nil {
+		for _, name := range []string{server.OAuth.RefreshTokenEnv, server.OAuth.ClientSecretEnv, server.OAuth.ClientIDEnv} {
+			if strings.TrimSpace(name) != "" {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 func commandPolicyFromDomain(d model.Domain) confine.CommandPolicy {

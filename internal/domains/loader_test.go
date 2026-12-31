@@ -1,6 +1,7 @@
 package domains_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -121,5 +122,34 @@ mcp:
 	}
 	if loaded.MCP[0].InheritEnv {
 		t.Fatal("inherit_env should stay false")
+	}
+}
+
+func TestLoadDomainRefusesInvalidMCPEnvNames(t *testing.T) {
+	for _, name := range []string{"", "FOO=BAR", "FOO-BAR", "1BAD"} {
+		dir := t.TempDir()
+		body := fmt.Sprintf(`id: mcp-env-bad
+goal: load mcp env
+case_definition: item
+allowed_answers: [ok]
+spending_limit: 10
+h_max: 0.1
+expert_time_limit: 5
+mcp:
+  - name: catalog
+    transport: stdio
+    command: ./catalog-mcp
+    env:
+      %q: "x"
+`, name)
+		if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# MCP\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := domains.Load(dir); err == nil {
+			t.Fatalf("env name %q should be refused", name)
+		}
 	}
 }

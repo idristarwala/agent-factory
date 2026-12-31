@@ -5,6 +5,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 )
 
@@ -29,10 +30,27 @@ func StdioAllowlist(goos string) []string {
 	}
 }
 
+// RestrictedChildEnvName reports whether an HTTP-loaded domain may not set
+// name in mcp[].env. The check is case-insensitive and covers loader,
+// executable-search, shell, and interpreter-startup variables.
+func RestrictedChildEnvName(name string) bool {
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT",
+		"DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH",
+		"PATH", "PATHEXT", "COMSPEC",
+		"NODE_OPTIONS", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME",
+		"RUBYOPT", "PERL5OPT", "BASH_ENV", "ENV", "IFS":
+		return true
+	default:
+		return false
+	}
+}
+
 // ResolveDeclaredEnv turns domain-declared env values into KEY=value pairs.
 // A value of ${secret:NAME} is replaced with the named process environment
 // variable. Other values are passed through unchanged. When restrict is true,
-// secret names must use AGENT_FACTORY_SOURCE_SECRET_*.
+// secret names must use AGENT_FACTORY_SOURCE_SECRET_* and dangerous child
+// environment names are refused. Keys are applied in sorted order.
 func ResolveDeclaredEnv(declared map[string]string, restrict bool, lookup func(string) (string, bool)) ([]string, error) {
 	if lookup == nil {
 		lookup = os.LookupEnv
@@ -40,13 +58,21 @@ func ResolveDeclaredEnv(declared map[string]string, restrict bool, lookup func(s
 	if len(declared) == 0 {
 		return nil, nil
 	}
+	keys := make([]string, 0, len(declared))
+	for key := range declared {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
 	out := make([]string, 0, len(declared))
-	for key, value := range declared {
+	for _, key := range keys {
 		name := strings.TrimSpace(key)
 		if !envNamePattern.MatchString(name) {
 			return nil, fmt.Errorf("mcp env name %q is invalid", key)
 		}
-		resolved, err := resolveDeclaredValue(name, value, restrict, lookup)
+		if restrict && RestrictedChildEnvName(name) {
+			return nil, fmt.Errorf("HTTP-loaded MCP env %s is not allowed", name)
+		}
+		resolved, err := resolveDeclaredValue(name, declared[key], restrict, lookup)
 		if err != nil {
 			return nil, err
 		}
@@ -74,7 +100,7 @@ func resolveDeclaredValue(key, value string, restrict bool, lookup func(string) 
 func (c *Client) stdioEnviron() []string {
 	var env []string
 	if c != nil && c.InheritEnv {
-		env = append([]string{}, os.Environ()...)
+		env = dropEnvNames(append([]string{}, os.Environ()...), c.DropEnv)
 	} else {
 		env = hostAllowlistEnv(runtime.GOOS, os.LookupEnv)
 	}
@@ -161,4 +187,27 @@ func envKey(goos, name string) string {
 		return strings.ToUpper(name)
 	}
 	return name
+}
+
+func dropEnvNames(env, drop []string) []string {
+	if len(drop) == 0 {
+		return env
+	}
+	deny := map[string]bool{}
+	for _, name := range drop {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		deny[envKey(runtime.GOOS, name)] = true
+	}
+	out := make([]string, 0, len(env))
+	for _, pair := range env {
+		name, _, _ := strings.Cut(pair, "=")
+		if deny[envKey(runtime.GOOS, name)] {
+			continue
+		}
+		out = append(out, pair)
+	}
+	return out
 }

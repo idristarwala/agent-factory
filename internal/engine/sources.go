@@ -91,6 +91,9 @@ func refuseHTTPMCPEnv(servers []domains.MCPServer) error {
 			return fmt.Errorf("HTTP API MCP servers cannot set inherit_env")
 		}
 		for key, value := range server.Env {
+			if mcp.RestrictedChildEnvName(key) {
+				return fmt.Errorf("HTTP API MCP env %s is not allowed", strings.TrimSpace(key))
+			}
 			for _, secretName := range mcpSecretRefs(value) {
 				if err := check(secretName); err != nil {
 					return fmt.Errorf("HTTP API MCP env %s must use AGENT_FACTORY_SOURCE_SECRET_*", key)

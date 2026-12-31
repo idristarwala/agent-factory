@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -493,11 +494,13 @@ func validateSources(raw []map[string]any) error {
 	return err
 }
 
+var mcpEnvNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 func validateMCPServers(servers []MCPServer) error {
 	for _, server := range servers {
 		for key := range server.Env {
 			name := strings.TrimSpace(key)
-			if name == "" || strings.Contains(name, "=") {
+			if !mcpEnvNamePattern.MatchString(name) {
 				return fmt.Errorf("mcp env name %q is invalid", key)
 			}
 		}

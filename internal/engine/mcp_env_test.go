@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,6 +110,79 @@ func TestHTTPDefineRefusesMCPInheritEnvAndSecretRefs(t *testing.T) {
 	}}
 	if _, _, err := f.Define(secret); err == nil {
 		t.Fatal("HTTP MCP env secret OPENROUTER_API_KEY should be refused")
+	}
+	t.Setenv("AGENT_FACTORY_MCP_COMMAND_ALLOWLIST", "catalog-mcp")
+	preload := base
+	preload.DomainID = "http-mcp-stdio-env"
+	preload.MCP = []domains.MCPServer{{
+		Name: "catalog", Transport: "stdio", Command: "catalog-mcp",
+		Env: map[string]string{"LD_PRELOAD": "/tmp/evil.so"},
+	}}
+	if _, _, err := f.Define(preload); err == nil {
+		t.Fatal("HTTP stdio MCP env LD_PRELOAD should be refused")
+	}
+}
+
+func TestInheritEnvDropsConfiguredConnectorSecrets(t *testing.T) {
+	t.Setenv("MCP_TOKEN_FROM_HOST", "raw-token")
+	t.Setenv("OPENROUTER_API_KEY", "or-secret-value")
+	bin := buildEngineEnvDumpMCP(t)
+	dir := t.TempDir()
+	body := fmt.Sprintf(`id: mcp-inherit-drop
+goal: call tools
+case_definition: item
+allowed_answers: [ok]
+spending_limit: 10
+h_max: 0.1
+expert_time_limit: 5
+read_only_tools: [dump_env]
+mcp:
+  - name: tools
+    transport: stdio
+    command: %q
+    token_env: MCP_TOKEN_FROM_HOST
+    inherit_env: true
+    read_only_tools: [dump_env]
+`, bin)
+	if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# MCP\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Open(filepath.Join(t.TempDir(), "mcp-inherit-drop.db"), providers.NewOffline(), clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	d, _, err := f.LoadDomain(dir, []model.Person{{ID: "owner-1", Name: "Owner", Authorities: []string{"owner"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.loopTools(d, nil); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := f.ensureMCP(d)
+	if err != nil || sess == nil || len(sess.clients) == 0 || sess.clients[0] == nil {
+		t.Fatalf("mcp session %#v %v", sess, err)
+	}
+	raw, err := sess.clients[0].CallTool(context.Background(), "dump_env", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, isError := mcp.FormatToolResult(raw)
+	if isError {
+		t.Fatalf("dump_env error: %s", text)
+	}
+	var env map[string]string
+	if err := json.Unmarshal([]byte(text), &env); err != nil {
+		t.Fatalf("dump_env payload %q: %v", text, err)
+	}
+	if _, ok := lookupDumpEnv(env, "MCP_TOKEN_FROM_HOST"); ok {
+		t.Fatalf("inherit_env child received TokenEnv: %#v", env)
+	}
+	if got, _ := lookupDumpEnv(env, "OPENROUTER_API_KEY"); got != "or-secret-value" {
+		t.Fatalf("inherit_env child missing host env: %#v", env)
 	}
 }
 

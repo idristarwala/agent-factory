@@ -61,6 +61,21 @@ func TestResolveDeclaredEnvSecretRefs(t *testing.T) {
 	}, false, lookup); err == nil {
 		t.Fatal("unset secret should fail")
 	}
+	if _, err := mcp.ResolveDeclaredEnv(map[string]string{
+		"FOO-BAR": "x",
+	}, false, lookup); err == nil {
+		t.Fatal("invalid env name should fail")
+	}
+	if _, err := mcp.ResolveDeclaredEnv(map[string]string{
+		"ld_preload": "/tmp/x.so",
+	}, true, lookup); err == nil {
+		t.Fatal("HTTP-loaded LD_PRELOAD should be refused")
+	}
+	if _, err := mcp.ResolveDeclaredEnv(map[string]string{
+		"PYTHONPATH": "tools",
+	}, false, lookup); err != nil {
+		t.Fatalf("operator PYTHONPATH should be allowed: %v", err)
+	}
 }
 
 func TestStdioChildDoesNotInheritFactorySecrets(t *testing.T) {
