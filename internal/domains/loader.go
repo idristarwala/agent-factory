@@ -521,6 +521,9 @@ func validateWave2(d *Domain) error {
 		}
 		seen[id] = true
 	}
+	if _, err := TeamStages(d.Specialists); err != nil {
+		return err
+	}
 	p := d.SpecialistPolicy
 	if p.MaxSpecialists < 0 || p.MaxTotalTokens < 0 || p.MaxCostUSD < 0 || p.MaxTurnsPerSpecialist < 0 || p.MaxWallTimeSeconds < 0 || p.MinHeldOutCases < 0 {
 		return fmt.Errorf("specialist_policy caps must be zero or positive")

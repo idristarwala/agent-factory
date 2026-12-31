@@ -644,6 +644,9 @@ type SpecialistTemplate struct {
 	// Reports set to "finding" makes the agent report one finding for the
 	// coordinator to combine, instead of answering the whole case.
 	Reports string `json:"reports,omitempty" yaml:"reports"`
+	// After names the agents this one waits for. It reads their reports before
+	// it starts. Agents that wait for nobody start together.
+	After []string `json:"after,omitempty" yaml:"after"`
 	// CreatedBy is steward or coordinator for an agent the factory made itself.
 	CreatedBy string `json:"created_by,omitempty" yaml:"-"`
 }

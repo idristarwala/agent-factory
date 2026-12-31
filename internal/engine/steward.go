@@ -25,12 +25,15 @@ import (
 const (
 	defaultBuildRounds   = 3
 	defaultBuildAgents   = 4
-	defaultBuildTokens   = 2_000_000
+	defaultBuildTokens   = 3_000_000
 	defaultBuildLimitUSD = 25.0
 	buildShards          = 8
 	maxStewardExamples   = 60
 	maxStewardMisses     = 12
-	stalledBuildAfter    = 30 * time.Minute
+	maxStewardCauses     = 6
+	// probeCases show what a case costs before the rest are tried.
+	probeCases        = 8
+	stalledBuildAfter = 30 * time.Minute
 )
 
 // BuildSwarmInput is all the steward needs: a goal, and past cases when there are any.
@@ -220,7 +223,9 @@ type stewardRun struct {
 	bestDraft         stewardDraftDomain
 	bestScore         model.SwarmScore
 	seen              []string
-	saveErr           error
+	// trial is the part of practice that every design is tried on.
+	trial   []LabeledCase
+	saveErr error
 	// current is the design being improved.
 	current swarmDesign
 	// rules are on while designs are tried, exactly as they will be later.
@@ -270,19 +275,100 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 			r.best, r.bestDraft = def, draft
 			return
 		}
-		r.step(fmt.Sprintf("Trying design %d on %d past cases", round, len(r.practice)))
-		score := r.f.scoreDefinition(ctx, def, r.rules, r.practice, len(draft.Agents) > 0)
-		r.build.TotalTokens += score.Tokens
+		score := r.tryOut(ctx, def, len(draft.Agents) > 0, r.in.MaxRounds-round+1, fmt.Sprintf("Trying design %d", round))
 		record.Practice = &score
-		r.build.Rounds = append(r.build.Rounds, record)
-		if r.best == nil || score.Better(r.bestScore) {
+		better := r.best == nil || score.Better(r.bestScore)
+		if better {
 			r.best, r.bestDraft, r.bestScore = def, draft, score
 		}
-		if score.Correct == score.Total || answered(&score) != nil {
+		if score.Correct == score.Total || answered(&score) != nil || round == r.in.MaxRounds {
+			r.build.Rounds = append(r.build.Rounds, record)
 			return
 		}
-		feedback = mistakeFeedback(draft, score)
+		record.Causes = r.studyMistakes(ctx, draft, score)
+		r.build.Rounds = append(r.build.Rounds, record)
+		// The next design starts from the best one so far. A change that did not
+		// help is named, so the steward does not make it twice.
+		if better {
+			feedback = mistakeFeedback(draft, score)
+			feedback["causes"] = record.Causes
+			continue
+		}
+		tried, _ := feedback["changes_that_did_not_help"].([]map[string]any)
+		feedback["changes_that_did_not_help"] = append(tried, map[string]any{"change": draft.Change, "score": score.Tally() + " past cases right", "causes": record.Causes})
 	}
+}
+
+// tryOut measures a design on practice cases. The first design shows what a
+// case costs, and every design is then tried on the same cases, as many as leave
+// budget for the tries that are still to come.
+func (r *stewardRun) tryOut(ctx context.Context, def *domains.Domain, team bool, tries int, doing string) model.SwarmScore {
+	if len(r.practice) == 0 {
+		return model.SwarmScore{}
+	}
+	if r.trial == nil {
+		probe := r.practice[:min(probeCases, len(r.practice))]
+		r.step(fmt.Sprintf("%s on %d past cases", doing, len(probe)))
+		score := r.f.scoreDefinition(ctx, def, r.rules, probe, team)
+		r.build.TotalTokens += score.Tokens
+		r.trial = r.practice[:r.affordable(score.Tokens/len(probe), len(probe), tries)]
+		if rest := r.trial[len(probe):]; len(rest) > 0 && answered(&score) == nil {
+			r.step(fmt.Sprintf("%s on %d past cases", doing, len(r.trial)))
+			more := r.f.scoreDefinition(ctx, def, r.rules, rest, team)
+			r.build.TotalTokens += more.Tokens
+			score = addScores(score, more)
+		}
+		return score
+	}
+	r.step(fmt.Sprintf("%s on %d past cases", doing, len(r.trial)))
+	score := r.f.scoreDefinition(ctx, def, r.rules, r.trial, team)
+	r.build.TotalTokens += score.Tokens
+	return score
+}
+
+// affordable says how many practice cases each try can use.
+func (r *stewardRun) affordable(perCase, tested, tries int) int {
+	if perCase <= 0 {
+		return len(r.practice)
+	}
+	cases := tested + (r.in.MaxTokens-r.build.TotalTokens-tested*perCase*(tries-1))/(perCase*tries)
+	return max(tested, min(cases, len(r.practice)))
+}
+
+// studyMistakes asks what caused the mistakes before anyone designs a fix. A
+// build goes on without the answer when the call fails.
+func (r *stewardRun) studyMistakes(ctx context.Context, draft stewardDraftDomain, score model.SwarmScore) []string {
+	r.step("Studying the mistakes")
+	wrong := map[string]bool{}
+	for _, miss := range score.Misses {
+		wrong[miss.CaseID] = true
+	}
+	var right []map[string]any
+	for _, item := range r.trial {
+		if !wrong[item.ID] && len(right) < maxStewardMisses {
+			right = append(right, map[string]any{"input": caseInput(item), "answer": item.Expected})
+		}
+	}
+	study := mistakeFeedback(draft, score)
+	study["goal"], study["cases_already_right"] = r.in.Goal, right
+	texts := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	resp, err := r.steward.Complete(ctx, providers.Request{
+		Purpose: providers.PurposeStudyMistakes, Snapshot: asMap(redact.Value(canonicalReport(study))), MaxTokens: 6000,
+		JSONSchemaName: "agent_factory_causes", JSONSchema: map[string]any{
+			"type": "object", "additionalProperties": false, "required": []any{"causes"}, "properties": map[string]any{"causes": texts},
+		},
+	})
+	r.f.recordModelCall("", "steward", r.steward, resp)
+	r.build.TotalTokens += resp.Usage.TotalTokens
+	if err != nil {
+		return nil
+	}
+	parsed := resp.Parsed
+	if parsed == nil {
+		parsed = providers.ExtractJSONObject(resp.Text)
+	}
+	causes := stringSlice(parsed["causes"])
+	return causes[:min(len(causes), maxStewardCauses)]
 }
 
 func mistakeFeedback(draft stewardDraftDomain, score model.SwarmScore) map[string]any {
@@ -529,8 +615,8 @@ func stewardSchema() map[string]any {
 			"id": text, "case_definition": text, "skill": text, "allowed_answers": texts,
 			"assumptions": texts, "questions": texts, "change": text, "tools": texts,
 			"agents": map[string]any{"type": "array", "items": map[string]any{
-				"type": "object", "additionalProperties": false, "required": []any{"id", "role", "prompt", "tools"},
-				"properties": map[string]any{"id": text, "role": text, "prompt": text, "tools": texts},
+				"type": "object", "additionalProperties": false, "required": []any{"id", "role", "prompt", "tools", "after"},
+				"properties": map[string]any{"id": text, "role": text, "prompt": text, "tools": texts, "after": texts},
 			}},
 		},
 	}
@@ -548,6 +634,14 @@ func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain 
 	if len(draft.Questions) > 3 {
 		draft.Questions = draft.Questions[:3]
 	}
+	after := map[string][]string{}
+	for _, raw := range anySlice(parsed["agents"]) {
+		agent := asMap(raw)
+		for _, name := range stringSlice(agent["after"]) {
+			id := slugID(first(asString(agent["id"]), asString(agent["role"])))
+			after[id] = append(after[id], slugID(name))
+		}
+	}
 	seen := map[string]bool{}
 	for _, spec := range specialistsFromParsed(map[string]any{"specialists": parsed["agents"]}) {
 		id := slugID(first(spec.ID, spec.Role))
@@ -555,7 +649,7 @@ func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain 
 			continue
 		}
 		seen[id] = true
-		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward", Tools: grantable(spec.Tools)})
+		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward", Tools: grantable(spec.Tools), After: after[id]})
 		draft.Tools = append(draft.Tools, spec.Tools...)
 	}
 	draft.Tools = grantable(draft.Tools)
@@ -565,7 +659,7 @@ func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain 
 func draftDoc(draft stewardDraftDomain) map[string]any {
 	agents := []map[string]any{}
 	for _, agent := range draft.Agents {
-		agents = append(agents, map[string]any{"id": agent.ID, "role": agent.Role, "prompt": agent.Prompt, "tools": agent.Tools})
+		agents = append(agents, map[string]any{"id": agent.ID, "role": agent.Role, "prompt": agent.Prompt, "tools": agent.Tools, "after": append([]string{}, agent.After...)})
 	}
 	return map[string]any{"id": draft.ID, "case_definition": draft.CaseDefinition, "skill": draft.Skill, "tools": draft.Tools, "agents": agents}
 }
@@ -609,6 +703,12 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 		def.PatternVocab.Tasks, def.PatternVocab.Tools = []string{"forecasting"}, draft.Tools
 		// Every tool call is another turn that rereads the case.
 		def.SpecialistPolicy.MaxTotalTokens, def.SpecialistPolicy.MaxTurnsPerSpecialist = 200000, 6
+	}
+	for _, agent := range draft.Agents {
+		if len(agent.After) > 0 {
+			// Agents that wait for others take longer and read more.
+			def.SpecialistPolicy.MaxTotalTokens, def.SpecialistPolicy.MaxWallTimeSeconds = max(def.SpecialistPolicy.MaxTotalTokens, 120000), 360
+		}
 	}
 	return def, domains.ValidateDefinition(def)
 }
@@ -684,6 +784,10 @@ func (f *Factory) scoreCases(ctx context.Context, domainID string, cases []Label
 		}(shard, own)
 	}
 	wg.Wait()
+	return addScores(parts...)
+}
+
+func addScores(parts ...model.SwarmScore) model.SwarmScore {
 	total := model.SwarmScore{}
 	for _, part := range parts {
 		total.Correct += part.Correct

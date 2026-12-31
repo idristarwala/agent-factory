@@ -336,7 +336,7 @@ func (f *Factory) proposeWithSpecialistsCall(c model.Case, d model.Domain, req p
 		return providers.Response{}, f.refuse("Propose", err.Error())
 	}
 	f.beginSwarmCase(c, d, mergeSpecialists(d.Specialists, planned), call.DryRun)
-	outputs, runs, fatal := f.runSpecialistsBounded(c, d, req, facts, lessons, planned, policy, budget, call)
+	outputs, runs, fatal := f.runTeam(c, d, req, facts, lessons, planned, policy, budget, call)
 	trace.Runs = append(trace.Runs, runs...)
 	if fatal != nil {
 		if !call.DryRun {
