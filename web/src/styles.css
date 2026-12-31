@@ -53,6 +53,11 @@ p.row-detail { margin: 0.6rem 0 0; }
 .row-arrow { width: 0.45rem; height: 0.45rem; border: solid var(--soft); border-width: 2px 2px 0 0; transform: rotate(45deg); flex: none; }
 .row-confirm { padding: 0 1.5rem 1rem; }
 .row-confirm p { margin: 0; }
+.footnote { color: var(--soft); font-size: 0.875rem; margin: 0; padding: 0 1.5rem; }
+.section-heading h2 { font-size: 1.5rem; font-weight: 600; margin: 0; }
+.section-heading p { color: var(--soft); margin: 0.4rem 0 0; }
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.told { margin: 1rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .panel { background: #fff; border-radius: 1.25rem; padding: 1.75rem; }
 .panel > p { margin: 0; }
 .panel > p + p { margin-top: 0.5rem; }
