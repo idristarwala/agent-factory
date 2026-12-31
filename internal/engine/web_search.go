@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -161,6 +162,19 @@ func (f *Factory) withWebSources(caseID string, cited []string, snapshot map[str
 	return snapshot
 }
 
+// readTheWeb says whether anyone searched the web while working on a case.
+// Google's terms forbid learning from its search results, so such a case never
+// becomes a rule, a precedent, a memory, or a practice case. A lookup that fails
+// counts as yes.
+func (f *Factory) readTheWeb(c model.Case) bool {
+	if contains(c.TaintSources, toolSource(toolWebSearch)) {
+		return true
+	}
+	// A specialist's case is marked only when its team has finished.
+	found, err := f.Store.Find(webSearchRecord, "case_id", c.ID)
+	return err != nil || len(found) > 0
+}
+
 // taintFromWeb marks a case whose agents read the web.
 func taintFromWeb(c model.Case, runs []model.SpecialistRun) model.Case {
 	for _, run := range runs {
@@ -176,5 +190,7 @@ func taintFromWeb(c model.Case, runs []model.SpecialistRun) model.Case {
 	}
 	return c
 }
+
+var errWebNotRemembered = errors.New("this cannot be saved after a web search in the same case, because web results must not be remembered")
 
 func toolSource(name string) string { return "mcp:" + name }

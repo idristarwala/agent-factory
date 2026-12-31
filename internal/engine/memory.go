@@ -235,7 +235,7 @@ func (f *Factory) retrieveDecisionMemory(ctx context.Context, c model.Case, d mo
 	cutoff := memoryMinSimilarity(d)
 	for _, raw := range cases {
 		other, err := decode[model.Case](raw)
-		if err != nil || other.ID == c.ID || other.DecisionID == "" {
+		if err != nil || other.ID == c.ID || other.DecisionID == "" || f.readTheWeb(other) {
 			continue
 		}
 		if rec, ok := memoryByCase[other.ID]; ok && (rec.Quarantined || rec.Archived) {
@@ -598,6 +598,9 @@ func evidenceHash(c model.Case, facts []model.Evidence) string {
 }
 
 func (f *Factory) recordAntiPrecedent(d model.Domain, c model.Case, prop model.Proposal, actorID, rationale string, rejected any) {
+	if f.readTheWeb(c) {
+		return
+	}
 	if rationale == "" {
 		rationale = "human rejected the proposed value"
 	}

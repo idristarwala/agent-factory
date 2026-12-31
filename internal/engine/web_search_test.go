@@ -234,3 +234,72 @@ func TestWebSearchSaysWhichModelItNeeds(t *testing.T) {
 		t.Fatalf("the agent was not told why: %s", bodies[len(bodies)-1])
 	}
 }
+
+func TestTheFactoryNeverLearnsFromTheWeb(t *testing.T) {
+	for name, web := range map[string]bool{"without the web": false, "with the web": true} {
+		t.Run(name, func(t *testing.T) {
+			fact := ""
+			gemini := &fakeGemini{cite: func(seen string) string {
+				if seen == "" {
+					return fact
+				}
+				return seen
+			}}
+			f, d, c := webCase(t, gemini, func(def *domains.Domain) { def.WebSearch.Enabled = web })
+			ana := model.Person{ID: "ana", Name: "Ana", Authorities: []string{"owner"}}
+			f.People[ana.ID] = ana
+			if err := f.Store.Put("person", ana.ID, ana); err != nil {
+				t.Fatal(err)
+			}
+			settle := func(c model.Case, verdict string) model.Proposal {
+				t.Helper()
+				facts, err := f.SnapshotFacts(c.SnapshotID)
+				if err != nil || len(facts) == 0 {
+					t.Fatalf("facts %v: %v", facts, err)
+				}
+				fact = facts[0].ID
+				prop, err := f.Propose(c.ID, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.Check(prop.ID, nil); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.Decide(prop.ID, "ana", verdict, "checked by hand", ""); err != nil {
+					t.Fatal(err)
+				}
+				return prop
+			}
+			settle(c, "accept")
+			settle(newWebCase(t, f, d), "reject")
+			learned := !web
+
+			settled, err := f.SettledCasesForTest(d.ID)
+			if err != nil || (len(settled) > 0) != learned {
+				t.Fatalf("settled cases to learn from: %v %v", settled, err)
+			}
+			if d, err = f.SetDecisionMemory(d.ID, "ana", true, 3); err != nil {
+				t.Fatal(err)
+			}
+			prop := settle(newWebCase(t, f, d), "accept")
+			if (len(prop.MemoryCitations) > 0) != learned {
+				t.Fatalf("precedents %+v", prop.MemoryCitations)
+			}
+			for _, kind := range []string{model.MemoryKindPrecedent, model.MemoryKindAntiPrecedent} {
+				if kept, err := f.ListDomainMemories(d.ID, kind); err != nil || (len(kept) > 0) != learned {
+					t.Fatalf("%s memories %+v: %v", kind, kept, err)
+				}
+			}
+			for tool, args := range map[string]map[string]any{
+				"memory":             {"command": "create", "path": "/memories/domain/note.md", "file_text": claim},
+				"ingest_wiki_source": {"content": claim},
+				"put_wiki_page":      {"path": "recalls.md", "body": claim},
+			} {
+				err := f.HandleMemoryAndWikiTool(c, d, tool, args)
+				if refused := err != nil && strings.Contains(err.Error(), "must not be remembered"); refused != web {
+					t.Fatalf("%s: %v", tool, err)
+				}
+			}
+		})
+	}
+}

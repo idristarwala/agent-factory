@@ -304,7 +304,7 @@ Agents get a `web_search` tool that uses Google Search through the Gemini API. A
 
 - **Cost:** Google charges for searches on top of tokens: $14 per 1,000 searches for Gemini 3 and newer, and $35 per 1,000 prompts that search for older models. Both count toward `spending_limit`. Google's free monthly searches are not deducted.
 - **Privacy:** the question goes to Google. Agents are told to leave out names and private details, and secrets are removed.
-- **Google's terms:** they limit how long results may be stored, forbid learning from them, and require the search suggestions to be shown with an answer. The review screens show them, and the API returns them in `web_suggestions`. Read the [Gemini API terms](https://ai.google.dev/gemini-api/terms) before you turn this on.
+- **Google's terms:** they limit how long results may be stored, forbid learning from them, and require the search suggestions to be shown with an answer. The review screens show them, and the API returns them in `web_suggestions`. The factory does not learn from a case that searched the web: it never becomes a rule, a precedent, a memory, or a practice case, and rules are tested with web search off. What a person says about the answer can still become a rule. Read the [Gemini API terms](https://ai.google.dev/gemini-api/terms) before you turn this on.
 
 Web pages are untrusted, so a case that used them is marked `tainted`. Point-in-time backtests cannot search the web.
 

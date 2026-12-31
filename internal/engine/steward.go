@@ -869,6 +869,8 @@ func (f *Factory) stewardScratch(ctx context.Context, def *domains.Domain, team 
 		Verifier: budget.charge(f.Roles.Verifier, teamCalls),
 	}
 	copied := *def
+	// The steward learns from the mistakes made here, and the web may hold the answers.
+	copied.WebSearch.Enabled = false
 	if copied.SpendingLimit >= copied.SpecialistPolicy.MaxCostUSD {
 		// The build's own budget is the limit here. The throwaway domain sets
 		// aside money per case, and would refuse cases the build can still pay for.

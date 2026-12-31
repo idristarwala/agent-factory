@@ -57,7 +57,7 @@ func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
 			continue
 		}
 		c, err := f.getCase(dec.CaseID)
-		if err != nil || c.DomainID != domainID || !inMineWindow(dec.DecidedAt, cutoff) {
+		if err != nil || c.DomainID != domainID || f.readTheWeb(c) || !inMineWindow(dec.DecidedAt, cutoff) {
 			continue
 		}
 		if dec.Verdict == "reject" {
@@ -78,7 +78,7 @@ func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
 			continue
 		}
 		c, err := f.getCase(prop.CaseID)
-		if err != nil || c.DomainID != domainID || !inMineWindow(prop.CreatedAt, cutoff) {
+		if err != nil || c.DomainID != domainID || f.readTheWeb(c) || !inMineWindow(prop.CreatedAt, cutoff) {
 			continue
 		}
 		for _, check := range prop.CheckResults {
