@@ -55,8 +55,9 @@ func (f *Factory) awaitRule(fb model.Feedback) model.Feedback {
 
 // LearnRules reads new feedback for rules, looks for rules the factory can
 // discover by itself, and measures them on settled cases. It switches on the
-// ones that may go on without a person and says why the others wait.
-func (f *Factory) LearnRules(ctx context.Context, domainID, actorID string) (model.RuleReport, error) {
+// ones that may go on without a person and says why the others wait. Without
+// discover it looks for new rules only when enough cases have settled since.
+func (f *Factory) LearnRules(ctx context.Context, domainID, actorID string, discover bool) (model.RuleReport, error) {
 	d, err := f.getDomain(domainID)
 	if err != nil {
 		return model.RuleReport{}, err
@@ -67,7 +68,7 @@ func (f *Factory) LearnRules(ctx context.Context, domainID, actorID string) (mod
 	if !f.stewardLive() {
 		return model.RuleReport{}, f.refuse("Rules", "the steward needs a model; connect a provider first")
 	}
-	return f.learnRules(ctx, domainID, true)
+	return f.learnRules(ctx, domainID, discover)
 }
 
 func (f *Factory) learnRules(ctx context.Context, domainID string, discover bool) (model.RuleReport, error) {

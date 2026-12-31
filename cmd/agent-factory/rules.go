@@ -49,7 +49,7 @@ func runRules(args []string, stdout, stderr io.Writer) int {
 	case *choose != "":
 		_, err = f.ChooseRule(*choose, owner, *reason)
 	case *learn:
-		err = learnAndTell(ctx, f, *domain, owner, stderr)
+		err = learnAndTell(ctx, f, *domain, owner, true, stderr)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -92,7 +92,7 @@ func runFeedback(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stderr, "Feedback:", fb.OutcomeReason+".")
 	domain, err := f.CaseDomain(*caseID)
 	if err == nil && fb.RuleStatus != "" {
-		err = learnAndTell(ctx, f, domain, owner, stderr)
+		err = learnAndTell(ctx, f, domain, owner, false, stderr)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -101,8 +101,8 @@ func runFeedback(args []string, stdout, stderr io.Writer) int {
 	return showRules(f, domain, *asJSON, stdout, stderr)
 }
 
-func learnAndTell(ctx context.Context, f *engine.Factory, domain, owner string, stderr io.Writer) error {
-	report, err := f.LearnRules(ctx, domain, owner)
+func learnAndTell(ctx context.Context, f *engine.Factory, domain, owner string, discover bool, stderr io.Writer) error {
+	report, err := f.LearnRules(ctx, domain, owner, discover)
 	fmt.Fprintf(stderr, "Learned: %d new, %d switched on, %d waiting, %d paused.\n", len(report.Added), len(report.SwitchedOn), len(report.Waiting), len(report.Paused))
 	for _, note := range report.Notes {
 		fmt.Fprintln(stderr, "  note:", note)

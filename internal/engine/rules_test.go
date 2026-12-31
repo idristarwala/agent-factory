@@ -61,7 +61,7 @@ func correct(t *testing.T, f *engine.Factory, who, caseID, words, right string) 
 
 func learn(t *testing.T, f *engine.Factory) model.RuleReport {
 	t.Helper()
-	report, err := f.LearnRules(context.Background(), "parcels", "ana")
+	report, err := f.LearnRules(context.Background(), "parcels", "ana", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestACustomersRuleWaitsForSomeoneWithAuthority(t *testing.T) {
 	if _, err := f.SupplyRule(context.Background(), "parcels", "carl", "Parcels are big from 1 up."); err == nil {
 		t.Fatal("a customer supplied a rule")
 	}
-	if _, err := f.LearnRules(context.Background(), "parcels", "carl"); err == nil {
+	if _, err := f.LearnRules(context.Background(), "parcels", "carl", true); err == nil {
 		t.Fatal("a customer started learning")
 	}
 	approved, err := f.ApproveRule(rule.ID, "ana", "")
@@ -220,7 +220,8 @@ func TestDiscoveredRules(t *testing.T) {
 			if rule.State != tc.state || !strings.Contains(rule.Why, tc.why) || rule.Source != model.RuleDiscovered || rule.From != "Discovered by the factory" {
 				t.Fatalf("rule %+v impact %+v", rule, rule.Impact)
 			}
-			if rule.Impact == nil || rule.Impact.Runs != 3 {
+			// Only a rule that keeps helping is worth all three runs.
+			if rule.Impact == nil || (rule.Impact.Verdict == model.RuleHelpful) != (rule.Impact.Runs == 3) {
 				t.Fatalf("impact %+v", rule.Impact)
 			}
 			if tc.why == "money" {

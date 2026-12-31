@@ -524,6 +524,11 @@ func (f *Factory) measureRule(ctx context.Context, d model.Domain, rule model.Le
 			one.Runs, one.MeasuredAt = runs, impact.MeasuredAt
 			impact = one
 		}
+		// The worst run counts, so more runs cannot make a rule pass now.
+		if ruleVerdict(impact.Fixed, impact.Broken, impact.Compared, alpha) != model.RuleHelpful {
+			impact.Runs = run + 1
+			break
+		}
 	}
 	impact.CostUSD = cost
 	impact.Verdict = ruleVerdict(impact.Fixed, impact.Broken, impact.Compared, alpha)
