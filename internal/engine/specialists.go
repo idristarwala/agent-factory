@@ -178,6 +178,10 @@ func (b *specialistBudget) commitSpawn() {
 	b.spawned++
 }
 
+// localWork stands for merging answers without a model. It counts toward the
+// token limit but adds nothing to a charge the provider reported.
+var localWork = providers.Usage{TotalTokens: 4, Unpriced: providers.UnpricedTokens{Summed: true}}
+
 func (b *specialistBudget) addUsage(usage providers.Usage, cost float64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -190,10 +194,8 @@ func (b *specialistBudget) addUsage(usage providers.Usage, cost float64) {
 	}
 	b.tokens += tokens
 	b.cost += cost
-	b.usage.PromptTokens += usage.PromptTokens
-	b.usage.CompletionTokens += usage.CompletionTokens
-	b.usage.ReasoningTokens += usage.ReasoningTokens
-	b.usage.TotalTokens += tokens
+	usage.TotalTokens = tokens
+	b.usage = providers.AddUsage(b.usage, usage)
 	if b.tokens > b.policy.MaxTotalTokens {
 		b.exhausted = true
 		b.reason = "max_total_tokens"
@@ -364,6 +366,7 @@ func (f *Factory) proposeWithSpecialistsCall(c model.Case, d model.Domain, req p
 		})
 	}
 	parsed, _, err := f.synthesizeSpecialists(c, d, req, facts, lessons, outputs, policy, budget, call)
+	trace.TotalTokens, trace.TotalCost, _, _, _, usage = budget.snapshot()
 	if err != nil {
 		if !call.DryRun {
 			_ = f.saveSpecialistTrace(c, trace)
@@ -394,14 +397,7 @@ func (f *Factory) proposeWithSpecialistsCall(c model.Case, d model.Domain, req p
 }
 
 func addUsageToProvider(a providers.Usage, b providers.Usage) providers.Usage {
-	total := a.TotalTokens + b.TotalTokens
-	if total == 0 {
-		total = a.PromptTokens + a.CompletionTokens + b.PromptTokens + b.CompletionTokens
-	}
-	return providers.Usage{
-		PromptTokens: a.PromptTokens + b.PromptTokens, CompletionTokens: a.CompletionTokens + b.CompletionTokens,
-		ReasoningTokens: a.ReasoningTokens + b.ReasoningTokens, TotalTokens: total,
-	}
+	return providers.AddUsage(a, b)
 }
 
 func (f *Factory) saveSpecialistTrace(c model.Case, trace model.SpecialistTrace) error {
@@ -654,7 +650,7 @@ func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req provid
 		_, _ = f.appendBoard(c, d, "coordinator", "coordinator", model.BoardKindChallenge, "ownership conflict: "+mergeErr.Error(), nil, nil, model.TokenUsage{}, call.DryRun)
 		return nil, providers.Usage{}, f.refuse("Propose", "ownership conflict: "+mergeErr.Error())
 	} else if merged != nil {
-		budget.addUsage(providers.Usage{TotalTokens: 4}, 0)
+		budget.addUsage(localWork, 0)
 		parsed := map[string]any{"answer": unwrapOwnedAnswer(merged, domainHasFields(d)), "reasons": []any{"disjoint specialist merge"}, "doubt": 0.2, "cited_evidence": []any{}}
 		if domainHasFields(d) {
 			fields := []any{}
@@ -674,19 +670,19 @@ func (f *Factory) synthesizeSpecialists(c model.Case, d model.Domain, req provid
 		if policy.Synthesize == "coordinator" && f.ProviderFor("worker").Name() == "offline" {
 			if domainHasFields(d) {
 				values, fields, reasons := applyOfflineFieldRules(d, facts, lessons, c.Input)
-				budget.addUsage(providers.Usage{TotalTokens: 4}, 0)
+				budget.addUsage(localWork, 0)
 				return map[string]any{"answer": values, "fields": fieldAnswerDocs(fields), "reasons": reasons, "doubt": 0.2, "cited_evidence": cited}, providers.Usage{TotalTokens: 4}, nil
 			}
 			if answer == nil {
 				offline, reasons := applyOfflineRules(d.OfflineRules, facts, lessons, d.AllowedAnswers)
 				answer = offline
-				budget.addUsage(providers.Usage{TotalTokens: 4}, 0)
+				budget.addUsage(localWork, 0)
 				return map[string]any{"answer": answer, "reasons": reasons, "doubt": 0.2, "cited_evidence": cited}, providers.Usage{TotalTokens: 4}, nil
 			}
 		}
 		reasons := []any{"specialist synthesis"}
 		parsed := map[string]any{"answer": answer, "reasons": reasons, "doubt": 0.2, "cited_evidence": cited}
-		budget.addUsage(providers.Usage{TotalTokens: 4}, 0)
+		budget.addUsage(localWork, 0)
 		if domainHasFields(d) {
 			if m, ok := asStructuredMap(answer); ok {
 				parsed["answer"] = m
