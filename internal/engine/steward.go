@@ -325,6 +325,7 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 		r.step(fmt.Sprintf("Designing the agents, try %d of %d", round, r.in.MaxRounds))
 		examples, _ := r.sides(r.practice, 0)
 		draft, tokens, err := r.f.askSteward(ctx, r.steward, r.in, examples, r.answers, r.fields, feedback)
+		r.budget.newDesign()
 		r.build.TotalTokens += tokens
 		record := model.SwarmBuildRound{Round: round, Change: draft.Change, Agents: []string{}}
 		if err != nil {
