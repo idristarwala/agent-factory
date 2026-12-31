@@ -58,7 +58,7 @@ Agents call statistical tools for numbers and do not predict them directly.
 
 | Tool | Purpose |
 | --- | --- |
-| `forecast_series` | Forecast one series |
+| `forecast_series` | Forecast one series. If `model` is omitted or `auto`, the tool backtests the go-fallback models on the series and uses the winner |
 | `backtest_forecast`, `select_forecast_model` | Compare models on past data and pick one |
 | `forecast_intermittent`, `classify_demand_pattern` | Handle demand with many zeros |
 | `impute_stockouts` | Estimate demand hidden by stockouts |
@@ -69,6 +69,8 @@ Agents call statistical tools for numbers and do not predict them directly.
 | `detect_regime_shifts` | Find changes in behavior |
 
 The built-in Go models are labeled `go-fallback` in every result. For statsforecast, LightGBM, Chronos, or TimesFM, run the optional [Python sidecar](../tools/forecast_mcp/README.md). Requesting a model that is not installed returns an error, not a substitute.
+
+When `forecast_series` is called with no model, or with `model: auto`, it does not default to Holt-Winters. It scores `naive`, `seasonal_naive`, `theta`, `arima`, `holt_winters`, and `mstl` by recency-weighted rolling-origin MAE on the history it was given, then forecasts with the winner. A series too short for two training folds repeats the last value. The result includes `selected`, `selection_reason`, and `scores` so an agent or a report can see the choice. Name a model to skip that search.
 
 Gemini workers, including OpenRouter models named `google/gemini-…`, receive these tool schemas in Gemini's accepted subset so a forecasting build can call them. Other providers still see the original JSON Schema.
 

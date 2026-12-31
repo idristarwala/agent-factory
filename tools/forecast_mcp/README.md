@@ -23,5 +23,6 @@ Stdio MCP children do not inherit the factory environment. Declare `PYTHONPATH` 
 
 - `statsforecast`, LightGBM, Chronos, and TimesFM are optional.
 - Requesting a missing backend fails. The sidecar never labels a stdlib fallback as statsforecast, LightGBM, or Chronos.
+- `forecast_series` with no model, or `model: auto`, backtests the available models on the series and reports `selected` and `selection_reason`. The stdlib fallback does not default to Holt-Winters.
 - Foundation-model weights come from `AGENT_FACTORY_TSFM_MODEL_DIR` or `AGENT_FACTORY_TSFM_HTTP_URL`. Missing weights fail explicitly.
 - Required CI does not install these libraries or download weights.

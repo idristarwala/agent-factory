@@ -1,0 +1,173 @@
+package forecast
+
+import (
+	"math"
+	"strings"
+	"testing"
+)
+
+func weeklyStockHistory() []float64 {
+	// Short weekly stock that flattens. Holt-Winters keeps extrapolating the
+	// earlier decline; repeating the last value and ARIMA stay close.
+	return []float64{42, 41.5, 41, 40.2, 39.8, 39.5, 39.4, 39.3, 39.25, 39.2, 39.18, 39.15}
+}
+
+func asAnySeries(values []float64) []any {
+	raw := make([]any, len(values))
+	for i, v := range values {
+		raw[i] = v
+	}
+	return raw
+}
+
+func holdoutMAENamed(history, actual []float64, horizon, period int, model string) float64 {
+	pred := clipNonNeg(forecastCandidate(model, history, horizon, period, DetectPeriods(history)))
+	return mae(actual, pred)
+}
+
+func TestAutoPicksBetterModelThanHoltWintersOnShortWeeklyStock(t *testing.T) {
+	series := weeklyStockHistory()
+	horizon := 2
+	history, actual := series[:len(series)-horizon], series[len(series)-horizon:]
+	period := DetectPeriod(history)
+	hwMAE := holdoutMAENamed(history, actual, horizon, period, "holt_winters")
+
+	got, err := Handle(ToolForecastSeries, map[string]any{
+		"values": asAnySeries(history), "horizon": horizon,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	if row["requested_model"] != "auto" {
+		t.Fatalf("requested_model=%v", row["requested_model"])
+	}
+	selected := row["selected"].(string)
+	if selected == "holt_winters" {
+		t.Fatalf("auto still chose holt_winters: %#v", row)
+	}
+	if !strings.Contains(row["model"].(string), selected) {
+		t.Fatalf("model label %v does not name selected %s", row["model"], selected)
+	}
+	if strings.TrimSpace(row["selection_reason"].(string)) == "" {
+		t.Fatal("auto must report why it chose the model")
+	}
+	if _, ok := row["scores"].(map[string]float64); !ok {
+		t.Fatalf("scores missing: %#v", row["scores"])
+	}
+	autoMAE := mae(actual, row["point"].([]float64))
+	if autoMAE >= hwMAE {
+		t.Fatalf("auto MAE %.4f did not beat holt_winters MAE %.4f (selected %s)", autoMAE, hwMAE, selected)
+	}
+	if row["engine"] != EngineGoFallback || row["fallback"] != true {
+		t.Fatalf("auto must stay labeled go-fallback: %#v", row)
+	}
+	if strings.Contains(fmtModel(row), "statsforecast") {
+		t.Fatal("auto must not be reported as statsforecast")
+	}
+}
+
+func fmtModel(row map[string]any) string {
+	return row["engine"].(string) + " " + row["model"].(string)
+}
+
+func TestNamedHoltWintersIsUnchanged(t *testing.T) {
+	history := weeklyStockHistory()
+	got, err := Handle(ToolForecastSeries, map[string]any{
+		"values": asAnySeries(history), "horizon": 2, "model": "holt_winters", "period": 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	if row["model"] != "go-fallback-holt_winters" || row["selected"] != "holt_winters" {
+		t.Fatalf("named model changed: %#v", row)
+	}
+	if row["selection_reason"] != "caller named the model" {
+		t.Fatalf("reason=%v", row["selection_reason"])
+	}
+	want := clipNonNeg(HoltWinters(history, 2, 2))
+	gotPoint := row["point"].([]float64)
+	if math.Abs(gotPoint[0]-want[0]) > 1e-9 || math.Abs(gotPoint[1]-want[1]) > 1e-9 {
+		t.Fatalf("named holt_winters forecast changed: %v vs %v", gotPoint, want)
+	}
+}
+
+func TestAutoShortSeriesFallsBackToLastValue(t *testing.T) {
+	history := []float64{10, 11, 10.5, 10.8, 10.6}
+	got, err := Handle(ToolForecastSeries, map[string]any{"values": asAnySeries(history), "horizon": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	if row["selected"] != "naive" {
+		t.Fatalf("short series selected %v, want naive", row["selected"])
+	}
+	reason := row["selection_reason"].(string)
+	if !strings.Contains(reason, "too short") {
+		t.Fatalf("reason=%q", reason)
+	}
+	for _, v := range row["point"].([]float64) {
+		if math.Abs(v-10.6) > 1e-9 {
+			t.Fatalf("naive forecast %v", row["point"])
+		}
+	}
+}
+
+func TestAutoCanChooseHoltWintersWhenItWinsTheBacktest(t *testing.T) {
+	series := seasonalTrend(56, 7)
+	got, err := Handle(ToolForecastSeries, map[string]any{
+		"values": asAnySeries(series), "horizon": 7, "period": 7,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	selected := row["selected"].(string)
+	if selected == "" {
+		t.Fatal("missing selected model")
+	}
+	scores := row["scores"].(map[string]float64)
+	if scores[selected] > scores["holt_winters"]+1e-9 && selected != "holt_winters" {
+		t.Fatalf("selected %s scored worse than holt_winters: %#v", selected, scores)
+	}
+}
+
+func TestAutoBacktestHasZeroLeakage(t *testing.T) {
+	series := weeklyStockHistory()
+	got, err := Handle(ToolBacktestForecast, map[string]any{
+		"values": asAnySeries(series), "horizon": 2, "origins": 3, "model": "auto",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	if row["leakage_events"].(int) != 0 {
+		t.Fatalf("leakage %#v", row)
+	}
+	if row["model"] != "go-fallback-auto" {
+		t.Fatalf("model=%v", row["model"])
+	}
+	for _, fold := range row["folds"].([]map[string]any) {
+		if fold["selected"] == nil || fold["selected"] == "" {
+			t.Fatalf("fold missing selected model: %#v", fold)
+		}
+	}
+}
+
+func TestSelectForecastModelReportsReason(t *testing.T) {
+	history := weeklyStockHistory()
+	got, err := Handle(ToolSelectForecastModel, map[string]any{
+		"values": asAnySeries(history), "horizon": 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	if row["selected"] == "holt_winters" {
+		t.Fatalf("select still chose holt_winters: %#v", row)
+	}
+	if strings.TrimSpace(row["selection_reason"].(string)) == "" {
+		t.Fatal("select must report why")
+	}
+}

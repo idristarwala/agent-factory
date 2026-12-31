@@ -140,16 +140,14 @@ func toolForecastSeries(args map[string]any) (any, error) {
 	if horizon > 512 {
 		return nil, fmt.Errorf("horizon refuses more than 512 steps")
 	}
-	model := strings.TrimSpace(fmt.Sprint(args["model"]))
-	if model == "" || model == "<nil>" || model == "auto" {
-		model = "holt_winters"
-	}
+	requested := strings.TrimSpace(fmt.Sprint(args["model"]))
 	period := intArg(args["period"], 0)
 	if period <= 0 {
 		period = DetectPeriod(history)
 	}
+	model, choice := resolveForecastModel(requested, history, horizon, period)
 	periods := DetectPeriods(history)
-	point := forecastModel(model, history, horizon, period, periods)
+	point := forecastCandidate(model, history, horizon, period, periods)
 	qs := parseQuantiles(args["quantiles"])
 	fc := Forecast{
 		Engine: EngineGoFallback, Model: "go-fallback-" + model, Horizon: horizon,
@@ -157,15 +155,32 @@ func toolForecastSeries(args map[string]any) (any, error) {
 		Period: period, Periods: periods, Fallback: true,
 		FallbackNote: "pure-Go fallback; not statsforecast AutoETS/AutoARIMA/Theta/MSTL",
 	}
-	return map[string]any{
+	out := map[string]any{
 		"forecast": fc, "cutoff": cut, "engine": fc.Engine, "model": fc.Model,
 		"point": fc.Point, "quantiles": fc.Quantiles, "period": period, "periods": periods,
-		"fallback": true, "leakage_events": cut.LeakageEvents,
-	}, nil
+		"fallback": true, "leakage_events": cut.LeakageEvents, "selected": model,
+	}
+	if choice != nil {
+		fc.Selected, fc.Reason, fc.Scores = choice.Model, choice.Reason, choice.Scores
+		out["forecast"] = fc
+		out["requested_model"] = "auto"
+		out["selection_reason"] = choice.Reason
+		out["scores"] = choice.Scores
+		out["selection_folds"] = choice.Folds
+	} else {
+		fc.Selected = model
+		fc.Reason = "caller named the model"
+		out["forecast"] = fc
+		out["requested_model"] = model
+		out["selection_reason"] = fc.Reason
+	}
+	return out, nil
 }
 
 func forecastModel(model string, history []float64, horizon, period int, periods []int) []float64 {
 	switch model {
+	case "naive":
+		return naiveForecast(history, horizon)
 	case "seasonal_naive":
 		return SeasonalNaive(history, horizon, period)
 	case "theta":
@@ -202,9 +217,10 @@ func toolBacktest(args map[string]any) (any, error) {
 	if origins < 1 {
 		origins = 1
 	}
-	model := strings.TrimSpace(fmt.Sprint(args["model"]))
-	if model == "" || model == "<nil>" {
-		model = "holt_winters"
+	requested := strings.TrimSpace(fmt.Sprint(args["model"]))
+	model := requested
+	if isAutoModel(requested) {
+		model = "auto"
 	}
 	minTrain := intArg(args["min_train"], max(period*2, 12))
 	if minTrain >= len(values) {
@@ -231,7 +247,11 @@ func toolBacktest(args map[string]any) (any, error) {
 			break
 		}
 		_ = stamps
-		point := clipNonNeg(forecastModel(model, train, horizon, period, DetectPeriods(train)))
+		foldModel := model
+		if model == "auto" {
+			foldModel = ChooseAutoModel(train, horizon, period).Model
+		}
+		point := clipNonNeg(forecastCandidate(foldModel, train, horizon, period, DetectPeriods(train)))
 		qs := residualQuantiles(train, point, []float64{0.1, 0.5, 0.9})
 		qmap := map[float64][]float64{0.1: qs["0.10"], 0.5: qs["0.50"], 0.9: qs["0.90"]}
 		mase := MASE(actual, point, train, period)
@@ -239,19 +259,28 @@ func toolBacktest(args map[string]any) (any, error) {
 		maseSum += mase
 		wqlSum += wql
 		used++
-		folds = append(folds, map[string]any{
+		fold := map[string]any{
 			"origin": end, "mase": round6(mase), "wql": round6(wql),
 			"train_n": len(train), "horizon": horizon,
-		})
+		}
+		if model == "auto" {
+			fold["selected"] = foldModel
+		}
+		folds = append(folds, fold)
 	}
 	if used == 0 {
 		return nil, fmt.Errorf("rolling-origin backtest has no valid folds")
 	}
-	return map[string]any{
+	out := map[string]any{
 		"engine": EngineGoFallback, "model": "go-fallback-" + model, "fallback": true,
 		"folds": folds, "mase": round6(maseSum / float64(used)), "wql": round6(wqlSum / float64(used)),
 		"origins": used, "leakage_events": leak, "period": period,
-	}, nil
+	}
+	if model == "auto" {
+		out["requested_model"] = "auto"
+		out["selection_reason"] = "each fold re-selects a model from the training window only"
+	}
+	return out, nil
 }
 
 func toolSelect(args map[string]any) (any, error) {
@@ -269,7 +298,19 @@ func toolSelect(args map[string]any) (any, error) {
 	bestMASE := math.Inf(1)
 	scores := map[string]float64{}
 	weights := map[string]float64{}
+	reason := ""
+	if class.Class != "intermittent" && class.Class != "lumpy" {
+		choice := ChooseAutoModel(history, horizon, intArg(args["period"], 0))
+		best = choice.Model
+		reason = choice.Reason
+		for model, score := range choice.Scores {
+			scores[model] = score
+		}
+	}
 	for _, model := range models {
+		if _, seen := scores[model]; seen {
+			continue
+		}
 		var mase float64
 		if model == "croston" || model == "sba" || model == "tsb" {
 			mase = intermittentBacktestMASE(history, horizon, model)
@@ -281,10 +322,16 @@ func toolSelect(args map[string]any) (any, error) {
 			mase = raw.(map[string]any)["mase"].(float64)
 		}
 		scores[model] = mase
-		if mase < bestMASE {
+		if best == "" && mase < bestMASE {
 			bestMASE = mase
 			best = model
 		}
+	}
+	if best == "" {
+		best = "naive"
+		reason = "no model completed a backtest; repeating the last value"
+	} else if reason == "" {
+		reason = fmt.Sprintf("lowest backtest error among intermittent models: %s", best)
 	}
 	invSum := 0.0
 	for _, mase := range scores {
@@ -303,7 +350,7 @@ func toolSelect(args map[string]any) (any, error) {
 	return map[string]any{
 		"engine": EngineGoFallback, "fallback": true, "selected": best, "scores": scores,
 		"weights": weights, "demand_class": class, "forecast": fc, "cutoff": cut,
-		"leakage_events": cut.LeakageEvents,
+		"leakage_events": cut.LeakageEvents, "selection_reason": reason,
 	}, nil
 }
 

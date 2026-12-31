@@ -28,6 +28,20 @@ class SidecarTests(unittest.TestCase):
         got = forecast_series({"values": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], "horizon": 3, "backend": "python-stdlib"})
         self.assertTrue(got["fallback"])
         self.assertNotEqual(got["engine"], "statsforecast")
+        self.assertEqual(got["requested_model"], "auto")
+        self.assertTrue(got["selection_reason"])
+        self.assertNotEqual(got["selected"], "")
+
+    def test_auto_does_not_default_to_holt_winters_on_short_stock(self) -> None:
+        series = [42, 41.5, 41, 40.2, 39.8, 39.5, 39.4, 39.3, 39.25, 39.2, 39.18, 39.15]
+        history, actual = series[:-2], series[-2:]
+        got = forecast_series({"values": history, "horizon": 2, "backend": "python-stdlib"})
+        hw = forecast_series({"values": history, "horizon": 2, "backend": "python-stdlib", "model": "holt_winters"})
+        self.assertEqual(got["requested_model"], "auto")
+        self.assertNotEqual(got["selected"], "holt_winters")
+        auto_mae = sum(abs(a - b) for a, b in zip(got["point"], actual)) / 2
+        hw_mae = sum(abs(a - b) for a, b in zip(hw["point"], actual)) / 2
+        self.assertLess(auto_mae, hw_mae)
 
     def test_statsforecast_backend_fails_when_missing(self) -> None:
         try:
