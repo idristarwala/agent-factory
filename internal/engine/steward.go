@@ -133,7 +133,7 @@ func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
 		return nil, f.refuse("BuildSwarm", err.Error())
 	}
 	practice, heldOut := splitPastCases(in.Cases)
-	run := &stewardRun{f: f, steward: steward, in: in, practice: practice, heldOut: heldOut, answers: answers, fields: fields}
+	run := &stewardRun{f: f, steward: steward, in: in, practice: practice, heldOut: heldOut, unseen: hideCases(practice, nil, 0), answers: answers, fields: fields}
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "build", Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: in.ActorID, CreatedAt: f.Clock.NowISO(),
 		PracticeCases: len(practice), HeldOutCases: len(heldOut), Agents: []model.SpecialistTemplate{}, Rounds: []model.SwarmBuildRound{},
@@ -154,7 +154,8 @@ func (r *stewardRun) create(ctx context.Context) error {
 		r.build.Reason = first(r.build.Reason, "no design loaded: "+lastRoundError(r.build.Rounds))
 		return nil
 	}
-	if err := answered(&r.bestScore); err != nil {
+	practice := r.bestScore.all()
+	if err := answered(&practice); err != nil {
 		return err
 	}
 	r.examine(ctx)
@@ -226,10 +227,12 @@ type stewardRun struct {
 	build             model.SwarmBuild
 	best              *domains.Domain
 	bestDraft         stewardDraftDomain
-	bestScore         model.SwarmScore
+	bestScore         practiceScore
 	seen              []string
 	// trial is the part of practice that every design is tried on.
-	trial   []LabeledCase
+	trial []LabeledCase
+	// unseen marks the practice cases the steward is not shown, by position.
+	unseen  []int
 	saveErr error
 	// current is the design being improved.
 	current swarmDesign
@@ -248,7 +251,8 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 			return
 		}
 		r.step(fmt.Sprintf("Designing the agents, try %d of %d", round, r.in.MaxRounds))
-		draft, tokens, err := r.f.askSteward(ctx, r.steward, r.in, r.practice, r.answers, r.fields, feedback)
+		examples, _ := r.sides(r.practice, 0)
+		draft, tokens, err := r.f.askSteward(ctx, r.steward, r.in, examples, r.answers, r.fields, feedback)
 		r.build.TotalTokens += tokens
 		record := model.SwarmBuildRound{Round: round, Change: draft.Change, Agents: []string{}}
 		if err != nil {
@@ -284,12 +288,16 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 			return
 		}
 		score := r.tryOut(ctx, def, len(draft.Agents) > 0, r.in.MaxRounds-round+1, fmt.Sprintf("Trying design %d", round))
-		record.Practice = &score
-		better := r.best == nil || score.Better(r.bestScore)
+		all := score.all()
+		record.Practice = &all
+		if score.unseen.Total > 0 {
+			record.Unseen = &score.unseen
+		}
+		better := r.best == nil || score.better(r.bestScore)
 		if better {
 			r.best, r.bestDraft, r.bestScore = def, draft, score
 		}
-		if score.Correct == score.Total || answered(&score) != nil || round == r.in.MaxRounds {
+		if all.Correct == all.Total || answered(&all) != nil || round == r.in.MaxRounds {
 			r.build.Rounds = append(r.build.Rounds, record)
 			return
 		}
@@ -304,35 +312,32 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 			continue
 		}
 		tried, _ := feedback["changes_that_did_not_help"].([]map[string]any)
-		feedback["changes_that_did_not_help"] = append(tried, map[string]any{"change": draft.Change, "score": score.Tally() + " past cases right", "causes": record.Causes})
+		feedback["changes_that_did_not_help"] = append(tried, changeThatFailed(draft, score, record.Causes))
 	}
 }
 
 // tryOut measures a design on practice cases. The first design shows what a
 // case costs, and every design is then tried on the same cases, as many as leave
 // budget for the tries that are still to come.
-func (r *stewardRun) tryOut(ctx context.Context, def *domains.Domain, team bool, tries int, doing string) model.SwarmScore {
+func (r *stewardRun) tryOut(ctx context.Context, def *domains.Domain, team bool, tries int, doing string) practiceScore {
 	if len(r.practice) == 0 {
-		return model.SwarmScore{}
+		return practiceScore{}
 	}
+	answer := func(cases []LabeledCase) model.SwarmScore { return r.f.scoreDefinition(ctx, def, r.rules, cases, team) }
 	if r.trial == nil {
 		probe := r.practice[:min(probeCases, len(r.practice))]
 		r.step(fmt.Sprintf("%s on %d past cases", doing, len(probe)))
-		score := r.f.scoreDefinition(ctx, def, r.rules, probe, team)
-		r.build.TotalTokens += score.Tokens
-		r.trial = r.practice[:r.affordable(score.Tokens/len(probe), len(probe), tries)]
-		if rest := r.trial[len(probe):]; len(rest) > 0 && answered(&score) == nil {
+		score := r.scorePractice(answer, probe, 0)
+		all := score.all()
+		r.trial = r.practice[:r.affordable(all.Tokens/len(probe), len(probe), tries)]
+		if rest := r.trial[len(probe):]; len(rest) > 0 && answered(&all) == nil {
 			r.step(fmt.Sprintf("%s on %d past cases", doing, len(r.trial)))
-			more := r.f.scoreDefinition(ctx, def, r.rules, rest, team)
-			r.build.TotalTokens += more.Tokens
-			score = addScores(score, more)
+			score = score.plus(r.scorePractice(answer, rest, len(probe)))
 		}
 		return score
 	}
 	r.step(fmt.Sprintf("%s on %d past cases", doing, len(r.trial)))
-	score := r.f.scoreDefinition(ctx, def, r.rules, r.trial, team)
-	r.build.TotalTokens += score.Tokens
-	return score
+	return r.scorePractice(answer, r.trial, 0)
 }
 
 // affordable says how many practice cases each try can use.
@@ -346,17 +351,18 @@ func (r *stewardRun) affordable(perCase, tested, tries int) int {
 
 // studyMistakes asks what caused the mistakes before anyone designs a fix. A
 // build goes on without the answer when the call fails.
-func (r *stewardRun) studyMistakes(ctx context.Context, draft stewardDraftDomain, score model.SwarmScore) []string {
+func (r *stewardRun) studyMistakes(ctx context.Context, draft stewardDraftDomain, score practiceScore) []string {
 	if r.build.TotalTokens >= r.in.MaxTokens {
 		return nil
 	}
 	r.step("Studying the mistakes")
 	wrong := map[string]bool{}
-	for _, miss := range score.Misses {
+	for _, miss := range score.shown.Misses {
 		wrong[miss.CaseID] = true
 	}
 	var right []map[string]any
-	for _, item := range r.trial {
+	shown, _ := r.sides(r.trial, 0)
+	for _, item := range shown {
 		if !wrong[item.ID] && len(right) < maxStewardMisses {
 			right = append(right, map[string]any{"input": caseInput(item), "answer": item.Expected})
 		}
@@ -382,11 +388,23 @@ func (r *stewardRun) studyMistakes(ctx context.Context, draft stewardDraftDomain
 	return causes[:min(len(causes), maxStewardCauses)]
 }
 
-func mistakeFeedback(draft stewardDraftDomain, score model.SwarmScore) map[string]any {
-	return map[string]any{
-		"previous_design": draftDoc(draft), "mistakes": trimMisses(score.Misses),
-		"score": score.Tally() + " past cases right",
+func mistakeFeedback(draft stewardDraftDomain, score practiceScore) map[string]any {
+	out := map[string]any{
+		"previous_design": draftDoc(draft), "mistakes": trimMisses(score.shown.Misses),
+		"score": score.shown.Tally() + " past cases right",
 	}
+	if score.unseen.Total > 0 {
+		out["score_on_unseen_cases"] = score.unseen.Tally() + " right"
+	}
+	return out
+}
+
+func changeThatFailed(draft stewardDraftDomain, score practiceScore, causes []string) map[string]any {
+	out := map[string]any{"change": draft.Change, "score": score.shown.Tally() + " past cases right", "causes": causes}
+	if score.unseen.Total > 0 {
+		out["score_on_unseen_cases"] = score.unseen.Tally() + " right"
+	}
+	return out
 }
 
 // examine measures the best design on the held-back cases, as one agent and as a team.
@@ -475,7 +493,13 @@ func (r *stewardRun) adopt() error {
 	if r.build.Reason = buildSummary(r.build); r.build.Previous != nil {
 		r.build.Reason += "; the previous design got " + r.build.Previous.Tally()
 	}
-	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, RulesCheckedAt: r.current.RulesCheckedAt, UpdatedAt: r.f.Clock.NowISO()}
+	if result := r.build.Single; result != nil {
+		if r.build.TeamKept && r.build.Team != nil {
+			result = r.build.Team
+		}
+		r.build.Reason += practiceGap(r.bestScore.all(), *result)
+	}
+	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Unseen: r.unseen, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, RulesCheckedAt: r.current.RulesCheckedAt, UpdatedAt: r.f.Clock.NowISO()}
 	record.Input.Cases = nil
 	if r.build.Kind == "build" {
 		record.RulesCheckedAt = len(r.practice) + len(r.heldOut)
@@ -1070,7 +1094,7 @@ func trimMisses(misses []model.SwarmMiss) []model.SwarmMiss {
 	if len(misses) > maxStewardMisses {
 		return misses[:maxStewardMisses]
 	}
-	return misses
+	return append([]model.SwarmMiss{}, misses...)
 }
 
 func lastRoundError(rounds []model.SwarmBuildRound) string {
