@@ -301,18 +301,18 @@ func arbiterVerdictSchema() map[string]any {
 }
 
 func strictArbiterJSON(resp providers.Response) map[string]any {
-	if resp.Parsed != nil {
-		return resp.Parsed
-	}
 	text := strings.TrimSpace(resp.Text)
-	if text == "" || !strings.HasPrefix(text, "{") {
-		return nil
+	if text != "" {
+		if !strings.HasPrefix(text, "{") {
+			return nil
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+			return nil
+		}
+		return parsed
 	}
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
-		return nil
-	}
-	return parsed
+	return resp.Parsed
 }
 
 func parseArbiterVerdict(parsed map[string]any) (string, string, float64, bool) {

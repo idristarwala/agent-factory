@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -57,7 +58,11 @@ func (p *arbiterFake) Complete(ctx context.Context, req providers.Request) (prov
 	}
 	text := p.text
 	if text == "" && p.verdict != nil {
-		text = fmt.Sprint(p.verdict)
+		raw, err := json.Marshal(p.verdict)
+		if err != nil {
+			return providers.Response{}, err
+		}
+		text = string(raw)
 	}
 	return providers.Response{
 		Text: text, Parsed: p.verdict, Truncated: p.truncated,
@@ -395,6 +400,13 @@ func TestArbiterFailClosedOnEvidenceLoadAndBadVerdict(t *testing.T) {
 	f.ArbiterProvider = &arbiterFake{text: `considered {"verdict":"approve","reason":"ok","confidence":0.9} but reject`, verdict: nil}
 	if trace := sendTrace(f, d, "c-prose"); !destructiveBlocked(trace) {
 		t.Fatalf("prose with embedded JSON must reject: %#v", trace)
+	}
+	f.ArbiterProvider = &arbiterFake{
+		text:    `considered {"verdict":"approve","reason":"ok","confidence":0.9} but reject`,
+		verdict: map[string]any{"verdict": "approve", "reason": "ok", "confidence": 0.9},
+	}
+	if trace := sendTrace(f, d, "c-prose-parsed"); !destructiveBlocked(trace) {
+		t.Fatalf("prose Text with populated Parsed must reject: %#v", trace)
 	}
 	f.ArbiterProvider = &arbiterFake{truncated: true, verdict: map[string]any{"verdict": "approve", "reason": "cut off", "confidence": 0.9}}
 	if trace := sendTrace(f, d, "c-truncated"); !destructiveBlocked(trace) || !strings.Contains(fmt.Sprint(trace.Result), "truncated") {
