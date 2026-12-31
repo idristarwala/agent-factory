@@ -1,10 +1,14 @@
 # Domain authoring
 
-A domain is a folder. No Go code is required. The loader in `internal/domains` reads the folder, validates required fields, hashes the files, and the engine writes an immutable configuration version 1.
+A domain is a folder that describes one kind of work: the goal, the allowed answers, who may decide, and the limits. No Go code is required. The quickest start is to copy a folder from [`examples/`](../examples) and edit it.
 
-Copy a starter from `examples/` and edit the four files. Do not add field names to `internal/engine`.
+**Basics:** [Folder layout](#folder-layout) · [`domain.yaml`](#annotated-domainyaml) · [`schema.json`](#annotated-schemajson) · [`policies.yaml`](#annotated-policiesyaml) · [`SKILL.md`](#annotated-skillmd) · [Required limits](#required-limits) · [Load a domain](#load-and-validation-flow)
 
-Pattern-finding packs may declare `pattern_vocab` with `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `fixture`, `null_fixture`, and generic `detectors` (`mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, `pelt_intermittency`). The grader and pack guard read that contract. Packs with `pattern_vocab` receive read-only tools for MSTL residual anomaly scoring, PELT/BOCPD change points, subsequence scoring, multi-dimensional RCA, and lagged causal graphs with refuted effects. Forecasting packs should tell agents to call `forecast_series` and related tools rather than invent numbers. Domain `mcp` servers may point at `PYTHONPATH=tools python3 -m forecast_mcp`.
+**Answers and evidence:** [Multi-field answers](#multi-field-answers) · [Exact checks](#custom-exact-checks) · [Evidence sources](#observe-registered-sources-and-inline-evidence) · [Images](#image-evidence) · [MCP](#mcp)
+
+**Control:** [Governance and tool permissions](#governance-and-tool-permissions) · [Practice mode and specialist teams](#practice-mode-and-specialist-teams) · [Harm policy](#harm-policy-and-discovery-validation)
+
+**Reuse:** [Inheritance](#extends-inheritance) · [Linked domains](#linked-domains) · [Add-ons](#add-ons) · [Pattern-finding domains](#pattern-finding-domains)
 
 ## Folder layout
 
@@ -15,68 +19,6 @@ my-domain/
   policies.yaml    # or policies.json / rules.yaml / rules.json
   SKILL.md         # required rubric used in configuration instructions
 ```
-
-## Load and validation flow
-
-```mermaid
-flowchart TB
-  Dir["Domain folder"] --> Manifest["Read domain.yaml yml or json"]
-  Manifest --> Extends["Resolve extends bases if declared"]
-  Extends --> Required["Require id goal case_definition and allowed_answers or answer_fields"]
-  Required --> Limits["Require positive h_max spending_limit expert_time_limit"]
-  Limits --> Skill["Read SKILL.md"]
-  Skill --> Schema["Optional schema.json"]
-  Schema --> Policies["Optional policies or rules file"]
-  Policies --> Rules["Copy offline_rules and policies h_max"]
-  Rules --> Hash["SHA-256 of folder files"]
-  Hash --> Engine["Factory.LoadDomain or POST /api/domains/load"]
-  Engine --> People["Register people or default owner-1"]
-  People --> Config["Write domain and configuration version 1"]
-  Config --> Ready["Admit observe propose"]
-```
-
-CLI:
-
-```bash
-./agent-factory load-domain examples/product-grouping
-```
-
-HTTP, folder path:
-
-```bash
-curl -sS http://127.0.0.1:8765/api/domains/load \
-  -H 'Content-Type: application/json' \
-  -d '{"path":"examples/product-grouping"}'
-```
-
-HTTP, inline definition: send `domain`, `skill`, optional `schema` and `policies`. `SKILL.md` text is required. Limits must be positive.
-
-Loader tests:
-
-```bash
-go test ./internal/domains
-```
-
-Invalid records fail JSON Schema validation with a field-level error through `domains.ValidateRecord`.
-
-## Governance, deferrals, and pattern monitoring
-
-`replication.n` sets how many fresh runs a pattern, lesson, or finding must reproduce before promotion (default 3). Promotion uses the worst run. `replication.threshold` defaults to 1. `replication.cost_usd` is charged against the domain spending limit.
-
-Scoring rules, graders, done-criteria check files, thresholds, and holdout manifests are hash-locked when a run starts. Agent tools cannot write those paths.
-
-`done_criteria.checks` declares the success contract for cases and investigations in that domain. Each check has an `id` and a `kind` of `metric_threshold` (`metric`, `operator`, `value`), `passing_test` (`test` or `command` naming a registered grader), or `artifact` (`path`, optional `schema` of `json`, `csv`, or `markdown_front_matter`). Unknown kinds, missing fields, and empty contracts are refused. Tasks without a contract keep prior behavior and are marked `unchecked`.
-
-`triage_cascade` declares deterministic, cheap-model, and strong-model stages, plus `audit_rate`, `audit_seed`, and `budget_usd`. Deterministic stages may use `rules`, `sql`, or `starlark`. Attended hybrid and human-governed jobs start clarify-first intake by default. `intake.enabled: false` turns it off. `intake.steward_standin` lets autonomous jobs answer from the pack instead of skipping. `intake.questions` may list at most five prompts. `POST /api/admit` and `POST /api/cases` stay attended and wait for confirmation in hybrid and human_governed modes; pass `intake: false` on the job to skip. Engine unattended paths never wait for intake confirmation.
-Wiki memory reuses `memory.governance_mode` and domain `governance_mode`. Agents ingest immutable raw sources and maintain cited wiki pages under `/memories/wiki/`. Raw sources stay read-only under `/memories/sources/`. Human-governed wiki writes stay `pending_review` until a reviewer accepts them.
-
-`governance_mode` is `autonomous`, `hybrid` (default), or `human_governed`. Autonomous domains do not offer `await_approval` to workers. Hybrid domains pause for a person until `deferred_policy.timeout_seconds`, then apply `deferred_policy.fallback` (`deny`, `escalate`, or `auto_arbitrate`). `pattern_monitor` can set `min_samples`, `expire_windows`, `pause_on_expire`, `lesson_ttl_seconds`, and `webhook`.
-
-`trust_ladder` declares tool tiers and promotion rules. Each tool is `allowed`, `not_yet`, or `never`. `never` tools are refused before dispatch in every governance mode. A `not_yet` tool is promoted to `allowed` after `promote_after_successes` clean calls and demoted on violations or secret findings. `secret_policy` is `block` or `flag`. Destructive `send`, `pay`, and `delete` actions need a person in hybrid and human-governed modes. Autonomous mode follows `destructive_policy` (`allow`, `deny`, `arbitrate`, or `approve`) and never waits for a human.
-
-`critic.enabled` turns on the fresh-context adversarial critic. `critic.cost_threshold_usd` marks a costly action. Irreversible verbs default to send, pay, delete, publish, and overwrite. The critic sees the plan, the proposed action, and evidence references, and returns objections labeled `fact` with a source or `guess`.
-
-`tool_guardrail` scans tool results before they re-enter the model. Stage 1 is a deterministic pattern filter. `action` is `redact` (default), `warn`, or `block`. `judge: true` asks a lightweight model to distinguish quoted discussion from an active injection and fails closed on timeout or error. `command_policy` evaluates MCP stdio command lines after unpacking pipes, subshells, substitutions, `bash -c`, and wrappers, with deny winning over ask and allow. `edge_compress.enabled` compresses oversized prunable tool outputs on the outbound prompt copy only; stored history stays uncompressed.
 
 ## Annotated `domain.yaml`
 
@@ -107,7 +49,7 @@ cannot_answer_score: 0.0
 person_must_decide_score: 1.0
 sources:
   - name: listings                   # Observe looks these names up when facts are omitted
-  # Optional connectors (v0.12.0 Wave A):
+  # Optional connectors:
   # - name: catalog_price
   #   kind: http                     # or graphql, sql, mcp, mcp_resource, mcp_prompt
   #   url: https://catalog.example/items/{{input.sku}}
@@ -211,6 +153,48 @@ Decide whether listings in one case are versions of the same product.
 
 `SKILL.md` is required unless the pack `extends` a base that already supplies one. Its full text is appended to configuration instructions. Propose sends those instructions with the snapshot and active lessons.
 
+## Required limits
+
+`h_max`, `spending_limit` (B), and `expert_time_limit` (T) must be positive. A domain needs either `allowed_answers` or `answer_fields`. `id`, `goal`, and `case_definition` must be present.
+
+## Load and validation flow
+
+```mermaid
+flowchart TB
+  Dir["Domain folder"] --> Manifest["Read domain.yaml yml or json"]
+  Manifest --> Extends["Resolve extends bases if declared"]
+  Extends --> Required["Require id goal case_definition and allowed_answers or answer_fields"]
+  Required --> Limits["Require positive h_max spending_limit expert_time_limit"]
+  Limits --> Skill["Read SKILL.md"]
+  Skill --> Schema["Optional schema.json"]
+  Schema --> Policies["Optional policies or rules file"]
+  Policies --> Rules["Copy offline_rules and policies h_max"]
+  Rules --> Hash["SHA-256 of folder files"]
+  Hash --> Engine["Factory.LoadDomain or POST /api/domains/load"]
+  Engine --> People["Register people or default owner-1"]
+  People --> Config["Write domain and configuration version 1"]
+  Config --> Ready["Admit observe propose"]
+```
+
+CLI:
+
+```bash
+./agent-factory load-domain examples/product-grouping
+```
+
+HTTP, folder path. The folder must be inside `AGENT_FACTORY_ALLOWED_ROOT`:
+
+```bash
+curl -sS http://127.0.0.1:8765/api/domains/load \
+  -H "Authorization: Bearer $AGENT_FACTORY_BOOTSTRAP_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"path":"examples/product-grouping"}'
+```
+
+HTTP, inline definition: send `domain`, `skill`, optional `schema` and `policies`. `SKILL.md` text is required. Limits must be positive.
+
+A record that does not match `schema.json` is refused with an error that names the field.
+
 ## Extends inheritance
 
 A pack may inherit another domain folder or a pinned git base:
@@ -238,10 +222,6 @@ Merge rules:
 `SKILL.md` composition uses `skill_mode` in the manifest or `extends_mode` in frontmatter. `append` concatenates base then child. `prepend` puts the child first. `replace` keeps only the child text. Role prompts in `prompts/*.md` follow the same modes. Operators can audit the chain with `agent-factory domain resolve <dir>` and `GET /api/domains/{id}`.
 
 Remote bases use `git+https://host/org/repo//optional/subpath@tag-or-sha`. HTTPS is required. `file://`, credentials, IP hosts, `..` subpaths, and shell metacharacters are refused. Fetching is off until `AGENT_FACTORY_EXTENDS_REMOTE=1`. Optional `AGENT_FACTORY_EXTENDS_ALLOWLIST` restricts hosts. Private repositories authenticate with `GIT_AUTH_TOKEN_ENV` (must name an `AGENT_FACTORY_GIT_*` variable), `AGENT_FACTORY_GIT_AUTH_TOKEN`, or a GitHub App (`AGENT_FACTORY_GITHUB_APP_ID`, `AGENT_FACTORY_GITHUB_APP_INSTALLATION_ID`, `AGENT_FACTORY_GITHUB_APP_PRIVATE_KEY`). Credentials are sent only to hosts listed in `AGENT_FACTORY_GIT_AUTH_HOSTS` (default `github.com`). The first successful fetch writes `extends.lock.json` with the commit SHA and content digest, and stores the checkout under `.agent-factory/extends-cache`. Later loads reuse the lockfile. A digest mismatch is refused. The HTTP API loads local extends and pinned cache entries; it does not fetch unpinned remotes. HTTP Git cache and checkouts must stay inside `AGENT_FACTORY_ALLOWED_ROOT`.
-
-## Required limits
-
-`h_max`, `spending_limit` (B), and `expert_time_limit` (T) must be positive. A domain needs either `allowed_answers` or `answer_fields`. `id`, `goal`, and `case_definition` must be present.
 
 ## Multi-field answers
 
@@ -285,6 +265,33 @@ answer_fields:
 
 Supported metrics are `mae`, `mape`, `rmse`, `wape`, `smape`, `mase`, and `pinball`. Categorical fields stay exact. Records with unknown availability are excluded from point-in-time backtests and mark the report unverified unless `unknown_availability: fail_closed` is set. The as-of cutoff is request/context scoped and does not affect concurrent live Observe, Propose, or RunTurn.
 
+## Governance and tool permissions
+
+`governance_mode` decides when a person must act:
+
+| Mode | Behavior |
+| --- | --- |
+| `autonomous` | Never waits for a person. Destructive actions follow `destructive_policy` |
+| `hybrid` (default) | Waits for a person until `deferred_policy.timeout_seconds`, then applies `deferred_policy.fallback`: `deny`, `escalate`, or `auto_arbitrate` |
+| `human_governed` | Waits for a person |
+
+These optional blocks add control. [Optional runtime fields](#optional-runtime-fields) shows their syntax.
+
+| Block | Purpose |
+| --- | --- |
+| `intake` | Restates the goal and asks up to five questions before work starts. On by default for cases opened through the API in `hybrid` and `human_governed` mode. Skip it per case with `intake: false`, or for the domain with `intake.enabled: false` |
+| `done_criteria` | Checks that must pass before a case is complete: `metric_threshold`, `passing_test`, or `artifact` |
+| `trust_ladder` | Sets each tool to `allowed`, `not_yet`, or `never`. A `not_yet` tool is promoted after enough clean calls. A violation or leaked secret demotes a tool |
+| `tool_guardrail` | Scans tool results for prompt injection, then applies `redact` (default), `warn`, or `block`. `judge: true` adds a model check that fails closed |
+| `command_policy` | Allows, asks about, or denies commands that start MCP servers, including commands inside pipes and subshells |
+| `critic` | Reviews costly or irreversible actions with a fresh context. Each objection is a sourced fact or is labeled a guess |
+| `triage_cascade` | Filters items with rules, then a cheap model, then a strong model. A sample of discarded items is kept for audit |
+| `replication` | Number of fresh runs that must reproduce a lesson or pattern before promotion. The worst run counts. Default 3 |
+| `pattern_monitor` | Rechecks confirmed patterns and can pause or expire them |
+| `edge_compress` | Shortens large tool outputs in the prompt. Stored history is unchanged |
+
+Send, pay, and delete actions need a person in `hybrid` and `human_governed` mode. Scoring rules, thresholds, and holdout lists are locked when a run starts, and agents cannot change them.
+
 ## Practice mode and specialist teams
 
 `execution_mode` defaults to `live`. Set `practice` or `shadow` to run real cases without sending outside changes. Operators can also toggle the mode later without rewriting the folder.
@@ -308,7 +315,7 @@ specialists:
 
 Specialist-team mode stays gated by a replay against the single-agent baseline unless an owner override is recorded. Caps stop spawning cleanly and write a `budget_exhausted` event. Keep field names and specialist prompts in the domain folder.
 
-v0.11.0 Wave A swarm fields:
+Fields for specialists that share a case board:
 
 ```yaml
 swarm_policy:
@@ -341,7 +348,7 @@ specialists:
 
 Idle specialists park until `@mentioned` or handed off. The operator UI Case Board, Roster, and Graph tabs read `GET /api/cases/{id}/board`.
 
-v1.0.0 Wave A fields:
+Cost, fallback, and verification fields:
 
 ```yaml
 unit_costs:
@@ -469,7 +476,7 @@ mcp:
 
 `internal/mcp` speaks JSON-RPC 2.0 over stdio (MCP `2024-11-05` newline-delimited JSON) or Streamable HTTP (JSON or `text/event-stream`). `Connect` sends `initialize` with protocol `2024-11-05`, then `notifications/initialized`. Streamable HTTP stores `Mcp-Session-Id` from the server and sends it on later calls. Optional `token`, `token_env`, `headers`, `headers_env`, and `oauth` authenticate HTTP servers. OAuth supports client-credentials, refresh-token, and interactive `authorization_code` + PKCE with RFC 9728 protected-resource discovery. `ListTools` calls `tools/list`. `CallTool` calls `tools/call`. `ListResources` / `ReadResource` / `SubscribeResource` call `resources/list`, `resources/read`, and `resources/subscribe`. Propose advertises `list_mcp_resources` and `read_mcp_resource`. `GetPrompt` calls `prompts/get`. If the server omits the resources or prompts capability, or answers those methods with JSON-RPC method-not-found, the client remembers that the optional capability is absent and does not count the probe as a circuit-breaker failure. `notifications/tools/list_changed` refreshes the tool list. `notifications/resources/list_changed` refreshes resources. A crashed stdio subprocess is restarted automatically.
 
-Loading a domain from disk through the CLI or process connects the declared servers, discovers tools, and keeps the sessions until `Factory.Close`. The HTTP API refuses a stdio MCP `command`; only the local operator may start those processes. Worker Propose and `POST /api/cases/{id}/turns` may call only tools the operator marked `read_only: true` in `read_only_tools`. Unmarked tools such as `delete_listing` or `send_price_change` are treated as mutating and blocked during proposal. Mutating changes go through Preview, Authorize, Execute, and Settle. `max_tool_steps` defaults to 15. Optional `max_turns` and `tool_timeout_seconds` bound the loop. Tool errors return as tool-role messages so the model can recover.
+Loading a domain from disk through the CLI or process connects the declared servers, discovers tools, and keeps the sessions until `Factory.Close`. The HTTP API refuses a stdio MCP `command`; only the local operator may start those processes. Worker Propose and `POST /api/cases/{id}/turns` may call only tools named in `read_only_tools`. Other tools such as `delete_listing` or `send_price_change` are treated as mutating and blocked during proposal. Mutating changes go through Preview, Authorize, Execute, and Settle. `max_tool_steps` defaults to 15. Optional `max_turns` and `tool_timeout_seconds` bound the loop. Tool errors return as tool-role messages so the model can recover.
 
 Outside actions that change a registered target still go through Preview, Authorize, Execute, and Settle. A lost reply is `unknown`. Recovery never resends blindly. Domains without `mcp` servers keep the single-turn Propose path.
 
@@ -494,7 +501,7 @@ harness:
 
 Deferred capabilities stay out of the first tool list. The worker loads them with `search_capabilities` or `load_capability`. Withdrawn tools are refused even after context compaction.
 
-Optional runtime fields:
+### Optional runtime fields
 
 ```yaml
 decision_memory:
@@ -569,35 +576,6 @@ triggers:
 
 Decision memory stays off until an operator enables it. When it is on, Propose injects top-K precedents plus verbatim settled episodes, and the worker may call `memory` and `memory_search`. Writes stay under `/memories/proposals` and start quarantined. Memory is not permission. Webhook secrets are stored and omitted from list responses.
 
-## Health, supplement, and wellness catalogs
-
-`examples/health-wellness-claims` is a high-risk starter: it compares claim wording with supplied evidence and gives no medical advice. Empty claims go to a person. Words such as `treats` or `cures` are marked `overclaim`. Use inline observe when labels arrive as extracted text:
-
-```json
-{
-  "case_id": "case_...",
-  "evidence": [
-    {"name": "claim", "status": "present", "value": "supports normal sleep"},
-    {"name": "evidence", "status": "present", "value": "ingredient panel lists magnesium"}
-  ]
-}
-```
-
-Keep `cannot_answer` in `allowed_answers` when a failed barcode lookup or missing Supplement Facts panel must stay unanswered. A failed lookup stays `failed`.
-
-Public catalogs that fit this pattern include NIH DSLD labels, openFDA NDC and SPL records, and Open Beauty Facts ingredient lists. Load extracted fields as named evidence. Keep manufacturer text, OCR text, and verified measurements as separate facts so a later lesson can scope to one field.
-
-## Starter templates
-
-| Folder | Case | Outside action |
-| --- | --- | --- |
-| `examples/product-grouping` | a set of listings | update a pretend catalog group |
-| `examples/support-requests` | one request | send to a pretend queue |
-| `examples/health-wellness-claims` | one claim and its evidence | none; wording check only |
-| `examples/price-records` | one SKU with named price fields | update a catalog price |
-
-Copy one folder, change the files, and load it with the same loader.
-
 ## Image evidence
 
 `POST /api/cases` and `POST /api/observe` accept `images`: `{url, alt, caption, source, name}`. URLs must be `https://` to a public host, or `data:image/png|jpeg|webp|gif;base64,...` within the size limit. The worker receives the same images as multimodal `image_url` parts. The reviewer UI renders them inline.
@@ -639,3 +617,15 @@ Judgment lessons default to bounded harm. Policy lessons and `risk: high` domain
 ## Add-ons
 
 Package shared checks and read-only HTTP/MCP tools in `addon.yaml` with `name`, semver `version`, and optional `checksum`. Install with `agent-factory addon install --path examples/addons/price-checks`, review, then pin `name@version` to a domain. Stdio tool commands are refused. A folder may carry `signature.ed25519`, `addon.sig`, or a cosign bundle; verification uses `AGENT_FACTORY_TRUSTED_KEYS`. `agent-factory domain test <dir>` validates the pack and scores `eval-cases.jsonl` in an ephemeral database.
+
+## Pattern-finding domains
+
+A domain that looks for patterns across a dataset declares `pattern_vocab`, with its `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, and generic `detectors`. The available detectors are `mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, and `pelt_intermittency`.
+
+These domains receive the [analysis tools](patterns-and-forecasting.md#analysis-tools). In a forecasting domain, tell the agent in `SKILL.md` to call `forecast_series` and related tools for numbers. Examples are in [`benchmarks/phase13/domains`](../benchmarks/phase13/domains).
+
+## Example: health and wellness claims
+
+[`examples/health-wellness-claims`](../examples/health-wellness-claims) compares claim wording with supplied evidence. It checks wording only and gives no medical advice. An empty claim goes to a person, and words such as `treats` or `cures` are marked `overclaim`.
+
+For work like this, keep `cannot_answer` in `allowed_answers` so a failed lookup can stay unanswered. Record manufacturer text, OCR text, and verified measurements as separate facts, so a lesson can apply to one of them.

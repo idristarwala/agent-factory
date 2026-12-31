@@ -1,10 +1,10 @@
-# Phase 13 offline scorecard
+# Pattern discovery: offline gate
 
-Measured on the current tree with the deterministic oracle. No network and no LLM calls.
+This gate checks the benchmark itself. A reference solver that knows the answers must score perfectly, and data with no pattern must produce no findings. It does not measure Agent Factory. Those results are in [Benchmarks](../README.md#pattern-discovery).
 
-## Planted-pattern gate
+## Results
 
-| Scenario | Seed | Patterns | Oracle joint hits | Null false discoveries | Gate |
+| Scenario | Seed | Patterns | Reference hits | Null false discoveries | Gate |
 | --- | --- | --- | --- | --- | --- |
 | planted | 13 | 5 | 5/5 | — | pass |
 | planted | 7 | 3 | 3/3 | — | pass |
@@ -20,10 +20,6 @@ python3 -m unittest discover -s benchmarks/phase13/tests
 ```
 
 The committed fixtures are `benchmarks/phase13/fixtures/planted-seed-13` and `benchmarks/phase13/fixtures/null-seed-13`.
-
-## Dataset fixture graders
-
-Synthetic fixtures stand in for licensed downloads. Oracle predictions on those fixtures recover the labeled slice and mechanism. Live model scores are not in this file; a live scorecard needs a spending cap and the download steps in [phase13/README.md](phase13/README.md).
 
 ## Pass thresholds
 

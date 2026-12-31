@@ -1,0 +1,98 @@
+# CLI reference
+
+Run `agent-factory --help` for the full list. A command that takes flags prints them with `agent-factory <command> --help`.
+
+## Run
+
+| Command | Purpose |
+| --- | --- |
+| `quickstart [--serve] [--addr HOST:PORT]` | Run the keyless demo, and optionally serve its data |
+| `serve [--addr HOST:PORT] [--no-workers] [--targets-config FILE] [--http-target NAME=URL]` | Serve the HTTP API and web UI. Default address: `127.0.0.1:8765` |
+| `worker [--concurrency N]` | Run workers without the HTTP API |
+| `queue list\|dlq\|retry` | Inspect the work queue and recover failed jobs |
+| `status` | Show case counts |
+| `version` | Show the version and commit |
+
+## Domains
+
+| Command | Purpose |
+| --- | --- |
+| `load-domain DIR` | Validate and load a domain folder |
+| `domain resolve DIR [--json]` | Show the merged result of a domain that uses `extends` |
+| `domain test DIR [--json] [--min-exact-match N] [--min-check-pass N] [--require-eval]` | Validate a domain and score its labeled cases in a temporary database |
+| `eval --domain ID --cases FILE [--live]` | Score a domain on past cases with known answers |
+| `set-mode --domain ID --mode live\|practice` | Switch between live and practice mode |
+| `shadow-summary` | Compare practice-mode results with real outcomes |
+| `triage --domain ID --items FILE` | Run the domain's triage stages over a list of items |
+
+## Cases and decisions
+
+| Command | Purpose |
+| --- | --- |
+| `explain ID` | Explain a stored record |
+| `decide` | Decide a proposal, optionally with `--field-decisions JSON` |
+| `intake-confirm --id ID [--restatement TEXT]` | Confirm the restated goal of a new case |
+| `answer-question ID [--choice N] [--actor ID]` | Answer a clarifying question about feedback |
+| `issue-token [--actor ID]` | Issue or rotate an API token |
+
+## Lessons and checks
+
+| Command | Purpose |
+| --- | --- |
+| `lessons` | List lessons |
+| `reassess-lessons --domain ID` | Test stored lessons again |
+| `diagnose --domain ID --window 24h` | Group repeated failures into gaps |
+| `drift --domain ID [--attribution]` | Show whether live lessons and permissions are causing harm |
+| `backtest-check --draft ID` | Test a drafted check against past decisions |
+| `replication [--id ID]` | List repeat-run results |
+| `evaluator-lock [--id ID]` | List locked scoring files |
+
+## Patterns and forecasts
+
+| Command | Purpose |
+| --- | --- |
+| `investigate --domain ID --question TEXT --records FILE` | Look for patterns across a dataset |
+| `investigation --id ID [--results]` | Show an investigation's status or results |
+| `investigation-cancel --id ID` | Cancel an investigation |
+| `pattern score-anomalies\|detect-changepoints\|score-subsequences\|localize-rca\|causal-graph\|causal-effect\|vus\|eval --input FILE` | Run one analysis tool |
+| `forecast --tool NAME --input FILE` | Run one forecasting tool |
+| `stats binomial\|proportion\|adjust` | Compute p-values and corrections |
+
+## Specialist teams
+
+| Command | Purpose |
+| --- | --- |
+| `baseline-gate` | Compare a specialist team with a single agent |
+| `promote-specialists` | Turn on a team after it passes, or by owner override |
+
+## Add-ons and connections
+
+| Command | Purpose |
+| --- | --- |
+| `addon install --path DIR [--global]` | Install an add-on |
+| `addon list` / `addon inspect --name NAME [--version VERSION]` | List or inspect add-ons |
+| `addon pin --domain ID --name NAME --version VERSION` | Pin a reviewed add-on to a domain |
+| `addon remove --name NAME --version VERSION [--domain ID]` | Remove an add-on |
+| `mcp oauth --domain ID --server NAME` | Sign in to an MCP server |
+
+## Database
+
+| Command | Purpose |
+| --- | --- |
+| `db migrate` / `db status` / `db rollback [--to VERSION]` | Apply, list, or revert schema migrations |
+| `db backup [--out FILE]` | Back up the database while it is in use |
+| `db retain` | Archive expired rows |
+| `db rotate-keys` | Encrypt stored secrets with the current key |
+
+## Reports and evaluation
+
+| Command | Purpose |
+| --- | --- |
+| `report finding\|scorecard\|run [--input FILE] [--id ID] [--version VERSION] [--out FILE]` | Render an HTML report |
+| `evaluate [--live]` | Run the built-in evaluation of the learning loop |
+| `proveit catalog\|discover\|fdr-gate\|holdouts\|release-gate\|scorecard` | Run the release evaluation steps |
+| `generality [--root DIR]` | Score domain packs from different fields |
+| `learning-curve [--dataset NAME] [--scenario NAME] [--months N]` | Compare a learning copy with a frozen one over time |
+| `business-value --input FILE` | Estimate retail value from predictions |
+| `benchmark-submit --input FILE` | Write local files for a public benchmark |
+| `challenge-intake --path DIR` | Validate a submitted domain pack |
