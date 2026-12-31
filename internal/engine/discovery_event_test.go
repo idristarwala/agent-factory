@@ -96,6 +96,7 @@ func TestOnlyAClearStartAndStopIsAPastEvent(t *testing.T) {
 	}{
 		"burst":            {block(20, 26, 15), true},
 		"long stockout":    {block(12, 60, -20), true},
+		"schedule":         {append(append(block(4, 8, 15)[:24], block(4, 8, 15)[:24]...), block(4, 8, 15)[:24]...), false},
 		"still going":      {block(20, 72, 15), false},
 		"over at the end":  {block(60, 71, 15), false},
 		"two readings":     {block(20, 22, 15), false},
@@ -134,5 +135,17 @@ func TestOnlyAClearStartAndStopIsAPastEvent(t *testing.T) {
 			t.Errorf("%s: %d of 1000 series without an event were called one", name, wrong)
 		}
 		t.Logf("%s: %d of 1000", name, wrong)
+	}
+}
+
+func TestAPastEventIsNotALastingShift(t *testing.T) {
+	discovery, _ := ticketRows(1, 9)
+	found := []detectedPattern{}
+	for _, mechanism := range []string{"regime_shift", "ticket_burst"} {
+		found = append(found, detectedPattern{Mechanism: mechanism, Slice: map[string]any{"store_id": "S2"}, Measure: "ticket_count", QueryKind: discoveryKindClaim})
+	}
+	got := verifyDiscoveryFindings(found, discovery, DiscoveryQueryPlan{Measure: "ticket_count"})
+	if len(got) != 1 || got[0].Mechanism != "ticket_burst" || !got[0].EventOver {
+		t.Fatalf("the store went back to normal, so its level did not shift: %#v", got)
 	}
 }
