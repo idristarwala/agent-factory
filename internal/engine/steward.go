@@ -347,6 +347,9 @@ func (r *stewardRun) tryOut(ctx context.Context, def *domains.Domain, team bool,
 		probe := r.practice[:min(probeCases, len(r.practice))]
 		r.step(fmt.Sprintf("%s on %d past cases", doing, len(probe)))
 		score := r.scorePractice(answer, probe, 0)
+		if r.budget.exceeded() != nil {
+			return score
+		}
 		all := score.all()
 		r.caseUSD = all.CostUSD / float64(len(probe))
 		r.trial = r.practice[:r.affordable(all.Tokens/len(probe), len(probe), tries)]
@@ -465,11 +468,15 @@ func (r *stewardRun) examine(ctx context.Context) {
 		team = r.f.scoreDefinition(ctx, r.best, r.rules, r.heldOut, true)
 	}
 	wg.Wait()
-	r.build.Single, r.build.TotalTokens = &single, r.build.TotalTokens+single.Tokens
+	r.build.TotalTokens += single.Tokens + team.Tokens
+	if r.budget.exceeded() != nil {
+		return
+	}
+	r.build.Single = &single
 	if len(r.bestDraft.Agents) == 0 {
 		return
 	}
-	r.build.Team, r.build.TotalTokens = &team, r.build.TotalTokens+team.Tokens
+	r.build.Team = &team
 	r.build.TeamKept = r.build.TeamRequired || team.Better(single)
 }
 
@@ -854,11 +861,12 @@ func (f *Factory) stewardScratch(ctx context.Context, def *domains.Domain, team 
 		_ = scratch.Close()
 		_ = os.RemoveAll(dir)
 	}
-	scratch.Provider = paidByBuild(ctx, f.Provider, teamCalls)
+	budget, _ := ctx.Value(buildBudgetKey{}).(*buildBudget)
+	scratch.build, scratch.Provider = budget, budget.charge(f.Provider, teamCalls)
 	scratch.Roles = providers.RoleSet{
-		Default: paidByBuild(ctx, f.Roles.Default, teamCalls), Worker: paidByBuild(ctx, f.Roles.Worker, teamCalls),
-		Steward: paidByBuild(ctx, f.Roles.Steward, teamCalls), Judge: paidByBuild(ctx, f.Roles.Judge, teamCalls),
-		Verifier: paidByBuild(ctx, f.Roles.Verifier, teamCalls),
+		Default: budget.charge(f.Roles.Default, teamCalls), Worker: budget.charge(f.Roles.Worker, teamCalls),
+		Steward: budget.charge(f.Roles.Steward, teamCalls), Judge: budget.charge(f.Roles.Judge, teamCalls),
+		Verifier: budget.charge(f.Roles.Verifier, teamCalls),
 	}
 	copied := *def
 	if copied.SpendingLimit >= copied.SpecialistPolicy.MaxCostUSD {

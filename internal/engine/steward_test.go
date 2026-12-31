@@ -46,6 +46,8 @@ type swarmModel struct {
 	slow time.Duration
 	// cost is what each call is charged, in USD.
 	cost float64
+	// costOnceDesigned replaces cost after the steward's next design.
+	costOnceDesigned float64
 	// readings answer the steward's questions about feedback, in order.
 	readings []string
 	// readRule answers them from the request instead.
@@ -60,6 +62,12 @@ var sizePattern = regexp.MustCompile(`\\*"name\\*":\\*"size\\*".*?\\*"value\\*":
 
 // limitPattern lets a design's own instructions decide the answers.
 var limitPattern = regexp.MustCompile(`big from ([0-9]+) up`)
+
+func (m *swarmModel) charge() float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return max(m.cost, 0.000001)
+}
 
 func (m *swarmModel) reply(raw string) string {
 	m.mu.Lock()
@@ -83,6 +91,9 @@ func (m *swarmModel) reply(raw string) string {
 		return `{"causes":["the limit is too high: sizes from 50 to 59 were called small"]}`
 	case strings.Contains(raw, "You are the steward."):
 		m.briefs = append(m.briefs, raw)
+		if m.costOnceDesigned > 0 {
+			m.cost = m.costOnceDesigned
+		}
 		design := m.designs[0]
 		if len(m.designs) > 1 {
 			m.designs = m.designs[1:]
@@ -174,7 +185,7 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": m.reply(string(raw))}}},
-			"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": max(m.cost, 0.000001)},
+			"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": m.charge()},
 		})
 	}))
 	t.Cleanup(llm.Close)

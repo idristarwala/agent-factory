@@ -12,7 +12,21 @@ func TestParallelCallsCannotPassTheLimitTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	first := make(chan error)
+	go func() {
+		_, err := budget.take(teamCalls)
+		first <- err
+	}()
+	select {
+	case <-first:
+		t.Fatal("a second call started before the first showed its price")
+	case <-time.After(50 * time.Millisecond):
+	}
 	budget.pay(teamCalls, held, 0.4)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	budget.pay(teamCalls, 0.4, 0)
 	// One more call of 0.4 fits. The next has to wait for what it really costs.
 	if held, err = budget.take(teamCalls); err != nil || held != 0.4 {
 		t.Fatalf("held %v err %v", held, err)

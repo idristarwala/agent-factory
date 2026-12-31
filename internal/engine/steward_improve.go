@@ -142,10 +142,11 @@ func (r *stewardRun) improve(ctx context.Context) error {
 		return r.adopt()
 	}
 	previous := r.f.scoreDefinition(ctx, current, r.rules, r.heldOut, teamKept)
-	r.build.Previous, r.build.TotalTokens = &previous, r.build.TotalTokens+previous.Tokens
+	r.build.TotalTokens += previous.Tokens
 	if err := r.budget.exceeded(); err != nil {
 		return err
 	}
+	r.build.Previous = &previous
 	if err := answered(&previous); err != nil {
 		return err
 	}

@@ -36,8 +36,10 @@ import (
 type Factory struct {
 	// ruleMu orders changes to which rules are on. learnMu keeps one round of
 	// learning at a time.
-	ruleMu, learnMu    *sync.Mutex
-	learnedAt          time.Time
+	ruleMu, learnMu *sync.Mutex
+	learnedAt       time.Time
+	// build is the budget a steward build's throwaway factory pays from.
+	build              *buildBudget
 	Store              *store.Store
 	Provider           providers.Provider
 	Roles              providers.RoleSet

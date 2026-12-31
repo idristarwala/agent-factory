@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -35,6 +36,9 @@ func TestABuildStopsAtItsSpendingLimit(t *testing.T) {
 			if practiced != (limit == 6) {
 				t.Fatalf("the limit was reached at the wrong time: %+v", build.Rounds)
 			}
+			if build.Single != nil || build.Team != nil || build.TeamKept {
+				t.Fatalf("a half-finished test was recorded: %+v", build)
+			}
 			if _, err := findDomain(f, "sort-parcels"); err == nil {
 				t.Fatal("half a test chose a design")
 			}
@@ -62,16 +66,54 @@ func TestAnImprovementThatRunsOutOfMoneyChangesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.cost, m.designs = 0.6, []string{strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 50 up.", 1)}
-	improved, err := f.ImproveSwarm(context.Background(), build.DomainID, "local")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if improved.Status != model.SwarmBuildFailed || !strings.Contains(improved.Reason, "spending limit") || improved.CostUSD > 4 {
-		t.Fatalf("%s: %s, spent %v", improved.Status, improved.Reason, improved.CostUSD)
+	// First while the current design is checked on practice cases, then while it
+	// is tested on held-back cases, under a limit the owner raised.
+	fixed := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 50 up.", 1)
+	for _, limit := range []float64{4, 5.2} {
+		d := before
+		d.SpendingLimit = limit
+		if err := f.Store.Put("domain", d.ID, d); err != nil {
+			t.Fatal(err)
+		}
+		m.cost, m.designs = 0.6, []string{fixed}
+		if limit > 4 {
+			m.cost, m.costOnceDesigned = 0.05, 0.6
+		}
+		improved, err := f.ImproveSwarm(context.Background(), build.DomainID, "local")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if improved.Status != model.SwarmBuildFailed || !strings.Contains(improved.Reason, "spending limit") || improved.CostUSD > limit+0.6 {
+			t.Fatalf("%s: %s, spent %v", improved.Status, improved.Reason, improved.CostUSD)
+		}
+		if limit > 4 && len(improved.Rounds) == 0 {
+			t.Fatal("the limit was reached before the new design was tried")
+		}
+		if improved.Previous != nil || improved.Single != nil || improved.Team != nil {
+			t.Fatalf("a half-finished test was recorded: %+v", improved)
+		}
 	}
 	after, err := findDomain(f, build.DomainID)
 	if err != nil || after.CurrentConfigurationID != before.CurrentConfigurationID {
 		t.Fatalf("the design changed: %v err %v", after.CurrentConfigurationID, err)
+	}
+}
+
+// A fallback model is paid from the same budget, whichever way it is reached.
+func TestAFallbackModelPaysFromTheBuildBudget(t *testing.T) {
+	fallback := &swarmModel{soloLimit: 90, teamLimit: 50, cost: 0.1}
+	stewardFactory(t, fallback)
+	t.Setenv("AGENT_FACTORY_FALLBACK_PROVIDER", "openai-compatible")
+	t.Setenv("AGENT_FACTORY_FALLBACK_BASE_URL", os.Getenv("OPENAI_COMPATIBLE_BASE_URL"))
+	t.Setenv("AGENT_FACTORY_FALLBACK_API_KEY", "test")
+	t.Setenv("AGENT_FACTORY_FALLBACK_MODEL", "test-model-fallback")
+	alone := strings.Replace(goodDesign, `"agents":[{"id":"size-check","role":"size-check","prompt":"Read the size.","tools":["wire_money"],"owns":["answer"]}]`, `"agents":[]`, 1)
+	f := stewardFactory(t, &swarmModel{designs: []string{alone}, down: true})
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)[20:40], SpendingLimit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if build.Status != model.SwarmBuildFailed || !strings.Contains(build.Reason, "spending limit") || build.CostUSD < 0.5 || build.CostUSD > 1 {
+		t.Fatalf("%s: %s, spent %v", build.Status, build.Reason, build.CostUSD)
 	}
 }

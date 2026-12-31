@@ -12,8 +12,9 @@ import (
 
 // buildBudget is the one spending limit of a steward build. The steward and
 // every throwaway factory pay from it. A call sets aside the price of the
-// dearest call of its kind so far, so parallel calls cannot pass the limit
-// together. Only calls that start before the first price is known can.
+// dearest call of its kind so far, and the first call of a kind runs alone, so
+// parallel calls cannot pass the limit together. One call that costs more than
+// any before it still can.
 type buildBudget struct {
 	mu   sync.Mutex
 	paid *sync.Cond
@@ -41,10 +42,11 @@ func (b *buildBudget) take(kind string) (float64, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for {
-		price := b.dearest[kind]
+		price, known := b.dearest[kind]
 		switch {
 		case b.refused:
 			return 0, b.err()
+		case !known && b.running > 0 && b.spent < b.limit:
 		case b.spent < b.limit && b.spent+b.held+price <= b.limit:
 			b.held += price
 			b.running++
@@ -63,7 +65,9 @@ func (b *buildBudget) pay(kind string, held, cost float64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.running--
-	b.held -= held
+	if b.held -= held; b.running == 0 {
+		b.held = 0
+	}
 	b.spent += cost
 	b.dearest[kind] = math.Max(b.dearest[kind], cost)
 	b.paid.Broadcast()
@@ -107,10 +111,14 @@ func (b *buildBudget) left(kind string, calls int) float64 {
 // Other contexts get the provider back unchanged.
 func paidByBuild(ctx context.Context, provider providers.Provider, kind string) providers.Provider {
 	budget, _ := ctx.Value(buildBudgetKey{}).(*buildBudget)
-	if budget == nil || provider == nil {
+	return budget.charge(provider, kind)
+}
+
+func (b *buildBudget) charge(provider providers.Provider, kind string) providers.Provider {
+	if b == nil || provider == nil {
 		return provider
 	}
-	return &paidProvider{Provider: provider, budget: budget, kind: kind}
+	return &paidProvider{Provider: provider, budget: b, kind: kind}
 }
 
 type paidProvider struct {
