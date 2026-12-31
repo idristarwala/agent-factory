@@ -619,7 +619,7 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		return run
 	}
 	tools, _ := f.domainTools(d)
-	scoped := filterSpecialistTools(tools, spec.Tools)
+	scoped := append(filterSpecialistTools(tools, spec.Tools), f.namedForecastTools(d, spec.Tools)...)
 	specialistReq := req
 	specialistReq.Purpose = "specialist"
 	boardCtx := f.boardContextFor(c, spec)
@@ -649,6 +649,12 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 			break
 		}
 		turns++
+		if turns == policy.MaxTurnsPerSpecialist && len(traces) > 0 {
+			// The last turn is for the report. Without it an agent can spend every
+			// turn on tools and hand the team nothing.
+			specialistReq.Tools = nil
+			specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "user", Content: "This is your last turn. Do not call tools. Report now from the results you have, in the JSON format you were asked for."})
+		}
 		resp, err := worker.Complete(call.context(), specialistReq)
 		f.recordModelCall(d.ID, "specialist", worker, resp)
 		usage = addProviderUsage(usage, resp.Usage)
@@ -671,7 +677,7 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		}
 		specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "assistant", Content: resp.Text, ToolCalls: resp.ToolCalls})
 		for _, trace := range traces[len(traces)-len(resp.ToolCalls):] {
-			specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "tool", Name: trace.ToolName, ToolCallID: trace.ToolCallID, Content: fmt.Sprint(trace.Result)})
+			specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "tool", Name: trace.ToolName, ToolCallID: trace.ToolCallID, Content: toolResultText(trace.Result)})
 		}
 	}
 	if turns >= policy.MaxTurnsPerSpecialist && parsed == nil && run.Status == "completed" {
@@ -697,6 +703,18 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 	run.FinishedAt = f.Clock.NowISO()
 	f.event("specialist_run", map[string]any{"case_id": c.ID, "role": run.Role, "status": run.Status, "turns": turns})
 	return run
+}
+
+// toolResultText gives the model JSON, not Go's print format.
+func toolResultText(result any) string {
+	if text, ok := result.(string); ok {
+		return text
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return fmt.Sprint(result)
+	}
+	return string(raw)
 }
 
 // findingRequest swaps the case's answer contract for a single finding.

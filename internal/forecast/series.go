@@ -36,6 +36,8 @@ type CutoffResult struct {
 	Used          int       `json:"used"`
 	DroppedFuture int       `json:"dropped_future"`
 	LeakageEvents int       `json:"leakage_events"`
+	// ImputedStockouts are the periods filled in because nothing was in stock.
+	ImputedStockouts []StockoutWindow `json:"imputed_stockouts,omitempty"`
 }
 
 // ParseSeries accepts []float64, []any numbers, or []{ts,value} objects.

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -59,6 +60,7 @@ type stewardDraftDomain struct {
 	Assumptions    []string
 	Questions      []string
 	Change         string
+	Tools          []string
 }
 
 // BuildSwarm lets the steward turn a goal into a working domain. It drafts the
@@ -435,7 +437,7 @@ func (f *Factory) askSteward(ctx context.Context, steward providers.Provider, in
 		}
 		examples = append(examples, map[string]any{"input": caseInput(item), "answer": item.Expected})
 	}
-	brief := map[string]any{"goal": in.Goal, "past_cases": examples, "max_agents": in.MaxAgents}
+	brief := map[string]any{"goal": in.Goal, "past_cases": examples, "max_agents": in.MaxAgents, "available_tools": stewardTools()}
 	if len(answers) > 0 {
 		brief["known_answers"] = answers
 	}
@@ -476,13 +478,13 @@ func stewardSchema() map[string]any {
 	texts := map[string]any{"type": "array", "items": text}
 	return map[string]any{
 		"type": "object", "additionalProperties": false,
-		"required": []any{"id", "case_definition", "skill", "allowed_answers", "agents", "assumptions", "questions", "change"},
+		"required": []any{"id", "case_definition", "skill", "allowed_answers", "tools", "agents", "assumptions", "questions", "change"},
 		"properties": map[string]any{
 			"id": text, "case_definition": text, "skill": text, "allowed_answers": texts,
-			"assumptions": texts, "questions": texts, "change": text,
+			"assumptions": texts, "questions": texts, "change": text, "tools": texts,
 			"agents": map[string]any{"type": "array", "items": map[string]any{
-				"type": "object", "additionalProperties": false, "required": []any{"id", "role", "prompt"},
-				"properties": map[string]any{"id": text, "role": text, "prompt": text},
+				"type": "object", "additionalProperties": false, "required": []any{"id", "role", "prompt", "tools"},
+				"properties": map[string]any{"id": text, "role": text, "prompt": text, "tools": texts},
 			}},
 		},
 	}
@@ -495,7 +497,7 @@ func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain 
 		ID: slugID(asString(parsed["id"])), CaseDefinition: strings.TrimSpace(asString(parsed["case_definition"])),
 		Skill: strings.TrimSpace(asString(parsed["skill"])), Answers: stringSlice(parsed["allowed_answers"]),
 		Assumptions: stringSlice(parsed["assumptions"]), Questions: stringSlice(parsed["questions"]),
-		Change: strings.TrimSpace(asString(parsed["change"])),
+		Change: strings.TrimSpace(asString(parsed["change"])), Tools: grantable(stringSlice(parsed["tools"])),
 	}
 	if len(draft.Questions) > 3 {
 		draft.Questions = draft.Questions[:3]
@@ -507,7 +509,8 @@ func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain 
 			continue
 		}
 		seen[id] = true
-		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward"})
+		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward", Tools: grantable(spec.Tools)})
+		draft.Tools = append(draft.Tools, grantable(spec.Tools)...)
 	}
 	return draft
 }
@@ -515,9 +518,9 @@ func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain 
 func draftDoc(draft stewardDraftDomain) map[string]any {
 	agents := []map[string]any{}
 	for _, agent := range draft.Agents {
-		agents = append(agents, map[string]any{"id": agent.ID, "role": agent.Role, "prompt": agent.Prompt})
+		agents = append(agents, map[string]any{"id": agent.ID, "role": agent.Role, "prompt": agent.Prompt, "tools": agent.Tools})
 	}
-	return map[string]any{"id": draft.ID, "case_definition": draft.CaseDefinition, "skill": draft.Skill, "agents": agents}
+	return map[string]any{"id": draft.ID, "case_definition": draft.CaseDefinition, "skill": draft.Skill, "tools": draft.Tools, "agents": agents}
 }
 
 func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, answers []string, fields []model.AnswerField) (*domains.Domain, error) {
@@ -554,6 +557,11 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 			MaxSpecialists: in.MaxAgents, MaxTotalTokens: 60000, MaxCostUSD: 2, MaxWallTimeSeconds: 180, RequireBaselineGate: &optional,
 			MaxRounds: 2,
 		},
+	}
+	if len(draft.Tools) > 0 {
+		def.PatternVocab.Tasks = []string{"forecasting"}
+		// Every tool call is another turn that rereads the case.
+		def.SpecialistPolicy.MaxTotalTokens, def.SpecialistPolicy.MaxTurnsPerSpecialist = 200000, 6
 	}
 	return def, domains.ValidateDefinition(def)
 }
@@ -634,6 +642,8 @@ func (f *Factory) scoreCases(ctx context.Context, domainID string, cases []Label
 		total.Correct += part.Correct
 		total.Fields += part.Fields
 		total.FieldsCorrect += part.FieldsCorrect
+		total.Numbers += part.Numbers
+		total.Closeness += part.Closeness
 		total.Total += part.Total
 		total.Errors += part.Errors
 		total.Tokens += part.Tokens
@@ -663,6 +673,7 @@ func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []Label
 		score.Errors = len(cases)
 		return score
 	}
+	score.Numbers = len(cases) * len(numberFields(d))
 	for i, item := range cases {
 		prop, caseID, err := scratch.answerPastCase(ctx, d, item, fmt.Sprintf("past-%d", i))
 		if err != nil {
@@ -671,6 +682,7 @@ func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []Label
 		}
 		if err == nil {
 			score.FieldsCorrect += matchingFields(prop.Answer, item.Expected)
+			score.Closeness += closeness(d, prop.Answer, item.Expected)
 		}
 		if err == nil && pastAnswerMatches(d, prop.Answer, item.Expected) {
 			score.Correct++
@@ -725,6 +737,41 @@ func matchingFields(got, want any) int {
 		}
 	}
 	return right
+}
+
+func numberFields(d model.Domain) []string {
+	var names []string
+	for _, field := range d.AnswerFields {
+		if field.Type == "number" {
+			names = append(names, field.Name)
+		}
+	}
+	return names
+}
+
+// closeness adds up how near each number came to the known one.
+func closeness(d model.Domain, got, want any) float64 {
+	expected, structured := asStructuredMap(want)
+	if !structured {
+		expected = map[string]any{}
+		if len(d.AnswerFields) == 1 {
+			expected[d.AnswerFields[0].Name] = want
+		}
+	}
+	given, _ := asStructuredMap(got)
+	sum := 0.0
+	for _, name := range numberFields(d) {
+		answer, ok := numericValue(given[name])
+		known, wanted := numericValue(expected[name])
+		switch {
+		case !ok || !wanted || math.IsNaN(answer):
+		case answer == known:
+			sum++
+		case known != 0:
+			sum += math.Max(0, 1-math.Abs(answer-known)/math.Abs(known))
+		}
+	}
+	return sum
 }
 
 func (f *Factory) teamReports(caseID string) []map[string]any {

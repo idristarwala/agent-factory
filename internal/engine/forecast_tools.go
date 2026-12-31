@@ -1,8 +1,14 @@
 package engine
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"math"
+	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/idristarwala/agent-factory/internal/forecast"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -14,6 +20,7 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 		"properties": map[string]any{
 			"values":        map[string]any{"type": "array"},
 			"history":       map[string]any{"type": "array"},
+			"inventory":     map[string]any{"type": "array", "description": "Stock for the same periods. Periods with no stock and no sales are filled in before fitting."},
 			"horizon":       map[string]any{"type": "integer"},
 			"period":        map[string]any{"type": "integer"},
 			"model":         map[string]any{"type": "string"},
@@ -24,7 +31,7 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 			"quantiles":     map[string]any{"type": "array"},
 		},
 	}
-	return []registeredTool{
+	tools := []registeredTool{
 		builtinTool(forecast.ToolForecastSeries, "Forecast a series with a labeled engine. Agents must call this instead of inventing numbers. Go fallbacks are named go-fallback and are never reported as statsforecast.", schemaValues),
 		builtinTool(forecast.ToolBacktestForecast, "Rolling-origin forecast backtest with point-in-time cutoffs and zero future leakage.", schemaValues),
 		builtinTool(forecast.ToolSelectForecastModel, "Select a forecast model by rolling-origin error and return ensemble weights.", schemaValues),
@@ -73,6 +80,124 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 		builtinTool(forecast.ToolDetectRegimes, "Detect level, slope, seasonality, variance, and intermittency regimes with PELT or BOCPD.", schemaValues),
 		builtinTool(forecast.ToolResidualCritic, "Compare rolling-origin residuals before and after a candidate change before confirming a regime shift.", schemaValues),
 	}
+	for i := range tools {
+		tools[i].InputSchema = withSeriesNames(tools[i].InputSchema)
+	}
+	return tools
+}
+
+// seriesArgs are the arguments that hold one number per period.
+var seriesArgs = []string{"values", "history", "sales", "inventory"}
+
+// withSeriesNames lets an agent name the evidence that holds a series, so it
+// never has to copy the numbers.
+func withSeriesNames(schema map[string]any) map[string]any {
+	props, _ := schema["properties"].(map[string]any)
+	out := map[string]any{}
+	for name, prop := range props {
+		out[name] = prop
+	}
+	for _, name := range seriesArgs {
+		if props[name] != nil {
+			out[name+"_from"] = map[string]any{"type": "string", "description": "Name of the case evidence that holds " + name + ". Prefer this to copying numbers."}
+		}
+	}
+	copied := map[string]any{}
+	for key, value := range schema {
+		copied[key] = value
+	}
+	copied["properties"] = out
+	return copied
+}
+
+// fillSeries replaces each "<name>_from" argument with the numbers it points at.
+func (f *Factory) fillSeries(ctx context.Context, c model.Case, args map[string]any) (map[string]any, error) {
+	out := map[string]any{}
+	for key, value := range args {
+		out[key] = value
+	}
+	var known map[string]any
+	for _, name := range seriesArgs {
+		from := strings.TrimSpace(asString(args[name+"_from"]))
+		delete(out, name+"_from")
+		if from == "" {
+			continue
+		}
+		if known == nil {
+			known = map[string]any{}
+			for key, value := range c.Input {
+				known[key] = value
+			}
+			if c.SnapshotID != "" {
+				facts, err := f.snapshotFacts(ctx, c.SnapshotID)
+				if err != nil {
+					return nil, err
+				}
+				for _, fact := range facts {
+					known[fact.Name] = fact.Value
+				}
+			}
+		}
+		value, ok := known[from]
+		if !ok {
+			names := make([]string, 0, len(known))
+			for key := range known {
+				names = append(names, key)
+			}
+			sort.Strings(names)
+			return nil, fmt.Errorf("the case has no evidence named %q; it has %s", from, strings.Join(names, ", "))
+		}
+		numbers, err := seriesNumbers(value)
+		if err != nil {
+			return nil, fmt.Errorf("%s is not a series of numbers: %w", from, err)
+		}
+		out[name] = numbers
+	}
+	return out, nil
+}
+
+func seriesNumbers(value any) (any, error) {
+	text, ok := value.(string)
+	if !ok {
+		return value, nil
+	}
+	var parsed []any
+	if json.Unmarshal([]byte(text), &parsed) == nil {
+		return parsed, nil
+	}
+	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ';' || r == '|' || unicode.IsSpace(r) }) {
+		number, err := strconv.ParseFloat(part, 64)
+		if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
+			return nil, fmt.Errorf("%q is not a number", part)
+		}
+		parsed = append(parsed, number)
+	}
+	if len(parsed) == 0 {
+		return nil, fmt.Errorf("it is empty")
+	}
+	return parsed, nil
+}
+
+// withoutEcho drops the input series from a result, because the agent has it.
+func withoutEcho(result any) any {
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return result
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return result
+	}
+	drop := func(doc map[string]any) {
+		if cutoff, ok := doc["cutoff"].(map[string]any); ok {
+			delete(cutoff, "values")
+		}
+	}
+	drop(doc)
+	if inner, ok := doc["forecast"].(map[string]any); ok {
+		drop(inner)
+	}
+	return doc
 }
 
 func forecastToolsEnabled(d model.Domain) bool {
@@ -85,6 +210,48 @@ func forecastToolsEnabled(d model.Domain) bool {
 		}
 	}
 	return false
+}
+
+// stewardGrants are the tools a steward may give its agents. They only calculate:
+// they read nothing, reach no network, and change nothing.
+var stewardGrants = []string{
+	forecast.ToolForecastSeries, forecast.ToolBacktestForecast, forecast.ToolSelectForecastModel,
+	forecast.ToolClassifyDemand, forecast.ToolForecastIntermittent, forecast.ToolImputeStockouts,
+	forecast.ToolDetectRegimes,
+}
+
+func grantable(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if contains(stewardGrants, name) && !contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func stewardTools() []map[string]any {
+	var out []map[string]any
+	for _, tool := range (&Factory{}).forecastBuiltinTools() {
+		if contains(stewardGrants, tool.Name) {
+			out = append(out, map[string]any{"name": tool.Name, "purpose": tool.Description})
+		}
+	}
+	return out
+}
+
+// namedForecastTools returns the forecasting tools an agent was given by name.
+func (f *Factory) namedForecastTools(d model.Domain, names []string) []registeredTool {
+	var out []registeredTool
+	if !forecastToolsEnabled(d) {
+		return out
+	}
+	for _, tool := range f.forecastBuiltinTools() {
+		if contains(names, tool.Name) {
+			out = append(out, tool)
+		}
+	}
+	return out
 }
 
 func (f *Factory) handleForecastTool(name string, args map[string]any) (any, bool, error) {

@@ -3720,6 +3720,9 @@
                 "practice": {
                   "additionalProperties": false,
                   "properties": {
+                    "closeness": {
+                      "type": "number"
+                    },
                     "correct": {
                       "type": "integer"
                     },
@@ -3774,6 +3777,9 @@
                         "type": "object"
                       },
                       "type": "array"
+                    },
+                    "numbers": {
+                      "type": "integer"
                     },
                     "tokens": {
                       "type": "integer"

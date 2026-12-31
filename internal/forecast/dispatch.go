@@ -105,6 +105,11 @@ func pitSeries(args map[string]any) ([]float64, CutoffResult, error) {
 	if err != nil {
 		return nil, cut, err
 	}
+	if inventory, _, invErr := ParseSeries(args["inventory"]); invErr == nil && len(inventory) == len(values) {
+		// Weeks with nothing to sell say nothing about demand.
+		filled, windows, _ := ImputeStockouts(cut.Values, inventory[:len(cut.Values)])
+		cut.Values, cut.ImputedStockouts = filled, windows
+	}
 	if len(cut.Values) == 0 {
 		return nil, cut, fmt.Errorf("no observations remain at or before the cutoff")
 	}
