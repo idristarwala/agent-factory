@@ -56,6 +56,8 @@ type SwarmBuild struct {
 	TotalTokens  int      `json:"total_tokens"`
 	// CostUSD is everything the build spent. Its spending limit holds for this sum.
 	CostUSD float64 `json:"cost_usd,omitempty"`
+	// SpendingLimit is the USD cap for this build and, for a new domain, the domain it creates.
+	SpendingLimit float64 `json:"spending_limit,omitempty"`
 	// GoalMet says whether enough held-back answers were right, more than one
 	// fixed answer would get, and a numeric design beat repeating today's value
 	// by MinSkill. It is empty when nothing was tested.

@@ -75,7 +75,10 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 		return nil, err
 	}
 	rules := f.activeRules(d)
-	in := buildDefaults(design.Input)
+	in, err := buildDefaults(design.Input)
+	if err != nil {
+		return nil, f.refuse("ImproveSwarm", err.Error())
+	}
 	in.ActorID, in.DomainID, in.Rules = actorID, domainID, ruleStatements(rules)
 	// The owner may have changed these since the build.
 	in.SpendingLimit, in.Governance = d.SpendingLimit, domainGovernanceMode(d)
@@ -97,6 +100,7 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "improve", DomainID: domainID, Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: actorID, CreatedAt: f.Clock.NowISO(),
 		PracticeCases: len(run.practice), HeldOutCases: len(run.heldOut), Agents: design.Draft.Agents, TeamKept: design.TeamKept, Rounds: []model.SwarmBuildRound{},
+		SpendingLimit: d.SpendingLimit,
 	}
 	return run, nil
 }

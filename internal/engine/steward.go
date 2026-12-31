@@ -66,6 +66,7 @@ type BuildSwarmInput struct {
 	// (autonomous, the default) or a person (hybrid and human_governed).
 	Governance string
 	// SpendingLimit is the new domain's limit in USD, and what building it may cost.
+	// Zero uses the factory default. A negative value is refused.
 	SpendingLimit float64
 	// MinSkill is how much lower a numeric design's error must be than repeating
 	// today's value. Zero means the default of 10%. A negative value is refused.
@@ -143,7 +144,10 @@ func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
 	default:
 		return nil, f.refuse("BuildSwarm", "governance is autonomous, hybrid or human_governed")
 	}
-	in = buildDefaults(in)
+	in, err := buildDefaults(in)
+	if err != nil {
+		return nil, f.refuse("BuildSwarm", err.Error())
+	}
 	answers, fields, err := answerShape(in.Cases)
 	if err != nil {
 		return nil, f.refuse("BuildSwarm", err.Error())
@@ -153,6 +157,7 @@ func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "build", Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: in.ActorID, CreatedAt: f.Clock.NowISO(),
 		PracticeCases: len(practice), HeldOutCases: len(heldOut), Agents: []model.SpecialistTemplate{}, Rounds: []model.SwarmBuildRound{},
+		SpendingLimit: in.SpendingLimit,
 	}
 	return run, nil
 }
@@ -649,7 +654,7 @@ func (r *stewardRun) adopt() error {
 	return r.f.save("swarm_design", d.ID, record)
 }
 
-func buildDefaults(in BuildSwarmInput) BuildSwarmInput {
+func buildDefaults(in BuildSwarmInput) (BuildSwarmInput, error) {
 	if in.MaxRounds <= 0 {
 		in.MaxRounds = defaultBuildRounds
 	}
@@ -659,8 +664,15 @@ func buildDefaults(in BuildSwarmInput) BuildSwarmInput {
 	if in.MaxTokens <= 0 {
 		in.MaxTokens = defaultBuildTokens
 	}
-	if in.SpendingLimit <= 0 {
-		in.SpendingLimit = defaultBuildLimitUSD
+	if in.SpendingLimit < 0 || (in.SpendingLimit != 0 && !validBuildLimit(in.SpendingLimit)) {
+		return in, fmt.Errorf("a spending limit must be greater than zero")
+	}
+	if in.SpendingLimit == 0 {
+		limit, err := DefaultBuildLimitUSD()
+		if err != nil {
+			return in, err
+		}
+		in.SpendingLimit = limit
 	}
 	if in.MinSkill == 0 {
 		in.MinSkill = defaultMinSkill
@@ -668,7 +680,7 @@ func buildDefaults(in BuildSwarmInput) BuildSwarmInput {
 	if in.Governance == "" {
 		in.Governance = model.GovernanceAutonomous
 	}
-	return in
+	return in, nil
 }
 
 func (f *Factory) saveBuild(build model.SwarmBuild) (model.SwarmBuild, error) {
