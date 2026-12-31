@@ -212,6 +212,9 @@ func TestAdmitCasesInlineEvidenceAndActivationConflict(t *testing.T) {
 	if status["default_build_limit_usd"] != 25.0 {
 		t.Fatalf("status missing default build limit: %#v", status)
 	}
+	if status["default_build_tokens"] != 3000000.0 {
+		t.Fatalf("status missing default build tokens: %#v", status)
+	}
 	metrics := get(t, token, srv.URL+"/api/metrics").(map[string]any)
 	if metrics["token_usage"] == nil {
 		t.Fatalf("metrics missing token_usage: %#v", metrics)
