@@ -351,13 +351,20 @@ func usageCostModel(d model.Domain, usage providers.Usage, fallback float64, mod
 		// OpenAI completion_tokens already includes reasoning_tokens.
 		total = usage.PromptTokens + usage.CompletionTokens
 	}
-	if total == 0 {
+	if total == 0 && usage.CostUSD == 0 {
 		return fallback
 	}
 	promptRate := d.UnitCosts["prompt_token"]
 	completionRate := d.UnitCosts["completion_token"]
 	tokenRate := d.UnitCosts["token"]
 	if promptRate == 0 && completionRate == 0 && tokenRate == 0 {
+		if reported := usage.CostUSD; reported > 0 {
+			rest := usage.Unpriced
+			if rest.Total == 0 {
+				return reported
+			}
+			return reported + usageCostModel(d, providers.Usage{PromptTokens: rest.Prompt, CompletionTokens: rest.Completion, TotalTokens: rest.Total}, 0, modelID)
+		}
 		if catalogPrompt, catalogCompletion, ok := providers.TokenRatesUSD(modelID); ok {
 			return float64(usage.PromptTokens)*catalogPrompt + float64(usage.CompletionTokens)*catalogCompletion
 		}
