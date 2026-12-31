@@ -32,6 +32,16 @@ const pattern = {
 };
 
 describe("PatternReview", () => {
+  it("says when a pattern is a past event and why it was confirmed", () => {
+    const past = { ...pattern, event_over: true, reason: "the event started and ended before the holdout" };
+    render(
+      <PatternReview patterns={[past]} alerts={[]} loading={false} error="" canReview={false} onOpen={vi.fn()} onReview={vi.fn()} onAck={vi.fn()} selected={past} />,
+    );
+    expect(screen.getByText("Past event")).toBeTruthy();
+    expect(screen.getByText("Past event, already over")).toBeTruthy();
+    expect(screen.getByText(/started and ended before the holdout/)).toBeTruthy();
+  });
+
   it("lists, filters, and shows evidence, stats, hypotheses, and review actions", async () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();

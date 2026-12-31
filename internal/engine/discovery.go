@@ -646,6 +646,9 @@ type PatternValidation struct {
 	DiscoveryRunID  string                 `json:"discovery_run_id,omitempty"`
 	CreatedAt       string                 `json:"created_at"`
 	Replication     *model.ReplicationGate `json:"replication,omitempty"`
+	// EventOver marks an event that ended before the holdout. Reason says how it
+	// was confirmed.
+	EventOver bool `json:"event_over,omitempty"`
 }
 
 func (f *Factory) discoveryPolicy(d model.Domain) model.DiscoveryPolicy {
