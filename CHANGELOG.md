@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.9.0 - 2026-12-31
+
 ### Docs
 
 - Any building agent may merge after Antigravity's ready-to-merge review, and each agent labels the issues and pull requests it claims. See #773.
