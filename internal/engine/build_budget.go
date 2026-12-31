@@ -25,6 +25,18 @@ type buildBudget struct {
 	running     int
 	dearest     map[string]float64
 	refused     bool
+	// domain is set when the money belongs to a domain that already works. Each
+	// call then reserves its price there first, so an improvement, other
+	// improvements and live cases cannot pass the domain's limit together.
+	domain domainBudget
+	// unpaid is the first charge the domain's budget did not take.
+	unpaid error
+}
+
+// domainBudget is a domain's own ledger.
+type domainBudget struct {
+	reserve func(amount float64) (string, error)
+	settle  func(reservation string, cost *float64) error
 }
 
 type buildBudgetKey struct{}
@@ -71,6 +83,24 @@ func (b *buildBudget) pay(kind string, held, cost float64) {
 	b.spent += cost
 	b.dearest[kind] = math.Max(b.dearest[kind], cost)
 	b.paid.Broadcast()
+}
+
+// refuse ends the build's spending.
+func (b *buildBudget) refuse() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.refused = true
+	b.stop()
+	b.paid.Broadcast()
+	return b.err()
+}
+
+func (b *buildBudget) notPaid(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.unpaid == nil {
+		b.unpaid = err
+	}
 }
 
 func (b *buildBudget) err() error {
@@ -138,6 +168,17 @@ func (p *paidProvider) Complete(ctx context.Context, req providers.Request) (pro
 	}
 	cost := 0.0
 	defer func() { p.budget.pay(p.kind, held, cost) }()
+	if ledger := p.budget.domain; ledger.reserve != nil {
+		reservation, err := ledger.reserve(held)
+		if err != nil {
+			return providers.Response{}, p.budget.refuse()
+		}
+		defer func() {
+			if err := ledger.settle(reservation, &cost); err != nil {
+				p.budget.notPaid(err)
+			}
+		}()
+	}
 	resp, err := p.Provider.Complete(ctx, req)
 	cost = usageCostModel(model.Domain{}, resp.Usage, 0, p.Model())
 	return resp, err

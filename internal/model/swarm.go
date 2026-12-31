@@ -47,6 +47,9 @@ type SwarmBuild struct {
 	TotalTokens int         `json:"total_tokens"`
 	// CostUSD is everything the build spent. Its spending limit holds for this sum.
 	CostUSD float64 `json:"cost_usd,omitempty"`
+	// GoalMet says whether enough held-back answers were right, and more than one
+	// fixed answer would get. It is empty when nothing was tested.
+	GoalMet *bool `json:"goal_met,omitempty"`
 	// Rules were supplied with the goal or are already on for the domain.
 	Rules      []RuleRef `json:"rules,omitempty"`
 	CreatedBy  string    `json:"created_by,omitempty"`
@@ -77,12 +80,14 @@ type SwarmScore struct {
 	FieldsCorrect int `json:"fields_correct,omitempty"`
 	// Numbers counts numeric answers. Closeness adds up how near each one came:
 	// 1 is exact, 0 is off by the whole amount or more.
-	Numbers   int         `json:"numbers,omitempty"`
-	Closeness float64     `json:"closeness,omitempty"`
-	Errors    int         `json:"errors,omitempty"`
-	Tokens    int         `json:"tokens"`
-	CostUSD   float64     `json:"cost_usd,omitempty"`
-	Misses    []SwarmMiss `json:"misses,omitempty"`
+	Numbers   int     `json:"numbers,omitempty"`
+	Closeness float64 `json:"closeness,omitempty"`
+	// NumbersExact counts the numeric answers that were exactly right.
+	NumbersExact int         `json:"numbers_exact,omitempty"`
+	Errors       int         `json:"errors,omitempty"`
+	Tokens       int         `json:"tokens"`
+	CostUSD      float64     `json:"cost_usd,omitempty"`
+	Misses       []SwarmMiss `json:"misses,omitempty"`
 }
 
 // SwarmMiss is one case the design answered wrongly.
@@ -139,6 +144,15 @@ func (s SwarmScore) withMissingAnswersRight() SwarmScore {
 	s.FieldsCorrect = min(s.FieldsCorrect+missing(s.Fields), s.Fields)
 	s.Closeness = min(s.Closeness+float64(missing(s.Numbers)), float64(s.Numbers))
 	return s
+}
+
+// Share is how much of the job was done right. Unlike Rate, it counts the other
+// fields of an answer beside its numbers.
+func (s SwarmScore) Share() float64 {
+	if s.Numbers > 0 && s.Fields > s.Numbers {
+		return (s.Closeness + float64(s.FieldsCorrect-s.NumbersExact)) / float64(s.Fields)
+	}
+	return s.Rate()
 }
 
 // Rate is the share answered correctly: of fields when answers have them,

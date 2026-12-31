@@ -86,14 +86,21 @@ export function keptReason(build: SwarmBuildView): string {
   return `The agents you had are still in use${why ? `, because ${why}` : ""}.`;
 }
 
+/** Older builds have no verdict, so their score decides. */
+export function goodEnough(build: SwarmBuildView): boolean {
+  const score = countIn(finalScore(build));
+  return build.goal_met ?? (!score || score.right / score.total >= reliable);
+}
+
 export function buildResult(build: SwarmBuildView): string {
   const score = countIn(finalScore(build));
   if (!score) {
     return "They are not tested, because there were too few examples to keep some aside. Check their answers with care.";
   }
   const text = `They got ${countText(score)} on examples they had not seen.`;
-  if (score.right / score.total < reliable) {
-    return `${text} That is too many mistakes to rely on. More examples, or a rule you know, can help.`;
+  if (!goodEnough(build)) {
+    const why = score.right / score.total < reliable ? "too many mistakes to rely on" : "no better than always giving the most common answer";
+    return `${text} That is ${why}. More examples, or a rule you know, can help.`;
   }
   return score.requests < 30 ? `${text} That is a small test, so take it as an early sign.` : text;
 }

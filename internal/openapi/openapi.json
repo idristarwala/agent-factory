@@ -3750,6 +3750,9 @@
           "goal": {
             "type": "string"
           },
+          "goal_met": {
+            "type": "boolean"
+          },
           "held_out_cases": {
             "type": "integer"
           },
@@ -3859,6 +3862,9 @@
                       "type": "array"
                     },
                     "numbers": {
+                      "type": "integer"
+                    },
+                    "numbers_exact": {
                       "type": "integer"
                     },
                     "tokens": {

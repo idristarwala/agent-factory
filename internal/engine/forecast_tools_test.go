@@ -145,7 +145,7 @@ func TestAnswersComparedAsTextAndNumbers(t *testing.T) {
 		got, want any
 		near      float64
 	}{{90.0, 100.0, 0.9}, {"100", 100.0, 1}, {500.0, 100.0, 0}, {0.0, 0.0, 1}, {3.0, 0.0, 0}, {"NaN", 100.0, 0}, {"many", 100.0, 0}, {nil, 100.0, 0}} {
-		if near := closeness(d, map[string]any{"units": tt.got}, tt.want); near != tt.near {
+		if near, _ := closeness(d, map[string]any{"units": tt.got}, tt.want); near != tt.near {
 			t.Errorf("%v for %v: %v", tt.got, tt.want, near)
 		}
 	}

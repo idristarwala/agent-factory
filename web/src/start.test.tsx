@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import { buildResult, buildSteps, openBuilds, plainStep } from "./builds";
+import { buildResult, buildSteps, goodEnough, openBuilds, plainStep } from "./builds";
 import { csvCells, isLabeled, likelyAnswer, readExamples } from "./examples";
 
 const csv = 'text,Team\n"Broken, and ""wet""",returns\nWrong bill,billing\nNo idea,\n';
@@ -59,7 +59,7 @@ describe("starting a goal", () => {
     const confirm = screen.getByRole("region", { name: "Before it starts" });
     expect(confirm).toHaveTextContent("This spends money");
     expect(confirm).toHaveTextContent("With 2 examples, it can try up to 6 answers");
-    expect(confirm).toHaveTextContent("no firm spending limit for a build yet, and it cannot be stopped");
+    expect(confirm).toHaveTextContent("stops when it has spent about $25");
     expect(within(confirm).getByRole("button", { name: "Not yet" })).toHaveFocus();
     expect(screen.getByLabelText("Your goal")).toBeDisabled();
     expect(posts).toEqual([]);
@@ -216,6 +216,8 @@ describe("reading examples and builds", () => {
   it("does not praise a poor or missing test", () => {
     expect(buildResult({ single: { correct: 20, total: 40 } })).toContain("too many mistakes to rely on");
     expect(buildResult({})).toContain("not tested");
+    expect(buildResult({ goal_met: false, single: { correct: 36, total: 40 } })).toContain("no better than always giving the most common answer");
+    expect([goodEnough({ single: { correct: 20, total: 40 } }), goodEnough({ goal_met: true, single: { correct: 0, total: 40 } }), goodEnough({})]).toEqual([false, true, true]);
     expect(buildResult({ single: { correct: 39, total: 40 }, team: { correct: 10, total: 40 } })).toBe("They got 39 of 40 right on examples they had not seen.");
   });
 

@@ -82,6 +82,21 @@ func (s *Store) ReserveBudget(domainID string, amount float64, limit float64) (s
 	return id, nil
 }
 
+// RecordSpending commits money that is already spent. Unlike a reservation it is
+// never refused, because leaving it out would hide it.
+func (s *Store) RecordSpending(domainID string, amount, limit float64) error {
+	if amount <= 0 {
+		return nil
+	}
+	return s.Tx(func(tx *sql.Tx) error {
+		if err := s.EnsureBudget(tx, domainID, limit); err != nil {
+			return err
+		}
+		_, err := tx.Exec(s.q(`UPDATE budget SET committed = committed + ? WHERE domain_id = ? AND COALESCE(tenant_id, '') = ?`), amount, domainID, s.currentTenantID())
+		return err
+	})
+}
+
 func (s *Store) SettleBudget(reservationID string, actual *float64) error {
 	return s.Tx(func(tx *sql.Tx) error {
 		var domainID, status string

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/canonical"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
@@ -39,6 +40,8 @@ const (
 	maxCaseTokens     = 2_000_000
 	maxCaseSeconds    = 3600
 	stalledBuildAfter = 30 * time.Minute
+	// goalRate is the share of held-back answers that must be right.
+	goalRate = 0.8
 )
 
 // BuildSwarmInput is all the steward needs: a goal, and past cases when there are any.
@@ -98,12 +101,7 @@ func (f *Factory) StartSwarmBuild(in BuildSwarmInput) (model.SwarmBuild, error) 
 }
 
 func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
-	if in.ActorID != "" && in.ActorID != "local" {
-		if _, err := f.requirePolicyActor(in.ActorID, "BuildSwarm"); err != nil {
-			return nil, err
-		}
-	}
-	if err := f.authorizeDefine(buildCaller(in.ActorID)); err != nil {
+	if err := f.requireBuilder(in.ActorID, "BuildSwarm"); err != nil {
 		return nil, err
 	}
 	in.Goal = strings.TrimSpace(in.Goal)
@@ -133,7 +131,7 @@ func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
 		return nil, f.refuse("BuildSwarm", err.Error())
 	}
 	practice, heldOut := splitPastCases(in.Cases)
-	run := &stewardRun{f: f, steward: steward, in: in, practice: practice, heldOut: heldOut, unseen: hideCases(practice, nil, 0), answers: answers, fields: fields}
+	run := &stewardRun{f: f, steward: steward, in: in, practice: practice, heldOut: heldOut, unseen: hideCases(practice, nil, 0), maySpend: in.SpendingLimit, answers: answers, fields: fields}
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "build", Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: in.ActorID, CreatedAt: f.Clock.NowISO(),
 		PracticeCases: len(practice), HeldOutCases: len(heldOut), Agents: []model.SpecialistTemplate{}, Rounds: []model.SwarmBuildRound{},
@@ -199,19 +197,58 @@ func (r *stewardRun) start(work func(context.Context) error) (model.SwarmBuild, 
 }
 
 func (r *stewardRun) finish(ctx context.Context, work func(context.Context) error) (model.SwarmBuild, error) {
-	ctx, r.budget = withBuildBudget(withPictures(ctx), r.in.SpendingLimit)
+	ctx, r.budget = withBuildBudget(withPictures(ctx), r.maySpend)
 	defer r.budget.stop()
+	if r.build.Kind == "improve" {
+		r.budget.domain = domainBudget{
+			reserve: func(amount float64) (string, error) { return r.f.ReserveBudget(r.build.DomainID, amount) },
+			settle:  r.f.Store.SettleBudget,
+		}
+	}
 	if err := work(ctx); err != nil {
 		r.build.Status, r.build.Reason = model.SwarmBuildFailed, err.Error()
 	}
 	r.build.Step, r.build.CostUSD = "", r.budget.total()
+	err := r.budget.unpaid
+	if r.build.Kind == "build" {
+		err = r.f.chargeBuild(r.build)
+	}
+	if err != nil {
+		r.build.Reason += "; what it cost could not be charged to the domain: " + err.Error()
+	}
 	return r.f.saveBuild(r.build)
+}
+
+// chargeBuild counts what a build cost against the domain it made. An
+// improvement pays call by call instead, because its domain is in use.
+func (f *Factory) chargeBuild(build model.SwarmBuild) error {
+	if build.CostUSD <= 0 {
+		return nil
+	}
+	d, err := f.getDomain(build.DomainID)
+	if err != nil {
+		return nil // The build failed before it made a domain.
+	}
+	return f.Store.RecordSpending(d.ID, build.CostUSD, d.SpendingLimit)
 }
 
 // step records progress, so a person watching sees what is happening.
 func (r *stewardRun) step(text string) {
 	r.build.Step, r.build.UpdatedAt, r.build.CostUSD = text, r.f.Clock.NowISO(), r.budget.total()
 	r.saveErr = r.f.save("swarm_build", r.build.ID, r.build)
+}
+
+// requireBuilder allows only an owner to build or change a team, because that
+// defines a domain. The command line acts for the owner.
+func (f *Factory) requireBuilder(actorID, op string) error {
+	caller := buildCaller(actorID)
+	if caller == "" {
+		return nil
+	}
+	if person, err := f.person(caller); err != nil || !contains(person.Authorities, "owner") {
+		return f.refuse(op, "only an owner can build or change a team")
+	}
+	return nil
 }
 
 func buildCaller(actorID string) string {
@@ -239,9 +276,11 @@ type stewardRun struct {
 	// unseen marks the practice cases the steward is not shown, by position.
 	unseen  []int
 	saveErr error
-	// budget is what the whole run may spend. caseUSD is what one past case cost.
-	budget  *buildBudget
-	caseUSD float64
+	// maySpend is the limit in USD, and budget keeps to it. caseUSD is what one
+	// past case cost.
+	maySpend float64
+	budget   *buildBudget
+	caseUSD  float64
 	// current is the design being improved.
 	current swarmDesign
 	// rules are on while designs are tried, exactly as they will be later.
@@ -536,7 +575,9 @@ func (r *stewardRun) adopt() error {
 			teamRules = append(teamRules, rule.ID)
 		}
 	}
-	if r.build.Reason = buildSummary(r.build); r.build.Previous != nil {
+	r.build.Reason = buildSummary(r.build)
+	r.judge()
+	if r.build.Previous != nil {
 		r.build.Reason += "; the previous design got " + r.build.Previous.Tally()
 	}
 	if result := r.build.Single; result != nil {
@@ -926,6 +967,7 @@ func addScores(parts ...model.SwarmScore) model.SwarmScore {
 		total.Fields += part.Fields
 		total.FieldsCorrect += part.FieldsCorrect
 		total.Numbers += part.Numbers
+		total.NumbersExact += part.NumbersExact
 		total.Closeness += part.Closeness
 		total.Total += part.Total
 		total.Errors += part.Errors
@@ -974,7 +1016,8 @@ func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []Label
 		}
 		if err == nil {
 			score.FieldsCorrect += matchingFields(prop.Answer, item.Expected)
-			score.Closeness += closeness(d, prop.Answer, item.Expected)
+			near, exact := closeness(d, prop.Answer, item.Expected)
+			score.Closeness, score.NumbersExact = score.Closeness+near, score.NumbersExact+exact
 		}
 		if err == nil && pastAnswerMatches(d, prop.Answer, item.Expected) {
 			score.Correct++
@@ -1017,7 +1060,24 @@ func pastAnswerMatches(d model.Domain, got, want any) bool {
 			want = map[string]any{d.AnswerFields[0].Name: want}
 		}
 	}
+	got, want = withoutBlanks(got), withoutBlanks(want)
 	return answersEqual(got, want) || sameText(got, want)
+}
+
+// withoutBlanks drops the fields that were left blank, so a missing field and an
+// empty one are the same answer.
+func withoutBlanks(answer any) any {
+	fields, ok := asStructuredMap(answer)
+	if !ok {
+		return answer
+	}
+	out := map[string]any{}
+	for name, value := range fields {
+		if !noAnswer(value) {
+			out[name] = value
+		}
+	}
+	return out
 }
 
 var spaceAroundSeparator = regexp.MustCompile(`\s*([;,:|+/=])\s*`)
@@ -1037,7 +1097,7 @@ func matchingFields(got, want any) int {
 	right := 0
 	for name, value := range expected {
 		answer, ok := given[name]
-		if ok && (answersEqual(answer, value) || sameText(answer, value)) {
+		if given != nil && noAnswer(value) && noAnswer(answer) || ok && (answersEqual(answer, value) || sameText(answer, value)) {
 			right++
 		}
 	}
@@ -1055,7 +1115,7 @@ func numberFields(d model.Domain) []string {
 }
 
 // closeness adds up how near each number came to the known one.
-func closeness(d model.Domain, got, want any) float64 {
+func closeness(d model.Domain, got, want any) (float64, int) {
 	expected, structured := asStructuredMap(want)
 	if !structured {
 		expected = map[string]any{}
@@ -1064,19 +1124,25 @@ func closeness(d model.Domain, got, want any) float64 {
 		}
 	}
 	given, _ := asStructuredMap(got)
-	sum := 0.0
+	sum, exact := 0.0, 0
 	for _, name := range numberFields(d) {
 		answer, ok := numericValue(given[name])
 		known, wanted := numericValue(expected[name])
 		switch {
+		case noAnswer(given[name]) && noAnswer(expected[name]) && given != nil:
+			sum++
+			exact++
 		case !ok || !wanted || math.IsNaN(answer):
 		case answer == known:
 			sum++
+			if answersEqual(given[name], expected[name]) || sameText(given[name], expected[name]) {
+				exact++ // As matchingFields counts it.
+			}
 		case known != 0:
 			sum += math.Max(0, 1-math.Abs(answer-known)/math.Abs(known))
 		}
 	}
-	return sum
+	return sum, exact
 }
 
 func (f *Factory) teamReports(caseID string) []map[string]any {
@@ -1112,13 +1178,30 @@ func (f *Factory) adoptDefinition(in BuildSwarmInput, def *domains.Domain, build
 	if len(final.Specialists) > 0 {
 		// An unproven team waits at the baseline gate until past cases show it helps.
 		final.TeamMode = model.TeamSpecialists
+	} else {
+		final.TeamMode = model.TeamSingle
 	}
 	if prev, prevErr := f.getDomain(final.ID); prevErr == nil {
 		final.ExecutionMode = prev.ExecutionMode
 	}
+	final.Hash = ""
+	version, err := canonical.Hash(final)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	final.Hash = version
 	d, _, err := f.LoadDomainDefinitionFromAPI(buildCaller(in.ActorID), &final, nil)
-	if err != nil || !build.TeamKept {
+	if err != nil {
 		return d, err
+	}
+	if !build.TeamKept {
+		if d.BaselineGate == nil {
+			return d, nil
+		}
+		// The gate was opened for the team that this design replaces.
+		d.BaselineGate, d.TeamMode = nil, model.TeamSingle
+		d.TeamOverrideReason, d.TeamOverriddenBy = "", ""
+		return d, f.save("domain", d.ID, d)
 	}
 	d.BaselineGate = &model.BaselineGate{
 		Status: model.GatePassed, DomainID: d.ID, EvaluatedAt: f.Clock.NowISO(), Fingerprint: d.DomainVersion,
@@ -1132,12 +1215,58 @@ func (f *Factory) adoptDefinition(in BuildSwarmInput, def *domains.Domain, build
 	return d, f.save("domain", d.ID, d)
 }
 
+// judge says whether the result is good enough to rely on. The agents are kept
+// either way: they start in practice mode, and corrections improve them.
+func (r *stewardRun) judge() {
+	result := r.build.Single
+	if r.build.TeamKept && r.build.Team != nil {
+		result = r.build.Team
+	}
+	if result == nil {
+		return
+	}
+	why := ""
+	if common, right := commonAnswer(r.practice, r.heldOut); result.Share() < goalRate {
+		why = fmt.Sprintf("the held-back answers are %.0f%% right, and the goal needs %.0f%%", math.Floor(100*result.Share()), 100*goalRate)
+	} else if common != "" && result.Numbers == 0 && result.Correct <= right && result.Correct < result.Total {
+		why = fmt.Sprintf("always answering %q would get %d of %d right", common, right, result.Total)
+	}
+	met := why == ""
+	if r.build.GoalMet = &met; !met {
+		r.build.Reason = "the goal is not met yet, because " + why + ": " + r.build.Reason
+	}
+}
+
+// commonAnswer is the most frequent answer in practice, and how many held-back
+// cases it would get right. Answers with named fields have none.
+func commonAnswer(practice, heldOut []LabeledCase) (string, int) {
+	counts, common := map[string]int{}, ""
+	for _, item := range practice {
+		if _, structured := asStructuredMap(item.Expected); structured {
+			return "", 0
+		}
+		answer := fmt.Sprint(item.Expected)
+		if counts[answer]++; counts[answer] > counts[common] {
+			common = answer
+		}
+	}
+	right := 0
+	for _, item := range heldOut {
+		if fmt.Sprint(item.Expected) == common {
+			right++
+		}
+	}
+	return common, right
+}
+
 func buildSummary(build model.SwarmBuild) string {
 	switch {
 	case build.TeamRequired && build.Team == nil:
 		return "untested: the team runs because a rule asks for it"
 	case build.TeamRequired:
 		return "the team runs because a rule asks for it: it got " + build.Team.Tally() + " held-back cases right, one agent got " + build.Single.Tally()
+	case build.Single == nil && len(build.Agents) > 0:
+		return "untested: there were too few past cases to hold any back, so one agent answers and the team waits until a test shows that it helps"
 	case build.Single == nil:
 		return "untested: there were too few past cases to hold any back"
 	case build.TeamKept:
