@@ -54,6 +54,15 @@ Save some past cases with the answer a person gave, as CSV, JSON, or JSONL. Then
 
 The steward writes the instructions, tests them on cases it held back, and corrects its mistakes. It creates a team of agents, decides who works after whom, and lets them read each other's reports and ask each other questions. It keeps the team only when the team beats one agent on those cases. The build prints the domain id to use with `run`. A field that holds an image link (`https://`, ending in `.jpg`, `.jpeg`, `.png`, `.webp`, or `.gif`) or an inline image is shown to every agent as a picture, so use a model that can read images. If the data leaves something open, the steward asks, and you answer with `--reply "question=answer"`.
 
+Past answers can be wrong too. When the evidence of a case contradicts its past answer, the agents correct it, and you can review or undo each correction:
+
+```bash
+./agent-factory past-answers --domain supplier-contract-routing
+./agent-factory past-answers --domain supplier-contract-routing --restore past-12
+```
+
+Add `--ask-me` to `build` to settle these yourself. Until you do, those cases are left out of the examples and the score.
+
 When a result is wrong, correct it and say why:
 
 ```bash

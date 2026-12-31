@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
@@ -58,6 +59,9 @@ type BuildSwarmInput struct {
 	MaxRounds int
 	MaxAgents int
 	MaxTokens int
+	// Governance says who settles changes inside the domain: agents
+	// (autonomous, the default) or a person (hybrid and human_governed).
+	Governance string
 	// SpendingLimit is the new domain's limit in USD, and what building it may cost.
 	SpendingLimit float64
 }
@@ -124,6 +128,11 @@ func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
 		if _, err := f.getDomain(in.DomainID); err == nil {
 			return nil, f.refuse("BuildSwarm", "domain "+in.DomainID+" already exists")
 		}
+	}
+	switch in.Governance {
+	case "", model.GovernanceAutonomous, model.GovernanceHybrid, model.GovernanceHumanGoverned:
+	default:
+		return nil, f.refuse("BuildSwarm", "governance is autonomous, hybrid or human_governed")
 	}
 	in = buildDefaults(in)
 	answers, fields, err := answerShape(in.Cases)
@@ -287,6 +296,20 @@ type stewardRun struct {
 	rules []model.Lesson
 	// waiting are supplied rules a person has to look at before they go on.
 	waiting []model.Lesson
+	// checks are the past answers found wrong or doubtful, now and earlier.
+	// asked remembers every one that was questioned, by case and answer.
+	checks []model.AnswerCheck
+	asked  map[string]bool
+	// earlier is how many checks are from earlier runs. skipped are practice
+	// cases that no design of this run is scored on any more.
+	earlier int
+	skipped map[string]bool
+	// contradicted counts the past answers this run found wrong or doubtful,
+	// among the compared cases.
+	contradicted int
+	compared     map[string]bool
+	// checkTokens is what the checks used. They run side by side.
+	checkTokens atomic.Int64
 }
 
 // design drafts, loads, and tries designs until one gets every practice case
@@ -306,6 +329,7 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 		r.step(fmt.Sprintf("Designing the agents, try %d of %d", round, r.in.MaxRounds))
 		examples, _ := r.sides(r.practice, 0)
 		draft, tokens, err := r.f.askSteward(ctx, r.steward, r.in, examples, r.answers, r.fields, feedback)
+		r.budget.newDesign()
 		r.build.TotalTokens += tokens
 		record := model.SwarmBuildRound{Round: round, Change: draft.Change, Agents: []string{}}
 		if err != nil {
@@ -346,6 +370,7 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 			r.build.Rounds = append(r.build.Rounds, record)
 			return
 		}
+		r.checkPractice(ctx, &score, &r.bestScore)
 		all := score.all()
 		record.Practice = &all
 		if score.unseen.Total > 0 {
@@ -390,8 +415,8 @@ func (r *stewardRun) tryOut(ctx context.Context, def *domains.Domain, team bool,
 			return score
 		}
 		all := score.all()
-		r.caseUSD = all.CostUSD / float64(len(probe))
-		r.trial = r.practice[:r.affordable(all.Tokens/len(probe), len(probe), tries)]
+		r.caseUSD = all.CostUSD / float64(max(1, all.Total))
+		r.trial = r.practice[:r.affordable(all.Tokens/max(1, all.Total), len(probe), tries)]
 		if rest := r.trial[len(probe):]; len(rest) > 0 && answered(&all) == nil {
 			r.step(fmt.Sprintf("%s on %d past cases", doing, len(r.trial)))
 			score = score.plus(r.scorePractice(answer, rest, len(probe)))
@@ -400,7 +425,7 @@ func (r *stewardRun) tryOut(ctx context.Context, def *domains.Domain, team bool,
 	}
 	r.step(fmt.Sprintf("%s on %d past cases", doing, len(r.trial)))
 	score := r.scorePractice(answer, r.trial, 0)
-	r.caseUSD = math.Max(r.caseUSD, score.all().CostUSD/float64(len(r.trial)))
+	r.caseUSD = math.Max(r.caseUSD, score.all().CostUSD/float64(max(1, score.all().Total)))
 	return score
 }
 
@@ -492,19 +517,20 @@ func (r *stewardRun) examine(ctx context.Context) {
 	// A person's rule about who checks a case decides over the score.
 	r.build.TeamRequired = len(aboutTeam(r.rules)) > 0 && len(r.bestDraft.Agents) > 0
 	r.build.TeamKept = r.build.TeamRequired
-	if len(r.heldOut) == 0 {
+	heldOut := usable(r.heldOut, r.checks)
+	if len(heldOut) == 0 {
 		return
 	}
-	r.step(fmt.Sprintf("Testing on %d past cases the steward has not seen", len(r.heldOut)))
+	r.step(fmt.Sprintf("Testing on %d past cases the steward has not seen", len(heldOut)))
 	var single, team model.SwarmScore
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		single = r.f.scoreDefinition(ctx, r.best, r.rules, r.heldOut, false)
+		single = r.f.scoreDefinition(ctx, r.best, r.rules, heldOut, false)
 	}()
 	if len(r.bestDraft.Agents) > 0 {
-		team = r.f.scoreDefinition(ctx, r.best, r.rules, r.heldOut, true)
+		team = r.f.scoreDefinition(ctx, r.best, r.rules, heldOut, true)
 	}
 	wg.Wait()
 	r.build.TotalTokens += single.Tokens + team.Tokens
@@ -512,11 +538,24 @@ func (r *stewardRun) examine(ctx context.Context) {
 		return
 	}
 	r.build.Single = &single
-	if len(r.bestDraft.Agents) == 0 {
-		return
+	if len(r.bestDraft.Agents) > 0 {
+		r.build.Team = &team
 	}
-	r.build.Team = &team
-	r.build.TeamKept = r.build.TeamRequired || team.Better(single)
+	before, known := map[*model.SwarmScore]model.SwarmScore{&single: single, &team: team}, len(r.checks)
+	if answered(r.build.Single, r.build.Team, r.build.Previous) == nil {
+		r.checkAnswers(ctx, 0, graded{heldOut, []*model.SwarmScore{r.build.Single, r.build.Team, r.build.Previous}})
+	}
+	result := r.build.Single
+	if r.build.Team != nil {
+		if r.build.TeamKept = r.build.TeamRequired || team.Better(single); r.build.TeamKept {
+			result = r.build.Team
+		}
+	}
+	if len(r.checks) > known {
+		asGiven := before[result]
+		asGiven.Misses = nil
+		r.build.AsGiven = &asGiven
+	}
 }
 
 // answered fails a build whose agents mostly got no answer from the model,
@@ -575,6 +614,12 @@ func (r *stewardRun) adopt() error {
 			teamRules = append(teamRules, rule.ID)
 		}
 	}
+	r.f.designMu.Lock()
+	defer r.f.designMu.Unlock()
+	if err := r.keepSettled(d.ID); err != nil {
+		return err
+	}
+	r.build.AnswerChecks = append([]model.AnswerCheck{}, r.checks...)
 	r.build.Reason = buildSummary(r.build)
 	r.judge()
 	if r.build.Previous != nil {
@@ -586,7 +631,8 @@ func (r *stewardRun) adopt() error {
 		}
 		r.build.Reason += practiceGap(r.bestScore.all(), *result)
 	}
-	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Unseen: r.unseen, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, RulesCheckedAt: r.current.RulesCheckedAt, UpdatedAt: r.f.Clock.NowISO()}
+	r.build.Reason += answersSummary(r.build)
+	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Unseen: r.unseen, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, Checks: r.checks, RulesCheckedAt: r.current.RulesCheckedAt, UpdatedAt: r.f.Clock.NowISO()}
 	record.Input.Cases = nil
 	if r.build.Kind == "build" {
 		record.RulesCheckedAt = len(r.practice) + len(r.heldOut)
@@ -606,6 +652,9 @@ func buildDefaults(in BuildSwarmInput) BuildSwarmInput {
 	}
 	if in.SpendingLimit <= 0 {
 		in.SpendingLimit = defaultBuildLimitUSD
+	}
+	if in.Governance == "" {
+		in.Governance = model.GovernanceAutonomous
 	}
 	return in
 }
@@ -831,7 +880,7 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 		// The owner can decide and correct. No agent holds an authority.
 		Authorities: map[string][]string{"owner": {"decide", "policy"}},
 		Risk:        "low", HMax: 0.05, SpendingLimit: in.SpendingLimit, ExpertTimeLimit: 40,
-		ExecutionMode: model.ModePractice, TeamMode: model.TeamSingle, Specialists: draft.Agents,
+		ExecutionMode: model.ModePractice, GovernanceMode: in.Governance, TeamMode: model.TeamSingle, Specialists: draft.Agents,
 		SpecialistPolicy: model.SpecialistPolicy{
 			MaxSpecialists: in.MaxAgents, MaxTotalTokens: 60000, MaxCostUSD: 2, MaxWallTimeSeconds: 180, RequireBaselineGate: &optional,
 			MaxRounds: 2,
@@ -1224,7 +1273,7 @@ func (r *stewardRun) judge() {
 		return
 	}
 	why := ""
-	if common, right := commonAnswer(r.practice, r.heldOut); result.Share() < goalRate {
+	if common, right := commonAnswer(usable(r.practice, r.checks), usable(r.heldOut, r.checks)); result.Share() < goalRate {
 		why = fmt.Sprintf("the held-back answers are %.0f%% right, and the goal needs %.0f%%", math.Floor(100*result.Share()), 100*goalRate)
 	} else if common != "" && result.Numbers == 0 && result.Correct <= right && result.Correct < result.Total {
 		why = fmt.Sprintf("always answering %q would get %d of %d right", common, right, result.Total)
