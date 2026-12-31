@@ -2,10 +2,18 @@ package engine_test
 
 import (
 	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/model"
 )
 
 const (
@@ -40,6 +48,15 @@ func TestFieldsThatHoldImagesAreAttached(t *testing.T) {
 			t.Fatalf("image bytes reach the agents as text: %v", ev)
 		}
 	}
+}
+
+func toJSON(t *testing.T, value any) string {
+	t.Helper()
+	blob, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(blob)
 }
 
 func toText(value any) string {
@@ -89,5 +106,109 @@ func TestEveryAgentTheStewardBuildsSeesTheImages(t *testing.T) {
 	}
 	if raw := strings.Join(m.teamRaws[before:], ""); !strings.Contains(raw, "could not be opened") {
 		t.Fatal("the agents were not told about the missing image")
+	}
+}
+
+func TestImagesInEvidenceAreAttachedAndNotReadAsText(t *testing.T) {
+	for _, place := range []string{"evidence", "observations"} {
+		cases, err := engine.PastCases([]map[string]any{{"id": "x", "expected": "red", place: []any{
+			map[string]any{"name": "photo", "status": "present", "value": redDot},
+			map[string]any{"name": "listing", "status": "present", "value": map[string]any{"title": "Lamp", "photo": blueDot}},
+		}}}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cases[0]; len(got.Images) != 2 || got.Images[0].URL != redDot || len(got.Evidence) != 2 || strings.Contains(toText(got.Evidence[0].Value), "base64") {
+			t.Fatalf("%s: %+v", place, got)
+		}
+	}
+}
+
+// pictureHost serves one image, once. Later requests fail.
+func pictureHost(t *testing.T) (link string, asked *atomic.Int32) {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(redDot, "data:image/png;base64,"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked = &atomic.Int32{}
+	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if asked.Add(1) > 1 {
+			http.Error(w, "busy", http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(raw)
+	}))
+	t.Cleanup(host.Close)
+	t.Setenv(egress.AllowlistEnv, "127.0.0.1")
+	known := http.DefaultTransport
+	trusting := known.(*http.Transport).Clone()
+	trusting.TLSClientConfig = &tls.Config{RootCAs: host.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs, MinVersion: tls.VersionTLS12}
+	http.DefaultTransport = trusting
+	t.Cleanup(func() { http.DefaultTransport = known })
+	return host.URL + "/box.png", asked
+}
+
+func TestOneBuildOpensEachLinkOnce(t *testing.T) {
+	link, asked := pictureHost(t)
+	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 60, teamLimit: 70}
+	f := stewardFactory(t, m)
+	var rows []map[string]any
+	for _, item := range parcels(t) {
+		rows = append(rows, map[string]any{"size": item.Input["size"], "photo": link, "answer": item.Expected})
+	}
+	cases, err := engine.PastCases(rows, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", DomainID: "parcels", Cases: cases})
+	if err != nil || len(build.Rounds) < 2 || build.Team == nil {
+		t.Fatalf("%v: %+v", err, build)
+	}
+	if asked.Load() != 1 {
+		t.Fatalf("the link was opened %d times", asked.Load())
+	}
+	for _, raw := range m.teamRaws {
+		if strings.Count(raw, redDot) != 1 {
+			t.Fatal("an agent did not see the picture that was opened")
+		}
+	}
+	design, err := f.Store.Get("swarm_design", "parcels")
+	if err != nil || strings.Contains(toJSON(t, design), "base64") {
+		t.Fatalf("the saved design holds picture bytes: %v", err)
+	}
+}
+
+func TestImprovingUsesThePictureACaseWasDecidedOn(t *testing.T) {
+	link, asked := pictureHost(t)
+	early := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
+	m := &swarmModel{designs: []string{early, early, early, goodDesign}, soloLimit: 80, teamLimit: 80}
+	f := stewardFactory(t, m)
+	if _, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", DomainID: "parcels", Cases: parcels(t)}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := f.RunCase("parcels", map[string]any{"size": 60.5, "photo": link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.AttachCaseImages(result.CaseID, []model.ImageEvidence{{URL: blueDot}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.RecordFeedback("owner-1", "This parcel is big", nil, result.CaseID, result.ProposalID, "big"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ImproveSwarm(context.Background(), "parcels", "owner-1"); err != nil {
+		t.Fatal(err)
+	}
+	if asked.Load() != 1 {
+		t.Fatalf("the link was opened %d times", asked.Load())
+	}
+	settled, err := f.SettledCasesForTest("parcels")
+	if err != nil || len(settled) != 1 {
+		t.Fatalf("%v: %+v", err, settled)
+	}
+	if got := settled[0].Images; len(got) != 2 || got[0].URL != redDot || got[1].URL != blueDot {
+		t.Fatalf("the settled case lost its pictures: %+v", got)
 	}
 }

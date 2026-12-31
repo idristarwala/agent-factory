@@ -195,7 +195,7 @@ func (r *stewardRun) start(work func(context.Context) error) (model.SwarmBuild, 
 }
 
 func (r *stewardRun) finish(ctx context.Context, work func(context.Context) error) (model.SwarmBuild, error) {
-	if err := work(ctx); err != nil {
+	if err := work(withPictures(ctx)); err != nil {
 		r.build.Status, r.build.Reason = model.SwarmBuildFailed, err.Error()
 	}
 	r.build.Step = ""
@@ -814,7 +814,7 @@ func (f *Factory) scoreDefinition(ctx context.Context, def *domains.Domain, rule
 
 // scoreCases spreads the cases over several throwaway factories.
 func (f *Factory) scoreCases(ctx context.Context, domainID string, cases []LabeledCase, team bool, open func() (*Factory, func(), error)) model.SwarmScore {
-	cases = f.openImages(cases)
+	cases = f.openImages(ctx, cases)
 	shards := buildShards
 	if len(cases) < shards {
 		shards = len(cases)
@@ -1122,7 +1122,7 @@ func (f *Factory) RunCase(domainID string, record map[string]any) (CaseResult, e
 		return CaseResult{}, err
 	}
 	auto := false
-	item := f.openImages([]LabeledCase{withEvidence(LabeledCase{Input: record})})[0]
+	item := f.openImages(liveContext(), []LabeledCase{withEvidence(LabeledCase{Input: record})})[0]
 	c, err := f.AdmitCase(AdmitOptions{DomainID: d.ID, ItemID: ids.New("item"), AutoAdvance: &auto, Input: item.Input, Evidence: item.Evidence, Images: item.Images, Unattended: true})
 	if err != nil {
 		return CaseResult{}, err

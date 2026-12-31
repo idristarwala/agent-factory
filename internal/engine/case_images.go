@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"context"
 	"net/url"
 	"path"
 	"strings"
 	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
+	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/images"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -75,13 +77,18 @@ func takeImages(item LabeledCase) LabeledCase {
 		}
 		item.Input = input
 	}
+	evidence := append([]InlineEvidence{}, item.Evidence...)
+	for i := range evidence {
+		evidence[i].Value = take(evidence[i].Name, evidence[i].Value)
+	}
+	item.Evidence = evidence
 	if len(attached) > 0 {
 		item.Images = attached
 	}
 	return item
 }
 
-// replaceImages rewrites a text value, or the texts in a list, that hold an image.
+// replaceImages rewrites the texts in a value that hold an image.
 func replaceImages(value any, change func(string) string) any {
 	switch v := value.(type) {
 	case string:
@@ -94,42 +101,89 @@ func replaceImages(value any, change func(string) string) any {
 			out[i] = replaceImages(entry, change)
 		}
 		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for _, name := range sortedKeys(v) {
+			out[name] = replaceImages(v[name], change)
+		}
+		return out
 	}
 	return value
 }
 
-// openImages fetches the linked images of the cases once, so every agent and
-// every try sees the same pictures. A link that fails is said to have failed:
-// the case still runs without that picture.
-func (f *Factory) openImages(cases []LabeledCase) []LabeledCase {
-	type fetched struct {
-		img model.ImageEvidence
-		err error
+// pictures keeps what each image link held the first time it was opened.
+type pictures struct {
+	mu   sync.Mutex
+	byID map[string]*picture
+}
+
+type picture struct {
+	once sync.Once
+	img  model.ImageEvidence
+	err  error
+}
+
+type picturesKey struct{}
+
+// withPictures makes every openImages call under this context share one set of
+// pictures, so designs, rules, one agent and a team are compared on the same ones.
+func withPictures(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(picturesKey{}).(*pictures); ok {
+		return ctx
 	}
-	opened := map[string]*fetched{}
+	return context.WithValue(ctx, picturesKey{}, &pictures{byID: map[string]*picture{}})
+}
+
+func (p *pictures) open(ctx context.Context, img model.ImageEvidence, policy egress.Policy) (model.ImageEvidence, error) {
+	p.mu.Lock()
+	one := p.byID[img.URL]
+	if one == nil {
+		one = &picture{}
+		p.byID[img.URL] = one
+	}
+	p.mu.Unlock()
+	one.once.Do(func() {
+		if one.err = ctx.Err(); one.err != nil {
+			return
+		}
+		if one.img, one.err = images.Validate(img); one.err == nil {
+			one.img, one.err = images.Snapshot(one.img, policy)
+		}
+	})
+	return one.img, one.err
+}
+
+func linksOut(img model.ImageEvidence) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(img.URL)), "https://")
+}
+
+// openImages gives back copies of the cases with their linked images fetched.
+// The cases passed in keep their links. A link that fails is said to have
+// failed: the case still runs without that picture.
+func (f *Factory) openImages(ctx context.Context, cases []LabeledCase) []LabeledCase {
+	links := map[string]model.ImageEvidence{}
 	for _, item := range cases {
 		for _, img := range item.Images {
-			if strings.HasPrefix(strings.ToLower(img.URL), "https://") {
-				opened[img.URL] = &fetched{img: img}
+			if linksOut(img) {
+				links[img.URL] = img
 			}
 		}
 	}
-	if len(opened) == 0 {
+	if len(links) == 0 {
 		return cases
 	}
+	known := withPictures(ctx).Value(picturesKey{}).(*pictures)
 	policy := f.EgressPolicy()
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 8)
-	for _, one := range opened {
+	for _, img := range links {
 		wg.Add(1)
-		go func(one *fetched) {
+		go func(img model.ImageEvidence) {
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			if one.img, one.err = images.Validate(one.img); one.err == nil {
-				one.img, one.err = images.Snapshot(one.img, policy)
-			}
-		}(one)
+			_, _ = known.open(ctx, img, policy)
+		}(img)
 	}
 	wg.Wait()
 	out := make([]LabeledCase, len(cases))
@@ -137,13 +191,13 @@ func (f *Factory) openImages(cases []LabeledCase) []LabeledCase {
 		var kept []model.ImageEvidence
 		failed := map[string]bool{}
 		for _, img := range item.Images {
-			one := opened[img.URL]
-			if one != nil && one.err != nil {
-				failed[img.URL] = true
-				continue
-			}
-			if one != nil {
-				img.URL, img.MIME, img.ByteSize, img.Source = one.img.URL, one.img.MIME, one.img.ByteSize, one.img.Source
+			if linksOut(img) {
+				got, err := known.open(ctx, img, policy)
+				if err != nil {
+					failed[strings.TrimSpace(img.URL)] = true
+					continue
+				}
+				img.URL, img.MIME, img.ByteSize, img.Source = got.URL, got.MIME, got.ByteSize, got.Source
 			}
 			kept = append(kept, img)
 		}
@@ -172,6 +226,10 @@ func noteFailedImages(item LabeledCase, failed map[string]bool) LabeledCase {
 	item.Input = input
 	evidence := append([]InlineEvidence{}, item.Evidence...)
 	for i := range evidence {
+		// A picture that failed to open is not a picture that is present.
+		if link, ok := evidence[i].Value.(string); ok && failed[strings.TrimSpace(link)] {
+			evidence[i].Status = model.EvidenceFailed
+		}
 		evidence[i].Value = note(evidence[i].Value)
 	}
 	item.Evidence = evidence
