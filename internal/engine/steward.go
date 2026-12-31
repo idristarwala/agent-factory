@@ -455,17 +455,28 @@ func (f *Factory) askSteward(ctx context.Context, steward providers.Provider, in
 	}
 	req := providers.Request{
 		Purpose: providers.PurposeSteward, Snapshot: asMap(redact.Value(canonicalReport(brief))), MaxTokens: 12000,
-		JSONSchema: stewardSchema(), JSONSchemaName: "agent_factory_design",
+		JSONSchema: stewardSchema(), JSONSchemaName: "agent_factory_design", SkipTruncationRetry: true,
 	}
 	resp, err := steward.Complete(ctx, req)
 	f.recordModelCall("", "steward", steward, resp)
 	tokens := resp.Usage.TotalTokens
+	if err == nil && resp.Truncated {
+		// A reasoning model can spend the whole reply thinking. Asking again the
+		// same way ends the same way, so ask for less thinking and leave more room.
+		req.ReasoningEffort, req.MaxTokens = "low", 24000
+		resp, err = steward.Complete(ctx, req)
+		f.recordModelCall("", "steward", steward, resp)
+		tokens += resp.Usage.TotalTokens
+	}
 	if err != nil {
 		return stewardDraftDomain{}, tokens, fmt.Errorf("the steward model call failed: %w", err)
 	}
 	parsed := resp.Parsed
 	if parsed == nil {
 		parsed = providers.ExtractJSONObject(resp.Text)
+	}
+	if parsed == nil && resp.Truncated {
+		return stewardDraftDomain{}, tokens, fmt.Errorf("the steward's reply was cut off before the design was complete")
 	}
 	if resp.Failed || parsed == nil {
 		return stewardDraftDomain{}, tokens, fmt.Errorf("the steward did not return a design: %s", first(resp.FailureReason, "the reply was not a JSON object"))
