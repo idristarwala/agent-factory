@@ -22,7 +22,7 @@ A domain grants actions such as `decide`, `act`, and `policy` to roles. Every `/
 
 These steps always need more than a normal role:
 
-- Activating a lesson that failed its test needs `owner` or `policy` and a written reason.
+- Activating a rule (a `lesson` in the API) that failed its test needs `owner` or `policy` and a written reason.
 - Approving an outside change needs `act` or `decide` in that domain, or a standing permission.
 - Domains can require two people for high-risk changes. The second approval must come from a different person and session.
 

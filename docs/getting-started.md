@@ -83,12 +83,28 @@ cp -r examples/support-requests my-domain
 
 Open <http://127.0.0.1:8765> and sign in with the owner token printed by `serve`. To choose the token yourself, set `AGENT_FACTORY_BOOTSTRAP_TOKEN` before the first start.
 
-The web UI groups its views into four workspaces and shows only those your role can use:
+The menu shows only what your role can use:
 
-- **Review & Triage:** proposals, evidence, checks, and decisions
-- **Learning & Patterns:** lessons, their tests, and discovered patterns
-- **Discovery & Forecasting:** investigations and forecasts
-- **Admin & Security:** people, tokens, permissions, and sign-in
+| Menu item | What it is for |
+| --- | --- |
+| **Home** | The goal, what is waiting for a person, the latest test result, and the **Practice only** switch |
+| **Needs you** | Answers to check, steps to approve, and questions to answer |
+| **Agents** | The agents that work together on a case |
+| **Rules** | What Agent Factory learned from corrections, with test results |
+| **Advanced** | Every other screen, such as bulk review, patterns, forecasts, people, and permissions |
+
+### Names in the app
+
+The app uses plain words. The CLI, API, and domain files use the technical names.
+
+| In the app | In the CLI, API, and files |
+| --- | --- |
+| Goal | Domain |
+| Answer | Proposal |
+| Rule | Lesson |
+| Agent | Specialist |
+| Two-person approval | Quorum |
+| Practice only | Practice mode, or `shadow` |
 
 ## 7. Submit a case
 
@@ -109,11 +125,11 @@ curl -sS http://127.0.0.1:8765/api/cases \
 
 By default a new case restates the goal and waits for you to confirm it. `"intake": false` skips that step, which suits automated callers.
 
-A worker proposes an answer, the checks run, and the case appears in the review queue.
+A worker proposes an answer, the checks run, and the answer appears under **Needs you**.
 
 ## 8. Correct an answer
 
-In the review screen, correct the answer and say why in plain language. Agent Factory restates the lesson, tests it on past cases, and shows each decision it would change. The lesson takes effect only after you approve it.
+Open **Needs you**. You see what was looked up, then the suggested answer. Choose **No, change it**, give the right answer, and say why in plain language. Your reason becomes a suggested rule. Under **Rules**, Agent Factory tests it on past cases and shows each decision it would change. The rule takes effect only after you approve it.
 
 ## Next steps
 
