@@ -89,4 +89,14 @@ func TestFinalTestShrinksOnlyWhenASubsetIsMeaningful(t *testing.T) {
 	if err := r.prepareFinalTest(); err == nil || !strings.Contains(err.Error(), "final test was skipped") {
 		t.Fatalf("a subset that is too small was used: %v cases %d", err, len(r.finalTest))
 	}
+
+	// 1.80 / 0.30 can land just below 6 in floating point. Six cases still fit.
+	r = &stewardRun{heldOut: held, caseUSD: 0.1, budget: budget, build: model.SwarmBuild{Kind: "build"}}
+	budget.spent = 8.2
+	if err := r.prepareFinalTest(); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.finalTest) != 6 {
+		t.Fatalf("rounding dropped a meaningful subset: %d", len(r.finalTest))
+	}
 }

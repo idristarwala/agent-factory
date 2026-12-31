@@ -332,6 +332,8 @@ type stewardRun struct {
 	finalNote string
 	// untestedWhy is set when the best design is kept without a finished final test.
 	untestedWhy string
+	// heldOutCompared is set when the held-back comparison finished.
+	heldOutCompared bool
 	// current is the design being improved.
 	current swarmDesign
 	// rules are on while designs are tried, exactly as they will be later.
@@ -411,9 +413,10 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 			return
 		}
 		score := r.tryOut(ctx, def, len(draft.Agents) > 0, r.in.MaxRounds-round+1, fmt.Sprintf("Trying design %d", round))
-		if err := r.budget.exceeded(); err != nil {
-			record.Error = err.Error()
+		if why := r.stopWhy(ctx); why != "" {
+			record.Error = why
 			r.build.Rounds = append(r.build.Rounds, record)
+			r.build.Reason = why
 			return
 		}
 		r.checkPractice(ctx, &score, &r.bestScore)
@@ -457,7 +460,7 @@ func (r *stewardRun) tryOut(ctx context.Context, def *domains.Domain, team bool,
 		probe := r.practice[:min(probeCases, len(r.practice))]
 		r.step(fmt.Sprintf("%s on %d past cases", doing, len(probe)))
 		score := r.scorePractice(answer, probe, 0)
-		if r.budget.exceeded() != nil {
+		if r.stopWhy(ctx) != "" {
 			return score
 		}
 		all := score.all()
@@ -466,11 +469,17 @@ func (r *stewardRun) tryOut(ctx context.Context, def *domains.Domain, team bool,
 		if rest := r.trial[len(probe):]; len(rest) > 0 && answered(&all) == nil {
 			r.step(fmt.Sprintf("%s on %d past cases", doing, len(r.trial)))
 			score = score.plus(r.scorePractice(answer, rest, len(probe)))
+			if r.stopWhy(ctx) != "" {
+				return score
+			}
 		}
 		return score
 	}
 	r.step(fmt.Sprintf("%s on %d past cases", doing, len(r.trial)))
 	score := r.scorePractice(answer, r.trial, 0)
+	if r.stopWhy(ctx) != "" {
+		return score
+	}
 	r.caseUSD = math.Max(r.caseUSD, score.all().CostUSD/float64(max(1, score.all().Total)))
 	return score
 }
@@ -506,7 +515,7 @@ func (r *stewardRun) prepareFinalTest() error {
 	per := need / float64(len(held))
 	can := 0
 	if per > 0 {
-		can = int(left / per)
+		can = int(left/per + 1e-9)
 	}
 	if len(held) > minFinalTestCases && can >= minFinalTestCases {
 		r.finalTest = append([]LabeledCase{}, held[:can]...)
@@ -554,7 +563,7 @@ func (r *stewardRun) unfinishedTest(ctx context.Context) string {
 // tested. A half-finished held-back score is thrown away.
 func (r *stewardRun) keepUntested(why string) error {
 	r.untestedWhy = why
-	r.build.Single, r.build.Team, r.build.Previous = nil, nil, nil
+	r.discardHeldOutScores()
 	r.build.Agents = append([]model.SpecialistTemplate{}, r.bestDraft.Agents...)
 	r.build.Assumptions = r.bestDraft.Assumptions
 	r.build.TeamRequired = len(aboutTeam(r.rules)) > 0 && len(r.bestDraft.Agents) > 0
@@ -657,7 +666,7 @@ func (r *stewardRun) examine(ctx context.Context) {
 	}
 	wg.Wait()
 	r.build.TotalTokens += single.Tokens + team.Tokens
-	if r.budget.exceeded() != nil {
+	if r.stopWhy(ctx) != "" {
 		return
 	}
 	r.build.Single = &single
@@ -679,6 +688,13 @@ func (r *stewardRun) examine(ctx context.Context) {
 		asGiven.Misses = nil
 		r.build.AsGiven = &asGiven
 	}
+	r.heldOutCompared = true
+}
+
+// discardHeldOutScores drops a held-back result that did not finish.
+func (r *stewardRun) discardHeldOutScores() {
+	r.build.Single, r.build.Team, r.build.Previous, r.build.AsGiven = nil, nil, nil, nil
+	r.heldOutCompared = false
 }
 
 // answered fails a build whose agents mostly got no answer from the model,

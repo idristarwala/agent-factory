@@ -164,7 +164,7 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	}
 	r.build.Previous = &previous
 	if err := answered(&previous); err != nil {
-		return err
+		return r.unchanged(err.Error() + "; the current design stays in use")
 	}
 	r.build.TeamKept = false
 	r.examine(ctx)
@@ -182,6 +182,9 @@ func (r *stewardRun) improve(ctx context.Context) error {
 }
 
 func (r *stewardRun) unchanged(why string) error {
+	if !r.heldOutCompared {
+		r.discardHeldOutScores()
+	}
 	r.build.Status, r.build.Reason = model.SwarmBuildReady, "unchanged: "+why
 	r.build.Agents, r.build.TeamKept = r.current.Draft.Agents, r.current.TeamKept
 	r.build.AnswerChecks = append([]model.AnswerCheck{}, r.checks...)

@@ -170,6 +170,102 @@ func TestCancelKeepsBestDesign(t *testing.T) {
 	t.Fatal("the build never scored a design")
 }
 
+func TestCancelDuringALaterRoundKeepsTheEarlierDesign(t *testing.T) {
+	wrong := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
+	m := &swarmModel{designs: []string{wrong, goodDesign, goodDesign}, soloLimit: 90, teamLimit: 90, slow: 40 * time.Millisecond}
+	f := stewardFactory(t, m)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan model.SwarmBuild, 1)
+	go func() {
+		build, err := f.BuildSwarm(ctx, engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t), MaxRounds: 3})
+		if err != nil {
+			t.Errorf("build: %v", err)
+		}
+		done <- build
+	}()
+	deadline := time.Now().Add(45 * time.Second)
+	for time.Now().Before(deadline) {
+		builds, err := f.ListSwarmBuilds("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(builds) > 0 && len(builds[0].Rounds) >= 1 && builds[0].Rounds[0].Practice != nil && strings.Contains(builds[0].Step, "Trying design 2") {
+			cancel()
+			build := <-done
+			if build.Status != model.SwarmBuildReady || !strings.Contains(build.Reason, "not finally tested") || !strings.Contains(build.Reason, "cancelled") {
+				t.Fatalf("%s: %s", build.Status, build.Reason)
+			}
+			if build.Single != nil || build.Team != nil || build.AsGiven != nil {
+				t.Fatalf("a cancelled score was recorded: %+v", build)
+			}
+			if len(build.Rounds) < 1 || build.Rounds[0].Practice == nil {
+				t.Fatalf("the first design was lost: %+v", build.Rounds)
+			}
+			if _, err := findDomain(f, build.DomainID); err != nil {
+				t.Fatal("the earlier design was not kept")
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	t.Fatal("the second design never started")
+}
+
+func TestCancelDuringAnImprovementClearsHeldBackScores(t *testing.T) {
+	early := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
+	fixed := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 50 up.", 1)
+	m := &swarmModel{designs: []string{early}, soloLimit: 90, teamLimit: 90}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t), SpendingLimit: 40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := findDomain(f, build.DomainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.designs, m.slow = []string{fixed, fixed, fixed}, 40*time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan model.SwarmBuild, 1)
+	go func() {
+		improved, err := f.ImproveSwarm(ctx, build.DomainID, "local")
+		if err != nil {
+			t.Errorf("improve: %v", err)
+		}
+		done <- improved
+	}()
+	deadline := time.Now().Add(45 * time.Second)
+	for time.Now().Before(deadline) {
+		builds, err := f.ListSwarmBuilds(build.DomainID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range builds {
+			if item.Kind == "improve" && strings.HasPrefix(item.Step, "Testing") {
+				cancel()
+				improved := <-done
+				if improved.Status != model.SwarmBuildReady || !strings.Contains(improved.Reason, "unchanged") || !strings.Contains(improved.Reason, "cancelled") {
+					t.Fatalf("%s: %s", improved.Status, improved.Reason)
+				}
+				if improved.Previous != nil || improved.Single != nil || improved.Team != nil || improved.AsGiven != nil {
+					t.Fatalf("a half-finished improvement test was recorded: %+v", improved)
+				}
+				after, err := findDomain(f, build.DomainID)
+				if err != nil || after.CurrentConfigurationID != before.CurrentConfigurationID {
+					t.Fatalf("the design changed: %v err %v", after.CurrentConfigurationID, err)
+				}
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	t.Fatal("the improvement never started its held-back test")
+}
+
 func TestABuildKeepsEnoughForItsFinalTest(t *testing.T) {
 	wrong := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
 	_, build := buildWithin(t, &swarmModel{designs: []string{wrong}}, 17)
