@@ -190,6 +190,9 @@ type ScoringConfig struct {
 	Quantile      *float64 `json:"quantile,omitempty" yaml:"quantile"`
 	CensorPolicy  string   `json:"censor_policy,omitempty" yaml:"censor_policy"`
 	MissingPolicy string   `json:"missing_policy,omitempty" yaml:"missing_policy"`
+	// MinSkill is how much lower a numeric design's error must be than repeating
+	// today's value. Empty means the default of 10%.
+	MinSkill *float64 `json:"min_skill,omitempty" yaml:"min_skill"`
 }
 
 // AnswerField declares one named output on a multi-field domain.

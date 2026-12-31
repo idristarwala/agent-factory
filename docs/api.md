@@ -39,7 +39,7 @@
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/api/domains/load` | Load a folder path under `AGENT_FACTORY_ALLOWED_ROOT` or an inline domain definition. Resolves `extends` for a folder path. Inline `extends` is refused. |
-| GET/POST | `/api/swarms/builds` `/api/swarms/builds/{id}` | Start, list, or read a build: the steward designs, tests, and corrects the agents a goal needs. POST may send `spending_limit` (USD, greater than zero). Omitted uses `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25. The build record includes `spending_limit` |
+| GET/POST | `/api/swarms/builds` `/api/swarms/builds/{id}` | Start, list, or read a build: the steward designs, tests, and corrects the agents a goal needs. POST accepts `min_skill` for numeric goals, and may send `spending_limit` (USD, greater than zero). Omitted spending uses `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25. The build record shows `design_rate`, `baseline_rate`, `skill`, and `spending_limit` |
 | GET/POST | `/api/domains/{id}/past-answers` | List past answers the evidence contradicts, or settle one with `case_id` and `choice`: `restore`, `accept`, or `set` with an `answer` |
 | GET/POST | `/api/domains/{id}/rules` | List the rules that govern a domain, with source, state, and score, or add one |
 | POST | `/api/domains/{id}/rules/learn` | Read new feedback, look for new rules, and test them |

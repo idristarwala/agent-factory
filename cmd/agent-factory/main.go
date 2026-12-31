@@ -181,7 +181,7 @@ commands:
   evaluate             run the offline evaluation harness [--live]
   eval                 score a domain against labeled past cases [--domain ID] [--cases FILE] [--live]
   lessons              list stored lessons
-  build --goal TEXT [--cases FILE] [--spending-limit USD] [--ask-me] let the steward build and test the agents a goal needs
+  build --goal TEXT [--cases FILE] [--min-skill N] [--spending-limit USD] [--ask-me] let the steward build and test the agents a goal needs
   run --domain ID --cases FILE     answer new cases with a built domain
   feedback --case ID --answer ANSWER --words TEXT  correct a result; the reason can become a rule
   past-answers --domain ID  show past answers that looked wrong, undo or settle one

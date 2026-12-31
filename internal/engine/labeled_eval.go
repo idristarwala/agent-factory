@@ -327,6 +327,10 @@ func (f *Factory) evaluateLabeledOnFactory(d model.Domain, casesPath, mode strin
 		row["proposed"] = prop.Answer
 		row["exact_match"] = matched
 		row["score"] = score
+		scored := domainWithNumbers(d, cases)
+		if near, _ := closeness(scored, asNumberAnswer(scored, prop.Answer), asNumberAnswer(scored, item.Expected)); len(numberFields(scored)) > 0 {
+			row["closeness"] = near
+		}
 		row["checks_passed"] = passedChecks
 		row["checks_total"] = len(checks)
 		row["latency_seconds"] = elapsed
@@ -382,8 +386,56 @@ func (f *Factory) evaluateLabeledOnFactory(d model.Domain, casesPath, mode strin
 		"cases": perCase,
 		"mode":  mode,
 	}
+	addSameAsToday(scorecard, d, cases, perCase)
 	run := model.EvalRun{ID: runID, DomainID: d.ID, Mode: mode, CasesPath: casesPath, Scorecard: scorecard, CreatedAt: f.Clock.NowISO()}
 	return run, nil
+}
+
+// addSameAsToday scores repeating today's value on numeric cases and records
+// the design score, the baseline score, and the skill over that baseline.
+func addSameAsToday(scorecard map[string]any, d model.Domain, cases []LabeledCase, perCase []map[string]any) {
+	d = domainWithNumbers(d, cases)
+	if len(numberFields(d)) == 0 {
+		return
+	}
+	baseline, compared := scoreSameAsToday(d, cases)
+	if compared == 0 {
+		return
+	}
+	want := map[int]bool{}
+	for _, i := range comparedIndexes(d, cases) {
+		want[i] = true
+	}
+	designNear, numbers := 0.0, 0.0
+	fields := numberFields(d)
+	for i, item := range cases {
+		if i >= len(perCase) || !want[i] {
+			continue
+		}
+		row := perCase[i]
+		if answer, ok := sameAsTodayAnswer(d, item, fields); ok {
+			row["same_as_today"] = answer
+		}
+		if near, ok := row["closeness"].(float64); ok {
+			designNear += near
+		}
+		numbers += float64(len(fields))
+	}
+	designRate := 0.0
+	if numbers > 0 {
+		designRate = designNear / numbers
+	}
+	minSkill := defaultMinSkill
+	if d.Scoring != nil && d.Scoring.MinSkill != nil {
+		minSkill = *d.Scoring.MinSkill
+	}
+	skill := skillOver(designRate, baseline.Rate())
+	scorecard["design_rate"] = designRate
+	scorecard["baseline_rate"] = baseline.Rate()
+	scorecard["baseline_cases"] = compared
+	scorecard["skill"] = skill
+	scorecard["min_skill"] = minSkill
+	scorecard["same_as_today"] = baseline
 }
 
 func (f *Factory) ListEvalRuns(domainID string) ([]model.EvalRun, error) {

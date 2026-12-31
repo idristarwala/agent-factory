@@ -532,7 +532,7 @@ func (c *Client) StartInvestigation(body map[string]any) (map[string]any, error)
 }
 
 // BuildSwarm is POST /api/v1/swarms/builds. The steward works in the background.
-// body may include spending_limit (USD, greater than zero). Omitted uses the factory default.
+// body may include min_skill for numeric goals, and spending_limit (USD, greater than zero). Omitted spending uses the factory default.
 func (c *Client) BuildSwarm(body map[string]any) (map[string]any, error) {
 	var out map[string]any
 	err := c.post("/api/v1/swarms/builds", body, &out)

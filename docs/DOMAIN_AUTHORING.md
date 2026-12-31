@@ -263,7 +263,7 @@ answer_fields:
       metric: mae
 ```
 
-Supported metrics are `mae`, `mape`, `rmse`, `wape`, `smape`, `mase`, and `pinball`. Categorical fields stay exact. Records with unknown availability are excluded from point-in-time backtests and mark the report unverified unless `unknown_availability: fail_closed` is set. The as-of cutoff is request/context scoped and does not affect concurrent live Observe, Propose, or RunTurn.
+Supported metrics are `mae`, `mape`, `rmse`, `wape`, `smape`, `mase`, and `pinball`. Categorical fields stay exact. Numeric evaluation also scores the naive "same as today" baseline: the last known value on each case. `scoring.min_skill` is the margin recorded on that eval scorecard. A steward build uses `--min-skill` or API `min_skill` for the same margin. The default is `0.10`. Records with unknown availability are excluded from point-in-time backtests and mark the report unverified unless `unknown_availability: fail_closed` is set. The as-of cutoff is request/context scoped and does not affect concurrent live Observe, Propose, or RunTurn.
 
 ## Governance and tool permissions
 
