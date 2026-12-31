@@ -108,6 +108,14 @@ export function rivals(rule: Rule, rules: Rule[]): Rule[] {
   return rule.state === "waiting" ? rules.filter((item) => item.state === "on" && rule.conflicts_with?.includes(String(item.id))) : [];
 }
 
+/** A stored disagreement between two rules. Its id is not always the waiting rule's. */
+export type RuleConflict = { id?: string; other_id?: string; status?: string };
+
+/** The open disagreement between exactly these two rules, which is the only one the server can settle for them. */
+export function openConflict(conflicts: RuleConflict[], a: Rule, b: Rule): RuleConflict | undefined {
+  return conflicts.find((item) => item.status === "open" && ((item.id === a.id && item.other_id === b.id) || (item.id === b.id && item.other_id === a.id)));
+}
+
 export function isHarmful(rule: Rule): boolean {
   return rule.impact?.verdict === "harmful";
 }

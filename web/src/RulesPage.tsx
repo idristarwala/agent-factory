@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { asRows, getJSON, postJSON } from "./api";
-import { isHarmful, measured, rivals, ruleCount, ruleFrom, ruleScore, ruleSource, ruleSources, ruleState, ruleWhy, type Rule } from "./rules";
+import { isHarmful, measured, openConflict, rivals, ruleCount, ruleFrom, ruleScore, ruleSource, ruleSources, ruleState, ruleWhy, type Rule, type RuleConflict } from "./rules";
 import type { DomainView } from "./types";
 
 type Props = {
@@ -18,15 +18,21 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+const stale = "Saved, but this page could not refresh. Try again to see what the rule does now.";
+
 function outcome(now: Rule | undefined, on: string): string {
-  if (now?.state === "on") {
+  if (!now?.state) {
+    return stale;
+  }
+  if (now.state === "on") {
     return on;
   }
-  return `Saved, but your agents do not follow it yet. ${now ? ruleWhy(now) : "Open the rule to see why."}`.trim();
+  return `Saved, but your agents do not follow it yet. ${ruleWhy(now)}`.trim();
 }
 
 export function RulesPage({ domains, focusId, canChange, version, onOpenRule, onBack, onChanged }: Props) {
   const [rules, setRules] = useState<Rule[]>([]);
+  const [conflicts, setConflicts] = useState<RuleConflict[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
@@ -36,13 +42,19 @@ export function RulesPage({ domains, focusId, canChange, version, onOpenRule, on
   const [adding, setAdding] = useState(false);
   const domainKey = domains.map((domain) => String(domain.id)).join("|");
 
-  const load = useCallback(async (): Promise<Rule[]> => {
-    let found: Rule[] = [];
+  /** Null when the rules could not be read, which says nothing about what they do now. */
+  const load = useCallback(async (): Promise<Rule[] | null> => {
+    let found: Rule[] | null = null;
     const ids = domainKey.split("|").filter(Boolean);
     try {
-      const lists = await Promise.all(ids.map(async (id) => asRows(await getJSON(`/api/domains/${id}/rules`)) as Rule[]));
-      found = lists.flatMap((list, index) => list.map((rule) => ({ ...rule, domain_id: rule.domain_id ?? ids[index] })));
+      const [open, ...lists] = await Promise.all([
+        // Without these the page still works: it asks the person to pause one rule first.
+        getJSON("/api/conflicts?limit=100").then((data) => asRows(data) as RuleConflict[], () => []),
+        ...ids.map(async (id) => asRows(await getJSON(`/api/domains/${id}/rules`)) as Rule[]),
+      ]);
+      found = (lists as Rule[][]).flatMap((list, index) => list.map((rule) => ({ ...rule, domain_id: rule.domain_id ?? ids[index] })));
       setRules(found);
+      setConflicts(open as RuleConflict[]);
       setLoadError("");
     } catch (err) {
       setLoadError(message(err));
@@ -61,14 +73,14 @@ export function RulesPage({ domains, focusId, canChange, version, onOpenRule, on
   }, [focusId]);
 
   /** Says what the rule is doing now, because the server can save a change and still hold the rule back. */
-  async function send(path: string, body: unknown, done: (now: Rule | undefined) => string, watch?: string): Promise<boolean> {
+  async function send(path: string, body: unknown, done: (now: Rule | undefined, fresh: Rule[] | null) => string): Promise<boolean> {
     setError("");
     setNotice("");
     setBusy(true);
     try {
       const changed = (await postJSON(path, body)) as Rule | null;
       const [fresh] = await Promise.all([load(), onChanged()]);
-      setNotice(done(fresh.find((rule) => rule.id === (watch ?? changed?.id))));
+      setNotice(done(fresh?.find((rule) => rule.id === changed?.id) ?? changed ?? undefined, fresh));
       return true;
     } catch (err) {
       setError(message(err));
@@ -80,8 +92,19 @@ export function RulesPage({ domains, focusId, canChange, version, onOpenRule, on
     }
   }
 
-  const approve = (rule: Rule, reason: string) => send(`/api/rules/${rule.id}/approve`, { reason }, (now) => outcome(now, "This rule is on."), rule.id);
+  const approve = (rule: Rule, reason: string) => send(`/api/rules/${rule.id}/approve`, { reason }, (now) => outcome(now, "This rule is on."));
   const pause = (rule: Rule) => send(`/api/rules/${rule.id}/pause`, {}, () => "This rule is paused. Your agents no longer follow it.");
+
+  const settle = (conflict: RuleConflict, winner: Rule, loser: Rule) =>
+    send(`/api/conflicts/${conflict.id}/settle`, { winner: winner.id, reason: "" }, (_, fresh) => {
+      if (!fresh) {
+        return stale;
+      }
+      const state = (rule: Rule) => fresh.find((item) => item.id === rule.id)?.state;
+      return state(winner) === "on" && !["on", "waiting"].includes(state(loser) ?? "")
+        ? "Saved. Your agents follow the rule you chose, and not the other one."
+        : "Your choice is saved, but it has not changed what your agents follow yet.";
+    });
 
   if (!loaded) {
     return <p className="column">Loading…</p>;
@@ -123,18 +146,13 @@ export function RulesPage({ domains, focusId, canChange, version, onOpenRule, on
             key={rule.id}
             rule={rule}
             others={rivals(rule, rules)}
+            conflicts={conflicts}
             canChange={canChange}
             busy={busy}
             onApprove={(reason) => void approve(rule, reason)}
             onPause={() => void pause(rule)}
-            onSettle={(winner) =>
-              void send(
-                `/api/conflicts/${rule.id}/settle`,
-                { winner, reason: "" },
-                (now) => outcome(now, "Saved. Your agents follow the rule you chose, and no longer follow the other one."),
-                winner,
-              )
-            }
+            onSettle={(conflict, winner, loser) => void settle(conflict, winner, loser)}
+            onOpenRule={onOpenRule}
           />
         ) : (
           !loadError && (
@@ -273,19 +291,23 @@ function RuleRow({
 function RuleDetail({
   rule,
   others,
+  conflicts,
   canChange,
   busy,
   onApprove,
   onPause,
   onSettle,
+  onOpenRule,
 }: {
   rule: Rule;
   others: Rule[];
+  conflicts: RuleConflict[];
   canChange: boolean;
   busy: boolean;
   onApprove: (reason: string) => void;
   onPause: () => void;
-  onSettle: (winner: string) => void;
+  onSettle: (conflict: RuleConflict, winner: Rule, loser: Rule) => void;
+  onOpenRule: (id: string) => void;
 }) {
   const [reason, setReason] = useState("");
   const [forcing, setForcing] = useState(false);
@@ -297,6 +319,7 @@ function RuleDetail({
   const impact = measured(rule);
   const harmful = isHarmful(rule);
   const conflict = others.length > 0;
+  const pair = others.length === 1 ? openConflict(conflicts, rule, others[0]) : undefined;
   const canTurnOn = rule.state === "waiting" || rule.state === "paused";
   const facts = [
     ["Where it came from", ruleFrom(rule)],
@@ -353,13 +376,33 @@ function RuleDetail({
 
       {!canChange && <p className="row-detail">Only an owner can change rules.</p>}
 
-      {canChange && conflict && (
+      {canChange && conflict && !pair && (
+        <section aria-label="Rules to pause first">
+          <h2 className="list-label">
+            {others.length === 1 ? "This disagrees with a rule in use. To follow this one, pause the other first." : "This disagrees with rules in use. To follow this one, pause them first."}
+          </h2>
+          <ul className="list">
+            {others.map((item) => (
+              <li key={item.id}>
+                <button type="button" className="row" onClick={() => onOpenRule(String(item.id))}>
+                  <span className="row-text">
+                    <span className="row-title">{item.statement}</span> <span className="row-detail">{ruleSource(item)}</span>
+                  </span>
+                  <span className="row-arrow" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {canChange && pair && (
         <section aria-label="Choose one rule">
           <h2 className="list-label">These rules disagree. Which one should your agents follow?</h2>
           <ul className="list">
             {[rule, ...others].map((item) => (
               <li key={item.id}>
-                <button type="button" className="row" disabled={busy} onClick={() => onSettle(String(item.id))}>
+                <button type="button" className="row" disabled={busy} onClick={() => onSettle(pair, item, item === rule ? others[0] : rule)}>
                   <span className="row-text">
                     <span className="row-title">{item.statement}</span> <span className="row-detail">{ruleSource(item)}</span>
                   </span>

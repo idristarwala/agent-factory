@@ -13,7 +13,7 @@ const rules = [
   { id: "r-free", statement: "Loud requests are urgent", source: "feedback", state: "waiting", conflicts_with: ["r-bad"] },
 ];
 
-function serve(path: string, role = "owner", failRules = false, reply: unknown = []) {
+function serve(path: string, role = "owner", failRules = false, reply: unknown = [], conflicts: unknown = [{ id: "r-on", other_id: "r-clash", status: "open" }], after: unknown = null) {
   window.history.replaceState({}, "", path);
   const posts: { url: string; body: unknown }[] = [];
   const routes: Record<string, unknown> = {
@@ -21,6 +21,7 @@ function serve(path: string, role = "owner", failRules = false, reply: unknown =
     "/api/status": { counts: {} },
     "/api/domains": [{ id: "support", goal: "Sort requests" }],
     "/api/domains/support/rules": rules,
+    "/api/conflicts": conflicts,
   };
   vi.stubGlobal(
     "fetch",
@@ -28,8 +29,13 @@ function serve(path: string, role = "owner", failRules = false, reply: unknown =
       const url = String(input).split("?")[0];
       if (init?.method === "POST") {
         posts.push({ url, body: JSON.parse(String(init.body)) });
+        if (after === "fails") {
+          failRules = true;
+        } else if (after) {
+          routes["/api/domains/support/rules"] = after;
+        }
       }
-      const bad = failRules && url.endsWith("/rules");
+      const bad = failRules && url.endsWith("/rules") && init?.method !== "POST";
       return Promise.resolve({ ok: !bad, status: bad ? 500 : 200, statusText: "", text: async () => JSON.stringify(bad ? { error: "down" } : (init?.method === "POST" ? reply : (routes[url] ?? []))) } as Response);
     }),
   );
@@ -81,12 +87,43 @@ describe("rules", () => {
   });
 
   it("settles two rules that disagree, and shows people's words as text", async () => {
-    const posts = serve("/rules/r-clash");
+    const after = rules.map((rule) => (rule.id === "r-clash" ? { ...rule, state: "off" } : rule));
+    const posts = serve("/rules/r-clash", "owner", false, {}, undefined, after);
     expect(await screen.findByText("“send <b>bills</b> to finance”")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     const choice = screen.getByRole("region", { name: "Choose one rule" });
     await userEvent.click(within(choice).getByRole("button", { name: /Bills go to billing/ }));
-    await waitFor(() => expect(posts[0]).toMatchObject({ url: "/api/conflicts/r-clash/settle", body: { winner: "r-on" } }));
+    await waitFor(() => expect(posts[0]).toMatchObject({ url: "/api/conflicts/r-on/settle", body: { winner: "r-on" } }));
+    expect((await screen.findByRole("status")).textContent).toBe("Saved. Your agents follow the rule you chose, and not the other one.");
+  });
+
+  it("does not claim a choice took effect when the rules did not change", async () => {
+    serve("/rules/r-clash");
+    const choice = await screen.findByRole("region", { name: "Choose one rule" });
+    await userEvent.click(within(choice).getByRole("button", { name: /Bills go to billing/ }));
+    expect((await screen.findByRole("status")).textContent).toContain("has not changed what your agents follow yet");
+  });
+
+  it("asks to pause the other rule when no open disagreement covers this pair", async () => {
+    serve("/rules/r-clash", "owner", false, [], [{ id: "r-clash", other_id: "r-bad", status: "open" }]);
+    const first = await screen.findByRole("region", { name: "Rules to pause first" });
+    expect(screen.queryByRole("region", { name: "Choose one rule" })).toBeNull();
+    await userEvent.click(within(first).getByRole("button", { name: /Bills go to billing/ }));
+    expect(await screen.findByRole("button", { name: "Pause this rule" })).toBeTruthy();
+  });
+
+  it("trusts the saved rule, not a failed refresh", async () => {
+    serve("/rules/r-wait", "owner", false, { ...rules[2], state: "on" }, [], "fails");
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect((await screen.findByRole("status")).textContent).toBe("This rule is on.");
+    expect(screen.getByRole("alert").textContent).toContain("could not be loaded");
+  });
+
+  it("does not guess the result of a choice when the refresh failed", async () => {
+    serve("/rules/r-clash", "owner", false, {}, undefined, "fails");
+    const choice = await screen.findByRole("region", { name: "Choose one rule" });
+    await userEvent.click(within(choice).getByRole("button", { name: /Bills go to finance/ }));
+    expect((await screen.findByRole("status")).textContent).toContain("could not refresh");
   });
 
   it("says so when a new rule is saved but held back", async () => {
