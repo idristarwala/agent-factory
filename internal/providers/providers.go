@@ -43,6 +43,9 @@ type Request struct {
 	// truncated completion. Propose uses this on the compact recovery call so
 	// token escalation cannot repeat without a bound.
 	SkipTruncationRetry bool `json:"skip_truncation_retry,omitempty"`
+	// Patience is how long one call may take when its reply is expected to be
+	// longer than the provider's own timeout allows. A shorter value is ignored.
+	Patience time.Duration `json:"-"`
 }
 
 // ImagePart is one validated image passed to a multimodal provider.
@@ -568,6 +571,15 @@ func (p *httpProvider) effort(req Request) string {
 	return p.reasoningEffort
 }
 
+func (p *httpProvider) clientFor(req Request) *http.Client {
+	if p.client.Timeout <= 0 || req.Patience <= p.client.Timeout {
+		return p.client
+	}
+	patient := *p.client
+	patient.Timeout = req.Patience
+	return &patient
+}
+
 func addUsage(a, b Usage) Usage {
 	left, right := a.unpriced(), b.unpriced()
 	out := Usage{
@@ -610,7 +622,7 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			httpReq.Header.Set(k, v)
 		}
 		obs.InjectRequest(httpReq)
-		resp, err := p.client.Do(httpReq)
+		resp, err := p.clientFor(req).Do(httpReq)
 		if err != nil {
 			kind := ErrProvider
 			if os.IsTimeout(err) || strings.Contains(err.Error(), "deadline") || ctx.Err() != nil {

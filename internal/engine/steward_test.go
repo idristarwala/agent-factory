@@ -163,7 +163,7 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 			http.Error(w, `{"error":{"message":"out of credit"}}`, http.StatusPaymentRequired)
 			return
 		}
-		if m.cutOff && strings.Contains(string(raw), "You are the steward.") && !strings.Contains(string(raw), `"reasoning_effort":"none"`) {
+		if m.cutOff && (strings.Contains(string(raw), "You are the steward.") || strings.Contains(string(raw), "Find out why this design got past cases wrong")) && !strings.Contains(string(raw), `"reasoning_effort":"none"`) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"choices": []any{map[string]any{"finish_reason": "length", "message": map[string]any{"content": ""}}},
 				"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": 0.000001},

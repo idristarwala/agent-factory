@@ -59,6 +59,19 @@ func TestStewardRepairsAnImpossibleOrder(t *testing.T) {
 	}
 }
 
+func TestStewardStillNamesCausesAfterACutOffReply(t *testing.T) {
+	wrong := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
+	m := &swarmModel{designs: []string{wrong, goodDesign}, soloLimit: 90, cutOff: true}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(build.Rounds) < 2 || len(build.Rounds[0].Causes) != 1 {
+		t.Fatalf("rounds %+v", build.Rounds)
+	}
+}
+
 func TestStewardGetsEveryTryWithinItsBudget(t *testing.T) {
 	wrong := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
 	worse := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 95 up.", 1)

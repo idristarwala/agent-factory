@@ -627,3 +627,19 @@ func writeOpenAI(w http.ResponseWriter, content string) {
 		}},
 	})
 }
+
+func TestPatienceOutlastsTheProviderTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		writeOpenAI(w, `{"answer":"complete","reasons":["ok"],"doubt":0.1,"cited_evidence":[]}`)
+	}))
+	defer srv.Close()
+	t.Setenv("AGENT_FACTORY_HTTP_TIMEOUT", "100ms")
+	p := providers.NewOpenAICompatible("openai-compatible", srv.URL, "k", "patience-mock")
+	if _, err := p.Complete(context.Background(), providers.Request{}); err == nil {
+		t.Fatal("a slow reply should time out")
+	}
+	if _, err := p.Complete(context.Background(), providers.Request{Patience: 10 * time.Second}); err != nil {
+		t.Fatalf("a patient call timed out: %v", err)
+	}
+}

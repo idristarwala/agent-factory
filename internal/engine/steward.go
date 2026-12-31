@@ -354,14 +354,13 @@ func (r *stewardRun) studyMistakes(ctx context.Context, draft stewardDraftDomain
 	study := mistakeFeedback(draft, score)
 	study["goal"], study["cases_already_right"] = r.in.Goal, right
 	texts := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
-	resp, err := r.steward.Complete(ctx, providers.Request{
-		Purpose: providers.PurposeStudyMistakes, Snapshot: asMap(redact.Value(canonicalReport(study))), MaxTokens: 6000,
+	resp, tokens, err := r.f.stewardThinks(ctx, r.steward, providers.Request{
+		Purpose: providers.PurposeStudyMistakes, Snapshot: asMap(redact.Value(canonicalReport(study))),
 		JSONSchemaName: "agent_factory_causes", JSONSchema: map[string]any{
 			"type": "object", "additionalProperties": false, "required": []any{"causes"}, "properties": map[string]any{"causes": texts},
 		},
 	})
-	r.f.recordModelCall("", "steward", r.steward, resp)
-	r.build.TotalTokens += resp.Usage.TotalTokens
+	r.build.TotalTokens += tokens
 	if err != nil {
 		return nil
 	}
@@ -571,26 +570,10 @@ func (f *Factory) askSteward(ctx context.Context, steward providers.Provider, in
 		brief[key] = value
 	}
 	req := providers.Request{
-		Purpose: providers.PurposeSteward, Snapshot: asMap(redact.Value(canonicalReport(brief))), MaxTokens: 12000,
-		JSONSchema: stewardSchema(), JSONSchemaName: "agent_factory_design", SkipTruncationRetry: true,
+		Purpose: providers.PurposeSteward, Snapshot: asMap(redact.Value(canonicalReport(brief))),
+		JSONSchema: stewardSchema(), JSONSchemaName: "agent_factory_design",
 	}
-	resp, err := steward.Complete(ctx, req)
-	f.recordModelCall("", "steward", steward, resp)
-	tokens := resp.Usage.TotalTokens
-	if err == nil && resp.Truncated {
-		// A reasoning model can spend the whole reply thinking. Asking again the
-		// same way ends the same way, so ask for the answer without the thinking.
-		req.MaxTokens = 24000
-		for _, effort := range []string{"none", "low"} {
-			req.ReasoningEffort = effort
-			resp, err = steward.Complete(ctx, req)
-			f.recordModelCall("", "steward", steward, resp)
-			tokens += resp.Usage.TotalTokens
-			if err == nil {
-				break
-			}
-		}
-	}
+	resp, tokens, err := f.stewardThinks(ctx, steward, req)
 	if err != nil {
 		return stewardDraftDomain{}, tokens, fmt.Errorf("the steward model call failed: %w", err)
 	}
@@ -605,6 +588,35 @@ func (f *Factory) askSteward(ctx context.Context, steward providers.Provider, in
 		return stewardDraftDomain{}, tokens, fmt.Errorf("the steward did not return a design: %s", first(resp.FailureReason, "the reply was not a JSON object"))
 	}
 	return parseStewardDraft(parsed, in.MaxAgents), tokens, nil
+}
+
+// stewardThinks gives the steward room to reason. It works only a few times per
+// build and everything the team does rests on it, so a short limit saves little
+// and costs a lot: a reasoning model that runs out of room returns nothing.
+func (f *Factory) stewardThinks(ctx context.Context, steward providers.Provider, req providers.Request) (providers.Response, int, error) {
+	req.SkipTruncationRetry, req.Patience = true, 10*time.Minute
+	tokens := 0
+	ask := func(limit int, effort string) (providers.Response, error) {
+		req.MaxTokens, req.ReasoningEffort = limit, effort
+		resp, err := steward.Complete(ctx, req)
+		f.recordModelCall("", "steward", steward, resp)
+		tokens += resp.Usage.TotalTokens
+		return resp, err
+	}
+	resp, err := ask(64000, "")
+	if err != nil && ctx.Err() == nil {
+		// Some models refuse a limit above their own.
+		resp, err = ask(16000, "")
+	}
+	if err == nil && resp.Truncated {
+		// Asking again the same way ends the same way, so ask without the reasoning.
+		for _, effort := range []string{"none", "low"} {
+			if resp, err = ask(24000, effort); err == nil {
+				break
+			}
+		}
+	}
+	return resp, tokens, err
 }
 
 func stewardSchema() map[string]any {
