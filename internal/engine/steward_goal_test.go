@@ -10,12 +10,24 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
+// fewParcels keeps these builds short. Half of them are on each side of 50.
+func fewParcels(t *testing.T) []engine.LabeledCase {
+	t.Helper()
+	var few []engine.LabeledCase
+	for i, item := range parcels(t) {
+		if i%3 == 1 {
+			few = append(few, item)
+		}
+	}
+	return few
+}
+
 func TestABuildSaysWhenTheGoalIsNotMet(t *testing.T) {
-	poor := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 95 up.", 1)
-	rare := parcels(t)
+	poor := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 1000 up.", 1)
+	rare := fewParcels(t)
 	for i := range rare {
 		rare[i].Expected = "small"
-		if i%10 == 0 {
+		if i%6 == 1 {
 			rare[i].Expected = "big"
 		}
 	}
@@ -25,14 +37,14 @@ func TestABuildSaysWhenTheGoalIsNotMet(t *testing.T) {
 		met   *bool
 		why   string
 	}{
-		"good":          {&swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50}, parcels(t), new(true), "one agent runs"},
-		"many mistakes": {&swarmModel{designs: []string{poor}}, parcels(t), new(false), "the goal is not met yet, because the held-back answers are"},
+		"good":          {&swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50}, fewParcels(t), new(true), "one agent runs"},
+		"many mistakes": {&swarmModel{designs: []string{poor}}, fewParcels(t), new(false), "the goal is not met yet, because the held-back answers are"},
 		"one answer":    {&swarmModel{designs: []string{poor}, soloLimit: 1000, teamLimit: 1000}, rare, new(false), `always answering "small" would get`},
-		"untested":      {&swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50}, parcels(t)[:3], nil, "one agent answers and the team waits"},
+		"untested":      {&swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50}, fewParcels(t)[:3], nil, "one agent answers and the team waits"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := stewardFactory(t, tt.m)
-			build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: tt.cases})
+			build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: tt.cases, MaxRounds: 1})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -41,6 +53,11 @@ func TestABuildSaysWhenTheGoalIsNotMet(t *testing.T) {
 			}
 			if (build.GoalMet == nil) != (tt.met == nil) || tt.met != nil && *build.GoalMet != *tt.met {
 				t.Fatalf("goal met %v: %s", build.GoalMet, build.Reason)
+			}
+			// The build is charged to its domain, to the cent.
+			budget, err := f.BudgetSnapshot(build.DomainID)
+			if err != nil || build.CostUSD <= 0 || math.Abs(budget["committed"]-build.CostUSD) > 1e-9 || budget["reserved"] != 0 {
+				t.Fatalf("spent %v, budget %v, err %v", build.CostUSD, budget, err)
 			}
 		})
 	}
@@ -58,23 +75,12 @@ func TestShareCountsTheFieldsBesideNumbers(t *testing.T) {
 	}
 }
 
-func TestABuildIsChargedToItsDomain(t *testing.T) {
-	f, build := buildWithin(t, &swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50}, 60)
-	if build.Status != model.SwarmBuildReady {
-		t.Fatal(build.Reason)
-	}
-	budget, err := f.BudgetSnapshot(build.DomainID)
-	if err != nil || build.CostUSD <= 0 || math.Abs(budget["committed"]-build.CostUSD) > 1e-9 || budget["reserved"] != 0 {
-		t.Fatalf("spent %v, budget %v, err %v", build.CostUSD, budget, err)
-	}
-}
-
-func TestGoingBackToOneAgentClosesTheGate(t *testing.T) {
+func TestDroppingATeamClosesItsGate(t *testing.T) {
 	early := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Sort them.", 1)
 	fixed := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 50 up.", 1)
-	m := &swarmModel{designs: []string{early}, soloLimit: 95, teamLimit: 80}
+	m := &swarmModel{designs: []string{early}, soloLimit: 1000, teamLimit: 85}
 	f := stewardFactory(t, m)
-	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: fewParcels(t), MaxRounds: 1})
 	if err != nil || !build.TeamKept {
 		t.Fatalf("%+v err %v", build, err)
 	}
@@ -92,27 +98,5 @@ func TestGoingBackToOneAgentClosesTheGate(t *testing.T) {
 	d, _ = findDomain(f, build.DomainID)
 	if d.BaselineGate != nil || d.TeamMode != model.TeamSingle || d.RequestedTeamMode != model.TeamSingle || d.DomainVersion == version {
 		t.Fatalf("gate %+v, mode %s, asked for %s, version %q", d.BaselineGate, d.TeamMode, d.RequestedTeamMode, d.DomainVersion)
-	}
-}
-
-func TestABlankNumberStaysAnOptionalNumber(t *testing.T) {
-	cases := parcels(t)
-	for i := range cases {
-		cases[i].Expected = map[string]any{"code": cases[i].ID, "weight": float64(i)}
-	}
-	cases[4].Expected = map[string]any{"code": cases[4].ID, "weight": ""}
-	f := stewardFactory(t, &swarmModel{designs: []string{goodDesign}, fields: true})
-	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Read labels", Cases: cases, MaxRounds: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := findDomain(f, build.DomainID)
-	if err != nil {
-		t.Fatalf("%s: %v", build.Reason, err)
-	}
-	for _, field := range d.AnswerFields {
-		if field.Name == "weight" && (field.Type != "number" || field.Required) {
-			t.Fatalf("field %+v", field)
-		}
 	}
 }

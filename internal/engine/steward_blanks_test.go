@@ -23,3 +23,15 @@ func TestABlankAnswerMatchesAMissingOne(t *testing.T) {
 		t.Fatal("no answer counted as a blank one")
 	}
 }
+
+func TestABlankNumberStaysAnOptionalNumber(t *testing.T) {
+	for name, blank := range map[string]any{"empty": "", "null": nil, "spaces": " "} {
+		_, fields, err := answerShape([]LabeledCase{
+			{Expected: map[string]any{"count": 1.0, "weight": 2.5}},
+			{Expected: map[string]any{"count": 2.0, "weight": blank}},
+		})
+		if err != nil || len(fields) != 2 || fields[0].Type != "number" || !fields[0].Required || fields[1].Type != "number" || fields[1].Required {
+			t.Fatalf("%s: %+v err %v", name, fields, err)
+		}
+	}
+}
