@@ -30,10 +30,11 @@ Pattern discovery is measured separately. Known patterns are planted in syntheti
 
 | Method | Planted patterns found | Wrong findings, data with patterns | Wrong findings, data with none |
 | --- | --- | --- | --- |
-| Built-in detector, no model | 30/45 (67%) | 3 | 0 |
-| Live models | 31/315 (10%) | 34 | 0 |
+| Built-in detector, no model | 162/270 (60%) | 0 | 0 |
+| Qwen4 35B and the detector | 181/270 (67%) | 15 | 0 |
+| DeepSeek V4.1 Flash and the detector | 180/270 (67%) | 11 | 0 |
 
-With live models, 95 of 147 runs ended in an error, mostly because the model wrote a query that could not run. This feature is experimental.
+The target is 75%, so this feature is still experimental. [Live pattern discovery results](results/pattern-discovery-live.md) explain the method and what is missed.
 
 ### Earlier results
 
