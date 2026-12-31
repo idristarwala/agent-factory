@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -40,8 +41,21 @@ func TestABurstThatIsOverIsConfirmedAndLabeled(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		d, _, err := f.Define(DefineInput{
+			Goal: "find patterns", Authorities: map[string][]string{"owner": {"decide", "act", "policy"}},
+			People: []model.Person{{ID: "owner-1", Name: "Owner", Authorities: []string{"owner"}}}, AllowedAnswers: []string{"yes", "no"}, AllowedActions: []string{"mark"},
+			CaseDefinition: "row", Risk: "low", SpendingLimit: 50, HMax: 0.05, ExpertTimeLimit: 20,
+			Sources: []map[string]any{{"name": "x"}}, Checks: []map[string]any{{"name": "format"}},
+			PatternVocab: model.PatternVocab{
+				Mechanisms: []string{"ticket_burst"},
+				Detectors:  []model.PatternDetector{{Mechanism: "ticket_burst", GroupBy: []string{"store_id"}, Metric: "ticket_count", Rule: "threshold_cross", Threshold: 8, MinRun: 3}},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 		discovery, later := ticketRows(seed, 9)
-		result, err := f.ConfirmDiscovery("incident-rca", discovery, later)
+		result, err := f.ConfirmDiscovery(d.ID, discovery, later)
 		_ = f.Close()
 		if err != nil {
 			t.Fatal(err)
