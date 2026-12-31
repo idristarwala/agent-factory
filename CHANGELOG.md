@@ -13,6 +13,7 @@
 ### Engine
 
 - The owner can set a goal build's spending limit. `agent-factory build --spending-limit USD`, `spending_limit` on `POST /api/swarms/builds`, and the web build form take a positive USD amount. Builds that omit it use `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD`, or $25 when that is unset. Zero and negative values are refused. The build record and the app show the limit. See #769.
+- Gemini workers can call the forecasting tools. Native Gemini and OpenRouter Gemini models such as `google/gemini-3.8-flash` receive tool schemas rewritten into Gemini's accepted subset, including array `items`. Other providers keep the original schemas. See #770.
 
 ## 1.8.0 - 2026-12-31
 

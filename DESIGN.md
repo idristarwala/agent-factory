@@ -211,7 +211,7 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Statistical models make the forecasts
 
-**Decision:** Agents choose and run forecasting tools. The built-in Go models are labeled `go-fallback`, and a missing library is an error.
+**Decision:** Agents choose and run forecasting tools. The built-in Go models are labeled `go-fallback`, and a missing library is an error. Gemini workers receive those tool schemas rewritten into Gemini's accepted subset.
 
 **Rejected:** Asking a language model for numbers, or substituting another method without saying so.
 
