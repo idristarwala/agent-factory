@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Engine
+
+- Gemini workers can call the forecasting tools. Native Gemini and OpenRouter Gemini models such as `google/gemini-3.8-flash` receive tool schemas rewritten into Gemini's accepted subset, including array `items`. Other providers keep the original schemas. See #770.
+
 ## 1.8.0 - 2026-12-31
 
 ### Security

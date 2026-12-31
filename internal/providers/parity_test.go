@@ -188,6 +188,9 @@ func TestGeminiUsesAPIKeyHeaderAndSanitizesTools(t *testing.T) {
 	if id["type"] != "string" {
 		t.Fatalf("union type not flattened: %#v", id)
 	}
+	if id["nullable"] != true {
+		t.Fatalf("null union member not marked nullable: %#v", id)
+	}
 	if len(resp.ToolCalls) != 1 || resp.ToolCalls[0].ThoughtSignature != "sig-1" {
 		t.Fatalf("thoughtSignature lost: %#v", resp.ToolCalls)
 	}
