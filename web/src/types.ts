@@ -62,6 +62,7 @@ export type EvalRunView = {
   id?: string;
   domain_id?: string;
   mode?: string;
+  created_at?: string;
   scorecard?: Record<string, unknown>;
 };
 
@@ -260,6 +261,7 @@ export type ActivationPreview = {
 export type DomainView = {
   id?: string;
   goal?: string;
+  allowed_answers?: string[];
   current_configuration_id?: string;
   execution_mode?: string;
   team_mode?: string;

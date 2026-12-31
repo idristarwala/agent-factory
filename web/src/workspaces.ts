@@ -1,6 +1,9 @@
 export type WorkspaceId = "review" | "learning" | "discovery" | "admin";
 
 export type TabId =
+  | "home"
+  | "needs-you"
+  | "advanced"
   | "proposals"
   | "bulk"
   | "sets"
@@ -32,69 +35,91 @@ export type TabId =
 export type Workspace = {
   id: WorkspaceId;
   label: string;
-  tabs: { id: TabId; label: string }[];
+  tabs: { id: TabId; label: string; title: string }[];
   minRole: "clerk" | "expert" | "admin";
 };
 
 export const workspaces: Workspace[] = [
   {
     id: "review",
-    label: "Review & Triage",
+    label: "Answers and requests",
     minRole: "clerk",
     tabs: [
-      { id: "proposals", label: "Review answers" },
-      { id: "bulk", label: "Bulk review" },
-      { id: "sets", label: "Sets" },
-      { id: "pins", label: "Pins" },
-      { id: "cases", label: "Cases" },
-      { id: "conflicts", label: "Conflicts" },
-      { id: "actions", label: "Actions" },
-      { id: "triage", label: "Triage" },
-      { id: "practice", label: "Practice" },
+      { id: "proposals", label: "Review answers", title: "Check answers in detail" },
+      { id: "bulk", label: "Bulk review", title: "Check many answers at once" },
+      { id: "sets", label: "Sets", title: "Answers that belong together" },
+      { id: "pins", label: "Pins", title: "Answers that must not change" },
+      { id: "cases", label: "Cases", title: "All requests" },
+      { id: "conflicts", label: "Conflicts", title: "Rules that disagree" },
+      { id: "actions", label: "Actions", title: "Changes sent out" },
+      { id: "triage", label: "Triage", title: "First sorting of requests" },
+      { id: "practice", label: "Practice", title: "Practice mode" },
     ],
   },
   {
     id: "learning",
-    label: "Learning & Patterns",
+    label: "Rules and knowledge",
     minRole: "expert",
     tabs: [
-      { id: "lessons", label: "Lessons" },
-      { id: "patterns", label: "Patterns" },
-      { id: "drift", label: "Drift" },
-      { id: "memory", label: "Memory" },
-      { id: "wiki", label: "Wiki" },
-      { id: "drafts", label: "Check drafts" },
+      { id: "lessons", label: "Lessons", title: "Rules" },
+      { id: "patterns", label: "Patterns", title: "Patterns found" },
+      { id: "drift", label: "Drift", title: "Quality warnings" },
+      { id: "memory", label: "Memory", title: "What it remembers" },
+      { id: "wiki", label: "Wiki", title: "Reference pages" },
+      { id: "drafts", label: "Check drafts", title: "Suggested checks" },
     ],
   },
   {
     id: "discovery",
-    label: "Discovery & Forecasting",
+    label: "Quality and patterns",
     minRole: "expert",
     tabs: [
-      { id: "investigations", label: "Investigations" },
-      { id: "forecasting", label: "Forecasting" },
-      { id: "backtests", label: "Backtests" },
-      { id: "evaluate", label: "Evaluate" },
-      { id: "team", label: "Specialists" },
-      { id: "triggers", label: "Triggers" },
+      { id: "investigations", label: "Investigations", title: "Investigations" },
+      { id: "forecasting", label: "Forecasting", title: "Forecasts" },
+      { id: "backtests", label: "Backtests", title: "Forecast tests" },
+      { id: "evaluate", label: "Evaluate", title: "Test results" },
+      { id: "team", label: "Specialists", title: "Agents" },
+      { id: "triggers", label: "Triggers", title: "Automatic starts" },
     ],
   },
   {
     id: "admin",
-    label: "Admin & Security",
+    label: "People and safety",
     minRole: "admin",
     tabs: [
-      { id: "identity", label: "Identity" },
-      { id: "quorum", label: "Quorum" },
-      { id: "standing", label: "Standing" },
-      { id: "domains", label: "Domains" },
-      { id: "addons", label: "Add-ons" },
-      { id: "sso", label: "SSO" },
+      { id: "identity", label: "Identity", title: "People and access" },
+      { id: "quorum", label: "Quorum", title: "Two-person approvals" },
+      { id: "standing", label: "Standing", title: "What it may do alone" },
+      { id: "domains", label: "Domains", title: "Goals" },
+      { id: "addons", label: "Add-ons", title: "Add-ons" },
+      { id: "sso", label: "SSO", title: "Company sign-in" },
     ],
   },
 ];
 
 export const tabs = workspaces.flatMap((workspace) => workspace.tabs);
+
+export const pages: TabId[] = ["home", "needs-you", "advanced", ...tabs.map((tab) => tab.id)];
+
+export type MenuId = "home" | "needs-you" | "team" | "lessons" | "advanced";
+
+const menu: { id: MenuId; label: string }[] = [
+  { id: "home", label: "Home" },
+  { id: "needs-you", label: "Needs you" },
+  { id: "team", label: "Agents" },
+  { id: "lessons", label: "Rules" },
+  { id: "advanced", label: "Advanced" },
+];
+
+/** The menu shows a screen only when the person's role can already open it. */
+export function visibleMenu(role: string | undefined, authorities: string[] | undefined) {
+  const open = new Set(visibleWorkspaces(role, authorities).flatMap((workspace) => workspace.tabs.map((tab) => tab.id)));
+  return menu.filter((item) => !tabs.some((tab) => tab.id === item.id) || open.has(item.id));
+}
+
+export function menuForTab(tab: TabId): MenuId {
+  return menu.find((item) => item.id === tab)?.id ?? "advanced";
+}
 
 export function roleRank(role: string | undefined, authorities: string[] | undefined): number {
   const values = [role ?? "", ...(authorities ?? [])].map((item) => item.toLowerCase());
@@ -118,13 +143,4 @@ export function visibleWorkspaces(role: string | undefined, authorities: string[
     }
     return rank >= 1;
   });
-}
-
-export function workspaceForTab(tab: string): WorkspaceId {
-  for (const workspace of workspaces) {
-    if (workspace.tabs.some((item) => item.id === tab)) {
-      return workspace.id;
-    }
-  }
-  return "review";
 }
