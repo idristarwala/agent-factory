@@ -1154,6 +1154,9 @@
                     "metric": {
                       "type": "string"
                     },
+                    "min_skill": {
+                      "type": "number"
+                    },
                     "missing_policy": {
                       "type": "string"
                     },
@@ -3893,6 +3896,13 @@
             },
             "type": "array"
           },
+          "baseline": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "baseline_rate": {
+            "type": "number"
+          },
           "cost_usd": {
             "type": "number"
           },
@@ -3901,6 +3911,9 @@
           },
           "created_by": {
             "type": "string"
+          },
+          "design_rate": {
+            "type": "number"
           },
           "domain_id": {
             "type": "string"
@@ -3922,6 +3935,9 @@
           },
           "kind": {
             "type": "string"
+          },
+          "min_skill": {
+            "type": "number"
           },
           "practice_cases": {
             "type": "integer"
@@ -4089,6 +4105,9 @@
             "additionalProperties": true,
             "type": "object"
           },
+          "skill": {
+            "type": "number"
+          },
           "spending_limit": {
             "type": "number"
           },
@@ -4163,6 +4182,10 @@
           },
           "max_rounds": {
             "type": "integer"
+          },
+          "min_skill": {
+            "description": "How much lower a numeric design's error must be than repeating today's value. Default 0.10.",
+            "type": "number"
           },
           "rules": {
             "items": {

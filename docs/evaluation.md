@@ -12,7 +12,7 @@ Put past cases with known answers in a JSON or JSONL file, then score the domain
   --cases examples/product-grouping/eval-cases.jsonl
 ```
 
-Each row holds the evidence and an `expected` answer. For a domain with several answer fields, `expected` is an object. The report covers exact-match and per-field accuracy, how often a person was asked, false positives, check results, time, and cost. Add `--live` to use your configured model.
+Each row holds the evidence and an `expected` answer. For a domain with several answer fields, `expected` is an object. The report covers exact-match and per-field accuracy, how often a person was asked, false positives, check results, time, and cost. For numeric answers it also scores repeating today's value and records the design score, that baseline, and the skill over it. Add `--live` to use your configured model.
 
 To gate a domain in CI, name the file `eval-cases.jsonl` and set thresholds:
 

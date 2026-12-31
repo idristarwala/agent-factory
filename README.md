@@ -8,7 +8,7 @@
 
 Agent Factory is an open source platform for running AI agents on real operational work. Agents propose answers, ordinary code checks them, and people keep control of what changes. When someone corrects an answer in plain language, the correction is tested against past cases before it becomes a rule.
 
-Give it a goal and past cases with known answers, and the steward writes the instructions, creates agents, and tests them on cases it held back. It keeps a team only when the team beats one agent. If a build stops before that final test, it keeps the best design it already scored and says that the design was not finally tested. You can also describe the work yourself in a small folder of files, called a domain.
+Give it a goal and past cases with known answers, and the steward writes the instructions, creates agents, and tests them on cases it held back. It keeps a team only when the team beats one agent. For a numeric goal, meeting it also requires beating the naive "same as today" baseline. If a build stops before that final test, it keeps the best design it already scored and says that the design was not finally tested. You can also describe the work yourself in a small folder of files, called a domain.
 
 ## Features
 

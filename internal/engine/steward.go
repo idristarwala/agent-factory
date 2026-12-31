@@ -44,6 +44,9 @@ const (
 	stalledBuildAfter = 30 * time.Minute
 	// goalRate is the share of held-back answers that must be right.
 	goalRate = 0.8
+	// defaultMinSkill is how much lower a numeric design's error must be than
+	// repeating today's value. 0.10 means at least 10% less error.
+	defaultMinSkill = 0.10
 	// finalTestMargin is extra room kept for the held-back test, because later
 	// cases can cost more than the ones already measured.
 	finalTestMargin = 1.5
@@ -72,6 +75,9 @@ type BuildSwarmInput struct {
 	// SpendingLimit is the new domain's limit in USD, and what building it may cost.
 	// Zero uses the factory default. A negative value is refused.
 	SpendingLimit float64
+	// MinSkill is how much lower a numeric design's error must be than repeating
+	// today's value. Zero means the default of 10%. A negative value is refused.
+	MinSkill float64
 }
 
 // answerRetries are the pauses before a past case that got no answer is tried again.
@@ -128,6 +134,9 @@ func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
 		if learning.AsksToWidenPower(words) {
 			return nil, f.refuse("BuildSwarm", "a rule cannot widen access or skip safeguards")
 		}
+	}
+	if math.IsNaN(in.MinSkill) || math.IsInf(in.MinSkill, 0) || in.MinSkill < 0 {
+		return nil, f.refuse("BuildSwarm", "min skill must be a finite number that is not negative")
 	}
 	if in.DomainID != "" {
 		if in.DomainID != slugID(in.DomainID) {
@@ -352,6 +361,9 @@ type stewardRun struct {
 	// among the compared cases.
 	contradicted int
 	compared     map[string]bool
+	// scoredHeldOut is the usable held-back slice the final test scored.
+	// Near is keyed by each case's index in this slice.
+	scoredHeldOut []LabeledCase
 	// checkTokens is what the checks used. They run side by side.
 	checkTokens atomic.Int64
 }
@@ -650,6 +662,7 @@ func (r *stewardRun) examine(ctx context.Context) {
 	r.build.TeamRequired = len(aboutTeam(r.rules)) > 0 && len(r.bestDraft.Agents) > 0
 	r.build.TeamKept = r.build.TeamRequired
 	heldOut := r.casesForFinalTest()
+	r.scoredHeldOut = heldOut
 	if len(heldOut) == 0 {
 		return
 	}
@@ -808,6 +821,9 @@ func buildDefaults(in BuildSwarmInput) (BuildSwarmInput, error) {
 			return in, err
 		}
 		in.SpendingLimit = limit
+	}
+	if in.MinSkill == 0 {
+		in.MinSkill = defaultMinSkill
 	}
 	if in.Governance == "" {
 		in.Governance = model.GovernanceAutonomous
@@ -1152,14 +1168,16 @@ func (f *Factory) scoreCases(ctx context.Context, domainID string, cases []Label
 	var wg sync.WaitGroup
 	for shard := 0; shard < shards; shard++ {
 		var own []LabeledCase
+		var keys []string
 		for i := shard; i < len(cases); i += shards {
 			own = append(own, cases[i])
+			keys = append(keys, caseNearKey(cases[i], i))
 		}
 		wg.Add(1)
-		go func(shard int, own []LabeledCase) {
+		go func(shard int, own []LabeledCase, keys []string) {
 			defer wg.Done()
-			parts[shard] = f.scoreShard(ctx, domainID, own, team, open)
-		}(shard, own)
+			parts[shard] = f.scoreShard(ctx, domainID, own, keys, team, open)
+		}(shard, own, keys)
 	}
 	wg.Wait()
 	return addScores(parts...)
@@ -1179,20 +1197,35 @@ func addScores(parts ...model.SwarmScore) model.SwarmScore {
 		total.Tokens += part.Tokens
 		total.CostUSD += part.CostUSD
 		total.Misses = append(total.Misses, part.Misses...)
+		if len(part.Near) > 0 {
+			if total.Near == nil {
+				total.Near = map[string]float64{}
+			}
+			for id, near := range part.Near {
+				total.Near[id] = near
+			}
+		}
 	}
 	return total
 }
 
-func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []LabeledCase, team bool, open func() (*Factory, func(), error)) model.SwarmScore {
-	score := model.SwarmScore{Total: len(cases)}
+func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []LabeledCase, keys []string, team bool, open func() (*Factory, func(), error)) model.SwarmScore {
+	score := model.SwarmScore{Total: len(cases), Near: map[string]float64{}}
 	for _, item := range cases {
 		want, _ := asStructuredMap(item.Expected)
 		score.Fields += len(want)
 	}
+	nearKey := func(i int, item LabeledCase) string {
+		if i < len(keys) && keys[i] != "" {
+			return keys[i]
+		}
+		return fmt.Sprintf("%d", i)
+	}
 	scratch, cleanup, err := open()
 	if err != nil {
 		score.Errors = len(cases)
-		for _, item := range cases {
+		for i, item := range cases {
+			score.Near[nearKey(i, item)] = 0
 			score.Misses = append(score.Misses, model.SwarmMiss{CaseID: item.ID, Expected: item.Expected, Error: err.Error()})
 		}
 		return score
@@ -1201,6 +1234,9 @@ func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []Label
 	d, err := scratch.getDomain(domainID)
 	if err != nil {
 		score.Errors = len(cases)
+		for i, item := range cases {
+			score.Near[nearKey(i, item)] = 0
+		}
 		return score
 	}
 	score.Numbers = len(cases) * len(numberFields(d))
@@ -1223,6 +1259,9 @@ func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []Label
 			score.FieldsCorrect += matchingFields(prop.Answer, item.Expected)
 			near, exact := closeness(d, prop.Answer, item.Expected)
 			score.Closeness, score.NumbersExact = score.Closeness+near, score.NumbersExact+exact
+			score.Near[nearKey(i, item)] = near
+		} else {
+			score.Near[nearKey(i, item)] = 0
 		}
 		if err == nil && pastAnswerMatches(d, prop.Answer, item.Expected) {
 			score.Correct++
@@ -1436,10 +1475,48 @@ func (r *stewardRun) judge() {
 	} else if common != "" && result.Numbers == 0 && result.Correct <= right && result.Correct < result.Total {
 		why = fmt.Sprintf("always answering %q would get %d of %d right", common, right, result.Total)
 	}
+	if result.Numbers > 0 {
+		if skillWhy := r.beatSameAsToday(*result); why == "" {
+			why = skillWhy
+		}
+	}
 	met := why == ""
 	if r.build.GoalMet = &met; !met {
 		r.build.Reason = "the goal is not met yet, because " + why + ": " + r.build.Reason
 	}
+}
+
+// beatSameAsToday scores repeating today's value on the held-back numeric cases
+// and says why the design does not beat it. An empty reason means it does, or
+// that no case had a prior value to repeat.
+func (r *stewardRun) beatSameAsToday(result model.SwarmScore) string {
+	d := model.Domain{AnswerFields: r.fields}
+	if r.best != nil {
+		d.AnswerFields = r.best.AnswerFields
+		d.Scoring = r.best.Scoring
+	}
+	heldOut := r.casesForFinalTest()
+	baseline, compared := scoreSameAsToday(d, heldOut)
+	if compared == 0 {
+		return ""
+	}
+	minSkill := r.in.MinSkill
+	if minSkill == 0 {
+		minSkill = defaultMinSkill
+	}
+	scored := r.scoredHeldOut
+	if len(scored) == 0 {
+		scored = heldOut
+	}
+	designRate := closenessOn(result, scored, comparedScored(d, scored, r.checks))
+	baseRate := baseline.Rate()
+	skill := skillOver(designRate, baseRate)
+	r.build.Baseline = &baseline
+	r.build.DesignRate, r.build.BaselineRate, r.build.Skill, r.build.MinSkill = &designRate, &baseRate, &skill, &minSkill
+	if skill+1e-12 >= minSkill {
+		return ""
+	}
+	return fmt.Sprintf("repeating today's value is %.0f%% close and the design is %.0f%% close, so the skill over that baseline is %.0f%% and the goal needs %.0f%%", math.Floor(100*baseRate), math.Floor(100*designRate), math.Floor(100*skill), 100*minSkill)
 }
 
 // commonAnswer is the most frequent answer in practice, and how many held-back
@@ -1486,12 +1563,26 @@ func buildSummary(build model.SwarmBuild) string {
 	case build.Single == nil:
 		return "untested: there were too few past cases to hold any back"
 	case build.TeamKept:
-		return "the team got " + build.Team.Tally() + " held-back cases right, one agent got " + build.Single.Tally()
+		return withBaseline(build, "the team got "+build.Team.Tally()+" held-back cases right, one agent got "+build.Single.Tally())
 	case build.Team != nil:
-		return "one agent runs: it got " + build.Single.Tally() + " held-back cases right, the team got " + build.Team.Tally()
+		return withBaseline(build, "one agent runs: it got "+build.Single.Tally()+" held-back cases right, the team got "+build.Team.Tally())
 	default:
-		return "one agent got " + build.Single.Tally() + " held-back cases right"
+		return withBaseline(build, "one agent got "+build.Single.Tally()+" held-back cases right")
 	}
+}
+
+func withBaseline(build model.SwarmBuild, text string) string {
+	if build.Baseline == nil {
+		return text
+	}
+	base, skill := 0.0, 0.0
+	if build.BaselineRate != nil {
+		base = *build.BaselineRate
+	}
+	if build.Skill != nil {
+		skill = *build.Skill
+	}
+	return fmt.Sprintf("%s; repeating today's value is %.1f%% close, skill %.1f%%", text, 100*base, 100*skill)
 }
 
 func trimMisses(misses []model.SwarmMiss) []model.SwarmMiss {
