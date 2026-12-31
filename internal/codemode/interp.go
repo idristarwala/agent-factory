@@ -223,6 +223,7 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 		"pattern": patternModule(state),
 		"range":   starlark.NewBuiltin("range", boundedRange(DefaultMaxRange)),
 	}
+	predeclared["sum"] = starlark.NewBuiltin("sum", state.statSum)
 	if vars == nil {
 		predeclared["call"] = starlark.NewBuiltin("call", state.builtinCall)
 	}

@@ -457,3 +457,42 @@ func TestDiscoveryDoesNotTestRegimeAgainstRowsWithoutTheMeasure(t *testing.T) {
 	}
 	t.Fatal("a real level shift must still be confirmed")
 }
+
+func TestDiscoveryAsksADifferentStewardToCheckNames(t *testing.T) {
+	f := openFactory(t)
+	worker := &recordingDiscoveryProvider{name: "worker-model", handler: func(n int, req providers.Request) (providers.Response, error) {
+		plan := map[string]any{"kind": "starlark", "measure": "sales_qty", "findings": []any{
+			map[string]any{"mechanism": "phantom_inventory", "slice": map[string]any{"store_id": "S2", "sku": "SKU-G1"}, "measure": "sales_qty"},
+		}}
+		return providers.Response{Parsed: plan}, nil
+	}}
+	block := []any{}
+	steward := &recordingDiscoveryProvider{name: "steward-model", handler: func(n int, req providers.Request) (providers.Response, error) {
+		if req.Purpose != "discovery_critic" {
+			return providers.Response{}, fmt.Errorf("unexpected purpose %s", req.Purpose)
+		}
+		return providers.Response{Parsed: map[string]any{"blocked": block}}, nil
+	}}
+	f.Provider, f.Roles.Worker, f.Roles.Steward = worker, worker, steward
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}, Mechanisms: []string{"phantom_inventory"}})
+	named := func() int {
+		_, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "critic", Measures: []string{"sales_qty"}}, discoveryStarlarkFixtureRecords(), "all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, hit := range found {
+			if hit.Mechanism == "phantom_inventory" && hit.Path == "model_plan" {
+				n++
+			}
+		}
+		return n
+	}
+	if named() != 1 || steward.calls.Load() != 1 {
+		t.Fatalf("the steward must be asked once and may keep a name, calls %d", steward.calls.Load())
+	}
+	block = []any{"F1"}
+	if named() != 0 {
+		t.Fatal("a name the steward blocks by id must go")
+	}
+}
