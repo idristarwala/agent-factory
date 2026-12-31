@@ -121,7 +121,9 @@ func (f *Factory) domainCases(domainID string) (swarmDesign, error) {
 	if err != nil || len(settled) == 0 {
 		return design, err
 	}
+	known := len(design.Practice)
 	design.Practice, design.HeldOut = extendSplit(design.Practice, design.HeldOut, settled)
+	design.Unseen = hideCases(design.Practice, design.Unseen, known)
 	design.SeenCases, design.UpdatedAt = seen, f.Clock.NowISO()
 	return design, f.save("swarm_design", domainID, design)
 }

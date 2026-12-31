@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -12,46 +13,50 @@ const (
 	// from the steward. With fewer, it needs every example.
 	minCasesToHide = 12
 	hideEvery      = 3
+	// minUnseenToLead is how many unseen cases it takes to decide on their own.
+	minUnseenToLead = 4
 	// wideGap is the drop from practice to held-back cases worth a warning.
 	wideGap = 0.2
 )
 
-// unseenCases picks about a third of the practice cases, by position. Every
-// design is tried on them, but the steward is never shown one, so a design that
-// only repeats the examples does not look good. An answer keeps at least one
-// example on the steward's side, unless most answers are unique. A case with a
-// twin stays on the steward's side.
-func unseenCases(practice []LabeledCase) map[int]bool {
+// hideCases picks about a third of the practice cases from position from on, and
+// adds them to the positions already hidden. Every design is tried on them, but
+// the steward is never shown one, so a design that only repeats the examples does
+// not look good. Cases before from keep their side: the steward may have learned
+// from one it was shown. An answer keeps at least one example on the steward's
+// side, unless most answers are unique. A twin joins the case it repeats.
+func hideCases(practice []LabeledCase, hidden []int, from int) []int {
+	out := append([]int{}, hidden...)
 	if len(practice) < minCasesToHide {
-		return nil
+		return out
 	}
-	twins, examples := map[string]int{}, map[string]int{}
-	for _, item := range practice {
+	hiddenInputs, twins, answers, examples := map[string]bool{}, map[string]int{}, map[string]bool{}, map[string]int{}
+	for i, item := range practice {
+		answer := fmt.Sprint(item.Expected)
+		answers[answer] = true
+		if slices.Contains(hidden, i) {
+			hiddenInputs[inputKey(item)] = true
+			continue
+		}
 		twins[inputKey(item)]++
-		examples[fmt.Sprint(item.Expected)]++
+		examples[answer]++
 	}
-	open, hidden := len(examples)*2 > len(practice), map[int]bool{}
-	for i := hideEvery - 1; i < len(practice); i += hideEvery {
-		answer := fmt.Sprint(practice[i].Expected)
-		if twins[inputKey(practice[i])] > 1 || !open && examples[answer] < 2 {
+	open := len(answers)*2 > len(practice)
+	for i := from; i < len(practice); i++ {
+		key, answer := inputKey(practice[i]), fmt.Sprint(practice[i].Expected)
+		if !hiddenInputs[key] && (i%hideEvery != hideEvery-1 || twins[key] > 1 || !open && examples[answer] < 2) {
 			continue
 		}
 		examples[answer]--
-		hidden[i] = true
+		out = append(out, i)
 	}
-	return hidden
+	return out
 }
 
 // sides splits a run of practice cases that starts at position from.
 func (r *stewardRun) sides(cases []LabeledCase, from int) (shown, unseen []LabeledCase) {
-	if r.unseen == nil {
-		r.unseen = unseenCases(r.practice)
-		if r.unseen == nil {
-			r.unseen = map[int]bool{}
-		}
-	}
 	for i, item := range cases {
-		if r.unseen[from+i] {
+		if slices.Contains(r.unseen, from+i) {
 			unseen = append(unseen, item)
 		} else {
 			shown = append(shown, item)
@@ -73,13 +78,23 @@ func (s practiceScore) plus(more practiceScore) practiceScore {
 }
 
 // better compares designs on the unseen cases first. The cases the steward
-// learned from only decide between equals.
+// learned from only decide between equals. A few unseen cases say too little on
+// their own, so then all cases count alike.
 func (s practiceScore) better(other practiceScore) bool {
+	if s.unseen.Total < minUnseenToLead {
+		return s.all().Better(other.all())
+	}
 	if s.unseen.Better(other.unseen) {
 		return true
 	}
 	if other.unseen.Better(s.unseen) {
 		return false
+	}
+	if s.unseen.Errors+other.unseen.Errors > 0 {
+		// Missing answers are not a tie. Only what was answered right counts.
+		known := other.unseen
+		known.Errors = 0
+		return s.unseen.Better(known)
 	}
 	return s.shown.Better(other.shown)
 }

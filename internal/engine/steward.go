@@ -133,7 +133,7 @@ func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
 		return nil, f.refuse("BuildSwarm", err.Error())
 	}
 	practice, heldOut := splitPastCases(in.Cases)
-	run := &stewardRun{f: f, steward: steward, in: in, practice: practice, heldOut: heldOut, answers: answers, fields: fields}
+	run := &stewardRun{f: f, steward: steward, in: in, practice: practice, heldOut: heldOut, unseen: hideCases(practice, nil, 0), answers: answers, fields: fields}
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "build", Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: in.ActorID, CreatedAt: f.Clock.NowISO(),
 		PracticeCases: len(practice), HeldOutCases: len(heldOut), Agents: []model.SpecialistTemplate{}, Rounds: []model.SwarmBuildRound{},
@@ -232,7 +232,7 @@ type stewardRun struct {
 	// trial is the part of practice that every design is tried on.
 	trial []LabeledCase
 	// unseen marks the practice cases the steward is not shown, by position.
-	unseen  map[int]bool
+	unseen  []int
 	saveErr error
 	// current is the design being improved.
 	current swarmDesign
@@ -499,7 +499,7 @@ func (r *stewardRun) adopt() error {
 		}
 		r.build.Reason += practiceGap(r.bestScore.all(), *result)
 	}
-	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, RulesCheckedAt: r.current.RulesCheckedAt, UpdatedAt: r.f.Clock.NowISO()}
+	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Unseen: r.unseen, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, RulesCheckedAt: r.current.RulesCheckedAt, UpdatedAt: r.f.Clock.NowISO()}
 	record.Input.Cases = nil
 	if r.build.Kind == "build" {
 		record.RulesCheckedAt = len(r.practice) + len(r.heldOut)
@@ -1094,7 +1094,7 @@ func trimMisses(misses []model.SwarmMiss) []model.SwarmMiss {
 	if len(misses) > maxStewardMisses {
 		return misses[:maxStewardMisses]
 	}
-	return misses
+	return append([]model.SwarmMiss{}, misses...)
 }
 
 func lastRoundError(rounds []model.SwarmBuildRound) string {

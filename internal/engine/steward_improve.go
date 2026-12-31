@@ -12,10 +12,12 @@ import (
 // swarmDesign is what the steward remembers about a domain it built. Cases it
 // has practiced on and cases it must not see keep their side for good.
 type swarmDesign struct {
-	DomainID  string             `json:"domain_id"`
-	Input     BuildSwarmInput    `json:"input"`
-	Practice  []LabeledCase      `json:"practice"`
-	HeldOut   []LabeledCase      `json:"held_out"`
+	DomainID string          `json:"domain_id"`
+	Input    BuildSwarmInput `json:"input"`
+	Practice []LabeledCase   `json:"practice"`
+	HeldOut  []LabeledCase   `json:"held_out"`
+	// Unseen are the positions in Practice the steward is not shown.
+	Unseen    []int              `json:"unseen,omitempty"`
 	Draft     stewardDraftDomain `json:"draft"`
 	TeamKept  bool               `json:"team_kept"`
 	SeenCases []string           `json:"seen_cases,omitempty"`
@@ -82,7 +84,7 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	if err != nil {
 		return nil, f.refuse("ImproveSwarm", err.Error())
 	}
-	run := &stewardRun{f: f, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, answers: answers, fields: fields, bestDraft: design.Draft, seen: design.SeenCases, current: design, rules: rules}
+	run := &stewardRun{f: f, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, unseen: design.Unseen, answers: answers, fields: fields, bestDraft: design.Draft, seen: design.SeenCases, current: design, rules: rules}
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "improve", DomainID: domainID, Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: actorID, CreatedAt: f.Clock.NowISO(),
 		PracticeCases: len(run.practice), HeldOutCases: len(run.heldOut), Agents: design.Draft.Agents, TeamKept: design.TeamKept, Rounds: []model.SwarmBuildRound{},

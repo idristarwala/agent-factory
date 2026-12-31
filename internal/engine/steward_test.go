@@ -589,6 +589,40 @@ func improveLearnsFromSettledCases(t *testing.T, database string) {
 	}
 }
 
+func TestImproveNeverHidesACaseTheStewardWasShown(t *testing.T) {
+	m := &swarmModel{designs: []string{goodDesign}}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)[18:33]})
+	if err != nil || build.PracticeCases >= 12 {
+		t.Fatalf("build %+v err %v", build, err)
+	}
+	for i := range 12 {
+		result, err := f.RunCase(build.DomainID, map[string]any{"size": 60.5 + float64(i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.RecordFeedback("owner-1", "This parcel is big", nil, result.CaseID, result.ProposalID, "big"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.ImproveSwarm(context.Background(), build.DomainID, "owner-1"); err != nil {
+		t.Fatal(err)
+	}
+	design, err := f.Store.Get("swarm_design", build.DomainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unseen, _ := design["unseen"].([]any)
+	if len(unseen) == 0 {
+		t.Fatalf("no new case was hidden: %v", design["unseen"])
+	}
+	for _, at := range unseen {
+		if at.(float64) < float64(build.PracticeCases) {
+			t.Fatalf("the steward was shown case %v before it was hidden: %v", at, unseen)
+		}
+	}
+}
+
 func TestImproveTellsTheStewardAboutAgentsAddedDuringRuns(t *testing.T) {
 	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 90, teamLimit: 70, addAgent: true}
 	f := stewardFactory(t, m)
