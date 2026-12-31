@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -433,7 +434,7 @@ func (f *Factory) failModelCallErr(c model.Case, d model.Domain, reason string, 
 		if errs.IsRateLimited(cause) {
 			return errs.NewRateLimited(reason)
 		}
-		return f.refuse("Propose", reason)
+		return modelCallFailed{f.refuse("Propose", reason), cause}
 	}
 	if _, err := f.setCondition(c, model.CaseWaitingForOutside, reason); err != nil {
 		return err
@@ -441,7 +442,29 @@ func (f *Factory) failModelCallErr(c model.Case, d model.Domain, reason string, 
 	if errs.IsRateLimited(cause) {
 		return errs.NewRateLimited(reason)
 	}
-	return f.refuse("Propose", reason)
+	return modelCallFailed{f.refuse("Propose", reason), cause}
+}
+
+// modelCallFailed is a refusal that still knows why the model call failed.
+type modelCallFailed struct{ refused, cause error }
+
+func (e modelCallFailed) Error() string { return e.refused.Error() }
+
+func (e modelCallFailed) Unwrap() []error {
+	if e.cause == nil {
+		return []error{e.refused}
+	}
+	return []error{e.refused, e.cause}
+}
+
+// gotNoAnswer tells a provider that did not answer from an answer that was
+// refused for what it said.
+func gotNoAnswer(err error) bool {
+	var failed *providers.ProviderError
+	if errors.As(err, &failed) {
+		return failed.Kind != providers.ErrInvalid
+	}
+	return err != nil && !errs.IsRefused(err)
 }
 
 func lessonIDs(lessons []model.Lesson) []string {

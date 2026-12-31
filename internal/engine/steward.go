@@ -146,6 +146,9 @@ func (r *stewardRun) create(ctx context.Context) error {
 		r.build.Reason = first(r.build.Reason, "no design loaded: "+lastRoundError(r.build.Rounds))
 		return nil
 	}
+	if err := answered(&r.bestScore); err != nil {
+		return err
+	}
 	r.examine(ctx)
 	return r.adopt()
 }
@@ -275,7 +278,7 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 		if r.best == nil || score.Better(r.bestScore) {
 			r.best, r.bestDraft, r.bestScore = def, draft, score
 		}
-		if score.Correct == score.Total {
+		if score.Correct == score.Total || answered(&score) != nil {
 			return
 		}
 		feedback = mistakeFeedback(draft, score)
@@ -319,7 +322,30 @@ func (r *stewardRun) examine(ctx context.Context) {
 	r.build.TeamKept = r.build.TeamRequired || team.Better(single)
 }
 
+// answered fails a build whose agents mostly got no answer from the model,
+// because such a test says nothing about the design.
+func answered(scores ...*model.SwarmScore) error {
+	for _, score := range scores {
+		if score != nil && score.Errors*2 > score.Total {
+			return fmt.Errorf("the model gave no answer on %d of %d past cases, so the design could not be tested: %s", score.Errors, score.Total, lastError(score.Misses))
+		}
+	}
+	return nil
+}
+
+func lastError(misses []model.SwarmMiss) string {
+	for i := len(misses) - 1; i >= 0; i-- {
+		if misses[i].Error != "" {
+			return misses[i].Error
+		}
+	}
+	return "no reason given"
+}
+
 func (r *stewardRun) adopt() error {
+	if err := answered(r.build.Single, r.build.Team); err != nil {
+		return err
+	}
 	d, err := r.f.adoptDefinition(r.in, r.best, r.build)
 	if err != nil {
 		return err
@@ -699,7 +725,8 @@ func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []Label
 		for try := 0; err != nil && try < len(answerRetries) && ctx.Err() == nil; try++ {
 			// A dropped connection or a busy provider is not a wrong answer. A
 			// refused reply gets one more chance, then counts as one.
-			if errs.IsRefused(err) && try > 0 {
+			// After two cases without an answer the provider is down, so stop waiting.
+			if (!gotNoAnswer(err) && try > 0) || score.Errors >= 2 {
 				break
 			}
 			select {
@@ -719,7 +746,7 @@ func (f *Factory) scoreShard(ctx context.Context, domainID string, cases []Label
 		miss := model.SwarmMiss{CaseID: item.ID, Input: caseInput(item), Expected: item.Expected, Got: prop.Answer}
 		if err != nil {
 			miss.Error = err.Error()
-			if !errs.IsRefused(err) {
+			if gotNoAnswer(err) {
 				score.Errors++
 			}
 		}
