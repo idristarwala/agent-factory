@@ -60,6 +60,13 @@ type SwarmBuild struct {
 	// fixed answer would get, and a numeric design beat repeating today's value
 	// by MinSkill. It is empty when nothing was tested.
 	GoalMet *bool `json:"goal_met,omitempty"`
+	// AnswerChecks are the past answers the evidence contradicts, and what became of them.
+	AnswerChecks []AnswerCheck `json:"answer_checks,omitempty"`
+	// AnswersNote says why past answers were used as given although many looked wrong.
+	AnswersNote string `json:"answers_note,omitempty"`
+	// AsGiven is the result's score against the held-back answers as they were
+	// before this build's last checks. It is empty when those changed nothing.
+	AsGiven *SwarmScore `json:"as_given,omitempty"`
 	// Rules were supplied with the goal or are already on for the domain.
 	Rules      []RuleRef `json:"rules,omitempty"`
 	CreatedBy  string    `json:"created_by,omitempty"`

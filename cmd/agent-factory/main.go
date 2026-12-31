@@ -79,6 +79,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runLessons(stdout, stderr)
 	case "build":
 		return runBuild(args[1:], stdout, stderr)
+	case "past-answers":
+		return runPastAnswers(args[1:], stdout, stderr)
 	case "rules":
 		return runRules(args[1:], stdout, stderr)
 	case "feedback":
@@ -182,6 +184,7 @@ commands:
   build --goal TEXT [--cases FILE] let the steward build and test the agents a goal needs
   run --domain ID --cases FILE     answer new cases with a built domain
   feedback --case ID --answer ANSWER --words TEXT  correct a result; the reason can become a rule
+  past-answers --domain ID  show past answers that looked wrong, undo or settle one
   rules --domain ID    show the rules, where each came from, and if it helps
   improve --domain ID  let the steward change a team it built, from settled answers
   load-domain <dir>    load and validate a declarative domain folder

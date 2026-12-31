@@ -77,6 +77,23 @@ func TestStructuredForecastUsesItsOwnField(t *testing.T) {
 	}
 }
 
+func TestBaselineUsesTheAnswerInUse(t *testing.T) {
+	d := model.Domain{AnswerFields: []model.AnswerField{{Name: "answer", Type: "number"}}}
+	cases := []LabeledCase{
+		{ID: "kept", Input: map[string]any{"history": "100, 100"}, Expected: 100.0},
+		{ID: "waiting", Input: map[string]any{"history": "100, 100"}, Expected: 104.0},
+	}
+	checks := []model.AnswerCheck{{CaseID: "waiting", Status: model.AnswerWaiting, Recorded: 104.0}}
+	heldOut := usable(cases, checks)
+	if len(heldOut) != 1 || heldOut[0].ID != "kept" {
+		t.Fatalf("usable cases %+v", heldOut)
+	}
+	score, compared := scoreSameAsToday(d, heldOut)
+	if compared != 1 || score.Rate() != 1 {
+		t.Fatalf("baseline should use the answer in use, compared %d rate %v", compared, score.Rate())
+	}
+}
+
 func TestSkillOverBaseline(t *testing.T) {
 	// Repeating 100 when the answer is 104 is about 96% close.
 	base := 1 - 4.0/104.0

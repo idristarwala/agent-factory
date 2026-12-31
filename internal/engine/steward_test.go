@@ -48,12 +48,17 @@ type swarmModel struct {
 	cost float64
 	// costOnceDesigned replaces cost after the steward's next design.
 	costOnceDesigned float64
+	// whileDesigning runs during each design call.
+	whileDesigning func()
 	// readings answer the steward's questions about feedback, in order.
 	readings []string
 	// readRule answers them from the request instead.
 	readRule func(raw string) string
 	// found answers the steward's search for missing rules.
 	found string
+	// check answers the checks of past answers, and checks keeps what they were shown.
+	check  func(raw string) string
+	checks []string
 	// rulePrompts keeps what the steward was shown about rules.
 	rulePrompts []string
 }
@@ -78,11 +83,20 @@ func (m *swarmModel) reply(raw string) string {
 		if m.readRule != nil {
 			return m.readRule(raw)
 		}
+		if len(m.readings) == 0 {
+			return "I cannot tell."
+		}
 		reading := m.readings[0]
 		if len(m.readings) > 1 {
 			m.readings = m.readings[1:]
 		}
 		return reading
+	case strings.Contains(raw, "Two answers were given for one case"):
+		m.checks = append(m.checks, raw)
+		if m.check == nil {
+			return `{"verdicts":[]}`
+		}
+		return m.check(raw)
 	case strings.Contains(raw, "Look for general rules this job is missing"):
 		m.rulePrompts = append(m.rulePrompts, raw)
 		return first(m.found, `{"rules":[]}`)
@@ -91,6 +105,9 @@ func (m *swarmModel) reply(raw string) string {
 		return `{"causes":["the limit is too high: sizes from 50 to 59 were called small"]}`
 	case strings.Contains(raw, "You are the steward."):
 		m.briefs = append(m.briefs, raw)
+		if m.whileDesigning != nil {
+			m.whileDesigning()
+		}
 		if m.costOnceDesigned > 0 {
 			m.cost = m.costOnceDesigned
 		}

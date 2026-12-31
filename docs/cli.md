@@ -17,7 +17,7 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 
 | Command | Purpose |
 | --- | --- |
-| `build --goal TEXT --cases FILE [--rule TEXT] [--reply Q=A] [--max-agents N] [--rounds N] [--min-skill N]` | Let the steward design, test, and correct the agents a goal needs, from past cases with known answers. For numeric goals, `--min-skill` is the margin over repeating today's value (default 0.10) |
+| `build --goal TEXT --cases FILE [--rule TEXT] [--reply Q=A] [--max-agents N] [--rounds N] [--min-skill N] [--ask-me]` | Let the steward design, test, and correct the agents a goal needs, from past cases with known answers. For numeric goals, `--min-skill` is the margin over repeating today's value (default 0.10). `--ask-me` leaves contradicted past answers for a person |
 | `run --domain ID --cases FILE` | Answer new cases and print one JSON result per line |
 | `feedback --case ID --answer TEXT --words TEXT` | Correct a result and say why. The reason can become a rule |
 | `rules --domain ID [--add TEXT] [--learn] [--approve ID] [--pause ID] [--choose ID]` | List the rules with their source and score, or change them |

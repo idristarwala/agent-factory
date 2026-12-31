@@ -67,6 +67,8 @@ func generatedRouteDescriptors() []RouteDescriptor {
 		{Method: "POST", Path: "/api/swarms/builds", ReadScope: "", WriteScope: "policy", MinAuthority: "owner", RateLimitBucket: "llm", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/swarms/builds/{id}", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "POST", Path: "/api/domains/{id}/improve", ReadScope: "", WriteScope: "policy", MinAuthority: "owner", RateLimitBucket: "llm", ConfinedPathFields: nil, Public: false, Webhook: false},
+		{Method: "GET", Path: "/api/domains/{id}/past-answers", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
+		{Method: "POST", Path: "/api/domains/{id}/past-answers", ReadScope: "", WriteScope: "policy", MinAuthority: "owner_or_policy", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "GET", Path: "/api/domains/{id}/rules", ReadScope: "decide", WriteScope: "", MinAuthority: "", RateLimitBucket: "", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "POST", Path: "/api/domains/{id}/rules", ReadScope: "", WriteScope: "policy", MinAuthority: "owner_or_policy", RateLimitBucket: "llm", ConfinedPathFields: nil, Public: false, Webhook: false},
 		{Method: "POST", Path: "/api/domains/{id}/rules/learn", ReadScope: "", WriteScope: "policy", MinAuthority: "owner_or_policy", RateLimitBucket: "llm", ConfinedPathFields: nil, Public: false, Webhook: false},

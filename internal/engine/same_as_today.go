@@ -41,7 +41,7 @@ func scoreSameAsToday(d model.Domain, cases []LabeledCase) (model.SwarmScore, in
 		} else {
 			score.Misses = append(score.Misses, model.SwarmMiss{CaseID: item.ID, Input: caseFacts(item), Expected: item.Expected, Got: answer})
 		}
-		score.Near[fmt.Sprintf("%d", i)] = near
+		score.Near[caseNearKey(item, i)] = near
 	}
 	return score, score.Total
 }
@@ -312,13 +312,22 @@ func comparedIndexes(d model.Domain, cases []LabeledCase) []int {
 	return indexes
 }
 
-func closenessOn(score model.SwarmScore, indexes []int) float64 {
+func caseNearKey(item LabeledCase, index int) string {
+	if item.ID != "" {
+		return item.ID
+	}
+	return fmt.Sprintf("#%d", index)
+}
+
+func closenessOn(score model.SwarmScore, cases []LabeledCase, indexes []int) float64 {
 	if len(indexes) == 0 {
 		return 0
 	}
 	sum := 0.0
 	for _, i := range indexes {
-		sum += score.Near[fmt.Sprintf("%d", i)]
+		if i >= 0 && i < len(cases) {
+			sum += score.Near[caseNearKey(cases[i], i)]
+		}
 	}
 	numbers := score.Numbers
 	if score.Total > 0 && numbers > 0 {
