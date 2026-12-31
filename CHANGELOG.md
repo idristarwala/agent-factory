@@ -10,6 +10,10 @@
 
 - Stdio MCP servers no longer inherit the factory process environment. Children receive an OS allowlist plus declared `mcp[].env` values, including `${secret:NAME}` references. `inherit_env: true` is an explicit opt-in that logs a warning. HTTP-loaded domains cannot set loader, search-path, or interpreter-startup names in `mcp[].env`. See #759.
 
+### Engine
+
+- Gemini workers can call the forecasting tools. Native Gemini and OpenRouter Gemini models such as `google/gemini-3.8-flash` receive tool schemas rewritten into Gemini's accepted subset, including array `items`. Other providers keep the original schemas. See #770.
+
 ## 1.8.0 - 2026-12-31
 
 ### Security
