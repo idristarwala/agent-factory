@@ -97,15 +97,16 @@ func (f *Factory) learnRules(ctx context.Context, domainID string, discover bool
 			}
 		}
 	}
+	failed := map[string]bool{}
 	// Rules that nobody could compare are reviewed before they are tested, and
 	// tested rules that need approval after.
-	if err := f.reviewRules(ctx, d, &report); err != nil {
+	if err := f.reviewRules(ctx, d, failed, &report); err != nil {
 		return report, err
 	}
 	if err := f.testRules(ctx, d, design, recheck, &report); err != nil {
 		return report, err
 	}
-	if err := f.reviewRules(ctx, d, &report); err != nil {
+	if err := f.reviewRules(ctx, d, failed, &report); err != nil {
 		return report, err
 	}
 	still := []model.Rule{}
@@ -528,7 +529,11 @@ func (f *Factory) applyImpact(ruleID string, impact model.RuleImpact, report *mo
 			return err
 		} else if agentsDecide(d) && rule.OverrideReason != "" || !agentsDecide(d) && rule.Source == model.RuleSupplied {
 			// A person wants it on, so the factory reports it and leaves it on.
-			f.tellOwner(rule, "A supplied rule looks harmful", why)
+			title := "A supplied rule looks harmful"
+			if rule.Source != model.RuleSupplied {
+				title = "A rule you kept on looks harmful"
+			}
+			f.tellOwner(rule, title, why)
 			return nil
 		}
 		if _, err := f.pauseLessonAs(rule.ID, ruleActor, why); err != nil {

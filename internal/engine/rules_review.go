@@ -32,8 +32,9 @@ func (f *Factory) askOwner(rule model.Lesson) {
 	f.tellOwner(rule, "A rule waits for your approval", rule.WaitReason)
 }
 
-// reviewRules lets an agent decide about the rules that wait for approval.
-func (f *Factory) reviewRules(ctx context.Context, d model.Domain, report *model.RuleReport) error {
+// reviewRules lets an agent decide about the rules that wait for approval. failed
+// holds the rules this round could not review, which are tried in a later one.
+func (f *Factory) reviewRules(ctx context.Context, d model.Domain, failed map[string]bool, report *model.RuleReport) error {
 	if !agentsDecide(d) || f.ProviderFor(providers.RoleJudge).Name() == "offline" {
 		return nil
 	}
@@ -42,11 +43,17 @@ func (f *Factory) reviewRules(ctx context.Context, d model.Domain, report *model
 		return err
 	}
 	for _, rule := range rules {
-		if rule.About == "" || ruleState(rule) != model.RuleWaiting || rule.Review != nil && rule.Review.Failed >= maxFailedReviews {
+		if failed[rule.ID] || rule.About == "" || ruleState(rule) != model.RuleWaiting || rule.Review != nil && rule.Review.Failed >= maxFailedReviews {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if testsDecide(rule, d) {
+			if err := f.applyReview(rule, model.RuleReview{}, nil, report); err != nil {
+				return err
+			}
+			continue
 		}
 		review, replaces, err := f.reviewRule(ctx, d, rule)
 		if errors.Is(err, errRuleBudget) {
@@ -55,6 +62,7 @@ func (f *Factory) reviewRules(ctx context.Context, d model.Domain, report *model
 		}
 		if err != nil {
 			report.Notes = append(report.Notes, "rule "+rule.ID+" could not be reviewed: "+err.Error())
+			failed[rule.ID] = true
 			if err := f.reviewFailed(rule); err != nil {
 				return err
 			}
@@ -111,6 +119,12 @@ func personHolds(other, rule model.Lesson) bool {
 	return other.PolicyConfirmedBy != "" || other.Source == model.RuleSupplied && rule.Source == model.RuleDiscovered
 }
 
+// testsDecide says whether test results already keep a rule off. No reviewer can
+// overrule them. Such a rule may have waited since a person decided here.
+func testsDecide(rule model.Lesson, d model.Domain) bool {
+	return rule.Impact != nil && testsAgainst(rule, d, *rule.Impact) != ""
+}
+
 func (f *Factory) reviewFailed(rule model.Lesson) error {
 	f.ruleMu.Lock()
 	defer f.ruleMu.Unlock()
@@ -139,9 +153,14 @@ func (f *Factory) applyReview(rule model.Lesson, review model.RuleReview, replac
 	if rule, err = f.getLesson(rule.ID); err != nil || ruleState(rule) != model.RuleWaiting || rule.WaitReason != seen || !agentsDecide(d) {
 		return err
 	}
+	if testsDecide(rule, d) {
+		// It stays in testing until there are more cases.
+		rule.WaitReason = ""
+		return f.save("lesson", rule.ID, rule)
+	}
 	var leaving []string
 	needsTest := rule.Impact == nil && rule.Source != model.RuleSupplied && rule.About != model.RuleAboutTeam
-	if review.Approved && !needsTest {
+	if review.Approved {
 		if _, err := f.asActive(rule); err != nil {
 			review.Approved, review.Reason = false, err.Error()
 		}

@@ -46,7 +46,13 @@ export function ruleFrom(rule: RuleRef): string {
 /** What the reviewing agent decided and why, or nothing when no agent reviewed the rule. */
 export function ruleReview(rule: Rule): string {
   const reason = (rule.review?.reason ?? "").trim();
-  return reason ? `An agent ${rule.review?.approved ? "approved" : "refused"} it: ${reason}` : "";
+  if (!reason) {
+    return "";
+  }
+  if (rule.state === "on" && !rule.review?.approved) {
+    return `A person switched it on. Before that, an agent refused it: ${reason}`;
+  }
+  return `An agent ${rule.review?.approved ? "approved" : "refused"} it: ${reason}`;
 }
 
 /** Null until the rule has been compared on at least one finished request. */

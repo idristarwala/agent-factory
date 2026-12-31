@@ -172,6 +172,7 @@ describe("rules", () => {
     expect(screen.getByText("Information from outside the factory")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Turn it on anyway" })).toBeTruthy();
     expect(ruleReview({ review: { approved: false, reason: "It favors one customer" } })).toBe("An agent refused it: It favors one customer");
+    expect(ruleReview({ state: "on", review: { approved: false, reason: "It favors one customer" } })).toBe("A person switched it on. Before that, an agent refused it: It favors one customer");
     expect(ruleReview({})).toBe("");
   });
 

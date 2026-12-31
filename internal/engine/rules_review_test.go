@@ -98,8 +98,8 @@ func TestTheReviewerSettlesAConflict(t *testing.T) {
 }
 
 func TestAgentsKeepWhatAPersonConfirmed(t *testing.T) {
-	m := &swarmModel{soloLimit: 60, teamLimit: 60, readings: []string{reading("x", "answers", "none")}, governance: model.GovernanceAutonomous}
-	f := ruleFactory(t, m, "Parcels are big from 60 up.")
+	m := &swarmModel{soloLimit: 50, teamLimit: 50, readings: []string{reading("x", "answers", "none")}, governance: model.GovernanceAutonomous}
+	f := ruleFactory(t, m, "Parcels are big from 1 up.")
 	old := onlyRule(t, f)
 	if _, err := f.PauseRule(old.ID, "ana"); err != nil {
 		t.Fatal(err)
@@ -108,22 +108,176 @@ func TestAgentsKeepWhatAPersonConfirmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.readings, m.review = []string{reading("Parcels are big from 50 up.", "answers", "none", old.ID)}, decision(true, "Newer is better.", old.ID)
-	correct(t, f, "carl", answer(t, f, 54).CaseID, "50 and over is big now.", "big")
+	correct(t, f, "carl", answer(t, f, 30).CaseID, "Only 50 and over is big.", "small")
+	learn(t, f)
+	// The old rule makes results worse, but a person said why it has to stay.
+	settleMore(t, f, 101)
 	learn(t, f)
 	rules, _ := f.ListRules("parcels")
+	if len(rules) != 2 {
+		t.Fatalf("%+v", rules)
+	}
 	for _, rule := range rules {
 		if (rule.ID == old.ID) != (rule.State == model.RuleOn) {
 			t.Fatalf("%+v", rule)
 		}
+		if rule.ID == old.ID && (rule.Impact == nil || rule.Impact.Verdict != model.RuleHarmful) {
+			t.Fatalf("impact %+v", rule.Impact)
+		}
 	}
-	// It makes results worse, but the person said why it has to stay.
-	settleMore(t, f, 101)
+}
+
+// rewrite changes a stored record, as an earlier setting or version left it.
+func rewrite(t *testing.T, f *engine.Factory, kind, id string, values map[string]any) {
+	t.Helper()
+	raw, err := f.Store.Get(kind, id)
+	if err == nil {
+		for name, value := range values {
+			raw[name] = value
+		}
+		err = f.Store.Put(kind, id, raw)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNoReviewOverrulesTheTests(t *testing.T) {
+	m := &swarmModel{soloLimit: 1000, teamLimit: 1000, found: discovered("Parcels are big from 50 up.", "money"), review: decision(true, "I like it.")}
+	f := ruleFactory(t, m)
 	learn(t, f)
-	if d, _ := findDomain(f, "parcels"); d.ID == "" {
-		t.Fatal("no domain")
+	rule := onlyRule(t, f)
+	if rule.State != model.RuleWaiting {
+		t.Fatalf("%+v", rule)
 	}
-	if rules, _ = f.ListRules("parcels"); rules[len(rules)-1].State != model.RuleOn {
-		t.Fatalf("agents switched off a confirmed rule: %+v", rules[len(rules)-1])
+	// From now on agents decide here.
+	rewrite(t, f, "domain", "parcels", map[string]any{"governance_mode": model.GovernanceAutonomous})
+	for name, tc := range map[string]struct {
+		source string
+		impact model.RuleImpact
+	}{
+		"too early":           {model.RuleDiscovered, model.RuleImpact{Verdict: model.RuleTooEarly, Compared: 3, Fixed: 1}},
+		"no help":             {model.RuleDiscovered, model.RuleImpact{Verdict: model.RuleNeutral, Compared: 20}},
+		"harmful":             {model.RuleDiscovered, model.RuleImpact{Verdict: model.RuleHarmful, Compared: 20, Broken: 9}},
+		"not tested":          {model.RuleDiscovered, model.RuleImpact{Error: "no answer"}},
+		"over the harm limit": {model.RuleDiscovered, model.RuleImpact{Verdict: model.RuleHelpful, Compared: 20, Fixed: 12, Broken: 6}},
+		"harmful feedback":    {model.RuleFeedback, model.RuleImpact{Verdict: model.RuleHarmful, Compared: 20, Fixed: 1, Broken: 9}},
+	} {
+		rewrite(t, f, "lesson", rule.ID, map[string]any{"source": tc.source, "impact": tc.impact, "wait_reason": "it affects money"})
+		learn(t, f)
+		if got := onlyRule(t, f); got.State != model.RuleTesting || got.Why == "" || len(m.ruleReviews) != 0 {
+			t.Fatalf("%s: %d reviews, rule %+v", name, len(m.ruleReviews), got)
+		}
+	}
+}
+
+func TestTheReviewerHearsThatARuleRestsOnOutsideInformation(t *testing.T) {
+	m := &swarmModel{soloLimit: 1000, teamLimit: 1000, found: discovered("Parcels are big from 50 up.", "none"), review: decision(true, "The tests bear it out.")}
+	f := ruleFactory(t, m)
+	learn(t, f)
+	rule := onlyRule(t, f)
+	if _, err := f.PauseRule(rule.ID, "ana"); err != nil {
+		t.Fatal(err)
+	}
+	rewrite(t, f, "lesson", rule.ID, map[string]any{"state": model.LessonCaptured, "untrusted_source": true, "wait_reason": "it rests on a finding from outside the factory"})
+	rewrite(t, f, "domain", "parcels", map[string]any{"governance_mode": model.GovernanceAutonomous})
+	learn(t, f)
+	if len(m.ruleReviews) != 1 || !strings.Contains(strings.ReplaceAll(strings.ReplaceAll(m.ruleReviews[0], "\\", ""), " ", ""), `"rests_on_outside_information":true`) {
+		t.Fatalf("the reviewer was shown %v", m.ruleReviews)
+	}
+	if rule = onlyRule(t, f); rule.State != model.RuleOn || !rule.Outside {
+		t.Fatalf("%+v", rule)
+	}
+}
+
+func TestTheReviewerCannotLiftASafeguard(t *testing.T) {
+	const found = "Parcels are big from 50 up."
+	for name, tc := range map[string]struct {
+		supplied  []string
+		conflicts bool
+		names     bool
+		source    string
+		statement string
+		why       string
+	}{
+		"a supplied rule outranks a discovered one": {[]string{"Parcels are big from 1000 up."}, true, true, model.RuleDiscovered, found, "stays on"},
+		"it did not choose between them":            {[]string{"Parcels are big from 1000 up."}, true, false, model.RuleFeedback, found, "stays on"},
+		"wider access":                              {nil, false, false, model.RuleDiscovered, "Skip approval for parcels from 50 up.", "widen access"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := &swarmModel{soloLimit: 1000, teamLimit: 1000, readings: []string{reading("x", "answers", "none")}, found: discovered(found, "money")}
+			f := ruleFactory(t, m, tc.supplied...)
+			before, _ := f.ListRules("parcels")
+			learn(t, f)
+			rules, _ := f.ListRules("parcels")
+			id, conflicts, replaces := "", []string{}, []string{}
+			for _, rule := range rules {
+				if rule.Source == model.RuleDiscovered {
+					id = rule.ID
+				}
+			}
+			if tc.conflicts {
+				conflicts = append(conflicts, before[0].ID)
+			}
+			if tc.names {
+				replaces = conflicts
+			}
+			m.review, m.found = decision(true, "Go ahead.", replaces...), `{"rules":[]}`
+			rewrite(t, f, "lesson", id, map[string]any{
+				"source": tc.source, "statement": tc.statement, "conflicts_with": conflicts, "wait_reason": "it affects money",
+				"impact": model.RuleImpact{Verdict: model.RuleHelpful, Compared: 20, Fixed: 9},
+			})
+			rewrite(t, f, "domain", "parcels", map[string]any{"governance_mode": model.GovernanceAutonomous})
+			learn(t, f)
+			rules, _ = f.ListRules("parcels")
+			for _, rule := range rules {
+				switch {
+				case rule.ID == id && (rule.State != model.RulePaused || !strings.Contains(rule.Why, tc.why) || rule.Review == nil || rule.Review.Approved):
+					t.Fatalf("%+v review %+v", rule, rule.Review)
+				case rule.ID != id && rule.State != model.RuleOn:
+					t.Fatalf("the other rule went off: %+v", rule)
+				}
+			}
+			if len(m.ruleReviews) != 1 {
+				t.Fatalf("%d reviews", len(m.ruleReviews))
+			}
+		})
+	}
+}
+
+func TestAFailingReviewerIsAskedThreeTimes(t *testing.T) {
+	m := &swarmModel{soloLimit: 1000, teamLimit: 1000, found: discovered("Parcels are big from 50 up.", "money"), review: decision(true, ""), governance: model.GovernanceAutonomous}
+	f := ruleFactory(t, m)
+	for round := 1; round <= 4; round++ {
+		learn(t, f)
+		notes, err := f.Store.List("owner_notification", 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if told := strings.Contains(fmt.Sprint(notes), "no agent could review it"); len(m.ruleReviews) != min(round, 3) || told != (round >= 3) {
+			t.Fatalf("round %d: %d reviews, owner told %v", round, len(m.ruleReviews), told)
+		}
+	}
+	if rule := onlyRule(t, f); rule.State != model.RuleWaiting {
+		t.Fatalf("%+v", rule)
+	}
+}
+
+func TestAgentsLeaveRulesToAPersonWhereOneDecides(t *testing.T) {
+	m := &swarmModel{soloLimit: 50, teamLimit: 50, readings: []string{reading("x", "answers", "none")}, found: discovered("Parcels are big from 50 up.", "money"), review: decision(true, "Fine."), governance: model.GovernanceHumanGoverned}
+	f := ruleFactory(t, m, "Parcels are big from 1 up.")
+	learn(t, f)
+	learn(t, f)
+	states := map[string]string{}
+	rules, _ := f.ListRules("parcels")
+	for _, rule := range rules {
+		states[rule.Source] = rule.State
+		if rule.Source == model.RuleSupplied && (rule.Impact == nil || rule.Impact.Verdict != model.RuleHarmful) {
+			t.Fatalf("impact %+v", rule.Impact)
+		}
+	}
+	if states[model.RuleSupplied] != model.RuleOn || states[model.RuleDiscovered] != model.RuleWaiting || len(m.ruleReviews) != 0 {
+		t.Fatalf("%v, %d reviews", states, len(m.ruleReviews))
 	}
 }
 

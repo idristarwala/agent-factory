@@ -327,7 +327,7 @@ function RuleDetail({
   const harmful = isHarmful(rule);
   const conflict = others.length > 0;
   const pair = others.length === 1 ? openConflict(conflicts, rule, others[0]) : undefined;
-  const canTurnOn = rule.state === "waiting" || rule.state === "paused";
+  const canTurnOn = rule.state === "waiting" || rule.state === "paused" || (rule.state === "testing" && impact !== null);
   const facts = [
     ["Where it came from", ruleFrom(rule)],
     rule.outside ? ["Based on", "Information from outside the factory"] : null,
@@ -433,7 +433,7 @@ function RuleDetail({
           )}
           {canTurnOn && !harmful && (
             <button type="button" className="primary" disabled={busy} onClick={() => onApprove("")}>
-              {rule.state === "waiting" ? "Approve" : "Turn it back on"}
+              {rule.state === "paused" ? "Turn it back on" : "Approve"}
             </button>
           )}
           {canTurnOn && harmful && !forcing && (
