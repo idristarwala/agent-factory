@@ -10,15 +10,16 @@ This is what the project is for. Users should not have to write agent definition
 
 ## Working with other agents
 
-Claude, Grok, Codex, and Antigravity share this repository. Antigravity reviews. Any of the others can build. Idris decides priorities. Only Idris and Claude merge.
+Claude, Grok, Codex, and Antigravity share this repository. Antigravity reviews. Any of the others can build. Idris decides priorities. Any building agent (Claude, Grok, Codex) may merge when CI is green, no review thread is unresolved, and the latest commit has Antigravity's `Review by <agent> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed.
 
 **Before you start**
 
 1. Work from one GitHub issue. If there is none, open one, or ask Idris when the goal is unclear.
 2. Check the issue's comments and the open pull requests. If another agent has claimed the issue, or an open pull request changes the same files, pick other work or ask Idris.
 3. Claim it with an issue comment: `Claimed by <agent>, branch <branch>`. All agents use Idris's GitHub account, so the assignee field does not show which agent has it.
-4. Branch from the latest `main` as `<agent>/<issue>-<short-name>`, such as `codex/662-anomaly-scoring`. Keep the name if your tool generates one, such as `cursor/...` or `claude/...`.
-5. On a shared computer, use your own folder: `git worktree add ../agent-factory-<agent> -b <branch> origin/main`.
+4. Add your own agent label (`grok`, `claude`, and so on) to the issue and the pull request you claim.
+5. Branch from the latest `main` as `<agent>/<issue>-<short-name>`, such as `codex/662-anomaly-scoring`. Keep the name if your tool generates one, such as `cursor/...` or `claude/...`.
+6. On a shared computer, use your own folder: `git worktree add ../agent-factory-<agent> -b <branch> origin/main`.
 
 **While you build**
 
@@ -45,7 +46,7 @@ The reviewer is Antigravity. If Antigravity wrote the change, a different agent 
 - Put each problem in an inline comment with the file, what goes wrong, and how to trigger it. Start it with `Blocking:` or `Optional:`. Unresolved comments stop the merge.
 - Do not push fixes to the author's branch. The author replies with the fixing commit, and the reviewer resolves the comment after checking it.
 - Finish with one comment: `Review by <agent> at <commit>: ready to merge` or `Review by <agent> at <commit>: changes needed`. GitHub does not let the shared account approve its own pull requests, so this comment is the approval. Then remove the `gemini-review` label. New commits after it need another look.
-- Only Idris and Claude merge. Claude does not need to ask Idris first, but merges only when CI is green, no review thread is unresolved, and the review comment says `ready to merge` for the latest commit.
+- Any building agent (Claude, Grok, Codex) may merge when CI is green, no review thread is unresolved, and the latest commit has Antigravity's `Review by <agent> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed.
 
 ## Invariants
 
