@@ -197,11 +197,15 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 	m.findings = map[string]int{}
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		if m.down && !strings.Contains(string(raw), "You are the steward.") {
+		text := string(raw)
+		m.mu.Lock()
+		down, cutOff := m.down, m.cutOff
+		m.mu.Unlock()
+		if down && !strings.Contains(text, "You are the steward.") {
 			http.Error(w, `{"error":{"message":"out of credit"}}`, http.StatusPaymentRequired)
 			return
 		}
-		if m.cutOff && (strings.Contains(string(raw), "You are the steward.") || strings.Contains(string(raw), "Find out why this design got past cases wrong")) && !strings.Contains(string(raw), `"reasoning_effort":"none"`) {
+		if cutOff && (strings.Contains(text, "You are the steward.") || strings.Contains(text, "Find out why this design got past cases wrong")) && !strings.Contains(text, `"reasoning_effort":"none"`) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"choices": []any{map[string]any{"finish_reason": "length", "message": map[string]any{"content": ""}}},
 				"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": 0.000001},
@@ -209,7 +213,7 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": m.reply(string(raw))}}},
+			"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": m.reply(text)}}},
 			"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": m.charge()},
 		})
 	}))

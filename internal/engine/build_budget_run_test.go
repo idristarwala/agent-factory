@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"os"
 	"strings"
@@ -270,7 +271,9 @@ func TestProviderFailureDuringAnImprovementTestClearsHeldBackScores(t *testing.T
 	engine.AnswerWithoutWaiting(t)
 	early := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
 	fixed := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 50 up.", 1)
-	m := &swarmModel{designs: []string{early}, soloLimit: 90, teamLimit: 90, model: "test-model-improve-down"}
+	// The process-wide circuit breaker is keyed by model name, so each run
+	// needs its own name after this test takes the provider down.
+	m := &swarmModel{designs: []string{early}, soloLimit: 90, teamLimit: 90, model: fmt.Sprintf("test-model-improve-down-%d", time.Now().UnixNano())}
 	f := stewardFactory(t, m)
 	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t), SpendingLimit: 40})
 	if err != nil {
