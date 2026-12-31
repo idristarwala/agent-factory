@@ -328,6 +328,11 @@ func validateTrustAndCritic(d *Domain) error {
 	default:
 		return fmt.Errorf("trust_ladder.secret_policy must be block or flag")
 	}
+	switch strings.TrimSpace(d.TrustLadder.DestructivePolicy) {
+	case "", model.DestructivePolicyAllow, model.DestructivePolicyDeny, model.DestructivePolicyArbitrate, model.DestructivePolicyApprove:
+	default:
+		return fmt.Errorf("trust_ladder.destructive_policy must be deny, arbitrate, approve, or allow")
+	}
 	if d.Critic.CostThresholdUSD < 0 {
 		return fmt.Errorf("critic.cost_threshold_usd must be zero or positive")
 	}

@@ -1056,7 +1056,7 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 		f.event("tool_refused", map[string]any{"case_id": c.ID, "tool_name": tool.Name, "reason": err.Error()})
 		return trace
 	}
-	if deferred, gateErr := f.destructiveToolGate(c, d, call.Function.Name, args); gateErr != nil {
+	if deferred, gateErr := f.destructiveToolGate(ctx, c, d, call.Function.Name, args); gateErr != nil {
 		trace.IsError = true
 		trace.Result = gateErr.Error()
 		trace.DurationMS = time.Since(started).Milliseconds()

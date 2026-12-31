@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -37,8 +38,11 @@ func normalizeTrustLadder(cfg model.TrustLadderConfig) model.TrustLadderConfig {
 	}
 	switch strings.TrimSpace(cfg.DestructivePolicy) {
 	case model.DestructivePolicyAllow, model.DestructivePolicyDeny, model.DestructivePolicyArbitrate, model.DestructivePolicyApprove:
+		cfg.DestructivePolicy = strings.TrimSpace(cfg.DestructivePolicy)
 	default:
-		cfg.DestructivePolicy = model.DestructivePolicyAllow
+		// Unset or unknown policy is deny. Autonomous mode must not inherit
+		// permission to send, pay, or delete.
+		cfg.DestructivePolicy = model.DestructivePolicyDeny
 	}
 	switch strings.TrimSpace(cfg.NotYetDispatch) {
 	case model.NotYetDispatchDeny:
@@ -324,26 +328,28 @@ func actionCostUSD(action model.Action, content map[string]any) float64 {
 	return 0
 }
 
-func (f *Factory) requireDestructiveApproval(c model.Case, d model.Domain, subject string) error {
+func (f *Factory) requireDestructiveApproval(ctx context.Context, c model.Case, d model.Domain, proposal destructiveProposal) error {
 	mode := domainGovernanceMode(d)
 	if mode == model.GovernanceAutonomous {
 		policy := normalizeTrustLadder(d.TrustLadder).DestructivePolicy
 		switch policy {
 		case model.DestructivePolicyDeny:
-			f.event("destructive_denied", map[string]any{"case_id": c.ID, "subject": subject, "governance_mode": mode, "actor_id": "arbiter"})
-			return fmt.Errorf("destructive action %s is denied by autonomous policy", subject)
-		case model.DestructivePolicyArbitrate, model.DestructivePolicyApprove, model.DestructivePolicyAllow:
-			approved := policy != model.DestructivePolicyDeny
-			if strings.EqualFold(d.Arbiter.OfflineVerdict, "reject") && policy != model.DestructivePolicyAllow {
-				approved = false
-			}
+			f.event("destructive_denied", map[string]any{"case_id": c.ID, "subject": proposal.Subject, "governance_mode": mode, "actor_id": "arbiter"})
+			return fmt.Errorf("destructive action %s is denied by autonomous policy", proposal.Subject)
+		case model.DestructivePolicyAllow, model.DestructivePolicyApprove:
+			// allow and approve are explicit operator grants. They do not call a
+			// model. approve means the owner already approved this class of action
+			// for autonomous running; it is not a per-action arbiter verdict.
 			f.event("arbiter_deferred_decision", map[string]any{
-				"case_id": c.ID, "subject": subject, "approved": approved, "governance_mode": mode, "actor_id": "arbiter", "destructive": true,
+				"case_id": c.ID, "subject": proposal.Subject, "approved": true, "governance_mode": mode,
+				"actor_id": "policy", "destructive": true, "policy": policy,
 			})
-			if !approved {
-				return fmt.Errorf("arbiter rejected destructive action %s", subject)
-			}
 			return nil
+		case model.DestructivePolicyArbitrate:
+			return f.arbitrateDestructive(ctx, c, d, proposal)
+		default:
+			f.event("destructive_denied", map[string]any{"case_id": c.ID, "subject": proposal.Subject, "governance_mode": mode, "actor_id": "arbiter"})
+			return fmt.Errorf("destructive action %s is denied by autonomous policy", proposal.Subject)
 		}
 	}
 	return errNeedsApproval
@@ -351,11 +357,13 @@ func (f *Factory) requireDestructiveApproval(c model.Case, d model.Domain, subje
 
 var errNeedsApproval = fmt.Errorf("destructive action requires human approval")
 
-func (f *Factory) destructiveToolGate(c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
+func (f *Factory) destructiveToolGate(ctx context.Context, c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
 	if !toolLooksDestructive(d, toolName, args) {
 		return nil, nil
 	}
-	if err := f.requireDestructiveApproval(c, d, toolName); err != nil {
+	if err := f.requireDestructiveApproval(ctx, c, d, destructiveProposal{
+		Subject: toolName, Kind: "tool", Target: toolName, Params: args,
+	}); err != nil {
 		if err == errNeedsApproval {
 			return map[string]any{
 				"deferred": true, "kind": model.DeferredKindHumanApproval,
@@ -372,7 +380,9 @@ func (f *Factory) destructiveExecuteGate(c model.Case, d model.Domain, action mo
 	if !actionLooksDestructive(d, action, content) {
 		return nil
 	}
-	if err := f.requireDestructiveApproval(c, d, first(action.Target, action.ID)); err != nil {
+	if err := f.requireDestructiveApproval(f.callContext(c.ID), c, d, destructiveProposal{
+		Subject: first(action.Target, action.ID), Kind: "action", Target: action.Target, Params: content, Action: &action,
+	}); err != nil {
 		if err == errNeedsApproval {
 			if action.StandingPermissionID != "" {
 				return f.refuse("Execute", "destructive send, pay, or delete requires a person; standing permission is not enough")

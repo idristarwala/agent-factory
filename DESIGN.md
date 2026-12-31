@@ -97,6 +97,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Being listed does not make a tool safe.
 
+### Destructive actions fail closed
+
+**Decision:** In autonomous mode an unset `destructive_policy` is `deny`. `allow` and `approve` are explicit operator grants and do not call a model. `approve` means the owner already approved that class of action for autonomous running. `arbitrate` asks the configured arbiter model for a structured verdict (`approve` or `reject`, with a reason and confidence) using the case, the proposed action, the domain rules, and the evidence. Any model error, timeout, budget exhaustion, unparseable verdict, or missing arbiter configuration rejects the action. `offline_verdict` is honored only when the arbiter provider is offline, for tests and fixtures.
+
+**Why:** An autonomous destructive action with no recorded decision is an unattended send, payment, or delete. A missing or failed arbiter must not become permission.
+
 ### Costly actions get a second look
 
 **Decision:** Domains can turn on a critic that sees only the plan, the action, and the evidence. Its objections must cite a source, and the engine checks the most serious one.

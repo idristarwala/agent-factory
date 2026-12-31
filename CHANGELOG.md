@@ -4,6 +4,9 @@
 
 ### Security
 
+- Autonomous destructive actions no longer default to allow. Unset `destructive_policy` is `deny`. `arbitrate` calls the configured arbiter model and fails closed on error, timeout, budget exhaustion, unparseable output, or missing arbiter config. Each verdict is recorded with model id, reason, and cost. `offline_verdict` is ignored on live arbiter providers. See #758.
+
+
 - The first-start owner token stays bound to the same person across restarts, including when `AGENT_FACTORY_BOOTSTRAP_TOKEN` is set and a second owner exists. Restarts no longer fail with a unique constraint error. See #650.
 
 ### Engine
