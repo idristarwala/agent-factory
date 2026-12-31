@@ -40,6 +40,9 @@
 | --- | --- | --- |
 | POST | `/api/domains/load` | Load a folder path under `AGENT_FACTORY_ALLOWED_ROOT` or an inline domain definition. Resolves `extends` for a folder path. Inline `extends` is refused. |
 | GET/POST | `/api/swarms/builds` `/api/swarms/builds/{id}` | Start, list, or read a build: the steward designs, tests, and corrects the agents a goal needs |
+| GET/POST | `/api/domains/{id}/rules` | List the rules that govern a domain, with source, state, and score, or add one |
+| POST | `/api/domains/{id}/rules/learn` | Read new feedback, look for new rules, and test them |
+| POST | `/api/rules/{id}/approve` `/pause` | Switch a waiting rule on, or pause one |
 | POST | `/api/define` | Define a domain from a `DefineInput` JSON body. Same owner gate and HTTP stdio refusal as load; not a path-load alias. |
 | GET | `/api/domains` `/api/domains/{id}` | Loaded domains, including `extends` and `provenance` when present |
 | POST | `/api/domains/{id}/mode` | Set `live` or `practice` (`shadow` maps to `practice`) |
