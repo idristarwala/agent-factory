@@ -3824,6 +3824,10 @@
                 },
                 "round": {
                   "type": "integer"
+                },
+                "unseen": {
+                  "additionalProperties": true,
+                  "type": "object"
                 }
               },
               "required": [

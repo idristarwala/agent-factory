@@ -289,12 +289,23 @@ func TestStewardNeverSeesHeldBackCases(t *testing.T) {
 	if len(build.Rounds) != 3 || len(build.Team.Misses) == 0 {
 		t.Fatalf("rounds %d team %+v", len(build.Rounds), build.Team)
 	}
-	if seen := strings.Count(m.briefs[0], `{\"size\":`); seen != build.PracticeCases {
-		t.Fatalf("the steward saw %d cases, want the %d practice cases", seen, build.PracticeCases)
+	unseen := build.Rounds[0].Unseen
+	if unseen == nil || unseen.Total < build.PracticeCases/4 || len(unseen.Misses) == 0 {
+		t.Fatalf("too few practice cases were kept from the steward: %+v", unseen)
 	}
-	for _, miss := range append(build.Single.Misses, build.Team.Misses...) {
+	if seen := strings.Count(m.briefs[0], `{\"size\":`); seen != build.PracticeCases-unseen.Total {
+		t.Fatalf("the steward saw %d cases, want %d", seen, build.PracticeCases-unseen.Total)
+	}
+	if !strings.Contains(m.briefs[1], "score_on_unseen_cases") {
+		t.Fatal("the steward was not told how new cases went")
+	}
+	hidden := append(append([]model.SwarmMiss{}, build.Single.Misses...), build.Team.Misses...)
+	for _, round := range build.Rounds {
+		hidden = append(hidden, round.Unseen.Misses...)
+	}
+	for _, miss := range hidden {
 		held := fmt.Sprintf(`{\"size\":%v}`, miss.Input["size"])
-		for _, brief := range m.briefs {
+		for _, brief := range append(append([]string{}, m.briefs...), m.studies...) {
 			if strings.Contains(brief, held) {
 				t.Fatalf("held-back case %v reached the steward", miss.Input)
 			}

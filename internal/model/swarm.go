@@ -62,6 +62,8 @@ type SwarmBuildRound struct {
 	Agents   []string    `json:"agents"`
 	Error    string      `json:"error,omitempty"`
 	Practice *SwarmScore `json:"practice,omitempty"`
+	// Unseen is the part of Practice on cases the steward was not shown.
+	Unseen *SwarmScore `json:"unseen,omitempty"`
 }
 
 // SwarmScore counts answers that matched the known answer.

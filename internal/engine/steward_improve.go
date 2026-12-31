@@ -101,15 +101,16 @@ func (r *stewardRun) improve(ctx context.Context) error {
 		return err
 	}
 	score := r.tryOut(ctx, current, teamKept, r.in.MaxRounds+1, "Checking the current design")
-	if err := answered(&score); err != nil {
+	all := score.all()
+	if err := answered(&all); err != nil {
 		return err
 	}
-	if score.Correct == score.Total && len(asked) == 0 {
+	if all.Correct == all.Total && len(asked) == 0 {
 		return r.unchanged("the current design gets every practice case right")
 	}
 	r.best, r.bestScore = current, score
 	feedback := mistakeFeedback(draft, score)
-	if len(score.Misses) > 0 {
+	if len(all.Misses) > 0 {
 		feedback["causes"] = r.studyMistakes(ctx, draft, score)
 	}
 	if created := r.f.agentsCreatedDuringRuns(r.build.DomainID, draft.Agents); len(created) > 0 {
