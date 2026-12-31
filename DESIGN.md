@@ -235,6 +235,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Beating an earlier version of itself does not show that a system is useful. Repeating today's value can already score high closeness, so that score alone is not enough.
 
+### Goal builds have a spending limit and a token cap
+
+**Decision:** The owner can set both how much a goal build may spend and how many tokens it may use. A larger spending limit raises the default token cap in the same proportion. The spending limit remains the hard stop on money, and the build reports which limit stopped it.
+
+**Why:** A fixed token cap stopped design work after a larger spending limit had been set, so the extra budget could not be used.
+
 ### Keep holdouts sealed
 
 **Decision:** Release holdouts stay outside the repository, with only commitment hashes published. Scoring rules are locked when a run starts.

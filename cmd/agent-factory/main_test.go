@@ -75,6 +75,19 @@ func TestBuildRejectsASpendingLimitThatIsNotPositive(t *testing.T) {
 	}
 }
 
+func TestBuildRejectsATokenLimitThatIsNotPositive(t *testing.T) {
+	for _, limit := range []string{"0", "-2"} {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"build", "--goal", "Sort parcels", "--max-tokens", limit}, &stdout, &stderr)
+		if code == 0 {
+			t.Fatalf("--max-tokens %s should fail", limit)
+		}
+		if !strings.Contains(stderr.String(), "greater than zero") {
+			t.Fatalf("stderr=%s", stderr.String())
+		}
+	}
+}
+
 func TestUnknownCommandPointsToHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"nope"}, &stdout, &stderr)
