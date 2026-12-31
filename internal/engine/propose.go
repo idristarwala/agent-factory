@@ -70,6 +70,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	}
 	snapshotDoc := map[string]any{"facts": factDocs(facts), "input": c.Input}
 	applicable := f.applicableLessons(ctx, cfg, c.ID, facts)
+	cfg.Instructions = withRules(cfg.Instructions, applicable)
 	lessons := f.activeLessonStatements(ctx, cfg, c.ID, facts)
 	citations, memorySnippets := f.retrieveDecisionMemory(ctx, c, d, facts)
 	instructions := f.withRolePrompt(d.ID, "worker", cfg.Instructions)

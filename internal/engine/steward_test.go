@@ -90,7 +90,12 @@ func (m *swarmModel) reply(raw string) string {
 	if strings.Contains(raw, "Synthesize the specialist outputs") {
 		limit = m.teamLimit
 	}
-	if match := limitPattern.FindStringSubmatch(raw); match != nil {
+	// Like a real model, it follows the instructions unless told that rules outrank them.
+	said := raw
+	if _, rules, ok := strings.Cut(raw, "Where a rule and the instructions above disagree, the rule is right"); ok {
+		said = rules
+	}
+	if match := limitPattern.FindStringSubmatch(said); match != nil {
 		_, _ = fmt.Sscan(match[1], &limit)
 	}
 	size := 0.0

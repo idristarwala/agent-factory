@@ -164,6 +164,22 @@ func ruleStatements(rules []model.Lesson) []string {
 	return out
 }
 
+// withRules puts the rules after the working instructions and above them in
+// force. The instructions hold what the steward inferred; a person's rule, or
+// one that passed testing, corrects them. Older lessons stay scoped guidance.
+func withRules(instructions string, applicable []model.Lesson) string {
+	var lines []string
+	for _, lesson := range applicable {
+		if lesson.About != "" {
+			lines = append(lines, "- "+lesson.Statement)
+		}
+	}
+	if len(lines) == 0 {
+		return instructions
+	}
+	return instructions + "\n\nRules that govern this job. Where a rule and the instructions above disagree, the rule is right: replace the part it contradicts, including any threshold, condition, order or default, and keep the rest. No rule replaces missing evidence or widens what you may do.\n" + strings.Join(lines, "\n")
+}
+
 func aboutTeam(rules []model.Lesson) []model.Lesson {
 	var out []model.Lesson
 	for _, rule := range rules {

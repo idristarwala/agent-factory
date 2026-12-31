@@ -934,7 +934,7 @@ func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []strin
 		facts, _ := f.SnapshotFacts(c.SnapshotID)
 		lessons := f.activeLessonStatements(liveContext(), cfg, c.ID, facts)
 		req := providers.Request{
-			Instructions: cfg.Instructions, Snapshot: map[string]any{"facts": factDocs(facts), "input": c.Input},
+			Instructions: withRules(cfg.Instructions, f.applicableLessons(liveContext(), cfg, c.ID, facts)), Snapshot: map[string]any{"facts": factDocs(facts), "input": c.Input},
 			Lessons: lessons, AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 			AnswerFields: answerFieldDocs(d),
 		}

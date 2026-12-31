@@ -571,6 +571,7 @@ func (f *Factory) replayAnswerUsage(ctx context.Context, c model.Case, d model.D
 	if candidate != nil && f.lessonApplies(*candidate, c.ID, facts) {
 		applicable = append(applicable, *candidate)
 	}
+	cfg.Instructions = withRules(cfg.Instructions, applicable)
 	lessons := make([]string, 0, len(applicable))
 	for _, item := range applicable {
 		lessons = append(lessons, item.Statement)

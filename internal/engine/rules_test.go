@@ -118,6 +118,22 @@ func TestACorrectionBecomesARuleTheSwarmFollows(t *testing.T) {
 	}
 }
 
+func TestARuleOutranksWhatTheStewardInferred(t *testing.T) {
+	m := &swarmModel{
+		designs:  []string{strings.Replace(soloDesign, "Sort parcels by size.", "Parcels are big from 60 up.", 1)},
+		readings: []string{reading("Parcels are big from 50 up.", "answers", "none")},
+	}
+	f := ruleFactory(t, m)
+	correct(t, f, "ana", answer(t, f, 54).CaseID, "50 and over is always big.", "big")
+	learn(t, f)
+	if rule := onlyRule(t, f); rule.State != model.RuleOn || rule.Impact.Fixed != 5 {
+		t.Fatalf("rule %+v impact %+v", rule, rule.Impact)
+	}
+	if got := answer(t, f, 56); got.Answer != "big" {
+		t.Fatal("the steward's own threshold won over the person's rule")
+	}
+}
+
 func TestAOneTimeCorrectionIsNotARule(t *testing.T) {
 	m := &swarmModel{soloLimit: 60, teamLimit: 60, readings: []string{`{"is_rule":false,"statement":"","about":"answers","affects":"none","conflicts_with":[]}`}}
 	f := ruleFactory(t, m)
