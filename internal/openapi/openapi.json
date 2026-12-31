@@ -3682,6 +3682,9 @@
             },
             "type": "array"
           },
+          "cost_usd": {
+            "type": "number"
+          },
           "created_at": {
             "type": "string"
           },

@@ -44,6 +44,8 @@ type swarmModel struct {
 	// down refuses every call that is not a design, like a provider without credit.
 	down bool
 	slow time.Duration
+	// cost is what each call is charged, in USD.
+	cost float64
 	// readings answer the steward's questions about feedback, in order.
 	readings []string
 	// readRule answers them from the request instead.
@@ -172,7 +174,7 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": m.reply(string(raw))}}},
-			"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": 0.000001},
+			"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": max(m.cost, 0.000001)},
 		})
 	}))
 	t.Cleanup(llm.Close)
