@@ -91,10 +91,21 @@ export function ruleState(rule: Rule): string {
     case "paused":
       return "Paused";
     case "off":
-      return "Off";
+      return "Off for good";
     default:
       return plainName(rule.state) || "Not recorded";
   }
+}
+
+/** The server explains itself in lower case with no full stop. */
+export function ruleWhy(rule: Rule): string {
+  const why = (rule.why ?? "").trim();
+  return why ? `${why[0].toUpperCase()}${why.slice(1)}${/[.?!]$/.test(why) ? "" : "."}` : "";
+}
+
+/** The rules in use that this waiting rule disagrees with. */
+export function rivals(rule: Rule, rules: Rule[]): Rule[] {
+  return rule.state === "waiting" ? rules.filter((item) => item.state === "on" && rule.conflicts_with?.includes(String(item.id))) : [];
 }
 
 export function isHarmful(rule: Rule): boolean {

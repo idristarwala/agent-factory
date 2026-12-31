@@ -3,7 +3,7 @@ import { postJSON } from "./api";
 import { AnswerCheck, type AnswerResult } from "./AnswerCheck";
 import { needsCount, type Needs } from "./needs";
 import { countOf, plainName } from "./plain";
-import { ruleSource } from "./rules";
+import { ruleSource, ruleWhy } from "./rules";
 import type { DomainView, Row } from "./types";
 import type { TabId } from "./workspaces";
 
@@ -84,7 +84,7 @@ export function NeedsYouPage({ needs, loaded, domains, focusId, onChanged, onOpe
         {result.rule && (
           <section className="panel" aria-label="Suggested rule">
             <p className="panel-title">{result.rule}</p>
-            <p className="row-detail">A suggested rule, from your feedback. It is tested on past requests before your agents use it.</p>
+            <p className="row-detail">A suggested rule, from your feedback. Your agents follow it once it is approved.</p>
           </section>
         )}
         {result.ruleError && (
@@ -165,7 +165,7 @@ export function NeedsYouPage({ needs, loaded, domains, focusId, onChanged, onOpe
               <li key={rule.id}>
                 <button type="button" className="row" onClick={() => onOpenRule(String(rule.id))}>
                   <span className="row-text">
-                    <span className="row-title">{rule.statement}</span> <span className="row-detail">{[ruleSource(rule), rule.why].filter(Boolean).join(". ")}</span>
+                    <span className="row-title">{rule.statement}</span> <span className="row-detail">{[ruleSource(rule), ruleWhy(rule)].filter(Boolean).join(". ")}</span>
                   </span>
                   <span className="row-arrow" aria-hidden="true" />
                 </button>

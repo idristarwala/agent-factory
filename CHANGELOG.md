@@ -45,6 +45,7 @@
 - The UI opens on Home, with a menu of Home, Needs you, Agents, Rules and Advanced. Home shows what needs a person, how each goal did in its newest test, and a Practice only switch. Every specialist screen is under Advanced with a plain name, and role limits are unchanged. The review queue moved from `/` to `/proposals`. See #715.
 - Needs you checks one answer at a time and shows what was looked up before the suggestion. A reason given with a correction becomes a suggested rule. See #715.
 - `GET /api/proposals?status=pending` leaves out proposals whose case has ended or has a newer proposal, so a corrected answer does not return to the queue. See #715.
+- Rules has its own plain screen. Each rule shows where it came from and whether it helps, and owners can add, approve, pause, or choose between rules that disagree. Rules that wait for a person also show under Needs you. The older lessons screen is under Advanced. See #724.
 - Approve and activate no longer assesses a lesson and accepts every affected case in one click. The owner sees each changed case before and after, accepts those cases deliberately, and nothing unseen is sent as consent. See #640.
 
 ### Evaluation

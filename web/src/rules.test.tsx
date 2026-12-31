@@ -9,9 +9,11 @@ const rules = [
   { id: "r-bad", statement: "Night requests are low urgency", source: "discovered", from: "Found by the factory", state: "paused", why: "It made results worse", impact: { verdict: "harmful", compared: 50, right_with: 42, right_without: 47, fixed: 0, broken: 5 } },
   { id: "r-wait", statement: "Refunds over $200 go to a manager", source: "discovered", from: "Found by the factory", state: "waiting", why: "It affects money", impact: { verdict: "too_early", compared: 0 } },
   { id: "r-clash", statement: "Bills go to finance", source: "feedback", from: "Feedback from Ana", state: "waiting", why: "It disagrees with another rule", conflicts_with: ["r-on"], words: "send <b>bills</b> to finance" },
+  { id: "r-off", statement: "Old rule", source: "supplied", state: "off" },
+  { id: "r-free", statement: "Loud requests are urgent", source: "feedback", state: "waiting", conflicts_with: ["r-bad"] },
 ];
 
-function serve(path: string, role = "owner", failRules = false) {
+function serve(path: string, role = "owner", failRules = false, reply: unknown = []) {
   window.history.replaceState({}, "", path);
   const posts: { url: string; body: unknown }[] = [];
   const routes: Record<string, unknown> = {
@@ -28,7 +30,7 @@ function serve(path: string, role = "owner", failRules = false) {
         posts.push({ url, body: JSON.parse(String(init.body)) });
       }
       const bad = failRules && url.endsWith("/rules");
-      return Promise.resolve({ ok: !bad, status: bad ? 500 : 200, statusText: "", text: async () => JSON.stringify(bad ? { error: "down" } : (routes[url] ?? [])) } as Response);
+      return Promise.resolve({ ok: !bad, status: bad ? 500 : 200, statusText: "", text: async () => JSON.stringify(bad ? { error: "down" } : (init?.method === "POST" ? reply : (routes[url] ?? []))) } as Response);
     }),
   );
   render(<App />);
@@ -50,13 +52,13 @@ describe("rules", () => {
     expect(within(list).getByRole("button", { name: /Bills go to billing From you\. 4 more right in 50 tests\. Helpful/ })).toBeTruthy();
     expect(within(list).getByRole("button", { name: /5 more wrong in 50 tests\. Making results worse/ })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "From feedback" }));
-    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
   });
 
   it("counts waiting rules as things that need a person", async () => {
     serve("/");
-    expect(await screen.findByRole("button", { name: /Review 2 rules/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Needs you 2/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Review 3 rules/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Needs you 3/ })).toBeTruthy();
   });
 
   it("pauses a rule from the list", async () => {
@@ -85,6 +87,28 @@ describe("rules", () => {
     const choice = screen.getByRole("region", { name: "Choose one rule" });
     await userEvent.click(within(choice).getByRole("button", { name: /Bills go to billing/ }));
     await waitFor(() => expect(posts[0]).toMatchObject({ url: "/api/conflicts/r-clash/settle", body: { winner: "r-on" } }));
+  });
+
+  it("says so when a new rule is saved but held back", async () => {
+    const posts = serve("/rules", "owner", false, rules[3]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add a rule" }));
+    await user.type(screen.getByLabelText(/What should your agents always do/), "Bills go to finance");
+    await user.click(screen.getByRole("button", { name: "Save rule" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Saved, but your agents do not follow it yet. It disagrees with another rule.");
+    expect(posts).toEqual([{ url: "/api/domains/support/rules", body: { statement: "Bills go to finance" } }]);
+  });
+
+  it("does not offer to turn on a rule that is off for good", async () => {
+    serve("/rules/r-off");
+    expect(await screen.findByText(/cannot be turned back on/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Turn it back on" })).toBeNull();
+  });
+
+  it("offers a plain approval once the other rule is no longer on", async () => {
+    serve("/rules/r-free");
+    expect(await screen.findByRole("button", { name: "Approve" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Choose one rule" })).toBeNull();
   });
 
   it("lets others read rules but not change them", async () => {

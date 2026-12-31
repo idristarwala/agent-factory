@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { asRows, getJSON, postJSON } from "./api";
-import { isHarmful, measured, ruleCount, ruleFrom, ruleScore, ruleSource, ruleSources, ruleState, type Rule } from "./rules";
+import { isHarmful, measured, rivals, ruleCount, ruleFrom, ruleScore, ruleSource, ruleSources, ruleState, ruleWhy, type Rule } from "./rules";
 import type { DomainView } from "./types";
 
 type Props = {
@@ -18,6 +18,13 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+function outcome(now: Rule | undefined, on: string): string {
+  if (now?.state === "on") {
+    return on;
+  }
+  return `Saved, but your agents do not follow it yet. ${now ? ruleWhy(now) : "Open the rule to see why."}`.trim();
+}
+
 export function RulesPage({ domains, focusId, canChange, version, onOpenRule, onBack, onChanged }: Props) {
   const [rules, setRules] = useState<Rule[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -29,16 +36,19 @@ export function RulesPage({ domains, focusId, canChange, version, onOpenRule, on
   const [adding, setAdding] = useState(false);
   const domainKey = domains.map((domain) => String(domain.id)).join("|");
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<Rule[]> => {
+    let found: Rule[] = [];
     const ids = domainKey.split("|").filter(Boolean);
     try {
       const lists = await Promise.all(ids.map(async (id) => asRows(await getJSON(`/api/domains/${id}/rules`)) as Rule[]));
-      setRules(lists.flatMap((list, index) => list.map((rule) => ({ ...rule, domain_id: rule.domain_id ?? ids[index] }))));
+      found = lists.flatMap((list, index) => list.map((rule) => ({ ...rule, domain_id: rule.domain_id ?? ids[index] })));
+      setRules(found);
       setLoadError("");
     } catch (err) {
       setLoadError(message(err));
     }
     setLoaded(true);
+    return found;
   }, [domainKey]);
 
   useEffect(() => {
@@ -50,25 +60,28 @@ export function RulesPage({ domains, focusId, canChange, version, onOpenRule, on
     setNotice("");
   }, [focusId]);
 
-  async function send(path: string, body: unknown, done: string): Promise<boolean> {
+  /** Says what the rule is doing now, because the server can save a change and still hold the rule back. */
+  async function send(path: string, body: unknown, done: (now: Rule | undefined) => string, watch?: string): Promise<boolean> {
     setError("");
     setNotice("");
     setBusy(true);
     try {
-      await postJSON(path, body);
-      await Promise.all([load(), onChanged()]);
-      setNotice(done);
+      const changed = (await postJSON(path, body)) as Rule | null;
+      const [fresh] = await Promise.all([load(), onChanged()]);
+      setNotice(done(fresh.find((rule) => rule.id === (watch ?? changed?.id))));
       return true;
     } catch (err) {
       setError(message(err));
+      // A refusal can still move the rule, such as to waiting when it disagrees with another.
+      await Promise.all([load(), onChanged()]);
       return false;
     } finally {
       setBusy(false);
     }
   }
 
-  const approve = (rule: Rule, reason: string) => send(`/api/rules/${rule.id}/approve`, { reason }, "This rule is on.");
-  const pause = (rule: Rule) => send(`/api/rules/${rule.id}/pause`, {}, "This rule is paused. Your agents no longer follow it.");
+  const approve = (rule: Rule, reason: string) => send(`/api/rules/${rule.id}/approve`, { reason }, (now) => outcome(now, "This rule is on."), rule.id);
+  const pause = (rule: Rule) => send(`/api/rules/${rule.id}/pause`, {}, () => "This rule is paused. Your agents no longer follow it.");
 
   if (!loaded) {
     return <p className="column">Loading…</p>;
@@ -109,7 +122,7 @@ export function RulesPage({ domains, focusId, canChange, version, onOpenRule, on
           <RuleDetail
             key={rule.id}
             rule={rule}
-            others={rules.filter((item) => rule.conflicts_with?.includes(String(item.id)))}
+            others={rivals(rule, rules)}
             canChange={canChange}
             busy={busy}
             onApprove={(reason) => void approve(rule, reason)}
@@ -117,8 +130,9 @@ export function RulesPage({ domains, focusId, canChange, version, onOpenRule, on
             onSettle={(winner) =>
               void send(
                 `/api/conflicts/${rule.id}/settle`,
-                { winner, reason: "Chosen on the Rules screen" },
-                "Saved. Your agents follow the rule you chose, and the other one is off.",
+                { winner, reason: "" },
+                (now) => outcome(now, "Saved. Your agents follow the rule you chose, and no longer follow the other one."),
+                winner,
               )
             }
           />
@@ -180,7 +194,7 @@ export function RulesPage({ domains, focusId, canChange, version, onOpenRule, on
                     } else if (isHarmful(rule)) {
                       onOpenRule(String(rule.id));
                     } else {
-                      void approve(rule, "Turned back on");
+                      void approve(rule, "");
                     }
                   }}
                 />
@@ -196,7 +210,7 @@ export function RulesPage({ domains, focusId, canChange, version, onOpenRule, on
               busy={busy}
               onCancel={() => setAdding(false)}
               onAdd={async (domainId, statement) => {
-                if (await send(`/api/domains/${domainId}/rules`, { statement }, "Your rule is saved.")) {
+                if (await send(`/api/domains/${domainId}/rules`, { statement }, (now) => outcome(now, "Your rule is on."))) {
                   setAdding(false);
                 }
               }}
@@ -228,7 +242,7 @@ function RuleRow({
   const score = ruleScore(rule);
   const switchable = canChange && (rule.state === "on" || rule.state === "paused");
   const waiting = rule.state === "waiting";
-  const detail = [ruleSource(rule), waiting ? rule.why : ruleCount(rule)].filter(Boolean).join(". ");
+  const detail = [ruleSource(rule), waiting ? ruleWhy(rule) : ruleCount(rule)].filter(Boolean).join(". ");
   return (
     <li className="rule-row">
       <button type="button" className="row" onClick={onOpen}>
@@ -282,8 +296,8 @@ function RuleDetail({
 
   const impact = measured(rule);
   const harmful = isHarmful(rule);
-  const conflict = rule.state === "waiting" && (rule.conflicts_with?.length ?? 0) > 0;
-  const canTurnOn = rule.state === "waiting" || rule.state === "paused" || rule.state === "off";
+  const conflict = others.length > 0;
+  const canTurnOn = rule.state === "waiting" || rule.state === "paused";
   const facts = [
     ["Where it came from", ruleFrom(rule)],
     ["Right now", ruleState(rule)],
@@ -305,7 +319,7 @@ function RuleDetail({
         <h1 ref={heading} tabIndex={-1}>
           {rule.statement}
         </h1>
-        {rule.why && <p>{rule.why}</p>}
+        {ruleWhy(rule) && <p>{ruleWhy(rule)}</p>}
       </header>
 
       {impact ? (
@@ -353,9 +367,10 @@ function RuleDetail({
               </li>
             ))}
           </ul>
-          {others.length === 0 && <p className="row-detail">The other rule could not be shown. Open Advanced, then Rules that disagree.</p>}
         </section>
       )}
+
+      {canChange && rule.state === "off" && <p className="row-detail">This rule cannot be turned back on. Add it again if you need it.</p>}
 
       {canChange && !conflict && (
         <div className="actions">
@@ -365,7 +380,7 @@ function RuleDetail({
             </button>
           )}
           {canTurnOn && !harmful && (
-            <button type="button" className="primary" disabled={busy} onClick={() => onApprove("Approved on the Rules screen")}>
+            <button type="button" className="primary" disabled={busy} onClick={() => onApprove("")}>
               {rule.state === "waiting" ? "Approve" : "Turn it back on"}
             </button>
           )}
