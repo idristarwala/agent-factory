@@ -13,7 +13,7 @@ function serve(path: string, given: Record<string, unknown> = {}, authority = "o
   const posts: { url: string; body: Record<string, unknown> }[] = [];
   const routes: Record<string, unknown> = {
     "/api/auth/me": { id: "p", name: "Person", role: authority, authorities: [authority] },
-    "/api/status": { counts: {}, provider: "openai" },
+    "/api/status": { counts: {}, provider: "openai", default_build_limit_usd: 25 },
     "/api/domains": [],
     ...given,
   };
@@ -61,6 +61,7 @@ describe("starting a goal", () => {
     expect(confirm).toHaveTextContent("This spends money");
     expect(confirm).toHaveTextContent("With 2 examples, it can try up to 6 answers");
     expect(confirm).toHaveTextContent("stops when it has spent about $25");
+    expect(screen.getByLabelText(/Spending limit/)).toHaveValue(null);
     expect(within(confirm).getByRole("button", { name: "Not yet" })).toHaveFocus();
     expect(screen.getByLabelText("Your goal")).toBeDisabled();
     expect(posts).toEqual([]);
@@ -82,6 +83,24 @@ describe("starting a goal", () => {
         },
       },
     ]);
+  });
+
+  it("lets the owner set a spending limit, and refuses one that is not greater than zero", async () => {
+    const { posts } = serve("/start", { "POST /api/swarms/builds": building, "/api/swarms/builds/b1": building, "/api/status": { counts: {}, provider: "openai", default_build_limit_usd: 40 } });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Your goal"), "Sort requests");
+    expect(screen.getByText(/Leave it empty to use \$40/)).toBeTruthy();
+    await user.type(screen.getByLabelText(/Spending limit/), "0");
+    expect(screen.getByText("A spending limit must be greater than zero.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Build my agents" })).toBeDisabled();
+    await user.clear(screen.getByLabelText(/Spending limit/));
+    await user.type(screen.getByLabelText(/Spending limit/), "12.5");
+    await user.click(screen.getByRole("button", { name: "Build my agents" }));
+    const confirm = screen.getByRole("region", { name: "Before it starts" });
+    expect(confirm).toHaveTextContent("stops when it has spent about $12.50");
+    await user.click(within(confirm).getByRole("button", { name: "Yes, start building" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Building your agents" })).toBeTruthy();
+    expect(posts[0].body.spending_limit).toBe(12.5);
   });
 
   it("says what went wrong and keeps what was typed", async () => {
@@ -175,9 +194,10 @@ describe("following a build", () => {
 
   it("keeps reading until the build ends, then says how good the agents are", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { routes } = serve("/builds/b1", { "/api/swarms/builds/b1": building });
+    const { routes } = serve("/builds/b1", { "/api/swarms/builds/b1": { ...building, spending_limit: 40, cost_usd: 1.25 } });
     expect(await screen.findByRole("heading", { level: 1, name: "Building your agents" })).toBeTruthy();
-    routes["/api/swarms/builds/b1"] = { ...building, status: "ready", team_kept: true, single: { correct: 5, total: 8 }, team: { correct: 7, total: 8 }, assumptions: ["Late means store_credit"] };
+    expect(screen.getByText("Spending limit $40, spent $1.25.")).toBeTruthy();
+    routes["/api/swarms/builds/b1"] = { ...building, status: "ready", team_kept: true, spending_limit: 40, cost_usd: 1.25, single: { correct: 5, total: 8 }, team: { correct: 7, total: 8 }, assumptions: ["Late means store_credit"] };
     await vi.advanceTimersByTimeAsync(4100);
     expect(await screen.findByRole("heading", { level: 1, name: "Your agents are built" })).toBeTruthy();
     expect(screen.getByText(/They got 7 of 8 right on examples they had not seen\. That is a small test/)).toBeTruthy();
