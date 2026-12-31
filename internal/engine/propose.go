@@ -77,6 +77,10 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		instructions += "\nConfirmed job goal:\n" + c.PlanGoal
 		snapshotDoc["plan_goal"] = c.PlanGoal
 	}
+	if strings.TrimSpace(c.SuccessMeans) != "" {
+		instructions += "\nSuccess means:\n" + c.SuccessMeans
+		snapshotDoc["success_means"] = c.SuccessMeans
+	}
 	if intake, intakeErr := f.Store.GetIntakeForSubject("case", c.ID); intakeErr == nil && intake != nil && len(intake.Answers) > 0 {
 		instructions += "\nClarify-first intake answers are stored with this job."
 		snapshotDoc["intake_answers"] = intake.Answers

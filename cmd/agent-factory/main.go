@@ -236,7 +236,14 @@ func openFactory(stderr io.Writer) (*engine.Factory, int) {
 		fmt.Fprintln(stderr, err)
 		return nil, 1
 	}
-	f, err := engine.Open(dbPath(), providers.SelectFromEnv(), nil)
+	db := dbPath()
+	if path := strings.TrimPrefix(db, "sqlite:"); !strings.Contains(path, "://") && !strings.HasPrefix(path, "file:") {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			fmt.Fprintln(stderr, err)
+			return nil, 1
+		}
+	}
+	f, err := engine.Open(db, providers.SelectFromEnv(), nil)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return nil, 1

@@ -758,6 +758,7 @@ type Case struct {
 	IntakeID            string              `json:"intake_id,omitempty"`
 	IntakeStatus        string              `json:"intake_status,omitempty"`
 	PlanGoal            string              `json:"plan_goal,omitempty"`
+	SuccessMeans        string              `json:"success_means,omitempty"`
 	SubmittedEvidence   []SubmittedEvidence `json:"submitted_evidence,omitempty"`
 	RetainedSnapshotID  string              `json:"retained_snapshot_id,omitempty"`
 }
@@ -1964,6 +1965,7 @@ type InvestigationRun struct {
 	CriticWakes       int              `json:"critic_wakes,omitempty"`
 	ObjectiveFlags    []string         `json:"objective_flags,omitempty"`
 	HoldoutRecords    []map[string]any `json:"holdout_records,omitempty"`
+	Scripts           []string         `json:"scripts,omitempty"`
 	DoneCriteria      *DoneCriteria    `json:"done_criteria,omitempty"`
 	DoneUnchecked     bool             `json:"done_unchecked,omitempty"`
 	DoneEvaluationID  string           `json:"done_evaluation_id,omitempty"`

@@ -244,6 +244,9 @@ func (f *Factory) ConfirmIntake(id string, in IntakeConfirmInput) (model.IntakeR
 				c.DoneCriteria = seeded
 				c.DoneUnchecked = false
 			}
+			if !done.KnownTest(success) {
+				c.SuccessMeans = success
+			}
 		}
 		if err := f.saveCase(c); err != nil {
 			return rec, err
@@ -268,11 +271,11 @@ func (f *Factory) ConfirmIntake(id string, in IntakeConfirmInput) (model.IntakeR
 		if err := f.save("investigation_run", run.ID, run); err != nil {
 			return rec, err
 		}
-		records := append([]map[string]any{}, run.IntakeRecords...)
+		req := requestFromRun(run)
+		req.Records = append([]map[string]any{}, run.IntakeRecords...)
+		req.Wait = true
 		go func() {
-			_, _ = f.runInvestigation(context.Background(), run.ID, InvestigationRequest{
-				DomainID: run.DomainID, Question: run.Question, Records: records, Wait: true,
-			})
+			_, _ = f.runInvestigation(context.Background(), run.ID, req)
 		}()
 	}
 	return rec, nil
@@ -297,8 +300,9 @@ func seedDoneFromSuccess(existing *model.DoneCriteria, success string) *model.Do
 	if existing != nil && len(existing.Checks) > 0 {
 		return existing
 	}
+	// Only a registered grader can be checked by code. Plain language guides the plan instead.
 	success = strings.TrimSpace(success)
-	if success == "" {
+	if !done.KnownTest(success) {
 		return existing
 	}
 	criteria := model.DoneCriteria{Checks: []model.DoneCheck{{

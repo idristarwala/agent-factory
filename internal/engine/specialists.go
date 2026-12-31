@@ -422,9 +422,7 @@ func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Re
 	templates := append([]model.SpecialistTemplate{}, d.Specialists...)
 	worker := f.ProviderFor("worker")
 	if worker.Name() != "offline" && budget.canSpawnSafe() {
-		planReq := req
-		planReq.Purpose = "coordinate"
-		planReq.Instructions = redact.Text(req.Instructions + "\nYou are the coordinator. Return JSON with key specialists: an array of {id, role, prompt, tools, model_tier}. Spawn only the specialists needed for this case. Do not request mutating tools.")
+		planReq := coordinatorRequest(req)
 		resp, err := worker.Complete(call.context(), planReq)
 		f.recordModelCall(d.ID, "coordinator", worker, resp)
 		budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, worker))
@@ -446,6 +444,39 @@ func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Re
 	return templates
 }
 
+// coordinatorRequest asks for a team. The case's own answer contract is dropped,
+// because a strict answer schema leaves no room for a list of specialists.
+func coordinatorRequest(req providers.Request) providers.Request {
+	req.Purpose = providers.PurposeCoordinate
+	req.AllowedAnswers, req.AnswerFields = nil, nil
+	req.JSONSchema, req.JSONSchemaName = specialistPlanSchema(), "agent_factory_team"
+	req.Tools = nil
+	req.Instructions = redact.Text(req.Instructions + "\nYou are the coordinator. Spawn only the specialists needed for this case. Do not request mutating tools.")
+	if len(req.Messages) > 0 {
+		req.Messages = append(append([]providers.Message{}, req.Messages...), providers.Message{Role: "user", Content: providers.CoordinatePrompt})
+	}
+	return req
+}
+
+func specialistPlanSchema() map[string]any {
+	text := map[string]any{"type": "string"}
+	return map[string]any{
+		"type": "object", "additionalProperties": false, "required": []any{"specialists"},
+		"properties": map[string]any{"specialists": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object", "additionalProperties": false,
+				"required": []any{"id", "role", "prompt", "tools", "model_tier"},
+				"properties": map[string]any{
+					"id": text, "role": text, "prompt": text,
+					"tools":      map[string]any{"type": "array", "items": text},
+					"model_tier": text,
+				},
+			},
+		}},
+	}
+}
+
 func specialistsFromParsed(parsed map[string]any) []model.SpecialistTemplate {
 	raw, ok := parsed["specialists"]
 	if !ok {
@@ -458,9 +489,8 @@ func specialistsFromParsed(parsed map[string]any) []model.SpecialistTemplate {
 			continue
 		}
 		spec := model.SpecialistTemplate{
-			ID: strings.TrimSpace(fmt.Sprint(m["id"])), Role: strings.TrimSpace(fmt.Sprint(m["role"])),
-			Prompt: strings.TrimSpace(fmt.Sprint(m["prompt"])), Tools: stringSlice(m["tools"]),
-			ModelTier: strings.TrimSpace(fmt.Sprint(m["model_tier"])),
+			ID: asString(m["id"]), Role: asString(m["role"]), Prompt: asString(m["prompt"]),
+			Tools: stringSlice(m["tools"]), ModelTier: asString(m["model_tier"]),
 		}
 		if spec.ID == "" {
 			spec.ID = spec.Role
