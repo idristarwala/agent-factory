@@ -229,6 +229,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	split := learning.SplitHoldout(domainID, domainID, holdoutIndex(discovery, holdoutRecords), true)
 	result.HoldoutSplitID = split.ID
 	for i, cand := range candidates {
+		cand.Measure = first(cand.Measure, plan.Measure)
 		row := map[string]any{
 			"mechanism": cand.Mechanism, "slice": cand.Slice, "onset": cand.Onset,
 			"support": cand.Support, "raw_p": raw[i], "adjusted_p": adjusted[i],
@@ -246,7 +247,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 			continue
 		}
 		subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: first(cand.Measure, plan.Measure), Effect: cand.Effect, LevelShift: cand.LevelShift})
+		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: first(cand.Measure, plan.Measure), Effect: cand.Effect, LevelShift: cand.LevelShift, EventOver: cand.EventOver})
 		gate, gateErr := f.RunReplicationGate(domainID, "pattern", subject, 1, true)
 		row["replication"] = gate
 		if gateErr != nil || !gate.Passed {
@@ -255,6 +256,9 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 			continue
 		}
 		row["confirmed"] = true
+		if cand.EventOver {
+			row["event_over"], row["reason"] = true, eventOverReason
+		}
 		result.Confirmed = append(result.Confirmed, row)
 		_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "confirmed", raw[i], adjusted[i])
 	}

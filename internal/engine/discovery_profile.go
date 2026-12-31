@@ -433,28 +433,9 @@ return result
 // when no other rows carry the measure. Rows without a time order cannot show a
 // change. timeFields are the pack's time columns, tried before ts and timestamp.
 func seriesChangeTest(hit detectedPattern, records []map[string]any, measure string, timeFields ...string) (float64, float64) {
-	timeFields = append(append([]string{}, timeFields...), "ts", "timestamp")
-	type point struct {
-		at  string
-		val float64
-	}
-	points := []point{}
-	for _, rec := range records {
-		if val, ok := measureValue(rec, measure); ok && sliceMatches(hit.Slice, rec) {
-			at := stampOf(rec, timeFields)
-			if at == "" {
-				return 1, 0
-			}
-			points = append(points, point{at, val})
-		}
-	}
-	if len(points) < profileMinRows {
+	values, ok := sliceSeries(hit, records, measure, timeFields...)
+	if !ok || len(values) < profileMinRows {
 		return 1, 0
-	}
-	sort.SliceStable(points, func(i, j int) bool { return points[i].at < points[j].at })
-	values := make([]float64, len(points))
-	for i, pt := range points {
-		values[i] = pt.val
 	}
 	p, effect := levelShiftTest(values, bestSplit(values))
 	if at := breakPoint(values); at > 0 {

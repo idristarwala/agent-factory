@@ -106,6 +106,7 @@ type replicationEvidence struct {
 	// Effect and LevelShift let a finding without a query repeat its own test.
 	Effect     float64
 	LevelShift bool
+	EventOver  bool
 }
 
 const (

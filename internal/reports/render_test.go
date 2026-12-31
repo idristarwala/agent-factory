@@ -156,3 +156,13 @@ func TestEmbeddedTemplatesPresent(t *testing.T) {
 		t.Fatalf("templates %v", names)
 	}
 }
+
+func TestReportSaysWhenAPatternIsAPastEvent(t *testing.T) {
+	html, err := RenderJSON(KindFinding, []byte(`{"id": "pat-1", "statement": "burst", "event_over": true, "reason": "later data cannot repeat it"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(html, "Past event: later data cannot repeat it") {
+		t.Fatal("the report must say that the event is over")
+	}
+}

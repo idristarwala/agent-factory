@@ -1104,6 +1104,11 @@ func verifyDiscoveryFindings(found []detectedPattern, records []map[string]any, 
 		if !discoveryEffectPasses(hit, records, first(hit.Measure, plan.Measure)) {
 			continue
 		}
+		hit.EventOver = endedEvent(hit, records, first(hit.Measure, plan.Measure), plan.TimeFields...)
+		if hit.EventOver && changeKind(hit.Mechanism) == "level" {
+			// The slice went back to normal, so its level did not shift.
+			continue
+		}
 		out = append(out, hit)
 	}
 	// Pieces of one pattern go first, so they cannot use up the cap.

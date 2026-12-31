@@ -31,6 +31,10 @@ func (f *Factory) monitorPolicy(d model.Domain) model.PatternMonitorConfig {
 }
 
 func (f *Factory) ensurePatternMonitor(view PatternReviewView, lessonID string) error {
+	if view.EventOver {
+		// Nothing is left to watch. Normal new rows would only mark it as expired.
+		return nil
+	}
 	rec := model.PatternMonitorRecord{
 		ID: ids.New("pmon"), PatternID: first(view.ID, view.FindingID), FindingID: view.FindingID,
 		DomainID: view.DomainID, LessonID: lessonID, State: model.PatternHealthy,
