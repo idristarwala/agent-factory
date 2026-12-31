@@ -197,7 +197,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	draft := model.Proposal{
 		CaseID: c.ID, SnapshotID: c.SnapshotID, ConfigurationID: cfg.ID,
 		Answer: answer, Reasons: stringSlice(parsed["reasons"]), Doubt: asFloat(parsed["doubt"]),
-		CitedEvidence: cited, Complete: true,
+		CitedEvidence: f.withFieldSources(c.ID, cited, parsed["fields"]), Complete: true,
 	}
 	verified, verifyErr := f.finishProposeSwarm(c, d, req, facts, lessons, draft)
 	if verifyErr != nil {

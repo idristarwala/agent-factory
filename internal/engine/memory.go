@@ -287,7 +287,7 @@ func (f *Factory) retrieveDecisionMemory(ctx context.Context, c model.Case, d mo
 			continue
 		}
 		other, err := decode[model.Case](otherRaw)
-		if err != nil {
+		if err != nil || f.readTheWeb(other) {
 			continue
 		}
 		otherFacts := []model.Evidence{}

@@ -28,3 +28,8 @@ func (f *Factory) HandleMemoryAndWikiTool(c model.Case, d model.Domain, name str
 	_, _, err := f.handleWikiTool(c, d, name, args)
 	return err
 }
+
+// WithFieldSources returns what a verifier is told an answer cites.
+func (f *Factory) WithFieldSources(caseID string, cited []string, fields any) []string {
+	return f.withFieldSources(caseID, cited, fields)
+}

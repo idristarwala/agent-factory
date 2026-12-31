@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -275,8 +276,20 @@ func TestTheFactoryNeverLearnsFromTheWeb(t *testing.T) {
 				return prop
 			}
 			settle(c, "accept")
-			settle(newWebCase(t, f, d), "reject")
+			second := newWebCase(t, f, d)
+			settle(second, "reject")
 			learned := !web
+			for _, id := range []string{c.ID, second.ID} {
+				rec := model.ShadowRecord{ID: ids.New("shadow"), DomainID: d.ID, CaseID: id, Compared: true, CreatedAt: f.Clock.NowISO()}
+				if err := f.Store.Put("shadow_record", rec.ID, rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gaps, err := f.MineGaps(d.ID, "30d")
+			disagree := slices.ContainsFunc(gaps, func(gap model.Gap) bool { return gap.Kind == "shadow_disagreement" })
+			if err != nil || disagree != learned || (web && len(gaps) > 0) {
+				t.Fatalf("gaps %+v: %v", gaps, err)
+			}
 
 			settled, err := f.SettledCasesForTest(d.ID)
 			if err != nil || (len(settled) > 0) != learned {
@@ -305,5 +318,19 @@ func TestTheFactoryNeverLearnsFromTheWeb(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAVerifierSeesTheSourcesOfASingleField(t *testing.T) {
+	gemini := &fakeGemini{cite: citeSeen}
+	f, _, c := webCase(t, gemini, nil)
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := prop.WebSources[0].ID
+	fields := []any{map[string]any{"name": "answer", "cited_evidence": []any{web, "web_00000000000000000000000000000000_1"}}}
+	if got := f.WithFieldSources(c.ID, []string{"ev_1"}, fields); !slices.Equal(got, []string{"ev_1", web}) {
+		t.Fatalf("cited %v", got)
 	}
 }

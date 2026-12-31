@@ -1008,6 +1008,7 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 			return trace
 		}
 		text, spent, err := f.searchWeb(ctx, c, d, asString(args["query"]))
+		trace.DurationMS = time.Since(started).Milliseconds()
 		if spent.Calls > 0 {
 			trace.Usage = &spent
 		}

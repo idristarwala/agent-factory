@@ -102,6 +102,10 @@ func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
 		if !rec.Compared || rec.Agreement || !inMineWindow(first(rec.ComparedAt, rec.CreatedAt), cutoff) {
 			continue
 		}
+		c, err := f.getCase(rec.CaseID)
+		if err != nil || c.DomainID != domainID || f.readTheWeb(c) {
+			continue
+		}
 		add("shadow_disagreement", "shadow", rec.CaseID, "disagree", map[string]any{"shadow_id": rec.ID})
 	}
 

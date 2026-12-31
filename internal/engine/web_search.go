@@ -39,6 +39,9 @@ func (f *Factory) searchWeb(ctx context.Context, c model.Case, d model.Domain, q
 	if query == "" {
 		return "", model.TokenUsage{}, fmt.Errorf("query is required")
 	}
+	if asOfActive(ctx) {
+		return "", model.TokenUsage{}, fmt.Errorf("point-in-time work cannot search the web, because it shows what became known later")
+	}
 	provider := f.workerProvider()
 	if !providers.SupportsWebSearch(provider) {
 		return "", model.TokenUsage{}, fmt.Errorf("web search needs a Gemini model for the worker role; %s cannot search the web", provider.Name())
@@ -152,6 +155,20 @@ func (f *Factory) citedWeb(caseID string, cited []string) ([]model.WebSource, []
 		}
 	}
 	return sources, suggestions
+}
+
+// withFieldSources adds the web sources that only a single field cites, so a
+// verifier sees them too.
+func (f *Factory) withFieldSources(caseID string, cited []string, fields any) []string {
+	out := slices.Clone(cited)
+	for _, field := range fieldDocMaps(fields) {
+		for _, id := range stringSlice(field["cited_evidence"]) {
+			if _, _, ok := f.webSource(caseID, id); ok && !slices.Contains(out, id) {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
 }
 
 // withWebSources shows a verifier what the cited web sources say.
