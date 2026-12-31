@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func TestStoreUncoveredSurface(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		suffix := t.Name() + "-" + filepath.Base(dsn)
+		suffix := t.Name() + "-" + filepath.Base(dsn) + "-" + fmt.Sprintf("%d", time.Now().UnixNano())
 		now := "2026-12-31T00:00:00.000000000Z"
 		domainID := "dom-" + suffix
 		caseID := "case-" + suffix
@@ -448,6 +449,15 @@ func TestStoreUncoveredSurface(t *testing.T) {
 		if claimed2 != nil {
 			if err := st.FailWork(claimed2.ID, "fence2-"+suffix, now); err != nil {
 				t.Fatal(err)
+			}
+			claimed3, err := st.ClaimWork("worker", "fence3-"+suffix, now, "2099-01-01T00:00:00.000000000Z")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if claimed3 != nil {
+				if _, err := st.CompleteWork(claimed3.ID, "fence3-"+suffix, map[string]any{"ok": true}); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		if err := st.CompletePartition(model.InvestigationPartition{ID: "part-" + suffix, InvestigationID: "inv-" + suffix, PartitionKey: "p1", Status: "done", UpdatedAt: now}, "fence"); err != nil {

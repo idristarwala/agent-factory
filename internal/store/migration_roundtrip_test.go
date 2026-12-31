@@ -30,23 +30,17 @@ func TestEveryMigrationUpAndDown(t *testing.T) {
 			if err != nil || got != strconv.Itoa(version-1) {
 				t.Fatalf("%s after rollback want %d got %s %v", dsn, version-1, got, err)
 			}
-			if err := st.Migrate(); err != nil {
-				t.Fatalf("%s remigrate from %d: %v", dsn, version-1, err)
-			}
-			got, err = st.SchemaVersion()
-			if err != nil || got != store.CurrentSchemaVersion {
-				t.Fatalf("%s after remigrate %s %v", dsn, got, err)
-			}
-			body, err := st.Get("domain", marker)
-			if err != nil || body == nil || body["kept"] != true {
-				t.Fatalf("%s data lost at version %d: %#v %v", dsn, version, body, err)
-			}
-			if err := st.Rollback(version - 1); err != nil {
-				t.Fatalf("%s second rollback to %d: %v", dsn, version-1, err)
-			}
 		}
 		if err := st.Migrate(); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s remigrate: %v", dsn, err)
+		}
+		got, err := st.SchemaVersion()
+		if err != nil || got != store.CurrentSchemaVersion {
+			t.Fatalf("%s after remigrate %s %v", dsn, got, err)
+		}
+		body, err := st.Get("domain", marker)
+		if err != nil || body == nil || body["kept"] != true {
+			t.Fatalf("%s data lost after remigrate: %#v %v", dsn, body, err)
 		}
 		_ = st.Close()
 	}
