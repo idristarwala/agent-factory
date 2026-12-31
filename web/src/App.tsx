@@ -9,7 +9,7 @@ import { loadNeeds, needsCount, noNeeds, type Needs } from "./needs";
 import { NeedsYouPage } from "./NeedsYouPage";
 import { agentPath, answerPath, buildPath, casePath, rulePath, lessonPath, navigateTo, parseRoute, patternPath, proposalPath } from "./route";
 import { StartPage } from "./StartPage";
-import { factoryBuildLimit, type BuildRequest } from "./builds";
+import { factoryBuildLimit, factoryBuildTokens, type BuildRequest } from "./builds";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { subscribeStream } from "./streams";
 import { ConflictsPanel } from "./ConflictsPanel";
@@ -821,6 +821,7 @@ export function App() {
                 first={firstGoal}
                 connected={status?.provider !== "offline"}
                 defaultLimit={factoryBuildLimit(status)}
+                defaultTokens={factoryBuildTokens(status)}
                 onStarted={followBuild}
               />
             ) : (

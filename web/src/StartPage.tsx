@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent } from "react";
 import { postJSON } from "./api";
-import { exampleNote, money, mostAnswers, parseSpendingLimit, type BuildRequest } from "./builds";
+import { exampleNote, money, mostAnswers, parseSpendingLimit, parseTokenLimit, scaledBuildTokens, type BuildRequest } from "./builds";
 import { columnsOf, isLabeled, likelyAnswer, readExamples, withAnswer } from "./examples";
 import { countOf, plainName, plainValue } from "./plain";
 import type { Row, SwarmBuildView } from "./types";
@@ -20,10 +20,12 @@ type Props = {
   connected: boolean;
   /** Factory default used when the spending-limit field is left empty. */
   defaultLimit: number;
+  /** Factory default used when the token-limit field is left empty. */
+  defaultTokens: number;
   onStarted: (build: SwarmBuildView, request: BuildRequest) => void;
 };
 
-export function StartPage({ first, connected, defaultLimit, onStarted }: Props) {
+export function StartPage({ first, connected, defaultLimit, defaultTokens, onStarted }: Props) {
   const [goal, setGoal] = useState(first);
   const [rows, setRows] = useState<Row[]>([]);
   const [fileName, setFileName] = useState("");
@@ -31,6 +33,7 @@ export function StartPage({ first, connected, defaultLimit, onStarted }: Props) 
   const [column, setColumn] = useState("");
   const [rules, setRules] = useState("");
   const [limitText, setLimitText] = useState("");
+  const [tokenText, setTokenText] = useState("");
   const [asking, setAsking] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -42,8 +45,10 @@ export function StartPage({ first, connected, defaultLimit, onStarted }: Props) 
   const skipped = column ? rows.length - examples.length : 0;
   const known = rules.split("\n").map((line) => line.trim()).filter(Boolean);
   const parsedLimit = parseSpendingLimit(limitText);
+  const parsedTokens = parseTokenLimit(tokenText);
   const chosenLimit = parsedLimit.value ?? defaultLimit;
-  const ready = goal.trim() !== "" && (rows.length === 0 || examples.length > 0) && !parsedLimit.error;
+  const chosenTokens = parsedTokens.value ?? scaledBuildTokens(defaultTokens, chosenLimit, defaultLimit);
+  const ready = goal.trim() !== "" && (rows.length === 0 || examples.length > 0) && !parsedLimit.error && !parsedTokens.error;
 
   async function choose(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -73,6 +78,9 @@ export function StartPage({ first, connected, defaultLimit, onStarted }: Props) 
     const request: BuildRequest = { goal: goal.trim(), cases: examples, answer_column: column, rules: known, ...(asking && { governance_mode: "human_governed" }) };
     if (parsedLimit.value != null) {
       request.spending_limit = parsedLimit.value;
+    }
+    if (parsedTokens.value != null) {
+      request.max_tokens = parsedTokens.value;
     }
     setError("");
     setBusy(true);
@@ -195,6 +203,26 @@ export function StartPage({ first, connected, defaultLimit, onStarted }: Props) 
               {parsedLimit.error}
             </p>
           )}
+          <label>
+            Token limit
+            <input
+              type="number"
+              min="1"
+              step="1"
+              inputMode="numeric"
+              value={tokenText}
+              onChange={(event) => setTokenText(event.target.value)}
+              placeholder={String(chosenTokens)}
+            />
+            <span className="row-detail">
+              Optional. Tokens this build may use. Leave it empty to use {chosenTokens.toLocaleString("en-US")}. The spending limit still stops the build when the money is gone.
+            </span>
+          </label>
+          {parsedTokens.error && (
+            <p role="alert" className="row-warning">
+              {parsedTokens.error}
+            </p>
+          )}
           {examples.length > 0 && (
             <div className="row panel">
               <span className="row-text" id="ask-first">
@@ -214,7 +242,7 @@ export function StartPage({ first, connected, defaultLimit, onStarted }: Props) 
         </fieldset>
       </form>
       {confirming && (
-        <Confirm examples={examples.length} limit={chosenLimit} busy={busy} onStart={() => void start()} onCancel={() => setConfirming(false)} />
+        <Confirm examples={examples.length} limit={chosenLimit} tokens={chosenTokens} busy={busy} onStart={() => void start()} onCancel={() => setConfirming(false)} />
       )}
     </div>
   );
@@ -223,10 +251,11 @@ export function StartPage({ first, connected, defaultLimit, onStarted }: Props) 
 function Confirm({
   examples,
   limit,
+  tokens,
   busy,
   onStart,
   onCancel,
-}: { examples: number; limit: number; busy: boolean; onStart: () => void; onCancel: () => void }) {
+}: { examples: number; limit: number; tokens: number; busy: boolean; onStart: () => void; onCancel: () => void }) {
   return (
     <section className="panel panel-question" aria-label="Before it starts">
       <h2 className="field-title">This spends money</h2>
@@ -237,7 +266,7 @@ function Confirm({
             ? `With ${countOf(examples, "example")}, it can try up to ${mostAnswers(examples)} answers, and a group of agents uses several calls for each. More examples cost more.`
             : "Without examples it only designs the agents, so it costs little."}
         </li>
-        <li>It stops when it has spent about {money(limit)}. You cannot stop it by hand before that.</li>
+        <li>It stops when it has spent about {money(limit)}, or used about {tokens.toLocaleString("en-US")} tokens. You cannot stop it by hand before that.</li>
         <li>Your goal{examples > 0 ? ", rules and examples are" : " and rules are"} sent to the AI model you connected.</li>
         <li>Nothing your agents decide is sent out. They start in practice only.</li>
       </ul>
