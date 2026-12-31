@@ -581,7 +581,9 @@ func dropRedundantSlices(found []detectedPattern, records []map[string]any, fall
 				}
 			}
 			different, comparable := differs(narrow, within)
-			dropped[i] = comparable && !different
+			// A short event barely moves an average, so look for it separately.
+			in, rest := splitMeasure(narrow, within, measureOf(narrow))
+			dropped[i] = comparable && !different && extremeSharePValue(in, rest) > learning.DefaultAlpha
 		}
 	}
 	for i, broad := range found {

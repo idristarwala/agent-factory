@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/rand"
 	"path/filepath"
 	"strings"
@@ -357,4 +358,31 @@ func TestTheFieldsOwnCheckNamesAnEvent(t *testing.T) {
 	if len(names) != 1 || names[0] != "closed_clinic" {
 		t.Fatalf("one event needs one name, the field's own: %v", names)
 	}
+}
+
+func TestAShortEventIsNotMergedIntoABroaderClaim(t *testing.T) {
+	rng, records := rand.New(rand.NewSource(4)), []map[string]any{}
+	for _, store := range []string{"s1", "s2", "s3"} {
+		for _, sku := range []string{"a", "b", "c", "d"} {
+			for i := 0; i < 72; i++ {
+				sold := 20 + 12*rng.NormFloat64()
+				if store == "s2" {
+					sold += 12
+				}
+				sold = math.Max(1, math.Round(sold))
+				if store == "s2" && sku == "a" && i >= 20 && i < 32 {
+					sold = 0
+				}
+				records = append(records, map[string]any{"store": store, "sku": sku, "sold": sold})
+			}
+		}
+	}
+	event := detectedPattern{Mechanism: "stockout", Slice: map[string]any{"store": "s2", "sku": "a"}, Measure: "sold"}
+	broad := detectedPattern{Mechanism: "slice_difference", Slice: map[string]any{"store": "s2"}, Measure: "sold"}
+	for _, hit := range dropRedundantSlices([]detectedPattern{event, broad}, records, "") {
+		if hit.Mechanism == "stockout" {
+			return
+		}
+	}
+	t.Fatal("a stockout inside a busy store was dropped")
 }
