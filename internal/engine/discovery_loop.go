@@ -302,10 +302,10 @@ func (f *Factory) addPackDetectorFindings(ctx context.Context, d model.Domain, r
 		if known {
 			continue
 		}
-		// Keep the model's source when the detector finds the same rows under a
-		// wider slice or the pack's own name. The detector still supplies the
-		// query; the finding stays a model-plan hit for scoring.
-		if src := overlappingModelPath(out, hit, measure); src != "" {
+		// Keep the model's source only when it already named the same rows for
+		// this measure and the change kinds agree. A broader guess must not
+		// take credit for a narrower detector finding.
+		if src := overlappingModelPath(out, hit, measure, records); src != "" {
 			hit.Path = src
 		}
 		// This field's own check names what happened in a slice. A model's other
@@ -314,10 +314,10 @@ func (f *Factory) addPackDetectorFindings(ctx context.Context, d model.Domain, r
 		kept := out[:0]
 		for _, old := range out {
 			sameMeasure := first(old.Measure, measure) == first(hit.Measure, measure)
-			sameRows := fmt.Sprint(old.Slice) == fmt.Sprint(hit.Slice) && sameMeasure
-			nestedModel := sameMeasure && slicesOverlap(old.Slice, hit.Slice) && discoveryFindingSource(old.Path) == discoveryPathModelPlan
+			sameSlice := fmt.Sprint(old.Slice) == fmt.Sprint(hit.Slice) && sameMeasure
+			sameModelRows := sameMeasure && discoveryFindingSource(old.Path) == discoveryPathModelPlan && sameMeasureRows(old, hit, records, measure)
 			is, was := changeKind(hit.Mechanism), changeKind(old.Mechanism)
-			if (sameRows || nestedModel) && (is == "" || was == "" || is == was) {
+			if (sameSlice || sameModelRows) && (is == "" || was == "" || is == was) {
 				continue
 			}
 			kept = append(kept, old)
@@ -552,14 +552,41 @@ func discoveryFindingSource(path string) string {
 	}
 }
 
-func slicesOverlap(a, b map[string]any) bool {
-	if !sliceHasValues(a) || !sliceHasValues(b) {
+func sameMeasureRows(a, b detectedPattern, records []map[string]any, measure string) bool {
+	left := measureRowIDs(a, records, first(a.Measure, measure))
+	right := measureRowIDs(b, records, first(b.Measure, measure))
+	if len(left) == 0 || len(left) != len(right) {
 		return false
 	}
-	return sliceContains(a, b) || sliceContains(b, a)
+	for id := range left {
+		if !right[id] {
+			return false
+		}
+	}
+	return true
 }
 
-func overlappingModelPath(have []detectedPattern, hit detectedPattern, measure string) string {
+func measureRowIDs(hit detectedPattern, records []map[string]any, measure string) map[string]bool {
+	out := map[string]bool{}
+	for i, rec := range records {
+		if !sliceMatches(hit.Slice, rec) {
+			continue
+		}
+		if measure != "" {
+			if _, ok := measureValue(rec, measure); !ok {
+				continue
+			}
+		}
+		id := strings.TrimSpace(asString(rec["id"]))
+		if id == "" {
+			id = fmt.Sprintf("row-%d", i)
+		}
+		out[id] = true
+	}
+	return out
+}
+
+func overlappingModelPath(have []detectedPattern, hit detectedPattern, measure string, records []map[string]any) string {
 	for _, old := range have {
 		if discoveryFindingSource(old.Path) != discoveryPathModelPlan {
 			continue
@@ -567,7 +594,11 @@ func overlappingModelPath(have []detectedPattern, hit detectedPattern, measure s
 		if first(old.Measure, measure) != first(hit.Measure, measure) {
 			continue
 		}
-		if slicesOverlap(old.Slice, hit.Slice) {
+		is, was := changeKind(hit.Mechanism), changeKind(old.Mechanism)
+		if is != "" && was != "" && is != was {
+			continue
+		}
+		if sameMeasureRows(old, hit, records, measure) {
 			return old.Path
 		}
 	}

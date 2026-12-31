@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -140,9 +142,82 @@ result = findings
 	}
 }
 
-func TestDiscoverySQLReadsEveryTableAndQuotedNames(t *testing.T) {
+func TestModelPlanDoesNotClaimBroaderSliceCredit(t *testing.T) {
 	f := openFactory(t)
 	d := loadDiscoveryPackBySliceKey(t, f, "sku")
+	planted, holdout := loadPhase13(t, "planted-seed-13")
+	prov := &recordingDiscoveryProvider{handler: func(n int, req providers.Request) (providers.Response, error) {
+		if req.Purpose == "discovery_critic" {
+			return providers.Response{Parsed: map[string]any{"blocked": []any{}}}, nil
+		}
+		plan := map[string]any{
+			"findings": []any{
+				map[string]any{"mechanism": "slice_difference", "slice": map[string]any{"store_id": "S2"}, "measure": "sales_qty"},
+			},
+		}
+		raw, _ := json.Marshal(plan)
+		return providers.Response{Text: string(raw), Parsed: plan}, nil
+	}}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	result, err := f.ConfirmDiscovery(d.ID, planted, holdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range result.Confirmed {
+		if row["mechanism"] == "phantom_inventory" && row["source"] == "model_plan" {
+			t.Fatalf("a store-level guess took model-plan credit for the detector slice: %#v", row)
+		}
+	}
+}
+
+func TestModelPlanDoesNotClaimMismatchedChangeKind(t *testing.T) {
+	f := openFactory(t)
+	d := loadDiscoveryPackBySliceKey(t, f, "series_id")
+	var discovery, holdout []map[string]any
+	for hour := 0; hour < 72; hour++ {
+		value := 40.0
+		if hour >= 36 {
+			value = 62.0
+		}
+		row := map[string]any{
+			"table": "series", "ts": fmt.Sprintf("2026-03-%02dT%02d:00:00Z", 1+hour/24, hour%24),
+			"series_id": "chain-demand", "value": value,
+		}
+		discovery = append(discovery, row)
+		holdout = append(holdout, row)
+	}
+	prov := &recordingDiscoveryProvider{handler: func(n int, req providers.Request) (providers.Response, error) {
+		if req.Purpose == "discovery_critic" {
+			return providers.Response{Parsed: map[string]any{"blocked": []any{}}}, nil
+		}
+		plan := map[string]any{
+			"findings": []any{
+				map[string]any{"mechanism": "seasonality_break", "slice": map[string]any{"series_id": "chain-demand"}, "measure": "value"},
+			},
+		}
+		raw, _ := json.Marshal(plan)
+		return providers.Response{Text: string(raw), Parsed: plan}, nil
+	}}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	_, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "series", Measures: []string{"value"}, GroupBy: []string{"series_id"}}, discovery, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hit := range found {
+		if hit.Mechanism == "regime_shift" && hit.Path == "model_plan" {
+			t.Fatalf("a swing name took model-plan credit for a level detector finding: %#v", found)
+		}
+	}
+}
+
+func TestDiscoverySQLReadsEveryTableAndQuotedNames(t *testing.T) {
+	f := openFactory(t)
+	d, _, err := f.LoadDomain(filepath.Join("..", "..", "benchmarks", "phase13", "domains", "pattern-discovery"), []model.Person{{ID: "owner-1", Name: "Owner", Authorities: []string{"owner", "expert", "clerk"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	planted, _ := loadPhase13(t, "planted-seed-13")
 	prov := scriptedDiscoveryProvider{plan: map[string]any{
 		"kind":    "sql",
@@ -151,7 +226,7 @@ func TestDiscoverySQLReadsEveryTableAndQuotedNames(t *testing.T) {
 	}}
 	f.Provider = prov
 	f.Roles.Worker = prov
-	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "ticket burst", Measures: []string{"ticket_count"}}, planted, "all")
+	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "ticket burst", Measures: []string{"ticket_count"}, GroupBy: []string{"store_id", "pos_version", "service_node"}}, planted, "all")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,12 +235,7 @@ func TestDiscoverySQLReadsEveryTableAndQuotedNames(t *testing.T) {
 	}
 	ok := false
 	for _, hit := range found {
-		if hit.Mechanism == "slice_difference" || hit.Mechanism == "ticket_burst_pos_version" {
-			if fmt.Sprint(hit.Slice["store_id"]) == "S4" {
-				ok = true
-			}
-		}
-		if hit.Path == "model_plan" && fmt.Sprint(hit.Slice["pos_version"]) == "pos-3.1" {
+		if hit.Path == "model_plan" && fmt.Sprint(hit.Slice["store_id"]) == "S4" && fmt.Sprint(hit.Slice["pos_version"]) == "pos-3.1" {
 			ok = true
 		}
 	}

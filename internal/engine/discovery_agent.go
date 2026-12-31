@@ -566,6 +566,10 @@ func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([
 				args[j] = fmt.Sprintf("row-%d", i+1)
 				continue
 			}
+			if rec[name] == nil {
+				args[j] = nil
+				continue
+			}
 			args[j] = fmt.Sprint(rec[name])
 		}
 		if _, err := db.Exec(stmt, args...); err != nil {
@@ -689,27 +693,18 @@ func quoteSQLIdent(name string) string {
 }
 
 func repairDiscoverySQL(query string, records []map[string]any) string {
-	reserved := map[string]bool{}
+	reserved := map[string]string{}
 	for _, rec := range records {
 		for key := range rec {
 			if sqlReservedIdent(key) {
-				reserved[key] = true
+				reserved[strings.ToLower(key)] = key
 			}
 		}
 	}
 	if len(reserved) == 0 {
 		return query
 	}
-	names := make([]string, 0, len(reserved))
-	for name := range reserved {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	out := query
-	for _, name := range names {
-		out = quoteBareSQLIdent(out, name)
-	}
-	return out
+	return quoteReservedSQLIdents(query, reserved)
 }
 
 func sqlReservedIdent(name string) bool {
@@ -721,32 +716,154 @@ func sqlReservedIdent(name string) bool {
 	}
 }
 
-func quoteBareSQLIdent(query, name string) string {
-	if name == "" {
-		return query
-	}
+func quoteReservedSQLIdents(query string, reserved map[string]string) string {
 	var b strings.Builder
-	lowerQuery, lowerName := strings.ToLower(query), strings.ToLower(name)
-	for i := 0; i < len(query); {
-		if i+len(name) <= len(query) && lowerQuery[i:i+len(name)] == lowerName {
-			beforeOK := i == 0 || !sqlIdentByte(query[i-1])
-			after := i + len(name)
-			afterOK := after == len(query) || !sqlIdentByte(query[after])
-			quoted := i > 0 && (query[i-1] == '"' || query[i-1] == '`' || query[i-1] == '[')
-			if beforeOK && afterOK && !quoted {
-				b.WriteString(quoteSQLIdent(query[i:after]))
-				i = after
-				continue
+	i := 0
+	prev := ""
+	for i < len(query) {
+		if next, ok := skipSQLTrivia(query, i); ok {
+			b.WriteString(query[i:next])
+			i = next
+			continue
+		}
+		if query[i] == '\'' {
+			next := skipSQLString(query, i)
+			b.WriteString(query[i:next])
+			i = next
+			continue
+		}
+		if query[i] == '"' || query[i] == '`' || query[i] == '[' {
+			next := skipSQLQuotedIdent(query, i)
+			b.WriteString(query[i:next])
+			prev = "ident"
+			i = next
+			continue
+		}
+		if sqlIdentStart(query[i]) {
+			start := i
+			i++
+			for i < len(query) && sqlIdentByte(query[i]) {
+				i++
 			}
+			word := query[start:i]
+			nextWord := peekSQLWord(query, i)
+			if _, ok := reserved[strings.ToLower(word)]; ok && !sqlKeywordUse(word, prev, nextWord) {
+				b.WriteString(quoteSQLIdent(word))
+			} else {
+				b.WriteString(word)
+			}
+			prev = strings.ToLower(word)
+			continue
 		}
 		b.WriteByte(query[i])
+		if query[i] > ' ' {
+			prev = string(query[i])
+		}
 		i++
 	}
 	return b.String()
 }
 
+func sqlKeywordUse(word, prev, next string) bool {
+	switch strings.ToLower(word) {
+	case "select":
+		return prev == "" || prev == "union" || prev == "all" || prev == "("
+	case "from":
+		return prev != "" && prev != "delete" && prev != "distinct"
+	case "where":
+		return prev != "" && prev != "," && prev != "(" && prev != "select" && prev != "by"
+	case "group", "order":
+		return strings.EqualFold(next, "by")
+	case "index", "check", "default":
+		return prev == "create" || prev == "unique" || prev == "primary"
+	case "table":
+		return prev == "create" || prev == "drop" || prev == "alter"
+	default:
+		return false
+	}
+}
+
+func skipSQLTrivia(query string, i int) (int, bool) {
+	if i+1 < len(query) && query[i] == '-' && query[i+1] == '-' {
+		i += 2
+		for i < len(query) && query[i] != '\n' {
+			i++
+		}
+		return i, true
+	}
+	if i+1 < len(query) && query[i] == '/' && query[i+1] == '*' {
+		i += 2
+		for i+1 < len(query) && !(query[i] == '*' && query[i+1] == '/') {
+			i++
+		}
+		if i+1 < len(query) {
+			i += 2
+		} else {
+			i = len(query)
+		}
+		return i, true
+	}
+	return i, false
+}
+
+func skipSQLString(query string, i int) int {
+	i++
+	for i < len(query) {
+		if query[i] == '\'' {
+			if i+1 < len(query) && query[i+1] == '\'' {
+				i += 2
+				continue
+			}
+			return i + 1
+		}
+		i++
+	}
+	return len(query)
+}
+
+func skipSQLQuotedIdent(query string, i int) int {
+	open, close := query[i], query[i]
+	if open == '[' {
+		close = ']'
+	}
+	i++
+	for i < len(query) {
+		if query[i] == close {
+			if close != ']' && i+1 < len(query) && query[i+1] == close {
+				i += 2
+				continue
+			}
+			return i + 1
+		}
+		i++
+	}
+	return len(query)
+}
+
+func peekSQLWord(query string, i int) string {
+	for i < len(query) && query[i] <= ' ' {
+		i++
+	}
+	if next, ok := skipSQLTrivia(query, i); ok {
+		return peekSQLWord(query, next)
+	}
+	if i >= len(query) || !sqlIdentStart(query[i]) {
+		return ""
+	}
+	start := i
+	i++
+	for i < len(query) && sqlIdentByte(query[i]) {
+		i++
+	}
+	return query[start:i]
+}
+
+func sqlIdentStart(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_'
+}
+
 func sqlIdentByte(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_'
+	return sqlIdentStart(b) || b >= '0' && b <= '9'
 }
 
 func casesToDiscoveryRecords(cases []model.Case) []map[string]any {

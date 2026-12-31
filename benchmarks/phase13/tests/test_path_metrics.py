@@ -10,7 +10,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from harness.path_metrics import planted_records, report, scenario_records  # noqa: E402
+from harness.path_metrics import (  # noqa: E402
+    _findings_by_source,
+    _score_source,
+    planted_records,
+    report,
+    scenario_records,
+)
 
 
 class PathMetricsTests(unittest.TestCase):
@@ -34,6 +40,29 @@ class PathMetricsTests(unittest.TestCase):
         self.assertIn("by_source", summary)
         self.assertIn("model_plan_recall", summary)
         self.assertIn("pack_detector_recall", summary)
+
+    def test_findings_by_source_keeps_model_and_detector_apart(self) -> None:
+        grouped = _findings_by_source(
+            {
+                "path": "model_plan",
+                "confirmed": [
+                    {"mechanism": "phantom_inventory", "slice": {"sku": "SKU-G1"}, "source": "model_plan"},
+                    {"mechanism": "regime_shift", "slice": {"series_id": "chain-demand"}, "source": "pack_detector"},
+                ],
+            }
+        )
+        self.assertEqual(len(grouped["model_plan"]), 1)
+        self.assertEqual(len(grouped["pack_detector"]), 1)
+
+    def test_score_source_counts_planted_false_discoveries(self) -> None:
+        labels = {"patterns": [{"mechanism": "phantom_inventory", "slice": {"store_id": "S2", "sku": "SKU-G1"}}]}
+        wrong = [{"mechanism": "promo_spike", "slice": {"store_id": "S1"}, "source": "model_plan"}]
+        score = _score_source(wrong, labels, True)
+        self.assertEqual(score["hits"], 0)
+        self.assertEqual(score["false_discoveries"], 1)
+        self.assertEqual(score["fdr"], 1.0)
+        extra = [{"mechanism": "phantom_inventory", "slice": {"store_id": "S2", "sku": "SKU-G1", "category": "grocery"}}]
+        self.assertEqual(_score_source(extra, labels, True)["hits"], 0)
 
 
 if __name__ == "__main__":

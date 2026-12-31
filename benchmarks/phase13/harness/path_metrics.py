@@ -215,7 +215,7 @@ def _matches_gold(row: dict[str, Any], gold: dict[str, Any]) -> bool:
         return False
     pred = _slice_of(row)
     want = {str(k): str(v) for k, v in (gold.get("slice") or {}).items()}
-    return all(pred.get(key) == value for key, value in want.items())
+    return pred == want
 
 
 def _hit(confirmed: list[dict[str, Any]]) -> bool:
@@ -289,12 +289,21 @@ def report(binary: Path | None = None) -> dict[str, Any]:
             for source in sorted(set(planted_groups) | set(null_groups) | {"model_plan", "pack_detector"}):
                 planted_score = _score_source(planted_groups.get(source) or [], labels, True)
                 null_score = _score_source(null_groups.get(source) or [], {"patterns": []}, False)
+                planted_false = planted_score["false_discoveries"]
+                null_false = null_score["false_discoveries"]
+                planted_confirmed = planted_score["confirmed"]
+                null_confirmed = null_score["confirmed"]
+                combined = planted_confirmed + null_confirmed
                 by_source[source] = {
-                    "planted_confirmed": planted_score["confirmed"],
+                    "planted_confirmed": planted_confirmed,
+                    "null_confirmed": null_confirmed,
                     "recall": planted_score["recall"],
-                    "false_discoveries": null_score["false_discoveries"],
-                    "fdr": null_score["fdr"],
-                    "planted_false_discoveries": planted_score["false_discoveries"],
+                    "false_discoveries": planted_false + null_false,
+                    "planted_false_discoveries": planted_false,
+                    "null_false_discoveries": null_false,
+                    "planted_fdr": planted_score["fdr"],
+                    "null_fdr": (null_false / null_confirmed) if null_confirmed else 0.0,
+                    "fdr": ((planted_false + null_false) / combined) if combined else 0.0,
                 }
     summary = {
         "offline": True,
