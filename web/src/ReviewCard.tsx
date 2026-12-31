@@ -27,7 +27,7 @@ type Props = {
   busy?: boolean;
 };
 
-function proposalFields(view: Proposal): FieldProposal[] {
+export function proposalFields(view: Proposal): FieldProposal[] {
   if (Array.isArray(view.fields) && view.fields.length > 0) {
     return view.fields;
   }
@@ -321,7 +321,7 @@ export function ReviewCard({
   );
 }
 
-function coerceValue(raw: string, original: unknown): unknown {
+export function coerceValue(raw: string, original: unknown): unknown {
   if (typeof original === "number") {
     const n = Number(raw);
     return Number.isFinite(n) ? n : raw;

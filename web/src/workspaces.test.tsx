@@ -1,11 +1,11 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { CheckDraftsPanel } from "./CheckDraftsPanel";
 import { ForecastingPanel } from "./ForecastingPanel";
 import { InvestigationsPanel } from "./InvestigationsPanel";
-import { visibleWorkspaces } from "./workspaces";
+import { tabs, visibleMenu, visibleWorkspaces } from "./workspaces";
 
 function jsonResponse(body: unknown, status = 200) {
   return Promise.resolve({
@@ -33,6 +33,14 @@ describe("role-gated workspaces", () => {
     expect(visible.map((item) => item.id)).toEqual(["review", "learning", "discovery", "admin"]);
   });
 
+  it("keeps Agents and Rules out of a clerk's menu", () => {
+    expect(visibleMenu("clerk", ["decide"]).map((item) => item.label)).toEqual(["Home", "Needs you", "Advanced"]);
+  });
+
+  it("gives every screen its own plain name", () => {
+    expect(new Set(tabs.map((tab) => tab.title)).size).toBe(tabs.length);
+  });
+
   it("renders workspace navigation after owner sign-in", async () => {
     const user = userEvent.setup();
     vi.stubGlobal(
@@ -54,9 +62,12 @@ describe("role-gated workspaces", () => {
     render(<App />);
     await user.type(await screen.findByLabelText("Access token"), "secret-token");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByRole("navigation", { name: "Workspaces" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Review & Triage" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Admin & Security" })).toBeTruthy();
+    const menu = await screen.findByRole("navigation", { name: "Main" });
+    expect(within(menu).getAllByRole("button").map((item) => item.textContent?.trim())).toEqual(["Home", "Needs you", "Agents", "Rules", "Advanced"]);
+    expect(within(menu).getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
+    await user.click(within(menu).getByRole("button", { name: "Advanced" }));
+    expect(await screen.findByRole("region", { name: "Answers and requests" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "People and safety" })).toBeTruthy();
   });
 });
 

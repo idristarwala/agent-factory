@@ -1,8 +1,12 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { asRows, deleteJSON, getJSON, pageMeta, postJSON, setUnauthorizedHandler } from "./api";
 import { CaseDetail } from "./CaseDetail";
-import { DeferredPanel } from "./DeferredPanel";
-import { casePath, lessonPath, navigateTo, parseRoute, patternPath, proposalPath } from "./route";
+import { AdvancedPage } from "./AdvancedPage";
+import { HomePage } from "./HomePage";
+import { Menu } from "./Menu";
+import { loadNeeds, needsCount, noNeeds, type Needs } from "./needs";
+import { NeedsYouPage } from "./NeedsYouPage";
+import { answerPath, casePath, lessonPath, navigateTo, parseRoute, patternPath, proposalPath } from "./route";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { subscribeStream } from "./streams";
 import { ConflictsPanel } from "./ConflictsPanel";
@@ -33,7 +37,7 @@ import { TriagePanel } from "./TriagePanel";
 import { TeamPanel } from "./TeamPanel";
 import { InvestigationsPanel } from "./InvestigationsPanel";
 import { ForecastingPanel } from "./ForecastingPanel";
-import { tabs, visibleWorkspaces, workspaceForTab, type TabId, type WorkspaceId } from "./workspaces";
+import { menuForTab, pages, roleRank, tabs, type TabId } from "./workspaces";
 import { actionStateLabel, caseConditionLabel } from "./format";
 import type {
   ActivationPreview,
@@ -62,8 +66,10 @@ import type {
 } from "./types";
 
 export function App() {
-  const [tab, setTab] = useState<TabId>("proposals");
-  const [workspace, setWorkspace] = useState<WorkspaceId>("review");
+  const [tab, setTab] = useState<TabId>("home");
+  const [focusAnswer, setFocusAnswer] = useState("");
+  const [needs, setNeeds] = useState<Needs>(noNeeds);
+  const [needsLoaded, setNeedsLoaded] = useState(false);
   const [status, setStatus] = useState<Row | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [error, setError] = useState("");
@@ -113,7 +119,6 @@ export function App() {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [deferred, setDeferred] = useState<Row[]>([]);
   const [liveNote, setLiveNote] = useState("");
 
   async function loadSession() {
@@ -127,12 +132,22 @@ export function App() {
     }
   }
 
+  async function refreshNeeds() {
+    setNeeds(await loadNeeds(roleRank(principal?.role, principal?.authorities) >= 2));
+    setNeedsLoaded(true);
+  }
+
   async function refresh(next = tab) {
     setError("");
+    void refreshNeeds();
     try {
       setStatus((await getJSON("/api/status")) as Row);
       const loadedDomains = (await getJSON("/api/domains")) as DomainView[];
       setDomains(Array.isArray(loadedDomains) ? loadedDomains : []);
+      if (next === "home" || next === "needs-you" || next === "advanced") {
+        setRows([]);
+        return;
+      }
       if (next === "practice") {
         const records = asRows(await getJSON("/api/shadow"));
         setShadowRecords(records as ShadowRecord[]);
@@ -297,6 +312,9 @@ export function App() {
       if (route.kind === "proposal") {
         setTab("proposals");
         void openProposal(route.proposalId);
+      } else if (route.kind === "answer") {
+        setFocusAnswer(route.proposalId);
+        setTab("needs-you");
       } else if (route.kind === "case") {
         setTab("cases");
         void (async () => {
@@ -312,10 +330,11 @@ export function App() {
           const detail = (await getJSON(`/api/patterns/${route.patternId}`)) as Row;
           setPatternDetail(detail);
         })();
-      } else if (route.kind === "tab" && tabs.some((item) => item.id === route.tab)) {
-        const next = route.tab as TabId;
-        setTab(next);
-        setWorkspace(workspaceForTab(next));
+      } else if (route.kind === "tab" && pages.some((item) => item === route.tab)) {
+        setFocusAnswer("");
+        setTab(route.tab as TabId);
+      } else if (route.kind === "home") {
+        setTab("home");
       }
     };
     if (!principal) {
@@ -338,14 +357,6 @@ export function App() {
       }
       lastStreamRefresh.current = now;
       void refresh(tab);
-      void (async () => {
-        try {
-          const rows = (await getJSON("/api/deferred?status=pending")) as Row[];
-          setDeferred(Array.isArray(rows) ? rows : []);
-        } catch {
-          setDeferred([]);
-        }
-      })();
     });
   }, [principal, tab]);
 
@@ -662,60 +673,79 @@ export function App() {
   }
 
   const counts = (status?.counts ?? {}) as Row;
-  const waiting = counts.waiting_for_person ?? counts.waiting ?? "";
+  const heading = tabs.find((item) => item.id === tab);
+  const inMenu = menuForTab(tab) !== "advanced";
+  const open = (next: TabId) => {
+    setNotice("");
+    navigateTo(next === "home" ? "/" : `/${next}`);
+  };
+
+  if (tab === "home" || tab === "needs-you" || tab === "advanced") {
+    return (
+      <div className="shell">
+        <Menu principal={principal} tab={tab} waiting={needsCount(needs)} onOpen={open} onSignOut={() => void signOut()} />
+        <main>
+          {notice && (
+            <p role="status" className="column notice">
+              {notice}
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="column notice notice-warning">
+              {error}
+            </p>
+          )}
+          {tab === "home" && (
+            <HomePage
+              needs={needs}
+              loaded={needsLoaded && status !== null}
+              domains={domains}
+              finished={Number(counts.completed ?? 0)}
+              canChangeMode={roleRank(principal.role, principal.authorities) >= 3}
+              onOpenAnswer={(id) => navigateTo(answerPath(id))}
+              onOpen={open}
+              onMode={(domainId, mode) => {
+                void (async () => {
+                  try {
+                    await postJSON(`/api/domains/${domainId}/mode`, { mode });
+                    await refresh("home");
+                    setNotice(mode === "practice" ? "Practice only is on. Nothing is sent out." : "Your agents are live. Approved changes can be sent out.");
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err));
+                  }
+                })();
+              }}
+            />
+          )}
+          {tab === "needs-you" && (
+            <NeedsYouPage
+              needs={needs}
+              loaded={needsLoaded}
+              domains={domains}
+              focusId={focusAnswer}
+              onChanged={refreshNeeds}
+              onOpen={open}
+              onOpenDetail={(row) => navigateTo(proposalPath(String(row.domain_id ?? domains[0]?.id ?? "domain"), String(row.id ?? "")))}
+            />
+          )}
+          {tab === "advanced" && <AdvancedPage principal={principal} onOpen={open} />}
+        </main>
+      </div>
+    );
+  }
 
   return (
-    <div className="page">
-      <header>
-        <h1>Agent Factory</h1>
-        <p>Review proposed answers in plain language, correct them, and decide which lessons to keep.</p>
-        <p>
-          Signed in as {principal.name} ({principal.role || "reviewer"})
-        </p>
-        <button type="button" onClick={() => void signOut()}>
-          Sign out
-        </button>
+    <div className="shell">
+      <Menu principal={principal} tab={tab} waiting={needsCount(needs)} onOpen={open} onSignOut={() => void signOut()} />
+      <main className="page">
+      <header className="page-heading">
+        {!inMenu && (
+          <button type="button" className="text-button back" aria-label="Back to Advanced" onClick={() => open("advanced")}>
+            Advanced
+          </button>
+        )}
+        <h1>{heading?.title}</h1>
       </header>
-      <nav aria-label="Workspaces">
-        {visibleWorkspaces(principal.role, principal.authorities).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            aria-pressed={workspace === item.id}
-            onClick={() => {
-              setWorkspace(item.id);
-              const first = item.tabs[0];
-              setTab(first.id);
-              navigateTo(first.id === "proposals" ? "/" : `/${first.id}`);
-            }}
-          >
-            {item.label}
-          </button>
-        ))}
-      </nav>
-      <nav aria-label="Primary">
-        {(visibleWorkspaces(principal.role, principal.authorities).find((item) => item.id === workspace)?.tabs ?? []).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            aria-pressed={tab === item.id}
-            onClick={() => {
-              setTab(item.id);
-              setWorkspace(workspaceForTab(item.id));
-              navigateTo(item.id === "proposals" ? "/" : `/${item.id}`);
-            }}
-          >
-            {item.label}
-          </button>
-        ))}
-      </nav>
-      {status && (
-        <p className="status" aria-live="polite">
-          {waiting === ""
-            ? "Review queue loaded."
-            : `${String(waiting)} ${Number(waiting) === 1 ? "case" : "cases"} waiting for a person.`}
-        </p>
-      )}
       {notice && <p role="status">{notice}</p>}
       {liveNote && <p className="status">{liveNote}</p>}
       {error && <p role="alert">{error}</p>}
@@ -729,21 +759,6 @@ export function App() {
         </button>
       </div>
       <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-      <DeferredPanel
-        items={deferred}
-        onResolve={(id, approved) => {
-          void (async () => {
-            try {
-              await postJSON(`/api/deferred/${id}/resolve`, { approved, output: { approved } });
-              setNotice(approved ? "Deferred tool approved." : "Deferred tool rejected.");
-              const rows = (await getJSON("/api/deferred?status=pending")) as Row[];
-              setDeferred(Array.isArray(rows) ? rows : []);
-            } catch (err) {
-              setError(err instanceof Error ? err.message : String(err));
-            }
-          })();
-        }}
-      />
 
       {tab === "bulk" && (
         <BulkReview
@@ -1410,6 +1425,7 @@ export function App() {
           }}
         />
       )}
+      </main>
     </div>
   );
 }

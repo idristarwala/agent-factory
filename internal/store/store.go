@@ -736,9 +736,15 @@ func (s *Store) GroupCount(kind, field, domainID string) (map[string]int, error)
 	return out, err
 }
 
-// PendingProposals returns proposals that have no decision yet.
+// PendingProposals returns proposals that still need a decision. A proposal is
+// left out once its case has ended or has moved on to a newer proposal, so a
+// corrected answer does not come back to the reviewer.
 func (s *Store) PendingProposals(limit, offset int, cursor string) ([]map[string]any, int, error) {
 	notDecided := `NOT EXISTS (SELECT 1 FROM records d WHERE d.kind = 'decision' AND ` + s.jsonFieldEquals("d.body", "proposal_id", "p.id") + `)`
+	caseProposal := s.jsonField("c.body", "proposal_id")
+	notDecided += ` AND NOT EXISTS (SELECT 1 FROM records c WHERE c.kind = 'case' AND c.tenant_id = p.tenant_id AND ` +
+		s.jsonFieldEquals("p.body", "case_id", "c.id") + ` AND (` + s.jsonField("c.body", "condition") + ` IN ('completed', 'failed', 'cancelled')` +
+		` OR (COALESCE(` + caseProposal + `, '') <> '' AND ` + caseProposal + ` <> p.id)))`
 	countQuery := `SELECT COUNT(*) FROM records p WHERE p.kind = 'proposal' AND ` + notDecided
 	countArgs := []any{}
 	if clause, extra := s.tenantClause("p"); clause != "" {
@@ -774,11 +780,15 @@ func (s *Store) PendingProposals(limit, offset int, cursor string) ([]map[string
 	return rows, total, err
 }
 
-func (s *Store) jsonFieldEquals(bodyExpr, field, idExpr string) string {
+func (s *Store) jsonField(bodyExpr, field string) string {
 	if s.dialect == Postgres {
-		return `( (` + bodyExpr + `)::jsonb->>'` + field + `' ) = ` + idExpr
+		return `((` + bodyExpr + `)::jsonb->>'` + field + `')`
 	}
-	return `json_extract(` + bodyExpr + `, '$.` + field + `') = ` + idExpr
+	return `json_extract(` + bodyExpr + `, '$.` + field + `')`
+}
+
+func (s *Store) jsonFieldEquals(bodyExpr, field, idExpr string) string {
+	return s.jsonField(bodyExpr, field) + ` = ` + idExpr
 }
 
 func (s *Store) FindTx(tx *sql.Tx, kind, field, value string) ([]map[string]any, error) {
