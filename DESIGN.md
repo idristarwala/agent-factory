@@ -231,9 +231,9 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Compare with independent baselines
 
-**Decision:** Every release is compared with classical methods, SQL search, and a single model on the same data. Losses are published with wins.
+**Decision:** Every release is compared with classical methods, SQL search, and a single model on the same data. Losses are published with wins. A numeric steward goal is also scored against repeating each case's latest known value, and "goal met" requires a configurable skill margin over that baseline.
 
-**Why:** Beating an earlier version of itself does not show that a system is useful.
+**Why:** Beating an earlier version of itself does not show that a system is useful. Repeating today's value can already score high closeness, so that score alone is not enough.
 
 ### Keep holdouts sealed
 

@@ -263,7 +263,7 @@ answer_fields:
       metric: mae
 ```
 
-Supported metrics are `mae`, `mape`, `rmse`, `wape`, `smape`, `mase`, and `pinball`. Categorical fields stay exact. Records with unknown availability are excluded from point-in-time backtests and mark the report unverified unless `unknown_availability: fail_closed` is set. The as-of cutoff is request/context scoped and does not affect concurrent live Observe, Propose, or RunTurn.
+Supported metrics are `mae`, `mape`, `rmse`, `wape`, `smape`, `mase`, and `pinball`. Categorical fields stay exact. Numeric evaluation also scores the naive "same as today" baseline: the last known value on each case. `scoring.min_skill` is the margin recorded on that eval scorecard. A steward build uses `--min-skill` or API `min_skill` for the same margin. The default is `0.10`. Records with unknown availability are excluded from point-in-time backtests and mark the report unverified unless `unknown_availability: fail_closed` is set. The as-of cutoff is request/context scoped and does not affect concurrent live Observe, Propose, or RunTurn.
 
 ## Governance and tool permissions
 
@@ -289,8 +289,24 @@ These optional blocks add control. [Optional runtime fields](#optional-runtime-f
 | `replication` | Number of fresh runs that must reproduce a lesson or pattern before promotion. The worst run counts. Default 3 |
 | `pattern_monitor` | Rechecks confirmed patterns and can pause or expire them |
 | `edge_compress` | Shortens large tool outputs in the prompt. Stored history is unchanged |
+| `web_search` | With `enabled: true`, agents can search the web and cite the pages they rely on. Needs a Gemini model for the worker role. Off by default. See [Web search](#web-search) |
 
 Send, pay, and delete actions need a person in `hybrid` and `human_governed` mode. Scoring rules, thresholds, and holdout lists are locked when a run starts, and agents cannot change them.
+
+## Web search
+
+```yaml
+web_search:
+  enabled: true
+```
+
+Agents get a `web_search` tool that uses Google Search through the Gemini API. A specialist with a `tools` list needs `web_search` in it. Each claim in the result carries the id of its web page. An answer cites these ids in `cited_evidence`, and the proposal lists the pages in `web_sources`. A page that was not found while working on the same case cannot be cited, and a search that finds no source returns nothing.
+
+- **Cost:** Google charges for searches on top of tokens: $14 per 1,000 searches for Gemini 3 and newer, and $35 per 1,000 prompts that search for older models. Both count toward `spending_limit`. Google's free monthly searches are not deducted.
+- **Privacy:** the question goes to Google. Agents are told to leave out names and private details, and secrets are removed.
+- **Google's terms:** they limit how long results may be stored, forbid learning from them, and require the search suggestions to be shown with an answer. The review screens show them, and the API returns them in `web_suggestions`. The factory does not learn from a case that searched the web: it never becomes a rule, a precedent, a memory, or a practice case, and rules are tested with web search off. What a person says about the answer can still become a rule. Read the [Gemini API terms](https://ai.google.dev/gemini-api/terms) before you turn this on.
+
+Web pages are untrusted, so a case that used them is marked `tainted`. Point-in-time backtests cannot search the web.
 
 ## Practice mode and specialist teams
 

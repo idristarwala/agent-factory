@@ -5,6 +5,7 @@ import { evidenceLine, isPractice, plainAnswer, plainName, requestFact, requestT
 import { ruleSource } from "./rules";
 import { coerceValue, proposalFields } from "./ReviewCard";
 import type { DomainView, ExplainView, FieldDecision, Proposal, Row } from "./types";
+import { WebSources } from "./WebSources";
 
 /** The server answers 200 even when it did not act, and says so in `outcome`. */
 type FeedbackResult = { outcome?: string; outcome_reason?: string };
@@ -241,6 +242,8 @@ export function AnswerCheck({ row, domains, left, onDone, onSkip, onOpenDetail }
               : "Saying yes saves this answer. Sending a change out is a separate step."}
         </p>
       </div>
+
+      <WebSources proposal={view} />
 
       <details className="more">
         <summary>More about this answer</summary>

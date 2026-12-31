@@ -489,7 +489,7 @@ class AgentFactoryClient:
     def build_swarm(self, body: dict[str, Any]) -> dict[str, Any]:
         """The steward builds agents for a goal in the background. Follow it with get_swarm_build.
 
-        body may include spending_limit (USD, greater than zero). Omitted uses the factory default.
+        body may include min_skill for numeric goals, and spending_limit (USD, greater than zero). Omitted spending uses the factory default.
         """
         return self._request("POST", "/api/v1/swarms/builds", body)
 

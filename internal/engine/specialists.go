@@ -441,6 +441,7 @@ func (f *Factory) saveSpecialistTrace(c model.Case, trace model.SpecialistTrace)
 	if err != nil {
 		return err
 	}
+	fresh = taintFromWeb(fresh, trace.Runs)
 	fresh.SpecialistTraceID = trace.ID
 	fresh.TeamMode = model.TeamSpecialists
 	fresh.UpdatedAt = f.Clock.NowISO()
@@ -671,6 +672,9 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		return run
 	}
 	tools, _ := f.domainTools(d)
+	if !asOfActive(call.context()) {
+		tools = append(tools, f.webSearchTools(d)...)
+	}
 	scoped := append(filterSpecialistTools(tools, spec.Tools), f.namedForecastTools(d, spec.Tools)...)
 	specialistReq := req
 	specialistReq.Purpose = "specialist"
@@ -740,6 +744,11 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		for _, call := range resp.ToolCalls {
 			trace := f.executeToolCall(liveContext(), c, d, scoped, call, turns, f.applicableLessonsFrom(c, d, facts), nil)
 			traces = append(traces, trace)
+			if trace.Usage != nil {
+				spent := toProviderUsage(*trace.Usage)
+				usage = addProviderUsage(usage, spent)
+				budget.addUsage(spent, f.usageCostFor(d, spent, 0, f.workerProvider()))
+			}
 		}
 		specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "assistant", Content: resp.Text, ToolCalls: resp.ToolCalls})
 		for _, trace := range traces[len(traces)-len(resp.ToolCalls):] {
