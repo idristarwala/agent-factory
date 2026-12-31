@@ -462,11 +462,17 @@ func (f *Factory) askSteward(ctx context.Context, steward providers.Provider, in
 	tokens := resp.Usage.TotalTokens
 	if err == nil && resp.Truncated {
 		// A reasoning model can spend the whole reply thinking. Asking again the
-		// same way ends the same way, so ask for less thinking and leave more room.
-		req.ReasoningEffort, req.MaxTokens = "low", 24000
-		resp, err = steward.Complete(ctx, req)
-		f.recordModelCall("", "steward", steward, resp)
-		tokens += resp.Usage.TotalTokens
+		// same way ends the same way, so ask for the answer without the thinking.
+		req.MaxTokens = 24000
+		for _, effort := range []string{"none", "low"} {
+			req.ReasoningEffort = effort
+			resp, err = steward.Complete(ctx, req)
+			f.recordModelCall("", "steward", steward, resp)
+			tokens += resp.Usage.TotalTokens
+			if err == nil {
+				break
+			}
+		}
 	}
 	if err != nil {
 		return stewardDraftDomain{}, tokens, fmt.Errorf("the steward model call failed: %w", err)

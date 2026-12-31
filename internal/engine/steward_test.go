@@ -33,7 +33,7 @@ type swarmModel struct {
 	teamLimit float64
 	findings  map[string]int
 	reviews   int
-	// cutOff ends the steward's reply early unless it is asked to think less.
+	// cutOff ends the steward's reply early unless it is asked not to think.
 	cutOff bool
 	slow   time.Duration
 	// readings answer the steward's questions about feedback, in order.
@@ -142,7 +142,7 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 	m.findings = map[string]int{}
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		if m.cutOff && strings.Contains(string(raw), "You are the steward.") && !strings.Contains(string(raw), `"reasoning_effort":"low"`) {
+		if m.cutOff && strings.Contains(string(raw), "You are the steward.") && !strings.Contains(string(raw), `"reasoning_effort":"none"`) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"choices": []any{map[string]any{"finish_reason": "length", "message": map[string]any{"content": ""}}},
 				"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": 0.000001},
@@ -291,7 +291,7 @@ func TestStewardRecoversFromABrokenDesign(t *testing.T) {
 	}
 }
 
-func TestStewardThinksLessAfterACutOffReply(t *testing.T) {
+func TestStewardStopsThinkingAfterACutOffReply(t *testing.T) {
 	f := stewardFactory(t, &swarmModel{designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50, cutOff: true})
 	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
 	if err != nil {
