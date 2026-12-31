@@ -758,7 +758,7 @@ func buildSummary(build model.SwarmBuild) string {
 	case build.TeamRequired && build.Team == nil:
 		return "untested: the team runs because a rule asks for it"
 	case build.TeamRequired:
-		return fmt.Sprintf("the team runs because a rule asks for it: it got %d of %d held-back cases right, one agent got %d", build.Team.Correct, build.Team.Total, build.Single.Correct)
+		return "the team runs because a rule asks for it: it got " + build.Team.Tally() + " held-back cases right, one agent got " + build.Single.Tally()
 	case build.Single == nil:
 		return "untested: there were too few past cases to hold any back"
 	case build.TeamKept:
