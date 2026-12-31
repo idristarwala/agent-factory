@@ -501,6 +501,48 @@ func TestImproveTellsTheStewardAboutAgentsAddedDuringRuns(t *testing.T) {
 	}
 }
 
+func TestASettledCaseKeepsItsSideWhenNothingChanges(t *testing.T) {
+	m := &swarmModel{designs: []string{goodDesign}, soloLimit: 80, teamLimit: 80}
+	f := stewardFactory(t, m)
+	build, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sides := map[string]string{}
+	for round := 0; round < 3; round++ {
+		result, err := f.RunCase(build.DomainID, map[string]any{"size": 60.5 + float64(round)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.RecordFeedback("owner-1", "This parcel is big", nil, result.CaseID, result.ProposalID, "big"); err != nil {
+			t.Fatal(err)
+		}
+		improved, err := f.ImproveSwarm(context.Background(), build.DomainID, "owner-1")
+		if err != nil || !strings.Contains(improved.Reason, "unchanged") {
+			t.Fatalf("improved %+v err %v", improved, err)
+		}
+		design, err := f.Store.Get("swarm_design", build.DomainID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := map[string]string{}
+		for _, side := range []string{"practice", "held_out"} {
+			for _, item := range design[side].([]any) {
+				now[fmt.Sprint(item.(map[string]any)["id"])] = side
+			}
+		}
+		if now[result.CaseID] == "" {
+			t.Fatalf("round %d: the settled case was forgotten", round)
+		}
+		for id, side := range sides {
+			if now[id] != side {
+				t.Fatalf("round %d: case %s moved from %s to %q", round, id, side, now[id])
+			}
+		}
+		sides = now
+	}
+}
+
 func TestLoadPastCases(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, text string) string {

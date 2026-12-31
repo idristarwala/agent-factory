@@ -71,7 +71,15 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	if err != nil {
 		return nil, err
 	}
-	design.Practice, design.HeldOut = extendSplit(design.Practice, design.HeldOut, settled)
+	if len(settled) > 0 {
+		// Saved before the steward sees a case, so its side holds even when this
+		// run changes nothing or stops halfway.
+		design.Practice, design.HeldOut = extendSplit(design.Practice, design.HeldOut, settled)
+		design.SeenCases, design.UpdatedAt = seen, f.Clock.NowISO()
+		if err := f.save("swarm_design", domainID, design); err != nil {
+			return nil, err
+		}
+	}
 	in := design.Input
 	in.ActorID, in.DomainID = actorID, domainID
 	in.Cases = append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
