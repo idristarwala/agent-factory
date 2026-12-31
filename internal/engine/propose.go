@@ -157,7 +157,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	answer := parsedAnswer(parsed)
 	cited := stringSlice(parsed["cited_evidence"])
 	known := knownEvidenceIDs(facts)
-	if missing := missingCitations(cited, known); len(missing) > 0 {
+	if missing := f.missingCited(c.ID, cited, known); len(missing) > 0 {
 		repaired, nextReservation, repairErr := f.repairCitations(c, d, req, facts, lessons, reservation, cost, resp, missing, known)
 		if repairErr != nil {
 			return model.Proposal{}, repairErr
@@ -189,7 +189,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		}
 		answer = parsedAnswer(parsed)
 		cited = stringSlice(parsed["cited_evidence"])
-		if missing = missingCitations(cited, known); len(missing) > 0 {
+		if missing = f.missingCited(c.ID, cited, known); len(missing) > 0 {
 			_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 			return model.Proposal{}, f.refuse("Propose", "the answer cites evidence that does not exist")
 		}
@@ -197,7 +197,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	draft := model.Proposal{
 		CaseID: c.ID, SnapshotID: c.SnapshotID, ConfigurationID: cfg.ID,
 		Answer: answer, Reasons: stringSlice(parsed["reasons"]), Doubt: asFloat(parsed["doubt"]),
-		CitedEvidence: cited, Complete: true,
+		CitedEvidence: f.withFieldSources(c.ID, cited, parsed["fields"]), Complete: true,
 	}
 	verified, verifyErr := f.finishProposeSwarm(c, d, req, facts, lessons, draft)
 	if verifyErr != nil {
@@ -243,7 +243,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		}
 		answer = values
 		cited = collectCited(fields, cited)
-		if missing := missingCitations(cited, known); len(missing) > 0 {
+		if missing := f.missingCited(c.ID, cited, known); len(missing) > 0 {
 			repaired, nextReservation, repairErr := f.repairCitations(c, d, req, facts, lessons, reservation, cost, resp, missing, known)
 			if repairErr != nil {
 				return model.Proposal{}, repairErr
@@ -265,7 +265,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 			}
 			answer = values
 			cited = collectCited(fields, cited)
-			if missing = missingCitations(cited, known); len(missing) > 0 {
+			if missing = f.missingCited(c.ID, cited, known); len(missing) > 0 {
 				_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 				return model.Proposal{}, f.refuse("Propose", "the answer cites evidence that does not exist")
 			}
@@ -316,6 +316,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		prop.LessonIDs = []string{}
 	}
 	prop.Rules = f.ruleRefs(prop.LessonIDs)
+	prop.WebSources, prop.WebSuggestions = f.citedWeb(c.ID, collectCited(prop.Fields, prop.CitedEvidence))
 	snap.UsedByProposalID = prop.ID
 	if err := f.save("snapshot", snap.ID, snap); err != nil {
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
@@ -809,10 +810,8 @@ func (f *Factory) runCheck(name string, prop model.Proposal, d model.Domain) (mo
 		for _, field := range prop.Fields {
 			cited = append(cited, field.CitedEvidence...)
 		}
-		for _, id := range cited {
-			if !known[id] {
-				return model.CheckFailed, "citation missing"
-			}
+		if len(f.missingCited(prop.CaseID, cited, known)) > 0 || contains(cited, "") {
+			return model.CheckFailed, "citation missing"
 		}
 		return model.CheckPassed, "citations exist"
 	case "case_citations":

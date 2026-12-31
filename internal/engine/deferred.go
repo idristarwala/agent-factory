@@ -262,7 +262,7 @@ func responseFromCheckpoint(payload map[string]any) providers.Response {
 func checkpointFromTrace(trace model.ToolTrace) map[string]any {
 	return map[string]any{
 		"turn": trace.Turn, "tool_name": trace.ToolName, "tool_call_id": trace.ToolCallID,
-		"arguments": trace.Arguments, "result": trace.Result, "is_error": trace.IsError, "duration_ms": trace.DurationMS,
+		"arguments": trace.Arguments, "result": trace.Result, "is_error": trace.IsError, "duration_ms": trace.DurationMS, "usage": trace.Usage,
 	}
 }
 
@@ -279,6 +279,11 @@ func traceFromCheckpoint(payload map[string]any, turn int, call providers.ToolCa
 	}
 	trace.Result = payload["result"]
 	trace.IsError, _ = payload["is_error"].(bool)
+	if raw, ok := payload["usage"].(map[string]any); ok {
+		if spent, err := decode[model.TokenUsage](raw); err == nil {
+			trace.Usage = &spent
+		}
+	}
 	if args, ok := payload["arguments"].(map[string]any); ok {
 		trace.Arguments = args
 	}
@@ -371,6 +376,9 @@ func (f *Factory) runToolLoopResume(ctx context.Context, caseID string, d model.
 				trace = traceFromCheckpoint(cp.Payload, turn, call)
 			} else {
 				trace = f.executeToolCall(ctx, c, d, tools, call, turn, applicable, rt)
+			}
+			if trace.Usage != nil {
+				usage = addUsage(usage, *trace.Usage)
 			}
 			if payload, ok := parseDeferredResult(trace.Result); ok {
 				_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))

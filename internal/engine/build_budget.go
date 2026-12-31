@@ -174,6 +174,8 @@ type paidProvider struct {
 
 func (p *paidProvider) Model() string { return providers.ModelOf(p.Provider) }
 
+func (p *paidProvider) SupportsWebSearch() bool { return providers.SupportsWebSearch(p.Provider) }
+
 func (p *paidProvider) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
 	held, err := p.budget.take(p.kind)
 	if err != nil {

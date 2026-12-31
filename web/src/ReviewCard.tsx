@@ -4,6 +4,7 @@ import { ImageGallery } from "./ImageGallery";
 import { LineagePanel } from "./LineagePanel";
 import type { ExplainView, FieldDecision, FieldProposal, Proposal, Row } from "./types";
 import { displayValue as displayPinValue } from "./format";
+import { WebSources } from "./WebSources";
 
 type FieldDraft = {
   verdict: "accepted" | "corrected" | "rejected";
@@ -205,6 +206,7 @@ export function ReviewCard({
           </ul>
         </section>
       )}
+      <WebSources proposal={view} />
       {detail && (
         <>
           <section>

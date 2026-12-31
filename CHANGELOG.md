@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Engine
+
+- Agents can search the web with Gemini when a domain sets `web_search: { enabled: true }`. Each claim carries the id of its page, answers cite these ids, and the proposal lists the pages in `web_sources`. A page that was not found while working on the same case is refused. Search fees count toward the spending limit. The factory does not learn from a case that searched the web. See #748.
+
 ## 1.9.0 - 2026-12-31
 
 ### Docs

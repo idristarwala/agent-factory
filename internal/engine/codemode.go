@@ -42,7 +42,8 @@ func (f *Factory) runCodeMode(ctx context.Context, c model.Case, d model.Domain,
 	}
 	allowed := make([]string, 0, len(tools))
 	for _, tool := range tools {
-		if tool.Name == toolCodeMode {
+		if tool.Name == toolCodeMode || tool.Name == toolWebSearch {
+			// A script must not run paid searches in a loop.
 			continue
 		}
 		if isMutatingTool(tool, d, f.loadedDomain(d.ID)) {

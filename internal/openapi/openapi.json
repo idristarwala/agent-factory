@@ -741,6 +741,33 @@
                 },
                 "turn": {
                   "type": "integer"
+                },
+                "usage": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "calls": {
+                      "type": "integer"
+                    },
+                    "completion_tokens": {
+                      "type": "integer"
+                    },
+                    "cost_usd": {
+                      "type": "number"
+                    },
+                    "prompt_tokens": {
+                      "type": "integer"
+                    },
+                    "reasoning_tokens": {
+                      "type": "integer"
+                    },
+                    "tool_usd": {
+                      "type": "number"
+                    },
+                    "total_tokens": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
                 }
               },
               "required": [
@@ -770,27 +797,7 @@
                   "type": "integer"
                 },
                 "token_usage": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "calls": {
-                      "type": "integer"
-                    },
-                    "completion_tokens": {
-                      "type": "integer"
-                    },
-                    "cost_usd": {
-                      "type": "number"
-                    },
-                    "prompt_tokens": {
-                      "type": "integer"
-                    },
-                    "reasoning_tokens": {
-                      "type": "integer"
-                    },
-                    "total_tokens": {
-                      "type": "integer"
-                    }
-                  },
+                  "additionalProperties": true,
                   "type": "object"
                 },
                 "tool_calls": {
@@ -2779,6 +2786,15 @@
           "unknown_availability": {
             "type": "string"
           },
+          "web_search": {
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
           "words": {
             "additionalProperties": {
               "type": "string"
@@ -3466,6 +3482,40 @@
           },
           "verifier_verdict": {
             "type": "string"
+          },
+          "web_sources": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "passages": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "url"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "web_suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
