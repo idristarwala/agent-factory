@@ -644,6 +644,9 @@ type SpecialistTemplate struct {
 	// Reports set to "finding" makes the agent report one finding for the
 	// coordinator to combine, instead of answering the whole case.
 	Reports string `json:"reports,omitempty" yaml:"reports"`
+	// After names the agents this one waits for. It reads their reports before
+	// it starts. Agents that wait for nobody start together.
+	After []string `json:"after,omitempty" yaml:"after"`
 	// CreatedBy is steward or coordinator for an agent the factory made itself.
 	CreatedBy string `json:"created_by,omitempty" yaml:"-"`
 }
@@ -1213,22 +1216,35 @@ type ShadowRecord struct {
 
 // SpecialistRun is one spawned specialist on a case.
 type SpecialistRun struct {
-	ID         string      `json:"id"`
-	Role       string      `json:"role"`
-	Prompt     string      `json:"prompt,omitempty"`
-	Tools      []string    `json:"tools,omitempty"`
-	ModelTier  string      `json:"model_tier,omitempty"`
-	Answer     any         `json:"answer,omitempty"`
-	Finding    string      `json:"finding,omitempty"`
-	Reasons    []string    `json:"reasons,omitempty"`
-	Usage      TokenUsage  `json:"usage,omitempty"`
-	Cost       float64     `json:"cost,omitempty"`
-	Turns      int         `json:"turns,omitempty"`
-	ToolTraces []ToolTrace `json:"tool_traces,omitempty"`
-	Status     string      `json:"status"`
-	Detail     string      `json:"detail,omitempty"`
-	StartedAt  string      `json:"started_at"`
-	FinishedAt string      `json:"finished_at,omitempty"`
+	ID string `json:"id"`
+	// Agent is the agent's own id. Two agents may share a role.
+	Agent     string   `json:"agent,omitempty"`
+	Role      string   `json:"role"`
+	Prompt    string   `json:"prompt,omitempty"`
+	Tools     []string `json:"tools,omitempty"`
+	ModelTier string   `json:"model_tier,omitempty"`
+	Answer    any      `json:"answer,omitempty"`
+	Finding   string   `json:"finding,omitempty"`
+	Reasons   []string `json:"reasons,omitempty"`
+	// Asks are the questions this report puts to other agents. Answers are the
+	// questions it was woken to answer.
+	Asks       []TeamQuestion `json:"asks,omitempty"`
+	Answers    []TeamQuestion `json:"answers,omitempty"`
+	Usage      TokenUsage     `json:"usage,omitempty"`
+	Cost       float64        `json:"cost,omitempty"`
+	Turns      int            `json:"turns,omitempty"`
+	ToolTraces []ToolTrace    `json:"tool_traces,omitempty"`
+	Status     string         `json:"status"`
+	Detail     string         `json:"detail,omitempty"`
+	StartedAt  string         `json:"started_at"`
+	FinishedAt string         `json:"finished_at,omitempty"`
+}
+
+// TeamQuestion is a question one agent asks another on the case board.
+type TeamQuestion struct {
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Question string `json:"question"`
 }
 
 // SpecialistTrace is the per-case coordinator record for a specialist team.
@@ -1650,6 +1666,8 @@ const (
 	BoardKindSteer     = "steer"
 	BoardKindVerdict   = "verdict"
 	BoardKindHandoff   = "handoff"
+	BoardKindQuestion  = "question"
+	BoardKindReply     = "reply"
 
 	VerifierApprove = "approve"
 	VerifierReject  = "reject"
@@ -1657,7 +1675,7 @@ const (
 
 func ValidBoardKind(kind string) bool {
 	switch kind {
-	case BoardKindFinding, BoardKindChallenge, BoardKindRevision, BoardKindSteer, BoardKindVerdict, BoardKindHandoff:
+	case BoardKindFinding, BoardKindChallenge, BoardKindRevision, BoardKindSteer, BoardKindVerdict, BoardKindHandoff, BoardKindQuestion, BoardKindReply:
 		return true
 	default:
 		return false
@@ -1681,8 +1699,11 @@ type CaseBoardMessage struct {
 
 // SwarmPolicy holds case-board round and token caps plus discovery-swarm controls.
 type SwarmPolicy struct {
-	MaxBoardRounds       int     `json:"max_board_rounds,omitempty" yaml:"max_board_rounds"`
-	MaxCaseTokens        int     `json:"max_case_tokens,omitempty" yaml:"max_case_tokens"`
+	MaxBoardRounds int `json:"max_board_rounds,omitempty" yaml:"max_board_rounds"`
+	MaxCaseTokens  int `json:"max_case_tokens,omitempty" yaml:"max_case_tokens"`
+	// MaxReplies is how many times per case the team may answer questions its
+	// members ask each other on the board. 0 keeps the agents from asking.
+	MaxReplies           int     `json:"max_replies,omitempty" yaml:"max_replies"`
 	DiscoveryRounds      int     `json:"discovery_rounds,omitempty" yaml:"discovery_rounds"`
 	ShareFindings        bool    `json:"share_findings,omitempty" yaml:"share_findings"`
 	FindingContextLimit  int     `json:"finding_context_limit,omitempty" yaml:"finding_context_limit"`

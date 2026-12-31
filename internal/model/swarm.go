@@ -55,8 +55,10 @@ type SwarmBuild struct {
 
 // SwarmBuildRound is one design the steward tried.
 type SwarmBuildRound struct {
-	Round    int         `json:"round"`
-	Change   string      `json:"change,omitempty"`
+	Round  int    `json:"round"`
+	Change string `json:"change,omitempty"`
+	// Causes are the steward's reasons for the mistakes this design made.
+	Causes   []string    `json:"causes,omitempty"`
 	Agents   []string    `json:"agents"`
 	Error    string      `json:"error,omitempty"`
 	Practice *SwarmScore `json:"practice,omitempty"`

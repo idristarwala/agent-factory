@@ -2369,6 +2369,12 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "after": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "created_by": {
                   "type": "string"
                 },
@@ -2465,6 +2471,9 @@
               },
               "max_discovery_cost_usd": {
                 "type": "number"
+              },
+              "max_replies": {
+                "type": "integer"
               },
               "objective_metric": {
                 "type": "string"
@@ -3597,6 +3606,12 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "after": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "created_by": {
                   "type": "string"
                 },
@@ -3712,6 +3727,12 @@
               "additionalProperties": false,
               "properties": {
                 "agents": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "causes": {
                   "items": {
                     "type": "string"
                   },

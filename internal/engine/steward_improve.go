@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"sort"
 
 	"github.com/idristarwala/agent-factory/internal/ids"
@@ -101,9 +100,7 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r.step(fmt.Sprintf("Checking the current design on %d settled cases", len(r.practice)))
-	score := r.f.scoreDefinition(ctx, current, r.rules, r.practice, teamKept)
-	r.build.TotalTokens += score.Tokens
+	score := r.tryOut(ctx, current, teamKept, r.in.MaxRounds+1, "Checking the current design")
 	if err := answered(&score); err != nil {
 		return err
 	}
@@ -112,6 +109,9 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	}
 	r.best, r.bestScore = current, score
 	feedback := mistakeFeedback(draft, score)
+	if len(score.Misses) > 0 {
+		feedback["causes"] = r.studyMistakes(ctx, draft, score)
+	}
 	if created := r.f.agentsCreatedDuringRuns(r.build.DomainID, draft.Agents); len(created) > 0 {
 		feedback["agents_added_during_runs"] = created
 	}
