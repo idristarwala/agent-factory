@@ -244,7 +244,7 @@ func (f *Factory) runSpecialistsBounded(c model.Case, d model.Domain, req provid
 				budget.exhausted = true
 				budget.reason = first(budget.reason, "max_board_rounds")
 				budget.mu.Unlock()
-				results[i] = specialistOutcome{index: i, run: model.SpecialistRun{Role: first(spec.Role, spec.ID), Status: "budget_exhausted", Detail: "max_board_rounds"}}
+				results[i] = specialistOutcome{index: i, run: model.SpecialistRun{Agent: first(spec.ID, spec.Role), Role: first(spec.Role, spec.ID), Status: "budget_exhausted", Detail: "max_board_rounds"}}
 				break
 			}
 			_, _ = f.wakeSpecialist(c, spec, false)
@@ -266,12 +266,12 @@ func (f *Factory) runSpecialistsBounded(c model.Case, d model.Domain, req provid
 			select {
 			case sem <- struct{}{}:
 			case <-ctx.Done():
-				results[i] = specialistOutcome{index: i, run: model.SpecialistRun{Role: first(spec.Role, spec.ID), Status: "cancelled", Detail: ctx.Err().Error()}}
+				results[i] = specialistOutcome{index: i, run: model.SpecialistRun{Agent: first(spec.ID, spec.Role), Role: first(spec.Role, spec.ID), Status: "cancelled", Detail: ctx.Err().Error()}}
 				return
 			}
 			defer func() { <-sem }()
 			if ctx.Err() != nil {
-				results[i] = specialistOutcome{index: i, run: model.SpecialistRun{Role: first(spec.Role, spec.ID), Status: "cancelled", Detail: ctx.Err().Error()}}
+				results[i] = specialistOutcome{index: i, run: model.SpecialistRun{Agent: first(spec.ID, spec.Role), Role: first(spec.Role, spec.ID), Status: "cancelled", Detail: ctx.Err().Error()}}
 				return
 			}
 			local := call
@@ -612,7 +612,7 @@ func mergeSpecialists(base, extra []model.SpecialistTemplate) []model.Specialist
 func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, spec model.SpecialistTemplate, policy model.SpecialistPolicy, budget *specialistBudget, call specialistCall) model.SpecialistRun {
 	started := f.Clock.NowISO()
 	run := model.SpecialistRun{
-		ID: ids.New("spr"), Role: first(spec.Role, spec.ID), Prompt: spec.Prompt, Tools: append([]string{}, spec.Tools...),
+		ID: ids.New("spr"), Agent: first(spec.ID, spec.Role), Role: first(spec.Role, spec.ID), Prompt: spec.Prompt, Tools: append([]string{}, spec.Tools...),
 		ModelTier: first(spec.ModelTier, "worker"), Status: "completed", StartedAt: started,
 	}
 	if _, _, _, exhausted, reason, _ := budget.snapshot(); exhausted && !budget.canSpawnSafe() {

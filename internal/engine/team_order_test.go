@@ -103,6 +103,19 @@ func TestStewardGetsEveryTryWithinItsBudget(t *testing.T) {
 	}
 }
 
+func TestABrokenRedesignKeepsTheBestOne(t *testing.T) {
+	wrong := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
+	loop := strings.Replace(orderedDesign, `"after":[]`, `"after":["second-look"]`, 1)
+	m := &swarmModel{designs: []string{wrong, loop, goodDesign}}
+	f := stewardFactory(t, m)
+	if _, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t)}); err != nil {
+		t.Fatal(err)
+	}
+	if last := m.briefs[2]; !strings.Contains(last, "wait for each other") || !strings.Contains(last, "big from 80 up") || !strings.Contains(last, "the limit is too high") {
+		t.Fatal("after a design that did not load, the steward lost the best one or its causes")
+	}
+}
+
 const openDesign = `{"id":"sort-parcels","case_definition":"parcel","skill":"Parcels of 50 or more are big.","allowed_answers":["big","small"],"tools":[],
 "agents":[{"id":"size-check","role":"size-check","prompt":"Read the size.","tools":[],"after":[]},{"id":"second-look","role":"second-look","prompt":"Check the size again.","tools":[],"after":[]}],"assumptions":[],"questions":[],"change":""}`
 

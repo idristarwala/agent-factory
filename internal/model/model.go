@@ -1216,7 +1216,9 @@ type ShadowRecord struct {
 
 // SpecialistRun is one spawned specialist on a case.
 type SpecialistRun struct {
-	ID        string   `json:"id"`
+	ID string `json:"id"`
+	// Agent is the agent's own id. Two agents may share a role.
+	Agent     string   `json:"agent,omitempty"`
 	Role      string   `json:"role"`
 	Prompt    string   `json:"prompt,omitempty"`
 	Tools     []string `json:"tools,omitempty"`

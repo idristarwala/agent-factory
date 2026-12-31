@@ -269,7 +269,10 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 		if err != nil {
 			record.Error = err.Error()
 			r.build.Rounds = append(r.build.Rounds, record)
-			feedback = map[string]any{"error": err.Error(), "previous_design": draftDoc(draft)}
+			if r.best == nil {
+				feedback = map[string]any{"previous_design": draftDoc(draft)}
+			}
+			feedback["error"] = err.Error()
 			continue
 		}
 		if len(r.practice) == 0 {
@@ -289,6 +292,7 @@ func (r *stewardRun) design(ctx context.Context, feedback map[string]any) {
 		}
 		record.Causes = r.studyMistakes(ctx, draft, score)
 		r.build.Rounds = append(r.build.Rounds, record)
+		delete(feedback, "error")
 		// The next design starts from the best one so far. A change that did not
 		// help is named, so the steward does not make it twice.
 		if better {
@@ -340,6 +344,9 @@ func (r *stewardRun) affordable(perCase, tested, tries int) int {
 // studyMistakes asks what caused the mistakes before anyone designs a fix. A
 // build goes on without the answer when the call fails.
 func (r *stewardRun) studyMistakes(ctx context.Context, draft stewardDraftDomain, score model.SwarmScore) []string {
+	if r.build.TotalTokens >= r.in.MaxTokens {
+		return nil
+	}
 	r.step("Studying the mistakes")
 	wrong := map[string]bool{}
 	for _, miss := range score.Misses {
@@ -971,7 +978,7 @@ func (f *Factory) teamReports(caseID string) []map[string]any {
 	}
 	var out []map[string]any
 	for _, run := range traces[len(traces)-1].Runs {
-		report := map[string]any{"agent": run.Role, "report": runContribution(run)}
+		report := map[string]any{"agent": first(run.Agent, run.Role), "report": runContribution(run)}
 		if len(run.Asks) > 0 {
 			report["asks"] = run.Asks
 		}

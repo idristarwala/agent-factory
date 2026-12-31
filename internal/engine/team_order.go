@@ -24,19 +24,19 @@ func (f *Factory) runTeam(c model.Case, d model.Domain, req providers.Request, f
 	var posted []string
 	for _, stage := range stages {
 		briefed := make([]model.SpecialistTemplate, len(stage))
-		byRole := map[string]model.SpecialistTemplate{}
+		byID := map[string]model.SpecialistTemplate{}
 		for i, spec := range stage {
 			briefed[i] = withEarlierReports(spec, posted, reports)
 			if d.SwarmPolicy.MaxReplies > 0 {
 				briefed[i].Prompt += teammates(spec, planned)
 			}
-			byRole[first(spec.Role, spec.ID)] = spec
+			byID[first(spec.ID, spec.Role)] = spec
 		}
 		stageOutputs, stageRuns, fatal := f.runSpecialistsBounded(c, d, req, facts, lessons, briefed, policy, budget, call)
 		for _, list := range [][]model.SpecialistRun{stageOutputs, stageRuns} {
 			for i := range list {
 				// The earlier reports are already in the trace under their own agents.
-				list[i].Prompt = byRole[list[i].Role].Prompt
+				list[i].Prompt = byID[list[i].Agent].Prompt
 			}
 		}
 		outputs, runs = append(outputs, stageOutputs...), append(runs, stageRuns...)
@@ -45,8 +45,7 @@ func (f *Factory) runTeam(c model.Case, d model.Domain, req providers.Request, f
 		}
 		for _, run := range stageRuns {
 			if run.Status == "completed" {
-				id := first(byRole[run.Role].ID, run.Role)
-				reports[id], posted = reportText(run), append(posted, id)
+				reports[run.Agent], posted = reportText(run), append(posted, run.Agent)
 			}
 		}
 	}
