@@ -386,3 +386,89 @@ func TestAShortEventIsNotMergedIntoABroaderClaim(t *testing.T) {
 	}
 	t.Fatal("a stockout inside a busy store was dropped")
 }
+
+func TestAWeakDetectorHitDoesNotReplaceAModelFinding(t *testing.T) {
+	records := clinicRecords(false)
+	for _, rec := range records {
+		// South is in the middle, so the detector fires on it without evidence.
+		if rec["table"] == "waits" {
+			rec["wait_minutes"] = rec["wait_minutes"].(float64) + map[string]float64{"north": 0, "south": 7.5, "west": 15}[asString(rec["site"])]
+		}
+	}
+	d := model.Domain{PatternVocab: model.PatternVocab{Detectors: []model.PatternDetector{{Mechanism: "long_wait", GroupBy: []string{"site"}, Metric: "wait_minutes", Rule: "threshold_cross", Threshold: 1, MinRun: 1}}}}
+	have := []detectedPattern{
+		{Mechanism: "slice_difference", Slice: map[string]any{"site": "south"}, Measure: "wait_minutes", QueryKind: discoveryKindClaim, PValue: 1e-6},
+		{Mechanism: "long_wait", Slice: map[string]any{"site": "west"}, Measure: "visits", QueryKind: discoveryKindClaim, PValue: 1e-6},
+	}
+	got := (&Factory{}).addPackDetectorFindings(context.Background(), d, InvestigationRequest{}, records, have, "wait_minutes", []string{"site"})
+	kept := map[string]bool{}
+	for _, hit := range got {
+		kept[hit.Mechanism+fmt.Sprint(hit.Slice)+hit.Measure] = true
+	}
+	if !kept["slice_differencemap[site:south]wait_minutes"] {
+		t.Fatalf("a detector hit without evidence replaced a finding: %v", kept)
+	}
+	if !kept["long_waitmap[site:west]visits"] {
+		t.Fatalf("a check on one measure replaced a finding on another: %v", kept)
+	}
+}
+
+func TestAChangeOverTimeUsesThePacksTimeColumn(t *testing.T) {
+	rng, values := rand.New(rand.NewSource(3)), make([]float64, 60)
+	for i := range values {
+		values[i] = 20 + rng.NormFloat64()
+		if i >= 30 {
+			values[i] += 15
+		}
+	}
+	records := seriesRecords(values)
+	for _, rec := range records {
+		rec["opened_at"] = rec["ts"]
+		delete(rec, "ts")
+	}
+	d := model.Domain{ID: "wards", PatternVocab: model.PatternVocab{TimeFields: []string{"opened_at"}}}
+	claim := map[string]any{"mechanism": "regime_shift", "slice": map[string]any{"series": "a"}, "measure": "value"}
+	_, found := discoverWith(t, &replyProvider{replies: []map[string]any{{"findings": []any{claim}}}}, d, records)
+	for _, hit := range found {
+		if hit.Mechanism == "regime_shift" && hit.LevelShift {
+			return
+		}
+	}
+	t.Fatalf("the pack says opened_at is the time column: %#v", found)
+}
+
+func TestABroadChangeSurvivesAnEventInsideIt(t *testing.T) {
+	rng, records := rand.New(rand.NewSource(8)), []map[string]any{}
+	add := func(shift float64) {
+		records = nil
+		for i := 0; i < 72; i++ {
+			for _, door := range []string{"main", "side"} {
+				v := 20 + rng.NormFloat64()
+				if i >= 36 && (door == "side" || shift > 0) {
+					v += 15
+				}
+				if door == "side" && i >= 50 && i < 56 {
+					v += 60
+				}
+				records = append(records, map[string]any{"ts": fmt.Sprintf("%03d", i), "site": "west", "door": door, "wait": v})
+			}
+		}
+	}
+	broad := detectedPattern{Mechanism: "regime_shift", Slice: map[string]any{"site": "west"}, Measure: "wait", LevelShift: true}
+	narrow := detectedPattern{Mechanism: "spike", Slice: map[string]any{"site": "west", "door": "side"}, Measure: "wait"}
+	has := func(shift float64) bool {
+		add(shift)
+		for _, hit := range dropRedundantSlices([]detectedPattern{narrow, broad}, records, "") {
+			if hit.LevelShift {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(15) {
+		t.Fatal("the whole site changed, so the change must be kept beside the burst at one door")
+	}
+	if has(0) {
+		t.Fatal("only one door changed, so the whole site must not be reported")
+	}
+}

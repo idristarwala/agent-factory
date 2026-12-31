@@ -418,7 +418,10 @@ func discoveryTestScript(tests []discoveryTest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	body := strings.TrimSuffix(packDiscoveryStarlark(), "result = findings\nreturn result")
+	body, ok := strings.CutSuffix(packDiscoveryStarlark(), "result = findings\nreturn result")
+	if !ok {
+		return "", fmt.Errorf("the detector script no longer ends the way event tests expect")
+	}
 	return "detectors = " + string(encoded) + "\n" + body + `wanted = [(d["mechanism"], sorted(d["slice"].items())) for d in detectors]
 result = [f for f in findings if (f["mechanism"], sorted(f["slice"].items())) in wanted]
 return result
@@ -426,9 +429,11 @@ return result
 }
 
 // seriesChangeTest asks whether a slice changed over time, either in its level
-// or by a sudden break in its usual movement. It is the only evidence available when no other rows carry the
-// measure. Rows without a time order cannot show a change.
-func seriesChangeTest(hit detectedPattern, records []map[string]any, measure string) (float64, float64) {
+// or by a sudden break in its usual movement. It is the only evidence available
+// when no other rows carry the measure. Rows without a time order cannot show a
+// change. timeFields are the pack's time columns, tried before ts and timestamp.
+func seriesChangeTest(hit detectedPattern, records []map[string]any, measure string, timeFields ...string) (float64, float64) {
+	timeFields = append(append([]string{}, timeFields...), "ts", "timestamp")
 	type point struct {
 		at  string
 		val float64
@@ -436,7 +441,7 @@ func seriesChangeTest(hit detectedPattern, records []map[string]any, measure str
 	points := []point{}
 	for _, rec := range records {
 		if val, ok := measureValue(rec, measure); ok && sliceMatches(hit.Slice, rec) {
-			at := stampOf(rec, []string{"ts", "timestamp"})
+			at := stampOf(rec, timeFields)
 			if at == "" {
 				return 1, 0
 			}
@@ -454,9 +459,13 @@ func seriesChangeTest(hit detectedPattern, records []map[string]any, measure str
 	p, effect := levelShiftTest(values, bestSplit(values))
 	if at := breakPoint(values); at > 0 {
 		// A name for a change has to match what changed.
-		_, _, moved, swings := describeBreak(values, at)
-		if kind := changeKind(hit.Mechanism); kind == "level" && !moved || kind == "swing" && !swings {
+		_, swing, moved, swings := describeBreak(values, at)
+		kind := changeKind(hit.Mechanism)
+		if kind == "level" && !moved || kind == "swing" && !swings {
 			return 1, effect
+		}
+		if kind == "swing" && effect == 0 {
+			effect = swing
 		}
 	}
 	return math.Min(1, 2*math.Min(p, suddenBreakTest(values))), effect
@@ -555,7 +564,7 @@ func bestSplit(values []float64) int {
 // different widths. A narrow slice goes when it looks like the rest of a broad
 // one, so a pattern split into pieces is reported once, whole. After that, a broad
 // slice goes when it is ordinary without the narrower ones left inside it.
-func dropRedundantSlices(found []detectedPattern, records []map[string]any, fallbackMeasure string) []detectedPattern {
+func dropRedundantSlices(found []detectedPattern, records []map[string]any, fallbackMeasure string, timeFields ...string) []detectedPattern {
 	measureOf := func(hit detectedPattern) string { return first(hit.Measure, fallbackMeasure) }
 	inside := func(narrow, broad detectedPattern) bool {
 		return measureOf(narrow) == measureOf(broad) && len(narrow.Slice) > len(broad.Slice) && sliceContains(narrow.Slice, broad.Slice)
@@ -604,6 +613,13 @@ func dropRedundantSlices(found []detectedPattern, records []map[string]any, fall
 			if !covered {
 				rest = append(rest, rec)
 			}
+		}
+		left, others := splitMeasure(broad, rest, measureOf(broad))
+		if len(left) >= 2 && (broad.LevelShift || len(others) < 2) {
+			// It was measured against its own past, so ask that again of what is left.
+			p, _ := seriesChangeTest(broad, rest, measureOf(broad), timeFields...)
+			dropped[i] = p > learning.DefaultAlpha
+			continue
 		}
 		different, _ := differs(broad, rest)
 		dropped[i] = !different

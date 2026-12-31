@@ -180,6 +180,7 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 		return nil, fmt.Errorf("discovery plan has no query to run")
 	}
 	var raw any
+	plan.TimeFields = d.PatternVocab.TimeFields
 	plan.Kind = discoveryPlanKind(plan)
 	switch plan.Kind {
 	case "sql":
@@ -396,19 +397,19 @@ func scoreDiscoveryFindings(found []detectedPattern, records []map[string]any, p
 			if in, rest := splitMeasure(hit, records, measure); len(in) > 0 && len(rest) > 1 {
 				hit.Effect = meanOf(in) - meanOf(rest)
 			} else if hit.QueryKind == discoveryKindClaim {
-				hit.PValue, hit.Effect = seriesChangeTest(hit, records, measure)
+				hit.PValue, hit.Effect = seriesChangeTest(hit, records, measure, plan.TimeFields...)
 				hit.LevelShift = true
 				out = append(out, hit)
 				continue
 			}
 		}
-		hit.PValue = discoverySlicePValue(hit, records, measure)
+		hit.PValue = discoverySlicePValue(hit, records, measure, plan.TimeFields...)
 		out = append(out, hit)
 	}
 	return out
 }
 
-func discoverySlicePValue(hit detectedPattern, records []map[string]any, measure string) float64 {
+func discoverySlicePValue(hit detectedPattern, records []map[string]any, measure string, timeFields ...string) float64 {
 	inNum, outNum := []float64{}, []float64{}
 	inHits, inN, outHits, outN := 0, 0, 0, 0
 	binary := true
@@ -447,7 +448,7 @@ func discoverySlicePValue(hit detectedPattern, records []map[string]any, measure
 	}
 	// No other rows carry the measure, so the slice can only be compared with
 	// its own past. Being present in every row is not evidence.
-	p, _ := seriesChangeTest(hit, records, measure)
+	p, _ := seriesChangeTest(hit, records, measure, timeFields...)
 	return p
 }
 

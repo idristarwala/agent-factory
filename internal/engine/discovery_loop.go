@@ -50,7 +50,7 @@ func (f *Factory) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain
 	}
 	keys := discoverySliceKeys(d, req, records)
 	measure := inferMeasure(req, records, d.PatternVocab)
-	plan := DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Kind: "starlark", Path: discoveryPathLoop}
+	plan := DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Kind: "starlark", Path: discoveryPathLoop, TimeFields: d.PatternVocab.TimeFields}
 	ledger := []discoveryLedgerEntry{}
 	scanFindings, scanNotes := f.scanDiscoveryTools(d, req, records, keys, measure)
 	for _, hit := range scanFindings {
@@ -93,7 +93,7 @@ func (f *Factory) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain
 				ledger = append(ledger, ledgerFromPattern(hit, "tested", turn))
 			}
 		}
-		parsed := parseDiscoveryPlan(resp, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure})
+		parsed := parseDiscoveryPlan(resp, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, TimeFields: d.PatternVocab.TimeFields})
 		found, tried, turnErr := f.runDiscoveryTurn(ctx, parsed, resp, d, req, records)
 		if !tried {
 			if len(resp.ToolCalls) > 0 {
@@ -273,13 +273,17 @@ func (f *Factory) addPackDetectorFindings(ctx context.Context, d model.Domain, r
 	if len(d.PatternVocab.Detectors) == 0 {
 		return have
 	}
-	plan := DiscoveryQueryPlan{Kind: "starlark", Starlark: packDiscoveryStarlark(), Measure: measure, SliceKeys: keys}
+	plan := DiscoveryQueryPlan{Kind: "starlark", Starlark: packDiscoveryStarlark(), Measure: measure, SliceKeys: keys, TimeFields: d.PatternVocab.TimeFields}
 	found, err := f.executeDiscoveryPlan(ctx, plan, d, req, records)
 	if err != nil {
 		return have
 	}
 	out := append([]detectedPattern{}, have...)
 	for _, hit := range filterDiscoveryFindings(found, records, plan) {
+		if hit.PValue > learning.DefaultAlpha || !discoveryEffectPasses(hit, records, first(hit.Measure, measure)) {
+			// The final gates would reject it, so it must not replace anything.
+			continue
+		}
 		hit.Path = discoveryPathFallback
 		known := false
 		for i, old := range out {
@@ -287,7 +291,7 @@ func (f *Factory) addPackDetectorFindings(ctx context.Context, d model.Domain, r
 				continue
 			}
 			known = true
-			if old.QueryKind == discoveryKindClaim && !old.LevelShift {
+			if old.QueryKind == discoveryKindClaim && !old.LevelShift && first(old.Measure, measure) == first(hit.Measure, measure) {
 				// The model named what this field already has a check for. Use that
 				// check as the query, so the holdout can repeat it.
 				hit.Path = old.Path
@@ -580,7 +584,7 @@ func (f *Factory) scanDiscoveryTools(d model.Domain, req InvestigationRequest, r
 		found = append(found, findingsFromToolResult(tool.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
 		found = append(found, findingsFromForecastResult(tool.Name, raw, records, keys, measure)...)
 	}
-	return filterDiscoveryFindings(found, records, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure}), notes
+	return filterDiscoveryFindings(found, records, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, TimeFields: d.PatternVocab.TimeFields}), notes
 }
 
 func (f *Factory) executeDiscoveryToolCalls(d model.Domain, req InvestigationRequest, records []map[string]any, keys []string, measure string, calls []providers.ToolCall) ([]detectedPattern, []map[string]any) {
@@ -1103,7 +1107,7 @@ func verifyDiscoveryFindings(found []detectedPattern, records []map[string]any, 
 		out = append(out, hit)
 	}
 	// Pieces of one pattern go first, so they cannot use up the cap.
-	return capDiscoveryFindings(dropRedundantSlices(out, records, plan.Measure))
+	return capDiscoveryFindings(dropRedundantSlices(out, records, plan.Measure, plan.TimeFields...))
 }
 
 // discoveryEffectPasses applies the effect-size floor to the slice against the

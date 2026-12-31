@@ -22,6 +22,8 @@ type DiscoveryQueryPlan struct {
 	Path          string   `json:"path,omitempty"`
 	Fallback      string   `json:"fallback_reason,omitempty"`
 	Turns         int      `json:"turns,omitempty"`
+	// TimeFields are the time columns the pack declares, for tests over time.
+	TimeFields []string `json:"-"`
 }
 
 const discoveryStarlarkTemplate = `
