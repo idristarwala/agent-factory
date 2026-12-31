@@ -409,7 +409,13 @@ func scoreDiscoveryFindings(found []detectedPattern, records []map[string]any, p
 	return out
 }
 
+// discoverySlicePValue is never zero, because zero means "not computed" to the
+// callers. An exact separation keeps a tiny positive value.
 func discoverySlicePValue(hit detectedPattern, records []map[string]any, measure string, timeFields ...string) float64 {
+	return math.Max(slicePValue(hit, records, measure, timeFields...), 1e-300)
+}
+
+func slicePValue(hit detectedPattern, records []map[string]any, measure string, timeFields ...string) float64 {
 	inNum, outNum := []float64{}, []float64{}
 	inHits, inN, outHits, outN := 0, 0, 0, 0
 	binary := true

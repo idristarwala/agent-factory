@@ -23,6 +23,8 @@ type PatternReviewView struct {
 	External         bool                        `json:"external"`
 	Untrusted        bool                        `json:"untrusted"`
 	Confidence       float64                     `json:"confidence"`
+	Reason           string                      `json:"reason,omitempty"`
+	EventOver        bool                        `json:"event_over,omitempty"`
 	RawP             float64                     `json:"raw_p"`
 	AdjustedP        float64                     `json:"adjusted_p"`
 	Holdout          map[string]any              `json:"holdout,omitempty"`
@@ -218,6 +220,7 @@ func (f *Factory) patternReviewFromFinding(finding model.FindingSubmission) (Pat
 			view.RawP = pattern.RawP
 			view.AdjustedP = pattern.AdjustedP
 			view.Holdout = pattern.Holdout
+			view.Reason, view.EventOver = pattern.Reason, pattern.EventOver
 			view.Match = pattern.Match
 			view.Harm = pattern.Harm
 			if pattern.DiscoveryRunID != "" {
@@ -238,7 +241,7 @@ func (f *Factory) patternReviewFromValidation(pattern PatternValidation) Pattern
 		ID: pattern.ID, DomainID: pattern.DomainID, Statement: pattern.Statement, Slice: pattern.Slice,
 		Status: pattern.Verdict, Verdict: pattern.Verdict, ValidationStatus: pattern.Verdict, Confidence: 1 - pattern.AdjustedP,
 		RawP: pattern.RawP, AdjustedP: pattern.AdjustedP, Holdout: pattern.Holdout, Match: pattern.Match, Harm: pattern.Harm,
-		CreatedAt: pattern.CreatedAt,
+		Reason: pattern.Reason, EventOver: pattern.EventOver, CreatedAt: pattern.CreatedAt,
 	}
 	if view.Confidence < 0 {
 		view.Confidence = 0

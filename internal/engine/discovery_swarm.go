@@ -455,7 +455,7 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 				Holdout: map[string]any{"supported": holdOK, "investigation_id": run.ID},
 				RawP:    cand.PValue, AdjustedP: adjusted[i], Correction: method,
 				HypothesisCount: family, DiscoveryRunID: run.ID, CreatedAt: f.Clock.NowISO(),
-				Replication: &gate,
+				Replication: &gate, EventOver: cand.EventOver,
 			}
 			_ = f.save("pattern", pattern.ID, pattern)
 			item["id"] = pattern.ID

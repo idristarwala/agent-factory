@@ -54,6 +54,9 @@ func ParseFinding(raw []byte) (FindingReport, error) {
 	if len(report.Match) == 0 {
 		report.Match = kvFromAny(nestedValue(probe, "verified_statistics", "match"))
 	}
+	if boolField(probe, "event_over") {
+		report.Notes = append(report.Notes, "Past event: "+firstNonEmpty(stringField(probe, "reason"), "it was over before the holdout"))
+	}
 	if report.Statement == "" && report.ID == "" {
 		return FindingReport{}, fmt.Errorf("finding report needs id or statement")
 	}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"sort"
 
 	"github.com/idristarwala/agent-factory/internal/learning"
@@ -13,6 +14,9 @@ const (
 	// eventMinGap is how far the event must stand apart from every normal reading
 	// of its own slice, in standard deviations of those readings.
 	eventMinGap = 3.0
+	// eventMinShare is the least gap as a share of the normal level. Without it a
+	// slice that never varies would turn any tiny blip into an event.
+	eventMinShare = 0.1
 	// eventAlpha is stricter than the usual level, because later data cannot
 	// repeat an event that is over.
 	eventAlpha = learning.DefaultAlpha / 100
@@ -24,9 +28,11 @@ const (
 // stands far apart from every other reading of the slice, with normal readings
 // before and after it. The holdout is later data, so it shows a slice that is back
 // to normal and can neither repeat nor refute the event. A drift, a level shift
-// that lasts, and scattered extremes do not qualify.
+// that lasts, and scattered extremes do not qualify. Nor does a slice whose normal
+// readings hold most of its difference from the other rows: that difference is
+// still going on, so later data can refute it.
 func endedEvent(hit detectedPattern, records []map[string]any, measure string, timeFields ...string) bool {
-	if hit.PValue <= 0 || hit.PValue > eventAlpha {
+	if hit.PValue > eventAlpha {
 		return false
 	}
 	values, ok := sliceSeries(hit, records, measure, timeFields...)
@@ -45,15 +51,42 @@ func endedEvent(hit detectedPattern, records []map[string]any, measure string, t
 	gap, cut := sorted[at]-sorted[at-1], sorted[at]
 	// The event can be the high side, such as a burst, or the low side, such as a
 	// stockout. Only the side with normal readings before and after it can be one.
-	return gap > 0 && (stretchInside(values, gap, func(v float64) bool { return v >= cut }) ||
-		stretchInside(values, gap, func(v float64) bool { return v < cut }))
+	for _, marked := range []func(float64) bool{
+		func(v float64) bool { return v >= cut },
+		func(v float64) bool { return v < cut },
+	} {
+		event, normal := stretchInside(values, gap, marked)
+		if len(event) > 0 && eventExplains(event, normal, hit, records, measure) {
+			return true
+		}
+	}
+	return false
 }
 
-// stretchInside reports whether the marked readings are one unbroken stretch, with
-// other readings on both sides, and the gap is wide next to how those vary.
-func stretchInside(values []float64, gap float64, marked func(float64) bool) bool {
-	from, to, size := -1, -1, 0
-	normal := []float64{}
+// eventExplains reports whether the event is what sets the slice apart from the
+// other rows. The slice must differ in the event's direction. Without the event it
+// must look like the rest, or keep less than half of the difference: a store that
+// always sells a little more can still run out of stock. With no other rows there
+// is nothing to check.
+func eventExplains(event, normal []float64, hit detectedPattern, records []map[string]any, measure string) bool {
+	in, rest := splitMeasure(hit, records, measure)
+	if len(rest) < 2 {
+		return true
+	}
+	if (meanOf(event) > meanOf(normal)) != (meanOf(in) > meanOf(rest)) {
+		return false
+	}
+	standing, total := meanOf(normal)-meanOf(rest), meanOf(in)-meanOf(rest)
+	return math.Abs(standing) < math.Abs(total-standing) ||
+		learning.WelchTTest(normal, rest) > learning.DefaultAlpha ||
+		!learning.PassesEffectSize(normal, rest, learning.DefaultEffectD, learning.DefaultCliff)
+}
+
+// stretchInside splits the readings into the marked ones and the normal ones. It
+// returns nothing unless the marked readings are one unbroken stretch, with normal
+// readings on both sides, and the gap is wide next to how those vary.
+func stretchInside(values []float64, gap float64, marked func(float64) bool) (event, normal []float64) {
+	from, to := -1, -1
 	for i, v := range values {
 		if !marked(v) {
 			normal = append(normal, v)
@@ -62,10 +95,14 @@ func stretchInside(values []float64, gap float64, marked func(float64) bool) boo
 		if from < 0 {
 			from = i
 		}
-		to, size = i, size+1
+		to, event = i, append(event, v)
 	}
-	return size >= eventMinReadings && to-from+1 == size && from >= eventMinReadings &&
-		len(values)-1-to >= eventMinReadings && gap >= eventMinGap*spreadOf(normal)
+	if len(event) < eventMinReadings || to-from+1 != len(event) || from < eventMinReadings ||
+		len(values)-1-to < eventMinReadings || gap <= 0 ||
+		gap < math.Max(eventMinGap*spreadOf(normal), eventMinShare*math.Abs(meanOf(normal))) {
+		return nil, nil
+	}
+	return event, normal
 }
 
 // sliceSeries is the slice's readings in time order. It is not ok when a row has

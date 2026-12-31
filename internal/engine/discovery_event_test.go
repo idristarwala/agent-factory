@@ -163,3 +163,104 @@ func TestAPastEventIsNotALastingShift(t *testing.T) {
 		t.Fatalf("the store went back to normal, so its level did not shift: %#v", got)
 	}
 }
+
+// comparedRecords is one row per series and hour, with S1 as the comparison.
+func comparedRecords(rest, slice []float64) []map[string]any {
+	out := []map[string]any{}
+	for store, values := range map[string][]float64{"S1": rest, "S2": slice} {
+		for i, v := range values {
+			out = append(out, map[string]any{"ts": fmt.Sprintf("%05d", i), "store_id": store, "value": v})
+		}
+	}
+	return out
+}
+
+func TestALastingDifferenceWithABlipIsNotAPastEvent(t *testing.T) {
+	series := func(n int, level, wobble float64, from, to int, by float64) []float64 {
+		out := make([]float64, n)
+		for i := range out {
+			out[i] = level + wobble*float64(i%3-1)
+			if i >= from && i < to {
+				out[i] += by
+			}
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		rest, slice []float64
+		over        bool
+	}{
+		"blip against the difference":   {series(72, 100, 1, 0, 0, 0), series(72, 10, 0.1, 30, 36, 1), false},
+		"blip along the difference":     {series(72, 100, 1, 0, 0, 0), series(72, 10, 0.1, 30, 36, -5), false},
+		"constant slice, clear blip":    {series(72, 10, 0, 0, 0, 0), series(72, 0, 0, 30, 36, 1), false},
+		"constant slice, tiny blip":     {series(72, 1, 0, 0, 0, 0), series(72, 1, 0, 30, 36, 0.01), false},
+		"stockout, nothing varies":      {series(72, 10, 0, 0, 0, 0), series(72, 10, 0, 25, 45, -10), true},
+		"stockout in a different store": {series(72, 20, 1, 0, 0, 0), series(72, 18, 1, 25, 45, -18), true},
+	} {
+		hit := gateHit("S2")
+		found := verifyDiscoveryFindings([]detectedPattern{hit}, comparedRecords(c.rest, c.slice), DiscoveryQueryPlan{Measure: "value"})
+		if len(found) != 1 && (c.over || name != "constant slice, tiny blip") {
+			t.Errorf("%s: the slice differs and must be found: %#v", name, found)
+			continue
+		}
+		if len(found) == 1 && found[0].EventOver != c.over {
+			t.Errorf("%s: event over = %v", name, found[0].EventOver)
+		}
+		// Later the slice looks like the rest. That refutes a lasting difference.
+		later := comparedRecords(c.rest, c.rest)
+		if len(found) == 1 && holdoutSupportsSlice(found[0], later) != c.over {
+			t.Errorf("%s: later data must refute only a lasting difference", name)
+		}
+	}
+}
+
+func TestAnExactSeparationStillCountsAsAnEvent(t *testing.T) {
+	// Every value on both sides is constant, so Welch returns exactly zero.
+	rest, slice := make([]float64, 72), make([]float64, 72)
+	hit := gateHit("S2")
+	for i := range rest {
+		rest[i], slice[i] = 10, 4
+	}
+	if p := discoverySlicePValue(hit, comparedRecords(rest, slice), "value"); p <= 0 || p > 1e-200 {
+		t.Fatalf("an exact separation needs a tiny p-value above zero, got %g", p)
+	}
+	for i := range slice {
+		if slice[i] = 10; i >= 25 && i < 45 {
+			slice[i] = 1e6
+		}
+	}
+	hit.PValue = 0
+	if !endedEvent(hit, comparedRecords(rest, slice), "value") {
+		t.Fatal("a p-value of zero is the strongest evidence, not a missing one")
+	}
+}
+
+func TestASavedPastEventKeepsItsLabel(t *testing.T) {
+	f, err := Open(filepath.Join(t.TempDir(), "factory.db"), providers.NewOffline(), clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	d := model.Domain{ID: "gate", PatternVocab: model.PatternVocab{SliceKeys: []string{"store_id"}}}
+	discovery, later := ticketRows(1, 9)
+	hit := detectedPattern{Mechanism: "ticket_burst", Slice: map[string]any{"store_id": "S2"}, Measure: "ticket_count", QueryKind: discoveryKindClaim}
+	found := verifyDiscoveryFindings([]detectedPattern{hit}, discovery, DiscoveryQueryPlan{Measure: "ticket_count"})
+	if len(found) != 1 || !found[0].EventOver {
+		t.Fatalf("%#v", found)
+	}
+	got := f.confirmSwarmPatterns(d, model.InvestigationRun{ID: "inv-1", DomainID: d.ID}, "snap", found, discovery, later, model.DatasetSnapshot{})
+	if len(got) != 1 {
+		t.Fatalf("the burst must be confirmed: %#v", got)
+	}
+	view, err := f.GetPatternReview(fmt.Sprint(got[0]["pattern_id"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !view.EventOver || view.Reason != eventOverReason {
+		t.Fatalf("a reader must see that later data did not repeat it: %#v", view)
+	}
+	list, err := f.ListPatternReviews(d.ID, "", "", 0)
+	if err != nil || len(list) != 1 || !list[0].EventOver {
+		t.Fatalf("%#v %v", list, err)
+	}
+}
