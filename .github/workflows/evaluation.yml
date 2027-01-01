@@ -34,6 +34,11 @@ jobs:
           python3 benchmarks/phase13/harness/smoke.py
           python3 -m unittest discover -s benchmarks/phase13/tests
           python3 benchmarks/phase13/harness/standing.py
+      - name: perpetual inventory shrink generator offline check
+        run: |
+          python3 benchmarks/exception-sensing/perpetual/generate.py --offline
+          python3 benchmarks/exception-sensing/perpetual/score.py --offline
+          python3 -m unittest discover -s benchmarks/exception-sensing/perpetual/tests
       - name: forecasting sidecar unit tests
         run: PYTHONPATH=tools python3 -m unittest discover -s tools/forecast_mcp/tests
       - name: prove it offline smoke

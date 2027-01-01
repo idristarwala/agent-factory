@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Evaluation
+
+- A seeded generator plants perpetual-inventory and shrink scenarios, including null controls. Train and held-out use different stores and SKUs. Scoring reports detection, dedup of repeated receiving discrepancies, and root cause that separates receiving errors from true shrink. Null controls stay under a 0.05 false-discovery limit. See #835.
+
 ### Domains
 
 - `examples/exception-sensing` is a declarative exception-sensing domain. It uses the Heizen 24-type taxonomy (CC BY 4.0) and answers with detection, dedup, root cause, severity, owner role, and resolution kind. The same labeled cases run in autonomous, hybrid, and human-governed mode. See #831.

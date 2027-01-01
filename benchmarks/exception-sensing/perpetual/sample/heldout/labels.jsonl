@@ -1,0 +1,9 @@
+{"duplicate_of": "", "id": "heldout:negative_on_hand:S201:K201", "is_exception": "true", "label_source": "planted", "root_cause": "data_receiving_error", "scenario": "negative_on_hand"}
+{"duplicate_of": "", "id": "heldout:zero_sale_positive_stock:S202:K202", "is_exception": "true", "label_source": "planted", "root_cause": "other", "scenario": "zero_sale_positive_stock"}
+{"duplicate_of": "", "id": "heldout:repeated_receiving_discrepancy:S203:K203", "is_exception": "true", "label_source": "planted", "root_cause": "data_receiving_error", "scenario": "repeated_receiving_discrepancy"}
+{"duplicate_of": "heldout:repeated_receiving_discrepancy:S203:K203", "id": "heldout:repeated_receiving_discrepancy:S203:K203:2", "is_exception": "true", "label_source": "planted", "root_cause": "data_receiving_error", "scenario": "repeated_receiving_discrepancy"}
+{"duplicate_of": "", "id": "heldout:case_each_uom:S204:K204", "is_exception": "true", "label_source": "planted", "root_cause": "data_receiving_error", "scenario": "case_each_uom"}
+{"duplicate_of": "", "id": "heldout:unposted_transfer:S205:K205", "is_exception": "true", "label_source": "planted", "root_cause": "data_receiving_error", "scenario": "unposted_transfer"}
+{"duplicate_of": "", "id": "heldout:true_shrink:S206:K206", "is_exception": "true", "label_source": "planted", "root_cause": "true_shrink", "scenario": "true_shrink"}
+{"duplicate_of": "", "id": "heldout:null_control:S207:K207", "is_exception": "false", "label_source": "planted", "root_cause": "none", "scenario": "null_control"}
+{"duplicate_of": "", "id": "heldout:null_control:S207:K207B", "is_exception": "false", "label_source": "planted", "root_cause": "none", "scenario": "null_control"}

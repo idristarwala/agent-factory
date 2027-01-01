@@ -1,0 +1,9 @@
+{"duplicate_of": "", "id": "train:negative_on_hand:S101:K101", "is_exception": "true", "label_source": "planted", "root_cause": "data_receiving_error", "scenario": "negative_on_hand"}
+{"duplicate_of": "", "id": "train:zero_sale_positive_stock:S102:K102", "is_exception": "true", "label_source": "planted", "root_cause": "other", "scenario": "zero_sale_positive_stock"}
+{"duplicate_of": "", "id": "train:repeated_receiving_discrepancy:S103:K103", "is_exception": "true", "label_source": "planted", "root_cause": "data_receiving_error", "scenario": "repeated_receiving_discrepancy"}
+{"duplicate_of": "train:repeated_receiving_discrepancy:S103:K103", "id": "train:repeated_receiving_discrepancy:S103:K103:2", "is_exception": "true", "label_source": "planted", "root_cause": "data_receiving_error", "scenario": "repeated_receiving_discrepancy"}
+{"duplicate_of": "", "id": "train:case_each_uom:S104:K104", "is_exception": "true", "label_source": "planted", "root_cause": "data_receiving_error", "scenario": "case_each_uom"}
+{"duplicate_of": "", "id": "train:unposted_transfer:S105:K105", "is_exception": "true", "label_source": "planted", "root_cause": "data_receiving_error", "scenario": "unposted_transfer"}
+{"duplicate_of": "", "id": "train:true_shrink:S106:K106", "is_exception": "true", "label_source": "planted", "root_cause": "true_shrink", "scenario": "true_shrink"}
+{"duplicate_of": "", "id": "train:null_control:S107:K107", "is_exception": "false", "label_source": "planted", "root_cause": "none", "scenario": "null_control"}
+{"duplicate_of": "", "id": "train:null_control:S107:K107B", "is_exception": "false", "label_source": "planted", "root_cause": "none", "scenario": "null_control"}
