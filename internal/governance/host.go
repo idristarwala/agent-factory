@@ -189,7 +189,6 @@ func RuleState(lesson model.Lesson) string                      { return ruleSta
 func WithRules(instructions string, applicable []model.Lesson) string {
 	return withRules(instructions, applicable)
 }
-func RuleStatements(rules []model.Lesson) []string  { return ruleStatements(rules) }
 func AboutTeam(rules []model.Lesson) []model.Lesson { return aboutTeam(rules) }
 func RuleVerdict(fixed, broken, compared int, helpAlpha float64) string {
 	return ruleVerdict(fixed, broken, compared, helpAlpha)

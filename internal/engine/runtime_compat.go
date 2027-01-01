@@ -145,9 +145,6 @@ func DetectLoops(traces []model.ToolTrace, window, repeats int) *loopHit {
 func RepairToolArguments(raw string, schema map[string]any) (map[string]any, string, error) {
 	return runtime.RepairToolArguments(raw, schema)
 }
-func IsModelRefusal(resp providers.Response, err error) bool {
-	return runtime.IsModelRefusal(resp, err)
-}
 func WarnOnCacheBust(previous, current string) bool {
 	return runtime.WarnOnCacheBust(previous, current)
 }
