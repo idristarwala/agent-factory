@@ -508,8 +508,15 @@ func (r *run) design(ctx context.Context, feedback map[string]any) {
 			r.saveCheckpoint()
 			return
 		}
-		record.Causes = r.studyMistakes(ctx, draft, score)
+		// Save the scored round before the study call. A kill during that call
+		// must not make the resume pay for the same practice cases again.
 		r.build.Rounds = append(r.build.Rounds, record)
+		r.nextRound = round + 1
+		r.feedback = feedback
+		r.saveCheckpoint()
+		_ = r.host.Save("swarm_build", r.build.ID, r.build)
+		record.Causes = r.studyMistakes(ctx, draft, score)
+		r.build.Rounds[len(r.build.Rounds)-1].Causes = record.Causes
 		delete(feedback, "error")
 		// The next design starts from the best one so far. A change that did not
 		// help is named, so the steward does not make it twice.
@@ -851,6 +858,7 @@ func (r *run) adopt() error {
 	r.build.DomainID, r.build.Status = d.ID, model.SwarmBuildReady
 	if r.build.Kind == "build" {
 		r.rules = append(r.rules, r.waiting...)
+		r.waiting = nil
 		r.host.LockRules()
 		for i := range r.rules {
 			r.rules[i].DomainID = d.ID
@@ -864,6 +872,7 @@ func (r *run) adopt() error {
 		}
 	}
 	teamRules := []string{}
+	r.build.Rules = nil
 	for _, rule := range r.rules {
 		r.build.Rules = append(r.build.Rules, r.host.RuleRef(rule))
 	}

@@ -2,11 +2,10 @@ package steward
 
 import (
 	"context"
-	"os"
 	"sync"
-	"syscall"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
@@ -42,10 +41,11 @@ type buildCheckpoint struct {
 	NextRound    int                 `json:"next_round,omitempty"`
 }
 
+const buildLeaseTTL = 20 * time.Second
+
 type buildLease struct {
-	PID       int    `json:"pid"`
 	Token     string `json:"token"`
-	UpdatedAt string `json:"updated_at"`
+	ExpiresAt string `json:"expires_at"`
 }
 
 // ResumeOptions are the flags a resumed build may still change.
@@ -249,21 +249,12 @@ func (r *run) claimBuild() error {
 	if _, loaded := liveBuilds.LoadOrStore(r.build.ID, token); loaded {
 		return r.host.Refuse("BuildSwarm", "build "+r.build.ID+" is still running")
 	}
-	lease := buildLease{PID: os.Getpid(), Token: token, UpdatedAt: r.host.NowISO()}
-	if err := r.host.Save("swarm_build_lease", r.build.ID, lease); err != nil {
-		liveBuilds.Delete(r.build.ID)
-		return err
-	}
-	raw, err := r.host.Get("swarm_build_lease", r.build.ID)
+	held, err := r.host.ClaimBuildLease(r.build.ID, token, buildLeaseTTL)
 	if err != nil {
 		liveBuilds.Delete(r.build.ID)
 		return err
 	}
-	saved, err := decode[buildLease](raw)
-	if err != nil {
-		return err
-	}
-	if saved.Token != token {
+	if !held {
 		liveBuilds.Delete(r.build.ID)
 		return r.host.Refuse("BuildSwarm", "build "+r.build.ID+" is still running")
 	}
@@ -284,7 +275,10 @@ func (r *run) beatLease(stop <-chan struct{}, token string) {
 		case <-stop:
 			return
 		case <-tick.C:
-			_ = r.host.Save("swarm_build_lease", r.build.ID, buildLease{PID: os.Getpid(), Token: token, UpdatedAt: r.host.NowISO()})
+			held, err := r.host.RenewBuildLease(r.build.ID, token, buildLeaseTTL)
+			if err != nil || !held {
+				return
+			}
 		}
 	}
 }
@@ -302,16 +296,7 @@ func (r *run) releaseBuild() {
 	if r.build.ID == "" || token == "" {
 		return
 	}
-	raw, err := r.host.Get("swarm_build_lease", r.build.ID)
-	if err != nil || raw == nil {
-		liveBuilds.Delete(r.build.ID)
-		return
-	}
-	saved, err := decode[buildLease](raw)
-	if err != nil || saved.Token != token {
-		return
-	}
-	_ = r.host.Save("swarm_build_lease", r.build.ID, buildLease{})
+	_ = r.host.ReleaseBuildLease(r.build.ID, token)
 	liveBuilds.Delete(r.build.ID)
 }
 
@@ -325,18 +310,18 @@ func (b *Builder) buildIsLive(id string) bool {
 		return false
 	}
 	lease, err := decode[buildLease](raw)
-	if err != nil || lease.PID <= 0 || lease.Token == "" {
+	if err != nil || lease.Token == "" {
 		return false
 	}
-	return pidAlive(lease.PID)
+	return leaseUnexpired(lease.ExpiresAt, b.host.Now())
 }
 
-func pidAlive(pid int) bool {
-	proc, err := os.FindProcess(pid)
-	if err != nil {
+func leaseUnexpired(expiresAt string, now time.Time) bool {
+	parsed, err := clock.Parse(expiresAt)
+	if err != nil || parsed.IsZero() {
 		return false
 	}
-	return proc.Signal(syscall.Signal(0)) == nil
+	return parsed.After(now)
 }
 
 func finishedRounds(rounds []model.SwarmBuildRound) []model.SwarmBuildRound {

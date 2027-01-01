@@ -47,6 +47,8 @@ type swarmModel struct {
 	// circuit breaker of the others.
 	model string
 	slow  time.Duration
+	// studySlow delays the call that asks what caused the mistakes.
+	studySlow time.Duration
 	// cost is what each call is charged, in USD.
 	cost float64
 	// tokens is what each call reports. Zero means 10.
@@ -218,8 +220,11 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 		raw, _ := io.ReadAll(r.Body)
 		text := string(raw)
 		m.mu.Lock()
-		down, cutOff := m.down, m.cutOff
+		down, cutOff, studySlow := m.down, m.cutOff, m.studySlow
 		m.mu.Unlock()
+		if studySlow > 0 && strings.Contains(text, "Find out why this design got past cases wrong") {
+			time.Sleep(studySlow)
+		}
 		if down && !strings.Contains(text, "You are the steward.") {
 			http.Error(w, `{"error":{"message":"out of credit"}}`, http.StatusPaymentRequired)
 			return

@@ -3,9 +3,9 @@ package steward
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 )
@@ -23,11 +23,15 @@ func TestResumeHelpers(t *testing.T) {
 	if nextDesignRound(rounds) != 2 {
 		t.Fatalf("next round %d", nextDesignRound(rounds))
 	}
-	if !pidAlive(os.Getpid()) {
-		t.Fatal("this process should look alive")
+	now := time.Date(2027, 1, 1, 0, 0, 30, 0, time.UTC)
+	if !leaseUnexpired(now.Add(5*time.Second).Format(time.RFC3339), now) {
+		t.Fatal("an unexpired lease should still look live")
 	}
-	if pidAlive(1 << 30) {
-		t.Fatal("a missing process should not look alive")
+	if leaseUnexpired(now.Add(-time.Second).Format(time.RFC3339), now) {
+		t.Fatal("an expired lease should not look live")
+	}
+	if leaseUnexpired("", now) {
+		t.Fatal("a lease with no expiry should not look live")
 	}
 }
 
@@ -64,13 +68,14 @@ func TestResumeContinuesASavedBuild(t *testing.T) {
 	if _, err := b.ResumeSwarmBuild(context.Background(), build.ID, "local", ResumeOptions{SpendingLimit: 1}); err == nil || !strings.Contains(err.Error(), "higher") {
 		t.Fatalf("same limit: %v", err)
 	}
-	if err := host.Save("swarm_build_lease", build.ID, buildLease{PID: os.Getpid(), Token: "live", UpdatedAt: host.NowISO()}); err != nil {
+	if err := host.Save("swarm_build_lease", build.ID, buildLease{Token: "live", ExpiresAt: host.Now().Add(buildLeaseTTL).Format(time.RFC3339)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.ResumeSwarmBuild(context.Background(), build.ID, "local", ResumeOptions{SpendingLimit: 10}); err == nil || !strings.Contains(err.Error(), "still running") {
 		t.Fatalf("live build: %v", err)
 	}
-	if err := host.Save("swarm_build_lease", build.ID, buildLease{}); err != nil {
+	// A crash leaves the owner token behind. Resume waits only until expires_at.
+	if err := host.Save("swarm_build_lease", build.ID, buildLease{Token: "crashed", ExpiresAt: "2020-01-01T00:00:00Z"}); err != nil {
 		t.Fatal(err)
 	}
 	resumed, err := b.ResumeSwarmBuild(context.Background(), build.ID, "local", ResumeOptions{SpendingLimit: 10})

@@ -109,6 +109,60 @@ func (h *fakeHost) Save(kind, id string, value any) error {
 	}
 	return nil
 }
+func (h *fakeHost) ClaimBuildLease(id, token string, ttl time.Duration) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	current := h.leaseLocked(id)
+	if current.Token != "" && current.Token != token && leaseUnexpired(current.ExpiresAt, h.now) {
+		return false, nil
+	}
+	return true, h.saveLeaseLocked(id, buildLease{Token: token, ExpiresAt: h.now.Add(ttl).Format(time.RFC3339)})
+}
+func (h *fakeHost) RenewBuildLease(id, token string, ttl time.Duration) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.leaseLocked(id).Token != token {
+		return false, nil
+	}
+	return true, h.saveLeaseLocked(id, buildLease{Token: token, ExpiresAt: h.now.Add(ttl).Format(time.RFC3339)})
+}
+func (h *fakeHost) ReleaseBuildLease(id, token string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.leaseLocked(id).Token != token {
+		return nil
+	}
+	return h.saveLeaseLocked(id, buildLease{})
+}
+func (h *fakeHost) leaseLocked(id string) buildLease {
+	if h.store["swarm_build_lease"] == nil {
+		return buildLease{}
+	}
+	row := h.store["swarm_build_lease"][id]
+	if row == nil {
+		return buildLease{}
+	}
+	lease, err := decode[buildLease](row)
+	if err != nil {
+		return buildLease{}
+	}
+	return lease
+}
+func (h *fakeHost) saveLeaseLocked(id string, lease buildLease) error {
+	raw, err := json.Marshal(lease)
+	if err != nil {
+		return err
+	}
+	var row map[string]any
+	if err := json.Unmarshal(raw, &row); err != nil {
+		return err
+	}
+	if h.store["swarm_build_lease"] == nil {
+		h.store["swarm_build_lease"] = map[string]map[string]any{}
+	}
+	h.store["swarm_build_lease"][id] = row
+	return nil
+}
 func (h *fakeHost) Get(kind, id string) (map[string]any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
