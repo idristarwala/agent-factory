@@ -263,6 +263,9 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	if err := f.gateCriticForExecute(c, d, action, send); err != nil {
 		return model.Receipt{}, err
 	}
+	if err := f.gateOutcomeAutonomyExecute(d, action); err != nil {
+		return model.Receipt{}, err
+	}
 	if action.AuthorizationID == "" || action.State == model.ActionPendingSecondApproval {
 		return model.Receipt{}, f.refuse("Execute", "no authorization")
 	}

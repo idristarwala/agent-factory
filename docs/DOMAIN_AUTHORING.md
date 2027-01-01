@@ -265,6 +265,29 @@ answer_fields:
 
 Supported metrics are `mae`, `mape`, `rmse`, `wape`, `smape`, `mase`, and `pinball`. Categorical fields stay exact. Numeric evaluation also scores the naive "same as today" baseline: the last known value on each case. `scoring.min_skill` is the margin recorded on that eval scorecard. A steward build uses `--min-skill` or API `min_skill` for the same margin. The default is `0.10`. Records with unknown availability are excluded from point-in-time backtests and mark the report unverified unless `unknown_availability: fail_closed` is set. The as-of cutoff is request/context scoped and does not affect concurrent live Observe, Propose, or RunTurn.
 
+Close the loop from realized outcomes with `outcome_autonomy`. Every limit is optional and uses the documented default when omitted:
+
+```yaml
+outcome_autonomy:
+  enabled: true
+  min_scored_outcomes: 5
+  promote_score: 0.80
+  demote_score: 0.50
+  drift_window: 5
+  drift_drop: 0.15
+  canary_blast_radius: 1
+  expanded_blast_radius: 4
+  canary_cost_usd: 1
+  expanded_cost_usd: 10
+  rollback_degrade: 0.10
+  calibration_min_samples: 5
+  verification_min_score: 0.70
+  loop_budget_usd: 1
+  action_cost_usd: 0.10
+```
+
+New finding types start as canaries. After `min_scored_outcomes` at or above `promote_score`, trust expands. Drift or a recent mean below `demote_score` demotes the type. Execute then requires a target that can undo, and a degrading post-action metric is rolled back.
+
 ## Governance and tool permissions
 
 `governance_mode` decides when a person must act:

@@ -177,6 +177,8 @@
 | POST | `/api/check-drafts/{id}/backtest` `/api/checks/backtest` | Score a candidate check: precision, recall, false-positive/false-negative rates, and decision flips. These reports set `historical_cutoff_enforced: false` |
 | GET/POST | `/api/outcomes` `/api/outcomes/batch` `/api/outcomes/pull` | Ingest realized actuals, batches, or a scheduled source pull and join them to live predictions |
 | GET | `/api/predictions` `/api/calibration` | List persisted live predictions and forecast calibration, including censored and unmatched counts |
+| GET | `/api/outcome-autonomy` `/trust` `/audit` | Finding-type trust, live calibration policy, and the tamper-evident outcome audit trail |
+| POST | `/api/outcome-autonomy/tick` `/confirm` | Run the closed outcome loop, or confirm a pending trust promotion in hybrid or human-governed mode |
 | GET/POST | `/api/backtests` `/api/backtests/{id}` `/api/backtests/rolling` | Point-in-time and rolling-origin forecast backtests with an as-of cutoff |
 | GET/POST | `/api/generality` `/api/generality/{id}` | Cross-field generality index and per-pack results |
 | GET/POST | `/api/learning-curves` `/api/learning-curves/{id}` `/api/learning-curves/{id}/resume` | Chronological learning-curve replay against a frozen copy |

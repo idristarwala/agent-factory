@@ -317,6 +317,7 @@ type Domain struct {
 	CommandPolicy                CommandPolicy          `json:"command_policy,omitempty"`
 	EdgeCompress                 EdgeCompressConfig     `json:"edge_compress,omitempty"`
 	WebSearch                    WebSearchConfig        `json:"web_search,omitempty"`
+	OutcomeAutonomy              OutcomeAutonomyConfig  `json:"outcome_autonomy,omitempty"`
 }
 
 // WebSearchConfig lets a domain's agents search the web.

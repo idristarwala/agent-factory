@@ -113,6 +113,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runDiagnose(args[1:], stdout, stderr)
 	case "drift":
 		return runDrift(args[1:], stdout, stderr)
+	case "outcome-loop":
+		return runOutcomeLoop(args[1:], stdout, stderr)
 	case "backtest-check":
 		return runBacktestCheck(args[1:], stdout, stderr)
 	case "investigate":
@@ -200,6 +202,7 @@ commands:
   addon                install, list, inspect, pin, or remove a versioned add-on
   diagnose             mine repeated failure gaps for a domain [--domain ID] [--window 24h]
   drift                print live lesson and permission drift metrics [--domain ID] [--attribution]
+  outcome-loop         score realized outcomes and update finding-type trust [--domain ID]
   backtest-check       backtest a candidate check against historical decisions [--domain ID] [--draft ID]
   investigate          start a dataset-level discovery run [--domain ID] [--question TEXT] [--records FILE]
   investigation        print investigation status or results [--id ID] [--results]
@@ -965,6 +968,38 @@ func runInvestigationCancel(args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(run)
+	return 0
+}
+
+func runOutcomeLoop(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("outcome-loop", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domainID := fs.String("domain", "", "domain id")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if strings.TrimSpace(*domainID) == "" {
+		reports, err := f.CloseAllOutcomeLoops()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		_ = enc.Encode(reports)
+		return 0
+	}
+	report, err := f.CloseOutcomeLoop(*domainID)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	_ = enc.Encode(report)
 	return 0
 }
 

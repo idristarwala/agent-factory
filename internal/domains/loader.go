@@ -21,88 +21,89 @@ import (
 )
 
 type Domain struct {
-	ID                        string                     `json:"id" yaml:"id"`
-	Version                   string                     `json:"version" yaml:"version"`
-	Goal                      string                     `json:"goal" yaml:"goal"`
-	CaseDefinition            string                     `json:"case_definition" yaml:"case_definition"`
-	AllowedAnswers            []string                   `json:"allowed_answers" yaml:"allowed_answers"`
-	AnswerFields              []model.AnswerField        `json:"answer_fields" yaml:"answer_fields"`
-	AllowedActions            []string                   `json:"allowed_actions" yaml:"allowed_actions"`
-	Authorities               map[string][]string        `json:"authorities" yaml:"authorities"`
-	Risk                      string                     `json:"risk" yaml:"risk"`
-	SpendingLimit             float64                    `json:"spending_limit" yaml:"spending_limit"`
-	HMax                      float64                    `json:"h_max" yaml:"h_max"`
-	ExpertTimeLimit           float64                    `json:"expert_time_limit" yaml:"expert_time_limit"`
-	CannotAnswerScore         float64                    `json:"cannot_answer_score" yaml:"cannot_answer_score"`
-	PersonMustDecideScore     float64                    `json:"person_must_decide_score" yaml:"person_must_decide_score"`
-	Sources                   []map[string]any           `json:"sources" yaml:"sources"`
-	Checks                    []map[string]any           `json:"checks" yaml:"checks"`
-	Examples                  []map[string]any           `json:"examples" yaml:"examples"`
-	Words                     map[string]string          `json:"words" yaml:"words"`
-	RandomReviewRate          *float64                   `json:"random_review_rate" yaml:"random_review_rate"`
-	HighRiskRequiresTwoPeople bool                       `json:"high_risk_requires_two_people" yaml:"high_risk_requires_two_people"`
-	MaxAttempts               int                        `json:"max_attempts" yaml:"max_attempts"`
-	MaxToolSteps              int                        `json:"max_tool_steps" yaml:"max_tool_steps"`
-	MaxTurns                  int                        `json:"max_turns" yaml:"max_turns"`
-	MaxTokens                 int                        `json:"max_tokens" yaml:"max_tokens"`
-	MCPReadOnly               bool                       `json:"mcp_read_only" yaml:"mcp_read_only"`
-	MutatingTools             []string                   `json:"mutating_tools" yaml:"mutating_tools"`
-	ReadOnlyTools             []string                   `json:"read_only_tools" yaml:"read_only_tools"`
-	ToolTimeoutSeconds        float64                    `json:"tool_timeout_seconds" yaml:"tool_timeout_seconds"`
-	Skill                     string                     `json:"skill"`
-	OfflineRules              []map[string]any           `json:"offline_rules" yaml:"offline_rules"`
-	Hash                      string                     `json:"hash"`
-	Schema                    map[string]any             `json:"schema"`
-	MCP                       []MCPServer                `json:"mcp" yaml:"mcp"`
-	ActionTargets             []ActionTarget             `json:"action_targets" yaml:"action_targets"`
-	ExecutionMode             string                     `json:"execution_mode" yaml:"execution_mode"`
-	TeamMode                  string                     `json:"team_mode" yaml:"team_mode"`
-	Specialists               []model.SpecialistTemplate `json:"specialists" yaml:"specialists"`
-	SpecialistPolicy          model.SpecialistPolicy     `json:"specialist_policy" yaml:"specialist_policy"`
-	AdversarialVerifier       model.AdversarialVerifier  `json:"adversarial_verifier" yaml:"adversarial_verifier"`
-	Escalation                model.EscalationConfig     `json:"escalation" yaml:"escalation"`
-	SwarmPolicy               model.SwarmPolicy          `json:"swarm_policy" yaml:"swarm_policy"`
-	DecisionMemory            model.DecisionMemoryConfig `json:"decision_memory" yaml:"decision_memory"`
-	Memory                    model.MemoryConfig         `json:"memory" yaml:"memory"`
-	Triggers                  []model.TriggerSpec        `json:"triggers" yaml:"triggers"`
-	DownstreamDomains         []model.PipelineLink       `json:"downstream_domains" yaml:"downstream_domains"`
-	PipelineLinks             []model.PipelineLink       `json:"pipeline_links" yaml:"pipeline_links"`
-	Dir                       string                     `json:"dir,omitempty"`
-	Extends                   ExtendsRefs                `json:"extends,omitempty" yaml:"extends"`
-	Remove                    map[string][]string        `json:"remove,omitempty" yaml:"remove"`
-	SkillMode                 string                     `json:"skill_mode,omitempty" yaml:"skill_mode"`
-	SchemaMode                string                     `json:"schema_mode,omitempty" yaml:"schema_mode"`
-	RolePrompts               map[string]string          `json:"role_prompts,omitempty"`
-	Provenance                *Provenance                `json:"provenance,omitempty"`
-	Addons                    []string                   `json:"addons,omitempty" yaml:"addons"`
-	Capabilities              []model.Capability         `json:"capabilities,omitempty" yaml:"capabilities"`
-	Harness                   model.HarnessConfig        `json:"harness,omitempty" yaml:"harness"`
-	TaintPolicy               model.TaintPolicy          `json:"taint_policy,omitempty" yaml:"taint_policy"`
-	ReviewOps                 model.ReviewOpsConfig      `json:"review_ops,omitempty" yaml:"review_ops"`
-	Arbiter                   model.ArbiterConfig        `json:"arbiter,omitempty" yaml:"arbiter"`
-	CodeMode                  model.CodeModeConfig       `json:"code_mode,omitempty" yaml:"code_mode"`
-	FallbackChain             []model.FallbackHop        `json:"fallback_chain,omitempty" yaml:"fallback_chain"`
-	UnitCosts                 map[string]float64         `json:"unit_costs,omitempty" yaml:"unit_costs"`
-	Scoring                   *model.ScoringConfig       `json:"scoring,omitempty" yaml:"scoring"`
-	OutcomePull               *model.OutcomePullConfig   `json:"outcome_pull,omitempty" yaml:"outcome_pull"`
-	UnknownAvailability       string                     `json:"unknown_availability,omitempty" yaml:"unknown_availability"`
-	HarmPolicy                model.HarmPolicy           `json:"harm_policy,omitempty" yaml:"harm_policy"`
-	Discovery                 model.DiscoveryPolicy      `json:"discovery,omitempty" yaml:"discovery"`
-	GovernanceMode            string                     `json:"governance_mode,omitempty" yaml:"governance_mode"`
-	DeferredPolicy            model.DeferredPolicy       `json:"deferred_policy,omitempty" yaml:"deferred_policy"`
-	PatternMonitor            model.PatternMonitorConfig `json:"pattern_monitor,omitempty" yaml:"pattern_monitor"`
-	PatternVocab              model.PatternVocab         `json:"pattern_vocab,omitempty" yaml:"pattern_vocab"`
-	DoneCriteria              *model.DoneCriteria        `json:"done_criteria,omitempty" yaml:"done_criteria"`
-	Replication               model.ReplicationPolicy    `json:"replication,omitempty" yaml:"replication"`
-	Replay                    model.ReplayPolicy         `json:"replay,omitempty" yaml:"replay"`
-	TriageCascade             *model.TriageCascade       `json:"triage_cascade,omitempty" yaml:"triage_cascade"`
-	Intake                    *model.IntakeConfig        `json:"intake,omitempty" yaml:"intake"`
-	TrustLadder               model.TrustLadderConfig    `json:"trust_ladder,omitempty" yaml:"trust_ladder"`
-	Critic                    model.CriticConfig         `json:"critic,omitempty" yaml:"critic"`
-	ToolGuardrail             checks.InjectionConfig     `json:"tool_guardrail,omitempty" yaml:"tool_guardrail"`
-	CommandPolicy             model.CommandPolicy        `json:"command_policy,omitempty" yaml:"command_policy"`
-	EdgeCompress              model.EdgeCompressConfig   `json:"edge_compress,omitempty" yaml:"edge_compress"`
-	WebSearch                 model.WebSearchConfig      `json:"web_search,omitempty" yaml:"web_search"`
+	ID                        string                      `json:"id" yaml:"id"`
+	Version                   string                      `json:"version" yaml:"version"`
+	Goal                      string                      `json:"goal" yaml:"goal"`
+	CaseDefinition            string                      `json:"case_definition" yaml:"case_definition"`
+	AllowedAnswers            []string                    `json:"allowed_answers" yaml:"allowed_answers"`
+	AnswerFields              []model.AnswerField         `json:"answer_fields" yaml:"answer_fields"`
+	AllowedActions            []string                    `json:"allowed_actions" yaml:"allowed_actions"`
+	Authorities               map[string][]string         `json:"authorities" yaml:"authorities"`
+	Risk                      string                      `json:"risk" yaml:"risk"`
+	SpendingLimit             float64                     `json:"spending_limit" yaml:"spending_limit"`
+	HMax                      float64                     `json:"h_max" yaml:"h_max"`
+	ExpertTimeLimit           float64                     `json:"expert_time_limit" yaml:"expert_time_limit"`
+	CannotAnswerScore         float64                     `json:"cannot_answer_score" yaml:"cannot_answer_score"`
+	PersonMustDecideScore     float64                     `json:"person_must_decide_score" yaml:"person_must_decide_score"`
+	Sources                   []map[string]any            `json:"sources" yaml:"sources"`
+	Checks                    []map[string]any            `json:"checks" yaml:"checks"`
+	Examples                  []map[string]any            `json:"examples" yaml:"examples"`
+	Words                     map[string]string           `json:"words" yaml:"words"`
+	RandomReviewRate          *float64                    `json:"random_review_rate" yaml:"random_review_rate"`
+	HighRiskRequiresTwoPeople bool                        `json:"high_risk_requires_two_people" yaml:"high_risk_requires_two_people"`
+	MaxAttempts               int                         `json:"max_attempts" yaml:"max_attempts"`
+	MaxToolSteps              int                         `json:"max_tool_steps" yaml:"max_tool_steps"`
+	MaxTurns                  int                         `json:"max_turns" yaml:"max_turns"`
+	MaxTokens                 int                         `json:"max_tokens" yaml:"max_tokens"`
+	MCPReadOnly               bool                        `json:"mcp_read_only" yaml:"mcp_read_only"`
+	MutatingTools             []string                    `json:"mutating_tools" yaml:"mutating_tools"`
+	ReadOnlyTools             []string                    `json:"read_only_tools" yaml:"read_only_tools"`
+	ToolTimeoutSeconds        float64                     `json:"tool_timeout_seconds" yaml:"tool_timeout_seconds"`
+	Skill                     string                      `json:"skill"`
+	OfflineRules              []map[string]any            `json:"offline_rules" yaml:"offline_rules"`
+	Hash                      string                      `json:"hash"`
+	Schema                    map[string]any              `json:"schema"`
+	MCP                       []MCPServer                 `json:"mcp" yaml:"mcp"`
+	ActionTargets             []ActionTarget              `json:"action_targets" yaml:"action_targets"`
+	ExecutionMode             string                      `json:"execution_mode" yaml:"execution_mode"`
+	TeamMode                  string                      `json:"team_mode" yaml:"team_mode"`
+	Specialists               []model.SpecialistTemplate  `json:"specialists" yaml:"specialists"`
+	SpecialistPolicy          model.SpecialistPolicy      `json:"specialist_policy" yaml:"specialist_policy"`
+	AdversarialVerifier       model.AdversarialVerifier   `json:"adversarial_verifier" yaml:"adversarial_verifier"`
+	Escalation                model.EscalationConfig      `json:"escalation" yaml:"escalation"`
+	SwarmPolicy               model.SwarmPolicy           `json:"swarm_policy" yaml:"swarm_policy"`
+	DecisionMemory            model.DecisionMemoryConfig  `json:"decision_memory" yaml:"decision_memory"`
+	Memory                    model.MemoryConfig          `json:"memory" yaml:"memory"`
+	Triggers                  []model.TriggerSpec         `json:"triggers" yaml:"triggers"`
+	DownstreamDomains         []model.PipelineLink        `json:"downstream_domains" yaml:"downstream_domains"`
+	PipelineLinks             []model.PipelineLink        `json:"pipeline_links" yaml:"pipeline_links"`
+	Dir                       string                      `json:"dir,omitempty"`
+	Extends                   ExtendsRefs                 `json:"extends,omitempty" yaml:"extends"`
+	Remove                    map[string][]string         `json:"remove,omitempty" yaml:"remove"`
+	SkillMode                 string                      `json:"skill_mode,omitempty" yaml:"skill_mode"`
+	SchemaMode                string                      `json:"schema_mode,omitempty" yaml:"schema_mode"`
+	RolePrompts               map[string]string           `json:"role_prompts,omitempty"`
+	Provenance                *Provenance                 `json:"provenance,omitempty"`
+	Addons                    []string                    `json:"addons,omitempty" yaml:"addons"`
+	Capabilities              []model.Capability          `json:"capabilities,omitempty" yaml:"capabilities"`
+	Harness                   model.HarnessConfig         `json:"harness,omitempty" yaml:"harness"`
+	TaintPolicy               model.TaintPolicy           `json:"taint_policy,omitempty" yaml:"taint_policy"`
+	ReviewOps                 model.ReviewOpsConfig       `json:"review_ops,omitempty" yaml:"review_ops"`
+	Arbiter                   model.ArbiterConfig         `json:"arbiter,omitempty" yaml:"arbiter"`
+	CodeMode                  model.CodeModeConfig        `json:"code_mode,omitempty" yaml:"code_mode"`
+	FallbackChain             []model.FallbackHop         `json:"fallback_chain,omitempty" yaml:"fallback_chain"`
+	UnitCosts                 map[string]float64          `json:"unit_costs,omitempty" yaml:"unit_costs"`
+	Scoring                   *model.ScoringConfig        `json:"scoring,omitempty" yaml:"scoring"`
+	OutcomePull               *model.OutcomePullConfig    `json:"outcome_pull,omitempty" yaml:"outcome_pull"`
+	UnknownAvailability       string                      `json:"unknown_availability,omitempty" yaml:"unknown_availability"`
+	HarmPolicy                model.HarmPolicy            `json:"harm_policy,omitempty" yaml:"harm_policy"`
+	Discovery                 model.DiscoveryPolicy       `json:"discovery,omitempty" yaml:"discovery"`
+	GovernanceMode            string                      `json:"governance_mode,omitempty" yaml:"governance_mode"`
+	DeferredPolicy            model.DeferredPolicy        `json:"deferred_policy,omitempty" yaml:"deferred_policy"`
+	PatternMonitor            model.PatternMonitorConfig  `json:"pattern_monitor,omitempty" yaml:"pattern_monitor"`
+	PatternVocab              model.PatternVocab          `json:"pattern_vocab,omitempty" yaml:"pattern_vocab"`
+	DoneCriteria              *model.DoneCriteria         `json:"done_criteria,omitempty" yaml:"done_criteria"`
+	Replication               model.ReplicationPolicy     `json:"replication,omitempty" yaml:"replication"`
+	Replay                    model.ReplayPolicy          `json:"replay,omitempty" yaml:"replay"`
+	TriageCascade             *model.TriageCascade        `json:"triage_cascade,omitempty" yaml:"triage_cascade"`
+	Intake                    *model.IntakeConfig         `json:"intake,omitempty" yaml:"intake"`
+	TrustLadder               model.TrustLadderConfig     `json:"trust_ladder,omitempty" yaml:"trust_ladder"`
+	Critic                    model.CriticConfig          `json:"critic,omitempty" yaml:"critic"`
+	ToolGuardrail             checks.InjectionConfig      `json:"tool_guardrail,omitempty" yaml:"tool_guardrail"`
+	CommandPolicy             model.CommandPolicy         `json:"command_policy,omitempty" yaml:"command_policy"`
+	EdgeCompress              model.EdgeCompressConfig    `json:"edge_compress,omitempty" yaml:"edge_compress"`
+	WebSearch                 model.WebSearchConfig       `json:"web_search,omitempty" yaml:"web_search"`
+	OutcomeAutonomy           model.OutcomeAutonomyConfig `json:"outcome_autonomy,omitempty" yaml:"outcome_autonomy"`
 }
 
 // ActionTarget is an operator-declared outside system for approved changes.
@@ -233,7 +234,27 @@ func ValidateDefinition(d *Domain) error {
 	if err := validateTrustAndCritic(d); err != nil {
 		return err
 	}
+	if err := validateOutcomeAutonomy(d); err != nil {
+		return err
+	}
 	return validateV160Security(d)
+}
+
+func validateOutcomeAutonomy(d *Domain) error {
+	if d == nil {
+		return nil
+	}
+	cfg := d.OutcomeAutonomy
+	if cfg.MinScoredOutcomes < 0 || cfg.DriftWindow < 0 || cfg.CanaryBlastRadius < 0 || cfg.ExpandedBlastRadius < 0 || cfg.CalibrationMinSamples < 0 {
+		return fmt.Errorf("outcome_autonomy counts must be zero or positive")
+	}
+	if cfg.PromoteScore < 0 || cfg.PromoteScore > 1 || cfg.DemoteScore < 0 || cfg.DemoteScore > 1 || cfg.DriftDrop < 0 || cfg.RollbackDegrade < 0 || cfg.VerificationMinScore < 0 || cfg.VerificationMinScore > 1 {
+		return fmt.Errorf("outcome_autonomy scores must be between 0 and 1")
+	}
+	if cfg.CanaryCostUSD < 0 || cfg.ExpandedCostUSD < 0 || cfg.LoopBudgetUSD < 0 || cfg.ActionCostUSD < 0 {
+		return fmt.Errorf("outcome_autonomy costs must be zero or positive")
+	}
+	return nil
 }
 
 func validateV160Security(d *Domain) error {

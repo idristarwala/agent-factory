@@ -127,6 +127,14 @@ func (f *Factory) UndoDelivery(actionID, actorID, reason string) (model.Action, 
 	if !hasAuthority(person, d, "act") && !hasAuthority(person, d, "decide") {
 		return model.Action{}, f.refuse("Undo", "undo needs decide or act authority")
 	}
+	return f.reverseDelivery(actionID, actorID, reason)
+}
+
+func (f *Factory) reverseDelivery(actionID, actorID, reason string) (model.Action, error) {
+	action, err := f.getAction(actionID)
+	if err != nil {
+		return model.Action{}, err
+	}
 	if action.State == model.ActionUndone {
 		return model.Action{}, errs.NewConflict("this delivery was already undone")
 	}

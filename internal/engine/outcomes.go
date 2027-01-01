@@ -12,19 +12,28 @@ import (
 
 // OutcomeInput is one realized actual submitted by an operator or pulled from a source.
 type OutcomeInput struct {
-	DomainID       string `json:"domain_id"`
-	CaseID         string `json:"case_id"`
-	PredictionID   string `json:"prediction_id"`
-	TargetField    string `json:"target_field"`
-	Actual         any    `json:"actual"`
-	Observed       any    `json:"observed"`
-	Censored       bool   `json:"censored"`
-	CensorReason   string `json:"censor_reason"`
-	ObservedAt     string `json:"observed_at"`
-	AvailableAt    string `json:"available_at"`
-	IdempotencyKey string `json:"idempotency_key"`
-	Correction     bool   `json:"correction"`
-	Reason         string `json:"reason"`
+	DomainID        string   `json:"domain_id"`
+	CaseID          string   `json:"case_id"`
+	PredictionID    string   `json:"prediction_id"`
+	TargetField     string   `json:"target_field"`
+	Actual          any      `json:"actual"`
+	Observed        any      `json:"observed"`
+	Censored        bool     `json:"censored"`
+	CensorReason    string   `json:"censor_reason"`
+	ObservedAt      string   `json:"observed_at"`
+	AvailableAt     string   `json:"available_at"`
+	IdempotencyKey  string   `json:"idempotency_key"`
+	Correction      bool     `json:"correction"`
+	Reason          string   `json:"reason"`
+	FindingID       string   `json:"finding_id"`
+	FindingType     string   `json:"finding_type"`
+	FindingClaim    string   `json:"finding_claim"`
+	ActionID        string   `json:"action_id"`
+	PreMetric       *float64 `json:"pre_metric"`
+	PostMetric      *float64 `json:"post_metric"`
+	HigherIsBetter  bool     `json:"higher_is_better"`
+	ModelName       string   `json:"model_name"`
+	VerificationIDs []string `json:"verification_ids"`
 }
 
 func (f *Factory) recordLivePrediction(d model.Domain, c model.Case, prop model.Proposal) {
@@ -118,6 +127,9 @@ func (f *Factory) RecordOutcome(actorID string, in OutcomeInput) (model.LiveOutc
 	})
 	if matched && !in.Censored {
 		_, _ = f.maybeCaptureOutcomeLesson(in.DomainID)
+	}
+	if d, err := f.getDomain(in.DomainID); err == nil {
+		f.closeOutcomeAfterRecord(d, in, out, pred, matched)
 	}
 	return out, nil
 }

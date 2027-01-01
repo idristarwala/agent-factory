@@ -73,3 +73,7 @@ Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `XAI_API_KEY`. F
 ## Forecasting
 
 Agents call tools such as `forecast_series` for numbers. Built-in Go models are labeled `go-fallback`. The optional sidecar, `PYTHONPATH=tools python3 -m forecast_mcp`, adds statsforecast, LightGBM, Chronos, and TimesFM. A missing backend returns an error.
+
+## Outcome autonomy
+
+Set `outcome_autonomy.enabled` to score realized forecasts, findings, and actions, move trust per finding type, canary actions under configurable caps, and roll back degrading changes. `GET /api/outcome-autonomy` and `agent-factory outcome-loop` expose the loop. Autonomous mode needs no person. Hybrid and human-governed modes wait only to promote trust.
