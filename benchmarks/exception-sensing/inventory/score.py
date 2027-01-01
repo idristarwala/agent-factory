@@ -65,8 +65,10 @@ def as_bool(value: object) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes"}
 
 
-def prediction_for(predictions: dict[str, dict], row_id: str) -> dict:
-    return predictions.get(row_id) or {}
+def prediction_for(predictions: dict[str, dict], row_id: str) -> dict | None:
+    if row_id not in predictions:
+        return None
+    return predictions[row_id]
 
 
 def scored_rows(rows: list[dict]) -> list[dict]:
@@ -81,17 +83,27 @@ def detection_score(rows: list[dict], predictions: dict[str, dict], predictor: s
     promo_fp = 0
     weather_clear = 0
     weather_fp = 0
+    missing = 0
     for row in scored:
-        pred = as_bool(prediction_for(predictions, row["id"]).get("is_exception"))
+        pred_row = prediction_for(predictions, row["id"])
         actual = row.get("is_exception") == "true"
         promo = str(row.get("holiday_promotion")) == "1"
         weather = row.get("weather") in {"Rainy", "Snowy"}
-        if pred and actual:
-            tp += 1
-        elif pred and not actual:
-            fp += 1
-        elif not pred and actual:
-            fn += 1
+        if pred_row is None or "is_exception" not in pred_row:
+            missing += 1
+            if actual:
+                fn += 1
+            else:
+                fp += 1
+            pred = True
+        else:
+            pred = as_bool(pred_row.get("is_exception"))
+            if pred and actual:
+                tp += 1
+            elif pred and not actual:
+                fp += 1
+            elif not pred and actual:
+                fn += 1
         if not actual and promo:
             promo_clear += 1
             if pred:
@@ -115,14 +127,20 @@ def detection_score(rows: list[dict], predictions: dict[str, dict], predictor: s
         "exceptions": len(gold),
         "scored_rows": len(scored),
         "false_positives": fp,
+        "missing_predictions": missing,
     }
 
 
 def attribution_score(rows: list[dict], predictions: dict[str, dict], predictor: str) -> dict:
     exceptions = [row for row in scored_rows(rows) if row.get("is_exception") == "true"]
     hits = 0
+    missing = 0
     for row in exceptions:
-        pred = str(prediction_for(predictions, row["id"]).get("root_cause") or "")
+        pred_row = prediction_for(predictions, row["id"])
+        if pred_row is None:
+            missing += 1
+            continue
+        pred = str(pred_row.get("root_cause") or "")
         if pred == row.get("root_cause"):
             hits += 1
     accuracy = hits / len(exceptions) if exceptions else 0.0
@@ -133,6 +151,7 @@ def attribution_score(rows: list[dict], predictions: dict[str, dict], predictor:
         "accuracy": round(accuracy, 4),
         "promo_or_seasonal": sum(1 for row in exceptions if row.get("root_cause") == "demand_promo_effect"),
         "true_stockout": sum(1 for row in exceptions if row.get("root_cause") == "true_stockout"),
+        "missing_predictions": missing,
     }
 
 
@@ -140,8 +159,14 @@ def dedup_score(labels: list[dict], predictions: dict[str, dict], predictor: str
     gold = [row for row in labels if row.get("duplicate_of")]
     hits = 0
     predicted = 0
+    missing = 0
     for row in labels:
-        pred = str(prediction_for(predictions, row["id"]).get("duplicate_of") or "")
+        pred_row = prediction_for(predictions, row["id"])
+        if pred_row is None:
+            missing += 1
+            pred = ""
+        else:
+            pred = str(pred_row.get("duplicate_of") or "")
         if pred:
             predicted += 1
         if row.get("duplicate_of") and pred == row.get("duplicate_of"):
@@ -156,6 +181,7 @@ def dedup_score(labels: list[dict], predictions: dict[str, dict], predictor: str
         "precision": round(precision, 4),
         "recall": round(recall, 4),
         "consecutive_duplicates": len(gold),
+        "missing_predictions": missing,
     }
 
 
@@ -165,12 +191,27 @@ def majority_exception(train_rows: list[dict]) -> bool:
     return exceptions >= (len(scored) - exceptions)
 
 
+def majority_root_cause(train_rows: list[dict]) -> str:
+    causes = [
+        str(row.get("root_cause") or "")
+        for row in scored_rows(train_rows)
+        if row.get("is_exception") == "true" and row.get("root_cause")
+    ]
+    if not causes:
+        return "other"
+    counts: dict[str, int] = {}
+    for cause in causes:
+        counts[cause] = counts.get(cause, 0) + 1
+    return sorted(counts, key=lambda cause: (-counts[cause], cause))[0]
+
+
 def majority_predictions(train_rows: list[dict], target_rows: list[dict]) -> dict[str, dict]:
     flag = majority_exception(train_rows)
+    cause = majority_root_cause(train_rows) if flag else "none"
     return {
         row["id"]: {
             "is_exception": flag,
-            "root_cause": "other" if flag else "none",
+            "root_cause": cause,
             "duplicate_of": "",
         }
         for row in target_rows
@@ -246,6 +287,7 @@ def score_dir(path: Path, predictions: dict[str, dict] | None = None) -> dict:
         "planted": planted,
         "majority_learned_on": "train",
         "majority_exception": majority_exception(train),
+        "majority_root_cause": majority_root_cause(train),
         "detection": {
             "heldout_majority_baseline": detection_score(
                 held,

@@ -125,6 +125,19 @@ class InventoryRuleTests(unittest.TestCase):
         baseline = score.majority_predictions(train, held)
         majority = score.score_predictions(held, baseline, "majority")
         self.assertLessEqual(majority["detection"]["f1"], perfect["detection"]["f1"])
+        train_cause = score.majority_root_cause(train)
+        self.assertEqual(train_cause, "true_stockout")
+        self.assertTrue(all(pred["root_cause"] == train_cause for pred in baseline.values()))
+        self.assertGreater(majority["attribution"]["accuracy"], 0.5)
+        report = score.score_dir(SAMPLE)
+        self.assertEqual(report["majority_root_cause"], train_cause)
+        self.assertEqual(
+            report["attribution"]["heldout_majority_baseline"]["accuracy"],
+            majority["attribution"]["accuracy"],
+        )
+        empty = score.score_predictions(held, {}, "empty")
+        self.assertEqual(empty["detection"]["missing_predictions"], empty["detection"]["scored_rows"])
+        self.assertEqual(empty["detection"]["f1"], 0.0)
 
     def test_heldout_starts_after_train(self) -> None:
         train = score.read_jsonl(SAMPLE / "train" / "agent.jsonl")
