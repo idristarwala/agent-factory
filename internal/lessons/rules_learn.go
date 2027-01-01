@@ -75,8 +75,8 @@ func (s *Service) LearnRules(ctx context.Context, domainID, actorID string, disc
 }
 
 func (s *Service) LearnRulesNow(ctx context.Context, domainID string, discover bool) (model.RuleReport, error) {
-	s.learnMu.Lock()
-	defer s.learnMu.Unlock()
+	s.shared().learnMu.Lock()
+	defer s.shared().learnMu.Unlock()
 	report := model.RuleReport{DomainID: domainID, Added: []model.Rule{}, SwitchedOn: []model.Rule{}, Waiting: []model.Rule{}, Paused: []model.Rule{}}
 	d, err := s.Host.GetDomain(domainID)
 	if err != nil {
@@ -682,10 +682,10 @@ func (s *Service) LearnInBackground(ctx context.Context) {
 		return
 	}
 	pending, err := s.PendingFeedback()
-	if err != nil || (len(pending) == 0 && time.Since(s.learnedAt) < learnEvery) {
+	if err != nil || (len(pending) == 0 && time.Since(s.shared().learnedAt) < learnEvery) {
 		return
 	}
-	s.learnedAt = time.Now()
+	s.shared().learnedAt = time.Now()
 	designs, err := s.Host.ListKind("swarm_design")
 	if err != nil {
 		slog.Error("rule learning failed", "err", err)

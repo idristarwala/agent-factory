@@ -210,13 +210,14 @@ func (s *Service) LoadDriftSamples() []model.DriftSample {
 	if s.Store() != nil {
 		tenant = s.Store().CurrentTenant()
 	}
-	s.driftMu.Lock()
-	if s.driftCacheOK && s.driftCacheTenant == tenant {
-		out := append([]model.DriftSample{}, s.driftCache...)
-		s.driftMu.Unlock()
+	st := s.shared()
+	st.driftMu.Lock()
+	if st.driftCacheOK && st.driftCacheTenant == tenant {
+		out := append([]model.DriftSample{}, st.driftCache...)
+		st.driftMu.Unlock()
 		return out
 	}
-	s.driftMu.Unlock()
+	st.driftMu.Unlock()
 	all, _ := s.Host.ListKind("drift_sample")
 	out := make([]model.DriftSample, 0, len(all))
 	for _, raw := range all {
@@ -226,11 +227,11 @@ func (s *Service) LoadDriftSamples() []model.DriftSample {
 		}
 		out = append(out, sample)
 	}
-	s.driftMu.Lock()
-	s.driftCache = append([]model.DriftSample{}, out...)
-	s.driftCacheOK = true
-	s.driftCacheTenant = tenant
-	s.driftMu.Unlock()
+	st.driftMu.Lock()
+	st.driftCache = append([]model.DriftSample{}, out...)
+	st.driftCacheOK = true
+	st.driftCacheTenant = tenant
+	st.driftMu.Unlock()
 	return out
 }
 

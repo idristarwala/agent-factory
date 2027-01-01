@@ -307,15 +307,19 @@ func (h factoryLessonsHost) WithRolePrompt(domainID, role, instructions string) 
 }
 
 func (f *Factory) lessons() *lessons.Service {
+	return lessons.NewWithState(factoryLessonsHost{f: f}, f.sharedLessonsState())
+}
+
+func (f *Factory) sharedLessonsState() *lessons.State {
 	if f.lessonsMu == nil {
 		f.lessonsMu = &sync.Mutex{}
 	}
 	f.lessonsMu.Lock()
 	defer f.lessonsMu.Unlock()
-	if f.lessonsSvc == nil {
-		f.lessonsSvc = lessons.New(factoryLessonsHost{f: f})
+	if f.lessonsState == nil {
+		f.lessonsState = lessons.NewState()
 	}
-	return f.lessonsSvc
+	return f.lessonsState
 }
 
 func (f *Factory) ActivateLesson(lessonID, actorID string, consented []string) (model.Configuration, error) {

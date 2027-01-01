@@ -142,24 +142,26 @@ func scoreMap(raw any) map[string][]float64 {
 }
 
 func (s *Service) RememberReplicationHoldout(subjectID string, evidence ReplicationEvidence) {
-	if s.replicationMu == nil {
-		s.replicationMu = &sync.Mutex{}
+	st := s.shared()
+	if st.replicationMu == nil {
+		st.replicationMu = &sync.Mutex{}
 	}
-	s.replicationMu.Lock()
-	defer s.replicationMu.Unlock()
-	if s.replicationHoldout == nil {
-		s.replicationHoldout = map[string]ReplicationEvidence{}
+	st.replicationMu.Lock()
+	defer st.replicationMu.Unlock()
+	if st.replicationHoldout == nil {
+		st.replicationHoldout = map[string]ReplicationEvidence{}
 	}
-	s.replicationHoldout[subjectID] = evidence
+	st.replicationHoldout[subjectID] = evidence
 }
 
 func (s *Service) RescoreDetectedPattern(subjectID string) (bool, float64, error) {
-	if s.replicationMu == nil {
+	st := s.shared()
+	if st.replicationMu == nil {
 		return false, 0, fmt.Errorf("replication holdout is unavailable")
 	}
-	s.replicationMu.Lock()
-	evidence, ok := s.replicationHoldout[subjectID]
-	s.replicationMu.Unlock()
+	st.replicationMu.Lock()
+	evidence, ok := st.replicationHoldout[subjectID]
+	st.replicationMu.Unlock()
 	if !ok || len(evidence.Holdout) == 0 {
 		return false, 0, fmt.Errorf("replication holdout is unavailable")
 	}

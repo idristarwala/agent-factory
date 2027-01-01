@@ -96,7 +96,7 @@ type Factory struct {
 	replicationMu      *sync.Mutex
 	replicationHoldout map[string]replicationEvidence
 	lessonsMu          *sync.Mutex
-	lessonsSvc         *lessons.Service
+	lessonsState       *lessons.State
 	criticMu           *sync.Mutex
 	CriticFixture      *model.CriticFixture
 	lastCriticContext  model.CriticContext
@@ -310,6 +310,7 @@ func (f *Factory) WithTenant(ctx context.Context) *Factory {
 	// Request clones must share process maps. A nil map assigned on a clone
 	// would otherwise disappear before the next request, including MCP OAuth state.
 	f.shareRuntimeMaps()
+	f.sharedLessonsState()
 	clone := *f
 	if f.Store != nil {
 		clone.Store = f.Store.For(ctx)

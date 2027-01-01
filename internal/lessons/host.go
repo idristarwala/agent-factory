@@ -17,10 +17,9 @@ import (
 	"github.com/idristarwala/agent-factory/internal/target"
 )
 
-// Service runs feedback, lessons, replay, drift, gaps, outcomes, and rule learning.
-type Service struct {
-	Host Host
-
+// State is the process-wide lessons state shared by tenant factory views.
+// Host stays on each Service so a tenant copy reads that tenant's store.
+type State struct {
 	learnMu            *sync.Mutex
 	learnedAt          time.Time
 	driftMu            *sync.Mutex
@@ -31,15 +30,40 @@ type Service struct {
 	replicationHoldout map[string]ReplicationEvidence
 }
 
-// New returns a lessons service bound to host.
-func New(host Host) *Service {
-	return &Service{
-		Host:               host,
+// NewState returns shared lessons locks, drift cache, and replication holdout.
+func NewState() *State {
+	return &State{
 		learnMu:            &sync.Mutex{},
 		driftMu:            &sync.Mutex{},
 		replicationMu:      &sync.Mutex{},
 		replicationHoldout: map[string]ReplicationEvidence{},
 	}
+}
+
+// Service runs feedback, lessons, replay, drift, gaps, outcomes, and rule learning.
+type Service struct {
+	Host  Host
+	state *State
+}
+
+// New returns a lessons service bound to host with its own state.
+func New(host Host) *Service {
+	return NewWithState(host, NewState())
+}
+
+// NewWithState returns a lessons service bound to host and shared state.
+func NewWithState(host Host, state *State) *Service {
+	if state == nil {
+		state = NewState()
+	}
+	return &Service{Host: host, state: state}
+}
+
+func (s *Service) shared() *State {
+	if s.state == nil {
+		s.state = NewState()
+	}
+	return s.state
 }
 
 func (s *Service) Store() *store.Store {
@@ -69,13 +93,17 @@ func (s *Service) AssessUse() map[string]int   { return s.Host.AssessUse() }
 
 // InvalidateDriftCache drops cached drift samples after a new sample is saved.
 func (s *Service) InvalidateDriftCache() {
-	if s == nil || s.driftMu == nil {
+	if s == nil {
 		return
 	}
-	s.driftMu.Lock()
-	s.driftCacheOK = false
-	s.driftCache = nil
-	s.driftMu.Unlock()
+	st := s.shared()
+	if st.driftMu == nil {
+		return
+	}
+	st.driftMu.Lock()
+	st.driftCacheOK = false
+	st.driftCache = nil
+	st.driftMu.Unlock()
 }
 
 // BudgetGuard enforces a hard cost cap outside the agent loop.
