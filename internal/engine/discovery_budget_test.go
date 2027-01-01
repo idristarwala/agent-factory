@@ -73,6 +73,93 @@ func TestHoldoutRejectionIsNotRememberedAsValidated(t *testing.T) {
 	if len(rows) != 0 {
 		t.Fatalf("unconfirmed finding stored as validated: %#v", rows)
 	}
+	failed, err := f.ListDiscoveryMemory(d.ID, "failed", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(failed) == 0 {
+		t.Fatal("holdout rejection was not stored as failed")
+	}
+	for _, row := range failed {
+		if row.Measure != "sales_qty" {
+			t.Fatalf("failed memory lost the measure: %#v", row)
+		}
+	}
+}
+
+func TestConfirmedMemoryStoresTheMeasure(t *testing.T) {
+	f := openFactory(t)
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id"}, Mechanisms: []string{"slice_difference"}})
+	discovery, holdout := shiftRecords("sales_qty", 6), shiftRecords("sales_qty", 6)
+	run, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "which store differs", Records: discovery, HoldoutRecords: holdout,
+		Measures: []string{"sales_qty"}, GroupBy: []string{"store_id"},
+		Swarm: true, Wait: true, MaxRounds: 1, MaxWallMS: 60000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.ConfirmedPatterns) == 0 {
+		t.Fatalf("expected a confirmed finding: %#v", run)
+	}
+	rows, err := f.ListDiscoveryMemory(d.ID, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range rows {
+		if row.Kind != "validated" && row.Kind != "quirk" {
+			continue
+		}
+		found = true
+		if row.Measure != "sales_qty" {
+			t.Fatalf("validated memory stored measure %q: %#v", row.Measure, row)
+		}
+	}
+	if !found {
+		t.Fatalf("confirmed finding was not remembered: %#v", rows)
+	}
+
+	costDiscovery, costHoldout := shiftRecords("cost", 6), shiftRecords("cost", 6)
+	costRun, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "which store differs on cost", Records: costDiscovery, HoldoutRecords: costHoldout,
+		Measures: []string{"cost"}, GroupBy: []string{"store_id"},
+		Swarm: true, Wait: true, MaxRounds: 1, MaxWallMS: 60000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(costRun.ConfirmedPatterns) == 0 {
+		t.Fatalf("expected a confirmed cost finding: %#v", costRun)
+	}
+	rows, err = f.ListDiscoveryMemory(d.ID, "validated", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	measures := map[string]bool{}
+	for _, row := range rows {
+		measures[row.Measure] = true
+		if row.Measure == "<nil>" || row.Measure == "" {
+			t.Fatalf("validated memory missing measure: %#v", row)
+		}
+	}
+	if !measures["sales_qty"] || !measures["cost"] {
+		t.Fatalf("measures overwrote each other: %#v", rows)
+	}
+}
+
+func shiftRecords(measure string, shift float64) []map[string]any {
+	var out []map[string]any
+	for i := 0; i < 30; i++ {
+		for j, store := range []string{"S1", "S2", "S3"} {
+			value := 5 + float64((i*7+j*3)%5)
+			if store == "S2" {
+				value += shift
+			}
+			out = append(out, map[string]any{"id": fmt.Sprintf("%s-%s-%d", measure, store, i), "store_id": store, measure: value})
+		}
+	}
+	return out
 }
 
 func TestFailedMemoryKeepsEachSlice(t *testing.T) {

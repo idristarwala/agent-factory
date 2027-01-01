@@ -57,6 +57,15 @@ func (s *Store) MigrateDownV27() error {
 	return s.execAll(schemaV27DownSQL())
 }
 
+// DeleteDiscoveryMemory removes one memory row for this tenant.
+func (s *Store) DeleteDiscoveryMemory(domainID, scope, kind, fingerprint string) error {
+	return s.retryBusy(func() error {
+		_, err := s.db.Exec(s.q(`DELETE FROM discovery_memory WHERE tenant_id = ? AND domain_id = ? AND scope = ? AND kind = ? AND fingerprint = ?`),
+			s.tenantKey(), domainID, scope, kind, fingerprint)
+		return err
+	})
+}
+
 // PutDiscoveryMemory stores one cross-run discovery memory row.
 // The same tenant, domain, scope, kind, and fingerprint replace the earlier row.
 func (s *Store) PutDiscoveryMemory(entry model.DiscoveryMemoryEntry) error {

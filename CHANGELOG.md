@@ -4,7 +4,7 @@
 
 ### Discovery
 
-- Discovery runs enforce `max_cost_usd` and `max_tokens` by reserving each model call's worst-case cost and tokens before the call. Timeouts keep that hold. Swarm accounting charges actual provider spend. Two turns with no new supported findings stop the loop and keep partial results. Cross-run memory stores code-verified findings, quirks, and failed hypotheses separately from LLM synthesis, scoped by tenant and domain. Hypothesis traces record cost, tokens, latency, queries, and the verification verdict. Providers accept `temperature` and `seed` for reproducible discovery and benchmark runs. See #868.
+- Discovery runs enforce `max_cost_usd` and `max_tokens` by reserving each model call's worst-case cost and tokens before the call. Timeouts keep that hold. Swarm accounting charges actual provider spend. Two turns with no new supported findings stop the loop and keep partial results. Cross-run memory stores code-verified findings, quirks, and failed hypotheses separately from LLM synthesis, scoped by tenant and domain. Confirmed memory keeps the measure. Only a real rejection is stored as failed; an inconclusive check is not. Hypothesis traces record cost, tokens, latency, queries, and the verification verdict. Providers accept `temperature` and `seed` for reproducible discovery and benchmark runs. See #868.
 
 ### Evaluation
 

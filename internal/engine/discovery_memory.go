@@ -114,30 +114,39 @@ func (f *Factory) persistDiscoveryOutcome(d model.Domain, req InvestigationReque
 }
 
 // rememberConfirmedDiscovery writes validated memory only for patterns that
-// passed holdout and false-discovery checks. Candidates the holdout rejected
-// are stored as failed. Trace verdicts are updated to match.
-func (f *Factory) rememberConfirmedDiscovery(d model.Domain, req InvestigationRequest, candidates []detectedPattern, confirmed []map[string]any) {
+// passed holdout and false-discovery checks. Real rejections are stored as
+// failed. Inconclusive checks stay out of failed memory. Trace verdicts are
+// updated to match. A later confirmation removes an earlier failed entry for
+// the same mechanism, measure, and slice.
+func (f *Factory) rememberConfirmedDiscovery(d model.Domain, req InvestigationRequest, verdicts []map[string]any) {
 	if f == nil || f.Store == nil || req.CleanMemory {
 		return
 	}
 	now := f.Clock.NowISO()
 	scope := memoryScope(req)
-	kept := map[string]bool{}
-	for _, row := range confirmed {
-		mechanism := strings.TrimSpace(fmt.Sprint(row["mechanism"]))
-		measure := strings.TrimSpace(fmt.Sprint(row["measure"]))
+	outcome := map[string]string{}
+	for _, row := range verdicts {
+		mechanism := memoryText(row["mechanism"])
+		measure := memoryText(row["measure"])
 		slice, _ := row["slice"].(map[string]any)
-		kind := discovery.ClassifyMemoryKind("supported", mechanism, req.Question)
+		status := memoryText(row["validation_status"])
+		confirmed, _ := row["confirmed"].(bool)
+		key := memoryMatchKey(mechanism, measure, slice)
 		statement := mechanism + " " + fmt.Sprint(slice)
-		f.rememberDiscovery(d.ID, req, scope, kind, discovery.MemorySourceCode, mechanism, measure, slice, statement, true, now)
-		kept[mechanism+"|"+fmt.Sprint(slice)] = true
-	}
-	for _, cand := range candidates {
-		key := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-		if kept[key] {
-			continue
+		switch {
+		case confirmed || status == "confirmed":
+			kind := discovery.ClassifyMemoryKind("supported", mechanism, req.Question)
+			f.forgetDiscoveryKind(d.ID, scope, discovery.MemoryFailed, mechanism, measure, slice)
+			f.rememberDiscovery(d.ID, req, scope, kind, discovery.MemorySourceCode, mechanism, measure, slice, statement, true, now)
+			outcome[key] = "confirmed"
+		case status == "failed" || status == "holdout_rejected":
+			f.forgetDiscoveryKind(d.ID, scope, discovery.MemoryValidated, mechanism, measure, slice)
+			f.forgetDiscoveryKind(d.ID, scope, discovery.MemoryQuirk, mechanism, measure, slice)
+			f.rememberDiscovery(d.ID, req, scope, discovery.MemoryFailed, discovery.MemorySourceCode, mechanism, measure, slice, statement, true, now)
+			outcome[key] = "failed"
+		default:
+			outcome[key] = "inconclusive"
 		}
-		f.rememberDiscovery(d.ID, req, scope, discovery.MemoryFailed, discovery.MemorySourceCode, cand.Mechanism, cand.Measure, cand.Slice, cand.Mechanism+" "+fmt.Sprint(cand.Slice), true, now)
 	}
 	if req.InvestigationID == "" {
 		return
@@ -147,15 +156,40 @@ func (f *Factory) rememberConfirmedDiscovery(d model.Domain, req InvestigationRe
 		return
 	}
 	for _, trace := range traces {
-		key := trace.Mechanism + "|" + fmt.Sprint(trace.Slice)
-		switch {
-		case kept[key]:
+		key := memoryMatchKey(trace.Mechanism, trace.Measure, trace.Slice)
+		switch outcome[key] {
+		case "confirmed":
 			trace.Verdict = "confirmed"
-		case trace.Verdict == "supported":
-			trace.Verdict = "holdout_rejected"
+		case "failed":
+			if trace.Verdict == "supported" || trace.Verdict == "confirmed" || trace.Verdict == "inconclusive" {
+				trace.Verdict = "holdout_rejected"
+			}
+		case "inconclusive":
+			if trace.Verdict == "supported" {
+				trace.Verdict = "inconclusive"
+			}
 		}
 		_ = f.Store.PutDiscoveryTrace(trace)
 	}
+}
+
+func memoryText(v any) string {
+	text := strings.TrimSpace(fmt.Sprint(v))
+	if text == "<nil>" {
+		return ""
+	}
+	return text
+}
+
+func memoryMatchKey(mechanism, measure string, slice map[string]any) string {
+	return mechanism + "|" + measure + "|" + fmt.Sprint(slice)
+}
+
+func (f *Factory) forgetDiscoveryKind(domainID, scope, kind, mechanism, measure string, slice map[string]any) {
+	if f == nil || f.Store == nil {
+		return
+	}
+	_ = f.Store.DeleteDiscoveryMemory(domainID, scope, kind, discovery.MemoryFingerprint(kind, mechanism, measure, slice))
 }
 
 func (f *Factory) rememberDiscovery(domainID string, req InvestigationRequest, scope, kind, source, mechanism, measure string, slice map[string]any, statement string, verified bool, now string) {

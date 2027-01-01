@@ -85,6 +85,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	stall := 0
 	stopReason := "max_rounds"
 	followSlice := map[string]any{}
+	var lastVerdicts []map[string]any
 
 	for round := startRound; round <= maxRounds; round++ {
 		if cancelled, current := f.investigationCancelled(run.ID); cancelled {
@@ -240,8 +241,9 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			CriticWoke: criticWoke, CriticReason: criticReason, ArbiterVerdict: arbiter, CreatedAt: f.Clock.NowISO(),
 		}
 
-		confirmed := f.confirmSwarmPatterns(d, run, snapHash, merged, rawDiscovery, rawHoldout, snap)
-		f.rememberConfirmedDiscovery(d, req, merged, confirmed)
+		verdicts := f.confirmSwarmPatternVerdicts(d, run, snapHash, merged, rawDiscovery, rawHoldout, snap)
+		confirmed := confirmedSwarmPatterns(verdicts)
+		lastVerdicts = verdicts
 		if len(confirmed) == 0 && len(run.ConfirmedPatterns) > 0 {
 			confirmed = run.ConfirmedPatterns
 		}
@@ -288,6 +290,9 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	}
 
 	run.StopReason = stopReason
+	// Memory is written once from the last confirmation, so a lead that was
+	// inconclusive in an earlier round is not left behind as a failed finding.
+	f.rememberConfirmedDiscovery(d, req, lastVerdicts)
 	if run.Status != model.InvestigationBudget && run.Status != model.InvestigationCancelled {
 		if swarmDiscoveryFailed(partitions, run) {
 			run.Status, run.State = model.InvestigationFailed, model.InvestigationFailed
@@ -378,8 +383,33 @@ func (f *Factory) runPartitionSearch(ctx context.Context, run model.Investigatio
 }
 
 func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
+	return confirmedSwarmPatterns(f.confirmSwarmPatternVerdicts(d, run, snapHash, candidates, discovery, holdout, snap))
+}
+
+func confirmedSwarmPatterns(verdicts []map[string]any) []map[string]any {
+	var confirmed []map[string]any
+	for _, item := range verdicts {
+		if item["confirmed"] == true {
+			confirmed = append(confirmed, item)
+		}
+	}
+	return confirmed
+}
+
+// confirmSwarmPatternVerdicts scores every candidate. Confirmed patterns,
+// holdout or harm rejections, and inconclusive checks stay distinct so memory
+// does not treat an undecided lead as a failed finding.
+func (f *Factory) confirmSwarmPatternVerdicts(d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
 	if snap.Truncated {
-		return nil
+		out := make([]map[string]any, 0, len(candidates))
+		for _, cand := range candidates {
+			out = append(out, map[string]any{
+				"slice": cand.Slice, "mechanism": cand.Mechanism, "measure": cand.Measure,
+				"validation_status": "inconclusive", "confirmed": false,
+				"reason": "truncated data cannot confirm a pattern",
+			})
+		}
+		return out
 	}
 	family, _ := f.Store.CountTriedHypotheses(run.DomainID, run.ID)
 	if family < 1 {
@@ -396,7 +426,7 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 	adjusted := learning.AdjustPValues(raws, method)
 	ebh := learning.EBHFromP(raws, f.discoveryPolicy(d).Alpha)
 	alpha := f.discoveryPolicy(d).Alpha
-	var confirmed []map[string]any
+	var verdicts []map[string]any
 	holdoutCache := map[string][]detectedPattern{}
 	for i, cand := range candidates {
 		keys := append([]string{}, cand.SliceKeys...)
@@ -474,7 +504,7 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			_ = f.markHypothesis(*row, status, cand.PValue, adjusted[i], nil)
 		}
 		item := map[string]any{
-			"slice": cand.Slice, "mechanism": cand.Mechanism, "onset": cand.Onset, "support": cand.Support,
+			"slice": cand.Slice, "mechanism": cand.Mechanism, "measure": cand.Measure, "onset": cand.Onset, "support": cand.Support,
 			"effect_size": cand.Effect, "p_value": cand.PValue, "adjusted_p": adjusted[i], "hypothesis_count": family,
 			"validation_status": verdict, "confirmed": verdict == "confirmed", "reason": reason,
 			"holdout": holdOK, "harm_pass": harm.Pass, "path": cand.Path, "source": discoveryFindingSource(cand.Path), "e_value": learning.PToE(cand.PValue),
@@ -491,24 +521,24 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 				item["validation_status"] = verdict
 				item["confirmed"] = false
 				item["reason"] = reason
-				continue
+			} else {
+				pattern := PatternValidation{
+					ID: ids.New("pat"), DomainID: run.DomainID, Statement: cand.Mechanism + " " + fmt.Sprint(cand.Slice),
+					Slice: fmt.Sprint(cand.Slice), Verdict: "supports", Reason: reason,
+					Holdout: map[string]any{"supported": holdOK, "investigation_id": run.ID},
+					RawP:    cand.PValue, AdjustedP: adjusted[i], Correction: method,
+					HypothesisCount: family, DiscoveryRunID: run.ID, CreatedAt: f.Clock.NowISO(),
+					Replication: &gate, EventOver: cand.EventOver,
+				}
+				_ = f.save("pattern", pattern.ID, pattern)
+				item["id"] = pattern.ID
+				item["pattern_id"] = pattern.ID
+				_ = f.ensurePatternMonitor(f.patternReviewFromValidation(pattern), "")
 			}
-			pattern := PatternValidation{
-				ID: ids.New("pat"), DomainID: run.DomainID, Statement: cand.Mechanism + " " + fmt.Sprint(cand.Slice),
-				Slice: fmt.Sprint(cand.Slice), Verdict: "supports", Reason: reason,
-				Holdout: map[string]any{"supported": holdOK, "investigation_id": run.ID},
-				RawP:    cand.PValue, AdjustedP: adjusted[i], Correction: method,
-				HypothesisCount: family, DiscoveryRunID: run.ID, CreatedAt: f.Clock.NowISO(),
-				Replication: &gate, EventOver: cand.EventOver,
-			}
-			_ = f.save("pattern", pattern.ID, pattern)
-			item["id"] = pattern.ID
-			item["pattern_id"] = pattern.ID
-			_ = f.ensurePatternMonitor(f.patternReviewFromValidation(pattern), "")
-			confirmed = append(confirmed, item)
 		}
+		verdicts = append(verdicts, item)
 	}
-	return confirmed
+	return verdicts
 }
 
 func (f *Factory) ensurePartitions(run model.InvestigationRun, req InvestigationRequest, records []map[string]any) []model.InvestigationPartition {
