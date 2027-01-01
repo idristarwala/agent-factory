@@ -12,7 +12,6 @@ import (
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
-	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
 const (
@@ -685,11 +684,11 @@ func (l *Loop) scanDiscoveryTools(d model.Domain, req Request, records []map[str
 		raw, err := l.callDiscoveryRegistryTool(d, tool.Name, args)
 		note := map[string]any{"tool": tool.Name, "ok": err == nil}
 		if err != nil {
-			note["error"] = redact.Text(err.Error())
+			note["error"] = redactDiscoveryError(err)
 			notes = append(notes, note)
 			continue
 		}
-		note["result"] = redact.Value(summarizeToolResult(raw))
+		note["result"] = safeToolNoteResult(raw)
 		notes = append(notes, note)
 		found = append(found, findingsFromToolResult(tool.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
 		found = append(found, findingsFromForecastResult(tool.Name, raw, records, keys, measure)...)
@@ -714,11 +713,11 @@ func (l *Loop) executeDiscoveryToolCalls(d model.Domain, req Request, records []
 		raw, err := l.callDiscoveryRegistryTool(d, call.Function.Name, args)
 		note := map[string]any{"tool": call.Function.Name, "ok": err == nil}
 		if err != nil {
-			note["error"] = redact.Text(err.Error())
+			note["error"] = redactDiscoveryError(err)
 			notes = append(notes, note)
 			continue
 		}
-		note["result"] = redact.Value(summarizeToolResult(raw))
+		note["result"] = safeToolNoteResult(raw)
 		notes = append(notes, note)
 		found = append(found, findingsFromToolResult(call.Function.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
 		found = append(found, findingsFromForecastResult(call.Function.Name, raw, records, keys, measure)...)

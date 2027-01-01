@@ -4,7 +4,7 @@
 
 ### Security
 
-- Discovery prompts mask personal data and fence untrusted dataset text before any model call. `internal/redact` detects emails, phones, SSNs, payment cards, customer names, street addresses, and loyalty IDs. Injected instructions in free-text fields cannot grant tools or change budgets. CodeMode accounts runtime-sized Starlark repeats, concatenations, and list growth against `MemoryMB`. SQL timeout and string-literal lexing stay with #860. See #871.
+- Discovery prompts mask personal data and fence untrusted dataset text before any model call. Personal-data helpers detect emails, phones, SSNs, payment cards, customer names, street addresses, and loyalty IDs without changing secret-only `Text` and `Value`. Stored investigation runs, discovery events, and retention archives mask the same personal data. Injected instructions in dataset text cannot grant tools or change budgets. CodeMode accounts runtime-sized Starlark allocation against `MemoryMB` and keeps list `+=` in place. SQL timeout and string-literal lexing stay with #860. See #871.
 
 ### Evaluation
 

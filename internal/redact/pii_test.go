@@ -7,7 +7,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
-func TestTextMasksPersonalData(t *testing.T) {
+func TestPersonalTextMasksPersonalData(t *testing.T) {
 	cases := []string{
 		"write to jane.doe@example.com please",
 		"call 415-555-0134 today",
@@ -16,32 +16,71 @@ func TestTextMasksPersonalData(t *testing.T) {
 		"ship to 123 Market Street",
 	}
 	for _, sample := range cases {
-		got := redact.Text(sample)
+		got := redact.PersonalText(sample)
 		if got == sample || !strings.Contains(got, "[redacted]") {
 			t.Fatalf("expected PII mask for %q, got %q", sample, got)
 		}
-		if redact.Text(got) != got {
+		if redact.PersonalText(got) != got {
 			t.Fatalf("redaction must be deterministic for %q", sample)
+		}
+		if redact.Text(sample) != sample {
+			t.Fatalf("secret redaction must leave personal data alone: %q", sample)
 		}
 	}
 }
 
-func TestValueMasksPersonalKeysAndLeavesMeasures(t *testing.T) {
-	got := redact.Value(map[string]any{
-		"customer_name": "Ada Lovelace",
-		"loyalty_id":    "LOY-998877",
-		"email":         "ada@example.com",
-		"store_id":      "S2",
-		"sales_qty":     4,
-		"sku":           "SKU-G1",
+func TestPersonalTextLeavesOrdinaryRetailText(t *testing.T) {
+	keep := []string{
+		"pump 4 was off for 3 days on the same road",
+		"2 units returned in the same way",
+		"sold 20 of the new items in court",
+		"barcode 5901234123457",
+		"ean 4006381333931",
+	}
+	for _, sample := range keep {
+		if got := redact.PersonalText(sample); got != sample {
+			t.Fatalf("ordinary text changed: %q -> %q", sample, got)
+		}
+	}
+}
+
+func TestPersonalValueMasksNamesAndKeepsChannelCounts(t *testing.T) {
+	got := redact.PersonalValue(map[string]any{
+		"customerName":          "Ada Lovelace",
+		"Customer Fname":        "Ada",
+		"Customer Lname":        "Lovelace",
+		"Customer Street":       "12 Market Street",
+		"guest_name":            "Grace Hopper",
+		"customer_phone_number": "415-555-0199",
+		"emails":                "ada@example.com",
+		"loyalty_id":            "LOY-998877",
+		"store_id":              "S2",
+		"sales_qty":             4,
+		"sku":                   "SKU-G1",
+		"ip_address":            "10.0.0.8",
+		"store_address":         "warehouse dock",
+		"by_channel":            map[string]any{"mobile": 42, "email": 12},
+		"evidence":              map[string]any{"name": "customer_name", "value": "Ada Lovelace"},
 	}).(map[string]any)
-	for _, key := range []string{"customer_name", "loyalty_id", "email"} {
+	for _, key := range []string{"customerName", "Customer Fname", "Customer Lname", "Customer Street", "guest_name", "customer_phone_number", "emails", "loyalty_id"} {
 		if got[key] != "[redacted]" {
 			t.Fatalf("%s=%#v", key, got[key])
 		}
 	}
-	if got["store_id"] != "S2" || got["sku"] != "SKU-G1" {
+	if got["store_id"] != "S2" || got["sku"] != "SKU-G1" || got["ip_address"] != "10.0.0.8" || got["store_address"] != "warehouse dock" {
 		t.Fatalf("analytical fields changed: %#v", got)
+	}
+	channel := got["by_channel"].(map[string]any)
+	if channel["mobile"] != 42 || channel["email"] != 12 {
+		t.Fatalf("channel counts changed: %#v", channel)
+	}
+	evidence := got["evidence"].(map[string]any)
+	if evidence["value"] != "[redacted]" {
+		t.Fatalf("name/value evidence was not masked: %#v", evidence)
+	}
+	plain := redact.Value(map[string]any{"customer_name": "Ada Lovelace", "address": "12 Market Street"}).(map[string]any)
+	if plain["customer_name"] != "Ada Lovelace" {
+		t.Fatalf("Value must stay secret-only: %#v", plain)
 	}
 }
 

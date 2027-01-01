@@ -228,6 +228,9 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 	predeclared[codemodeAddName] = starlark.NewBuiltin(codemodeAddName, state.builtinAdd)
 	predeclared[codemodeAppendName] = starlark.NewBuiltin(codemodeAppendName, state.builtinAppend)
 	predeclared[codemodeExtendName] = starlark.NewBuiltin(codemodeExtendName, state.builtinExtend)
+	predeclared[codemodeIAddName] = starlark.NewBuiltin(codemodeIAddName, state.builtinIAdd)
+	predeclared[codemodeModName] = starlark.NewBuiltin(codemodeModName, state.builtinMod)
+	predeclared[codemodeMethodName] = starlark.NewBuiltin(codemodeMethodName, state.builtinMethod)
 	if vars == nil {
 		predeclared["call"] = starlark.NewBuiltin("call", state.builtinCall)
 	}

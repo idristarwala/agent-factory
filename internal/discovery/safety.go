@@ -2,7 +2,6 @@ package discovery
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/checks"
@@ -15,9 +14,9 @@ const (
 	untrustedClose = "<<<END_UNTRUSTED_DATA>>>"
 )
 
-var untrustedFieldHints = []string{
-	"reason", "review", "note", "notes", "comment", "description", "message",
-	"feedback", "text", "address", "narrative",
+var untrustedSnapshotKeys = map[string]bool{
+	"tables": true, "signals": true, "scan": true, "previous_error": true,
+	"ledger": true, "findings": true,
 }
 
 func discoverySafetyPrompt() string {
@@ -35,7 +34,7 @@ func fenceDiscoverySnapshot(snapshot map[string]any) map[string]any {
 	if snapshot == nil {
 		return map[string]any{}
 	}
-	safe, _ := redactDiscoveryValue("", snapshot).(map[string]any)
+	safe, _ := redactDiscoveryValue("", snapshot, false).(map[string]any)
 	if safe == nil {
 		safe = map[string]any{}
 	}
@@ -43,47 +42,45 @@ func fenceDiscoverySnapshot(snapshot map[string]any) map[string]any {
 	return safe
 }
 
-func redactDiscoveryValue(key string, v any) any {
+func redactDiscoveryValue(key string, v any, untrusted bool) any {
+	untrusted = untrusted || untrustedSnapshotKeys[key]
 	switch t := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for child, item := range t {
-			out[child] = redactDiscoveryValue(child, item)
+			out[child] = redactDiscoveryValue(child, item, untrusted)
 		}
-		redacted, _ := redact.Value(out).(map[string]any)
+		redacted, _ := redact.PersonalValue(out).(map[string]any)
 		if redacted == nil {
 			return out
 		}
-		// redact.Value JSON-normalizes maps. Restore the original types the
-		// discovery tests and prompt builder already rely on where possible.
 		return restoreDiscoveryMap(out, redacted)
 	case []map[string]any:
 		out := make([]map[string]any, len(t))
 		for i, item := range t {
-			row, _ := redactDiscoveryValue(key, item).(map[string]any)
+			row, _ := redactDiscoveryValue(key, item, untrusted).(map[string]any)
 			out[i] = row
 		}
 		return out
 	case []any:
 		out := make([]any, len(t))
 		for i, item := range t {
-			out[i] = redactDiscoveryValue(key, item)
+			out[i] = redactDiscoveryValue(key, item, untrusted)
 		}
 		return out
 	case []string:
 		out := make([]string, len(t))
 		for i, item := range t {
-			out[i] = fenceDiscoveryText(key, redact.Text(item))
+			out[i] = fenceDiscoveryText(redact.PersonalText(redact.Text(item)), untrusted)
 		}
 		return out
 	case string:
-		return fenceDiscoveryText(key, redact.Text(t))
+		return fenceDiscoveryText(redact.PersonalText(redact.Text(t)), untrusted)
 	default:
 		if v == nil {
 			return v
 		}
-		redacted := redact.Value(v)
-		return redacted
+		return redact.PersonalValue(v)
 	}
 }
 
@@ -124,7 +121,9 @@ func restoreDiscoveryTyped(original, redacted any) any {
 		if items, ok := redacted.([]any); ok {
 			out := make([]string, 0, len(items))
 			for _, item := range items {
-				out = append(out, fmt.Sprint(item))
+				if s, ok := item.(string); ok {
+					out = append(out, s)
+				}
 			}
 			return out
 		}
@@ -142,11 +141,8 @@ func restoreDiscoveryTyped(original, redacted any) any {
 	return redacted
 }
 
-func fenceDiscoveryText(key, text string) string {
-	if text == "" {
-		return text
-	}
-	if !looksUntrustedField(key) && len(checks.ScanInjection(text)) == 0 {
+func fenceDiscoveryText(text string, untrusted bool) string {
+	if text == "" || !untrusted {
 		return text
 	}
 	cleaned := text
@@ -156,16 +152,6 @@ func fenceDiscoveryText(key, text string) string {
 	cleaned = strings.ReplaceAll(cleaned, untrustedOpen, "")
 	cleaned = strings.ReplaceAll(cleaned, untrustedClose, "")
 	return untrustedOpen + "\n" + cleaned + "\n" + untrustedClose
-}
-
-func looksUntrustedField(key string) bool {
-	lowered := strings.ToLower(strings.TrimSpace(key))
-	for _, hint := range untrustedFieldHints {
-		if lowered == hint || strings.Contains(lowered, hint) {
-			return true
-		}
-	}
-	return false
 }
 
 func allowedDiscoveryToolCalls(allowed []providers.ToolDef, calls []providers.ToolCall) []providers.ToolCall {
@@ -186,7 +172,11 @@ func redactDiscoveryError(err error) string {
 	if err == nil {
 		return ""
 	}
-	return redact.Text(err.Error())
+	return redact.PersonalText(redact.Text(err.Error()))
+}
+
+func safeToolNoteResult(raw any) any {
+	return summarizeToolResult(redact.PersonalValue(raw))
 }
 
 func snapshotHasPII(snapshot map[string]any) bool {

@@ -47,7 +47,7 @@ func Text(text string) string {
 		}
 		out = p.ReplaceAllString(out, "[redacted]")
 	}
-	return redactPII(redactRegistered(out))
+	return redactRegistered(out)
 }
 
 func Value(v any) any {
@@ -75,7 +75,7 @@ func redactValue(v any) any {
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, item := range t {
-			if (looksSecretKey(k) || looksPIIKey(k)) && !emptyValue(item) {
+			if looksSecretKey(k) && !emptyValue(item) {
 				out[k] = "[redacted]"
 			} else {
 				out[k] = redactValue(item)
