@@ -43,6 +43,14 @@ class SidecarTests(unittest.TestCase):
         hw_mae = sum(abs(a - b) for a, b in zip(hw["point"], actual)) / 2
         self.assertLess(auto_mae, hw_mae)
 
+    def test_auto_scores_negative_series_without_clipping(self) -> None:
+        history = [-10, -12, -14, -16, -18, -20, -22, -24, -26, -28, -30, -32]
+        got = forecast_series({"values": history, "horizon": 2, "backend": "python-stdlib"})
+        scores = got["scores"]
+        self.assertGreater(len(set(scores.values())), 1)
+        self.assertLess(scores["naive"], 10)
+        self.assertTrue(all(v < 0 for v in got["point"]))
+
     def test_statsforecast_backend_fails_when_missing(self) -> None:
         try:
             import statsforecast  # noqa: F401

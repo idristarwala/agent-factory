@@ -38,7 +38,9 @@ func forecastCandidate(model string, history []float64, horizon, period int, per
 // ChooseAutoModel backtests the go-fallback models on recent history and
 // returns the one with the lowest recency-weighted MAE. Short series that
 // cannot support two training folds fall back to repeating the last value.
-func ChooseAutoModel(history []float64, horizon, period int) AutoChoice {
+// nonNegative must match the forecasts the caller will return: score clipped
+// points only when the returned forecast is clipped.
+func ChooseAutoModel(history []float64, horizon, period int, nonNegative bool) AutoChoice {
 	if horizon < 1 {
 		horizon = 1
 	}
@@ -49,7 +51,7 @@ func ChooseAutoModel(history []float64, horizon, period int) AutoChoice {
 	minTrain := max(6, horizon+2)
 	origins := autoOrigins(history, horizon, minTrain)
 	choice.Folds = len(origins)
-	if len(origins) < 2 {
+	if len(origins) == 0 {
 		choice.Model = "naive"
 		choice.Reason = fmt.Sprintf("series of %d points is too short for a reliable backtest at horizon %d; repeating the last value", len(history), horizon)
 		return choice
@@ -70,7 +72,10 @@ func ChooseAutoModel(history []float64, horizon, period int) AutoChoice {
 		}
 		periods := DetectPeriods(train)
 		for _, model := range autoCandidates {
-			pred := clipNonNeg(forecastCandidate(model, train, horizon, foldPeriod, periods))
+			pred := forecastCandidate(model, train, horizon, foldPeriod, periods)
+			if nonNegative {
+				pred = clipNonNeg(pred)
+			}
 			weighted[model] += weight * mae(actual, pred)
 		}
 	}
@@ -81,6 +86,11 @@ func ChooseAutoModel(history []float64, horizon, period int) AutoChoice {
 			bestScore = score
 			best = model
 		}
+	}
+	if len(origins) < 2 {
+		choice.Model = "naive"
+		choice.Reason = fmt.Sprintf("series of %d points is too short for a reliable backtest at horizon %d; repeating the last value", len(history), horizon)
+		return choice
 	}
 	if best == "" {
 		best = "naive"
@@ -116,10 +126,10 @@ func mae(actual, pred []float64) float64 {
 	return s / float64(n)
 }
 
-func resolveForecastModel(requested string, history []float64, horizon, period int) (string, *AutoChoice) {
+func resolveForecastModel(requested string, history []float64, horizon, period int, nonNegative bool) (string, *AutoChoice) {
 	if !isAutoModel(requested) {
 		return requested, nil
 	}
-	choice := ChooseAutoModel(history, horizon, period)
+	choice := ChooseAutoModel(history, horizon, period, nonNegative)
 	return choice.Model, &choice
 }

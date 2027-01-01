@@ -145,7 +145,8 @@ func toolForecastSeries(args map[string]any) (any, error) {
 	if period <= 0 {
 		period = DetectPeriod(history)
 	}
-	model, choice := resolveForecastModel(requested, history, horizon, period)
+	nonNegative := boolArg(args["non_negative"], true)
+	model, choice := resolveForecastModel(requested, history, horizon, period, nonNegative)
 	periods := DetectPeriods(history)
 	point := forecastCandidate(model, history, horizon, period, periods)
 	qs := parseQuantiles(args["quantiles"])
@@ -249,7 +250,8 @@ func toolBacktest(args map[string]any) (any, error) {
 		_ = stamps
 		foldModel := model
 		if model == "auto" {
-			foldModel = ChooseAutoModel(train, horizon, period).Model
+			// Backtest points are clipped, so selection scores clipped forecasts.
+			foldModel = ChooseAutoModel(train, horizon, period, true).Model
 		}
 		point := clipNonNeg(forecastCandidate(foldModel, train, horizon, period, DetectPeriods(train)))
 		qs := residualQuantiles(train, point, []float64{0.1, 0.5, 0.9})
@@ -299,10 +301,16 @@ func toolSelect(args map[string]any) (any, error) {
 	scores := map[string]float64{}
 	weights := map[string]float64{}
 	reason := ""
+	period := intArg(args["period"], 0)
+	if period <= 0 {
+		period = DetectPeriod(history)
+	}
+	metric := "mase"
 	if class.Class != "intermittent" && class.Class != "lumpy" {
-		choice := ChooseAutoModel(history, horizon, intArg(args["period"], 0))
+		choice := ChooseAutoModel(history, horizon, period, boolArg(args["non_negative"], true))
 		best = choice.Model
 		reason = choice.Reason
+		metric = choice.Metric
 		for model, score := range choice.Scores {
 			scores[model] = score
 		}
@@ -350,7 +358,7 @@ func toolSelect(args map[string]any) (any, error) {
 	return map[string]any{
 		"engine": EngineGoFallback, "fallback": true, "selected": best, "scores": scores,
 		"weights": weights, "demand_class": class, "forecast": fc, "cutoff": cut,
-		"leakage_events": cut.LeakageEvents, "selection_reason": reason,
+		"leakage_events": cut.LeakageEvents, "selection_reason": reason, "metric": metric,
 	}, nil
 }
 

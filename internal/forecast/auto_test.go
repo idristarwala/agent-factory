@@ -155,6 +155,43 @@ func TestAutoBacktestHasZeroLeakage(t *testing.T) {
 	}
 }
 
+func TestAutoScoresUnclippedForecastsWhenNegativesAreAllowed(t *testing.T) {
+	history := []float64{-10, -12, -14, -16, -18, -20, -22, -24, -26, -28, -30, -32}
+	got, err := Handle(ToolForecastSeries, map[string]any{
+		"values": asAnySeries(history), "horizon": 2, "non_negative": false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	scores := row["scores"].(map[string]float64)
+	if len(scores) == 0 {
+		t.Fatal("expected backtest scores")
+	}
+	same := true
+	var first float64
+	for i, model := range []string{"naive", "seasonal_naive", "theta", "arima", "holt_winters", "mstl"} {
+		if i == 0 {
+			first = scores[model]
+			continue
+		}
+		if math.Abs(scores[model]-first) > 1e-9 {
+			same = false
+		}
+	}
+	if same {
+		t.Fatalf("clipped scoring made every model tie: %#v", scores)
+	}
+	if scores["naive"] > 10 {
+		t.Fatalf("naive score %.4f looks like clipped error, not the returned forecast", scores["naive"])
+	}
+	for _, v := range row["point"].([]float64) {
+		if v >= 0 {
+			t.Fatalf("non_negative false should keep a negative forecast, got %v", row["point"])
+		}
+	}
+}
+
 func TestSelectForecastModelReportsReason(t *testing.T) {
 	history := weeklyStockHistory()
 	got, err := Handle(ToolSelectForecastModel, map[string]any{
@@ -169,5 +206,12 @@ func TestSelectForecastModelReportsReason(t *testing.T) {
 	}
 	if strings.TrimSpace(row["selection_reason"].(string)) == "" {
 		t.Fatal("select must report why")
+	}
+	if row["metric"] != "mae" {
+		t.Fatalf("metric=%v", row["metric"])
+	}
+	scores := row["scores"].(map[string]float64)
+	if _, ok := scores[row["selected"].(string)]; !ok {
+		t.Fatalf("selected %v missing from scores %#v", row["selected"], scores)
 	}
 }

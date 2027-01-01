@@ -154,7 +154,8 @@ def choose_auto_model(history: Sequence[float], horizon: int, period: int) -> di
         train, actual = history[:end], history[end : end + horizon]
         fold_period = period or detect_period(train)
         for name, fn in candidates.items():
-            pred = [max(0.0, v) for v in fn(train, horizon, fold_period)]
+            # Score the same unclipped forecasts the stdlib path returns.
+            pred = list(fn(train, horizon, fold_period))
             weighted[name] += weight * _mae(actual, pred)
     scores = {name: round(weighted[name] / weight_sum, 6) for name in candidates}
     best = min(candidates, key=lambda name: (scores[name], name != "naive", name))
