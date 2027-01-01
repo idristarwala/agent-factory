@@ -7,6 +7,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 POSTGRES=0
+SAVED_DATABASE_URL="${DATABASE_URL:-}"
+# Required CI runs the race suite without DATABASE_URL. Keep Postgres for the
+# optional --postgres step only, matching the separate postgres CI job.
+unset DATABASE_URL
 for arg in "$@"; do
   case "$arg" in
     --postgres) POSTGRES=1 ;;
@@ -70,7 +74,7 @@ need_cmd() {
 }
 
 setup_ci_go() {
-  need_cmd go
+  need_cmd go || return 1
   local version
   version="$(go env GOVERSION 2>/dev/null || true)"
   if [[ "$version" != "go${CI_GO_VERSION}" ]]; then
@@ -78,7 +82,7 @@ setup_ci_go() {
     export GOTOOLCHAIN="go${CI_GO_VERSION}"
   fi
   local goroot
-  goroot="$(go env GOROOT)"
+  goroot="$(go env GOROOT)" || return 1
   GO_BIN="$goroot/bin/go"
   GOFMT_BIN="$goroot/bin/gofmt"
   if [[ ! -x "$GO_BIN" || ! -x "$GOFMT_BIN" ]]; then
@@ -113,13 +117,13 @@ gofmt_check() {
 coverage_and_race_tests() {
   local pkgs
   mapfile -t pkgs < <("$GO_BIN" list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... | grep -Ev '/internal/(engine|lessons|api|store)$')
-  "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-packages.out "${pkgs[@]}"
-  "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-lessons.out ./internal/lessons
-  "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-api.out ./internal/api
-  "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-store.out ./internal/store
+  "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-packages.out "${pkgs[@]}" || return 1
+  "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-lessons.out ./internal/lessons || return 1
+  "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-api.out ./internal/api || return 1
+  "$GO_BIN" test -race -timeout 10m -covermode=atomic -coverprofile=coverage-store.out ./internal/store || return 1
   local shard
   for shard in 0 1 2 3 4 5 6 7; do
-    bash scripts/ci_engine_shard.sh "$shard" 8
+    bash scripts/ci_engine_shard.sh "$shard" 8 || return 1
   done
 }
 
@@ -128,27 +132,27 @@ coverage_floor() {
     coverage-packages.out \
     coverage-lessons.out \
     coverage-api.out \
-    coverage-store.out
+    coverage-store.out || return 1
   python3 scripts/check_coverage_floor.py coverage.out
 }
 
 plain_build() {
-  python3 scripts/check_webui_placeholder.py
-  CGO_ENABLED=0 "$GO_BIN" build -o /tmp/agent-factory-plain ./cmd/agent-factory
+  python3 scripts/check_webui_placeholder.py || return 1
+  CGO_ENABLED=0 "$GO_BIN" build -o /tmp/agent-factory-plain ./cmd/agent-factory || return 1
   /tmp/agent-factory-plain version
 }
 
 web_ci() {
-  python3 scripts/check_webui_placeholder.py
+  python3 scripts/check_webui_placeholder.py || return 1
   (cd web && npm ci && npm run typecheck && npm run lint && npm test && npm run build)
 }
 
 binary_quickstart() {
-  (cd web && npm ci && npm run typecheck && npm run build)
-  python3 scripts/sync_webui.py
-  CGO_ENABLED=0 "$GO_BIN" build -o agent-factory ./cmd/agent-factory
-  ./agent-factory version
-  ./agent-factory quickstart
+  (cd web && npm ci && npm run typecheck && npm run build) || return 1
+  python3 scripts/sync_webui.py || return 1
+  CGO_ENABLED=0 "$GO_BIN" build -o agent-factory ./cmd/agent-factory || return 1
+  ./agent-factory version || return 1
+  ./agent-factory quickstart || return 1
   python3 scripts/check_embedded_ui.py --binary ./agent-factory --dist web/dist
 }
 
@@ -167,27 +171,27 @@ serve_smoke() {
     fi
     sleep 1
   done
-  curl -fsS "http://127.0.0.1:${port}/" | grep -q "Agent Factory"
-  test "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/api/status")" = "401"
-  curl -fsS -H "Authorization: Bearer ci-bootstrap-token" "http://127.0.0.1:${port}/api/status" >/dev/null
+  curl -fsS "http://127.0.0.1:${port}/" | grep -q "Agent Factory" || { kill "$pid" >/dev/null 2>&1 || true; return 1; }
+  test "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/api/status")" = "401" || { kill "$pid" >/dev/null 2>&1 || true; return 1; }
+  curl -fsS -H "Authorization: Bearer ci-bootstrap-token" "http://127.0.0.1:${port}/api/status" >/dev/null || { kill "$pid" >/dev/null 2>&1 || true; return 1; }
   kill "$pid" >/dev/null 2>&1 || true
   wait "$pid" >/dev/null 2>&1 || true
 }
 
 openapi_check() {
-  "$GO_BIN" run ./cmd/openapi-gen
-  git diff --exit-code internal/openapi/openapi.json
-  python3 -c 'import json,sys; v=json.load(open("internal/openapi/openapi.json"))["info"]["version"]; sys.exit(0 if v=="1.3.3" else "OpenAPI info.version %s != 1.3.3" % v)'
+  "$GO_BIN" run ./cmd/openapi-gen || return 1
+  git diff --exit-code internal/openapi/openapi.json || return 1
+  python3 -c 'import json,sys; v=json.load(open("internal/openapi/openapi.json"))["info"]["version"]; sys.exit(0 if v=="1.3.3" else "OpenAPI info.version %s != 1.3.3" % v)' || return 1
   python3 scripts/check_openapi_typed.py
 }
 
 routedef_check() {
-  python3 scripts/generate_routedef.py
+  python3 scripts/generate_routedef.py || return 1
   git diff --exit-code internal/api/routedef_table.go
 }
 
 govulncheck_run() {
-  "$GO_BIN" install golang.org/x/vuln/cmd/govulncheck@latest
+  "$GO_BIN" install golang.org/x/vuln/cmd/govulncheck@latest || return 1
   local bin
   bin="$("$GO_BIN" env GOPATH)/bin/govulncheck"
   "$bin" ./...
@@ -206,10 +210,11 @@ reset_postgres_db() {
 }
 
 postgres_tests() {
-  if [[ -z "${DATABASE_URL:-}" ]]; then
+  if [[ -z "${SAVED_DATABASE_URL:-}" ]]; then
     echo "DATABASE_URL is unset" >&2
     return 1
   fi
+  local DATABASE_URL="$SAVED_DATABASE_URL"
   need_cmd psql
   local base="${DATABASE_URL%%\?*}"
   local admin="${base%/*}"
@@ -220,13 +225,13 @@ postgres_tests() {
   fi
   # CI starts from an empty Postgres service. Recreate the databases so a
   # second local run does not fail on leftover rows.
-  reset_postgres_db "$admin" "$engine_db"
-  reset_postgres_db "$admin" agent_factory_store
+  reset_postgres_db "$admin" "$engine_db" || return 1
+  reset_postgres_db "$admin" agent_factory_store || return 1
   local pattern
-  pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/engine)"
+  pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/engine)" || return 1
   DATABASE_URL="${admin}/${engine_db}${query}" \
-    "$GO_BIN" test -race -timeout 10m ./internal/engine -count=1 -run "$pattern"
-  pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/store)"
+    "$GO_BIN" test -race -timeout 10m ./internal/engine -count=1 -run "$pattern" || return 1
+  pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/store)" || return 1
   DATABASE_URL="${admin}/agent_factory_store${query}" \
     "$GO_BIN" test -race -timeout 10m ./internal/store -count=1 -run "$pattern"
 }
