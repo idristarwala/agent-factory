@@ -219,9 +219,19 @@ func forecastModel(model string, history []float64, horizon, period int, periods
 		return MSTL(history, horizon, periods)
 	case "holt", "ets", "holt_winters", "autoets":
 		return HoltWinters(history, horizon, period)
+	case "croston":
+		return Croston(history, horizon, 0.1, false)
+	case "sba":
+		return Croston(history, horizon, 0.1, true)
+	case "tsb":
+		return TSB(history, horizon, 0.1, 0.05)
 	default:
 		return HoltWinters(history, horizon, period)
 	}
+}
+
+func isIntermittentModel(model string) bool {
+	return model == "croston" || model == "sba" || model == "tsb"
 }
 
 func clipNonNegIfRequested(point []float64, args map[string]any) []float64 {
@@ -341,8 +351,8 @@ func toolSelect(args map[string]any) (any, error) {
 		// trending series keeps the auto choice even when scores are empty.
 		for _, model := range []string{"croston", "sba", "tsb", "seasonal_naive"} {
 			var mase float64
-			if model == "croston" || model == "sba" || model == "tsb" {
-				mase = intermittentBacktestMASE(history, horizon, model)
+			if isIntermittentModel(model) {
+				mase = intermittentBacktestMASE(observed, inventory, horizon, model)
 			} else {
 				btArgs := map[string]any{"values": observed, "horizon": horizon, "model": model, "origins": 3}
 				if len(inventory) == len(observed) {
@@ -381,13 +391,19 @@ func toolSelect(args map[string]any) (any, error) {
 	for model, mase := range scores {
 		weights[model] = (1 / (mase + 1e-6)) / invSum
 	}
-	fcArgs := map[string]any{"values": history, "horizon": horizon, "model": best, "non_negative": boolArg(args["non_negative"], true)}
+	fcArgs := map[string]any{"values": observed, "horizon": horizon, "model": best, "non_negative": boolArg(args["non_negative"], true)}
+	if len(inventory) == len(observed) {
+		fcArgs["inventory"] = inventory
+	}
 	if requestedPeriod > 0 {
 		fcArgs["period"] = requestedPeriod
 	}
-	fc, err := toolForecastSeries(fcArgs)
-	if err != nil && (best == "croston" || best == "sba" || best == "tsb") {
-		fc, err = toolIntermittent(map[string]any{"values": history, "horizon": horizon, "model": best})
+	var fc any
+	if isIntermittentModel(best) {
+		// toolForecastSeries used to accept these names and fit Holt-Winters.
+		fc, err = toolIntermittent(fcArgs)
+	} else {
+		fc, err = toolForecastSeries(fcArgs)
 	}
 	if err != nil {
 		return nil, err
@@ -399,21 +415,12 @@ func toolSelect(args map[string]any) (any, error) {
 	}, nil
 }
 
-func intermittentBacktestMASE(history []float64, horizon int, model string) float64 {
-	if len(history) <= horizon+4 {
+func intermittentBacktestMASE(observed, inventory []float64, horizon int, model string) float64 {
+	if len(observed) <= horizon+4 {
 		return 1
 	}
-	train := history[:len(history)-horizon]
-	actual := history[len(history)-horizon:]
-	var point []float64
-	switch model {
-	case "sba":
-		point = Croston(train, horizon, 0.1, true)
-	case "tsb":
-		point = TSB(train, horizon, 0.1, 0.05)
-	default:
-		point = Croston(train, horizon, 0.1, false)
-	}
+	train, actual := inventoryFold(observed, inventory, len(observed)-horizon, horizon)
+	point := forecastCandidate(model, train, horizon, 1, nil)
 	return MASE(actual, point, train, 1)
 }
 
