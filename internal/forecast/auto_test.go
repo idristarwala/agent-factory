@@ -192,6 +192,69 @@ func TestAutoScoresUnclippedForecastsWhenNegativesAreAllowed(t *testing.T) {
 	}
 }
 
+func TestAutoDetectsPeriodFromTrainingFoldsOnly(t *testing.T) {
+	// A late seasonal swing changes the period inferred from the full history.
+	// Selection must not use that held-out stretch when the caller omitted period.
+	history := make([]float64, 16)
+	for i := range history {
+		history[i] = 10
+	}
+	for i := 12; i < 16; i++ {
+		if i%2 == 0 {
+			history[i] = 20
+		} else {
+			history[i] = 4
+		}
+	}
+	if DetectPeriod(history) == DetectPeriod(history[:10]) {
+		t.Fatalf("fixture does not change the detected period: full=%d train=%d", DetectPeriod(history), DetectPeriod(history[:10]))
+	}
+	leaked := ChooseAutoModel(history, 2, DetectPeriod(history), true)
+	honest := ChooseAutoModel(history, 2, 0, true)
+	if leaked.Scores["holt_winters"] == honest.Scores["holt_winters"] && leaked.Scores["seasonal_naive"] == honest.Scores["seasonal_naive"] {
+		t.Fatalf("omitted period still scored with the full-history period: leaked=%#v honest=%#v", leaked.Scores, honest.Scores)
+	}
+}
+
+func TestSelectForwardsNonNegativeAndPeriod(t *testing.T) {
+	history := []float64{-10, -12, -14, -16, -18, -20, -22, -24, -26, -28, -30, -32}
+	got, err := Handle(ToolSelectForecastModel, map[string]any{
+		"values": asAnySeries(history), "horizon": 2, "non_negative": false, "period": 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	fc := row["forecast"].(map[string]any)
+	point := fc["point"].([]float64)
+	for _, v := range point {
+		if v >= 0 {
+			t.Fatalf("select clipped a negative forecast: %v", point)
+		}
+	}
+	if fc["period"].(int) != 2 {
+		t.Fatalf("period=%v", fc["period"])
+	}
+}
+
+func TestSelectIntermittentCanPreferSBA(t *testing.T) {
+	history := []float64{0, 0, 4, 0, 0, 0, 5, 0, 0, 3, 0, 0}
+	got, err := Handle(ToolSelectForecastModel, map[string]any{
+		"values": asAnySeries(history), "horizon": 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	scores := row["scores"].(map[string]float64)
+	best := row["selected"].(string)
+	for model, score := range scores {
+		if score < scores[best]-1e-12 {
+			t.Fatalf("%s scored %.4f but selected %s at %.4f", model, score, best, scores[best])
+		}
+	}
+}
+
 func TestSelectForecastModelReportsReason(t *testing.T) {
 	history := weeklyStockHistory()
 	got, err := Handle(ToolSelectForecastModel, map[string]any{

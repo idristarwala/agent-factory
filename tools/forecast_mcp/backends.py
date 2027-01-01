@@ -127,6 +127,7 @@ def choose_auto_model(history: Sequence[float], horizon: int, period: int) -> di
     """Pick a stdlib model by rolling-origin MAE on the series itself."""
     history = [float(v) for v in history]
     horizon = max(1, horizon)
+    # period <= 0 means the caller omitted it. Detect from each training fold only.
     min_train = max(6, horizon + 2)
     origins = []
     for offset in range(3):
@@ -173,17 +174,18 @@ def choose_auto_model(history: Sequence[float], horizon: int, period: int) -> di
 def forecast_series(args: dict[str, Any]) -> dict[str, Any]:
     history = _floats(args.get("values") or args.get("history") or [])
     horizon = int(args.get("horizon") or 8)
-    period = int(args.get("period") or 0) or detect_period(history)
+    requested_period = int(args.get("period") or 0)
+    period = requested_period or detect_period(history)
     backend = str(args.get("backend") or os.environ.get("AGENT_FACTORY_FORECAST_BACKEND") or "auto")
     model = str(args.get("model") or "auto")
     if backend in {"statsforecast", "auto"} and statsforecast_available() and backend != "go-fallback":
-        return _statsforecast(history, horizon, period, model)
+        return _statsforecast(history, horizon, requested_period, model)
     if backend == "statsforecast":
         raise MissingBackend("statsforecast is required; refusing to present a fallback as statsforecast")
     requested = model
     choice = None
     if model in {"", "auto"}:
-        choice = choose_auto_model(history, horizon, period)
+        choice = choose_auto_model(history, horizon, requested_period)
         model = str(choice["model"])
     if model in {"holt_winters", "autoets", "ets"}:
         point = holt_winters(history, horizon, period)
@@ -238,25 +240,29 @@ def _statsforecast_point(history: list[float], horizon: int, period: int, model:
 
 
 def _choose_statsforecast_model(history: list[float], horizon: int, period: int) -> dict[str, Any]:
-    candidates = ["autoets", "autoarima", "theta", "mstl"]
+    candidates = ["naive", "autoets", "autoarima", "theta", "mstl"]
     min_train = max(8, horizon + 2)
     if len(history) < min_train + horizon:
         return {
-            "model": "autoarima",
-            "reason": f"series of {len(history)} points is too short to backtest statsforecast models; using AutoARIMA",
+            "model": "naive",
+            "reason": f"series of {len(history)} points is too short to backtest statsforecast models; repeating the last value",
             "scores": {},
             "folds": 0,
         }
     train, actual = history[:-horizon], history[-horizon:]
+    fold_period = period or detect_period(train)
     scores: dict[str, float] = {}
     for name in candidates:
         try:
-            pred, _ = _statsforecast_point(train, horizon, period, name)
+            if name == "naive":
+                pred = _naive(train, horizon)
+            else:
+                pred, _ = _statsforecast_point(train, horizon, fold_period, name)
             scores[name] = round(_mae(actual, pred), 6)
         except Exception:
             continue
     if not scores:
-        return {"model": "autoarima", "reason": "statsforecast backtest failed; using AutoARIMA", "scores": {}, "folds": 0}
+        return {"model": "naive", "reason": "statsforecast backtest failed; repeating the last value", "scores": {}, "folds": 0}
     best = min(scores, key=scores.get)
     return {
         "model": best,
@@ -266,23 +272,36 @@ def _choose_statsforecast_model(history: list[float], horizon: int, period: int)
     }
 
 
-def _statsforecast(history: list[float], horizon: int, period: int, model: str) -> dict[str, Any]:
+def _statsforecast(history: list[float], horizon: int, requested_period: int, model: str) -> dict[str, Any]:
     requested = model
     choice = None
     if model in {"", "auto"}:
-        choice = _choose_statsforecast_model(history, horizon, period)
+        choice = _choose_statsforecast_model(history, horizon, requested_period)
         model = str(choice["model"])
-    point, col = _statsforecast_point(history, horizon, period, model)
-    result = {
-        "engine": "statsforecast",
-        "model": col,
-        "fallback": False,
-        "point": point,
-        "period": period,
-        "horizon": horizon,
-        "library_version": __import__("statsforecast").__version__,
-        "selected": model,
-    }
+    period = requested_period or detect_period(history)
+    if model == "naive":
+        result = {
+            "engine": "python-stdlib-fallback",
+            "model": "python-stdlib-fallback-naive",
+            "fallback": True,
+            "fallback_note": "series is too short for a statsforecast backtest; repeating the last value",
+            "point": _naive(history, horizon),
+            "period": period,
+            "horizon": horizon,
+            "selected": "naive",
+        }
+    else:
+        point, col = _statsforecast_point(history, horizon, period, model)
+        result = {
+            "engine": "statsforecast",
+            "model": col,
+            "fallback": False,
+            "point": point,
+            "period": period,
+            "horizon": horizon,
+            "library_version": __import__("statsforecast").__version__,
+            "selected": model,
+        }
     if choice is not None:
         result["requested_model"] = "auto" if requested in {"", "auto"} else requested
         result["selection_reason"] = choice["reason"]

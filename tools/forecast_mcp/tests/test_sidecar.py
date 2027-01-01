@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from forecast_mcp.backends import MissingBackend, forecast_series, forecast_tsfm  # noqa: E402
+from forecast_mcp.backends import MissingBackend, _choose_statsforecast_model, choose_auto_model, forecast_series, forecast_tsfm  # noqa: E402
 from forecast_mcp.server import handle_rpc  # noqa: E402
 
 
@@ -50,6 +50,17 @@ class SidecarTests(unittest.TestCase):
         self.assertGreater(len(set(scores.values())), 1)
         self.assertLess(scores["naive"], 10)
         self.assertTrue(all(v < 0 for v in got["point"]))
+
+    def test_auto_period_is_not_taken_from_held_out_history(self) -> None:
+        history = [10.0] * 12 + [20.0, 4.0, 20.0, 4.0]
+        leaked = choose_auto_model(history, 2, 2)
+        honest = choose_auto_model(history, 2, 0)
+        self.assertNotEqual(leaked["scores"], honest["scores"])
+
+    def test_statsforecast_short_series_falls_back_to_naive(self) -> None:
+        choice = _choose_statsforecast_model([1, 2, 3, 4, 5], 2, 0)
+        self.assertEqual(choice["model"], "naive")
+        self.assertIn("last value", choice["reason"])
 
     def test_statsforecast_backend_fails_when_missing(self) -> None:
         try:

@@ -44,9 +44,8 @@ func ChooseAutoModel(history []float64, horizon, period int, nonNegative bool) A
 	if horizon < 1 {
 		horizon = 1
 	}
-	if period <= 0 {
-		period = DetectPeriod(history)
-	}
+	// period <= 0 means the caller omitted it. Detect from each training fold
+	// only, so held-out observations cannot choose the seasonal period.
 	choice := AutoChoice{Metric: "mae", Scores: map[string]float64{}}
 	minTrain := max(6, horizon+2)
 	origins := autoOrigins(history, horizon, minTrain)

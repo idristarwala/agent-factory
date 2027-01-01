@@ -141,12 +141,13 @@ func toolForecastSeries(args map[string]any) (any, error) {
 		return nil, fmt.Errorf("horizon refuses more than 512 steps")
 	}
 	requested := strings.TrimSpace(fmt.Sprint(args["model"]))
-	period := intArg(args["period"], 0)
+	requestedPeriod := intArg(args["period"], 0)
+	nonNegative := boolArg(args["non_negative"], true)
+	model, choice := resolveForecastModel(requested, history, horizon, requestedPeriod, nonNegative)
+	period := requestedPeriod
 	if period <= 0 {
 		period = DetectPeriod(history)
 	}
-	nonNegative := boolArg(args["non_negative"], true)
-	model, choice := resolveForecastModel(requested, history, horizon, period, nonNegative)
 	periods := DetectPeriods(history)
 	point := forecastCandidate(model, history, horizon, period, periods)
 	qs := parseQuantiles(args["quantiles"])
@@ -210,7 +211,8 @@ func toolBacktest(args map[string]any) (any, error) {
 		return nil, err
 	}
 	horizon := intArg(args["horizon"], 8)
-	period := intArg(args["period"], 0)
+	requestedPeriod := intArg(args["period"], 0)
+	period := requestedPeriod
 	if period <= 0 {
 		period = DetectPeriod(values)
 	}
@@ -249,11 +251,16 @@ func toolBacktest(args map[string]any) (any, error) {
 		}
 		_ = stamps
 		foldModel := model
+		foldPeriod := period
 		if model == "auto" {
 			// Backtest points are clipped, so selection scores clipped forecasts.
-			foldModel = ChooseAutoModel(train, horizon, period, true).Model
+			// Pass the caller's period, or 0 so each fold detects from training data only.
+			foldModel = ChooseAutoModel(train, horizon, requestedPeriod, true).Model
+			if requestedPeriod <= 0 {
+				foldPeriod = DetectPeriod(train)
+			}
 		}
-		point := clipNonNeg(forecastCandidate(foldModel, train, horizon, period, DetectPeriods(train)))
+		point := clipNonNeg(forecastCandidate(foldModel, train, horizon, foldPeriod, DetectPeriods(train)))
 		qs := residualQuantiles(train, point, []float64{0.1, 0.5, 0.9})
 		qmap := map[float64][]float64{0.1: qs["0.10"], 0.5: qs["0.50"], 0.9: qs["0.90"]}
 		mase := MASE(actual, point, train, period)
@@ -301,13 +308,10 @@ func toolSelect(args map[string]any) (any, error) {
 	scores := map[string]float64{}
 	weights := map[string]float64{}
 	reason := ""
-	period := intArg(args["period"], 0)
-	if period <= 0 {
-		period = DetectPeriod(history)
-	}
+	requestedPeriod := intArg(args["period"], 0)
 	metric := "mase"
 	if class.Class != "intermittent" && class.Class != "lumpy" {
-		choice := ChooseAutoModel(history, horizon, period, boolArg(args["non_negative"], true))
+		choice := ChooseAutoModel(history, horizon, requestedPeriod, boolArg(args["non_negative"], true))
 		best = choice.Model
 		reason = choice.Reason
 		metric = choice.Metric
@@ -330,16 +334,17 @@ func toolSelect(args map[string]any) (any, error) {
 			mase = raw.(map[string]any)["mase"].(float64)
 		}
 		scores[model] = mase
-		if best == "" && mase < bestMASE {
+		if mase < bestMASE {
 			bestMASE = mase
 			best = model
 		}
 	}
+	if class.Class == "intermittent" || class.Class == "lumpy" {
+		reason = fmt.Sprintf("lowest backtest error among intermittent models: %s", best)
+	}
 	if best == "" {
 		best = "naive"
 		reason = "no model completed a backtest; repeating the last value"
-	} else if reason == "" {
-		reason = fmt.Sprintf("lowest backtest error among intermittent models: %s", best)
 	}
 	invSum := 0.0
 	for _, mase := range scores {
@@ -348,7 +353,11 @@ func toolSelect(args map[string]any) (any, error) {
 	for model, mase := range scores {
 		weights[model] = (1 / (mase + 1e-6)) / invSum
 	}
-	fc, err := toolForecastSeries(map[string]any{"values": history, "horizon": horizon, "model": best})
+	fcArgs := map[string]any{"values": history, "horizon": horizon, "model": best, "non_negative": boolArg(args["non_negative"], true)}
+	if requestedPeriod > 0 {
+		fcArgs["period"] = requestedPeriod
+	}
+	fc, err := toolForecastSeries(fcArgs)
 	if err != nil && (best == "croston" || best == "sba" || best == "tsb") {
 		fc, err = toolIntermittent(map[string]any{"values": history, "horizon": horizon, "model": best})
 	}
