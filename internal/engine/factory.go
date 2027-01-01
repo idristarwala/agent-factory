@@ -38,12 +38,10 @@ import (
 )
 
 type Factory struct {
-	// ruleMu orders changes to which rules are on. learnMu keeps one round of
-	// learning at a time.
-	ruleMu, learnMu *sync.Mutex
+	// ruleMu orders changes to which rules are on.
+	ruleMu *sync.Mutex
 	// designMu is held only while a saved swarm design is read and written back.
-	designMu  *sync.Mutex
-	learnedAt time.Time
+	designMu *sync.Mutex
 	// build is the budget a steward build's throwaway factory pays from.
 	build              *steward.Budget
 	Store              *store.Store
@@ -82,10 +80,6 @@ type Factory struct {
 	oauthMu            *sync.Mutex
 	oauthPending       map[string]mcpOAuthPending
 	oauthClients       map[string]*mcp.Client
-	driftMu            *sync.Mutex
-	driftCache         []model.DriftSample
-	driftCacheOK       bool
-	driftCacheTenant   string
 	runtimeReady       map[string]bool
 	loopRunner         *runtime.Runner
 	loopMu             *sync.Mutex
@@ -93,8 +87,6 @@ type Factory struct {
 	investCancel       map[string]context.CancelFunc
 	swarmMu            *sync.Mutex
 	ReplicationScorer  func(ReplicationRequest) model.ReplicationRun
-	replicationMu      *sync.Mutex
-	replicationHoldout map[string]replicationEvidence
 	lessonsMu          *sync.Mutex
 	lessonsState       *lessons.State
 	criticMu           *sync.Mutex
@@ -276,10 +268,9 @@ func openWith(st *store.Store, provider providers.Provider, clk clock.Clock) (*F
 		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
 		tokenSinks: map[string]providers.TokenHandler{}, runtimeReady: map[string]bool{},
 		investCancel: map[string]context.CancelFunc{},
-		ruleMu:       &sync.Mutex{}, learnMu: &sync.Mutex{}, designMu: &sync.Mutex{},
+		ruleMu:       &sync.Mutex{}, designMu: &sync.Mutex{},
 		mcpMu: &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{}, loopMu: &sync.Mutex{},
-		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
-		replicationMu: &sync.Mutex{}, replicationHoldout: map[string]replicationEvidence{},
+		oauthMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
 		criticMu: &sync.Mutex{}, redactMu: &sync.Mutex{}, tokenRedactors: map[string]*redact.StreamRedactor{},
 		escalateMu: &sync.Mutex{}, caseEscalation: map[string]*EscalatingModel{},
 		brokerLeases: map[string]string{},
@@ -357,13 +348,6 @@ func (f *Factory) shareRuntimeMaps() {
 			f.oauthClients = map[string]*mcp.Client{}
 		}
 		f.oauthMu.Unlock()
-	}
-	if f.replicationMu != nil {
-		f.replicationMu.Lock()
-		if f.replicationHoldout == nil {
-			f.replicationHoldout = map[string]replicationEvidence{}
-		}
-		f.replicationMu.Unlock()
 	}
 	if f.investMu != nil {
 		f.investMu.Lock()

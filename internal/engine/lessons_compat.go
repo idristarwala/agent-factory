@@ -8,7 +8,6 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/governance"
 
-	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/learning"
@@ -502,23 +501,11 @@ func (f *Factory) StartTrial(lessonID string, caseIDs []string) (model.Lesson, e
 func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, error) {
 	return f.lessons().WithdrawLesson(lessonID, actorID)
 }
-func (f *Factory) actionReadyToMeasure(cfg model.OutcomeAutonomyConfig, action model.Action) bool {
-	return f.lessons().ActionReadyToMeasure(cfg, action)
-}
 func (f *Factory) activeLessons() []model.Lesson {
 	return f.lessons().ActiveLessons()
 }
-func (f *Factory) answerFeedback(fb model.Feedback, outcome model.FeedbackOutcome, reason string) (model.Feedback, error) {
-	return f.lessons().AnswerFeedback(fb, outcome, reason)
-}
 func (f *Factory) appendOutcomeAudit(entry model.OutcomeAuditEntry) error {
 	return f.lessons().AppendOutcomeAudit(entry)
-}
-func (f *Factory) applyHumanCorrection(c model.Case, d model.Domain, speaker, words string, correction any, pin bool, pinReason string) error {
-	return f.lessons().ApplyHumanCorrection(c, d, speaker, words, correction, pin, pinReason)
-}
-func (f *Factory) applyImpact(measured model.Lesson, impact model.RuleImpact, report *model.RuleReport) error {
-	return f.lessons().ApplyImpact(measured, impact, report)
 }
 func (f *Factory) applyLessonList(caseID string, facts []model.Evidence, answer any, lessons []model.Lesson) (any, []string) {
 	return f.lessons().ApplyLessonList(caseID, facts, answer, lessons)
@@ -529,26 +516,11 @@ func (f *Factory) applyOutcomeCalibration(d model.Domain, answer any) any {
 func (f *Factory) applyOutcomeForecastPolicy(d model.Domain, args map[string]any) map[string]any {
 	return f.lessons().ApplyOutcomeForecastPolicy(d, args)
 }
-func (f *Factory) applyTrustFromScores(d model.Domain, findingType string) (model.FindingTypeTrust, error) {
-	return f.lessons().ApplyTrustFromScores(d, findingType)
-}
-func (f *Factory) arbiterAllowsExpansion(d model.Domain, findingType, from, to string) error {
-	return f.lessons().ArbiterAllowsExpansion(d, findingType, from, to)
-}
 func (f *Factory) askAboutRules(ctx context.Context, d model.Domain, role, purpose string, extra map[string]any, known []model.Lesson) (map[string]any, error) {
 	return f.lessons().AskAboutRules(ctx, d, role, purpose, extra, known)
 }
-func (f *Factory) askFeedbackQuestion(fb model.Feedback, context map[string]any, readings []learning.Reading, q string) (model.Feedback, error) {
-	return f.lessons().AskFeedbackQuestion(fb, context, readings, q)
-}
-func (f *Factory) askForRules(ctx context.Context, d model.Domain, purpose string, extra map[string]any, known []model.Lesson) (map[string]any, error) {
-	return f.lessons().AskForRules(ctx, d, purpose, extra, known)
-}
 func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, opts AssessOptions) (map[string]any, error) {
 	return f.lessons().AssessLessonWithOptionsCtx(ctx, lessonID, baseline, candidate, identicalA, identicalB, opts)
-}
-func (f *Factory) assessPolicyLesson(ctx stdctx.Context, lesson model.Lesson, d model.Domain, cfg model.Configuration, baseline, candidate map[string][]float64, replay map[string]any, inScope, minCases int) map[string]any {
-	return f.lessons().AssessPolicyLesson(ctx, lesson, d, cfg, baseline, candidate, replay, inScope, minCases)
 }
 func (f *Factory) assessmentFresh(lesson model.Lesson, d model.Domain, cfg model.Configuration) string {
 	return f.lessons().AssessmentFresh(lesson, d, cfg)
@@ -556,176 +528,41 @@ func (f *Factory) assessmentFresh(lesson model.Lesson, d model.Domain, cfg model
 func (f *Factory) attachFindingToAction(d model.Domain, action *model.Action) {
 	f.lessons().AttachFindingToAction(d, action)
 }
-func (f *Factory) attributeCorrectionDrift(originalProposalID string) {
-	f.lessons().AttributeCorrectionDrift(originalProposalID)
-}
 func (f *Factory) attributeDecisionDrift(prop model.Proposal, dec model.Decision) {
 	f.lessons().AttributeDecisionDrift(prop, dec)
-}
-func (f *Factory) attributeShadowDrift(rec model.ShadowRecord) {
-	f.lessons().AttributeShadowDrift(rec)
 }
 func (f *Factory) attributeUndoDrift(action model.Action) {
 	f.lessons().AttributeUndoDrift(action)
 }
-func (f *Factory) awaitRule(fb model.Feedback) model.Feedback {
-	return f.lessons().AwaitRule(fb)
-}
 func (f *Factory) changeDesign(domainID string, change func(*swarmDesign)) (swarmDesign, error) {
 	return f.lessons().ChangeDesign(domainID, change)
-}
-func (f *Factory) closeOutcomeAfterRecord(d model.Domain, in OutcomeInput, out model.LiveOutcome, pred model.LivePrediction, matched bool) {
-	f.lessons().CloseOutcomeAfterRecord(d, in, out, pred, matched)
-}
-func (f *Factory) collectActionOutcomes(d model.Domain) (int, error) {
-	return f.lessons().CollectActionOutcomes(d)
-}
-func (f *Factory) completePreviewReplay(ctx stdctx.Context, lesson model.Lesson, d model.Domain, cfg model.Configuration) error {
-	return f.lessons().CompletePreviewReplay(ctx, lesson, d, cfg)
-}
-func (f *Factory) describeCase(fb model.Feedback, brief map[string]any) {
-	f.lessons().DescribeCase(fb, brief)
-}
-func (f *Factory) discoverRules(ctx context.Context, d model.Domain, design swarmDesign, report *model.RuleReport) error {
-	return f.lessons().DiscoverRules(ctx, d, design, report)
 }
 func (f *Factory) domainCases(domainID string) (swarmDesign, error) {
 	return f.lessons().DomainCases(domainID)
 }
-func (f *Factory) domainFieldNames(domainID string) []string {
-	return f.lessons().DomainFieldNames(domainID)
-}
-func (f *Factory) driftSubjects(prop model.Proposal, c model.Case) DriftSubjectSet {
-	return f.lessons().DriftSubjects(prop, c)
-}
-func (f *Factory) eligibleReplayCases(lesson model.Lesson, opts AssessOptions) ([]model.Case, map[string]any, []map[string]any, error) {
-	return f.lessons().EligibleReplayCases(lesson, opts)
-}
 func (f *Factory) executeShadow(action model.Action, d model.Domain, send map[string]any) (model.Receipt, error) {
 	return f.lessons().ExecuteShadow(action, d, send)
-}
-func (f *Factory) feedOutcomePolicy(d model.Domain) error {
-	return f.lessons().FeedOutcomePolicy(d)
-}
-func (f *Factory) feedbackDomain(fb model.Feedback) string {
-	return f.lessons().FeedbackDomain(fb)
-}
-func (f *Factory) findOutcomeByKey(domainID, key string) (model.LiveOutcome, bool) {
-	return f.lessons().FindOutcomeByKey(domainID, key)
-}
-func (f *Factory) findingTypeBelowVerificationFloor(d model.Domain, findingType string) bool {
-	return f.lessons().FindingTypeBelowVerificationFloor(d, findingType)
-}
-func (f *Factory) findingTypeForAction(d model.Domain, action model.Action) string {
-	return f.lessons().FindingTypeForAction(d, action)
-}
-func (f *Factory) findingTypeForOutcome(d model.Domain, in OutcomeInput, pred model.LivePrediction) string {
-	return f.lessons().FindingTypeForOutcome(d, in, pred)
-}
-func (f *Factory) flagLessonWork(lessonID, reason string) ([]string, []string) {
-	return f.lessons().FlagLessonWork(lessonID, reason)
 }
 func (f *Factory) flagPaused(lessonID, configurationID, flag, reason string) map[string]any {
 	return f.lessons().FlagPaused(lessonID, configurationID, flag, reason)
 }
-func (f *Factory) forecastModelForCase(caseID string) string {
-	return f.lessons().ForecastModelForCase(caseID)
-}
 func (f *Factory) gateOutcomeAutonomyExecute(d model.Domain, action model.Action) error {
 	return f.lessons().GateOutcomeAutonomyExecute(d, action)
-}
-func (f *Factory) getGap(id string) (model.Gap, error) {
-	return f.lessons().GetGap(id)
-}
-func (f *Factory) getOutcome(id string) (model.LiveOutcome, error) {
-	return f.lessons().GetOutcome(id)
 }
 func (f *Factory) groundTruth(c model.Case, opts AssessOptions) (any, bool) {
 	return f.lessons().GroundTruth(c, opts)
 }
-func (f *Factory) heldOutCaseEligible(c model.Case, opts AssessOptions) bool {
-	return f.lessons().HeldOutCaseEligible(c, opts)
-}
 func (f *Factory) installRules(domainID string, rules []model.Lesson) error {
 	return f.lessons().InstallRules(domainID, rules)
-}
-func (f *Factory) interpretReadings(fb model.Feedback, context map[string]any) []learning.Reading {
-	return f.lessons().InterpretReadings(fb, context)
 }
 func (f *Factory) learnInBackground(ctx context.Context) {
 	f.lessons().LearnInBackground(ctx)
 }
-func (f *Factory) learnRules(ctx context.Context, domainID string, discover bool) (model.RuleReport, error) {
-	return f.lessons().LearnRulesNow(ctx, domainID, discover)
-}
-func (f *Factory) leaveOneOutHarm(domainID, kind, subjectID string, subjectSamples []model.DriftSample) float64 {
-	return f.lessons().LeaveOneOutHarm(domainID, kind, subjectID, subjectSamples)
-}
-func (f *Factory) lessonPerson(lesson model.Lesson) string {
-	return f.lessons().LessonPerson(lesson)
-}
-func (f *Factory) listAllOutcomeScores(domainID string) ([]model.OutcomeScore, error) {
-	return f.lessons().ListAllOutcomeScores(domainID)
-}
-func (f *Factory) listOutcomeScores(domainID, findingType string) ([]model.OutcomeScore, error) {
-	return f.lessons().ListOutcomeScores(domainID, findingType)
-}
-func (f *Factory) listOutcomeScoresFiltered(domainID, findingType string, scoredOnly bool) ([]model.OutcomeScore, error) {
-	return f.lessons().ListOutcomeScoresFiltered(domainID, findingType, scoredOnly)
-}
-func (f *Factory) listTrust(domainID string) ([]model.FindingTypeTrust, error) {
-	return f.lessons().ListTrust(domainID)
-}
-func (f *Factory) liveActionsForType(domainID, findingType, excludeActionID string) (int, float64, error) {
-	return f.lessons().LiveActionsForType(domainID, findingType, excludeActionID)
-}
-func (f *Factory) liveActionsForTypeTx(tx *sql.Tx, domainID, findingType, excludeActionID string) (int, float64, error) {
-	return f.lessons().LiveActionsForTypeTx(tx, domainID, findingType, excludeActionID)
-}
 func (f *Factory) loadDesign(domainID string) (swarmDesign, error) {
 	return f.lessons().LoadDesign(domainID)
 }
-func (f *Factory) loadDriftSamples() []model.DriftSample {
-	return f.lessons().LoadDriftSamples()
-}
-func (f *Factory) loadPolicy(d model.Domain) model.OutcomePolicy {
-	return f.lessons().LoadPolicy(d)
-}
-func (f *Factory) loadReplayCheckpoint(lessonID, lessonFP, domainFP, cfgID string) (ReplayCheckpoint, bool) {
-	return f.lessons().LoadReplayCheckpoint(lessonID, lessonFP, domainFP, cfgID)
-}
-func (f *Factory) loadTrust(domainID, findingType string) model.FindingTypeTrust {
-	return f.lessons().LoadTrust(domainID, findingType)
-}
-func (f *Factory) loopSpendInWindow(domainID, excludeActionID string) (float64, error) {
-	return f.lessons().LoopSpendInWindow(domainID, excludeActionID)
-}
-func (f *Factory) loopSpendInWindowTx(tx *sql.Tx, domainID, excludeActionID string) (float64, error) {
-	return f.lessons().LoopSpendInWindowTx(tx, domainID, excludeActionID)
-}
-func (f *Factory) matchPrediction(in OutcomeInput) (model.LivePrediction, bool) {
-	return f.lessons().MatchPrediction(in)
-}
 func (f *Factory) maybeCaptureOutcomeLesson(domainID string) (model.Lesson, error) {
 	return f.lessons().MaybeCaptureOutcomeLesson(domainID)
-}
-func (f *Factory) maybeTripLessonBreaker(domainID, lessonID string) error {
-	return f.lessons().MaybeTripLessonBreaker(domainID, lessonID)
-}
-func (f *Factory) maybeTripPermissionBreaker(domainID, standingID string) error {
-	return f.lessons().MaybeTripPermissionBreaker(domainID, standingID)
-}
-func (f *Factory) measureRule(ctx context.Context, d model.Domain, rule model.Lesson, cases []LabeledCase, runs int, alpha float64) (model.RuleImpact, error) {
-	return f.lessons().MeasureRule(ctx, d, rule, cases, runs, alpha)
-}
-func (f *Factory) notifyLessonConflict(left, right model.Lesson, settlement map[string]any) {
-	f.lessons().NotifyLessonConflict(left, right, settlement)
-}
-func (f *Factory) patternReplicationPassed(base, cand map[string][]float64) (bool, float64, error) {
-	return f.lessons().PatternReplicationPassed(base, cand)
-}
-func (f *Factory) pauseHarmfulOutcomeRules(d model.Domain, score model.OutcomeScore) error {
-	return f.lessons().PauseHarmfulOutcomeRules(d, score)
 }
 func (f *Factory) pauseLessonAs(lessonID, actor, reason string) (map[string]any, error) {
 	return f.lessons().PauseLessonAs(lessonID, actor, reason)
@@ -733,47 +570,14 @@ func (f *Factory) pauseLessonAs(lessonID, actor, reason string) (map[string]any,
 func (f *Factory) pauseLessonAutomatic(lessonID, reason string) (map[string]any, error) {
 	return f.lessons().PauseLessonAutomatic(lessonID, reason)
 }
-func (f *Factory) peerLessons(candidate model.Lesson) []model.Lesson {
-	return f.lessons().PeerLessons(candidate)
-}
-func (f *Factory) pendingFeedback() ([]model.Feedback, error) {
-	return f.lessons().PendingFeedback()
-}
 func (f *Factory) practiceDomain(d model.Domain) bool {
 	return f.lessons().PracticeDomain(d)
-}
-func (f *Factory) predictionForOutcome(out model.LiveOutcome) (model.LivePrediction, bool) {
-	return f.lessons().PredictionForOutcome(out)
-}
-func (f *Factory) predictionValue(out model.LiveOutcome) any {
-	return f.lessons().PredictionValue(out)
 }
 func (f *Factory) previewActivation(ctx stdctx.Context, lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
 	return f.lessons().PreviewActivationCtx(ctx, lessonID, settled, candidateRuns, baseline, candidate, identicalA, identicalB)
 }
-func (f *Factory) rawPredictionValue(out model.LiveOutcome, pred model.LivePrediction) any {
-	return f.lessons().RawPredictionValue(out, pred)
-}
-func (f *Factory) readRule(ctx context.Context, d model.Domain, extra map[string]any, known []model.Lesson) (ruleReading, error) {
-	return f.lessons().ReadRule(ctx, d, extra, known)
-}
-func (f *Factory) recentDriftSamples(domainID, lessonID, standingID, checkID, ruleID string) []model.DriftSample {
-	return f.lessons().RecentDriftSamples(domainID, lessonID, standingID, checkID, ruleID)
-}
 func (f *Factory) recordActionBaseline(d model.Domain, action *model.Action) {
 	f.lessons().RecordActionBaseline(d, action)
-}
-func (f *Factory) recordCorrectionProposal(c model.Case, d model.Domain, answer any, words string) (model.Proposal, error) {
-	return f.lessons().RecordCorrectionProposal(c, d, answer, words)
-}
-func (f *Factory) recordDriftForProposal(prop model.Proposal, standingID, kind string, harm float64, actionID, unused string) {
-	f.lessons().RecordDriftForProposal(prop, standingID, kind, harm, actionID, unused)
-}
-func (f *Factory) recordDriftSample(domainID, lessonID, standingID, checkID, ruleID, caseID, proposalID, actionID, kind string, harm float64, subjects DriftSubjectSet) {
-	f.lessons().RecordDriftSample(domainID, lessonID, standingID, checkID, ruleID, caseID, proposalID, actionID, kind, harm, subjects)
-}
-func (f *Factory) recordJudge(lesson model.Lesson, result map[string]any, cases int) {
-	f.lessons().RecordJudge(lesson, result, cases)
 }
 func (f *Factory) recordLessonConflict(lesson, other model.Lesson) {
 	f.lessons().RecordLessonConflict(lesson, other)
@@ -781,23 +585,8 @@ func (f *Factory) recordLessonConflict(lesson, other model.Lesson) {
 func (f *Factory) recordLivePrediction(d model.Domain, c model.Case, prop model.Proposal, raw any) {
 	f.lessons().RecordLivePrediction(d, c, prop, raw)
 }
-func (f *Factory) recordReplicationOnHypothesis(domainID, subjectID string, gate model.ReplicationGate) {
-	f.lessons().RecordReplicationOnHypothesis(domainID, subjectID, gate)
-}
-func (f *Factory) recordShadowDelivery(d model.Domain, action model.Action, payload map[string]any) (model.ShadowRecord, error) {
-	return f.lessons().RecordShadowDelivery(d, action, payload)
-}
 func (f *Factory) recordShadowProposalTx(tx *sql.Tx, d model.Domain, c model.Case, prop model.Proposal, dec model.Decision) error {
 	return f.lessons().RecordShadowProposalTx(tx, d, c, prop, dec)
-}
-func (f *Factory) recoverTruncatedReplay(d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, resp providers.Response) (providers.Response, providers.Usage, error) {
-	return f.lessons().RecoverTruncatedReplay(d, req, facts, lessons, resp)
-}
-func (f *Factory) refreshDriftMetric(domainID, lessonID, standingID string) model.DriftMetric {
-	return f.lessons().RefreshDriftMetric(domainID, lessonID, standingID)
-}
-func (f *Factory) refuseForeignOutcomeLinks(in OutcomeInput) error {
-	return f.lessons().RefuseForeignOutcomeLinks(in)
 }
 func (f *Factory) rememberForecastModel(caseID string, result any) {
 	f.lessons().RememberForecastModel(caseID, result)
@@ -808,101 +597,17 @@ func (f *Factory) rememberReplicationHoldout(subjectID string, evidence Replicat
 func (f *Factory) replayAnswer(ctx context.Context, c model.Case, d model.Domain, cfg model.Configuration, candidate *model.Lesson) (any, error) {
 	return f.lessons().ReplayAnswer(ctx, c, d, cfg, candidate)
 }
-func (f *Factory) replayAnswerUsage(ctx context.Context, c model.Case, d model.Domain, cfg model.Configuration, candidate *model.Lesson) (any, providers.Usage, error) {
-	return f.lessons().ReplayAnswerUsage(ctx, c, d, cfg, candidate)
-}
-func (f *Factory) replayCallReserve(d model.Domain) float64 {
-	return f.lessons().ReplayCallReserve(d)
-}
-func (f *Factory) replayCaseInScope(ctx context.Context, lesson model.Lesson, c model.Case) bool {
-	return f.lessons().ReplayCaseInScope(ctx, lesson, c)
-}
-func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts AssessOptions) (map[string][]float64, map[string][]float64, map[string]any, ReplayReport, error) {
-	return f.lessons().ReplayHeldOut(ctx, lesson, opts)
-}
-func (f *Factory) replayPaidAnswer(ctx context.Context, d model.Domain, c model.Case, cfg model.Configuration, candidate *model.Lesson, reserve float64) (any, providers.Usage, float64, error) {
-	return f.lessons().ReplayPaidAnswer(ctx, d, c, cfg, candidate, reserve)
-}
-func (f *Factory) replicateSubject(req ReplicationRequest) model.ReplicationRun {
-	return f.lessons().ReplicateSubject(req)
-}
-func (f *Factory) replicationDoneOK(d model.Domain, subjectKind, subjectID string) bool {
-	return f.lessons().ReplicationDoneOK(d, subjectKind, subjectID)
-}
 func (f *Factory) replicationPolicy(d model.Domain) (int, float64, float64) {
 	return f.lessons().ReplicationPolicy(d)
-}
-func (f *Factory) requireMeasurableAction(d model.Domain, action model.Action) error {
-	return f.lessons().RequireMeasurableAction(d, action)
-}
-func (f *Factory) rescoreDetectedPattern(subjectID string) (bool, float64, error) {
-	return f.lessons().RescoreDetectedPattern(subjectID)
-}
-func (f *Factory) rescorePromotedSubject(req ReplicationRequest) (bool, float64, error) {
-	return f.lessons().RescorePromotedSubject(req)
 }
 func (f *Factory) reserveOutcomeAutonomySlotTx(tx *sql.Tx, d model.Domain, action model.Action) error {
 	return f.lessons().ReserveOutcomeAutonomySlotTx(tx, d, action)
 }
-func (f *Factory) rollbackDegradedAction(d model.Domain, score model.OutcomeScore, out model.LiveOutcome) error {
-	return f.lessons().RollbackDegradedAction(d, score, out)
-}
-func (f *Factory) rulesFromFeedback(ctx context.Context, d model.Domain, report *model.RuleReport) error {
-	return f.lessons().RulesFromFeedback(ctx, d, report)
-}
-func (f *Factory) samplesWithoutSubject(domainID, kind, subjectID string) []model.DriftSample {
-	return f.lessons().SamplesWithoutSubject(domainID, kind, subjectID)
-}
 func (f *Factory) saveEvidence(assessed model.Lesson) error {
 	return f.lessons().SaveEvidence(assessed)
 }
-func (f *Factory) saveReplayCheckpoint(lesson model.Lesson, lessonFP, domainFP, cfgID string, baseline, candidate map[string][]float64, replay map[string]any, missing []string, status string, report ReplayReport) {
-	f.lessons().SaveReplayCheckpoint(lesson, lessonFP, domainFP, cfgID, baseline, candidate, replay, missing, status, report)
-}
-func (f *Factory) saveTrust(rec model.FindingTypeTrust) error {
-	return f.lessons().SaveTrust(rec)
-}
-func (f *Factory) scoreCheckBacktest(domainID, draftID string, spec checks.Spec) (model.CheckBacktest, error) {
-	return f.lessons().ScoreCheckBacktest(domainID, draftID, spec)
-}
-func (f *Factory) scoreOutcomeRecord(d model.Domain, in OutcomeInput, out model.LiveOutcome, pred model.LivePrediction, matched bool) (model.OutcomeScore, error) {
-	return f.lessons().ScoreOutcomeRecord(d, in, out, pred, matched)
-}
-func (f *Factory) scorePrediction(d model.Domain, pred model.LivePrediction, actual any, field string) (float64, map[string]any) {
-	return f.lessons().ScorePrediction(d, pred, actual, field)
-}
-func (f *Factory) scoredActionIDs(domainID string) map[string]bool {
-	return f.lessons().ScoredActionIDs(domainID)
-}
-func (f *Factory) shapeTeam(ctx context.Context, domainID string, report *model.RuleReport) error {
-	return f.lessons().ShapeTeam(ctx, domainID, report)
-}
-func (f *Factory) stewardDraft(gap model.Gap, d model.Domain, kind string) (string, map[string]any) {
-	return f.lessons().StewardDraft(gap, d, kind)
-}
 func (f *Factory) stewardLive() bool {
 	return f.lessons().StewardLive()
-}
-func (f *Factory) storedBaselineAnswers(lesson model.Lesson) map[string][]any {
-	return f.lessons().StoredBaselineAnswers(lesson)
-}
-func (f *Factory) surfaceLessonConflicts(lesson model.Lesson) {
-	f.lessons().SurfaceLessonConflicts(lesson)
-}
-func (f *Factory) tellOwner(rule model.Lesson, title, why string) {
-	f.lessons().TellOwner(rule, title, why)
-}
-func (f *Factory) testRules(ctx context.Context, d model.Domain, design swarmDesign, recheck bool, report *model.RuleReport) (bool, error) {
-	return f.lessons().TestRules(ctx, d, design, recheck, report)
-}
-func (f *Factory) unknownReadingField(fb model.Feedback, context map[string]any, readings []learning.Reading) (string, []string) {
-	return f.lessons().UnknownReadingField(fb, context, readings)
-}
-func (f *Factory) unusedFindings(domainID string, known []model.Lesson) ([]map[string]any, map[string]bool, error) {
-	return f.lessons().UnusedFindings(domainID, known)
-}
-func (f *Factory) whyRuleWaits(rule model.Lesson, d model.Domain, impact model.RuleImpact) string {
-	return f.lessons().WhyRuleWaits(rule, d, impact)
 }
 
 func normalizeOutcomeAutonomy(cfg model.OutcomeAutonomyConfig) model.OutcomeAutonomyConfig {
