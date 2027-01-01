@@ -239,7 +239,7 @@ func TestWebSearchSaysWhichModelItNeeds(t *testing.T) {
 	if _, err := f.Propose(c.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(bodies[len(bodies)-1], "web search needs a Gemini model") {
+	if !strings.Contains(bodies[len(bodies)-1], "web search needs a worker model that can search the web") {
 		t.Fatalf("the agent was not told why: %s", bodies[len(bodies)-1])
 	}
 }
