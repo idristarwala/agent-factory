@@ -2,6 +2,8 @@ package engine_test
 
 import (
 	"context"
+	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -46,8 +48,15 @@ stoppedReady:
 	if len(stopped.Rounds) == 0 || stopped.Rounds[0].Practice == nil {
 		t.Fatalf("stopped build has no finished round: %+v", stopped.Rounds)
 	}
-	if stopped.Resume == nil {
+	if !stopped.CanResume {
 		t.Fatal("stopped build saved no progress to resume")
+	}
+	raw, err := json.Marshal(stopped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"resume"`) || strings.Contains(string(raw), `"held_out":`) {
+		t.Fatalf("public build record exposed saved cases: %s", raw)
 	}
 	first := *stopped.Rounds[0].Practice
 	spent := stopped.CostUSD
@@ -91,4 +100,151 @@ stoppedReady:
 		t.Fatalf("resume left status %s: %s", resumed.Status, resumed.Reason)
 	}
 	t.Logf("stopped %s spent %v rounds %d; resumed %s spent %v rounds %d designs %d->%d: %s", stopped.Status, spent, len(stopped.Rounds), resumed.Status, resumed.CostUSD, len(resumed.Rounds), designsBefore, len(m.briefs), resumed.Reason)
+}
+
+func waitForBuild(t *testing.T, f *engine.Factory, match func(model.SwarmBuild) bool) model.SwarmBuild {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		builds, err := f.ListSwarmBuilds("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(builds) > 0 && match(builds[0]) {
+			return builds[0]
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the build never reached the expected step")
+	return model.SwarmBuild{}
+}
+
+func parcelDomains(t *testing.T, f *engine.Factory) int {
+	t.Helper()
+	rows, err := f.ListDomains()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, row := range rows {
+		if strings.HasPrefix(row.ID, "sort-parcels") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestResumeAfterTheFinalTestStartsDoesNotDesignAgain(t *testing.T) {
+	m := &swarmModel{designs: []string{goodDesign, goodDesign, goodDesign}, soloLimit: 50, teamLimit: 50, slow: 30 * time.Millisecond}
+	f := stewardFactory(t, m)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan model.SwarmBuild, 1)
+	go func() {
+		build, err := f.BuildSwarm(ctx, engine.BuildSwarmInput{Goal: "Sort parcels", DomainID: "sort-parcels", Cases: parcels(t), MaxRounds: 3, SpendingLimit: 20})
+		if err != nil {
+			t.Errorf("build: %v", err)
+		}
+		done <- build
+	}()
+	waitForBuild(t, f, func(build model.SwarmBuild) bool {
+		return strings.Contains(build.Step, "Testing on")
+	})
+	if _, err := f.ResumeSwarmBuild(context.Background(), waitForBuild(t, f, func(model.SwarmBuild) bool { return true }).ID, "local", 40); err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Fatalf("resume of a live build: %v", err)
+	}
+	cancel()
+	stopped := <-done
+	designs := len(m.briefs)
+	limit := stopped.CostUSD + 20
+	for i := 0; i < 3; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan model.SwarmBuild, 1)
+		go func(limit float64) {
+			build, err := f.ResumeSwarmBuild(ctx, stopped.ID, "local", limit)
+			if err != nil {
+				t.Errorf("resume %d: %v", i+1, err)
+			}
+			done <- build
+		}(limit)
+		waitForBuild(t, f, func(build model.SwarmBuild) bool {
+			return strings.Contains(build.Step, "Testing on")
+		})
+		cancel()
+		stopped = <-done
+		limit = stopped.CostUSD + 20
+		if len(m.briefs) != designs {
+			t.Fatalf("resume %d designed again: %d -> %d", i+1, designs, len(m.briefs))
+		}
+		if parcelDomains(t, f) != 1 {
+			t.Fatalf("resume %d left %d parcel domains", i+1, parcelDomains(t, f))
+		}
+		budget, err := f.BudgetSnapshot(stopped.DomainID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if math.Abs(budget["committed"]-stopped.CostUSD) > 1e-6 {
+			t.Fatalf("resume %d charged %v for build cost %v", i+1, budget["committed"], stopped.CostUSD)
+		}
+	}
+	finished, err := f.ResumeSwarmBuild(context.Background(), stopped.ID, "local", stopped.CostUSD+20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.briefs) != designs {
+		t.Fatalf("the finishing resume designed again: %d -> %d", designs, len(m.briefs))
+	}
+	if finished.Status != model.SwarmBuildReady || finished.Single == nil {
+		t.Fatalf("%s: %s", finished.Status, finished.Reason)
+	}
+	if parcelDomains(t, f) != 1 || finished.DomainID != "sort-parcels" {
+		t.Fatalf("domains %d id %s", parcelDomains(t, f), finished.DomainID)
+	}
+	budget, err := f.BudgetSnapshot(finished.DomainID)
+	if err != nil || math.Abs(budget["committed"]-finished.CostUSD) > 1e-6 {
+		t.Fatalf("finished charge %v cost %v err %v", budget["committed"], finished.CostUSD, err)
+	}
+}
+
+func TestResumeKeepsSuppliedRulesAndCorrectedAnswers(t *testing.T) {
+	m := &swarmModel{
+		designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50, slow: 20 * time.Millisecond,
+		check: sizeCheck,
+		readRule: func(string) string {
+			return reading("Parcels are big from 50 up.", "answers", "none")
+		},
+	}
+	f := stewardFactory(t, m)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan model.SwarmBuild, 1)
+	go func() {
+		build, err := f.BuildSwarm(ctx, engine.BuildSwarmInput{
+			Goal: "Sort parcels", Cases: mislabeled(t), Rules: []string{"Parcels are big from 50 up."},
+			MaxRounds: 1, SpendingLimit: 20,
+		})
+		if err != nil {
+			t.Errorf("build: %v", err)
+		}
+		done <- build
+	}()
+	waitForBuild(t, f, func(build model.SwarmBuild) bool {
+		return strings.Contains(build.Step, "Checking")
+	})
+	cancel()
+	stopped := <-done
+	resumed, err := f.ResumeSwarmBuild(context.Background(), stopped.ID, "local", stopped.CostUSD+20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Status != model.SwarmBuildReady {
+		t.Fatalf("%s: %s", resumed.Status, resumed.Reason)
+	}
+	rules, err := f.ListRules(resumed.DomainID)
+	if err != nil || len(rules) != 1 {
+		t.Fatalf("rules %+v: %v", rules, err)
+	}
+	if len(resumed.AnswerChecks) == 0 {
+		t.Fatal("resume lost the corrected past answers")
+	}
 }

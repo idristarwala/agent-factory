@@ -79,27 +79,9 @@ type SwarmBuild struct {
 	CreatedAt  string    `json:"created_at"`
 	UpdatedAt  string    `json:"updated_at,omitempty"`
 	FinishedAt string    `json:"finished_at,omitempty"`
-	// Resume is the saved progress a later build --resume continues from.
-	// It is cleared when the build finishes its final test.
-	Resume *SwarmBuildResume `json:"resume,omitempty"`
-}
-
-// SwarmBuildResume is the progress a stopped build keeps so it can continue.
-// Prior spend counts toward the new spending limit.
-type SwarmBuildResume struct {
-	Input      map[string]any   `json:"input,omitempty"`
-	Practice   []map[string]any `json:"practice,omitempty"`
-	HeldOut    []map[string]any `json:"held_out,omitempty"`
-	Trial      []map[string]any `json:"trial,omitempty"`
-	Unseen     []int            `json:"unseen,omitempty"`
-	BestDraft  map[string]any   `json:"best_draft,omitempty"`
-	BestShown  *SwarmScore      `json:"best_shown,omitempty"`
-	BestUnseen *SwarmScore      `json:"best_unseen,omitempty"`
-	Feedback   map[string]any   `json:"feedback,omitempty"`
-	CaseUSD    float64          `json:"case_usd,omitempty"`
-	SpentUSD   float64          `json:"spent_usd,omitempty"`
-	ChargedUSD float64          `json:"charged_usd,omitempty"`
-	NextRound  int              `json:"next_round,omitempty"`
+	// CanResume says a stopped build still has saved progress to continue from.
+	// The progress itself, including past cases, is not part of this record.
+	CanResume bool `json:"can_resume,omitempty"`
 }
 
 // SwarmBuildRound is one design the steward tried.

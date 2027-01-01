@@ -170,16 +170,20 @@ func (b *Builder) prepareBuild(in BuildSwarmInput) (*run, error) {
 }
 
 func (r *run) create(ctx context.Context) error {
-	if !r.resuming {
+	if !r.rulesRead {
 		if err := r.readRules(ctx); err != nil {
 			return r.keepOrFail(ctx, err)
 		}
+		r.rulesRead = true
+		r.saveCheckpoint()
 	}
 	feedback := r.feedback
 	if feedback == nil {
 		feedback = map[string]any{}
 	}
-	r.design(ctx, feedback)
+	if !r.designDone {
+		r.design(ctx, feedback)
+	}
 	if r.build.Status == model.SwarmBuildNeedsAnswers {
 		return nil
 	}
@@ -246,8 +250,12 @@ func (r *run) readRules(ctx context.Context) error {
 
 // start saves the record and does the work in the background.
 func (r *run) start(work func(context.Context) error) (model.SwarmBuild, error) {
+	if err := r.claimBuild(); err != nil {
+		return r.build, err
+	}
 	r.step("Reading the goal and the past cases")
 	if r.saveErr != nil {
+		r.releaseBuild()
 		return r.build, r.saveErr
 	}
 	begun := r.build
@@ -256,6 +264,12 @@ func (r *run) start(work func(context.Context) error) (model.SwarmBuild, error) 
 }
 
 func (r *run) finish(ctx context.Context, work func(context.Context) error) (model.SwarmBuild, error) {
+	if r.leaseToken == "" {
+		if err := r.claimBuild(); err != nil {
+			return r.build, err
+		}
+	}
+	defer r.releaseBuild()
 	ctx, r.budget = WithBudget(r.host.WithPictures(ctx), r.maySpend, r.host.CallCost)
 	if r.priorSpent > 0 {
 		r.budget.SetSpent(r.priorSpent)
@@ -271,13 +285,13 @@ func (r *run) finish(ctx context.Context, work func(context.Context) error) (mod
 		r.build.Status, r.build.Reason = model.SwarmBuildFailed, err.Error()
 	}
 	r.build.Step, r.build.CostUSD = "", r.budget.Total()
-	r.saveCheckpoint()
 	err := r.budget.Unpaid()
 	if r.build.Kind == "build" {
 		err = r.chargeBuild()
 	}
+	r.saveCheckpoint()
 	if r.build.Status == model.SwarmBuildReady && r.build.Single != nil {
-		r.build.Resume = nil
+		r.build.CanResume = false
 	}
 	if err != nil {
 		r.build.Reason += "; what it cost could not be charged to the domain: " + err.Error()
@@ -379,6 +393,13 @@ type run struct {
 	feedback map[string]any
 	// resuming is set when this run continues a saved build.
 	resuming bool
+	// rulesRead is set once the supplied rules have been read.
+	rulesRead bool
+	// designDone is set once designing has finished and the final test may start.
+	designDone bool
+	// leaseToken is this run's claim on the build.
+	leaseToken string
+	leaseStop  chan struct{}
 	// tokenStopped is set when the token cap, not the spending limit, ended design work.
 	tokenStopped bool
 }
@@ -389,6 +410,10 @@ func (r *run) design(ctx context.Context, feedback map[string]any) {
 	start := 1
 	if r.nextRound > 1 {
 		start = r.nextRound
+	}
+	if start > r.in.MaxRounds {
+		r.designDone = true
+		return
 	}
 	for round := start; round <= r.in.MaxRounds; round++ {
 		if ctx.Err() != nil {
@@ -442,6 +467,8 @@ func (r *run) design(ctx context.Context, feedback map[string]any) {
 		if len(r.practice) == 0 {
 			r.build.Rounds = append(r.build.Rounds, record)
 			r.best, r.bestDraft = def, draft
+			r.designDone = true
+			r.saveCheckpoint()
 			return
 		}
 		score := r.tryOut(ctx, def, len(draft.Agents) > 0, r.in.MaxRounds-round+1, fmt.Sprintf("Trying design %d", round))
@@ -465,6 +492,7 @@ func (r *run) design(ctx context.Context, feedback map[string]any) {
 			r.build.Rounds = append(r.build.Rounds, record)
 			r.nextRound = round + 1
 			r.feedback = feedback
+			r.designDone = true
 			r.saveCheckpoint()
 			return
 		}
@@ -936,7 +964,7 @@ func (b *Builder) ListSwarmBuilds(domainID string) ([]model.SwarmBuild, error) {
 			return nil, err
 		}
 		if domainID == "" || build.DomainID == domainID {
-			out = append(out, b.stalledBuild(build))
+			out = append(out, b.withResumeFlag(b.stalledBuild(build)))
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
@@ -953,7 +981,7 @@ func (b *Builder) GetSwarmBuild(id string) (model.SwarmBuild, error) {
 		return model.SwarmBuild{}, errs.NewNotFound("unknown build " + id)
 	}
 	build, err := decode[model.SwarmBuild](raw)
-	return b.stalledBuild(build), err
+	return b.withResumeFlag(b.stalledBuild(build)), err
 }
 
 // stalledBuild reports a build that stopped with its process as failed.

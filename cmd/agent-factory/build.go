@@ -111,7 +111,23 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "build --resume needs a new --spending-limit higher than what the build already spent")
 			return 2
 		}
-		build, err = f.ResumeSwarmBuild(ctx, strings.TrimSpace(*resume), "local", *limit)
+		var ignored []string
+		fs.Visit(func(flag *flag.Flag) {
+			switch flag.Name {
+			case "resume", "spending-limit", "max-tokens", "reply", "json":
+			default:
+				ignored = append(ignored, "--"+flag.Name)
+			}
+		})
+		if len(ignored) > 0 {
+			fmt.Fprintln(stderr, "build --resume does not take "+strings.Join(ignored, ", "))
+			return 2
+		}
+		maxTokens := 0
+		if tokensSet {
+			maxTokens = *tokens
+		}
+		build, err = f.ResumeSwarmBuildWith(ctx, strings.TrimSpace(*resume), "local", *limit, maxTokens, in.Answers)
 	} else {
 		build, err = f.BuildSwarm(ctx, in)
 	}
