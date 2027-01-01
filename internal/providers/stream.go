@@ -149,7 +149,7 @@ func (p *httpProvider) streamWithRetry(ctx context.Context, req Request, prompt 
 func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt string, jsonObject bool, onToken TokenHandler) (Response, error) {
 	url, payload, headers := p.buildCall(req, prompt, jsonObject)
 	payload = p.attachCacheKey(ctx, payload)
-	enableStream(p.kind, payload, url)
+	enableStream(p.wire(req), payload, url)
 	if p.kind == "gemini" {
 		url = strings.Replace(url, ":generateContent", ":streamGenerateContent", 1)
 		if !strings.Contains(url, "alt=sse") {
@@ -183,7 +183,7 @@ func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt strin
 		raw, _ := readProviderBody(resp.Body, maxProviderBody)
 		return Response{}, p.statusError(resp.StatusCode, raw)
 	}
-	text, usage, finish, toolCalls, err := readSSETokens(p.kind, resp.Body, onToken)
+	text, usage, finish, toolCalls, err := readSSETokens(p.wire(req), resp.Body, onToken)
 	if err != nil {
 		return Response{}, &ProviderError{Kind: ErrInvalid, Message: err.Error()}
 	}
@@ -200,7 +200,7 @@ func enableStream(kind string, payload any, _ string) {
 	switch kind {
 	case "gemini":
 		// stream is selected by the URL
-	case "anthropic":
+	case "anthropic", responsesKind:
 		m["stream"] = true
 	default:
 		m["stream"] = true
@@ -212,6 +212,9 @@ type streamToolAcc struct {
 	calls     []ToolCall
 	index     map[int]int
 	geminiSeq int
+	// done and err are set by the last event of an OpenAI response.
+	done bool
+	err  error
 }
 
 func (a *streamToolAcc) openaiDelta(raw any) {
@@ -319,6 +322,23 @@ func (a *streamToolAcc) geminiParts(parts []any) {
 	}
 }
 
+// responsesEvent passes text on as it comes. The last event repeats the whole
+// response, so the tool calls and the usage are read from there.
+func (a *streamToolAcc) responsesEvent(payload map[string]any) (string, Usage, string) {
+	switch payload["type"] {
+	case "response.output_text.delta", "response.refusal.delta":
+		return fmtString(payload["delta"]), Usage{}, ""
+	case "error":
+		a.err = fmt.Errorf("openai stream failed: %s", firstNonEmpty(fmtString(payload["message"]), fmtString(payload["code"])))
+	case "response.completed", "response.incomplete", "response.failed":
+		doc, _ := payload["response"].(map[string]any)
+		_, _, calls, finish, err := extractResponses(doc)
+		a.calls, a.err, a.done = calls, err, true
+		return "", extractUsage(mustJSON(doc)), finish
+	}
+	return "", Usage{}, ""
+}
+
 func readSSETokens(kind string, r io.Reader, onToken TokenHandler) (string, Usage, string, []ToolCall, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 2<<20)
@@ -352,6 +372,12 @@ func readSSETokens(kind string, r io.Reader, onToken TokenHandler) (string, Usag
 	}
 	if err := scanner.Err(); err != nil {
 		return text.String(), usage, finish, acc.calls, err
+	}
+	if acc.err != nil {
+		return text.String(), usage, finish, acc.calls, acc.err
+	}
+	if kind == responsesKind && !acc.done {
+		return text.String(), usage, finish, nil, io.ErrUnexpectedEOF
 	}
 	return text.String(), usage, finish, acc.calls, nil
 }
@@ -395,6 +421,8 @@ func extractStreamDelta(kind string, raw []byte, acc *streamToolAcc) (string, Us
 	}
 	usage := extractUsage(raw)
 	switch kind {
+	case responsesKind:
+		return acc.responsesEvent(payload)
 	case "anthropic":
 		if acc != nil {
 			acc.anthropicEvent(payload)
