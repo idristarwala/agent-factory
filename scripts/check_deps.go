@@ -11,9 +11,10 @@ import (
 
 // Layering: api may import engine; engine must not import api; store must not import engine or api.
 var forbidden = map[string][]string{
-	"github.com/idristarwala/agent-factory/internal/store":   {"internal/engine", "internal/api"},
-	"github.com/idristarwala/agent-factory/internal/engine":  {"internal/api"},
-	"github.com/idristarwala/agent-factory/internal/confine": {"internal/engine", "internal/api", "internal/store"},
+	"github.com/idristarwala/agent-factory/internal/store":     {"internal/engine", "internal/api"},
+	"github.com/idristarwala/agent-factory/internal/engine":    {"internal/api"},
+	"github.com/idristarwala/agent-factory/internal/confine":   {"internal/engine", "internal/api", "internal/store"},
+	"github.com/idristarwala/agent-factory/internal/scorecard": {"internal/engine", "internal/api"},
 }
 
 func main() {

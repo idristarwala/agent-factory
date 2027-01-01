@@ -1,4 +1,4 @@
-package engine
+package scorecard
 
 import (
 	"encoding/json"
@@ -18,7 +18,7 @@ func TestExistingMarkdownScorecardOutputUnchanged(t *testing.T) {
 	if err := json.Unmarshal(raw, &recorded); err != nil {
 		t.Fatal(err)
 	}
-	_, markdown := WriteScorecardGolden(recorded, "1.3.0")
+	_, markdown := WriteGolden(recorded, "1.3.0")
 	want, err := os.ReadFile(filepath.Join(root, "golden", "SCORECARD.md"))
 	if err != nil {
 		t.Fatal(err)

@@ -64,6 +64,7 @@ A restart moves `sent` to `unknown`. An unknown result is never resent blindly. 
 - Feedback, lessons, and model output cannot widen authority.
 - Explanations are read from the record.
 - The engine contains no names from any field of work.
+- Prove It scorecard build and verification live in `internal/scorecard`. The engine still locks the evaluator and persists the run.
 
 ## Domains
 

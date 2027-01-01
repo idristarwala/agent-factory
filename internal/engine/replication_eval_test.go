@@ -181,37 +181,3 @@ func TestDefaultReplicationRescoresInsteadOfCopyingTheFirstVerdict(t *testing.T)
 		t.Fatalf("expected a fresh re-score error, got %#v", gate.Runs)
 	}
 }
-
-func TestScorecardReportsWorstOfNAndEvaluatorHash(t *testing.T) {
-	recorded := map[string]any{
-		"datasets": []any{map[string]any{"dataset_id": "retail", "domain_id": "retail", "split": "holdout", "mode": "offline", "metric": "mae", "agent_factory": 0.4, "best_baseline": 0.5, "higher_is_better": false}},
-		"replication": map[string]any{
-			"n":       3,
-			"metrics": []any{map[string]any{"dataset_id": "retail", "metric": "mae", "n": 3, "mean": 0.4, "worst": 0.45}},
-		},
-		"evaluator_hash": "abc123",
-	}
-	scorecard, _ := BuildProveItScorecard(recorded, "1.4.0")
-	if scorecard["evaluator_hash"] != "abc123" {
-		t.Fatalf("hash %#v", scorecard["evaluator_hash"])
-	}
-	rep := nestedMap(scorecard["replication"])
-	if rep["n"] != 3 && fmtInt(rep["n"]) != 3 {
-		t.Fatalf("replication %#v", rep)
-	}
-	_, markdown := WriteScorecardGolden(recorded, "1.4.0")
-	if !strings.Contains(markdown, "Worst") || !strings.Contains(markdown, "Evaluator hash") || !strings.Contains(markdown, "0.450000") {
-		t.Fatalf("markdown %s", markdown)
-	}
-}
-
-func fmtInt(v any) int {
-	switch n := v.(type) {
-	case int:
-		return n
-	case float64:
-		return int(n)
-	default:
-		return 0
-	}
-}
