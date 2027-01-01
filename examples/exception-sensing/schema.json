@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["record"],
+  "properties": {
+    "record": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": {"type": "string"},
+        "signal": {"type": "string"},
+        "site": {"type": "string"},
+        "supplier_id": {"type": "string"},
+        "related_id": {"type": "string"},
+        "notes": {"type": "string"}
+      }
+    }
+  }
+}

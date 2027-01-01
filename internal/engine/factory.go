@@ -174,6 +174,7 @@ type DefineInput struct {
 	ExpertTimeLimit              float64
 	CannotAnswerScore            float64
 	PersonMustDecideScore        float64
+	PersonRequired               *model.PersonRequired
 	PackID                       string
 	PackVersion                  string
 	DomainID                     string
@@ -884,7 +885,8 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 		AnswerFields: in.AnswerFields, AllowedActions: in.AllowedActions, Authorities: in.Authorities, Risk: in.Risk,
 		SpendingLimit: in.SpendingLimit, UnlimitedSpending: in.UnlimitedSpending, HMax: in.HMax, ExpertTimeLimit: in.ExpertTimeLimit,
 		CannotAnswerScore: in.CannotAnswerScore, PersonMustDecideScore: in.PersonMustDecideScore,
-		PackID: in.PackID, PackVersion: in.PackVersion, MaxAttempts: in.MaxAttempts,
+		PersonRequired: in.PersonRequired,
+		PackID:         in.PackID, PackVersion: in.PackVersion, MaxAttempts: in.MaxAttempts,
 		DecisionChangeRuns: in.DecisionChangeRuns, RandomReviewRate: reviewRate,
 		RequireTargetStateForPreview: require, HighRiskRequiresTwoPeople: in.HighRiskRequiresTwoPeople,
 		Words: in.Words, Examples: in.Examples, Sources: in.Sources, Checks: in.Checks,
@@ -1237,7 +1239,8 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		AllowedAnswers: loaded.AllowedAnswers, AnswerFields: loaded.AnswerFields, AllowedActions: loaded.AllowedActions, CaseDefinition: loaded.CaseDefinition,
 		Risk: loaded.Risk, SpendingLimit: loaded.SpendingLimit, UnlimitedSpending: loaded.UnlimitedSpending, HMax: loaded.HMax, ExpertTimeLimit: loaded.ExpertTimeLimit,
 		CannotAnswerScore: loaded.CannotAnswerScore, PersonMustDecideScore: loaded.PersonMustDecideScore,
-		PackID: loaded.ID, PackVersion: loaded.Version, DomainID: loaded.ID, Sources: loaded.Sources, Checks: loaded.Checks,
+		PersonRequired: loaded.PersonRequired,
+		PackID:         loaded.ID, PackVersion: loaded.Version, DomainID: loaded.ID, Sources: loaded.Sources, Checks: loaded.Checks,
 		Words: loaded.Words, RandomReviewRate: loaded.RandomReviewRate, Skill: loaded.Skill, OfflineRules: loaded.OfflineRules,
 		DomainVersion: loaded.Hash, HighRiskRequiresTwoPeople: loaded.HighRiskRequiresTwoPeople, MaxAttempts: loaded.MaxAttempts,
 		MCP: loaded.MCP, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns, MaxTokens: loaded.MaxTokens, MCPReadOnly: loaded.MCPReadOnly,

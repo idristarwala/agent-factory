@@ -1,0 +1,57 @@
+{
+  "version": "1.0",
+  "source_url": "https://www.heizen.work/lab/exception-taxonomy-dataset",
+  "download_url": "https://www.heizen.work/lab-files/exception-taxonomy-dataset.zip",
+  "license": "CC BY 4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": "Heizen (heizen.work). Synthetic.",
+  "note": "The Heizen log is synthetic. Do not quote its volumes as industry statistics.",
+  "severity_scale": {
+    "1": "urgent",
+    "2": "elevated",
+    "3": "routine"
+  },
+  "owner_role_by_family": {
+    "Planning": "Supply planner",
+    "Procurement": "Buyer",
+    "Receiving and quality": "Receiving lead",
+    "Logistics": "Transport planner",
+    "Finance": "AP specialist"
+  },
+  "families": {
+    "Planning": {
+      "P-STK": "Projected stockout inside lead time",
+      "P-EXC": "Excess inventory above target",
+      "P-FCH": "Forecast change above threshold",
+      "P-CAP": "Capacity overload",
+      "P-MDM": "Planning master data error"
+    },
+    "Procurement": {
+      "B-NCF": "No supplier confirmation",
+      "B-PRC": "Confirmed price outside tolerance",
+      "B-DTE": "Confirmed date later than need date",
+      "B-QTY": "Confirmed quantity outside tolerance",
+      "B-UOM": "Unit of measure mismatch",
+      "B-SUB": "Supplier substitution"
+    },
+    "Receiving and quality": {
+      "Q-OVR": "Over or under delivery",
+      "Q-DMG": "Damaged goods",
+      "Q-INS": "Failed inspection",
+      "Q-RNP": "Receipt not posted"
+    },
+    "Logistics": {
+      "L-MPU": "Missed pickup",
+      "L-LTE": "Late delivery risk",
+      "L-TND": "Tender rejected",
+      "L-CUS": "Customs hold",
+      "L-FBV": "Freight bill variance"
+    },
+    "Finance": {
+      "F-HLD": "Invoice on hold (match failure)",
+      "F-DUP": "Possible duplicate invoice",
+      "F-DED": "Customer deduction",
+      "F-BNK": "Vendor bank change request"
+    }
+  }
+}
