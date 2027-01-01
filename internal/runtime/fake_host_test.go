@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -10,6 +11,7 @@ import (
 )
 
 type fakeHost struct {
+	mu         sync.Mutex
 	now        time.Time
 	work       map[string]map[string]any
 	cases      map[string]model.Case
@@ -41,10 +43,14 @@ func newFakeHost() *fakeHost {
 func (h *fakeHost) Now() time.Time { return h.now }
 func (h *fakeHost) NowISO() string { return h.now.Format(time.RFC3339Nano) }
 func (h *fakeHost) Event(kind string, payload map[string]any) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.events = append(h.events, kind)
 }
 func (h *fakeHost) Refuse(op, reason string) error { return fmt.Errorf("%s: %s", op, reason) }
 func (h *fakeHost) Save(kind, id string, value any) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.saved = append(h.saved, kind+":"+id)
 	return nil
 }
