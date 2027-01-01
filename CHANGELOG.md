@@ -8,7 +8,7 @@
 
 ### Steward
 
-- A stopped `agent-factory build` can continue with `build --resume BUILD_ID --spending-limit USD`. Finished rounds, the best design so far, the held-out split, and prior spend are kept. The new limit must be higher than what the build already spent, and that spend counts toward it. See #840.
+- A stopped `agent-factory build` can continue with `build --resume BUILD_ID --spending-limit USD`. Finished rounds, the best design so far, the held-out split, and prior spend are kept. The new limit must be higher than what the build already spent, and that spend counts toward it. A practice round where most cases got no answer is tried again on resume. See #840.
 
 ### Domains
 

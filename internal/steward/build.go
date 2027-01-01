@@ -481,6 +481,17 @@ func (r *run) design(ctx context.Context, feedback map[string]any) {
 		}
 		r.checkPractice(ctx, &score, &r.bestScore)
 		all := score.all()
+		if err := answered(&all); err != nil {
+			// Most cases got no answer, so this try is not a finished round.
+			// A later resume tries the same round again.
+			record.Error = err.Error()
+			r.build.Rounds = append(r.build.Rounds, record)
+			r.build.Reason = err.Error()
+			r.nextRound = round
+			r.feedback = feedback
+			r.saveCheckpoint()
+			return
+		}
 		record.Practice = &all
 		if score.unseen.Total > 0 {
 			record.Unseen = &score.unseen
@@ -489,7 +500,7 @@ func (r *run) design(ctx context.Context, feedback map[string]any) {
 		if better {
 			r.best, r.bestDraft, r.bestScore = def, draft, score
 		}
-		if all.Correct == all.Total || answered(&all) != nil || round == r.in.MaxRounds {
+		if all.Correct == all.Total || round == r.in.MaxRounds {
 			r.build.Rounds = append(r.build.Rounds, record)
 			r.nextRound = round + 1
 			r.feedback = feedback

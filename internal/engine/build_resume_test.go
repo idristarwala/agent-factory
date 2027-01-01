@@ -206,6 +206,40 @@ func TestResumeAfterTheFinalTestStartsDoesNotDesignAgain(t *testing.T) {
 	}
 }
 
+func TestResumeRetriesAPracticeRoundThatGotNoAnswers(t *testing.T) {
+	engine.AnswerWithoutWaiting(t)
+	m := &swarmModel{designs: []string{goodDesign, goodDesign}, soloLimit: 50, teamLimit: 50, model: "test-model-resume-blank"}
+	f := stewardFactory(t, m)
+	m.mu.Lock()
+	m.down = true
+	m.mu.Unlock()
+	stopped, err := f.BuildSwarm(context.Background(), engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t), MaxRounds: 1, SpendingLimit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stopped.Status != model.SwarmBuildFailed || !strings.Contains(stopped.Reason, "gave no answer") {
+		t.Fatalf("stopped %s: %s", stopped.Status, stopped.Reason)
+	}
+	if !stopped.CanResume {
+		t.Fatal("a build that got no answers saved no progress to resume")
+	}
+	m.mu.Lock()
+	m.down = false
+	m.mu.Unlock()
+	// The provider breaker stays open for a moment after the refused calls.
+	time.Sleep(2 * time.Second)
+	resumed, err := f.ResumeSwarmBuild(context.Background(), stopped.ID, "local", stopped.CostUSD+20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Status != model.SwarmBuildReady || resumed.Single == nil {
+		t.Fatalf("resume kept the blank practice score: %s %s", resumed.Status, resumed.Reason)
+	}
+	if resumed.ID != stopped.ID {
+		t.Fatalf("resume started another build: %s", resumed.ID)
+	}
+}
+
 func TestResumeKeepsSuppliedRulesAndCorrectedAnswers(t *testing.T) {
 	m := &swarmModel{
 		designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50, slow: 20 * time.Millisecond,
