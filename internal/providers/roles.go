@@ -10,6 +10,7 @@ const (
 	RoleWorker   = "worker"
 	RoleSteward  = "steward"
 	RoleJudge    = "judge"
+	RoleArbiter  = "arbiter"
 	RoleVerifier = "verifier"
 )
 
@@ -19,6 +20,7 @@ type RoleSet struct {
 	Worker   Provider
 	Steward  Provider
 	Judge    Provider
+	Arbiter  Provider
 	Verifier Provider
 }
 
@@ -32,7 +34,14 @@ func (r RoleSet) For(role string) Provider {
 		if r.Steward != nil {
 			return r.Steward
 		}
-	case RoleJudge, "assessor", "arbiter":
+	case RoleJudge, "assessor":
+		if r.Judge != nil {
+			return r.Judge
+		}
+	case RoleArbiter:
+		if r.Arbiter != nil {
+			return r.Arbiter
+		}
 		if r.Judge != nil {
 			return r.Judge
 		}
@@ -56,6 +65,7 @@ func BindRoles(base Provider) RoleSet {
 		Worker:   selectRole(RoleWorker, base),
 		Steward:  selectRole(RoleSteward, base),
 		Judge:    selectRole(RoleJudge, base),
+		Arbiter:  selectRoleIfSet(RoleArbiter, base),
 		Verifier: selectRole(RoleVerifier, base),
 	}
 }
@@ -69,6 +79,18 @@ func SelectNamed(kind, model, baseURL, apiKey, role string) Provider {
 		kind = "openai-compatible"
 	}
 	return buildNamed(kind, model, baseURL, apiKey, role)
+}
+
+// selectRoleIfSet returns nil when the role has no environment of its own,
+// so the caller can fall back to another role.
+func selectRoleIfSet(role string, fallback Provider) Provider {
+	upper := strings.ToUpper(role)
+	for _, suffix := range []string{"PROVIDER", "MODEL", "BASE_URL", "API_KEY", "MAX_TOKENS", "REASONING_EFFORT", "HEADERS", "MAX_TOKENS_FIELD", "USE_MAX_COMPLETION_TOKENS"} {
+		if _, ok := firstStringEnv("AGENT_FACTORY_" + upper + "_" + suffix); ok {
+			return selectRole(role, fallback)
+		}
+	}
+	return nil
 }
 
 func selectRole(role string, fallback Provider) Provider {

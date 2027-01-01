@@ -462,6 +462,36 @@ func TestRoleRoutingAndFallback(t *testing.T) {
 	if providers.ModelOf(roles.For("judge")) != "judge-model" {
 		t.Fatalf("judge model=%s", providers.ModelOf(roles.For("judge")))
 	}
+	if providers.ModelOf(roles.For("arbiter")) != "judge-model" {
+		t.Fatalf("unset arbiter should use the judge route, got %s", providers.ModelOf(roles.For("arbiter")))
+	}
+	t.Setenv("AGENT_FACTORY_ARBITER_MODEL", "arbiter-model")
+	roles = providers.BindRoles(live)
+	if providers.ModelOf(roles.For("arbiter")) != "arbiter-model" {
+		t.Fatalf("arbiter model=%s", providers.ModelOf(roles.For("arbiter")))
+	}
+	if providers.ModelOf(roles.For("judge")) != "judge-model" {
+		t.Fatalf("judge changed when arbiter was set: %s", providers.ModelOf(roles.For("judge")))
+	}
+	var called string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		called, _ = body["model"].(string)
+		writeOpenAI(w, `{"verdict":"approve","reason":"ok","confidence":0.9}`)
+	}))
+	defer srv.Close()
+	t.Setenv("AGENT_FACTORY_ARBITER_PROVIDER", "openai-compatible")
+	t.Setenv("AGENT_FACTORY_ARBITER_BASE_URL", srv.URL)
+	t.Setenv("AGENT_FACTORY_ARBITER_API_KEY", "k")
+	t.Setenv("AGENT_FACTORY_ARBITER_MODEL", "arbiter-model")
+	roles = providers.BindRoles(live)
+	if _, err := roles.For("arbiter").Complete(context.Background(), providers.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if called != "arbiter-model" {
+		t.Fatalf("arbiter called %q", called)
+	}
 	if roles.For("unknown").Name() != live.Name() {
 		t.Fatal("unknown role should use default")
 	}
