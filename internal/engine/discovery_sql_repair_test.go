@@ -28,6 +28,29 @@ func TestDiscoverySQLLeavesQueriesUnchanged(t *testing.T) {
 	}
 }
 
+func TestDiscoverySQLLiteralProjectionKeepsFromClause(t *testing.T) {
+	records := []map[string]any{
+		{"id": "1", "from": "tickets", "order": "a", "store_id": "S4"},
+	}
+	query := "SELECT 'ticket_burst' FROM records"
+	rows, err := executeDiscoverySQL(query, records, 20)
+	if err != nil {
+		t.Fatalf("literal projection failed: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("literal projection rows = %#v", rows)
+	}
+	found := false
+	for _, value := range rows[0] {
+		if asString(value) == "ticket_burst" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("literal projection lost the literal: %#v", rows)
+	}
+}
+
 func TestDiscoverySQLAliasReadsReservedColumn(t *testing.T) {
 	records := []map[string]any{
 		{"id": "s1", "table": "sales", "store_id": "S2"},
