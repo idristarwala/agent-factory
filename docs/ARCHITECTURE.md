@@ -130,7 +130,7 @@ flowchart TB
   Sources --> Facts["Evidence sources"]
 ```
 
-SQLite opens with `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`, and `MaxOpenConns=1`. Transactions read and write through the same `sql.Tx` so standing-permission checks cannot deadlock the single SQLite connection. PostgreSQL uses a pool of 16 connections, serializable transactions, and up to eight retries on serialization failure. Job claiming on PostgreSQL appends `FOR UPDATE SKIP LOCKED`. SQLite claims under the store write lock. Hot-path lookups use indexes on `records` JSON fields, `work_queue` claim columns, and `events.kind`.
+SQLite opens with `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`, and `MaxOpenConns=1`. Transactions read and write through the same `sql.Tx` so standing-permission checks cannot deadlock the single SQLite connection. PostgreSQL uses a pool of 16 connections, serializable transactions, and up to eight retries on serialization failure. Job claiming on PostgreSQL uses `LIMIT 1 FOR UPDATE SKIP LOCKED`. SQLite claims under the store write lock. Hot-path lookups use indexes on `records` JSON fields, `work_queue` claim columns, and `events.kind`.
 
 The HTTP server caps request bodies at 1 MiB. `serve` starts the worker pool, then listens. `--no-workers` or `AGENT_FACTORY_WORKERS=0` skips the pool. Live LLM workers receive applicable lessons as scoped prompt guidance and keep their own answers. The SPA is served from the embedded filesystem; unknown paths fall back to `index.html`.
 
@@ -918,7 +918,7 @@ stateDiagram-v2
   done --> [*]
 ```
 
-A late worker whose fencing token does not match is rejected. Fail backoff is `1 << attempts` seconds, capped at 60. The serve pool uses concurrency 4 and a 30-second lease. Claim, lease, recover, and `AdvanceCase` run in `internal/runtime`. While `AdvanceCase` runs, the worker heartbeats `RenewLease` so a healthy long model call keeps the lease. If the worker dies, heartbeats stop, the lease expires, and another worker reclaims the job. Transient provider failures (HTTP 5xx, 429, timeouts, connection resets) retry with bounded exponential backoff; the engine then re-enqueues the case until the attempt limit, after which it waits for a person.
+A late worker whose fencing token does not match is rejected. Complete, fail, dead-letter, and renew update the row only when that token is still stored. Fail backoff is `1 << attempts` seconds, capped at 60. The serve pool uses concurrency 4 and a 30-second lease. Claim, lease, recover, and `AdvanceCase` run in `internal/runtime`. While `AdvanceCase` runs, the worker heartbeats `RenewLease` so a healthy long model call keeps the lease. If the worker dies, heartbeats stop, the lease expires, and another worker reclaims the job. Transient provider failures (HTTP 5xx, 429, timeouts, connection resets) retry with bounded exponential backoff; the engine then re-enqueues the case until the attempt limit, after which it waits for a person.
 
 ## Model routing and domain loading
 
