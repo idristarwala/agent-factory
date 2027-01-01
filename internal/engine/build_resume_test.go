@@ -206,6 +206,51 @@ func TestResumeAfterTheFinalTestStartsDoesNotDesignAgain(t *testing.T) {
 	}
 }
 
+func TestResumeKeepsARoundSavedBeforeTheMistakeStudy(t *testing.T) {
+	wrong := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
+	m := &swarmModel{designs: []string{wrong, goodDesign}, soloLimit: 50, teamLimit: 50, studySlow: 400 * time.Millisecond}
+	f := stewardFactory(t, m)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan model.SwarmBuild, 1)
+	go func() {
+		build, err := f.BuildSwarm(ctx, engine.BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(t), MaxRounds: 2, SpendingLimit: 20})
+		if err != nil {
+			t.Errorf("build: %v", err)
+		}
+		done <- build
+	}()
+	waitForBuild(t, f, func(build model.SwarmBuild) bool {
+		return strings.Contains(build.Step, "Studying") && len(build.Rounds) > 0 && build.Rounds[0].Practice != nil
+	})
+	cancel()
+	stopped := <-done
+	if len(stopped.Rounds) == 0 || stopped.Rounds[0].Practice == nil {
+		t.Fatalf("the scored round was not saved before the study: %+v", stopped.Rounds)
+	}
+	first := *stopped.Rounds[0].Practice
+	designs := len(m.briefs)
+	resumed, err := f.ResumeSwarmBuild(context.Background(), stopped.ID, "local", stopped.CostUSD+20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resumed.Rounds) == 0 || resumed.Rounds[0].Practice == nil || resumed.Rounds[0].Practice.Correct != first.Correct || resumed.Rounds[0].Practice.Total != first.Total {
+		t.Fatalf("resume lost the scored round: %+v", resumed.Rounds)
+	}
+	ones := 0
+	for _, round := range resumed.Rounds {
+		if round.Round == 1 {
+			ones++
+		}
+	}
+	if ones != 1 {
+		t.Fatalf("round 1 was paid for again: %+v", resumed.Rounds)
+	}
+	if len(m.briefs) < designs {
+		t.Fatal("design calls went backwards")
+	}
+}
+
 func TestResumeRetriesAPracticeRoundThatGotNoAnswers(t *testing.T) {
 	engine.AnswerWithoutWaiting(t)
 	m := &swarmModel{designs: []string{goodDesign, goodDesign}, soloLimit: 50, teamLimit: 50, model: "test-model-resume-blank"}

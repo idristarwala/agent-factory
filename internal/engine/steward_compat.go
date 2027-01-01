@@ -152,6 +152,15 @@ func (h factoryStewardHost) StewardProvider() providers.Provider {
 }
 func (h factoryStewardHost) GetDomain(id string) (model.Domain, error) { return h.f.getDomain(id) }
 func (h factoryStewardHost) Save(kind, id string, value any) error     { return h.f.save(kind, id, value) }
+func (h factoryStewardHost) ClaimBuildLease(id, token string, ttl time.Duration) (bool, error) {
+	return h.f.Store.ClaimBuildLease(id, token, ttl, h.f.Clock.Now())
+}
+func (h factoryStewardHost) RenewBuildLease(id, token string, ttl time.Duration) (bool, error) {
+	return h.f.Store.RenewBuildLease(id, token, ttl, h.f.Clock.Now())
+}
+func (h factoryStewardHost) ReleaseBuildLease(id, token string) error {
+	return h.f.Store.ReleaseBuildLease(id, token)
+}
 func (h factoryStewardHost) Get(kind, id string) (map[string]any, error) {
 	return h.f.Store.Get(kind, id)
 }
