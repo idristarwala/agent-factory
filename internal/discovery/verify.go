@@ -61,7 +61,7 @@ func VerifyFinding(hit Pattern, records []map[string]any, plan DiscoveryQueryPla
 	if ok, reason := confounderExplains(hit, records, measure, timeFields); !ok {
 		add("confounder", false, reason)
 	} else {
-		add("confounder", true, "")
+		add("confounder", true, reason)
 	}
 	if ok, reason := dataQualityArtifact(hit, records, measure); !ok {
 		add("data_quality", false, reason)
@@ -154,8 +154,12 @@ func confounderExplains(hit Pattern, records []map[string]any, measure string, t
 			return false, "the slice difference is explained by the calendar column " + field
 		}
 	}
-	if seasonalEffectVanishes(hit, records, measure, timeFields, base) {
+	vanished, skip := seasonalEffectVanishes(hit, records, measure, timeFields, base)
+	if vanished {
 		return false, "the slice difference is explained by seasonality"
+	}
+	if skip != "" {
+		return true, skip
 	}
 	return true, ""
 }
@@ -274,9 +278,9 @@ func stratifiedEffectVanishes(hit Pattern, records []map[string]any, measure, fi
 	return checked > 0 && kept == 0
 }
 
-func seasonalEffectVanishes(hit Pattern, records []map[string]any, measure string, timeFields []string, base float64) bool {
+func seasonalEffectVanishes(hit Pattern, records []map[string]any, measure string, timeFields []string, base float64) (bool, string) {
 	if len(timeFields) == 0 {
-		return false
+		return false, ""
 	}
 	type point struct {
 		in  bool
@@ -284,8 +288,9 @@ func seasonalEffectVanishes(hit Pattern, records []map[string]any, measure strin
 		key string
 	}
 	var pts []point
-	bucketSum := map[string]float64{}
-	bucketN := map[string]int{}
+	restSum := map[string]float64{}
+	restN := map[string]int{}
+	sliceN := map[string]int{}
 	for _, rec := range records {
 		val, ok := measureValue(rec, measure)
 		if !ok {
@@ -297,16 +302,30 @@ func seasonalEffectVanishes(hit Pattern, records []map[string]any, measure strin
 			continue
 		}
 		key := fmt.Sprintf("%d-%d", at.Weekday(), at.Hour())
-		pts = append(pts, point{in: SliceMatches(hit.Slice, rec), val: val, key: key})
-		bucketSum[key] += val
-		bucketN[key]++
+		in := SliceMatches(hit.Slice, rec)
+		pts = append(pts, point{in: in, val: val, key: key})
+		if in {
+			sliceN[key]++
+			continue
+		}
+		restSum[key] += val
+		restN[key]++
 	}
-	if len(pts) < 8 || len(bucketN) < 2 {
-		return false
+	overlap := 0
+	for key, n := range sliceN {
+		if n > 0 && restN[key] > 0 {
+			overlap++
+		}
+	}
+	if overlap < 2 {
+		return false, "seasonality check skipped: too few time buckets contain both the slice and the other rows"
 	}
 	in, rest := []float64{}, []float64{}
 	for _, pt := range pts {
-		resid := pt.val - bucketSum[pt.key]/float64(bucketN[pt.key])
+		if sliceN[pt.key] == 0 || restN[pt.key] == 0 {
+			continue
+		}
+		resid := pt.val - restSum[pt.key]/float64(restN[pt.key])
 		if pt.in {
 			in = append(in, resid)
 		} else {
@@ -314,10 +333,10 @@ func seasonalEffectVanishes(hit Pattern, records []map[string]any, measure strin
 		}
 	}
 	if len(in) < 2 || len(rest) < 2 {
-		return false
+		return false, "seasonality check skipped: too few overlapping rows remain after the baseline"
 	}
 	resid := math.Abs(meanOf(in) - meanOf(rest))
-	return resid < 0.5*base && !learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff)
+	return resid < 0.5*base && !learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff), ""
 }
 
 func dataQualityArtifact(hit Pattern, records []map[string]any, measure string) (bool, string) {

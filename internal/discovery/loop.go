@@ -185,7 +185,9 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 		// model that found nothing.
 		combined = l.AddPackDetectorFindings(ctx, d, req, records, combined, measure, keys)
 	}
-	combined = VerifyDiscoveryFindings(combined, records, plan)
+	kept, rejected := verifyDiscoveryFindings(combined, records, plan)
+	l.recordRejectedFindings(rejected)
+	combined = kept
 	if len(combined) > 0 {
 		if plan.Path == "" {
 			plan.Path = discoveryPathLoop
@@ -357,7 +359,9 @@ func (l *Loop) fallbackPackDetector(ctx context.Context, d model.Domain, req Req
 		return fallback, nil, fmt.Errorf("discovery execution failed: %w", execErr)
 	}
 	found = filterDiscoveryFindings(found, records, fallback)
-	found = VerifyDiscoveryFindings(found, records, fallback)
+	kept, rejected := verifyDiscoveryFindings(found, records, fallback)
+	l.recordRejectedFindings(rejected)
+	found = kept
 	fallback.Recovered = true
 	fallback.Recovery = discoveryPathFallback
 	fallback.Path = discoveryPathFallback
@@ -1195,8 +1199,19 @@ func capDiscoveryFindings(found []Pattern) []Pattern {
 // e-BH both reject it and the slice clears the effect-size floor. An empty
 // result is a valid answer: nothing survived.
 func VerifyDiscoveryFindings(found []Pattern, records []map[string]any, plan DiscoveryQueryPlan) []Pattern {
+	kept, _ := verifyDiscoveryFindings(found, records, plan)
+	return kept
+}
+
+// RejectedFinding is a candidate the verification gates dropped, with the reason.
+type RejectedFinding struct {
+	Hit     Pattern
+	Reasons []string
+}
+
+func verifyDiscoveryFindings(found []Pattern, records []map[string]any, plan DiscoveryQueryPlan) ([]Pattern, []RejectedFinding) {
 	if len(found) == 0 {
-		return found
+		return found, nil
 	}
 	found = scoreDiscoveryFindings(found, records, plan)
 	raw := make([]float64, len(found))
@@ -1206,25 +1221,44 @@ func VerifyDiscoveryFindings(found []Pattern, records []map[string]any, plan Dis
 	adjusted := learning.AdjustPValues(raw, "benjamini_yekutieli")
 	ebh := learning.EBHFromP(raw, learning.DefaultAlpha)
 	out := make([]Pattern, 0, len(found))
+	var rejected []RejectedFinding
+	drop := func(hit Pattern, reason string) {
+		rejected = append(rejected, RejectedFinding{Hit: hit, Reasons: []string{reason}})
+	}
 	for i, hit := range found {
 		if adjusted[i] > learning.DefaultAlpha || !ebh[i] {
+			drop(hit, "the finding did not pass the false-discovery gates")
 			continue
 		}
 		if !DiscoveryEffectPasses(hit, records, first(hit.Measure, plan.Measure)) {
+			drop(hit, "the finding did not clear the effect-size floor")
 			continue
 		}
 		hit.EventOver = endedEvent(hit, records, first(hit.Measure, plan.Measure), plan.TimeFields...)
 		if hit.EventOver && changeKind(hit.Mechanism) == "level" {
 			// The slice went back to normal, so its level did not shift.
+			drop(hit, "the slice went back to normal, so its level did not shift")
 			continue
 		}
 		if verdict := VerifyFinding(hit, records, plan); !verdict.Passed {
+			rejected = append(rejected, RejectedFinding{Hit: hit, Reasons: verdict.Reasons})
 			continue
 		}
 		out = append(out, hit)
 	}
 	// Pieces of one pattern go first, so they cannot use up the cap.
-	return capDiscoveryFindings(dropRedundantSlices(out, records, plan.Measure, plan.TimeFields...))
+	return capDiscoveryFindings(dropRedundantSlices(out, records, plan.Measure, plan.TimeFields...)), rejected
+}
+
+func (l *Loop) recordRejectedFindings(rejected []RejectedFinding) {
+	if l == nil || l.Host == nil {
+		return
+	}
+	for _, item := range rejected {
+		l.Host.RecordEvent("discovery_verification_blocked", map[string]any{
+			"mechanism": item.Hit.Mechanism, "slice": item.Hit.Slice, "reasons": item.Reasons,
+		})
+	}
 }
 
 // DiscoveryEffectPasses applies the effect-size floor. A level shift is checked
@@ -1263,6 +1297,11 @@ func levelShiftEffectPasses(hit Pattern, records []map[string]any, measure strin
 	}
 	before, after := values[:index], values[index:]
 	if !learning.PassesEffectSize(before, after, learning.DefaultEffectD, learning.DefaultCliff) {
+		return false
+	}
+	// The split search tries every position. The p-value already pays for that
+	// search, so a best gap on noise does not pass.
+	if p, _ := levelShiftTest(values, index); p > learning.DefaultAlpha {
 		return false
 	}
 	effect := math.Abs(meanOf(after) - meanOf(before))
@@ -1434,9 +1473,8 @@ func criticBlockedReasons(raw any) map[string]string {
 		for _, item := range items {
 			switch typed := item.(type) {
 			case string:
-				if strings.TrimSpace(typed) != "" {
-					out[typed] = "the critic blocked this mechanism because the signals or detectors contradict it"
-				}
+				// An id with no reason is not evidence. Keep the finding.
+				continue
 			case map[string]any:
 				id := strings.TrimSpace(asString(typed["id"]))
 				reason := strings.TrimSpace(asString(typed["reason"]))
@@ -1447,11 +1485,8 @@ func criticBlockedReasons(raw any) map[string]string {
 			}
 		}
 	case []string:
-		for _, item := range items {
-			if strings.TrimSpace(item) != "" {
-				out[item] = "the critic blocked this mechanism because the signals or detectors contradict it"
-			}
-		}
+		// A bare id is not a reason. The critic may reject only with evidence.
+		_ = items
 	}
 	return out
 }

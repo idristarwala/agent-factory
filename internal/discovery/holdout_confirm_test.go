@@ -75,9 +75,35 @@ func TestLevelShiftHoldoutNeedsARealPostShiftTest(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		shifted = append(shifted, map[string]any{"series_id": "chain-demand", "value": 30.0, "ts": fmt.Sprintf("2026-03-04T%02d:00:00Z", i)})
 	}
-	strong := Pattern{Mechanism: "regime_shift", Slice: map[string]any{"series_id": "chain-demand"}, Measure: "value", LevelShift: true, Effect: 20, Support: 12}
+	strong := Pattern{Mechanism: "regime_shift", Slice: map[string]any{"series_id": "chain-demand"}, Measure: "value", LevelShift: true, Effect: 20, Support: 12, BeforeLevel: 10, AfterLevel: 30}
 	if !HoldoutSupportsSlice(strong, shifted) {
 		t.Fatal("a settled post-shift holdout must confirm a real level shift")
+	}
+	var reverted []map[string]any
+	for i := 0; i < 12; i++ {
+		reverted = append(reverted, map[string]any{"series_id": "chain-demand", "value": 10.0, "ts": fmt.Sprintf("2026-03-04T%02d:00:00Z", i)})
+	}
+	if HoldoutSupportsSlice(strong, reverted) {
+		t.Fatal("a series that went back to the old level must not confirm the shift")
+	}
+}
+
+func TestRandomSeriesRarelyPassTheLevelShiftCheck(t *testing.T) {
+	passed := 0
+	const trials = 400
+	for seed := int64(1); seed <= trials; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		var records []map[string]any
+		for i := 0; i < 30; i++ {
+			records = append(records, map[string]any{"series_id": "a", "ts": fmt.Sprintf("%05d", i), "value": rng.NormFloat64()})
+		}
+		hit := Pattern{Mechanism: "regime_shift", Slice: map[string]any{"series_id": "a"}, Measure: "value", LevelShift: true}
+		if DiscoveryEffectPasses(hit, records, "value") {
+			passed++
+		}
+	}
+	if passed > trials*8/100 {
+		t.Fatalf("%d of %d random series passed the level-shift check", passed, trials)
 	}
 }
 

@@ -11,6 +11,7 @@ const (
 	holdoutShare           = 0.3
 	HoldoutKindChronologic = "chronological"
 	HoldoutKindEntity      = "entity"
+	HoldoutKindStratified  = "entity_stratified"
 )
 
 // HoldoutSplit is one honest discovery/holdout partition. Kind is chronological
@@ -29,10 +30,23 @@ type HoldoutSplit struct {
 // timestamps, and otherwise holds out whole entities. It never interleaves
 // neighbouring rows of the same series.
 func SplitInvestigationHoldout(records []Record) HoldoutSplit {
+	return SplitInvestigationHoldoutFor(records, nil)
+}
+
+// SplitInvestigationHoldoutFor prefers the domain's time fields, then any
+// detected time column. Without time, rows are held out inside each entity so a
+// finding about that entity can still be checked. Whole-entity holdout stays
+// available through SplitEntityHoldout.
+func SplitInvestigationHoldoutFor(records []Record, timeFields []string) HoldoutSplit {
+	for _, field := range timeFields {
+		if split, ok := splitChronological(records, field); ok {
+			return split
+		}
+	}
 	if split, ok := splitChronological(records, ""); ok {
 		return split
 	}
-	if split, ok := splitEntityGrouped(records, ""); ok {
+	if split, ok := splitEntityStratified(records, ""); ok {
 		return split
 	}
 	return splitByRecordID(records)
@@ -164,6 +178,71 @@ func splitEntityGrouped(records []Record, entityKey string) (HoldoutSplit, bool)
 	return out, true
 }
 
+func splitEntityStratified(records []Record, entityKey string) (HoldoutSplit, bool) {
+	if entityKey == "" {
+		entityKey = detectEntityKey(records)
+	}
+	if entityKey == "" {
+		return HoldoutSplit{}, false
+	}
+	groups := map[string][]Record{}
+	var missing []Record
+	for _, rec := range records {
+		key := entityValue(rec, entityKey)
+		if key == "" {
+			missing = append(missing, rec)
+			continue
+		}
+		groups[key] = append(groups[key], rec)
+	}
+	if len(groups) < 2 {
+		return HoldoutSplit{}, false
+	}
+	names := make([]string, 0, len(groups))
+	for name := range groups {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := HoldoutSplit{Kind: HoldoutKindStratified, EntityKey: entityKey}
+	place := func(rec Record, hold bool) {
+		if hold {
+			out.Holdout = append(out.Holdout, rec)
+			out.HoldoutIDs = append(out.HoldoutIDs, rec.ID)
+			return
+		}
+		out.Discovery = append(out.Discovery, rec)
+		out.DiscoveryIDs = append(out.DiscoveryIDs, rec.ID)
+	}
+	for _, rec := range missing {
+		place(rec, false)
+	}
+	for _, name := range names {
+		rows := append([]Record{}, groups[name]...)
+		sort.SliceStable(rows, func(i, j int) bool {
+			hi, hj := hashID(rows[i].ID), hashID(rows[j].ID)
+			if hi == hj {
+				return rows[i].ID < rows[j].ID
+			}
+			return hi < hj
+		})
+		holdN := int(float64(len(rows)) * holdoutShare)
+		if len(rows) >= 2 && holdN < 1 {
+			holdN = 1
+		}
+		if holdN >= len(rows) && len(rows) > 1 {
+			holdN = len(rows) - 1
+		}
+		cut := len(rows) - holdN
+		for i, rec := range rows {
+			place(rec, i >= cut)
+		}
+	}
+	if len(out.Discovery) == 0 || len(out.Holdout) == 0 {
+		return HoldoutSplit{}, false
+	}
+	return out, true
+}
+
 func splitByRecordID(records []Record) HoldoutSplit {
 	// No time column and no repeating entity: treat each record id as its own
 	// group so neighbouring file positions are not mixed across the split.
@@ -232,7 +311,13 @@ func detectTimeField(records []Record) string {
 	if best != "" {
 		return best
 	}
-	for key, score := range scores {
+	keys := make([]string, 0, len(scores))
+	for key := range scores {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		score := scores[key]
 		if score > bestScore && score*2 >= seen[key] && looksLikeTimeKey(key) {
 			best, bestScore = key, score
 		}
@@ -240,7 +325,8 @@ func detectTimeField(records []Record) string {
 	if best != "" {
 		return best
 	}
-	for key, score := range scores {
+	for _, key := range keys {
+		score := scores[key]
 		if score > bestScore && score*2 >= seen[key] {
 			best, bestScore = key, score
 		}
@@ -269,13 +355,18 @@ func detectEntityKey(records []Record) string {
 			counts[key][asString(value)]++
 		}
 	}
+	keys := make([]string, 0, len(counts))
+	for key := range counts {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
 	best, bestN := "", 0
-	for key, vals := range counts {
+	for _, key := range keys {
 		if numeric[key] > 0 {
 			continue
 		}
 		n := 0
-		for name := range vals {
+		for name := range counts[key] {
 			if name != "" {
 				n++
 			}

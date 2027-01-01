@@ -189,7 +189,11 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 		run.Warning = strings.TrimSpace(snap.Warning + " pattern validation cannot treat truncated data as complete")
 	}
 
-	discoveryRecs, holdoutRecs, discoveryIDs, holdoutIDs := splitHoldout(records)
+	var timeFields []string
+	if d, err := f.getDomain(req.DomainID); err == nil {
+		timeFields = d.PatternVocab.TimeFields
+	}
+	discoveryRecs, holdoutRecs, discoveryIDs, holdoutIDs := splitHoldoutFor(records, timeFields)
 	if len(req.HoldoutRecords) > 0 {
 		discoveryRecs = records
 		holdoutRecs = recordsFromAny(req.HoldoutRecords)
@@ -456,7 +460,11 @@ func (f *Factory) investigationCancelled(id string) (bool, model.InvestigationRu
 }
 
 func splitHoldout(records []discovery.Record) (discoveryRecs, holdout []discovery.Record, discoveryIDs, holdoutIDs []string) {
-	split := discovery.SplitInvestigationHoldout(records)
+	return splitHoldoutFor(records, nil)
+}
+
+func splitHoldoutFor(records []discovery.Record, timeFields []string) (discoveryRecs, holdout []discovery.Record, discoveryIDs, holdoutIDs []string) {
+	split := discovery.SplitInvestigationHoldoutFor(records, timeFields)
 	if len(split.Discovery) == 0 {
 		return records, nil, idsOf(records), nil
 	}

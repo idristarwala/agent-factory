@@ -99,23 +99,46 @@ func settledSeriesHoldout(cand Pattern, holdout []map[string]any) bool {
 	if len(values) < 8 {
 		return false
 	}
-	half := len(values) / 2
-	before, after := values[:half], values[half:]
-	spread := seriesSpread(values)
-	claimed := abs(cand.Effect)
-	if claimed == 0 {
-		return spread < 1e-9
-	}
-	// A settled post-shift level stays put: the two halves agree, or the holdout
-	// noise is small next to the claimed shift.
-	if learning.PassesEffectSize(before, after, learning.DefaultEffectD, learning.DefaultCliff) &&
-		spread+1e-12 >= 0.5*claimed {
+	if cand.BeforeLevel == 0 && cand.AfterLevel == 0 {
 		return false
 	}
-	if spread < 1e-9 {
-		return claimed >= 0.1*maxFloat(abs(meanOf(values)), 1)
+	mean := meanOf(values)
+	shift := abs(cand.AfterLevel - cand.BeforeLevel)
+	if shift == 0 {
+		shift = abs(cand.Effect)
 	}
-	return claimed+1e-12 >= learning.DefaultEffectD*spread
+	if shift == 0 {
+		return false
+	}
+	// The holdout must stay near the new level and away from the old one.
+	if abs(mean-cand.AfterLevel) > 0.5*shift {
+		return false
+	}
+	if abs(mean-cand.BeforeLevel) <= 0.5*shift {
+		return false
+	}
+	return true
+}
+
+// FillShiftLevels stores the series means before and after the change point.
+func FillShiftLevels(hit *Pattern, records []map[string]any, measure string) {
+	fillShiftLevels(hit, records, measure)
+}
+
+func fillShiftLevels(hit *Pattern, records []map[string]any, measure string) {
+	if hit == nil {
+		return
+	}
+	values := sliceSeriesValues(*hit, records, measure)
+	if len(values) < 4 {
+		return
+	}
+	idx := levelShiftIndex(*hit, records, measure, values)
+	if idx < 2 || idx > len(values)-2 {
+		return
+	}
+	hit.BeforeLevel = meanOf(values[:idx])
+	hit.AfterLevel = meanOf(values[idx:])
 }
 
 func eventOverHoldoutConfirms(cand Pattern, holdout []map[string]any) bool {

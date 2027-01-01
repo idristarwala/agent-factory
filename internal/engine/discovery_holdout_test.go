@@ -43,8 +43,16 @@ func TestSplitHoldoutGroupsEntitiesWhenRecordsHaveNoTime(t *testing.T) {
 		}
 	}
 	discoveryRecs, holdout, _, _ := splitHoldout(records)
-	split := discovery.HoldoutSplit{Kind: discovery.HoldoutKindEntity, EntityKey: "store", Discovery: discoveryRecs, Holdout: holdout}
-	if discovery.EntityHoldoutLeaks(split, "store") {
-		t.Fatal("an entity appears on both sides of the investigation holdout")
+	seen := map[string]bool{}
+	for _, rec := range discoveryRecs {
+		seen[rec.Fields["store"].(string)] = true
+	}
+	for _, rec := range holdout {
+		if !seen[rec.Fields["store"].(string)] {
+			t.Fatalf("store %v is missing from discovery, so a finding about it cannot be checked", rec.Fields["store"])
+		}
+	}
+	if len(discoveryRecs) == 0 || len(holdout) == 0 {
+		t.Fatal("expected both sides of the holdout")
 	}
 }

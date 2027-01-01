@@ -4,8 +4,8 @@
 
 ### Discovery
 
-- Investigation holdout is chronological when records have timestamps, and entity-grouped when they do not. Later windows and whole stores, SKUs, or suppliers stay out of discovery. The interleaved row split is gone. See #867.
-- Discovery verification no longer lets a level shift or a tiny slice skip the effect-size floor, and the critic no longer drops a mechanism just because it is missing from `PatternVocab`. Each kept finding is checked against holiday, promo, and seasonal confounders, unit-of-measure mismatches, duplicates, missingness, out-of-sample stability, a placebo shuffle, and whether the query tests the stated claim. Holdout replication requires significance, effect size, and direction for a slice, and a change-point or post-shift test for a level shift or a past event. Support of two rows is not enough. Existing FDR gates still apply. This also covers the self-verification work in #672. See #867.
+- Investigation holdout is chronological when records have timestamps. Without timestamps, rows are held out inside each entity so a finding about that entity can still be checked. The interleaved row split is gone. See #867.
+- Discovery verification no longer lets a level shift or a tiny slice skip the effect-size floor, and the critic no longer drops a mechanism just because it is missing from `PatternVocab`. Each kept finding is checked against holiday, promo, and seasonal confounders, unit-of-measure mismatches, duplicates, missingness, out-of-sample stability, a placebo shuffle, and whether the query tests the stated claim. Holdout replication requires significance, effect size, and direction for a slice, and a significant change-point or a holdout that stays at the new level for a level shift or a past event. Support of two rows is not enough. A rejected finding keeps its reason. Existing FDR gates still apply. This also covers the self-verification work in #672. See #867.
 
 ### Evaluation
 

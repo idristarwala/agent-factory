@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -39,6 +40,27 @@ func TestDiscoveryEffectPassesRejectsSmallSliceAndTinyLevelShift(t *testing.T) {
 	}
 	if !DiscoveryEffectPasses(level, shift, "value") {
 		t.Fatal("a large level shift must still pass")
+	}
+}
+
+func TestCriticKeepsAFindingWhenTheReasonIsMissing(t *testing.T) {
+	if got := criticBlockedReasons([]any{"F1", map[string]any{"id": "F2"}}); len(got) != 0 {
+		t.Fatalf("a bare id is not evidence: %#v", got)
+	}
+	if got := criticBlockedReasons([]string{"F1"}); len(got) != 0 {
+		t.Fatalf("a bare id list is not evidence: %#v", got)
+	}
+}
+
+func TestVerificationKeepsTheRejectionReason(t *testing.T) {
+	records := holidayDistractorRecords()
+	hit := Pattern{Mechanism: "slice_difference", Slice: map[string]any{"store_id": "S2"}, Measure: "sales_qty", QueryKind: discoveryKindClaim, PValue: 1e-6, Support: 20}
+	kept, rejected := verifyDiscoveryFindings([]Pattern{hit}, records, DiscoveryQueryPlan{Measure: "sales_qty", TimeFields: []string{"ts"}})
+	if len(kept) != 0 {
+		t.Fatalf("holiday finding must be dropped: %#v", kept)
+	}
+	if len(rejected) == 0 || len(rejected[0].Reasons) == 0 {
+		t.Fatalf("the rejection reason must be kept: %#v", rejected)
 	}
 }
 
@@ -95,6 +117,36 @@ func TestHolidayConfounderRejectsAStoreFinding(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the rejection must record why")
+	}
+}
+
+func TestSeasonalityDoesNotRejectARealHourlyStoreShift(t *testing.T) {
+	var records []map[string]any
+	stores := []string{"S1", "S2", "S3", "S4"}
+	for hour := 0; hour < 120; hour++ {
+		store := stores[hour%len(stores)]
+		value := 10 + float64(hour%3)*0.2
+		if store == "S2" {
+			value += 8
+		}
+		records = append(records, map[string]any{
+			"id": fmt.Sprintf("h%d", hour), "ts": fmt.Sprintf("2026-03-%02dT%02d:00:00Z", 1+hour/24, hour%24),
+			"store_id": store, "sales_qty": value,
+		})
+	}
+	hit := Pattern{Mechanism: "slice_difference", Slice: map[string]any{"store_id": "S2"}, Measure: "sales_qty", QueryKind: discoveryKindClaim}
+	verdict := VerifyFinding(hit, records, DiscoveryQueryPlan{Measure: "sales_qty", TimeFields: []string{"ts"}})
+	if !verdict.Passed {
+		t.Fatalf("a real store shift with one row per hour must not be called seasonality: %#v", verdict)
+	}
+	skipped := false
+	for _, check := range verdict.Checks {
+		if check.Name == "confounder" && strings.Contains(check.Reason, "seasonality check skipped") {
+			skipped = true
+		}
+	}
+	if !skipped {
+		t.Fatalf("the skipped seasonality check must say so: %#v", verdict.Checks)
 	}
 }
 

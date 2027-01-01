@@ -401,6 +401,7 @@ func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan Disc
 	out := make([]Pattern, 0, len(found))
 	for _, hit := range found {
 		if hit.LevelShift {
+			fillShiftLevels(&hit, records, first(hit.Measure, plan.Measure))
 			out = append(out, hit)
 			continue
 		}
@@ -417,11 +418,15 @@ func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan Disc
 			} else if hit.QueryKind == discoveryKindClaim {
 				hit.PValue, hit.Effect = seriesChangeTest(hit, records, measure, plan.TimeFields...)
 				hit.LevelShift = true
+				fillShiftLevels(&hit, records, measure)
 				out = append(out, hit)
 				continue
 			}
 		}
 		hit.PValue = discoverySlicePValue(hit, records, measure, plan.TimeFields...)
+		if hit.LevelShift {
+			fillShiftLevels(&hit, records, measure)
+		}
 		out = append(out, hit)
 	}
 	return out

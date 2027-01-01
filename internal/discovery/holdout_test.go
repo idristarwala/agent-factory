@@ -75,8 +75,37 @@ func TestInvestigationHoldoutPrefersTimeThenEntity(t *testing.T) {
 		}
 	}
 	grouped := SplitInvestigationHoldout(plain)
-	if grouped.Kind != HoldoutKindEntity || EntityHoldoutLeaks(grouped, grouped.EntityKey) {
-		t.Fatalf("records without time must split by entity: %#v", grouped)
+	if grouped.Kind != HoldoutKindStratified {
+		t.Fatalf("records without time must hold out rows inside each entity: %#v", grouped)
+	}
+	seen := map[string]bool{}
+	for _, rec := range grouped.Discovery {
+		seen[entityValue(rec, grouped.EntityKey)] = true
+	}
+	for _, rec := range grouped.Holdout {
+		if !seen[entityValue(rec, grouped.EntityKey)] {
+			t.Fatal("every entity must appear in discovery so a finding about it can be checked")
+		}
+	}
+}
+
+func TestTimeFieldChoiceIsStable(t *testing.T) {
+	var records []Record
+	for i := 0; i < 8; i++ {
+		stamp := fmt.Sprintf("2026-03-%02d", i+1)
+		records = append(records, Record{ID: fmt.Sprintf("r%d", i), Fields: map[string]any{
+			"order_date": stamp, "ship_date": stamp, "value": float64(i),
+		}})
+	}
+	first := detectTimeField(records)
+	for i := 0; i < 40; i++ {
+		if got := detectTimeField(records); got != first {
+			t.Fatalf("time field changed from %s to %s", first, got)
+		}
+	}
+	split := SplitInvestigationHoldoutFor(records, []string{"ship_date"})
+	if split.TimeField != "ship_date" {
+		t.Fatalf("domain time field = %s", split.TimeField)
 	}
 }
 
