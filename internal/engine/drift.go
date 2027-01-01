@@ -633,29 +633,36 @@ func (f *Factory) pauseLessonAs(lessonID, actor, reason string) (map[string]any,
 
 func (f *Factory) flagLessonWork(lessonID, reason string) ([]string, []string) {
 	var flaggedProps, flaggedActs []string
-	props, _ := f.listKind("proposal")
-	for _, raw := range props {
-		prop, _ := decode[model.Proposal](raw)
-		if !contains(prop.LessonIDs, lessonID) {
-			continue
-		}
-		c, _ := f.getCase(prop.CaseID)
-		if c.Condition.Open() {
-			prop.Flagged = true
-			prop.FlagReason = reason
-			if err := f.save("proposal", prop.ID, prop); err == nil {
-				flaggedProps = append(flaggedProps, prop.ID)
-			}
-		}
+	usages, err := f.Store.ListLessonUsage(lessonID)
+	if err != nil {
+		return flaggedProps, flaggedActs
 	}
-	acts, _ := f.listKind("action")
-	for _, raw := range acts {
-		action, _ := decode[model.Action](raw)
-		if contains(action.LessonIDs, lessonID) && (action.State == model.ActionProposed || action.State == model.ActionAuthorized) {
-			action.Flagged = true
-			action.FlagReason = reason
-			if err := f.save("action", action.ID, action); err == nil {
-				flaggedActs = append(flaggedActs, action.ID)
+	for _, usage := range usages {
+		switch usage.SubjectKind {
+		case "proposal":
+			prop, getErr := f.getProposal(usage.SubjectID)
+			if getErr != nil {
+				continue
+			}
+			c, _ := f.getCase(prop.CaseID)
+			if c.Condition.Open() {
+				prop.Flagged = true
+				prop.FlagReason = reason
+				if err := f.save("proposal", prop.ID, prop); err == nil {
+					flaggedProps = append(flaggedProps, prop.ID)
+				}
+			}
+		case "action":
+			action, getErr := f.getAction(usage.SubjectID)
+			if getErr != nil {
+				continue
+			}
+			if action.State == model.ActionProposed || action.State == model.ActionAuthorized {
+				action.Flagged = true
+				action.FlagReason = reason
+				if err := f.save("action", action.ID, action); err == nil {
+					flaggedActs = append(flaggedActs, action.ID)
+				}
 			}
 		}
 	}

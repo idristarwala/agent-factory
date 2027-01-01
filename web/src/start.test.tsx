@@ -13,7 +13,7 @@ function serve(path: string, given: Record<string, unknown> = {}, authority = "o
   const posts: { url: string; body: Record<string, unknown> }[] = [];
   const routes: Record<string, unknown> = {
     "/api/auth/me": { id: "p", name: "Person", role: authority, authorities: [authority] },
-    "/api/status": { counts: {}, provider: "openai", default_build_limit_usd: 25 },
+    "/api/status": { counts: {}, provider: "openai", default_build_limit_usd: 25, default_build_tokens: 3000000 },
     "/api/domains": [],
     ...given,
   };
@@ -60,7 +60,7 @@ describe("starting a goal", () => {
     const confirm = screen.getByRole("region", { name: "Before it starts" });
     expect(confirm).toHaveTextContent("This spends money");
     expect(confirm).toHaveTextContent("With 2 examples, it can try up to 6 answers");
-    expect(confirm).toHaveTextContent("stops when it has spent about $25");
+    expect(confirm).toHaveTextContent("stops when it has spent about $25, or used about 3,000,000 tokens");
     expect(screen.getByLabelText(/Spending limit/)).toHaveValue(null);
     expect(within(confirm).getByRole("button", { name: "Not yet" })).toHaveFocus();
     expect(screen.getByLabelText("Your goal")).toBeDisabled();
@@ -86,7 +86,7 @@ describe("starting a goal", () => {
   });
 
   it("lets the owner set a spending limit, and refuses one that is not greater than zero", async () => {
-    const { posts } = serve("/start", { "POST /api/swarms/builds": building, "/api/swarms/builds/b1": building, "/api/status": { counts: {}, provider: "openai", default_build_limit_usd: 40 } });
+    const { posts } = serve("/start", { "POST /api/swarms/builds": building, "/api/swarms/builds/b1": building, "/api/status": { counts: {}, provider: "openai", default_build_limit_usd: 40, default_build_tokens: 3000000 } });
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Your goal"), "Sort requests");
     expect(screen.getByText(/Leave it empty to use \$40/)).toBeTruthy();
@@ -101,6 +101,32 @@ describe("starting a goal", () => {
     await user.click(within(confirm).getByRole("button", { name: "Yes, start building" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Building your agents" })).toBeTruthy();
     expect(posts[0].body.spending_limit).toBe(12.5);
+  });
+
+  it("lets the owner set a token limit, and refuses one that is not a whole number greater than zero", async () => {
+    const { posts } = serve("/start", { "POST /api/swarms/builds": building, "/api/swarms/builds/b1": building });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Your goal"), "Sort requests");
+    expect(screen.getByText(/Leave it empty to use 3,000,000/)).toBeTruthy();
+    await user.type(screen.getByLabelText(/Token limit/), "0");
+    expect(screen.getByText("A token limit must be a whole number greater than zero.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Build my agents" })).toBeDisabled();
+    await user.clear(screen.getByLabelText(/Token limit/));
+    await user.type(screen.getByLabelText(/Token limit/), "4500000");
+    await user.click(screen.getByRole("button", { name: "Build my agents" }));
+    const confirm = screen.getByRole("region", { name: "Before it starts" });
+    expect(confirm).toHaveTextContent("used about 4,500,000 tokens");
+    await user.click(within(confirm).getByRole("button", { name: "Yes, start building" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Building your agents" })).toBeTruthy();
+    expect(posts[0].body.max_tokens).toBe(4500000);
+  });
+
+  it("scales the empty token limit with a larger spending limit", async () => {
+    serve("/start", { "POST /api/swarms/builds": building, "/api/swarms/builds/b1": building });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Your goal"), "Sort requests");
+    await user.type(screen.getByLabelText(/Spending limit/), "225");
+    expect(screen.getByText(/Leave it empty to use 27,000,000/)).toBeTruthy();
   });
 
   it("says what went wrong and keeps what was typed", async () => {
@@ -194,9 +220,10 @@ describe("following a build", () => {
 
   it("keeps reading until the build ends, then says how good the agents are", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { routes } = serve("/builds/b1", { "/api/swarms/builds/b1": { ...building, spending_limit: 40, cost_usd: 1.25 } });
+    const { routes } = serve("/builds/b1", { "/api/swarms/builds/b1": { ...building, spending_limit: 40, cost_usd: 1.25, max_tokens: 4000000, total_tokens: 1200 } });
     expect(await screen.findByRole("heading", { level: 1, name: "Building your agents" })).toBeTruthy();
     expect(screen.getByText("Spending limit $40, spent $1.25.")).toBeTruthy();
+    expect(screen.getByText("Token limit 4,000,000, used 1,200.")).toBeTruthy();
     routes["/api/swarms/builds/b1"] = { ...building, status: "ready", team_kept: true, spending_limit: 40, cost_usd: 1.25, single: { correct: 5, total: 8 }, team: { correct: 7, total: 8 }, assumptions: ["Late means store_credit"] };
     await vi.advanceTimersByTimeAsync(4100);
     expect(await screen.findByRole("heading", { level: 1, name: "Your agents are built" })).toBeTruthy();

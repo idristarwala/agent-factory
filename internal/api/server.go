@@ -575,6 +575,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if limit, err := engine.DefaultBuildLimitUSD(); err == nil {
 		status["default_build_limit_usd"] = limit
 	}
+	if tokens, err := engine.DefaultBuildTokens(); err == nil {
+		status["default_build_tokens"] = tokens
+	}
 	writeJSON(w, 200, status)
 }
 

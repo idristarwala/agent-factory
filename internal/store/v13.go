@@ -273,10 +273,6 @@ func hotColumnName(field string) string {
 }
 
 func (s *Store) tenantClause(alias string) (string, []any) {
-	tenant := s.currentTenantID()
-	col := "tenant_id"
-	if alias != "" {
-		col = alias + ".tenant_id"
-	}
-	return ` AND COALESCE(` + col + `, '') = ?`, []any{tenant}
+	pred, args := s.tenantPredicate(alias)
+	return ` AND ` + pred, args
 }

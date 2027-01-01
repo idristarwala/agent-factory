@@ -34,12 +34,7 @@ func (s *Store) PutCaseImageTx(tx *sql.Tx, img model.ImageEvidence, proposalID, 
 }
 
 func (s *Store) ListCaseImages(caseID string) ([]model.ImageEvidence, error) {
-	query := `SELECT body FROM case_images WHERE case_id = ?`
-	args := []any{caseID}
-	if tenant := s.currentTenantID(); tenant != "" {
-		query += ` AND tenant_id = ?`
-		args = append(args, tenant)
-	}
+	query, args := s.bindTenant(`SELECT body FROM case_images WHERE case_id = ?`, []any{caseID}, "", true)
 	query += ` ORDER BY id`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -63,7 +58,8 @@ func (s *Store) ListCaseImages(caseID string) ([]model.ImageEvidence, error) {
 
 func (s *Store) BindImagesToProposal(caseID, proposalID string) error {
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`UPDATE case_images SET proposal_id = ? WHERE case_id = ?`), proposalID, caseID)
+		query, args := s.bindTenant(`UPDATE case_images SET proposal_id = ? WHERE case_id = ?`, []any{proposalID, caseID}, "", true)
+		_, err := s.db.Exec(s.q(query), args...)
 		return err
 	})
 }
@@ -94,8 +90,8 @@ func (s *Store) PutLineageEdge(edge model.LineageEdge) (model.LineageEdge, bool,
 }
 
 func (s *Store) LineageEdgeByParentLink(parentCaseID, linkID string) (*model.LineageEdge, error) {
-	query, args := s.withTenant(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
-		FROM lineage_edges WHERE parent_case_id = ? AND link_id = ?`, []any{parentCaseID, linkID})
+	query, args := s.bindTenant(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
+		FROM lineage_edges WHERE parent_case_id = ? AND link_id = ?`, []any{parentCaseID, linkID}, "", true)
 	row := s.reader().QueryRow(s.q(query), args...)
 	edge, err := scanLineage(row)
 	if err == sql.ErrNoRows {
@@ -105,8 +101,8 @@ func (s *Store) LineageEdgeByParentLink(parentCaseID, linkID string) (*model.Lin
 }
 
 func (s *Store) ListLineageByRoot(rootCaseID string) ([]model.LineageEdge, error) {
-	query, args := s.withTenant(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
-		FROM lineage_edges WHERE root_case_id = ?`, []any{rootCaseID})
+	query, args := s.bindTenant(`SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
+		FROM lineage_edges WHERE root_case_id = ?`, []any{rootCaseID}, "", true)
 	query += ` ORDER BY hop_depth, created_at, id`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -120,7 +116,7 @@ func (s *Store) ListLineageByCase(caseID string) ([]model.LineageEdge, error) {
 	query := `SELECT id, root_case_id, parent_case_id, parent_proposal_id, child_case_id, link_id, from_domain_id, to_domain_id, hop_depth, trigger, shadow, created_at
 		FROM lineage_edges WHERE (parent_case_id = ? OR child_case_id = ? OR root_case_id = ?)`
 	args := []any{caseID, caseID, caseID}
-	query, args = s.withTenant(query, args)
+	query, args = s.bindTenant(query, args, "", true)
 	query += ` ORDER BY hop_depth, created_at, id`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -145,7 +141,7 @@ func (s *Store) PutAddon(addon model.InstalledAddon) error {
 
 func (s *Store) GetAddon(name, version string) (*model.InstalledAddon, error) {
 	var body string
-	query, args := s.withTenant(`SELECT body FROM addons WHERE name = ? AND version = ?`, []any{name, version})
+	query, args := s.bindTenant(`SELECT body FROM addons WHERE name = ? AND version = ?`, []any{name, version}, "", true)
 	err := s.reader().QueryRow(s.q(query), args...).Scan(&body)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -161,7 +157,7 @@ func (s *Store) GetAddon(name, version string) (*model.InstalledAddon, error) {
 }
 
 func (s *Store) ListAddons() ([]model.InstalledAddon, error) {
-	query, args := s.withTenant(`SELECT body FROM addons`, nil)
+	query, args := s.bindTenant(`SELECT body FROM addons`, nil, "", false)
 	query += ` ORDER BY name, version`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -185,7 +181,8 @@ func (s *Store) ListAddons() ([]model.InstalledAddon, error) {
 
 func (s *Store) DeleteAddon(name, version string) error {
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`DELETE FROM addons WHERE name = ? AND version = ?`), name, version)
+		query, args := s.bindTenant(`DELETE FROM addons WHERE name = ? AND version = ?`, []any{name, version}, "", true)
+		_, err := s.db.Exec(s.q(query), args...)
 		return err
 	})
 }
@@ -206,7 +203,7 @@ func (s *Store) ListAddonPins(domainID string) ([]model.AddonPin, error) {
 		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
 	}
-	query, args = s.withTenant(query, args)
+	query, args = s.bindTenant(query, args, "", domainID != "")
 	query += ` ORDER BY domain_id, addon_name`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -228,14 +225,16 @@ func (s *Store) ListAddonPins(domainID string) ([]model.AddonPin, error) {
 
 func (s *Store) DeleteAddonPin(domainID, name string) error {
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`DELETE FROM addon_pins WHERE domain_id = ? AND addon_name = ?`), domainID, name)
+		query, args := s.bindTenant(`DELETE FROM addon_pins WHERE domain_id = ? AND addon_name = ?`, []any{domainID, name}, "", true)
+		_, err := s.db.Exec(s.q(query), args...)
 		return err
 	})
 }
 
 func (s *Store) AddonPinCount(name, version string) (int, error) {
 	var n int
-	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM addon_pins WHERE addon_name = ? AND version = ?`), name, version).Scan(&n)
+	query, args := s.bindTenant(`SELECT COUNT(*) FROM addon_pins WHERE addon_name = ? AND version = ?`, []any{name, version}, "", true)
+	err := s.reader().QueryRow(s.q(query), args...).Scan(&n)
 	return n, err
 }
 

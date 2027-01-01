@@ -64,6 +64,7 @@ func Generate(routes []Route) ([]byte, error) {
 		"governance_mode": schemaDoc{"type": "string"},
 		"min_skill":       schemaDoc{"type": "number", "description": "How much lower a numeric design's error must be than repeating today's value. Default 0.10."},
 		"spending_limit":  schemaDoc{"type": "number", "exclusiveMinimum": 0, "description": "USD the build and the new domain may spend. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD, or 25."},
+		"max_tokens":      schemaDoc{"type": "integer", "exclusiveMinimum": 0, "description": "Tokens the build may use. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_TOKENS, or 3000000, scaled up when the spending limit is above the factory default. The spending limit remains the hard stop on money."},
 	})
 	components["IssueTokenRequest"] = objectSchema(nil, schemaDoc{
 		"actor_id": schemaDoc{"type": "string"}, "name": schemaDoc{"type": "string"},
@@ -77,6 +78,7 @@ func Generate(routes []Route) ([]byte, error) {
 		"counts":   schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "integer"}},
 		"provider": schemaDoc{"type": "string"}, "token_usage": schemaDoc{"type": "object", "additionalProperties": true},
 		"default_build_limit_usd": schemaDoc{"type": "number"},
+		"default_build_tokens":    schemaDoc{"type": "integer"},
 	})
 	components["Investigation"] = objectSchema([]string{"id"}, schemaDoc{
 		"id": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"}, "question": schemaDoc{"type": "string"},
