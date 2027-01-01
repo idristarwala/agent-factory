@@ -2,14 +2,14 @@
   "source": "https://www.kaggle.com/datasets/anirudhchauhan/retail-store-inventory-forecasting-dataset",
   "license": "CC0",
   "checksum": "194293b4bf66914491c4c56797b3a279f0f072a067e8a4f94921dae6b89b0169",
-  "rules_version": "1",
+  "rules_version": "2",
   "thresholds": {
     "forecast_ape": 0.5,
     "stockout_days_cover": 1.5,
     "overstock_cover": 4.0,
     "promo_overstock_cover": 6.0
   },
-  "train_rows": 64,
-  "heldout_rows": 44,
+  "train_rows": 60,
+  "heldout_rows": 40,
   "labels": "derived"
 }

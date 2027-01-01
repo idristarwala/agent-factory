@@ -69,7 +69,6 @@ def classify(row: dict[str, str]) -> dict[str, str]:
     inventory = num(row, "Inventory Level")
     forecast = num(row, "Demand Forecast")
     promo = str(row.get("Holiday/Promotion") or "0") == "1"
-    season = row.get("Seasonality") or ""
     cover = days_cover(row)
     ape = abs(forecast - sold) / max(sold, 1.0)
     if sold >= inventory or cover < THRESH["stockout_days_cover"]:
@@ -80,7 +79,7 @@ def classify(row: dict[str, str]) -> dict[str, str]:
             "rule": "stockout",
         }
     if ape > THRESH["forecast_ape"]:
-        cause = "demand_promo_effect" if promo or season in {"Winter", "Summer"} else "other"
+        cause = "demand_promo_effect" if promo else "other"
         return {
             "is_exception": "true",
             "exception_code": "P-FCH",
@@ -132,12 +131,11 @@ def plant(rows: list[dict[str, str]], seed: int) -> tuple[list[dict[str, str]], 
     pool = [row for row in chosen if classify(row)["is_exception"] == "false"]
     rng.shuffle(pool)
     for row in pool[:4]:
-        clone = dict(row)
-        clone["Inventory Level"] = "50"
-        clone["Units Sold"] = "80"
-        clone["Product ID"] = clone["Product ID"] + "-X"
-        chosen.append(clone)
-        planted.append({"id": row_id(clone), "kind": "planted_stockout"})
+        sold = rng.randint(36, 140)
+        inventory = rng.randint(8, max(9, sold - 1))
+        row["Units Sold"] = str(sold)
+        row["Inventory Level"] = str(inventory)
+        planted.append({"id": row_id(row), "kind": "planted_stockout"})
     distractors = [row for row in chosen if str(row.get("Holiday/Promotion")) == "1" and classify(row)["is_exception"] == "false"]
     rng.shuffle(distractors)
     for row in distractors[:4]:
@@ -170,8 +168,17 @@ def consecutive_runs(rows: list[dict[str, str]], seed: int, runs: int = 3, lengt
     rng = random.Random(seed)
     rng.shuffle(candidates)
     chosen = []
-    for window in candidates[:runs]:
+    seen: set[str] = set()
+    taken = 0
+    for window in candidates:
+        ids = [row_id(row) for row in window]
+        if any(item_id in seen for item_id in ids):
+            continue
         chosen.extend(window)
+        seen.update(ids)
+        taken += 1
+        if taken >= runs:
+            break
     return chosen
 
 

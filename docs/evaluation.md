@@ -68,7 +68,7 @@ python3 benchmarks/proveit/reproduce.py --offline
 
 The offline scorecard uses small fixtures, so it shows that the pipeline works. The live sweeps in [Benchmarks](../benchmarks/README.md) measure accuracy with real models.
 
-Store-inventory exceptions are derived by `benchmarks/exception-sensing/inventory/RULES.md`. Run `python3 benchmarks/exception-sensing/inventory/prepare.py --offline` and `python3 benchmarks/exception-sensing/inventory/score.py --offline`.
+Store-inventory exceptions are derived by `benchmarks/exception-sensing/inventory/RULES.md`. Run `python3 benchmarks/exception-sensing/inventory/prepare.py --offline` and `python3 benchmarks/exception-sensing/inventory/score.py --offline`. Detection, dedup, and attribution score predictions keyed by id. Distractor false-positive rates count only clear days.
 
 Live outcomes are ingested with `POST /api/outcomes`. When a domain enables `outcome_autonomy`, those outcomes also score findings and actions, set per-type trust, apply learned calibration, and roll back degrading changes. Pass `higher_is_better` or set it on the domain before an action outcome can be scored. `GET /api/outcome-autonomy` and `agent-factory outcome-loop` show the closed loop.
 

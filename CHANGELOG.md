@@ -4,7 +4,7 @@
 
 ### Evaluation
 
-- Store-inventory exceptions are derived by versioned rules for forecast divergence, low days of cover, and promo-adjusted overstock. Holiday, promotion, and weather days are distractors unless a rule fires. Consecutive days of the same exception are clustered. CI uses the committed CC0 sample. See #834.
+- Store-inventory exceptions are derived by versioned rules for forecast divergence, low days of cover, and promo-adjusted overstock. Holiday, promotion, and weather days are distractors unless a rule fires. Detection, consecutive-day dedup, and root-cause attribution score predictions keyed by id. CI uses the committed CC0 sample. See #834.
 
 ### Domains
 
