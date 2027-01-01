@@ -33,6 +33,8 @@ type stewardGemini struct {
 	brief     string
 	maySearch map[string]int
 	improving bool
+	// designing runs while an improvement is being designed.
+	designing func()
 	spawning  bool
 	helped    bool
 }
@@ -66,6 +68,7 @@ func (g *stewardGemini) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.brief = body
 		part["text"] = searchDesign
 		if g.improving {
+			g.designing()
 			part["text"] = carefulDesign
 		}
 	case strings.Contains(body, "You form the team"), strings.Contains(body, "The team has reported."):
@@ -168,8 +171,21 @@ func TestStewardGivesAnAgentWebSearch(t *testing.T) {
 			t.Fatalf("the owner set %v: kept %v, grantable %v, %v", on, kept, grantable, err)
 		}
 	}
-	// It is still kept after a design without web search has been adopted.
+	// It is still kept after a design without web search has been adopted, and so
+	// are the owner's prices. They switch it off while the improvement runs.
+	set := func(on bool) {
+		t.Helper()
+		if d, err = findDomain(f, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		d.WebSearch.Enabled, d.UnitCosts = on, map[string]float64{"web_search": 0.2}
+		if err := f.Store.Put("domain", d.ID, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(true)
 	gemini.improving, gemini.spawning = true, false
+	gemini.designing = func() { set(false) }
 	improved, err := f.ImproveSwarm(context.Background(), d.ID, "")
 	if err != nil || improved.Status != model.SwarmBuildReady || strings.HasPrefix(improved.Reason, "unchanged") {
 		t.Fatalf("the better design was not adopted: %s: %s %v", improved.Status, improved.Reason, err)
@@ -179,6 +195,23 @@ func TestStewardGivesAnAgentWebSearch(t *testing.T) {
 	}
 	if kept, grantable, err := f.ImprovementWebSearch(d.ID); err != nil || kept || grantable {
 		t.Fatalf("the owner's choice was forgotten: kept %v, grantable %v, %v", kept, grantable, err)
+	}
+	if d, err = findDomain(f, d.ID); err != nil || d.UnitCosts["web_search"] != 0.2 {
+		t.Fatalf("the owner's prices were dropped: %v %v", d.UnitCosts, err)
+	}
+	set(true)
+	if kept, _, err := f.ImprovementWebSearch(d.ID); err != nil || !kept {
+		t.Fatalf("switched on again, but kept %v, %v", kept, err)
+	}
+}
+
+// The owner's choice outlives any number of adopted designs.
+func TestOwnerWebSearchChoiceLasts(t *testing.T) {
+	if got := engine.OwnerWebSearchAfter([]engine.AdoptedWebSearch{{Grants: false, OwnerSets: true}, {Grants: true, OwnerSets: true}, {Grants: false, OwnerSets: true}}); !got {
+		t.Fatal("switched on by the owner, then lost after a design added and dropped it")
+	}
+	if got := engine.OwnerWebSearchAfter([]engine.AdoptedWebSearch{{Grants: false, OwnerSets: true}, {Grants: false, OwnerSets: false}, {Grants: true, OwnerSets: false}}); got {
+		t.Fatal("switched off by the owner, then switched on by a design")
 	}
 }
 
@@ -205,5 +238,21 @@ func TestAWebSearchNeedsRoomInTheBudget(t *testing.T) {
 	spent, err := f.Store.BudgetSnapshot("recalls", 1.02)
 	if err != nil || spent["reserved"] != 0 {
 		t.Fatalf("money is still held: %v %v", spent, err)
+	}
+}
+
+// Each turn holds only a cent, so the searches themselves must keep to the limit.
+func TestSearchesInOneTurnCannotSpendTheSameMoney(t *testing.T) {
+	gemini := &fakeGemini{cite: func(string) string { return "product" }, again: 3}
+	f, _, c := webCase(t, gemini, func(d *domains.Domain) {
+		d.SpendingLimit, d.UnitCosts = 0.065, map[string]float64{"propose": 0.01}
+	})
+	_, _ = f.Propose(c.ID, "")
+	if gemini.asked != 3 || gemini.searches != 1 {
+		t.Fatalf("%d of %d searches were made", gemini.searches, gemini.asked)
+	}
+	spent, err := f.Store.BudgetSnapshot("recalls", 0.065)
+	if err != nil || spent["committed"] < 0.014 || spent["committed"] > 0.028 || spent["reserved"] > 1e-9 {
+		t.Fatalf("the search must be paid once: %v %v", spent, err)
 	}
 }

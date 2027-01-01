@@ -265,7 +265,7 @@ var stewardGrants = []string{
 // grantsFor lists the tools the steward may give in this build. Web search is one
 // when the worker model can search and the owner has not switched it off.
 func (f *Factory) grantsFor(in BuildSwarmInput) []string {
-	if in.webOff || !providers.SupportsWebSearch(f.workerProvider()) {
+	if (in.webSearch != nil && !*in.webSearch) || !providers.SupportsWebSearch(f.workerProvider()) {
 		return stewardGrants
 	}
 	return append(slices.Clone(stewardGrants), toolWebSearch)

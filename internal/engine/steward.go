@@ -79,9 +79,8 @@ type BuildSwarmInput struct {
 	// SpendingLimit is the new domain's limit in USD, and what building it may cost.
 	// Zero uses the factory default. A negative value is refused.
 	SpendingLimit float64
-	// An improvement keeps what the owner did to web search since the build:
-	// webOff when they switched it off, webOn when they switched it on.
-	webOff, webOn bool
+	// webSearch is the owner's own choice, when they changed what a design set.
+	webSearch *bool
 	// MinSkill is how much lower a numeric design's error must be than repeating
 	// today's value. Zero means the default of 10%. A negative value is refused.
 	MinSkill float64
@@ -771,6 +770,15 @@ func (r *stewardRun) adopt() error {
 	if err := answered(r.build.Single, r.build.Team); err != nil {
 		return err
 	}
+	if r.build.Kind == "improve" {
+		// The owner may have changed web search while this ran.
+		if d, err := r.f.getDomain(r.build.DomainID); err == nil {
+			best := *r.best
+			r.in.webSearch = r.current.ownerWebSearch(d)
+			best.WebSearch.Enabled = r.in.allowsWebSearch(r.bestDraft)
+			r.best = &best
+		}
+	}
 	d, err := r.f.adoptDefinition(r.in, r.best, r.build)
 	if err != nil {
 		return err
@@ -826,7 +834,7 @@ func (r *stewardRun) adopt() error {
 		r.build.Reason += practiceGap(r.bestScore.all(), *result)
 	}
 	r.build.Reason += answersSummary(r.build)
-	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Unseen: r.unseen, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, Checks: r.checks, RulesCheckedAt: r.current.RulesCheckedAt, WebSearchOff: r.in.webOff, UpdatedAt: r.f.Clock.NowISO()}
+	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Unseen: r.unseen, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, Checks: r.checks, RulesCheckedAt: r.current.RulesCheckedAt, WebSearchAdopted: d.WebSearch.Enabled, OwnerWebSearch: r.in.webSearch, UpdatedAt: r.f.Clock.NowISO()}
 	record.Input.Cases = nil
 	if r.build.Kind == "build" {
 		record.RulesCheckedAt = len(r.practice) + len(r.heldOut)
@@ -1111,7 +1119,7 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 			MaxRounds: 2,
 		},
 	}
-	def.WebSearch.Enabled = in.webOn || (contains(draft.Tools, toolWebSearch) && !in.webOff)
+	def.WebSearch.Enabled = in.allowsWebSearch(draft)
 	policy := &def.SpecialistPolicy
 	if len(draft.Agents) > 1 {
 		def.SwarmPolicy.MaxReplies = teamReplies
@@ -1482,7 +1490,7 @@ func (f *Factory) adoptDefinition(in BuildSwarmInput, def *domains.Domain, build
 		final.TeamMode = model.TeamSingle
 	}
 	if prev, prevErr := f.getDomain(final.ID); prevErr == nil {
-		final.ExecutionMode = prev.ExecutionMode
+		final.ExecutionMode, final.UnitCosts = prev.ExecutionMode, prev.UnitCosts
 	}
 	final.Hash = ""
 	version, err := canonical.Hash(final)

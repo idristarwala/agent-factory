@@ -53,3 +53,25 @@ func (f *Factory) ImprovementWebSearch(domainID string) (kept, grantable bool, e
 	}
 	return def.WebSearch.Enabled, contains(f.grantsFor(run.in), toolWebSearch), nil
 }
+
+// AdoptedWebSearch is one adopted design: whether it grants web search, and what
+// the owner has the domain set to afterwards.
+type AdoptedWebSearch struct{ Grants, OwnerSets bool }
+
+// OwnerWebSearchAfter says whether web search is on once these designs were
+// adopted one after the other.
+func OwnerWebSearchAfter(steps []AdoptedWebSearch) bool {
+	var design swarmDesign
+	var d model.Domain
+	for _, step := range steps {
+		draft := stewardDraftDomain{}
+		if step.Grants {
+			draft.Tools = []string{toolWebSearch}
+		}
+		design.OwnerWebSearch = design.ownerWebSearch(d)
+		design.WebSearchAdopted = BuildSwarmInput{webSearch: design.OwnerWebSearch}.allowsWebSearch(draft)
+		d.WebSearch.Enabled = step.OwnerSets
+	}
+	in := BuildSwarmInput{webSearch: design.ownerWebSearch(d)}
+	return in.allowsWebSearch(stewardDraftDomain{Tools: []string{toolWebSearch}}) && in.allowsWebSearch(stewardDraftDomain{})
+}

@@ -29,8 +29,11 @@ type fakeGemini struct {
 	mu       sync.Mutex
 	searches int
 	noSource bool
-	cite     func(seen string) string
-	bodies   []string
+	// again is how many searches the agent asks for, one after another.
+	again  int
+	asked  int
+	cite   func(seen string) string
+	bodies []string
 }
 
 func (g *fakeGemini) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +55,8 @@ func (g *fakeGemini) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			meta["groundingChunks"] = []any{map[string]any{"web": map[string]any{"uri": "https://news.example/recall", "title": "news.example"}}}
 			meta["groundingSupports"] = []any{map[string]any{"segment": map[string]any{"endIndex": len(claim), "text": claim}, "groundingChunkIndices": []int{0}}}
 		}
-	case strings.Contains(body, `"functionDeclarations"`) && !strings.Contains(body, `"functionResponse"`):
+	case strings.Contains(body, `"functionDeclarations"`) && (!strings.Contains(body, `"functionResponse"`) || g.asked < g.again):
+		g.asked++
 		part["functionCall"] = map[string]any{"name": "web_search", "args": map[string]any{"query": "Was the widget recalled?"}}
 	case strings.Contains(body, "You are one member of a team"):
 		part["text"] = `{"finding":"Recalled on 3 May [` + seen + `]","reasons":["news"]}`

@@ -101,6 +101,8 @@ type Usage struct {
 	// ToolUSD is the price of provider tools, such as web searches. It comes on
 	// top of the tokens.
 	ToolUSD float64 `json:"tool_usd,omitempty"`
+	// PaidUSD is the part of the cost the domain budget was already charged.
+	PaidUSD float64 `json:"paid_usd,omitempty"`
 	// Unpriced holds the tokens of a sum that no provider gave a charge for.
 	Unpriced UnpricedTokens `json:"-"`
 }
@@ -602,6 +604,7 @@ func addUsage(a, b Usage) Usage {
 		CacheReadInputTokens:     a.CacheReadInputTokens + b.CacheReadInputTokens,
 		CostUSD:                  a.CostUSD + b.CostUSD,
 		ToolUSD:                  a.ToolUSD + b.ToolUSD,
+		PaidUSD:                  a.PaidUSD + b.PaidUSD,
 		Unpriced: UnpricedTokens{
 			Summed: true, Prompt: left.Prompt + right.Prompt,
 			Completion: left.Completion + right.Completion, Total: left.Total + right.Total,

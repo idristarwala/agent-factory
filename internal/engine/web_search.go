@@ -52,8 +52,10 @@ func (f *Factory) searchWeb(ctx context.Context, c model.Case, d model.Domain, q
 	if !providers.SupportsWebSearch(provider) {
 		return "", model.TokenUsage{}, fmt.Errorf("web search needs a Gemini model for the worker role; %s cannot search the web", provider.Name())
 	}
-	// The money is held while the search runs, so parallel searches cannot pass
-	// the domain's limit together. The turn that asked pays the real price.
+	// The money is held while the search runs and the real price is paid right
+	// after it, so searches cannot spend the same money. The turn that asked
+	// leaves out what is paid here. The model decides how often it searches for
+	// one question, so the price can pass what was held.
 	hold := d.UnitCosts[toolWebSearch]
 	if hold <= 0 {
 		hold = webSearchHoldUSD
@@ -62,13 +64,18 @@ func (f *Factory) searchWeb(ctx context.Context, c model.Case, d model.Domain, q
 	if err != nil {
 		return "", model.TokenUsage{}, fmt.Errorf("no search was made: %w", err)
 	}
-	defer func() { _ = f.Store.ReleaseBudget(reservation) }()
 	resp, err := provider.Complete(ctx, providers.Request{
 		Purpose: toolWebSearch, Instructions: webSearchInstructions, WebSearch: true, SkipTruncationRetry: true,
 		Messages: []providers.Message{{Role: "user", Content: redact.Text(query)}},
 	})
 	f.recordModelCall(d.ID, toolWebSearch, provider, resp)
 	usage := addProviderUsage(model.TokenUsage{}, resp.Usage)
+	cost := f.usageCostFor(d, resp.Usage, 0, provider)
+	if cost == 0 {
+		_ = f.Store.ReleaseBudget(reservation)
+	} else if settleErr := f.Store.SettleBudget(reservation, &cost); settleErr == nil {
+		usage.PaidUSD = cost
+	}
 	if err != nil {
 		return "", usage, fmt.Errorf("the web search failed: %w", err)
 	}

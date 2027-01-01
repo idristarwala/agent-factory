@@ -112,11 +112,11 @@ func ApplyToolResultGuardrail(ctx context.Context, cfg InjectionConfig, toolName
 		if cfg.MaxJudgeChars > 0 && len(sample) > cfg.MaxJudgeChars {
 			sample = sample[:cfg.MaxJudgeChars]
 		}
-		started := now()
 		active, err := judge(jctx, toolName, sample, hits)
 		// On a busy machine the context can learn late that its time is up, so
-		// the elapsed time decides too.
-		late := now().Sub(started) >= timeout
+		// the clock decides too. The caller's own deadline may come first.
+		deadline, _ := jctx.Deadline()
+		late := !now().Before(deadline)
 		if err != nil || jctx.Err() != nil || late {
 			reason := "judge failed closed"
 			if err != nil {
