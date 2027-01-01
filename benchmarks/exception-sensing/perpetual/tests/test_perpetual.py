@@ -131,6 +131,12 @@ class PerpetualTests(unittest.TestCase):
         unlinked = score.score_predictions(held_a, held_l, score.unlinked_repeat_predictions(held_l), "unlinked")
         self.assertEqual(perfect["dedup_recall"], 1.0)
         self.assertEqual(perfect["dedup_precision"], 1.0)
+        linked_clear = score.perfect_predictions(held_l)
+        clear_ids = [row["id"] for row in held_l if row["scenario"] == "null_control"]
+        for row_id in clear_ids:
+            linked_clear[row_id]["duplicate_of"] = clear_ids[0]
+        noisy = score.score_predictions(held_a, held_l, linked_clear, "clear_links")
+        self.assertLess(noisy["dedup_precision"], perfect["dedup_precision"])
         self.assertEqual(perfect["detection_recall"], 1.0)
         self.assertLess(unlinked["dedup_recall"], perfect["dedup_recall"])
         self.assertGreater(perfect["null_rows"], 0)

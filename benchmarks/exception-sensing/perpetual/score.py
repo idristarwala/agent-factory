@@ -116,14 +116,14 @@ def score_predictions(agent_rows: list[dict], labels: list[dict], predictions: d
         flagged_row = pred_scenario != "null_control"
         if flagged_row:
             flagged += 1
+        pred_dup = str(pred.get("duplicate_of") or "")
+        if pred_dup:
+            predicted_dups += 1
         if gold["scenario"] == "null_control":
             null_total += 1
             if flagged_row:
                 false_discoveries += 1
             continue
-        pred_dup = str(pred.get("duplicate_of") or "")
-        if pred_dup:
-            predicted_dups += 1
         if gold.get("duplicate_of"):
             dup_total += 1
             if pred_dup == gold.get("duplicate_of"):
