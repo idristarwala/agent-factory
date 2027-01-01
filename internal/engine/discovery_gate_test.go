@@ -197,6 +197,62 @@ func TestDiscoveryPlanKindFollowsTheQuery(t *testing.T) {
 	}
 }
 
+func TestSwarmHoldoutUsesCandidateSQLSchema(t *testing.T) {
+	f, err := Open(filepath.Join(t.TempDir(), "factory.db"), providers.NewOffline(), clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	partition := []map[string]any{}
+	holdout := []map[string]any{}
+	for i := 0; i < 24; i++ {
+		partition = append(partition,
+			map[string]any{"id": fmt.Sprintf("a-%d", i), "group": "a", "value": 1.0},
+			map[string]any{"id": fmt.Sprintf("b-%d", i), "group": "b", "value": 20.0},
+		)
+		holdout = append(holdout,
+			map[string]any{"id": fmt.Sprintf("ha-%d", i), "group": "a", "value": 1.0},
+			map[string]any{"id": fmt.Sprintf("hb-%d", i), "group": "b", "value": 20.0},
+		)
+	}
+	schema, err := discoverySQLSchemaFrom(partition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if schema.aliases["group"] != "sql_group" {
+		t.Fatalf("partition alias = %#v", schema.aliases)
+	}
+	query := "SELECT sql_group, AVG(CAST(value AS REAL)) AS effect, COUNT(*) AS n FROM records GROUP BY sql_group"
+	found, err := f.executeDiscoveryPlan(context.Background(), DiscoveryQueryPlan{Kind: "sql", SQL: query, Measure: "value", SliceKeys: []string{"group"}, sqlSchema: schema}, model.Domain{}, InvestigationRequest{}, partition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cand detectedPattern
+	for _, hit := range found {
+		if fmt.Sprint(hit.Slice["group"]) == "b" {
+			cand = hit
+		}
+	}
+	if cand.Mechanism == "" || len(cand.sqlSchema.names) == 0 {
+		t.Fatalf("partition SQL finding lost its schema: %#v", found)
+	}
+	allDiscovery := append([]map[string]any{}, partition...)
+	allDiscovery = append(allDiscovery, map[string]any{"id": "other", "group": "c", "sql_group": "unrelated", "value": 3.0})
+	wrong, err := discoverySQLSchemaFrom(allDiscovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrong.aliases["group"] == cand.sqlSchema.aliases["group"] {
+		t.Fatal("the wider discovery schema should rename the group alias")
+	}
+	d := model.Domain{ID: "gate", PatternVocab: model.PatternVocab{SliceKeys: []string{"group"}}}
+	run := model.InvestigationRun{ID: "inv-sql-schema", DomainID: d.ID}
+	got := f.confirmSwarmPatterns(d, run, "snap", []detectedPattern{cand}, allDiscovery, holdout, model.DatasetSnapshot{})
+	if len(got) == 0 {
+		t.Fatal("holdout confirmation rebuilt the SQL schema from other partitions")
+	}
+}
+
 func TestSwarmConfirmNeedsEBHAndRecordsTheCorrection(t *testing.T) {
 	f, err := Open(filepath.Join(t.TempDir(), "factory.db"), providers.NewOffline(), clock.NewFrozen())
 	if err != nil {

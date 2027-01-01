@@ -95,6 +95,7 @@ func (f *Factory) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain
 		}
 		parsed := parseDiscoveryPlan(resp, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, TimeFields: d.PatternVocab.TimeFields})
 		found, tried, turnErr := f.runDiscoveryTurn(ctx, parsed, resp, d, req, records)
+		f.recordDiscoveryPlan(d.ID, partition, turn, parsed, found, turnErr)
 		if !tried {
 			if len(resp.ToolCalls) > 0 {
 				continue
@@ -301,14 +302,23 @@ func (f *Factory) addPackDetectorFindings(ctx context.Context, d model.Domain, r
 		if known {
 			continue
 		}
+		// Keep the model's source only when it already named the same rows for
+		// this measure and the same mechanism, or the same non-empty change
+		// kind. A different name with no change kind stays pack_detector.
+		if src := overlappingModelPath(out, hit, measure, records); src != "" {
+			hit.Path = src
+		}
 		// This field's own check names what happened in a slice. A model's other
 		// name for the same measure there is a guess at the same event, unless
-		// the two names are for different changes over time.
+		// the two names are for different changes over time. The detector hit
+		// keeps the model source only when sameModelPlanCredit says so.
 		kept := out[:0]
 		for _, old := range out {
-			sameRows := fmt.Sprint(old.Slice) == fmt.Sprint(hit.Slice) && first(old.Measure, measure) == first(hit.Measure, measure)
+			sameMeasure := first(old.Measure, measure) == first(hit.Measure, measure)
+			sameSlice := fmt.Sprint(old.Slice) == fmt.Sprint(hit.Slice) && sameMeasure
+			sameModelRows := sameMeasure && discoveryFindingSource(old.Path) == discoveryPathModelPlan && sameMeasureRows(old, hit, records, measure)
 			is, was := changeKind(hit.Mechanism), changeKind(old.Mechanism)
-			if sameRows && (is == "" || was == "" || is == was) {
+			if (sameSlice || sameModelRows) && (is == "" || was == "" || is == was) {
 				continue
 			}
 			kept = append(kept, old)
@@ -402,6 +412,7 @@ func (f *Factory) promptDiscoveryLoop(ctx context.Context, d model.Domain, req I
 		"detectors":    detectorMaps(d.PatternVocab),
 		"record_count": len(records),
 		"sql_table":    "records",
+		"sql_aliases":  discoverySQLAliases(records),
 		"turn":         turn,
 		"max_turns":    discoveryLoopMaxTurns,
 		"scan":         usefulNotes,
@@ -525,7 +536,110 @@ Rules:
 - For an event that ended, such as a run of zeros or a burst, use "tests", not "findings".
 - Do not repeat a ledger entry. After a rejection, try something different or stop.
 
-Starlark is not Python: no imports, classes, "is", "**", f-strings, try, or list.sort (use sorted). sum, min, max, len and the stats module work. Set result to a list of {"mechanism", "slice", "measure", "support", "effect"} computed from records. Globals: records, detectors, slice_keys, group_by, measure, time_fields, mechanism. SQL is one SELECT over table records.`, turn, discoveryLoopMaxTurns, req.Question, keys, measure))
+Starlark is not Python: no imports, classes, "is", "**", f-strings, try, or list.sort (use sorted). sum, min, max, len and the stats module work. Set result to a list of {"mechanism", "slice", "measure", "support", "effect"} computed from records. Globals: records, detectors, slice_keys, group_by, measure, time_fields, mechanism. Every row is in records, including a table column that names the source table. SQL is one SELECT over table records. The query is run as written. A column whose name is a reserved word is also available under a safe alias, such as sql_table for table. Use that alias, or quote the original name.`, turn, discoveryLoopMaxTurns, req.Question, keys, measure))
+}
+
+const discoveryMaxScript = 32768
+
+func discoveryFindingSource(path string) string {
+	switch path {
+	case discoveryPathFallback:
+		return discoveryPathFallback
+	case discoveryPathToolScan:
+		return discoveryPathToolScan
+	case "":
+		return discoveryPathModelPlan
+	default:
+		return discoveryPathModelPlan
+	}
+}
+
+func sameMeasureRows(a, b detectedPattern, records []map[string]any, measure string) bool {
+	left := measureRowIndexes(a, records, first(a.Measure, measure))
+	right := measureRowIndexes(b, records, first(b.Measure, measure))
+	if len(left) == 0 || len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if !right[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func measureRowIndexes(hit detectedPattern, records []map[string]any, measure string) map[int]bool {
+	out := map[int]bool{}
+	for i, rec := range records {
+		if !sliceMatches(hit.Slice, rec) {
+			continue
+		}
+		if measure != "" {
+			if _, ok := measureValue(rec, measure); !ok {
+				continue
+			}
+		}
+		// Record ids can repeat across tables, so row identity is the position.
+		out[i] = true
+	}
+	return out
+}
+
+// sameModelPlanCredit reports whether a model finding named the same event as a
+// detector hit. Empty change kinds do not make two different names the same event.
+func sameModelPlanCredit(old, hit detectedPattern) bool {
+	if old.Mechanism == hit.Mechanism {
+		return true
+	}
+	is, was := changeKind(hit.Mechanism), changeKind(old.Mechanism)
+	return is != "" && is == was
+}
+
+func overlappingModelPath(have []detectedPattern, hit detectedPattern, measure string, records []map[string]any) string {
+	for _, old := range have {
+		if discoveryFindingSource(old.Path) != discoveryPathModelPlan {
+			continue
+		}
+		if first(old.Measure, measure) != first(hit.Measure, measure) {
+			continue
+		}
+		if !sameModelPlanCredit(old, hit) {
+			continue
+		}
+		if sameMeasureRows(old, hit, records, measure) {
+			return old.Path
+		}
+	}
+	return ""
+}
+
+func (f *Factory) recordDiscoveryPlan(domainID, partition string, turn int, plan DiscoveryQueryPlan, found []detectedPattern, err error) {
+	if f == nil {
+		return
+	}
+	payload := map[string]any{
+		"domain_id":  domainID,
+		"partition":  partition,
+		"turn":       turn,
+		"kind":       plan.Kind,
+		"measure":    plan.Measure,
+		"findings":   len(found),
+		"starlark":   clipDiscoveryText(plan.Starlark, 4000),
+		"sql":        clipDiscoveryText(plan.SQL, 2000),
+		"slice_keys": plan.SliceKeys,
+	}
+	if err != nil {
+		payload["error"] = err.Error()
+	}
+	f.event("discovery_plan_executed", payload)
+}
+
+func clipDiscoveryText(text string, limit int) string {
+	text = strings.TrimSpace(text)
+	if limit <= 0 || len(text) <= limit {
+		return text
+	}
+	return text[:limit]
 }
 
 func (f *Factory) discoveryRegistryTools(d model.Domain) []registeredTool {
@@ -907,8 +1021,8 @@ func seriesFromRecords(records []map[string]any, measure string) []float64 {
 // measureValue returns the measure a row carries. A null, missing, or
 // non-numeric cell is not an observation, and it is never a zero.
 func measureValue(rec map[string]any, measure string) (float64, bool) {
-	raw := rec[measure]
-	if measure == "" || raw == nil {
+	raw, ok := recordField(rec, measure)
+	if measure == "" || !ok || raw == nil {
 		return 0, false
 	}
 	v, err := strconv.ParseFloat(asString(raw), 64)
