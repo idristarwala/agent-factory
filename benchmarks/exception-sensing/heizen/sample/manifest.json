@@ -1,0 +1,14 @@
+{
+  "source": "https://www.heizen.work/lab/exception-taxonomy-dataset",
+  "download_url": "https://www.heizen.work/lab-files/exception-taxonomy-dataset.zip",
+  "version": "1.0",
+  "license": "CC BY 4.0",
+  "credit": "Heizen (heizen.work)",
+  "checksum": "11082f6414326b8a9b920f40a0dbb016376af3d156dda73b57e82130300d128c",
+  "seed": 832,
+  "train_rows": 76,
+  "heldout_rows": 41,
+  "train_duplicates": 6,
+  "heldout_duplicates": 3,
+  "synthetic": true
+}
