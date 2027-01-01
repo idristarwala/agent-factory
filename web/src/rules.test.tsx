@@ -154,6 +154,12 @@ describe("rules", () => {
     expect(screen.queryByRole("region", { name: "Choose one rule" })).toBeNull();
   });
 
+  it("lets a person keep a waiting rule off", async () => {
+    const posts = serve("/rules/r-wait", "owner", false, { ...rules[2], state: "paused" });
+    await userEvent.click(await screen.findByRole("button", { name: "Keep this rule off" }));
+    await waitFor(() => expect(posts).toEqual([{ url: "/api/rules/r-wait/pause", body: {} }]));
+  });
+
   it("lets others read rules but not change them", async () => {
     serve("/rules/r-wait", "clerk");
     expect(await screen.findByText("Only an owner can change rules.")).toBeTruthy();
@@ -173,6 +179,8 @@ describe("rules", () => {
     expect(screen.getByRole("button", { name: "Turn it on anyway" })).toBeTruthy();
     expect(ruleReview({ review: { approved: false, reason: "It favors one customer" } })).toBe("An agent refused it: It favors one customer");
     expect(ruleReview({ state: "on", review: { approved: false, reason: "It favors one customer" } })).toBe("A person switched it on. Before that, an agent refused it: It favors one customer");
+    expect(ruleReview({ state: "on", confirmed_by: "ana", confirmed_why: "New night team", review: { approved: true, reason: "It follows the goal." } })).toBe("A person switched it on: New night team. Before that, an agent approved it: It follows the goal.");
+    expect(ruleReview({ state: "on", confirmed_by: "ana" })).toBe("A person switched it on.");
     expect(ruleReview({})).toBe("");
   });
 

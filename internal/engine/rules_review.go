@@ -23,10 +23,15 @@ func agentsDecide(d model.Domain) bool {
 	return domainGovernanceMode(d) == model.GovernanceAutonomous
 }
 
+// agentsReview says whether an agent can decide about rules here now.
+func (f *Factory) agentsReview(d model.Domain) bool {
+	return agentsDecide(d) && f.ProviderFor(providers.RoleJudge).Name() != "offline"
+}
+
 // askOwner tells the owner that a rule waits. Where agents decide, it waits for
 // the reviewer instead.
 func (f *Factory) askOwner(rule model.Lesson) {
-	if d, err := f.getDomain(rule.DomainID); err == nil && agentsDecide(d) {
+	if d, err := f.getDomain(rule.DomainID); err == nil && f.agentsReview(d) {
 		return
 	}
 	f.tellOwner(rule, "A rule waits for your approval", rule.WaitReason)
@@ -34,23 +39,25 @@ func (f *Factory) askOwner(rule model.Lesson) {
 
 // reviewRules lets an agent decide about the rules that wait for approval. failed
 // holds the rules this round could not review, which are tried in a later one.
-func (f *Factory) reviewRules(ctx context.Context, d model.Domain, failed map[string]bool, report *model.RuleReport) error {
-	if !agentsDecide(d) || f.ProviderFor(providers.RoleJudge).Name() == "offline" {
-		return nil
-	}
+// After maxFailedReviews a rule is tried again only when new cases have settled.
+func (f *Factory) reviewRules(ctx context.Context, d model.Domain, failed map[string]bool, recheck bool, report *model.RuleReport) error {
 	rules, err := f.domainRules(d.ID)
 	if err != nil {
 		return err
 	}
 	for _, rule := range rules {
-		if failed[rule.ID] || rule.About == "" || ruleState(rule) != model.RuleWaiting || rule.Review != nil && rule.Review.Failed >= maxFailedReviews {
+		if failed[rule.ID] || rule.About == "" || ruleState(rule) != model.RuleWaiting || !recheck && rule.Review != nil && rule.Review.Failed >= maxFailedReviews {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		// The last decision may have changed which rules are on.
+		if d, err = f.getDomain(d.ID); err != nil || !f.agentsReview(d) {
+			return err
+		}
 		if testsDecide(rule, d) {
-			if err := f.applyReview(rule, model.RuleReview{}, nil, report); err != nil {
+			if err := f.applyReview(rule, d, model.RuleReview{}, nil, report); err != nil {
 				return err
 			}
 			continue
@@ -68,7 +75,7 @@ func (f *Factory) reviewRules(ctx context.Context, d model.Domain, failed map[st
 			}
 			continue
 		}
-		if err := f.applyReview(rule, review, replaces, report); err != nil {
+		if err := f.applyReview(rule, d, review, replaces, report); err != nil {
 			return err
 		}
 	}
@@ -86,7 +93,7 @@ func (f *Factory) reviewRule(ctx context.Context, d model.Domain, rule model.Les
 			break
 		}
 		leaving = append(leaving, other.ID)
-		clashes = append(clashes, map[string]any{"id": other.ID, "statement": other.Statement, "source": f.ruleRef(other).From, "can_be_replaced": !personHolds(other, rule)})
+		clashes = append(clashes, map[string]any{"id": other.ID, "statement": other.Statement, "source": f.ruleRef(other).From})
 	}
 	var results any = "not tested yet"
 	if impact := rule.Impact; impact != nil {
@@ -98,6 +105,13 @@ func (f *Factory) reviewRule(ctx context.Context, d model.Domain, rule model.Les
 		"why_it_needs_a_look": rule.WaitReason, "test_results": results, "contradicts": clashes,
 		"rests_on_outside_information": rule.UntrustedSource,
 	}
+	staying := []string{}
+	for _, other := range active {
+		if personHolds(other, rule) {
+			staying = append(staying, other.ID)
+		}
+	}
+	extra["has_to_stay"] = staying
 	if view.Words != "" {
 		extra["what_the_person_said"] = view.Words
 	}
@@ -106,7 +120,8 @@ func (f *Factory) reviewRule(ctx context.Context, d model.Domain, rule model.Les
 		return model.RuleReview{}, nil, err
 	}
 	approve, decided := parsed["approve"].(bool)
-	reason := strings.TrimSpace(asString(parsed["reason"]))
+	reason, _ := parsed["reason"].(string)
+	reason = strings.TrimSpace(reason)
 	if !decided || reason == "" {
 		return model.RuleReview{}, nil, errors.New("the review has no decision with a reason")
 	}
@@ -141,8 +156,9 @@ func (f *Factory) reviewFailed(rule model.Lesson) error {
 	return f.save("lesson", now.ID, now)
 }
 
-// applyReview acts on a decision, unless a person or a new setting came first.
-func (f *Factory) applyReview(rule model.Lesson, review model.RuleReview, replaces []string, report *model.RuleReport) error {
+// applyReview acts on a decision, unless a person, a new setting or a change in
+// the rules that are on came first. The rule then waits for the next review.
+func (f *Factory) applyReview(rule model.Lesson, reviewed model.Domain, review model.RuleReview, replaces []string, report *model.RuleReport) error {
 	f.ruleMu.Lock()
 	defer f.ruleMu.Unlock()
 	d, err := f.getDomain(rule.DomainID)
@@ -150,7 +166,7 @@ func (f *Factory) applyReview(rule model.Lesson, review model.RuleReview, replac
 		return err
 	}
 	seen := rule.WaitReason
-	if rule, err = f.getLesson(rule.ID); err != nil || ruleState(rule) != model.RuleWaiting || rule.WaitReason != seen || !agentsDecide(d) {
+	if rule, err = f.getLesson(rule.ID); err != nil || ruleState(rule) != model.RuleWaiting || rule.WaitReason != seen || !agentsDecide(d) || d.CurrentConfigurationID != reviewed.CurrentConfigurationID {
 		return err
 	}
 	if testsDecide(rule, d) {
@@ -163,6 +179,12 @@ func (f *Factory) applyReview(rule model.Lesson, review model.RuleReview, replac
 	if review.Approved {
 		if _, err := f.asActive(rule); err != nil {
 			review.Approved, review.Reason = false, err.Error()
+		}
+	}
+	for _, other := range f.activeRules(d) {
+		// The reviewer may see a contradiction that nobody saw before.
+		if review.Approved && other.ID != rule.ID && contains(replaces, other.ID) {
+			rule.ConflictsWith = appendUnique(rule.ConflictsWith, other.ID)
 		}
 	}
 	for review.Approved && !needsTest {
@@ -183,11 +205,11 @@ func (f *Factory) applyReview(rule model.Lesson, review model.RuleReview, replac
 	switch {
 	case !review.Approved:
 		rule.State, rule.WaitReason = model.LessonPaused, ""
-		if rule.Evidence == nil {
-			rule.Evidence = map[string]any{}
-		}
-		rule.Evidence["paused_by"], rule.Evidence["pause_reason"] = ruleReviewer, "the reviewing agent refused it: "+review.Reason
+		markPaused(&rule, ruleReviewer, "the reviewing agent refused it: "+review.Reason)
 		if err := f.save("lesson", rule.ID, rule); err != nil {
+			return err
+		}
+		if err := f.closeConflict(rule, false, ruleReviewer, review.Reason); err != nil {
 			return err
 		}
 		report.Paused = append(report.Paused, f.ruleView(rule))
@@ -197,16 +219,17 @@ func (f *Factory) applyReview(rule model.Lesson, review model.RuleReview, replac
 			return err
 		}
 	default:
+		why := "the reviewing agent chose another rule over it: " + rule.Statement + " (" + review.Reason + ")"
+		if rule, err = f.replaceRules(rule, ruleReviewer, leaving, why); err != nil {
+			return err
+		}
+		if err := f.closeConflict(rule, true, ruleReviewer, review.Reason); err != nil {
+			return err
+		}
 		for _, id := range leaving {
-			if _, err := f.pauseLessonAs(id, ruleReviewer, "the reviewing agent chose another rule over it: "+rule.Statement+" ("+review.Reason+")"); err != nil {
-				return err
-			}
 			if other, err := f.getLesson(id); err == nil {
 				report.Paused = append(report.Paused, f.ruleView(other))
 			}
-		}
-		if rule, err = f.switchOnRule(rule, ruleReviewer); err != nil {
-			return err
 		}
 		report.SwitchedOn = append(report.SwitchedOn, f.ruleView(rule))
 	}

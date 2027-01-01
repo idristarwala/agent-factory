@@ -1473,7 +1473,7 @@ func (f *Factory) SettleConflict(conflictID, actorID, winner, reason string) (ma
 		return nil, err
 	}
 	// Act on the rules first: a choice that could not be carried out stays open.
-	if err := f.settleRules(raw, winner, actorID); err != nil {
+	if err := f.settleRules(raw, winner, actorID, reason); err != nil {
 		return nil, err
 	}
 	raw["winner"] = winner

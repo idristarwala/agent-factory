@@ -21,6 +21,9 @@ export type Rule = RuleRef & {
   about?: string;
   conflicts_with?: string[];
   approved_by?: string;
+  /** The person who decided that the rule should be on, and the reason they gave. */
+  confirmed_by?: string;
+  confirmed_why?: string;
   outside?: boolean;
   review?: { approved?: boolean; reason?: string; by?: string; at?: string };
   impact?: RuleImpact;
@@ -43,16 +46,15 @@ export function ruleFrom(rule: RuleRef): string {
   return rule.from || ruleSource(rule);
 }
 
-/** What the reviewing agent decided and why, or nothing when no agent reviewed the rule. */
+/** Who decided about the rule and why: a person, whose word counts most, or the reviewing agent. */
 export function ruleReview(rule: Rule): string {
   const reason = (rule.review?.reason ?? "").trim();
-  if (!reason) {
-    return "";
+  const agent = reason ? `n agent ${rule.review?.approved ? "approved" : "refused"} it: ${reason}` : "";
+  if (rule.state === "on" && (rule.confirmed_by || (reason && !rule.review?.approved))) {
+    const why = (rule.confirmed_why ?? "").trim();
+    return `A person switched it on${why ? `: ${why}` : ""}${/[.!?]$/.test(why) ? "" : "."}${agent && ` Before that, a${agent}`}`;
   }
-  if (rule.state === "on" && !rule.review?.approved) {
-    return `A person switched it on. Before that, an agent refused it: ${reason}`;
-  }
-  return `An agent ${rule.review?.approved ? "approved" : "refused"} it: ${reason}`;
+  return agent && `A${agent}`;
 }
 
 /** Null until the rule has been compared on at least one finished request. */

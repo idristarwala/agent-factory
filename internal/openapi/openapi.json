@@ -3625,6 +3625,12 @@
           "case_id": {
             "type": "string"
           },
+          "confirmed_by": {
+            "type": "string"
+          },
+          "confirmed_why": {
+            "type": "string"
+          },
           "conflicts_with": {
             "items": {
               "type": "string"

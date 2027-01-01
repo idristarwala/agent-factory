@@ -424,6 +424,14 @@ function RuleDetail({
 
       {canChange && rule.state === "off" && <p className="row-detail">This rule cannot be turned back on. Add it again if you need it.</p>}
 
+      {canChange && (rule.state === "waiting" || rule.state === "testing") && (
+        <div className="actions">
+          <button type="button" disabled={busy} onClick={onPause}>
+            Keep this rule off
+          </button>
+        </div>
+      )}
+
       {canChange && !conflict && (
         <div className="actions">
           {rule.state === "on" && (

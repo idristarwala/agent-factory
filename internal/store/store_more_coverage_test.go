@@ -389,6 +389,24 @@ func TestStoreUncoveredSurface(t *testing.T) {
 		if err := st.ActivateConfiguration(model.Domain{ID: domainID}, model.Lesson{ID: "les-" + suffix, DomainID: domainID, Statement: "s", State: "active"}, model.Configuration{ID: "cfg-" + suffix, DomainID: domainID, CreatedAt: now}); err != nil {
 			t.Fatal(err)
 		}
+		// The lesson that goes off changes together with the one that goes on, or not at all.
+		old := model.Lesson{ID: "les-old-" + suffix, DomainID: domainID, Statement: "old", State: model.LessonPaused}
+		broken := model.Configuration{ID: "cfg-broken-" + suffix, DomainID: domainID, CreatedAt: now, Models: map[string]any{"x": make(chan int)}}
+		next := model.Lesson{ID: "les-next-" + suffix, DomainID: domainID, Statement: "next", State: model.LessonActive}
+		if err := st.ActivateConfiguration(model.Domain{ID: domainID}, next, broken, old); err == nil {
+			t.Fatal("a configuration that cannot be stored was activated")
+		}
+		for _, id := range []string{old.ID, next.ID} {
+			if raw, err := st.Get("lesson", id); err != nil || raw != nil {
+				t.Fatalf("%s changed without the configuration: %v %v", id, raw, err)
+			}
+		}
+		if err := st.ActivateConfiguration(model.Domain{ID: domainID}, next, model.Configuration{ID: "cfg-next-" + suffix, DomainID: domainID, CreatedAt: now}, old); err != nil {
+			t.Fatal(err)
+		}
+		if raw, err := st.Get("lesson", old.ID); err != nil || raw == nil || raw["state"] != string(model.LessonPaused) {
+			t.Fatalf("the replaced lesson is %v: %v", raw, err)
+		}
 		if _, err := st.Retain(store.RetentionPolicy{EventsTTL: time.Hour, ArchiveDir: t.TempDir()}, time.Now().UTC()); err != nil {
 			t.Fatal(err)
 		}

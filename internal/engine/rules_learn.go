@@ -92,21 +92,25 @@ func (f *Factory) learnRules(ctx context.Context, domainID string, discover bool
 		if err := f.discoverRules(ctx, d, design, &report); err != nil {
 			report.Notes = append(report.Notes, "looking for new rules stopped: "+err.Error())
 		} else {
-			if design, err = f.changeDesign(domainID, func(saved *swarmDesign) { saved.RulesCheckedAt = total }); err != nil {
-				return report, err
+			// Only a full round counts. Otherwise asking often would put off the
+			// next test of the rules that have a result.
+			if recheck {
+				if design, err = f.changeDesign(domainID, func(saved *swarmDesign) { saved.RulesCheckedAt = total }); err != nil {
+					return report, err
+				}
 			}
 		}
 	}
 	failed := map[string]bool{}
 	// Rules that nobody could compare are reviewed before they are tested, and
 	// tested rules that need approval after.
-	if err := f.reviewRules(ctx, d, failed, &report); err != nil {
+	if err := f.reviewRules(ctx, d, failed, recheck, &report); err != nil {
 		return report, err
 	}
 	if err := f.testRules(ctx, d, design, recheck, &report); err != nil {
 		return report, err
 	}
-	if err := f.reviewRules(ctx, d, failed, &report); err != nil {
+	if err := f.reviewRules(ctx, d, failed, recheck, &report); err != nil {
 		return report, err
 	}
 	still := []model.Rule{}
@@ -459,7 +463,10 @@ func (f *Factory) testRules(ctx context.Context, d model.Domain, design swarmDes
 	for _, rule := range rules {
 		isNew := ruleState(rule) == model.RuleTesting
 		isOn := rule.State == model.LessonActive && rule.About != "" && rule.About != model.RuleAboutTeam
-		if !isNew && !isOn || !recheck && rule.Impact != nil && (isOn || agentsDecide(d)) {
+		if d, err = f.getDomain(d.ID); err != nil {
+			return err
+		}
+		if !isNew && !isOn || !recheck && rule.Impact != nil && (isOn || agentsDecide(d) && rule.Impact.Error == "") {
 			// A new rule with a result stays in testing until there are more cases.
 			continue
 		}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
 func decision(approve bool, reason string, replaces ...string) func(string) string {
@@ -159,7 +160,6 @@ func TestNoReviewOverrulesTheTests(t *testing.T) {
 		"too early":           {model.RuleDiscovered, model.RuleImpact{Verdict: model.RuleTooEarly, Compared: 3, Fixed: 1}},
 		"no help":             {model.RuleDiscovered, model.RuleImpact{Verdict: model.RuleNeutral, Compared: 20}},
 		"harmful":             {model.RuleDiscovered, model.RuleImpact{Verdict: model.RuleHarmful, Compared: 20, Broken: 9}},
-		"not tested":          {model.RuleDiscovered, model.RuleImpact{Error: "no answer"}},
 		"over the harm limit": {model.RuleDiscovered, model.RuleImpact{Verdict: model.RuleHelpful, Compared: 20, Fixed: 12, Broken: 6}},
 		"harmful feedback":    {model.RuleFeedback, model.RuleImpact{Verdict: model.RuleHarmful, Compared: 20, Fixed: 1, Broken: 9}},
 	} {
@@ -299,6 +299,13 @@ func TestAFailingReviewerIsAskedThreeTimes(t *testing.T) {
 	if rule := onlyRule(t, f); rule.State != model.RuleWaiting {
 		t.Fatalf("%+v", rule)
 	}
+	// It is not given up for good: new cases are a reason to ask again.
+	settleMore(t, f, 101)
+	m.review = decision(true, "It helps.")
+	learn(t, f)
+	if rule := onlyRule(t, f); rule.State != model.RuleOn || len(m.ruleReviews) != 4 {
+		t.Fatalf("%d reviews, %+v", len(m.ruleReviews), rule)
+	}
 }
 
 func TestAgentsLeaveRulesToAPersonWhereOneDecides(t *testing.T) {
@@ -328,5 +335,226 @@ func TestAgentsSwitchOffAHarmfulSuppliedRule(t *testing.T) {
 	report := learn(t, f)
 	if len(report.Paused) != 1 || onlyRule(t, f).State != model.RulePaused {
 		t.Fatalf("%+v", report)
+	}
+}
+
+// nextRound ends the steward's ideas for new rules and lets agents decide.
+func nextRound(t *testing.T, f *engine.Factory, m *swarmModel) {
+	t.Helper()
+	m.found = `{"rules":[]}`
+	rewrite(t, f, "domain", "parcels", map[string]any{"governance_mode": model.GovernanceAutonomous})
+}
+
+func TestARuleWhoseTestFailedIsTestedAgain(t *testing.T) {
+	m := &swarmModel{soloLimit: 1000, teamLimit: 1000, found: discovered("Parcels are big from 50 up.", "money"), review: decision(true, "The tests bear it out.")}
+	f := ruleFactory(t, m)
+	learn(t, f)
+	rewrite(t, f, "lesson", onlyRule(t, f).ID, map[string]any{"impact": model.RuleImpact{Error: "no answer"}, "wait_reason": ""})
+	nextRound(t, f, m)
+	learn(t, f)
+	if rule := onlyRule(t, f); rule.State != model.RuleOn || rule.Impact.Error != "" {
+		t.Fatalf("%+v impact %+v", rule, rule.Impact)
+	}
+}
+
+func TestAskingOftenDoesNotPutOffTheNextTest(t *testing.T) {
+	m := &swarmModel{soloLimit: 1000, teamLimit: 1000, found: discovered("Parcels are big from 50 up.", "money"), review: decision(true, "The tests bear it out.")}
+	f := ruleFactory(t, m)
+	learn(t, f)
+	rewrite(t, f, "lesson", onlyRule(t, f).ID, map[string]any{"impact": model.RuleImpact{Verdict: model.RuleTooEarly, Compared: 3, Fixed: 1}, "wait_reason": ""})
+	nextRound(t, f, m)
+	for _, from := range []int{101, 106} {
+		for size := from; size < from+5; size++ {
+			if _, err := f.Decide(answer(t, f, float64(size)).ProposalID, "ana", "accept", "right", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		learn(t, f)
+	}
+	if rule := onlyRule(t, f); rule.Impact.Compared <= 3 {
+		t.Fatalf("ten cases settled, and it was not tested again: %+v", rule.Impact)
+	}
+}
+
+func TestTheReviewerKnowsTheRulesOfThisMoment(t *testing.T) {
+	m := &swarmModel{soloLimit: 1000, teamLimit: 1000, readings: []string{reading("x", "answers", "none")}, found: discovered("Parcels are big from 50 up.", "money")}
+	f := ruleFactory(t, m)
+	learn(t, f)
+	first := onlyRule(t, f)
+	raw, err := f.Store.Get("lesson", first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw["id"], raw["statement"] = "les_zz", "Parcels are big from 55 up."
+	if err := f.Store.Put("lesson", "les_zz", raw); err != nil {
+		t.Fatal(err)
+	}
+	nextRound(t, f, m)
+	// Nobody noticed that the two rules disagree, until the reviewer does.
+	m.review = func(raw string) string {
+		if len(m.ruleReviews) == 1 {
+			return decision(true, "It helps.")(raw)
+		}
+		if !strings.Contains(raw, first.ID) && !strings.Contains(raw, "les_zz") {
+			t.Errorf("the second review did not see the rule that just went on: %s", raw)
+		}
+		return decision(true, "This limit is better.", first.ID, "les_zz")(raw)
+	}
+	learn(t, f)
+	rules, _ := f.ListRules("parcels")
+	states := map[string]int{}
+	for _, rule := range rules {
+		states[rule.State]++
+		if rule.State == model.RulePaused && !strings.Contains(rule.Why, "chose another rule over it") {
+			t.Fatalf("%+v", rule)
+		}
+	}
+	if len(m.ruleReviews) != 2 || states[model.RuleOn] != 1 || states[model.RulePaused] != 1 {
+		t.Fatalf("%d reviews, %v", len(m.ruleReviews), states)
+	}
+}
+
+func TestADecisionAboutOtherRulesDoesNotCount(t *testing.T) {
+	m := &swarmModel{soloLimit: 1000, teamLimit: 1000, found: discovered("Parcels are big from 50 up.", "money")}
+	f := ruleFactory(t, m)
+	learn(t, f)
+	nextRound(t, f, m)
+	m.review = func(raw string) string {
+		if len(m.ruleReviews) == 1 {
+			// The rules that are on change while the reviewer thinks.
+			d, _ := f.Store.Get("domain", "parcels")
+			cfg, _ := f.Store.Get("configuration", fmt.Sprint(d["current_configuration_id"]))
+			cfg["id"] = "cfg_later"
+			if err := f.Store.Put("configuration", "cfg_later", cfg); err != nil {
+				t.Error(err)
+			}
+			rewrite(t, f, "domain", "parcels", map[string]any{"current_configuration_id": "cfg_later"})
+		}
+		return decision(true, "It helps.")(raw)
+	}
+	m.found = `{"rules":[]}`
+	learn(t, f)
+	// The second look of the same round sees the rules as they are now.
+	if rule := onlyRule(t, f); len(m.ruleReviews) != 2 || rule.State != model.RuleOn {
+		t.Fatalf("%d reviews, %+v", len(m.ruleReviews), rule)
+	}
+}
+
+func TestAReviewNeedsAReasonInWords(t *testing.T) {
+	for _, reply := range []string{`{"approve":true,"reason":false}`, `{"approve":true,"reason":{}}`, `{"approve":"true","reason":"It helps."}`} {
+		m := &swarmModel{soloLimit: 1000, teamLimit: 1000, found: discovered("Parcels are big from 50 up.", "money"), review: func(string) string { return reply }, governance: model.GovernanceAutonomous}
+		f := ruleFactory(t, m)
+		learn(t, f)
+		if rule := onlyRule(t, f); rule.State != model.RuleWaiting {
+			t.Fatalf("%s: %+v", reply, rule)
+		}
+	}
+}
+
+func TestTheOwnerIsAskedWhenNoReviewerCanRun(t *testing.T) {
+	m := &swarmModel{soloLimit: 1000, teamLimit: 1000, found: discovered("Parcels are big from 50 up.", "money"), governance: model.GovernanceAutonomous}
+	f := ruleFactory(t, m)
+	f.Roles.Judge = providers.NewOffline()
+	learn(t, f)
+	notes, err := f.Store.List("owner_notification", 0, 0)
+	if rule := onlyRule(t, f); err != nil || rule.State != model.RuleWaiting || !strings.Contains(fmt.Sprint(notes), "waits for your approval") {
+		t.Fatalf("%+v notes %v err %v", rule, notes, err)
+	}
+}
+
+func TestAPersonCanKeepANewRuleOff(t *testing.T) {
+	m := &swarmModel{soloLimit: 1000, teamLimit: 1000, found: discovered("Parcels are big from 50 up.", "money"), review: decision(true, "I like it.")}
+	f := ruleFactory(t, m)
+	learn(t, f)
+	rule := onlyRule(t, f)
+	if _, err := f.PauseRule(rule.ID, "carl"); err == nil {
+		t.Fatal("someone without the authority kept a rule off")
+	}
+	if off, err := f.PauseRule(rule.ID, "ana"); err != nil || off.State != model.RulePaused || !strings.Contains(off.Why, "Ana") {
+		t.Fatalf("%+v %v", off, err)
+	}
+	nextRound(t, f, m)
+	learn(t, f)
+	if rule = onlyRule(t, f); rule.State != model.RulePaused || len(m.ruleReviews) != 0 {
+		t.Fatalf("%d reviews, %+v", len(m.ruleReviews), rule)
+	}
+	if on, err := f.ApproveRule(rule.ID, "ana", "I was wrong"); err != nil || on.State != model.RuleOn || on.ConfirmedBy != "ana" || on.ConfirmedWhy != "I was wrong" {
+		t.Fatalf("%+v %v", on, err)
+	}
+}
+
+// disagreement leaves one rule on and a newer one waiting, because of each other.
+func disagreement(t *testing.T, m *swarmModel) (*engine.Factory, string, string) {
+	t.Helper()
+	m.soloLimit, m.teamLimit, m.readings = 60, 60, []string{reading("x", "answers", "none")}
+	f := ruleFactory(t, m, "Parcels are big from 60 up.")
+	old := onlyRule(t, f)
+	m.readings = []string{reading("Parcels are big from 50 up.", "answers", "none", old.ID)}
+	correct(t, f, "carl", answer(t, f, 54).CaseID, "50 and over is big now.", "big")
+	learn(t, f)
+	rules, _ := f.ListRules("parcels")
+	for _, rule := range rules {
+		if rule.ID != old.ID && rule.State == model.RuleWaiting {
+			return f, old.ID, rule.ID
+		}
+	}
+	t.Fatalf("%+v", rules)
+	return nil, "", ""
+}
+
+func stateOf(t *testing.T, f *engine.Factory, id string) model.Rule {
+	t.Helper()
+	rules, err := f.ListRules("parcels")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range rules {
+		if rule.ID == id {
+			return rule
+		}
+	}
+	t.Fatalf("no rule %s", id)
+	return model.Rule{}
+}
+
+func TestAnAgentsChoiceClosesTheQuestionToPeople(t *testing.T) {
+	for _, approve := range []bool{true, false} {
+		m := &swarmModel{}
+		f, old, newer := disagreement(t, m)
+		m.review = decision(approve, "The goal settles it.", old)
+		nextRound(t, f, m)
+		learn(t, f)
+		winner := old
+		if approve {
+			winner = newer
+		}
+		raw, err := f.Store.Get("conflict", newer)
+		if err != nil || raw["status"] != "settled" || raw["winner"] != winner || raw["settle_reason"] != "The goal settles it." {
+			t.Fatalf("approve %v: %v %v", approve, raw, err)
+		}
+		if (stateOf(t, f, newer).State == model.RuleOn) != approve || (stateOf(t, f, old).State == model.RuleOn) == approve {
+			t.Fatalf("approve %v: %+v %+v", approve, stateOf(t, f, newer), stateOf(t, f, old))
+		}
+	}
+}
+
+func TestAPersonCanChooseBeforeTheAgentsDo(t *testing.T) {
+	for _, keepOld := range []bool{true, false} {
+		m := &swarmModel{governance: model.GovernanceAutonomous, review: func(string) string { return `{}` }}
+		f, old, newer := disagreement(t, m)
+		chosen, other := newer, old
+		if keepOld {
+			chosen, other = old, newer
+		}
+		if _, err := f.ChooseRule(chosen, "carl", "mine"); err == nil {
+			t.Fatal("someone without the authority chose a rule")
+		}
+		rule, err := f.ChooseRule(chosen, "ana", "It is our policy.")
+		if err != nil || rule.State != model.RuleOn || rule.ConfirmedBy != "ana" || rule.ConfirmedWhy != "It is our policy." {
+			t.Fatalf("%+v %v", rule, err)
+		}
+		if got := stateOf(t, f, other); got.State == model.RuleOn || got.State == model.RuleWaiting {
+			t.Fatalf("%+v", got)
+		}
 	}
 }

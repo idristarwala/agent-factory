@@ -80,6 +80,10 @@ type Rule struct {
 	FindingID     string   `json:"finding_id,omitempty"`
 	ConflictsWith []string `json:"conflicts_with,omitempty"`
 	ApprovedBy    string   `json:"approved_by,omitempty"`
+	// ConfirmedBy is the person who decided that the rule should be on, and
+	// ConfirmedWhy the reason they gave.
+	ConfirmedBy  string `json:"confirmed_by,omitempty"`
+	ConfirmedWhy string `json:"confirmed_why,omitempty"`
 	// Outside means the rule may rest on information from outside the factory.
 	Outside   bool        `json:"outside,omitempty"`
 	Review    *RuleReview `json:"review,omitempty"`

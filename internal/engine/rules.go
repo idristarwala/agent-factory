@@ -64,6 +64,7 @@ func (f *Factory) ruleView(lesson model.Lesson) model.Rule {
 		RuleRef: f.ruleRef(lesson), DomainID: lesson.DomainID, State: ruleState(lesson), Why: lesson.WaitReason,
 		About: lesson.About, Affects: lesson.Affects, ActorID: lesson.SourceActorID, CaseID: lesson.OriginCaseID,
 		FindingID: lesson.SourceFindingID, ConflictsWith: lesson.ConflictsWith, ApprovedBy: lesson.ActivatedBy,
+		ConfirmedBy: lesson.PolicyConfirmedBy, ConfirmedWhy: lesson.OverrideReason,
 		Outside: lesson.UntrustedSource, Review: lesson.Review, Impact: lesson.Impact, CreatedAt: lesson.CreatedAt,
 	}
 	if rule.Review != nil && rule.Review.By == "" {
@@ -396,7 +397,7 @@ func (f *Factory) ApproveRule(ruleID, actorID, reason string) (model.Rule, error
 		if _, err := f.holdForConflict(lesson, other); err != nil {
 			return model.Rule{}, err
 		}
-		return model.Rule{}, f.refuse("Rules", "it contradicts a rule that is on: "+other.Statement+". Settle the conflict first")
+		return model.Rule{}, f.refuse("Rules", "it contradicts a rule that is on: "+other.Statement+". Pause that rule first, or choose between the two")
 	}
 	lesson.OverrideReason = strings.TrimSpace(reason)
 	lesson.Kind, lesson.PolicyConfirmedBy = model.LessonPolicy, first(actorID, "local")
@@ -416,12 +417,22 @@ func (f *Factory) PauseRule(ruleID, actorID string) (model.Rule, error) {
 	if err != nil {
 		return model.Rule{}, err
 	}
-	if lesson.State != model.LessonActive {
-		return model.Rule{}, f.refuse("Rules", "only a rule that is on can be paused")
-	}
 	name := "a person"
 	if person, err := f.person(actorID); err == nil {
 		name = first(person.Name, person.ID)
+	}
+	if state := ruleState(lesson); lesson.About != "" && (state == model.RuleWaiting || state == model.RuleTesting) {
+		// Nobody switches it on any more, until a person does.
+		lesson.State, lesson.WaitReason = model.LessonPaused, ""
+		markPaused(&lesson, first(actorID, "local"), "paused by "+name)
+		if err := f.save("lesson", lesson.ID, lesson); err != nil {
+			return model.Rule{}, err
+		}
+		f.event("pause_lesson", map[string]any{"lesson_id": lesson.ID, "reason": "paused by " + name})
+		return f.ruleView(lesson), f.closeConflict(lesson, false, first(actorID, "local"), "paused by "+name)
+	}
+	if lesson.State != model.LessonActive {
+		return model.Rule{}, f.refuse("Rules", "this rule is already off")
 	}
 	if _, err := f.pauseLessonAs(ruleID, first(actorID, "local"), "paused by "+name); err != nil {
 		return model.Rule{}, err
@@ -452,6 +463,12 @@ func (f *Factory) ruleForChange(ruleID, actorID string) (model.Lesson, model.Dom
 // switchOnRule adds the rule to a new configuration, so results before and
 // after it stay separate. The caller holds ruleMu and has settled conflicts.
 func (f *Factory) switchOnRule(lesson model.Lesson, actorID string) (model.Lesson, error) {
+	return f.replaceRules(lesson, actorID, nil, "")
+}
+
+// replaceRules also switches off the rules this one replaces, in the same step,
+// so no case meets both rules or neither.
+func (f *Factory) replaceRules(lesson model.Lesson, actorID string, leaving []string, why string) (model.Lesson, error) {
 	lesson, err := f.asActive(lesson)
 	if err != nil {
 		return lesson, err
@@ -470,11 +487,32 @@ func (f *Factory) switchOnRule(lesson model.Lesson, actorID string) (model.Lesso
 			lesson.Kind = model.LessonJudgment
 		}
 	}
-	cfg := f.newConfiguration(d, &current, appendUnique(append([]string{}, current.ActiveLessonIDs...), lesson.ID))
+	active, off := []string{}, []model.Lesson{}
+	for _, id := range current.ActiveLessonIDs {
+		if !contains(leaving, id) {
+			active = append(active, id)
+		}
+	}
+	for _, id := range leaving {
+		other, err := f.getLesson(id)
+		if err != nil {
+			return lesson, err
+		}
+		if err := learning.Transition(&other, model.LessonPaused); err != nil {
+			return lesson, f.refuse("Rules", err.Error())
+		}
+		other.Learned = false
+		markPaused(&other, actorID, why)
+		off = append(off, other)
+	}
+	cfg := f.newConfiguration(d, &current, appendUnique(active, lesson.ID))
 	lesson.ActivatedBy, lesson.ConfigurationID, lesson.WaitReason = actorID, cfg.ID, ""
 	d.CurrentConfigurationID = cfg.ID
-	if err := f.Store.ActivateConfiguration(d, lesson, cfg); err != nil {
+	if err := f.Store.ActivateConfiguration(d, lesson, cfg, off...); err != nil {
 		return lesson, err
+	}
+	for _, id := range leaving {
+		f.flagPaused(id, cfg.ID, "a rule it followed was paused: "+why, why)
 	}
 	f.event("activate", map[string]any{"lesson_id": lesson.ID, "configuration_id": cfg.ID, "activated_by": actorID, "source": lesson.Source})
 	return lesson, nil
@@ -534,7 +572,7 @@ func (f *Factory) holdForConflict(lesson, other model.Lesson) (model.Lesson, err
 	if err := f.save("lesson", lesson.ID, lesson); err != nil {
 		return lesson, err
 	}
-	if d, err := f.getDomain(lesson.DomainID); err != nil || !agentsDecide(d) {
+	if d, err := f.getDomain(lesson.DomainID); err != nil || !f.agentsReview(d) {
 		f.recordLessonConflict(lesson, other)
 	}
 	return lesson, nil
@@ -542,7 +580,7 @@ func (f *Factory) holdForConflict(lesson, other model.Lesson) (model.Lesson, err
 
 // settleRules acts on a person's choice between two rules: the losing rule goes
 // off and the winner goes on. It refuses before it changes either one.
-func (f *Factory) settleRules(conflict map[string]any, winnerID, actorID string) error {
+func (f *Factory) settleRules(conflict map[string]any, winnerID, actorID, reason string) error {
 	left, right := asString(conflict["id"]), asString(conflict["other_id"])
 	if left == "" || right == "" || (winnerID != left && winnerID != right) {
 		return nil
@@ -582,9 +620,16 @@ func (f *Factory) settleRules(conflict map[string]any, winnerID, actorID string)
 	}
 	// Agents may not replace what a person chose.
 	winner.PolicyConfirmedBy = first(actorID, "local")
+	winner.OverrideReason = first(strings.TrimSpace(reason), winner.OverrideReason)
+	why := "a person chose another rule over it: " + winner.Statement
+	leaving := []string{}
 	if loser.State == model.LessonActive {
-		if _, err := f.pauseLessonAs(loserID, actorID, "a person chose another rule over it: "+winner.Statement); err != nil {
-			return err
+		if winner.State == model.LessonActive {
+			if _, err := f.pauseLessonAs(loserID, actorID, why); err != nil {
+				return err
+			}
+		} else {
+			leaving = append(leaving, loserID)
 		}
 	} else if loser.State != model.LessonClosed && loser.State != model.LessonPaused {
 		loser.State, loser.WaitReason = model.LessonClosed, ""
@@ -595,7 +640,7 @@ func (f *Factory) settleRules(conflict map[string]any, winnerID, actorID string)
 	if winner.State == model.LessonActive {
 		return f.save("lesson", winner.ID, winner)
 	}
-	_, err = f.switchOnRule(winner, actorID)
+	_, err = f.replaceRules(winner, actorID, leaving, why)
 	return err
 }
 
@@ -785,7 +830,55 @@ func (f *Factory) ChooseRule(ruleID, actorID, reason string) (model.Rule, error)
 		lesson, err := f.getLesson(ruleID)
 		return f.ruleView(lesson), err
 	}
+	return f.chooseUnasked(ruleID, actorID, reason)
+}
+
+// chooseUnasked lets a person choose where agents decide. Nobody was asked
+// there, so the two rules have no conflict on record yet.
+func (f *Factory) chooseUnasked(ruleID, actorID, reason string) (model.Rule, error) {
+	chosen, d, err := f.ruleForChange(ruleID, actorID)
+	if err != nil {
+		return model.Rule{}, err
+	}
+	rules, err := f.domainRules(d.ID)
+	if err != nil {
+		return model.Rule{}, err
+	}
+	for _, rule := range rules {
+		if ruleState(rule) != model.RuleWaiting {
+			continue
+		}
+		other, clash := f.ruleConflict(rule)
+		if !clash || rule.ID != chosen.ID && other.ID != chosen.ID {
+			continue
+		}
+		pair := learning.Settle(rule, other)
+		pair["id"], pair["other_id"], pair["status"] = rule.ID, other.ID, "open"
+		if err := f.save("conflict", rule.ID, pair); err != nil {
+			return model.Rule{}, err
+		}
+		if _, err := f.SettleConflict(rule.ID, actorID, chosen.ID, reason); err != nil {
+			return model.Rule{}, err
+		}
+		chosen, err = f.getLesson(chosen.ID)
+		return f.ruleView(chosen), err
+	}
 	return model.Rule{}, f.refuse("Rules", "this rule has no open conflict")
+}
+
+// closeConflict settles a conflict people were asked about, once the newer rule
+// was decided on without them.
+func (f *Factory) closeConflict(rule model.Lesson, won bool, actorID, reason string) error {
+	raw, err := f.Store.Get("conflict", rule.ID)
+	if err != nil || raw == nil || asString(raw["status"]) != "open" {
+		return err
+	}
+	raw["winner"] = raw["other_id"]
+	if won {
+		raw["winner"] = rule.ID
+	}
+	raw["ask_people"], raw["settled_by"], raw["settle_reason"], raw["status"] = false, actorID, reason, "settled"
+	return f.save("conflict", rule.ID, raw)
 }
 
 // LocalOwner is the person at this computer's command line. Whoever can run
