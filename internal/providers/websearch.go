@@ -38,7 +38,36 @@ func SupportsWebSearch(p Provider) bool {
 	return ok && s.SupportsWebSearch()
 }
 
-func (p *httpProvider) SupportsWebSearch() bool { return p.kind == "gemini" }
+func (p *httpProvider) SupportsWebSearch() bool { return p.searcher() != "" }
+
+// searcher names whose web search a provider uses, or nothing when it has none.
+func (p *httpProvider) searcher() string {
+	switch {
+	case p.kind == "gemini", p.kind == "anthropic":
+		return p.kind
+	case p.name == "openai" && gptFrom(p.model, 5, 0), p.name == "xai":
+		return p.name
+	}
+	if link, err := url.Parse(p.base); err == nil && link.Hostname() == "openrouter.ai" {
+		return "openrouter"
+	}
+	return ""
+}
+
+// attachSearch reads the sources behind a web answer and what the search cost.
+func (p *httpProvider) attachSearch(out *Response, raw []byte) {
+	switch p.searcher() {
+	case "gemini":
+		out.Search = extractGeminiSearch(raw)
+		out.Usage.ToolUSD = geminiSearchFee(p.model, out.Search)
+	case "anthropic":
+		extractClaudeSearch(out, raw)
+	case "openrouter":
+		extractRouterSearch(out, raw)
+	default:
+		extractResponsesSearch(out, raw, p.name == "xai")
+	}
+}
 
 func (p *httpProvider) refuseWebSearch(req Request) error {
 	if !req.WebSearch || p.SupportsWebSearch() {

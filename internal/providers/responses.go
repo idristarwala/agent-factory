@@ -12,8 +12,11 @@ const responsesKind = "openai-responses"
 
 // wire is the format one call is sent in. From GPT-5.4, OpenAI's Chat
 // Completions accepts tools only without reasoning, and its Responses API
-// takes both.
+// takes both. OpenAI and xAI search the web only there.
 func (p *httpProvider) wire(req Request) string {
+	if req.WebSearch && (p.searcher() == "openai" || p.searcher() == "xai") {
+		return responsesKind
+	}
 	if p.name == "openai" && len(req.Tools) > 0 && gptFrom(p.model, 5, 4) {
 		return responsesKind
 	}
@@ -53,6 +56,14 @@ func (p *httpProvider) responsesPayload(req Request, prompt string) map[string]a
 	payload := map[string]any{
 		"model": p.model, "input": p.responsesInput(req, prompt), "tools": tools,
 		"max_output_tokens": p.tokenBudget(req), "store": false,
+	}
+	if req.WebSearch {
+		payload["tools"] = []map[string]any{{"type": "web_search"}}
+		if p.name == "xai" {
+			payload["max_turns"] = maxSearches
+		} else {
+			payload["max_tool_calls"] = maxSearches
+		}
 	}
 	if system := providerSystemPrompt(req); system != "" && len(req.Messages) > 0 {
 		payload["instructions"] = system

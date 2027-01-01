@@ -127,3 +127,118 @@ func TestRefusedWebSearchKeepsOtherTools(t *testing.T) {
 		t.Fatalf("function tools were dropped: %v", err)
 	}
 }
+
+func TestOtherProvidersSearchTheWebWithSources(t *testing.T) {
+	const a, b = "https://a.example/x", "https://b.example/y?utm_source=openai"
+	note := func(url, title string) map[string]any {
+		return map[string]any{"type": "url_citation", "url": url, "title": title, "start_index": 0, "end_index": 1}
+	}
+	responses := func(text string, notes ...map[string]any) map[string]any {
+		return map[string]any{"status": "completed", "output": []map[string]any{
+			{"type": "web_search_call", "status": "completed", "action": map[string]any{"type": "search", "queries": []string{"zurich price"}}},
+			{"type": "web_search_call", "status": "completed", "action": map[string]any{"type": "open_page", "url": a}},
+			{"type": "message", "content": []map[string]any{{"type": "output_text", "text": text, "annotations": notes}}},
+		}, "usage": map[string]any{"input_tokens": 10, "output_tokens": 5}}
+	}
+	router := func(usage map[string]any) map[string]any {
+		return map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]any{
+			"content":     "Zürich: 20 € [a.example](" + a + "). It rose [b](" + b + "). See [this](https://made-up.example/z).",
+			"annotations": []map[string]any{{"type": "url_citation", "url_citation": map[string]any{"url": a, "title": "A"}}, {"type": "url_citation", "url_citation": map[string]any{"url": b, "title": "B"}}},
+		}}}, "usage": usage}
+	}
+	open := "Zürich: 20 €. It rose."
+	for _, tc := range []struct {
+		name     string
+		provider func(base string) providers.Provider
+		reply    map[string]any
+		path     string
+		sent     string
+		text     string
+		titles   string
+		fee      float64
+	}{
+		{"claude", func(base string) providers.Provider { return providers.NewAnthropic(base, "k", "claude-haiku-5-5") }, map[string]any{
+			"stop_reason": "end_turn", "usage": map[string]any{"input_tokens": 10, "output_tokens": 5, "server_tool_use": map[string]any{"web_search_requests": 2}},
+			"content": []map[string]any{
+				{"type": "server_tool_use", "name": "web_search", "input": map[string]any{"query": "zurich price"}},
+				{"type": "web_search_tool_result", "content": []map[string]any{{"type": "web_search_result", "url": a}}},
+				{"type": "text", "text": "Zürich: 20 €", "citations": []map[string]any{{"type": "web_search_result_location", "url": a, "title": "A"}}},
+				{"type": "text", "text": ". It rose", "citations": []map[string]any{{"type": "web_search_result_location", "url": b, "title": "B"}}},
+				{"type": "text", "text": "."},
+			}}, "/v1/messages", `"tools":[{"max_uses":3,"name":"web_search","type":"web_search_20250305"}]`, open, "A B", 0.02},
+		{"openai", func(base string) providers.Provider { return providers.NewOpenAI(base, "k", "gpt-6-luna") },
+			responses("Zürich: 20 € ([a.example]("+a+")). It rose ([b.example]("+b+")).", note(a, "A"), note(b, "B")),
+			"/responses", `"tools":[{"type":"web_search"}]`, open, "A B", 0.01},
+		{"grok", func(base string) providers.Provider {
+			return providers.NewOpenAICompatible("xai", base, "k", "grok-4.3")
+		},
+			responses("Zürich: 20 €[[1]]("+a+"). It rose[[2]]("+b+")[[1]]("+a+").", note(a, "1"), note(b, "2")),
+			"/responses", `"tools":[{"type":"web_search"}]`, open, "a.example b.example", 0.01},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent json.RawMessage
+			path := ""
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				path = r.URL.Path
+				_ = json.NewDecoder(r.Body).Decode(&sent)
+				_ = json.NewEncoder(w).Encode(tc.reply)
+			}))
+			defer srv.Close()
+			resp, err := tc.provider(srv.URL).Complete(context.Background(), providers.Request{Purpose: "web_search", WebSearch: true,
+				Tools: []providers.ToolDef{{Type: "function", Function: providers.ToolFunction{Name: "lookup"}}}, Messages: []providers.Message{{Role: "user", Content: "Price?"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if path != tc.path || !strings.Contains(string(sent), tc.sent) || strings.Contains(string(sent), "lookup") {
+				t.Fatalf("sent to %s: %s", path, sent)
+			}
+			checkCited(t, resp, tc.text, tc.titles, tc.fee)
+			if len(resp.Search.Queries) != 1 || resp.Search.Queries[0] != "zurich price" {
+				t.Fatalf("queries %v", resp.Search.Queries)
+			}
+		})
+	}
+	// OpenRouter is known by its address, so its transport is replaced here.
+	for cost, fee := range map[float64]float64{0: 0.007, 0.03: 0} {
+		var sent json.RawMessage
+		old := http.DefaultTransport
+		http.DefaultTransport = roundTrip(func(r *http.Request) *http.Response {
+			_ = json.NewDecoder(r.Body).Decode(&sent)
+			rec := httptest.NewRecorder()
+			_ = json.NewEncoder(rec).Encode(router(map[string]any{"prompt_tokens": 10, "completion_tokens": 5, "cost": cost}))
+			return rec.Result()
+		})
+		resp, err := providers.NewOpenAICompatible("openai-compatible", "https://openrouter.ai/api/v1", "k", "deepseek/x").Complete(context.Background(),
+			providers.Request{Purpose: "web_search", WebSearch: true, Messages: []providers.Message{{Role: "user", Content: "Price?"}}})
+		http.DefaultTransport = old
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(sent), `"plugins":[{"id":"web","max_results":5}]`) || strings.Contains(string(sent), "response_format") {
+			t.Fatalf("sent %s", sent)
+		}
+		// A link that OpenRouter does not vouch for is not a source.
+		checkCited(t, resp, open+" See [this](https://made-up.example/z).", "A B", fee)
+	}
+}
+
+type roundTrip func(*http.Request) *http.Response
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r), nil }
+
+// checkCited expects the price to come from the first page and the rise from the second.
+func checkCited(t *testing.T, resp providers.Response, text, titles string, fee float64) {
+	t.Helper()
+	got := resp.Search
+	if resp.Text != text || got == nil || len(got.Sources) != 2 || got.Sources[0].Title+" "+got.Sources[1].Title != titles {
+		t.Fatalf("text %q, search %+v", resp.Text, got)
+	}
+	if len(got.Citations) != 2 || got.Citations[0].Sources[0] != 0 || got.Citations[1].Sources[0] != 1 ||
+		resp.Text[:got.Citations[0].End] != "Zürich: 20 €" || resp.Text[:got.Citations[1].End] != "Zürich: 20 €. It rose" ||
+		got.Citations[0].Text != "Zürich: 20 €" || !strings.HasSuffix(got.Citations[1].Text, "It rose") {
+		t.Fatalf("citations %+v", got.Citations)
+	}
+	if math.Abs(resp.Usage.ToolUSD-fee) > 1e-9 {
+		t.Fatalf("searches cost %v, want %v", resp.Usage.ToolUSD, fee)
+	}
+}

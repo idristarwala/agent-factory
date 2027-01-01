@@ -688,8 +688,7 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			parsed := parseJSONObject(text)
 			out := Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: extractUsage(raw), ToolCalls: toolCalls, FinishReason: finish}
 			if req.WebSearch {
-				out.Search = extractGeminiSearch(raw)
-				out.Usage.ToolUSD = geminiSearchFee(p.model, out.Search)
+				p.attachSearch(&out, raw)
 			}
 			return out, nil
 		}
@@ -748,7 +747,9 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 		if system := providerSystemPrompt(req); system != "" {
 			payload["system"] = system
 		}
-		if tools := anthropicTools(req.Tools); len(tools) > 0 {
+		if req.WebSearch {
+			payload["tools"] = []map[string]any{{"type": "web_search_20250305", "name": "web_search", "max_uses": maxSearches}}
+		} else if tools := anthropicTools(req.Tools); len(tools) > 0 {
 			payload["tools"] = tools
 		} else if schema := nativeJSONSchema(req); schema != nil {
 			payload["output_config"] = map[string]any{"format": map[string]any{"type": "json_schema", "schema": req.JSONSchema}}
@@ -795,14 +796,16 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			p.completionTokensField(): p.tokenBudget(req),
 			"messages":                openaiMessages(req, prompt),
 		}
-		if jsonObject {
+		if req.WebSearch {
+			payload["plugins"] = []map[string]any{{"id": "web", "max_results": 5}}
+		} else if jsonObject {
 			if schema := nativeJSONSchema(req); schema != nil {
 				payload["response_format"] = map[string]any{"type": "json_schema", "json_schema": schema}
 			} else {
 				payload["response_format"] = map[string]any{"type": "json_object"}
 			}
 		}
-		if len(req.Tools) > 0 {
+		if len(req.Tools) > 0 && !req.WebSearch {
 			if needsGeminiToolSchema(p.kind, p.model) {
 				payload["tools"] = geminiSafeOpenAITools(req.Tools)
 			} else {
