@@ -87,17 +87,32 @@ def scored_rows(rows: list[dict]) -> list[dict]:
     return [row for row in rows if row.get("canceled") != "true" and not row.get("duplicate_of")]
 
 
-def prediction_for(predictions: dict[str, dict], row_id: str) -> dict:
-    return predictions.get(row_id) or {}
+def prediction_for(predictions: dict[str, dict], row_id: str) -> dict | None:
+    if row_id not in predictions:
+        return None
+    return predictions[row_id]
+
+
+def missing_prediction_count(rows: list[dict], predictions: dict[str, dict]) -> int:
+    return sum(1 for row in rows if row["id"] not in predictions)
 
 
 def detection_score(rows: list[dict], predictions: dict[str, dict], predictor: str) -> dict:
     scored = scored_rows(rows)
     canceled = [row for row in rows if row.get("canceled") == "true"]
     tp = fp = fn = tn = 0
+    missing = 0
     for row in scored:
         gold = row.get("late") == "true"
-        pred = as_bool(prediction_for(predictions, row["id"]).get("late"))
+        pred_row = prediction_for(predictions, row["id"])
+        if pred_row is None or "late" not in pred_row:
+            missing += 1
+            if gold:
+                fn += 1
+            else:
+                fp += 1
+            continue
+        pred = as_bool(pred_row.get("late"))
         if pred and gold:
             tp += 1
         elif pred and not gold:
@@ -123,6 +138,7 @@ def detection_score(rows: list[dict], predictions: dict[str, dict], predictor: s
         "false_positives": fp,
         "false_negatives": fn,
         "true_negatives": tn,
+        "missing_predictions": missing,
     }
 
 
@@ -130,8 +146,14 @@ def dedup_score(labels: list[dict], predictions: dict[str, dict], predictor: str
     gold_dups = [row for row in labels if row.get("duplicate_of")]
     hits = 0
     predicted = 0
+    missing = 0
     for row in labels:
-        pred = str(prediction_for(predictions, row["id"]).get("duplicate_of") or "")
+        pred_row = prediction_for(predictions, row["id"])
+        if pred_row is None:
+            missing += 1
+            pred = ""
+        else:
+            pred = str(pred_row.get("duplicate_of") or "")
         if pred:
             predicted += 1
         if row.get("duplicate_of") and pred == row.get("duplicate_of"):
@@ -145,6 +167,7 @@ def dedup_score(labels: list[dict], predictions: dict[str, dict], predictor: str
         "hits": hits,
         "precision": round(precision, 4),
         "recall": round(recall, 4),
+        "missing_predictions": missing,
     }
 
 
@@ -157,7 +180,11 @@ def slice_rates(rows: list[dict], predictions: dict[str, dict] | None = None) ->
     for row in scored_rows(rows):
         key = slice_key(row)
         counts[key][1] += 1
-        late = as_bool(prediction_for(predictions, row["id"]).get("late")) if predictions is not None else row.get("late") == "true"
+        if predictions is None:
+            late = row.get("late") == "true"
+        else:
+            pred_row = prediction_for(predictions, row["id"])
+            late = bool(pred_row) and as_bool(pred_row.get("late"))
         if late:
             counts[key][0] += 1
     ranked = []
@@ -186,13 +213,20 @@ def slice_score(rows: list[dict], predictions: dict[str, dict], predictor: str) 
         mae = sum(abs((gold.get(key) or {}).get("late_rate", 0.0) - (pred.get(key) or {}).get("late_rate", 0.0)) for key in keys) / len(keys)
     gold_top = slice_rates(rows)[:1]
     pred_top = slice_rates(rows, predictions)[:1]
-    top_match = bool(gold_top and pred_top and slice_key_from_rate(gold_top[0]) == slice_key_from_rate(pred_top[0]))
+    predicted_rate = (pred_top[0]["late_rate"] if pred_top else 0.0)
+    top_match = bool(
+        gold_top
+        and pred_top
+        and predicted_rate > 0
+        and slice_key_from_rate(gold_top[0]) == slice_key_from_rate(pred_top[0])
+    )
     return {
         "predictor": predictor,
         "slices": len(keys),
         "late_rate_mae": round(mae, 4),
         "score": round(1.0 - mae, 4),
         "top_slice_match": top_match,
+        "missing_predictions": missing_prediction_count(scored_rows(rows), predictions),
         "gold_top": gold_top,
         "predicted_top": pred_top,
     }
@@ -279,7 +313,11 @@ def phase13_comparison(real_rows: list[dict], predictions: dict[str, dict] | Non
     late = sum(1 for row in matching if row.get("late") == "true")
     predicted_late = None
     if predictions is not None:
-        predicted_late = sum(1 for row in matching if as_bool(prediction_for(predictions, row["id"]).get("late")))
+        predicted_late = sum(
+            1
+            for row in matching
+            if (pred_row := prediction_for(predictions, row["id"])) is not None and as_bool(pred_row.get("late"))
+        )
     return {
         "phase13_fixture_slice": fixture_slice,
         "phase13_fixture_late_rows": len(fixture_late),
@@ -308,7 +346,7 @@ def score_predictions(train: list[dict], held: list[dict], predictions: dict[str
         "detection": detection_score(held, predictions, predictor),
         "dedup": dedup_score(held, predictions, predictor),
         "slices": slice_score(held, predictions, predictor),
-        "phase13": phase13_comparison(train + held, predictions),
+        "phase13": phase13_comparison(held, predictions),
     }
 
 
@@ -339,7 +377,7 @@ def score_dir(path: Path, predictions: dict[str, dict] | None = None) -> dict:
             "heldout_top": slice_rates(held)[:5],
             "heldout_majority_baseline": slice_score(held, majority, "majority_late" if majority_late(train) else "majority_on_time"),
             "heldout_mode_baseline": slice_score(held, mode, "train_mode_late_rate"),
-            "phase13": phase13_comparison(train + held),
+            "phase13": phase13_comparison(held),
         },
         "routing": routing_report(train + held),
     }

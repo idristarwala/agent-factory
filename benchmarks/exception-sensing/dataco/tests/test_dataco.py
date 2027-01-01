@@ -83,6 +83,10 @@ class DataCoAdapterTests(unittest.TestCase):
         self.assertEqual(report["routing"]["derived_rows"], report["routing"]["total_rows"])
         self.assertGreater(report["dedup"]["heldout_majority_baseline"]["gold_duplicates"], 0)
         self.assertEqual(report["slices"]["phase13"]["phase13_fixture_slice"]["category"], "Cleats")
+        phase13_rows = report["slices"]["phase13"]["real_sample_matching_category_mode_west"]
+        self.assertGreater(phase13_rows["rows"], 0)
+        self.assertGreater(phase13_rows["late"], 0)
+        self.assertLess(phase13_rows["late"], phase13_rows["rows"])
         held_labels = score.read_jsonl(SAMPLE / "heldout" / "labels.jsonl")
         scored = [row for row in held_labels if row.get("canceled") != "true" and not row.get("duplicate_of")]
         late = sum(1 for row in scored if row.get("late") == "true")
@@ -110,6 +114,13 @@ class DataCoAdapterTests(unittest.TestCase):
             baseline["detection"]["heldout_majority_baseline"]["f1"],
             perfect["detection"]["f1"],
         )
+        matched = perfect["phase13"]["real_sample_matching_category_mode_west"]
+        self.assertGreater(matched["rows"], 0)
+        self.assertEqual(matched["predicted_late"], matched["late"])
+        empty = score.score_predictions(train, held, {}, "empty")
+        self.assertEqual(empty["detection"]["missing_predictions"], empty["detection"]["scored_rows"])
+        self.assertEqual(empty["detection"]["true_negatives"], 0)
+        self.assertFalse(empty["slices"]["top_slice_match"])
 
     def test_train_and_heldout_are_chronological(self) -> None:
         train = score.read_jsonl(SAMPLE / "train" / "agent.jsonl")

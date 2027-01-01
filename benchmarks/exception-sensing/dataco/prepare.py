@@ -170,6 +170,15 @@ def order_is_late(items: list[dict[str, str]]) -> bool:
     )
 
 
+def is_phase13_slice(row: dict[str, str]) -> bool:
+    return (
+        (row.get("Category Name") or "").strip() == "Cleats"
+        and (row.get("Shipping Mode") or "").strip() == "Standard Class"
+        and "West" in ((row.get("Order Region") or "").strip())
+        and (row.get("Delivery Status") or "") != "Shipping canceled"
+    )
+
+
 def sample_rows(rows: list[dict[str, str]], seed: int, limit: int) -> list[dict[str, str]]:
     rng = random.Random(seed)
     by_order: dict[str, list[dict[str, str]]] = {}
@@ -204,6 +213,14 @@ def sample_rows(rows: list[dict[str, str]], seed: int, limit: int) -> list[dict[
             break
         chosen.extend(items)
         scored_ontime += 1
+    chosen_ids = {str(row.get("Order Item Id") or "") for row in chosen}
+    phase13_late = [row for row in rows if is_phase13_slice(row) and order_is_late([row]) and str(row.get("Order Item Id") or "") not in chosen_ids]
+    phase13_ontime = [row for row in rows if is_phase13_slice(row) and not order_is_late([row]) and str(row.get("Order Item Id") or "") not in chosen_ids]
+    rng.shuffle(phase13_late)
+    rng.shuffle(phase13_ontime)
+    for row in phase13_late[:2] + phase13_ontime[:2]:
+        chosen.append(row)
+        chosen_ids.add(str(row.get("Order Item Id") or ""))
     chosen.sort(key=lambda row: (parse_order_date(row.get("order date (DateOrders)") or ""), str(row.get("Order Item Id") or "")))
     return chosen
 
