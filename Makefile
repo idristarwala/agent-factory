@@ -17,9 +17,7 @@ help:
 
 web:
 	cd web && npm ci && npm run typecheck && npm run lint && npm test && npm run build
-	mkdir -p internal/webui/dist
-	rm -rf internal/webui/dist/*
-	cp -a web/dist/. internal/webui/dist/
+	python3 scripts/sync_webui.py
 
 go-build:
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o agent-factory ./cmd/agent-factory
@@ -71,4 +69,4 @@ check: lint vet test docs-check
 clean:
 	rm -f agent-factory agent-factory.exe
 	rm -rf web/dist
-	rm -rf internal/webui/dist/assets
+	python3 scripts/sync_webui.py --clean

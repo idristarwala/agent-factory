@@ -101,7 +101,7 @@ python3 scripts/check_webui_placeholder.py
 make release-prep VERSION=x.y.z     # before tagging only, see docs/RELEASING.md
 ```
 
-Hashed UI bundles are not committed. Git keeps a placeholder `internal/webui/dist/index.html` so `go build` and `go install` work without Node. `make build`, CI, and the release workflow compile `web/` and copy it into `internal/webui/dist` before `go build`.
+Hashed UI bundles are not committed. Git keeps `internal/webui/dist/placeholder.html` so `go build` and `go install` work without Node. `make build`, CI, and the release workflow compile `web/` and copy it into `internal/webui/dist` before `go build`.
 
 ## Read only what your task needs
 

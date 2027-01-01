@@ -13,7 +13,7 @@ make build
 ./agent-factory version
 ```
 
-`make build` compiles the web UI, embeds it, and builds one static binary. `go install github.com/idristarwala/agent-factory/cmd/agent-factory@latest` works without Node and embeds a placeholder page; run `make build` when you want `serve` to show the operator UI.
+`make build` compiles the web UI, embeds it, and builds one static binary. `go install github.com/idristarwala/agent-factory/cmd/agent-factory@latest` works without Node and embeds a placeholder page; `serve` then asks you to run `make build` or download a [release binary](https://github.com/idristarwala/agent-factory/releases).
 
 ## 2. Run the demo
 

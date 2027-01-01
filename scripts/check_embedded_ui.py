@@ -9,6 +9,7 @@ import pathlib
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -58,56 +59,60 @@ def main() -> int:
         return 1
 
     port = free_port()
-    env = os.environ.copy()
-    env.setdefault("AGENT_FACTORY_BOOTSTRAP_TOKEN", "embedded-ui-check")
-    proc = subprocess.Popen(
-        [str(binary), "serve", "--addr", f"127.0.0.1:{port}", "--no-workers"],
-        cwd=ROOT,
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        url = f"http://127.0.0.1:{port}"
-        last_error = ""
-        for _ in range(40):
-            if proc.poll() is not None:
-                err = proc.stderr.read() if proc.stderr else ""
-                print(f"serve exited before becoming ready: {err}", file=sys.stderr)
-                return 1
-            try:
-                fetch(f"{url}/healthz")
-                break
-            except (urllib.error.URLError, TimeoutError) as exc:
-                last_error = str(exc)
-                time.sleep(0.25)
-        else:
-            print(f"serve did not become ready: {last_error}", file=sys.stderr)
-            return 1
-
-        served_index = fetch(f"{url}/")
-        expected_index = index.read_bytes()
-        if served_index != expected_index:
-            print("served / does not match web/dist/index.html", file=sys.stderr)
-            return 1
-
-        for path in dist_files(dist):
-            rel = path.relative_to(dist).as_posix()
-            served = fetch(f"{url}/{rel}")
-            expected = path.read_bytes()
-            if served != expected:
-                print(f"served /{rel} does not match {path}", file=sys.stderr)
-                return 1
-        print(f"embedded UI matches {dist}")
-        return 0
-    finally:
-        proc.terminate()
+    with tempfile.TemporaryDirectory(prefix="embedded-ui-") as tmp:
+        work = pathlib.Path(tmp)
+        env = os.environ.copy()
+        env.pop("DATABASE_URL", None)
+        env["AGENT_FACTORY_DB"] = str(work / "factory.db")
+        env.setdefault("AGENT_FACTORY_BOOTSTRAP_TOKEN", "embedded-ui-check")
+        proc = subprocess.Popen(
+            [str(binary), "serve", "--addr", f"127.0.0.1:{port}", "--no-workers"],
+            cwd=work,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
         try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5)
+            url = f"http://127.0.0.1:{port}"
+            last_error = ""
+            for _ in range(40):
+                if proc.poll() is not None:
+                    err = proc.stderr.read() if proc.stderr else ""
+                    print(f"serve exited before becoming ready: {err}", file=sys.stderr)
+                    return 1
+                try:
+                    fetch(f"{url}/healthz")
+                    break
+                except (urllib.error.URLError, TimeoutError) as exc:
+                    last_error = str(exc)
+                    time.sleep(0.25)
+            else:
+                print(f"serve did not become ready: {last_error}", file=sys.stderr)
+                return 1
+
+            served_index = fetch(f"{url}/")
+            expected_index = index.read_bytes()
+            if served_index != expected_index:
+                print("served / does not match web/dist/index.html", file=sys.stderr)
+                return 1
+
+            for path in dist_files(dist):
+                rel = path.relative_to(dist).as_posix()
+                served = fetch(f"{url}/{rel}")
+                expected = path.read_bytes()
+                if served != expected:
+                    print(f"served /{rel} does not match {path}", file=sys.stderr)
+                    return 1
+            print(f"embedded UI matches {dist}")
+            return 0
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
 
 
 if __name__ == "__main__":

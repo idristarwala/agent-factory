@@ -27,7 +27,7 @@ make check
 python3 scripts/check_webui_placeholder.py
 ```
 
-Do not commit hashed files under `internal/webui/dist/assets/`. `make build` writes them locally for `go:embed`.
+Do not commit hashed files under `internal/webui/dist/`. `make build` writes them locally for `go:embed`. `make clean` keeps `placeholder.html`.
 
 `make check` formats, vets, and tests the Go code and checks the documentation. PostgreSQL tests are optional locally and always run in CI:
 

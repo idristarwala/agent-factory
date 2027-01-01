@@ -7,7 +7,7 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 | Command | Purpose |
 | --- | --- |
 | `quickstart [--serve] [--addr HOST:PORT]` | Run the keyless demo, and optionally serve its data |
-| `serve [--addr HOST:PORT] [--no-workers] [--targets-config FILE] [--http-target NAME=URL]` | Serve the HTTP API and web UI. Default address: `127.0.0.1:8765`. `serve` refuses to start if the binary still has the placeholder UI; run `make build` first |
+| `serve [--addr HOST:PORT] [--no-workers] [--targets-config FILE] [--http-target NAME=URL]` | Serve the HTTP API and web UI. Default address: `127.0.0.1:8765`. `serve` refuses to start if the binary still has the placeholder UI; run `make build` or use a release binary |
 | `worker [--concurrency N]` | Run workers without the HTTP API |
 | `queue list\|dlq\|retry` | Inspect the work queue and recover failed jobs |
 | `status` | Show case counts |

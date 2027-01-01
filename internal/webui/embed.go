@@ -3,6 +3,7 @@ package webui
 import (
 	"embed"
 	"io/fs"
+	"strings"
 )
 
 // HTML report templates live in internal/reports and ship in the same binary as these UI assets.
@@ -15,7 +16,10 @@ func FS() (fs.FS, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := fs.Stat(sub, "index.html"); err != nil {
+	if _, err := fs.Stat(sub, "index.html"); err == nil {
+		return sub, nil
+	}
+	if _, err := fs.Stat(sub, "placeholder.html"); err != nil {
 		return nil, err
 	}
 	return sub, nil
@@ -26,18 +30,15 @@ func Ready() bool {
 	if err != nil {
 		return false
 	}
-	return len(raw) > 0 && !contains(string(raw), "UI_PLACEHOLDER")
-}
-
-func contains(s, needle string) bool {
-	return len(s) >= len(needle) && (s == needle || index(s, needle) >= 0)
-}
-
-func index(s, needle string) int {
-	for i := 0; i+len(needle) <= len(s); i++ {
-		if s[i:i+len(needle)] == needle {
-			return i
+	text := string(raw)
+	if len(raw) == 0 || strings.Contains(text, "UI_PLACEHOLDER") {
+		return false
+	}
+	if strings.Contains(text, "/assets/") {
+		entries, err := fs.ReadDir(dist, "dist/assets")
+		if err != nil || len(entries) == 0 {
+			return false
 		}
 	}
-	return -1
+	return true
 }

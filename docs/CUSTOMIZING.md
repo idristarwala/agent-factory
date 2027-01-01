@@ -70,4 +70,4 @@ The UI is a React and TypeScript app in `web/`. It uses only the public HTTP API
 make build
 ```
 
-`make build` copies the production bundle into `internal/webui/dist`. Git keeps only a placeholder `index.html` there, so hashed bundles never land in a commit. CI fails if a hashed bundle is tracked, and the binary smoke test checks that the served UI matches the current `web/` build. A plain `go build` works without Node; `serve` then asks you to run `make web`.
+`make build` copies the production bundle into `internal/webui/dist`. Git keeps only `placeholder.html` there, so hashed bundles never land in a commit and a UI build does not dirty the placeholder. CI fails if a hashed bundle is tracked, and the binary smoke test checks that the served UI matches the current `web/` build. A plain `go build` works without Node; `serve` then asks you to run `make build` or download a release binary.
