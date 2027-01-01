@@ -2282,6 +2282,24 @@
           "person_must_decide_score": {
             "type": "number"
           },
+          "person_required": {
+            "additionalProperties": false,
+            "properties": {
+              "modes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "when": {
+                "additionalProperties": {
+                  "description": "JSON value"
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
           "pinned_addons": {
             "items": {
               "type": "string"
@@ -3304,6 +3322,9 @@
           "answer": {
             "description": "JSON value"
           },
+          "answer_before_lessons": {
+            "description": "JSON value"
+          },
           "answer_kind": {
             "type": "string"
           },
@@ -3433,6 +3454,13 @@
                 "reason",
                 "cited_evidence"
               ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "fields_before_lessons": {
+            "items": {
+              "additionalProperties": true,
               "type": "object"
             },
             "type": "array"

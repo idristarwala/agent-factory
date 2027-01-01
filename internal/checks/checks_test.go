@@ -141,6 +141,33 @@ func TestUnknownEvidenceIsCouldNotTell(t *testing.T) {
 	}
 }
 
+func TestWhenResultMatchMissUnknownAndEmpty(t *testing.T) {
+	ctx := Context{Fields: map[string]any{"kind": "judgment"}}
+	ok, unknown := WhenResult(nil, ctx)
+	if !ok || unknown || !WhenMatches(nil, ctx) {
+		t.Fatalf("empty clause should match, ok=%v unknown=%v", ok, unknown)
+	}
+	ok, unknown = WhenResult(map[string]any{"field": "kind", "op": "eq", "value": "judgment"}, ctx)
+	if !ok || unknown || !WhenMatches(map[string]any{"field": "kind", "op": "eq", "value": "judgment"}, ctx) {
+		t.Fatalf("match: ok=%v unknown=%v", ok, unknown)
+	}
+	ok, unknown = WhenResult(map[string]any{"field": "kind", "op": "eq", "value": "rule"}, ctx)
+	if ok || unknown || WhenMatches(map[string]any{"field": "kind", "op": "eq", "value": "rule"}, ctx) {
+		t.Fatalf("miss: ok=%v unknown=%v", ok, unknown)
+	}
+	ok, unknown = WhenResult(map[string]any{"field": "evidence.sku", "op": "present"}, Context{
+		Facts: []predicate.Fact{{Name: "sku", Status: "unknown"}},
+	})
+	if !unknown {
+		t.Fatalf("unknown evidence should be unknown, ok=%v unknown=%v", ok, unknown)
+	}
+	if WhenMatches(map[string]any{"field": "evidence.sku", "op": "present"}, Context{
+		Facts: []predicate.Fact{{Name: "sku", Status: "unknown"}},
+	}) {
+		t.Fatal("unknown clause must not match")
+	}
+}
+
 func TestRejectsUnsafeOrUnknownOps(t *testing.T) {
 	if _, err := Parse(map[string]any{"id": "bad", "assert": map[string]any{"field": "x", "op": "eval"}}); err == nil {
 		t.Fatal("unknown op should fail")

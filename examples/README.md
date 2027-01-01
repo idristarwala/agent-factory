@@ -8,6 +8,7 @@ Each folder is a complete domain. Copy one as a starting point for your own.
 | `support-requests/` | one request | send to a pretend queue |
 | `health-wellness-claims/` | one claim and its evidence | none; wording check only |
 | `price-records/` | one SKU with named price fields | update a catalog price |
+| `exception-sensing/` | one operational exception record | record a finding |
 
 ## Layout
 
