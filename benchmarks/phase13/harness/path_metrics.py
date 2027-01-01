@@ -280,6 +280,7 @@ def report(binary: Path | None = None) -> dict[str, Any]:
             planted_score = _score_source(planted_result.get("confirmed") or [], labels, True)
             by_path[planted_path]["planted_runs"] += 1
             by_path[planted_path]["hits"] += planted_score["hits"]
+            by_path[planted_path]["false_discoveries"] += planted_score["false_discoveries"]
             by_path[planted_path]["confirmed"] += len(planted_result.get("confirmed") or [])
             by_path[null_path]["null_runs"] += 1
             by_path[null_path]["false_discoveries"] += len(null_result.get("confirmed") or [])

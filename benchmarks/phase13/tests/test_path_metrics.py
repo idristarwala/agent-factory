@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +54,26 @@ class PathMetricsTests(unittest.TestCase):
         )
         self.assertEqual(len(grouped["model_plan"]), 1)
         self.assertEqual(len(grouped["pack_detector"]), 1)
+
+    def test_by_path_counts_planted_false_discoveries(self) -> None:
+        labels = {"patterns": [{"mechanism": "phantom_inventory", "slice": {"sku": "SKU-G1"}}]}
+        planted = {
+            "path": "model_plan",
+            "confirmed": [{"mechanism": "promo_spike", "slice": {"store_id": "S1"}, "source": "model_plan"}],
+        }
+        null = {"path": "model_plan", "confirmed": []}
+
+        def fake_run(binary, discovery, holdout, work):
+            return planted if "planted" in str(work) else null
+
+        with unittest.mock.patch("harness.path_metrics._binary", return_value=Path("/bin/true")), unittest.mock.patch(
+            "harness.path_metrics.scenario_records",
+            return_value=([], [], [], [], labels),
+        ), unittest.mock.patch("harness.path_metrics._run_discover", side_effect=fake_run):
+            summary = report(Path("/bin/true"))
+        row = summary["by_path"]["model_plan"]
+        self.assertEqual(row["false_discoveries"], 1)
+        self.assertEqual(row["fdr"], 1.0)
 
     def test_score_source_counts_planted_false_discoveries(self) -> None:
         labels = {"patterns": [{"mechanism": "phantom_inventory", "slice": {"store_id": "S2", "sku": "SKU-G1"}}]}

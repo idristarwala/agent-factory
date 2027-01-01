@@ -553,21 +553,21 @@ func discoveryFindingSource(path string) string {
 }
 
 func sameMeasureRows(a, b detectedPattern, records []map[string]any, measure string) bool {
-	left := measureRowIDs(a, records, first(a.Measure, measure))
-	right := measureRowIDs(b, records, first(b.Measure, measure))
+	left := measureRowIndexes(a, records, first(a.Measure, measure))
+	right := measureRowIndexes(b, records, first(b.Measure, measure))
 	if len(left) == 0 || len(left) != len(right) {
 		return false
 	}
-	for id := range left {
-		if !right[id] {
+	for i := range left {
+		if !right[i] {
 			return false
 		}
 	}
 	return true
 }
 
-func measureRowIDs(hit detectedPattern, records []map[string]any, measure string) map[string]bool {
-	out := map[string]bool{}
+func measureRowIndexes(hit detectedPattern, records []map[string]any, measure string) map[int]bool {
+	out := map[int]bool{}
 	for i, rec := range records {
 		if !sliceMatches(hit.Slice, rec) {
 			continue
@@ -577,11 +577,8 @@ func measureRowIDs(hit detectedPattern, records []map[string]any, measure string
 				continue
 			}
 		}
-		id := strings.TrimSpace(asString(rec["id"]))
-		if id == "" {
-			id = fmt.Sprintf("row-%d", i)
-		}
-		out[id] = true
+		// Record ids can repeat across tables, so row identity is the position.
+		out[i] = true
 	}
 	return out
 }

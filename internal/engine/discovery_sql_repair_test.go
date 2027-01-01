@@ -29,6 +29,47 @@ func TestRepairDiscoverySQLLeavesClausesStringsAndComments(t *testing.T) {
 	}
 }
 
+func TestRepairDiscoverySQLKeepsSelectClausesAndColumnNames(t *testing.T) {
+	records := []map[string]any{{"select": "x", "from": "y", "id": "1"}}
+	cte := repairDiscoverySQL("WITH x AS (SELECT id FROM records) SELECT id FROM x", records)
+	if strings.Contains(cte, `"SELECT"`) || strings.Contains(cte, `"select"`) {
+		t.Fatalf("CTE SELECT was quoted: %s", cte)
+	}
+	except := repairDiscoverySQL("SELECT id FROM records EXCEPT SELECT id FROM records", records)
+	if strings.Contains(strings.ToUpper(except), `"SELECT"`) {
+		t.Fatalf("EXCEPT SELECT was quoted: %s", except)
+	}
+	intersect := repairDiscoverySQL("SELECT id FROM records INTERSECT SELECT id FROM records", records)
+	if strings.Contains(strings.ToUpper(intersect), `"SELECT"`) {
+		t.Fatalf("INTERSECT SELECT was quoted: %s", intersect)
+	}
+	column := repairDiscoverySQL("SELECT from FROM records", records)
+	if !strings.Contains(column, `SELECT "from" FROM records`) {
+		t.Fatalf("from column was not quoted: %s", column)
+	}
+	if _, err := executeDiscoverySQL(cte, []map[string]any{{"id": "1", "select": "x"}}, 10); err != nil {
+		t.Fatalf("CTE query failed: %v (%s)", err, cte)
+	}
+	if _, err := executeDiscoverySQL(column, []map[string]any{{"id": "1", "from": "y"}}, 10); err != nil {
+		t.Fatalf("quoted from column failed: %v (%s)", err, column)
+	}
+}
+
+func TestSameMeasureRowsUsesRecordPositionWhenIDsRepeat(t *testing.T) {
+	records := []map[string]any{
+		{"id": "1", "table": "sales", "store_id": "S2", "sales_qty": 0.0},
+		{"id": "1", "table": "tickets", "store_id": "S4", "sales_qty": 9.0},
+	}
+	sales := detectedPattern{Slice: map[string]any{"store_id": "S2"}, Measure: "sales_qty"}
+	tickets := detectedPattern{Slice: map[string]any{"store_id": "S4"}, Measure: "sales_qty"}
+	if sameMeasureRows(sales, tickets, records, "sales_qty") {
+		t.Fatal("repeated ids made different slices look like the same rows")
+	}
+	if !sameMeasureRows(sales, sales, records, "sales_qty") {
+		t.Fatal("the same slice should still match its own rows")
+	}
+}
+
 func TestRepairDiscoverySQLKeepsUnicodeOffsets(t *testing.T) {
 	records := []map[string]any{{"table": "sales", "store_id": "S1"}}
 	query := "SELECT store_id FROM records WHERE note = 'İstanbul' AND table = 'sales'"

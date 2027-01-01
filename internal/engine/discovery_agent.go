@@ -767,9 +767,11 @@ func quoteReservedSQLIdents(query string, reserved map[string]string) string {
 func sqlKeywordUse(word, prev, next string) bool {
 	switch strings.ToLower(word) {
 	case "select":
-		return prev == "" || prev == "union" || prev == "all" || prev == "("
+		// A query can start after a CTE, a set operator, or a closing parenthesis.
+		return prev == "" || prev == "(" || prev == ")" || prev == "union" || prev == "all" || prev == "intersect" || prev == "except"
 	case "from":
-		return prev != "" && prev != "delete" && prev != "distinct"
+		// After SELECT, DISTINCT, a comma, or '(' the word is a column, not the clause.
+		return prev != "" && prev != "delete" && prev != "distinct" && prev != "select" && prev != "," && prev != "(" && prev != "."
 	case "where":
 		return prev != "" && prev != "," && prev != "(" && prev != "select" && prev != "by"
 	case "group", "order":
