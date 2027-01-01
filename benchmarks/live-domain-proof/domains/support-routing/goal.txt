@@ -1,0 +1,1 @@
+Route each banking support message to one of these queues: card_arrival, card_linking, exchange_rate, activate_my_card, lost_or_stolen_card, pin_blocked, transfer_timing, beneficiary_not_allowed.

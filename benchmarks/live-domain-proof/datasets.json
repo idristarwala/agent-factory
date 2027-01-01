@@ -1,0 +1,48 @@
+{
+  "title": "Live-domain proof samples",
+  "note": "Small committed samples for issue #765. Original archives are not vendored.",
+  "domains": [
+    {
+      "id": "incident-triage",
+      "name": "UCI Incident management process enriched event log",
+      "source_url": "https://archive.ics.uci.edu/dataset/498/incident+management+process+enriched+event+log",
+      "doi": "10.24432/C57S4H",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "citation": "Amaral, C. L. (2016). Incident management process enriched event log. UCI Machine Learning Repository.",
+      "sample": "First event of 60 incidents, stratified by priority. 36 train, 24 held-out.",
+      "task": "Assign priority from the opening incident fields."
+    },
+    {
+      "id": "retail-demand",
+      "name": "UCI Online Retail II",
+      "source_url": "https://archive.ics.uci.edu/dataset/502/online+retail+ii",
+      "doi": "10.24432/C5CG6D",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "citation": "Chen, D. (2019). Online Retail II. UCI Machine Learning Repository.",
+      "sample": "UK weekly unit sales for stock items with at least 16 weeks of history. Each case forecasts the next week from the previous eight. 36 train, 24 held-out.",
+      "task": "Forecast next week's unit demand."
+    },
+    {
+      "id": "support-routing",
+      "name": "Banking77",
+      "source_url": "https://github.com/PolyAI-LDN/task-specific-datasets/tree/master/banking_data",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "citation": "Casanueva, I. et al. (2020). Efficient Intent Detection with Dual Sentence Encoders. ACL Workshop.",
+      "sample": "Eight banking intents, eight messages each, then 36 train and 24 held-out.",
+      "task": "Route a support message to one of eight queues."
+    },
+    {
+      "id": "document-extraction",
+      "name": "openFDA drug labeling",
+      "source_url": "https://open.fda.gov/apis/drug/label/",
+      "license": "public domain (US Government work) with openFDA terms",
+      "license_url": "https://open.fda.gov/license/",
+      "citation": "U.S. Food and Drug Administration. openFDA drug labeling API.",
+      "sample": "Sixty Structured Product Labels with brand, route, and a derived dosage form. 36 train, 24 held-out.",
+      "task": "Extract brand name, route, and dosage form from a label excerpt."
+    }
+  ]
+}

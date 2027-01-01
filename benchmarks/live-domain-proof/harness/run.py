@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Run the live-domain proof: goal plus data builds a working team."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parents[1]
+sys.path.insert(0, str(ROOT))
+
+from harness.baselines import predict_baseline  # noqa: E402
+from harness.fake_provider import FakeProvider  # noqa: E402
+from harness.metrics import load_jsonl, predictions_from_eval, score_predictions  # noqa: E402
+from harness.models import (  # noqa: E402
+    JUDGE_MODEL,
+    OPENROUTER_BASE,
+    STEWARD_MODEL,
+    WORKER_MODEL,
+    refuse_model,
+    token_cost_usd,
+)
+from harness.scorecard import write_results  # noqa: E402
+
+DOMAINS = [
+    {
+        "id": "incident-triage",
+        "metric": "accuracy",
+        "goal_file": "goal.txt",
+    },
+    {
+        "id": "retail-demand",
+        "metric": "wape",
+        "goal_file": "goal.txt",
+    },
+    {
+        "id": "support-routing",
+        "metric": "accuracy",
+        "goal_file": "goal.txt",
+    },
+    {
+        "id": "document-extraction",
+        "metric": "field_accuracy",
+        "goal_file": "goal.txt",
+    },
+]
+
+LIMITATIONS = [
+    "Each domain uses tens of training cases and 24 held-out cases, so scores are noisy.",
+    "The held-out files are never given to BuildSwarm. BuildSwarm still holds back about a third of the training cases for its own final test.",
+    "Hand-written baselines are simple rules or same-as-today forecasts, not production systems.",
+    "A dry-run uses a fake provider. Those numbers only show that the harness runs.",
+    "Live cost is measured from build records and eval token counts at catalog prices. Gateway invoices can differ.",
+    "This pull request did not execute the live OpenRouter run.",
+]
+
+
+class SpendCap(Exception):
+    pass
+
+
+def binary() -> str:
+    env = os.environ.get("AGENT_FACTORY_BIN")
+    candidates = [env, str(REPO / "agent-factory"), str(REPO / "agent-factory.exe")]
+    for candidate in candidates:
+        if candidate and Path(candidate).exists():
+            return candidate
+    built = REPO / "agent-factory"
+    subprocess.run(["go", "build", "-o", str(built), "./cmd/agent-factory"], cwd=str(REPO), check=True)
+    return str(built)
+
+
+def git_commit() -> str:
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(REPO), text=True).strip()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return "unknown"
+
+
+def run_cli(bin_path: str, args: list[str], env: dict[str, str], timeout: int = 1800) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [bin_path, *args],
+        cwd=str(REPO),
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=timeout,
+    )
+
+
+def parse_json(text: str) -> dict[str, Any]:
+    start = text.find("{")
+    if start < 0:
+        raise ValueError(text[:500] or "empty output")
+    return json.loads(text[start:])
+
+
+def live_env(base: dict[str, str], api_key: str, base_url: str) -> dict[str, str]:
+    env = base.copy()
+    env["AGENT_FACTORY_PROVIDER"] = "openai-compatible"
+    env["OPENAI_COMPATIBLE_BASE_URL"] = base_url
+    env["OPENAI_COMPATIBLE_API_KEY"] = api_key
+    env["OPENAI_COMPATIBLE_MODEL"] = WORKER_MODEL
+    env["AGENT_FACTORY_WORKER_MODEL"] = WORKER_MODEL
+    env["AGENT_FACTORY_STEWARD_MODEL"] = STEWARD_MODEL
+    env["AGENT_FACTORY_JUDGE_MODEL"] = JUDGE_MODEL
+    env["AGENT_FACTORY_WORKER_PROVIDER"] = "openai-compatible"
+    env["AGENT_FACTORY_STEWARD_PROVIDER"] = "openai-compatible"
+    env["AGENT_FACTORY_JUDGE_PROVIDER"] = "openai-compatible"
+    env["AGENT_FACTORY_WORKER_BASE_URL"] = base_url
+    env["AGENT_FACTORY_STEWARD_BASE_URL"] = base_url
+    env["AGENT_FACTORY_JUDGE_BASE_URL"] = base_url
+    env["AGENT_FACTORY_WORKER_API_KEY"] = api_key
+    env["AGENT_FACTORY_STEWARD_API_KEY"] = api_key
+    env["AGENT_FACTORY_JUDGE_API_KEY"] = api_key
+    return env
+
+
+def eval_cost(scorecard: dict[str, Any], model: str) -> float:
+    usage = scorecard.get("token_usage") or {}
+    return token_cost_usd(model, int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
+
+
+def summarize(rows: list[dict[str, Any]], mode: str) -> str:
+    if mode != "live":
+        return (
+            "This is a dry-run with a fake provider. It proves the harness can build, score, "
+            "compare, and write a scorecard. It does not prove that a live goal-plus-data build works."
+        )
+    notes = []
+    for row in rows:
+        metric = row.get("metric")
+        team = (row.get("team") or {}).get("value")
+        single = (row.get("single") or {}).get("value")
+        baseline = (row.get("baseline") or {}).get("value")
+        if team is None and single is None:
+            notes.append(f"{row['id']}: the build or eval did not finish.")
+            continue
+        better_high = metric != "wape"
+        built = team if team is not None else single
+        if built is None or baseline is None:
+            notes.append(f"{row['id']}: missing a comparable score.")
+            continue
+        if better_high:
+            vs_base = "ahead of" if built > baseline else "behind" if built < baseline else "tied with"
+            vs_single = ""
+            if team is not None and single is not None:
+                vs_single = " The team beat one agent." if team > single else " The team did not beat one agent."
+        else:
+            vs_base = "ahead of" if built < baseline else "behind" if built > baseline else "tied with"
+            vs_single = ""
+            if team is not None and single is not None:
+                vs_single = " The team beat one agent." if team < single else " The team did not beat one agent."
+        notes.append(f"{row['id']}: the built agent is {vs_base} the hand-written baseline.{vs_single}")
+    return " ".join(notes) if notes else "No domain finished."
+
+
+def score_eval(domain: dict[str, Any], cases: list[dict[str, Any]], proc: subprocess.CompletedProcess[str], model: str) -> dict[str, Any]:
+    started_error = None
+    scorecard: dict[str, Any] = {}
+    if proc.returncode != 0:
+        started_error = (proc.stderr or proc.stdout or "eval failed")[:1000]
+        predictions = [None] * len(cases)
+    else:
+        payload = parse_json(proc.stdout)
+        scorecard = payload.get("scorecard") or payload
+        predictions = predictions_from_eval(scorecard, cases)
+    scored = score_predictions(domain, cases, predictions)
+    scored["latency_seconds"] = scorecard.get("latency_seconds")
+    scored["mean_latency_seconds"] = scorecard.get("mean_latency_seconds")
+    scored["token_usage"] = scorecard.get("token_usage")
+    scored["cost_usd"] = eval_cost(scorecard, model) if scorecard else 0.0
+    scored["run_error"] = started_error
+    return scored
+
+
+def run_domain(
+    bin_path: str,
+    domain: dict[str, Any],
+    env: dict[str, str],
+    remaining: float,
+    rounds: int,
+    work: Path,
+) -> tuple[dict[str, Any], float]:
+    domain_dir = ROOT / "domains" / domain["id"]
+    train = load_jsonl(domain_dir / "train.jsonl")
+    holdout = load_jsonl(domain_dir / "holdout.jsonl")
+    goal = (domain_dir / domain["goal_file"]).read_text(encoding="utf-8").strip()
+    db = work / f"{domain['id']}.db"
+    local = env.copy()
+    local["AGENT_FACTORY_DB"] = str(db)
+    if remaining <= 0:
+        raise SpendCap("spend cap reached")
+    build_limit = remaining
+    started = time.time()
+    build_proc = run_cli(
+        bin_path,
+        [
+            "build",
+            "--goal",
+            goal,
+            "--cases",
+            str(domain_dir / "train.jsonl"),
+            "--domain",
+            domain["id"],
+            "--spending-limit",
+            f"{build_limit:.6f}",
+            "--rounds",
+            str(rounds),
+            "--json",
+        ],
+        local,
+    )
+    build_seconds = time.time() - started
+    row: dict[str, Any] = {
+        "id": domain["id"],
+        "metric": domain["metric"],
+        "goal": goal,
+        "train_cases": len(train),
+        "holdout_cases": len(holdout),
+        "build_seconds": build_seconds,
+        "build_error": None,
+        "team_kept": False,
+    }
+    if build_proc.returncode != 0:
+        row["build_error"] = (build_proc.stderr or build_proc.stdout or "build failed")[:1500]
+        row["build_cost_usd"] = 0.0
+        baseline_preds = [predict_baseline(domain["id"], case, train) for case in holdout]
+        row["baseline"] = score_predictions(domain, holdout, baseline_preds)
+        return row, 0.0
+    build = parse_json(build_proc.stdout)
+    build_cost = float(build.get("cost_usd") or 0.0)
+    row["build"] = {
+        "id": build.get("id"),
+        "status": build.get("status"),
+        "goal_met": build.get("goal_met"),
+        "team_kept": build.get("team_kept"),
+        "reason": build.get("reason"),
+        "cost_usd": build_cost,
+        "practice_cases": build.get("practice_cases"),
+        "held_out_cases": build.get("held_out_cases"),
+        "single": build.get("single"),
+        "team": build.get("team"),
+    }
+    row["build_cost_usd"] = build_cost
+    row["team_kept"] = bool(build.get("team_kept"))
+    spent = build_cost
+    leftover = remaining - spent
+    if leftover > 0:
+        new_limit = build_cost + leftover
+        run_cli(bin_path, ["spending", "--domain", domain["id"], "--limit", f"{new_limit:.6f}"], local)
+
+    holdout_path = domain_dir / "holdout.jsonl"
+    if row["team_kept"]:
+        team_proc = run_cli(bin_path, ["eval", "--domain", domain["id"], "--cases", str(holdout_path), "--live"], local)
+        row["team"] = score_eval(domain, holdout, team_proc, WORKER_MODEL)
+        spent += float(row["team"].get("cost_usd") or 0.0)
+        disable = run_cli(bin_path, ["disable-specialists", "--domain", domain["id"]], local)
+        if disable.returncode != 0:
+            row["team"]["run_error"] = ((row["team"].get("run_error") or "") + " disable-specialists: " + (disable.stderr or ""))[:1500]
+    else:
+        row["team"] = {
+            "metric": domain["metric"],
+            "skipped": True,
+            "reason": "BuildSwarm kept a single agent, so there is no team to score on the external holdout.",
+            "value": None,
+            "errors": 0,
+            "cost_usd": 0.0,
+        }
+
+    single_proc = run_cli(bin_path, ["eval", "--domain", domain["id"], "--cases", str(holdout_path), "--live"], local)
+    row["single"] = score_eval(domain, holdout, single_proc, WORKER_MODEL)
+    spent += float(row["single"].get("cost_usd") or 0.0)
+    baseline_preds = [predict_baseline(domain["id"], case, train) for case in holdout]
+    row["baseline"] = score_predictions(domain, holdout, baseline_preds)
+    row["baseline"]["cost_usd"] = 0.0
+    return row, spent
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Live-domain proof harness")
+    parser.add_argument("--offline", "--dry-run", dest="offline", action="store_true", help="use the fake provider")
+    parser.add_argument("--spend-cap-usd", type=float, default=5.0)
+    parser.add_argument("--rounds", type=int, default=0, help="BuildSwarm rounds; default 1 offline and 3 live")
+    parser.add_argument("--out", default="", help="results directory")
+    parser.add_argument("--domain", action="append", default=[], help="limit to one domain id; repeatable")
+    args = parser.parse_args()
+
+    if args.spend_cap_usd <= 0:
+        raise SystemExit("spend cap must be greater than zero")
+    refuse_model(WORKER_MODEL)
+    refuse_model(STEWARD_MODEL)
+    refuse_model(JUDGE_MODEL)
+
+    fake = None
+    mode = "offline" if args.offline else "live"
+    rounds = args.rounds or (1 if args.offline else 3)
+    base_env = os.environ.copy()
+    if args.offline:
+        fake = FakeProvider().start()
+        env = live_env(base_env, "offline-fake-key", fake.url)
+    else:
+        if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
+            raise SystemExit("live run is refused in CI")
+        key = os.environ.get("OPENROUTER_API_KEY") or os.environ.get("OPENAI_COMPATIBLE_API_KEY")
+        if not key:
+            raise SystemExit("live run needs OPENROUTER_API_KEY")
+        env = live_env(base_env, key, os.environ.get("OPENAI_COMPATIBLE_BASE_URL") or OPENROUTER_BASE)
+
+    stamp = date.today().isoformat()
+    out = Path(args.out) if args.out else ROOT / "results" / (f"{stamp}-offline" if args.offline else stamp)
+    bin_path = binary()
+    selected = [item for item in DOMAINS if not args.domain or item["id"] in args.domain]
+    spent = 0.0
+    rows: list[dict[str, Any]] = []
+    stopped = False
+    stop_reason = ""
+    work = Path(tempfile.mkdtemp(prefix="live-domain-proof-"))
+    try:
+        for domain in selected:
+            remaining = args.spend_cap_usd - spent
+            if remaining <= 0:
+                stopped = True
+                stop_reason = "spend cap reached"
+                break
+            try:
+                row, domain_spent = run_domain(bin_path, domain, env, remaining, rounds, work)
+            except SpendCap as exc:
+                stopped = True
+                stop_reason = str(exc)
+                break
+            rows.append(row)
+            spent += domain_spent
+            if spent >= args.spend_cap_usd:
+                stopped = True
+                stop_reason = "spend cap reached"
+                break
+            reason = str((row.get("build") or {}).get("reason") or "")
+            if "spending" in reason.lower() and spent >= args.spend_cap_usd * 0.99:
+                stopped = True
+                stop_reason = "spend cap reached"
+                break
+    finally:
+        if fake is not None:
+            fake.stop()
+        shutil.rmtree(work, ignore_errors=True)
+
+    report = {
+        "mode": mode,
+        "commit": git_commit(),
+        "spend_cap_usd": args.spend_cap_usd,
+        "spent_usd": spent,
+        "stopped_early": stopped,
+        "stop_reason": stop_reason,
+        "worker_model": WORKER_MODEL if not args.offline else "fake-provider",
+        "steward_model": STEWARD_MODEL if not args.offline else "fake-provider",
+        "judge_model": JUDGE_MODEL if not args.offline else "fake-provider",
+        "domains": rows,
+        "limitations": LIMITATIONS,
+        "summary": summarize(rows, mode),
+    }
+    write_results(out, report)
+    print(json.dumps({"out": str(out), "spent_usd": spent, "stopped_early": stopped, "domains": [row["id"] for row in rows]}))
+    if not rows and not stopped:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

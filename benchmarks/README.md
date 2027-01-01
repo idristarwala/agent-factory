@@ -109,3 +109,4 @@ The item files for the live suite are not in this repository. The datasets are p
 | [Pattern discovery](phase13/README.md) | Planted-pattern generator, datasets, and grader |
 | [Public benchmarks](PUBLIC_BENCHMARKS.md) | Files for TSB-AD, M5-style forecasting, and τ-bench |
 | [Domain-pack challenge](CHALLENGE.md) | Submit a difficult domain |
+| [Live-domain proof](live-domain-proof/README.md) | Goal-plus-data builds on four small public domains |

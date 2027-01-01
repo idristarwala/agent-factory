@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Benchmarks
+
+- A live-domain proof harness builds a team from a goal and training cases on four small public domains, scores held-out cases the build never saw, and compares the team with one agent and a hand-written baseline. `make live-domain-proof` runs the live OpenRouter path with a default $5 cap. `make live-domain-proof-offline` uses a fake provider. See #765.
+
 ### CI
 
 - Engine tests are packed into CI shards by recorded duration instead of a hash of the test name. A checked-in duration file and `scripts/engine_shard.go` assign every listed test to exactly one shard, including tests that have no recorded time yet. `internal/lessons`, `internal/api`, and `internal/store` run in their own jobs. The required `go` check still waits for every Go job and still enforces the same race, vet, gofmt, and coverage floors. See #762.

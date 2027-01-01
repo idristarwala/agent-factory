@@ -91,7 +91,7 @@ The latest live sweep ran v1.7.1 with seven model pairings on fixed item sets.
 | 11 single-turn domains: retail, health, supply chain, security, finance, logistics, and support | 4,271 of 4,690 correct (91.1%) |
 | τ-bench Retail, multi-turn with tools | 66 of 70 episodes (94.3%) |
 
-Results by domain and model, including pattern discovery, are in [Benchmarks](benchmarks/README.md).
+Results by domain and model, including pattern discovery, are in [Benchmarks](benchmarks/README.md). The [live-domain proof](docs/benchmarks/live-domain-proof.md) measures whether a goal and labeled cases are enough for the steward to build a working team.
 
 ## Documentation
 

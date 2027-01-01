@@ -1,0 +1,66 @@
+"""Write JSON and Markdown scorecards for the live-domain proof."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+
+def _fmt(value: Any) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, float):
+        return f"{value:.4f}"
+    return str(value)
+
+
+def render_markdown(report: dict[str, Any]) -> str:
+    lines = [
+        "# Live-domain proof scorecard",
+        "",
+        f"- Mode: `{report.get('mode')}`",
+        f"- Commit: `{report.get('commit')}`",
+        f"- Spend cap USD: `{report.get('spend_cap_usd')}`",
+        f"- Spent USD: `{_fmt(report.get('spent_usd'))}`",
+        f"- Stopped early: `{report.get('stopped_early')}`",
+        f"- Worker: `{report.get('worker_model')}`",
+        f"- Steward / arbiter / judge: `{report.get('steward_model')}`",
+        "",
+        "This scorecard records what the harness measured. A dry-run uses a fake provider and is not evidence of live accuracy. A live run is the only measurement of goal-plus-data builds.",
+        "",
+        "| Domain | Metric | Team | Single | Baseline | Build USD | Team run USD | Single run USD | Team errors | Single errors |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in report.get("domains") or []:
+        team = (row.get("team") or {}).get("value")
+        single = (row.get("single") or {}).get("value")
+        baseline = (row.get("baseline") or {}).get("value")
+        lines.append(
+            "| {id} | {metric} | {team} | {single} | {baseline} | {build} | {team_cost} | {single_cost} | {team_err} | {single_err} |".format(
+                id=row.get("id"),
+                metric=row.get("metric"),
+                team=_fmt(team),
+                single=_fmt(single),
+                baseline=_fmt(baseline),
+                build=_fmt(row.get("build_cost_usd")),
+                team_cost=_fmt((row.get("team") or {}).get("cost_usd")),
+                single_cost=_fmt((row.get("single") or {}).get("cost_usd")),
+                team_err=_fmt((row.get("team") or {}).get("errors")),
+                single_err=_fmt((row.get("single") or {}).get("errors")),
+            )
+        )
+    lines.extend(["", "## Honest summary", ""])
+    summary = report.get("summary") or "No summary was written."
+    lines.append(summary)
+    lines.extend(["", "## Limitations", ""])
+    for item in report.get("limitations") or []:
+        lines.append(f"- {item}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_results(out_dir: Path, report: dict[str, Any]) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "results.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    (out_dir / "SCORECARD.md").write_text(render_markdown(report), encoding="utf-8")

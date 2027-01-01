@@ -1,0 +1,1 @@
+Triage each IT incident and assign its priority as 1 - Critical, 2 - High, 3 - Moderate, or 4 - Low.

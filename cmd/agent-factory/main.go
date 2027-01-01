@@ -109,6 +109,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runBaselineGate(args[1:], stdout, stderr)
 	case "promote-specialists":
 		return runPromoteSpecialists(args[1:], stdout, stderr)
+	case "disable-specialists":
+		return runDisableSpecialists(args[1:], stdout, stderr)
 	case "addon":
 		return runAddon(args[1:], stdout, stderr)
 	case "diagnose":
@@ -202,6 +204,7 @@ commands:
   shadow-summary       print practice-mode agreement against recorded outcomes
   baseline-gate        compare specialist-team mode with the single-agent baseline
   promote-specialists  enable specialist-team mode after a passing gate or owner override
+  disable-specialists  run a domain as one agent [--domain ID]
   addon                install, list, inspect, pin, or remove a versioned add-on
   diagnose             mine repeated failure gaps for a domain [--domain ID] [--window 24h]
   drift                print live lesson and permission drift metrics [--domain ID] [--attribution]
@@ -821,6 +824,34 @@ func runPromoteSpecialists(args []string, stdout, stderr io.Writer) int {
 	}
 	defer f.Close()
 	d, err := f.PromoteSpecialists(*domainID, *actor, *reason, *force)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(d)
+	return 0
+}
+
+func runDisableSpecialists(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("disable-specialists", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	domainID := fs.String("domain", "", "domain id")
+	actor := fs.String("actor", "owner-1", "authorized actor")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *domainID == "" {
+		fmt.Fprintln(stderr, "usage: agent-factory disable-specialists --domain ID")
+		return 2
+	}
+	f, code := openFactory(stderr)
+	if f == nil {
+		return code
+	}
+	defer f.Close()
+	d, err := f.DisableSpecialists(*domainID, *actor)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
