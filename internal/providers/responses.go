@@ -3,6 +3,7 @@ package providers
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -13,10 +14,28 @@ const responsesKind = "openai-responses"
 // Completions accepts tools only without reasoning, and its Responses API
 // takes both.
 func (p *httpProvider) wire(req Request) string {
-	if p.name == "openai" && len(req.Tools) > 0 && ofFamily(p.model, "gpt-5.4", "gpt-5.5", "gpt-6") {
+	if p.name == "openai" && len(req.Tools) > 0 && gptFrom(p.model, 5, 4) {
 		return responsesKind
 	}
 	return p.kind
+}
+
+// gptFrom reports whether a model is this GPT version or a later one, such as
+// gpt-5.6-luna for 5.4.
+func gptFrom(model string, major, minor int) bool {
+	id := strings.ToLower(strings.TrimSpace(model))
+	id, ok := strings.CutPrefix(id[strings.LastIndex(id, "/")+1:], "gpt-")
+	if !ok {
+		return false
+	}
+	version, _, _ := strings.Cut(id, "-")
+	first, second, _ := strings.Cut(version, ".")
+	a, err := strconv.Atoi(first)
+	if err != nil {
+		return false
+	}
+	b, _ := strconv.Atoi(second)
+	return a > major || (a == major && b >= minor)
 }
 
 func (p *httpProvider) responsesPayload(req Request, prompt string) map[string]any {

@@ -145,3 +145,22 @@ func TestOpenAIResponsesEndings(t *testing.T) {
 		t.Error("a stream that broke off was taken as a full answer")
 	}
 }
+
+func TestOpenAIToolCallsUseTheAPIThatTakesThem(t *testing.T) {
+	for model, want := range map[string]string{
+		"gpt-4o": "/chat/completions", "gpt-4.1": "/chat/completions", "gpt-5": "/chat/completions", "gpt-5-2025-08-07": "/chat/completions", "gpt-5.2": "/chat/completions",
+		"gpt-5.4-mini": "/responses", "gpt-5.5": "/responses", "gpt-5.6-luna": "/responses", "gpt-6-luna": "/responses", "gpt-6.1-terra": "/responses",
+		"gpt-6.2-sol": "/responses", "gpt-6.3-astra": "/responses",
+	} {
+		p := newHTTP("openai", "", "k", model, "openai", defaultOptions())
+		for _, effort := range []string{"", "low"} {
+			url, raw, _ := p.buildCall(Request{Tools: []ToolDef{{Type: "function"}}, ReasoningEffort: effort}, "hi", false)
+			if url != want || strings.Contains(string(mustJSON(raw)), `"none"`) {
+				t.Errorf("%s: sent to %s: %v", model, url, raw)
+			}
+		}
+		if url, _, _ := p.buildCall(Request{}, "hi", true); url != "/chat/completions" {
+			t.Errorf("%s without tools: sent to %s", model, url)
+		}
+	}
+}
