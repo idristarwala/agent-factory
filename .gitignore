@@ -7,6 +7,7 @@
 eval-data/
 eval-results/
 benchmarks/phase13/cache/
+benchmarks/exception-sensing/cache/
 benchmarks/proveit/sealed/
 benchmarks/phase13/sealed/
 **/*.sealed.json
