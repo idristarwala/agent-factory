@@ -6,6 +6,10 @@
 
 - A stopped `agent-factory build` can continue with `build --resume BUILD_ID --spending-limit USD`. Finished rounds, the best design so far, the held-out split, and prior spend are kept. The new limit must be higher than what the build already spent, and that spend counts toward it. A practice round where most cases got no answer is tried again on resume. A scored round is kept if the build stops while it studies the mistakes. The build lease is an owner token and an expiry that the running build renews. See #840.
 
+### Evaluation
+
+- The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
+
 ### Domains
 
 - `examples/exception-sensing` is a declarative exception-sensing domain. It uses the Heizen 24-type taxonomy (CC BY 4.0) and answers with detection, dedup, root cause, severity, owner role, and resolution kind. The same labeled cases run in autonomous, hybrid, and human-governed mode. See #831.
