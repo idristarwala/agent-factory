@@ -73,6 +73,8 @@ func HTTPRoutes() []HTTPRoute {
 		{"POST", "/api/swarms/builds"},
 		{"GET", "/api/swarms/builds/{id}"},
 		{"POST", "/api/domains/{id}/improve"},
+		{"GET", "/api/domains/{id}/spending"},
+		{"POST", "/api/domains/{id}/spending"},
 		{"GET", "/api/domains/{id}/past-answers"},
 		{"POST", "/api/domains/{id}/past-answers"},
 		{"GET", "/api/domains/{id}/rules"},

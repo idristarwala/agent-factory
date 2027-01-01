@@ -91,7 +91,7 @@ def required_scope(method: str, path: str) -> str:
 
 
 # These define a domain, which only an owner may do.
-OWNER_ONLY = {("POST", "/api/swarms/builds"), ("POST", "/api/domains/{id}/improve")}
+OWNER_ONLY = {("POST", "/api/swarms/builds"), ("POST", "/api/domains/{id}/improve"), ("POST", "/api/domains/{id}/spending")}
 
 
 def privileged(method: str, path: str) -> bool:
@@ -105,6 +105,7 @@ def privileged(method: str, path: str) -> bool:
             path.startswith("/api/rules/"),
             path.startswith("/api/domains/") and "/rules" in path,
             path.endswith("/past-answers"),
+            path.endswith("/spending"),
             path.startswith("/api/proveit/"),
             path == "/api/lessons/reassess",
             path == "/api/generality",

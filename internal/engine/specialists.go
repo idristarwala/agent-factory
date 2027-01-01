@@ -68,6 +68,16 @@ func normalizeSpecialistPolicy(p model.SpecialistPolicy) model.SpecialistPolicy 
 	return p
 }
 
+// casePolicy is a team's policy for one case. A domain without a spending limit
+// has none for a case either. Tokens, turns and time stay limited.
+func casePolicy(d model.Domain) model.SpecialistPolicy {
+	policy := normalizeSpecialistPolicy(d.SpecialistPolicy)
+	if d.UnlimitedSpending {
+		policy.MaxCostUSD = model.NoLimitUSD
+	}
+	return policy
+}
+
 func requireBaselineGate(p model.SpecialistPolicy) bool {
 	if p.RequireBaselineGate == nil {
 		return true
@@ -328,7 +338,7 @@ func (f *Factory) proposeWithSpecialists(c model.Case, d model.Domain, req provi
 }
 
 func (f *Factory) proposeWithSpecialistsCall(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, call specialistCall) (providers.Response, error) {
-	policy := normalizeSpecialistPolicy(d.SpecialistPolicy)
+	policy := casePolicy(d)
 	ctx := call.context()
 	if policy.MaxWallTimeSeconds > 0 {
 		var cancel context.CancelFunc
@@ -1054,7 +1064,7 @@ func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []strin
 	if err != nil {
 		return model.BaselineGate{}, err
 	}
-	policy := normalizeSpecialistPolicy(d.SpecialistPolicy)
+	policy := casePolicy(d)
 	cases, _ := f.listKind("case")
 	var reports []map[string]any
 	var singleScores, teamScores []float64

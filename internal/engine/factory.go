@@ -192,6 +192,7 @@ type DefineInput struct {
 	CaseDefinition               string
 	Risk                         string
 	SpendingLimit                float64
+	UnlimitedSpending            bool
 	HMax                         float64
 	ExpertTimeLimit              float64
 	CannotAnswerScore            float64
@@ -773,7 +774,7 @@ func (f *Factory) ReserveBudget(domainID string, amount float64) (string, error)
 	if err != nil {
 		return "", err
 	}
-	id, err := f.Store.ReserveBudget(domainID, amount, d.SpendingLimit)
+	id, err := f.Store.ReserveBudget(domainID, amount, d.LimitUSD())
 	if err != nil {
 		return "", f.refuse("budget", "committed spending would exceed the domain limit")
 	}
@@ -785,7 +786,7 @@ func (f *Factory) BudgetSnapshot(domainID string) (map[string]float64, error) {
 	if err != nil {
 		return nil, err
 	}
-	return f.Store.BudgetSnapshot(domainID, d.SpendingLimit)
+	return f.Store.BudgetSnapshot(domainID, d.LimitUSD())
 }
 
 func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, error) {
@@ -820,6 +821,9 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	}
 	if len(missing) > 0 {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", "nobody holds the authority that it names: "+strings.Join(missing, ", "))
+	}
+	if err := model.CheckSpending(in.SpendingLimit, in.UnlimitedSpending); err != nil {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", err.Error())
 	}
 	for _, p := range in.People {
 		if err := f.RegisterPerson(p); err != nil {
@@ -924,7 +928,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	d := model.Domain{
 		ID: id, Goal: in.Goal, CaseDefinition: in.CaseDefinition, AllowedAnswers: in.AllowedAnswers,
 		AnswerFields: in.AnswerFields, AllowedActions: in.AllowedActions, Authorities: in.Authorities, Risk: in.Risk,
-		SpendingLimit: in.SpendingLimit, HMax: in.HMax, ExpertTimeLimit: in.ExpertTimeLimit,
+		SpendingLimit: in.SpendingLimit, UnlimitedSpending: in.UnlimitedSpending, HMax: in.HMax, ExpertTimeLimit: in.ExpertTimeLimit,
 		CannotAnswerScore: in.CannotAnswerScore, PersonMustDecideScore: in.PersonMustDecideScore,
 		PackID: in.PackID, PackVersion: in.PackVersion, MaxAttempts: in.MaxAttempts,
 		DecisionChangeRuns: in.DecisionChangeRuns, RandomReviewRate: reviewRate,
@@ -1028,7 +1032,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 			return d, cfg, err
 		}
 	}
-	if err := f.Store.UpdateBudgetLimit(d.ID, d.SpendingLimit); err != nil {
+	if err := f.Store.UpdateBudgetLimit(d.ID, d.LimitUSD()); err != nil {
 		return d, cfg, err
 	}
 	f.event("define", map[string]any{"domain_id": d.ID, "configuration_id": cfg.ID, "preserved_lessons": preserved})
@@ -1473,8 +1477,11 @@ func (f *Factory) LoadDomainDefinitionAs(callerID string, loaded *domains.Domain
 	if loaded.ID == "" || loaded.Goal == "" || loaded.CaseDefinition == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
 	}
-	if loaded.HMax <= 0 || loaded.SpendingLimit <= 0 || loaded.ExpertTimeLimit <= 0 {
-		return model.Domain{}, model.Configuration{}, fmt.Errorf("harm limit h_max, spending limit B, and expert time T must be positive")
+	if loaded.HMax <= 0 || loaded.ExpertTimeLimit <= 0 {
+		return model.Domain{}, model.Configuration{}, fmt.Errorf("harm limit h_max and expert time T must be positive")
+	}
+	if err := model.CheckSpending(loaded.SpendingLimit, loaded.UnlimitedSpending); err != nil {
+		return model.Domain{}, model.Configuration{}, err
 	}
 	if len(loaded.AllowedAnswers) == 0 && len(loaded.AnswerFields) == 0 {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("allowed_answers or answer_fields is required")
@@ -1498,8 +1505,11 @@ func (f *Factory) LoadDomainDefinitionFromAPI(callerID string, loaded *domains.D
 	if loaded.ID == "" || loaded.Goal == "" || loaded.CaseDefinition == "" {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
 	}
-	if loaded.HMax <= 0 || loaded.SpendingLimit <= 0 || loaded.ExpertTimeLimit <= 0 {
-		return model.Domain{}, model.Configuration{}, fmt.Errorf("harm limit h_max, spending limit B, and expert time T must be positive")
+	if loaded.HMax <= 0 || loaded.ExpertTimeLimit <= 0 {
+		return model.Domain{}, model.Configuration{}, fmt.Errorf("harm limit h_max and expert time T must be positive")
+	}
+	if err := model.CheckSpending(loaded.SpendingLimit, loaded.UnlimitedSpending); err != nil {
+		return model.Domain{}, model.Configuration{}, err
 	}
 	if len(loaded.AllowedAnswers) == 0 && len(loaded.AnswerFields) == 0 {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("allowed_answers or answer_fields is required")
@@ -1533,7 +1543,7 @@ func (f *Factory) defineLoaded(callerID string, loaded *domains.Domain, people [
 		CallerID: callerID, FromHTTP: fromHTTP,
 		Goal: loaded.Goal, Examples: loaded.Examples, Authorities: loaded.Authorities, People: people,
 		AllowedAnswers: loaded.AllowedAnswers, AnswerFields: loaded.AnswerFields, AllowedActions: loaded.AllowedActions, CaseDefinition: loaded.CaseDefinition,
-		Risk: loaded.Risk, SpendingLimit: loaded.SpendingLimit, HMax: loaded.HMax, ExpertTimeLimit: loaded.ExpertTimeLimit,
+		Risk: loaded.Risk, SpendingLimit: loaded.SpendingLimit, UnlimitedSpending: loaded.UnlimitedSpending, HMax: loaded.HMax, ExpertTimeLimit: loaded.ExpertTimeLimit,
 		CannotAnswerScore: loaded.CannotAnswerScore, PersonMustDecideScore: loaded.PersonMustDecideScore,
 		PackID: loaded.ID, PackVersion: loaded.Version, DomainID: loaded.ID, Sources: loaded.Sources, Checks: loaded.Checks,
 		Words: loaded.Words, RandomReviewRate: loaded.RandomReviewRate, Skill: loaded.Skill, OfflineRules: loaded.OfflineRules,

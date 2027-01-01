@@ -80,6 +80,8 @@ type BuildSwarmInput struct {
 	SpendingLimit float64
 	// webSearch is the owner's own choice, when they changed what a design set.
 	webSearch *bool
+	// UnlimitedSpending is an owner's choice to have no limit.
+	UnlimitedSpending bool
 	// MinSkill is how much lower a numeric design's error must be than repeating
 	// today's value. Zero means the default of 10%. A negative value is refused.
 	MinSkill float64
@@ -165,11 +167,11 @@ func (f *Factory) prepareBuild(in BuildSwarmInput) (*stewardRun, error) {
 		return nil, f.refuse("BuildSwarm", err.Error())
 	}
 	practice, heldOut := splitPastCases(in.Cases)
-	run := &stewardRun{f: f, steward: steward, in: in, practice: practice, heldOut: heldOut, unseen: hideCases(practice, nil, 0), maySpend: in.SpendingLimit, answers: answers, fields: fields}
+	run := &stewardRun{f: f, steward: steward, in: in, practice: practice, heldOut: heldOut, unseen: hideCases(practice, nil, 0), maySpend: in.limitUSD(), answers: answers, fields: fields}
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "build", Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: in.ActorID, CreatedAt: f.Clock.NowISO(),
 		PracticeCases: len(practice), HeldOutCases: len(heldOut), Agents: []model.SpecialistTemplate{}, Rounds: []model.SwarmBuildRound{},
-		SpendingLimit: in.SpendingLimit, MaxTokens: in.MaxTokens,
+		SpendingLimit: in.SpendingLimit, UnlimitedSpending: in.UnlimitedSpending, MaxTokens: in.MaxTokens,
 	}
 	return run, nil
 }
@@ -288,7 +290,7 @@ func (f *Factory) chargeBuild(build model.SwarmBuild) error {
 	if err != nil {
 		return nil // The build failed before it made a domain.
 	}
-	return f.Store.RecordSpending(d.ID, build.CostUSD, d.SpendingLimit)
+	return f.Store.RecordSpending(d.ID, build.CostUSD, d.LimitUSD())
 }
 
 // step records progress, so a person watching sees what is happening.
@@ -860,10 +862,16 @@ func buildDefaults(in BuildSwarmInput) (BuildSwarmInput, error) {
 	if in.MaxTokens < 0 {
 		return in, fmt.Errorf("a token limit must be greater than zero")
 	}
-	if in.SpendingLimit < 0 || (in.SpendingLimit != 0 && !validBuildLimit(in.SpendingLimit)) {
-		return in, fmt.Errorf("a spending limit must be greater than zero")
+	if in.UnlimitedSpending {
+		if err := model.CheckSpending(in.SpendingLimit, true); err != nil {
+			return in, err
+		}
+	} else if in.SpendingLimit != 0 {
+		if err := CheckBuildSpendingLimit(in.SpendingLimit); err != nil {
+			return in, err
+		}
 	}
-	if in.SpendingLimit == 0 {
+	if in.SpendingLimit == 0 && !in.UnlimitedSpending {
 		limit, err := DefaultBuildLimitUSD()
 		if err != nil {
 			return in, err
@@ -1110,7 +1118,7 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 		Sources: sources, Checks: []map[string]any{{"name": "format"}, {"name": "allowed"}, {"name": "citations"}},
 		// The owner can decide and correct. No agent holds an authority.
 		Authorities: map[string][]string{"owner": {"decide", "policy"}},
-		Risk:        "low", HMax: 0.05, SpendingLimit: in.SpendingLimit, ExpertTimeLimit: 40,
+		Risk:        "low", HMax: 0.05, SpendingLimit: in.SpendingLimit, UnlimitedSpending: in.UnlimitedSpending, ExpertTimeLimit: 40,
 		ExecutionMode: model.ModePractice, GovernanceMode: in.Governance, TeamMode: model.TeamSingle, Specialists: draft.Agents,
 		SpecialistPolicy: model.SpecialistPolicy{
 			MaxSpecialists: in.MaxAgents, MaxTotalTokens: 60000, MaxCostUSD: 2, MaxWallTimeSeconds: 180, RequireBaselineGate: &optional,
@@ -1489,6 +1497,9 @@ func (f *Factory) adoptDefinition(in BuildSwarmInput, def *domains.Domain, build
 	}
 	if prev, prevErr := f.getDomain(final.ID); prevErr == nil {
 		final.ExecutionMode, final.UnitCosts = prev.ExecutionMode, prev.UnitCosts
+		// The owner may have changed these while the steward worked.
+		final.SpendingLimit, final.UnlimitedSpending = prev.SpendingLimit, prev.UnlimitedSpending
+		final.GovernanceMode = domainGovernanceMode(prev)
 	}
 	final.Hash = ""
 	version, err := canonical.Hash(final)

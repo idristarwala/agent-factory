@@ -54,14 +54,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	}
 	snapHash := snapshotHashOf(append(append([]map[string]any{}, rawDiscovery...), rawHoldout...))
 
-	limit := req.MaxCostUSD
-	if limit <= 0 {
-		limit = policy.MaxDiscoveryCostUSD
-	}
-	if limit <= 0 {
-		limit = 2
-	}
-	guard := NewBudgetGuard(limit)
+	guard := NewBudgetGuard(discoveryLimitUSD(d, policy, req.MaxCostUSD))
 
 	partitions := f.ensurePartitions(run, req, rawDiscovery)
 	completedRounds, _ := f.Store.ListRounds(run.ID)

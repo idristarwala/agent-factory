@@ -32,6 +32,7 @@ func Generate(routes []Route) ([]byte, error) {
 	addStruct(components, "Person", reflect.TypeOf(model.Person{}))
 	addStruct(components, "Domain", reflect.TypeOf(model.Domain{}))
 	addStruct(components, "SwarmBuild", reflect.TypeOf(model.SwarmBuild{}))
+	addStruct(components, "Spending", reflect.TypeOf(model.Spending{}))
 	addStruct(components, "AnswerCheck", reflect.TypeOf(model.AnswerCheck{}))
 	addStruct(components, "Rule", reflect.TypeOf(model.Rule{}))
 	addStruct(components, "Action", reflect.TypeOf(model.Action{}))
@@ -61,10 +62,11 @@ func Generate(routes []Route) ([]byte, error) {
 		"answer_column": schemaDoc{"type": "string"}, "rules": schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
 		"answers":    schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "string"}},
 		"max_rounds": schemaDoc{"type": "integer"}, "max_agents": schemaDoc{"type": "integer"},
-		"governance_mode": schemaDoc{"type": "string"},
-		"min_skill":       schemaDoc{"type": "number", "description": "How much lower a numeric design's error must be than repeating today's value. Default 0.10."},
-		"spending_limit":  schemaDoc{"type": "number", "exclusiveMinimum": 0, "description": "USD the build and the new domain may spend. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD, or 25."},
-		"max_tokens":      schemaDoc{"type": "integer", "exclusiveMinimum": 0, "description": "Tokens the build may use. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_TOKENS, or 3000000, scaled up when the spending limit is above the factory default. The spending limit remains the hard stop on money."},
+		"governance_mode":    schemaDoc{"type": "string"},
+		"min_skill":          schemaDoc{"type": "number", "description": "How much lower a numeric design's error must be than repeating today's value. Default 0.10."},
+		"spending_limit":     schemaDoc{"type": "number", "exclusiveMinimum": 0, "description": "USD the build and the new domain may spend. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD, or 25."},
+		"unlimited_spending": schemaDoc{"type": "boolean", "description": "Have no spending limit. Send it without spending_limit. The token limit still applies."},
+		"max_tokens":         schemaDoc{"type": "integer", "exclusiveMinimum": 0, "description": "Tokens the build may use. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_TOKENS, or 3000000, scaled up when the spending limit is above the factory default. The spending limit remains the hard stop on money."},
 	})
 	components["IssueTokenRequest"] = objectSchema(nil, schemaDoc{
 		"actor_id": schemaDoc{"type": "string"}, "name": schemaDoc{"type": "string"},
@@ -225,6 +227,8 @@ func responseSchema(route Route) schemaDoc {
 			return schemaDoc{"type": "array", "items": ref("Rule")}
 		}
 		return ref("Rule")
+	case strings.HasSuffix(route.Path, "/spending"):
+		return ref("Spending")
 	case strings.HasSuffix(route.Path, "/past-answers"):
 		if route.Method == "GET" {
 			return schemaDoc{"type": "array", "items": ref("AnswerCheck")}
