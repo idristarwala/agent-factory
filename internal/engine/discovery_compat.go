@@ -1,0 +1,174 @@
+package engine
+
+import (
+	"context"
+
+	"github.com/idristarwala/agent-factory/internal/discovery"
+	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
+)
+
+type detectedPattern = discovery.Pattern
+type DiscoveryQueryPlan = discovery.DiscoveryQueryPlan
+type discoverySQLSchema = discovery.SQLSchema
+
+const (
+	discoveryKindClaim     = "slice_claim"
+	discoveryPathLoop      = "hypothesis_loop"
+	discoveryPathToolScan  = "tool_scan"
+	discoveryPathRepair    = "repair_retry"
+	discoveryPathFallback  = "pack_detector"
+	discoveryPathModelPlan = "model_plan"
+	eventOverReason        = discovery.EventOverReason
+)
+
+type factoryDiscoveryHost struct{ f *Factory }
+
+func (h factoryDiscoveryHost) WorkerProvider() providers.Provider {
+	if h.f == nil {
+		return nil
+	}
+	if h.f.Provider != nil {
+		return h.f.Provider
+	}
+	return h.f.workerProvider()
+}
+
+func (h factoryDiscoveryHost) StewardProvider() providers.Provider {
+	if h.f == nil {
+		return nil
+	}
+	return h.f.ProviderFor(providers.RoleSteward)
+}
+
+func (h factoryDiscoveryHost) DiscoveryTools(d model.Domain) []discovery.Tool {
+	if h.f == nil {
+		return nil
+	}
+	registered := h.f.discoveryRegistryTools(d)
+	out := make([]discovery.Tool, 0, len(registered))
+	for _, tool := range registered {
+		out = append(out, discovery.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema})
+	}
+	return out
+}
+
+func (h factoryDiscoveryHost) CallDiscoveryTool(d model.Domain, name string, args map[string]any) (any, error) {
+	return h.f.callDiscoveryRegistryTool(d, name, args)
+}
+
+func (h factoryDiscoveryHost) ActiveRuleStatements(domainID string) []string {
+	if h.f == nil {
+		return nil
+	}
+	return h.f.activeRuleStatements(domainID)
+}
+
+func (h factoryDiscoveryHost) RecordEvent(kind string, payload map[string]any) {
+	if h.f == nil {
+		return
+	}
+	h.f.event(kind, payload)
+}
+
+func (f *Factory) discoveryLoop() *discovery.Loop {
+	return &discovery.Loop{Host: factoryDiscoveryHost{f: f}}
+}
+
+func discoveryRequest(req InvestigationRequest) discovery.Request {
+	return discovery.Request{
+		Question:    req.Question,
+		GroupBy:     append([]string{}, req.GroupBy...),
+		Measures:    append([]string{}, req.Measures...),
+		PartitionBy: append([]string{}, req.PartitionBy...),
+	}
+}
+
+func (f *Factory) discoveryRegistryTools(d model.Domain) []registeredTool {
+	tools := append([]registeredTool{}, f.patternBuiltinTools()...)
+	tools = append(tools, f.compareRecordsTool())
+	if forecastToolsEnabled(d) {
+		tools = append(tools, f.domainForecastTools(d)...)
+	}
+	return tools
+}
+
+func (f *Factory) callDiscoveryRegistryTool(d model.Domain, name string, args map[string]any) (any, error) {
+	if got, handled, err := f.handlePatternTool(name, args); handled {
+		return got, err
+	}
+	if got, handled, err := f.handleCompareRecordsTool(name, args); handled {
+		return got, err
+	}
+	if _, offered := findTool(f.domainForecastTools(d), name); offered {
+		args = f.applyOutcomeForecastPolicy(d, args)
+		got, _, err := f.handleForecastTool(name, args)
+		return got, err
+	}
+	return nil, errUnknownDiscoveryTool(name)
+}
+
+func errUnknownDiscoveryTool(name string) error {
+	return &discoveryToolError{name: name}
+}
+
+type discoveryToolError struct{ name string }
+
+func (e *discoveryToolError) Error() string { return "unknown discovery tool " + e.name }
+
+// RunDiscoverySpecialist runs a bounded tool-using hypothesis loop, verifies
+// slice-level findings, and falls back to the pack detector only as a recorded
+// safety net. Invalid, empty, truncated, or nested plans stay inside the loop.
+func (f *Factory) RunDiscoverySpecialist(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, partition string) (DiscoveryQueryPlan, []detectedPattern, error) {
+	return f.discoveryLoop().RunDiscoverySpecialist(ctx, d, discoveryRequest(req), records, partition)
+}
+
+func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req InvestigationRequest, records []map[string]any) ([]detectedPattern, error) {
+	return f.discoveryLoop().ExecuteDiscoveryPlan(ctx, plan, d, discoveryRequest(req), records)
+}
+
+func (f *Factory) replicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand detectedPattern, holdout []map[string]any, d model.Domain, req InvestigationRequest) (bool, detectedPattern, error) {
+	return f.discoveryLoop().ReplicateDiscoveryHoldout(plan, cand, holdout, d, discoveryRequest(req))
+}
+
+func detectCompared(records []map[string]any) []detectedPattern {
+	return discovery.DetectCompared(records)
+}
+func detectDeclared(records []map[string]any, vocab model.PatternVocab) []detectedPattern {
+	return discovery.DetectDeclared(records, vocab)
+}
+func holdoutEffectAgrees(p detectedPattern, holdout []map[string]any) bool {
+	return discovery.HoldoutEffectAgrees(p, holdout)
+}
+func inferCategoricalKeys(records []map[string]any) []string {
+	return discovery.InferCategoricalKeys(records)
+}
+func discoveryFindingSource(path string) string { return discovery.DiscoveryFindingSource(path) }
+func verifyDiscoveryFindings(found []detectedPattern, records []map[string]any, plan DiscoveryQueryPlan) []detectedPattern {
+	return discovery.VerifyDiscoveryFindings(found, records, plan)
+}
+func discoveryEffectPasses(hit detectedPattern, records []map[string]any, measure string) bool {
+	return discovery.DiscoveryEffectPasses(hit, records, measure)
+}
+func planHasQuery(plan DiscoveryQueryPlan) bool { return discovery.PlanHasQuery(plan) }
+func discoveryPlanQuery(plan DiscoveryQueryPlan) string {
+	return discovery.DiscoveryPlanQuery(plan)
+}
+func candidateQueryPlan(cand detectedPattern, keys []string) DiscoveryQueryPlan {
+	return discovery.CandidateQueryPlan(cand, keys)
+}
+func sliceMatches(slice map[string]any, rec map[string]any) bool {
+	return discovery.SliceMatches(slice, rec)
+}
+func holdoutSupportsSlice(cand detectedPattern, holdout []map[string]any) bool {
+	return discovery.HoldoutSupportsSlice(cand, holdout)
+}
+func holdoutSupportsQuery(cand detectedPattern, found []detectedPattern, holdout []map[string]any) bool {
+	return discovery.HoldoutSupportsQuery(cand, found, holdout)
+}
+func discoverySQLSchemaFrom(records []map[string]any) (discoverySQLSchema, error) {
+	return discovery.SQLSchemaFrom(records)
+}
+func casesToDiscoveryRecords(cases []model.Case) []map[string]any {
+	return discovery.CasesToDiscoveryRecords(cases)
+}

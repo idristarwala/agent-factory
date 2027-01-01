@@ -1,4 +1,4 @@
-package engine
+package discovery
 
 import (
 	"context"
@@ -149,7 +149,7 @@ func TestDiscoverySQLHoldoutKeepsDiscoveryAlias(t *testing.T) {
 	if aliases["group"] != "sql_group_2" {
 		t.Fatalf("discovery alias = %#v", aliases)
 	}
-	schema, err := discoverySQLSchemaFrom(discovery)
+	schema, err := SQLSchemaFrom(discovery)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,8 +210,8 @@ func TestSameMeasureRowsUsesRecordPositionWhenIDsRepeat(t *testing.T) {
 		{"id": "1", "table": "sales", "store_id": "S2", "sales_qty": 0.0},
 		{"id": "1", "table": "tickets", "store_id": "S4", "sales_qty": 9.0},
 	}
-	sales := detectedPattern{Slice: map[string]any{"store_id": "S2"}, Measure: "sales_qty"}
-	tickets := detectedPattern{Slice: map[string]any{"store_id": "S4"}, Measure: "sales_qty"}
+	sales := Pattern{Slice: map[string]any{"store_id": "S2"}, Measure: "sales_qty"}
+	tickets := Pattern{Slice: map[string]any{"store_id": "S4"}, Measure: "sales_qty"}
 	if sameMeasureRows(sales, tickets, records, "sales_qty") {
 		t.Fatal("repeated ids made different slices look like the same rows")
 	}
@@ -232,11 +232,11 @@ func TestOverlayKeepsModelCreditForSameTicketRows(t *testing.T) {
 			map[string]any{"id": fmt.Sprintf("s-%d", hour), "table": "sales", "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", hour), "store_id": "S2", "sales_qty": 5.0},
 		)
 	}
-	have := []detectedPattern{{
+	have := []Pattern{{
 		Mechanism: "slice_difference",
 		Slice:     map[string]any{"store_id": "S4", "pos_version": "pos-3.1", "service_node": "pos-gateway"},
 		Measure:   "ticket_count",
-		Path:      discoveryPathModelPlan,
+		Path:      "model_plan",
 		PValue:    1e-6,
 		Effect:    6,
 	}}
@@ -247,13 +247,13 @@ func TestOverlayKeepsModelCreditForSameTicketRows(t *testing.T) {
 			Mechanism: "ticket_burst_pos_version", GroupBy: []string{"store_id", "pos_version", "service_node"}, Metric: "ticket_count", Rule: "threshold_cross", Threshold: 8, MinRun: 3,
 		}},
 	}}
-	out := (&Factory{}).addPackDetectorFindings(context.Background(), d, InvestigationRequest{}, records, have, "ticket_count", d.PatternVocab.SliceKeys)
-	if len(out) != 1 || out[0].Mechanism != "ticket_burst_pos_version" || out[0].Path != discoveryPathFallback {
+	out := (&Loop{}).AddPackDetectorFindings(context.Background(), d, Request{}, records, have, "ticket_count", d.PatternVocab.SliceKeys)
+	if len(out) != 1 || out[0].Mechanism != "ticket_burst_pos_version" || out[0].Path != "pack_detector" {
 		t.Fatalf("a different mechanism on the same ticket rows must stay pack_detector: %#v", out)
 	}
 	have[0].Mechanism = "ticket_burst_pos_version"
-	out = (&Factory{}).addPackDetectorFindings(context.Background(), d, InvestigationRequest{}, records, have, "ticket_count", d.PatternVocab.SliceKeys)
-	if len(out) != 1 || out[0].Path != discoveryPathModelPlan || out[0].Mechanism != "ticket_burst_pos_version" {
+	out = (&Loop{}).AddPackDetectorFindings(context.Background(), d, Request{}, records, have, "ticket_count", d.PatternVocab.SliceKeys)
+	if len(out) != 1 || out[0].Path != "model_plan" || out[0].Mechanism != "ticket_burst_pos_version" {
 		t.Fatalf("the same mechanism on the same ticket rows should keep model-plan credit: %#v", out)
 	}
 }
@@ -271,7 +271,7 @@ func TestExecuteTicketSQLPlanFindsBurstSlice(t *testing.T) {
 		)
 	}
 	query := "SELECT store_id, pos_version, service_node, MAX(CAST(ticket_count AS REAL)) AS effect, COUNT(*) AS n FROM records WHERE sql_table = 'tickets' GROUP BY store_id, pos_version, service_node"
-	found, err := (&Factory{}).executeDiscoveryPlan(context.Background(), DiscoveryQueryPlan{Kind: "sql", SQL: query, Measure: "ticket_count", SliceKeys: []string{"store_id", "pos_version", "service_node"}}, model.Domain{}, InvestigationRequest{}, records)
+	found, err := (&Loop{}).ExecuteDiscoveryPlan(context.Background(), DiscoveryQueryPlan{Kind: "sql", SQL: query, Measure: "ticket_count", SliceKeys: []string{"store_id", "pos_version", "service_node"}}, model.Domain{}, Request{}, records)
 	if err != nil {
 		t.Fatal(err)
 	}
