@@ -12,6 +12,16 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 FLOOR_PATH = ROOT / "tools" / "coverage_floor.txt"
 PACKAGE_FLOOR_PATH = ROOT / "tools" / "coverage_package_floors.txt"
 MODULE = "github.com/idristarwala/agent-factory/"
+# Packages with no tests. A new untested package must be added here or given tests.
+NO_TEST_EXEMPT = {
+    "cmd/openapi-gen",
+    "examples",
+    "pkg/source",
+}
+# Engine tests run in shards and do not write the CI coverage profile.
+COVERAGE_EXEMPT = {
+    "internal/engine",
+}
 
 
 def run_tests(profile: pathlib.Path) -> int:
@@ -104,6 +114,25 @@ def main() -> int:
         print(f"{pkg} coverage {got:.1f}% floor {want:.1f}%")
         if got + 1e-9 < want:
             print(f"{pkg} coverage dropped below the recorded floor", file=sys.stderr)
+            failed = True
+    for pkg in sorted(measured):
+        if pkg not in floors and pkg not in COVERAGE_EXEMPT:
+            print(f"{pkg} has coverage but no floor in tools/coverage_package_floors.txt", file=sys.stderr)
+            failed = True
+    listed = subprocess.run(
+        ["go", "list", "-f", "{{.ImportPath}}\t{{len .TestGoFiles}}\t{{len .XTestGoFiles}}", "./..."],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    for line in listed.stdout.splitlines():
+        path, tests, xtests = line.split("\t")
+        pkg = path[len(MODULE) :] if path.startswith(MODULE) else path
+        if int(tests) or int(xtests):
+            continue
+        if pkg not in NO_TEST_EXEMPT:
+            print(f"{pkg} has no tests and is not on the coverage exemption list", file=sys.stderr)
             failed = True
     return 1 if failed else 0
 
