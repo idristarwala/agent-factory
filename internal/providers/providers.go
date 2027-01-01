@@ -107,7 +107,7 @@ type Usage struct {
 	ToolUSD float64 `json:"tool_usd,omitempty"`
 	// AdjustUSD corrects the list price of the tokens for cached tokens, cache
 	// writes and long prompts. Unit costs set by the domain ignore it.
-	AdjustUSD float64 `json:"-"`
+	AdjustUSD float64 `json:"adjust_usd,omitempty"`
 	// PaidUSD is the part of the cost the domain budget was already charged.
 	PaidUSD float64 `json:"paid_usd,omitempty"`
 	// Unpriced holds the tokens of a sum that no provider gave a charge for.

@@ -760,6 +760,9 @@
                 "usage": {
                   "additionalProperties": false,
                   "properties": {
+                    "adjust_usd": {
+                      "type": "number"
+                    },
                     "calls": {
                       "type": "integer"
                     },
