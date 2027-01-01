@@ -276,7 +276,17 @@ func (r *run) beatLease(stop <-chan struct{}, token string) {
 			return
 		case <-tick.C:
 			held, err := r.host.RenewBuildLease(r.build.ID, token, buildLeaseTTL)
-			if err != nil || !held {
+			if err != nil {
+				// A brief database error must not drop the lease while the build is still running.
+				continue
+			}
+			if !held {
+				r.leaseMu.Lock()
+				cancel := r.leaseCancel
+				r.leaseMu.Unlock()
+				if cancel != nil {
+					cancel()
+				}
 				return
 			}
 		}

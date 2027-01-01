@@ -25,6 +25,7 @@ type fakeHost struct {
 	ruleLog  []string
 	adoptErr error
 	callUSD  float64
+	renewErr error
 }
 
 func newFakeHost(provider providers.Provider) *fakeHost {
@@ -121,6 +122,9 @@ func (h *fakeHost) ClaimBuildLease(id, token string, ttl time.Duration) (bool, e
 func (h *fakeHost) RenewBuildLease(id, token string, ttl time.Duration) (bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.renewErr != nil {
+		return false, h.renewErr
+	}
 	if h.leaseLocked(id).Token != token {
 		return false, nil
 	}
