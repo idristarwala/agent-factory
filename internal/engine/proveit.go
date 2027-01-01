@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
@@ -198,7 +200,16 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	if loaded, err := f.getDomain(domainID); err == nil {
 		d = loaded
 	}
-	req := InvestigationRequest{DomainID: domainID, Question: "Find every real pattern in this data.", GroupBy: vocab.SliceKeys}
+	req := InvestigationRequest{DomainID: domainID, Question: "Find every real pattern in this data.", GroupBy: vocab.SliceKeys, CleanMemory: true}
+	if seed := proveItSeed(); seed != 0 {
+		req.Seed = seed
+	}
+	if temp, ok := proveItTemperature(); ok {
+		req.Temperature = &temp
+	} else if req.Seed != 0 {
+		zero := 0.0
+		req.Temperature = &zero
+	}
 	plan, candidates, err := f.RunDiscoverySpecialist(context.Background(), d, req, discovery, "all")
 	if err != nil {
 		return result, err
@@ -944,4 +955,28 @@ func (f *Factory) ListHoldoutAccess(domainID string) ([]store.SealedHoldoutAcces
 // GetReleaseFreeze loads a freeze record.
 func (f *Factory) GetReleaseFreeze(releaseID string) (*store.ReleaseFreeze, error) {
 	return f.Store.GetReleaseFreeze(releaseID)
+}
+
+func proveItSeed() int64 {
+	raw := strings.TrimSpace(os.Getenv("AGENT_FACTORY_DISCOVERY_SEED"))
+	if raw == "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func proveItTemperature() (float64, bool) {
+	raw := strings.TrimSpace(os.Getenv("AGENT_FACTORY_DISCOVERY_TEMPERATURE"))
+	if raw == "" {
+		return 0, false
+	}
+	n, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }

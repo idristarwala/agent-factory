@@ -866,6 +866,30 @@ func (s *Server) domainByID(w http.ResponseWriter, r *http.Request) {
 	if s.domainWave120(w, r, path) {
 		return
 	}
+	if strings.HasSuffix(path, "/discovery-memory") {
+		id := strings.Trim(strings.TrimSuffix(path, "/discovery-memory"), "/")
+		switch r.Method {
+		case http.MethodGet:
+			rows, err := s.fac(r).ListDiscoveryMemory(id, r.URL.Query().Get("kind"), r.URL.Query().Get("scope"))
+			writeResult(w, rows, err)
+		case http.MethodPost:
+			if err := s.requireOwnerOrPolicy(r, "discovery memory writes require owner or policy authority"); err != nil {
+				writeErr(w, err)
+				return
+			}
+			var in model.DiscoveryMemoryEntry
+			if err := readJSON(r, &in); err != nil {
+				writeErr(w, err)
+				return
+			}
+			in.DomainID = id
+			row, err := s.fac(r).WriteDiscoveryMemory(in)
+			writeResult(w, row, err)
+		default:
+			writeMethod(w, "GET or POST /api/domains/{id}/discovery-memory")
+		}
+		return
+	}
 	if strings.HasSuffix(path, "/tool-tiers") {
 		if r.Method != http.MethodGet {
 			writeMethod(w, "GET /api/domains/{id}/tool-tiers")

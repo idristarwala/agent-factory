@@ -55,6 +55,8 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	snapHash := snapshotHashOf(append(append([]map[string]any{}, rawDiscovery...), rawHoldout...))
 
 	guard := NewBudgetGuard(discoveryLimitUSD(d, policy, req.MaxCostUSD))
+	req.InvestigationID = run.ID
+	req.Budget = f.bindDiscoveryBudget(d, req)
 
 	partitions := f.ensurePartitions(run, req, rawDiscovery)
 	completedRounds, _ := f.Store.ListRounds(run.ID)
@@ -81,6 +83,14 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			stopReason = reason
 			run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
 			break
+		}
+		if req.Budget != nil {
+			if stopped, reason := req.Budget.Stopped(); stopped {
+				stopReason = reason
+				run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
+				run.Error = "investigation exceeded discovery budget"
+				break
+			}
 		}
 
 		run.CurrentRound = round
@@ -112,8 +122,18 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			if len(followSlice) > 0 {
 				subset = filterSlice(subset, followSlice)
 			}
+			before := 0.0
+			if req.Budget != nil {
+				before = req.Budget.SpentCost()
+			}
 			found, execErr := f.runPartitionSearch(ctx, run, d, round, claimed, subset, snapHash, req)
-			actual := item.EstimatedCost
+			actual := 0.0
+			if req.Budget != nil {
+				actual = req.Budget.SpentCost() - before
+				if actual < 0 {
+					actual = 0
+				}
+			}
 			guard.Commit(item.EstimatedCost, actual)
 			claimed.Findings = patternsToMaps(found)
 			claimed.UpdatedAt = f.Clock.NowISO()
@@ -206,7 +226,12 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		run.ConfirmedPatterns = confirmed
 		run.Patterns = confirmed
 		run.HypothesisCount, _ = f.Store.CountTriedHypotheses(run.DomainID, run.ID)
-		run.CostUSD = guard.Spent()
+		if req.Budget != nil {
+			run.CostUSD = req.Budget.SpentCost()
+			run.TokensUsed = req.Budget.SpentTokens()
+		} else {
+			run.CostUSD = guard.Spent()
+		}
 		if n := len(confirmed); n > 0 {
 			run.CostPerFinding = run.CostUSD / float64(n)
 		}
@@ -229,6 +254,14 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			stopReason = reason
 			run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
 			break
+		}
+		if req.Budget != nil {
+			if stopped, reason := req.Budget.Stopped(); stopped {
+				stopReason = reason
+				run.Status, run.State = model.InvestigationBudget, model.InvestigationBudget
+				run.Error = "investigation exceeded discovery budget"
+				break
+			}
 		}
 	}
 
@@ -289,11 +322,10 @@ func (f *Factory) runPartitionSearch(ctx context.Context, run model.Investigatio
 		records = casesToDiscoveryRecords(cases)
 		records = filterPartitionRecords(records, part)
 	}
-	plan, found, err := f.RunDiscoverySpecialist(ctx, d, req, records, part.PartitionKey)
+	_, found, err := f.RunDiscoverySpecialist(ctx, d, req, records, part.PartitionKey)
 	if err != nil {
 		return nil, err
 	}
-	_ = plan
 	sort.Slice(found, func(i, j int) bool {
 		if found[i].Effect == found[j].Effect {
 			return found[i].Mechanism < found[j].Mechanism

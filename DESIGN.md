@@ -209,6 +209,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Searching for long enough always finds something. Numbers reported by a model are not evidence.
 
+### Discovery spend is reserved before the call
+
+**Decision:** A discovery run reserves the worst-case cost and tokens of each model call before the call, stops when `max_cost_usd` or `max_tokens` would be crossed, and records the actual spend. Cross-run memory keeps code-verified claims apart from LLM synthesis.
+
+**Why:** A longer search without a hard stop can spend without bound, and a model sentence is not a verified finding.
+
 ### Governance stays ordinary code
 
 **Decision:** The trust ladder, arbiter, approvals, rules, critic, quorum, and standing permissions live in `internal/governance`. The engine still runs cases, scores rules in throwaway factories, and supplies store, clock, and model routing. Lesson changes still go through `ruleMu`. Money is still compared with `Domain.LimitUSD()`. The arbiter still calls a model and fails closed.

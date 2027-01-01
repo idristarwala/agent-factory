@@ -192,7 +192,8 @@
 | GET | `/api/investigations` `/api/investigations/{id}` `/api/investigations/{id}/results` | List investigations, read status, and fetch ranked patterns, `no_pattern`, or a discovery execution failure |
 | POST | `/api/investigations/{id}/cancel` | Cancel a queued or running investigation |
 | GET/POST | `/api/investigations/{id}/findings` | Read or challenge the shared discovery blackboard |
-| GET | `/api/investigations/{id}/hypotheses` `/rounds` `/partitions` | Read the tried-hypothesis ledger, coordinator rounds, and search partitions |
+| GET | `/api/investigations/{id}/hypotheses` `/rounds` `/partitions` `/traces` | Read the tried-hypothesis ledger, coordinator rounds, search partitions, and per-hypothesis traces |
+| GET/POST | `/api/domains/{id}/discovery-memory` | Read or write cross-run discovery memory. Validated writes need verification |
 | GET | `/api/hypotheses` | List durable hypotheses for a domain or investigation |
 | GET | `/api/proveit/catalog` | List Prove It domains and sealed-holdout commitments |
 | GET/POST | `/api/proveit/baselines` | List or record baseline comparison runs |
