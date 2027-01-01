@@ -115,9 +115,16 @@ func TestOutcomeAutonomyScoresForecastsAndFindings(t *testing.T) {
 	if out.Score == nil {
 		t.Fatal("forecast outcome was not scored")
 	}
+	submitted, err := f.SubmitFinding(owner().ID, engine.FindingInput{
+		DomainID: d.ID, Statement: "Demand regime shifted", Slice: "sku", Mechanism: "regime_shift",
+		DatasetRef: "sku", Supporting: []model.FindingEvidence{{Ref: "sku-score-0"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	finding, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
 		DomainID: d.ID, CaseID: c.ID, Actual: "persisted", IdempotencyKey: "find-0",
-		FindingID: "fnd-1", FindingType: "regime_shift", FindingClaim: "persisted",
+		FindingID: submitted.ID, FindingType: "regime_shift", FindingClaim: "persisted",
 		VerificationIDs: []string{"holdout-1"},
 	})
 	if err != nil {
@@ -225,9 +232,10 @@ func TestOutcomeAutonomyAutomaticRollbackAndFailedRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	pre, post := 10.0, 20.0
+	lowerBetter := false
 	if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
 		DomainID: d.ID, CaseID: action.CaseID, Actual: 20.0, ActionID: action.ID,
-		PreMetric: &pre, PostMetric: &post, FindingType: "action:fake", IdempotencyKey: "roll-1",
+		PreMetric: &pre, PostMetric: &post, HigherIsBetter: &lowerBetter, FindingType: "action:fake", IdempotencyKey: "roll-1",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +259,7 @@ func TestOutcomeAutonomyAutomaticRollbackAndFailedRollback(t *testing.T) {
 	broken.UndoDisabled = true
 	if _, err := f2.RecordOutcome(owner().ID, engine.OutcomeInput{
 		DomainID: dFail.ID, CaseID: brokenAction.CaseID, Actual: 20.0, ActionID: brokenAction.ID,
-		PreMetric: &pre, PostMetric: &post, FindingType: "action:broken", IdempotencyKey: "roll-fail",
+		PreMetric: &pre, PostMetric: &post, HigherIsBetter: &lowerBetter, FindingType: "action:broken", IdempotencyKey: "roll-fail",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -311,26 +319,17 @@ func TestOutcomeAutonomyHybridWaitsForPerson(t *testing.T) {
 func TestOutcomeAutonomyDiscardsWorseningPolicy(t *testing.T) {
 	f := openFactory(t)
 	d := defineAutonomyDomain(t, f, model.GovernanceAutonomous)
-	scoreForecasts(t, f, d.ID, 5, 100, "pol-")
-	status, err := f.OutcomeAutonomyStatus(d.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if status.Policy.CalibrationScale == 0 {
-		t.Fatal("outcomes should feed calibration")
-	}
-	if err := f.Store.Put("outcome_policy", d.ID, model.OutcomePolicy{
-		ID: d.ID, DomainID: d.ID, CalibrationScale: 1, SelectedModel: "go-fallback", VerificationMinScore: 0.70,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	scoreForecasts(t, f, d.ID, 5, 40, "pol-bad-")
+	scoreForecasts(t, f, d.ID, 3, 50, "pol-train-")
+	scoreForecasts(t, f, d.ID, 3, 100, "pol-hold-")
 	after, err := f.OutcomeAutonomyStatus(d.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Policy.LastDiscardedChange == "" && after.Policy.LastRetainedChange == "" {
-		t.Fatalf("policy feedback missing: %#v", after.Policy)
+	if after.Policy.LastDiscardedChange == "" {
+		t.Fatalf("a calibration that worsens holdout error must be discarded: %#v", after.Policy)
+	}
+	if after.Policy.CalibrationScale != 1 && after.Policy.CalibrationScale != 0 {
+		t.Fatalf("discarded scale should stay at the previous value, got %#v", after.Policy)
 	}
 }
 
@@ -487,5 +486,340 @@ func TestOutcomeAutonomyRespectsSpendingRules(t *testing.T) {
 	}
 	if _, err := f.ReserveBudget(limited.ID, 0.01); err == nil {
 		t.Fatal("an exhausted spending limit must still stop new reservations")
+	}
+}
+
+func TestOutcomeAutonomyRejectsForeignActionAndFinding(t *testing.T) {
+	f := openFactory(t)
+	a := defineAutonomyParcelDomain(t, f, model.GovernanceAutonomous)
+	b := defineAutonomyParcelDomain(t, f, model.GovernanceAutonomous)
+	fake := internaltarget.NewFake()
+	fake.State = map[string]any{"weight": 2, "metric": 10.0}
+	f.RegisterTarget("fake", fake)
+	action, _ := authorizedAutonomyAction(t, f, a, "fake", "parcel-cross-a")
+	if _, err := f.Execute(action.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	pre, post := 10.0, 20.0
+	lowerBetter := false
+	if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
+		DomainID: b.ID, ActionID: action.ID, Actual: 20.0, PreMetric: &pre, PostMetric: &post,
+		HigherIsBetter: &lowerBetter, IdempotencyKey: "cross-action",
+	}); err == nil {
+		t.Fatal("an outcome must not score or reverse an action from another domain")
+	}
+	raw, err := f.Store.Get("action", action.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if autonomySprint(raw["state"]) != string(model.ActionConfirmed) {
+		t.Fatalf("foreign outcome reversed another domain's action: %#v", raw["state"])
+	}
+	finding, err := f.SubmitFinding(owner().ID, engine.FindingInput{
+		DomainID: a.ID, Statement: "West is late", Slice: "west", Mechanism: "regime_shift",
+		DatasetRef: "parcel", Supporting: []model.FindingEvidence{{Ref: "parcel-cross-a"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
+		DomainID: b.ID, FindingID: finding.ID, FindingType: "regime_shift", Actual: "persisted",
+		IdempotencyKey: "cross-finding",
+	}); err == nil {
+		t.Fatal("an outcome must not score a finding from another domain")
+	}
+}
+
+func TestOutcomeAutonomyUnknownDirectionDoesNotRollback(t *testing.T) {
+	f := openFactory(t)
+	d := defineAutonomyParcelDomain(t, f, model.GovernanceAutonomous)
+	fake := internaltarget.NewFake()
+	fake.State = map[string]any{"weight": 2, "metric": 10.0}
+	f.RegisterTarget("fake", fake)
+	action, _ := authorizedAutonomyAction(t, f, d, "fake", "parcel-dir-1")
+	if _, err := f.Execute(action.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	pre, post := 10.0, 20.0
+	if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
+		DomainID: d.ID, CaseID: action.CaseID, Actual: 20.0, ActionID: action.ID,
+		PreMetric: &pre, PostMetric: &post, IdempotencyKey: "dir-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := f.Store.Get("action", action.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if autonomySprint(raw["state"]) == string(model.ActionUndone) {
+		t.Fatal("a missing higher_is_better flag must not reverse a good action")
+	}
+}
+
+func TestOutcomeAutonomyMissingBaselineDoesNotFail(t *testing.T) {
+	f := openFactory(t)
+	d := defineAutonomyParcelDomain(t, f, model.GovernanceAutonomous)
+	fake := internaltarget.NewFake()
+	fake.State = map[string]any{"weight": 2}
+	f.RegisterTarget("fake", fake)
+	action, _ := authorizedAutonomyAction(t, f, d, "fake", "parcel-base-1")
+	if _, err := f.Execute(action.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	lowerBetter := false
+	if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
+		DomainID: d.ID, CaseID: action.CaseID, Actual: 20.0, ActionID: action.ID,
+		HigherIsBetter: &lowerBetter, IdempotencyKey: "base-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := f.Store.Get("action", action.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if autonomySprint(raw["state"]) == string(model.ActionUndone) {
+		t.Fatal("a missing baseline must not roll the action back")
+	}
+}
+
+func TestOutcomeAutonomySchedulerSkipsUnmatched(t *testing.T) {
+	f := openFactory(t)
+	d := defineAutonomyDomain(t, f, model.GovernanceAutonomous)
+	scoreForecasts(t, f, d.ID, 5, 100, "match-")
+	if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
+		DomainID: d.ID, Actual: 1.0, IdempotencyKey: "unmatched-1", FindingType: "forecast:forecast",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.CloseOutcomeLoop(d.ID); err != nil {
+		t.Fatal(err)
+	}
+	trust, err := f.ListFindingTypeTrust(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(trust) == 0 || trust[0].Level == model.TrustLevelDemoted {
+		t.Fatalf("unmatched outcomes must not demote the type: %#v", trust)
+	}
+}
+
+func TestOutcomeAutonomyCorrectionReplacesScore(t *testing.T) {
+	f := openFactory(t)
+	d := defineAutonomyDomain(t, f, model.GovernanceAutonomous)
+	c, _ := settleForecast(t, f, d.ID, "sku-corr-0", 0)
+	if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
+		DomainID: d.ID, CaseID: c.ID, Actual: 1.0, IdempotencyKey: "corr-0", FindingType: "forecast:forecast",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
+		DomainID: d.ID, CaseID: c.ID, Actual: 100.0, IdempotencyKey: "corr-0", Correction: true,
+		FindingType: "forecast:forecast", Reason: "wrong actual",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	trust, err := f.ListFindingTypeTrust(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(trust) == 0 || trust[0].ScoredOutcomes != 1 {
+		t.Fatalf("a correction must replace the original score, got %#v", trust)
+	}
+	if trust[0].MeanScore < 0.99 {
+		t.Fatalf("corrected score should be the accurate one, got %#v", trust[0])
+	}
+}
+
+func TestOutcomeAutonomyCanaryReleasesAfterScoreAndPromotes(t *testing.T) {
+	f := openFactory(t)
+	d := defineAutonomyParcelDomain(t, f, model.GovernanceAutonomous)
+	fake := internaltarget.NewFake()
+	fake.State = map[string]any{"weight": 2, "metric": 10.0}
+	f.RegisterTarget("fake", fake)
+	lowerBetter := false
+	for i := 0; i < 5; i++ {
+		action, _ := authorizedAutonomyAction(t, f, d, "fake", "parcel-promo-"+autonomyItoa(i))
+		if _, err := f.Execute(action.ID, nil); err != nil {
+			t.Fatalf("executed action %d should run after the previous slot is scored: %v", i, err)
+		}
+		pre, post := 10.0, 5.0
+		if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
+			DomainID: d.ID, CaseID: action.CaseID, Actual: 5.0, ActionID: action.ID,
+			PreMetric: &pre, PostMetric: &post, HigherIsBetter: &lowerBetter,
+			FindingType: "action:fake", IdempotencyKey: "promo-act-" + autonomyItoa(i),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trust, err := f.ListFindingTypeTrust(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range trust {
+		if item.FindingType == "action:fake" && (item.Level == model.TrustLevelLimited || item.Level == model.TrustLevelTrusted) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("executed and scored canaries should promote the action type: %#v", trust)
+	}
+}
+
+func TestOutcomeAutonomyRefusedExecuteDoesNotConsumeSlot(t *testing.T) {
+	f := openFactory(t)
+	d := defineAutonomyParcelDomain(t, f, model.GovernanceAutonomous)
+	fake := internaltarget.NewFake()
+	fake.State = map[string]any{"weight": 2}
+	f.RegisterTarget("fake", fake)
+	action, _ := authorizedAutonomyAction(t, f, d, "fake", "parcel-refuse-1")
+	if _, err := f.Execute(action.ID, map[string]any{"mark": "other"}); err == nil {
+		t.Fatal("content that differs from the authorization must be refused")
+	}
+	if _, err := f.Execute(action.ID, nil); err != nil {
+		t.Fatalf("a refused execute must not consume the canary slot: %v", err)
+	}
+}
+
+func TestOutcomeAutonomyAppliesLearnedPolicy(t *testing.T) {
+	f := openFactory(t)
+	d := defineAutonomyDomain(t, f, model.GovernanceAutonomous)
+	scoreForecasts(t, f, d.ID, 5, 80, "cal-")
+	status, err := f.OutcomeAutonomyStatus(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Policy.CalibrationScale >= 0.99 {
+		t.Fatalf("biased outcomes should lower calibration scale, got %#v", status.Policy)
+	}
+	_, prop := settleForecast(t, f, d.ID, "sku-cal-next", 0)
+	fields, _ := prop.Answer.(map[string]any)
+	got, ok := fields["forecast"].(float64)
+	if !ok {
+		t.Fatalf("forecast field missing: %#v", prop.Answer)
+	}
+	if got >= 99 {
+		t.Fatalf("learned calibration must change the next forecast, got %#v", prop.Answer)
+	}
+	if status.Policy.SelectedModel == "" && status.Policy.LastRetainedChange == "" && status.Policy.LastDiscardedChange == "" {
+		t.Fatalf("policy feedback missing: %#v", status.Policy)
+	}
+}
+
+func TestOutcomeAutonomyAutomaticActionOutcomes(t *testing.T) {
+	f := openFactory(t)
+	cfg := autonomyConfig()
+	lowerBetter := false
+	cfg.HigherIsBetter = &lowerBetter
+	min := 0.0
+	_ = min
+	d := defineAutonomyParcelDomain(t, f, model.GovernanceAutonomous)
+	loaded, err := f.Store.Get("domain", d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded["outcome_autonomy"] = cfg
+	if err := f.Store.Put("domain", d.ID, loaded); err != nil {
+		t.Fatal(err)
+	}
+	fake := internaltarget.NewFake()
+	fake.State = map[string]any{"weight": 2, "metric": 10.0}
+	f.RegisterTarget("fake", fake)
+	action, _ := authorizedAutonomyAction(t, f, d, "fake", "parcel-auto-1")
+	if _, err := f.Execute(action.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	fake.State["metric"] = 20.0
+	if _, err := f.CloseAllOutcomeLoops(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := f.Store.Get("action", action.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if autonomySprint(raw["state"]) != string(model.ActionUndone) {
+		t.Fatalf("scheduler should score the action metric and roll back a degradation, got %#v", raw["state"])
+	}
+}
+
+func TestOutcomeAutonomyFindingTrustReachesActions(t *testing.T) {
+	f := openFactory(t)
+	d := defineAutonomyParcelDomain(t, f, model.GovernanceAutonomous)
+	finding, err := f.SubmitFinding(owner().ID, engine.FindingInput{
+		DomainID: d.ID, Statement: "Regime shift", Slice: "parcel", Mechanism: "regime_shift",
+		DatasetRef: "parcel", Supporting: []model.FindingEvidence{{Ref: "parcel-find-1"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
+			DomainID: d.ID, FindingID: finding.ID, FindingType: "regime_shift", FindingClaim: "persisted",
+			Actual: "persisted", IdempotencyKey: "find-trust-" + autonomyItoa(i),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fake := internaltarget.NewFake()
+	fake.State = map[string]any{"weight": 2, "metric": 10.0}
+	f.RegisterTarget("fake", fake)
+	srcPutParcel(f, d.ID, "parcel-find-act")
+	c, err := f.Admit(d.ID, "parcel-find-act", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Observe(c.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Check(prop.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Decide(prop.ID, owner().ID, "accept", "ok", ""); err != nil {
+		t.Fatal(err)
+	}
+	action, preview, err := f.Preview(c.ID, "fake", map[string]any{"mark": "complete", "finding_id": finding.ID}, map[string]any{"weight": 2}, model.RestoredExactly, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action.FindingType != "regime_shift" {
+		t.Fatalf("action should keep the finding type, got %#v", action)
+	}
+	if _, err := f.Authorize(preview.ID, owner().ID, 1, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Execute(action.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	srcPutParcel(f, d.ID, "parcel-find-act-2")
+	c2, err := f.Admit(d.ID, "parcel-find-act-2", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Observe(c2.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	prop2, err := f.Propose(c2.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Check(prop2.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Decide(prop2.ID, owner().ID, "accept", "ok", ""); err != nil {
+		t.Fatal(err)
+	}
+	action2, preview2, err := f.Preview(c2.ID, "fake", map[string]any{"mark": "complete", "finding_id": finding.ID}, map[string]any{"weight": 2}, model.RestoredExactly, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Authorize(preview2.ID, owner().ID, 1, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Execute(action2.ID, nil); err != nil {
+		t.Fatalf("promoted finding trust should let a second action of that type run: %v", err)
 	}
 }

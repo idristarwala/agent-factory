@@ -82,10 +82,19 @@
           "domain_id": {
             "type": "string"
           },
+          "finding_id": {
+            "type": "string"
+          },
+          "finding_type": {
+            "type": "string"
+          },
           "flag_reason": {
             "type": "string"
           },
           "flagged": {
+            "type": "boolean"
+          },
+          "higher_is_better": {
             "type": "boolean"
           },
           "id": {
@@ -99,6 +108,12 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "metric_field": {
+            "type": "string"
+          },
+          "pre_metric": {
+            "type": "number"
           },
           "preview_id": {
             "type": "string"
@@ -2075,6 +2090,9 @@
               "canary_cost_usd": {
                 "type": "number"
               },
+              "cost_window_hours": {
+                "type": "integer"
+              },
               "demote_score": {
                 "type": "number"
               },
@@ -2093,8 +2111,14 @@
               "expanded_cost_usd": {
                 "type": "number"
               },
+              "higher_is_better": {
+                "type": "boolean"
+              },
               "loop_budget_usd": {
                 "type": "number"
+              },
+              "metric_field": {
+                "type": "string"
               },
               "min_scored_outcomes": {
                 "type": "integer"

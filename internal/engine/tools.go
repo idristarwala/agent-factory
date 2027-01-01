@@ -988,8 +988,9 @@ func (f *Factory) executeToolCall(ctx context.Context, c model.Case, d model.Dom
 		args, err := f.fillSeries(ctx, c, args)
 		var result any
 		if err == nil {
+			args = f.applyOutcomeForecastPolicy(d, args)
 			result, _, err = f.handleForecastTool(call.Function.Name, args)
-			result = withoutEcho(result)
+			result = f.scaleForecastResult(d, withoutEcho(result))
 		}
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {

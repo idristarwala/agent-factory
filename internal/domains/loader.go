@@ -255,6 +255,9 @@ func validateOutcomeAutonomy(d *Domain) error {
 	if cfg.CanaryCostUSD < 0 || cfg.ExpandedCostUSD < 0 || cfg.LoopBudgetUSD < 0 || cfg.ActionCostUSD < 0 {
 		return fmt.Errorf("outcome_autonomy costs must be zero or positive")
 	}
+	if cfg.CostWindowHours < 0 {
+		return fmt.Errorf("outcome_autonomy cost_window_hours must be zero or positive")
+	}
 	return nil
 }
 

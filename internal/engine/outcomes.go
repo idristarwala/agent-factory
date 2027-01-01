@@ -31,7 +31,7 @@ type OutcomeInput struct {
 	ActionID        string   `json:"action_id"`
 	PreMetric       *float64 `json:"pre_metric"`
 	PostMetric      *float64 `json:"post_metric"`
-	HigherIsBetter  bool     `json:"higher_is_better"`
+	HigherIsBetter  *bool    `json:"higher_is_better"`
 	ModelName       string   `json:"model_name"`
 	VerificationIDs []string `json:"verification_ids"`
 }
@@ -48,6 +48,11 @@ func (f *Factory) recordLivePrediction(d model.Domain, c model.Case, prop model.
 				pred.TargetField = field.Name
 				break
 			}
+		}
+	}
+	if outcomeAutonomyOn(d) {
+		if modelName := f.loadPolicy(d).SelectedModel; modelName != "" {
+			pred.Metrics = map[string]any{"model": modelName}
 		}
 	}
 	_ = f.save("live_prediction", pred.ID, pred)
@@ -78,6 +83,9 @@ func (f *Factory) RecordOutcome(actorID string, in OutcomeInput) (model.LiveOutc
 	if _, err := f.getDomain(in.DomainID); err != nil {
 		return model.LiveOutcome{}, err
 	}
+	if err := f.refuseForeignOutcomeLinks(in); err != nil {
+		return model.LiveOutcome{}, err
+	}
 	if in.IdempotencyKey != "" {
 		if existing, ok := f.findOutcomeByKey(in.DomainID, in.IdempotencyKey); ok && !in.Correction {
 			return existing, nil
@@ -92,7 +100,9 @@ func (f *Factory) RecordOutcome(actorID string, in OutcomeInput) (model.LiveOutc
 		Actual: actual, Censored: in.Censored, CensorReason: in.CensorReason,
 		ObservedAt: observedAt, AvailableAt: first(in.AvailableAt, observedAt),
 		IdempotencyKey: in.IdempotencyKey, Revision: 1, ActorID: actorID, CreatedAt: now,
-		Unmatched: !matched,
+		Unmatched: !matched, FindingID: in.FindingID, FindingType: in.FindingType, FindingClaim: in.FindingClaim,
+		ActionID: in.ActionID, PreMetric: in.PreMetric, PostMetric: in.PostMetric, HigherIsBetter: in.HigherIsBetter,
+		ModelName: in.ModelName, VerificationIDs: append([]string{}, in.VerificationIDs...),
 	}
 	if pred.ExpectedObserveAt != "" && stampAfter(observedAt, pred.ExpectedObserveAt) {
 		out.Late = true
@@ -292,12 +302,50 @@ func (f *Factory) scorePrediction(d model.Domain, pred model.LivePrediction, act
 	return got.Score, map[string]any{"metric": got.Metric, "error": got.Error, "abs_error": got.AbsError, "metrics": got.Metrics}
 }
 
+func (f *Factory) refuseForeignOutcomeLinks(in OutcomeInput) error {
+	if in.ActionID != "" {
+		action, err := f.getAction(in.ActionID)
+		if err != nil {
+			return f.refuse("Outcome", "unknown action_id")
+		}
+		if action.DomainID != in.DomainID {
+			return f.refuse("Outcome", "action_id belongs to another domain")
+		}
+	}
+	if in.FindingID != "" {
+		raw, err := f.Store.Get("finding", in.FindingID)
+		if err != nil {
+			return err
+		}
+		if raw == nil {
+			return f.refuse("Outcome", "unknown finding_id")
+		}
+		finding, err := decode[model.FindingSubmission](raw)
+		if err != nil {
+			return err
+		}
+		if finding.DomainID != in.DomainID {
+			return f.refuse("Outcome", "finding_id belongs to another domain")
+		}
+	}
+	if in.PredictionID != "" {
+		raw, _ := f.Store.Get("live_prediction", in.PredictionID)
+		if raw != nil {
+			pred, err := decode[model.LivePrediction](raw)
+			if err == nil && pred.ID != "" && pred.DomainID != in.DomainID {
+				return f.refuse("Outcome", "prediction_id belongs to another domain")
+			}
+		}
+	}
+	return nil
+}
+
 func (f *Factory) matchPrediction(in OutcomeInput) (model.LivePrediction, bool) {
 	if in.PredictionID != "" {
 		raw, _ := f.Store.Get("live_prediction", in.PredictionID)
 		if raw != nil {
 			pred, err := decode[model.LivePrediction](raw)
-			if err == nil && pred.ID != "" {
+			if err == nil && pred.ID != "" && pred.DomainID == in.DomainID {
 				return pred, true
 			}
 		}

@@ -76,4 +76,4 @@ Agents call tools such as `forecast_series` for numbers. Built-in Go models are 
 
 ## Outcome autonomy
 
-Set `outcome_autonomy.enabled` to score realized forecasts, findings, and actions, move trust per finding type, canary actions under configurable caps, and roll back degrading changes. `GET /api/outcome-autonomy` and `agent-factory outcome-loop` expose the loop. Autonomous mode needs no person. Hybrid and human-governed modes wait only to promote trust.
+Set `outcome_autonomy.enabled` to score realized forecasts, findings, and actions, move trust per finding type, canary actions under configurable caps, apply learned calibration, and roll back degrading changes. The setting stays opt-in. `GET /api/outcome-autonomy` and `agent-factory outcome-loop` expose the loop. Autonomous mode needs no person. Hybrid and human-governed modes wait only to promote trust.

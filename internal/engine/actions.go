@@ -75,6 +75,7 @@ func (f *Factory) Preview(caseID, targetName string, content, reliedOn map[strin
 		ID: ids.New("act"), CaseID: c.ID, DomainID: d.ID, Target: targetName, Content: content, ReliedOn: reliedOn,
 		Key: ids.New("key"), Reversibility: rev, State: model.ActionProposed, LessonIDs: lessonIDs, CreatedAt: f.Clock.NowISO(), UndoOf: undoOf,
 	}
+	f.attachFindingToAction(d, &action)
 	preview := model.Preview{
 		ID: ids.New("prv"), ActionID: action.ID, ExactContent: content, Reach: "target " + targetName,
 		Reversibility: rev, TargetCanEnforceConditions: tgt.Capabilities().ConditionalOnFacts, Warning: warning,
@@ -263,9 +264,6 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	if err := f.gateCriticForExecute(c, d, action, send); err != nil {
 		return model.Receipt{}, err
 	}
-	if err := f.gateOutcomeAutonomyExecute(d, action); err != nil {
-		return model.Receipt{}, err
-	}
 	if action.AuthorizationID == "" || action.State == model.ActionPendingSecondApproval {
 		return model.Receipt{}, f.refuse("Execute", "no authorization")
 	}
@@ -303,6 +301,7 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	}
 	action.PriorState = cloneMap(current)
 	action.SupportsUndo = targetSupportsUndo(tgt)
+	f.recordActionBaseline(d, &action)
 	for fact, expected := range action.ReliedOn {
 		if fmt.Sprint(current[fact]) != fmt.Sprint(expected) {
 			auth.Void = true
@@ -317,6 +316,9 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 			return model.Receipt{}, f.refuse("Execute", "relied-on facts differ from what was authorized")
 		}
 	}
+	if err := f.gateOutcomeAutonomyExecute(d, action); err != nil {
+		return model.Receipt{}, err
+	}
 	err = f.Store.Tx(func(tx *sql.Tx) error {
 		fresh, err := f.Store.UseAuthorization(tx, auth.ID, hash, f.Clock.NowISO())
 		if err != nil {
@@ -327,6 +329,9 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 			if _, err := f.Store.ConsumeStanding(tx, action.StandingPermissionID, actionAmount(send), f.Clock.NowISO()); err != nil {
 				return err
 			}
+		}
+		if err := f.reserveOutcomeAutonomySlotTx(tx, d, action); err != nil {
+			return err
 		}
 		if f.practiceDomain(d) {
 			action.State = model.ActionShadowed
@@ -361,6 +366,17 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 	}
 	if err := f.save("action", action.ID, action); err != nil {
 		return f.recoverDispatchedUnknown(action, "action save failed after dispatch: "+err.Error())
+	}
+	if outcomeAutonomyOn(d) && action.State == model.ActionConfirmed {
+		if err := f.chargeOutcomeLoop(d, normalizeOutcomeAutonomy(d.OutcomeAutonomy).ActionCostUSD); err != nil {
+			return receipt, err
+		}
+		if err := f.appendOutcomeAudit(model.OutcomeAuditEntry{
+			DomainID: d.ID, Kind: "execute", FindingID: action.FindingID, FindingType: action.FindingType, ActionID: action.ID,
+			Detail: map[string]any{"target": action.Target, "pre_metric": action.PreMetric},
+		}); err != nil {
+			return receipt, err
+		}
 	}
 	if outcome == model.ReceiptUnknown {
 		c, _ := f.getCase(action.CaseID)

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -46,49 +47,77 @@ func (s *Store) MigrateDownV26() error {
 	return s.execAll(schemaV26DownSQL())
 }
 
+const outcomeAuditLockSalt = 673026
+
+func outcomeAuditLockKey(tenant string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("outcome_audit:" + tenant))
+	return int64(h.Sum64()&0x7fffffffffffffff) ^ outcomeAuditLockSalt
+}
+
 // AppendOutcomeAudit writes one append-only hash-chained audit row.
 func (s *Store) AppendOutcomeAudit(entry model.OutcomeAuditEntry) (model.OutcomeAuditEntry, error) {
 	var out model.OutcomeAuditEntry
-	err := s.retryBusy(func() error {
-		tx, err := s.db.Begin()
-		if err != nil {
+	var last error
+	for attempt := 0; attempt < 12; attempt++ {
+		last = s.appendOutcomeAuditOnce(entry, &out)
+		if last == nil {
+			return out, nil
+		}
+		if s.dialect == SQLite && IsBusy(last) {
+			continue
+		}
+		if isUniqueConflict(last) {
+			continue
+		}
+		return model.OutcomeAuditEntry{}, last
+	}
+	return model.OutcomeAuditEntry{}, last
+}
+
+func (s *Store) appendOutcomeAuditOnce(entry model.OutcomeAuditEntry, out *model.OutcomeAuditEntry) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if s.dialect == Postgres {
+		if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1)`, outcomeAuditLockKey(s.tenantKey())); err != nil {
 			return err
 		}
-		defer func() { _ = tx.Rollback() }()
-		var seq int
-		var prev string
-		row := tx.QueryRow(s.q(`SELECT seq, hash FROM outcome_audit WHERE tenant_id = ? ORDER BY seq DESC LIMIT 1`), s.tenantKey())
-		switch scanErr := row.Scan(&seq, &prev); scanErr {
-		case nil:
-		case sql.ErrNoRows:
-			seq, prev = 0, ""
-		default:
-			return scanErr
-		}
-		entry.Seq = seq + 1
-		entry.PrevHash = prev
-		payload := auditPayload(entry)
-		hash, err := canonical.Hash(payload)
-		if err != nil {
-			return err
-		}
-		entry.Hash = hash
-		raw, err := json.Marshal(entry)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(s.q(`INSERT INTO outcome_audit(tenant_id, seq, id, domain_id, kind, body, prev_hash, hash, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-			s.tenantKey(), entry.Seq, entry.ID, entry.DomainID, entry.Kind, string(raw), entry.PrevHash, entry.Hash, entry.CreatedAt); err != nil {
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			return err
-		}
-		out = entry
-		return nil
-	})
-	return out, err
+	}
+	var seq int
+	var prev string
+	row := tx.QueryRow(s.q(`SELECT seq, hash FROM outcome_audit WHERE tenant_id = ? ORDER BY seq DESC LIMIT 1`), s.tenantKey())
+	switch scanErr := row.Scan(&seq, &prev); scanErr {
+	case nil:
+	case sql.ErrNoRows:
+		seq, prev = 0, ""
+	default:
+		return scanErr
+	}
+	entry.Seq = seq + 1
+	entry.PrevHash = prev
+	payload := auditPayload(entry)
+	hash, err := canonical.Hash(payload)
+	if err != nil {
+		return err
+	}
+	entry.Hash = hash
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(s.q(`INSERT INTO outcome_audit(tenant_id, seq, id, domain_id, kind, body, prev_hash, hash, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		s.tenantKey(), entry.Seq, entry.ID, entry.DomainID, entry.Kind, string(raw), entry.PrevHash, entry.Hash, entry.CreatedAt); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	*out = entry
+	return nil
 }
 
 // ListOutcomeAudit returns the hash-chained trail for one domain, oldest first.

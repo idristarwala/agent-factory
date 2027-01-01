@@ -318,7 +318,7 @@ Conflict settlement order is higher authority, then more specific scope, then as
 
 ## Outcome autonomy
 
-When a domain sets `outcome_autonomy.enabled`, realized outcomes close the loop. Forecasts, findings, and actions are scored against what happened. Trust and action scope move per finding type. New types start as canaries. Drift demotes them. Caps stop expansion. Degrading actions roll back. The audit trail is append-only and hash-chained.
+When a domain sets `outcome_autonomy.enabled`, realized outcomes close the loop. The setting stays opt-in. Forecasts, findings, and actions are scored against what happened. Trust and action scope move per finding type. New types start as canaries. Drift demotes them. Caps stop expansion, and a scored action releases its slot. Learned calibration, model choice, and the verification floor apply to later work. Degrading actions roll back only inside their own domain, and only when the metric direction is known. The audit trail is append-only and hash-chained.
 
 ```mermaid
 flowchart LR

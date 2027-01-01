@@ -3,6 +3,7 @@ package store_test
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -48,6 +49,54 @@ func TestOutcomeAuditChainAndTamper(t *testing.T) {
 		if err := st.VerifyOutcomeAudit("dom-a"); err == nil {
 			_ = st.Close()
 			t.Fatalf("%s tamper was not detected", dsn)
+		}
+		_ = st.Close()
+	}
+}
+
+func TestOutcomeAuditConcurrentAppends(t *testing.T) {
+	dsns := []string{filepath.Join(t.TempDir(), "audit-concurrent.db")}
+	if dsn := getenvDatabaseURL(); dsn != "" {
+		dsns = append(dsns, dsn)
+	}
+	for _, dsn := range dsns {
+		st, err := store.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const n = 8
+		var wg sync.WaitGroup
+		errs := make(chan error, n)
+		for i := 0; i < n; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				_, err := st.AppendOutcomeAudit(model.OutcomeAuditEntry{
+					ID: "aud-c-" + string(rune('a'+i)), DomainID: "dom-a", Kind: "score", CreatedAt: "2026-01-01T00:00:00.000000000Z",
+				})
+				errs <- err
+			}(i)
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				_ = st.Close()
+				t.Fatalf("%s concurrent append: %v", dsn, err)
+			}
+		}
+		rows, err := st.ListOutcomeAudit("dom-a")
+		if err != nil {
+			_ = st.Close()
+			t.Fatal(err)
+		}
+		if len(rows) != n {
+			_ = st.Close()
+			t.Fatalf("%s kept %d concurrent audit rows, want %d", dsn, len(rows), n)
+		}
+		if err := st.VerifyOutcomeAudit("dom-a"); err != nil {
+			_ = st.Close()
+			t.Fatalf("%s verify: %v", dsn, err)
 		}
 		_ = st.Close()
 	}

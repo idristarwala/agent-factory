@@ -1,10 +1,13 @@
 package engine
 
 import (
+	"database/sql"
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -25,6 +28,8 @@ const (
 	defaultVerificationMinScore  = 0.70
 	defaultLoopBudgetUSD         = 1.0
 	defaultActionCostUSD         = 0.10
+	defaultCostWindowHours       = 24
+	defaultMetricField           = "metric"
 )
 
 func normalizeOutcomeAutonomy(cfg model.OutcomeAutonomyConfig) model.OutcomeAutonomyConfig {
@@ -69,6 +74,12 @@ func normalizeOutcomeAutonomy(cfg model.OutcomeAutonomyConfig) model.OutcomeAuto
 	}
 	if cfg.ActionCostUSD <= 0 {
 		cfg.ActionCostUSD = defaultActionCostUSD
+	}
+	if cfg.CostWindowHours <= 0 {
+		cfg.CostWindowHours = defaultCostWindowHours
+	}
+	if strings.TrimSpace(cfg.MetricField) == "" {
+		cfg.MetricField = defaultMetricField
 	}
 	return cfg
 }
@@ -244,13 +255,20 @@ func classifyFindingResult(actual any) string {
 
 func (f *Factory) scoreOutcomeRecord(d model.Domain, in OutcomeInput, out model.LiveOutcome, pred model.LivePrediction, matched bool) (model.OutcomeScore, error) {
 	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	policy := f.loadPolicy(d)
 	findingType := f.findingTypeForOutcome(d, in, pred)
 	existing, _ := f.listOutcomeScores(d.ID, "")
 	score := model.OutcomeScore{
 		ID: ids.New("osc"), DomainID: d.ID, FindingType: findingType, OutcomeID: out.ID,
 		PredictionID: pred.ID, FindingID: in.FindingID, ActionID: in.ActionID, CaseID: out.CaseID,
-		ModelName: in.ModelName, VerificationIDs: append([]string{}, in.VerificationIDs...),
+		ModelName: first(in.ModelName, predModelName(pred)), VerificationIDs: append([]string{}, in.VerificationIDs...),
 		Seq: len(existing) + 1, CreatedAt: f.Clock.NowISO(), Metrics: map[string]any{},
+	}
+	if out.PreviousID != "" {
+		if prev, ok := scoreForOutcome(existing, out.PreviousID); ok {
+			score.ID = prev.ID
+			score.Seq = prev.Seq
+		}
 	}
 	switch {
 	case in.ActionID != "" || in.PreMetric != nil || in.PostMetric != nil:
@@ -262,7 +280,21 @@ func (f *Factory) scoreOutcomeRecord(d model.Domain, in OutcomeInput, out model.
 			}
 		}
 		score.PreMetric, score.PostMetric = pre, post
-		result, held, value := scoreActionMetrics(pre, post, cfg.RollbackDegrade, in.HigherIsBetter)
+		direction := in.HigherIsBetter
+		if direction == nil {
+			direction = d.OutcomeAutonomy.HigherIsBetter
+		}
+		if pre == nil || post == nil || direction == nil {
+			score.ActionResult = ""
+			score.Held = false
+			score.Score = 0
+			score.Metrics["unscored"] = "missing baseline, post metric, or metric direction"
+			if err := f.save("outcome_score", score.ID, score); err != nil {
+				return score, err
+			}
+			return score, nil
+		}
+		result, held, value := scoreActionMetrics(pre, post, cfg.RollbackDegrade, *direction)
 		score.ActionResult, score.Held, score.Score = result, held, value
 	case in.FindingID != "" || (in.FindingType != "" && !strings.HasPrefix(in.FindingType, "forecast")):
 		score.Kind = model.OutcomeKindFinding
@@ -285,31 +317,63 @@ func (f *Factory) scoreOutcomeRecord(d model.Domain, in OutcomeInput, out model.
 		if result == model.FindingPersisted || result == model.FindingResolved {
 			score.Metrics["observed"] = result
 		}
+		if score.Score < policy.VerificationMinScore {
+			score.Held = false
+		}
 	default:
+		if !matched {
+			return model.OutcomeScore{}, f.refuse("OutcomeAutonomy", "unmatched outcome is not scored")
+		}
 		score.Kind = model.OutcomeKindForecast
-		if matched && out.Score != nil {
+		if out.Score != nil {
 			score.Score = *out.Score
-		} else if matched && !out.Censored {
+		} else if !out.Censored {
 			got, metrics := f.scorePrediction(d, pred, out.Actual, out.TargetField)
 			score.Score = got
 			score.Metrics = metrics
 		}
-		score.Held = score.Score >= cfg.VerificationMinScore
+		if predicted, ok := learning.ParseScoreNumber(f.predictionValue(out)); ok {
+			score.Metrics["predicted"] = predicted
+		}
+		if actual, ok := learning.ParseScoreNumber(out.Actual); ok {
+			score.Metrics["actual"] = actual
+		}
+		score.Held = score.Score >= policy.VerificationMinScore
 	}
 	if err := f.save("outcome_score", score.ID, score); err != nil {
 		return score, err
 	}
-	_ = f.appendOutcomeAudit(model.OutcomeAuditEntry{
+	if err := f.appendOutcomeAudit(model.OutcomeAuditEntry{
 		DomainID: d.ID, Kind: "score", FindingID: score.FindingID, FindingType: score.FindingType,
 		VerificationIDs: score.VerificationIDs, ActionID: score.ActionID, OutcomeID: score.OutcomeID, ScoreID: score.ID,
 		Detail: map[string]any{"kind": score.Kind, "score": score.Score, "held": score.Held, "finding_result": score.FindingResult, "action_result": score.ActionResult},
-	})
+	}); err != nil {
+		return score, err
+	}
 	return score, nil
+}
+
+func scoreForOutcome(scores []model.OutcomeScore, outcomeID string) (model.OutcomeScore, bool) {
+	for _, item := range scores {
+		if item.OutcomeID == outcomeID {
+			return item, true
+		}
+	}
+	return model.OutcomeScore{}, false
+}
+
+func predModelName(pred model.LivePrediction) string {
+	if pred.Metrics != nil {
+		if name, ok := pred.Metrics["model"].(string); ok {
+			return name
+		}
+	}
+	return ""
 }
 
 func scoreActionMetrics(pre, post *float64, degrade float64, higherIsBetter bool) (string, bool, float64) {
 	if pre == nil || post == nil {
-		return model.ActionUnchanged, false, 0
+		return "", false, 0
 	}
 	delta := *post - *pre
 	if !higherIsBetter {
@@ -335,6 +399,9 @@ func (f *Factory) closeOutcomeAfterRecord(d model.Domain, in OutcomeInput, out m
 	}
 	score, err := f.scoreOutcomeRecord(d, in, out, pred, matched)
 	if err != nil {
+		return
+	}
+	if score.Kind == model.OutcomeKindAction && score.ActionResult == "" {
 		return
 	}
 	_, _ = f.applyTrustFromScores(d, score.FindingType)
@@ -490,11 +557,36 @@ func (f *Factory) ConfirmFindingTrust(domainID, findingType, actorID string) (mo
 	return rec, nil
 }
 
-func (f *Factory) liveActionsForType(domainID, findingType string) (int, float64, error) {
-	rows, err := f.findDomain("canary_action", domainID)
+func (f *Factory) scoredActionIDs(domainID string) map[string]bool {
+	out := map[string]bool{}
+	scores, _ := f.listOutcomeScores(domainID, "")
+	for _, item := range scores {
+		if item.ActionID != "" && item.ActionResult != "" {
+			out[item.ActionID] = true
+		}
+	}
+	return out
+}
+
+func (f *Factory) liveActionsForType(domainID, findingType, excludeActionID string) (int, float64, error) {
+	return f.liveActionsForTypeTx(nil, domainID, findingType, excludeActionID)
+}
+
+func (f *Factory) liveActionsForTypeTx(tx *sql.Tx, domainID, findingType, excludeActionID string) (int, float64, error) {
+	var rows []map[string]any
+	var err error
+	if tx != nil {
+		rows, err = f.Store.FindTx(tx, "canary_action", "domain_id", domainID)
+	} else {
+		rows, err = f.findDomain("canary_action", domainID)
+	}
 	if err != nil {
 		return 0, 0, err
 	}
+	d, _ := f.getDomain(domainID)
+	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	scored := f.scoredActionIDs(domainID)
+	cutoff := f.Clock.Now().Add(-time.Duration(cfg.CostWindowHours) * time.Hour)
 	n := 0
 	var spent float64
 	for _, raw := range rows {
@@ -506,6 +598,9 @@ func (f *Factory) liveActionsForType(domainID, findingType string) (int, float64
 			continue
 		}
 		actionID, _ := item["action_id"].(string)
+		if actionID == "" || actionID == excludeActionID {
+			continue
+		}
 		action, err := f.getAction(actionID)
 		if err != nil {
 			continue
@@ -513,7 +608,13 @@ func (f *Factory) liveActionsForType(domainID, findingType string) (int, float64
 		if action.State == model.ActionUndone || action.State == model.ActionDidNotHappen {
 			continue
 		}
-		n++
+		if !scored[actionID] {
+			n++
+		}
+		created := fmt.Sprint(item["created_at"])
+		if ts, parseErr := time.Parse(clock.RFC3339FixedNano, created); parseErr == nil && ts.Before(cutoff) {
+			continue
+		}
 		if cost, ok := learning.ParseScoreNumber(item["cost_usd"]); ok {
 			spent += cost
 		}
@@ -528,15 +629,17 @@ func (f *Factory) gateOutcomeAutonomyExecute(d model.Domain, action model.Action
 	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
 	tgt := f.targetFor(action.Target)
 	if tgt == nil || !targetSupportsUndo(tgt) {
-		_ = f.appendOutcomeAudit(model.OutcomeAuditEntry{
+		if err := f.appendOutcomeAudit(model.OutcomeAuditEntry{
 			DomainID: d.ID, Kind: "refuse_no_rollback", ActionID: action.ID,
 			Detail: map[string]any{"target": action.Target},
-		})
+		}); err != nil {
+			return err
+		}
 		return f.refuse("Execute", "outcome autonomy executes only actions with a defined rollback")
 	}
 	findingType := f.findingTypeForAction(d, action)
 	trust := f.loadTrust(d.ID, findingType)
-	live, spent, err := f.liveActionsForType(d.ID, findingType)
+	live, spent, err := f.liveActionsForType(d.ID, findingType, action.ID)
 	if err != nil {
 		return err
 	}
@@ -565,7 +668,49 @@ func (f *Factory) gateOutcomeAutonomyExecute(d model.Domain, action model.Action
 		})
 		return f.refuse("Execute", "cost cap reached for finding type "+findingType)
 	}
-	return f.save("canary_action", action.ID, map[string]any{
+	policy := f.loadPolicy(d)
+	if policy.LoopSpentUSD+cost > cfg.LoopBudgetUSD {
+		return f.refuse("Execute", "outcome loop budget reached")
+	}
+	return nil
+}
+
+func (f *Factory) reserveOutcomeAutonomySlotTx(tx *sql.Tx, d model.Domain, action model.Action) error {
+	if !outcomeAutonomyOn(d) {
+		return nil
+	}
+	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	findingType := f.findingTypeForAction(d, action)
+	lockID := d.ID + ":" + findingType
+	if err := f.Store.PutTx(tx, "outcome_canary_lock", lockID, map[string]any{
+		"id": lockID, "domain_id": d.ID, "finding_type": findingType, "updated_at": f.Clock.NowISO(),
+	}); err != nil {
+		return err
+	}
+	if _, err := f.Store.GetTxForUpdate(tx, "outcome_canary_lock", lockID); err != nil {
+		return err
+	}
+	trust := f.loadTrust(d.ID, findingType)
+	live, spent, err := f.liveActionsForTypeTx(tx, d.ID, findingType, action.ID)
+	if err != nil {
+		return err
+	}
+	cost := cfg.ActionCostUSD
+	if trust.Level == "" {
+		trust.Level = model.TrustLevelCanary
+	}
+	blast, capCost := capsForLevel(cfg, trust.Level)
+	if live+1 > blast {
+		return f.refuse("Execute", "blast-radius cap reached for finding type "+findingType)
+	}
+	if spent+cost > capCost {
+		return f.refuse("Execute", "cost cap reached for finding type "+findingType)
+	}
+	policy := f.loadPolicy(d)
+	if policy.LoopSpentUSD+cost > cfg.LoopBudgetUSD {
+		return f.refuse("Execute", "outcome loop budget reached")
+	}
+	return f.Store.PutTx(tx, "canary_action", action.ID, map[string]any{
 		"id": action.ID, "domain_id": d.ID, "action_id": action.ID, "finding_type": findingType,
 		"trust_level": trust.Level, "cost_usd": cost, "canary": trust.Level == model.TrustLevelCanary || trust.Level == model.TrustLevelDemoted,
 		"created_at": f.Clock.NowISO(),
@@ -573,9 +718,35 @@ func (f *Factory) gateOutcomeAutonomyExecute(d model.Domain, action model.Action
 }
 
 func (f *Factory) findingTypeForAction(d model.Domain, action model.Action) string {
+	if strings.TrimSpace(action.FindingType) != "" {
+		return strings.TrimSpace(action.FindingType)
+	}
 	if raw, _ := f.Store.Get("canary_action", action.ID); raw != nil {
 		if t, _ := raw["finding_type"].(string); t != "" {
 			return t
+		}
+	}
+	if action.FindingID != "" {
+		if raw, _ := f.Store.Get("finding", action.FindingID); raw != nil {
+			if finding, err := decode[model.FindingSubmission](raw); err == nil && finding.DomainID == d.ID {
+				if finding.Mechanism != "" {
+					return finding.Mechanism
+				}
+				if finding.Slice != "" {
+					return "slice:" + finding.Slice
+				}
+			}
+		}
+	}
+	for _, lessonID := range action.LessonIDs {
+		lesson, err := f.getLesson(lessonID)
+		if err != nil || lesson.SourceFindingID == "" {
+			continue
+		}
+		if raw, _ := f.Store.Get("finding", lesson.SourceFindingID); raw != nil {
+			if finding, err := decode[model.FindingSubmission](raw); err == nil && finding.DomainID == d.ID && finding.Mechanism != "" {
+				return finding.Mechanism
+			}
 		}
 	}
 	if action.CaseID != "" {
@@ -592,10 +763,39 @@ func (f *Factory) findingTypeForAction(d model.Domain, action model.Action) stri
 	return "action"
 }
 
+func (f *Factory) attachFindingToAction(d model.Domain, action *model.Action) {
+	if action == nil {
+		return
+	}
+	if action.FindingID == "" {
+		if id, _ := action.Content["finding_id"].(string); id != "" {
+			action.FindingID = id
+		}
+	}
+	if action.FindingID == "" {
+		for _, lessonID := range action.LessonIDs {
+			lesson, err := f.getLesson(lessonID)
+			if err == nil && lesson.SourceFindingID != "" {
+				action.FindingID = lesson.SourceFindingID
+				break
+			}
+		}
+	}
+	action.FindingType = f.findingTypeForAction(d, *action)
+	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	action.MetricField = cfg.MetricField
+	if action.HigherIsBetter == nil {
+		action.HigherIsBetter = cfg.HigherIsBetter
+	}
+}
+
 func (f *Factory) rollbackDegradedAction(d model.Domain, score model.OutcomeScore, out model.LiveOutcome) error {
 	action, err := f.getAction(score.ActionID)
 	if err != nil {
 		return err
+	}
+	if action.DomainID != d.ID {
+		return f.refuse("OutcomeAutonomy", "cannot reverse an action from another domain")
 	}
 	if action.State != model.ActionConfirmed {
 		return nil
@@ -658,28 +858,22 @@ func (f *Factory) feedOutcomePolicy(d model.Domain) error {
 	}
 	current := f.loadPolicy(d)
 	candidate := current
+	forecasts := forecastScores(scores)
+	train, holdout := splitOutcomeHoldout(forecasts)
+	if scale, ok := calibrationScaleFromScores(train); ok {
+		candidate.CalibrationScale = scale
+	}
 	var forecastSum, n float64
 	modelMeans := map[string][]float64{}
-	for _, item := range scores {
-		if item.Kind == model.OutcomeKindForecast {
-			forecastSum += item.Score
-			n++
-		}
+	for _, item := range forecasts {
+		forecastSum += item.Score
+		n++
 		if item.ModelName != "" {
 			modelMeans[item.ModelName] = append(modelMeans[item.ModelName], item.Score)
 		}
 	}
 	if n > 0 {
 		mean := forecastSum / n
-		if mean > 0 {
-			candidate.CalibrationScale = 1 / mean
-			if candidate.CalibrationScale < 0.5 {
-				candidate.CalibrationScale = 0.5
-			}
-			if candidate.CalibrationScale > 1.5 {
-				candidate.CalibrationScale = 1.5
-			}
-		}
 		if mean < current.VerificationMinScore {
 			candidate.VerificationMinScore = current.VerificationMinScore + 0.05
 			if candidate.VerificationMinScore > 0.95 {
@@ -703,55 +897,117 @@ func (f *Factory) feedOutcomePolicy(d model.Domain) error {
 	if bestModel != "" {
 		candidate.SelectedModel = bestModel
 	}
-	if policyQuality(scores, candidate) < policyQuality(scores, current) {
-		current.LastDiscardedChange = "candidate calibration, model, or verification threshold worsened recent results"
+	eval := holdout
+	if len(eval) == 0 {
+		eval = forecasts
+	}
+	if policyHoldoutScore(d, eval, candidate) < policyHoldoutScore(d, eval, current) {
+		current.LastDiscardedChange = "candidate calibration, model, or verification threshold worsened holdout error"
 		current.UpdatedAt = f.Clock.NowISO()
-		_ = f.save("outcome_policy", current.ID, current)
-		_ = f.appendOutcomeAudit(model.OutcomeAuditEntry{
+		if err := f.save("outcome_policy", current.ID, current); err != nil {
+			return err
+		}
+		return f.appendOutcomeAudit(model.OutcomeAuditEntry{
 			DomainID: d.ID, Kind: "policy_discarded",
 			Detail: map[string]any{"reason": current.LastDiscardedChange, "candidate_scale": candidate.CalibrationScale, "candidate_model": candidate.SelectedModel, "candidate_verification": candidate.VerificationMinScore},
 		})
-		return nil
 	}
 	candidate.LastRetainedChange = "outcomes updated calibration, model selection, and verification"
 	candidate.LastDiscardedChange = current.LastDiscardedChange
+	candidate.LoopSpentUSD = current.LoopSpentUSD
 	candidate.UpdatedAt = f.Clock.NowISO()
 	if err := f.save("outcome_policy", candidate.ID, candidate); err != nil {
 		return err
 	}
-	_ = f.appendOutcomeAudit(model.OutcomeAuditEntry{
+	return f.appendOutcomeAudit(model.OutcomeAuditEntry{
 		DomainID: d.ID, Kind: "policy_retained",
 		Detail: map[string]any{"scale": candidate.CalibrationScale, "model": candidate.SelectedModel, "verification_min_score": candidate.VerificationMinScore},
 	})
-	return nil
 }
 
-func policyQuality(scores []model.OutcomeScore, policy model.OutcomePolicy) float64 {
+func forecastScores(scores []model.OutcomeScore) []model.OutcomeScore {
+	out := make([]model.OutcomeScore, 0, len(scores))
+	for _, item := range scores {
+		if item.Kind == model.OutcomeKindForecast {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func splitOutcomeHoldout(scores []model.OutcomeScore) (train, holdout []model.OutcomeScore) {
+	if len(scores) < 4 {
+		return scores, scores
+	}
+	cut := len(scores) / 2
+	return scores[:cut], scores[cut:]
+}
+
+func calibrationScaleFromScores(scores []model.OutcomeScore) (float64, bool) {
+	var sumActual, sumPredicted float64
+	n := 0
+	for _, item := range scores {
+		predicted, pok := learning.ParseScoreNumber(item.Metrics["predicted"])
+		actual, aok := learning.ParseScoreNumber(item.Metrics["actual"])
+		if !pok || !aok || predicted == 0 {
+			continue
+		}
+		sumActual += actual
+		sumPredicted += predicted
+		n++
+	}
+	if n == 0 || sumPredicted == 0 {
+		return 1, false
+	}
+	scale := sumActual / sumPredicted
+	if scale < 0.5 {
+		scale = 0.5
+	}
+	if scale > 1.5 {
+		scale = 1.5
+	}
+	return scale, true
+}
+
+func policyHoldoutScore(d model.Domain, scores []model.OutcomeScore, policy model.OutcomePolicy) float64 {
 	if len(scores) == 0 {
 		return 0
 	}
+	spec := learning.ResolveScoreSpec(d, "")
+	if spec.Mode != learning.ScoreModeNumeric {
+		spec.Mode = learning.ScoreModeNumeric
+		spec.Metric = learning.MetricSMAPE
+	}
 	var sum float64
+	n := 0
 	for _, item := range scores {
-		adjusted := item.Score
-		if item.Kind == model.OutcomeKindForecast && policy.CalibrationScale != 0 {
-			adjusted = item.Score * policy.CalibrationScale
-			if adjusted > 1 {
-				adjusted = 1
-			}
+		predicted, pok := learning.ParseScoreNumber(item.Metrics["predicted"])
+		actual, aok := learning.ParseScoreNumber(item.Metrics["actual"])
+		if !pok || !aok {
+			sum += item.Score
+			n++
+			continue
 		}
+		scaled := predicted * policy.CalibrationScale
+		if policy.CalibrationScale == 0 {
+			scaled = predicted
+		}
+		got := learning.ScoreNumeric(scaled, actual, spec)
+		adjusted := got.Score
 		if item.ModelName != "" && policy.SelectedModel != "" && item.ModelName != policy.SelectedModel {
 			adjusted *= 0.99
 		}
-		if item.Held && item.Score < policy.VerificationMinScore {
-			adjusted *= 0.5
-		}
 		sum += adjusted
+		n++
 	}
-	return sum / float64(len(scores))
+	if n == 0 {
+		return 0
+	}
+	return sum / float64(n)
 }
 
 func (f *Factory) pauseHarmfulOutcomeRules(d model.Domain, score model.OutcomeScore) error {
-	if score.Held || score.ActionID == "" {
+	if score.ActionResult != model.ActionDegraded || score.ActionID == "" {
 		return nil
 	}
 	action, err := f.getAction(score.ActionID)
@@ -784,6 +1040,9 @@ func (f *Factory) CloseOutcomeLoop(domainID string) (model.OutcomeLoopReport, er
 	if !outcomeAutonomyOn(d) {
 		return report, f.refuse("OutcomeAutonomy", "outcome autonomy is not enabled")
 	}
+	if _, err := f.collectActionOutcomes(d); err != nil {
+		return report, err
+	}
 	outcomes, err := f.ListOutcomes(domainID)
 	if err != nil {
 		return report, err
@@ -799,11 +1058,17 @@ func (f *Factory) CloseOutcomeLoop(domainID string) (model.OutcomeLoopReport, er
 		if out.Censored || seen[out.ID] {
 			continue
 		}
+		if out.Unmatched && out.FindingID == "" && out.ActionID == "" {
+			continue
+		}
 		pred, matched := f.predictionForOutcome(out)
-		in := OutcomeInput{DomainID: domainID, CaseID: out.CaseID, PredictionID: out.PredictionID, TargetField: out.TargetField, Actual: out.Actual}
+		in := outcomeInputFromLive(out)
 		score, scoreErr := f.scoreOutcomeRecord(d, in, out, pred, matched)
 		if scoreErr != nil {
 			return report, scoreErr
+		}
+		if score.Kind == model.OutcomeKindAction && score.ActionResult == "" {
+			continue
 		}
 		report.Scored++
 		before := f.loadTrust(domainID, score.FindingType)
@@ -814,6 +1079,14 @@ func (f *Factory) CloseOutcomeLoop(domainID string) (model.OutcomeLoopReport, er
 		if after.Level == model.TrustLevelDemoted && before.Level != model.TrustLevelDemoted {
 			report.Demoted++
 		}
+		if score.Kind == model.OutcomeKindAction && score.ActionResult == model.ActionDegraded && score.ActionID != "" {
+			if err := f.rollbackDegradedAction(d, score, out); err != nil {
+				report.RollbackFail++
+			} else {
+				report.RolledBack++
+			}
+		}
+		_ = f.pauseHarmfulOutcomeRules(d, score)
 	}
 	_ = f.feedOutcomePolicy(d)
 	trust, _ := f.listTrust(domainID)
@@ -870,4 +1143,204 @@ func (f *Factory) ListOutcomeAudit(domainID string) ([]model.OutcomeAuditEntry, 
 		return nil, f.refuse("OutcomeAutonomy", err.Error())
 	}
 	return f.Store.ListOutcomeAudit(domainID)
+}
+
+func outcomeInputFromLive(out model.LiveOutcome) OutcomeInput {
+	return OutcomeInput{
+		DomainID: out.DomainID, CaseID: out.CaseID, PredictionID: out.PredictionID, TargetField: out.TargetField,
+		Actual: out.Actual, FindingID: out.FindingID, FindingType: out.FindingType, FindingClaim: out.FindingClaim,
+		ActionID: out.ActionID, PreMetric: out.PreMetric, PostMetric: out.PostMetric, HigherIsBetter: out.HigherIsBetter,
+		ModelName: out.ModelName, VerificationIDs: append([]string{}, out.VerificationIDs...),
+	}
+}
+
+func (f *Factory) collectActionOutcomes(d model.Domain) (int, error) {
+	if !outcomeAutonomyOn(d) {
+		return 0, nil
+	}
+	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	rows, err := f.findDomain("action", d.ID)
+	if err != nil {
+		return 0, err
+	}
+	scored := f.scoredActionIDs(d.ID)
+	n := 0
+	for _, raw := range rows {
+		action, err := decode[model.Action](raw)
+		if err != nil || action.ID == "" || action.State != model.ActionConfirmed {
+			continue
+		}
+		if scored[action.ID] {
+			continue
+		}
+		if action.PreMetric == nil {
+			continue
+		}
+		tgt := f.targetFor(action.Target)
+		if tgt == nil {
+			continue
+		}
+		state, readErr := tgt.ReadState()
+		if readErr != nil {
+			continue
+		}
+		field := first(action.MetricField, cfg.MetricField)
+		post, ok := metricFromState(state, field)
+		if !ok {
+			continue
+		}
+		direction := action.HigherIsBetter
+		if direction == nil {
+			direction = cfg.HigherIsBetter
+		}
+		_, recErr := f.RecordOutcome("", OutcomeInput{
+			DomainID: d.ID, CaseID: action.CaseID, ActionID: action.ID, Actual: post,
+			PreMetric: action.PreMetric, PostMetric: &post, HigherIsBetter: direction,
+			FindingID: action.FindingID, FindingType: action.FindingType,
+			IdempotencyKey: "action-outcome:" + action.ID,
+		})
+		if recErr != nil {
+			return n, recErr
+		}
+		n++
+	}
+	return n, nil
+}
+
+func metricFromState(state map[string]any, field string) (float64, bool) {
+	if state == nil {
+		return 0, false
+	}
+	if field != "" {
+		if n, ok := learning.ParseScoreNumber(state[field]); ok {
+			return n, true
+		}
+	}
+	if n, ok := learning.ParseScoreNumber(state["metric"]); ok {
+		return n, true
+	}
+	return 0, false
+}
+
+func (f *Factory) recordActionBaseline(d model.Domain, action *model.Action) {
+	if action == nil || !outcomeAutonomyOn(d) {
+		return
+	}
+	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	f.attachFindingToAction(d, action)
+	tgt := f.targetFor(action.Target)
+	if tgt == nil {
+		return
+	}
+	state, err := tgt.ReadState()
+	if err != nil {
+		return
+	}
+	if n, ok := metricFromState(state, first(action.MetricField, cfg.MetricField)); ok {
+		action.PreMetric = &n
+	}
+}
+
+func (f *Factory) chargeOutcomeLoop(d model.Domain, cost float64) error {
+	if !outcomeAutonomyOn(d) {
+		return nil
+	}
+	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	policy := f.loadPolicy(d)
+	if policy.LoopSpentUSD+cost > cfg.LoopBudgetUSD {
+		return f.refuse("Execute", "outcome loop budget reached")
+	}
+	policy.LoopSpentUSD += cost
+	policy.UpdatedAt = f.Clock.NowISO()
+	return f.save("outcome_policy", policy.ID, policy)
+}
+
+func (f *Factory) applyOutcomeCalibration(d model.Domain, answer any) any {
+	if !outcomeAutonomyOn(d) {
+		return answer
+	}
+	policy := f.loadPolicy(d)
+	if policy.CalibrationScale == 0 || policy.CalibrationScale == 1 {
+		return answer
+	}
+	scale := policy.CalibrationScale
+	adj := learning.NumericAdjustment{Multiply: &scale}
+	next, _ := learning.ApplyNumericAdjustments(answer, []learning.NumericAdjustment{adj})
+	return next
+}
+
+func (f *Factory) applyOutcomeForecastPolicy(d model.Domain, args map[string]any) map[string]any {
+	if args == nil {
+		args = map[string]any{}
+	}
+	if !outcomeAutonomyOn(d) {
+		return args
+	}
+	policy := f.loadPolicy(d)
+	modelName := strings.TrimSpace(fmt.Sprint(args["model"]))
+	if policy.SelectedModel != "" && (modelName == "" || modelName == "<nil>" || modelName == "auto") {
+		args["model"] = policy.SelectedModel
+	}
+	return args
+}
+
+func (f *Factory) scaleForecastResult(d model.Domain, got any) any {
+	if !outcomeAutonomyOn(d) {
+		return got
+	}
+	policy := f.loadPolicy(d)
+	if policy.CalibrationScale == 0 || policy.CalibrationScale == 1 {
+		return got
+	}
+	return scaleForecastValue(got, policy.CalibrationScale)
+}
+
+func scaleForecastValue(got any, scale float64) any {
+	switch v := got.(type) {
+	case map[string]any:
+		out := map[string]any{}
+		for k, item := range v {
+			if k == "forecast" || k == "point" || k == "values" || k == "mean" {
+				out[k] = scaleForecastValue(item, scale)
+				continue
+			}
+			out[k] = item
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = scaleForecastValue(item, scale)
+		}
+		return out
+	case []float64:
+		out := make([]float64, len(v))
+		for i, item := range v {
+			out[i] = item * scale
+		}
+		return out
+	default:
+		if n, ok := learning.ParseScoreNumber(got); ok {
+			return n * scale
+		}
+		return got
+	}
+}
+
+func (f *Factory) outcomeVerificationBlocks(d model.Domain, prop model.Proposal) (bool, string) {
+	if !outcomeAutonomyOn(d) {
+		return false, ""
+	}
+	policy := f.loadPolicy(d)
+	confidence := 1 - prop.Doubt
+	if confidence < policy.VerificationMinScore {
+		return true, fmt.Sprintf("proposal confidence %.2f is below the outcome verification floor %.2f", confidence, policy.VerificationMinScore)
+	}
+	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	scores, _ := f.listOutcomeScores(d.ID, "")
+	recent := recentScores(scores, cfg.DriftWindow)
+	if len(recent) >= cfg.MinScoredOutcomes && meanScore(recent) < policy.VerificationMinScore {
+		return true, fmt.Sprintf("recent outcome scores %.2f are below the verification floor %.2f", meanScore(recent), policy.VerificationMinScore)
+	}
+	return false, ""
 }

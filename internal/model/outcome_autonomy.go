@@ -49,6 +49,9 @@ type OutcomeAutonomyConfig struct {
 	VerificationMinScore  float64 `json:"verification_min_score,omitempty" yaml:"verification_min_score"`
 	LoopBudgetUSD         float64 `json:"loop_budget_usd,omitempty" yaml:"loop_budget_usd"`
 	ActionCostUSD         float64 `json:"action_cost_usd,omitempty" yaml:"action_cost_usd"`
+	CostWindowHours       int     `json:"cost_window_hours,omitempty" yaml:"cost_window_hours"`
+	MetricField           string  `json:"metric_field,omitempty" yaml:"metric_field"`
+	HigherIsBetter        *bool   `json:"higher_is_better,omitempty" yaml:"higher_is_better"`
 }
 
 // OutcomeScore is one realized comparison of a forecast, finding, or action.
@@ -102,6 +105,7 @@ type OutcomePolicy struct {
 	VerificationMinScore float64 `json:"verification_min_score"`
 	LastRetainedChange   string  `json:"last_retained_change,omitempty"`
 	LastDiscardedChange  string  `json:"last_discarded_change,omitempty"`
+	LoopSpentUSD         float64 `json:"loop_spent_usd,omitempty"`
 	UpdatedAt            string  `json:"updated_at"`
 }
 
