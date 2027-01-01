@@ -491,6 +491,37 @@ func TestSelectSoldOutNewestWindowMarshals(t *testing.T) {
 	}
 }
 
+func TestSelectShortIntermittentDoesNotForecastZeros(t *testing.T) {
+	values := make([]any, 15)
+	for i := 0; i < 15; i++ {
+		if i%4 == 0 {
+			values[i] = 4.0
+		} else {
+			values[i] = 0.0
+		}
+	}
+	got, err := Handle(ToolSelectForecastModel, map[string]any{"values": values, "horizon": 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	if row["selected"] == "naive" {
+		t.Fatalf("short intermittent series selected naive: %#v", row)
+	}
+	fc := row["forecast"].(map[string]any)
+	point := fc["point"].([]float64)
+	allZero := true
+	for _, v := range point {
+		if v != 0 {
+			allZero = false
+			break
+		}
+	}
+	if allZero {
+		t.Fatalf("short intermittent forecast is all zeros: selected=%v point=%v", row["selected"], point)
+	}
+}
+
 func TestSelectForecastModelReportsReason(t *testing.T) {
 	history := weeklyStockHistory()
 	got, err := Handle(ToolSelectForecastModel, map[string]any{

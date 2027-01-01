@@ -395,7 +395,9 @@ func toolSelect(args map[string]any) (any, error) {
 		// Legacy MASE comparison is only for intermittent demand. A smooth or
 		// trending series keeps the auto choice even when scores are empty.
 		for _, model := range []string{"croston", "sba", "tsb", "seasonal_naive"} {
-			btArgs := map[string]any{"values": observed, "horizon": horizon, "model": model, "origins": 3}
+			// A short intermittent series still needs one fold. The default
+			// min_train of 12 would otherwise leave every candidate unscored.
+			btArgs := map[string]any{"values": observed, "horizon": horizon, "model": model, "origins": 3, "min_train": max(4, horizon)}
 			if len(inventory) == len(observed) {
 				btArgs["inventory"] = inventory
 			}
@@ -415,8 +417,11 @@ func toolSelect(args map[string]any) (any, error) {
 		}
 		reason = fmt.Sprintf("lowest backtest error among intermittent models: %s", best)
 		if best == "" {
-			best = "naive"
-			reason = "no model completed a backtest; repeating the last value"
+			best = "sba"
+			if class.Class == "lumpy" {
+				best = "tsb"
+			}
+			reason = "no intermittent model completed a backtest; using a demand-rate forecast"
 		}
 	} else {
 		choice := ChooseAutoModel(observed, inventory, horizon, requestedPeriod, boolArg(args["non_negative"], true))
