@@ -70,7 +70,7 @@ When a result is wrong, correct it and say why:
 ./agent-factory rules --domain supplier-contract-routing
 ```
 
-The reason becomes a rule for every agent. `rules` shows where each rule came from and whether it helps or harms. Pass rules you already know to `build` with `--rule`.
+The reason becomes a rule for every agent. `rules` shows where each rule came from and whether it helps or harms. Pass rules you already know to `build` with `--rule`. A separate agent approves or refuses the rules the factory finds and gives its reason, and you can approve or pause any rule. In a domain built with `--ask-me`, those that need approval wait for you.
 
 You can also write the definition yourself, as the next step shows.
 

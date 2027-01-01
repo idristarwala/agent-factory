@@ -2,11 +2,11 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import { ruleCount, ruleScore } from "./rules";
+import { ruleCount, ruleReview, ruleScore } from "./rules";
 
 const rules = [
   { id: "r-on", statement: "Bills go to billing", source: "supplied", from: "You", state: "on", impact: { verdict: "helpful", compared: 50, right_with: 47, right_without: 43, fixed: 5, broken: 1 } },
-  { id: "r-bad", statement: "Night requests are low urgency", source: "discovered", from: "Found by the factory", state: "paused", why: "It made results worse", impact: { verdict: "harmful", compared: 50, right_with: 42, right_without: 47, fixed: 0, broken: 5 } },
+  { id: "r-bad", statement: "Night requests are low urgency", source: "discovered", from: "Found by the factory", state: "paused", why: "It made results worse", outside: true, review: { approved: true, reason: "It follows the goal.", by: "agent:rule-review" }, impact: { verdict: "harmful", compared: 50, right_with: 42, right_without: 47, fixed: 0, broken: 5 } },
   { id: "r-wait", statement: "Refunds over $200 go to a manager", source: "discovered", from: "Found by the factory", state: "waiting", why: "It affects money", impact: { verdict: "too_early", compared: 0 } },
   { id: "r-clash", statement: "Bills go to finance", source: "feedback", from: "Feedback from Ana", state: "waiting", why: "It disagrees with another rule", conflicts_with: ["r-on"], words: "send <b>bills</b> to finance" },
   { id: "r-off", statement: "Old rule", source: "supplied", state: "off" },
@@ -154,6 +154,12 @@ describe("rules", () => {
     expect(screen.queryByRole("region", { name: "Choose one rule" })).toBeNull();
   });
 
+  it("lets a person keep a waiting rule off", async () => {
+    const posts = serve("/rules/r-wait", "owner", false, { ...rules[2], state: "paused" });
+    await userEvent.click(await screen.findByRole("button", { name: "Keep this rule off" }));
+    await waitFor(() => expect(posts).toEqual([{ url: "/api/rules/r-wait/pause", body: {} }]));
+  });
+
   it("lets others read rules but not change them", async () => {
     serve("/rules/r-wait", "clerk");
     expect(await screen.findByText("Only an owner can change rules.")).toBeTruthy();
@@ -164,6 +170,18 @@ describe("rules", () => {
     serve("/rules", "owner", true);
     expect((await screen.findByRole("alert")).textContent).toContain("could not be loaded");
     expect(screen.queryByText(/There are no rules yet/)).toBeNull();
+  });
+
+  it("shows who decided about a rule and that it rests on outside information", async () => {
+    serve("/rules/r-bad");
+    expect(await screen.findByText("An agent approved it: It follows the goal.")).toBeTruthy();
+    expect(screen.getByText("Information from outside the factory")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Turn it on anyway" })).toBeTruthy();
+    expect(ruleReview({ review: { approved: false, reason: "It favors one customer" } })).toBe("An agent refused it: It favors one customer");
+    expect(ruleReview({ state: "on", review: { approved: false, reason: "It favors one customer" } })).toBe("A person switched it on. Before that, an agent refused it: It favors one customer");
+    expect(ruleReview({ state: "on", confirmed_by: "ana", confirmed_why: "New night team", review: { approved: true, reason: "It follows the goal." } })).toBe("A person switched it on: New night team. Before that, an agent approved it: It follows the goal.");
+    expect(ruleReview({ state: "on", confirmed_by: "ana" })).toBe("A person switched it on.");
+    expect(ruleReview({})).toBe("");
   });
 
   it("never scores a rule that was not compared", () => {
