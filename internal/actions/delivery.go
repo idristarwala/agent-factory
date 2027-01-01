@@ -1,4 +1,4 @@
-package engine
+package actions
 
 import (
 	"fmt"
@@ -19,7 +19,7 @@ func targetSupportsUndo(tgt target.Target) bool {
 	return tgt.Capabilities().SupportsUndo
 }
 
-func (f *Factory) capturePriorState(tgt target.Target) map[string]any {
+func (s *Service) capturePriorState(tgt target.Target) map[string]any {
 	if tgt == nil {
 		return nil
 	}
@@ -30,15 +30,15 @@ func (f *Factory) capturePriorState(tgt target.Target) map[string]any {
 	return cloneMap(state)
 }
 
-func (f *Factory) VerifyDelivery(actionID string) (model.Action, error) {
-	action, err := f.getAction(actionID)
+func (s *Service) VerifyDelivery(actionID string) (model.Action, error) {
+	action, err := s.Host.GetAction(actionID)
 	if err != nil {
 		return model.Action{}, err
 	}
 	switch action.State {
 	case model.ActionConfirmed, model.ActionSent, model.ActionUnknown, model.ActionShadowed, model.ActionUndone:
 	default:
-		return model.Action{}, f.refuse("Verify", "only a delivered change can be verified")
+		return model.Action{}, s.Host.Refuse("Verify", "only a delivered change can be verified")
 	}
 	if action.Shadow {
 		expected := action.Content
@@ -46,18 +46,18 @@ func (f *Factory) VerifyDelivery(actionID string) (model.Action, error) {
 			expected = action.PriorState
 		}
 		verification := model.DeliveryVerification{
-			State: model.VerifyMatched, Observed: cloneMap(expected), VerifiedAt: f.Clock.NowISO(),
+			State: model.VerifyMatched, Observed: cloneMap(expected), VerifiedAt: s.Host.Clock().NowISO(),
 			Note: "practice mode recorded the payload without sending",
 		}
 		action.Verification = &verification
-		if err := f.save("action", action.ID, action); err != nil {
+		if err := s.Host.Save("action", action.ID, action); err != nil {
 			return model.Action{}, err
 		}
 		return action, nil
 	}
-	tgt := f.targetFor(action.Target)
+	tgt := s.Host.TargetFor(action.Target)
 	if tgt == nil {
-		return model.Action{}, f.refuse("Verify", "unknown target "+action.Target)
+		return model.Action{}, s.Host.Refuse("Verify", "unknown target "+action.Target)
 	}
 	expected := action.Content
 	if action.State == model.ActionUndone {
@@ -65,16 +65,16 @@ func (f *Factory) VerifyDelivery(actionID string) (model.Action, error) {
 	}
 	read := readTarget(tgt, action.Key, expected)
 	verification := model.DeliveryVerification{
-		State: read.State, Observed: read.Observed, VerifiedAt: f.Clock.NowISO(), Note: read.Note, Error: read.Err,
+		State: read.State, Observed: read.Observed, VerifiedAt: s.Host.Clock().NowISO(), Note: read.Note, Error: read.Err,
 	}
 	if verification.State == "" {
 		verification.State = model.VerifyStillWaiting
 	}
 	action.Verification = &verification
-	if err := f.save("action", action.ID, action); err != nil {
+	if err := s.Host.Save("action", action.ID, action); err != nil {
 		return model.Action{}, err
 	}
-	f.event("verify_delivery", map[string]any{"action_id": action.ID, "state": verification.State})
+	s.Host.Event("verify_delivery", map[string]any{"action_id": action.ID, "state": verification.State})
 	return action, nil
 }
 
@@ -111,27 +111,27 @@ func contentObserved(observed, expected map[string]any) bool {
 	return true
 }
 
-func (f *Factory) UndoDelivery(actionID, actorID, reason string) (model.Action, error) {
-	action, err := f.getAction(actionID)
+func (s *Service) UndoDelivery(actionID, actorID, reason string) (model.Action, error) {
+	action, err := s.Host.GetAction(actionID)
 	if err != nil {
 		return model.Action{}, err
 	}
-	d, err := f.getDomain(action.DomainID)
+	d, err := s.Host.GetDomain(action.DomainID)
 	if err != nil {
 		return model.Action{}, err
 	}
-	person, err := f.person(actorID)
+	person, err := s.Host.Person(actorID)
 	if err != nil {
 		return model.Action{}, err
 	}
 	if !hasAuthority(person, d, "act") && !hasAuthority(person, d, "decide") {
-		return model.Action{}, f.refuse("Undo", "undo needs decide or act authority")
+		return model.Action{}, s.Host.Refuse("Undo", "undo needs decide or act authority")
 	}
-	return f.reverseDelivery(actionID, actorID, reason)
+	return s.ReverseDelivery(actionID, actorID, reason)
 }
 
-func (f *Factory) reverseDelivery(actionID, actorID, reason string) (model.Action, error) {
-	action, err := f.getAction(actionID)
+func (s *Service) ReverseDelivery(actionID, actorID, reason string) (model.Action, error) {
+	action, err := s.Host.GetAction(actionID)
 	if err != nil {
 		return model.Action{}, err
 	}
@@ -139,64 +139,64 @@ func (f *Factory) reverseDelivery(actionID, actorID, reason string) (model.Actio
 		return model.Action{}, errs.NewConflict("this delivery was already undone")
 	}
 	if action.State != model.ActionConfirmed {
-		return model.Action{}, f.refuse("Undo", "only a confirmed delivery can be undone")
+		return model.Action{}, s.Host.Refuse("Undo", "only a confirmed delivery can be undone")
 	}
 	if action.Shadow {
-		return model.Action{}, f.refuse("Undo", "practice mode did not send a change, so there is nothing to reverse")
+		return model.Action{}, s.Host.Refuse("Undo", "practice mode did not send a change, so there is nothing to reverse")
 	}
-	tgt := f.targetFor(action.Target)
+	tgt := s.Host.TargetFor(action.Target)
 	if tgt == nil {
-		return model.Action{}, f.refuse("Undo", "unknown target "+action.Target)
+		return model.Action{}, s.Host.Refuse("Undo", "unknown target "+action.Target)
 	}
 	if !targetSupportsUndo(tgt) {
-		return model.Action{}, f.refuse("Undo", "this target does not support reversal; the delivered change cannot be undone automatically")
+		return model.Action{}, s.Host.Refuse("Undo", "this target does not support reversal; the delivered change cannot be undone automatically")
 	}
 	undoer, ok := tgt.(target.Undoer)
 	if !ok {
-		return model.Action{}, f.refuse("Undo", "this target does not support reversal; the delivered change cannot be undone automatically")
+		return model.Action{}, s.Host.Refuse("Undo", "this target does not support reversal; the delivered change cannot be undone automatically")
 	}
 	action.UndoReason = first(reason, "reversed by operator")
 	action.UndoneBy = actorID
-	if err := f.save("action", action.ID, action); err != nil {
+	if err := s.Host.Save("action", action.ID, action); err != nil {
 		return model.Action{}, err
 	}
-	f.event("undo_intent", map[string]any{"action_id": action.ID, "actor_id": actorID, "reason": action.UndoReason})
+	s.Host.Event("undo_intent", map[string]any{"action_id": action.ID, "actor_id": actorID, "reason": action.UndoReason})
 	result := undoer.Undo(action.Key, action.Content, action.PriorState)
 	if result.LostReply || result.Applied == nil {
 		action.State = model.ActionUnknown
-		if err := f.save("action", action.ID, action); err != nil {
+		if err := s.Host.Save("action", action.ID, action); err != nil {
 			return model.Action{}, err
 		}
-		receipt := model.Receipt{ID: ids.New("rcp"), ActionID: action.ID, Outcome: model.ReceiptUnknown, Proof: first(result.Proof, "undo outcome is unknown"), RecordedAt: f.Clock.NowISO()}
-		_ = f.save("receipt", receipt.ID, receipt)
-		return action, f.refuse("Undo", first(result.Proof, "undo outcome is unknown"))
+		receipt := model.Receipt{ID: ids.New("rcp"), ActionID: action.ID, Outcome: model.ReceiptUnknown, Proof: first(result.Proof, "undo outcome is unknown"), RecordedAt: s.Host.Clock().NowISO()}
+		_ = s.Host.Save("receipt", receipt.ID, receipt)
+		return action, s.Host.Refuse("Undo", first(result.Proof, "undo outcome is unknown"))
 	}
 	if !*result.Applied {
 		if result.Proof == "already undone" {
 			return model.Action{}, errs.NewConflict("this delivery was already undone")
 		}
-		return model.Action{}, f.refuse("Undo", first(result.Proof, "the target refused undo"))
+		return model.Action{}, s.Host.Refuse("Undo", first(result.Proof, "the target refused undo"))
 	}
 	action.State = model.ActionUndone
 	action.UndoneBy = actorID
 	action.UndoReason = first(reason, "reversed by operator")
-	action.UndoneAt = f.Clock.NowISO()
-	if err := f.save("action", action.ID, action); err != nil {
+	action.UndoneAt = s.Host.Clock().NowISO()
+	if err := s.Host.Save("action", action.ID, action); err != nil {
 		return model.Action{}, err
 	}
-	f.event("undo_delivery", map[string]any{
+	s.Host.Event("undo_delivery", map[string]any{
 		"action_id": action.ID, "actor_id": actorID, "reason": action.UndoReason, "proof": result.Proof,
 	})
-	f.attributeUndoDrift(action)
-	verified, err := f.VerifyDelivery(action.ID)
+	s.Host.AttributeUndoDrift(action)
+	verified, err := s.VerifyDelivery(action.ID)
 	if err != nil {
 		return action, nil
 	}
 	return verified, nil
 }
 
-func (f *Factory) autoVerify(action model.Action) model.Action {
-	verified, err := f.VerifyDelivery(action.ID)
+func (s *Service) autoVerify(action model.Action) model.Action {
+	verified, err := s.VerifyDelivery(action.ID)
 	if err != nil {
 		return action
 	}
