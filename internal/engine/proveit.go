@@ -46,19 +46,28 @@ type ProveItDomain struct {
 
 // DiscoveryConfirmResult is the Agent Factory discovery and confirmation path.
 type DiscoveryConfirmResult struct {
-	DomainID        string           `json:"domain_id"`
-	Candidates      []map[string]any `json:"candidates"`
-	Confirmed       []map[string]any `json:"confirmed"`
-	HypothesesTried int              `json:"hypotheses_tried"`
-	Correction      string           `json:"correction"`
-	Alpha           float64          `json:"alpha"`
-	HoldoutSplitID  string           `json:"holdout_split_id,omitempty"`
-	Detector        string           `json:"detector"`
-	Recovered       bool             `json:"recovered,omitempty"`
-	Recovery        string           `json:"recovery,omitempty"`
-	OriginalError   string           `json:"original_error,omitempty"`
-	Path            string           `json:"path,omitempty"`
-	Fallback        string           `json:"fallback_reason,omitempty"`
+	DomainID        string                          `json:"domain_id"`
+	Candidates      []map[string]any                `json:"candidates"`
+	Confirmed       []map[string]any                `json:"confirmed"`
+	HypothesesTried int                             `json:"hypotheses_tried"`
+	Correction      string                          `json:"correction"`
+	Alpha           float64                         `json:"alpha"`
+	HoldoutSplitID  string                          `json:"holdout_split_id,omitempty"`
+	Detector        string                          `json:"detector"`
+	Recovered       bool                            `json:"recovered,omitempty"`
+	Recovery        string                          `json:"recovery,omitempty"`
+	OriginalError   string                          `json:"original_error,omitempty"`
+	Path            string                          `json:"path,omitempty"`
+	Fallback        string                          `json:"fallback_reason,omitempty"`
+	BySource        map[string]DiscoverySourceScore `json:"by_source,omitempty"`
+}
+
+// DiscoverySourceScore is planted-pattern confirmation counted by finding source.
+// Recall and FDR need labels, so the benchmark harness fills those in. The engine
+// reports the confirmed findings that belong to each source.
+type DiscoverySourceScore struct {
+	Confirmed int              `json:"confirmed"`
+	Findings  []map[string]any `json:"findings"`
 }
 
 // FDRTrial is one null or planted trial after confirmation.
@@ -182,6 +191,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	result := DiscoveryConfirmResult{
 		DomainID: domainID, Correction: learning.DefaultCorrection, Alpha: learning.DefaultAlpha,
 		Detector: "engine.discovery.specialist", Candidates: []map[string]any{}, Confirmed: []map[string]any{},
+		BySource: map[string]DiscoverySourceScore{},
 	}
 	vocab := f.patternVocab(domainID)
 	d := model.Domain{ID: domainID, PatternVocab: vocab}
@@ -230,24 +240,26 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	result.HoldoutSplitID = split.ID
 	for i, cand := range candidates {
 		cand.Measure = first(cand.Measure, plan.Measure)
+		path := first(cand.Path, result.Path)
 		row := map[string]any{
 			"mechanism": cand.Mechanism, "slice": cand.Slice, "onset": cand.Onset,
 			"support": cand.Support, "raw_p": raw[i], "adjusted_p": adjusted[i],
 			"correction": learning.DefaultCorrection, "confirmed": false,
-			"query_kind": first(cand.QueryKind, plan.Kind), "path": first(cand.Path, result.Path),
+			"query_kind": first(cand.QueryKind, plan.Kind), "path": path, "source": discoveryFindingSource(path),
 		}
 		result.Candidates = append(result.Candidates, row)
 		if adjusted[i] > learning.DefaultAlpha || !ebh[i] || !discoveryEffectPasses(cand, discovery, first(cand.Measure, plan.Measure)) {
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}
-		holdOK, _, holdErr := f.replicateDiscoveryHoldout(candidateQueryPlan(cand, plan.SliceKeys), cand, holdoutRecords, d, req)
+		holdPlan := candidateQueryPlan(cand, plan.SliceKeys)
+		holdOK, _, holdErr := f.replicateDiscoveryHoldout(holdPlan, cand, holdoutRecords, d, req)
 		if holdErr != nil || !holdOK {
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}
 		subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: first(cand.Measure, plan.Measure), Effect: cand.Effect, LevelShift: cand.LevelShift, EventOver: cand.EventOver})
+		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: first(cand.Measure, plan.Measure), Effect: cand.Effect, LevelShift: cand.LevelShift, EventOver: cand.EventOver, sqlSchema: cand.sqlSchema})
 		gate, gateErr := f.RunReplicationGate(domainID, "pattern", subject, 1, true)
 		row["replication"] = gate
 		if gateErr != nil || !gate.Passed {
@@ -262,7 +274,23 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 		result.Confirmed = append(result.Confirmed, row)
 		_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "confirmed", raw[i], adjusted[i])
 	}
+	result.BySource = scoreDiscoverySources(result.Confirmed)
 	return result, nil
+}
+
+func scoreDiscoverySources(confirmed []map[string]any) map[string]DiscoverySourceScore {
+	out := map[string]DiscoverySourceScore{}
+	for _, row := range confirmed {
+		source := strings.TrimSpace(fmt.Sprint(row["source"]))
+		if source == "" || source == "<nil>" {
+			source = discoveryFindingSource(fmt.Sprint(row["path"]))
+		}
+		score := out[source]
+		score.Findings = append(score.Findings, row)
+		score.Confirmed = len(score.Findings)
+		out[source] = score
+	}
+	return out
 }
 
 func (f *Factory) markHypothesisBySlice(domainID, invID, snap string, cand detectedPattern, status string, rawP, adjP float64) error {

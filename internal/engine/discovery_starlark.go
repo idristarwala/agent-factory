@@ -24,6 +24,9 @@ type DiscoveryQueryPlan struct {
 	Turns         int      `json:"turns,omitempty"`
 	// TimeFields are the time columns the pack declares, for tests over time.
 	TimeFields []string `json:"-"`
+	// sqlSchema is the discovery SQL layout. Holdout runs reuse it so an alias
+	// chosen during discovery still exists when a later partition omits a column.
+	sqlSchema discoverySQLSchema
 }
 
 const discoveryStarlarkTemplate = `

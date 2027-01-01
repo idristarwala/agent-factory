@@ -21,6 +21,7 @@ Read this when you change scoring, scorecards, backtests, live outcomes, or benc
 - The offline scorecard pipeline invokes the `agent-factory` binary and records measured results, including weaker scores.
 - Offline reproduction needs no paid model calls.
 - A live sweep is manual and cost-capped.
+- Pattern discovery scorecards count model-plan recall and false discovery rate separately from the pack-detector fallback. `python3 benchmarks/phase13/harness/path_metrics.py` reports `by_source`, including planted FDR, null FDR, and combined FDR. `by_path` counts planted false discoveries as well as null findings. A repeated correct finding counts as a false discovery, so duplicates cannot lower FDR. Offline runs use the pack detector, so model-plan recall there is 0 unless a recorded model plan is supplied.
 
 ## Benchmark figures
 

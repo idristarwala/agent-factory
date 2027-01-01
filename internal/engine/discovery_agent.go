@@ -144,6 +144,7 @@ func candidateQueryPlan(cand detectedPattern, keys []string) DiscoveryQueryPlan 
 	case "tool", discoveryKindClaim:
 	case "sql":
 		plan.SQL = cand.Query
+		plan.sqlSchema = cand.sqlSchema
 	default:
 		plan.Kind = "starlark"
 		plan.Starlark = cand.Query
@@ -192,11 +193,23 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 		if pre.Repaired != "" {
 			query = pre.Repaired
 		}
-		rows, err := executeDiscoverySQL(query, records, 20000)
+		schema := plan.sqlSchema
+		if len(schema.names) == 0 {
+			var schemaErr error
+			schema, schemaErr = discoverySQLSchemaFrom(records)
+			if schemaErr != nil {
+				return nil, schemaErr
+			}
+		}
+		rows, err := executeDiscoverySQLSchema(query, records, 20000, schema)
 		if err != nil {
 			return nil, err
 		}
+		for _, row := range rows {
+			normalizeSQLSliceKeys(row, plan.SliceKeys)
+		}
 		raw = rows
+		plan.sqlSchema = schema
 	default:
 		script := plan.Starlark
 		pre := PreflightStarlark(script, records)
@@ -222,7 +235,7 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 			"measure":     plan.Measure,
 			"time_fields": timeFields,
 			"mechanism":   first(plan.Mechanism, "slice_difference"),
-		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: 64, MaxRows: 20000, Analytics: true})
+		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: 64, MaxRows: 20000, MaxScript: discoveryMaxScript, Analytics: true})
 		if err != nil {
 			return nil, err
 		}
@@ -243,6 +256,11 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 		}
 	}
 	found = scoreDiscoveryFindings(found, records, plan)
+	if plan.Kind == "sql" {
+		for i := range found {
+			found[i].sqlSchema = plan.sqlSchema
+		}
+	}
 	sort.Slice(found, func(i, j int) bool {
 		if found[i].Effect == found[j].Effect {
 			return found[i].Mechanism < found[j].Mechanism
@@ -314,7 +332,7 @@ func parseDiscoveryFindings(raw any, plan DiscoveryQueryPlan) []detectedPattern 
 			slice = typed
 		default:
 			for _, key := range plan.SliceKeys {
-				if v, ok := row[key]; ok {
+				if v, ok := recordField(row, key); ok {
 					slice[key] = v
 				}
 			}
@@ -501,11 +519,44 @@ func sliceMatches(slice map[string]any, rec map[string]any) bool {
 		return true
 	}
 	for k, v := range slice {
-		if asString(rec[k]) != asString(v) {
+		got, ok := recordField(rec, k)
+		if !ok || asString(got) != asString(v) {
 			return false
 		}
 	}
 	return true
+}
+
+// recordField reads a column without regard to case. Two spellings on one row
+// are ambiguous, so the lookup reports the column as absent.
+func recordField(rec map[string]any, name string) (any, bool) {
+	if v, ok := rec[name]; ok {
+		return v, true
+	}
+	var found any
+	matches := 0
+	for key, value := range rec {
+		if strings.EqualFold(key, name) {
+			found = value
+			matches++
+		}
+	}
+	if matches != 1 {
+		return nil, false
+	}
+	return found, true
+}
+
+// normalizeSQLSliceKeys copies a case-variant SQL column onto the plan's slice key.
+func normalizeSQLSliceKeys(row map[string]any, keys []string) {
+	for _, key := range keys {
+		if _, ok := row[key]; ok {
+			continue
+		}
+		if v, ok := recordField(row, key); ok {
+			row[key] = v
+		}
+	}
 }
 
 func sliceSupport(hit detectedPattern, records []map[string]any) int {
@@ -519,46 +570,59 @@ func sliceSupport(hit detectedPattern, records []map[string]any) int {
 }
 
 func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([]map[string]any, error) {
+	return executeDiscoverySQLSchema(query, records, maxRows, discoverySQLSchema{})
+}
+
+func executeDiscoverySQLSchema(query string, records []map[string]any, maxRows int, schema discoverySQLSchema) ([]map[string]any, error) {
 	if err := sqlLooksReadOnly(query); err != nil {
 		return nil, err
 	}
 	if maxRows <= 0 {
 		maxRows = 20000
 	}
+	folded, err := foldDiscoveryRecords(records)
+	if err != nil {
+		return nil, err
+	}
+	if len(schema.names) == 0 {
+		schema, err = discoverySQLSchemaFrom(records)
+		if err != nil {
+			return nil, err
+		}
+	}
 	db, err := sql.Open("sqlite", "file:"+ids.New("discsql")+"?mode=memory")
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
-	cols := []string{"id TEXT"}
-	names := []string{"id"}
-	seen := map[string]bool{"id": true}
-	if len(records) > 0 {
-		for key := range records[0] {
-			if !safeSQLIdent(key) || seen[key] {
-				continue
-			}
-			seen[key] = true
-			cols = append(cols, key+" TEXT")
-			names = append(names, key)
-		}
+	names, sources, aliases := schema.names, schema.sources, schema.aliases
+	cols := make([]string, len(names))
+	for i, name := range names {
+		cols[i] = quoteSQLIdent(name) + " TEXT"
 	}
 	if _, err := db.Exec(`CREATE TABLE records (` + strings.Join(cols, ",") + `)`); err != nil {
 		return nil, err
 	}
 	placeholders := make([]string, len(names))
-	for i := range names {
+	quoted := make([]string, len(names))
+	for i, name := range names {
 		placeholders[i] = "?"
+		quoted[i] = quoteSQLIdent(name)
 	}
-	stmt := `INSERT INTO records(` + strings.Join(names, ",") + `) VALUES (` + strings.Join(placeholders, ",") + `)`
-	for i, rec := range records {
+	stmt := `INSERT INTO records(` + strings.Join(quoted, ",") + `) VALUES (` + strings.Join(placeholders, ",") + `)`
+	for i, rec := range folded {
 		args := make([]any, len(names))
-		for j, name := range names {
-			if name == "id" && asString(rec["id"]) == "" {
+		for j, name := range sources {
+			value, present := rec[strings.ToLower(name)]
+			if name == "id" && (!present || asString(value) == "") {
 				args[j] = fmt.Sprintf("row-%d", i+1)
 				continue
 			}
-			args[j] = fmt.Sprint(rec[name])
+			if !present || value == nil {
+				args[j] = nil
+				continue
+			}
+			args[j] = fmt.Sprint(value)
 		}
 		if _, err := db.Exec(stmt, args...); err != nil {
 			return nil, err
@@ -590,9 +654,116 @@ func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([
 		for i, name := range colNames {
 			row[name] = sqlCell(vals[i])
 		}
+		restoreDiscoverySQLAliases(row, aliases)
 		out = append(out, row)
 	}
 	return out, rows.Err()
+}
+
+// discoverySQLSchema is the column layout one discovery SQL run loads.
+type discoverySQLSchema struct {
+	names   []string
+	sources []string
+	aliases map[string]string
+}
+
+func discoverySQLSchemaFrom(records []map[string]any) (discoverySQLSchema, error) {
+	names, sources, aliases, err := discoverySQLColumns(records)
+	if err != nil {
+		return discoverySQLSchema{}, err
+	}
+	return discoverySQLSchema{names: names, sources: sources, aliases: aliases}, nil
+}
+
+func (s discoverySQLSchema) identity() string {
+	keys := make([]string, 0, len(s.aliases))
+	for key := range s.aliases {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, key+"="+s.aliases[key])
+	}
+	return strings.Join(s.names, ",") + "|" + strings.Join(parts, ",")
+}
+
+// foldDiscoveryRecords validates each row once and indexes its columns by lowercase name.
+func foldDiscoveryRecords(records []map[string]any) ([]map[string]any, error) {
+	out := make([]map[string]any, len(records))
+	for i, rec := range records {
+		folded, err := foldDiscoveryRecord(rec)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = folded
+	}
+	return out, nil
+}
+
+func foldDiscoveryRecord(rec map[string]any) (map[string]any, error) {
+	folded := make(map[string]any, len(rec))
+	for key, value := range rec {
+		name := strings.ToLower(key)
+		if _, exists := folded[name]; exists {
+			return nil, fmt.Errorf("record has two spellings of %q", name)
+		}
+		folded[name] = value
+	}
+	return folded, nil
+}
+
+// discoverySQLColumns lists the loaded columns, including a safe alias for each
+// SQLite keyword. Names are unique without regard to case, because SQLite is.
+func discoverySQLColumns(records []map[string]any) (names, sources []string, aliases map[string]string, err error) {
+	names = []string{"id"}
+	sources = []string{"id"}
+	taken := map[string]bool{"id": true}
+	extra := []string{}
+	if _, err := foldDiscoveryRecords(records); err != nil {
+		return nil, nil, nil, err
+	}
+	for _, rec := range records {
+		for key := range rec {
+			folded := strings.ToLower(key)
+			if !safeSQLIdent(key) || taken[folded] {
+				continue
+			}
+			taken[folded] = true
+			extra = append(extra, key)
+		}
+	}
+	sort.Strings(extra)
+	aliases = map[string]string{}
+	for _, key := range extra {
+		names = append(names, key)
+		sources = append(sources, key)
+		if !sqlReservedIdent(key) {
+			continue
+		}
+		alias := discoverySQLAlias(key, taken)
+		taken[strings.ToLower(alias)] = true
+		names = append(names, alias)
+		sources = append(sources, key)
+		aliases[key] = alias
+	}
+	return names, sources, aliases, nil
+}
+
+// restoreDiscoverySQLAliases copies an alias projection back to the original
+// column name, so a slice key such as group is still present.
+func restoreDiscoverySQLAliases(row map[string]any, aliases map[string]string) {
+	for original, alias := range aliases {
+		if _, exists := row[original]; exists {
+			continue
+		}
+		for key, value := range row {
+			if strings.EqualFold(key, alias) {
+				row[original] = value
+				break
+			}
+		}
+	}
 }
 
 func sqlCell(v any) any {
@@ -674,6 +845,59 @@ func starlarkReadyRecords(records []map[string]any) []map[string]any {
 		out = append(out, row)
 	}
 	return out
+}
+
+func quoteSQLIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+func sqlReservedIdent(name string) bool {
+	_, ok := sqliteKeywords[strings.ToLower(name)]
+	return ok
+}
+
+func discoverySQLAlias(name string, taken map[string]bool) string {
+	base := "sql_" + strings.ToLower(name)
+	alias := base
+	for n := 2; taken[strings.ToLower(alias)]; n++ {
+		alias = fmt.Sprintf("%s_%d", base, n)
+	}
+	return alias
+}
+
+func discoverySQLAliases(records []map[string]any) map[string]string {
+	_, _, aliases, err := discoverySQLColumns(records)
+	if err != nil {
+		return nil
+	}
+	return aliases
+}
+
+// sqliteKeywords is the SQLite keyword list. A column with one of these names
+// is also loaded under a safe alias.
+var sqliteKeywords = map[string]struct{}{
+	"abort": {}, "action": {}, "add": {}, "after": {}, "all": {}, "alter": {}, "always": {}, "analyze": {}, "and": {}, "as": {}, "asc": {}, "attach": {}, "autoincrement": {},
+	"before": {}, "begin": {}, "between": {}, "by": {}, "cascade": {}, "case": {}, "cast": {}, "check": {}, "collate": {}, "column": {}, "commit": {}, "conflict": {}, "constraint": {}, "create": {}, "cross": {}, "current": {}, "current_date": {}, "current_time": {}, "current_timestamp": {},
+	"database": {}, "default": {}, "deferrable": {}, "deferred": {}, "delete": {}, "desc": {}, "detach": {}, "distinct": {}, "do": {}, "drop": {},
+	"each": {}, "else": {}, "end": {}, "escape": {}, "except": {}, "exclude": {}, "exclusive": {}, "exists": {}, "explain": {},
+	"fail": {}, "filter": {}, "first": {}, "following": {}, "for": {}, "foreign": {}, "from": {}, "full": {},
+	"generated": {}, "glob": {}, "group": {}, "groups": {},
+	"having": {},
+	"if":     {}, "ignore": {}, "immediate": {}, "in": {}, "index": {}, "indexed": {}, "initially": {}, "inner": {}, "insert": {}, "instead": {}, "intersect": {}, "into": {}, "is": {}, "isnull": {},
+	"join": {},
+	"key":  {},
+	"last": {}, "left": {}, "like": {}, "limit": {},
+	"match": {}, "materialized": {},
+	"natural": {}, "no": {}, "not": {}, "nothing": {}, "notnull": {}, "null": {}, "nulls": {},
+	"of": {}, "offset": {}, "on": {}, "or": {}, "order": {}, "others": {}, "outer": {}, "over": {},
+	"partition": {}, "plan": {}, "pragma": {}, "preceding": {}, "primary": {},
+	"query": {},
+	"raise": {}, "range": {}, "recursive": {}, "references": {}, "regexp": {}, "reindex": {}, "release": {}, "rename": {}, "replace": {}, "restrict": {}, "returning": {}, "right": {}, "rollback": {}, "row": {}, "rows": {},
+	"savepoint": {}, "select": {}, "set": {},
+	"table": {}, "temp": {}, "temporary": {}, "then": {}, "ties": {}, "to": {}, "transaction": {}, "trigger": {},
+	"unbounded": {}, "union": {}, "unique": {}, "update": {}, "using": {},
+	"vacuum": {}, "values": {}, "view": {}, "virtual": {},
+	"when": {}, "where": {}, "window": {}, "with": {}, "without": {},
 }
 
 func casesToDiscoveryRecords(cases []model.Case) []map[string]any {

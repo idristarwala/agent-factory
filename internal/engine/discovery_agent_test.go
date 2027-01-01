@@ -172,6 +172,11 @@ func defineDiscoveryDomain(t *testing.T, f *engine.Factory, vocab model.PatternV
 
 func loadDiscoveryPackBySliceKey(t *testing.T, f *engine.Factory, key string) model.Domain {
 	t.Helper()
+	return loadDiscoveryPackBySliceKeys(t, f, key)
+}
+
+func loadDiscoveryPackBySliceKeys(t *testing.T, f *engine.Factory, keys ...string) model.Domain {
+	t.Helper()
 	root := filepath.Join("..", "..", "benchmarks", "phase13", "domains")
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -185,10 +190,17 @@ func loadDiscoveryPackBySliceKey(t *testing.T, f *engine.Factory, key string) mo
 		if loadErr != nil {
 			continue
 		}
-		matched := false
-		for _, sliceKey := range loaded.PatternVocab.SliceKeys {
-			if sliceKey == key {
-				matched = true
+		matched := true
+		for _, key := range keys {
+			found := false
+			for _, sliceKey := range loaded.PatternVocab.SliceKeys {
+				if sliceKey == key {
+					found = true
+					break
+				}
+			}
+			if !found {
+				matched = false
 				break
 			}
 		}
@@ -211,7 +223,7 @@ func loadDiscoveryPackBySliceKey(t *testing.T, f *engine.Factory, key string) mo
 		}
 		return d
 	}
-	t.Fatalf("no discovery pack declares slice key %s", key)
+	t.Fatalf("no discovery pack declares slice keys %v", keys)
 	return model.Domain{}
 }
 
