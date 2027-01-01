@@ -92,3 +92,25 @@ func geminiThinking(model, effort string, limit int) map[string]any {
 	}
 	return map[string]any{"thinkingLevel": effort}
 }
+
+// grokEffort is the nearest level a Grok model accepts. Only Grok 4.3 can stop
+// reasoning, and the others refuse "none".
+func grokEffort(model, effort string) string {
+	effort = strings.ToLower(effort)
+	if effort == "minimal" {
+		effort = "low"
+	}
+	if ofFamily(model, "grok-4.3") {
+		if effort == "high" || effort == "xhigh" {
+			effort = "medium"
+		}
+		return effort
+	}
+	if effort == "none" {
+		return "low"
+	}
+	if effort == "xhigh" && !ofFamily(model, "grok-4.6", "grok-4.7") {
+		return "high"
+	}
+	return effort
+}

@@ -580,6 +580,9 @@ func (f *Factory) runToolLoop(ctx context.Context, c model.Case, d model.Domain,
 			Tools: f.advertiseTools(tools), Messages: toProviderMessages(repairChatToolPairing(messages)),
 			Images: providerImages(f.caseImages(c)), MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
 		}
+		if proposalMode {
+			providers.AttachProposalSchema(&req)
+		}
 		if override, ok := proposeCallFrom(ctx); ok {
 			if override.MaxTokens > 0 {
 				req.MaxTokens = override.MaxTokens
@@ -765,6 +768,9 @@ func (f *Factory) runToolLoop(ctx context.Context, c model.Case, d model.Domain,
 				AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
 				Messages: toProviderMessages(repairChatToolPairing(messages)), Images: providerImages(f.caseImages(c)),
 				MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
+			}
+			if proposalMode {
+				providers.AttachProposalSchema(&synth)
 			}
 			synthResp, synthErr := f.completeTurnWithFallback(c, d, synth)
 			usage = addProviderUsage(usage, synthResp.Usage)
