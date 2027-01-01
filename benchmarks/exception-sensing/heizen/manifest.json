@@ -1,0 +1,44 @@
+{
+  "id": "heizen-exceptions",
+  "name": "Heizen Supply Chain Exceptions",
+  "version": "1.0",
+  "source_url": "https://www.heizen.work/lab/exception-taxonomy-dataset",
+  "download_url": "https://www.heizen.work/lab-files/exception-taxonomy-dataset.zip",
+  "license": "CC BY 4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "credit": "Heizen (heizen.work)",
+  "checksum_algorithm": "sha256",
+  "checksum": "11082f6414326b8a9b920f40a0dbb016376af3d156dda73b57e82130300d128c",
+  "access": "public",
+  "login_required": false,
+  "synthetic": true,
+  "notes": "Synthetic practice data. Do not quote volumes, mix, or resolution times as industry statistics.",
+  "split": {
+    "method": "date",
+    "train_before": "2026-11-01",
+    "heldout_from": "2026-11-01"
+  },
+  "label_columns": [
+    "family",
+    "code",
+    "exception_type",
+    "severity",
+    "owner_role",
+    "resolution_kind",
+    "status",
+    "hours_to_resolve"
+  ],
+  "agent_columns": [
+    "id",
+    "created_date",
+    "site",
+    "supplier_id",
+    "description",
+    "related_id"
+  ],
+  "planted_patterns": [
+    {"supplier_id": "SUP-007", "code": "B-PRC"},
+    {"supplier_id": "SUP-019", "code": "B-NCF"}
+  ],
+  "seed": 832
+}

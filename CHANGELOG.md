@@ -4,6 +4,7 @@
 
 ### Evaluation
 
+- The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
 - Store-inventory exceptions are derived by versioned rules for forecast divergence, low days of cover, and promo-adjusted overstock. Holiday, promotion, and weather days are distractors unless a rule fires. Detection, consecutive-day dedup, and root-cause attribution score predictions keyed by id. CI uses the committed CC0 sample. See #834.
 
 ### Domains
