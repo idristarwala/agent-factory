@@ -2,7 +2,7 @@
 
 > An open source platform for running AI agents on operational work. Agents propose answers, code checks them, and people control what changes. Corrections in plain language become tested rules. It ships as one Go binary with a CLI, an HTTP API, workers, and a web UI.
 
-A domain is a folder of files that describes one kind of work. The worker model proposes, the steward interprets feedback, and the judge comments on rule tests. Evidence is `present`, `absent`, `unknown`, or `failed`. SQLite is the default store, and PostgreSQL supports several nodes. Both isolate tenants and migrate schema versions in place.
+A domain is a folder of files that describes one kind of work. The worker model proposes, the steward interprets feedback, and the judge comments on rule tests. Goal builds and improvements live in `internal/steward`. Evidence is `present`, `absent`, `unknown`, or `failed`. SQLite is the default store, and PostgreSQL supports several nodes. Both isolate tenants and migrate schema versions in place.
 
 ## Use
 
@@ -22,7 +22,7 @@ A domain is a folder of files that describes one kind of work. The worker model 
 
 ## Understand
 
-- [Architecture](docs/ARCHITECTURE.md): components, flows, storage, and state machines. Prove It scorecards are built in `internal/scorecard`. Trust, the arbiter, approvals, and rules live in `internal/governance`
+- [Architecture](docs/ARCHITECTURE.md): components, flows, storage, and state machines. Prove It scorecards are built in `internal/scorecard`. Goal builds live in `internal/steward`. Trust, the arbiter, approvals, and rules live in `internal/governance`
 - [Design decisions](DESIGN.md): choices and reasons
 - [Evaluation](docs/evaluation.md): scoring a domain, live outcomes, outcome autonomy, and the release scorecard
 - [Benchmarks](benchmarks/README.md): results and method

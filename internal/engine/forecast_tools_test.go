@@ -81,11 +81,6 @@ func TestOnlyOfferedForecastToolsRun(t *testing.T) {
 	if got := call(nil, forecast.ToolForecastSeries); !got.IsError {
 		t.Fatal("an agent with no tools ran one")
 	}
-	draft := parseStewardDraft(map[string]any{"tools": []any{forecast.ToolForecastTSFM}, "agents": []any{
-		map[string]any{"id": "a", "role": "a", "prompt": "Forecast.", "tools": []any{forecast.ToolForecastTSFM}}}}, 3, stewardGrants)
-	if len(draft.Agents) != 1 || len(draft.Tools) > 0 || len(draft.Agents[0].Tools) > 0 {
-		t.Fatalf("the draft was granted %v and %+v", draft.Tools, draft.Agents)
-	}
 }
 
 func TestSeriesByNameKeepsEvidenceStates(t *testing.T) {
@@ -128,25 +123,5 @@ func TestSeriesByNameKeepsEvidenceStates(t *testing.T) {
 	}
 	if _, err := fill("nothing"); err == nil || !strings.HasSuffix(err.Error(), "it has note, returns, sales, stock, week") {
 		t.Fatalf("the names on offer: %v", err)
-	}
-}
-
-func TestAnswersComparedAsTextAndNumbers(t *testing.T) {
-	for _, tt := range []struct {
-		got, want string
-		same      bool
-	}{{"a+b;c", "a+b; c", true}, {" red  shoe ", "red shoe", true}, {"1 2", "12", false}, {"a b", "ab", false}} {
-		if sameText(tt.got, tt.want) != tt.same {
-			t.Errorf("%q and %q: want same %v", tt.got, tt.want, tt.same)
-		}
-	}
-	d := model.Domain{AnswerFields: []model.AnswerField{{Name: "units", Type: "number"}}}
-	for _, tt := range []struct {
-		got, want any
-		near      float64
-	}{{90.0, 100.0, 0.9}, {"100", 100.0, 1}, {500.0, 100.0, 0}, {0.0, 0.0, 1}, {3.0, 0.0, 0}, {"NaN", 100.0, 0}, {"many", 100.0, 0}, {nil, 100.0, 0}} {
-		if near, _ := closeness(d, map[string]any{"units": tt.got}, tt.want); near != tt.near {
-			t.Errorf("%v for %v: %v", tt.got, tt.want, near)
-		}
 	}
 }

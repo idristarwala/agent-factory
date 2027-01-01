@@ -13,23 +13,12 @@ import (
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/steward"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 // LabeledCase is one past case with a known ground-truth answer.
-type LabeledCase struct {
-	ID           string           `json:"id"`
-	ItemID       string           `json:"item_id,omitempty"`
-	Input        map[string]any   `json:"input,omitempty"`
-	Metadata     map[string]any   `json:"metadata,omitempty"`
-	Evidence     []InlineEvidence `json:"evidence,omitempty"`
-	Observations []InlineEvidence `json:"observations,omitempty"`
-	// Images are the pictures every agent on the case sees.
-	Images       []model.ImageEvidence `json:"images,omitempty"`
-	Expected     any                   `json:"expected"`
-	Intervention *bool                 `json:"intervention,omitempty"`
-	CleanControl *bool                 `json:"clean_control,omitempty"`
-}
+type LabeledCase = steward.Case
 
 func LoadLabeledCases(path string) ([]LabeledCase, error) {
 	raw, err := os.ReadFile(path)

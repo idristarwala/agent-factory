@@ -298,13 +298,13 @@ func remainingBudgetMessage(remainingSteps, remainingTokens int, remainingCost f
 
 func (f *Factory) fallbackProvider(d model.Domain) providers.Provider {
 	if f.Fallback != nil {
-		return f.build.charge(f.Fallback, teamCalls)
+		return f.build.Charge(f.Fallback, teamCalls)
 	}
 	h := harnessOf(d)
 	if h.FallbackProvider != "" || h.FallbackModel != "" {
-		return f.build.charge(providers.FallbackFromEnv(), teamCalls)
+		return f.build.Charge(providers.FallbackFromEnv(), teamCalls)
 	}
-	return f.build.charge(providers.FallbackFromEnv(), teamCalls)
+	return f.build.Charge(providers.FallbackFromEnv(), teamCalls)
 }
 
 func (f *Factory) completeTurnWithFallback(c model.Case, d model.Domain, req providers.Request) (providers.Response, error) {

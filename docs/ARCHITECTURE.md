@@ -13,6 +13,7 @@ Every entity, state, and transition named here exists in the code. For the reaso
 | Process entry | `cmd/agent-factory` | CLI commands, `serve`, `worker`, `queue`, version flags |
 | Engine | `internal/engine` | Operations, learning, actions, recovery |
 | Governance | `internal/governance` | Trust ladder, arbiter, approvals, rules, critic, and standing permissions |
+| Steward | `internal/steward` | BuildSwarm, ImproveSwarm, build budget, unseen cases |
 | Discovery | `internal/discovery` | Dataset comparison, detectors, profiling, and the bounded hypothesis loop |
 | Scorecard | `internal/scorecard` | Prove It scorecard build, verify, and publication checks |
 | Learning rules | `internal/learning` | Lesson transition table, conflict settlement, paired assessment |
@@ -49,6 +50,8 @@ flowchart TB
     HTTP["HTTP API internal/api"]
     UI["Embedded React SPA go:embed"]
     Engine["Engine"]
+    Governance["Governance internal/governance"]
+    Steward["Steward internal/steward"]
     Scorecard["Scorecard internal/scorecard"]
     Pool["Worker pool 4 goroutines"]
     Roles["Role router worker steward judge"]
@@ -66,6 +69,8 @@ flowchart TB
   CLI --> Engine
   HTTP --> Engine
   Pool --> Engine
+  Engine --> Governance
+  Engine --> Steward
   Engine --> Roles
   Engine --> Loader
   Engine --> Sources
