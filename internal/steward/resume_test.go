@@ -10,6 +10,12 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
+var errRenew = errString("database busy")
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
+
 func TestResumeHelpers(t *testing.T) {
 	rounds := []model.SwarmBuildRound{
 		{Round: 1, Practice: &model.SwarmScore{Total: 4, Correct: 3}},
@@ -94,4 +100,64 @@ func TestResumeContinuesASavedBuild(t *testing.T) {
 	if _, err := b.ResumeSwarmBuild(context.Background(), resumed.ID, "local", ResumeOptions{SpendingLimit: 20}); err == nil || !strings.Contains(err.Error(), "finished") {
 		t.Fatalf("finished build: %v", err)
 	}
+}
+
+func TestHeartbeatKeepsTryingAfterARenewError(t *testing.T) {
+	host := newFakeHost(&scriptedSteward{designs: []string{fakeDesign}})
+	held, err := host.ClaimBuildLease("build_beat", "owner", buildLeaseTTL)
+	if err != nil || !held {
+		t.Fatalf("claim %v %v", held, err)
+	}
+	host.renewErr = errRenew
+	r := &run{host: host, build: model.SwarmBuild{ID: "build_beat"}}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		r.beatLease(stop, "owner")
+		close(done)
+	}()
+	time.Sleep(2500 * time.Millisecond)
+	select {
+	case <-done:
+		t.Fatal("a renew error stopped the heartbeat")
+	default:
+	}
+	host.mu.Lock()
+	host.renewErr = nil
+	host.mu.Unlock()
+	time.Sleep(2500 * time.Millisecond)
+	close(stop)
+	<-done
+	host.mu.Lock()
+	saved := host.leaseLocked("build_beat")
+	host.mu.Unlock()
+	if saved.Token != "owner" || !leaseUnexpired(saved.ExpiresAt, host.Now()) {
+		t.Fatalf("the lease was not renewed after the database recovered: %+v", saved)
+	}
+}
+
+func TestLostLeaseCancelsTheBuild(t *testing.T) {
+	host := newFakeHost(&scriptedSteward{designs: []string{fakeDesign}})
+	if _, err := host.ClaimBuildLease("build_lost", "owner", buildLeaseTTL); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := &run{host: host, build: model.SwarmBuild{ID: "build_lost"}, leaseCancel: cancel}
+	if err := host.Save("swarm_build_lease", "build_lost", buildLease{Token: "other", ExpiresAt: host.Now().Add(buildLeaseTTL).Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		r.beatLease(stop, "owner")
+		close(done)
+	}()
+	select {
+	case <-ctx.Done():
+	case <-time.After(4 * time.Second):
+		close(stop)
+		t.Fatal("losing the lease did not cancel the build")
+	}
+	<-done
 }

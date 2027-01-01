@@ -270,6 +270,11 @@ func (r *run) finish(ctx context.Context, work func(context.Context) error) (mod
 		}
 	}
 	defer r.releaseBuild()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r.leaseMu.Lock()
+	r.leaseCancel = cancel
+	r.leaseMu.Unlock()
 	ctx, r.budget = WithBudget(r.host.WithPictures(ctx), r.maySpend, r.host.CallCost)
 	if r.priorSpent > 0 {
 		r.budget.SetSpent(r.priorSpent)
@@ -398,9 +403,10 @@ type run struct {
 	// designDone is set once designing has finished and the final test may start.
 	designDone bool
 	// leaseToken is this run's claim on the build.
-	leaseMu    sync.Mutex
-	leaseToken string
-	leaseStop  chan struct{}
+	leaseMu     sync.Mutex
+	leaseToken  string
+	leaseStop   chan struct{}
+	leaseCancel context.CancelFunc
 	// tokenStopped is set when the token cap, not the spending limit, ended design work.
 	tokenStopped bool
 }
@@ -512,7 +518,12 @@ func (r *run) design(ctx context.Context, feedback map[string]any) {
 		// must not make the resume pay for the same practice cases again.
 		r.build.Rounds = append(r.build.Rounds, record)
 		r.nextRound = round + 1
-		r.feedback = feedback
+		// Keep this round's mistakes even if the study call is killed.
+		if better {
+			r.feedback = mistakeFeedback(draft, score)
+		} else {
+			r.feedback = feedback
+		}
 		r.saveCheckpoint()
 		_ = r.host.Save("swarm_build", r.build.ID, r.build)
 		record.Causes = r.studyMistakes(ctx, draft, score)
