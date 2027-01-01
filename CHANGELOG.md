@@ -4,7 +4,7 @@
 
 ### Providers
 
-- The arbiter can use its own model through `AGENT_FACTORY_ARBITER_MODEL`. When that is unset, the arbiter still uses the judge route. A domain `arbiter.model` still wins for that domain.
+- The arbiter can use its own model through `AGENT_FACTORY_ARBITER_MODEL`. When that is unset, the arbiter still uses the judge route, including the judge's headers. A domain `arbiter.model` still wins for that domain.
 
 ### Domains
 

@@ -470,6 +470,26 @@ func TestRoleRoutingAndFallback(t *testing.T) {
 	if providers.ModelOf(roles.For("arbiter")) != "judge-model" {
 		t.Fatalf("arbiter max tokens alone changed the model to %s", providers.ModelOf(roles.For("arbiter")))
 	}
+	t.Setenv("AGENT_FACTORY_JUDGE_HEADERS", `{"X-Gateway-Key":"judge-gateway"}`)
+	var gotHeader, gotModel string
+	headerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHeader = r.Header.Get("X-Gateway-Key")
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotModel, _ = body["model"].(string)
+		writeOpenAI(w, `{"verdict":"approve","reason":"ok","confidence":0.9}`)
+	}))
+	defer headerSrv.Close()
+	t.Setenv("AGENT_FACTORY_JUDGE_BASE_URL", headerSrv.URL)
+	roles = providers.BindRoles(live)
+	if _, err := roles.For("arbiter").Complete(context.Background(), providers.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if gotHeader != "judge-gateway" || gotModel != "judge-model" {
+		t.Fatalf("arbiter dropped the judge route: header %q model %q", gotHeader, gotModel)
+	}
+	t.Setenv("AGENT_FACTORY_JUDGE_HEADERS", "")
+	t.Setenv("AGENT_FACTORY_JUDGE_BASE_URL", "")
 	t.Setenv("AGENT_FACTORY_ARBITER_MAX_TOKENS", "")
 	t.Setenv("AGENT_FACTORY_ARBITER_MODEL", "arbiter-model")
 	roles = providers.BindRoles(live)

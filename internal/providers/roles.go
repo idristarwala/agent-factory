@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
 const (
@@ -104,9 +106,47 @@ func selectArbiter(judge Provider) Provider {
 		return nil
 	}
 	if h, ok := judge.(*httpProvider); ok {
-		return buildNamed(h.kind, h.model, h.base, h.key, RoleArbiter)
+		return arbiterKeepingJudge(h)
 	}
 	return judge
+}
+
+// arbiterKeepingJudge copies the judge route and applies only the arbiter's
+// secondary settings. The judge's headers stay unless the arbiter sets its own.
+func arbiterKeepingJudge(judge *httpProvider) Provider {
+	cloned := *judge
+	cloned.extraHeaders = copyHeaders(judge.extraHeaders)
+	if n, ok, err := firstIntEnv("AGENT_FACTORY_ARBITER_MAX_TOKENS"); err != nil {
+		return &configErrorProvider{err: err}
+	} else if ok {
+		cloned.maxTokens = n
+	}
+	if v, ok := firstStringEnv("AGENT_FACTORY_ARBITER_REASONING_EFFORT"); ok {
+		if err := validateReasoningEffort(v); err != nil {
+			return &configErrorProvider{err: err}
+		}
+		cloned.reasoningEffort = v
+	}
+	headers, err := headersFromEnv("AGENT_FACTORY_ARBITER_HEADERS")
+	if err != nil {
+		return &configErrorProvider{err: err}
+	}
+	if len(headers) > 0 {
+		cloned.extraHeaders = mergeHeaders(cloned.extraHeaders, headers)
+		for _, value := range headers {
+			if strings.TrimSpace(value) != "" {
+				redact.Register(value)
+			}
+		}
+	}
+	field, err := maxTokensFieldFromEnv("AGENT_FACTORY_ARBITER_MAX_TOKENS_FIELD", "AGENT_FACTORY_ARBITER_USE_MAX_COMPLETION_TOKENS")
+	if err != nil {
+		return &configErrorProvider{err: err}
+	}
+	if field != "" {
+		cloned.maxTokensField = field
+	}
+	return &cloned
 }
 
 func selectRole(role string, fallback Provider) Provider {
