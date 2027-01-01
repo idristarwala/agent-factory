@@ -34,6 +34,37 @@ func TestClaimWorkSucceedsAndCompletes(t *testing.T) {
 	}
 }
 
+func TestRenewAndFailWorkKeepMatchingFence(t *testing.T) {
+	for _, dsn := range backends(t) {
+		st, view := openTenantStore(t, dsn, "renew-fail")
+		item := enqueueReady(t, view, "work-renew-"+filepath.Base(dsn)+"-"+t.Name())
+		claimed, err := view.ClaimWork("worker-a", "fence-a", item.CreatedAt, "2099-01-01T00:00:00.000000000Z")
+		if err != nil || claimed == nil {
+			_ = st.Close()
+			t.Fatalf("%s claim %#v %v", dsn, claimed, err)
+		}
+		ok, err := view.RenewLease(claimed.ID, "fence-a", "2099-01-01T00:01:00.000000000Z")
+		if err != nil || !ok {
+			_ = st.Close()
+			t.Fatalf("%s renew ok=%v err=%v", dsn, ok, err)
+		}
+		if err := view.FailWork(claimed.ID, "fence-a", "2026-01-01T00:00:00.000000000Z"); err != nil {
+			_ = st.Close()
+			t.Fatalf("%s fail: %v", dsn, err)
+		}
+		status, token := workRow(t, view, claimed.ID)
+		if status != "ready" || token != "" {
+			_ = st.Close()
+			t.Fatalf("%s after fail status=%s token=%s", dsn, status, token)
+		}
+		reclaimed, err := view.ClaimWork("worker-b", "fence-b", "2026-01-01T00:00:01.000000000Z", "2099-01-01T00:00:00.000000000Z")
+		_ = st.Close()
+		if err != nil || reclaimed == nil || reclaimed.ID != item.ID {
+			t.Fatalf("%s reclaim %#v %v", dsn, reclaimed, err)
+		}
+	}
+}
+
 func TestStaleWorkerCannotMutateReclaimedWork(t *testing.T) {
 	for _, dsn := range backends(t) {
 		st, view := openTenantStore(t, dsn, "stale-fence")

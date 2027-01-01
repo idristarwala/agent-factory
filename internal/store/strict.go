@@ -341,7 +341,7 @@ func (s *Store) FailWork(workID, token, nextAttempt string) error {
 		if err != nil || !held {
 			return err
 		}
-		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = ? WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, nextAttempt, workID, token)
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = ? WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, token, nextAttempt)
 		if err != nil {
 			return err
 		}
@@ -530,7 +530,7 @@ func (s *Store) RenewLease(workID, token, leaseUntil string) (bool, error) {
 		if err != nil || !held {
 			return err
 		}
-		n, err := s.execFencedWork(tx, `UPDATE work_queue SET lease_until = ? WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ? AND status = 'leased'`, leaseUntil, workID, token)
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET lease_until = ? WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ? AND status = 'leased'`, workID, token, leaseUntil)
 		if err != nil {
 			return err
 		}
