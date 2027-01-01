@@ -37,6 +37,7 @@ internal/rca 78.0
 internal/redact 66.0
 internal/replication 84.5
 internal/reports 56.4
+internal/scorecard 71.9
 internal/secrets 57.6
 internal/source 58.6
 internal/store 72.4
