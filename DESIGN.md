@@ -235,6 +235,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ## Evaluation
 
+### Keep coverage from sliding backward
+
+**Decision:** CI records an aggregate Go coverage floor and a floor for each tested package. A package with no tests cannot hide behind the aggregate. Files are named after the topic they implement, so a later change can find the store, API, or engine code without knowing which build wave added it.
+
+**Why:** A single repository-wide percentage can stay high while a worker, stream, or CLI package sits untested. Wave and version filenames hide that structure.
+
 ### Compare with independent baselines
 
 **Decision:** Every release is compared with classical methods, SQL search, and a single model on the same data. Losses are published with wins. A numeric steward goal is also scored against repeating each case's latest known value, and "goal met" requires a configurable skill margin over that baseline.

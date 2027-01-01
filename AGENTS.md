@@ -64,6 +64,7 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 - Keep `LICENSE` as MIT, Copyright (c) 2026 Idris Tarwala.
 - Do not add a proprietary domain-pack API.
 - Add tests for refusal rules and for both storage backends when you change a strict boundary.
+- Name Go files after the topic they implement. Do not name files after build waves or product versions. `scripts/check_agent_docs.py` enforces this.
 - Name pure-Go forecasting fallbacks `go-fallback`. Never report them as statsforecast, LightGBM, Chronos, or TimesFM.
 - Run `python3 scripts/check_agent_docs.py` after editing instruction files, and update `docs/agents/commands.md` when commands change.
 - Keep Mermaid diagrams in `docs/ARCHITECTURE.md` aligned with `internal/store/schema.go`, `internal/model/model.go`, and `internal/learning/learning.go`.
