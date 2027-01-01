@@ -6,6 +6,10 @@
 
 - A live-domain proof harness builds a team from a goal and training cases on four small public domains, scores held-out cases the build never saw, and compares the team with one agent and a hand-written baseline. `make live-domain-proof` runs the live OpenRouter path with a default $5 cap. `make live-domain-proof-offline` uses a fake provider. Calls with an unknown cost are charged the reservation, and held-out evals keep enough factory headroom that the proxy remains the hard stop. Incident cases omit impact and urgency, so the baseline is not a perfect rule. A build that runs out of budget is unfinished, not a single-agent result. Retail cases forecast the last complete week and allow a zero target. A stopped run can resume with a higher cumulative spend cap, keeping finished domains, domains not yet reached, and prior spend. A cut team eval is scored again as the team. Resume keeps an unfinished build's database and continues it. A build timeout is optional, and a stopped build records its real cost. Steward, judge, and arbiter are separate models, and a run is refused when any two of them match. The live scorecard is still to be published. See #765 and #840.
 
+### Steward
+
+- A stopped `agent-factory build` can continue with `build --resume BUILD_ID --spending-limit USD`. Finished rounds, the best design so far, the held-out split, and prior spend are kept. The new limit must be higher than what the build already spent, and that spend counts toward it. See #840.
+
 ### Domains
 
 - `examples/exception-sensing` is a declarative exception-sensing domain. It uses the Heizen 24-type taxonomy (CC BY 4.0) and answers with detection, dedup, root cause, severity, owner role, and resolution kind. The same labeled cases run in autonomous, hybrid, and human-governed mode. See #831.

@@ -281,6 +281,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** `internal/engine` held the steward loop together with case execution, which made the package large and caused merge conflicts. The steward can change a design without owning case runtime.
 
+### A stopped build can continue
+
+**Decision:** A build saves its practice split, finished rounds, best design, and spend as it goes. `agent-factory build --resume BUILD_ID --spending-limit USD` continues that build when the new limit is higher than the money already spent. Prior spend counts toward the new limit. Finished rounds are not designed or charged again. This works after a budget stop, a cancel, a timeout, or a crash that left the saved record behind.
+
+**Why:** Restarting a build throws away paid rounds. Raising the budget has to continue the same work.
+
 ### Scorecard rendering lives outside the engine
 
 **Decision:** Prove It scorecard formatting, verification, and publication scans live in `internal/scorecard`. The engine still locks the evaluator, writes the run record, and exposes the same CLI and API methods.
