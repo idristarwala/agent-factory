@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
@@ -21,6 +23,28 @@ func openTrustFactory(t *testing.T) *Factory {
 	}
 	t.Cleanup(func() { _ = f.Close() })
 	return f
+}
+
+func TestLessonsStateIsSharedFromTheStart(t *testing.T) {
+	f := openTrustFactory(t)
+	shared := f.sharedLessonsState()
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if i%2 == 0 {
+				_ = f.WithTenant(context.Background())
+			} else {
+				_ = f.lessons()
+			}
+		}()
+	}
+	wg.Wait()
+	clone := f.WithTenant(context.Background())
+	if clone.sharedLessonsState() != shared || f.sharedLessonsState() != shared {
+		t.Fatal("lessons state was not shared from the start")
+	}
 }
 
 func defineTrustDomain(t *testing.T, f *Factory, mode string, ladder model.TrustLadderConfig, critic model.CriticConfig) model.Domain {
