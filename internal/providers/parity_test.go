@@ -41,7 +41,8 @@ func TestAnthropicSendsImagesSystemAndCoalescedToolResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	system, _ := got["system"].(string)
+	raw, _ := json.Marshal(got["system"])
+	system := string(raw)
 	if !strings.Contains(system, "follow the catalog policy") || !strings.Contains(system, "You are the catalog worker.") {
 		t.Fatalf("system=%v", got["system"])
 	}
@@ -255,7 +256,7 @@ func TestAnthropicParsesCacheTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.Usage.CacheCreationInputTokens != 5 || resp.Usage.CacheReadInputTokens != 2 {
+	if resp.Usage.CacheCreationInputTokens != 5 || resp.Usage.CacheReadInputTokens != 2 || resp.Usage.PromptTokens != 15 {
 		t.Fatalf("cache usage=%#v", resp.Usage)
 	}
 }

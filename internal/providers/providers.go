@@ -105,6 +105,9 @@ type Usage struct {
 	// ToolUSD is the price of provider tools, such as web searches. It comes on
 	// top of the tokens.
 	ToolUSD float64 `json:"tool_usd,omitempty"`
+	// AdjustUSD corrects the list price of the tokens for cached tokens, cache
+	// writes and long prompts. Unit costs set by the domain ignore it.
+	AdjustUSD float64 `json:"adjust_usd,omitempty"`
 	// PaidUSD is the part of the cost the domain budget was already charged.
 	PaidUSD float64 `json:"paid_usd,omitempty"`
 	// Unpriced holds the tokens of a sum that no provider gave a charge for.
@@ -612,6 +615,7 @@ func addUsage(a, b Usage) Usage {
 		CacheReadInputTokens:     a.CacheReadInputTokens + b.CacheReadInputTokens,
 		CostUSD:                  a.CostUSD + b.CostUSD,
 		ToolUSD:                  a.ToolUSD + b.ToolUSD,
+		AdjustUSD:                a.AdjustUSD + b.AdjustUSD,
 		PaidUSD:                  a.PaidUSD + b.PaidUSD,
 		Unpriced: UnpricedTokens{
 			Summed: true, Prompt: left.Prompt + right.Prompt,
@@ -691,6 +695,7 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			}
 			parsed := parseJSONObject(text)
 			out := Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: extractUsage(raw), ToolCalls: toolCalls, FinishReason: finish}
+			out.Usage.AdjustUSD = priceAdjustment(p.model, out.Usage)
 			if req.WebSearch {
 				if finish == "pause_turn" {
 					return p.continueSearch(ctx, req, prompt, out, raw)
@@ -754,7 +759,11 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 		thoughts := p.keepClaudeThoughts(payload, req, headers)
 		payload["messages"] = anthropicMessages(req, prompt, thoughts)
 		if system := providerSystemPrompt(req); system != "" {
-			payload["system"] = system
+			payload["system"] = []map[string]any{{"type": "text", "text": system, "cache_control": map[string]any{"type": "ephemeral"}}}
+		}
+		if len(req.Tools) > 0 && !req.WebSearch {
+			// An agent sends its history again with every step.
+			payload["cache_control"] = map[string]any{"type": "ephemeral"}
 		}
 		if req.WebSearch {
 			if len(req.paused) > 0 {
@@ -1608,6 +1617,7 @@ func extractUsage(raw []byte) Usage {
 			return Usage{
 				PromptTokens: prompt, CompletionTokens: completion,
 				ReasoningTokens: thoughts, TotalTokens: total,
+				CacheReadInputTokens: int(asFloat(meta["cachedContentTokenCount"])),
 			}
 		}
 		return Usage{}
@@ -1634,6 +1644,16 @@ func extractUsage(raw []byte) Usage {
 	}
 	out.CacheCreationInputTokens = int(asFloat(usage["cache_creation_input_tokens"]))
 	out.CacheReadInputTokens = int(asFloat(usage["cache_read_input_tokens"]))
+	if usage["prompt_tokens"] == nil {
+		// Claude leaves cached tokens out of its input tokens. Others include them.
+		out.PromptTokens += out.CacheCreationInputTokens + out.CacheReadInputTokens
+	}
+	for _, field := range []string{"prompt_tokens_details", "input_tokens_details"} {
+		if details, ok := usage[field].(map[string]any); ok {
+			out.CacheReadInputTokens = max(out.CacheReadInputTokens, int(asFloat(details["cached_tokens"])))
+			out.CacheCreationInputTokens = max(out.CacheCreationInputTokens, int(asFloat(details["cache_write_tokens"])))
+		}
+	}
 	if cost := asFloat(usage["cost"]); cost > 0 {
 		out.CostUSD = cost
 	}
