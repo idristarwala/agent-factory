@@ -68,6 +68,8 @@ python3 benchmarks/proveit/reproduce.py --offline
 
 The offline scorecard uses small fixtures, so it shows that the pipeline works. The live sweeps in [Benchmarks](../benchmarks/README.md) measure accuracy with real models.
 
+The Heizen exception adapter is separate. `python3 benchmarks/exception-sensing/heizen/prepare.py --offline` loads the committed sample, and `python3 benchmarks/exception-sensing/heizen/score.py --offline` checks that labels stay out of the agent files, that the two planted supplier patterns are found, and that severity and resolution kind are reported next to the per-code majority baseline.
+
 Live outcomes are ingested with `POST /api/outcomes`. When a domain enables `outcome_autonomy`, those outcomes also score findings and actions, set per-type trust, apply learned calibration, and roll back degrading changes. Pass `higher_is_better` or set it on the domain before an action outcome can be scored. `GET /api/outcome-autonomy` and `agent-factory outcome-loop` show the closed loop.
 
 - [Latest scorecard](../benchmarks/PROVEIT_SCORECARD.md)

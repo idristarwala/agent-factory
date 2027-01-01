@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Offline tests for the Heizen adapter. No network and no paid model calls."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+
+import prepare  # noqa: E402
+import score  # noqa: E402
+
+SAMPLE = HERE / "sample"
+MANIFEST = json.loads((HERE / "manifest.json").read_text(encoding="utf-8"))
+
+
+class HeizenAdapterTests(unittest.TestCase):
+    def test_manifest_records_source_license_and_checksum(self) -> None:
+        self.assertEqual(MANIFEST["license"], "CC BY 4.0")
+        self.assertEqual(MANIFEST["checksum"], "11082f6414326b8a9b920f40a0dbb016376af3d156dda73b57e82130300d128c")
+        self.assertFalse(MANIFEST["login_required"])
+        self.assertIn("heizen.work", MANIFEST["source_url"])
+
+    def test_checksum_mismatch_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bad.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("exceptions_synthetic.csv", "exception_id\n")
+            with self.assertRaises(SystemExit):
+                prepare.verify_zip(path)
+
+    def test_committed_sample_hides_labels_and_finds_planted_suppliers(self) -> None:
+        self.assertTrue((SAMPLE / "train" / "agent.jsonl").exists())
+        report = score.score_dir(SAMPLE)
+        self.assertEqual(report["leaks"], [])
+        self.assertEqual(report["patterns"]["recall"], 1.0)
+        self.assertEqual(report["patterns"]["missed"], [])
+        self.assertGreater(report["dedup"]["train"]["planted"], 0)
+        self.assertTrue(report["dedup"]["train"]["gold_hidden_from_agent"])
+        self.assertEqual(report["dedup"]["train"]["missing_original"], [])
+        self.assertIn("accuracy", report["severity"]["heldout_per_code_majority"])
+        self.assertIn("accuracy", report["resolution_kind"]["heldout_per_code_majority"])
+        self.assertEqual(report["severity"]["heldout_per_code_majority"]["predictor"], "per_code_majority")
+        self.assertIn("false_supplier_flags", report["patterns"]["frequency_baseline"])
+
+    def test_train_and_heldout_ids_do_not_overlap(self) -> None:
+        train = {row["id"] for row in score.read_jsonl(SAMPLE / "train" / "agent.jsonl")}
+        held = {row["id"] for row in score.read_jsonl(SAMPLE / "heldout" / "agent.jsonl")}
+        self.assertTrue(train)
+        self.assertTrue(held)
+        self.assertEqual(train & held, set())
+
+    def test_descriptions_are_deterministic_and_omit_codes(self) -> None:
+        first = prepare.paraphrase("B-PRC", "EX-1", 832)
+        second = prepare.paraphrase("B-PRC", "EX-1", 832)
+        self.assertEqual(first, second)
+        self.assertNotIn("B-PRC", first)
+        self.assertNotIn("Confirmed price outside tolerance", first)
+        other = prepare.paraphrase("B-PRC", "EX-1", 1)
+        self.assertIn(other, prepare.PARAPHRASES["B-PRC"])
+
+    def test_agent_record_drops_label_columns(self) -> None:
+        row = {
+            "exception_id": "EX-9",
+            "created_date": "2026-07-01",
+            "family": "Procurement",
+            "code": "B-NCF",
+            "exception_type": "No supplier confirmation",
+            "site": "DC East",
+            "supplier_id": "SUP-019",
+            "severity": "1",
+            "owner_role": "Buyer",
+            "status": "Open",
+            "hours_to_resolve": "",
+            "resolution_kind": "judgment",
+        }
+        agent = prepare.agent_record(row, 832)
+        for key in MANIFEST["label_columns"]:
+            self.assertNotIn(key, agent)
+        self.assertNotIn("B-NCF", json.dumps(agent))
+        self.assertNotIn("No supplier confirmation", json.dumps(agent))
+
+    def test_offline_prepare_does_not_need_a_download(self) -> None:
+        import subprocess
+
+        proc = subprocess.run(
+            [sys.executable, str(HERE / "prepare.py"), "--offline"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("sample", proc.stdout)
+        self.assertTrue((SAMPLE / "ATTRIBUTION.md").read_text(encoding="utf-8").count("CC BY 4.0") >= 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
