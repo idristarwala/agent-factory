@@ -11,9 +11,12 @@ from typing import Any
 
 from .models import conservative_token_cost_usd, token_cost_usd
 
-# One call is reserved at this amount before it is sent. The next call is
-# refused unless the full reservation still fits under the cap.
+# Used only when a caller asks for the old fixed reservation. The proxy itself
+# reserves the catalog cost of the prompt plus max_tokens for that request.
 DEFAULT_RESERVE_USD = 0.10
+# A request with no max_tokens is sent with this limit, and the reservation
+# covers a reply of that length.
+DEFAULT_MAX_TOKENS = 8192
 
 
 class CapReached(Exception):
@@ -41,18 +44,21 @@ class SpendCap:
         if self.on_change is not None:
             self.on_change(self.snapshot())
 
-    def take(self) -> float:
+    def take(self, reserve: float | None = None) -> float:
+        need = self.reserve if reserve is None else float(reserve)
+        if need < 0:
+            need = 0.0
         with self._lock:
             while True:
                 left = self.limit - self.spent - self.held
                 # Refuse only when nothing is still held. Calls in progress may
                 # settle for less than their reservation and free room.
-                if self.spent >= self.limit or (left < self.reserve and self.held <= 1e-12):
+                if self.spent >= self.limit or (left < need and self.held <= 1e-12):
                     self.refused = True
                     self._ready.notify_all()
                     raise CapReached("spend cap reached")
-                if left >= self.reserve:
-                    held = self.reserve
+                if left >= need:
+                    held = need
                     self.held += held
                     break
                 self._ready.wait()
@@ -81,6 +87,39 @@ def request_model(raw: bytes) -> str:
     except (UnicodeDecodeError, json.JSONDecodeError):
         return ""
     return str(payload.get("model") or "")
+
+
+def prepare_request(raw: bytes) -> tuple[bytes, float, str]:
+    """Return the request to send, the USD to reserve, and the model name.
+
+    The reservation is the catalog price of the prompt plus max_tokens. A
+    request with no max_tokens gets DEFAULT_MAX_TOKENS so the reply cannot
+    outrun the reservation.
+    """
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        payload = None
+    if not isinstance(payload, dict):
+        return raw, conservative_token_cost_usd(1, DEFAULT_MAX_TOKENS), ""
+    model = str(payload.get("model") or "")
+    max_tokens = payload.get("max_tokens")
+    if max_tokens is None:
+        max_tokens = payload.get("max_completion_tokens")
+    try:
+        max_tokens_n = int(max_tokens)
+    except (TypeError, ValueError):
+        max_tokens_n = 0
+    if max_tokens_n <= 0:
+        max_tokens_n = DEFAULT_MAX_TOKENS
+        payload["max_tokens"] = max_tokens_n
+        raw = json.dumps(payload).encode("utf-8")
+    prompt_tokens = max(1, len(json.dumps(payload.get("messages") or payload, separators=(",", ":"))))
+    if model:
+        reserve = token_cost_usd(model, prompt_tokens, max_tokens_n)
+    else:
+        reserve = conservative_token_cost_usd(prompt_tokens, max_tokens_n)
+    return raw, reserve, model
 
 
 def response_cost(raw: bytes, model: str) -> float | None:
@@ -116,8 +155,12 @@ class ProxyHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length)
+        raw, reserve, model = prepare_request(raw)
+        seen = getattr(self.server, "seen_models", None)
+        if seen is not None and model:
+            seen.add(model)
         try:
-            held = self.spend_cap.take()
+            held = self.spend_cap.take(reserve)
         except CapReached:
             body = b'{"error":{"message":"spend cap reached"}}'
             self.send_response(402)
@@ -151,7 +194,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        cost = response_cost(payload, request_model(raw))
+        cost = response_cost(payload, model or request_model(raw))
         if cost is None:
             # An HTTP error with no usage can stay free. Any other unreadable
             # reply is charged the reservation, because the call already ran.
@@ -178,7 +221,11 @@ class SpendProxy:
         )
         self.spend_cap = cap
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.server.seen_models = set()
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def models_seen(self) -> list[str]:
+        return sorted(getattr(self.server, "seen_models", set()))
 
     @property
     def url(self) -> str:

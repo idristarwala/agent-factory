@@ -208,7 +208,7 @@ class SpendCapTests(unittest.TestCase):
             for _ in range(20):
                 req = urllib.request.Request(
                     proxy.url + "/chat/completions",
-                    data=b'{"model":"x","messages":[]}',
+                    data=b'{"model":"google/gemini-3.8-flash","messages":[],"max_tokens":10000}',
                     headers={"Content-Type": "application/json"},
                 )
                 try:
@@ -250,20 +250,42 @@ class SpendCapTests(unittest.TestCase):
         cap = SpendCap(0.10, reserve=0.02)
         proxy = SpendProxy(f"http://127.0.0.1:{upstream.server_address[1]}", "k", cap).start()
         try:
+            refused = False
             for _ in range(5):
                 req = urllib.request.Request(
                     proxy.url + "/chat/completions",
-                    data=b'{"model":"x","messages":[]}',
+                    data=b'{"model":"google/gemini-3.8-flash","messages":[],"max_tokens":10000}',
                     headers={"Content-Type": "application/json"},
                 )
-                with urllib.request.urlopen(req, timeout=5) as resp:
-                    self.assertEqual(resp.status, 200)
-            self.assertAlmostEqual(cap.snapshot()["spent"], 0.10)
-            self.assertTrue(cap.snapshot()["refused"])
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        self.assertEqual(resp.status, 200)
+                except urllib.error.HTTPError as exc:
+                    self.assertEqual(exc.code, 402)
+                    refused = True
+                    break
+            self.assertTrue(refused)
+            self.assertGreater(cap.snapshot()["spent"], 0)
+            self.assertLessEqual(cap.snapshot()["spent"], 0.10 + 1e-9)
         finally:
             proxy.stop()
             upstream.shutdown()
             upstream.server_close()
+
+    def test_arbiter_call_near_the_cap_is_refused_before_it_is_sent(self) -> None:
+        from harness.spend_proxy import prepare_request
+
+        raw, reserve, model = prepare_request(
+            b'{"model":"openai/gpt-6.3-astra","messages":[{"role":"user","content":"decide"}],"max_tokens":10000}'
+        )
+        self.assertEqual(model, "openai/gpt-6.3-astra")
+        self.assertGreater(reserve, 0.40)
+        self.assertIn(b"10000", raw)
+        cap = SpendCap(0.20, reserve=0.02)
+        with self.assertRaises(CapReached):
+            cap.take(reserve)
+        self.assertTrue(cap.snapshot()["refused"])
+        self.assertEqual(cap.snapshot()["spent"], 0.0)
 
     def test_eval_limit_keeps_headroom_for_the_factory_reservation(self) -> None:
         self.assertEqual(eval_domain_limit(1.6, 2.6, 1.6), 1.6 + 2.6 + 5.0)

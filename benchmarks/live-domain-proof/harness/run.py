@@ -213,6 +213,25 @@ def build_finished(build: dict[str, Any] | None) -> bool:
     return True
 
 
+def resume_unusable(proc: subprocess.CompletedProcess[str], build: dict[str, Any] | None) -> bool:
+    """True when a saved build cannot be continued and the domain should start again."""
+    text = " ".join(
+        part for part in (proc.stderr or "", proc.stdout or "", str((build or {}).get("reason") or "")) if part
+    ).lower()
+    if "still running" in text or "higher than" in text or "spend cap" in text:
+        return False
+    if proc.returncode == 0 and build_finished(build):
+        return False
+    markers = (
+        "no saved progress",
+        "unknown build",
+        "flag provided but not defined",
+        "does not take",
+        "needs a new --spending-limit",
+    )
+    return any(marker in text for marker in markers) or (proc.returncode != 0 and not build)
+
+
 def build_incomplete(build: dict[str, Any] | None, proxy_refused: bool) -> str | None:
     if build_finished(build):
         return None
@@ -489,6 +508,29 @@ def run_domain(
         build_proc = run_cli(bin_path, build_args, local, timeout=build_timeout)
         build_seconds = time.time() - started
         build = parse_json_or_none(build_proc.stdout) or parse_json_or_none(build_proc.stderr) or saved_build(db)
+        if continue_build and not build_finished(build) and resume_unusable(build_proc, build):
+            # The saved build cannot be continued. Start that domain again.
+            # Money already spent stays on the harness ledger.
+            if db.exists():
+                db.unlink()
+            build_args = [
+                "build",
+                "--goal",
+                goal,
+                "--cases",
+                str(domain_dir / "train.jsonl"),
+                "--domain",
+                domain["id"],
+                "--spending-limit",
+                f"{build_limit:.6f}",
+                "--rounds",
+                str(rounds),
+                "--json",
+            ]
+            started = time.time()
+            build_proc = run_cli(bin_path, build_args, local, timeout=build_timeout)
+            build_seconds = time.time() - started
+            build = parse_json_or_none(build_proc.stdout) or parse_json_or_none(build_proc.stderr) or saved_build(db)
     row: dict[str, Any] = {
         "id": domain["id"],
         "metric": domain["metric"],
@@ -752,6 +794,7 @@ def main() -> int:
 
     cap.on_change = lambda _snap: persist(saved_rows, stopped, stop_reason)
     persist(saved_rows, False, "")
+    models_seen: list[str] = []
     try:
         for domain in selected:
             prior = prior_rows.get(domain["id"])
@@ -795,6 +838,7 @@ def main() -> int:
             if proxy.spend_cap.snapshot()["refused"]:
                 stopped = True
                 stop_reason = stop_reason or "spend cap reached"
+            models_seen = proxy.models_seen()
             proxy.stop()
         if fake is not None:
             fake.stop()
@@ -805,7 +849,7 @@ def main() -> int:
     if missing:
         stopped = True
         stop_reason = stop_reason or "run did not finish"
-    report = make_report(mode, args.spend_cap_usd, spent, stopped, stop_reason, rows, args.offline, attempts, [item["id"] for item in selected], args.steward_model, args.judge_model, args.arbiter_model)
+    report = make_report(mode, args.spend_cap_usd, spent, stopped, stop_reason, rows, args.offline, attempts, [item["id"] for item in selected], args.steward_model, args.judge_model, args.arbiter_model, models_seen)
     write_ledger(out / "spend.json", spent, 0.0, args.spend_cap_usd, attempts, [item["id"] for item in selected])
     write_results(out, report)
     print(json.dumps({"out": str(out), "spent_usd": spent, "stopped_early": stopped, "domains": [row["id"] for row in rows]}))
@@ -829,6 +873,7 @@ def make_report(
     steward: str = STEWARD_MODEL,
     judge: str = JUDGE_MODEL,
     arbiter: str = ARBITER_MODEL,
+    models_seen: list[str] | None = None,
 ) -> dict[str, Any]:
     limitations = list(LIMITATIONS)
     if offline:
@@ -846,6 +891,7 @@ def make_report(
         "steward_model": steward if not offline else "fake-provider",
         "judge_model": judge if not offline else "fake-provider",
         "arbiter_model": arbiter if not offline else "fake-provider",
+        "models_seen": models_seen or [],
         "domains": rows,
         "limitations": limitations,
         "summary": summarize(rows, mode),

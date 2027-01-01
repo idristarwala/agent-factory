@@ -42,6 +42,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Steward: `{report.get('steward_model')}`",
         f"- Judge: `{report.get('judge_model')}`",
         f"- Arbiter: `{report.get('arbiter_model')}`",
+        f"- Models the proxy saw: `{', '.join(report.get('models_seen') or []) or 'none'}`",
         "",
         (
             "This scorecard records a dry-run with a fake provider. Those numbers are not evidence of live accuracy."
