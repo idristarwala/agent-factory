@@ -720,6 +720,9 @@ func quoteReservedSQLIdents(query string, reserved map[string]string) string {
 	var b strings.Builder
 	i := 0
 	prev := ""
+	clause := "start"
+	pendingFilter := false
+	filterDepth := 0
 	for i < len(query) {
 		if next, ok := skipSQLTrivia(query, i); ok {
 			b.WriteString(query[i:next])
@@ -747,13 +750,33 @@ func quoteReservedSQLIdents(query string, reserved map[string]string) string {
 			}
 			word := query[start:i]
 			nextWord := peekSQLWord(query, i)
-			if _, ok := reserved[strings.ToLower(word)]; ok && !sqlKeywordUse(word, prev, nextWord) {
+			lower := strings.ToLower(word)
+			keyword := sqlKeywordUse(word, prev, nextWord, clause, filterDepth > 0)
+			if _, ok := reserved[lower]; ok && !keyword {
 				b.WriteString(quoteSQLIdent(word))
+				prev = "ident"
 			} else {
 				b.WriteString(word)
+				prev = lower
+				if filterDepth == 0 {
+					clause = nextSQLClause(clause, lower, nextWord, keyword)
+				}
 			}
-			prev = strings.ToLower(word)
+			if lower == "filter" {
+				pendingFilter = true
+			}
 			continue
+		}
+		if query[i] == '(' {
+			if pendingFilter {
+				filterDepth = 1
+				pendingFilter = false
+			} else if filterDepth > 0 {
+				filterDepth++
+			}
+		}
+		if query[i] == ')' && filterDepth > 0 {
+			filterDepth--
 		}
 		b.WriteByte(query[i])
 		if query[i] > ' ' {
@@ -764,16 +787,53 @@ func quoteReservedSQLIdents(query string, reserved map[string]string) string {
 	return b.String()
 }
 
-func sqlKeywordUse(word, prev, next string) bool {
-	switch strings.ToLower(word) {
+func nextSQLClause(clause, word, next string, keyword bool) string {
+	if !keyword {
+		return clause
+	}
+	switch word {
+	case "select":
+		return "select"
+	case "from":
+		return "from"
+	case "where":
+		return "where"
+	case "group", "order":
+		if strings.EqualFold(next, "by") {
+			return word
+		}
+	}
+	return clause
+}
+
+func sqlKeywordUse(word, prev, next, clause string, inFilter bool) bool {
+	lower := strings.ToLower(word)
+	if lower == "select" && (prev == "" || prev == "(" || prev == ")" || prev == "union" || prev == "all" || prev == "intersect" || prev == "except" || prev == "as") {
+		return true
+	}
+	switch clause {
+	case "select":
+		// FILTER (WHERE ...) is a clause inside the select list. FROM ends the list.
+		if inFilter && lower == "where" && prev == "(" {
+			return true
+		}
+		return lower == "from" && prev != "select" && prev != "distinct" && prev != "," && prev != "("
+	case "from":
+		return lower == "where" || ((lower == "group" || lower == "order") && strings.EqualFold(next, "by"))
+	case "where", "group", "order":
+		if inFilter && lower == "where" && prev == "(" {
+			return true
+		}
+		return (lower == "group" || lower == "order") && strings.EqualFold(next, "by")
+	}
+	switch lower {
 	case "select":
 		// A query can start after a CTE, a set operator, or a closing parenthesis.
-		return prev == "" || prev == "(" || prev == ")" || prev == "union" || prev == "all" || prev == "intersect" || prev == "except"
+		return prev == "" || prev == "(" || prev == ")" || prev == "union" || prev == "all" || prev == "intersect" || prev == "except" || prev == "as"
 	case "from":
-		// After SELECT, DISTINCT, a comma, or '(' the word is a column, not the clause.
 		return prev != "" && prev != "delete" && prev != "distinct" && prev != "select" && prev != "," && prev != "(" && prev != "."
 	case "where":
-		return prev != "" && prev != "," && prev != "(" && prev != "select" && prev != "by"
+		return prev != "" && prev != "," && prev != "select" && prev != "distinct" && prev != "by" && (prev != "(" || inFilter)
 	case "group", "order":
 		return strings.EqualFold(next, "by")
 	case "index", "check", "default":

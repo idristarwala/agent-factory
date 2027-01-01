@@ -84,6 +84,16 @@ class PathMetricsTests(unittest.TestCase):
         self.assertEqual(score["fdr"], 1.0)
         extra = [{"mechanism": "phantom_inventory", "slice": {"store_id": "S2", "sku": "SKU-G1", "category": "grocery"}}]
         self.assertEqual(_score_source(extra, labels, True)["hits"], 0)
+        correct = {"mechanism": "phantom_inventory", "slice": {"store_id": "S2", "sku": "SKU-G1"}, "source": "model_plan"}
+        once = _score_source([correct, wrong[0]], labels, True)
+        repeated = _score_source([correct, correct, wrong[0]], labels, True)
+        self.assertEqual(once["hits"], 1)
+        self.assertEqual(once["false_discoveries"], 1)
+        self.assertEqual(once["fdr"], 0.5)
+        self.assertEqual(repeated["hits"], 1)
+        self.assertEqual(repeated["false_discoveries"], 2)
+        self.assertEqual(repeated["recall"], once["recall"])
+        self.assertGreater(repeated["fdr"], once["fdr"])
 
 
 if __name__ == "__main__":

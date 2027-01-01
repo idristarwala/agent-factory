@@ -53,6 +53,25 @@ func TestRepairDiscoverySQLKeepsSelectClausesAndColumnNames(t *testing.T) {
 	if _, err := executeDiscoverySQL(column, []map[string]any{{"id": "1", "from": "y"}}, 10); err != nil {
 		t.Fatalf("quoted from column failed: %v (%s)", err, column)
 	}
+	whereRecords := []map[string]any{{"id": "1", "where": "a"}}
+	whereCol := repairDiscoverySQL("SELECT where FROM records", whereRecords)
+	if !strings.Contains(whereCol, `SELECT "where" FROM records`) {
+		t.Fatalf("where column was not quoted: %s", whereCol)
+	}
+	wherePred := repairDiscoverySQL("SELECT id FROM records WHERE where = 'a'", whereRecords)
+	if !strings.Contains(wherePred, `WHERE "where" = 'a'`) {
+		t.Fatalf("where predicate column was not quoted: %s", wherePred)
+	}
+	filter := repairDiscoverySQL("SELECT COUNT(*) FILTER (WHERE id = '1') FROM records", whereRecords)
+	if !strings.Contains(filter, "FILTER (WHERE id = '1')") {
+		t.Fatalf("FILTER WHERE was rewritten: %s", filter)
+	}
+	if _, err := executeDiscoverySQL(wherePred, whereRecords, 10); err != nil {
+		t.Fatalf("where predicate failed: %v (%s)", err, wherePred)
+	}
+	if _, err := executeDiscoverySQL(filter, whereRecords, 10); err != nil {
+		t.Fatalf("FILTER query failed: %v (%s)", err, filter)
+	}
 }
 
 func TestSameMeasureRowsUsesRecordPositionWhenIDsRepeat(t *testing.T) {

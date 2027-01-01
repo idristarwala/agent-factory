@@ -236,15 +236,20 @@ def _hit(confirmed: list[dict[str, Any]]) -> bool:
 def _score_source(findings: list[dict[str, Any]], labels: dict[str, Any], planted: bool) -> dict[str, float]:
     gold = labels.get("patterns") or []
     hits = 0
-    matched = set()
-    for i, item in enumerate(gold):
-        if any(_matches_gold(row, item) for row in findings):
-            hits += 1
-            matched.add(i)
+    used: set[int] = set()
     false = 0
     for row in findings:
-        if not any(_matches_gold(row, item) for item in gold):
+        matched = None
+        for i, item in enumerate(gold):
+            if i not in used and _matches_gold(row, item):
+                matched = i
+                break
+        if matched is None:
+            # Unmatched findings and repeats of a correct finding are false discoveries.
             false += 1
+        else:
+            used.add(matched)
+            hits += 1
     confirmed = len(findings)
     recall = (hits / len(gold)) if planted and gold else 0.0
     fdr = (false / confirmed) if confirmed else 0.0
