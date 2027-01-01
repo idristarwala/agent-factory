@@ -12,6 +12,7 @@ Every entity, state, and transition named here exists in the code. For the reaso
 | --- | --- | --- |
 | Process entry | `cmd/agent-factory` | CLI commands, `serve`, `worker`, `queue`, version flags |
 | Engine | `internal/engine` | Operations, authority, learning, actions, recovery |
+| Scorecard | `internal/scorecard` | Prove It scorecard build, verify, and publication checks |
 | Learning rules | `internal/learning` | Lesson transition table, conflict settlement, paired assessment |
 | Storage | `internal/store` | SQLite WAL by default; PostgreSQL when `DATABASE_URL` is a Postgres DSN |
 | Providers | `internal/providers` | Offline, OpenAI, Anthropic, Gemini, xAI, OpenAI-compatible; per-role routing, strict `json_schema`, streaming, fallback chains, USD catalog |
@@ -46,6 +47,7 @@ flowchart TB
     HTTP["HTTP API internal/api"]
     UI["Embedded React SPA go:embed"]
     Engine["Engine"]
+    Scorecard["Scorecard internal/scorecard"]
     Pool["Worker pool 4 goroutines"]
     Roles["Role router worker steward judge"]
     Loader["Domain loader YAML JSON SKILL.md"]
@@ -70,6 +72,7 @@ flowchart TB
   Engine --> Forecast
   MCP --> Forecast
   MCP --> Broker
+  Engine --> Scorecard
   Engine --> Redact
   Engine --> Store
 
@@ -1007,8 +1010,9 @@ flowchart TB
   ReleaseHoldout --> Generality
   Lift --> Business["Modeled retail business value"]
   Generality --> Curves["Learning-curve replay"]
-  Business --> Scorecard["Versioned Prove It scorecard"]
-  Curves --> Scorecard
+  Business --> ScorecardPkg["internal/scorecard"]
+  Curves --> ScorecardPkg
+  ScorecardPkg --> Scorecard["Versioned Prove It scorecard"]
   Scorecard --> Release["Release publication"]
 ```
 
