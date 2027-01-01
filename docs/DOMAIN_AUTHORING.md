@@ -320,6 +320,21 @@ These optional blocks add control. [Optional runtime fields](#optional-runtime-f
 
 Send, pay, and delete actions need a person in `hybrid` and `human_governed` mode. Scoring rules, thresholds, and holdout lists are locked when a run starts, and agents cannot change them.
 
+A domain may also declare `person_required`. `when` uses the same predicate algebra as checks and reads the proposed answer fields. In the listed `modes` (default `hybrid` and `human_governed`), a match waits for a person and wins over a standing permission. In `autonomous` mode a domain that sets `person_required` does not wait after checks pass, unless a pin, proposal set, taint rule, or cold verifier still holds the case.
+
+```yaml
+person_required:
+  modes: [hybrid, human_governed]
+  when:
+    any:
+      - field: resolution_kind
+        op: eq
+        value: judgment
+      - field: severity
+        op: eq
+        value: "1"
+```
+
 ## Web search
 
 ```yaml

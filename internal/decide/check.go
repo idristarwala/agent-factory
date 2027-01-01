@@ -102,15 +102,20 @@ func (s *Service) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 		}
 	} else {
 		route := s.routeReview(c, prop)
+		held := false
 		if prop.HeldForPin || prop.ProposalSetID != "" {
 			route = "person"
+			held = true
 		}
 		if c.Tainted && d.TaintPolicy.RequireApproval {
 			route = "person"
+			held = true
 		}
 		if d.Arbiter.ColdVerifier && prop.ColdVerifierVerdict != "confirm" && prop.ColdVerifierVerdict != "correct" {
 			route = "person"
+			held = true
 		}
+		route = s.applyPersonRequired(d, c, prop, route, held)
 		c.ReviewRoute = route
 		c = s.Host.PreserveSettledCase(c)
 		if err := s.Host.SaveCase(c); err != nil {
@@ -276,6 +281,50 @@ func (s *Service) MeasureChecker(name string, knownWrong []model.Proposal) map[s
 	s.Host.Checker()[name] = map[string]int{"known_wrong": len(knownWrong), "passed_wrong": slipped}
 	s.Host.Mu().Unlock()
 	return map[string]any{"error_rate": rate, "known_wrong": len(knownWrong), "passed_wrong": slipped}
+}
+
+func (s *Service) applyPersonRequired(d model.Domain, c model.Case, prop model.Proposal, route string, held bool) string {
+	if d.PersonRequired == nil || len(d.PersonRequired.When) == 0 {
+		return route
+	}
+	mode := governanceMode(d)
+	if personRequiredMatches(d, c, prop, s) {
+		return "person"
+	}
+	if mode == model.GovernanceAutonomous && !held {
+		return "standing"
+	}
+	return route
+}
+
+func personRequiredMatches(d model.Domain, c model.Case, prop model.Proposal, s *Service) bool {
+	mode := governanceMode(d)
+	modes := d.PersonRequired.Modes
+	if len(modes) == 0 {
+		modes = []string{model.GovernanceHybrid, model.GovernanceHumanGoverned}
+	}
+	allowed := false
+	for _, item := range modes {
+		if strings.TrimSpace(item) == mode {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return false
+	}
+	facts, _ := s.Host.SnapshotFacts(prop.SnapshotID)
+	return checks.WhenMatches(d.PersonRequired.When, checkContext(prop, c, facts))
+}
+
+func governanceMode(d model.Domain) string {
+	if mode := strings.TrimSpace(d.GovernanceMode); mode != "" {
+		return mode
+	}
+	if mode := strings.TrimSpace(d.Memory.GovernanceMode); mode != "" {
+		return mode
+	}
+	return model.GovernanceHybrid
 }
 
 func (s *Service) routeReview(c model.Case, prop model.Proposal) string {

@@ -40,6 +40,16 @@ h_max: 0.08
 expert_time_limit: 40
 cannot_answer_score: 0.0
 person_must_decide_score: 1.0
+person_required:
+  modes: [hybrid, human_governed]
+  when:
+    any:
+      - field: resolution_kind
+        op: eq
+        value: judgment
+      - field: severity
+        op: eq
+        value: "1"
 sources:
   - name: record
   - name: signal
@@ -75,14 +85,14 @@ examples:
   - id: ex-stockout
     record:
       id: ex-stockout
-      signal: detect-stockout
+      signal: cover_below_lead_time
 words:
   case: exception record
 random_review_rate: 0.0
 offline_rules:
   - when: contains
     field: signal
-    value: detect-promo
+    value: holiday_promo_cover_ok
     answer: match
     fields:
       is_exception: false
@@ -94,7 +104,7 @@ offline_rules:
       resolution_kind: none
   - when: contains
     field: signal
-    value: detect-stockout
+    value: cover_below_lead_time
     answer: match
     fields:
       is_exception: true
@@ -106,7 +116,7 @@ offline_rules:
       resolution_kind: judgment
   - when: contains
     field: signal
-    value: dedup-repeat
+    value: repeat_missing_confirmation
     answer: match
     fields:
       is_exception: true
@@ -118,7 +128,7 @@ offline_rules:
       resolution_kind: rule
   - when: contains
     field: signal
-    value: root-receipt
+    value: receipt_missing
     answer: match
     fields:
       is_exception: true
@@ -130,19 +140,19 @@ offline_rules:
       resolution_kind: rule
   - when: contains
     field: signal
-    value: root-shrink
+    value: count_below_book
     answer: match
     fields:
       is_exception: true
-      exception_code: P-EXC
+      exception_code: Q-OVR
       duplicate_of: ""
       root_cause: true_shrink
       severity: "2"
-      owner_role: Supply planner
+      owner_role: Receiving lead
       resolution_kind: judgment
   - when: contains
     field: signal
-    value: route-rule
+    value: price_outside_tolerance
     answer: match
     fields:
       is_exception: true
@@ -154,7 +164,7 @@ offline_rules:
       resolution_kind: rule
   - when: contains
     field: signal
-    value: route-judgment
+    value: bank_change_request
     answer: match
     fields:
       is_exception: true
@@ -164,6 +174,18 @@ offline_rules:
       severity: "1"
       owner_role: AP specialist
       resolution_kind: judgment
+  - when: contains
+    field: signal
+    value: price_gap_urgent
+    answer: match
+    fields:
+      is_exception: true
+      exception_code: B-PRC
+      duplicate_of: ""
+      root_cause: supplier_pattern
+      severity: "1"
+      owner_role: Buyer
+      resolution_kind: rule
   - when: default
     fields:
       is_exception: false

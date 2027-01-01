@@ -181,6 +181,19 @@ func Find(rawChecks []map[string]any, name string) (Spec, bool) {
 	return Spec{}, false
 }
 
+// WhenMatches reports whether a declarative when-clause applies to this answer.
+// A missing clause matches. An unknown result does not match.
+func WhenMatches(when map[string]any, ctx Context) bool {
+	if len(when) == 0 {
+		return true
+	}
+	got := evalAlgebra(when, predicate.Context{
+		Answer: ctx.Answer, Fields: ctx.Fields, Proposal: ctx.Fields,
+		Input: ctx.Input, Evidence: ctx.Evidence, Facts: ctx.Facts, Compat: true,
+	})
+	return got.OK && !got.Unknown
+}
+
 func Evaluate(spec Spec, ctx Context) Result {
 	predCtx := predicate.Context{
 		Answer: ctx.Answer, Fields: ctx.Fields, Proposal: ctx.Fields,

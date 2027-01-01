@@ -2,7 +2,8 @@ h_max: 0.08
 spending_limit: 200
 expert_time_limit: 40
 approval: >
-  A rule resolution may proceed automatically only where the governance mode
-  allows it. A judgment resolution or severity 1 (urgent) waits for a person
-  in hybrid and human_governed mode. Feedback and lessons cannot widen
-  authority, change governance_mode, or turn a judgment into an automatic rule.
+  person_required in domain.yaml sends judgment answers and severity 1 answers
+  to a person in hybrid and human_governed mode. That rule wins over a standing
+  permission. A rule resolution may proceed automatically where the mode allows
+  it. Feedback and lessons cannot widen authority, change governance_mode, or
+  turn a judgment into an automatic rule.

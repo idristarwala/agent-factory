@@ -36,6 +36,7 @@ type Domain struct {
 	ExpertTimeLimit           float64                     `json:"expert_time_limit" yaml:"expert_time_limit"`
 	CannotAnswerScore         float64                     `json:"cannot_answer_score" yaml:"cannot_answer_score"`
 	PersonMustDecideScore     float64                     `json:"person_must_decide_score" yaml:"person_must_decide_score"`
+	PersonRequired            *model.PersonRequired       `json:"person_required,omitempty" yaml:"person_required"`
 	Sources                   []map[string]any            `json:"sources" yaml:"sources"`
 	Checks                    []map[string]any            `json:"checks" yaml:"checks"`
 	Examples                  []map[string]any            `json:"examples" yaml:"examples"`
@@ -191,6 +192,9 @@ func ValidateDefinition(d *Domain) error {
 		return err
 	}
 	if err := checks.ValidateAll(d.Checks); err != nil {
+		return err
+	}
+	if err := validatePersonRequired(d.PersonRequired); err != nil {
 		return err
 	}
 	if err := validateSources(d.Sources); err != nil {
@@ -468,6 +472,9 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	if err := checks.ValidateAll(manifest.Checks); err != nil {
 		return nil, err
 	}
+	if err := validatePersonRequired(manifest.PersonRequired); err != nil {
+		return nil, err
+	}
 	if err := validateSources(manifest.Sources); err != nil {
 		return nil, err
 	}
@@ -697,6 +704,30 @@ func validatePipelineLinks(d *Domain) error {
 			if len(link.Transform) > 8192 {
 				return fmt.Errorf("pipeline link %s: transform exceeds 8192 bytes", id)
 			}
+		}
+	}
+	return nil
+}
+
+func validatePersonRequired(req *model.PersonRequired) error {
+	if req == nil {
+		return nil
+	}
+	if len(req.When) == 0 {
+		return fmt.Errorf("person_required.when is required")
+	}
+	if _, err := checks.Parse(map[string]any{
+		"id":     "person_required",
+		"assert": map[string]any{"op": "required", "field": "answer"},
+		"when":   req.When,
+	}); err != nil {
+		return fmt.Errorf("person_required.when: %w", err)
+	}
+	for _, mode := range req.Modes {
+		switch strings.TrimSpace(mode) {
+		case model.GovernanceAutonomous, model.GovernanceHybrid, model.GovernanceHumanGoverned:
+		default:
+			return fmt.Errorf("person_required.modes must be autonomous, hybrid, or human_governed")
 		}
 	}
 	return nil

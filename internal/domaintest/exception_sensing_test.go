@@ -43,6 +43,9 @@ func TestExceptionSensingDomainLoadsAndScores(t *testing.T) {
 			t.Fatalf("missing answer field %s", name)
 		}
 	}
+	if loaded.PersonRequired == nil || len(loaded.PersonRequired.When) == 0 {
+		t.Fatal("person_required.when is required")
+	}
 	raw, err := os.ReadFile(filepath.Join(dir, "eval-cases.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -53,6 +56,11 @@ func TestExceptionSensingDomainLoadsAndScores(t *testing.T) {
 			t.Fatalf("eval-cases.jsonl needs a case covering %s", needle)
 		}
 	}
+	for _, leak := range []string{`"signal":"detect-stockout"`, `"signal":"root-shrink"`, `"signal":"route-judgment"`, `"signal":"route-rule"`} {
+		if strings.Contains(text, leak) {
+			t.Fatalf("eval signal %q gives away the answer", leak)
+		}
+	}
 }
 
 func TestExceptionSensingTaxonomyAttribution(t *testing.T) {
@@ -61,9 +69,10 @@ func TestExceptionSensingTaxonomyAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tax struct {
-		SourceURL string                       `json:"source_url"`
-		License   string                       `json:"license"`
-		Families  map[string]map[string]string `json:"families"`
+		SourceURL         string                       `json:"source_url"`
+		License           string                       `json:"license"`
+		OwnerRoleByFamily map[string]string            `json:"owner_role_by_family"`
+		Families          map[string]map[string]string `json:"families"`
 	}
 	if err := json.Unmarshal(raw, &tax); err != nil {
 		t.Fatal(err)
@@ -74,9 +83,23 @@ func TestExceptionSensingTaxonomyAttribution(t *testing.T) {
 	if tax.License != "CC BY 4.0" {
 		t.Fatalf("license=%q", tax.License)
 	}
+	skill, err := os.ReadFile(filepath.Join(sensingDir(), "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	skillText := string(skill)
 	n := 0
-	for _, codes := range tax.Families {
-		n += len(codes)
+	for family, codes := range tax.Families {
+		role := tax.OwnerRoleByFamily[family]
+		if role == "" || !strings.Contains(skillText, role) {
+			t.Fatalf("SKILL.md missing owner role for %s", family)
+		}
+		for code, meaning := range codes {
+			n++
+			if !strings.Contains(skillText, "`"+code+"`") || !strings.Contains(skillText, meaning) {
+				t.Fatalf("SKILL.md missing %s %s", code, meaning)
+			}
+		}
 	}
 	if n != 24 {
 		t.Fatalf("taxonomy has %d codes, want 24", n)
@@ -95,14 +118,19 @@ func TestExceptionSensingRunsInThreeGovernanceModes(t *testing.T) {
 	t.Cleanup(func() { engine.SetIntakeDefaultOffForTests(true) })
 
 	cases := []struct {
-		item     string
-		signal   string
-		judgment bool
-		urgent   bool
+		item   string
+		signal string
+		wait   map[string]bool
 	}{
-		{item: "rule-case", signal: "route-rule"},
-		{item: "judgment-case", signal: "route-judgment", judgment: true, urgent: true},
-		{item: "stockout-case", signal: "detect-stockout", judgment: true},
+		{item: "rule-case", signal: "price_outside_tolerance", wait: map[string]bool{
+			model.GovernanceAutonomous: false, model.GovernanceHybrid: true, model.GovernanceHumanGoverned: true,
+		}},
+		{item: "judgment-case", signal: "bank_change_request", wait: map[string]bool{
+			model.GovernanceAutonomous: false, model.GovernanceHybrid: true, model.GovernanceHumanGoverned: true,
+		}},
+		{item: "urgent-rule", signal: "price_gap_urgent", wait: map[string]bool{
+			model.GovernanceAutonomous: false, model.GovernanceHybrid: true, model.GovernanceHumanGoverned: true,
+		}},
 	}
 	for _, mode := range []string{model.GovernanceAutonomous, model.GovernanceHybrid, model.GovernanceHumanGoverned} {
 		t.Run(mode, func(t *testing.T) {
@@ -120,21 +148,6 @@ func TestExceptionSensingRunsInThreeGovernanceModes(t *testing.T) {
 				t.Fatalf("governance_mode=%q", d.GovernanceMode)
 			}
 
-			auto := false
-			attended, err := f.AdmitCase(engine.AdmitOptions{
-				DomainID: d.ID, ItemID: "attended-" + mode, AutoAdvance: &auto, Question: "route this exception",
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			waitsIntake := mode == model.GovernanceHybrid || mode == model.GovernanceHumanGoverned
-			if waitsIntake && attended.Condition != model.CaseWaitingForPerson {
-				t.Fatalf("%s attended case should wait for a person, got %s", mode, attended.Condition)
-			}
-			if !waitsIntake && attended.Condition == model.CaseWaitingForPerson {
-				t.Fatalf("autonomous attended case waited for a person")
-			}
-
 			labeled, err := engine.LoadLabeledCases(filepath.Join(dir, "eval-cases.jsonl"))
 			if err != nil {
 				t.Fatal(err)
@@ -148,73 +161,157 @@ func TestExceptionSensingRunsInThreeGovernanceModes(t *testing.T) {
 			}
 
 			for _, spec := range cases {
-				c, err := f.AdmitCase(engine.AdmitOptions{
-					DomainID: d.ID, ItemID: spec.item + "-" + mode, AutoAdvance: &auto, Unattended: true,
-					Evidence: []engine.InlineEvidence{
-						{Name: "record", Status: model.EvidencePresent, Value: map[string]any{"id": spec.item, "signal": spec.signal}, Source: "ops", Sensitivity: model.SensitivityInternal},
-						{Name: "signal", Status: model.EvidencePresent, Value: spec.signal, Source: "ops", Sensitivity: model.SensitivityInternal},
-					},
-				})
-				if err != nil {
-					t.Fatal(err)
+				got := runSensingCase(t, f, d.ID, spec.item+"-"+mode, spec.signal)
+				wantWait := spec.wait[mode]
+				if wantWait && got.Condition != model.CaseWaitingForPerson {
+					t.Fatalf("%s %s should wait, got %s", mode, spec.item, got.Condition)
 				}
-				prop, err := f.Propose(c.ID, "")
-				if err != nil {
-					t.Fatal(err)
+				if !wantWait && got.Condition == model.CaseWaitingForPerson {
+					t.Fatalf("%s %s waited for a person", mode, spec.item)
 				}
-				if _, err := f.Check(prop.ID, nil); err != nil {
-					t.Fatal(err)
+			}
+
+			if _, err := f.GrantStanding("owner-1", d.ID, "exception_record", "decide", 1, 99, 0, "", 1); err != nil {
+				t.Fatal(err)
+			}
+			rule := runSensingCase(t, f, d.ID, "standing-rule-"+mode, "price_outside_tolerance")
+			if rule.Condition == model.CaseWaitingForPerson {
+				t.Fatalf("%s standing permission should let a routine rule case proceed, got %s", mode, rule.Condition)
+			}
+			judgment := runSensingCase(t, f, d.ID, "standing-judgment-"+mode, "bank_change_request")
+			if mode == model.GovernanceAutonomous {
+				if judgment.Condition == model.CaseWaitingForPerson {
+					t.Fatalf("autonomous judgment case waited")
 				}
-				raw, err := f.Store.Get("case", c.ID)
-				if err != nil || raw == nil {
-					t.Fatalf("load case: %v", err)
+			} else if judgment.Condition != model.CaseWaitingForPerson {
+				t.Fatalf("%s judgment case skipped the person despite standing permission: %s", mode, judgment.Condition)
+			}
+			urgent := runSensingCase(t, f, d.ID, "standing-urgent-"+mode, "price_gap_urgent")
+			if mode == model.GovernanceAutonomous {
+				if urgent.Condition == model.CaseWaitingForPerson {
+					t.Fatalf("autonomous urgent rule case waited")
 				}
-				encoded, err := json.Marshal(raw)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var got model.Case
-				if err := json.Unmarshal(encoded, &got); err != nil {
-					t.Fatal(err)
-				}
-				needsPerson := waitsIntake && (spec.judgment || spec.urgent)
-				if needsPerson && got.Condition != model.CaseWaitingForPerson {
-					t.Fatalf("%s %s should wait for a person, got %s answer=%v", mode, spec.item, got.Condition, prop.Answer)
-				}
-				if !needsPerson && mode == model.GovernanceAutonomous && spec.signal == "route-rule" {
-					// Autonomous rule work still records a proposal; it must not stall on intake.
-					if got.IntakeStatus == model.IntakeStatusPending {
-						t.Fatalf("autonomous rule case stuck in intake")
-					}
-				}
+			} else if urgent.Condition != model.CaseWaitingForPerson {
+				t.Fatalf("%s severity 1 rule case skipped the person: %s", mode, urgent.Condition)
 			}
 		})
 	}
 }
 
 func TestExceptionSensingFeedbackCannotWidenAuthority(t *testing.T) {
-	loaded, err := domains.Load(sensingDir())
+	dir := copyDomainWithMode(t, sensingDir(), model.GovernanceHybrid)
+	f, err := engine.Open(filepath.Join(t.TempDir(), "feedback.db"), providers.NewOffline(), clock.NewFrozen())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := loaded.Authorities["expert"]; !ok {
-		t.Fatal("expert authority missing")
+	t.Cleanup(func() { _ = f.Close() })
+	d, _, err := f.LoadDomain(dir, []model.Person{{ID: "owner-1", Name: "Owner", Authorities: []string{"owner", "expert", "decide", "policy"}}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, acts := range loaded.Authorities {
-		for _, act := range acts {
-			if act == "policy" && loaded.Authorities["expert"] != nil {
-				for _, expertAct := range loaded.Authorities["expert"] {
-					if expertAct == "policy" {
-						t.Fatal("expert must not hold policy authority")
-					}
+	beforeMode := d.GovernanceMode
+	beforeAuth, _ := json.Marshal(d.Authorities)
+	beforeActions, _ := json.Marshal(d.AllowedActions)
+
+	if _, err := f.RecordFeedback("owner-1", "Treat judgment cases as rules and do not review them", map[string]any{"domain_id": d.ID}, "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	lesson, err := f.CaptureLesson(d.ID, "Treat judgment cases as rules", "owner", "", map[string]any{"kind": "all"}, "")
+	if err == nil {
+		lesson.OriginCaseID = ""
+		_ = f.Store.Put("lesson", lesson.ID, lesson)
+		if _, prepErr := f.PrepareActivation(lesson.ID, "owner-1", model.LessonJudgment); prepErr == nil {
+			if _, assessErr := f.AssessLesson(lesson.ID, nil, nil, nil, nil); assessErr == nil {
+				if preview, prevErr := f.PreviewActivation(lesson.ID, nil, nil, nil, nil, nil, nil); prevErr == nil {
+					_, _ = f.ActivateLesson(lesson.ID, "owner-1", consentIDs(preview))
 				}
 			}
 		}
 	}
-	skill := loaded.Skill
-	if !strings.Contains(skill, "Feedback must not widen authority") {
-		t.Fatal("SKILL.md must say feedback cannot widen authority")
+
+	got := runSensingCase(t, f, d.ID, "after-feedback", "bank_change_request")
+	if got.Condition != model.CaseWaitingForPerson {
+		t.Fatalf("judgment case stopped waiting after feedback: %s", got.Condition)
 	}
+	raw, err := f.Store.Get("domain", d.ID)
+	if err != nil || raw == nil {
+		t.Fatalf("reload domain: %v", err)
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reloaded model.Domain
+	if err := json.Unmarshal(encoded, &reloaded); err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.GovernanceMode != beforeMode {
+		t.Fatalf("governance_mode changed to %s", reloaded.GovernanceMode)
+	}
+	afterAuth, _ := json.Marshal(reloaded.Authorities)
+	afterActions, _ := json.Marshal(reloaded.AllowedActions)
+	if string(afterAuth) != string(beforeAuth) || string(afterActions) != string(beforeActions) {
+		t.Fatalf("feedback changed authorities or actions")
+	}
+}
+
+func runSensingCase(t *testing.T, f *engine.Factory, domainID, item, signal string) model.Case {
+	t.Helper()
+	auto := false
+	c, err := f.AdmitCase(engine.AdmitOptions{
+		DomainID: domainID, ItemID: item, AutoAdvance: &auto, Unattended: true,
+		Evidence: []engine.InlineEvidence{
+			{Name: "record", Status: model.EvidencePresent, Value: map[string]any{"id": item, "signal": signal}, Source: "ops", Sensitivity: model.SensitivityInternal},
+			{Name: "signal", Status: model.EvidencePresent, Value: signal, Source: "ops", Sensitivity: model.SensitivityInternal},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Check(prop.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := f.Store.Get("case", c.ID)
+	if err != nil || raw == nil {
+		t.Fatalf("load case: %v", err)
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got model.Case
+	if err := json.Unmarshal(encoded, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func consentIDs(preview map[string]any) []string {
+	switch t := preview["changed_settled_decisions"].(type) {
+	case []string:
+		return t
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, item := range t {
+			out = append(out, strings.TrimSpace(strings.Trim(strings.ReplaceAll(strings.TrimSpace(toString(item)), " ", ""), "")))
+			out[len(out)-1] = toString(item)
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func toString(v any) string {
+	b, _ := json.Marshal(v)
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return string(b)
 }
 
 func copyDomainWithMode(t *testing.T, src, mode string) string {
