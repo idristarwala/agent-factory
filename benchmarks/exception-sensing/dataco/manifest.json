@@ -1,0 +1,47 @@
+{
+  "id": "dataco-late-delivery",
+  "name": "DataCo Smart Supply Chain",
+  "version": "kaggle-2019-12-05",
+  "source_url": "https://data.mendeley.com/datasets/8gx2fvg2k6/5",
+  "kaggle_url": "https://www.kaggle.com/datasets/shashwatwork/dataco-smart-supply-chain-for-big-data-analysis",
+  "download_url": "https://www.kaggle.com/api/v1/datasets/download/shashwatwork/dataco-smart-supply-chain-for-big-data-analysis",
+  "license": "Mendeley CC BY 4.0; Kaggle listing CC0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "checksum_algorithm": "sha256",
+  "checksum": "96f3a04ce2e5384248b393f20221ab9d16b33f94b9af72439170e8e220d7b0b1",
+  "access": "public",
+  "login_required": false,
+  "phase13_fixture": "benchmarks/phase13/fixtures/inventory/dataco",
+  "phase13_manifest": "benchmarks/phase13/manifests/datasets.json",
+  "split": {
+    "method": "chronological",
+    "time_field": "order date (DateOrders)",
+    "heldout_from": "2017-01-01"
+  },
+  "pii_columns": [
+    "Customer City",
+    "Customer Country",
+    "Customer Email",
+    "Customer Fname",
+    "Customer Id",
+    "Customer Lname",
+    "Customer Password",
+    "Customer State",
+    "Customer Street",
+    "Customer Zipcode",
+    "Order City",
+    "Order Customer Id",
+    "Order State",
+    "Order Zipcode",
+    "Latitude",
+    "Longitude"
+  ],
+  "label_columns": [
+    "Delivery Status",
+    "Late_delivery_risk",
+    "Days for shipping (real)",
+    "shipping date (DateOrders)"
+  ],
+  "derived_routing": true,
+  "seed": 833
+}

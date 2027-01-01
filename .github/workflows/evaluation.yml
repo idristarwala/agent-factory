@@ -39,6 +39,16 @@ jobs:
           python3 benchmarks/exception-sensing/heizen/prepare.py --offline
           python3 benchmarks/exception-sensing/heizen/score.py --offline
           python3 -m unittest discover -s benchmarks/exception-sensing/heizen/tests
+      - name: dataco late-delivery adapter offline check
+        run: |
+          python3 benchmarks/exception-sensing/dataco/prepare.py --offline
+          python3 benchmarks/exception-sensing/dataco/score.py --offline
+          python3 -m unittest discover -s benchmarks/exception-sensing/dataco/tests
+      - name: store inventory exception rules offline check
+        run: |
+          python3 benchmarks/exception-sensing/inventory/prepare.py --offline
+          python3 benchmarks/exception-sensing/inventory/score.py --offline
+          python3 -m unittest discover -s benchmarks/exception-sensing/inventory/tests
       - name: perpetual inventory shrink generator offline check
         run: |
           python3 benchmarks/exception-sensing/perpetual/generate.py --offline
