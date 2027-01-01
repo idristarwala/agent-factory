@@ -466,7 +466,7 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	if manifest.HMax <= 0 || manifest.ExpertTimeLimit <= 0 {
 		return nil, fmt.Errorf("harm limit h_max and expert time T must be positive")
 	}
-	if len(manifest.AllowedAnswers) == 0 && len(manifest.AnswerFields) == 0 {
+	if len(manifest.AllowedAnswers) == 0 && len(manifest.AnswerFields) == 0 && !investigationTask(manifest.PatternVocab.Tasks) {
 		return nil, fmt.Errorf("allowed_answers or answer_fields is required")
 	}
 	if err := validateAnswerFields(manifest.AnswerFields); err != nil {
@@ -967,8 +967,8 @@ func validatePatternVocab(d *Domain) error {
 		seen[name] = true
 	}
 	for _, name := range d.PatternVocab.Tools {
-		if !slices.Contains(forecast.ToolNames(), name) {
-			return fmt.Errorf("pattern_vocab.tools: %q is not a forecasting tool", name)
+		if !slices.Contains(forecast.ToolNames(), name) && !investigationTool(name) {
+			return fmt.Errorf("pattern_vocab.tools: %q is not a forecasting or investigation tool", name)
 		}
 	}
 	for _, det := range d.PatternVocab.Detectors {

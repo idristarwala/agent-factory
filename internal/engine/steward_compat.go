@@ -218,6 +218,9 @@ func (h factoryStewardHost) RequireRuleAuthority(actorID string, d model.Domain)
 func (h factoryStewardHost) CallCost(usage providers.Usage, modelID string) float64 {
 	return usageCostModel(model.Domain{}, usage, 0, modelID)
 }
+func (h factoryStewardHost) StartDatasetInvestigation(ctx context.Context, domainID, question string, datasets map[string][]map[string]any) (model.InvestigationRun, error) {
+	return h.f.StartDatasetInvestigation(ctx, domainID, question, datasets)
+}
 
 // requireBuilder allows only an owner to build or change a team.
 func (f *Factory) requireBuilder(actorID, op string) error {

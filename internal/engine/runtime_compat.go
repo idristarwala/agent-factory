@@ -544,6 +544,18 @@ func (h factoryRuntimeHost) WebSearchTools(d model.Domain) []runtime.RegisteredT
 func (h factoryRuntimeHost) NamedForecastTools(d model.Domain, names []string) []runtime.RegisteredTool {
 	return h.f.namedForecastTools(d, names)
 }
+func (h factoryRuntimeHost) InvestigationBuiltinTools(d model.Domain) []runtime.RegisteredTool {
+	return h.f.investigationBuiltinTools(d)
+}
+func (h factoryRuntimeHost) NamedInvestigationTools(d model.Domain, names []string) []runtime.RegisteredTool {
+	return h.f.namedInvestigationTools(d, names)
+}
+func (h factoryRuntimeHost) HandleInvestigationTool(d model.Domain, name string, args map[string]any) (any, bool, error) {
+	return h.f.handleInvestigationTool(d, name, args)
+}
+func (h factoryRuntimeHost) StartDatasetInvestigation(domainID, question string) (model.InvestigationRun, error) {
+	return h.f.StartRuntimeInvestigation(domainID, question)
+}
 func (h factoryRuntimeHost) AdvertiseTools(tools []runtime.RegisteredTool) []providers.ToolDef {
 	return h.f.advertiseTools(tools)
 }

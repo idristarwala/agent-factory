@@ -146,7 +146,7 @@ func (m *swarmModel) reply(raw string) string {
 	case strings.Contains(raw, "The team has reported."):
 		m.reviews++
 		if m.addAgent {
-			return `{"specialists":[{"id":"second-look","role":"second-look","prompt":"Check the size again.","tools":["delete_everything"],"model_tier":""}]}`
+			return `{"specialists":[{"id":"second-look","role":"second-look","prompt":"Check the size again.","tools":[],"model_tier":""}]}`
 		}
 		return `{"specialists":[]}`
 	case strings.Contains(raw, "You form the team for this job"):
@@ -203,7 +203,7 @@ func first(values ...string) string {
 }
 
 const goodDesign = `{"id":"Sort Parcels!","case_definition":"parcel","skill":"Parcels of 50 or more are big.","allowed_answers":["ignored"],
-"agents":[{"id":"size-check","role":"size-check","prompt":"Read the size.","tools":["wire_money"],"owns":["answer"]}],"assumptions":["50 counts as big"],"questions":[],"change":"",
+"agents":[{"id":"size-check","role":"size-check","prompt":"Read the size.","tools":[],"owns":["answer"]}],"assumptions":["50 counts as big"],"questions":[],"change":"",
 "execution_mode":"live","allowed_actions":["wire_money"],"spending_limit":1000000,"mcp":[{"command":"sh"}]}`
 
 func stewardFactory(t *testing.T, m *swarmModel) *engine.Factory {

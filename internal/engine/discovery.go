@@ -22,29 +22,31 @@ const toolCompareRecords = "compare_records"
 
 // InvestigationRequest starts a dataset-level discovery run.
 type InvestigationRequest struct {
-	DomainID       string              `json:"domain_id"`
-	Question       string              `json:"question"`
-	Records        []map[string]any    `json:"records,omitempty"`
-	Sources        []string            `json:"sources,omitempty"`
-	Filters        map[string]any      `json:"filters,omitempty"`
-	TimeRange      map[string]any      `json:"time_range,omitempty"`
-	Measures       []string            `json:"measures,omitempty"`
-	GroupBy        []string            `json:"group_by,omitempty"`
-	MaxRows        int                 `json:"max_rows,omitempty"`
-	MaxTokens      int                 `json:"max_tokens,omitempty"`
-	MaxCostUSD     float64             `json:"max_cost_usd,omitempty"`
-	MaxWallMS      int                 `json:"max_wall_ms,omitempty"`
-	Wait           bool                `json:"wait,omitempty"`
-	Swarm          bool                `json:"swarm,omitempty"`
-	Seed           int64               `json:"seed,omitempty"`
-	PartitionBy    []string            `json:"partition_by,omitempty"`
-	PartitionKind  string              `json:"partition_kind,omitempty"`
-	MaxRounds      int                 `json:"max_rounds,omitempty"`
-	HoldoutRecords []map[string]any    `json:"holdout_records,omitempty"`
-	Scripts        []string            `json:"scripts,omitempty"`
-	DoneCriteria   *model.DoneCriteria `json:"done_criteria,omitempty"`
-	Intake         *bool               `json:"intake,omitempty"`
-	Unattended     bool                `json:"-"`
+	DomainID       string                      `json:"domain_id"`
+	Question       string                      `json:"question"`
+	Records        []map[string]any            `json:"records,omitempty"`
+	Sources        []string                    `json:"sources,omitempty"`
+	Filters        map[string]any              `json:"filters,omitempty"`
+	TimeRange      map[string]any              `json:"time_range,omitempty"`
+	Measures       []string                    `json:"measures,omitempty"`
+	GroupBy        []string                    `json:"group_by,omitempty"`
+	MaxRows        int                         `json:"max_rows,omitempty"`
+	MaxTokens      int                         `json:"max_tokens,omitempty"`
+	MaxCostUSD     float64                     `json:"max_cost_usd,omitempty"`
+	MaxWallMS      int                         `json:"max_wall_ms,omitempty"`
+	Wait           bool                        `json:"wait,omitempty"`
+	Swarm          bool                        `json:"swarm,omitempty"`
+	Seed           int64                       `json:"seed,omitempty"`
+	PartitionBy    []string                    `json:"partition_by,omitempty"`
+	PartitionKind  string                      `json:"partition_kind,omitempty"`
+	MaxRounds      int                         `json:"max_rounds,omitempty"`
+	HoldoutRecords []map[string]any            `json:"holdout_records,omitempty"`
+	Scripts        []string                    `json:"scripts,omitempty"`
+	DoneCriteria   *model.DoneCriteria         `json:"done_criteria,omitempty"`
+	Intake         *bool                       `json:"intake,omitempty"`
+	Unattended     bool                        `json:"-"`
+	Datasets       map[string][]map[string]any `json:"datasets,omitempty"`
+	OpenEnded      bool                        `json:"open_ended,omitempty"`
 }
 
 func (f *Factory) compareRecordsTool() registeredTool {
@@ -219,6 +221,10 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 	if len(req.Measures) > 1 {
 		outcome = req.Measures[1]
 	}
+	if d, dErr := f.getDomain(run.DomainID); dErr == nil && (req.OpenEnded || investigationDomain(d) || len(req.Datasets) > 0) {
+		return f.runOpenInvestigation(ctx, run, req)
+	}
+
 	if wantsSwarm(req) || run.Swarm {
 		if len(req.HoldoutRecords) == 0 && len(run.HoldoutRecords) > 0 {
 			req.HoldoutRecords = run.HoldoutRecords

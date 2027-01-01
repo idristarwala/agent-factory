@@ -67,6 +67,9 @@ func Generate(routes []Route) ([]byte, error) {
 		"spending_limit":     schemaDoc{"type": "number", "exclusiveMinimum": 0, "description": "USD the build and the new domain may spend. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD, or 25."},
 		"unlimited_spending": schemaDoc{"type": "boolean", "description": "Have no spending limit. Send it without spending_limit. The token limit still applies."},
 		"max_tokens":         schemaDoc{"type": "integer", "exclusiveMinimum": 0, "description": "Tokens the build may use. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_TOKENS, or 3000000, scaled up when the spending limit is above the factory default. The spending limit remains the hard stop on money."},
+		"mode":               schemaDoc{"type": "string", "description": "investigation designs a discovery swarm from a goal and datasets, without labeled cases."},
+		"datasets":           schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}}},
+		"records":            schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
 	})
 	components["IssueTokenRequest"] = objectSchema(nil, schemaDoc{
 		"actor_id": schemaDoc{"type": "string"}, "name": schemaDoc{"type": "string"},

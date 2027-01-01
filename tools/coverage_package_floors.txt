@@ -26,6 +26,7 @@ internal/forecast 74.5
 internal/governance 52.5
 internal/ids 74.5
 internal/images 49.5
+internal/investigate 72.9
 internal/learning 60.9
 internal/lessons 62.1
 internal/llm 66.8

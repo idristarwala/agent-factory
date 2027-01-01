@@ -21,6 +21,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/governance"
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/lessons"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -86,6 +87,7 @@ type Factory struct {
 	loopMu             *sync.Mutex
 	investMu           *sync.Mutex
 	investCancel       map[string]context.CancelFunc
+	investBudget       map[string]*investigate.Budget
 	swarmMu            *sync.Mutex
 	ReplicationScorer  func(ReplicationRequest) model.ReplicationRun
 	lessonsMu          *sync.Mutex
@@ -269,8 +271,8 @@ func openWith(st *store.Store, provider providers.Provider, clk clock.Clock) (*F
 		FinalIDs: map[string]bool{}, AssessUse: map[string]int{},
 		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
 		tokenSinks: map[string]providers.TokenHandler{}, runtimeReady: map[string]bool{},
-		investCancel: map[string]context.CancelFunc{},
-		ruleMu:       &sync.Mutex{}, designMu: &sync.Mutex{},
+		investCancel: map[string]context.CancelFunc{}, investBudget: map[string]*investigate.Budget{},
+		ruleMu: &sync.Mutex{}, designMu: &sync.Mutex{},
 		mcpMu: &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{}, loopMu: &sync.Mutex{},
 		lessonsMu: &sync.Mutex{}, lessonsState: lessons.NewState(),
 		oauthMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
@@ -356,6 +358,9 @@ func (f *Factory) shareRuntimeMaps() {
 		f.investMu.Lock()
 		if f.investCancel == nil {
 			f.investCancel = map[string]context.CancelFunc{}
+		}
+		if f.investBudget == nil {
+			f.investBudget = map[string]*investigate.Budget{}
 		}
 		f.investMu.Unlock()
 	}
@@ -785,7 +790,7 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 			return model.Domain{}, model.Configuration{}, err
 		}
 	}
-	if len(in.AllowedAnswers) == 0 && len(in.AnswerFields) == 0 {
+	if len(in.AllowedAnswers) == 0 && len(in.AnswerFields) == 0 && !investigate.IsInvestigationTask(in.PatternVocab.Tasks) {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", "allowed_answers or answer_fields is required")
 	}
 	if err := checks.ValidateAll(in.Checks); err != nil {
@@ -1176,7 +1181,7 @@ func (f *Factory) LoadDomainDefinitionAs(callerID string, loaded *domains.Domain
 	if err := model.CheckSpending(loaded.SpendingLimit, loaded.UnlimitedSpending); err != nil {
 		return model.Domain{}, model.Configuration{}, err
 	}
-	if len(loaded.AllowedAnswers) == 0 && len(loaded.AnswerFields) == 0 {
+	if len(loaded.AllowedAnswers) == 0 && len(loaded.AnswerFields) == 0 && !investigate.IsInvestigationTask(loaded.PatternVocab.Tasks) {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("allowed_answers or answer_fields is required")
 	}
 	if strings.TrimSpace(loaded.Skill) == "" {
@@ -1204,7 +1209,7 @@ func (f *Factory) LoadDomainDefinitionFromAPI(callerID string, loaded *domains.D
 	if err := model.CheckSpending(loaded.SpendingLimit, loaded.UnlimitedSpending); err != nil {
 		return model.Domain{}, model.Configuration{}, err
 	}
-	if len(loaded.AllowedAnswers) == 0 && len(loaded.AnswerFields) == 0 {
+	if len(loaded.AllowedAnswers) == 0 && len(loaded.AnswerFields) == 0 && !investigate.IsInvestigationTask(loaded.PatternVocab.Tasks) {
 		return model.Domain{}, model.Configuration{}, fmt.Errorf("allowed_answers or answer_fields is required")
 	}
 	if strings.TrimSpace(loaded.Skill) == "" {

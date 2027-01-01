@@ -6,6 +6,14 @@ Most work in Agent Factory is one case at a time. These tools look at a whole da
 
 Pattern discovery is experimental. With live models it finds about three in four known patterns, and some findings are wrong, so treat a result as a lead to check. Measured results are in [Benchmarks](../benchmarks/README.md#pattern-discovery).
 
+The steward can also build an investigation swarm from a goal and named dataset tables, with no labeled cases:
+
+```bash
+./agent-factory build --goal "Find unusual store sales" --mode investigation --datasets tables.json
+```
+
+Those agents may run read-only SQL, sandboxed Starlark, and pattern tools. SQL writes, DDL, and `ATTACH` are refused. Each tool call counts against the budget.
+
 Load a domain that suits the data, then ask a question:
 
 ```bash

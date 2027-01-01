@@ -15,7 +15,7 @@ go vet ./...
 go test -race ./...
 ./agent-factory version
 ./agent-factory quickstart
-./agent-factory build --goal TEXT [--cases FILE] [--min-skill N] [--spending-limit USD | --unlimited] [--max-tokens N] [--ask-me]
+./agent-factory build --goal TEXT [--cases FILE] [--mode investigation] [--datasets FILE] [--min-skill N] [--spending-limit USD | --unlimited] [--max-tokens N] [--ask-me]
 ./agent-factory serve --addr 127.0.0.1:8765
 ./agent-factory serve --addr 127.0.0.1:8765 --no-workers
 ./agent-factory worker

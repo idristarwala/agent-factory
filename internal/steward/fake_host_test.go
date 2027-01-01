@@ -242,6 +242,9 @@ func (h *fakeHost) AgentsCreatedDuringRuns(string, []model.SpecialistTemplate) [
 	return nil
 }
 func (h *fakeHost) RequireRuleAuthority(string, model.Domain) error { return nil }
+func (h *fakeHost) StartDatasetInvestigation(context.Context, string, string, map[string][]map[string]any) (model.InvestigationRun, error) {
+	return model.InvestigationRun{ID: "inv_test", Status: model.InvestigationCompleted}, nil
+}
 func (h *fakeHost) CallCost(usage providers.Usage, _ string) float64 {
 	if h.callUSD > 0 {
 		return h.callUSD

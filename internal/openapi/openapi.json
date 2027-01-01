@@ -4322,6 +4322,16 @@
             },
             "type": "array"
           },
+          "datasets": {
+            "additionalProperties": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          },
           "domain_id": {
             "type": "string"
           },
@@ -4345,6 +4355,17 @@
           "min_skill": {
             "description": "How much lower a numeric design's error must be than repeating today's value. Default 0.10.",
             "type": "number"
+          },
+          "mode": {
+            "description": "investigation designs a discovery swarm from a goal and datasets, without labeled cases.",
+            "type": "string"
+          },
+          "records": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
           },
           "rules": {
             "items": {

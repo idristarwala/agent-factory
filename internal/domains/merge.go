@@ -284,7 +284,7 @@ func materialize(merged *mergedPack) (*Domain, error) {
 	if err := model.CheckSpending(d.SpendingLimit, d.UnlimitedSpending); err != nil {
 		return nil, err
 	}
-	if len(d.AllowedAnswers) == 0 && len(d.AnswerFields) == 0 {
+	if len(d.AllowedAnswers) == 0 && len(d.AnswerFields) == 0 && !investigationTask(d.PatternVocab.Tasks) {
 		return nil, fmt.Errorf("allowed_answers or answer_fields is required")
 	}
 	if err := validateAnswerFields(d.AnswerFields); err != nil {

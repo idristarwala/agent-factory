@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Engine
+
+- The steward can design an investigation swarm from a goal and datasets, without labeled cases or `allowed_answers`. It may grant read-only SQL, sandboxed Starlark, segment comparison, anomaly, change-point, correlation/causal, and RCA tools. A tool it may not grant is refused with an error. SQL writes, DDL, and `ATTACH` are refused. Script step and size budgets are enforced, and every tool call counts against the budget. Investigation tools read a data-layer interface; the current records implementation can move to the typed multi-table layer later. See #859.
+
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
