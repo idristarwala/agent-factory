@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/api"
 	"github.com/idristarwala/agent-factory/internal/auth"
@@ -40,6 +41,46 @@ func TestDecideTokenLoginCannotGainOwnerActions(t *testing.T) {
 			}
 			if code := bearerStatus(t, srv.URL+"/api/actors", issued.Token); code != http.StatusForbidden {
 				t.Fatalf("decide bearer GET /api/actors -> %d, want 403", code)
+			}
+		})
+	}
+}
+
+func TestRevokedFullAccessTokenEndsItsSession(t *testing.T) {
+	for _, item := range apiSecurityBackends(t) {
+		t.Run(item.name, func(t *testing.T) {
+			f, srv, owner := startAPIOn(t, item.dsn)
+			if err := f.RegisterPerson(model.Person{ID: "owner-2", Name: "Owner Two", Authorities: []string{"owner"}}); err != nil {
+				t.Fatal(err)
+			}
+			for _, scopes := range [][]string{{"*"}, nil} {
+				issued, err := f.IssueNamedToken(ownerID(owner, f), "owner-2", "full", scopes, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				cookie := loginCookie(t, srv.URL, issued.Token)
+				if code := cookieStatus(t, srv.URL+"/api/actors", cookie); code != http.StatusOK {
+					t.Fatalf("full session before revoke scopes=%v -> %d", scopes, code)
+				}
+				if _, err := f.RevokeToken(ownerID(owner, f), issued.ID); err != nil {
+					t.Fatal(err)
+				}
+				if code := cookieStatus(t, srv.URL+"/api/actors", cookie); code != http.StatusUnauthorized {
+					t.Fatalf("revoked full token session scopes=%v -> %d, want 401", scopes, code)
+				}
+			}
+			expiring, err := f.IssueNamedToken(ownerID(owner, f), "owner-2", "expiring", []string{"*"}, "2026-01-02T00:00:00Z")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cookie := loginCookie(t, srv.URL, expiring.Token)
+			frozen, ok := f.Clock.(*clock.Frozen)
+			if !ok {
+				t.Fatal("expected frozen clock")
+			}
+			frozen.Advance(48 * time.Hour)
+			if code := cookieStatus(t, srv.URL+"/api/actors", cookie); code != http.StatusUnauthorized {
+				t.Fatalf("expired full token session -> %d, want 401", code)
 			}
 		})
 	}

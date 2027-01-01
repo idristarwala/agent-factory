@@ -171,14 +171,15 @@ const (
 )
 
 type Person struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	Authorities     []string `json:"authorities"`
-	DomainIDs       []string `json:"domain_ids,omitempty"`
-	Skills          []string `json:"skills,omitempty"`
-	Email           string   `json:"email,omitempty"`
-	OIDCSubject     string   `json:"oidc_subject,omitempty"`
-	OIDCAuthorities []string `json:"oidc_authorities,omitempty"`
+	ID                string   `json:"id"`
+	Name              string   `json:"name"`
+	Authorities       []string `json:"authorities"`
+	DomainIDs         []string `json:"domain_ids,omitempty"`
+	Skills            []string `json:"skills,omitempty"`
+	Email             string   `json:"email,omitempty"`
+	OIDCSubject       string   `json:"oidc_subject,omitempty"`
+	OIDCAuthorities   []string `json:"oidc_authorities,omitempty"`
+	OIDCRolesRecorded bool     `json:"oidc_roles_recorded"`
 }
 
 // ScoringConfig selects exact or numeric forecast scoring for a domain or field.

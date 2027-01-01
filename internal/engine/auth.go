@@ -133,7 +133,7 @@ func (f *Factory) AuthenticateSessionFull(cookie string) (model.Person, string, 
 		return model.Person{}, "", model.APIToken{}, errs.Refuse("unauthenticated")
 	}
 	scoped := f.withTenantID(row.TenantID)
-	if row.TokenID != "" && !row.FullAuthority {
+	if namedSessionToken(row.TokenID) {
 		stored, tokErr := scoped.Store.GetAPIToken(row.TokenID)
 		if tokErr != nil {
 			return model.Person{}, "", model.APIToken{}, tokErr
@@ -144,6 +144,8 @@ func (f *Factory) AuthenticateSessionFull(cookie string) (model.Person, string, 
 		if stored.ExpiresAt != "" && clock.After(f.Clock.NowISO(), stored.ExpiresAt) {
 			return model.Person{}, "", model.APIToken{}, errs.Refuse("unauthenticated")
 		}
+	} else if row.TokenID == "" || strings.HasPrefix(row.TokenID, "session:") {
+		return model.Person{}, "", model.APIToken{}, errs.Refuse("unauthenticated")
 	}
 	person, err := scoped.person(row.ActorID)
 	if err != nil {
@@ -153,13 +155,15 @@ func (f *Factory) AuthenticateSessionFull(cookie string) (model.Person, string, 
 		ID: row.TokenID, ActorID: row.ActorID, Scopes: append([]string{}, row.Scopes...),
 		TenantID: row.TenantID, FullAuthority: row.FullAuthority,
 	}
-	if tok.ID == "" {
-		tok.ID = "session:" + sessionID
-	}
 	if tok.FullAuthority && len(tok.Scopes) == 0 {
 		tok.Scopes = []string{"*"}
 	}
 	return person, sessionID, tok, nil
+}
+
+func namedSessionToken(id string) bool {
+	id = strings.TrimSpace(id)
+	return id != "" && !strings.HasPrefix(id, "legacy:") && !strings.HasPrefix(id, "session:")
 }
 
 func (f *Factory) LogoutSession(sessionID string) error {

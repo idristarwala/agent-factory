@@ -209,7 +209,7 @@ func (f *Factory) TokenAllows(tok model.APIToken, scope string) bool {
 		return false
 	}
 	if len(tok.Scopes) == 0 {
-		return true
+		return !strings.HasPrefix(tok.ID, "session:")
 	}
 	for _, item := range tok.Scopes {
 		if item == "*" || item == scope {

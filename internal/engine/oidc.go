@@ -141,7 +141,7 @@ func (f *Factory) personFromOIDC(cfg OIDCConfig, claims auth.IDTokenClaims) mode
 	authorities := mergeOIDCAuthorities(existing, mapped, oidcManagedRoles(cfg))
 	person := model.Person{
 		ID: id, Name: name, Authorities: authorities, Email: claims.Email, OIDCSubject: claims.Subject,
-		OIDCAuthorities: append([]string{}, mapped...),
+		OIDCAuthorities: append([]string{}, mapped...), OIDCRolesRecorded: true,
 	}
 	if existing.ID != "" {
 		person.DomainIDs = existing.DomainIDs
@@ -173,7 +173,7 @@ func mergeOIDCAuthorities(existing model.Person, mapped []string, managed map[st
 		out = append(out, role)
 	}
 	previous := map[string]bool{}
-	if len(existing.OIDCAuthorities) > 0 {
+	if existing.OIDCRolesRecorded {
 		for _, role := range existing.OIDCAuthorities {
 			previous[strings.TrimSpace(role)] = true
 		}

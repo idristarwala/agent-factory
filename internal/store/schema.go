@@ -102,7 +102,7 @@ func schemaSQL(d Dialect) []string {
 			tenant_id TEXT NOT NULL DEFAULT '',
 			token_id TEXT NOT NULL DEFAULT '',
 			scopes TEXT NOT NULL DEFAULT '[]',
-			full_authority INTEGER NOT NULL DEFAULT 1,
+			full_authority INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (tenant_id, id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS model_usage (

@@ -36,3 +36,30 @@ func TestSessionAuthAndTriggerTenantLookup(t *testing.T) {
 		_ = st.Close()
 	}
 }
+
+func TestSchemaV27DropsUnboundSessions(t *testing.T) {
+	for _, dsn := range backends(t) {
+		st, err := store.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Rollback(26); err != nil {
+			t.Fatal(err)
+		}
+		id := "ses-old-" + t.Name() + "-" + string(st.Dialect())
+		if _, err := st.DB().Exec(`INSERT INTO sessions(id, actor_id, token_hash, expires_at, created_at, tenant_id) VALUES ('` + id + `', 'owner-1', 'hash', '2099-01-01T00:00:00.000000000Z', '2026-01-01T00:00:00.000000000Z', '')`); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Migrate(); err != nil {
+			t.Fatal(err)
+		}
+		got, err := st.LookupSession(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != nil {
+			t.Fatalf("%s unbound session survived upgrade: %#v", dsn, got)
+		}
+		_ = st.Close()
+	}
+}

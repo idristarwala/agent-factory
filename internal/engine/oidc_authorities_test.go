@@ -69,6 +69,39 @@ func TestOIDCReloginReplacesMappedRolesAndKeepsManualOnes(t *testing.T) {
 	}
 }
 
+func TestOIDCEmptyMappedRolesKeepManualOwner(t *testing.T) {
+	for _, dsn := range securityBackends(t) {
+		f := openSecurityFactory(t, dsn)
+		cfg := OIDCConfig{AuthorityMap: map[string]string{"owners": "owner"}}
+		first := f.personFromOIDC(cfg, auth.IDTokenClaims{Subject: "sso-none", Name: "SSO None"})
+		if err := f.RegisterPerson(first); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := f.GetActor(first.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !stored.OIDCRolesRecorded {
+			t.Fatalf("%s first login did not record IdP roles", dsn)
+		}
+		stored.Authorities = append(stored.Authorities, "owner")
+		if err := f.RegisterPerson(stored); err != nil {
+			t.Fatal(err)
+		}
+		second := f.personFromOIDC(cfg, auth.IDTokenClaims{Subject: "sso-none", Name: "SSO None"})
+		if err := f.RegisterPerson(second); err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.GetActor(first.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !contains(got.Authorities, "owner") {
+			t.Fatalf("%s manual owner grant was dropped: %v", dsn, got.Authorities)
+		}
+	}
+}
+
 func TestOIDCLegacyUnionDropsRevokedMappedRole(t *testing.T) {
 	f := openSecurityFactory(t, "")
 	if f.Store == nil {

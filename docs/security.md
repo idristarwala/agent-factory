@@ -59,7 +59,7 @@ Files that HTTP callers load must be inside `AGENT_FACTORY_ALLOWED_ROOT`. When i
 
 - Requests that change data are refused when they come from another site, unless its origin is in `AGENT_FACTORY_ALLOWED_ORIGINS`.
 - Webhooks must carry an HMAC-SHA256 signature and, by default, a signed timestamp. A repeated idempotency key returns the first run. The trigger id selects the tenant before the webhook is accepted.
-- `GET /metrics` requires operator authentication when credentials exist, and an owner-scoped token or full-authority session.
+- `GET /metrics` requires operator authentication when credentials exist, and an owner-scoped token or full-authority session. The numbers cover the whole process, including every tenant.
 - Sign-in, webhooks, and routes that call models are rate limited.
 
 ## Secrets

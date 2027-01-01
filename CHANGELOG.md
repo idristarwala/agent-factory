@@ -4,7 +4,7 @@
 
 ### Security
 
-- Browser sessions keep the tenant and scopes of the token that created them. An empty token is refused. Named-token authentication uses the token's tenant for the actor lookup and last-use update. Factory runtime maps are keyed by tenant and id. Webhooks resolve the trigger's tenant. `GET /metrics` requires owner scope. Schema version 27 stores session authority. OIDC re-login replaces IdP-mapped roles and keeps authorities granted outside the IdP. Durable stream backends rebind to the request tenant, and stream subscribers are keyed by tenant and stream. See #883 and #902.
+- Browser sessions keep the tenant and scopes of the token that created them. An empty token is refused. Named-token authentication uses the token's tenant for the actor lookup and last-use update. Factory runtime maps are keyed by tenant and id. Webhooks resolve the trigger's tenant. `GET /metrics` requires owner scope, so a monitoring token without that scope stops working. Metrics stay process-wide. Schema version 27 stores session authority and drops sessions that have no token binding. OIDC re-login replaces IdP-mapped roles and keeps authorities granted outside the IdP. Durable stream backends rebind to the request tenant, and stream subscribers are keyed by tenant and stream. See #883 and #902.
 
 ### Evaluation
 
