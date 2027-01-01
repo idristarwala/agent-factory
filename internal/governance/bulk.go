@@ -1,4 +1,4 @@
-package engine
+package governance
 
 import (
 	"database/sql"
@@ -17,8 +17,8 @@ type BulkDecideItem struct {
 	ExpectedVersion string `json:"expected_version"`
 }
 
-func (f *Factory) ListReviewGroups(domainID string) ([]model.ReviewGroup, error) {
-	pending, err := f.pendingReviewProposals(domainID)
+func (s *Service) ListReviewGroups(domainID string) ([]model.ReviewGroup, error) {
+	pending, err := s.pendingReviewProposals(domainID)
 	if err != nil {
 		return nil, err
 	}
@@ -42,14 +42,14 @@ func (f *Factory) ListReviewGroups(domainID string) ([]model.ReviewGroup, error)
 	return out, nil
 }
 
-func (f *Factory) BulkPreview(actorID, groupKey string, proposalIDs []string) (model.BulkPreview, error) {
-	person, err := f.person(actorID)
+func (s *Service) BulkPreview(actorID, groupKey string, proposalIDs []string) (model.BulkPreview, error) {
+	person, err := s.person(actorID)
 	if err != nil {
 		return model.BulkPreview{}, err
 	}
 	idsToPreview := append([]string{}, proposalIDs...)
 	if len(idsToPreview) == 0 && groupKey != "" {
-		groups, err := f.ListReviewGroups("")
+		groups, err := s.ListReviewGroups("")
 		if err != nil {
 			return model.BulkPreview{}, err
 		}
@@ -61,22 +61,22 @@ func (f *Factory) BulkPreview(actorID, groupKey string, proposalIDs []string) (m
 		}
 	}
 	if len(idsToPreview) == 0 {
-		return model.BulkPreview{}, f.refuse("bulk", "select at least one pending proposal")
+		return model.BulkPreview{}, s.refuse("bulk", "select at least one pending proposal")
 	}
 	preview := model.BulkPreview{
-		ID: ids.New("bpv"), ActorID: actorID, GroupKey: groupKey, CreatedAt: f.Clock.NowISO(),
+		ID: ids.New("bpv"), ActorID: actorID, GroupKey: groupKey, CreatedAt: s.clock().NowISO(),
 	}
 	for _, proposalID := range idsToPreview {
-		item, err := f.bulkPreviewItem(proposalID)
+		item, err := s.bulkPreviewItem(proposalID)
 		if err != nil {
 			return model.BulkPreview{}, err
 		}
-		d, err := f.getDomain(item.DomainID)
+		d, err := s.getDomain(item.DomainID)
 		if err != nil {
 			return model.BulkPreview{}, err
 		}
 		if !hasAuthority(person, d, "decide") {
-			return model.BulkPreview{}, f.refuse("bulk", "the person lacks authority")
+			return model.BulkPreview{}, s.refuse("bulk", "the person lacks authority")
 		}
 		preview.Items = append(preview.Items, item)
 	}
@@ -85,38 +85,38 @@ func (f *Factory) BulkPreview(actorID, groupKey string, proposalIDs []string) (m
 		return model.BulkPreview{}, err
 	}
 	preview.ContentHash = hash
-	if err := f.Store.PutBulkPreview(preview); err != nil {
+	if err := s.store().PutBulkPreview(preview); err != nil {
 		return model.BulkPreview{}, err
 	}
-	f.event("bulk_preview", map[string]any{"preview_id": preview.ID, "count": len(preview.Items), "actor_id": actorID, "content_hash": hash})
+	s.event("bulk_preview", map[string]any{"preview_id": preview.ID, "count": len(preview.Items), "actor_id": actorID, "content_hash": hash})
 	return preview, nil
 }
 
-func (f *Factory) BulkDecide(actorID, previewID, previewHash, verdict, comment, reason string, items []BulkDecideItem) (map[string]any, error) {
+func (s *Service) BulkDecide(actorID, previewID, previewHash, verdict, comment, reason string, items []BulkDecideItem) (map[string]any, error) {
 	if !validDecisionVerdict(verdict) {
-		return nil, f.refuse("bulk", "verdict must be accept or reject")
+		return nil, s.refuse("bulk", "verdict must be accept or reject")
 	}
 	if strings.TrimSpace(reason) == "" && strings.TrimSpace(comment) == "" {
-		return nil, f.refuse("bulk", "a reason is required for a bulk decision")
+		return nil, s.refuse("bulk", "a reason is required for a bulk decision")
 	}
-	preview, err := f.Store.GetBulkPreview(previewID)
+	preview, err := s.store().GetBulkPreview(previewID)
 	if err != nil {
 		return nil, err
 	}
 	if preview == nil {
-		return nil, f.refuse("bulk", "a per-change preview is required before a bulk decision")
+		return nil, s.refuse("bulk", "a per-change preview is required before a bulk decision")
 	}
 	if preview.ActorID != actorID {
-		return nil, f.refuse("bulk", "the preview belongs to another reviewer")
+		return nil, s.refuse("bulk", "the preview belongs to another reviewer")
 	}
 	if previewHash == "" || previewHash != preview.ContentHash {
-		return nil, f.refuse("bulk", "the preview hash does not match the reviewed changes")
+		return nil, s.refuse("bulk", "the preview hash does not match the reviewed changes")
 	}
 	if len(items) == 0 {
-		return nil, f.refuse("bulk", "the bulk decision must list every previewed change")
+		return nil, s.refuse("bulk", "the bulk decision must list every previewed change")
 	}
 	if len(items) != len(preview.Items) {
-		return nil, f.refuse("bulk", "the bulk decision must include every previewed change")
+		return nil, s.refuse("bulk", "the bulk decision must include every previewed change")
 	}
 	expected := map[string]model.BulkPreviewItem{}
 	for _, item := range preview.Items {
@@ -126,44 +126,44 @@ func (f *Factory) BulkDecide(actorID, previewID, previewHash, verdict, comment, 
 	for _, item := range items {
 		previewItem, ok := expected[item.ProposalID]
 		if !ok {
-			return nil, f.refuse("bulk", "proposal "+item.ProposalID+" was not in the preview")
+			return nil, s.refuse("bulk", "proposal "+item.ProposalID+" was not in the preview")
 		}
 		if seen[item.ProposalID] {
-			return nil, f.refuse("bulk", "duplicate proposal in bulk decision")
+			return nil, s.refuse("bulk", "duplicate proposal in bulk decision")
 		}
 		seen[item.ProposalID] = true
 		if item.ExpectedVersion == "" || item.ExpectedVersion != previewItem.ExpectedVersion {
-			return nil, f.refuse("bulk", "proposal "+item.ProposalID+" changed after preview")
+			return nil, s.refuse("bulk", "proposal "+item.ProposalID+" changed after preview")
 		}
-		prop, err := f.getProposal(item.ProposalID)
+		prop, err := s.getProposal(item.ProposalID)
 		if err != nil {
 			return nil, err
 		}
-		if proposalVersion(prop) != item.ExpectedVersion {
+		if s.proposalVersion(prop) != item.ExpectedVersion {
 			return nil, errs.NewConflict("proposal " + item.ProposalID + " changed after preview")
 		}
 	}
 	idemKey := "bulk:" + previewID + ":" + previewHash + ":" + verdict
-	if remembered, err := f.Store.Lookup(idemKey); err != nil {
+	if remembered, err := s.store().Lookup(idemKey); err != nil {
 		return nil, err
 	} else if remembered != nil {
 		return remembered, nil
 	}
 	if preview.Used {
-		return nil, f.refuse("bulk", "this preview was already used")
+		return nil, s.refuse("bulk", "this preview was already used")
 	}
-	if err := f.Store.Tx(func(tx *sql.Tx) error {
-		return f.Store.MarkBulkPreviewUsedTx(tx, previewID)
+	if err := s.store().Tx(func(tx *sql.Tx) error {
+		return s.store().MarkBulkPreviewUsedTx(tx, previewID)
 	}); err != nil {
 		if strings.Contains(err.Error(), "already used") {
-			return nil, f.refuse("bulk", "this preview was already used")
+			return nil, s.refuse("bulk", "this preview was already used")
 		}
 		return nil, err
 	}
 	results := make([]map[string]any, 0, len(items))
 	commentText := first(comment, reason)
 	for _, item := range items {
-		dec, err := f.DecidePinned(item.ProposalID, actorID, verdict, commentText, "", nil, false, "")
+		dec, err := s.DecidePinned(item.ProposalID, actorID, verdict, commentText, "", nil, false, "")
 		row := map[string]any{"proposal_id": item.ProposalID}
 		if err != nil {
 			row["ok"] = false
@@ -175,8 +175,8 @@ func (f *Factory) BulkDecide(actorID, previewID, previewHash, verdict, comment, 
 		results = append(results, row)
 	}
 	out := map[string]any{"preview_id": previewID, "verdict": verdict, "reason": commentText, "results": results}
-	_, _ = f.Store.Remember(idemKey, out)
-	f.event("bulk_decide", map[string]any{"preview_id": previewID, "verdict": verdict, "actor_id": actorID, "count": len(results)})
+	_, _ = s.store().Remember(idemKey, out)
+	s.event("bulk_decide", map[string]any{"preview_id": previewID, "verdict": verdict, "actor_id": actorID, "count": len(results)})
 	return out, nil
 }
 
@@ -186,8 +186,8 @@ type pendingProposal struct {
 	kind     string
 }
 
-func (f *Factory) pendingReviewProposals(domainID string) ([]pendingProposal, error) {
-	rows, _, err := f.Store.PendingProposals(0, 0, "")
+func (s *Service) pendingReviewProposals(domainID string) ([]pendingProposal, error) {
+	rows, _, err := s.store().PendingProposals(0, 0, "")
 	if err != nil {
 		return nil, err
 	}
@@ -197,15 +197,15 @@ func (f *Factory) pendingReviewProposals(domainID string) ([]pendingProposal, er
 		if err != nil {
 			continue
 		}
-		decisions, _ := f.Store.Find("decision", "proposal_id", prop.ID)
+		decisions, _ := s.store().Find("decision", "proposal_id", prop.ID)
 		if len(decisions) > 0 {
 			continue
 		}
-		setID, _ := f.Store.SetIDForProposal(prop.ID)
+		setID, _ := s.store().SetIDForProposal(prop.ID)
 		if setID != "" {
 			continue
 		}
-		c, err := f.getCase(prop.CaseID)
+		c, err := s.getCase(prop.CaseID)
 		if err != nil {
 			continue
 		}
@@ -221,20 +221,20 @@ func (f *Factory) pendingReviewProposals(domainID string) ([]pendingProposal, er
 	return out, nil
 }
 
-func (f *Factory) bulkPreviewItem(proposalID string) (model.BulkPreviewItem, error) {
-	prop, err := f.getProposal(proposalID)
+func (s *Service) bulkPreviewItem(proposalID string) (model.BulkPreviewItem, error) {
+	prop, err := s.getProposal(proposalID)
 	if err != nil {
 		return model.BulkPreviewItem{}, err
 	}
-	c, err := f.getCase(prop.CaseID)
+	c, err := s.getCase(prop.CaseID)
 	if err != nil {
 		return model.BulkPreviewItem{}, err
 	}
-	decisions, _ := f.Store.Find("decision", "proposal_id", prop.ID)
+	decisions, _ := s.store().Find("decision", "proposal_id", prop.ID)
 	if len(decisions) > 0 {
-		return model.BulkPreviewItem{}, f.refuse("bulk", "proposal "+proposalID+" is already decided")
+		return model.BulkPreviewItem{}, s.refuse("bulk", "proposal "+proposalID+" is already decided")
 	}
-	checks, _ := f.Store.Find("check", "proposal_id", prop.ID)
+	checks, _ := s.store().Find("check", "proposal_id", prop.ID)
 	var checkResults []model.CheckResult
 	for _, raw := range checks {
 		item, err := decode[model.CheckResult](raw)
@@ -242,20 +242,20 @@ func (f *Factory) bulkPreviewItem(proposalID string) (model.BulkPreviewItem, err
 			checkResults = append(checkResults, item)
 		}
 	}
-	conflicts, err := f.pinConflictsFor(c, mustDomain(f, c.DomainID), prop.Answer, prop.Fields)
+	conflicts, err := s.pinConflictsFor(c, mustDomain(s, c.DomainID), prop.Answer, prop.Fields)
 	if err != nil {
 		return model.BulkPreviewItem{}, err
 	}
 	return model.BulkPreviewItem{
 		ProposalID: prop.ID, CaseID: c.ID, DomainID: c.DomainID, SnapshotID: prop.SnapshotID,
-		ExpectedVersion: proposalVersion(prop), Answer: prop.Answer, Fields: prop.Fields,
+		ExpectedVersion: s.proposalVersion(prop), Answer: prop.Answer, Fields: prop.Fields,
 		Members: c.Members, Kind: c.Kind, Reasons: prop.Reasons, Checks: checkResults,
 		PinConflicts: conflicts, ProposalSetID: prop.ProposalSetID, CreatedAt: prop.CreatedAt,
 	}, nil
 }
 
-func mustDomain(f *Factory, id string) model.Domain {
-	d, _ := f.getDomain(id)
+func mustDomain(s *Service, id string) model.Domain {
+	d, _ := s.getDomain(id)
 	return d
 }
 

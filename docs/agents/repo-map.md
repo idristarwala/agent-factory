@@ -3,7 +3,8 @@
 Read this when you need more than the short map in `AGENTS.md`.
 
 - `cmd/agent-factory` — CLI and process entry
-- `internal/engine` — 16 operations, authority, learning, actions, capability bundles, compaction, loop self-healing, live drift monitoring, outcome-grounded autonomy, gap mining, deferred tool calls, step checkpoints, cold verifier, and sandboxed CodeMode. Scorecard generation still locks the evaluator and persists the run here; formatting and verification live in `internal/scorecard`
+- `internal/engine` — 16 operations, learning, actions, capability bundles, compaction, loop self-healing, live drift monitoring, outcome-grounded autonomy, gap mining, deferred tool calls, step checkpoints, cold verifier, and sandboxed CodeMode. Scorecard generation still locks the evaluator and persists the run here; formatting and verification live in `internal/scorecard`. Trust ladder, arbiter, approvals, rules, critic, and standing permissions live in `internal/governance`
+- `internal/governance` — trust ladder, arbiter, approvals, rules, critic reviews, quorum, and standing permissions. It does not import `internal/engine`. The engine supplies store, clock, model routing, and throwaway rule scoring. The pack guard scans that folder for pack ids and pack-unique names.
 - `internal/steward` — BuildSwarm, ImproveSwarm, the build spending budget, unseen practice cases, and past-answer checks. The engine still tries designs in throwaway factories and adopts the result.
 - `internal/scorecard` — Prove It scorecard build, CSV and Markdown rendering, publication scans, and directory verification. It does not import `internal/engine`
 - `internal/codemode` — in-process Starlark CodeMode evaluator with gas, allocation, and timeout caps

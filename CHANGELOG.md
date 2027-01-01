@@ -18,6 +18,7 @@
 
 ### Engine
 
+- Trust ladder, arbiter, approvals, rules, critic reviews, quorum, and standing permissions now live in `internal/governance`. The engine still runs cases, scores rules in throwaway factories, and supplies the host. Behavior is unchanged: the arbiter still calls a model, lesson changes still go through `ruleMu`, and money is still compared with `Domain.LimitUSD()`. Tests that only need governance logic moved with the code, and CI records a coverage floor for the new package. The pack guard scans `internal/governance`. See #762.
 - Steward builds, improvements, the build budget, unseen practice cases, and past-answer checks now live in `internal/steward`. The engine still scores designs in throwaway factories and adopts the result. Lesson changes still go through `ruleMu`, and money is still compared with `Domain.LimitUSD()`. Tests that only need steward logic moved with the code, and CI records a coverage floor for the new package. The pack guard scans `internal/steward`. See #762.
 - Discovery detectors, profiling, SQL and Starlark checks, and the bounded hypothesis loop now live in `internal/discovery`. The engine still stores investigations, runs the swarm, and supplies the model and tool host. Behavior is unchanged. See #762.
 - Prove It scorecard build, verification, and publication checks moved from `internal/engine` to `internal/scorecard`. CLI, API, and published artifacts are unchanged. See #762.

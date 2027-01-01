@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/governance"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -22,8 +23,9 @@ const (
 	newCasesBeforeRecheck = 10
 	maxDiscoveredRules    = 3
 	// maxRuleReadings is how often a failing model is asked to read one feedback.
-	maxRuleReadings = 3
-	learnEvery      = 15 * time.Minute
+	maxRuleReadings   = 3
+	learnEvery        = 15 * time.Minute
+	ruleDiscoveryRuns = 3
 )
 
 // consequential is a second lock beside the model's own reading. A discovered
@@ -299,32 +301,15 @@ func (f *Factory) askAboutRules(ctx context.Context, d model.Domain, role, purpo
 }
 
 func (f *Factory) readRule(ctx context.Context, d model.Domain, extra map[string]any, known []model.Lesson) (ruleReading, error) {
-	parsed, err := f.askForRules(ctx, d, providers.PurposeReadRule, extra, known)
-	if err != nil {
-		return ruleReading{}, err
-	}
-	return parseRuleReading(known, parsed), nil
+	statement, about, affects, findingID, isRule, conflicts, err := f.gov().ReadRule(ctx, d, extra, known)
+	return ruleReading{IsRule: isRule, Statement: statement, About: about, Affects: affects, ConflictsWith: conflicts, FindingID: findingID}, err
 }
 
 // parseRuleReading keeps only known values. Anything unclear about what a rule
 // affects counts as something a person must see.
 func parseRuleReading(known []model.Lesson, parsed map[string]any) ruleReading {
-	out := ruleReading{Statement: strings.TrimSpace(asString(parsed["statement"])), About: "answers", Affects: "unclear", FindingID: asString(parsed["finding_id"])}
-	isRule, _ := parsed["is_rule"].(bool)
-	out.IsRule = isRule && out.Statement != ""
-	if strings.EqualFold(asString(parsed["about"]), model.RuleAboutTeam) {
-		out.About = model.RuleAboutTeam
-	}
-	switch affects := strings.ToLower(strings.TrimSpace(asString(parsed["affects"]))); affects {
-	case "none", "money", "permissions", "customers":
-		out.Affects = affects
-	}
-	for _, rule := range known {
-		if contains(stringSlice(parsed["conflicts_with"]), rule.ID) {
-			out.ConflictsWith = append(out.ConflictsWith, rule.ID)
-		}
-	}
-	return out
+	statement, about, affects, findingID, isRule, conflicts := governance.ParseRuleReading(known, parsed)
+	return ruleReading{IsRule: isRule, Statement: statement, About: about, Affects: affects, ConflictsWith: conflicts, FindingID: findingID}
 }
 
 // discoverRules asks the steward what general rule would fix the domain's
@@ -610,25 +595,6 @@ func (f *Factory) whyRuleWaits(rule model.Lesson, d model.Domain, impact model.R
 		outside = touches
 	}
 	return first(outside, testsAgainst(rule, d, impact))
-}
-
-// testsAgainst says what the test results hold against a new rule.
-func testsAgainst(rule model.Lesson, d model.Domain, impact model.RuleImpact) string {
-	switch {
-	case rule.Source != model.RuleSupplied && impact.Error != "":
-		return "it could not be tested: " + impact.Error
-	case rule.Source != model.RuleDiscovered && impact.Broken > impact.Fixed:
-		return fmt.Sprintf("it makes %d settled cases wrong and %d right", impact.Broken, impact.Fixed)
-	case rule.Source != model.RuleDiscovered:
-		return ""
-	case impact.Verdict == model.RuleTooEarly:
-		return fmt.Sprintf("too few settled cases to tell if it helps: %d fixed and %d broken out of %d", impact.Fixed, impact.Broken, impact.Compared)
-	case impact.Verdict != model.RuleHelpful:
-		return fmt.Sprintf("it did not help: %d settled cases fixed and %d broken out of %d", impact.Fixed, impact.Broken, impact.Compared)
-	case float64(impact.Broken) > d.HMax*float64(impact.Compared):
-		return "it breaks more settled cases than this domain's harm limit allows"
-	}
-	return ""
 }
 
 // mayTouchPeople says how a rule could reach money, permissions or customers.

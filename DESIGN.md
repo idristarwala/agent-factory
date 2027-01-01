@@ -207,6 +207,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Decision:** Agents propose patterns. The engine computes every p-value and effect size from the data, corrects for the number of ideas tried, and confirms on held-back records. Detectors, profiling, SQL and Starlark checks, and the bounded hypothesis loop live in `internal/discovery`. The engine keeps investigation storage, swarm coordination, and the model and tool host.
 
+### Governance stays ordinary code
+
+**Decision:** The trust ladder, arbiter, approvals, rules, critic, quorum, and standing permissions live in `internal/governance`. The engine still runs cases, scores rules in throwaway factories, and supplies store, clock, and model routing. Lesson changes still go through `ruleMu`. Money is still compared with `Domain.LimitUSD()`. The arbiter still calls a model and fails closed.
+
+**Why:** Authority checks should stay in one place, apart from case execution.
+
 **Why:** Searching for long enough always finds something. Numbers reported by a model are not evidence.
 
 ### Specialists share findings

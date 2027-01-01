@@ -20,6 +20,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/errs"
+	"github.com/idristarwala/agent-factory/internal/governance"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -753,23 +754,7 @@ func (f *Factory) person(id string) (model.Person, error) {
 }
 
 func hasAuthority(person model.Person, domain model.Domain, action string) bool {
-	for authority, actions := range domain.Authorities {
-		ok := false
-		for _, a := range actions {
-			if a == action || a == "*" {
-				ok = true
-			}
-		}
-		if !ok {
-			continue
-		}
-		for _, role := range person.Authorities {
-			if role == authority {
-				return true
-			}
-		}
-	}
-	return false
+	return governance.HasAuthority(person, domain, action)
 }
 
 func (f *Factory) ReserveBudget(domainID string, amount float64) (string, error) {

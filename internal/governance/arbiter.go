@@ -1,4 +1,4 @@
-package engine
+package governance
 
 import (
 	"context"
@@ -27,9 +27,9 @@ type destructiveProposal struct {
 	Action  *model.Action
 }
 
-func (f *Factory) arbiterTimeout() time.Duration {
-	if f != nil && f.ArbiterTimeout > 0 {
-		return f.ArbiterTimeout
+func (s *Service) arbiterTimeout() time.Duration {
+	if s != nil && s.Host.ArbiterTimeout() > 0 {
+		return s.Host.ArbiterTimeout()
 	}
 	return defaultArbiterTimeout
 }
@@ -43,29 +43,29 @@ func knownLiveArbiterKind(kind string) bool {
 	}
 }
 
-func (f *Factory) factoryHasLiveProvider() bool {
-	if f == nil {
+func (s *Service) factoryHasLiveProvider() bool {
+	if s == nil {
 		return false
 	}
-	if f.ArbiterProvider != nil && f.ArbiterProvider.Name() != "" && f.ArbiterProvider.Name() != "offline" {
+	if s.Host.ArbiterProvider() != nil && s.Host.ArbiterProvider().Name() != "" && s.Host.ArbiterProvider().Name() != "offline" {
 		return true
 	}
-	if f.Provider != nil && f.Provider.Name() != "" && f.Provider.Name() != "offline" {
+	if s.Host.Provider() != nil && s.Host.Provider().Name() != "" && s.Host.Provider().Name() != "offline" {
 		return true
 	}
-	p := f.ProviderFor("arbiter")
+	p := s.ProviderFor("arbiter")
 	return p != nil && p.Name() != "" && p.Name() != "offline" && p.Name() != "invalid"
 }
 
-func (f *Factory) destructiveArbiterProvider(d model.Domain) (providers.Provider, string) {
-	if f != nil && f.ArbiterProvider != nil {
-		return f.ArbiterProvider, ""
+func (s *Service) destructiveArbiterProvider(d model.Domain) (providers.Provider, string) {
+	if s != nil && s.Host.ArbiterProvider() != nil {
+		return s.Host.ArbiterProvider(), ""
 	}
 	kind := strings.TrimSpace(d.Arbiter.Provider)
 	modelID := strings.TrimSpace(d.Arbiter.Model)
 	if kind != "" || modelID != "" {
 		if strings.EqualFold(kind, "offline") {
-			if f.factoryHasLiveProvider() {
+			if s.factoryHasLiveProvider() {
 				return nil, "offline arbiter is not allowed on a live factory"
 			}
 			return providers.NewOffline(), ""
@@ -82,34 +82,34 @@ func (f *Factory) destructiveArbiterProvider(d model.Domain) (providers.Provider
 		}
 		return p, ""
 	}
-	if f == nil {
+	if s == nil {
 		return nil, "arbiter model is not configured"
 	}
-	return f.ProviderFor("arbiter"), ""
+	return s.ProviderFor("arbiter"), ""
 }
 
-func arbiterConfigured(f *Factory, d model.Domain, provider providers.Provider) bool {
+func arbiterConfigured(s *Service, d model.Domain, provider providers.Provider) bool {
 	if provider == nil {
 		return false
 	}
-	if f != nil && f.ArbiterProvider != nil {
+	if s != nil && s.Host.ArbiterProvider() != nil {
 		return true
 	}
 	if strings.TrimSpace(d.Arbiter.Provider) != "" || strings.TrimSpace(d.Arbiter.Model) != "" {
 		return provider.Name() != "" && provider.Name() != "offline"
 	}
-	if f == nil {
+	if s == nil {
 		return false
 	}
-	if f.Roles.Judge != nil && f.Roles.Judge != f.Roles.Default {
+	if s.Host.Roles().Judge != nil && s.Host.Roles().Judge != s.Host.Roles().Default {
 		return provider.Name() != "offline"
 	}
 	return provider.Name() != "" && provider.Name() != "offline"
 }
 
-func (f *Factory) completeArbiter(ctx context.Context, caseID string, provider providers.Provider, req providers.Request) (providers.Response, error) {
+func (s *Service) completeArbiter(ctx context.Context, caseID string, provider providers.Provider, req providers.Request) (providers.Response, error) {
 	if ctx == nil {
-		ctx = f.callContext(caseID)
+		ctx = s.callContext(caseID)
 	} else if caseID != "" {
 		ctx = obs.WithCaseID(ctx, caseID)
 	}
@@ -117,7 +117,7 @@ func (f *Factory) completeArbiter(ctx context.Context, caseID string, provider p
 	return provider.Complete(ctx, req)
 }
 
-func (f *Factory) settleArbiterCall(d model.Domain, provider providers.Provider, reservation string, fallback float64, usage providers.Usage, failed bool) error {
+func (s *Service) settleArbiterCall(d model.Domain, provider providers.Provider, reservation string, fallback float64, usage providers.Usage, failed bool) error {
 	cost := usageCostModel(d, usage, fallback, providers.ModelOf(provider))
 	if failed && usage.TotalTokens == 0 && usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
 		cost = 0
@@ -126,18 +126,18 @@ func (f *Factory) settleArbiterCall(d model.Domain, provider providers.Provider,
 		return nil
 	}
 	if failed && cost == 0 {
-		return f.Store.ReleaseBudget(reservation)
+		return s.store().ReleaseBudget(reservation)
 	}
-	return f.Store.SettleBudget(reservation, &cost)
+	return s.store().SettleBudget(reservation, &cost)
 }
 
-func (f *Factory) arbitrateDestructive(ctx context.Context, c model.Case, d model.Domain, proposal destructiveProposal) error {
+func (s *Service) ArbitrateDestructive(ctx context.Context, c model.Case, d model.Domain, proposal destructiveProposal) error {
 	receipt := model.ArbiterReceipt{
 		ID: ids.New("arb"), CaseID: c.ID, DomainID: d.ID, Subject: proposal.Subject,
 		Policy: model.DestructivePolicyArbitrate, Verdict: model.ArbiterVerdictReject,
-		CreatedAt: f.Clock.NowISO(),
+		CreatedAt: s.clock().NowISO(),
 	}
-	provider, selectErr := f.destructiveArbiterProvider(d)
+	provider, selectErr := s.destructiveArbiterProvider(d)
 	if provider != nil {
 		receipt.Provider = provider.Name()
 		receipt.Model = providers.ModelOf(provider)
@@ -145,25 +145,25 @@ func (f *Factory) arbitrateDestructive(ctx context.Context, c model.Case, d mode
 	if selectErr != "" {
 		receipt.Reason = selectErr
 		receipt.Source = "fail_closed"
-		return f.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
+		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
 	}
 
-	if !arbiterConfigured(f, d, provider) {
-		if provider != nil && provider.Name() == "offline" && !f.factoryHasLiveProvider() {
-			return f.offlineDestructiveVerdict(c, d, proposal, receipt)
+	if !arbiterConfigured(s, d, provider) {
+		if provider != nil && provider.Name() == "offline" && !s.factoryHasLiveProvider() {
+			return s.offlineDestructiveVerdict(c, d, proposal, receipt)
 		}
 		receipt.Reason = "arbiter model is not configured"
 		receipt.Source = "fail_closed"
-		return f.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
+		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
 	}
 
 	if provider.Name() == "offline" {
-		if f.factoryHasLiveProvider() {
+		if s.factoryHasLiveProvider() {
 			receipt.Reason = "offline arbiter is not allowed on a live factory"
 			receipt.Source = "fail_closed"
-			return f.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
+			return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
 		}
-		return f.offlineDestructiveVerdict(c, d, proposal, receipt)
+		return s.offlineDestructiveVerdict(c, d, proposal, receipt)
 	}
 
 	reserve := d.UnitCosts["arbiter"]
@@ -173,63 +173,63 @@ func (f *Factory) arbitrateDestructive(ctx context.Context, c model.Case, d mode
 	if reserve == 0 {
 		reserve = 0.01
 	}
-	reservation, err := f.ReserveBudget(d.ID, reserve)
+	reservation, err := s.ReserveBudget(d.ID, reserve)
 	if err != nil {
 		receipt.Reason = "budget exhausted"
 		receipt.Source = "fail_closed"
-		return f.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
+		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
 	}
 
 	if ctx == nil {
-		ctx = f.callContext(c.ID)
+		ctx = s.callContext(c.ID)
 	}
-	callCtx, cancel := context.WithTimeout(ctx, f.arbiterTimeout())
+	callCtx, cancel := context.WithTimeout(ctx, s.arbiterTimeout())
 	defer cancel()
 
-	req, reqErr := f.arbiterRequest(c, d, proposal)
+	req, reqErr := s.arbiterRequest(c, d, proposal)
 	if reqErr != nil {
-		_ = f.Store.ReleaseBudget(reservation)
+		_ = s.store().ReleaseBudget(reservation)
 		receipt.Reason = "arbiter evidence could not be loaded"
 		receipt.Source = "fail_closed"
-		return f.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
+		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
 	}
-	resp, callErr := f.completeArbiter(callCtx, c.ID, provider, req)
-	f.recordModelCall(d.ID, "arbiter", provider, resp)
-	_ = f.settleArbiterCall(d, provider, reservation, reserve, resp.Usage, callErr != nil || resp.Failed)
+	resp, callErr := s.completeArbiter(callCtx, c.ID, provider, req)
+	s.recordModelCall(d.ID, "arbiter", provider, resp)
+	_ = s.settleArbiterCall(d, provider, reservation, reserve, resp.Usage, callErr != nil || resp.Failed)
 	receipt.CostUSD = usageCostModel(d, resp.Usage, 0, providers.ModelOf(provider))
 	receipt.Usage = usageFields(resp.Usage)
 	receipt.Source = "model"
 
 	if callErr != nil {
 		receipt.Reason = arbiterCallReason(callCtx, callErr)
-		return f.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
+		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
 	}
 	if resp.Failed {
 		receipt.Reason = first(resp.FailureReason, "arbiter model failed")
-		return f.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
+		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
 	}
 	if resp.Truncated {
 		receipt.Reason = "arbiter verdict was truncated"
-		return f.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
+		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
 	}
 
 	parsed := strictArbiterJSON(resp)
 	verdict, reason, confidence, ok := parseArbiterVerdict(parsed)
 	if !ok {
 		receipt.Reason = "arbiter verdict was unparseable"
-		return f.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
+		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
 	}
 	receipt.Verdict = verdict
 	receipt.Reason = reason
 	receipt.Confidence = confidence
 	receipt.Approved = verdict == model.ArbiterVerdictApprove
 	if !receipt.Approved {
-		return f.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s", proposal.Subject))
+		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s", proposal.Subject))
 	}
-	return f.finishArbiterReceipt(receipt, nil)
+	return s.finishArbiterReceipt(receipt, nil)
 }
 
-func (f *Factory) offlineDestructiveVerdict(_ model.Case, d model.Domain, proposal destructiveProposal, receipt model.ArbiterReceipt) error {
+func (s *Service) offlineDestructiveVerdict(_ model.Case, d model.Domain, proposal destructiveProposal, receipt model.ArbiterReceipt) error {
 	receipt.Source = "offline_fixture"
 	receipt.Provider = "offline"
 	receipt.Model = "offline"
@@ -240,21 +240,21 @@ func (f *Factory) offlineDestructiveVerdict(_ model.Case, d model.Domain, propos
 		receipt.Approved = true
 		receipt.Reason = "offline fixture approved the destructive action"
 		receipt.Confidence = 1
-		return f.finishArbiterReceipt(receipt, nil)
+		return s.finishArbiterReceipt(receipt, nil)
 	case model.ArbiterVerdictReject, "deny":
 		receipt.Verdict = model.ArbiterVerdictReject
 		receipt.Reason = "offline fixture rejected the destructive action"
 		receipt.Confidence = 1
-		return f.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s", proposal.Subject))
+		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s", proposal.Subject))
 	default:
 		receipt.Reason = "offline arbiter has no fixture verdict"
 		receipt.Source = "fail_closed"
-		return f.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
+		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
 	}
 }
 
-func (f *Factory) arbiterRequest(c model.Case, d model.Domain, proposal destructiveProposal) (providers.Request, error) {
-	facts, err := f.caseFacts(c)
+func (s *Service) arbiterRequest(c model.Case, d model.Domain, proposal destructiveProposal) (providers.Request, error) {
+	facts, err := s.caseFacts(c)
 	if err != nil {
 		return providers.Request{}, err
 	}
@@ -280,7 +280,7 @@ func (f *Factory) arbiterRequest(c model.Case, d model.Domain, proposal destruct
 	}
 	return providers.Request{
 		Purpose: "arbiter_destructive",
-		Instructions: f.withRolePrompt(d.ID, "arbiter",
+		Instructions: s.withRolePrompt(d.ID, "arbiter",
 			"You are the arbiter for a destructive action. You receive the case, the proposed action and its parameters, the domain rules, and the evidence. Approve only when the action is justified by the evidence and the rules. Return JSON with keys verdict (approve or reject), reason, and confidence (0 to 1). Any other answer is treated as reject."),
 		Snapshot:   asMap(redact.Value(snapshot)),
 		JSONSchema: arbiterVerdictSchema(), JSONSchemaName: "agent_factory_arbiter_verdict",
@@ -356,8 +356,8 @@ func numericConfidence(v any) (float64, bool) {
 	case int64:
 		return float64(n), true
 	case json.Number:
-		f, err := n.Float64()
-		return f, err == nil
+		s, err := n.Float64()
+		return s, err == nil
 	default:
 		return 0, false
 	}
@@ -377,19 +377,19 @@ func arbiterCallReason(ctx context.Context, err error) string {
 	return "arbiter model error: " + err.Error()
 }
 
-func (f *Factory) finishArbiterReceipt(receipt model.ArbiterReceipt, result error) error {
+func (s *Service) finishArbiterReceipt(receipt model.ArbiterReceipt, result error) error {
 	if receipt.CreatedAt == "" {
-		receipt.CreatedAt = f.Clock.NowISO()
+		receipt.CreatedAt = s.clock().NowISO()
 	}
-	if err := f.save("arbiter_receipt", receipt.ID, receipt); err != nil {
+	if err := s.save("arbiter_receipt", receipt.ID, receipt); err != nil {
 		receipt.Approved = false
 		receipt.Verdict = model.ArbiterVerdictReject
 		receipt.Reason = "receipt save failed"
-		f.event("arbiter_destructive_verdict", arbiterEventBody(receipt, false, receipt.Reason))
+		s.event("arbiter_destructive_verdict", arbiterEventBody(receipt, false, receipt.Reason))
 		return fmt.Errorf("arbiter rejected destructive action %s: receipt save failed", receipt.Subject)
 	}
-	f.event("arbiter_destructive_verdict", arbiterEventBody(receipt, receipt.Approved, receipt.Reason))
-	f.event("arbiter_deferred_decision", map[string]any{
+	s.event("arbiter_destructive_verdict", arbiterEventBody(receipt, receipt.Approved, receipt.Reason))
+	s.event("arbiter_deferred_decision", map[string]any{
 		"case_id": receipt.CaseID, "subject": receipt.Subject, "approved": receipt.Approved,
 		"governance_mode": model.GovernanceAutonomous, "actor_id": "arbiter", "destructive": true,
 		"receipt_id": receipt.ID, "model": receipt.Model, "reason": receipt.Reason, "cost_usd": receipt.CostUSD,
