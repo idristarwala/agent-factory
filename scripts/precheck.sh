@@ -85,6 +85,12 @@ setup_ci_go() {
     echo "Go ${CI_GO_VERSION} toolchain is missing go or gofmt" >&2
     return 1
   fi
+  # Nested tools such as govulncheck and engine shards call `go` from PATH.
+  # Keep that `go` on the same CI version, or govulncheck loads the 1.26 stdlib
+  # with a 1.27 go list and fails.
+  export GOROOT="$goroot"
+  export PATH="$goroot/bin:$PATH"
+  export GOTOOLCHAIN=local
   local got
   got="$("$GO_BIN" env GOVERSION)"
   if [[ "$got" != "go${CI_GO_VERSION}" ]]; then
@@ -230,7 +236,7 @@ print_summary() {
   echo "precheck: PASS"
 }
 
-trap 'print_summary; exit 1' ERR
+trap 'FAILED=1; print_summary; exit 1' ERR
 
 need_cmd python3
 need_cmd git
