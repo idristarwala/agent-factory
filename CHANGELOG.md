@@ -37,6 +37,7 @@
 - Opening a SQLite database while another process writes to it no longer fails with "database is locked". See #816.
 - Agents that use tools get the strict answer format as well, with OpenAI, Claude and Gemini from version 3 on. A malformed final answer no longer costs an extra call there. See #811.
 - Grok 4.3 and later keep their reasoning while they use tools, and get the strict answer format too. The reasoning effort setting is sent at the nearest level the model accepts. See #815.
+- A streamed reply from Claude or Gemini that hit its length limit is now recognized as cut off. See #819.
 
 ### Security
 
