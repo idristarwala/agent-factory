@@ -131,7 +131,7 @@ func buildNamed(kind, model, baseURL, apiKey, role string) Provider {
 			apiKey = os.Getenv("OPENAI_API_KEY")
 		}
 		if model == "" {
-			model = env("OPENAI_MODEL", "gpt-4o-mini")
+			model = env("OPENAI_MODEL", "gpt-6-luna")
 		}
 		return newHTTP("openai", baseURL, apiKey, model, "openai", opt)
 	case "anthropic":

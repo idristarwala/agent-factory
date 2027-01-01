@@ -376,11 +376,11 @@ Cost, fallback, and verification fields:
 
 ```yaml
 unit_costs:
-  prompt_token: 0.00000015
-  completion_token: 0.00000060
+  prompt_token: 0.00000010
+  completion_token: 0.00000050
 fallback_chain:
   - provider: openai-compatible
-    model: gpt-4o-mini
+    model: gpt-6-luna
 arbiter:
   cold_verifier: true
   max_contest_rounds: 2

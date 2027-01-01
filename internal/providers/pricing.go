@@ -108,6 +108,7 @@ func CatalogModels() []string {
 
 func normalizeModelID(model string) string {
 	n := strings.ToLower(strings.TrimSpace(model))
+	n = strings.TrimPrefix(n, "openrouter/")
 	n = strings.TrimPrefix(n, "openai/")
 	n = strings.TrimPrefix(n, "anthropic/")
 	n = strings.TrimPrefix(n, "xai/")
