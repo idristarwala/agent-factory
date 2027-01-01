@@ -109,7 +109,7 @@ The [documentation index](docs/README.md) lists everything else.
 
 ## Contributing
 
-Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents should also read [AGENTS.md](AGENTS.md).
+Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents should also read [AGENTS.md](AGENTS.md). Go files use topic names, and CI checks aggregate and per-package coverage floors.
 
 ## License
 

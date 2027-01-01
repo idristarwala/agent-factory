@@ -8,6 +8,7 @@
 
 ### Docs
 
+- Go files are named after the topic they implement. Wave and version labels such as `wave17.go` and `v090.go` are gone, and `scripts/check_agent_docs.py` refuses those names. CI also enforces per-package coverage floors in `tools/coverage_package_floors.txt`. See #763.
 - Claude reviews Grok's pull requests, and Grok reviews Claude's. Antigravity no longer reviews. Copilot reviews do not count. Ask for review with `Ready for review: <full sha>`. The unused `gemini-review` label is no longer required. See #796.
 
 ### Store

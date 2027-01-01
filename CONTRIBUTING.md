@@ -39,7 +39,7 @@ DATABASE_URL="postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disabl
 ## Open a pull request
 
 1. Branch from the latest `main` and keep to one topic.
-2. Add tests. Changes to permissions, approvals, or storage need tests for the refusal cases on both SQLite and PostgreSQL.
+2. Add tests. Changes to permissions, approvals, or storage need tests for the refusal cases on both SQLite and PostgreSQL. Name Go files after the topic they implement, not a build wave or version.
 3. Update the docs and the **Unreleased** section of `CHANGELOG.md`.
 4. Fill in the pull request template.
 

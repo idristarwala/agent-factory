@@ -78,6 +78,22 @@ def topic_errors(canonical: str, topics: dict[str, int]) -> list[str]:
     return errors
 
 
+# Go files must be named after the topic they implement, not a build wave or product version.
+WAVE_OR_VERSION_GO = re.compile(r"(^|[_-])wave|^v\d+|[_-]v\d+", re.IGNORECASE)
+
+
+def wave_or_version_go_files(root: pathlib.Path) -> list[str]:
+    """Return Go files whose names still use a wave or version label."""
+    found: list[str] = []
+    skip = {"node_modules", "vendor", ".git"}
+    for path in root.rglob("*.go"):
+        if skip.intersection(path.parts):
+            continue
+        if WAVE_OR_VERSION_GO.search(path.name):
+            found.append(path.relative_to(root).as_posix())
+    return found
+
+
 def main() -> int:
     errors: list[str] = []
     errors.extend(
@@ -145,6 +161,8 @@ def main() -> int:
             text = path.read_text(encoding="utf-8", errors="ignore")
             if banned.search(text):
                 errors.append(f"{path.relative_to(ROOT).as_posix()} still documents the removed Python workflow")
+    for name in wave_or_version_go_files(ROOT):
+        errors.append(f"{name} is named after a wave or version; rename it after the topic it implements")
     if errors:
         print("\n".join(errors))
         return 1
