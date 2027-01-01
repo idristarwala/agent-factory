@@ -107,6 +107,88 @@ func TestBOCPDDetectsShift(t *testing.T) {
 	if got.N != 50 {
 		t.Fatalf("n=%d", got.N)
 	}
+	if len(got.ChangePoints) != 1 || got.ChangePoints[0] < 24 || got.ChangePoints[0] > 26 {
+		t.Fatalf("change points %v, want one near 25", got.ChangePoints)
+	}
+	if len(got.Scores) != 1 || got.Scores[0] < 0.3 {
+		t.Fatalf("scores %v do not match the change", got.Scores)
+	}
+	low, high := 1.0, 0.0
+	for _, p := range got.PChange {
+		low, high = math.Min(low, p), math.Max(high, p)
+	}
+	if low > 0.1 || high < 0.9 {
+		t.Fatalf("change probability stays between %g and %g", low, high)
+	}
+}
+
+// noisySeries has neighbors correlated at rho and a level that moves by shift,
+// in noise units, halfway through.
+func noisySeries(seed int64, n int, level, noise, rho, shift float64) []float64 {
+	rng := rand.New(rand.NewSource(seed))
+	values := make([]float64, n)
+	prev := 0.0
+	for i := range values {
+		prev = rho*prev + math.Sqrt(1-rho*rho)*rng.NormFloat64()
+		values[i] = level + noise*prev
+		if i >= n/2 {
+			values[i] += noise * shift
+		}
+	}
+	return values
+}
+
+func TestBOCPDFindsShiftsInAnyUnit(t *testing.T) {
+	for _, unit := range []struct{ level, noise float64 }{{0, 1}, {0.5, 0.01}, {1000, 30}, {1e6, 1e4}} {
+		for seed := int64(0); seed < 20; seed++ {
+			got := BOCPD(noisySeries(seed, 120, unit.level, unit.noise, 0, 5), BOCPDOptions{})
+			if len(got.ChangePoints) != 1 || got.ChangePoints[0] < 58 || got.ChangePoints[0] > 62 {
+				t.Fatalf("level %g seed %d: change points %v, want one near 60", unit.level, seed, got.ChangePoints)
+			}
+		}
+	}
+}
+
+func TestBOCPDStaysQuietWithoutAShift(t *testing.T) {
+	// 400 points also covers series longer than the run lengths that are kept.
+	for _, n := range []int{120, 400} {
+		for _, rho := range []float64{0, 0.5, 0.8} {
+			alarms := 0
+			for seed := int64(0); seed < 20; seed++ {
+				if len(BOCPD(noisySeries(seed, n, 1000, 30, rho, 0), BOCPDOptions{}).ChangePoints) > 0 {
+					alarms++
+				}
+			}
+			if alarms > 2 {
+				t.Errorf("n=%d rho=%g: %d of 20 stationary series reported a change", n, rho, alarms)
+			}
+		}
+	}
+	if got := BOCPD(make([]float64, 300), BOCPDOptions{}); len(got.ChangePoints) != 0 {
+		t.Fatalf("constant series split at %v", got.ChangePoints)
+	}
+}
+
+func TestBOCPDIgnoresASingleSpike(t *testing.T) {
+	alarms := 0
+	for seed := int64(0); seed < 20; seed++ {
+		values := noisySeries(seed, 120, 1000, 30, 0, 0)
+		values[40] += 300
+		if len(BOCPD(values, BOCPDOptions{}).ChangePoints) > 0 {
+			alarms++
+		}
+	}
+	if alarms > 1 {
+		t.Fatalf("%d of 20 single spikes reported as a new regime", alarms)
+	}
+}
+
+func TestBOCPDUsesAnExplicitPrior(t *testing.T) {
+	values := noisySeries(1, 120, 10, 1, 0, 6)
+	got := BOCPD(values, BOCPDOptions{Mu0: 10, Beta0: 1, MaxRunKeep: 1})
+	if len(got.ChangePoints) != 1 || got.ChangePoints[0] < 58 || got.ChangePoints[0] > 62 {
+		t.Fatalf("change points %v, want one near 60", got.ChangePoints)
+	}
 }
 
 func TestSegmentCostMatchesDirectSum(t *testing.T) {

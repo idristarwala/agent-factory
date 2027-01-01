@@ -102,6 +102,11 @@ func TestBOCPDFindsOnlineShift(t *testing.T) {
 	if !nearAny(got, 40, 6) {
 		t.Fatalf("BOCPD %#v missed shift near 40", got)
 	}
+	for _, cp := range got {
+		if cp.Score < 0.2 || cp.Score > 1 {
+			t.Fatalf("score %g is not the probability that confirmed the change", cp.Score)
+		}
+	}
 }
 
 func TestDetectChangepointsNullHasNoHits(t *testing.T) {
