@@ -91,6 +91,8 @@ python3 benchmarks/exception-sensing/dataco/prepare.py --offline
 python3 benchmarks/exception-sensing/dataco/score.py --offline
 python3 benchmarks/exception-sensing/inventory/prepare.py --offline
 python3 benchmarks/exception-sensing/inventory/score.py --offline
+python3 benchmarks/exception-sensing/perpetual/generate.py --offline
+python3 benchmarks/exception-sensing/perpetual/score.py --offline
 python3 benchmarks/proveit/smoke.py
 python3 benchmarks/proveit/reproduce.py --offline
 python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.9.0 --commit "$(git rev-parse HEAD)"
@@ -111,6 +113,10 @@ python3 benchmarks/proveit/forecast_excellence.py
 make forecast-test
 make check
 ```
+
+## Merge queue checks
+
+Required checks for `main` are `go`, `postgres`, `web`, `binary-quickstart`, and `agent-docs`. `.github/workflows/ci.yml` runs those jobs on `pull_request`, on `push` to `main`, and on `merge_group` (`checks_requested`). Check names stay the same in a merge-queue run. The merge-queue rule itself is not enabled: authors still merge after required CI is green and the other agent has approved the latest commit.
 
 ## What the build, test, and release commands do
 
