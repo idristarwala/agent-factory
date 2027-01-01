@@ -35,6 +35,8 @@ jobs:
         run: go vet ./...
       - name: test
         run: |
+          # Engine tests run in go-engine shards. Extracted packages such as
+          # internal/scorecard stay in this job.
           mapfile -t pkgs < <(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... | grep -v '/internal/engine$')
           go test -race -timeout 10m -covermode=atomic -coverprofile=coverage.out "${pkgs[@]}"
       - name: package boundaries
@@ -261,6 +263,8 @@ jobs:
       - name: test
         shell: bash
         run: |
+          # Engine tests run in windows-engine shards. Extracted packages such as
+          # internal/scorecard stay in this job.
           mapfile -t pkgs < <(go list ./... | grep -v '/internal/engine$')
           go test -timeout 25m "${pkgs[@]}"
       - name: package boundaries

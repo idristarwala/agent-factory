@@ -247,6 +247,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** `internal/engine` held the steward loop together with case execution, which made the package large and caused merge conflicts. The steward can change a design without owning case runtime.
 
+### Scorecard rendering lives outside the engine
+
+**Decision:** Prove It scorecard formatting, verification, and publication scans live in `internal/scorecard`. The engine still locks the evaluator, writes the run record, and exposes the same CLI and API methods.
+
+**Why:** Scorecard rendering does not need factory state. Moving it out is the first step of splitting `internal/engine`, and published artifacts stay the same.
+
 ### Goal builds have a spending limit and a token cap
 
 **Decision:** The owner can set both how much a goal build may spend and how many tokens it may use. A larger spending limit raises the default token cap in the same proportion. The spending limit remains the hard stop on money, and the build reports which limit stopped it.
