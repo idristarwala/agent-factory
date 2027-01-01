@@ -247,6 +247,38 @@ func TestModelPlanDoesNotClaimMismatchedChangeKind(t *testing.T) {
 	}
 }
 
+func TestDiscoverySQLMixedCaseGroupKeepsSlice(t *testing.T) {
+	f := openFactory(t)
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"group"}, Mechanisms: []string{"slice_difference"}})
+	records := []map[string]any{}
+	for i := 0; i < 24; i++ {
+		records = append(records,
+			map[string]any{"id": fmt.Sprintf("a-%d", i), "GROUP": "a", "value": 1.0},
+			map[string]any{"id": fmt.Sprintf("b-%d", i), "group": "b", "value": 20.0},
+		)
+	}
+	prov := scriptedDiscoveryProvider{plan: map[string]any{
+		"kind":    "sql",
+		"sql":     "SELECT sql_group, AVG(CAST(value AS REAL)) AS effect, COUNT(*) AS n FROM records GROUP BY sql_group",
+		"measure": "value",
+	}}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	_, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "group difference", Measures: []string{"value"}, GroupBy: []string{"group"}}, records, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	support := 0
+	for _, hit := range found {
+		if hit.Path == "model_plan" && fmt.Sprint(hit.Slice["group"]) == "b" {
+			support = hit.Support
+		}
+	}
+	if support < 24 {
+		t.Fatalf("mixed-case group slice was lost or missed lowercase rows: support=%d found=%#v", support, found)
+	}
+}
+
 func TestDiscoverySQLAliasProjectionKeepsGroupSlice(t *testing.T) {
 	f := openFactory(t)
 	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"group"}, Mechanisms: []string{"slice_difference"}})

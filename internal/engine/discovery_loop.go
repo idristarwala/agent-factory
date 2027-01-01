@@ -1020,8 +1020,8 @@ func seriesFromRecords(records []map[string]any, measure string) []float64 {
 // measureValue returns the measure a row carries. A null, missing, or
 // non-numeric cell is not an observation, and it is never a zero.
 func measureValue(rec map[string]any, measure string) (float64, bool) {
-	raw := rec[measure]
-	if measure == "" || raw == nil {
+	raw, ok := recordField(rec, measure)
+	if measure == "" || !ok || raw == nil {
 		return 0, false
 	}
 	v, err := strconv.ParseFloat(asString(raw), 64)

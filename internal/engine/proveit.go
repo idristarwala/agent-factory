@@ -253,20 +253,13 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 			continue
 		}
 		holdPlan := candidateQueryPlan(cand, plan.SliceKeys)
-		if holdPlan.Kind == "sql" || discoveryPlanKind(holdPlan) == "sql" {
-			schema, schemaErr := discoverySQLSchemaFrom(discovery)
-			if schemaErr != nil {
-				return result, schemaErr
-			}
-			holdPlan.sqlSchema = schema
-		}
 		holdOK, _, holdErr := f.replicateDiscoveryHoldout(holdPlan, cand, holdoutRecords, d, req)
 		if holdErr != nil || !holdOK {
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue
 		}
 		subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: first(cand.Measure, plan.Measure), Effect: cand.Effect, LevelShift: cand.LevelShift, EventOver: cand.EventOver, sqlSchema: holdPlan.sqlSchema})
+		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdoutRecords, Vocab: vocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: first(cand.Measure, plan.Measure), Effect: cand.Effect, LevelShift: cand.LevelShift, EventOver: cand.EventOver, sqlSchema: cand.sqlSchema})
 		gate, gateErr := f.RunReplicationGate(domainID, "pattern", subject, 1, true)
 		row["replication"] = gate
 		if gateErr != nil || !gate.Passed {

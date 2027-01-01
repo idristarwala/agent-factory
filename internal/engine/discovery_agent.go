@@ -144,6 +144,7 @@ func candidateQueryPlan(cand detectedPattern, keys []string) DiscoveryQueryPlan 
 	case "tool", discoveryKindClaim:
 	case "sql":
 		plan.SQL = cand.Query
+		plan.sqlSchema = cand.sqlSchema
 	default:
 		plan.Kind = "starlark"
 		plan.Starlark = cand.Query
@@ -192,11 +193,23 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 		if pre.Repaired != "" {
 			query = pre.Repaired
 		}
-		rows, err := executeDiscoverySQLSchema(query, records, 20000, plan.sqlSchema)
+		schema := plan.sqlSchema
+		if len(schema.names) == 0 {
+			var schemaErr error
+			schema, schemaErr = discoverySQLSchemaFrom(records)
+			if schemaErr != nil {
+				return nil, schemaErr
+			}
+		}
+		rows, err := executeDiscoverySQLSchema(query, records, 20000, schema)
 		if err != nil {
 			return nil, err
 		}
+		for _, row := range rows {
+			normalizeSQLSliceKeys(row, plan.SliceKeys)
+		}
 		raw = rows
+		plan.sqlSchema = schema
 	default:
 		script := plan.Starlark
 		pre := PreflightStarlark(script, records)
@@ -243,6 +256,11 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 		}
 	}
 	found = scoreDiscoveryFindings(found, records, plan)
+	if plan.Kind == "sql" {
+		for i := range found {
+			found[i].sqlSchema = plan.sqlSchema
+		}
+	}
 	sort.Slice(found, func(i, j int) bool {
 		if found[i].Effect == found[j].Effect {
 			return found[i].Mechanism < found[j].Mechanism
@@ -314,7 +332,7 @@ func parseDiscoveryFindings(raw any, plan DiscoveryQueryPlan) []detectedPattern 
 			slice = typed
 		default:
 			for _, key := range plan.SliceKeys {
-				if v, ok := row[key]; ok {
+				if v, ok := recordField(row, key); ok {
 					slice[key] = v
 				}
 			}
@@ -501,11 +519,44 @@ func sliceMatches(slice map[string]any, rec map[string]any) bool {
 		return true
 	}
 	for k, v := range slice {
-		if asString(rec[k]) != asString(v) {
+		got, ok := recordField(rec, k)
+		if !ok || asString(got) != asString(v) {
 			return false
 		}
 	}
 	return true
+}
+
+// recordField reads a column without regard to case. Two spellings on one row
+// are ambiguous, so the lookup reports the column as absent.
+func recordField(rec map[string]any, name string) (any, bool) {
+	if v, ok := rec[name]; ok {
+		return v, true
+	}
+	var found any
+	matches := 0
+	for key, value := range rec {
+		if strings.EqualFold(key, name) {
+			found = value
+			matches++
+		}
+	}
+	if matches != 1 {
+		return nil, false
+	}
+	return found, true
+}
+
+// normalizeSQLSliceKeys copies a case-variant SQL column onto the plan's slice key.
+func normalizeSQLSliceKeys(row map[string]any, keys []string) {
+	for _, key := range keys {
+		if _, ok := row[key]; ok {
+			continue
+		}
+		if v, ok := recordField(row, key); ok {
+			row[key] = v
+		}
+	}
 }
 
 func sliceSupport(hit detectedPattern, records []map[string]any) int {
@@ -529,8 +580,11 @@ func executeDiscoverySQLSchema(query string, records []map[string]any, maxRows i
 	if maxRows <= 0 {
 		maxRows = 20000
 	}
+	folded, err := foldDiscoveryRecords(records)
+	if err != nil {
+		return nil, err
+	}
 	if len(schema.names) == 0 {
-		var err error
 		schema, err = discoverySQLSchemaFrom(records)
 		if err != nil {
 			return nil, err
@@ -556,13 +610,10 @@ func executeDiscoverySQLSchema(query string, records []map[string]any, maxRows i
 		quoted[i] = quoteSQLIdent(name)
 	}
 	stmt := `INSERT INTO records(` + strings.Join(quoted, ",") + `) VALUES (` + strings.Join(placeholders, ",") + `)`
-	for i, rec := range records {
+	for i, rec := range folded {
 		args := make([]any, len(names))
 		for j, name := range sources {
-			value, present, err := discoverySQLRecordValue(rec, name)
-			if err != nil {
-				return nil, err
-			}
+			value, present := rec[strings.ToLower(name)]
 			if name == "id" && (!present || asString(value) == "") {
 				args[j] = fmt.Sprintf("row-%d", i+1)
 				continue
@@ -624,6 +675,44 @@ func discoverySQLSchemaFrom(records []map[string]any) (discoverySQLSchema, error
 	return discoverySQLSchema{names: names, sources: sources, aliases: aliases}, nil
 }
 
+func (s discoverySQLSchema) identity() string {
+	keys := make([]string, 0, len(s.aliases))
+	for key := range s.aliases {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, key+"="+s.aliases[key])
+	}
+	return strings.Join(s.names, ",") + "|" + strings.Join(parts, ",")
+}
+
+// foldDiscoveryRecords validates each row once and indexes its columns by lowercase name.
+func foldDiscoveryRecords(records []map[string]any) ([]map[string]any, error) {
+	out := make([]map[string]any, len(records))
+	for i, rec := range records {
+		folded, err := foldDiscoveryRecord(rec)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = folded
+	}
+	return out, nil
+}
+
+func foldDiscoveryRecord(rec map[string]any) (map[string]any, error) {
+	folded := make(map[string]any, len(rec))
+	for key, value := range rec {
+		name := strings.ToLower(key)
+		if _, exists := folded[name]; exists {
+			return nil, fmt.Errorf("record has two spellings of %q", name)
+		}
+		folded[name] = value
+	}
+	return folded, nil
+}
+
 // discoverySQLColumns lists the loaded columns, including a safe alias for each
 // SQLite keyword. Names are unique without regard to case, because SQLite is.
 func discoverySQLColumns(records []map[string]any) (names, sources []string, aliases map[string]string, err error) {
@@ -631,10 +720,10 @@ func discoverySQLColumns(records []map[string]any) (names, sources []string, ali
 	sources = []string{"id"}
 	taken := map[string]bool{"id": true}
 	extra := []string{}
+	if _, err := foldDiscoveryRecords(records); err != nil {
+		return nil, nil, nil, err
+	}
 	for _, rec := range records {
-		if err := rejectSQLCaseCollision(rec); err != nil {
-			return nil, nil, nil, err
-		}
 		for key := range rec {
 			folded := strings.ToLower(key)
 			if !safeSQLIdent(key) || taken[folded] {
@@ -659,32 +748,6 @@ func discoverySQLColumns(records []map[string]any) (names, sources []string, ali
 		aliases[key] = alias
 	}
 	return names, sources, aliases, nil
-}
-
-func rejectSQLCaseCollision(rec map[string]any) error {
-	seen := map[string]string{}
-	for key := range rec {
-		folded := strings.ToLower(key)
-		if prev, ok := seen[folded]; ok && prev != key {
-			return fmt.Errorf("record has both %q and %q", prev, key)
-		}
-		seen[folded] = key
-	}
-	return nil
-}
-
-// discoverySQLRecordValue reads a column without regard to case. A missing
-// column is absent, and two spellings on one row are refused.
-func discoverySQLRecordValue(rec map[string]any, name string) (any, bool, error) {
-	if err := rejectSQLCaseCollision(rec); err != nil {
-		return nil, false, err
-	}
-	for key, value := range rec {
-		if strings.EqualFold(key, name) {
-			return value, true, nil
-		}
-	}
-	return nil, false, nil
 }
 
 // restoreDiscoverySQLAliases copies an alias projection back to the original

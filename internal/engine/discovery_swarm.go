@@ -362,20 +362,9 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			}
 		}
 		plan := candidateQueryPlan(cand, keys)
-		schemaFailed := false
-		if discoveryPlanKind(plan) == "sql" {
-			schema, schemaErr := discoverySQLSchemaFrom(discovery)
-			if schemaErr != nil {
-				schemaFailed = true
-			} else {
-				plan.sqlSchema = schema
-			}
-		}
-		cacheKey := plan.Kind + "|" + discoveryPlanQuery(plan) + "|" + fmt.Sprint(plan.SliceKeys) + "|" + plan.Measure
+		cacheKey := plan.Kind + "|" + discoveryPlanQuery(plan) + "|" + fmt.Sprint(plan.SliceKeys) + "|" + plan.Measure + "|" + plan.sqlSchema.identity()
 		holdFound, cached := holdoutCache[cacheKey]
-		if schemaFailed {
-			holdFound = nil
-		} else if !cached && planHasQuery(plan) {
+		if !cached && planHasQuery(plan) {
 			var holdErr error
 			holdFound, holdErr = f.executeDiscoveryPlan(context.Background(), plan, d, InvestigationRequest{Measures: []string{cand.Measure}, GroupBy: keys, PartitionBy: keys}, holdout)
 			if holdErr != nil {
@@ -392,11 +381,8 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 		holdSupport := 0
 		for _, rec := range holdout {
 			match := true
-			for k, v := range cand.Slice {
-				if asString(rec[k]) != asString(v) {
-					match = false
-					break
-				}
+			if !sliceMatches(cand.Slice, rec) {
+				match = false
 			}
 			if match {
 				holdSupport++
@@ -449,7 +435,7 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 		}
 		if verdict == "confirmed" {
 			subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: cand.Effect, LevelShift: cand.LevelShift, EventOver: cand.EventOver, sqlSchema: plan.sqlSchema})
+			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: cand.Effect, LevelShift: cand.LevelShift, EventOver: cand.EventOver, sqlSchema: cand.sqlSchema})
 			gate, gateErr := f.RunReplicationGate(run.DomainID, "pattern", subject, 1, true)
 			item["replication"] = gate
 			if gateErr != nil || !gate.Passed {
