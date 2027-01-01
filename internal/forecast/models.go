@@ -17,6 +17,9 @@ type Forecast struct {
 	Periods      []int                `json:"periods,omitempty"`
 	Fallback     bool                 `json:"fallback"`
 	FallbackNote string               `json:"fallback_note,omitempty"`
+	Selected     string               `json:"selected,omitempty"`
+	Reason       string               `json:"selection_reason,omitempty"`
+	Scores       map[string]float64   `json:"scores,omitempty"`
 }
 
 // DetectPeriod finds the dominant seasonal period by autocorrelation.
