@@ -412,6 +412,8 @@ func (f *Factory) CaptureLesson(domainID, statement, authority, origin string, s
 		OriginFeedbackID: origin, Authority: authority, State: model.LessonCaptured, Evidence: map[string]any{},
 		RelatedLessonIDs: []string{}, CreatedAt: f.Clock.NowISO(), Provenance: "person", Owner: authority, Effect: map[string]any{},
 	}
+	f.ruleMu.Lock()
+	defer f.ruleMu.Unlock()
 	if err := f.save("lesson", lesson.ID, lesson); err != nil {
 		return model.Lesson{}, err
 	}
@@ -420,14 +422,6 @@ func (f *Factory) CaptureLesson(domainID, statement, authority, origin string, s
 }
 
 func (f *Factory) ConfirmUnderstanding(lessonID, actorID, statement string, scope map[string]any) (model.Lesson, error) {
-	lesson, err := f.confirmUnderstanding(lessonID, actorID, statement, scope)
-	if err == nil {
-		f.surfaceLessonConflicts(lesson)
-	}
-	return lesson, err
-}
-
-func (f *Factory) confirmUnderstanding(lessonID, actorID, statement string, scope map[string]any) (model.Lesson, error) {
 	f.ruleMu.Lock()
 	defer f.ruleMu.Unlock()
 	lesson, err := f.getLesson(lessonID)
@@ -452,10 +446,16 @@ func (f *Factory) confirmUnderstanding(lessonID, actorID, statement string, scop
 		// What was tested and reviewed was another rule.
 		lesson.Impact, lesson.Review = nil, nil
 	}
-	return lesson, f.save("lesson", lesson.ID, lesson)
+	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		return lesson, err
+	}
+	f.surfaceLessonConflicts(lesson)
+	return lesson, nil
 }
 
 func (f *Factory) ClassifyLesson(lessonID, actorID string, kind model.LessonKind) (model.Lesson, error) {
+	f.ruleMu.Lock()
+	defer f.ruleMu.Unlock()
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return lesson, err
@@ -656,7 +656,7 @@ func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, b
 		attachReplayReport(result, report, d, minHeldOutCases(opts))
 		f.recordJudge(lesson, result, 0)
 		lesson.Evidence = result
-		if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		if err := f.saveEvidence(lesson); err != nil {
 			return nil, err
 		}
 		return result, nil
@@ -689,7 +689,7 @@ func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, b
 			result["excluded_missing_evidence"] = excludedMissingEvidence(excluded)
 		}
 		lesson.Evidence = result
-		if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		if err := f.saveEvidence(lesson); err != nil {
 			return nil, err
 		}
 		f.event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"], "replay": true, "kind": "policy"})
@@ -733,7 +733,7 @@ func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, b
 	attachReplayReport(result, report, d, minHeldOutCases(opts))
 	f.attachMatchedControls(d, lesson, result)
 	lesson.Evidence = result
-	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+	if err := f.saveEvidence(lesson); err != nil {
 		return nil, err
 	}
 	f.event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"], "replay": true})
@@ -1083,6 +1083,22 @@ func (f *Factory) completePreviewReplay(ctx stdctx.Context, lesson model.Lesson,
 	lesson.Evidence["baseline"] = base
 	lesson.Evidence["candidate"] = cand
 	lesson.Evidence["held_out_cases"] = len(base)
+	return f.saveEvidence(lesson)
+}
+
+// saveEvidence stores what an assessment found. Someone may have changed the
+// lesson while it ran; then the evidence is about something else.
+func (f *Factory) saveEvidence(assessed model.Lesson) error {
+	f.ruleMu.Lock()
+	defer f.ruleMu.Unlock()
+	lesson, err := f.getLesson(assessed.ID)
+	if err != nil {
+		return err
+	}
+	if lesson.State != assessed.State || !sameRule(lesson, assessed) {
+		return f.refuse("Assess", "the lesson changed while it was assessed")
+	}
+	lesson.Evidence = assessed.Evidence
 	return f.save("lesson", lesson.ID, lesson)
 }
 
@@ -1095,6 +1111,8 @@ func (f *Factory) ActivateLessonForce(lessonID, actorID string, consented []stri
 }
 
 func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented []string, force bool, overrideReason string) (model.Configuration, error) {
+	f.ruleMu.Lock()
+	defer f.ruleMu.Unlock()
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return model.Configuration{}, f.refuse("Activate", "unknown lesson")
@@ -1211,6 +1229,8 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 }
 
 func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, error) {
+	f.ruleMu.Lock()
+	defer f.ruleMu.Unlock()
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return nil, err
@@ -1287,6 +1307,8 @@ func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 }
 
 func (f *Factory) PauseLesson(lessonID, actorID string) (map[string]any, error) {
+	f.ruleMu.Lock()
+	defer f.ruleMu.Unlock()
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return nil, err
@@ -1325,6 +1347,8 @@ func (f *Factory) PauseLesson(lessonID, actorID string) (map[string]any, error) 
 }
 
 func (f *Factory) StartTrial(lessonID string, caseIDs []string) (model.Lesson, error) {
+	f.ruleMu.Lock()
+	defer f.ruleMu.Unlock()
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return lesson, err
@@ -1341,6 +1365,8 @@ func (f *Factory) StartTrial(lessonID string, caseIDs []string) (model.Lesson, e
 }
 
 func (f *Factory) HoldLesson(lessonID, reason string) (model.Lesson, error) {
+	f.ruleMu.Lock()
+	defer f.ruleMu.Unlock()
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return lesson, err

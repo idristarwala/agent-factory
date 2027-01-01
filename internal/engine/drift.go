@@ -585,9 +585,12 @@ func (f *Factory) maybeTripPermissionBreaker(domainID, standingID string) error 
 }
 
 func (f *Factory) pauseLessonAutomatic(lessonID, reason string) (map[string]any, error) {
+	f.ruleMu.Lock()
+	defer f.ruleMu.Unlock()
 	return f.pauseLessonAs(lessonID, circuitActor, reason)
 }
 
+// pauseLessonAs needs ruleMu.
 func (f *Factory) pauseLessonAs(lessonID, actor, reason string) (map[string]any, error) {
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
