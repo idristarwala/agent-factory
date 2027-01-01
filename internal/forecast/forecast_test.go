@@ -238,11 +238,13 @@ func TestEightFlowsAcceptNineStockLevels(t *testing.T) {
 		t.Fatalf("impute_stockouts missed the aligned stockout: %#v", row)
 	}
 
-	// Forecasting the nine Friday levels may also pass the eight weekly flows.
+	// Forecasting the nine Friday levels uses those levels as values and omits
+	// inventory. Pairing them with eight flows is refused: the same lengths
+	// also describe nine sales with a missing stock snapshot.
 	if _, err := Handle(ToolForecastSeries, map[string]any{
-		"values": levels, "inventory": flows, "horizon": 2.0, "model": "arima",
+		"values": levels, "horizon": 2.0, "model": "arima",
 	}); err != nil {
-		t.Fatalf("9 levels with 8 flows were rejected: %v", err)
+		t.Fatalf("forecasting nine levels without inventory failed: %v", err)
 	}
 }
 
@@ -278,11 +280,20 @@ func TestMismatchedStockShapeNamesExpectedLengths(t *testing.T) {
 			t.Fatalf("impute mismatch %v: %v", bad, err)
 		}
 	}
-	// Imputation still needs one stock reading per sales period, or one extra
-	// boundary level. Nine sales with eight inventory values is not that shape.
-	_, err := Handle(ToolImputeStockouts, map[string]any{
-		"sales": []any{1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0}, "inventory": flows,
-	})
+	// Nine sales with eight stock readings is a missing snapshot, not a
+	// levels-plus-flows pair. Both forecast_series and impute_stockouts refuse it
+	// so a censored zero is not fitted as real demand.
+	missingSnapshot := map[string]any{
+		"values":    []any{10.0, 0.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0},
+		"sales":     []any{10.0, 0.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0},
+		"inventory": []any{5.0, 0.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0},
+		"horizon":   2.0, "model": "arima",
+	}
+	_, err := Handle(ToolForecastSeries, missingSnapshot)
+	if err == nil || !strings.Contains(err.Error(), "inventory has 8 values and the series has 9") || !strings.Contains(err.Error(), "omit inventory") {
+		t.Fatalf("forecast_series accepted 9 sales with 8 stock readings: %v", err)
+	}
+	_, err = Handle(ToolImputeStockouts, missingSnapshot)
 	if err == nil || !strings.Contains(err.Error(), "inventory has") {
 		t.Fatalf("impute accepted 9 sales with 8 inventory values: %v", err)
 	}

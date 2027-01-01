@@ -110,24 +110,22 @@ func pitSeries(args map[string]any) ([]float64, CutoffResult, error) {
 		if err != nil {
 			return nil, cut, fmt.Errorf("inventory cannot be read: %w", err)
 		}
-		stockLevels, useStock, err := periodStock(values, inventory)
+		stockLevels, err := periodStock(values, inventory)
 		if err != nil {
 			return nil, cut, err
 		}
-		if useStock {
-			// Align on the full series first so a boundary reading stays with its
-			// period, then apply the same cutoff that dropped future flows.
-			stock, err := ApplyCutoff(stockLevels, stamps, asOf, cutoff, false)
-			if err != nil {
-				return nil, cut, err
-			}
-			if len(stock.Values) != len(cut.Values) {
-				return nil, cut, fmt.Errorf("inventory cutoff left %d periods and the series has %d", len(stock.Values), len(cut.Values))
-			}
-			// Weeks with nothing to sell say nothing about demand.
-			filled, windows, _ := ImputeStockouts(cut.Values, stock.Values)
-			cut.Values, cut.ImputedStockouts = filled, windows
+		// Align on the full series first so a boundary reading stays with its
+		// period, then apply the same cutoff that dropped future flows.
+		stock, err := ApplyCutoff(stockLevels, stamps, asOf, cutoff, false)
+		if err != nil {
+			return nil, cut, err
 		}
+		if len(stock.Values) != len(cut.Values) {
+			return nil, cut, fmt.Errorf("inventory cutoff left %d periods and the series has %d", len(stock.Values), len(cut.Values))
+		}
+		// Weeks with nothing to sell say nothing about demand.
+		filled, windows, _ := ImputeStockouts(cut.Values, stock.Values)
+		cut.Values, cut.ImputedStockouts = filled, windows
 	}
 	if len(cut.Values) == 0 {
 		return nil, cut, fmt.Errorf("no observations remain at or before the cutoff")
@@ -579,18 +577,16 @@ func holdoutMASE(series []float64, horizon, period int) float64 {
 // Same length: one reading per period.
 // One extra reading: levels sit at both ends of each period, so period i uses
 // the level at its start and the last level is the close after the last flow.
-// Series one longer than inventory: the series is those level readings, so the
-// shorter companion is period flow and is not used as stock.
-func periodStock(series, inventory []float64) (stock []float64, useStock bool, err error) {
+// A series one longer than inventory is refused: that can be nine sales with a
+// missing stock snapshot, which must not be forecast as if stock were unused.
+func periodStock(series, inventory []float64) ([]float64, error) {
 	switch {
 	case len(inventory) == len(series):
-		return inventory, true, nil
+		return inventory, nil
 	case len(inventory) == len(series)+1:
-		return append([]float64{}, inventory[:len(series)]...), true, nil
-	case len(series) == len(inventory)+1:
-		return nil, false, nil
+		return append([]float64{}, inventory[:len(series)]...), nil
 	default:
-		return nil, false, inventoryShapeError(len(inventory), len(series))
+		return nil, inventoryShapeError(len(inventory), len(series))
 	}
 }
 
@@ -598,15 +594,11 @@ func periodStock(series, inventory []float64) (stock []float64, useStock bool, e
 // Sales stay the period flows, so inventory may match that length or hold one
 // extra boundary level. A longer sales series is not treated as stock levels.
 func stockForSales(sales, inventory []float64) ([]float64, error) {
-	if len(inventory) == len(sales) || len(inventory) == len(sales)+1 {
-		stock, _, err := periodStock(sales, inventory)
-		return stock, err
-	}
-	return nil, inventoryShapeError(len(inventory), len(sales))
+	return periodStock(sales, inventory)
 }
 
 func inventoryShapeError(invN, seriesN int) error {
-	return fmt.Errorf("inventory has %d values and the series has %d; expected one stock level per period, or one more stock level than flows because a level is recorded at each end of a period", invN, seriesN)
+	return fmt.Errorf("inventory has %d values and the series has %d; expected one stock level per period, or one more stock level than flows because a level is recorded at each end of a period. To forecast the levels themselves, pass them as values and omit inventory", invN, seriesN)
 }
 
 func firstArg(args map[string]any, keys ...string) any {

@@ -68,7 +68,7 @@ Agents call statistical tools for numbers and do not predict them directly.
 | `forecast_tsfm` | Use a time-series foundation model |
 | `detect_regime_shifts` | Find changes in behavior |
 
-Pass `inventory` with the series when stock is known. One stock level per period is the usual shape. Weekly flows with a level at each end of every period are also accepted: eight flows with nine levels uses the opening level of each week, and the last level is the close after the last week. The same pairing works when the series itself is those nine levels and `inventory` holds the eight flows. Any other length is refused, and the error names the expected shape. Periods with no stock and no sales are filled in before fitting.
+Pass `inventory` with the series when stock is known. One stock level per period is the usual shape. Weekly flows with a level at each end of every period are also accepted: eight flows with nine levels uses the opening level of each week, and the last level is the close after the last week. To forecast those nine levels, pass them as `values` and omit `inventory`. Any other length is refused, and the error names the expected shape. Periods with no stock and no sales are filled in before fitting.
 
 The built-in Go models are labeled `go-fallback` in every result. For statsforecast, LightGBM, Chronos, or TimesFM, run the optional [Python sidecar](../tools/forecast_mcp/README.md). Requesting a model that is not installed returns an error, not a substitute.
 
