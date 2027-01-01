@@ -27,7 +27,7 @@ Every entity, state, and transition named here exists in the code. For the reaso
 | Public embedding | `pkg/factory` | Open a factory and register custom sources and action targets |
 | Workers | `internal/worker` | Four goroutines by default; claim, advance, complete or fail |
 | HTTP | `internal/api` | JSON API plus SPA fallback; declarative per-route security table |
-| UI | `web/` copied into `internal/webui/dist` | `go:embed` of the built operator UI |
+| UI | `web/` built in CI, release, and `make build`, then copied into `internal/webui/dist` | `go:embed` of the built operator UI; git keeps only a placeholder so `go build` works without Node |
 | Reports | `internal/reports` | Embedded HTML templates for findings, scorecards, and run reports |
 | Eval | `internal/eval` | Synthetic baselines A–F, the planted-lesson gate, and optional live comparison |
 | Observability | `internal/obs` | slog, Prometheus `/metrics`, OpenTelemetry, and `/readyz` |
@@ -1016,7 +1016,7 @@ The scorer never writes labels into agent-visible files. Submission tooling neve
 
 ## Web UI
 
-`web/` is a React and TypeScript single-page app that uses only the HTTP API. It is compiled into the binary. `serve` refuses to start if the UI was not built. The menu has Home, Needs you, Agents, Rules, and Advanced, which holds every other screen. Each role sees only the screens it can use. The app uses plain words for some technical names, which [Getting started](getting-started.md#names-in-the-app) lists. Multi-specialist cases have a case board that shows messages, the team, and a graph of findings, checks, and decisions.
+`web/` is a React and TypeScript single-page app that uses only the HTTP API. `make build`, CI, and the release workflow compile it and copy the result into `internal/webui/dist` before `go build`. Git keeps a placeholder page so a Node-free `go build` still succeeds. Hashed bundles are not committed. `serve` refuses to start if the real UI was not built. The menu has Home, Needs you, Agents, Rules, and Advanced, which holds every other screen. Each role sees only the screens it can use. The app uses plain words for some technical names, which [Getting started](getting-started.md#names-in-the-app) lists. Multi-specialist cases have a case board that shows messages, the team, and a graph of findings, checks, and decisions.
 
 ## Invariants
 

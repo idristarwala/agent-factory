@@ -290,3 +290,9 @@ This record explains the main choices in Agent Factory, why they were made, and 
 **Decision:** Events are append-only, and `Explain` reads them. It never asks a model for a reason.
 
 **Why:** A plausible explanation invented afterwards is worse than none.
+
+### The operator UI is built, not committed
+
+**Decision:** Git stores the TypeScript source and a tiny placeholder page. `make build`, CI, and the release workflow compile `web/` and copy the result into `internal/webui/dist` before `go build`. Hashed JavaScript and CSS bundles stay out of git. A plain `go build` or `go install` still succeeds without Node. `serve` refuses to start until the real UI is embedded. CI and the release workflow check that the binary serves the UI built from the current source. The app shell lives in `web/src/App.tsx`; shared state is in hooks, and each screen is a route or view component.
+
+**Why:** Committed hashed bundles conflict whenever two changes touch the UI. Building from source keeps the binary honest, and the placeholder keeps a Node-free Go toolchain able to compile.
