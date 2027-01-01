@@ -65,6 +65,11 @@ func (p *httpProvider) responsesPayload(req Request, prompt string) map[string]a
 			payload["max_tool_calls"] = maxSearches
 		}
 	}
+	if p.formatWithTools(req) {
+		format := nativeJSONSchema(req)
+		format["type"] = "json_schema"
+		payload["text"] = map[string]any{"format": format}
+	}
 	if system := providerSystemPrompt(req); system != "" && len(req.Messages) > 0 {
 		payload["instructions"] = system
 	}

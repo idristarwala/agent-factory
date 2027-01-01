@@ -237,6 +237,15 @@ func stringSliceAny(v any) []string {
 	}
 }
 
+// formatWithTools reports whether the answer format goes along with the tools.
+// Gateways are left out, because they pass it to models that may not take both.
+func (p *httpProvider) formatWithTools(req Request) bool {
+	if len(req.Tools) == 0 || req.JSONSchema == nil || req.WebSearch {
+		return false
+	}
+	return p.kind == "anthropic" || p.name == "openai" || (p.kind == "gemini" && ofFamily(p.model, "gemini-3", "gemini-4"))
+}
+
 func nativeJSONSchema(req Request) map[string]any {
 	if req.JSONSchema == nil {
 		return nil

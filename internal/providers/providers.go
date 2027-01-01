@@ -535,9 +535,12 @@ func (p *httpProvider) completeUnguarded(ctx context.Context, req Request) (Resp
 		AttachProposalSchema(&req)
 	}
 	prompt := buildPrompt(req)
-	useJSON := p.jsonObject && len(req.Tools) == 0
+	useJSON := p.jsonObject && (len(req.Tools) == 0 || p.formatWithTools(req))
 	resp, err := p.completeOnce(ctx, req, prompt, useJSON)
-	if err != nil && len(req.Tools) == 0 && req.JSONSchema != nil && isResponseFormatReject(err) {
+	if err != nil && p.formatWithTools(req) && isResponseFormatReject(err) {
+		req.JSONSchema, useJSON = nil, false
+		resp, err = p.completeOnce(ctx, req, prompt, false)
+	} else if err != nil && len(req.Tools) == 0 && req.JSONSchema != nil && isResponseFormatReject(err) {
 		plain := req
 		plain.JSONSchema = nil
 		if p.jsonObject {
@@ -567,7 +570,7 @@ func (p *httpProvider) completeUnguarded(ctx context.Context, req Request) (Resp
 		return resp, nil
 	}
 	req.MaxTokens = next
-	retried, retryErr := p.completeOnce(ctx, req, prompt, useJSON && len(req.Tools) == 0)
+	retried, retryErr := p.completeOnce(ctx, req, prompt, useJSON)
 	if retryErr != nil && useJSON && isResponseFormatReject(retryErr) {
 		return p.completeOnce(ctx, req, prompt, false)
 	}
@@ -772,7 +775,8 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			payload["tools"] = []map[string]any{{"type": "web_search_20250305", "name": "web_search", "max_uses": maxSearches}}
 		} else if tools := anthropicTools(req.Tools); len(tools) > 0 {
 			payload["tools"] = tools
-		} else if schema := nativeJSONSchema(req); schema != nil {
+		}
+		if schema := nativeJSONSchema(req); schema != nil && !req.WebSearch {
 			config, _ := payload["output_config"].(map[string]any)
 			if config == nil {
 				config = map[string]any{}
@@ -809,6 +813,12 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			}
 		} else {
 			payload["tools"] = geminiTools(req.Tools)
+			if p.formatWithTools(req) {
+				cfg := payload["generationConfig"].(map[string]any)
+				cfg["responseMimeType"] = "application/json"
+				// With tools, Gemini takes the schema as plain JSON Schema.
+				cfg["responseJsonSchema"] = req.JSONSchema
+			}
 		}
 		if thinking := geminiThinking(p.model, p.effort(req), p.tokenBudget(req)); thinking != nil {
 			payload["generationConfig"].(map[string]any)["thinkingConfig"] = thinking

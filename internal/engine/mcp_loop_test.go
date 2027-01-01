@@ -204,6 +204,58 @@ func TestProposeUsesMCPToolsWhenDeclared(t *testing.T) {
 	}
 }
 
+func TestProposeSendsTheAnswerFormatWithTools(t *testing.T) {
+	var bodies []map[string]any
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		bodies = append(bodies, req)
+		message, finish := toolCallMsg("p1", "get_order", `{"order_id":"o1"}`), "tool_calls"
+		if messages, _ := json.Marshal(req["messages"]); strings.Contains(string(messages), `"role":"tool"`) {
+			message, finish = map[string]any{"role": "assistant", "content": `{"answer":"done","answer_kind":"done","reasons":["looked up order"],"doubt":0.1,"cited_evidence":[]}`}, "stop"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": message, "finish_reason": finish}}})
+	}))
+	defer llm.Close()
+	f, err := engine.Open(filepath.Join(t.TempDir(), "mcp.db"), providers.NewOpenAI(llm.URL, "k", "gpt-4.1"), clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	d, _, err := f.LoadDomain(writeMCPDomain(t, buildRetailMCP(t), 15), []model.Person{owner()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auto := false
+	admit := func(item string) model.Case {
+		c, err := f.AdmitCase(engine.AdmitOptions{DomainID: d.ID, ItemID: item, AutoAdvance: &auto, Evidence: []engine.InlineEvidence{
+			{Name: "request", Status: model.EvidencePresent, Value: "status", Sensitivity: model.SensitivityInternal},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if _, err := f.Propose(admit("order-o1").ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	// The final answer fits the format, so no third call repairs it.
+	if len(bodies) != 2 {
+		t.Errorf("made %d calls, want 2", len(bodies))
+	}
+	for i, body := range bodies {
+		if body["tools"] == nil || body["response_format"] == nil {
+			t.Errorf("call %d: tools %v, format %v", i, body["tools"] != nil, body["response_format"])
+		}
+	}
+	// A reply to a customer is plain text.
+	bodies = nil
+	_, _ = f.RunTurn(admit("order-o2").ID, "Where is my order?")
+	if len(bodies) == 0 || bodies[0]["tools"] == nil || bodies[0]["response_format"] != nil {
+		t.Errorf("customer turn sent %v", bodies)
+	}
+}
+
 func TestSingleTurnDomainUnchangedWithoutMCP(t *testing.T) {
 	f := openFactory(t)
 	d := define(t, f)
