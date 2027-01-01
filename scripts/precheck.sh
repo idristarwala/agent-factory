@@ -197,6 +197,14 @@ windows_vet() {
   GOOS=windows "$GO_BIN" vet ./...
 }
 
+reset_postgres_db() {
+  local admin="$1"
+  local db="$2"
+  psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid();" >/dev/null
+  psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS ${db};"
+  psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE ${db};"
+}
+
 postgres_tests() {
   if [[ -z "${DATABASE_URL:-}" ]]; then
     echo "DATABASE_URL is unset" >&2
@@ -205,13 +213,21 @@ postgres_tests() {
   need_cmd psql
   local base="${DATABASE_URL%%\?*}"
   local admin="${base%/*}"
+  local engine_db="${base##*/}"
+  local query=""
+  if [[ "$DATABASE_URL" == *\?* ]]; then
+    query="?${DATABASE_URL#*\?}"
+  fi
+  # CI starts from an empty Postgres service. Recreate the databases so a
+  # second local run does not fail on leftover rows.
+  reset_postgres_db "$admin" "$engine_db"
+  reset_postgres_db "$admin" agent_factory_store
   local pattern
   pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/engine)"
-  DATABASE_URL="$DATABASE_URL" \
+  DATABASE_URL="${admin}/${engine_db}${query}" \
     "$GO_BIN" test -race -timeout 10m ./internal/engine -count=1 -run "$pattern"
-  psql "$admin/agent_factory" -c 'CREATE DATABASE agent_factory_store' >/dev/null 2>&1 || true
   pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/store)"
-  DATABASE_URL="${admin}/agent_factory_store?sslmode=disable" \
+  DATABASE_URL="${admin}/agent_factory_store${query}" \
     "$GO_BIN" test -race -timeout 10m ./internal/store -count=1 -run "$pattern"
 }
 
