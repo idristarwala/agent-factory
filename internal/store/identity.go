@@ -74,17 +74,15 @@ func (s *Store) PutAPIToken(tok APIToken) error {
 }
 
 func (s *Store) APITokenByHash(tokenHash string) (*APIToken, error) {
+	// Login looks up a token before the request tenant is bound, so this read
+	// stays global. Token hashes are unique enough that a collision across
+	// tenants is not a practical isolation path; later reads use GetAPIToken.
 	row := s.reader().QueryRow(s.q(`SELECT id, actor_id, name, token_hash, scopes, expires_at, revoked_at, created_at, last_used_at, tenant_id FROM api_tokens WHERE token_hash = ?`), tokenHash)
 	return scanAPIToken(row)
 }
 
 func (s *Store) GetAPIToken(id string) (*APIToken, error) {
-	query := `SELECT id, actor_id, name, token_hash, scopes, expires_at, revoked_at, created_at, last_used_at, tenant_id FROM api_tokens WHERE id = ?`
-	args := []any{id}
-	if tenant := s.currentTenantID(); tenant != "" {
-		query += ` AND tenant_id = ?`
-		args = append(args, tenant)
-	}
+	query, args := s.bindTenant(`SELECT id, actor_id, name, token_hash, scopes, expires_at, revoked_at, created_at, last_used_at, tenant_id FROM api_tokens WHERE id = ?`, []any{id}, "", true)
 	row := s.reader().QueryRow(s.q(query), args...)
 	return scanAPIToken(row)
 }
@@ -96,14 +94,7 @@ func (s *Store) ListAPITokens(actorID string) ([]APIToken, error) {
 		query += ` WHERE actor_id = ?`
 		args = append(args, actorID)
 	}
-	if tenant := s.currentTenantID(); tenant != "" {
-		if len(args) == 0 {
-			query += ` WHERE tenant_id = ?`
-		} else {
-			query += ` AND tenant_id = ?`
-		}
-		args = append(args, tenant)
-	}
+	query, args = s.bindTenant(query, args, "", actorID != "")
 	query += ` ORDER BY created_at, id`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -124,7 +115,8 @@ func (s *Store) ListAPITokens(actorID string) ([]APIToken, error) {
 }
 
 func (s *Store) TouchAPIToken(id, lastUsedAt string) error {
-	_, err := s.db.Exec(s.q(`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`), lastUsedAt, id)
+	query, args := s.bindTenant(`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, []any{lastUsedAt, id}, "", true)
+	_, err := s.db.Exec(s.q(query), args...)
 	return err
 }
 
@@ -135,7 +127,7 @@ func (s *Store) ListSessions(actorID string) ([]SessionRow, error) {
 		query += ` WHERE actor_id = ?`
 		args = append(args, actorID)
 	}
-	query, args = s.withTenant(query, args)
+	query, args = s.bindTenant(query, args, "", actorID != "")
 	query += ` ORDER BY created_at, id`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -165,7 +157,7 @@ func (s *Store) PutReviewClaim(claim ReviewClaim) error {
 func (s *Store) GetReviewClaim(caseID string) (*ReviewClaim, error) {
 	var claim ReviewClaim
 	var sessionID, renewedAt sql.NullString
-	query, args := s.withTenant(`SELECT case_id, claimed_by, claimed_until, claimed_at, session_id, renewed_at FROM review_claims WHERE case_id = ?`, []any{caseID})
+	query, args := s.bindTenant(`SELECT case_id, claimed_by, claimed_until, claimed_at, session_id, renewed_at FROM review_claims WHERE case_id = ?`, []any{caseID}, "", true)
 	err := s.reader().QueryRow(s.q(query), args...).
 		Scan(&claim.CaseID, &claim.ClaimedBy, &claim.ClaimedUntil, &claim.ClaimedAt, &sessionID, &renewedAt)
 	if err == sql.ErrNoRows {
@@ -180,12 +172,13 @@ func (s *Store) GetReviewClaim(caseID string) (*ReviewClaim, error) {
 }
 
 func (s *Store) DeleteReviewClaim(caseID string) error {
-	_, err := s.db.Exec(s.q(`DELETE FROM review_claims WHERE case_id = ?`), caseID)
+	query, args := s.bindTenant(`DELETE FROM review_claims WHERE case_id = ?`, []any{caseID}, "", true)
+	_, err := s.db.Exec(s.q(query), args...)
 	return err
 }
 
 func (s *Store) ListReviewClaims() ([]ReviewClaim, error) {
-	query, args := s.withTenant(`SELECT case_id, claimed_by, claimed_until, claimed_at, session_id, renewed_at FROM review_claims`, nil)
+	query, args := s.bindTenant(`SELECT case_id, claimed_by, claimed_until, claimed_at, session_id, renewed_at FROM review_claims`, nil, "", false)
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
@@ -235,7 +228,7 @@ func (s *Store) PutForceOverride(row ForceOverride) error {
 }
 
 func (s *Store) GetForceOverride(id string) (*ForceOverride, error) {
-	query, args := s.withTenant(`SELECT id, kind, subject_id, domain_id, actor_id, session_id, signature, reason, payload, status, second_actor_id, second_session_id, second_signature, created_at, settled_at FROM force_overrides WHERE id = ?`, []any{id})
+	query, args := s.bindTenant(`SELECT id, kind, subject_id, domain_id, actor_id, session_id, signature, reason, payload, status, second_actor_id, second_session_id, second_signature, created_at, settled_at FROM force_overrides WHERE id = ?`, []any{id}, "", true)
 	row := s.reader().QueryRow(s.q(query), args...)
 	return scanForceOverride(row)
 }
@@ -247,7 +240,7 @@ func (s *Store) ListForceOverrides(status string) ([]ForceOverride, error) {
 		query += ` WHERE status = ?`
 		args = append(args, status)
 	}
-	query, args = s.withTenant(query, args)
+	query, args = s.bindTenant(query, args, "", status != "")
 	query += ` ORDER BY created_at, id`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {

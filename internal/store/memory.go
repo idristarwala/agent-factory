@@ -157,7 +157,7 @@ func (s *Store) PutAntiPrecedent(item model.AntiPrecedent) error {
 
 // ListAntiPrecedents returns anti-precedents for a domain.
 func (s *Store) ListAntiPrecedents(domainID string) ([]model.AntiPrecedent, error) {
-	query, args := s.withTenant(`SELECT id, domain_id, case_id, proposal_id, rejected_value, rationale, actor_id, created_at, evidence_hash FROM anti_precedents WHERE domain_id = ?`, []any{domainID})
+	query, args := s.bindTenant(`SELECT id, domain_id, case_id, proposal_id, rejected_value, rationale, actor_id, created_at, evidence_hash FROM anti_precedents WHERE domain_id = ?`, []any{domainID}, "", true)
 	query += ` ORDER BY created_at, id`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -205,7 +205,7 @@ func (s *Store) GetMemoryEmbedding(id string) (*model.MemoryEmbedding, error) {
 	var item model.MemoryEmbedding
 	var configurationID sql.NullString
 	var raw string
-	query, args := s.withTenant(`SELECT id, domain_id, configuration_id, vector, created_at FROM memory_embeddings WHERE id = ?`, []any{id})
+	query, args := s.bindTenant(`SELECT id, domain_id, configuration_id, vector, created_at FROM memory_embeddings WHERE id = ?`, []any{id}, "", true)
 	err := s.reader().QueryRow(s.q(query), args...).
 		Scan(&item.ID, &item.DomainID, &configurationID, &raw, &item.CreatedAt)
 	if err == sql.ErrNoRows {
@@ -230,7 +230,7 @@ func (s *Store) PutMemoryRecall(item model.MemoryRecall) error {
 
 // ListMemoryRecalls returns recall events for a case.
 func (s *Store) ListMemoryRecalls(caseID string) ([]model.MemoryRecall, error) {
-	query, args := s.withTenant(`SELECT id, domain_id, case_id, memory_id, source, created_at FROM memory_recalls WHERE case_id = ?`, []any{caseID})
+	query, args := s.bindTenant(`SELECT id, domain_id, case_id, memory_id, source, created_at FROM memory_recalls WHERE case_id = ?`, []any{caseID}, "", true)
 	query += ` ORDER BY created_at, id`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {

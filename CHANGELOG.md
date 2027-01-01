@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Store
+
+- Lesson withdrawal and pause look up affected proposals and actions in the indexed `lesson_usage` table. Schema version 25 backfills that table from existing records. Saving a proposal or action updates the record and its usage rows in one transaction. Tenant filters are bound with typed helpers, including the default empty tenant, and store tests cover every migration up and down on SQLite and PostgreSQL. The Go coverage floor is 60%. See #761.
+
 ### Engine
 
 - In `autonomous` domains agents approve and undo rules themselves, whatever a rule is about. An agent that did not write the rule approves or refuses it, chooses between rules that contradict each other, and records its reason. A rule that makes results worse is switched off, whoever added it. A person can approve or pause any rule, and agents leave that decision alone. Domains where a person decides work as before. See #751.
