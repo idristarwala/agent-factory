@@ -8,22 +8,28 @@ import (
 
 var claudeID = regexp.MustCompile(`claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:[-.](\d{1,2}))?(?:[-@:]|$)`)
 
+// claudeVersion splits a Claude model id. It reports false for a model from
+// before adaptive thinking.
+func claudeVersion(model string) (family string, major, minor int, adaptive bool) {
+	m := claudeID.FindStringSubmatch(strings.ToLower(model))
+	if m == nil {
+		return "", 0, 0, false
+	}
+	major, _ = strconv.Atoi(m[2])
+	minor, _ = strconv.Atoi(m[3])
+	return m[1], major, minor, major > 4 || (major == 4 && minor >= 6)
+}
+
 // claudeThinking puts the reasoning effort on a Claude request. Models from
 // before adaptive thinking ignore it: they take a token budget instead, and
 // then refuse tool results that come back without their reasoning.
 func claudeThinking(payload map[string]any, model, effort string) {
-	m := claudeID.FindStringSubmatch(strings.ToLower(model))
-	if m == nil || effort == "" {
+	family, major, minor, adaptive := claudeVersion(model)
+	if !adaptive || effort == "" {
 		return
 	}
-	family := m[1]
-	major, _ := strconv.Atoi(m[2])
-	minor, _ := strconv.Atoi(m[3])
 	from := func(wantMajor, wantMinor int) bool {
 		return major > wantMajor || (major == wantMajor && minor >= wantMinor)
-	}
-	if !from(4, 6) {
-		return
 	}
 	switch strings.ToLower(effort) {
 	case "none":
