@@ -45,6 +45,7 @@ def case(item_id: str, store: str, sku: str, extra: dict, scenario: str) -> tupl
         "supplier_id": extra.get("supplier_id", "SUP-A"),
         "transfer_qty": extra.get("transfer_qty", 0),
         "peer_store_receipt": extra.get("peer_store_receipt", 0),
+        "adjustment_qty": extra.get("adjustment_qty", 0),
         "case_size": extra.get("case_size", 12),
         "window_days": extra.get("window_days", 14),
     }
@@ -90,13 +91,10 @@ def ordinary(rng: random.Random) -> dict:
         "supplier_id": supplier(rng),
         "transfer_qty": 0,
         "peer_store_receipt": 0,
+        "adjustment_qty": 0,
         "case_size": rng.choice((6, 8, 10, 12, 24)),
         "window_days": window(rng),
     }
-
-
-def cluster_supplier(copy: int) -> str:
-    return f"SUP-R{copy + 1}"
 
 
 def scenario_extra(scenario: str, rng: random.Random) -> dict:
@@ -159,54 +157,80 @@ def scenario_extra(scenario: str, rng: random.Random) -> dict:
     elif scenario == "explained_low_count":
         book = rng.randint(30, 60)
         sold = rng.randint(4, 12)
+        adjustment = rng.randint(3, 10)
         extra["book_qty"] = book
         extra["units_sold"] = sold
-        extra["receipt_qty"] = 0
-        extra["ordered_qty"] = 0
-        extra["physical_count"] = book - sold
+        extra["receipt_qty"] = rng.randint(4, 12)
+        extra["ordered_qty"] = extra["receipt_qty"]
+        extra["adjustment_qty"] = adjustment
+        extra["physical_count"] = book - adjustment
     return extra
+
+
+def assign_short_suppliers(pending: list[dict], rng: random.Random) -> None:
+    pool = list(SUPPLIERS)
+    rng.shuffle(pool)
+    repeat_suppliers = pool[:CASES_PER_SCENARIO]
+    single_suppliers = pool[CASES_PER_SCENARIO:]
+    repeat_index = 0
+    single_index = 0
+    used_repeat: dict[int, str] = {}
+    for item in pending:
+        if item["scenario"] == "repeated_receiving_discrepancy":
+            pair = item["pair"]
+            if pair not in used_repeat:
+                used_repeat[pair] = repeat_suppliers[repeat_index]
+                repeat_index += 1
+            item["extra"]["supplier_id"] = used_repeat[pair]
+        elif item["scenario"] == "short_receipt_once":
+            item["extra"]["supplier_id"] = single_suppliers[single_index % len(single_suppliers)]
+            single_index += 1
+    clean_needed = set(repeat_suppliers)
+    for item in pending:
+        if item["scenario"] == "null_control" and item["extra"]["supplier_id"] in clean_needed:
+            clean_needed.discard(item["extra"]["supplier_id"])
+    for supplier_id in sorted(clean_needed):
+        for item in pending:
+            if item["scenario"] == "null_control" and item["extra"]["supplier_id"] not in repeat_suppliers:
+                item["extra"]["supplier_id"] = supplier_id
+                break
 
 
 def build_split(split: str, prefix: str, seed: int) -> tuple[list[dict], list[dict]]:
     rng = random.Random(seed)
-    agents, labels = [], []
-    index = 1
+    pending: list[dict] = []
     scenarios = [name for name in MANIFEST["scenarios"] if name != "null_control"]
+    pair = 0
     for scenario in scenarios:
-        for copy in range(CASES_PER_SCENARIO):
+        for _ in range(CASES_PER_SCENARIO):
             extra = scenario_extra(scenario, rng)
-            if scenario == "repeated_receiving_discrepancy":
-                extra["supplier_id"] = cluster_supplier(copy)
-            item_id, store, sku = next_ids(prefix, index)
-            index += 1
-            agent, label = case(item_id, store, sku, extra, scenario)
-            agents.append(agent)
-            labels.append(label)
+            pending.append({"scenario": scenario, "extra": extra, "pair": pair if scenario == "repeated_receiving_discrepancy" else None})
             if scenario == "repeated_receiving_discrepancy":
                 extra2 = dict(extra)
-                extra2["duplicate_of"] = label["id"]
                 extra2["receipt_qty"] = rng.randint(2, extra["ordered_qty"] - 2)
                 extra2["units_sold"] = rng.randint(2, 12)
-                item_id2, store2, sku2 = next_ids(prefix, index)
-                index += 1
-                agent2, label2 = case(item_id2, store2, sku2, extra2, scenario)
-                agents.append(agent2)
-                labels.append(label2)
+                pending.append({"scenario": scenario, "extra": extra2, "pair": pair})
+                pair += 1
     for _ in range(NULL_CONTROLS):
-        extra = ordinary(rng)
-        item_id, store, sku = next_ids(prefix, index)
-        index += 1
-        agent, label = case(item_id, store, sku, extra, "null_control")
-        agents.append(agent)
-        labels.append(label)
+        pending.append({"scenario": "null_control", "extra": ordinary(rng), "pair": None})
     for near in NEAR_MISSES:
         for _ in range(2):
-            extra = scenario_extra(near, rng)
-            item_id, store, sku = next_ids(prefix, index)
-            index += 1
-            agent, label = case(item_id, store, sku, extra, near)
-            agents.append(agent)
-            labels.append(label)
+            pending.append({"scenario": near, "extra": scenario_extra(near, rng), "pair": None})
+    assign_short_suppliers(pending, rng)
+    rng.shuffle(pending)
+    agents, labels = [], []
+    first_pair: dict[int, str] = {}
+    for index, item in enumerate(pending, start=1):
+        item_id, store, sku = next_ids(prefix, index)
+        extra = dict(item["extra"])
+        if item["pair"] is not None:
+            if item["pair"] in first_pair:
+                extra["duplicate_of"] = first_pair[item["pair"]]
+            else:
+                first_pair[item["pair"]] = item_id
+        agent, label = case(item_id, store, sku, extra, item["scenario"])
+        agents.append(agent)
+        labels.append(label)
     return agents, labels
 
 

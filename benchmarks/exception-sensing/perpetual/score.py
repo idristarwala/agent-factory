@@ -61,7 +61,7 @@ def detect(agent: dict, short_suppliers: dict[str, int]) -> dict[str, str]:
     ):
         return {"scenario": "case_each_uom", "root_cause": "data_receiving_error"}
     gap = agent["book_qty"] - agent["physical_count"]
-    if gap > 0 and agent["transfer_qty"] == 0 and gap != agent["units_sold"]:
+    if gap > 0 and agent["transfer_qty"] == 0 and agent.get("adjustment_qty", 0) != gap:
         return {"scenario": "true_shrink", "root_cause": "true_shrink"}
     if (
         agent["ordered_qty"]
@@ -108,6 +108,7 @@ def score_predictions(agent_rows: list[dict], labels: list[dict], predictions: d
     false_discoveries = 0
     wrong_type = 0
     null_total = 0
+    predicted_dups = 0
     for agent in agent_rows:
         gold = by_id[agent["id"]]
         pred = prediction_for(predictions, agent["id"])
@@ -120,9 +121,12 @@ def score_predictions(agent_rows: list[dict], labels: list[dict], predictions: d
             if flagged_row:
                 false_discoveries += 1
             continue
+        pred_dup = str(pred.get("duplicate_of") or "")
+        if pred_dup:
+            predicted_dups += 1
         if gold.get("duplicate_of"):
             dup_total += 1
-            if str(pred.get("duplicate_of") or "") == gold.get("duplicate_of"):
+            if pred_dup == gold.get("duplicate_of"):
                 dup_hits += 1
             if flagged_row and pred_scenario != gold["scenario"]:
                 wrong_type += 1
@@ -141,6 +145,7 @@ def score_predictions(agent_rows: list[dict], labels: list[dict], predictions: d
         "detection_recall": round(detected / needed, 4) if needed else 0.0,
         "root_cause_accuracy": round(cause_hits / cause_total, 4) if cause_total else 0.0,
         "dedup_recall": round(dup_hits / dup_total, 4) if dup_total else 0.0,
+        "dedup_precision": round(dup_hits / predicted_dups, 4) if predicted_dups else 0.0,
         "false_discoveries": false_discoveries,
         "flagged": flagged,
         "null_rows": null_total,

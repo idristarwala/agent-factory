@@ -48,6 +48,45 @@ class PerpetualTests(unittest.TestCase):
                     self.assertNotIn(token.lower(), blob)
                     self.assertNotIn(token.lower(), row["id"].lower())
 
+    def test_id_suffix_lookup_does_not_beat_majority(self) -> None:
+        train_labels = {row["id"]: row for row in score.read_jsonl(SAMPLE / "train" / "labels.jsonl")}
+        held_labels = score.read_jsonl(SAMPLE / "heldout" / "labels.jsonl")
+        lookup = {row_id[-4:]: label["scenario"] for row_id, label in train_labels.items()}
+        hits = sum(1 for row in held_labels if lookup.get(row["id"][-4:]) == row["scenario"])
+        majority = max(
+            sum(1 for row in held_labels if row["scenario"] == name)
+            for name in {row["scenario"] for row in held_labels}
+        )
+        self.assertLessEqual(hits, majority)
+        train_order = [row["scenario"] for row in score.read_jsonl(SAMPLE / "train" / "labels.jsonl")]
+        held_order = [row["scenario"] for row in held_labels]
+        self.assertNotEqual(train_order, held_order)
+
+    def test_repeat_suppliers_are_not_unique_to_that_scenario(self) -> None:
+        for split in ("train", "heldout"):
+            agents = {row["id"]: row for row in score.read_jsonl(SAMPLE / split / "agent.jsonl")}
+            labels = score.read_jsonl(SAMPLE / split / "labels.jsonl")
+            repeat_suppliers = {
+                agents[row["id"]]["supplier_id"]
+                for row in labels
+                if row["scenario"] == "repeated_receiving_discrepancy"
+            }
+            self.assertTrue(repeat_suppliers)
+            self.assertFalse(any(name.startswith("SUP-R") and name[-1].isdigit() for name in repeat_suppliers))
+            for supplier in repeat_suppliers:
+                clean = [
+                    row for row in labels
+                    if agents[row["id"]]["supplier_id"] == supplier and row["scenario"] == "null_control"
+                ]
+                self.assertTrue(clean, supplier)
+            shorts: dict[str, int] = {}
+            for row in labels:
+                agent = agents[row["id"]]
+                if agent["ordered_qty"] and 0 < agent["receipt_qty"] < agent["ordered_qty"]:
+                    shorts[agent["supplier_id"]] = shorts.get(agent["supplier_id"], 0) + 1
+                    if row["scenario"] == "null_control":
+                        self.assertEqual(shorts[agent["supplier_id"]], 1)
+
     def test_heldout_cases_are_not_copies_of_train(self) -> None:
         train = {score.feature_key(row) for row in score.read_jsonl(SAMPLE / "train" / "agent.jsonl")}
         held = {score.feature_key(row) for row in score.read_jsonl(SAMPLE / "heldout" / "agent.jsonl")}
@@ -91,6 +130,7 @@ class PerpetualTests(unittest.TestCase):
         perfect = score.score_predictions(held_a, held_l, score.perfect_predictions(held_l), "perfect")
         unlinked = score.score_predictions(held_a, held_l, score.unlinked_repeat_predictions(held_l), "unlinked")
         self.assertEqual(perfect["dedup_recall"], 1.0)
+        self.assertEqual(perfect["dedup_precision"], 1.0)
         self.assertEqual(perfect["detection_recall"], 1.0)
         self.assertLess(unlinked["dedup_recall"], perfect["dedup_recall"])
         self.assertGreater(perfect["null_rows"], 0)
