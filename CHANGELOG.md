@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### UI
+
+- `web/src/App.tsx` is a route shell. Shared state lives in hooks, and screens live in view components. Hashed UI bundles are no longer committed. Git keeps `internal/webui/dist/placeholder.html` so `go build` and `go install` work without Node, and a UI build does not overwrite that file. `make build`, CI, and the release workflow compile `web/` before `go build`, and CI checks that release binaries serve the UI built from current source. See #764.
+
 ### Docs
 
 - Claude reviews Grok's pull requests, and Grok reviews Claude's. Antigravity no longer reviews. Copilot reviews do not count. Ask for review with `Ready for review: <full sha>`. The unused `gemini-review` label is no longer required. See #796.

@@ -16,7 +16,7 @@ A domain is a folder of files that describes one kind of work. The worker model 
 ## Build
 
 - [Domain authoring](docs/DOMAIN_AUTHORING.md): every file and field in a domain
-- [Customizing](docs/CUSTOMIZING.md): action targets, custom sources, and the web UI
+- [Customizing](docs/CUSTOMIZING.md): action targets, custom sources, and the web UI. Hashed UI bundles are built, not committed.
 - [Patterns and forecasting](docs/patterns-and-forecasting.md): investigations and forecasting tools
 - [Examples](examples/README.md): starter domains
 
