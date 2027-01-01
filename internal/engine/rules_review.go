@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -134,6 +135,12 @@ func personHolds(other, rule model.Lesson) bool {
 	return other.PolicyConfirmedBy != "" || other.Source == model.RuleSupplied && rule.Source == model.RuleDiscovered
 }
 
+// sameRule says whether two readings of a rule say the same about the same cases.
+// A test or a review of one counts for the other only then.
+func sameRule(a, b model.Lesson) bool {
+	return a.Statement == b.Statement && (len(a.Scope) == 0 && len(b.Scope) == 0 || reflect.DeepEqual(a.Scope, b.Scope))
+}
+
 // testsDecide says whether test results already keep a rule off. No reviewer can
 // overrule them. Such a rule may have waited since a person decided here.
 func testsDecide(rule model.Lesson, d model.Domain) bool {
@@ -165,8 +172,8 @@ func (f *Factory) applyReview(rule model.Lesson, reviewed model.Domain, review m
 	if err != nil {
 		return err
 	}
-	seen := rule.WaitReason
-	if rule, err = f.getLesson(rule.ID); err != nil || ruleState(rule) != model.RuleWaiting || rule.WaitReason != seen || !agentsDecide(d) || d.CurrentConfigurationID != reviewed.CurrentConfigurationID {
+	seen := rule
+	if rule, err = f.getLesson(rule.ID); err != nil || ruleState(rule) != model.RuleWaiting || rule.WaitReason != seen.WaitReason || !sameRule(rule, seen) || !agentsDecide(d) || d.CurrentConfigurationID != reviewed.CurrentConfigurationID {
 		return err
 	}
 	if testsDecide(rule, d) {

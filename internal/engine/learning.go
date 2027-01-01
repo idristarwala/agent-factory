@@ -420,6 +420,16 @@ func (f *Factory) CaptureLesson(domainID, statement, authority, origin string, s
 }
 
 func (f *Factory) ConfirmUnderstanding(lessonID, actorID, statement string, scope map[string]any) (model.Lesson, error) {
+	lesson, err := f.confirmUnderstanding(lessonID, actorID, statement, scope)
+	if err == nil {
+		f.surfaceLessonConflicts(lesson)
+	}
+	return lesson, err
+}
+
+func (f *Factory) confirmUnderstanding(lessonID, actorID, statement string, scope map[string]any) (model.Lesson, error) {
+	f.ruleMu.Lock()
+	defer f.ruleMu.Unlock()
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return lesson, err
@@ -434,14 +444,15 @@ func (f *Factory) ConfirmUnderstanding(lessonID, actorID, statement string, scop
 	if err := learning.Transition(&lesson, model.LessonUnderstood); err != nil {
 		return lesson, f.refuse("Interpret", err.Error())
 	}
+	before := lesson
 	lesson.Statement = learning.ScrubPersonal(statement)
 	lesson.Scope = scope
 	lesson.UnderstoodBy = actorID
-	if err := f.save("lesson", lesson.ID, lesson); err != nil {
-		return lesson, err
+	if !sameRule(before, lesson) {
+		// What was tested and reviewed was another rule.
+		lesson.Impact, lesson.Review = nil, nil
 	}
-	f.surfaceLessonConflicts(lesson)
-	return lesson, nil
+	return lesson, f.save("lesson", lesson.ID, lesson)
 }
 
 func (f *Factory) ClassifyLesson(lessonID, actorID string, kind model.LessonKind) (model.Lesson, error) {

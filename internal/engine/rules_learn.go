@@ -494,7 +494,7 @@ func (f *Factory) testRules(ctx context.Context, d model.Domain, design swarmDes
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		if err := f.applyImpact(rule.ID, impact, report); err != nil {
+		if err := f.applyImpact(rule, impact, report); err != nil {
 			return false, err
 		}
 	}
@@ -517,12 +517,12 @@ func casesFor(rule model.Lesson, design swarmDesign) []LabeledCase {
 }
 
 // applyImpact stores the measurement and moves the rule: on, waiting, or paused.
-func (f *Factory) applyImpact(ruleID string, impact model.RuleImpact, report *model.RuleReport) error {
+func (f *Factory) applyImpact(measured model.Lesson, impact model.RuleImpact, report *model.RuleReport) error {
 	f.ruleMu.Lock()
 	defer f.ruleMu.Unlock()
 	// Read it again: a person may have changed it while it was measured.
-	rule, err := f.getLesson(ruleID)
-	if err != nil {
+	rule, err := f.getLesson(measured.ID)
+	if err != nil || !sameRule(rule, measured) {
 		return err
 	}
 	wasNew := ruleState(rule) == model.RuleTesting

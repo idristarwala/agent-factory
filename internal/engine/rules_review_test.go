@@ -636,3 +636,26 @@ func TestARoundWithoutMoneyIsDoneAgain(t *testing.T) {
 		t.Fatalf("the round was not done again: %+v", rule.Impact)
 	}
 }
+
+func TestAnEditedRuleIsTestedAndReviewedAnew(t *testing.T) {
+	m := &swarmModel{soloLimit: 1000, teamLimit: 1000, found: discovered("Parcels are big from 50 up.", "money")}
+	f := ruleFactory(t, m)
+	learn(t, f)
+	rule := onlyRule(t, f)
+	nextRound(t, f, m)
+	m.review = func(raw string) string {
+		if len(m.ruleReviews) == 1 {
+			// Someone rewords the rule while the reviewer thinks.
+			if _, err := f.ConfirmUnderstanding(rule.ID, "ana", "Parcels are big from 2000 up.", nil); err != nil {
+				t.Error(err)
+			}
+			return decision(false, "50 is too low.")(raw)
+		}
+		return decision(true, "It helps.")(raw)
+	}
+	learn(t, f)
+	// The refusal was of the old words, and so were the test results.
+	if got := onlyRule(t, f); got.State == model.RuleOn || got.State == model.RuleOff || got.Statement != "Parcels are big from 2000 up." || got.Review != nil || got.Impact != nil {
+		t.Fatalf("%d reviews, %+v impact %+v", len(m.ruleReviews), got, got.Impact)
+	}
+}
