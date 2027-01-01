@@ -7,6 +7,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"modernc.org/sqlite"
+	sqlitelib "modernc.org/sqlite/lib"
 )
 
 // Catalog is one typed, multi-table SQLite database loaded from records.
@@ -18,6 +21,10 @@ type Catalog struct {
 }
 
 var catalogSeq atomic.Uint64
+var catalogLoads atomic.Uint64
+
+// CatalogLoads is how many catalogs have been built. Tests use it to check reuse.
+func CatalogLoads() uint64 { return catalogLoads.Load() }
 
 // LoadCatalog infers types, writes named tables, and keeps a records union so
 // existing single-table queries still run.
@@ -46,7 +53,26 @@ func LoadCatalog(records []map[string]any, schema CatalogSchema, timeFields []st
 		_ = catalog.Close()
 		return nil, err
 	}
+	if err := hardenCatalog(db); err != nil {
+		_ = catalog.Close()
+		return nil, err
+	}
+	catalogLoads.Add(1)
 	return catalog, nil
+}
+
+func hardenCatalog(db *sql.DB) error {
+	db.SetMaxOpenConns(1)
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := sqlite.Limit(conn, sqlitelib.SQLITE_LIMIT_ATTACHED, 0); err != nil {
+		return err
+	}
+	_, err = conn.ExecContext(context.Background(), "PRAGMA query_only = ON")
+	return err
 }
 
 func (c *Catalog) write(groups map[string][]map[string]any, records []map[string]any) error {

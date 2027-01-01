@@ -107,7 +107,11 @@ func (d *Declarative) lookupSQL(spec Spec, req Request) Lookup {
 	if dsn == "" {
 		return unknownLookup(spec.Name, provenance)
 	}
-	if err := ReadOnlySQL(spec.Query); err != nil {
+	if sqlDriver(dsn) == "pgx" {
+		if err := ReadOnlySQLPostgres(spec.Query); err != nil {
+			return failedLookup(spec.Name, provenance)
+		}
+	} else if err := ReadOnlySQL(spec.Query); err != nil {
 		return failedLookup(spec.Name, provenance)
 	}
 	db, err := d.db(spec.DSNEnv, dsn)

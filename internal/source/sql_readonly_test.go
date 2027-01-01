@@ -13,13 +13,22 @@ func TestReadOnlySQLIgnoresMarkersInsideLiterals(t *testing.T) {
 		`SELECT 'a;b' AS note FROM records`,
 		`SELECT "delete" FROM records`,
 		`SELECT 'it''s; drop' AS note FROM records`,
-		"SELECT $$insert into t values (1)$$ AS note FROM records",
-		"SELECT $tag$ update t set x = 1 $tag$ AS note FROM records",
 		"SELECT `replace` FROM records",
+		`SELECT [note';drop] FROM records`,
 	}
 	for _, query := range allowed {
 		if err := ReadOnlySQL(query); err != nil {
 			t.Fatalf("literal confused the checker: %v (%s)", err, query)
+		}
+	}
+	pg := []string{
+		"SELECT $$insert into t values (1)$$ AS note FROM records",
+		"SELECT $tag$ update t set x = 1 $tag$ AS note FROM records",
+		`SELECT E'it\'s; drop' AS note FROM records`,
+	}
+	for _, query := range pg {
+		if err := ReadOnlySQLPostgres(query); err != nil {
+			t.Fatalf("postgres literal confused the checker: %v (%s)", err, query)
 		}
 	}
 }
@@ -33,6 +42,8 @@ func TestReadOnlySQLStillRefusesRealWritesAndComments(t *testing.T) {
 		`SELECT 1 /* hidden */; DELETE FROM records`,
 		`INSERT INTO records(id) VALUES (1)`,
 		`SELECT * FROM records INTO backup`,
+		`SELECT 'abc FROM records`,
+		`SELECT [abc FROM records`,
 	}
 	for _, query := range refused {
 		if err := ReadOnlySQL(query); err == nil {

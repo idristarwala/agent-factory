@@ -78,7 +78,7 @@ func TestDiscoverySQLUsesSourceReadOnlyCatalog(t *testing.T) {
 	if strings.Contains(text, `sql.Open("sqlite"`) || strings.Contains(text, "CREATE TABLE records") {
 		t.Fatal("discovery still builds its own SQLite loader")
 	}
-	if !strings.Contains(text, "source.LoadCatalog") {
+	if !strings.Contains(text, "cachedDiscoveryCatalog") || !strings.Contains(mustRead(t, "catalog_cache.go"), "source.LoadCatalog") {
 		t.Fatal("discovery SQL does not load through internal/source")
 	}
 	if !strings.Contains(mustRead(t, "preflight.go"), "source.ReadOnlySQL") {
@@ -116,6 +116,52 @@ func TestDiscoverySchemaRecordsTimestampAndEntityKeys(t *testing.T) {
 	table, _ := blank.Catalog.SchemaByName("records")
 	if table.TimestampKnown || table.TimestampWarning == "" || table.EntityKeysKnown || table.EntityKeysWarning == "" {
 		t.Fatalf("missing metadata was not reported: %#v", table)
+	}
+}
+
+func TestDiscoverySQLLoadsCatalogOncePerDataset(t *testing.T) {
+	CloseDiscoveryCatalogs()
+	records := []map[string]any{{"id": "1", "qty": 2}, {"id": "2", "qty": 3}}
+	before := source.CatalogLoads()
+	if _, err := executeDiscoverySQL(`SELECT COUNT(*) AS n FROM records`, records, 20); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := executeDiscoverySQL(`SELECT qty FROM records WHERE id = '1'`, records, 20); err != nil {
+		t.Fatal(err)
+	}
+	if source.CatalogLoads() != before+1 {
+		t.Fatalf("catalog loads = %d, want one load for two queries", source.CatalogLoads()-before)
+	}
+	CloseDiscoveryCatalogs()
+	if DiscoveryCatalogCount() != 0 {
+		t.Fatal("catalogs were not closed")
+	}
+}
+
+func TestDiscoveryFindingKeepsCodeAndTimeValues(t *testing.T) {
+	records := []map[string]any{}
+	for i := 0; i < 20; i++ {
+		code := "007"
+		if i >= 10 {
+			code = "008"
+		}
+		records = append(records, map[string]any{"id": fmt.Sprintf("r%d", i), "code": code, "flag": "true", "seen": "2024-01-02 10:00:00", "qty": 1})
+	}
+	rows, err := executeDiscoverySQL(`SELECT code, flag, seen, COUNT(*) AS n FROM records GROUP BY code, flag, seen`, records, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched := 0
+	for _, row := range rows {
+		slice := map[string]any{"code": row["code"], "flag": row["flag"], "seen": row["seen"]}
+		for _, rec := range records {
+			if SliceMatches(slice, rec) {
+				matched++
+			}
+		}
+	}
+	if matched != len(records) {
+		t.Fatalf("typed findings matched %d of %d rows: %#v", matched, len(records), rows)
 	}
 }
 

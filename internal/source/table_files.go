@@ -60,6 +60,10 @@ func LoadTableFiles(paths []string) ([]map[string]any, error) {
 	return out, nil
 }
 
+func TableNameFromPath(path string) string {
+	return tableNameFromPath(path)
+}
+
 func tableNameFromPath(path string) string {
 	base := filepath.Base(path)
 	ext := filepath.Ext(base)

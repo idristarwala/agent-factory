@@ -214,7 +214,10 @@ func inferColumn(name string, rows []map[string]any) ColumnSchema {
 	}
 	switch {
 	case onlyKinds(kinds, "boolean"):
-		col.Type = TypeBoolean
+		col.Type = TypeText
+		if allNativeBools(name, rows) {
+			col.Type = TypeBoolean
+		}
 	case onlyKinds(kinds, "integer"):
 		col.Type = TypeInteger
 	case onlyKinds(kinds, "integer", "real"):
@@ -274,6 +277,19 @@ type jsonNumber interface {
 	String() string
 }
 
+func allNativeBools(name string, rows []map[string]any) bool {
+	for _, rec := range rows {
+		value, ok := lookupFold(rec, name)
+		if !ok || value == nil || fmt.Sprint(value) == "" || fmt.Sprint(value) == "<nil>" {
+			continue
+		}
+		if _, isBool := value.(bool); !isBool {
+			return false
+		}
+	}
+	return true
+}
+
 func classifyString(text string) string {
 	if text == "" {
 		return "text"
@@ -282,16 +298,23 @@ func classifyString(text string) string {
 	if lower == "true" || lower == "false" {
 		return "boolean"
 	}
-	if _, err := strconv.ParseInt(text, 10, 64); err == nil {
+	if n, err := strconv.ParseInt(text, 10, 64); err == nil && strconv.FormatInt(n, 10) == text {
 		return "integer"
 	}
-	if _, err := strconv.ParseFloat(text, 64); err == nil {
+	if n, err := strconv.ParseFloat(text, 64); err == nil && floatRoundTrip(text, n) {
 		return "real"
 	}
 	if _, kind, ok := parseTime(text); ok {
 		return kind
 	}
 	return "text"
+}
+
+func floatRoundTrip(text string, n float64) bool {
+	if strings.ContainsAny(text, "eE") {
+		return false
+	}
+	return strconv.FormatFloat(n, 'f', -1, 64) == text || strconv.FormatFloat(n, 'g', -1, 64) == text
 }
 
 func parseTime(text string) (time.Time, string, bool) {
@@ -446,23 +469,11 @@ func ConvertTypedValue(value any, typ string) (any, bool) {
 			return nil, false
 		}
 		return n, true
-	case TypeDate:
-		ts, kind, ok := parseTime(text)
-		if !ok {
+	case TypeDate, TypeTimestamp:
+		if _, _, ok := parseTime(text); !ok {
 			return nil, false
 		}
-		if kind == "date" {
-			return ts.Format("2006-01-02"), true
-		}
-		return ts.UTC().Format("2006-01-02"), true
-	case TypeTimestamp:
-		if ts, _, ok := parseTime(text); ok {
-			if ts.Hour() == 0 && ts.Minute() == 0 && ts.Second() == 0 && !strings.Contains(text, "T") && !strings.Contains(text, " ") {
-				return ts.Format("2006-01-02"), true
-			}
-			return ts.UTC().Format(time.RFC3339), true
-		}
-		return nil, false
+		return text, true
 	default:
 		return text, true
 	}

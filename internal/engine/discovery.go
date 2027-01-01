@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/errs"
@@ -27,6 +28,7 @@ type InvestigationRequest struct {
 	Records        []map[string]any            `json:"records,omitempty"`
 	Tables         map[string][]map[string]any `json:"tables,omitempty"`
 	Sources        []string                    `json:"sources,omitempty"`
+	Paths          []string                    `json:"paths,omitempty"`
 	Filters        map[string]any              `json:"filters,omitempty"`
 	TimeRange      map[string]any              `json:"time_range,omitempty"`
 	Measures       []string                    `json:"measures,omitempty"`
@@ -169,6 +171,7 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 		f.investMu.Lock()
 		delete(f.investCancel, id)
 		f.investMu.Unlock()
+		discovery.CloseDiscoveryCatalogs()
 	}()
 
 	run.Status, run.State = model.InvestigationRunning, model.InvestigationRunning
@@ -292,6 +295,29 @@ func (f *Factory) materializeInvestigationDataset(req InvestigationRequest) ([]d
 			}
 		}
 	}
+	if len(req.Paths) > 0 {
+		for _, candidate := range req.Paths {
+			path, err := confine.Path(confine.RootFromEnv(), candidate)
+			if err != nil {
+				return nil, snap, err
+			}
+			_, rows, err := source.LoadTableFile(path)
+			if err != nil {
+				return nil, snap, err
+			}
+			name := source.TableNameFromPath(path)
+			for _, row := range rows {
+				copied := map[string]any{}
+				for k, v := range row {
+					copied[k] = v
+				}
+				if strings.TrimSpace(fmt.Sprint(copied["table"])) == "" || fmt.Sprint(copied["table"]) == "<nil>" {
+					copied["table"] = name
+				}
+				raw = append(raw, copied)
+			}
+		}
+	}
 	if len(req.Sources) > 0 {
 		d, err := f.getDomain(req.DomainID)
 		if err != nil {
@@ -350,9 +376,6 @@ func (f *Factory) materializeInvestigationDataset(req InvestigationRequest) ([]d
 	}
 	if catalog, err := source.InferCatalog(snap.Records, nil); err == nil {
 		snap.Tables = catalog
-		if len(catalog.Warnings) > 0 && snap.Warning == "" {
-			snap.Warning = strings.Join(catalog.Warnings, "; ")
-		}
 	}
 	return records, snap, nil
 }

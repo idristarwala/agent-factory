@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -160,6 +161,72 @@ func TestCatalogQueryStaysReadOnlyAndHonorsLimits(t *testing.T) {
 	}
 	if !page.Meta.Truncated || page.Meta.Complete || page.Meta.Warning == "" || page.Meta.RowCount != 2 {
 		t.Fatalf("limit was silent: %#v", page.Meta)
+	}
+}
+
+func TestInferKeepsCodesAndOriginalTimesAsText(t *testing.T) {
+	schema := InferTable("sales", []map[string]any{
+		{"id": "1", "code": "007", "sci": "1e3", "wide": "12345678901234567890", "flag": "true", "seen": "2024-01-02 10:00:00"},
+		{"id": "2", "code": "008", "sci": "1e3", "wide": "12345678901234567891", "flag": "true", "seen": "2024-01-02 10:00:00"},
+	}, nil)
+	for _, name := range []string{"code", "sci", "wide", "flag", "seen"} {
+		if columnType(schema, name) != TypeText && !(name == "seen" && (columnType(schema, name) == TypeTimestamp || columnType(schema, name) == TypeText)) {
+			t.Fatalf("%s type = %s", name, columnType(schema, name))
+		}
+	}
+	catalog, err := LoadCatalog([]map[string]any{
+		{"id": "1", "code": "007", "flag": "true", "seen": "2024-01-02 10:00:00"},
+	}, CatalogSchema{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer catalog.Close()
+	page, err := catalog.Query(context.Background(), `SELECT code, flag, seen FROM records`, CatalogQueryOptions(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(page.Rows[0]["code"]) != "007" || fmt.Sprint(page.Rows[0]["flag"]) != "true" || fmt.Sprint(page.Rows[0]["seen"]) != "2024-01-02 10:00:00" {
+		t.Fatalf("values changed: %#v", page.Rows[0])
+	}
+}
+
+func TestCatalogCannotReadOrChangeAnotherDatabase(t *testing.T) {
+	dir := t.TempDir()
+	other := filepath.Join(dir, "other.db")
+	db, err := sql.Open("sqlite", other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE secrets (id INTEGER, note TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO secrets(id, note) VALUES (1, 'keep')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	catalog, err := LoadCatalog([]map[string]any{{"id": "1", "qty": 1}}, CatalogSchema{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer catalog.Close()
+	if _, err := catalog.Query(context.Background(), `ATTACH DATABASE '`+other+`' AS other`, CatalogQueryOptions(5)); err == nil {
+		t.Fatal("attach should be refused")
+	}
+	if _, err := catalog.Query(context.Background(), `SELECT note FROM other.secrets`, CatalogQueryOptions(5)); err == nil {
+		t.Fatal("attached table should not be readable")
+	}
+	check, err := sql.Open("sqlite", other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer check.Close()
+	var note string
+	if err := check.QueryRow(`SELECT note FROM secrets WHERE id = 1`).Scan(&note); err != nil {
+		t.Fatal(err)
+	}
+	if note != "keep" {
+		t.Fatalf("other database changed: %s", note)
 	}
 }
 

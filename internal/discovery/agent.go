@@ -522,11 +522,43 @@ func SliceMatches(slice map[string]any, rec map[string]any) bool {
 	}
 	for k, v := range slice {
 		got, ok := recordField(rec, k)
-		if !ok || asString(got) != asString(v) {
+		if !ok || !sliceValueEqual(got, v) {
 			return false
 		}
 	}
 	return true
+}
+
+func sliceValueEqual(got, want any) bool {
+	if asString(got) == asString(want) {
+		return true
+	}
+	if isBoolish(got) && isBoolish(want) {
+		return canonicalBool(got) == canonicalBool(want)
+	}
+	return false
+}
+
+func isBoolish(v any) bool {
+	switch v.(type) {
+	case bool:
+		return true
+	}
+	text := strings.ToLower(asString(v))
+	return text == "true" || text == "false"
+}
+
+func canonicalBool(v any) string {
+	if b, ok := v.(bool); ok {
+		if b {
+			return "true"
+		}
+		return "false"
+	}
+	if strings.EqualFold(asString(v), "true") {
+		return "true"
+	}
+	return "false"
 }
 
 // recordField reads a column without regard to case. Two spellings on one row
@@ -608,11 +640,10 @@ func executeDiscoverySQLSchemaContext(ctx context.Context, query string, records
 		}
 		catalogSchema = inferred
 	}
-	loaded, err := source.LoadCatalog(folded, catalogSchema, schema.TimeFields)
+	loaded, err := cachedDiscoveryCatalog(folded, catalogSchema, schema)
 	if err != nil {
 		return nil, err
 	}
-	defer loaded.Close()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -758,6 +789,7 @@ func (l *Loop) ReplicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand Pattern, 
 		return HoldoutSupportsSlice(cand, holdout), cand, nil
 	}
 	found, err := l.ExecuteDiscoveryPlan(context.Background(), plan, d, req, holdout)
+	defer CloseDiscoveryCatalogs()
 	if err != nil {
 		return false, cand, err
 	}

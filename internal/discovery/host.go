@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/source"
 )
 
 // Request is the discovery-loop view of an investigation request.
@@ -38,6 +40,9 @@ type Host interface {
 // Loop runs detectors, profiling, and the bounded hypothesis loop.
 type Loop struct {
 	Host Host
+
+	catalogMu sync.Mutex
+	catalogs  map[string]*source.Catalog
 }
 
 func (l *Loop) event(kind string, payload map[string]any) {

@@ -54,6 +54,7 @@ go test -race ./...
 ./agent-factory backtest-check --draft <id>
 ./agent-factory investigate --domain <id> --question "what patterns explain late deliveries?" --records records.json
 ./agent-factory investigate --domain <id> --question "what patterns explain late deliveries?" --records sales.csv,promotions.jsonl
+`POST /api/investigations` accepts `records`, named `tables`, registered `sources`, or `paths` confined to `AGENT_FACTORY_ALLOWED_ROOT`.
 ./agent-factory investigation --id <id> --results
 ./agent-factory investigation-cancel --id <id>
 ./agent-factory reassess-lessons --domain <id>

@@ -50,138 +50,6 @@ var forbiddenSQL = []string{
 	"comment", "merge", "call", "execute", "copy", "into",
 }
 
-// ReadOnlySQL refuses mutating or multi-statement queries.
-// Comment markers, semicolons, and keywords inside string literals or quoted
-// identifiers are not treated as SQL syntax.
-func ReadOnlySQL(query string) error {
-	trimmed := strings.TrimSpace(query)
-	if trimmed == "" {
-		return fmt.Errorf("query is required")
-	}
-	stripped := stripSQLComments(trimmed)
-	code := sqlCodeMask(stripped)
-	if strings.Contains(code, ";") {
-		rest := strings.TrimSpace(strings.TrimRight(code, ";"))
-		if strings.Contains(rest, ";") {
-			return fmt.Errorf("multiple SQL statements are refused")
-		}
-		code = rest
-	}
-	first := firstSQLKeyword(code)
-	if first != "select" && first != "with" {
-		return fmt.Errorf("SQL sources may only run SELECT or WITH queries")
-	}
-	lower := strings.ToLower(code)
-	for _, word := range forbiddenSQL {
-		if containsSQLWord(lower, word) {
-			return fmt.Errorf("SQL sources refuse %s", word)
-		}
-	}
-	return nil
-}
-
-func stripSQLComments(query string) string {
-	var b strings.Builder
-	i := 0
-	for i < len(query) {
-		if end, ok := skipSQLLiteral(query, i); ok {
-			b.WriteString(query[i:end])
-			i = end
-			continue
-		}
-		if i+1 < len(query) && query[i] == '-' && query[i+1] == '-' {
-			i += 2
-			for i < len(query) && query[i] != '\n' {
-				i++
-			}
-			continue
-		}
-		if i+1 < len(query) && query[i] == '/' && query[i+1] == '*' {
-			i += 2
-			for i+1 < len(query) && !(query[i] == '*' && query[i+1] == '/') {
-				i++
-			}
-			if i+1 < len(query) {
-				i += 2
-			} else {
-				i = len(query)
-			}
-			b.WriteByte(' ')
-			continue
-		}
-		b.WriteByte(query[i])
-		i++
-	}
-	return b.String()
-}
-
-// sqlCodeMask copies SQL and blanks the insides of string literals and quoted
-// identifiers so later scans only see real syntax.
-func sqlCodeMask(query string) string {
-	out := []byte(query)
-	i := 0
-	for i < len(query) {
-		end, ok := skipSQLLiteral(query, i)
-		if !ok {
-			i++
-			continue
-		}
-		for j := i; j < end && j < len(out); j++ {
-			out[j] = ' '
-		}
-		i = end
-	}
-	return string(out)
-}
-
-func skipSQLLiteral(query string, i int) (int, bool) {
-	if i >= len(query) {
-		return i, false
-	}
-	switch query[i] {
-	case '\'', '"', '`':
-		quote := query[i]
-		j := i + 1
-		for j < len(query) {
-			if query[j] == quote {
-				if j+1 < len(query) && query[j+1] == quote {
-					j += 2
-					continue
-				}
-				return j + 1, true
-			}
-			j++
-		}
-		return len(query), true
-	case '$':
-		tag, next, ok := dollarQuoteTag(query, i)
-		if !ok {
-			return i, false
-		}
-		close := "$" + tag + "$"
-		idx := strings.Index(query[next:], close)
-		if idx < 0 {
-			return len(query), true
-		}
-		return next + idx + len(close), true
-	}
-	return i, false
-}
-
-func dollarQuoteTag(query string, i int) (string, int, bool) {
-	if i >= len(query) || query[i] != '$' {
-		return "", i, false
-	}
-	j := i + 1
-	for j < len(query) && (unicode.IsLetter(rune(query[j])) || unicode.IsDigit(rune(query[j])) || query[j] == '_') {
-		j++
-	}
-	if j < len(query) && query[j] == '$' {
-		return query[i+1 : j], j + 1, true
-	}
-	return "", i, false
-}
-
 func firstSQLKeyword(query string) string {
 	fields := strings.Fields(query)
 	if len(fields) == 0 {
@@ -211,6 +79,24 @@ func isSQLIdent(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
 }
 
+func readOnlySQLForDB(db *sql.DB, query string) error {
+	if dialectOfDB(db) == dialectPostgres {
+		return ReadOnlySQLPostgres(query)
+	}
+	return ReadOnlySQL(query)
+}
+
+func dialectOfDB(db *sql.DB) sqlDialect {
+	if db == nil {
+		return dialectSQLite
+	}
+	name := strings.ToLower(fmt.Sprintf("%T", db.Driver()))
+	if strings.Contains(name, "pgx") || strings.Contains(name, "postgres") {
+		return dialectPostgres
+	}
+	return dialectSQLite
+}
+
 func sqlDriver(dsn string) string {
 	lower := strings.ToLower(strings.TrimSpace(dsn))
 	if strings.HasPrefix(lower, "postgres://") || strings.HasPrefix(lower, "postgresql://") || strings.Contains(lower, "dbname=") {
@@ -232,7 +118,7 @@ func querySQL(db *sql.DB, query string, args []any, timeout time.Duration) ([]ma
 // Truncation is always reported in Meta.
 func QuerySQLDirect(ctx context.Context, db *sql.DB, query string, args []any, opt SQLReadOptions) (SQLPage, error) {
 	opt = opt.withCatalogDefaults()
-	if err := ReadOnlySQL(query); err != nil {
+	if err := readOnlySQLForDB(db, query); err != nil {
 		return SQLPage{}, err
 	}
 	if ctx == nil {
@@ -288,6 +174,9 @@ func QuerySQLDirect(ctx context.Context, db *sql.DB, query string, args []any, o
 	}
 	if err := rows.Err(); err != nil {
 		return SQLPage{}, err
+	}
+	if rows.NextResultSet() {
+		return SQLPage{}, fmt.Errorf("multiple SQL statements are refused")
 	}
 	return SQLPage{
 		Rows: out,
@@ -357,7 +246,7 @@ func (o SQLReadOptions) withDefaults() SQLReadOptions {
 // QuerySQL reads a consistent snapshot, auto-paging until MaxRows or completion.
 func QuerySQL(ctx context.Context, db *sql.DB, query string, args []any, opt SQLReadOptions) (SQLPage, error) {
 	opt = opt.withDefaults()
-	if err := ReadOnlySQL(query); err != nil {
+	if err := readOnlySQLForDB(db, query); err != nil {
 		return SQLPage{}, err
 	}
 	if ctx == nil {

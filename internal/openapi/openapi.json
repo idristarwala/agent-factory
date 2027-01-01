@@ -2971,6 +2971,12 @@
           "id": {
             "type": "string"
           },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "question": {
             "type": "string"
           },
@@ -2978,6 +2984,12 @@
             "items": {
               "additionalProperties": true,
               "type": "object"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
             },
             "type": "array"
           },
