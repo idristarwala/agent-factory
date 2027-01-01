@@ -5,6 +5,7 @@
 // and are packed with the rest. Usage:
 //
 //	go run scripts/engine_shard.go check <shard-count>
+//	go run scripts/engine_shard.go check-workflow <shard-count>
 //	go run scripts/engine_shard.go regex <shard-index> <shard-count>
 //	go run scripts/engine_shard.go summary <shard-count>
 //	go run scripts/engine_shard.go run <shard-index> <shard-count>
@@ -26,7 +27,7 @@ const durationFile = "tools/engine_test_durations.txt"
 
 func main() {
 	if len(os.Args) < 2 {
-		fail("usage: engine_shard check|regex|summary|run ...")
+		fail("usage: engine_shard check|check-workflow|regex|summary|run ...")
 	}
 	root, err := repoRoot()
 	if err != nil {
@@ -50,6 +51,15 @@ func main() {
 			fail(err.Error())
 		}
 		fmt.Printf("engine shards ok: %d tests across %d shards\n", len(tests), total)
+	case "check-workflow":
+		if len(os.Args) != 3 {
+			fail("usage: engine_shard check-workflow <shard-count>")
+		}
+		total := mustCount(os.Args[2])
+		if err := checkWorkflow(total); err != nil {
+			fail(err.Error())
+		}
+		fmt.Printf("engine shard workflow ok: both matrices list 0..%d\n", total-1)
 	case "regex":
 		if len(os.Args) != 4 {
 			fail("usage: engine_shard regex <shard-index> <shard-count>")
@@ -97,8 +107,110 @@ func main() {
 			fail(err.Error())
 		}
 	default:
-		fail("usage: engine_shard check|regex|summary|run ...")
+		fail("usage: engine_shard check|check-workflow|regex|summary|run ...")
 	}
+}
+
+func checkWorkflow(total int) error {
+	body, err := os.ReadFile(".github/workflows/ci.yml")
+	if err != nil {
+		return err
+	}
+	text := string(body)
+	for _, job := range []string{"go-engine", "windows-engine"} {
+		shards, count, err := workflowShardPlan(text, job)
+		if err != nil {
+			return err
+		}
+		if count != total {
+			return fmt.Errorf("%s passes shard count %d, want %d", job, count, total)
+		}
+		if err := exactShardList(shards, total); err != nil {
+			return fmt.Errorf("%s matrix: %w", job, err)
+		}
+	}
+	return nil
+}
+
+func workflowShardPlan(text, job string) ([]int, int, error) {
+	marker := "\n  " + job + ":\n"
+	start := strings.Index(text, marker)
+	if start < 0 {
+		if strings.HasPrefix(text, "  "+job+":\n") {
+			start = 0
+		} else {
+			return nil, 0, fmt.Errorf("ci.yml has no %s job", job)
+		}
+	}
+	rest := text[start+1:]
+	end := len(rest)
+	for i, line := range strings.Split(rest, "\n") {
+		if i == 0 {
+			continue
+		}
+		if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasSuffix(strings.TrimSpace(line), ":") {
+			end = strings.Index(rest, "\n"+line)
+			break
+		}
+	}
+	block := rest[:end]
+	var shards []int
+	count := 0
+	for _, line := range strings.Split(block, "\n") {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "shard:") {
+			list := strings.TrimSpace(strings.TrimPrefix(trim, "shard:"))
+			list = strings.TrimPrefix(list, "[")
+			list = strings.TrimSuffix(list, "]")
+			if strings.TrimSpace(list) == "" {
+				return nil, 0, fmt.Errorf("%s has an empty shard list", job)
+			}
+			for _, part := range strings.Split(list, ",") {
+				n, err := strconv.Atoi(strings.TrimSpace(part))
+				if err != nil {
+					return nil, 0, fmt.Errorf("%s shard list: %w", job, err)
+				}
+				shards = append(shards, n)
+			}
+		}
+		if strings.Contains(trim, "scripts/ci_engine_shard.sh") {
+			fields := strings.Fields(trim)
+			n, err := strconv.Atoi(fields[len(fields)-1])
+			if err != nil {
+				return nil, 0, fmt.Errorf("%s shard command: %w", job, err)
+			}
+			count = n
+		}
+	}
+	if len(shards) == 0 {
+		return nil, 0, fmt.Errorf("%s has no matrix.shard list", job)
+	}
+	if count == 0 {
+		return nil, 0, fmt.Errorf("%s does not pass a shard count to ci_engine_shard.sh", job)
+	}
+	return shards, count, nil
+}
+
+func exactShardList(shards []int, total int) error {
+	if len(shards) != total {
+		return fmt.Errorf("lists %d shards, want %d", len(shards), total)
+	}
+	seen := make([]bool, total)
+	for _, s := range shards {
+		if s < 0 || s >= total {
+			return fmt.Errorf("shard %d is outside 0..%d", s, total-1)
+		}
+		if seen[s] {
+			return fmt.Errorf("shard %d is listed twice", s)
+		}
+		seen[s] = true
+	}
+	for s, ok := range seen {
+		if !ok {
+			return fmt.Errorf("shard %d is missing", s)
+		}
+	}
+	return nil
 }
 
 func runShard(shard, total int) error {

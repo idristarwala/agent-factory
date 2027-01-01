@@ -29,7 +29,7 @@ python3 scripts/check_webui_placeholder.py
 
 Do not commit hashed files under `internal/webui/dist/`. `make build` writes them locally for `go:embed`. `make clean` keeps `placeholder.html`.
 
-`make check` formats, vets, and tests the Go code and checks the documentation. CI splits that work: `internal/engine` tests run in eight duration-balanced shards from `tools/engine_test_durations.txt`, and `internal/lessons`, `internal/api`, and `internal/store` run in their own jobs. `go run scripts/engine_shard.go check 8` fails if any engine test is missing from the shards or assigned twice. Refresh the duration file with `go test -race -json -count=1 ./internal/engine | python3 scripts/record_engine_durations.py`. PostgreSQL tests are optional locally and always run in CI:
+`make check` formats, vets, and tests the Go code and checks the documentation. CI splits that work: `internal/engine` tests run in eight duration-balanced shards from `tools/engine_test_durations.txt`, and `internal/lessons`, `internal/api`, and `internal/store` run in their own jobs. Each shard run fails if any engine test is missing or assigned twice. `go run scripts/engine_shard.go check-workflow 8` fails if either CI matrix does not list shards `0` through `7`. Refresh the duration file with `go test -race -json -count=1 ./internal/engine | python3 scripts/record_engine_durations.py`. PostgreSQL tests are optional locally and always run in CI:
 
 ```bash
 DATABASE_URL="postgres://agent:agent@127.0.0.1:5432/agent_factory?sslmode=disable" \

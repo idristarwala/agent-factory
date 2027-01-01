@@ -33,8 +33,8 @@ jobs:
         run: test -z "$(gofmt -l . | grep -v '^web/' || true)"
       - name: vet
         run: go vet ./...
-      - name: engine shard assignment
-        run: go run scripts/engine_shard.go check 8
+      - name: engine shard matrix
+        run: go run scripts/engine_shard.go check-workflow 8
       - name: test
         run: |
           # Engine tests run in go-engine shards. Slow packages run in their own jobs.
