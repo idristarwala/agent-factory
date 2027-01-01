@@ -21,7 +21,7 @@ from harness.baselines import predict_baseline  # noqa: E402
 from harness.fake_provider import FakeProvider, reply_for, worker_answer  # noqa: E402
 from harness.metrics import load_jsonl, score_predictions  # noqa: E402
 from harness.models import refuse_model  # noqa: E402
-from harness.run import build_incomplete, eval_domain_limit, offline_failed, refuse_resume_cap  # noqa: E402
+from harness.run import build_cost_usd, build_incomplete, eval_domain_limit, offline_failed, refuse_resume_cap, saved_build  # noqa: E402
 from harness.scorecard import render_markdown, write_results  # noqa: E402
 from harness.spend_proxy import CapReached, SpendCap  # noqa: E402
 
@@ -303,6 +303,29 @@ class SpendCapTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             refuse_resume_cap(3.0, 3.77)
         refuse_resume_cap(10.0, 3.77)
+
+    def test_missing_build_record_does_not_charge_the_remaining_cap(self) -> None:
+        self.assertEqual(build_cost_usd(None, None, None), 0.0)
+        self.assertEqual(build_cost_usd(1.7058, None, 2.1240), 2.1240)
+        self.assertEqual(build_cost_usd(1.7058, 1.71, None), 1.71)
+
+    def test_saved_build_reads_the_work_database(self) -> None:
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "incident-triage.db"
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE records (kind TEXT, id TEXT, body TEXT, tenant_id TEXT)")
+            con.execute(
+                "INSERT INTO records VALUES ('swarm_build', 'build_1', ?, '')",
+                (json.dumps({"id": "build_1", "status": "building", "cost_usd": 1.7058, "updated_at": "2027-01-01T18:00:00Z"}),),
+            )
+            con.commit()
+            con.close()
+            found = saved_build(db)
+            self.assertIsNotNone(found)
+            self.assertEqual(found["id"], "build_1")
+            self.assertEqual(found["cost_usd"], 1.7058)
 
 
 class PolicyTests(unittest.TestCase):

@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -63,6 +65,7 @@ LIMITATIONS = [
     "A dry-run uses a fake provider. Those numbers only show that the harness runs.",
     "Live cost is measured from build records, factory spending, and eval token counts at catalog prices. Gateway invoices can differ.",
     "Incident cases omit impact and urgency, because those two fields determine priority in this extract. The baseline is the training majority for the incident category.",
+    "The retail sample keeps 60 distinct answers and one zero week. Held-out item 20668 accounts for 1,656 of the 3,163 units in the WAPE denominator.",
 ]
 
 
@@ -91,20 +94,60 @@ def git_commit() -> str:
         return "unknown"
 
 
-def run_cli(bin_path: str, args: list[str], env: dict[str, str], timeout: int = 1800) -> subprocess.CompletedProcess[str]:
+def run_cli(bin_path: str, args: list[str], env: dict[str, str], timeout: int | None = None) -> subprocess.CompletedProcess[str]:
+    """Run the factory. A timeout asks the process to stop so it can save, then kills it."""
+    if timeout is not None and timeout <= 0:
+        timeout = None
+    proc = subprocess.Popen(
+        [bin_path, *args],
+        cwd=str(REPO),
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
     try:
-        return subprocess.run(
-            [bin_path, *args],
-            cwd=str(REPO),
-            env=env,
-            text=True,
-            capture_output=True,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        stderr = exc.stderr.decode() if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-        return subprocess.CompletedProcess(exc.cmd, 1, stdout, (stderr + "\ntimeout").strip())
+        stdout, stderr = proc.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+    except subprocess.TimeoutExpired:
+        proc.send_signal(signal.SIGINT)
+        try:
+            stdout, stderr = proc.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            stdout, stderr = proc.communicate()
+        stderr = ((stderr or "") + "\ntimeout").strip()
+        return subprocess.CompletedProcess(proc.args, proc.returncode or 1, stdout or "", stderr)
+
+
+def saved_build(db: Path) -> dict[str, Any] | None:
+    if not db.exists():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            rows = con.execute("SELECT body FROM records WHERE kind = 'swarm_build'").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    builds = []
+    for (body,) in rows:
+        try:
+            builds.append(json.loads(body))
+        except (TypeError, json.JSONDecodeError):
+            continue
+    if not builds:
+        return None
+    builds.sort(key=lambda item: str(item.get("updated_at") or item.get("created_at") or ""), reverse=True)
+    return builds[0]
+
+
+def build_cost_usd(recorded: float | None, factory: float | None, proxy_delta: float | None) -> float:
+    costs = [value for value in (recorded, factory, proxy_delta) if value is not None]
+    if not costs:
+        return 0.0
+    return max(costs)
 
 
 def parse_json(text: str) -> dict[str, Any]:
@@ -385,6 +428,7 @@ def run_domain(
     cap: SpendCap | None = None,
     prior_row: dict[str, Any] | None = None,
     checkpoint: Any = None,
+    build_timeout: int | None = None,
 ) -> tuple[dict[str, Any], float]:
     domain_dir = ROOT / "domains" / domain["id"]
     train = load_jsonl(domain_dir / "train.jsonl")
@@ -396,19 +440,33 @@ def run_domain(
     if remaining <= 0:
         raise SpendCapReached("spend cap reached")
     prior_build = (prior_row or {}).get("build") if isinstance((prior_row or {}).get("build"), dict) else None
-    resume_build = bool(prior_row and db.exists() and build_finished(prior_build) and not (prior_row or {}).get("build_error"))
-    if not resume_build and db.exists():
+    saved = saved_build(db)
+    if not prior_build and saved:
+        prior_build = saved
+    finished_build = bool(db.exists() and (build_finished(prior_build) or build_finished(saved)) and not (prior_row or {}).get("build_error"))
+    resume_build = bool(prior_row and finished_build)
+    continue_build = bool(db.exists() and not finished_build and (saved or {}).get("id"))
+    if db.exists() and not resume_build and not continue_build:
         db.unlink()
     build_limit = build_spending_limit(remaining)
+    proxy_before = float(cap.snapshot()["spent"]) if cap else None
     started = time.time()
     if resume_build:
-        build = prior_build
+        build = prior_build if build_finished(prior_build) else saved
         build_proc = subprocess.CompletedProcess(["build"], 0, "", "")
         build_seconds = float((prior_row or {}).get("build_seconds") or 0.0)
     else:
-        build_proc = run_cli(
-            bin_path,
-            [
+        if continue_build:
+            build_args = [
+                "build",
+                "--resume",
+                str((saved or {}).get("id")),
+                "--spending-limit",
+                f"{build_limit:.6f}",
+                "--json",
+            ]
+        else:
+            build_args = [
                 "build",
                 "--goal",
                 goal,
@@ -421,11 +479,10 @@ def run_domain(
                 "--rounds",
                 str(rounds),
                 "--json",
-            ],
-            local,
-        )
+            ]
+        build_proc = run_cli(bin_path, build_args, local, timeout=build_timeout)
         build_seconds = time.time() - started
-        build = parse_json_or_none(build_proc.stdout) or parse_json_or_none(build_proc.stderr)
+        build = parse_json_or_none(build_proc.stdout) or parse_json_or_none(build_proc.stderr) or saved_build(db)
     row: dict[str, Any] = {
         "id": domain["id"],
         "metric": domain["metric"],
@@ -443,10 +500,10 @@ def run_domain(
         except (TypeError, ValueError):
             recorded_cost = None
     factory_cost = factory_spent(bin_path, domain["id"], local)
-    if recorded_cost is None and factory_cost is None:
-        build_cost = remaining
-    else:
-        build_cost = max(recorded_cost or 0.0, factory_cost or 0.0)
+    proxy_delta = None
+    if cap is not None and proxy_before is not None:
+        proxy_delta = max(0.0, float(cap.snapshot()["spent"]) - proxy_before)
+    build_cost = build_cost_usd(recorded_cost, factory_cost, proxy_delta)
     proxy_refused = bool(cap and cap.snapshot().get("refused"))
     incomplete = None if resume_build else build_incomplete(build, proxy_refused)
     if incomplete or ((build_proc.returncode != 0 or not build) and not build_finished(build)):
@@ -527,6 +584,8 @@ def run_domain(
             if cap and cap.snapshot().get("refused") and ((row["team"].get("scored") or 0) < len(holdout) or row["team"].get("run_error")):
                 row["team"] = unfinished_score(domain["metric"], "spend cap reached during the team eval", len(holdout))
             team_finished = not row["team"].get("unfinished") and not row["team"].get("run_error") and (row["team"].get("scored") or 0) > 0
+            if team_finished and checkpoint:
+                checkpoint(row)
             if team_finished:
                 disable = run_cli(bin_path, ["disable-specialists", "--domain", domain["id"]], local)
                 if disable.returncode != 0:
@@ -592,6 +651,7 @@ def main() -> int:
     parser.add_argument("--out", default="", help="results directory")
     parser.add_argument("--domain", action="append", default=[], help="limit to one domain id; repeatable")
     parser.add_argument("--resume", default="", help="results directory from a stopped run")
+    parser.add_argument("--build-timeout-seconds", type=int, default=0, help="stop a build after this many seconds; 0 means no timeout")
     args = parser.parse_args()
 
     if args.spend_cap_usd <= 0:
@@ -698,7 +758,7 @@ def main() -> int:
                     kept = [row for row in rows if row.get("id") != domain_id]
                     persist(kept + [partial], False, "")
 
-                row, domain_spent = run_domain(bin_path, domain, env, remaining, rounds, work, cap, prior, checkpoint)
+                row, domain_spent = run_domain(bin_path, domain, env, remaining, rounds, work, cap, prior, checkpoint, args.build_timeout_seconds)
             except SpendCapReached as exc:
                 stopped = True
                 stop_reason = str(exc)
