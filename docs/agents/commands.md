@@ -87,6 +87,8 @@ python3 benchmarks/exception-sensing/dataco/prepare.py --offline
 python3 benchmarks/exception-sensing/dataco/score.py --offline
 python3 benchmarks/exception-sensing/inventory/prepare.py --offline
 python3 benchmarks/exception-sensing/inventory/score.py --offline
+python3 benchmarks/exception-sensing/perpetual/generate.py --offline
+python3 benchmarks/exception-sensing/perpetual/score.py --offline
 python3 benchmarks/proveit/smoke.py
 python3 benchmarks/proveit/reproduce.py --offline
 python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.9.0 --commit "$(git rev-parse HEAD)"
