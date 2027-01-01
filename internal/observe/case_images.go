@@ -1,4 +1,4 @@
-package engine
+package observe
 
 import (
 	"context"
@@ -17,8 +17,9 @@ import (
 const (
 	imageNotOpened = "the image could not be opened"
 	imageLeftOut   = "not attached: a case holds a limited number of images"
-	// imageChars is about how much text costs as many tokens as one image.
-	imageChars = 4500
+	// ImageChars is about how much text costs as many tokens as one image.
+	ImageChars = 4500
+	imageChars = ImageChars
 )
 
 // looksLikeImage reports whether a value is an inline image or a link to an image file.
@@ -176,7 +177,7 @@ func linksOut(img model.ImageEvidence) bool {
 // openImages gives back copies of the cases with their linked images fetched.
 // The cases passed in keep their links. A link that fails is said to have
 // failed: the case still runs without that picture.
-func (f *Factory) openImages(ctx context.Context, cases []LabeledCase) []LabeledCase {
+func (s *Service) openImages(ctx context.Context, cases []LabeledCase) []LabeledCase {
 	links := map[string]model.ImageEvidence{}
 	for _, item := range cases {
 		for _, img := range item.Images {
@@ -189,7 +190,7 @@ func (f *Factory) openImages(ctx context.Context, cases []LabeledCase) []Labeled
 		return cases
 	}
 	known := withPictures(ctx).Value(picturesKey{}).(*pictures)
-	policy := f.EgressPolicy()
+	policy := s.Host.EgressPolicy()
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 8)
 	for _, img := range links {

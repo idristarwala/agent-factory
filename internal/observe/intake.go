@@ -1,7 +1,6 @@
-package engine
+package observe
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -95,14 +94,14 @@ func intakeWaitsForPerson(mode string, unattended bool) bool {
 	return mode == model.GovernanceHybrid || mode == model.GovernanceHumanGoverned
 }
 
-func (f *Factory) startCaseIntake(c *model.Case, d model.Domain, jobFlag *bool, question string, unattended bool) error {
+func (s *Service) startCaseIntake(c *model.Case, d model.Domain, jobFlag *bool, question string, unattended bool) error {
 	if !intakeEnabled(d, jobFlag) {
 		return nil
 	}
 	mode := domainGovernanceMode(d)
-	now := f.Clock.NowISO()
+	now := s.Host.Clock().NowISO()
 	rec := model.IntakeRecord{
-		ID: ids.New("intake"), TenantID: f.Store.CurrentTenant(), DomainID: d.ID,
+		ID: ids.New("intake"), TenantID: s.Host.Store().CurrentTenant(), DomainID: d.ID,
 		SubjectKind: "case", SubjectID: c.ID, GovernanceMode: mode,
 		Restatement: restatementFor(d.Goal, question), Questions: intakeQuestions(d.Intake),
 		CreatedAt: now, UpdatedAt: now,
@@ -116,27 +115,27 @@ func (f *Factory) startCaseIntake(c *model.Case, d model.Domain, jobFlag *bool, 
 			rec.ConfirmedBy = "steward"
 			rec.ConfirmedAt = now
 			c.PlanGoal = rec.PlanGoal
-			f.event("intake_steward_standin", map[string]any{"intake_id": rec.ID, "case_id": c.ID, "path": rec.Path, "restatement": rec.Restatement, "unattended": unattended})
+			s.Host.Event("intake_steward_standin", map[string]any{"intake_id": rec.ID, "case_id": c.ID, "path": rec.Path, "restatement": rec.Restatement, "unattended": unattended})
 		} else {
 			rec.Path = model.IntakePathSkip
 			rec.Status = model.IntakeStatusSkipped
 			rec.PlanGoal = rec.Restatement
 			c.PlanGoal = rec.PlanGoal
-			f.event("intake_skipped", map[string]any{"intake_id": rec.ID, "case_id": c.ID, "path": rec.Path, "governance_mode": mode, "unattended": unattended})
+			s.Host.Event("intake_skipped", map[string]any{"intake_id": rec.ID, "case_id": c.ID, "path": rec.Path, "governance_mode": mode, "unattended": unattended})
 		}
 		c.IntakeID = rec.ID
 		c.IntakeStatus = rec.Status
-		return f.Store.PutIntakeRecord(rec)
+		return s.Host.Store().PutIntakeRecord(rec)
 	}
 	rec.Path = model.IntakePathHuman
 	rec.Status = model.IntakeStatusPending
 	c.IntakeID = rec.ID
 	c.IntakeStatus = rec.Status
 	c.Condition = model.CaseWaitingForPerson
-	if err := f.Store.PutIntakeRecord(rec); err != nil {
+	if err := s.Host.Store().PutIntakeRecord(rec); err != nil {
 		return err
 	}
-	f.event("intake_restatement", map[string]any{"intake_id": rec.ID, "case_id": c.ID, "restatement": rec.Restatement, "questions": rec.Questions, "governance_mode": mode})
+	s.Host.Event("intake_restatement", map[string]any{"intake_id": rec.ID, "case_id": c.ID, "restatement": rec.Restatement, "questions": rec.Questions, "governance_mode": mode})
 	return nil
 }
 
@@ -161,8 +160,8 @@ func stewardIntakeAnswers(d model.Domain, rec model.IntakeRecord) map[string]str
 	return answers
 }
 
-func (f *Factory) intakeBlocksWork(kind, subjectID string) error {
-	rec, err := f.Store.GetIntakeForSubject(kind, subjectID)
+func (s *Service) intakeBlocksWork(kind, subjectID string) error {
+	rec, err := s.Host.Store().GetIntakeForSubject(kind, subjectID)
 	if err != nil {
 		return err
 	}
@@ -170,49 +169,49 @@ func (f *Factory) intakeBlocksWork(kind, subjectID string) error {
 		return nil
 	}
 	if rec.Status == model.IntakeStatusPending {
-		return f.refuse("Intake", "clarify-first intake is waiting for confirmation")
+		return s.Host.Refuse("Intake", "clarify-first intake is waiting for confirmation")
 	}
 	return nil
 }
 
 // GetIntake loads one intake record.
-func (f *Factory) GetIntake(id string) (model.IntakeRecord, error) {
-	got, err := f.Store.GetIntakeRecord(id)
+func (s *Service) GetIntake(id string) (model.IntakeRecord, error) {
+	got, err := s.Host.Store().GetIntakeRecord(id)
 	if err != nil {
 		return model.IntakeRecord{}, err
 	}
 	if got == nil {
-		return model.IntakeRecord{}, f.refuse("Intake", "unknown intake "+id)
+		return model.IntakeRecord{}, s.Host.Refuse("Intake", "unknown intake "+id)
 	}
 	return *got, nil
 }
 
 // GetSubjectIntake loads the intake record for a case or investigation.
-func (f *Factory) GetSubjectIntake(kind, subjectID string) (*model.IntakeRecord, error) {
-	return f.Store.GetIntakeForSubject(kind, subjectID)
+func (s *Service) GetSubjectIntake(kind, subjectID string) (*model.IntakeRecord, error) {
+	return s.Host.Store().GetIntakeForSubject(kind, subjectID)
 }
 
 // ListIntakes lists intake records.
-func (f *Factory) ListIntakes(domainID, status string) ([]model.IntakeRecord, error) {
-	return f.Store.ListIntakeRecords(domainID, status)
+func (s *Service) ListIntakes(domainID, status string) ([]model.IntakeRecord, error) {
+	return s.Host.Store().ListIntakeRecords(domainID, status)
 }
 
 // ConfirmIntake stores answers, applies a corrected restatement, and unblocks planning.
-func (f *Factory) ConfirmIntake(id string, in IntakeConfirmInput) (model.IntakeRecord, error) {
-	rec, err := f.GetIntake(id)
+func (s *Service) ConfirmIntake(id string, in IntakeConfirmInput) (model.IntakeRecord, error) {
+	rec, err := s.GetIntake(id)
 	if err != nil {
 		return model.IntakeRecord{}, err
 	}
 	if rec.Status != model.IntakeStatusPending {
-		return rec, f.refuse("Intake", "intake is already "+rec.Status)
+		return rec, s.Host.Refuse("Intake", "intake is already "+rec.Status)
 	}
 	if rec.GovernanceMode == model.GovernanceAutonomous {
-		return rec, f.refuse("Intake", "autonomous intake never waits for a human")
+		return rec, s.Host.Refuse("Intake", "autonomous intake never waits for a human")
 	}
 	if len(in.Answers) > model.MaxIntakeQuestions {
-		return rec, f.refuse("Intake", "at most five intake answers are allowed")
+		return rec, s.Host.Refuse("Intake", "at most five intake answers are allowed")
 	}
-	now := f.Clock.NowISO()
+	now := s.Host.Clock().NowISO()
 	if strings.TrimSpace(in.Restatement) != "" {
 		rec.CorrectedRestatement = strings.TrimSpace(in.Restatement)
 	}
@@ -227,13 +226,13 @@ func (f *Factory) ConfirmIntake(id string, in IntakeConfirmInput) (model.IntakeR
 	rec.ConfirmedBy = first(in.ActorID, "operator")
 	rec.ConfirmedAt = now
 	rec.UpdatedAt = now
-	if err := f.Store.PutIntakeRecord(rec); err != nil {
+	if err := s.Host.Store().PutIntakeRecord(rec); err != nil {
 		return rec, err
 	}
-	f.event("intake_answers", map[string]any{"intake_id": rec.ID, "answers": rec.Answers, "actor_id": rec.ConfirmedBy})
-	f.event("intake_confirmed", map[string]any{"intake_id": rec.ID, "restatement": rec.EffectiveRestatement(), "plan_goal": rec.PlanGoal, "actor_id": rec.ConfirmedBy})
+	s.Host.Event("intake_answers", map[string]any{"intake_id": rec.ID, "answers": rec.Answers, "actor_id": rec.ConfirmedBy})
+	s.Host.Event("intake_confirmed", map[string]any{"intake_id": rec.ID, "restatement": rec.EffectiveRestatement(), "plan_goal": rec.PlanGoal, "actor_id": rec.ConfirmedBy})
 	if rec.SubjectKind == "case" {
-		c, caseErr := f.getCase(rec.SubjectID)
+		c, caseErr := s.Host.GetCase(rec.SubjectID)
 		if caseErr != nil {
 			return rec, caseErr
 		}
@@ -248,17 +247,17 @@ func (f *Factory) ConfirmIntake(id string, in IntakeConfirmInput) (model.IntakeR
 				c.SuccessMeans = success
 			}
 		}
-		if err := f.saveCase(c); err != nil {
+		if err := s.Host.SaveCase(c); err != nil {
 			return rec, err
 		}
 		if c.Condition == model.CaseWaitingForPerson {
-			if _, err := f.setCondition(c, model.CaseInProgress, "intake confirmed"); err != nil {
+			if _, err := s.setCondition(c, model.CaseInProgress, "intake confirmed"); err != nil {
 				return rec, err
 			}
 		}
 	}
 	if rec.SubjectKind == "investigation" {
-		run, runErr := f.getInvestigation(rec.SubjectID)
+		run, runErr := s.Host.GetInvestigation(rec.SubjectID)
 		if runErr != nil {
 			return rec, runErr
 		}
@@ -268,15 +267,10 @@ func (f *Factory) ConfirmIntake(id string, in IntakeConfirmInput) (model.IntakeR
 		run.Status = model.InvestigationQueued
 		run.State = model.InvestigationQueued
 		run.UpdatedAt = now
-		if err := f.save("investigation_run", run.ID, run); err != nil {
+		if err := s.Host.Save("investigation_run", run.ID, run); err != nil {
 			return rec, err
 		}
-		req := requestFromRun(run)
-		req.Records = append([]map[string]any{}, run.IntakeRecords...)
-		req.Wait = true
-		go func() {
-			_, _ = f.runInvestigation(context.Background(), run.ID, req)
-		}()
+		go s.Host.ResumeInvestigation(run)
 	}
 	return rec, nil
 }
@@ -315,14 +309,14 @@ func seedDoneFromSuccess(existing *model.DoneCriteria, success string) *model.Do
 	return &normalized
 }
 
-func (f *Factory) startInvestigationIntake(run *model.InvestigationRun, d model.Domain, jobFlag *bool, unattended bool) (bool, error) {
+func (s *Service) startInvestigationIntake(run *model.InvestigationRun, d model.Domain, jobFlag *bool, unattended bool) (bool, error) {
 	if !intakeEnabled(d, jobFlag) {
 		return false, nil
 	}
 	mode := domainGovernanceMode(d)
-	now := f.Clock.NowISO()
+	now := s.Host.Clock().NowISO()
 	rec := model.IntakeRecord{
-		ID: ids.New("intake"), TenantID: f.Store.CurrentTenant(), DomainID: d.ID,
+		ID: ids.New("intake"), TenantID: s.Host.Store().CurrentTenant(), DomainID: d.ID,
 		SubjectKind: "investigation", SubjectID: run.ID, GovernanceMode: mode,
 		Restatement: restatementFor(d.Goal, run.Question), Questions: intakeQuestions(d.Intake),
 		CreatedAt: now, UpdatedAt: now,
@@ -342,10 +336,10 @@ func (f *Factory) startInvestigationIntake(run *model.InvestigationRun, d model.
 		run.IntakeID = rec.ID
 		run.IntakeStatus = rec.Status
 		run.PlanGoal = rec.PlanGoal
-		if err := f.Store.PutIntakeRecord(rec); err != nil {
+		if err := s.Host.Store().PutIntakeRecord(rec); err != nil {
 			return false, err
 		}
-		f.event("intake_"+rec.Path, map[string]any{"intake_id": rec.ID, "investigation_id": run.ID, "path": rec.Path})
+		s.Host.Event("intake_"+rec.Path, map[string]any{"intake_id": rec.ID, "investigation_id": run.ID, "path": rec.Path})
 		return false, nil
 	}
 	rec.Path = model.IntakePathHuman
@@ -354,9 +348,9 @@ func (f *Factory) startInvestigationIntake(run *model.InvestigationRun, d model.
 	run.IntakeStatus = rec.Status
 	run.Status = "waiting_for_intake"
 	run.State = "waiting_for_intake"
-	if err := f.Store.PutIntakeRecord(rec); err != nil {
+	if err := s.Host.Store().PutIntakeRecord(rec); err != nil {
 		return false, err
 	}
-	f.event("intake_restatement", map[string]any{"intake_id": rec.ID, "investigation_id": run.ID, "restatement": rec.Restatement, "questions": rec.Questions})
+	s.Host.Event("intake_restatement", map[string]any{"intake_id": rec.ID, "investigation_id": run.ID, "restatement": rec.Restatement, "questions": rec.Questions})
 	return true, nil
 }
