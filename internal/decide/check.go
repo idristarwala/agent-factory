@@ -111,6 +111,7 @@ func (s *Service) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 		if d.Arbiter.ColdVerifier && prop.ColdVerifierVerdict != "confirm" && prop.ColdVerifierVerdict != "correct" {
 			route = "person"
 		}
+		route = s.applyPersonRequired(d, c, prop, route)
 		c.ReviewRoute = route
 		c = s.Host.PreserveSettledCase(c)
 		if err := s.Host.SaveCase(c); err != nil {
@@ -278,6 +279,96 @@ func (s *Service) MeasureChecker(name string, knownWrong []model.Proposal) map[s
 	return map[string]any{"error_rate": rate, "known_wrong": len(knownWrong), "passed_wrong": slipped}
 }
 
+func (s *Service) applyPersonRequired(d model.Domain, c model.Case, prop model.Proposal, route string) string {
+	if d.PersonRequired == nil || len(d.PersonRequired.When) == 0 {
+		return route
+	}
+	if personRequiredMatches(d, c, prop, s) {
+		return "person"
+	}
+	return route
+}
+
+func personRequiredMatches(d model.Domain, c model.Case, prop model.Proposal, s *Service) bool {
+	mode := governanceMode(d)
+	modes := d.PersonRequired.Modes
+	if len(modes) == 0 {
+		modes = []string{model.GovernanceHybrid, model.GovernanceHumanGoverned}
+	}
+	allowed := false
+	for _, item := range modes {
+		if strings.TrimSpace(item) == mode {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return false
+	}
+	facts, _ := s.Host.SnapshotFacts(prop.SnapshotID)
+	if whenNeedsPerson(d.PersonRequired.When, checkContext(prop, c, facts)) {
+		return true
+	}
+	if prop.AnswerBeforeLessons == nil && len(prop.FieldsBeforeLessons) == 0 {
+		return false
+	}
+	before := prop
+	before.Answer = prop.AnswerBeforeLessons
+	before.Fields = prop.FieldsBeforeLessons
+	return whenNeedsPerson(d.PersonRequired.When, checkContext(before, c, facts))
+}
+
+func whenNeedsPerson(when map[string]any, ctx checks.Context) bool {
+	for _, name := range whenFields(when) {
+		name = strings.TrimPrefix(name, "proposal.")
+		if _, ok := ctx.Fields[name]; !ok {
+			return true
+		}
+	}
+	ok, unknown := checks.WhenResult(when, ctx)
+	return unknown || ok
+}
+
+func whenFields(raw map[string]any) []string {
+	if raw == nil {
+		return nil
+	}
+	var out []string
+	for _, key := range []string{"field", "left", "right"} {
+		if name, ok := raw[key].(string); ok && strings.TrimSpace(name) != "" {
+			out = append(out, strings.TrimSpace(name))
+		}
+	}
+	for _, key := range []string{"all", "any"} {
+		switch items := raw[key].(type) {
+		case []any:
+			for _, item := range items {
+				if child, ok := item.(map[string]any); ok {
+					out = append(out, whenFields(child)...)
+				}
+			}
+		case []map[string]any:
+			for _, child := range items {
+				out = append(out, whenFields(child)...)
+			}
+		}
+	}
+	if child, ok := raw["not"].(map[string]any); ok {
+		out = append(out, whenFields(child)...)
+	}
+	return out
+}
+
+func governanceMode(d model.Domain) string {
+	if mode := strings.TrimSpace(d.GovernanceMode); mode != "" {
+		return mode
+	}
+	if mode := strings.TrimSpace(d.Memory.GovernanceMode); mode != "" {
+		return mode
+	}
+	return model.GovernanceHybrid
+}
+
 func (s *Service) routeReview(c model.Case, prop model.Proposal) string {
 	d, _ := s.Host.GetDomain(c.DomainID)
 	s.Host.Mu().Lock()
@@ -429,6 +520,9 @@ func (s *Service) prepareDecision(proposalID, actorID, verdict, comment, standin
 		actorID = standingID
 		if err := s.Host.ColdVerifierBlocksAction(d, prop, true); err != nil {
 			return preparedDecision{}, err
+		}
+		if personRequiredMatches(d, c, prop, s) {
+			return preparedDecision{}, s.Host.Refuse("Decide", "person_required needs a person; a standing permission is not enough")
 		}
 	} else {
 		person, err := s.Host.Person(actorID)
