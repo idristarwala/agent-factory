@@ -119,8 +119,88 @@ func TestStandingPermissionCannotDecideFailedChecks(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		stored, err := store.GetTyped[model.Proposal](f.Store, "proposal", prop.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range stored.CheckResults {
+			stored.CheckResults[i].Finding = model.CheckFailed
+			stored.CheckResults[i].Detail = "forced failure"
+		}
+		if err := f.Store.Put("proposal", stored.ID, stored); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := f.Decide(prop.ID, "", "accept", "", perm.ID); err == nil {
 			t.Fatalf("%s standing permission decided a proposal whose checks failed", dsn)
+		}
+	}
+}
+
+func TestStandingPermissionCanDecideAfterChecksRerun(t *testing.T) {
+	for _, dsn := range taintStandingBackends(t) {
+		f := openTaintStanding(t, dsn)
+		d := define(t, f)
+		attach(f, d.ID)
+		perm, err := f.GrantStanding("owner-1", d.ID, "parcel", "decide", 1, 99, 0, "", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := f.Admit(d.ID, "parcel-1", nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Observe(c.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		prop, err := f.Propose(c.ID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Check(prop.ID, map[string]bool{"citations": true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Decide(prop.ID, "", "accept", "", perm.ID); err == nil {
+			t.Fatalf("%s standing permission decided while a required check was skipped", dsn)
+		}
+		if _, err := f.Check(prop.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		dec, err := f.Decide(prop.ID, "", "accept", "", perm.ID)
+		if err != nil {
+			t.Fatalf("%s standing permission could not decide after checks passed on a rerun: %v", dsn, err)
+		}
+		if dec.ActorKind != "standing_permission" || dec.Verdict != "accept" {
+			t.Fatalf("%s decision=%#v", dsn, dec)
+		}
+	}
+}
+
+func TestStandingPermissionCannotDecideMissingRequiredCheck(t *testing.T) {
+	for _, dsn := range taintStandingBackends(t) {
+		f := openTaintStanding(t, dsn)
+		d := define(t, f)
+		attach(f, d.ID)
+		perm, err := f.GrantStanding("owner-1", d.ID, "parcel", "decide", 1, 99, 0, "", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, prop := proposeCheckedParcel(t, f, d.ID, "parcel-1")
+		stored, err := store.GetTyped[model.Proposal](f.Store, "proposal", prop.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept := make([]model.CheckResult, 0, len(stored.CheckResults))
+		for _, check := range stored.CheckResults {
+			if check.CheckName != "citations" {
+				kept = append(kept, check)
+			}
+		}
+		stored.CheckResults = kept
+		if err := f.Store.Put("proposal", stored.ID, stored); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Decide(prop.ID, "", "accept", "", perm.ID); err == nil {
+			t.Fatalf("%s standing permission decided a proposal missing a required check", dsn)
 		}
 	}
 }

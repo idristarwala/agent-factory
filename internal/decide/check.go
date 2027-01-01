@@ -398,6 +398,71 @@ func validDecisionVerdict(verdict string) bool {
 	}
 }
 
+func requiredCheckNames(d model.Domain, cfg model.Configuration) []string {
+	names := cfg.Checks
+	if len(names) == 0 {
+		names = []string{"format", "allowed", "citations"}
+	}
+	if d.DecisionMemory.Enabled && !contains(names, "case_citations") {
+		names = append(append([]string{}, names...), "case_citations")
+	}
+	return names
+}
+
+func latestCheckResults(prop model.Proposal, stored []map[string]any) ([]model.CheckResult, error) {
+	if len(prop.CheckResults) > 0 {
+		return append([]model.CheckResult{}, prop.CheckResults...), nil
+	}
+	latest := map[string]model.CheckResult{}
+	order := []string{}
+	for _, raw := range stored {
+		check, err := decode[model.CheckResult](raw)
+		if err != nil {
+			return nil, err
+		}
+		prev, seen := latest[check.CheckName]
+		if !seen {
+			order = append(order, check.CheckName)
+			latest[check.CheckName] = check
+			continue
+		}
+		if check.CreatedAt > prev.CreatedAt || (check.CreatedAt == prev.CreatedAt && check.ID > prev.ID) {
+			latest[check.CheckName] = check
+		}
+	}
+	out := make([]model.CheckResult, 0, len(order))
+	for _, name := range order {
+		out = append(out, latest[name])
+	}
+	return out, nil
+}
+
+func (s *Service) refuseStandingUnlessChecksPassed(prop model.Proposal, d model.Domain, stored []map[string]any) error {
+	refuse := s.Host.Refuse("Decide", "standing permission cannot decide until every check has passed")
+	cfg, err := s.Host.GetConfig(prop.ConfigurationID)
+	if err != nil {
+		return err
+	}
+	latest, err := latestCheckResults(prop, stored)
+	if err != nil {
+		return refuse
+	}
+	byName := map[string]model.CheckResult{}
+	for _, check := range latest {
+		byName[check.CheckName] = check
+		if check.Finding != model.CheckPassed {
+			return refuse
+		}
+	}
+	for _, name := range requiredCheckNames(d, cfg) {
+		check, ok := byName[name]
+		if !ok || check.Finding != model.CheckPassed {
+			return refuse
+		}
+	}
+	return nil
+}
+
 func (s *Service) Decide(proposalID, actorID, verdict, comment, standingID string) (model.Decision, error) {
 	return s.DecideFields(proposalID, actorID, verdict, comment, standingID, nil)
 }
@@ -527,14 +592,8 @@ func (s *Service) prepareDecision(proposalID, actorID, verdict, comment, standin
 		if c.Tainted && d.TaintPolicy.RequireApproval {
 			return preparedDecision{}, s.Host.Refuse("Decide", "tainted run requires a recorded human approval")
 		}
-		for _, raw := range checks {
-			check, decodeErr := decode[model.CheckResult](raw)
-			if decodeErr != nil {
-				return preparedDecision{}, s.Host.Refuse("Decide", "standing permission cannot decide until every check has passed")
-			}
-			if check.Finding != model.CheckPassed {
-				return preparedDecision{}, s.Host.Refuse("Decide", "standing permission cannot decide until every check has passed")
-			}
+		if err := s.refuseStandingUnlessChecksPassed(prop, d, checks); err != nil {
+			return preparedDecision{}, err
 		}
 	} else {
 		person, err := s.Host.Person(actorID)

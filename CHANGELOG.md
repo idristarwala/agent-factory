@@ -4,7 +4,7 @@
 
 ### Security
 
-- A standing permission decides only after every required check has passed. A tainted case with `taint_policy.require_approval` cannot be decided by a standing permission, and Execute refuses that case unless a person made the stored decision. Human approval of a tainted case still works. See #914.
+- A standing permission decides only after every required check has passed on the latest result for that check. Older failed or skipped rows do not block a later passing run, and a missing required check still refuses. A tainted case with `taint_policy.require_approval` cannot be decided by a standing permission, and Execute refuses that case unless a person made the stored decision. Human approval of a tainted case still works. See #914.
 
 ### Evaluation
 
