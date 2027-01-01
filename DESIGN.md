@@ -344,3 +344,37 @@ This record explains the main choices in Agent Factory, why they were made, and 
 **Decision:** Git stores the TypeScript source and a tiny placeholder page. `make build`, CI, and the release workflow compile `web/` and copy the result into `internal/webui/dist` before `go build`. Hashed JavaScript and CSS bundles stay out of git. A plain `go build` or `go install` still succeeds without Node. `serve` refuses to start until the real UI is embedded. CI and the release workflow check that the binary serves the UI built from the current source. The app shell lives in `web/src/App.tsx`; shared state is in hooks, and each screen is a route or view component.
 
 **Why:** Committed hashed bundles conflict whenever two changes touch the UI. Building from source keeps the binary honest, and the placeholder keeps a Node-free Go toolchain able to compile.
+
+## Agent-to-agent collaboration
+
+Full architecture, prior-art citations, wave plan, and Jan 1, 2027 discussion log: [`docs/design/agent-collaboration.md`](docs/design/agent-collaboration.md) and Epic [#973](https://github.com/idristarwala/agent-factory/issues/973) (building on [#959](https://github.com/idristarwala/agent-factory/issues/959)).
+
+### One durable log, with the case board as a projection
+
+**Decision:** Durable Streams is the single durable append-only transport and log for agent-to-agent collaboration. The case board is not deprecated up front; it becomes a typed projection/view over `cases/<case_id>` with a dual-read migration path, replacing two parallel half-wired stores and eliminating the `_ = subs` no-op and 200 ms polling (#1004, #959, #902, #933, #956).
+
+**Why:** Keeping the board and Streams as two separate stores causes split-brain and silent missed wakes, while prematurely deleting the board would throw away the blackboard collaboration model before we have evidence on which pattern performs best.
+
+### Treat the collaboration pattern as an empirical per-domain setting
+
+**Decision:** Add a domain-level `collaboration.pattern` setting supporting four patterns on the same Wave 1 plumbing: `single_agent`, `blackboard` (shared state and checkpoints), `directed` (typed asks, handoffs, challenges, and wake-on-mention), and `hybrid` (#1002). An ablation benchmark (#1007) evaluates all four on held-out data across standing domains (including retail discovery #865) using `google/gemini-3.8-flash` workers and three distinct frontier models—`x-ai/grok-4.7` steward, `anthropic/claude-sonnet-5.6` judge, and `openai/gpt-6.3-astra` arbiter—reporting quality, cost, latency, duplicated work, loops, and the MAST failure taxonomy. The platform default is selected from the empirical results, never by assumption.
+
+**Why:** We do not know ahead of time whether a shared blackboard, directed messaging, hybrid coordination, or a single strong agent wins on a given retail domain. Choosing empirically avoids shipping coordination overhead that does not beat a simpler baseline.
+
+### Optimize for collaboration quality over cost, with configurable runaway protection
+
+**Decision:** Prefer the richer mechanism whenever collaboration quality depends on it: real push delivery, deterministic plus labeled-narrative checkpoints with source offsets, typed protocol state machines (`ask/answer`, `claim/handoff`, `propose/challenge/verdict`, `finding/replicate`), independent replication, and real frontier arbiter calls for conflict resolution (#1003, #1002). Budgets, round caps, mention fan-out caps, and cycle/stagnation detectors exist strictly as configurable runaway protection, never as a reason to skimp. The ablation benchmark reports both equal-budget fairness-controlled comparisons and quality-optimal runs for each pattern (#1007).
+
+**Why:** Artificial cost throttling hides whether multi-agent collaboration can genuinely find harder retail problems. Generous, resumable circuit breakers prevent infinite loops without starving real investigation.
+
+### Consumer offsets, checkpoint-first reads, watermark retention, and as-of safety
+
+**Decision:** Every agent consumer tracks a durable committed offset keyed by `(tenant_id, stream_id, consumer_id)` committed only after processing (#959). New or lagging readers start from the latest deterministic checkpoint plus subsequent tail within a context-window budget; entity-bearing records undergo keyed compaction; retention honors the low watermark of active consumers and checkpoints and returns explicit truncation errors instead of silently skipping; and backtest reads enforce `created_at <= AsOf` (#959).
+
+**Why:** Age-only deletion with no consumer offsets causes silent message loss and context overflow, and unguarded stream reads would leak future information into point-in-time backtests.
+
+### Zero-trust peer messaging and a strict stream-to-memory boundary
+
+**Decision:** Agents advertise capabilities via tenant-scoped Agent Identity Cards and cross-domain topics (#1000). Every peer message carries engine-signed provenance, is rendered as untrusted data with monotonic taint propagation, and restricts delegated execution tools to the intersection of caller and callee scopes (#1001). Only verified, replicated findings and verdicts graduate from streams into durable wiki, lessons, or memory, carrying stream provenance and `AsOf` timestamps (#1005).
+
+**Why:** Peer-to-peer prompt infection can turn one tainted specialist into a confused-deputy attack across the team, and promoting unverified chatter into long-term memory degrades future runs.
