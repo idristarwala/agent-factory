@@ -342,4 +342,30 @@ func TestBacktestImputesStockoutsWithoutHoldoutLeakage(t *testing.T) {
 	if row["leakage_events"] != 0 {
 		t.Fatalf("backtest reported leakage: %#v", row)
 	}
+
+	// Score the fold from the training slice imputed on its own. Skipping
+	// imputation, or filling the stockout from the holdout, changes MASE and WQL.
+	wantMASE, wantWQL := backtestFoldScore(t, raw, train, 12, 4, "arima")
+	skipMASE, skipWQL := backtestFoldScore(t, raw, append([]float64{}, raw[:12]...), 12, 4, "arima")
+	leakMASE, leakWQL := backtestFoldScore(t, raw, append([]float64{}, leaked[:12]...), 12, 4, "arima")
+	if skipMASE == wantMASE && skipWQL == wantWQL {
+		t.Fatalf("fixture does not distinguish skipped imputation: mase=%v wql=%v", wantMASE, wantWQL)
+	}
+	if leakMASE == wantMASE && leakWQL == wantWQL {
+		t.Fatalf("fixture does not distinguish a holdout leak: mase=%v wql=%v", wantMASE, wantWQL)
+	}
+	if row["mase"] != wantMASE || row["wql"] != wantWQL {
+		t.Fatalf("backtest score mase=%v wql=%v, want fold-local mase=%v wql=%v (skipped %v/%v, leaked %v/%v)",
+			row["mase"], row["wql"], wantMASE, wantWQL, skipMASE, skipWQL, leakMASE, leakWQL)
+	}
+}
+
+func backtestFoldScore(t *testing.T, series, train []float64, end, horizon int, model string) (float64, float64) {
+	t.Helper()
+	period := DetectPeriod(series)
+	point := clipNonNeg(forecastModel(model, train, horizon, period, DetectPeriods(train)))
+	actual := series[end : end+horizon]
+	qs := residualQuantiles(train, point, []float64{0.1, 0.5, 0.9})
+	qmap := map[float64][]float64{0.1: qs["0.10"], 0.5: qs["0.50"], 0.9: qs["0.90"]}
+	return round6(MASE(actual, point, train, period)), round6(WQL(actual, qmap))
 }
