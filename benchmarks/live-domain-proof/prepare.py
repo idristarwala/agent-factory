@@ -288,55 +288,75 @@ def prepare_retail() -> dict[str, Any]:
         raise SystemExit("retail sample has no UK invoices")
     last_day = latest.replace(hour=0, minute=0, second=0, microsecond=0)
     last_week = week_start(last_day)
-    # The file ends on Friday 2011-12-09, so that week is incomplete. Forecast
-    # the last complete week for every item, and allow a zero target.
-    target = last_week if last_day.weekday() == 6 else last_week - timedelta(days=7)
-    history_weeks = [target - timedelta(days=7 * offset) for offset in range(8, 0, -1)]
-    cases = []
-    for code, observed in weekly.items():
+    # The file ends on Friday 2011-12-09, so that week is incomplete. Held-out
+    # cases forecast the last complete week. Training cases forecast the week before.
+    hold_target = last_week if last_day.weekday() == 6 else last_week - timedelta(days=7)
+    train_target = hold_target - timedelta(days=7)
+
+    def window(code: str, observed: dict[datetime, float], target: datetime) -> dict[str, Any] | None:
+        history_weeks = [target - timedelta(days=7 * offset) for offset in range(8, 0, -1)]
         if not any(observed.get(week, 0.0) for week in history_weeks):
-            continue
+            return None
         history = [float(observed.get(week, 0.0)) for week in history_weeks]
-        cases.append(
-            {
-                "id": f"{code}-{target.date().isoformat()}",
-                "item_id": f"{code}-{target.date().isoformat()}",
-                "expected": float(observed.get(target, 0.0)),
-                "evidence": [
-                    evidence("stock_code", code, "online_retail_ii"),
-                    evidence("description", names.get(code, ""), "online_retail_ii"),
-                    evidence("history", history, "online_retail_ii"),
-                    evidence("today", history[-1], "online_retail_ii"),
-                    evidence("week_of", target.date().isoformat(), "online_retail_ii"),
-                ],
-            }
-        )
-    cases.sort(key=lambda item: item["id"])
-    if len(cases) < 60:
-        raise SystemExit(f"retail sample needs 60 stock items, got {len(cases)}")
-    # BuildSwarm treats a small set of repeated numbers as labels. Keep enough
-    # distinct targets that the forecast stays a numeric answer.
-    picked: list[dict[str, Any]] = []
-    seen_expected: set[float] = set()
-    for row in cases:
-        if row["expected"] in seen_expected:
-            continue
-        picked.append(row)
-        seen_expected.add(float(row["expected"]))
-        if len(picked) >= 60:
-            break
-    if len(picked) < 60:
-        chosen = {id(row) for row in picked}
-        for row in cases:
-            if id(row) in chosen:
+        return {
+            "id": f"{code}-{target.date().isoformat()}",
+            "item_id": f"{code}-{target.date().isoformat()}",
+            "expected": float(observed.get(target, 0.0)),
+            "evidence": [
+                evidence("stock_code", code, "online_retail_ii"),
+                evidence("description", names.get(code, ""), "online_retail_ii"),
+                evidence("history", history, "online_retail_ii"),
+                evidence("today", history[-1], "online_retail_ii"),
+                evidence("week_of", target.date().isoformat(), "online_retail_ii"),
+            ],
+        }
+
+    train_pool = []
+    hold_pool = []
+    for code, observed in weekly.items():
+        earlier = window(code, observed, train_target)
+        later = window(code, observed, hold_target)
+        if earlier is not None:
+            train_pool.append(earlier)
+        if later is not None:
+            hold_pool.append(later)
+    train_pool.sort(key=lambda item: item["id"])
+    hold_pool.sort(key=lambda item: item["id"])
+    if len(train_pool) < 36 or len(hold_pool) < 24:
+        raise SystemExit(f"retail sample needs 36 train and 24 held-out items, got {len(train_pool)} and {len(hold_pool)}")
+
+    def pick(pool: list[dict[str, Any]], count: int, banned: set[str]) -> list[dict[str, Any]]:
+        chosen: list[dict[str, Any]] = []
+        seen: set[float] = set()
+        for row in pool:
+            code = str(next(item["value"] for item in row["evidence"] if item["name"] == "stock_code"))
+            if code in banned or row["expected"] in seen:
                 continue
-            picked.append(row)
-            if len(picked) >= 60:
-                break
-    RNG.shuffle(picked)
-    # Split by stock item so a held-out week cannot appear in any training history.
-    train, hold = split_rows(picked, 36, 24)
-    train, hold = keep_numeric_retail_train(train, hold)
+            chosen.append(row)
+            seen.add(float(row["expected"]))
+            banned.add(code)
+            if len(chosen) >= count:
+                return chosen
+        for row in pool:
+            code = str(next(item["value"] for item in row["evidence"] if item["name"] == "stock_code"))
+            if code in banned:
+                continue
+            chosen.append(row)
+            banned.add(code)
+            if len(chosen) >= count:
+                return chosen
+        raise SystemExit(f"retail sample could not pick {count} items")
+
+    used: set[str] = set()
+    train = pick(train_pool, 36, used)
+    hold = pick(hold_pool, 24, used)
+    if len({float(row["expected"]) for row in train}) < 19:
+        raise SystemExit("retail training targets are not diverse enough")
+    if not any(float(row["expected"]) == 0.0 for row in train + hold):
+        zero = next((row for row in hold_pool if float(row["expected"]) == 0.0 and str(next(item["value"] for item in row["evidence"] if item["name"] == "stock_code")) not in {str(next(item["value"] for item in item_row["evidence"] if item["name"] == "stock_code")) for item_row in train}), None)
+        if zero is None:
+            raise SystemExit("retail sample has no zero target")
+        hold[-1] = zero
     out = ROOT / "domains" / "retail-demand"
     write_jsonl(out / "train.jsonl", train)
     write_jsonl(out / "holdout.jsonl", hold)

@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 from harness.baselines import predict_baseline  # noqa: E402
 from harness.fake_provider import FakeProvider, reply_for, worker_answer  # noqa: E402
 from harness.metrics import load_jsonl, score_predictions  # noqa: E402
+from harness.seal import audit_transcripts, strip_case  # noqa: E402
 from harness.models import refuse_model, refuse_shared_roles, token_cost_usd  # noqa: E402
 from harness.run import build_cost_usd, build_incomplete, eval_domain_limit, offline_failed, refuse_resume_cap, saved_build  # noqa: E402
 from harness.scorecard import render_markdown, write_results  # noqa: E402
@@ -60,11 +61,10 @@ class DatasetTests(unittest.TestCase):
                     sku = next(item["value"] for item in row["evidence"] if item["name"] == "stock_code")
                     week = next(item["value"] for item in row["evidence"] if item["name"] == "week_of")
                     self.assertNotIn((sku, week), hold_weeks)
-                retail_weeks = {
-                    next(item["value"] for item in row["evidence"] if item["name"] == "week_of")
-                    for row in train + hold
-                }
-                self.assertEqual(retail_weeks, {"2011-11-28"})
+                train_weeks = {next(item["value"] for item in row["evidence"] if item["name"] == "week_of") for row in train}
+                hold_weeks_only = {next(item["value"] for item in row["evidence"] if item["name"] == "week_of") for row in hold}
+                self.assertEqual(train_weeks, {"2011-11-21"})
+                self.assertEqual(hold_weeks_only, {"2011-11-28"})
                 self.assertTrue(any(float(row["expected"]) == 0.0 for row in train + hold))
                 self.assertGreaterEqual(len({float(row["expected"]) for row in train}), 19)
             if domain["id"] == "document-extraction":
@@ -107,6 +107,10 @@ class MetricTests(unittest.TestCase):
         missing = score_predictions({"metric": "wape"}, [{"id": "a", "expected": 10.0}, {"id": "b", "expected": 10.0}], [10.0, None])
         self.assertEqual(missing["errors"], 1)
         self.assertAlmostEqual(missing["wape"], 0.5)
+        zero = score_predictions({"metric": "wape"}, [{"id": "z", "expected": 0.0}], [3.0])
+        self.assertIsNone(zero["wape"])
+        perfect_zero = score_predictions({"metric": "wape"}, [{"id": "z", "expected": 0.0}], [0.0])
+        self.assertEqual(perfect_zero["wape"], 0.0)
 
     def test_baselines_cover_each_domain(self) -> None:
         incident = load_jsonl(ROOT / "domains" / "incident-triage" / "holdout.jsonl")[0]
@@ -121,6 +125,26 @@ class MetricTests(unittest.TestCase):
         self.assertIn("route", extracted)
         self.assertIn("brand_name", extracted)
         self.assertNotIn("form", extract["expected"])
+
+    def test_stripped_cases_and_canary_audit(self) -> None:
+        case = {"id": "hold-1", "expected": "secret-label", "evidence": []}
+        self.assertNotIn("expected", strip_case(case))
+        clean = audit_transcripts(
+            [{"phase": "build", "messages": [{"content": "train only"}], "response": {}}],
+            canary="CANARY-LDP-test",
+            sealed_dir=ROOT / "sealed-missing",
+            holdout=[case],
+            train=[{"id": "train-1", "expected": "other"}],
+        )
+        self.assertTrue(clean["passed"])
+        leaked = audit_transcripts(
+            [{"phase": "run", "messages": [{"content": "CANARY-LDP-test"}], "response": {}}],
+            canary="CANARY-LDP-test",
+            sealed_dir=ROOT / "sealed-missing",
+            holdout=[case],
+            train=[],
+        )
+        self.assertFalse(leaked["passed"])
 
 
 class FakeProviderTests(unittest.TestCase):

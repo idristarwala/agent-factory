@@ -36,6 +36,7 @@ from harness.models import (  # noqa: E402
     token_cost_usd,
 )
 from harness.scorecard import write_results  # noqa: E402
+from harness.seal import audit_transcripts, new_canary, seal_holdout  # noqa: E402
 
 DOMAINS = [
     {
@@ -63,11 +64,11 @@ DOMAINS = [
 LIMITATIONS = [
     "Each domain uses tens of training cases and 24 held-out cases, so scores are noisy.",
     "The held-out files are never given to BuildSwarm. BuildSwarm still holds back about a third of the training cases for its own final test.",
-    "Hand-written baselines are simple rules or same-as-today forecasts, not production systems.",
+    "Hand-written baselines are a field-majority rule, Holt smoothing, TF-IDF logistic regression, and a label regex. They are not production systems.",
     "A dry-run uses a fake provider. Those numbers only show that the harness runs.",
     "Live cost is measured from build records, factory spending, and eval token counts at catalog prices. Gateway invoices can differ.",
-    "Incident cases omit impact and urgency, because those two fields determine priority in this extract. The baseline is the training majority for the incident category.",
-    "The retail sample keeps 60 distinct answers and one zero week. Held-out item 20668 accounts for 1,656 of the 3,163 units in the WAPE denominator.",
+    "Incident cases omit impact and urgency, because those two fields determine priority in this extract. The baseline is the training majority among cases that share the most remaining fields.",
+    "The retail sample keeps distinct training answers and a zero week. Held-out item 20668 accounts for 1,656 of the 2,671 units in the WAPE denominator.",
 ]
 
 
@@ -96,13 +97,13 @@ def git_commit() -> str:
         return "unknown"
 
 
-def run_cli(bin_path: str, args: list[str], env: dict[str, str], timeout: int | None = None) -> subprocess.CompletedProcess[str]:
+def run_cli(bin_path: str, args: list[str], env: dict[str, str], timeout: int | None = None, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
     """Run the factory. A timeout asks the process to stop so it can save, then kills it."""
     if timeout is not None and timeout <= 0:
         timeout = None
     proc = subprocess.Popen(
         [bin_path, *args],
-        cwd=str(REPO),
+        cwd=str(cwd or REPO),
         env=env,
         text=True,
         stdout=subprocess.PIPE,
@@ -357,6 +358,64 @@ def summarize(rows: list[dict[str, Any]], mode: str) -> str:
     return " ".join(notes) if notes else "No domain finished."
 
 
+def score_run(
+    domain: dict[str, Any],
+    cases: list[dict[str, Any]],
+    proc: subprocess.CompletedProcess[str],
+    spent_before: float | None,
+    spent_after: float | None,
+) -> dict[str, Any]:
+    """Score predictions from `agent-factory run`. The cases file has no answers."""
+    rows = []
+    for line in (proc.stdout or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    predictions: list[Any] = []
+    case_errors: list[str] = []
+    for index, case in enumerate(cases):
+        row = rows[index] if index < len(rows) else None
+        if not row or row.get("error"):
+            predictions.append(None)
+            case_errors.append(str((row or {}).get("error") or (proc.stderr or "missing run row")[:300]))
+        else:
+            predictions.append(row.get("answer"))
+            case_errors.append("")
+    started_error = None
+    if proc.returncode != 0 and not rows:
+        started_error = (proc.stderr or proc.stdout or "run failed")[:1000]
+        case_errors = [started_error] * len(cases)
+        predictions = [None] * len(cases)
+    budget_errors = [err for err in case_errors if budget_refusal(err)]
+    cost = 0.0
+    if spent_before is not None and spent_after is not None:
+        cost = max(0.0, float(spent_after) - float(spent_before))
+    if budget_errors:
+        return {
+            "metric": domain["metric"],
+            "n": len(cases),
+            "scored": 0,
+            "errors": len(cases),
+            "value": None,
+            "unfinished": True,
+            "reason": "held-out cases were refused for spending",
+            "cost_usd": cost,
+            "run_error": budget_errors[0],
+        }
+    scored = score_predictions(domain, cases, predictions)
+    scored["cost_usd"] = cost
+    scored["run_error"] = started_error
+    scored["predictions"] = [
+        {"id": case.get("id"), "answer": pred}
+        for case, pred in zip(cases, predictions)
+    ]
+    return scored
+
+
 def score_eval(domain: dict[str, Any], cases: list[dict[str, Any]], proc: subprocess.CompletedProcess[str], model: str) -> dict[str, Any]:
     started_error = None
     scorecard: dict[str, Any] = {}
@@ -454,14 +513,24 @@ def run_domain(
     prior_row: dict[str, Any] | None = None,
     checkpoint: Any = None,
     build_timeout: int | None = None,
+    proxy: SpendProxy | None = None,
+    canary: str = "",
+    sealed_root: Path | None = None,
 ) -> tuple[dict[str, Any], float]:
     domain_dir = ROOT / "domains" / domain["id"]
     train = load_jsonl(domain_dir / "train.jsonl")
     holdout = load_jsonl(domain_dir / "holdout.jsonl")
     goal = (domain_dir / domain["goal_file"]).read_text(encoding="utf-8").strip()
+    agent_dir = work / domain["id"] / "agent"
+    agent_dir.mkdir(parents=True, exist_ok=True)
+    sealed_dir = (sealed_root or work / "sealed") / domain["id"]
+    holdout_path, holdout = seal_holdout(domain_dir, sealed_dir, agent_dir, canary)
+    train_path = agent_dir / "train.jsonl"
     db = work / f"{domain['id']}.db"
     local = env.copy()
     local["AGENT_FACTORY_DB"] = str(db)
+    if proxy is not None:
+        proxy.set_phase("build")
     if remaining <= 0:
         raise SpendCapReached("spend cap reached")
     prior_build = (prior_row or {}).get("build") if isinstance((prior_row or {}).get("build"), dict) else None
@@ -496,7 +565,7 @@ def run_domain(
                 "--goal",
                 goal,
                 "--cases",
-                str(domain_dir / "train.jsonl"),
+                str(train_path),
                 "--domain",
                 domain["id"],
                 "--spending-limit",
@@ -505,7 +574,7 @@ def run_domain(
                 str(rounds),
                 "--json",
             ]
-        build_proc = run_cli(bin_path, build_args, local, timeout=build_timeout)
+        build_proc = run_cli(bin_path, build_args, local, timeout=build_timeout, cwd=agent_dir)
         build_seconds = time.time() - started
         build = parse_json_or_none(build_proc.stdout) or parse_json_or_none(build_proc.stderr) or saved_build(db)
         if continue_build and not build_finished(build) and resume_unusable(build_proc, build):
@@ -518,7 +587,7 @@ def run_domain(
                 "--goal",
                 goal,
                 "--cases",
-                str(domain_dir / "train.jsonl"),
+                str(train_path),
                 "--domain",
                 domain["id"],
                 "--spending-limit",
@@ -528,7 +597,7 @@ def run_domain(
                 "--json",
             ]
             started = time.time()
-            build_proc = run_cli(bin_path, build_args, local, timeout=build_timeout)
+            build_proc = run_cli(bin_path, build_args, local, timeout=build_timeout, cwd=agent_dir)
             build_seconds = time.time() - started
             build = parse_json_or_none(build_proc.stdout) or parse_json_or_none(build_proc.stderr) or saved_build(db)
     row: dict[str, Any] = {
@@ -605,7 +674,6 @@ def run_domain(
     def note_eval_cost(before: float | None, scored: dict[str, Any]) -> float:
         return float(scored.get("cost_usd") or 0.0)
 
-    holdout_path = domain_dir / "holdout.jsonl"
     prior_team = (prior_row or {}).get("team") if resume_build else None
     prior_single = (prior_row or {}).get("single") if resume_build else None
     team_done = bool(prior_team and not prior_team.get("unfinished") and not prior_team.get("run_error") and ((prior_team.get("skipped") and not row["team_kept"]) or (prior_team.get("scored") or 0) > 0))
@@ -626,8 +694,10 @@ def run_domain(
             }
         else:
             before = factory_spent(bin_path, domain["id"], local)
-            team_proc = run_cli(bin_path, ["eval", "--domain", domain["id"], "--cases", str(holdout_path), "--live"], local)
-            row["team"] = score_eval(domain, holdout, team_proc, WORKER_MODEL)
+            if proxy is not None:
+                proxy.set_phase("team")
+            team_proc = run_cli(bin_path, ["run", "--domain", domain["id"], "--cases", str(holdout_path)], local, cwd=agent_dir)
+            row["team"] = score_run(domain, holdout, team_proc, before, factory_spent(bin_path, domain["id"], local))
             spent += note_eval_cost(before, row["team"])
             if cap and cap.snapshot().get("refused") and ((row["team"].get("scored") or 0) < len(holdout) or row["team"].get("run_error")):
                 row["team"] = unfinished_score(domain["metric"], "spend cap reached during the team eval", len(holdout))
@@ -676,8 +746,10 @@ def run_domain(
             if disable.returncode != 0:
                 row["team"]["run_error"] = ((row["team"].get("run_error") or "") + " disable-specialists: " + (disable.stderr or ""))[:1500]
         before = factory_spent(bin_path, domain["id"], local)
-        single_proc = run_cli(bin_path, ["eval", "--domain", domain["id"], "--cases", str(holdout_path), "--live"], local)
-        row["single"] = score_eval(domain, holdout, single_proc, WORKER_MODEL)
+        if proxy is not None:
+            proxy.set_phase("single")
+        single_proc = run_cli(bin_path, ["run", "--domain", domain["id"], "--cases", str(holdout_path)], local, cwd=agent_dir)
+        row["single"] = score_run(domain, holdout, single_proc, before, factory_spent(bin_path, domain["id"], local))
         spent += note_eval_cost(before, row["single"])
         if cap and cap.snapshot().get("refused") and ((row["single"].get("scored") or 0) < len(holdout) or row["single"].get("run_error")):
             row["single"] = unfinished_score(domain["metric"], "spend cap reached during the single-agent eval", len(holdout))
@@ -770,6 +842,9 @@ def main() -> int:
     stop_reason = ""
     work = out / "work"
     work.mkdir(parents=True, exist_ok=True)
+    sealed_root = out / "sealed"
+    sealed_root.mkdir(parents=True, exist_ok=True)
+    canary = str(prior_report.get("canary") or "") or new_canary()
     attempt = {
         "cap_usd": args.spend_cap_usd,
         "spent_before_usd": already_spent,
@@ -812,7 +887,7 @@ def main() -> int:
                     kept = [row for row in rows if row.get("id") != domain_id]
                     persist(kept + [partial], False, "")
 
-                row, domain_spent = run_domain(bin_path, domain, env, remaining, rounds, work, cap, prior, checkpoint, args.build_timeout_seconds)
+                row, domain_spent = run_domain(bin_path, domain, env, remaining, rounds, work, cap, prior, checkpoint, args.build_timeout_seconds, proxy, canary, sealed_root)
             except SpendCapReached as exc:
                 stopped = True
                 stop_reason = str(exc)
@@ -833,13 +908,29 @@ def main() -> int:
                 stop_reason = "spend cap reached"
                 break
     finally:
+        transcripts: list[dict[str, Any]] = []
+        sampling: dict[str, Any] = {}
+        audit: dict[str, Any] = {"passed": False, "findings": ["audit did not run"]}
         if proxy is not None:
             spent = max(spent, float(proxy.spend_cap.snapshot()["spent"]))
             if proxy.spend_cap.snapshot()["refused"]:
                 stopped = True
                 stop_reason = stop_reason or "spend cap reached"
             models_seen = proxy.models_seen()
+            transcripts = proxy.transcripts()
+            sampling = proxy.sampling()
             proxy.stop()
+        holdout_all = []
+        train_all = []
+        for domain in selected:
+            folder = ROOT / "domains" / domain["id"]
+            holdout_all.extend(load_jsonl(folder / "holdout.jsonl"))
+            train_all.extend(load_jsonl(folder / "train.jsonl"))
+        audit = audit_transcripts(transcripts, canary=canary, sealed_dir=sealed_root, holdout=holdout_all, train=train_all)
+        (out / "transcripts.jsonl").write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in transcripts), encoding="utf-8")
+        if not audit["passed"]:
+            stopped = True
+            stop_reason = "transcript audit failed"
         if fake is not None:
             fake.stop()
 
@@ -850,9 +941,15 @@ def main() -> int:
         stopped = True
         stop_reason = stop_reason or "run did not finish"
     report = make_report(mode, args.spend_cap_usd, spent, stopped, stop_reason, rows, args.offline, attempts, [item["id"] for item in selected], args.steward_model, args.judge_model, args.arbiter_model, models_seen)
+    report["canary"] = canary
+    report["sealed"] = True
+    report["audit"] = audit
+    report["sampling"] = sampling
     write_ledger(out / "spend.json", spent, 0.0, args.spend_cap_usd, attempts, [item["id"] for item in selected])
     write_results(out, report)
     print(json.dumps({"out": str(out), "spent_usd": spent, "stopped_early": stopped, "domains": [row["id"] for row in rows]}))
+    if not audit.get("passed"):
+        return 1
     if args.offline and offline_failed(rows):
         return 1
     if not rows and not stopped:

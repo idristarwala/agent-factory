@@ -43,6 +43,10 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Judge: `{report.get('judge_model')}`",
         f"- Arbiter: `{report.get('arbiter_model')}`",
         f"- Models the proxy saw: `{', '.join(report.get('models_seen') or []) or 'none'}`",
+        f"- Sealed: `{report.get('sealed')}`",
+        f"- Transcript audit: `{'passed' if (report.get('audit') or {}).get('passed') else 'failed'}`",
+        f"- Temperature: `{(report.get('sampling') or {}).get('temperature')}`",
+        f"- Seed: `{(report.get('sampling') or {}).get('seed')}`",
         "",
         (
             "This scorecard records a dry-run with a fake provider. Those numbers are not evidence of live accuracy."

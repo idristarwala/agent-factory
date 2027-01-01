@@ -76,9 +76,11 @@ def wape(pairs: list[tuple[float, float]]) -> float | None:
     if not pairs:
         return None
     denom = sum(abs(actual) for _, actual in pairs)
+    numer = sum(abs(pred - actual) for pred, actual in pairs)
     if denom == 0:
-        return 0.0
-    return sum(abs(pred - actual) for pred, actual in pairs) / denom
+        # A zero denominator is a perfect score only when every prediction is also zero.
+        return 0.0 if numer == 0 else None
+    return numer / denom
 
 
 def budget_refusal(error: str | None) -> bool:

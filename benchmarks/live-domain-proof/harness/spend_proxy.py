@@ -152,6 +152,36 @@ class ProxyHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A003
         return
 
+    def _record(self, request: bytes, response: bytes, model: str) -> None:
+        log = getattr(self.server, "transcripts", None)
+        lock = getattr(self.server, "transcript_lock", None)
+        if log is None:
+            return
+        try:
+            payload = json.loads(request.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        try:
+            reply = json.loads(response.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            reply = {"raw": response.decode("utf-8", "replace")[:4000]}
+        row = {
+            "phase": getattr(self.server, "phase", ""),
+            "model": model or str(payload.get("model") or ""),
+            "temperature": payload.get("temperature"),
+            "seed": payload.get("seed"),
+            "top_p": payload.get("top_p"),
+            "messages": payload.get("messages"),
+            "response": reply,
+        }
+        if lock is not None:
+            with lock:
+                log.append(row)
+        else:
+            log.append(row)
+
     def do_POST(self) -> None:  # noqa: N802
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length)
@@ -188,6 +218,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
             # The request was sent, so the provider may already have charged it.
             self.spend_cap.pay(held, held)
             body = json.dumps({"error": {"message": str(exc)}}).encode("utf-8")
+            self._record(raw, body, model)
             self.send_response(502)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -200,6 +231,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
             # reply is charged the reservation, because the call already ran.
             cost = 0.0 if status >= 400 else held
         self.spend_cap.pay(held, cost)
+        self._record(raw, payload, model)
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
@@ -222,10 +254,29 @@ class SpendProxy:
         self.spend_cap = cap
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.server.seen_models = set()
+        self.server.transcripts = []
+        self.server.transcript_lock = threading.Lock()
+        self.server.phase = ""
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
     def models_seen(self) -> list[str]:
         return sorted(getattr(self.server, "seen_models", set()))
+
+    def set_phase(self, phase: str) -> None:
+        self.server.phase = phase
+
+    def transcripts(self) -> list[dict[str, Any]]:
+        return list(getattr(self.server, "transcripts", []))
+
+    def sampling(self) -> dict[str, Any]:
+        temps = sorted({row.get("temperature") for row in self.transcripts()}, key=lambda item: str(item))
+        seeds = sorted({row.get("seed") for row in self.transcripts()}, key=lambda item: str(item))
+        return {
+            "temperature": temps[0] if len(temps) == 1 else temps,
+            "seed": seeds[0] if len(seeds) == 1 else seeds,
+            "recorded_calls": len(self.transcripts()),
+            "note": "null means the factory did not send that field, so the provider default applied",
+        }
 
     @property
     def url(self) -> str:

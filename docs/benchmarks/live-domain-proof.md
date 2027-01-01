@@ -28,7 +28,9 @@ Provenance notes sit beside each sample. `datasets.json` lists the source URLs a
 
 ## Splits
 
-Training and held-out identifiers do not overlap. Classification samples keep every label in the training split. Retail cases are one forecast window per stock item, split by stock item, so a held-out week cannot appear in any training history. Every item forecasts the last complete week in the extract, 2011-11-28. Missing retail weeks, including a zero target, are zeros. The incomplete week of 2011-12-05 is not used. The training split keeps enough distinct targets that the forecast stays a numeric answer. The held-out files are used only after the build finishes.
+Training and held-out identifiers do not overlap. Classification samples keep every label in the training split. Retail training cases forecast the week of 2011-11-21. Held-out retail cases forecast the later week of 2011-11-28, from a later origin, and they use different stock items. Missing retail weeks, including a zero target, are zeros. The incomplete week of 2011-12-05 is not used. The training split keeps enough distinct targets that the forecast stays a numeric answer.
+
+Held-out answers stay in a sealed directory outside the factory workspace. The factory is given a copy of each held-out case with `expected` removed, and it answers those cases with `agent-factory run`. The harness scores the predictions against the sealed answers. A canary string is stored only in the sealed answer file. After the run, the harness audits every model request and reply for that canary, the sealed answer path, and held-out answers or ids that appear during the build. A failed audit fails the run. The scorecard records whether each call sent a temperature or a seed.
 
 ## Models
 
@@ -57,9 +59,9 @@ A live run of all four domains is meant to cost a few dollars. The default cap i
 
 ## Baselines
 
-- Incident triage: the training majority priority for the incident category, with the overall training majority as fallback. Impact and urgency are not in the cases.
-- Retail demand: repeat the latest known week (`today`).
-- Support routing: keyword rules for the eight queues.
+- Incident triage: the training majority priority among cases that share the most recorded fields. Impact and urgency are not in the cases, because in this extract those two fields determine priority.
+- Retail demand: Holt linear exponential smoothing on the eight-week history. This is a pure-Python fallback, not statsforecast.
+- Support routing: TF-IDF features and one-versus-rest logistic regression fit on the training messages.
 - Document extraction: a regular expression for the brand and a fixed route word list.
 
 These are simple hand-written baselines, not production systems.
@@ -92,4 +94,4 @@ Both write `results.json` and `SCORECARD.md` under `benchmarks/live-domain-proof
 - Document extraction scores published openFDA `brand_name` and `route` only. The brand must appear in the excerpt.
 - Incident cases omit impact and urgency. In this extract those two fields determine priority, so leaving them in would make the hand-written rule score every held-out case.
 - A missing forecast is scored as a full miss. A live scorecard is published only after a live run.
-- The retail sample keeps 60 distinct answers and one zero week. Held-out item 20668 accounts for 1,656 of the 3,163 units in the WAPE denominator.
+- The retail sample keeps distinct training answers and a zero week. Held-out item 20668 accounts for 1,656 of the 2,671 units in the WAPE denominator.
