@@ -16,7 +16,7 @@ func TestAnswerFormatGoesWithTools(t *testing.T) {
 		{"openai", "openai", "gpt-4.1", `"response_format":{"json_schema":{"name":"answer"`},
 		{"openai", "openai", "gpt-6-luna", `"text":{"format":{"name":"answer"`},
 		{"anthropic", "anthropic", "claude-haiku-5-5", `"output_config":{"format":{"schema":`},
-		{"gemini", "gemini", "gemini-3.5-flash-lite", `"responseSchema":{`},
+		{"gemini", "gemini", "gemini-3.5-flash-lite", `"responseJsonSchema":{`},
 		{"gemini", "gemini", "gemini-2.5-flash", ""},
 		{"openai-compatible", "openai", "deepseek/x", ""},
 	} {

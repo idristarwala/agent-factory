@@ -816,7 +816,8 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			if p.formatWithTools(req) {
 				cfg := payload["generationConfig"].(map[string]any)
 				cfg["responseMimeType"] = "application/json"
-				cfg["responseSchema"] = sanitizeGeminiSchema(req.JSONSchema)
+				// With tools, Gemini takes the schema as plain JSON Schema.
+				cfg["responseJsonSchema"] = req.JSONSchema
 			}
 		}
 		if thinking := geminiThinking(p.model, p.effort(req), p.tokenBudget(req)); thinking != nil {
