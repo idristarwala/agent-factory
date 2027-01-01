@@ -231,6 +231,20 @@ jobs:
           pattern="$(go run scripts/postgres_tests.go ./internal/store)"
           DATABASE_URL="${POSTGRES_URL}/agent_factory_store?sslmode=disable" \
             go test -race -timeout 10m ./internal/store -count=1 -run "$pattern"
+      - name: api tests on PostgreSQL
+        if: ${{ !cancelled() }}
+        run: |
+          psql "${POSTGRES_URL}/agent_factory" -c 'CREATE DATABASE agent_factory_api'
+          pattern="$(go run scripts/postgres_tests.go ./internal/api)"
+          DATABASE_URL="${POSTGRES_URL}/agent_factory_api?sslmode=disable" \
+            go test -race -timeout 10m ./internal/api -count=1 -run "$pattern"
+      - name: streams tests on PostgreSQL
+        if: ${{ !cancelled() }}
+        run: |
+          psql "${POSTGRES_URL}/agent_factory" -c 'CREATE DATABASE agent_factory_streams'
+          pattern="$(go run scripts/postgres_tests.go ./internal/streams)"
+          DATABASE_URL="${POSTGRES_URL}/agent_factory_streams?sslmode=disable" \
+            go test -race -timeout 10m ./internal/streams -count=1 -run "$pattern"
 
   web:
     name: web

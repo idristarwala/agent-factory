@@ -171,13 +171,14 @@ const (
 )
 
 type Person struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Authorities []string `json:"authorities"`
-	DomainIDs   []string `json:"domain_ids,omitempty"`
-	Skills      []string `json:"skills,omitempty"`
-	Email       string   `json:"email,omitempty"`
-	OIDCSubject string   `json:"oidc_subject,omitempty"`
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Authorities     []string `json:"authorities"`
+	DomainIDs       []string `json:"domain_ids,omitempty"`
+	Skills          []string `json:"skills,omitempty"`
+	Email           string   `json:"email,omitempty"`
+	OIDCSubject     string   `json:"oidc_subject,omitempty"`
+	OIDCAuthorities []string `json:"oidc_authorities,omitempty"`
 }
 
 // ScoringConfig selects exact or numeric forecast scoring for a domain or field.
@@ -1871,16 +1872,17 @@ type CaseBoardView struct {
 
 // APIToken is a named, scoped, expiring credential. The raw secret is never stored.
 type APIToken struct {
-	ID         string   `json:"id"`
-	ActorID    string   `json:"actor_id"`
-	Name       string   `json:"name"`
-	Scopes     []string `json:"scopes,omitempty"`
-	ExpiresAt  string   `json:"expires_at,omitempty"`
-	RevokedAt  string   `json:"revoked_at,omitempty"`
-	CreatedAt  string   `json:"created_at"`
-	LastUsedAt string   `json:"last_used_at,omitempty"`
-	Token      string   `json:"token,omitempty"`
-	TenantID   string   `json:"tenant_id,omitempty"`
+	ID            string   `json:"id"`
+	ActorID       string   `json:"actor_id"`
+	Name          string   `json:"name"`
+	Scopes        []string `json:"scopes,omitempty"`
+	ExpiresAt     string   `json:"expires_at,omitempty"`
+	RevokedAt     string   `json:"revoked_at,omitempty"`
+	CreatedAt     string   `json:"created_at"`
+	LastUsedAt    string   `json:"last_used_at,omitempty"`
+	Token         string   `json:"token,omitempty"`
+	TenantID      string   `json:"tenant_id,omitempty"`
+	FullAuthority bool     `json:"-"`
 }
 
 // SessionInfo is a stored browser session without the cookie secret.

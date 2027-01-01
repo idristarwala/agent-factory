@@ -278,7 +278,7 @@ func (f *Factory) materializeInvestigationDataset(req InvestigationRequest) ([]d
 			return nil, snap, err
 		}
 		src := f.sourceFor(req.DomainID)
-		decl := f.Declaratives[req.DomainID]
+		decl := f.Declaratives[f.mapKey(req.DomainID)]
 		for _, name := range req.Sources {
 			lookup := sourceLookup(src, source.Request{Fact: name, Input: req.Filters})
 			if lookup.Status != model.EvidencePresent {

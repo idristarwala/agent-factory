@@ -87,7 +87,7 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Freedom is granted, never assumed
 
-**Decision:** Standing permissions are explicit, limited, and revocable. Feedback, lessons, and model output cannot widen them.
+**Decision:** Standing permissions are explicit, limited, and revocable. Feedback, lessons, and model output cannot widen them. A browser session keeps the tenant and scopes of the token that created it. An empty credential is refused. OIDC re-login replaces IdP-mapped roles and keeps authorities granted outside the IdP.
 
 **Why:** A hostile record or a careless sentence must not become permission.
 
@@ -179,7 +179,7 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Two databases, one behavior
 
-**Decision:** SQLite runs on one machine without setup. PostgreSQL runs on many nodes. Both pass the same safety tests. Tenant filters are applied on every store read and write, and lesson withdrawal uses an indexed usage table rather than a full record scan.
+**Decision:** SQLite runs on one machine without setup. PostgreSQL runs on many nodes. Both pass the same safety tests. Tenant filters are applied on every store read and write, factory runtime maps are keyed by tenant and id, and lesson withdrawal uses an indexed usage table rather than a full record scan.
 
 **Why:** Trying the system should need nothing installed, and production should need no rewrite.
 

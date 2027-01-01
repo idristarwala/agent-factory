@@ -57,8 +57,10 @@ def required_scope(method: str, path: str) -> str:
             return "decide"
         if path in {"/api/status", "/api/metrics", "/api/auth/me", "/api/auth/oidc"} or path.startswith("/api/v1/openapi"):
             return ""
-        if path in {"/healthz", "/readyz", "/metrics", "/api/openapi.json"}:
+        if path in {"/healthz", "/readyz", "/api/openapi.json"}:
             return ""
+        if path == "/metrics":
+            return "owner"
         return "decide"
     if path.startswith("/api/tokens") or path.startswith("/api/actors") or path.startswith("/api/sessions"):
         return "owner"

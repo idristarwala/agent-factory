@@ -385,7 +385,7 @@ Physical tables are defined in `internal/store`, in `schema.go` and the migratio
 | `work_queue` | `(tenant_id, id)` | Ready, leased, or done work with fencing tokens |
 | `schema_migrations` | `version` | Applied schema versions |
 | `credentials` | `(tenant_id, actor_id)` | Hashed API tokens for stored actors |
-| `sessions` | `(tenant_id, id)` | Signed browser sessions |
+| `sessions` | `(tenant_id, id)` | Signed browser sessions bound to a token's tenant and scopes |
 | `model_usage` | `(tenant_id, id)` | Persisted prompt/completion tokens and computed cost per model call |
 | `decision_pins` | `(tenant_id, id)` | Human-decision pins keyed by domain, subject, and field |
 | `proposal_sets` | `(tenant_id, id)` | Coherent multi-item proposal sets and their atomic state |
@@ -535,6 +535,9 @@ erDiagram
     TEXT token_hash
     TEXT expires_at
     TEXT created_at
+    TEXT token_id
+    TEXT scopes
+    INTEGER full_authority
   }
   model_usage {
     TEXT id PK

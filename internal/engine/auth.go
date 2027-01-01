@@ -11,6 +11,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
 const (
@@ -76,6 +77,10 @@ func (f *Factory) AuthenticateToken(token string) (model.Person, error) {
 }
 
 func (f *Factory) CreateSession(actorID string) (string, error) {
+	return f.CreateSessionFromToken(actorID, FullAuthorityToken(actorID, f.currentTenant()))
+}
+
+func (f *Factory) CreateSessionFromToken(actorID string, tok model.APIToken) (string, error) {
 	secret, err := f.SessionSecret()
 	if err != nil {
 		return "", err
@@ -84,34 +89,77 @@ func (f *Factory) CreateSession(actorID string) (string, error) {
 	now := f.Clock.Now()
 	expires := clock.Format(now.Add(sessionTTL).UTC())
 	cookie := auth.SignSession(secret, sessionID)
-	if err := f.Store.PutSession(sessionID, actorID, auth.HashToken(cookie), expires, f.Clock.NowISO()); err != nil {
+	tenant := strings.TrimSpace(tok.TenantID)
+	if tenant == "" {
+		tenant = f.currentTenant()
+	}
+	scoped := f
+	if tenant != f.currentTenant() {
+		scoped = f.withTenantID(tenant)
+	}
+	full := tok.FullAuthority || (tok.ID != "" && (len(tok.Scopes) == 0 || contains(tok.Scopes, "*")))
+	if err := scoped.Store.PutSessionAuth(store.SessionAuth{
+		ID: sessionID, ActorID: actorID, TokenHash: auth.HashToken(cookie), ExpiresAt: expires, CreatedAt: f.Clock.NowISO(),
+		TenantID: tenant, TokenID: tok.ID, Scopes: append([]string{}, tok.Scopes...), FullAuthority: full,
+	}); err != nil {
 		return "", err
 	}
 	return cookie, nil
 }
 
 func (f *Factory) AuthenticateSession(cookie string) (model.Person, string, error) {
+	person, sessionID, _, err := f.AuthenticateSessionFull(cookie)
+	return person, sessionID, err
+}
+
+func (f *Factory) AuthenticateSessionFull(cookie string) (model.Person, string, model.APIToken, error) {
 	secret, err := f.SessionSecret()
 	if err != nil {
-		return model.Person{}, "", err
+		return model.Person{}, "", model.APIToken{}, err
 	}
 	sessionID, ok := auth.ParseSession(secret, cookie)
 	if !ok {
-		return model.Person{}, "", errs.Refuse("unauthenticated")
+		return model.Person{}, "", model.APIToken{}, errs.Refuse("unauthenticated")
 	}
-	actorID, tokenHash, expiresAt, err := f.Store.GetSession(sessionID)
+	row, err := f.Store.LookupSession(sessionID)
 	if err != nil {
-		return model.Person{}, "", err
+		return model.Person{}, "", model.APIToken{}, err
 	}
-	if actorID == "" || tokenHash != auth.HashToken(cookie) {
-		return model.Person{}, "", errs.Refuse("unauthenticated")
+	if row == nil || row.ActorID == "" || row.TokenHash != auth.HashToken(cookie) {
+		return model.Person{}, "", model.APIToken{}, errs.Refuse("unauthenticated")
 	}
-	if expiresAt != "" && clock.After(f.Clock.NowISO(), expiresAt) {
-		_ = f.Store.DeleteSession(sessionID)
-		return model.Person{}, "", errs.Refuse("unauthenticated")
+	if row.ExpiresAt != "" && clock.After(f.Clock.NowISO(), row.ExpiresAt) {
+		_ = f.withTenantID(row.TenantID).Store.DeleteSession(sessionID)
+		return model.Person{}, "", model.APIToken{}, errs.Refuse("unauthenticated")
 	}
-	person, err := f.person(actorID)
-	return person, sessionID, err
+	scoped := f.withTenantID(row.TenantID)
+	if row.TokenID != "" && !row.FullAuthority {
+		stored, tokErr := scoped.Store.GetAPIToken(row.TokenID)
+		if tokErr != nil {
+			return model.Person{}, "", model.APIToken{}, tokErr
+		}
+		if stored == nil || stored.RevokedAt != "" {
+			return model.Person{}, "", model.APIToken{}, errs.Refuse("unauthenticated")
+		}
+		if stored.ExpiresAt != "" && clock.After(f.Clock.NowISO(), stored.ExpiresAt) {
+			return model.Person{}, "", model.APIToken{}, errs.Refuse("unauthenticated")
+		}
+	}
+	person, err := scoped.person(row.ActorID)
+	if err != nil {
+		return model.Person{}, "", model.APIToken{}, err
+	}
+	tok := model.APIToken{
+		ID: row.TokenID, ActorID: row.ActorID, Scopes: append([]string{}, row.Scopes...),
+		TenantID: row.TenantID, FullAuthority: row.FullAuthority,
+	}
+	if tok.ID == "" {
+		tok.ID = "session:" + sessionID
+	}
+	if tok.FullAuthority && len(tok.Scopes) == 0 {
+		tok.Scopes = []string{"*"}
+	}
+	return person, sessionID, tok, nil
 }
 
 func (f *Factory) LogoutSession(sessionID string) error {
@@ -268,7 +316,11 @@ func (f *Factory) allPeople() []model.Person {
 	seen := map[string]bool{}
 	var out []model.Person
 	f.mu.RLock()
-	for id, p := range f.People {
+	for key, p := range f.People {
+		if !f.ownsMapKey(key) {
+			continue
+		}
+		_, id := splitTenantMapKey(key)
 		seen[id] = true
 		out = append(out, p)
 	}
@@ -282,7 +334,7 @@ func (f *Factory) allPeople() []model.Person {
 		seen[p.ID] = true
 		out = append(out, p)
 		f.mu.Lock()
-		f.People[p.ID] = p
+		f.People[f.mapKey(p.ID)] = p
 		f.mu.Unlock()
 	}
 	return out

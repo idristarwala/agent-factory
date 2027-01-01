@@ -3299,6 +3299,12 @@
           "name": {
             "type": "string"
           },
+          "oidc_authorities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "oidc_subject": {
             "type": "string"
           },

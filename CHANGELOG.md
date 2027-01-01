@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- Browser sessions keep the tenant and scopes of the token that created them. An empty token is refused. Named-token authentication uses the token's tenant for the actor lookup and last-use update. Factory runtime maps are keyed by tenant and id. Webhooks resolve the trigger's tenant. `GET /metrics` requires owner scope. Schema version 27 stores session authority. OIDC re-login replaces IdP-mapped roles and keeps authorities granted outside the IdP. Durable stream backends rebind to the request tenant, and stream subscribers are keyed by tenant and stream. See #883 and #902.
+
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.

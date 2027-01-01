@@ -1238,9 +1238,10 @@ func (s *Store) HasCredential(actorID string) (bool, error) {
 }
 
 func (s *Store) PutSession(id, actorID, tokenHash, expiresAt, createdAt string) error {
-	_, err := s.db.Exec(s.q(`INSERT INTO sessions(id, actor_id, token_hash, expires_at, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(tenant_id, id) DO UPDATE SET actor_id = excluded.actor_id, token_hash = excluded.token_hash, expires_at = excluded.expires_at`), id, actorID, tokenHash, expiresAt, createdAt, s.currentTenantID())
-	return err
+	return s.PutSessionAuth(SessionAuth{
+		ID: id, ActorID: actorID, TokenHash: tokenHash, ExpiresAt: expiresAt, CreatedAt: createdAt,
+		TenantID: s.currentTenantID(), FullAuthority: true,
+	})
 }
 
 func (s *Store) GetSession(id string) (actorID, tokenHash, expiresAt string, err error) {
