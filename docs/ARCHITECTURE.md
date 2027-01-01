@@ -12,6 +12,7 @@ Every entity, state, and transition named here exists in the code. For the reaso
 | --- | --- | --- |
 | Process entry | `cmd/agent-factory` | CLI commands, `serve`, `worker`, `queue`, version flags |
 | Engine | `internal/engine` | Operations, learning, actions, recovery |
+| Runtime | `internal/runtime` | Case advance, work leases, compaction, loop healing, and customer replies |
 | Governance | `internal/governance` | Trust ladder, arbiter, approvals, rules, critic, and standing permissions |
 | Steward | `internal/steward` | BuildSwarm, ImproveSwarm, build budget, unseen cases |
 | Discovery | `internal/discovery` | Dataset comparison, detectors, profiling, and the bounded hypothesis loop |
@@ -50,6 +51,7 @@ flowchart TB
     HTTP["HTTP API internal/api"]
     UI["Embedded React SPA go:embed"]
     Engine["Engine"]
+    Runtime["Runtime internal/runtime"]
     Governance["Governance internal/governance"]
     Steward["Steward internal/steward"]
     Scorecard["Scorecard internal/scorecard"]
@@ -69,6 +71,7 @@ flowchart TB
   CLI --> Engine
   HTTP --> Engine
   Pool --> Engine
+  Engine --> Runtime
   Engine --> Governance
   Engine --> Steward
   Engine --> Roles
@@ -901,7 +904,7 @@ stateDiagram-v2
   done --> [*]
 ```
 
-A late worker whose fencing token does not match is rejected. Fail backoff is `1 << attempts` seconds, capped at 60. The serve pool uses concurrency 4 and a 30-second lease. While `AdvanceCase` runs, the worker heartbeats `RenewLease` so a healthy long model call keeps the lease. If the worker dies, heartbeats stop, the lease expires, and another worker reclaims the job. Transient provider failures (HTTP 5xx, 429, timeouts, connection resets) retry with bounded exponential backoff; the engine then re-enqueues the case until the attempt limit, after which it waits for a person.
+A late worker whose fencing token does not match is rejected. Fail backoff is `1 << attempts` seconds, capped at 60. The serve pool uses concurrency 4 and a 30-second lease. Claim, lease, recover, and `AdvanceCase` run in `internal/runtime`. While `AdvanceCase` runs, the worker heartbeats `RenewLease` so a healthy long model call keeps the lease. If the worker dies, heartbeats stop, the lease expires, and another worker reclaims the job. Transient provider failures (HTTP 5xx, 429, timeouts, connection resets) retry with bounded exponential backoff; the engine then re-enqueues the case until the attempt limit, after which it waits for a person.
 
 ## Model routing and domain loading
 

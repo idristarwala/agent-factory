@@ -395,11 +395,6 @@ func (rt *capabilityRuntime) survivalPayload() map[string]any {
 	return out
 }
 
-func survivalMessage(payload map[string]any) model.ChatMessage {
-	b, _ := json.Marshal(payload)
-	return model.ChatMessage{Role: "system", Name: "compaction_survival", Content: "CompactionSurvival state that must be kept: " + string(b)}
-}
-
 func deltaMessage(delta model.ToolAvailabilityDelta) model.ChatMessage {
 	b, _ := json.Marshal(delta)
 	return model.ChatMessage{Role: "system", Name: "tool_availability_delta", Content: "ToolAvailabilityDelta: " + string(b)}

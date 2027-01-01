@@ -75,7 +75,8 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 Agent Factory learns from plain-language corrections while people keep control of real changes. The core is a Go binary. Domains are declarative folders. The operator UI is TypeScript embedded in the binary.
 
 - `cmd/agent-factory`: CLI and process entry
-- `internal/engine`: operations, authority, learning, and actions
+- `internal/engine`: operations, learning, and actions
+- `internal/runtime`: case advance, work leases, compaction, loop healing, and customer replies
 - `internal/governance`: trust ladder, arbiter, approvals, rules, and related safeguards
 - `internal/steward`: BuildSwarm, ImproveSwarm, build budget, and unseen cases
 - `internal/scorecard`: Prove It scorecard build, verify, and publication checks

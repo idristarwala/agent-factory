@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"encoding/json"
@@ -9,11 +9,12 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
-const maxCustomerReplyRetries = 2
+const MaxCustomerReplyRetries = 2
 
 const customerReplyRepairPrompt = "Your previous output was empty or only an internal action or decision label. Write the full customer-facing reply now. Do not output a bare action name, decision label, or empty content."
 
-const customerReplyFallback = "I could not complete that reply. Please send the request again."
+// CustomerReplyFallback is the last reply when the model still returns a bare label.
+const CustomerReplyFallback = "I could not complete that reply. Please send the request again."
 
 var customerActionLabels = map[string]bool{
 	"respond":        true,
@@ -98,7 +99,7 @@ func normalizeCustomerReply(text string) string {
 	return text
 }
 
-func isBareCustomerLabel(text string) bool {
+func IsBareCustomerLabel(text string) bool {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return true
@@ -108,7 +109,7 @@ func isBareCustomerLabel(text string) bool {
 		return true
 	}
 	if extracted := extractRespondReply(text); extracted != "" {
-		return isBareCustomerLabel(extracted)
+		return IsBareCustomerLabel(extracted)
 	}
 	if obj := providers.ExtractJSONObject(text); obj != nil {
 		name := strings.ToLower(strings.TrimSpace(fmt.Sprint(obj["name"])))
@@ -135,7 +136,7 @@ func splitRespondToolCalls(calls []providers.ToolCall) (reply string, tools []pr
 	return reply, tools
 }
 
-func customerReplyFromModel(resp providers.Response) (reply string, tools []providers.ToolCall, ready bool) {
+func CustomerReplyFromModel(resp providers.Response) (reply string, tools []providers.ToolCall, ready bool) {
 	respondReply, tools := splitRespondToolCalls(resp.ToolCalls)
 	if len(tools) > 0 {
 		return "", tools, false
@@ -146,22 +147,22 @@ func customerReplyFromModel(resp providers.Response) (reply string, tools []prov
 	} else {
 		reply = normalizeCustomerReply(reply)
 	}
-	if isBareCustomerLabel(reply) {
+	if IsBareCustomerLabel(reply) {
 		return reply, nil, false
 	}
 	return reply, nil, true
 }
 
-func customerReplyRepairMessage() model.ChatMessage {
+func CustomerReplyRepairMessage() model.ChatMessage {
 	return model.ChatMessage{Role: "user", Name: "reply_repair", Content: customerReplyRepairPrompt}
 }
 
-func (f *Factory) noteToolObservation(c model.Case, trace model.ToolTrace) {
-	f.event("tool_call", map[string]any{
+func (r *Runner) NoteToolObservation(c model.Case, trace model.ToolTrace) {
+	r.host.Event("tool_call", map[string]any{
 		"case_id": c.ID, "tool_name": trace.ToolName, "tool_call_id": trace.ToolCallID,
 		"is_error": trace.IsError, "duration_ms": trace.DurationMS,
 	})
-	f.event("tool_result", map[string]any{
+	r.host.Event("tool_result", map[string]any{
 		"case_id": c.ID, "tool_name": trace.ToolName, "tool_call_id": trace.ToolCallID,
 		"source": toolObservationSource(trace.ToolName), "authority": "none", "tainted": true,
 		"is_error": trace.IsError,

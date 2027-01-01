@@ -211,6 +211,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Decision:** The trust ladder, arbiter, approvals, rules, critic, quorum, and standing permissions live in `internal/governance`. The engine still runs cases, scores rules in throwaway factories, and supplies store, clock, and model routing. Lesson changes still go through `ruleMu`. Money is still compared with `Domain.LimitUSD()`. The arbiter still calls a model and fails closed.
 
+### Case advance and worker runtime live in their own package
+
+**Decision:** Work-queue claim, lease, recover, and case advance live in `internal/runtime`, together with context compaction, loop healing, and customer-reply checks. The engine still observes, proposes, checks, and stores records. Recovery still marks an unproven sent action `Unknown` and never resends.
+
+**Why:** `internal/engine` held worker scheduling and the tool-loop helpers together with learning and actions, which kept the package large. Runtime can claim and advance a case without owning rule or steward work.
+
 **Why:** Authority checks should stay in one place, apart from case execution.
 
 **Why:** Searching for long enough always finds something. Numbers reported by a model are not evidence.

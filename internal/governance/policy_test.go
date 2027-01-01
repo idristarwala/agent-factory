@@ -28,7 +28,7 @@ func TestDeclaredNeverTierWins(t *testing.T) {
 	d := model.Domain{TrustLadder: model.TrustLadderConfig{
 		Enabled: true, Never: []string{"wipe"}, Tools: map[string]string{"wipe": model.ToolTierAllowed},
 	}}
-	if got := DeclaredToolTier(d, "wipe"); got != model.ToolTierNever {
+	if got := declaredToolTier(d, "wipe"); got != model.ToolTierNever {
 		t.Fatalf("never list tier = %q", got)
 	}
 }

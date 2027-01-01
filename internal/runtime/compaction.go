@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"crypto/sha256"
@@ -14,6 +14,11 @@ import (
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
+func survivalMessage(payload map[string]any) model.ChatMessage {
+	b, _ := json.Marshal(payload)
+	return model.ChatMessage{Role: "system", Name: "compaction_survival", Content: "CompactionSurvival state that must be kept: " + string(b)}
+}
+
 const (
 	defaultContextTokens          = 128000
 	defaultCompactionTrigger      = 0.8
@@ -23,7 +28,7 @@ const (
 	charsPerToken                 = 4
 )
 
-type compactionOptions struct {
+type CompactionOptions struct {
 	ContextTokens int
 	Trigger       float64
 	Target        float64
@@ -32,14 +37,14 @@ type compactionOptions struct {
 	EvidenceIDs   []string
 }
 
-type compactionResult struct {
+type CompactionResult struct {
 	Messages []model.ChatMessage
 	Tier     int
 	Tokens   int
 	Notes    []string
 }
 
-func harnessOf(d model.Domain) model.HarnessConfig {
+func HarnessOf(d model.Domain) model.HarnessConfig {
 	h := d.Harness
 	if h.ContextTokens <= 0 {
 		if v := strings.TrimSpace(os.Getenv("AGENT_FACTORY_CONTEXT_TOKENS")); v != "" {
@@ -97,7 +102,7 @@ func fillRatio(messages []model.ChatMessage, contextTokens int) float64 {
 }
 
 // CompactContext escalates through the three lossless compaction tiers until the target fill is met.
-func CompactContext(messages []model.ChatMessage, opt compactionOptions) compactionResult {
+func CompactContext(messages []model.ChatMessage, opt CompactionOptions) CompactionResult {
 	if opt.ContextTokens <= 0 {
 		opt.ContextTokens = defaultContextTokens
 	}
@@ -111,7 +116,7 @@ func CompactContext(messages []model.ChatMessage, opt compactionOptions) compact
 		opt.KeepRecent = 4
 	}
 	out := append([]model.ChatMessage{}, messages...)
-	result := compactionResult{Messages: out, Tokens: estimateTokens(out)}
+	result := CompactionResult{Messages: out, Tokens: estimateTokens(out)}
 	if fillRatio(out, opt.ContextTokens) < opt.Trigger {
 		return result
 	}
@@ -130,7 +135,7 @@ func CompactContext(messages []model.ChatMessage, opt compactionOptions) compact
 		result.Tier = 3
 		result.Notes = append(result.Notes, "tier3_hard_ceiling")
 	}
-	out = reinjectSurvival(out, opt.Survival)
+	out = ReinjectSurvival(out, opt.Survival)
 	result.Messages = out
 	result.Tokens = estimateTokens(out)
 	return result
@@ -204,7 +209,7 @@ func clearStaleToolResults(messages []model.ChatMessage, keepRecent int) []model
 	return out
 }
 
-func summarizingCompaction(messages []model.ChatMessage, opt compactionOptions) []model.ChatMessage {
+func summarizingCompaction(messages []model.ChatMessage, opt CompactionOptions) []model.ChatMessage {
 	if len(messages) == 0 {
 		return messages
 	}
@@ -243,7 +248,7 @@ func summarizingCompaction(messages []model.ChatMessage, opt compactionOptions) 
 	return out
 }
 
-func enforceHardCeiling(messages []model.ChatMessage, opt compactionOptions) []model.ChatMessage {
+func enforceHardCeiling(messages []model.ChatMessage, opt CompactionOptions) []model.ChatMessage {
 	out := summarizingCompaction(messages, opt)
 	limit := opt.ContextTokens * charsPerToken
 	if limit < 256 {
@@ -265,10 +270,10 @@ func enforceHardCeiling(messages []model.ChatMessage, opt compactionOptions) []m
 			out[i].Content = string(runes[:limit/2]) + " …[ceiling]"
 		}
 	}
-	return reinjectSurvival(ensureSystemAndCitations(out, messages, opt), opt.Survival)
+	return ReinjectSurvival(ensureSystemAndCitations(out, messages, opt), opt.Survival)
 }
 
-func ensureSystemAndCitations(compacted, original []model.ChatMessage, opt compactionOptions) []model.ChatMessage {
+func ensureSystemAndCitations(compacted, original []model.ChatMessage, opt CompactionOptions) []model.ChatMessage {
 	var out []model.ChatMessage
 	if len(original) > 0 && original[0].Role == "system" {
 		if len(compacted) == 0 || compacted[0].Role != "system" || compacted[0].Content != original[0].Content {
@@ -295,7 +300,7 @@ func ensureSystemAndCitations(compacted, original []model.ChatMessage, opt compa
 	return out
 }
 
-func reinjectSurvival(messages []model.ChatMessage, survival map[string]any) []model.ChatMessage {
+func ReinjectSurvival(messages []model.ChatMessage, survival map[string]any) []model.ChatMessage {
 	if len(survival) == 0 {
 		return messages
 	}
@@ -425,7 +430,7 @@ func containsContent(messages []model.ChatMessage, needle string) bool {
 	return false
 }
 
-func cachePrefix(messages []model.ChatMessage) string {
+func CachePrefix(messages []model.ChatMessage) string {
 	if len(messages) == 0 {
 		return ""
 	}
@@ -435,7 +440,7 @@ func cachePrefix(messages []model.ChatMessage) string {
 	return ""
 }
 
-func prefixHash(prefix string) string {
+func PrefixHash(prefix string) string {
 	sum := sha256.Sum256([]byte(prefix))
 	return hex.EncodeToString(sum[:])
 }
@@ -448,16 +453,16 @@ func WarnOnCacheBust(previous, current string) bool {
 	return previous != current
 }
 
-func (f *Factory) maybeSpill(caseID, toolName, content string, h model.HarnessConfig) string {
+func (r *Runner) MaybeSpill(caseID, toolName, content string, h model.HarnessConfig) string {
 	if len(content) <= h.ToolOutputMaxBytes {
 		return content
 	}
 	sum := sha256.Sum256([]byte(content))
 	art := model.ToolArtifact{
 		ID: ids.New("art"), CaseID: caseID, ToolName: toolName, Bytes: len(content),
-		SHA256: hex.EncodeToString(sum[:]), Body: content, CreatedAt: f.Clock.NowISO(),
+		SHA256: hex.EncodeToString(sum[:]), Body: content, CreatedAt: r.host.NowISO(),
 	}
-	_ = f.save("artifact", art.ID, art)
+	_ = r.host.Save("artifact", art.ID, art)
 	preview := content
 	runes := []rune(preview)
 	if len(runes) > h.ToolOutputPreviewBytes {
@@ -469,7 +474,7 @@ func (f *Factory) maybeSpill(caseID, toolName, content string, h model.HarnessCo
 		"hint": "Call read_artifact with artifact_id, offset, and length to inspect slices.",
 	}
 	b, _ := json.Marshal(payload)
-	f.event("tool_output_spill", map[string]any{"case_id": caseID, "artifact_id": art.ID, "bytes": art.Bytes, "tool": toolName})
+	r.host.Event("tool_output_spill", map[string]any{"case_id": caseID, "artifact_id": art.ID, "bytes": art.Bytes, "tool": toolName})
 	return string(b)
 }
 
@@ -518,20 +523,20 @@ func dropOldestMessageGroup(messages []model.ChatMessage) ([]model.ChatMessage, 
 }
 
 // ReadArtifactSlice returns a byte range of a spilled tool artifact.
-func (f *Factory) ReadArtifactSlice(artifactID string, offset, length int) (map[string]any, error) {
-	return f.ReadArtifactSliceForCase("", artifactID, offset, length)
+func (r *Runner) ReadArtifactSlice(artifactID string, offset, length int) (map[string]any, error) {
+	return r.ReadArtifactSliceForCase("", artifactID, offset, length)
 }
 
 // ReadArtifactSliceForCase returns a slice only when the artifact belongs to the case.
-func (f *Factory) ReadArtifactSliceForCase(caseID, artifactID string, offset, length int) (map[string]any, error) {
-	raw, err := f.Store.Get("artifact", artifactID)
+func (r *Runner) ReadArtifactSliceForCase(caseID, artifactID string, offset, length int) (map[string]any, error) {
+	raw, err := r.host.Get("artifact", artifactID)
 	if err != nil {
 		return nil, err
 	}
 	if raw == nil {
 		return nil, fmt.Errorf("unknown artifact %s", artifactID)
 	}
-	art, err := decode[model.ToolArtifact](raw)
+	art, err := decodeArtifact(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -558,19 +563,19 @@ func (f *Factory) ReadArtifactSliceForCase(caseID, artifactID string, offset, le
 	}, nil
 }
 
-func (f *Factory) compactIfNeeded(c model.Case, d model.Domain, messages []model.ChatMessage, survival map[string]any, evidenceIDs []string) ([]model.ChatMessage, compactionResult) {
-	h := harnessOf(d)
-	opt := compactionOptions{
+func (r *Runner) CompactIfNeeded(c model.Case, d model.Domain, messages []model.ChatMessage, survival map[string]any, evidenceIDs []string) ([]model.ChatMessage, CompactionResult) {
+	h := HarnessOf(d)
+	opt := CompactionOptions{
 		ContextTokens: h.ContextTokens, Trigger: h.CompactionTrigger, Target: h.CompactionTarget,
 		KeepRecent: 4, Survival: survival, EvidenceIDs: evidenceIDs,
 	}
 	if fillRatio(messages, h.ContextTokens) < h.CompactionTrigger {
-		return messages, compactionResult{Messages: messages, Tokens: estimateTokens(messages)}
+		return messages, CompactionResult{Messages: messages, Tokens: estimateTokens(messages)}
 	}
 	result := CompactContext(messages, opt)
-	result.Messages = repairChatToolPairing(result.Messages)
+	result.Messages = r.host.RepairChatToolPairing(result.Messages)
 	result.Tokens = estimateTokens(result.Messages)
-	f.event("context_compaction", map[string]any{"case_id": c.ID, "tier": result.Tier, "tokens": result.Tokens, "notes": result.Notes})
+	r.host.Event("context_compaction", map[string]any{"case_id": c.ID, "tier": result.Tier, "tokens": result.Tokens, "notes": result.Notes})
 	return result.Messages, result
 }
 

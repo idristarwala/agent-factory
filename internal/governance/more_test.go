@@ -187,13 +187,13 @@ func TestTrustQueriesAndDemotion(t *testing.T) {
 	if _, err := s.ListTierChanges("d1"); err != nil {
 		t.Fatal(err)
 	}
-	if !TrustLadderActive(d) {
+	if !trustLadderActive(d) {
 		t.Fatal("ladder should be active")
 	}
-	if !ActionLooksDestructive(d, model.Action{Reversibility: model.Irreversible}, nil) {
+	if !actionLooksDestructive(d, model.Action{Reversibility: model.Irreversible}, nil) {
 		t.Fatal("irreversible action")
 	}
-	if !ToolLooksDestructive(d, "delete_row", nil) {
+	if !toolLooksDestructive(d, "delete_row", nil) {
 		t.Fatal("delete tool")
 	}
 }

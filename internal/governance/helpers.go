@@ -71,15 +71,6 @@ func asMap(v any) map[string]any {
 	return map[string]any{}
 }
 
-func anySlice(v any) []any {
-	switch t := v.(type) {
-	case []any:
-		return t
-	default:
-		return nil
-	}
-}
-
 func asString(v any) string {
 	if v == nil {
 		return ""

@@ -3,7 +3,7 @@
 
 The guard:
 - loads every discovered pack into an unmodified engine binary
-- fails if internal/engine, internal/discovery, internal/steward, internal/governance, or internal/domains contains a pack id or a
+- fails if internal/engine, internal/discovery, internal/steward, internal/governance, internal/runtime, or internal/domains contains a pack id or a
   pack-unique slice/mechanism name that is not in the historical default vocabulary
 - fails a pack-only tree when domain test cannot run
 - can be pointed at a synthetic engine file to prove the domain-specific branch check
@@ -96,10 +96,10 @@ def git_coupling() -> list[str]:
             return []
     names = [line.strip() for line in diff.splitlines() if line.strip()]
     pack_changed = any(name.startswith("benchmarks/phase13/domains/") or name.startswith("examples/") for name in names)
-    engine_changed = [name for name in names if name.startswith("internal/engine/") or name.startswith("internal/discovery/") or name.startswith("internal/steward/") or name.startswith("internal/governance/") or name.startswith("internal/domains/")]
+    engine_changed = [name for name in names if name.startswith("internal/engine/") or name.startswith("internal/discovery/") or name.startswith("internal/steward/") or name.startswith("internal/governance/") or name.startswith("internal/runtime/") or name.startswith("internal/domains/")]
     if pack_changed and engine_changed:
         # Generic contract files are allowed; pack-id mentions in the diff are not.
-        patch = subprocess.check_output(["git", "diff", "origin/main...HEAD", "--", "internal/engine", "internal/discovery", "internal/steward", "internal/governance", "internal/domains"], cwd=str(REPO), text=True, stderr=subprocess.DEVNULL)
+        patch = subprocess.check_output(["git", "diff", "origin/main...HEAD", "--", "internal/engine", "internal/discovery", "internal/steward", "internal/governance", "internal/runtime", "internal/domains"], cwd=str(REPO), text=True, stderr=subprocess.DEVNULL)
         packs = discover_packs()
         hits = []
         for pack in packs:
@@ -118,6 +118,7 @@ def main() -> int:
     parser.add_argument("--discovery-root", default=str(REPO / "internal" / "discovery"))
     parser.add_argument("--steward-root", default=str(REPO / "internal" / "steward"))
     parser.add_argument("--governance-root", default=str(REPO / "internal" / "governance"))
+    parser.add_argument("--runtime-root", default=str(REPO / "internal" / "runtime"))
     parser.add_argument("--domains-root", default=str(REPO / "internal" / "domains"))
     parser.add_argument("--skip-load", action="store_true")
     parser.add_argument("--simulate-engine-file", default="")
@@ -129,8 +130,9 @@ def main() -> int:
     discovery_root = Path(args.discovery_root)
     steward_root = Path(args.steward_root)
     governance_root = Path(args.governance_root)
+    runtime_root = Path(args.runtime_root)
     domains_root = Path(args.domains_root)
-    hits = scan_engine(engine_root, packs) + scan_engine(discovery_root, packs) + scan_engine(steward_root, packs) + scan_engine(governance_root, packs) + scan_engine(domains_root, packs)
+    hits = scan_engine(engine_root, packs) + scan_engine(discovery_root, packs) + scan_engine(steward_root, packs) + scan_engine(governance_root, packs) + scan_engine(runtime_root, packs) + scan_engine(domains_root, packs)
     if args.simulate_engine_file:
         simulated = Path(args.simulate_engine_file)
         hits.extend(scan_engine(simulated.parent, packs) if simulated.is_dir() else [])
