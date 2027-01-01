@@ -3,6 +3,7 @@ package providers_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -199,7 +200,7 @@ func TestOtherProvidersSearchTheWebWithSources(t *testing.T) {
 		})
 	}
 	// OpenRouter is known by its address, so its transport is replaced here.
-	for cost, fee := range map[float64]float64{0: 0.007, 0.03: 0} {
+	for _, cost := range []float64{0, 0.03} {
 		var sent json.RawMessage
 		old := http.DefaultTransport
 		http.DefaultTransport = roundTrip(func(r *http.Request) *http.Response {
@@ -214,11 +215,14 @@ func TestOtherProvidersSearchTheWebWithSources(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(sent), `"plugins":[{"id":"web","max_results":5}]`) || strings.Contains(string(sent), "response_format") {
+		if !strings.Contains(string(sent), `"plugins":[{"engine":"exa","id":"web","max_results":5}]`) || strings.Contains(string(sent), "response_format") {
 			t.Fatalf("sent %s", sent)
 		}
 		// A link that OpenRouter does not vouch for is not a source.
-		checkCited(t, resp, open+" See [this](https://made-up.example/z).", "A B", fee)
+		checkCited(t, resp, open+" See [this](https://made-up.example/z).", "A B", 0.007)
+		if resp.Usage.CostUSD != cost {
+			t.Fatalf("reported cost %v, want %v", resp.Usage.CostUSD, cost)
+		}
 	}
 }
 
@@ -240,5 +244,42 @@ func checkCited(t *testing.T, resp providers.Response, text, titles string, fee 
 	}
 	if math.Abs(resp.Usage.ToolUSD-fee) > 1e-9 {
 		t.Fatalf("searches cost %v, want %v", resp.Usage.ToolUSD, fee)
+	}
+}
+
+func TestPausedClaudeSearchIsContinued(t *testing.T) {
+	cited := func(text, url, title string) map[string]any {
+		return map[string]any{"type": "text", "text": text, "citations": []map[string]any{{"type": "web_search_result_location", "url": url, "title": title, "encrypted_index": "keep"}}}
+	}
+	first, second := cited("Zürich: 20 €", "https://a.example/x", "A"), cited(". It rose", "https://b.example/y", "B")
+	for _, finishes := range []bool{true, false} {
+		var bodies []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(raw))
+			stop, content := "pause_turn", []map[string]any{first}
+			if finishes && len(bodies) == 2 {
+				stop, content = "end_turn", []map[string]any{second, {"type": "text", "text": "."}}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"stop_reason": stop, "content": content,
+				"usage": map[string]any{"input_tokens": 10, "output_tokens": 5, "server_tool_use": map[string]any{"web_search_requests": 1}}})
+		}))
+		resp, err := providers.NewAnthropic(srv.URL, "k", "claude-haiku-5-5").Complete(context.Background(),
+			providers.Request{Purpose: "web_search", WebSearch: true, Messages: []providers.Message{{Role: "user", Content: "Price?"}}})
+		srv.Close()
+		if !finishes {
+			// Half an answer is not an answer, but all of it is paid for.
+			if err == nil || resp.Text != "" || resp.Search != nil || len(bodies) != 4 || math.Abs(resp.Usage.ToolUSD-0.04) > 1e-9 || resp.Usage.PromptTokens != 40 {
+				t.Fatalf("after %d calls: %+v, %v", len(bodies), resp, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkCited(t, resp, "Zürich: 20 €. It rose.", "A B", 0.02)
+		if resp.Usage.PromptTokens != 20 || len(bodies) != 2 || !strings.Contains(bodies[1], `"encrypted_index":"keep"`) || !strings.Contains(bodies[1], `"role":"assistant"`) {
+			t.Fatalf("usage %+v, sent %v", resp.Usage, bodies)
+		}
 	}
 }

@@ -311,9 +311,9 @@ Agents get a `web_search` tool that uses the search of the worker model's provid
   | Claude | $10 per search |
   | OpenAI | $10 per search |
   | Grok | $5 per search or opened page |
-  | OpenRouter | what OpenRouter reports, or else $7 per question |
+  | OpenRouter | $7 per question, on top of the cost OpenRouter reports |
 
-- **Limits:** each search sets aside $0.05 of the domain budget while it runs, or `unit_costs.web_search` when you set it. When that much is not left, no search is made. Claude and OpenAI search at most 3 times for one question, and Grok stops after 3 turns. Gemini has no such limit. What the model reads also costs tokens, so a question can cost more than what was set aside, and the last one can pass the limit.
+- **Limits:** each search sets aside $0.05 of the domain budget while it runs, or `unit_costs.web_search` when you set it. When that much is not left, no search is made. OpenAI searches at most 3 times for one question, and Grok stops after 3 turns. Claude searches at most 3 times, and again after each of up to 3 pauses in a long search. Gemini has no such limit. What the model reads also costs tokens, so a question can cost more than what was set aside, and the last one can pass the limit.
 - **Teams the steward builds:** the steward can give web search to an agent whose job needs outside facts. Past cases are always tried without it, because the web may show how they ended, so the build's scores do not include its effect. Set `enabled: false` on the domain to switch it off. Later improvements keep your choice.
 - **Privacy:** the question goes to the provider and its search engine. Agents are told to leave out names and private details, and secrets are removed.
 - **Google's terms:** they limit how long results may be stored, forbid learning from them, and require the search suggestions to be shown with an answer. The review screens show them, and the API returns them in `web_suggestions`. With every provider, the factory does not learn from a case that searched the web: it never becomes a rule, a precedent, a memory, or a practice case, and rules are tested with web search off. What a person says about the answer can still become a rule. Read the [Gemini API terms](https://ai.google.dev/gemini-api/terms) before you turn this on.

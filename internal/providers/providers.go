@@ -46,6 +46,10 @@ type Request struct {
 	// WebSearch lets the model search the web with the provider's own search and
 	// answer in plain text. Tools and JSONSchema are not sent with it.
 	WebSearch bool `json:"web_search,omitempty"`
+	// paused is what Claude wrote before it paused a long search. It goes back
+	// unchanged so that Claude continues.
+	paused []json.RawMessage
+	pauses int
 	// Patience is how long one call may take when its reply is expected to be
 	// longer than the provider's own timeout allows. A shorter value is ignored.
 	Patience time.Duration `json:"-"`
@@ -688,7 +692,10 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			parsed := parseJSONObject(text)
 			out := Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: extractUsage(raw), ToolCalls: toolCalls, FinishReason: finish}
 			if req.WebSearch {
-				p.attachSearch(&out, raw)
+				if finish == "pause_turn" {
+					return p.continueSearch(ctx, req, prompt, out, raw)
+				}
+				p.attachSearch(&out, req, raw)
 			}
 			return out, nil
 		}
@@ -748,6 +755,9 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			payload["system"] = system
 		}
 		if req.WebSearch {
+			if len(req.paused) > 0 {
+				payload["messages"] = append(anthropicMessages(req, prompt), map[string]any{"role": "assistant", "content": req.paused})
+			}
 			payload["tools"] = []map[string]any{{"type": "web_search_20250305", "name": "web_search", "max_uses": maxSearches}}
 		} else if tools := anthropicTools(req.Tools); len(tools) > 0 {
 			payload["tools"] = tools
@@ -797,7 +807,7 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			"messages":                openaiMessages(req, prompt),
 		}
 		if req.WebSearch {
-			payload["plugins"] = []map[string]any{{"id": "web", "max_results": 5}}
+			payload["plugins"] = []map[string]any{{"id": "web", "engine": "exa", "max_results": 5}}
 		} else if jsonObject {
 			if schema := nativeJSONSchema(req); schema != nil {
 				payload["response_format"] = map[string]any{"type": "json_schema", "json_schema": schema}

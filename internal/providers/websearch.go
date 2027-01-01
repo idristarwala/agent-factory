@@ -55,13 +55,13 @@ func (p *httpProvider) searcher() string {
 }
 
 // attachSearch reads the sources behind a web answer and what the search cost.
-func (p *httpProvider) attachSearch(out *Response, raw []byte) {
+func (p *httpProvider) attachSearch(out *Response, req Request, raw []byte) {
 	switch p.searcher() {
 	case "gemini":
 		out.Search = extractGeminiSearch(raw)
 		out.Usage.ToolUSD = geminiSearchFee(p.model, out.Search)
 	case "anthropic":
-		extractClaudeSearch(out, raw)
+		extractClaudeSearch(out, req.paused, raw)
 	case "openrouter":
 		extractRouterSearch(out, raw)
 	default:

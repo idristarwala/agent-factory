@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"context"
 	"encoding/json"
 	"net/url"
 	"regexp"
@@ -11,8 +12,7 @@ import (
 // provider offers a limit.
 const maxSearches = 3
 
-// List prices per search. OpenRouter's is for its usual engine and counts only
-// when the reply does not say what was charged.
+// List prices per search. OpenRouter's is for Exa, the engine the request names.
 const (
 	claudeSearchUSD = 0.01
 	openaiSearchUSD = 0.01
@@ -57,11 +57,54 @@ func (w *WebSearch) cite(end int, passage string, source int) {
 	w.Citations = append(w.Citations, WebCitation{End: end, Text: passage, Sources: []int{source}})
 }
 
-// extractClaudeSearch joins the text blocks as Claude wrote them: it splits a
-// sentence wherever a citation starts or ends.
-func extractClaudeSearch(out *Response, raw []byte) {
+// maxPauses limits how often a search that Claude paused is continued.
+const maxPauses = 3
+
+// continueSearch sends a paused turn back to Claude and returns the finished
+// answer with the cost of every part. A turn that does not finish is an error,
+// because half an answer can mislead.
+func (p *httpProvider) continueSearch(ctx context.Context, req Request, prompt string, part Response, raw []byte) (Response, error) {
 	var doc struct {
-		Content []struct {
+		Content []json.RawMessage `json:"content"`
+	}
+	_ = json.Unmarshal(raw, &doc)
+	part.Usage.ToolUSD = claudeSearchFee(raw)
+	if req.pauses >= maxPauses {
+		return Response{Usage: part.Usage}, &ProviderError{Kind: ErrInvalid, Message: "the web search did not finish"}
+	}
+	req.pauses++
+	req.paused = append(append([]json.RawMessage{}, req.paused...), doc.Content...)
+	out, err := p.completeOnce(ctx, req, prompt, false)
+	out.Usage = addUsage(part.Usage, out.Usage)
+	return out, err
+}
+
+func claudeSearchFee(raw []byte) float64 {
+	var doc struct {
+		Usage struct {
+			ServerToolUse struct {
+				WebSearchRequests int `json:"web_search_requests"`
+			} `json:"server_tool_use"`
+		} `json:"usage"`
+	}
+	_ = json.Unmarshal(raw, &doc)
+	return claudeSearchUSD * float64(doc.Usage.ServerToolUse.WebSearchRequests)
+}
+
+// extractClaudeSearch joins the text blocks as Claude wrote them: it splits a
+// sentence wherever a citation starts or ends. What it wrote before a pause
+// comes first.
+func extractClaudeSearch(out *Response, paused []json.RawMessage, raw []byte) {
+	var doc struct {
+		Content []json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return
+	}
+	search := &WebSearch{}
+	var text strings.Builder
+	for _, item := range append(append([]json.RawMessage{}, paused...), doc.Content...) {
+		var block struct {
 			Type  string `json:"type"`
 			Text  string `json:"text"`
 			Name  string `json:"name"`
@@ -72,19 +115,10 @@ func extractClaudeSearch(out *Response, raw []byte) {
 				URL   string `json:"url"`
 				Title string `json:"title"`
 			} `json:"citations"`
-		} `json:"content"`
-		Usage struct {
-			ServerToolUse struct {
-				WebSearchRequests int `json:"web_search_requests"`
-			} `json:"server_tool_use"`
-		} `json:"usage"`
-	}
-	if json.Unmarshal(raw, &doc) != nil {
-		return
-	}
-	search := &WebSearch{}
-	var text strings.Builder
-	for _, block := range doc.Content {
+		}
+		if json.Unmarshal(item, &block) != nil {
+			continue
+		}
 		switch block.Type {
 		case "server_tool_use":
 			if block.Name == "web_search" && block.Input.Query != "" {
@@ -102,7 +136,7 @@ func extractClaudeSearch(out *Response, raw []byte) {
 		}
 	}
 	out.Text, out.Search = text.String(), search
-	out.Usage.ToolUSD = claudeSearchUSD * float64(doc.Usage.ServerToolUse.WebSearchRequests)
+	out.Usage.ToolUSD = claudeSearchFee(raw)
 }
 
 type urlCitation struct {
@@ -174,9 +208,9 @@ func extractRouterSearch(out *Response, raw []byte) {
 		cited = append(cited, note.Citation)
 	}
 	out.Text, out.Search = citeLinks(out.Text, search, cited), search
-	if out.Usage.CostUSD == 0 {
-		out.Usage.ToolUSD = routerSearchUSD
-	}
+	// OpenRouter does not say whether the cost it reports includes the search.
+	// Counting the fee twice is safer than letting it slip past the limit.
+	out.Usage.ToolUSD = routerSearchUSD
 }
 
 // citeLink is how these models cite inside the text: [title](link), with a
