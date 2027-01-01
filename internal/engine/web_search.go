@@ -50,7 +50,7 @@ func (f *Factory) searchWeb(ctx context.Context, c model.Case, d model.Domain, q
 	}
 	provider := f.workerProvider()
 	if !providers.SupportsWebSearch(provider) {
-		return "", model.TokenUsage{}, fmt.Errorf("web search needs a Gemini model for the worker role; %s cannot search the web", provider.Name())
+		return "", model.TokenUsage{}, fmt.Errorf("web search needs a worker model that can search the web: Gemini, Claude, GPT-5 or newer, Grok, or any model on OpenRouter; %s cannot", provider.Name())
 	}
 	// The money is held while the search runs and the real price is paid right
 	// after it, so searches cannot spend the same money. The turn that asked

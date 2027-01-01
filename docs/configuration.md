@@ -60,7 +60,7 @@ For each role, `AGENT_FACTORY_<ROLE>_` accepts the suffixes `PROVIDER`, `MODEL`,
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `AGENT_FACTORY_MAX_TOKENS` | `8192`, or `16384` for reasoning models | Completion budget. Provider values and a domain's `max_tokens` override it |
-| `AGENT_FACTORY_REASONING_EFFORT` | unset | `none`, `minimal`, `low`, `medium`, `high`, or `xhigh`. OpenAI models from GPT-5.4 on run without reasoning when agents have tools, because OpenAI requires it |
+| `AGENT_FACTORY_REASONING_EFFORT` | unset | `none`, `minimal`, `low`, `medium`, `high`, or `xhigh` |
 | `AGENT_FACTORY_MAX_TOKENS_FIELD` | `max_tokens`, or `max_completion_tokens` for OpenAI reasoning models | Set to `max_completion_tokens` for gateways that require it |
 | `AGENT_FACTORY_PROVIDER_HEADERS` | unset | Extra request headers, as a JSON object or `Name: Value` pairs. Values are treated as secrets |
 | `AGENT_FACTORY_HTTP_TIMEOUT` | `90s` | Request timeout, in seconds or as a duration such as `2m` |
