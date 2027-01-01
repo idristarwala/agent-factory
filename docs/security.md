@@ -63,6 +63,7 @@ Files that HTTP callers load must be inside `AGENT_FACTORY_ALLOWED_ROOT`. When i
 
 - Set `AGENT_FACTORY_MASTER_KEY` or `AGENT_FACTORY_KMS_KEY_ID` in production. Stored webhook, session, and connector secrets are then encrypted with AES-256-GCM. Rotate keys with `agent-factory db rotate-keys`.
 - Secrets are removed from logs, tool traces, and streamed output.
+- Personal data such as emails, phones, SSNs, payment cards, names, addresses, and loyalty IDs is masked before discovery prompts and other redacted model inputs.
 - Evidence marked secret is never sent to a model.
 - Domains and add-ons that contain live secrets are refused at install.
 

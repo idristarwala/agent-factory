@@ -15,6 +15,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/redact"
 
 	_ "modernc.org/sqlite"
 )
@@ -203,7 +204,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 		}
 		rows, err := executeDiscoverySQLSchema(query, records, 20000, schema)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s", redact.Text(err.Error()))
 		}
 		for _, row := range rows {
 			normalizeSQLSliceKeys(row, plan.SliceKeys)
@@ -237,7 +238,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 			"mechanism":   first(plan.Mechanism, "slice_difference"),
 		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: 64, MaxRows: 20000, MaxScript: discoveryMaxScript, Analytics: true})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s", redact.Text(err.Error()))
 		}
 		raw = discoveryStarlarkValue(result.Value)
 		if raw == nil {

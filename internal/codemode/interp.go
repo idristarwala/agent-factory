@@ -224,6 +224,10 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 		"range":   starlark.NewBuiltin("range", boundedRange(DefaultMaxRange)),
 	}
 	predeclared["sum"] = starlark.NewBuiltin("sum", state.statSum)
+	predeclared[codemodeMulName] = starlark.NewBuiltin(codemodeMulName, state.builtinMul)
+	predeclared[codemodeAddName] = starlark.NewBuiltin(codemodeAddName, state.builtinAdd)
+	predeclared[codemodeAppendName] = starlark.NewBuiltin(codemodeAppendName, state.builtinAppend)
+	predeclared[codemodeExtendName] = starlark.NewBuiltin(codemodeExtendName, state.builtinExtend)
 	if vars == nil {
 		predeclared["call"] = starlark.NewBuiltin("call", state.builtinCall)
 	}
@@ -238,7 +242,7 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 		}
 	}
 	opts := starlarkFileOptions()
-	globals, err := starlark.ExecFileOptions(opts, thread, "code_mode.star", src, predeclared)
+	globals, err := execGuardedStarlark(opts, thread, src, predeclared)
 	if err != nil {
 		if ctx.Err() != nil {
 			return Result{}, nil, nil, fmt.Errorf("code_mode timeout: %w", ctx.Err())

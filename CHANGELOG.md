@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- Discovery prompts mask personal data and fence untrusted dataset text before any model call. `internal/redact` detects emails, phones, SSNs, payment cards, customer names, street addresses, and loyalty IDs. Injected instructions in free-text fields cannot grant tools or change budgets. CodeMode accounts runtime-sized Starlark repeats, concatenations, and list growth against `MemoryMB`. SQL timeout and string-literal lexing stay with #860. See #871.
+
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.

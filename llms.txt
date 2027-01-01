@@ -11,7 +11,7 @@ A domain is a folder of files that describes one kind of work. The worker model 
 - [Configuration](docs/configuration.md): providers, storage, workers, and environment variables
 - [CLI reference](docs/cli.md): every command
 - [HTTP API](docs/api.md): every route. OpenAPI 3.1 is at `GET /api/v1/openapi.json`
-- [Security](docs/security.md): authentication, permissions, network rules, and secrets
+- [Security](docs/security.md): authentication, permissions, network rules, secrets, personal-data masking, and discovery prompt fencing
 
 ## Build
 
