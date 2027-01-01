@@ -219,6 +219,8 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	}
 	beforeLessons := answer
 	answer, _ = f.applyLessons(ctx, c.ID, cfg, facts, answer)
+	rawAnswer := answer
+	answer = f.applyOutcomeCalibration(d, answer)
 	if domainHasFields(d) {
 		if !answersEqual(beforeLessons, answer) {
 			syncParsedFieldsWithAnswer(d, parsed, answer, "lesson-adjusted")
@@ -327,7 +329,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, err
 	}
-	f.recordLivePrediction(d, c, prop)
+	f.recordLivePrediction(d, c, prop, rawAnswer)
 	_ = f.Store.BindImagesToProposal(c.ID, prop.ID)
 	held, err := f.applyPinHold(prop, c, d)
 	if err != nil {

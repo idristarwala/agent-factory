@@ -119,5 +119,6 @@ func tenantTables() []string {
 		"wiki_sources", "wiki_pages", "wiki_lint_results",
 		"connector_secrets", "observation_archive", "model_facts",
 		"lesson_usage",
+		"outcome_audit",
 	}
 }

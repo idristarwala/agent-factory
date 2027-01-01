@@ -4,7 +4,7 @@ Agent Factory is one static Go binary. The same process serves the CLI, the HTTP
 
 Every entity, state, and transition named here exists in the code. For the reasons behind the design, see [Design decisions](../DESIGN.md).
 
-**Contents:** [Components](#components) · [System overview](#system-overview) · [Operations](#operations) · [Evidence states](#evidence-states) · [Case request flow](#case-request-flow) · [Learning loop](#learning-loop) · [Storage model](#storage-model) · [Strict boundaries](#strict-boundaries) · [State machines](#state-machines) · [Model routing and domain loading](#model-routing-and-domain-loading) · [Domains and MCP](#domains-and-mcp) · [Pattern discovery](#pattern-discovery) · [Release evaluation](#release-evaluation) · [Web UI](#web-ui) · [Invariants](#invariants)
+**Contents:** [Components](#components) · [System overview](#system-overview) · [Operations](#operations) · [Evidence states](#evidence-states) · [Case request flow](#case-request-flow) · [Learning loop](#learning-loop) · [Outcome autonomy](#outcome-autonomy) · [Storage model](#storage-model) · [Strict boundaries](#strict-boundaries) · [State machines](#state-machines) · [Model routing and domain loading](#model-routing-and-domain-loading) · [Domains and MCP](#domains-and-mcp) · [Pattern discovery](#pattern-discovery) · [Release evaluation](#release-evaluation) · [Web UI](#web-ui) · [Invariants](#invariants)
 
 ## Components
 
@@ -316,6 +316,28 @@ sequenceDiagram
 
 Conflict settlement order is higher authority, then more specific scope, then ask the people involved. Diagnose refuses a single failure. A gap names example cases and a suspected missing piece. After activation, rolling live harm above `h_max` pauses the lesson automatically.
 
+## Outcome autonomy
+
+When a domain sets `outcome_autonomy.enabled`, realized outcomes close the loop. The setting stays opt-in. Forecasts, findings, and actions are scored against what happened. Trust and action scope move per finding type. New types start as canaries. Drift demotes them. Caps stop expansion, and a scored action releases its slot. Learned calibration and model choice apply to later forecasts. A finding type below the verification floor stays at canary caps. Degrading actions roll back only inside their own domain, and only when the metric direction is known. The audit trail is append-only and hash-chained.
+
+```mermaid
+flowchart LR
+  Outcome["Realized outcome"] --> Score["Score forecast, finding, action"]
+  Score --> Trust["Per-type trust and caps"]
+  Score --> Policy["Calibration, model, verification"]
+  Policy --> Check{"Recent scores worsen?"}
+  Check -->|yes| Discard["Discard the change"]
+  Check -->|no| Keep["Keep the change"]
+  Trust --> Canary["Canary execute with rollback"]
+  Canary --> Metric{"Post-action metric degraded?"}
+  Metric -->|yes| Rollback["Automatic rollback"]
+  Score --> Audit["Hash-chained outcome_audit"]
+  Trust --> Audit
+  Rollback --> Audit
+```
+
+Autonomous domains promote trust with no person. Hybrid and human-governed domains still score, cap, and roll back automatically; a promotion waits for confirmation. Expanding autonomy under `destructive_policy: arbitrate` asks the arbiter and fails closed.
+
 ## Storage model
 
 Physical tables are defined in `internal/store`, in `schema.go` and the migrations. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. The store keeps indexed hot columns `domain_id`, `state`, `case_id`, `created_at`, and `tenant_id` beside the body, plus `scheduler_leases` for multi-node background jobs. `lesson_usage` records which proposals and actions used each lesson so withdrawal and pause do not scan every record. Tenant filters are bound with typed helpers rather than SQL keyword slicing. Postgres keeps `records.body` as `JSONB` and hot `created_at` as `TIMESTAMPTZ`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
@@ -392,10 +414,11 @@ Physical tables are defined in `internal/store`, in `schema.go` and the migratio
 | `observation_archive` | `(tenant_id, case_id, content_hash)` | Full text of trimmed tool output, for later recall |
 | `model_facts` | `(tenant_id, provider, model, capability)` | Request options that each model accepts or refuses |
 | `lesson_usage` | `(tenant_id, lesson_id, subject_kind, subject_id)` | Indexed links from a lesson to the proposals and actions that used it |
+| `outcome_audit` | `(tenant_id, seq)` | Append-only hash chain linking finding, verification, action, outcome, trust change, and rollback |
 
 ### Logical `records.kind` values
 
-`domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`, `shadow_record`, `specialist_trace`, `baseline_gate`, `proposal_set`, `swarm_state`, `drift_sample`, `drift_metric`, `circuit_breaker`, `owner_notification`, `check_draft`, `replay_progress`, `replay_checkpoint`, `calibration_review`, `deferred_tool`.
+`domain`, `person`, `case`, `evidence`, `snapshot`, `configuration`, `proposal`, `check`, `decision`, `feedback`, `question`, `lesson`, `conflict`, `activation_preview`, `gap`, `action`, `preview`, `authorization`, `receipt`, `permission`, `testset`, `work`, `work_result`, `shadow_record`, `specialist_trace`, `baseline_gate`, `proposal_set`, `swarm_state`, `drift_sample`, `drift_metric`, `circuit_breaker`, `owner_notification`, `check_draft`, `replay_progress`, `replay_checkpoint`, `calibration_review`, `deferred_tool`, `outcome_score`, `finding_type_trust`, `outcome_policy`, `outcome_rollback`, `canary_action`.
 
 Go structs for the core entities live in `internal/model/model.go`: `Domain`, `AnswerField`, `Person`, `Case`, `Evidence`, `ImageEvidence`, `Snapshot`, `Configuration`, `Proposal`, `FieldProposal`, `CheckResult`, `Decision`, `FieldDecision`, `Feedback`, `Lesson`, `Action`, `Preview`, `Authorization`, `Receipt`, `Gap`, `StandingPermission`, `WorkItem`, `Event`, `ChatMessage`, `ToolTrace`, `TurnRecord`, `TokenUsage`, `ShadowRecord`, `SpecialistTrace`, `BaselineGate`, `DecisionPin`, `ProposalSet`, `BulkPreview`, `PipelineLink`, `LineageEdge`, `AddonPackage`, `InstalledAddon`, `AddonPin`, `CaseBoardMessage`, `SwarmState`, `MemoryRecord`, `AntiPrecedent`, `MemoryRecall`, `MemoryEmbedding`, `APIToken`, `ReviewClaim`, `CalibrationReview`, `ForceOverride`, `DurableStream`, `StreamMessage`, `DeferredToolRequest`, `StepCheckpoint`.
 
@@ -684,6 +707,14 @@ erDiagram
     TEXT subject_id PK
     TEXT case_id
   }
+  outcome_audit {
+    TEXT tenant_id PK
+    INTEGER seq PK
+    TEXT id
+    TEXT domain_id
+    TEXT hash
+    TEXT prev_hash
+  }
 
   proveit_runs {
     TEXT id PK
@@ -708,6 +739,7 @@ erDiagram
   open_members }o--|| records : points_at_case
   decisions_by_proposal }o--|| records : points_at_decision
   lesson_usage }o--|| records : indexes_lesson_use
+  outcome_audit }o--|| records : links_outcome_loop
 ```
 
 ```mermaid

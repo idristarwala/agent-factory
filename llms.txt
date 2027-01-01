@@ -24,7 +24,7 @@ A domain is a folder of files that describes one kind of work. The worker model 
 
 - [Architecture](docs/ARCHITECTURE.md): components, flows, storage, and state machines
 - [Design decisions](DESIGN.md): choices and reasons
-- [Evaluation](docs/evaluation.md): scoring a domain and the release scorecard
+- [Evaluation](docs/evaluation.md): scoring a domain, live outcomes, outcome autonomy, and the release scorecard
 - [Benchmarks](benchmarks/README.md): results and method
 
 ## Contribute

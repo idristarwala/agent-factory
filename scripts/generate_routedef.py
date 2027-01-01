@@ -111,6 +111,7 @@ def privileged(method: str, path: str) -> bool:
             path == "/api/generality",
             path.startswith("/api/learning-curves"),
             path.startswith("/api/outcomes"),
+            path.startswith("/api/outcome-autonomy"),
             path.startswith("/api/backtests"),
             path == "/api/mcp/oauth/start",
             "/mode" in path,

@@ -34,6 +34,7 @@ Run `agent-factory --help` for the full list. A command that takes flags prints 
 | `eval --domain ID --cases FILE [--live]` | Score a domain on past cases with known answers |
 | `set-mode --domain ID --mode live\|practice` | Switch between live and practice mode |
 | `shadow-summary` | Compare practice-mode results with real outcomes |
+| `outcome-loop [--domain ID]` | Score realized outcomes and update finding-type trust, caps, and rollbacks |
 | `triage --domain ID --items FILE` | Run the domain's triage stages over a list of items |
 
 ## Cases and decisions
