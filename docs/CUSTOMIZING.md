@@ -20,7 +20,7 @@ Keep domain knowledge in the folder. The engine contains no names from any field
 Approved changes reach a real system only through a registered target. Configure one with a flag or a file:
 
 ```bash
-./agent-factory serve --http-target warehouse=http://127.0.0.1:9090/apply
+AGENT_FACTORY_EGRESS_ALLOWLIST=127.0.0.1 ./agent-factory serve --http-target warehouse=http://127.0.0.1:9090/apply
 ./agent-factory serve --targets-config .agent-factory/targets.yaml
 ```
 
@@ -42,7 +42,7 @@ targets:
 
 Environment: `AGENT_FACTORY_TARGETS_CONFIG`, `AGENT_FACTORY_HTTP_TARGET=name=url`, `AGENT_FACTORY_HTTP_TARGET_URL`. Operator-loaded domain folders may declare `action_targets`. The HTTP API refuses `action_targets` so a caller cannot point the process at an arbitrary URL.
 
-HTTP targets use the egress policy. A loopback or private webhook needs its host in `AGENT_FACTORY_EGRESS_ALLOWLIST`. Configure `readback_url` or `state_url` (or an MCP `state_tool`) if delivery verification should read the remote system. Without that endpoint, verification stays `still_waiting` with note `readback unconfigured`.
+HTTP targets use the egress policy. A public webhook with an `http://` address is refused unless its host is on the allowlist. A loopback or private webhook needs its host in `AGENT_FACTORY_EGRESS_ALLOWLIST`. HTTP targets refuse a redirect to another origin. Configure `readback_url` or `state_url` (or an MCP `state_tool`) if delivery verification should read the remote system. Without that endpoint, verification stays `still_waiting` with note `readback unconfigured`.
 
 Custom Go binaries import `github.com/idristarwala/agent-factory/pkg/factory`, `pkg/target`, and `pkg/source`, then call `RegisterTarget` and `RegisterSource`.
 

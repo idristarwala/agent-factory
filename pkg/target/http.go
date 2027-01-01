@@ -102,7 +102,7 @@ func NewHTTP(cfg HTTPConfig) (*HTTP, error) {
 		N: cfg.Name, URL: cfg.URL, StateURL: cfg.StateURL, LookupURL: cfg.LookupURL,
 		UndoURL: cfg.UndoURL, ReadbackURL: cfg.ReadbackURL,
 		Token: cfg.Token, Headers: cfg.Headers, HMACSecret: cfg.HMACSecret, MaxRetries: retries, Timeout: timeout,
-		Client: policy.Client(timeout), Egress: policy, cache: newTenantCache(),
+		Client: targetHTTPClient(policy, timeout), Egress: policy, cache: newTenantCache(),
 	}, nil
 }
 
@@ -185,9 +185,7 @@ func (h *HTTP) UndoContext(ctx context.Context, key string, content, prior map[s
 	}
 	result := parseSendResult(raw, status)
 	if result.Applied != nil && *result.Applied {
-		tenant := tenantFrom(ctx)
-		h.cache.forgetApplied(tenant, key)
-		h.cache.replaceState(tenant, content, prior)
+		h.cache.forgetApplied(tenantFrom(ctx), key)
 	}
 	return result
 }
@@ -236,7 +234,6 @@ func (h *HTTP) ReadStateContext(ctx context.Context) (map[string]any, error) {
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return nil, fmt.Errorf("target state is not a JSON object")
 	}
-	h.cache.writeState(tenantFrom(ctx), state)
 	return state, nil
 }
 
@@ -267,7 +264,6 @@ func (h *HTTP) SendContext(ctx context.Context, key string, content, reliedOn ma
 	result := parseSendResult(raw, status)
 	if result.Applied != nil && *result.Applied {
 		h.cache.rememberApplied(tenant, key, result)
-		h.cache.mergeState(tenant, content)
 	}
 	return result
 }
@@ -428,7 +424,28 @@ func (h *HTTP) client() *http.Client {
 	if policy.AllowHosts == nil && !policy.AllowPrivate {
 		policy = egress.FromEnv()
 	}
-	return policy.Client(timeout)
+	return targetHTTPClient(policy, timeout)
+}
+
+func targetHTTPClient(policy egress.Policy, timeout time.Duration) *http.Client {
+	client := policy.Client(timeout)
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := policy.CheckRedirect(req, via); err != nil {
+			return err
+		}
+		if len(via) > 0 && !sameTargetOrigin(via[0].URL, req.URL) {
+			return fmt.Errorf("action target refused a redirect to another origin")
+		}
+		return nil
+	}
+	return client
+}
+
+func sameTargetOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }
 
 func parseSendResult(raw []byte, status int) SendResult {

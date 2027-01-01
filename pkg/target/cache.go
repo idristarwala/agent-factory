@@ -21,24 +21,15 @@ type sendCacheEntry struct {
 	at     time.Time
 }
 
-type stateCacheEntry struct {
-	state map[string]any
-	at    time.Time
-}
-
-// tenantCache keeps idempotency and last-seen state isolated per tenant and
-// bounded by size and age. Callers must not treat cached state as remote proof.
+// tenantCache keeps idempotency entries isolated per tenant and bounded by
+// size and age. Cached sends are not remote proof of delivery.
 type tenantCache struct {
 	mu      sync.Mutex
 	applied map[string]sendCacheEntry
-	state   map[string]stateCacheEntry
 }
 
 func newTenantCache() *tenantCache {
-	return &tenantCache{
-		applied: map[string]sendCacheEntry{},
-		state:   map[string]stateCacheEntry{},
-	}
+	return &tenantCache{applied: map[string]sendCacheEntry{}}
 }
 
 func tenantFrom(ctx context.Context) string {
@@ -90,93 +81,10 @@ func (c *tenantCache) forgetApplied(tenant, key string) {
 	delete(c.applied, cacheKey(tenant, key))
 }
 
-func (c *tenantCache) readState(tenant string) map[string]any {
-	if c == nil {
-		return map[string]any{}
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.evictLocked(time.Now())
-	entry, ok := c.state[tenant]
-	if !ok {
-		return map[string]any{}
-	}
-	return cloneMap(entry.state)
-}
-
-func (c *tenantCache) writeState(tenant string, state map[string]any) {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now()
-	c.evictLocked(now)
-	c.state[tenant] = stateCacheEntry{state: cloneMap(state), at: now}
-	c.trimStateLocked()
-}
-
-func (c *tenantCache) mergeState(tenant string, content map[string]any) {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now()
-	c.evictLocked(now)
-	current := map[string]any{}
-	if entry, ok := c.state[tenant]; ok {
-		current = cloneMap(entry.state)
-	}
-	for k, v := range content {
-		current[k] = v
-	}
-	c.state[tenant] = stateCacheEntry{state: current, at: now}
-	c.trimStateLocked()
-}
-
-func (c *tenantCache) replaceState(tenant string, content, prior map[string]any) {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now()
-	if prior != nil {
-		c.state[tenant] = stateCacheEntry{state: cloneMap(prior), at: now}
-		c.trimStateLocked()
-		return
-	}
-	current := map[string]any{}
-	if entry, ok := c.state[tenant]; ok {
-		current = cloneMap(entry.state)
-	}
-	for k := range content {
-		delete(current, k)
-	}
-	c.state[tenant] = stateCacheEntry{state: current, at: now}
-	c.trimStateLocked()
-}
-
-func (c *tenantCache) appliedCount() int {
-	if c == nil {
-		return 0
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.evictLocked(time.Now())
-	return len(c.applied)
-}
-
 func (c *tenantCache) evictLocked(now time.Time) {
 	for key, entry := range c.applied {
 		if now.Sub(entry.at) > targetCacheTTL {
 			delete(c.applied, key)
-		}
-	}
-	for tenant, entry := range c.state {
-		if now.Sub(entry.at) > targetCacheTTL {
-			delete(c.state, tenant)
 		}
 	}
 }
@@ -194,21 +102,5 @@ func (c *tenantCache) trimAppliedLocked() {
 			}
 		}
 		delete(c.applied, oldestKey)
-	}
-}
-
-func (c *tenantCache) trimStateLocked() {
-	for len(c.state) > targetCacheLimit {
-		var oldestKey string
-		var oldest time.Time
-		first := true
-		for key, entry := range c.state {
-			if first || entry.at.Before(oldest) {
-				oldestKey = key
-				oldest = entry.at
-				first = false
-			}
-		}
-		delete(c.state, oldestKey)
 	}
 }

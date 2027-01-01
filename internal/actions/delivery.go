@@ -31,17 +31,6 @@ func (s *Service) capturePriorState(tgt target.Target) map[string]any {
 	return cloneMap(state)
 }
 
-func (s *Service) capturePriorStateContext(ctx context.Context, tgt target.Target) map[string]any {
-	if tgt == nil {
-		return nil
-	}
-	state, err := readTargetState(ctx, tgt)
-	if err != nil {
-		return nil
-	}
-	return cloneMap(state)
-}
-
 func (s *Service) VerifyDelivery(actionID string) (model.Action, error) {
 	action, err := s.Host.GetAction(actionID)
 	if err != nil {

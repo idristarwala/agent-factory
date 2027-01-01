@@ -4,7 +4,7 @@
 
 ### Security
 
-- HTTP action targets send, read state, look up, and undo through the egress client. Construction refuses private, loopback, link-local, and metadata URLs, and redirects to those addresses are refused at dial time. List a private webhook host in `AGENT_FACTORY_EGRESS_ALLOWLIST`. An HTTP or MCP target with no readback URL or state tool reports `readback unconfigured` instead of matching cached local state. Idempotency and state caches are keyed by tenant and bounded by size and age. See #915.
+- HTTP action targets send, read state, look up, and undo through the egress client. Construction refuses private, loopback, link-local, and metadata URLs, and redirects to those addresses are refused at dial time. A public webhook with an `http://` address is refused unless its host is on the allowlist. HTTP targets also refuse a redirect to another origin, so custom headers, HMAC signatures, and the change body stay on the configured host. List a private webhook host in `AGENT_FACTORY_EGRESS_ALLOWLIST`. An HTTP or MCP target with no readback URL or state tool reports `readback unconfigured` instead of matching cached local state. Idempotency caches are keyed by tenant and bounded by size and age. See #915.
 
 ### Evaluation
 

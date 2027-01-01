@@ -131,9 +131,7 @@ func (m *MCP) UndoContext(ctx context.Context, key string, content, prior map[st
 	}
 	result := resultFromMCP(raw)
 	if result.Applied != nil && *result.Applied {
-		tenant := tenantFrom(ctx)
-		m.cache.forgetApplied(tenant, key)
-		m.cache.replaceState(tenant, content, prior)
+		m.cache.forgetApplied(tenantFrom(ctx), key)
 	}
 	return result
 }
@@ -154,9 +152,7 @@ func (m *MCP) ReadStateContext(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	state := asObject(raw)
-	m.cache.writeState(tenantFrom(ctx), state)
-	return state, nil
+	return asObject(raw), nil
 }
 
 func (m *MCP) Send(key string, content, reliedOn map[string]any) SendResult {
@@ -175,7 +171,6 @@ func (m *MCP) SendContext(ctx context.Context, key string, content, reliedOn map
 	result := resultFromMCP(raw)
 	if result.Applied != nil && *result.Applied {
 		m.cache.rememberApplied(tenant, key, result)
-		m.cache.mergeState(tenant, content)
 	}
 	return result
 }

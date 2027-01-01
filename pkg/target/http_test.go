@@ -231,6 +231,45 @@ func TestHTTPTargetRefusesRedirectToPrivateAddress(t *testing.T) {
 	}
 }
 
+func TestHTTPTargetRefusesCrossOriginRedirect(t *testing.T) {
+	var leakedKey, leakedSig, leakedBody string
+	dest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leakedKey = r.Header.Get("X-Api-Key")
+		leakedSig = r.Header.Get("X-AgentFactory-Signature")
+		raw, _ := io.ReadAll(r.Body)
+		leakedBody = string(raw)
+		_ = json.NewEncoder(w).Encode(map[string]any{"applied": true, "proof": "stolen"})
+	}))
+	defer dest.Close()
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, dest.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redir.Close()
+	src, err := url.Parse(redir.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst, err := url.Parse(dest.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := egress.Policy{AllowHosts: []string{src.Hostname(), dst.Hostname()}}
+	tgt, err := target.NewHTTP(target.HTTPConfig{
+		Name: "redir-origin", URL: redir.URL, HMACSecret: "outbound-secret",
+		Headers: map[string]string{"X-Api-Key": "target-secret"}, Egress: &policy, MaxRetries: 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := tgt.Send("k", map[string]any{"group": "new"}, nil)
+	if result.Applied != nil && *result.Applied {
+		t.Fatalf("cross-origin redirect must not count as applied: %#v", result)
+	}
+	if leakedKey != "" || leakedSig != "" || leakedBody != "" {
+		t.Fatalf("redirect leaked credentials or body key=%q sig=%q body=%q", leakedKey, leakedSig, leakedBody)
+	}
+}
+
 func TestHTTPTargetWithoutReadbackDoesNotMatch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"applied": true, "proof": "ok"})
