@@ -749,26 +749,32 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 	case "anthropic":
 		payload := map[string]any{
 			"model": p.model, "max_tokens": p.tokenBudget(req),
-			"messages": anthropicMessages(req, prompt),
 		}
+		claudeThinking(payload, p.model, p.effort(req))
+		thoughts := p.keepClaudeThoughts(payload, req, headers)
+		payload["messages"] = anthropicMessages(req, prompt, thoughts)
 		if system := providerSystemPrompt(req); system != "" {
 			payload["system"] = system
 		}
 		if req.WebSearch {
 			if len(req.paused) > 0 {
-				payload["messages"] = append(anthropicMessages(req, prompt), map[string]any{"role": "assistant", "content": req.paused})
+				payload["messages"] = append(anthropicMessages(req, prompt, thoughts), map[string]any{"role": "assistant", "content": req.paused})
 			}
 			payload["tools"] = []map[string]any{{"type": "web_search_20250305", "name": "web_search", "max_uses": maxSearches}}
 		} else if tools := anthropicTools(req.Tools); len(tools) > 0 {
 			payload["tools"] = tools
 		} else if schema := nativeJSONSchema(req); schema != nil {
-			payload["output_config"] = map[string]any{"format": map[string]any{"type": "json_schema", "schema": req.JSONSchema}}
+			config, _ := payload["output_config"].(map[string]any)
+			if config == nil {
+				config = map[string]any{}
+				payload["output_config"] = config
+			}
+			config["format"] = map[string]any{"type": "json_schema", "schema": req.JSONSchema}
 		}
-		claudeThinking(payload, p.model, p.effort(req))
 		headers["x-api-key"] = p.key
 		headers["anthropic-version"] = "2023-06-01"
 		if anthropicHasMemoryTool(req.Tools) {
-			headers["anthropic-beta"] = "memory-2025-08-18"
+			addBeta(headers, "memory-2025-08-18")
 		}
 		p.applyExtraHeaders(headers)
 		return p.base + "/v1/messages", payload, headers
@@ -868,7 +874,7 @@ func openaiMessages(req Request, prompt string) []map[string]any {
 			item["tool_call_id"] = msg.ToolCallID
 		}
 		if len(msg.ToolCalls) > 0 {
-			item["tool_calls"] = withoutOpenAIThoughts(msg.ToolCalls)
+			item["tool_calls"] = withoutForeignThoughts(msg.ToolCalls)
 			if msg.Content == "" {
 				item["content"] = nil
 			}
@@ -894,7 +900,7 @@ func openaiUserContent(text string, images []ImagePart) any {
 	return parts
 }
 
-func anthropicMessages(req Request, prompt string) []map[string]any {
+func anthropicMessages(req Request, prompt string, thoughts bool) []map[string]any {
 	if len(req.Messages) == 0 {
 		return []map[string]any{{"role": "user", "content": anthropicUserContent(prompt, req.Images)}}
 	}
@@ -924,10 +930,26 @@ func anthropicMessages(req Request, prompt string) []map[string]any {
 		case "assistant":
 			if len(msg.ToolCalls) > 0 {
 				var content []map[string]any
-				if msg.Content != "" {
-					content = append(content, map[string]any{"type": "text", "text": msg.Content})
+				said := msg.Content == ""
+				say := func() {
+					if !said {
+						said = true
+						content = append(content, map[string]any{"type": "text", "text": msg.Content})
+					}
 				}
-				for _, call := range msg.ToolCalls {
+				for i, call := range msg.ToolCalls {
+					if thoughts {
+						for _, block := range claudeThoughtsBefore(call) {
+							if block["type"] == "text" {
+								say()
+							} else {
+								content = append(content, block)
+							}
+						}
+					}
+					if i == 0 {
+						say()
+					}
 					var args any
 					_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 					if args == nil {
@@ -1064,7 +1086,7 @@ func geminiContents(req Request, prompt string) []map[string]any {
 		}
 		if len(msg.ToolCalls) > 0 {
 			var parts []map[string]any
-			for _, call := range withoutOpenAIThoughts(msg.ToolCalls) {
+			for _, call := range withoutForeignThoughts(msg.ToolCalls) {
 				var args any
 				_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 				item := map[string]any{"functionCall": map[string]any{"name": call.Function.Name, "args": args}}
@@ -1468,6 +1490,7 @@ func extractChat(kind string, raw []byte) (string, bool, []ToolCall, string, err
 			return "", false, nil, "", fmt.Errorf("empty anthropic content")
 		}
 		var texts []string
+		var before []map[string]any
 		var calls []ToolCall
 		for _, item := range content {
 			part, _ := item.(map[string]any)
@@ -1476,9 +1499,14 @@ func extractChat(kind string, raw []byte) (string, bool, []ToolCall, string, err
 				args, _ := json.Marshal(part["input"])
 				calls = append(calls, ToolCall{
 					ID: fmt.Sprint(part["id"]), Type: "function",
-					Function: ToolCallFunction{Name: fmt.Sprint(part["name"]), Arguments: string(args)},
+					Function:         ToolCallFunction{Name: fmt.Sprint(part["name"]), Arguments: string(args)},
+					ThoughtSignature: packClaudeThoughts(before),
 				})
+				before = nil
+			case "thinking", "redacted_thinking":
+				before = append(before, part)
 			default:
+				before = append(before, map[string]any{"type": "text"})
 				if text, ok := part["text"].(string); ok {
 					texts = append(texts, text)
 				}

@@ -212,6 +212,10 @@ type streamToolAcc struct {
 	calls     []ToolCall
 	index     map[int]int
 	geminiSeq int
+	// before is what Claude wrote since its last tool call, and blocks finds its
+	// open reasoning blocks by index.
+	before []map[string]any
+	blocks map[int]map[string]any
 	// done and err are set by the last event of an OpenAI response.
 	done bool
 	err  error
@@ -270,18 +274,32 @@ func (a *streamToolAcc) anthropicEvent(payload map[string]any) {
 	switch fmt.Sprint(payload["type"]) {
 	case "content_block_start":
 		block, _ := payload["content_block"].(map[string]any)
-		if fmt.Sprint(block["type"]) != "tool_use" {
+		idx := int(asFloat(payload["index"]))
+		switch block["type"] {
+		case "tool_use":
+		case "text":
+			a.before = append(a.before, map[string]any{"type": "text"})
+			return
+		case "thinking", "redacted_thinking":
+			if a.blocks == nil {
+				a.blocks = map[int]map[string]any{}
+			}
+			a.blocks[idx] = block
+			a.before = append(a.before, block)
+			return
+		default:
 			return
 		}
-		idx := int(asFloat(payload["index"]))
 		args, _ := json.Marshal(block["input"])
 		if string(args) == "null" || string(args) == "{}" {
 			args = []byte("")
 		}
 		call := ToolCall{
 			ID: fmt.Sprint(block["id"]), Type: "function",
-			Function: ToolCallFunction{Name: fmt.Sprint(block["name"]), Arguments: string(args)},
+			Function:         ToolCallFunction{Name: fmt.Sprint(block["name"]), Arguments: string(args)},
+			ThoughtSignature: packClaudeThoughts(a.before),
 		}
+		a.before = nil
 		a.calls = append(a.calls, call)
 		if a.index == nil {
 			a.index = map[int]int{}
@@ -289,10 +307,16 @@ func (a *streamToolAcc) anthropicEvent(payload map[string]any) {
 		a.index[idx] = len(a.calls) - 1
 	case "content_block_delta":
 		delta, _ := payload["delta"].(map[string]any)
+		idx := int(asFloat(payload["index"]))
+		if field := map[string]string{"thinking_delta": "thinking", "signature_delta": "signature"}[fmtString(delta["type"])]; field != "" {
+			if block := a.blocks[idx]; block != nil {
+				block[field] = fmtString(block[field]) + fmtString(delta[field])
+			}
+			return
+		}
 		if fmt.Sprint(delta["type"]) != "input_json_delta" {
 			return
 		}
-		idx := int(asFloat(payload["index"]))
 		pos, ok := a.index[idx]
 		if !ok || pos < 0 || pos >= len(a.calls) {
 			return
