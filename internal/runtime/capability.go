@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"encoding/json"
@@ -19,9 +19,9 @@ const (
 	toolRecordSurvival     = "record_survival_state"
 )
 
-type capabilityRuntime struct {
+type CapabilityRuntime struct {
 	caps      []model.Capability
-	loaded    map[string]bool
+	Loaded    map[string]bool
 	withdrawn map[string]bool
 	goneTools map[string]bool
 	survival  map[string]any
@@ -102,24 +102,10 @@ func mergeInlineTools(base, child []model.CapabilityTool) []model.CapabilityTool
 	return out
 }
 
-func uniqueStrings(in []string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, item := range in {
-		item = strings.TrimSpace(item)
-		if item == "" || seen[item] {
-			continue
-		}
-		seen[item] = true
-		out = append(out, item)
-	}
-	return out
-}
-
-func newCapabilityRuntime(d model.Domain, c model.Case) *capabilityRuntime {
-	rt := &capabilityRuntime{
+func NewCapabilityRuntime(d model.Domain, c model.Case) *CapabilityRuntime {
+	rt := &CapabilityRuntime{
 		caps:      composeCapabilities(d.Capabilities),
-		loaded:    map[string]bool{},
+		Loaded:    map[string]bool{},
 		withdrawn: map[string]bool{},
 		goneTools: map[string]bool{},
 		survival:  map[string]any{},
@@ -127,7 +113,7 @@ func newCapabilityRuntime(d model.Domain, c model.Case) *capabilityRuntime {
 	if c.Harness != nil {
 		rt.state = *c.Harness
 		for _, id := range c.Harness.LoadedCapabilities {
-			rt.loaded[id] = true
+			rt.Loaded[id] = true
 		}
 		for _, id := range c.Harness.WithdrawnCapabilities {
 			rt.withdrawn[id] = true
@@ -141,7 +127,7 @@ func newCapabilityRuntime(d model.Domain, c model.Case) *capabilityRuntime {
 	}
 	for _, cap := range rt.caps {
 		if !cap.DeferLoading && !rt.withdrawn[cap.ID] {
-			rt.loaded[cap.ID] = true
+			rt.Loaded[cap.ID] = true
 		}
 	}
 	if len(rt.survival) == 0 {
@@ -152,9 +138,9 @@ func newCapabilityRuntime(d model.Domain, c model.Case) *capabilityRuntime {
 	return rt
 }
 
-func (rt *capabilityRuntime) snapshot() model.CaseHarnessState {
+func (rt *CapabilityRuntime) snapshot() model.CaseHarnessState {
 	state := rt.state
-	state.LoadedCapabilities = keysTrue(rt.loaded)
+	state.LoadedCapabilities = keysTrue(rt.Loaded)
 	state.WithdrawnCapabilities = keysTrue(rt.withdrawn)
 	state.WithdrawnTools = keysTrue(rt.goneTools)
 	state.Survival = rt.survival
@@ -172,7 +158,7 @@ func keysTrue(in map[string]bool) []string {
 	return out
 }
 
-func (rt *capabilityRuntime) capability(id string) (model.Capability, bool) {
+func (rt *CapabilityRuntime) capability(id string) (model.Capability, bool) {
 	for _, cap := range rt.caps {
 		if cap.ID == id {
 			return cap, true
@@ -181,7 +167,7 @@ func (rt *capabilityRuntime) capability(id string) (model.Capability, bool) {
 	return model.Capability{}, false
 }
 
-func (rt *capabilityRuntime) search(query string) []map[string]any {
+func (rt *CapabilityRuntime) Search(query string) []map[string]any {
 	query = strings.ToLower(strings.TrimSpace(query))
 	var out []map[string]any
 	for _, cap := range rt.caps {
@@ -193,7 +179,7 @@ func (rt *capabilityRuntime) search(query string) []map[string]any {
 			continue
 		}
 		out = append(out, map[string]any{
-			"id": cap.ID, "defer_loading": cap.DeferLoading, "loaded": rt.loaded[cap.ID],
+			"id": cap.ID, "defer_loading": cap.DeferLoading, "loaded": rt.Loaded[cap.ID],
 			"tools": capabilityToolNames(cap), "instructions": cap.Instructions,
 		})
 	}
@@ -208,7 +194,7 @@ func capabilityToolNames(c model.Capability) []string {
 	return uniqueStrings(names)
 }
 
-func (rt *capabilityRuntime) load(id string) (model.ToolAvailabilityDelta, error) {
+func (rt *CapabilityRuntime) Load(id string) (model.ToolAvailabilityDelta, error) {
 	cap, ok := rt.capability(id)
 	if !ok {
 		return model.ToolAvailabilityDelta{}, fmt.Errorf("unknown capability %s", id)
@@ -217,13 +203,13 @@ func (rt *capabilityRuntime) load(id string) (model.ToolAvailabilityDelta, error
 		return model.ToolAvailabilityDelta{}, fmt.Errorf("capability %s was withdrawn", id)
 	}
 	delta := model.ToolAvailabilityDelta{Reason: "load_capability"}
-	if !rt.loaded[id] {
-		rt.loaded[id] = true
+	if !rt.Loaded[id] {
+		rt.Loaded[id] = true
 		delta.Added = capabilityToolNames(cap)
 	}
 	for _, other := range rt.caps {
 		for _, trigger := range other.WithdrawWhenLoaded {
-			if trigger == id && rt.loaded[other.ID] && !rt.withdrawn[other.ID] {
+			if trigger == id && rt.Loaded[other.ID] && !rt.withdrawn[other.ID] {
 				withdrawn := rt.withdraw(other.ID, "withdraw_when_loaded:"+id)
 				delta.Withdrawn = append(delta.Withdrawn, withdrawn.Withdrawn...)
 			}
@@ -232,14 +218,14 @@ func (rt *capabilityRuntime) load(id string) (model.ToolAvailabilityDelta, error
 	return delta, nil
 }
 
-func (rt *capabilityRuntime) withdraw(id, reason string) model.ToolAvailabilityDelta {
+func (rt *CapabilityRuntime) withdraw(id, reason string) model.ToolAvailabilityDelta {
 	cap, ok := rt.capability(id)
 	delta := model.ToolAvailabilityDelta{Reason: reason}
 	if !ok {
 		return delta
 	}
 	rt.withdrawn[id] = true
-	rt.loaded[id] = false
+	rt.Loaded[id] = false
 	for _, name := range capabilityToolNames(cap) {
 		rt.goneTools[name] = true
 		delta.Withdrawn = append(delta.Withdrawn, name)
@@ -247,10 +233,10 @@ func (rt *capabilityRuntime) withdraw(id, reason string) model.ToolAvailabilityD
 	return delta
 }
 
-func (rt *capabilityRuntime) afterTool(name string) model.ToolAvailabilityDelta {
+func (rt *CapabilityRuntime) AfterTool(name string) model.ToolAvailabilityDelta {
 	delta := model.ToolAvailabilityDelta{Reason: "withdraw_after_tools"}
 	for _, cap := range rt.caps {
-		if !rt.loaded[cap.ID] || rt.withdrawn[cap.ID] {
+		if !rt.Loaded[cap.ID] || rt.withdrawn[cap.ID] {
 			continue
 		}
 		for _, trigger := range cap.WithdrawAfterTools {
@@ -263,17 +249,17 @@ func (rt *capabilityRuntime) afterTool(name string) model.ToolAvailabilityDelta 
 	return delta
 }
 
-func (rt *capabilityRuntime) toolWithdrawn(name string) bool {
+func (rt *CapabilityRuntime) ToolWithdrawn(name string) bool {
 	return rt.goneTools[name]
 }
 
-func (rt *capabilityRuntime) visibleDomainTools(tools []registeredTool) []registeredTool {
+func (rt *CapabilityRuntime) visibleDomainTools(tools []RegisteredTool) []RegisteredTool {
 	owned := map[string]string{}
 	deferredHidden := map[string]bool{}
 	for _, cap := range rt.caps {
 		for _, name := range capabilityToolNames(cap) {
 			owned[name] = cap.ID
-			if cap.DeferLoading && !rt.loaded[cap.ID] {
+			if cap.DeferLoading && !rt.Loaded[cap.ID] {
 				deferredHidden[name] = true
 			}
 			if rt.withdrawn[cap.ID] {
@@ -281,7 +267,7 @@ func (rt *capabilityRuntime) visibleDomainTools(tools []registeredTool) []regist
 			}
 		}
 	}
-	var out []registeredTool
+	var out []RegisteredTool
 	for _, tool := range tools {
 		name := tool.Name
 		orig := tool.OriginalName
@@ -296,10 +282,10 @@ func (rt *capabilityRuntime) visibleDomainTools(tools []registeredTool) []regist
 	return out
 }
 
-func (rt *capabilityRuntime) inlineTools() []registeredTool {
-	var out []registeredTool
+func (rt *CapabilityRuntime) InlineTools() []RegisteredTool {
+	var out []RegisteredTool
 	for _, cap := range rt.caps {
-		if !rt.loaded[cap.ID] || rt.withdrawn[cap.ID] {
+		if !rt.Loaded[cap.ID] || rt.withdrawn[cap.ID] {
 			continue
 		}
 		for _, tool := range cap.InlineTools {
@@ -310,7 +296,7 @@ func (rt *capabilityRuntime) inlineTools() []registeredTool {
 			if schema == nil {
 				schema = map[string]any{"type": "object", "properties": map[string]any{}}
 			}
-			out = append(out, registeredTool{
+			out = append(out, RegisteredTool{
 				Server: "capability:" + cap.ID, Name: tool.Name, OriginalName: tool.Name,
 				Description: tool.Description, InputSchema: schema, ReadOnly: true,
 			})
@@ -319,11 +305,11 @@ func (rt *capabilityRuntime) inlineTools() []registeredTool {
 	return out
 }
 
-func (rt *capabilityRuntime) builtinTools(includeArtifacts bool) []registeredTool {
+func (rt *CapabilityRuntime) builtinTools(includeArtifacts bool) []RegisteredTool {
 	if len(rt.caps) == 0 && !includeArtifacts {
 		return nil
 	}
-	var out []registeredTool
+	var out []RegisteredTool
 	if len(rt.caps) > 0 {
 		out = append(out,
 			builtinTool(toolSearchCapabilities, "Search deferred or loaded capabilities by keyword.", map[string]any{
@@ -355,14 +341,14 @@ func (rt *capabilityRuntime) builtinTools(includeArtifacts bool) []registeredToo
 	return out
 }
 
-func builtinTool(name, desc string, schema map[string]any) registeredTool {
-	return registeredTool{Server: "harness", Name: name, OriginalName: name, Description: desc, InputSchema: schema, ReadOnly: true}
+func builtinTool(name, desc string, schema map[string]any) RegisteredTool {
+	return RegisteredTool{Server: "harness", Name: name, OriginalName: name, Description: desc, InputSchema: schema, ReadOnly: true}
 }
 
-func (rt *capabilityRuntime) instructions() string {
+func (rt *CapabilityRuntime) instructions() string {
 	var parts []string
 	for _, cap := range rt.caps {
-		if !rt.loaded[cap.ID] || rt.withdrawn[cap.ID] {
+		if !rt.Loaded[cap.ID] || rt.withdrawn[cap.ID] {
 			continue
 		}
 		if strings.TrimSpace(cap.Instructions) != "" {
@@ -372,7 +358,7 @@ func (rt *capabilityRuntime) instructions() string {
 	return strings.Join(parts, "\n")
 }
 
-func (rt *capabilityRuntime) survivalPayload() map[string]any {
+func (rt *CapabilityRuntime) SurvivalPayload() map[string]any {
 	out := map[string]any{}
 	for k, v := range rt.survival {
 		out[k] = v
@@ -400,21 +386,21 @@ func deltaMessage(delta model.ToolAvailabilityDelta) model.ChatMessage {
 	return model.ChatMessage{Role: "system", Name: "tool_availability_delta", Content: "ToolAvailabilityDelta: " + string(b)}
 }
 
-func (rt *capabilityRuntime) recordSurvival(key string, value any) {
+func (rt *CapabilityRuntime) RecordSurvival(key string, value any) {
 	if rt.survival == nil {
 		rt.survival = map[string]any{}
 	}
 	rt.survival[key] = value
 }
 
-func (f *Factory) handleBuiltinTool(c model.Case, rt *capabilityRuntime, name string, args map[string]any) (any, bool, error) {
+func (r *Runner) HandleBuiltinTool(c model.Case, rt *CapabilityRuntime, name string, args map[string]any) (any, bool, error) {
 	switch name {
 	case toolSearchCapabilities:
 		query, _ := args["query"].(string)
-		return rt.search(query), true, nil
+		return rt.Search(query), true, nil
 	case toolLoadCapability:
 		id := strings.TrimSpace(fmt.Sprint(args["id"]))
-		delta, err := rt.load(id)
+		delta, err := rt.Load(id)
 		if err != nil {
 			return nil, true, err
 		}
@@ -431,20 +417,20 @@ func (f *Factory) handleBuiltinTool(c model.Case, rt *capabilityRuntime, name st
 		if key == "" {
 			return nil, true, fmt.Errorf("key is required")
 		}
-		rt.recordSurvival(key, args["value"])
+		rt.RecordSurvival(key, args["value"])
 		return map[string]any{"stored": key}, true, nil
 	case toolReadArtifact:
 		id := strings.TrimSpace(fmt.Sprint(args["artifact_id"]))
 		offset := intFrom(args["offset"])
 		length := intFrom(args["length"])
-		slice, err := f.ReadArtifactSliceForCase(c.ID, id, offset, length)
+		slice, err := r.ReadArtifactSliceForCase(c.ID, id, offset, length)
 		if err != nil {
 			return nil, true, err
 		}
 		return slice, true, nil
 	case toolRecallObservation:
 		id := strings.TrimSpace(fmt.Sprint(args["id"]))
-		page, err := f.recallObservation(c, id, intFrom(args["offset"]), intFrom(args["limit"]))
+		page, err := r.RecallObservation(c, id, intFrom(args["offset"]), intFrom(args["limit"]))
 		if err != nil {
 			return nil, true, err
 		}
@@ -464,7 +450,7 @@ func (f *Factory) handleBuiltinTool(c model.Case, rt *capabilityRuntime, name st
 	}
 }
 
-func mustCapInstructions(rt *capabilityRuntime, id string) string {
+func mustCapInstructions(rt *CapabilityRuntime, id string) string {
 	cap, ok := rt.capability(id)
 	if !ok {
 		return ""
@@ -472,9 +458,9 @@ func mustCapInstructions(rt *capabilityRuntime, id string) string {
 	return cap.Instructions
 }
 
-func inlineResult(rt *capabilityRuntime, name string) (any, bool) {
+func inlineResult(rt *CapabilityRuntime, name string) (any, bool) {
 	for _, cap := range rt.caps {
-		if !rt.loaded[cap.ID] || rt.withdrawn[cap.ID] {
+		if !rt.Loaded[cap.ID] || rt.withdrawn[cap.ID] {
 			continue
 		}
 		for _, tool := range cap.InlineTools {
@@ -518,23 +504,23 @@ func isBuiltinTool(name string) bool {
 	}
 }
 
-func sortedToolDefs(tools []registeredTool) []providers.ToolDef {
-	defs := toolDefs(tools)
+func SortedToolDefs(tools []RegisteredTool) []providers.ToolDef {
+	defs := ToolDefs(tools)
 	sort.SliceStable(defs, func(i, j int) bool {
 		return defs[i].Function.Name < defs[j].Function.Name
 	})
 	return defs
 }
 
-func (f *Factory) persistHarness(caseID string, state model.CaseHarnessState) error {
-	c, err := f.getCase(caseID)
+func (r *Runner) PersistHarness(caseID string, state model.CaseHarnessState) error {
+	c, err := r.host.GetCase(caseID)
 	if err != nil {
 		return err
 	}
 	copied := state
 	c.Harness = &copied
-	c.UpdatedAt = f.Clock.NowISO()
-	return f.save("case", c.ID, c)
+	c.UpdatedAt = r.host.Clock().NowISO()
+	return r.host.Save("case", c.ID, c)
 }
 
 func validateCapabilities(caps []model.Capability) error {

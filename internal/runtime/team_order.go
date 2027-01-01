@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"fmt"
@@ -14,16 +14,16 @@ import (
 // case it is half the length of the case, so no report crowds out the case itself.
 const minReportRoom = 12000
 
-func reportRoom(c model.Case, facts []model.Evidence) int {
-	return max(minReportRoom, (len(toolResultText(c.Input))+len(toolResultText(factDocs(facts))))/2)
+func ReportRoom(c model.Case, facts []model.Evidence) int {
+	return max(minReportRoom, (len(ToolResultText(c.Input))+len(ToolResultText(factDocs(facts))))/2)
 }
 
 // runTeam runs the agents stage by stage. An agent that names others in After
 // starts when they have reported, and reads everything on the board so far.
-func (f *Factory) runTeam(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, planned []model.SpecialistTemplate, policy model.SpecialistPolicy, budget *specialistBudget, call specialistCall) (outputs, runs []model.SpecialistRun, err error) {
+func (r *Runner) RunTeam(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, planned []model.SpecialistTemplate, policy model.SpecialistPolicy, budget *SpecialistBudget, call SpecialistCall) (outputs, runs []model.SpecialistRun, err error) {
 	stages, err := domains.TeamStages(onlyPlanned(planned))
 	if err != nil {
-		return nil, nil, f.refuse("Propose", err.Error())
+		return nil, nil, r.host.Refuse("Propose", err.Error())
 	}
 	reports := map[string]string{}
 	var posted []string
@@ -37,7 +37,7 @@ func (f *Factory) runTeam(c model.Case, d model.Domain, req providers.Request, f
 			}
 			byID[first(spec.ID, spec.Role)] = spec
 		}
-		stageOutputs, stageRuns, fatal := f.runSpecialistsBounded(c, d, req, facts, lessons, briefed, policy, budget, call)
+		stageOutputs, stageRuns, fatal := r.RunSpecialistsBounded(c, d, req, facts, lessons, briefed, policy, budget, call)
 		for _, list := range [][]model.SpecialistRun{stageOutputs, stageRuns} {
 			for i := range list {
 				// The earlier reports are already in the trace under their own agents.
@@ -50,7 +50,7 @@ func (f *Factory) runTeam(c model.Case, d model.Domain, req providers.Request, f
 		}
 		for _, run := range stageRuns {
 			if run.Status == "completed" {
-				reports[run.Agent], posted = reportText(run, reportRoom(c, facts)), append(posted, run.Agent)
+				reports[run.Agent], posted = ReportText(run, ReportRoom(c, facts)), append(posted, run.Agent)
 			}
 		}
 	}
@@ -76,10 +76,10 @@ func onlyPlanned(planned []model.SpecialistTemplate) []model.SpecialistTemplate 
 	return team
 }
 
-func reportText(run model.SpecialistRun, room int) string {
+func ReportText(run model.SpecialistRun, room int) string {
 	text := run.Finding
 	if text == "" && run.Answer != nil {
-		text = toolResultText(run.Answer)
+		text = ToolResultText(run.Answer)
 	}
 	if len(run.Reasons) > 0 {
 		text += "\nReasons: " + strings.Join(run.Reasons, "; ")

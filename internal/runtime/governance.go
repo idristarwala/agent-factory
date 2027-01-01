@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"strings"
@@ -9,18 +9,18 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
-func (f *Factory) offerAwaitApproval(d model.Domain) bool {
+func (r *Runner) OfferAwaitApproval(d model.Domain) bool {
 	return domainGovernanceMode(d) != model.GovernanceAutonomous
 }
 
-func (f *Factory) approvalTools(d model.Domain) []registeredTool {
-	if !f.offerAwaitApproval(d) {
+func (r *Runner) ApprovalTools(d model.Domain) []RegisteredTool {
+	if !r.OfferAwaitApproval(d) {
 		return nil
 	}
-	return []registeredTool{f.builtinAwaitApproval()}
+	return []RegisteredTool{r.BuiltinAwaitApproval()}
 }
 
-func (f *Factory) pausedTurnError(c model.Case, pending model.DeferredToolRequest) error {
+func (r *Runner) PausedTurnError(c model.Case, pending model.DeferredToolRequest) error {
 	return model.PausedTurnError{
 		CaseID: c.ID, DeferredID: pending.ID, Kind: pending.Kind,
 		Status:  first(string(c.Condition), "waiting_for_person"),
@@ -29,7 +29,7 @@ func (f *Factory) pausedTurnError(c model.Case, pending model.DeferredToolReques
 	}
 }
 
-func (f *Factory) handleDeferredPause(c model.Case, d model.Domain, runID string, turn int, call providers.ToolCall, payload map[string]any) (model.DeferredToolRequest, map[string]any, bool, error) {
+func (r *Runner) HandleDeferredPause(c model.Case, d model.Domain, runID string, turn int, call providers.ToolCall, payload map[string]any) (model.DeferredToolRequest, map[string]any, bool, error) {
 	kind := deferredKind(payload)
 	mode := domainGovernanceMode(d)
 	if kind == model.DeferredKindHumanApproval && mode == model.GovernanceAutonomous {
@@ -38,12 +38,12 @@ func (f *Factory) handleDeferredPause(c model.Case, d model.Domain, runID string
 			approved = false
 		}
 		out := map[string]any{"approved": approved, "arbiter": true, "governance_mode": mode, "audited": true, "deferred": false}
-		f.event("arbiter_deferred_decision", map[string]any{
+		r.host.Event("arbiter_deferred_decision", map[string]any{
 			"case_id": c.ID, "tool_call_id": call.ID, "approved": approved, "governance_mode": mode, "actor_id": "arbiter", "run_id": runID, "turn": turn,
 		})
 		return model.DeferredToolRequest{}, out, true, nil
 	}
-	req, err := f.pauseForDeferred(c, runID, turn, call, payload)
+	req, err := r.PauseForDeferred(c, runID, turn, call, payload)
 	return req, nil, false, err
 }
 
@@ -55,13 +55,13 @@ func fmtSprint(v any) string {
 	return s
 }
 
-func (f *Factory) resolveDeferredInternal(id, actorID string, result model.DeferredToolResult) (TurnResult, error) {
-	req, err := f.GetDeferred(id)
+func (r *Runner) ResolveDeferredInternal(id, actorID string, result model.DeferredToolResult) (TurnResult, error) {
+	req, err := r.GetDeferred(id)
 	if err != nil {
 		return TurnResult{}, err
 	}
 	if req.Status != model.DeferredPending {
-		return TurnResult{}, f.refuse("Deferred", "deferred request is already "+req.Status)
+		return TurnResult{}, r.host.Refuse("Deferred", "deferred request is already "+req.Status)
 	}
 	if result.Output == nil {
 		result.Output = map[string]any{}
@@ -69,43 +69,43 @@ func (f *Factory) resolveDeferredInternal(id, actorID string, result model.Defer
 	result.Output["approved"] = result.Approved
 	req.Status = model.DeferredResolved
 	req.Result = result.Output
-	req.ResolvedAt = f.Clock.NowISO()
+	req.ResolvedAt = r.host.Clock().NowISO()
 	req.ResolvedBy = actorID
-	if err := f.Store.PutDeferred(req); err != nil {
+	if err := r.host.Store().PutDeferred(req); err != nil {
 		return TurnResult{}, err
 	}
-	f.event("deferred_resume", map[string]any{
+	r.host.Event("deferred_resume", map[string]any{
 		"case_id": req.CaseID, "run_id": req.RunID, "deferred_id": req.ID, "approved": result.Approved, "actor_id": actorID,
 	})
-	c, err := f.getCase(req.CaseID)
+	c, err := r.host.GetCase(req.CaseID)
 	if err != nil {
 		return TurnResult{}, err
 	}
 	if c.Condition == model.CaseWaitingForPerson || c.Condition == model.CaseWaitingForOutside {
-		if _, err := f.setCondition(c, model.CaseInProgress, "deferred tool resumed"); err != nil {
+		if _, err := r.host.SetCondition(c, model.CaseInProgress, "deferred tool resumed"); err != nil {
 			return TurnResult{}, err
 		}
 	}
-	return f.resumeDeferredTurn(req, result)
+	return r.ResumeDeferredTurn(req, result)
 }
 
 // ExpireDeferredPauses applies the hybrid timeout fallback.
-func (f *Factory) ExpireDeferredPauses() (int, error) {
-	pending, err := f.Store.ListDeferred(model.DeferredPending, "")
+func (r *Runner) ExpireDeferredPauses() (int, error) {
+	pending, err := r.host.Store().ListDeferred(model.DeferredPending, "")
 	if err != nil {
 		return 0, err
 	}
 	n := 0
-	now := f.Clock.Now()
+	now := r.host.Clock().Now()
 	for _, req := range pending {
 		if req.Kind != model.DeferredKindHumanApproval {
 			continue
 		}
-		c, err := f.getCase(req.CaseID)
+		c, err := r.host.GetCase(req.CaseID)
 		if err != nil {
 			continue
 		}
-		d, err := f.getDomain(c.DomainID)
+		d, err := r.host.GetDomain(c.DomainID)
 		if err != nil {
 			continue
 		}
@@ -122,15 +122,15 @@ func (f *Factory) ExpireDeferredPauses() (int, error) {
 		fallback := deferredFallback(d)
 		approved := fallback == model.DeferredFallbackAutoArbitrate
 		if fallback == model.DeferredFallbackEscalate {
-			f.event("deferred_escalated", map[string]any{"deferred_id": req.ID, "case_id": req.CaseID})
-			_, _ = f.setCondition(c, model.CaseWaitingForPerson, "deferred approval escalated after timeout")
+			r.host.Event("deferred_escalated", map[string]any{"deferred_id": req.ID, "case_id": req.CaseID})
+			_, _ = r.host.SetCondition(c, model.CaseWaitingForPerson, "deferred approval escalated after timeout")
 			n++
 			continue
 		}
-		_, _ = f.resolveDeferredInternal(req.ID, "timeout", model.DeferredToolResult{
+		_, _ = r.ResolveDeferredInternal(req.ID, "timeout", model.DeferredToolResult{
 			Approved: approved, Output: map[string]any{"approved": approved, "fallback": fallback, "timed_out": true},
 		})
-		f.event("deferred_timeout", map[string]any{"deferred_id": req.ID, "fallback": fallback, "approved": approved})
+		r.host.Event("deferred_timeout", map[string]any{"deferred_id": req.ID, "fallback": fallback, "approved": approved})
 		n++
 	}
 	return n, nil

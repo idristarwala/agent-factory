@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"context"
@@ -21,7 +21,7 @@ const (
 
 var mentionRE = regexp.MustCompile(`@([A-Za-z0-9][A-Za-z0-9_-]*)`)
 
-func normalizeSwarmPolicy(p model.SwarmPolicy, specialist model.SpecialistPolicy) model.SwarmPolicy {
+func NormalizeSwarmPolicy(p model.SwarmPolicy, specialist model.SpecialistPolicy) model.SwarmPolicy {
 	if p.MaxBoardRounds <= 0 {
 		p.MaxBoardRounds = defaultMaxBoardRounds
 	}
@@ -58,26 +58,26 @@ func ParseMentions(body string, extra []string) []string {
 	return out
 }
 
-func (f *Factory) ListBoard(caseID string) ([]model.CaseBoardMessage, error) {
-	if _, err := f.getCase(caseID); err != nil {
+func (r *Runner) ListBoard(caseID string) ([]model.CaseBoardMessage, error) {
+	if _, err := r.host.GetCase(caseID); err != nil {
 		return nil, err
 	}
-	return f.Store.ListBoardMessages(caseID)
+	return r.host.Store().ListBoardMessages(caseID)
 }
 
-func (f *Factory) CaseBoardView(caseID string) (model.CaseBoardView, error) {
-	c, err := f.getCase(caseID)
+func (r *Runner) CaseBoardView(caseID string) (model.CaseBoardView, error) {
+	c, err := r.host.GetCase(caseID)
 	if err != nil {
 		return model.CaseBoardView{}, err
 	}
-	messages, err := f.Store.ListBoardMessages(caseID)
+	messages, err := r.host.Store().ListBoardMessages(caseID)
 	if err != nil {
 		return model.CaseBoardView{}, err
 	}
-	state, _ := f.loadSwarmState(c)
+	state, _ := r.LoadSwarmState(c)
 	return model.CaseBoardView{
 		CaseID: caseID, Messages: messages, Roster: state.Roster,
-		Trajectory: f.caseTrajectory(c, messages, state), State: state,
+		Trajectory: r.caseTrajectory(c, messages, state), State: state,
 	}, nil
 }
 
@@ -91,19 +91,19 @@ type BoardPostInput struct {
 	TokenUsage   model.TokenUsage
 }
 
-func (f *Factory) PostBoardMessage(caseID string, in BoardPostInput) (model.CaseBoardMessage, error) {
-	c, err := f.getCase(caseID)
+func (r *Runner) PostBoardMessage(caseID string, in BoardPostInput) (model.CaseBoardMessage, error) {
+	c, err := r.host.GetCase(caseID)
 	if err != nil {
 		return model.CaseBoardMessage{}, err
 	}
-	d, err := f.getDomain(c.DomainID)
+	d, err := r.host.GetDomain(c.DomainID)
 	if err != nil {
 		return model.CaseBoardMessage{}, err
 	}
 	if strings.TrimSpace(in.ActorID) == "" {
-		return model.CaseBoardMessage{}, f.refuse("Board", "an authenticated actor is required")
+		return model.CaseBoardMessage{}, r.host.Refuse("Board", "an authenticated actor is required")
 	}
-	person, err := f.person(in.ActorID)
+	person, err := r.host.Person(in.ActorID)
 	if err != nil {
 		return model.CaseBoardMessage{}, errs.NewForbidden("only a registered actor can post to the case board")
 	}
@@ -115,51 +115,51 @@ func (f *Factory) PostBoardMessage(caseID string, in BoardPostInput) (model.Case
 		kind = model.BoardKindSteer
 	}
 	if !model.ValidBoardKind(kind) {
-		return model.CaseBoardMessage{}, f.refuse("Board", "board kind must be finding, challenge, revision, steer, verdict, or handoff")
+		return model.CaseBoardMessage{}, r.host.Refuse("Board", "board kind must be finding, challenge, revision, steer, verdict, or handoff")
 	}
 	body := strings.TrimSpace(in.Body)
 	if body == "" {
-		return model.CaseBoardMessage{}, f.refuse("Board", "board body is required")
+		return model.CaseBoardMessage{}, r.host.Refuse("Board", "board body is required")
 	}
-	msg, err := f.appendBoard(c, d, in.ActorID, first(in.AuthorRole, "operator"), kind, body, in.Mentions, in.EvidenceRefs, in.TokenUsage, false)
+	msg, err := r.AppendBoard(c, d, in.ActorID, first(in.AuthorRole, "operator"), kind, body, in.Mentions, in.EvidenceRefs, in.TokenUsage, false)
 	if err != nil {
 		return model.CaseBoardMessage{}, err
 	}
 	if kind == model.BoardKindSteer || kind == model.BoardKindHandoff {
-		_ = f.wakeMentioned(c, d, msg)
+		_ = r.WakeMentioned(c, d, msg)
 	}
 	return msg, nil
 }
 
-func (f *Factory) appendBoard(c model.Case, d model.Domain, authorID, role, kind, body string, mentions, refs []string, usage model.TokenUsage, dryRun bool) (model.CaseBoardMessage, error) {
-	f.swarmMu.Lock()
-	defer f.swarmMu.Unlock()
-	policy := normalizeSwarmPolicy(d.SwarmPolicy, d.SpecialistPolicy)
-	state, _ := f.loadSwarmState(c)
+func (r *Runner) AppendBoard(c model.Case, d model.Domain, authorID, role, kind, body string, mentions, refs []string, usage model.TokenUsage, dryRun bool) (model.CaseBoardMessage, error) {
+	r.swarmMu.Lock()
+	defer r.swarmMu.Unlock()
+	policy := NormalizeSwarmPolicy(d.SwarmPolicy, d.SpecialistPolicy)
+	state, _ := r.LoadSwarmState(c)
 	tokens := usage.TotalTokens
 	if tokens == 0 {
 		tokens = usage.PromptTokens + usage.CompletionTokens
 	}
 	if state.Rounds >= policy.MaxBoardRounds {
 		state.CapReason = "max_board_rounds"
-		_ = f.saveSwarmState(c, state, dryRun)
-		return model.CaseBoardMessage{}, f.refuse("Board", "max_board_rounds reached")
+		_ = r.SaveSwarmState(c, state, dryRun)
+		return model.CaseBoardMessage{}, r.host.Refuse("Board", "max_board_rounds reached")
 	}
 	if policy.MaxCaseTokens > 0 && state.Tokens+tokens > policy.MaxCaseTokens {
 		state.CapReason = "max_case_tokens"
-		_ = f.saveSwarmState(c, state, dryRun)
-		return model.CaseBoardMessage{}, f.refuse("Board", "max_case_tokens reached")
+		_ = r.SaveSwarmState(c, state, dryRun)
+		return model.CaseBoardMessage{}, r.host.Refuse("Board", "max_case_tokens reached")
 	}
 	msg := model.CaseBoardMessage{
 		ID: ids.New("brd"), CaseID: c.ID, AuthorID: authorID, AuthorRole: role,
 		Mentions: ParseMentions(body, mentions), EvidenceRefs: append([]string{}, refs...),
-		Kind: kind, Body: body, TokenUsage: usage, CreatedAt: f.Clock.NowISO(),
+		Kind: kind, Body: body, TokenUsage: usage, CreatedAt: r.host.Clock().NowISO(),
 	}
 	if dryRun {
 		msg.Seq = state.Rounds + 1
 		return msg, nil
 	}
-	saved, err := f.Store.AppendBoardMessage(msg)
+	saved, err := r.host.Store().AppendBoardMessage(msg)
 	if err != nil {
 		return model.CaseBoardMessage{}, err
 	}
@@ -167,25 +167,25 @@ func (f *Factory) appendBoard(c model.Case, d model.Domain, authorID, role, kind
 	state.Tokens += tokens
 	state.Telemetry.BoardRounds = state.Rounds
 	state.Telemetry.CaseTokens = state.Tokens
-	_ = f.saveSwarmState(c, state, false)
-	f.event("case_board", map[string]any{"case_id": c.ID, "seq": saved.Seq, "kind": saved.Kind, "author_role": saved.AuthorRole, "mentions": saved.Mentions})
-	f.publishBoard(c.ID, saved)
+	_ = r.SaveSwarmState(c, state, false)
+	r.host.Event("case_board", map[string]any{"case_id": c.ID, "seq": saved.Seq, "kind": saved.Kind, "author_role": saved.AuthorRole, "mentions": saved.Mentions})
+	r.PublishBoard(c.ID, saved)
 	return saved, nil
 }
 
-func (f *Factory) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, func()) {
+func (r *Runner) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, func()) {
 	ch := make(chan model.CaseBoardMessage, 16)
-	f.boardMu.Lock()
-	if f.boardSubs == nil {
-		f.boardSubs = map[string][]chan model.CaseBoardMessage{}
+	r.boardMu.Lock()
+	if r.boardSubs == nil {
+		r.boardSubs = map[string][]chan model.CaseBoardMessage{}
 	}
-	f.boardSubs[caseID] = append(f.boardSubs[caseID], ch)
-	f.boardMu.Unlock()
+	r.boardSubs[caseID] = append(r.boardSubs[caseID], ch)
+	r.boardMu.Unlock()
 	stop := make(chan struct{})
-	if f.Store != nil {
-		scoped := f.Store
-		if tenant := f.Store.CurrentTenant(); tenant != "" {
-			scoped = f.Store.For(store.WithTenant(context.Background(), tenant))
+	if r.host.Store() != nil {
+		scoped := r.host.Store()
+		if tenant := r.host.Store().CurrentTenant(); tenant != "" {
+			scoped = r.host.Store().For(store.WithTenant(context.Background(), tenant))
 		}
 		peer, peerCancel := scoped.SubscribeNotify("board")
 		go func() {
@@ -236,9 +236,9 @@ func (f *Factory) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, 
 	cancel := func() {
 		once.Do(func() {
 			close(stop)
-			f.boardMu.Lock()
-			defer f.boardMu.Unlock()
-			subs := f.boardSubs[caseID]
+			r.boardMu.Lock()
+			defer r.boardMu.Unlock()
+			subs := r.boardSubs[caseID]
 			kept := subs[:0]
 			for _, item := range subs {
 				if item != ch {
@@ -246,9 +246,9 @@ func (f *Factory) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, 
 				}
 			}
 			if len(kept) == 0 {
-				delete(f.boardSubs, caseID)
+				delete(r.boardSubs, caseID)
 			} else {
-				f.boardSubs[caseID] = kept
+				r.boardSubs[caseID] = kept
 			}
 			close(ch)
 		})
@@ -256,20 +256,20 @@ func (f *Factory) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, 
 	return ch, cancel
 }
 
-func (f *Factory) publishBoard(caseID string, msg model.CaseBoardMessage) {
-	if f.Store != nil {
-		f.Store.Notify("board", caseID)
+func (r *Runner) PublishBoard(caseID string, msg model.CaseBoardMessage) {
+	if r.host.Store() != nil {
+		r.host.Store().Notify("board", caseID)
 	}
-	f.boardMu.Lock()
-	subs := append([]chan model.CaseBoardMessage{}, f.boardSubs[caseID]...)
-	f.boardMu.Unlock()
+	r.boardMu.Lock()
+	subs := append([]chan model.CaseBoardMessage{}, r.boardSubs[caseID]...)
+	r.boardMu.Unlock()
 	_ = msg
 	_ = subs
 }
 
-func (f *Factory) loadSwarmState(c model.Case) (model.SwarmState, error) {
+func (r *Runner) LoadSwarmState(c model.Case) (model.SwarmState, error) {
 	id := first(c.SwarmStateID, "swarm-"+c.ID)
-	raw, err := f.Store.Get("swarm_state", id)
+	raw, err := r.host.Store().Get("swarm_state", id)
 	if err != nil {
 		return model.SwarmState{}, err
 	}
@@ -279,7 +279,7 @@ func (f *Factory) loadSwarmState(c model.Case) (model.SwarmState, error) {
 	return decode[model.SwarmState](raw)
 }
 
-func (f *Factory) saveSwarmState(c model.Case, state model.SwarmState, dryRun bool) error {
+func (r *Runner) SaveSwarmState(c model.Case, state model.SwarmState, dryRun bool) error {
 	if dryRun {
 		return nil
 	}
@@ -288,26 +288,26 @@ func (f *Factory) saveSwarmState(c model.Case, state model.SwarmState, dryRun bo
 	}
 	state.CaseID = c.ID
 	state.DomainID = c.DomainID
-	state.UpdatedAt = f.Clock.NowISO()
-	if err := f.save("swarm_state", state.ID, state); err != nil {
+	state.UpdatedAt = r.host.Clock().NowISO()
+	if err := r.host.Save("swarm_state", state.ID, state); err != nil {
 		return err
 	}
-	fresh, err := f.getCase(c.ID)
+	fresh, err := r.host.GetCase(c.ID)
 	if err != nil {
 		return err
 	}
 	if fresh.SwarmStateID != state.ID {
 		fresh.SwarmStateID = state.ID
-		fresh.UpdatedAt = f.Clock.NowISO()
-		return f.save("case", fresh.ID, fresh)
+		fresh.UpdatedAt = r.host.Clock().NowISO()
+		return r.host.Save("case", fresh.ID, fresh)
 	}
 	return nil
 }
 
-func (f *Factory) parkSpecialist(c model.Case, d model.Domain, spec model.SpecialistTemplate, dryRun bool) error {
-	f.swarmMu.Lock()
-	defer f.swarmMu.Unlock()
-	state, _ := f.loadSwarmState(c)
+func (r *Runner) ParkSpecialist(c model.Case, d model.Domain, spec model.SpecialistTemplate, dryRun bool) error {
+	r.swarmMu.Lock()
+	defer r.swarmMu.Unlock()
+	state, _ := r.LoadSwarmState(c)
 	id := first(spec.ID, spec.Role)
 	found := false
 	for i, entry := range state.Roster {
@@ -325,13 +325,13 @@ func (f *Factory) parkSpecialist(c model.Case, d model.Domain, spec model.Specia
 			DoneCriteria: append([]string{}, spec.DoneCriteria...), Status: "idle", Parked: true, ToolStatus: "parked",
 		})
 	}
-	return f.saveSwarmState(c, state, dryRun)
+	return r.SaveSwarmState(c, state, dryRun)
 }
 
-func (f *Factory) wakeSpecialist(c model.Case, spec model.SpecialistTemplate, dryRun bool) (bool, error) {
-	f.swarmMu.Lock()
-	defer f.swarmMu.Unlock()
-	state, _ := f.loadSwarmState(c)
+func (r *Runner) WakeSpecialist(c model.Case, spec model.SpecialistTemplate, dryRun bool) (bool, error) {
+	r.swarmMu.Lock()
+	defer r.swarmMu.Unlock()
+	state, _ := r.LoadSwarmState(c)
 	id := first(spec.ID, spec.Role)
 	for i, entry := range state.Roster {
 		if entry.ID == id || strings.EqualFold(entry.Role, spec.Role) || strings.EqualFold(entry.ID, spec.Role) {
@@ -341,7 +341,7 @@ func (f *Factory) wakeSpecialist(c model.Case, spec model.SpecialistTemplate, dr
 			state.Roster[i].Parked = false
 			state.Roster[i].Status = "running"
 			state.Roster[i].ToolStatus = "awake"
-			return true, f.saveSwarmState(c, state, dryRun)
+			return true, r.SaveSwarmState(c, state, dryRun)
 		}
 	}
 	state.Roster = append(state.Roster, model.SwarmRosterEntry{
@@ -349,10 +349,10 @@ func (f *Factory) wakeSpecialist(c model.Case, spec model.SpecialistTemplate, dr
 		Owns: append([]string{}, spec.Owns...), MustNotTouch: append([]string{}, spec.MustNotTouch...),
 		DoneCriteria: append([]string{}, spec.DoneCriteria...), Status: "running", Parked: false, ToolStatus: "awake",
 	})
-	return true, f.saveSwarmState(c, state, dryRun)
+	return true, r.SaveSwarmState(c, state, dryRun)
 }
 
-func (f *Factory) specialistIsMentioned(msg model.CaseBoardMessage, spec model.SpecialistTemplate) bool {
+func (r *Runner) SpecialistIsMentioned(msg model.CaseBoardMessage, spec model.SpecialistTemplate) bool {
 	id := strings.ToLower(first(spec.ID, spec.Role))
 	role := strings.ToLower(spec.Role)
 	for _, mention := range msg.Mentions {
@@ -363,10 +363,10 @@ func (f *Factory) specialistIsMentioned(msg model.CaseBoardMessage, spec model.S
 	return false
 }
 
-func (f *Factory) wakeMentioned(c model.Case, d model.Domain, msg model.CaseBoardMessage) error {
-	f.swarmMu.Lock()
-	defer f.swarmMu.Unlock()
-	state, _ := f.loadSwarmState(c)
+func (r *Runner) WakeMentioned(c model.Case, d model.Domain, msg model.CaseBoardMessage) error {
+	r.swarmMu.Lock()
+	defer r.swarmMu.Unlock()
+	state, _ := r.LoadSwarmState(c)
 	changed := false
 	for i, entry := range state.Roster {
 		for _, mention := range msg.Mentions {
@@ -381,29 +381,29 @@ func (f *Factory) wakeMentioned(c model.Case, d model.Domain, msg model.CaseBoar
 	if !changed {
 		return nil
 	}
-	if err := f.saveSwarmState(c, state, false); err != nil {
+	if err := r.SaveSwarmState(c, state, false); err != nil {
 		return err
 	}
-	open, err := f.Store.HasOpenWork(c.ID)
+	open, err := r.host.Store().HasOpenWork(c.ID)
 	if err != nil {
 		return err
 	}
 	if open {
 		return nil
 	}
-	now := f.Clock.NowISO()
-	return f.Store.Tx(func(tx *sql.Tx) error {
-		return f.Store.EnqueueWork(tx, model.WorkItem{
+	now := r.host.Clock().NowISO()
+	return r.host.Store().Tx(func(tx *sql.Tx) error {
+		return r.host.Store().EnqueueWork(tx, model.WorkItem{
 			ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready",
 			NextAttemptAt: now, CreatedAt: now,
 		})
 	})
 }
 
-func (f *Factory) recordRosterUsage(c model.Case, spec model.SpecialistTemplate, usage model.TokenUsage, status, toolStatus string, dryRun bool) {
-	f.swarmMu.Lock()
-	defer f.swarmMu.Unlock()
-	state, _ := f.loadSwarmState(c)
+func (r *Runner) RecordRosterUsage(c model.Case, spec model.SpecialistTemplate, usage model.TokenUsage, status, toolStatus string, dryRun bool) {
+	r.swarmMu.Lock()
+	defer r.swarmMu.Unlock()
+	state, _ := r.LoadSwarmState(c)
 	id := first(spec.ID, spec.Role)
 	for i, entry := range state.Roster {
 		if entry.ID == id || entry.Role == spec.Role {
@@ -411,21 +411,21 @@ func (f *Factory) recordRosterUsage(c model.Case, spec model.SpecialistTemplate,
 			state.Roster[i].Status = status
 			state.Roster[i].ToolStatus = toolStatus
 			state.Roster[i].Parked = status == "idle"
-			_ = f.saveSwarmState(c, state, dryRun)
+			_ = r.SaveSwarmState(c, state, dryRun)
 			return
 		}
 	}
 }
 
-func (f *Factory) boardContextFor(c model.Case, spec model.SpecialistTemplate) string {
-	messages, err := f.Store.ListBoardMessages(c.ID)
+func (r *Runner) BoardContextFor(c model.Case, spec model.SpecialistTemplate) string {
+	messages, err := r.host.Store().ListBoardMessages(c.ID)
 	if err != nil || len(messages) == 0 {
 		return ""
 	}
 	id := strings.ToLower(first(spec.ID, spec.Role))
 	role := strings.ToLower(spec.Role)
 	share := false
-	if d, err := f.getDomain(c.DomainID); err == nil {
+	if d, err := r.host.GetDomain(c.DomainID); err == nil {
 		share = d.SwarmPolicy.ShareFindings
 	}
 	var lines []string

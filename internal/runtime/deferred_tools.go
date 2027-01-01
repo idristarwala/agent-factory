@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"context"
@@ -10,20 +10,13 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
-	"github.com/idristarwala/agent-factory/internal/runtime"
 )
 
 const toolAwaitApproval = "await_approval"
 
 // DeferredPause is returned when a tool loop parks for a person, quorum, or webhook.
-type DeferredPause = runtime.DeferredPause
-
-func IsDeferredPause(err error) (DeferredPause, bool) {
-	return runtime.IsDeferredPause(err)
-}
-
 func parseDeferredResult(result any) (map[string]any, bool) {
-	return runtime.ParseDeferredResult(result)
+	return ParseDeferredResult(result)
 }
 
 func deferredKind(payload map[string]any) string {
@@ -39,7 +32,7 @@ func deferredKind(payload map[string]any) string {
 	}
 }
 
-func (f *Factory) builtinAwaitApproval() registeredTool {
+func (r *Runner) BuiltinAwaitApproval() RegisteredTool {
 	return builtinTool(toolAwaitApproval, "Pause the run until a person, quorum, or webhook resumes this tool call.", map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -50,34 +43,34 @@ func (f *Factory) builtinAwaitApproval() registeredTool {
 	})
 }
 
-func (f *Factory) pauseForDeferred(c model.Case, runID string, turn int, call providers.ToolCall, payload map[string]any) (model.DeferredToolRequest, error) {
+func (r *Runner) PauseForDeferred(c model.Case, runID string, turn int, call providers.ToolCall, payload map[string]any) (model.DeferredToolRequest, error) {
 	req := model.DeferredToolRequest{
 		ID: ids.New("def"), CaseID: c.ID, RunID: runID, Turn: turn,
 		ToolName: call.Function.Name, ToolCallID: call.ID, Kind: deferredKind(payload),
-		Status: model.DeferredPending, Request: payload, CreatedAt: f.Clock.NowISO(),
+		Status: model.DeferredPending, Request: payload, CreatedAt: r.host.Clock().NowISO(),
 	}
-	if err := f.Store.PutDeferred(req); err != nil {
+	if err := r.host.Store().PutDeferred(req); err != nil {
 		return req, err
 	}
 	cond := model.CaseWaitingForPerson
 	if req.Kind == model.DeferredKindAsyncWebhook {
 		cond = model.CaseWaitingForOutside
 	}
-	if _, err := f.setCondition(c, cond, "deferred tool "+req.Kind); err != nil {
+	if _, err := r.host.SetCondition(c, cond, "deferred tool "+req.Kind); err != nil {
 		return req, err
 	}
-	f.event("deferred_pause", map[string]any{
+	r.host.Event("deferred_pause", map[string]any{
 		"case_id": c.ID, "run_id": runID, "deferred_id": req.ID, "kind": req.Kind, "tool_name": req.ToolName,
 	})
 	return req, nil
 }
 
-func (f *Factory) ListDeferred(status, caseID string) ([]model.DeferredToolRequest, error) {
-	return f.Store.ListDeferred(status, caseID)
+func (r *Runner) ListDeferred(status, caseID string) ([]model.DeferredToolRequest, error) {
+	return r.host.Store().ListDeferred(status, caseID)
 }
 
-func (f *Factory) GetDeferred(id string) (model.DeferredToolRequest, error) {
-	got, err := f.Store.GetDeferred(id)
+func (r *Runner) GetDeferred(id string) (model.DeferredToolRequest, error) {
+	got, err := r.host.Store().GetDeferred(id)
 	if err != nil {
 		return model.DeferredToolRequest{}, err
 	}
@@ -88,15 +81,15 @@ func (f *Factory) GetDeferred(id string) (model.DeferredToolRequest, error) {
 }
 
 // ResolveDeferred records a DeferredToolResult and resumes the paused run.
-func (f *Factory) ResolveDeferred(id, actorID string, result model.DeferredToolResult) (TurnResult, error) {
-	req, err := f.GetDeferred(id)
+func (r *Runner) ResolveDeferred(id, actorID string, result model.DeferredToolResult) (TurnResult, error) {
+	req, err := r.GetDeferred(id)
 	if err != nil {
 		return TurnResult{}, err
 	}
 	if req.Status != model.DeferredPending {
-		return TurnResult{}, f.refuse("Deferred", "deferred request is already "+req.Status)
+		return TurnResult{}, r.host.Refuse("Deferred", "deferred request is already "+req.Status)
 	}
-	if err := f.requireDecideAuthority(actorID, "Deferred"); err != nil {
+	if err := r.host.RequireDecideAuthority(actorID, "Deferred"); err != nil {
 		return TurnResult{}, err
 	}
 	if result.Output == nil {
@@ -107,7 +100,7 @@ func (f *Factory) ResolveDeferred(id, actorID string, result model.DeferredToolR
 		approvals := deferredApprovals(req)
 		for _, existing := range approvals {
 			if existing == actorID {
-				return TurnResult{}, f.refuse("Deferred", "quorum needs a second distinct actor")
+				return TurnResult{}, r.host.Refuse("Deferred", "quorum needs a second distinct actor")
 			}
 		}
 		approvals = append(approvals, actorID)
@@ -116,33 +109,33 @@ func (f *Factory) ResolveDeferred(id, actorID string, result model.DeferredToolR
 		}
 		req.Request["approvals"] = approvals
 		if len(approvals) < 2 {
-			if err := f.Store.PutDeferred(req); err != nil {
+			if err := r.host.Store().PutDeferred(req); err != nil {
 				return TurnResult{}, err
 			}
-			f.event("deferred_quorum", map[string]any{"deferred_id": req.ID, "actor_id": actorID, "approvals": len(approvals)})
+			r.host.Event("deferred_quorum", map[string]any{"deferred_id": req.ID, "actor_id": actorID, "approvals": len(approvals)})
 			return TurnResult{CaseID: req.CaseID, Stopped: "deferred", Deferred: &req, Reply: "pending_second_approval"}, nil
 		}
 	}
 	req.Status = model.DeferredResolved
 	req.Result = result.Output
-	req.ResolvedAt = f.Clock.NowISO()
+	req.ResolvedAt = r.host.Clock().NowISO()
 	req.ResolvedBy = actorID
-	if err := f.Store.PutDeferred(req); err != nil {
+	if err := r.host.Store().PutDeferred(req); err != nil {
 		return TurnResult{}, err
 	}
-	f.event("deferred_resume", map[string]any{
+	r.host.Event("deferred_resume", map[string]any{
 		"case_id": req.CaseID, "run_id": req.RunID, "deferred_id": req.ID, "approved": result.Approved, "actor_id": actorID,
 	})
-	c, err := f.getCase(req.CaseID)
+	c, err := r.host.GetCase(req.CaseID)
 	if err != nil {
 		return TurnResult{}, err
 	}
 	if c.Condition == model.CaseWaitingForPerson || c.Condition == model.CaseWaitingForOutside {
-		if _, err := f.setCondition(c, model.CaseInProgress, "deferred tool resumed"); err != nil {
+		if _, err := r.host.SetCondition(c, model.CaseInProgress, "deferred tool resumed"); err != nil {
 			return TurnResult{}, err
 		}
 	}
-	return f.resumeDeferredTurn(req, result)
+	return r.ResumeDeferredTurn(req, result)
 }
 
 func deferredApprovals(req model.DeferredToolRequest) []string {
@@ -165,12 +158,12 @@ func deferredApprovals(req model.DeferredToolRequest) []string {
 	}
 }
 
-func (f *Factory) resumeDeferredTurn(req model.DeferredToolRequest, result model.DeferredToolResult) (TurnResult, error) {
-	c, err := f.getCase(req.CaseID)
+func (r *Runner) ResumeDeferredTurn(req model.DeferredToolRequest, result model.DeferredToolResult) (TurnResult, error) {
+	c, err := r.host.GetCase(req.CaseID)
 	if err != nil {
 		return TurnResult{}, err
 	}
-	d, err := f.getDomain(c.DomainID)
+	d, err := r.host.GetDomain(c.DomainID)
 	if err != nil {
 		return TurnResult{}, err
 	}
@@ -184,49 +177,49 @@ func (f *Factory) resumeDeferredTurn(req model.DeferredToolRequest, result model
 	})
 	trace := model.ToolTrace{Turn: req.Turn, ToolName: req.ToolName, ToolCallID: req.ToolCallID, Result: output}
 	traces := append(append([]model.ToolTrace{}, c.ToolTraces...), trace)
-	if err := f.persistConversation(c.ID, messages, traces, c.Turns, c.TurnCount, c.TokenUsage); err != nil {
+	if err := r.PersistConversation(c.ID, messages, traces, c.Turns, c.TurnCount, c.TokenUsage); err != nil {
 		return TurnResult{}, err
 	}
-	_ = f.saveCheckpoint(c.ID, req.RunID, req.Turn, 0, "deferred_result", map[string]any{"deferred_id": req.ID, "result": output})
-	loop, err := f.runToolLoopResume(liveContext(), c.ID, d, req.RunID, req.Turn, messages)
+	_ = r.SaveCheckpoint(c.ID, req.RunID, req.Turn, 0, "deferred_result", map[string]any{"deferred_id": req.ID, "result": output})
+	loop, err := r.RunToolLoopResume(liveContext(), c.ID, d, req.RunID, req.Turn, messages)
 	if err != nil {
 		if pause, ok := IsDeferredPause(err); ok {
-			c, _ = f.getCase(req.CaseID)
+			c, _ = r.host.GetCase(req.CaseID)
 			return TurnResult{CaseID: c.ID, Status: c.Condition, Turn: req.Turn, Messages: c.Messages, Stopped: "deferred", Deferred: &pause.Request}, nil
 		}
 		return TurnResult{}, err
 	}
-	c, _ = f.getCase(req.CaseID)
+	c, _ = r.host.GetCase(req.CaseID)
 	return TurnResult{
 		CaseID: c.ID, Reply: loop.Reply, ToolCalls: loop.Traces, TokenUsage: c.TokenUsage,
 		TurnUsage: loop.Usage, Status: c.Condition, Turn: c.TurnCount, Messages: c.Messages, Stopped: loop.Stopped,
 	}, nil
 }
 
-func (f *Factory) saveCheckpoint(caseID, runID string, turn, step int, kind string, payload map[string]any) error {
+func (r *Runner) SaveCheckpoint(caseID, runID string, turn, step int, kind string, payload map[string]any) error {
 	id := fmt.Sprintf("%s:%s:%d:%d:%s", caseID, runID, turn, step, kind)
-	return f.Store.PutCheckpoint(model.StepCheckpoint{
+	return r.host.Store().PutCheckpoint(model.StepCheckpoint{
 		ID: id, CaseID: caseID, RunID: runID, Turn: turn, Step: step, Kind: kind,
-		Status: "completed", Payload: payload, CreatedAt: f.Clock.NowISO(),
+		Status: "completed", Payload: payload, CreatedAt: r.host.Clock().NowISO(),
 	})
 }
 
-func (f *Factory) loadCheckpoint(caseID, runID string, turn, step int, kind string) *model.StepCheckpoint {
-	got, err := f.Store.GetCheckpoint(caseID, runID, turn, step, kind)
+func (r *Runner) LoadCheckpoint(caseID, runID string, turn, step int, kind string) *model.StepCheckpoint {
+	got, err := r.host.Store().GetCheckpoint(caseID, runID, turn, step, kind)
 	if err != nil {
 		return nil
 	}
 	return got
 }
 
-func checkpointFromResponse(resp providers.Response) map[string]any {
+func CheckpointFromResponse(resp providers.Response) map[string]any {
 	return map[string]any{
 		"text": resp.Text, "parsed": resp.Parsed, "failed": resp.Failed, "failure_reason": resp.FailureReason,
 		"truncated": resp.Truncated, "finish_reason": resp.FinishReason, "tool_calls": resp.ToolCalls, "usage": resp.Usage,
 	}
 }
 
-func responseFromCheckpoint(payload map[string]any) providers.Response {
+func ResponseFromCheckpoint(payload map[string]any) providers.Response {
 	raw, _ := json.Marshal(payload)
 	var resp providers.Response
 	_ = json.Unmarshal(raw, &resp)
@@ -236,14 +229,14 @@ func responseFromCheckpoint(payload map[string]any) providers.Response {
 	return resp
 }
 
-func checkpointFromTrace(trace model.ToolTrace) map[string]any {
+func CheckpointFromTrace(trace model.ToolTrace) map[string]any {
 	return map[string]any{
 		"turn": trace.Turn, "tool_name": trace.ToolName, "tool_call_id": trace.ToolCallID,
 		"arguments": trace.Arguments, "result": trace.Result, "is_error": trace.IsError, "duration_ms": trace.DurationMS, "usage": trace.Usage,
 	}
 }
 
-func traceFromCheckpoint(payload map[string]any, turn int, call providers.ToolCall) model.ToolTrace {
+func TraceFromCheckpoint(payload map[string]any, turn int, call providers.ToolCall) model.ToolTrace {
 	trace := model.ToolTrace{Turn: turn, ToolName: call.Function.Name, ToolCallID: call.ID}
 	if payload == nil {
 		return trace
@@ -267,35 +260,35 @@ func traceFromCheckpoint(payload map[string]any, turn int, call providers.ToolCa
 	return trace
 }
 
-func (f *Factory) runToolLoopResume(ctx context.Context, caseID string, d model.Domain, runID string, turn int, messages []model.ChatMessage) (loopOutcome, error) {
-	c, err := f.getCase(caseID)
+func (r *Runner) RunToolLoopResume(ctx context.Context, caseID string, d model.Domain, runID string, turn int, messages []model.ChatMessage) (LoopOutcome, error) {
+	c, err := r.host.GetCase(caseID)
 	if err != nil {
-		return loopOutcome{}, err
+		return LoopOutcome{}, err
 	}
-	rt := newCapabilityRuntime(d, c)
-	tools, err := f.loopTools(d, rt)
+	rt := NewCapabilityRuntime(d, c)
+	tools, err := r.LoopTools(d, rt)
 	if err != nil {
-		return loopOutcome{}, err
+		return LoopOutcome{}, err
 	}
-	tools = append(tools, f.approvalTools(d)...)
-	cfg, err := f.getConfig(first(c.ConfigurationID, d.CurrentConfigurationID))
+	tools = append(tools, r.ApprovalTools(d)...)
+	cfg, err := r.host.GetConfig(first(c.ConfigurationID, d.CurrentConfigurationID))
 	if err != nil {
-		return loopOutcome{}, err
+		return LoopOutcome{}, err
 	}
 	facts := []model.Evidence{}
 	if c.SnapshotID != "" {
-		facts, _ = f.snapshotFacts(ctx, c.SnapshotID)
+		facts, _ = r.host.SnapshotFacts(ctx, c.SnapshotID)
 	}
-	applicable := f.applicableLessons(ctx, cfg, c.ID, facts)
+	applicable := r.host.ApplicableLessons(ctx, cfg, c.ID, facts)
 	cfg.Instructions = withRules(cfg.Instructions, applicable)
-	lessons := f.activeLessonStatements(ctx, cfg, c.ID, facts)
-	_, memorySnippets := f.retrieveDecisionMemory(ctx, c, d, facts)
+	lessons := r.host.ActiveLessonStatements(ctx, cfg, c.ID, facts)
+	_, memorySnippets := r.host.RetrieveDecisionMemory(ctx, c, d, facts)
 	retryReasons := retryReasonsFrom(c)
 	snapshotDoc := map[string]any{
-		"facts": factDocs(facts), "images": f.caseImages(c), "input": c.Input,
+		"facts": factDocs(facts), "images": r.host.CaseImages(c), "input": c.Input,
 		"configuration_id": cfg.ID, "decision_memory": memorySnippets, "check_retry_reasons": retryReasons,
 	}
-	maxSteps := maxToolSteps(d, f.loadedDomain(d.ID))
+	maxSteps := maxToolSteps(d, r.host.LoadedDomain(d.ID))
 	var traces []model.ToolTrace
 	var usage model.TokenUsage
 	steps := 0
@@ -308,18 +301,18 @@ func (f *Factory) runToolLoopResume(ctx context.Context, caseID string, d model.
 			Purpose: "turn", Instructions: cfg.Instructions, Snapshot: snapshotDoc, Lessons: lessons,
 			AllowedAnswers: append([]string{}, d.AllowedAnswers...), ConfigurationID: cfg.ID,
 			AnswerFields: answerFieldDocs(d), CheckRetryReasons: retryReasons, DecisionMemory: memorySnippets,
-			Tools: f.advertiseTools(tools), Messages: toProviderMessages(repairChatToolPairing(messages)),
-			Images: providerImages(f.caseImages(c)), MaxTokens: f.completionTokenBudget(d, providers.Usage{}),
+			Tools: r.host.AdvertiseTools(tools), Messages: toProviderMessages(repairChatToolPairing(messages)),
+			Images: providerImages(r.host.CaseImages(c)), MaxTokens: r.CompletionTokenBudget(d, providers.Usage{}),
 		}
 		var resp providers.Response
-		if cp := f.loadCheckpoint(c.ID, runID, turn, 1000+llmStep, "llm"); cp != nil {
-			resp = responseFromCheckpoint(cp.Payload)
+		if cp := r.LoadCheckpoint(c.ID, runID, turn, 1000+llmStep, "llm"); cp != nil {
+			resp = ResponseFromCheckpoint(cp.Payload)
 		} else {
-			resp, err = f.completeTurnWithFallback(c, d, req)
+			resp, err = r.CompleteTurnWithFallback(c, d, req)
 			if err != nil {
-				return loopOutcome{Usage: usage, Traces: traces}, err
+				return LoopOutcome{Usage: usage, Traces: traces}, err
 			}
-			_ = f.saveCheckpoint(c.ID, runID, turn, 1000+llmStep, "llm", checkpointFromResponse(resp))
+			_ = r.SaveCheckpoint(c.ID, runID, turn, 1000+llmStep, "llm", CheckpointFromResponse(resp))
 		}
 		llmStep++
 		usage = addProviderUsage(usage, resp.Usage)
@@ -331,7 +324,7 @@ func (f *Factory) runToolLoopResume(ctx context.Context, caseID string, d model.
 					replyRetries++
 					messages = append(messages, model.ChatMessage{Role: "assistant", Content: first(strings.TrimSpace(resp.Text), resolved)})
 					messages = append(messages, customerReplyRepairMessage())
-					f.event("reply_repair", map[string]any{"case_id": c.ID, "turn": turn, "attempt": replyRetries, "rejected": first(strings.TrimSpace(resp.Text), resolved)})
+					r.host.Event("reply_repair", map[string]any{"case_id": c.ID, "turn": turn, "attempt": replyRetries, "rejected": first(strings.TrimSpace(resp.Text), resolved)})
 					continue
 				}
 				resolved = customerReplyFallback
@@ -349,35 +342,35 @@ func (f *Factory) runToolLoopResume(ctx context.Context, caseID string, d model.
 		for i, call := range resp.ToolCalls {
 			steps++
 			var trace model.ToolTrace
-			if cp := f.loadCheckpoint(c.ID, runID, turn, 1000+steps, "tool"); cp != nil {
-				trace = traceFromCheckpoint(cp.Payload, turn, call)
+			if cp := r.LoadCheckpoint(c.ID, runID, turn, 1000+steps, "tool"); cp != nil {
+				trace = TraceFromCheckpoint(cp.Payload, turn, call)
 			} else {
-				trace = f.executeToolCall(ctx, c, d, tools, call, turn, applicable, rt)
+				trace = r.ExecuteToolCall(ctx, c, d, tools, call, turn, applicable, rt)
 			}
 			if trace.Usage != nil {
 				usage = addUsage(usage, *trace.Usage)
 			}
 			if payload, ok := parseDeferredResult(trace.Result); ok {
-				_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
-				reqDef, auto, resumed, pauseErr := f.handleDeferredPause(c, d, runID, turn, call, payload)
+				_ = r.PersistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
+				reqDef, auto, resumed, pauseErr := r.HandleDeferredPause(c, d, runID, turn, call, payload)
 				if pauseErr != nil {
-					return loopOutcome{Usage: usage, Traces: traces}, pauseErr
+					return LoopOutcome{Usage: usage, Traces: traces}, pauseErr
 				}
 				if resumed {
 					trace.Result = auto
 					traces = append(traces, trace)
 					messages = append(messages, model.ChatMessage{Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(auto)})
-					f.noteToolObservation(c, trace)
+					r.NoteToolObservation(c, trace)
 					continue
 				}
 				pause := DeferredPause{Request: reqDef}
 				pendingPause = &pause
 				continue
 			}
-			_ = f.saveCheckpoint(c.ID, runID, turn, 1000+steps, "tool", checkpointFromTrace(trace))
+			_ = r.SaveCheckpoint(c.ID, runID, turn, 1000+steps, "tool", CheckpointFromTrace(trace))
 			traces = append(traces, trace)
 			messages = append(messages, model.ChatMessage{Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: fmt.Sprint(trace.Result)})
-			f.noteToolObservation(c, trace)
+			r.NoteToolObservation(c, trace)
 			if steps >= maxSteps {
 				messages, traces = appendSkippedToolCalls(messages, traces, turn, resp.ToolCalls[i+1:], formatSkippedReason("max_tool_steps"))
 				reply = "stopped after max_tool_steps"
@@ -387,33 +380,33 @@ func (f *Factory) runToolLoopResume(ctx context.Context, caseID string, d model.
 			}
 		}
 		if pendingPause != nil {
-			_ = f.persistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
-			return loopOutcome{Usage: usage, Traces: traces, Stopped: "deferred"}, *pendingPause
+			_ = r.PersistConversation(c.ID, messages, append(c.ToolTraces, traces...), c.Turns, c.TurnCount, addUsage(c.TokenUsage, usage))
+			return LoopOutcome{Usage: usage, Traces: traces, Stopped: "deferred"}, *pendingPause
 		}
 		if reply != "" {
 			break
 		}
-		tools, _ = f.loopTools(d, rt)
+		tools, _ = r.LoopTools(d, rt)
 	}
 	if isBareCustomerLabel(reply) {
 		reply = customerReplyFallback
 	}
-	turnRec := model.TurnRecord{Index: turn, Assistant: reply, ToolCalls: traces, TokenUsage: usage, CreatedAt: f.Clock.NowISO()}
+	turnRec := model.TurnRecord{Index: turn, Assistant: reply, ToolCalls: traces, TokenUsage: usage, CreatedAt: r.host.Clock().NowISO()}
 	turns := append(append([]model.TurnRecord{}, c.Turns...), turnRec)
 	allTraces := append(append([]model.ToolTrace{}, c.ToolTraces...), traces...)
-	if err := f.persistConversation(c.ID, messages, allTraces, turns, turn, addUsage(c.TokenUsage, usage)); err != nil {
-		return loopOutcome{}, err
+	if err := r.PersistConversation(c.ID, messages, allTraces, turns, turn, addUsage(c.TokenUsage, usage)); err != nil {
+		return LoopOutcome{}, err
 	}
-	_ = f.saveCheckpoint(c.ID, runID, turn, llmStep, "turn_complete", map[string]any{"reply": reply})
-	return loopOutcome{Reply: reply, Parsed: parsed, Traces: traces, Usage: usage}, nil
+	_ = r.SaveCheckpoint(c.ID, runID, turn, llmStep, "turn_complete", map[string]any{"reply": reply})
+	return LoopOutcome{Reply: reply, Parsed: parsed, Traces: traces, Usage: usage}, nil
 }
 
-func (f *Factory) currentRunID(c model.Case) string {
-	if pending, _ := f.Store.PendingDeferredForCase(c.ID); pending != nil {
+func (r *Runner) CurrentRunID(c model.Case) string {
+	if pending, _ := r.host.Store().PendingDeferredForCase(c.ID); pending != nil {
 		return pending.RunID
 	}
-	if runID, _ := f.Store.LatestRunID(c.ID); runID != "" {
-		cps, _ := f.Store.ListCheckpoints(c.ID, runID)
+	if runID, _ := r.host.Store().LatestRunID(c.ID); runID != "" {
+		cps, _ := r.host.Store().ListCheckpoints(c.ID, runID)
 		if len(cps) > 0 {
 			last := cps[len(cps)-1]
 			if last.Kind != "turn_complete" {

@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"crypto/sha256"
@@ -22,34 +22,34 @@ func observationID(sum string) string {
 	return obsPrefix + sum
 }
 
-func (f *Factory) archiveObservation(c model.Case, toolName, body string) ObservationRecord {
+func (r *Runner) ArchiveObservation(c model.Case, toolName, body string) ObservationRecord {
 	sum := sha256.Sum256([]byte(body))
 	hash := hex.EncodeToString(sum[:])
 	rec := ObservationRecord{
 		ID: observationID(hash), CaseID: c.ID, DomainID: c.DomainID, ToolName: toolName,
 		SHA256: hash, Bytes: len(body), Runes: utf8.RuneCountInString(body), Body: body,
-		CreatedAt: f.Clock.NowISO(),
+		CreatedAt: r.host.Clock().NowISO(),
 	}
-	if existing, err := f.Store.GetObservation(c.ID, hash); err == nil && existing != nil {
+	if existing, err := r.host.Store().GetObservation(c.ID, hash); err == nil && existing != nil {
 		return *existing
 	}
-	_ = f.Store.PutObservation(rec)
-	_ = f.save("observation", rec.ID+"_"+c.ID, rec)
+	_ = r.host.Store().PutObservation(rec)
+	_ = r.host.Save("observation", rec.ID+"_"+c.ID, rec)
 	return rec
 }
 
-func (f *Factory) recallObservation(c model.Case, id string, offset, limit int) (map[string]any, error) {
+func (r *Runner) RecallObservation(c model.Case, id string, offset, limit int) (map[string]any, error) {
 	id = strings.TrimSpace(id)
 	if !strings.HasPrefix(id, obsPrefix) || len(id) != len(obsPrefix)+64 {
 		return nil, fmt.Errorf("observation id must be obs_<sha256>")
 	}
 	hash := strings.TrimPrefix(id, obsPrefix)
-	rec, err := f.Store.GetObservation(c.ID, hash)
+	rec, err := r.host.Store().GetObservation(c.ID, hash)
 	if err != nil {
 		return nil, err
 	}
 	if rec == nil {
-		raw, getErr := f.Store.Get("observation", id+"_"+c.ID)
+		raw, getErr := r.host.Store().Get("observation", id+"_"+c.ID)
 		if getErr != nil || raw == nil {
 			return nil, fmt.Errorf("unknown observation %s", id)
 		}
@@ -86,7 +86,7 @@ func (f *Factory) recallObservation(c model.Case, id string, offset, limit int) 
 	}, nil
 }
 
-func recallObservationTool() registeredTool {
+func recallObservationTool() RegisteredTool {
 	return builtinTool(toolRecallObservation, "Page a previously archived raw tool observation by obs_<sha256> id.", map[string]any{
 		"type": "object", "properties": map[string]any{
 			"id":     map[string]any{"type": "string"},

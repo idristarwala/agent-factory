@@ -296,7 +296,7 @@ func RemainingBudgetMessage(remainingSteps, remainingTokens int, remainingCost f
 	}
 }
 
-func (r *Runner) fallbackProvider(d model.Domain) providers.Provider {
+func (r *Runner) FallbackProvider(d model.Domain) providers.Provider {
 	if r.host.FallbackProvider() != nil {
 		return r.host.ChargeProvider(r.host.FallbackProvider())
 	}
@@ -312,7 +312,7 @@ func (r *Runner) CompleteTurnWithFallback(c model.Case, d model.Domain, req prov
 	if !IsModelRefusal(resp, err) {
 		return resp, err
 	}
-	fallback := r.fallbackProvider(d)
+	fallback := r.FallbackProvider(d)
 	if fallback == nil {
 		return resp, err
 	}

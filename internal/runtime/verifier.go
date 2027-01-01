@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
-func normalizeArbiter(cfg model.ArbiterConfig) model.ArbiterConfig {
+func NormalizeArbiter(cfg model.ArbiterConfig) model.ArbiterConfig {
 	if cfg.MaxContestRounds <= 0 {
 		cfg.MaxContestRounds = 2
 	}
@@ -20,9 +20,9 @@ func normalizeArbiter(cfg model.ArbiterConfig) model.ArbiterConfig {
 	return cfg
 }
 
-func (f *Factory) coldVerifierProvider(d model.Domain) providers.Provider {
-	if f.ArbiterProvider != nil {
-		return f.ArbiterProvider
+func (r *Runner) ColdVerifierProvider(d model.Domain) providers.Provider {
+	if r.host.ArbiterProvider() != nil {
+		return r.host.ArbiterProvider()
 	}
 	cfg := d.Arbiter
 	if cfg.Provider != "" || cfg.Model != "" {
@@ -30,7 +30,7 @@ func (f *Factory) coldVerifierProvider(d model.Domain) providers.Provider {
 			return p
 		}
 	}
-	return f.ProviderFor(providers.RoleVerifier)
+	return r.host.ProviderFor(providers.RoleVerifier)
 }
 
 type coldVerifierResult struct {
@@ -41,33 +41,33 @@ type coldVerifierResult struct {
 	Usage   providers.Usage
 }
 
-func (f *Factory) runColdVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, lessons []string) (model.Proposal, error) {
+func (r *Runner) RunColdVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, lessons []string) (model.Proposal, error) {
 	if !d.Arbiter.ColdVerifier {
 		return prop, nil
 	}
-	cfg := normalizeArbiter(d.Arbiter)
+	cfg := NormalizeArbiter(d.Arbiter)
 	for round := 1; round <= cfg.MaxContestRounds; round++ {
-		result, err := f.inspectCold(c, d, prop, facts, req, round, lessons)
+		result, err := r.InspectCold(c, d, prop, facts, req, round, lessons)
 		if err != nil {
 			return prop, err
 		}
 		prop.ColdVerifierRounds = round
 		prop.ColdVerifierVerdict = result.Verdict
 		prop.ColdVerifierClaims = result.Claims
-		f.event("cold_verifier_verdict", map[string]any{
+		r.host.Event("cold_verifier_verdict", map[string]any{
 			"case_id": c.ID, "proposal_id": prop.ID, "round": round, "verdict": result.Verdict,
-			"claims": result.Claims, "provider": f.coldVerifierProvider(d).Name(),
+			"claims": result.Claims, "provider": r.ColdVerifierProvider(d).Name(),
 		})
 		if result.Verdict == "confirm" {
 			if prop.ID != "" {
-				_ = f.save("proposal", prop.ID, prop)
+				_ = r.host.Save("proposal", prop.ID, prop)
 			}
 			return prop, nil
 		}
 		if result.Verdict == "correct" && result.Answer != nil {
 			prop.Answer = result.Answer
 			if prop.ID != "" {
-				_ = f.save("proposal", prop.ID, prop)
+				_ = r.host.Save("proposal", prop.ID, prop)
 			}
 			return prop, nil
 		}
@@ -76,11 +76,11 @@ func (f *Factory) runColdVerifier(c model.Case, d model.Domain, prop model.Propo
 			prop.Flagged = true
 			prop.FlagReason = first(result.Notes, "cold verifier rejected cited claims")
 			if prop.ID != "" {
-				_ = f.save("proposal", prop.ID, prop)
+				_ = r.host.Save("proposal", prop.ID, prop)
 			}
 			return prop, nil
 		}
-		contested, contestErr := f.contestColdVerifier(c, d, prop, facts, req, result)
+		contested, contestErr := r.ContestColdVerifier(c, d, prop, facts, req, result)
 		if contestErr != nil {
 			return prop, contestErr
 		}
@@ -89,8 +89,8 @@ func (f *Factory) runColdVerifier(c model.Case, d model.Domain, prop model.Propo
 	return prop, nil
 }
 
-func (f *Factory) inspectCold(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int, lessons []string) (coldVerifierResult, error) {
-	provider := f.coldVerifierProvider(d)
+func (r *Runner) InspectCold(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int, lessons []string) (coldVerifierResult, error) {
+	provider := r.ColdVerifierProvider(d)
 	if provider.Name() == "offline" {
 		verdict := "confirm"
 		if strings.EqualFold(d.Arbiter.OfflineVerdict, "reject") && round == 1 {
@@ -116,9 +116,9 @@ func (f *Factory) inspectCold(c model.Case, d model.Domain, prop model.Proposal,
 	// Worker chain-of-thought, reasons, and tool-loop scratchpads stay out.
 	coldReq := providers.Request{
 		Purpose: "cold_verify",
-		Instructions: f.withRolePrompt(d.ID, "arbiter",
+		Instructions: r.host.WithRolePrompt(d.ID, "arbiter",
 			"You are an independent cold skeptical verifier. You receive raw case evidence, active policy, and the proposed decision. You do not receive the worker chain-of-thought. Confirm, correct, or reject every cited claim. Return JSON with keys verdict (confirm, correct, or reject), claims (array of {id, status, note} covering every cited evidence id), corrected_answer, notes."),
-		Snapshot: f.withWebSources(c.ID, prop.CitedEvidence, map[string]any{
+		Snapshot: r.host.WithWebSources(c.ID, prop.CitedEvidence, map[string]any{
 			"facts":           factDocs(facts),
 			"policy":          d.Skill,
 			"goal":            d.Goal,
@@ -135,8 +135,8 @@ func (f *Factory) inspectCold(c model.Case, d model.Domain, prop model.Proposal,
 		AnswerFields:   answerFieldDocs(d),
 	}
 	_ = req
-	resp, err := f.completeProvider(f.callContext(c.ID), d, c.ID, provider, coldReq)
-	f.recordModelCall(d.ID, "arbiter", provider, resp)
+	resp, err := r.CompleteProvider(r.host.CallContext(c.ID), d, c.ID, provider, coldReq)
+	r.host.RecordModelCall(d.ID, "arbiter", provider, resp)
 	if err != nil {
 		return coldVerifierResult{}, err
 	}
@@ -195,13 +195,13 @@ func missingColdClaims(cited []string, claims []model.ColdClaim) []string {
 	return missing
 }
 
-func (f *Factory) contestColdVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, result coldVerifierResult) (model.Proposal, error) {
-	author := f.ProviderFor("worker")
+func (r *Runner) ContestColdVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, result coldVerifierResult) (model.Proposal, error) {
+	author := r.host.ProviderFor("worker")
 	contestReq := req
 	contestReq.Purpose = "contest"
-	contestReq.Instructions = redact.Text(f.withRolePrompt(d.ID, "worker", req.Instructions+"\nThe cold verifier rejected or questioned cited claims. Contest only with fresh evidence already in the snapshot. Return JSON with keys answer, reasons, doubt, cited_evidence. Notes: "+result.Notes))
-	resp, err := f.completeProvider(f.callContext(c.ID), d, c.ID, author, contestReq)
-	f.recordModelCall(d.ID, "worker", author, resp)
+	contestReq.Instructions = redact.Text(r.host.WithRolePrompt(d.ID, "worker", req.Instructions+"\nThe cold verifier rejected or questioned cited claims. Contest only with fresh evidence already in the snapshot. Return JSON with keys answer, reasons, doubt, cited_evidence. Notes: "+result.Notes))
+	resp, err := r.CompleteProvider(r.host.CallContext(c.ID), d, c.ID, author, contestReq)
+	r.host.RecordModelCall(d.ID, "worker", author, resp)
 	if err != nil {
 		return prop, err
 	}
@@ -218,14 +218,14 @@ func (f *Factory) contestColdVerifier(c model.Case, d model.Domain, prop model.P
 			prop.Reasons = reasons
 		}
 	}
-	f.event("cold_verifier_contest", map[string]any{"case_id": c.ID, "proposal_id": prop.ID, "answer": prop.Answer})
+	r.host.Event("cold_verifier_contest", map[string]any{"case_id": c.ID, "proposal_id": prop.ID, "answer": prop.Answer})
 	if prop.ID != "" {
-		_ = f.save("proposal", prop.ID, prop)
+		_ = r.host.Save("proposal", prop.ID, prop)
 	}
 	return prop, nil
 }
 
-func (f *Factory) coldVerifierBlocksAction(d model.Domain, prop model.Proposal, standing bool) error {
+func (r *Runner) ColdVerifierBlocksAction(d model.Domain, prop model.Proposal, standing bool) error {
 	if !d.Arbiter.ColdVerifier || !standing {
 		return nil
 	}
@@ -233,12 +233,12 @@ func (f *Factory) coldVerifierBlocksAction(d model.Domain, prop model.Proposal, 
 	case "confirm", "correct":
 		return nil
 	default:
-		return f.refuse("Execute", "cold verifier has not confirmed every cited claim")
+		return r.host.Refuse("Execute", "cold verifier has not confirmed every cited claim")
 	}
 }
 
-func (f *Factory) latestProposal(caseID string) (model.Proposal, error) {
-	raws, err := f.Store.Find("proposal", "case_id", caseID)
+func (r *Runner) LatestProposal(caseID string) (model.Proposal, error) {
+	raws, err := r.host.Store().Find("proposal", "case_id", caseID)
 	if err != nil {
 		return model.Proposal{}, err
 	}
@@ -253,12 +253,12 @@ func (f *Factory) latestProposal(caseID string) (model.Proposal, error) {
 		}
 	}
 	if latest.ID == "" {
-		return model.Proposal{}, f.refuse("Execute", "no proposal for cold verifier")
+		return model.Proposal{}, r.host.Refuse("Execute", "no proposal for cold verifier")
 	}
 	return latest, nil
 }
 
-func normalizeVerifier(cfg model.AdversarialVerifier) model.AdversarialVerifier {
+func NormalizeVerifier(cfg model.AdversarialVerifier) model.AdversarialVerifier {
 	if cfg.MaxVerifierRounds <= 0 {
 		cfg.MaxVerifierRounds = 2
 	}
@@ -268,7 +268,7 @@ func normalizeVerifier(cfg model.AdversarialVerifier) model.AdversarialVerifier 
 	return cfg
 }
 
-func (f *Factory) verifierShouldRun(d model.Domain, prop model.Proposal) bool {
+func (r *Runner) VerifierShouldRun(d model.Domain, prop model.Proposal) bool {
 	cfg := d.AdversarialVerifier
 	if cfg.Enabled {
 		return true
@@ -282,9 +282,9 @@ func (f *Factory) verifierShouldRun(d model.Domain, prop model.Proposal) bool {
 	return false
 }
 
-func (f *Factory) verifierProvider(d model.Domain) providers.Provider {
-	if f.VerifierProvider != nil {
-		return f.VerifierProvider
+func (r *Runner) VerifierProvider(d model.Domain) providers.Provider {
+	if r.host.VerifierProvider() != nil {
+		return r.host.VerifierProvider()
 	}
 	cfg := d.AdversarialVerifier
 	if cfg.Provider != "" || cfg.Model != "" {
@@ -292,7 +292,7 @@ func (f *Factory) verifierProvider(d model.Domain) providers.Provider {
 			return p
 		}
 	}
-	return f.ProviderFor(providers.RoleVerifier)
+	return r.host.ProviderFor(providers.RoleVerifier)
 }
 
 type verifierResult struct {
@@ -302,50 +302,50 @@ type verifierResult struct {
 	Usage   providers.Usage
 }
 
-func (f *Factory) runAdversarialVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request) (model.Proposal, error) {
-	if !f.verifierShouldRun(d, prop) {
+func (r *Runner) RunAdversarialVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request) (model.Proposal, error) {
+	if !r.VerifierShouldRun(d, prop) {
 		return prop, nil
 	}
-	cfg := normalizeVerifier(d.AdversarialVerifier)
-	author := f.ProviderFor("worker")
+	cfg := NormalizeVerifier(d.AdversarialVerifier)
+	author := r.host.ProviderFor("worker")
 	for round := 1; round <= cfg.MaxVerifierRounds; round++ {
-		result, err := f.inspectProposal(c, d, prop, facts, req, round)
+		result, err := r.InspectProposal(c, d, prop, facts, req, round)
 		if err != nil {
 			return prop, err
 		}
-		_, _ = f.appendBoard(c, d, "verifier", "verifier", model.BoardKindVerdict,
+		_, _ = r.AppendBoard(c, d, "verifier", "verifier", model.BoardKindVerdict,
 			fmt.Sprintf("round %d verdict %s %s", round, result.Verdict, strings.Join(result.Defects, "; ")),
 			[]string{authorRoleName(c)}, prop.CitedEvidence, tokenUsageFrom(result.Usage), false)
-		f.event("verifier_verdict", map[string]any{
+		r.host.Event("verifier_verdict", map[string]any{
 			"case_id": c.ID, "proposal_id": prop.ID, "round": round, "verdict": result.Verdict,
-			"defects": result.Defects, "provider": f.verifierProvider(d).Name(), "model": providers.ModelOf(f.verifierProvider(d)),
+			"defects": result.Defects, "provider": r.VerifierProvider(d).Name(), "model": providers.ModelOf(r.VerifierProvider(d)),
 		})
 		prop.VerifierRounds = round
 		prop.VerifierVerdict = result.Verdict
 		if result.Verdict == model.VerifierApprove {
 			if prop.ID != "" {
-				_ = f.save("proposal", prop.ID, prop)
+				_ = r.host.Save("proposal", prop.ID, prop)
 			}
 			return prop, nil
 		}
-		_, _ = f.appendBoard(c, d, "verifier", "verifier", model.BoardKindChallenge,
+		_, _ = r.AppendBoard(c, d, "verifier", "verifier", model.BoardKindChallenge,
 			"verifier challenge: "+strings.Join(result.Defects, "; "), []string{authorRoleName(c)}, prop.CitedEvidence, model.TokenUsage{}, false)
 		if round == cfg.MaxVerifierRounds {
 			prop.VerifierVerdict = "escalated"
 			if prop.ID != "" {
-				_ = f.save("proposal", prop.ID, prop)
+				_ = r.host.Save("proposal", prop.ID, prop)
 			}
-			_, _ = f.appendBoard(c, d, "verifier", "verifier", model.BoardKindHandoff,
+			_, _ = r.AppendBoard(c, d, "verifier", "verifier", model.BoardKindHandoff,
 				"max_verifier_rounds reached; escalate to human review", []string{"operator"}, nil, model.TokenUsage{}, false)
-			f.event("verifier_escalation", map[string]any{"case_id": c.ID, "proposal_id": prop.ID, "rounds": round})
+			r.host.Event("verifier_escalation", map[string]any{"case_id": c.ID, "proposal_id": prop.ID, "rounds": round})
 			if triggerEnabled(d.Escalation, "verifier_rejection") {
-				if escalated, escErr := f.maybeEscalate(c, d, req, facts, nil, prop, "verifier_rejection"); escErr == nil {
+				if escalated, escErr := r.MaybeEscalate(c, d, req, facts, nil, prop, "verifier_rejection"); escErr == nil {
 					prop = escalated
 				}
 			}
 			return prop, nil
 		}
-		revised, revErr := f.reviseAfterVerifier(c, d, prop, facts, req, result, author)
+		revised, revErr := r.ReviseAfterVerifier(c, d, prop, facts, req, result, author)
 		if revErr != nil {
 			return prop, revErr
 		}
@@ -364,45 +364,45 @@ func authorRoleName(c model.Case) string {
 // ReviewProposal asks the configured proposal reviewer to approve or reject one
 // stored proposal. It does not revise the answer. Used by the planted-error
 // reviewer benchmark.
-func (f *Factory) ReviewProposal(caseID string) (map[string]any, error) {
-	c, err := f.getCase(caseID)
+func (r *Runner) ReviewProposal(caseID string) (map[string]any, error) {
+	c, err := r.host.GetCase(caseID)
 	if err != nil {
 		return nil, err
 	}
 	if c.ProposalID == "" {
-		return nil, f.refuse("review", "case has no proposal to review")
+		return nil, r.host.Refuse("review", "case has no proposal to review")
 	}
-	d, err := f.getDomain(c.DomainID)
+	d, err := r.host.GetDomain(c.DomainID)
 	if err != nil {
 		return nil, err
 	}
-	prop, err := f.getProposal(c.ProposalID)
+	prop, err := r.host.GetProposal(c.ProposalID)
 	if err != nil {
 		return nil, err
 	}
-	facts, err := f.snapshotFacts(context.Background(), c.SnapshotID)
+	facts, err := r.host.SnapshotFacts(context.Background(), c.SnapshotID)
 	if err != nil {
 		return nil, err
 	}
-	cfg, _ := f.getConfig(c.ConfigurationID)
+	cfg, _ := r.host.GetConfig(c.ConfigurationID)
 	req := providers.Request{
 		Instructions:   cfg.Instructions,
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...),
 		AnswerFields:   answerFieldDocs(d),
 	}
-	result, err := f.inspectProposal(c, d, prop, facts, req, 1)
+	result, err := r.InspectProposal(c, d, prop, facts, req, 1)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{
 		"verdict": result.Verdict, "defects": result.Defects, "notes": result.Notes,
-		"provider": f.verifierProvider(d).Name(),
+		"provider": r.VerifierProvider(d).Name(),
 	}, nil
 }
 
-func (f *Factory) inspectProposal(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int) (verifierResult, error) {
+func (r *Runner) InspectProposal(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int) (verifierResult, error) {
 	cfg := d.AdversarialVerifier
-	provider := f.verifierProvider(d)
+	provider := r.VerifierProvider(d)
 	if provider.Name() == "offline" {
 		verdict := model.VerifierApprove
 		defects := append([]string{}, cfg.OfflineDefects...)
@@ -418,12 +418,12 @@ func (f *Factory) inspectProposal(c model.Case, d model.Domain, prop model.Propo
 	}
 	verifyReq := req
 	verifyReq.Purpose = "verify"
-	verifyReq.Instructions = redact.Text(f.withRolePrompt(d.ID, "verifier", req.Instructions+"\nYou are an independent adversarial verifier. Inspect the proposal, cited evidence, and tool traces. Return JSON with keys verdict (approve or reject), defects (array of citations), notes. Verifiers report; authors fix. Do not rewrite the answer."))
-	verifyReq.Snapshot = f.withWebSources(c.ID, prop.CitedEvidence, map[string]any{
+	verifyReq.Instructions = redact.Text(r.host.WithRolePrompt(d.ID, "verifier", req.Instructions+"\nYou are an independent adversarial verifier. Inspect the proposal, cited evidence, and tool traces. Return JSON with keys verdict (approve or reject), defects (array of citations), notes. Verifiers report; authors fix. Do not rewrite the answer."))
+	verifyReq.Snapshot = r.host.WithWebSources(c.ID, prop.CitedEvidence, map[string]any{
 		"proposal": prop, "facts": factDocs(facts), "tool_traces": c.ToolTraces, "cited_evidence": prop.CitedEvidence,
 	})
-	resp, err := f.completeProvider(f.callContext(c.ID), d, c.ID, provider, verifyReq)
-	f.recordModelCall(d.ID, "verifier", provider, resp)
+	resp, err := r.CompleteProvider(r.host.CallContext(c.ID), d, c.ID, provider, verifyReq)
+	r.host.RecordModelCall(d.ID, "verifier", provider, resp)
 	if err != nil {
 		return verifierResult{}, err
 	}
@@ -445,7 +445,7 @@ func (f *Factory) inspectProposal(c model.Case, d model.Domain, prop model.Propo
 	return result, nil
 }
 
-func (f *Factory) reviseAfterVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, result verifierResult, author providers.Provider) (model.Proposal, error) {
+func (r *Runner) ReviseAfterVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, result verifierResult, author providers.Provider) (model.Proposal, error) {
 	before := fmt.Sprint(prop.Answer)
 	reviseReq := req
 	reviseReq.Purpose = "revise"
@@ -453,10 +453,10 @@ func (f *Factory) reviseAfterVerifier(c model.Case, d model.Domain, prop model.P
 	var resp providers.Response
 	var err error
 	if author.Name() == "offline" && (len(d.OfflineRules) > 0 || domainHasFields(d)) {
-		resp, err = f.complete(d, reviseReq, facts, req.Lessons)
+		resp, err = r.host.Complete(d, reviseReq, facts, req.Lessons)
 	} else {
 		resp, err = author.Complete(context.Background(), reviseReq)
-		f.recordModelCall(d.ID, "worker", author, resp)
+		r.host.RecordModelCall(d.ID, "worker", author, resp)
 	}
 	if err != nil {
 		return prop, err
@@ -476,10 +476,10 @@ func (f *Factory) reviseAfterVerifier(c model.Case, d model.Domain, prop model.P
 		prop.Doubt = asFloat(parsed["doubt"])
 	}
 	diff := fmt.Sprintf("revision diff: before=%s after=%s defects=%s", before, fmt.Sprint(prop.Answer), strings.Join(result.Defects, "; "))
-	_, _ = f.appendBoard(c, d, "worker", authorRoleName(c), model.BoardKindRevision, diff, []string{"verifier"}, prop.CitedEvidence, tokenUsageFrom(resp.Usage), false)
-	f.event("verifier_revision", map[string]any{"case_id": c.ID, "proposal_id": prop.ID, "before": before, "after": prop.Answer})
+	_, _ = r.AppendBoard(c, d, "worker", authorRoleName(c), model.BoardKindRevision, diff, []string{"verifier"}, prop.CitedEvidence, tokenUsageFrom(resp.Usage), false)
+	r.host.Event("verifier_revision", map[string]any{"case_id": c.ID, "proposal_id": prop.ID, "before": before, "after": prop.Answer})
 	if prop.ID != "" {
-		_ = f.save("proposal", prop.ID, prop)
+		_ = r.host.Save("proposal", prop.ID, prop)
 	}
 	return prop, nil
 }

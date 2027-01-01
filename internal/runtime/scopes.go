@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"fmt"
@@ -11,7 +11,7 @@ func specialistOwnsAnything(spec model.SpecialistTemplate) bool {
 	return len(spec.Owns) > 0 || len(spec.MustNotTouch) > 0
 }
 
-func validateSpecialistOwnership(specs []model.SpecialistTemplate) error {
+func ValidateSpecialistOwnership(specs []model.SpecialistTemplate) error {
 	owned := map[string]string{}
 	for _, spec := range specs {
 		id := first(spec.ID, spec.Role)
@@ -51,7 +51,7 @@ func contributionKeys(answer any) []string {
 	}
 }
 
-func (f *Factory) validateSpecialistContribution(c model.Case, d model.Domain, spec model.SpecialistTemplate, run model.SpecialistRun, dryRun bool) error {
+func (r *Runner) ValidateSpecialistContribution(c model.Case, d model.Domain, spec model.SpecialistTemplate, run model.SpecialistRun, dryRun bool) error {
 	if !specialistOwnsAnything(spec) {
 		return nil
 	}
@@ -60,8 +60,8 @@ func (f *Factory) validateSpecialistContribution(c model.Case, d model.Domain, s
 		// Single-value answers are in scope only when the specialist owns "answer" or has no owns list.
 		if len(spec.Owns) > 0 && !contains(spec.Owns, "answer") {
 			diag := fmt.Sprintf("specialist %s wrote answer outside owns %v", first(spec.ID, spec.Role), spec.Owns)
-			_, _ = f.appendBoard(c, d, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindChallenge, diag, nil, nil, model.TokenUsage{}, dryRun)
-			return f.refuse("Propose", diag)
+			_, _ = r.AppendBoard(c, d, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindChallenge, diag, nil, nil, model.TokenUsage{}, dryRun)
+			return r.host.Refuse("Propose", diag)
 		}
 	}
 	owned := map[string]bool{}
@@ -85,9 +85,9 @@ func (f *Factory) validateSpecialistContribution(c model.Case, d model.Domain, s
 		return nil
 	}
 	diag := strings.Join(problems, "; ")
-	_, _ = f.appendBoard(c, d, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindChallenge, "ownership conflict: "+diag, nil, nil, model.TokenUsage{}, dryRun)
-	f.event("ownership_conflict", map[string]any{"case_id": c.ID, "specialist": first(spec.ID, spec.Role), "detail": diag})
-	return f.refuse("Propose", "ownership conflict: "+diag)
+	_, _ = r.AppendBoard(c, d, first(spec.ID, spec.Role), first(spec.Role, spec.ID), model.BoardKindChallenge, "ownership conflict: "+diag, nil, nil, model.TokenUsage{}, dryRun)
+	r.host.Event("ownership_conflict", map[string]any{"case_id": c.ID, "specialist": first(spec.ID, spec.Role), "detail": diag})
+	return r.host.Refuse("Propose", "ownership conflict: "+diag)
 }
 
 func mergeOwnedAnswers(runs []model.SpecialistRun, specs []model.SpecialistTemplate) (map[string]any, error) {
@@ -177,23 +177,23 @@ func scopedBrief(spec model.SpecialistTemplate) string {
 	return b.String()
 }
 
-func (f *Factory) proposalSetOwnershipConflict(proposalIDs []string) error {
+func (r *Runner) ProposalSetOwnershipConflict(proposalIDs []string) error {
 	for _, proposalID := range proposalIDs {
-		prop, err := f.getProposal(proposalID)
+		prop, err := r.host.GetProposal(proposalID)
 		if err != nil {
 			return err
 		}
-		c, err := f.getCase(prop.CaseID)
+		c, err := r.host.GetCase(prop.CaseID)
 		if err != nil {
 			return err
 		}
-		messages, err := f.Store.ListBoardMessages(c.ID)
+		messages, err := r.host.Store().ListBoardMessages(c.ID)
 		if err != nil {
 			return err
 		}
 		for _, msg := range messages {
 			if msg.Kind == model.BoardKindChallenge && strings.Contains(strings.ToLower(msg.Body), "ownership conflict") {
-				return f.refuse("set", "proposal set assembly refused: "+msg.Body)
+				return r.host.Refuse("set", "proposal set assembly refused: "+msg.Body)
 			}
 		}
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
+	"github.com/idristarwala/agent-factory/internal/runtime"
 	"github.com/idristarwala/agent-factory/internal/secrets"
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/steward"
@@ -86,6 +87,8 @@ type Factory struct {
 	driftCacheOK       bool
 	driftCacheTenant   string
 	runtimeReady       map[string]bool
+	loopRunner         *runtime.Runner
+	loopMu             *sync.Mutex
 	investMu           *sync.Mutex
 	investCancel       map[string]context.CancelFunc
 	swarmMu            *sync.Mutex
@@ -151,15 +154,7 @@ type mcpSession struct {
 	advertised map[*mcp.Client]map[string]bool
 }
 
-type registeredTool struct {
-	Server       string
-	Name         string
-	OriginalName string
-	Description  string
-	InputSchema  map[string]any
-	ReadOnly     bool
-	Client       *mcp.Client
-}
+type registeredTool = runtime.RegisteredTool
 
 type LoadedDomain struct {
 	ID                 string
@@ -296,7 +291,7 @@ func openWith(st *store.Store, provider providers.Provider, clk clock.Clock) (*F
 		tokenSinks: map[string]providers.TokenHandler{}, runtimeReady: map[string]bool{},
 		investCancel: map[string]context.CancelFunc{},
 		ruleMu:       &sync.Mutex{}, learnMu: &sync.Mutex{}, designMu: &sync.Mutex{},
-		mcpMu: &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{},
+		mcpMu: &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{}, loopMu: &sync.Mutex{},
 		oauthMu: &sync.Mutex{}, driftMu: &sync.Mutex{}, investMu: &sync.Mutex{}, swarmMu: &sync.Mutex{},
 		replicationMu: &sync.Mutex{}, replicationHoldout: map[string]replicationEvidence{},
 		criticMu: &sync.Mutex{}, redactMu: &sync.Mutex{}, tokenRedactors: map[string]*redact.StreamRedactor{},

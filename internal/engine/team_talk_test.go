@@ -15,10 +15,10 @@ func TestAReplyReplacesOnlyItsOwnAuthorsReport(t *testing.T) {
 	d := defineTrustDomain(t, f, model.GovernanceHybrid, model.TrustLadderConfig{}, model.CriticConfig{})
 	team := []model.SpecialistTemplate{{ID: "first-reader", Role: "reader", Prompt: "Read."}, {ID: "second-reader", Role: "reader", Prompt: "Read."}}
 	policy := model.SpecialistPolicy{MaxSpecialists: 4, MaxTotalTokens: 10000, MaxCostUSD: 1, MaxConcurrency: 2}
-	talk := &teamTalk{f: f, c: model.Case{ID: "c1", DomainID: d.ID}, d: d, policy: policy, call: specialistCall{DryRun: true}, left: 1,
-		budget: &specialistBudget{policy: policy, started: time.Now()}}
+	talk := &teamTalk{R: f.runtimeRunner(), C: model.Case{ID: "c1", DomainID: d.ID}, D: d, Policy: policy, Call: specialistCall{DryRun: true}, Left: 1,
+		Budget: &specialistBudget{Policy: policy, Started: time.Now()}}
 	before := []model.SpecialistRun{{Agent: "first-reader", Role: "reader", Finding: "one"}, {Agent: "second-reader", Role: "reader", Finding: "two"}}
-	outputs, runs := talk.settle(team, append([]model.SpecialistRun{}, before...), before, []model.TeamQuestion{{From: "coordinator", To: "second-reader", Question: "Sure?"}})
+	outputs, runs := talk.Settle(team, append([]model.SpecialistRun{}, before...), before, []model.TeamQuestion{{From: "coordinator", To: "second-reader", Question: "Sure?"}})
 	if len(runs) != 3 || len(runs[2].Answers) != 1 {
 		t.Fatalf("runs %+v", runs)
 	}
@@ -54,7 +54,7 @@ func TestAnAgentLeftOutByALimitStaysOnRecord(t *testing.T) {
 	f := openTrustFactory(t)
 	d := defineTrustDomain(t, f, model.GovernanceHybrid, model.TrustLadderConfig{}, model.CriticConfig{})
 	policy := model.SpecialistPolicy{MaxSpecialists: 4, MaxTotalTokens: 5, MaxCostUSD: 1, MaxConcurrency: 1}
-	budget := &specialistBudget{policy: policy, started: time.Now()}
+	budget := &specialistBudget{Policy: policy, Started: time.Now()}
 	team := []model.SpecialistTemplate{{ID: "first", Role: "first", Prompt: "Read."}, {ID: "second", Role: "second", Prompt: "Check.", After: []string{"first"}}}
 	c := model.Case{ID: "c1", DomainID: d.ID}
 	if err := f.Store.Put("case", c.ID, c); err != nil {
@@ -109,7 +109,7 @@ func TestAnAgentWithoutAReportIsAskedOnceMore(t *testing.T) {
 		f.Roles.Worker = worker
 		policy := model.SpecialistPolicy{MaxSpecialists: 1, MaxTurnsPerSpecialist: 2, MaxTotalTokens: 1000, MaxCostUSD: 1, MaxConcurrency: 1}
 		spec := model.SpecialistTemplate{ID: "counter", Role: "counter", Prompt: "Count.", Reports: model.ReportsFinding}
-		run := f.runSpecialist(model.Case{ID: "c1", DomainID: d.ID}, d, providers.Request{}, nil, nil, spec, policy, &specialistBudget{policy: policy, started: time.Now()}, specialistCall{})
+		run := f.runSpecialist(model.Case{ID: "c1", DomainID: d.ID}, d, providers.Request{}, nil, nil, spec, policy, &specialistBudget{Policy: policy, Started: time.Now()}, specialistCall{})
 		if quiet {
 			if run.Status != "failed" || run.Detail != "the agent's reply was cut off before it reported" {
 				t.Fatalf("an empty report went unnoticed: %+v", run)
@@ -137,7 +137,7 @@ func TestTheCoordinatorHearsWhyAnAgentFailed(t *testing.T) {
 	d := defineTrustDomain(t, f, model.GovernanceHybrid, model.TrustLadderConfig{}, model.CriticConfig{})
 	coordinator := &plainCoordinator{}
 	f.Roles.Steward = coordinator
-	budget := &specialistBudget{policy: model.SpecialistPolicy{MaxSpecialists: 4, MaxTotalTokens: 1000, MaxCostUSD: 1}, started: time.Now()}
+	budget := &specialistBudget{Policy: model.SpecialistPolicy{MaxSpecialists: 4, MaxTotalTokens: 1000, MaxCostUSD: 1}, Started: time.Now()}
 	c := model.Case{ID: "c1", DomainID: d.ID}
 	call := specialistCall{DryRun: true}
 

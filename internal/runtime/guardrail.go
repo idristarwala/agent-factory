@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
-func normalizeInjectionConfig(cfg checks.InjectionConfig) checks.InjectionConfig {
+func NormalizeInjectionConfig(cfg checks.InjectionConfig) checks.InjectionConfig {
 	if !cfg.Enabled && cfg.Action == "" && !cfg.Judge {
 		cfg.Enabled = true
 		cfg.Action = checks.InjectionActionRedact
@@ -21,16 +21,16 @@ func normalizeInjectionConfig(cfg checks.InjectionConfig) checks.InjectionConfig
 	return cfg
 }
 
-func (f *Factory) applyToolResultGuardrail(ctx context.Context, c model.Case, d model.Domain, toolName string, result any) (any, checks.InjectionVerdict) {
-	cfg := normalizeInjectionConfig(d.ToolGuardrail)
-	text := stringifyToolResult(result)
+func (r *Runner) ApplyToolResultGuardrail(ctx context.Context, c model.Case, d model.Domain, toolName string, result any) (any, checks.InjectionVerdict) {
+	cfg := NormalizeInjectionConfig(d.ToolGuardrail)
+	text := StringifyToolResult(result)
 	var judge checks.InjectionJudge
 	if cfg.Judge {
-		judge = f.injectionJudge(d)
+		judge = r.InjectionJudge(d)
 	}
 	verdict := checks.ApplyToolResultGuardrail(ctx, cfg, toolName, text, judge)
 	if verdict.Triggered {
-		f.event("tool_injection_guardrail", map[string]any{
+		r.host.Event("tool_injection_guardrail", map[string]any{
 			"case_id": c.ID, "domain_id": d.ID, "tool_name": toolName,
 			"action": verdict.Action, "blocked": verdict.Blocked, "judge": verdict.Judge,
 			"reason": verdict.Reason, "hits": verdict.Hits,
@@ -48,14 +48,14 @@ func (f *Factory) applyToolResultGuardrail(ctx context.Context, c model.Case, d 
 	return verdict.Output, verdict
 }
 
-func (f *Factory) injectionJudge(d model.Domain) checks.InjectionJudge {
+func (r *Runner) InjectionJudge(d model.Domain) checks.InjectionJudge {
 	return func(ctx context.Context, toolName, text string, hits []checks.InjectionHit) (bool, error) {
-		if f != nil && f.InjectionJudge != nil {
-			return f.InjectionJudge(ctx, toolName, text, hits)
+		if r != nil && r.host.InjectionJudge() != nil {
+			return r.host.InjectionJudge()(ctx, toolName, text, hits)
 		}
-		provider := f.Provider
-		if f.Roles.Judge != nil {
-			provider = f.Roles.Judge
+		provider := r.host.Provider()
+		if r.host.Roles().Judge != nil {
+			provider = r.host.Roles().Judge
 		}
 		if provider == nil {
 			return false, fmt.Errorf("injection judge provider is unavailable")
@@ -88,7 +88,7 @@ func (f *Factory) injectionJudge(d model.Domain) checks.InjectionJudge {
 	}
 }
 
-func stringifyToolResult(result any) string {
+func StringifyToolResult(result any) string {
 	switch t := result.(type) {
 	case string:
 		return t

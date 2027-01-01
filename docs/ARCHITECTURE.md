@@ -12,7 +12,7 @@ Every entity, state, and transition named here exists in the code. For the reaso
 | --- | --- | --- |
 | Process entry | `cmd/agent-factory` | CLI commands, `serve`, `worker`, `queue`, version flags |
 | Engine | `internal/engine` | Operations, learning, actions, recovery |
-| Runtime | `internal/runtime` | Case advance, work leases, compaction, loop healing, retries, escalation, and deferred pauses |
+| Runtime | `internal/runtime` | Case advance, work leases, propose, the tool loop, deferred tools, and specialists |
 | Governance | `internal/governance` | Trust ladder, arbiter, approvals, rules, critic, and standing permissions |
 | Steward | `internal/steward` | BuildSwarm, ImproveSwarm, build budget, unseen cases |
 | Discovery | `internal/discovery` | Dataset comparison, detectors, profiling, and the bounded hypothesis loop |

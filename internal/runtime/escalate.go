@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"context"
@@ -7,31 +7,30 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
-	"github.com/idristarwala/agent-factory/internal/runtime"
 )
 
 func normalizeEscalation(cfg model.EscalationConfig) model.EscalationConfig {
-	return runtime.NormalizeEscalation(cfg)
+	return NormalizeEscalation(cfg)
 }
 
 func triggerEnabled(cfg model.EscalationConfig, trigger string) bool {
-	return runtime.TriggerEnabled(cfg, trigger)
+	return TriggerEnabled(cfg, trigger)
 }
 
-func (f *Factory) escalationProvider(d model.Domain) providers.Provider {
-	if f.EscalationProvider != nil {
-		return f.EscalationProvider
+func (r *Runner) EscalationProvider(d model.Domain) providers.Provider {
+	if r.host.EscalationProvider() != nil {
+		return r.host.EscalationProvider()
 	}
 	cfg := normalizeEscalation(d.Escalation)
 	if cfg.TargetProvider != "" || cfg.TargetModel != "" {
 		if p := providers.SelectNamed(cfg.TargetProvider, cfg.TargetModel, "", "", "worker"); p != nil {
-			return f.build.Charge(p, teamCalls)
+			return r.host.ChargeTeam(p)
 		}
 	}
-	return f.ProviderFor("worker")
+	return r.host.ProviderFor("worker")
 }
 
-func (f *Factory) detectEscalationTrigger(c model.Case, d model.Domain, facts []model.Evidence, prop model.Proposal, runs []model.SpecialistRun) string {
+func (r *Runner) DetectEscalationTrigger(c model.Case, d model.Domain, facts []model.Evidence, prop model.Proposal, runs []model.SpecialistRun) string {
 	cfg := normalizeEscalation(d.Escalation)
 	if !cfg.Enabled {
 		return ""
@@ -42,10 +41,10 @@ func (f *Factory) detectEscalationTrigger(c model.Case, d model.Domain, facts []
 	if contains(cfg.Triggers, "low_confidence") && prop.Doubt >= cfg.ConfidenceThreshold {
 		return "low_confidence"
 	}
-	if contains(cfg.Triggers, "repeated_tool_errors") && runtime.ToolErrorCount(c.ToolTraces) >= cfg.ToolErrorThreshold {
+	if contains(cfg.Triggers, "repeated_tool_errors") && ToolErrorCount(c.ToolTraces) >= cfg.ToolErrorThreshold {
 		return "repeated_tool_errors"
 	}
-	if contains(cfg.Triggers, "conflicting_evidence") && (runtime.ConflictingEvidence(facts) || runtime.ConflictingSpecialists(runs)) {
+	if contains(cfg.Triggers, "conflicting_evidence") && (ConflictingEvidence(facts) || ConflictingSpecialists(runs)) {
 		return "conflicting_evidence"
 	}
 	if contains(cfg.Triggers, "verifier_rejection") && (prop.VerifierVerdict == model.VerifierReject || prop.VerifierVerdict == "escalated") {
@@ -54,22 +53,22 @@ func (f *Factory) detectEscalationTrigger(c model.Case, d model.Domain, facts []
 	return ""
 }
 
-func (f *Factory) maybeEscalate(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, prop model.Proposal, forced string) (model.Proposal, error) {
+func (r *Runner) MaybeEscalate(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, prop model.Proposal, forced string) (model.Proposal, error) {
 	cfg := normalizeEscalation(d.Escalation)
 	if !cfg.Enabled {
 		return prop, nil
 	}
-	fresh, err := f.getCase(c.ID)
+	fresh, err := r.host.GetCase(c.ID)
 	if err == nil {
 		c = fresh
 	}
 	if c.EscalationCount >= cfg.MaxEscalations {
 		return prop, nil
 	}
-	policy := normalizeSwarmPolicy(d.SwarmPolicy, d.SpecialistPolicy)
-	state, _ := f.loadSwarmState(c)
+	policy := NormalizeSwarmPolicy(d.SwarmPolicy, d.SpecialistPolicy)
+	state, _ := r.LoadSwarmState(c)
 	if policy.MaxCaseTokens > 0 && state.Tokens >= policy.MaxCaseTokens {
-		f.event("model_escalation_capped", map[string]any{"case_id": c.ID, "reason": "max_case_tokens"})
+		r.host.Event("model_escalation_capped", map[string]any{"case_id": c.ID, "reason": "max_case_tokens"})
 		return prop, nil
 	}
 	if !d.UnlimitedSpending && d.SpecialistPolicy.MaxCostUSD > 0 && state.Telemetry.ModelCost != nil {
@@ -78,7 +77,7 @@ func (f *Factory) maybeEscalate(c model.Case, d model.Domain, req providers.Requ
 			spent += cost
 		}
 		if spent >= d.SpecialistPolicy.MaxCostUSD {
-			f.event("model_escalation_capped", map[string]any{"case_id": c.ID, "reason": "max_cost_usd"})
+			r.host.Event("model_escalation_capped", map[string]any{"case_id": c.ID, "reason": "max_cost_usd"})
 			return prop, nil
 		}
 	}
@@ -86,17 +85,17 @@ func (f *Factory) maybeEscalate(c model.Case, d model.Domain, req providers.Requ
 	if trigger == "" {
 		var runs []model.SpecialistRun
 		if c.SpecialistTraceID != "" {
-			if traces, listErr := f.ListSpecialistTraces(c.ID, d.ID); listErr == nil && len(traces) > 0 {
+			if traces, listErr := r.ListSpecialistTraces(c.ID, d.ID); listErr == nil && len(traces) > 0 {
 				runs = traces[len(traces)-1].Runs
 			}
 		}
-		trigger = f.detectEscalationTrigger(c, d, facts, prop, runs)
+		trigger = r.DetectEscalationTrigger(c, d, facts, prop, runs)
 	}
 	if trigger == "" {
 		return prop, nil
 	}
-	from := first(c.CurrentModel, providers.ModelOf(f.ProviderFor("worker")))
-	target := f.escalationProvider(d)
+	from := first(c.CurrentModel, providers.ModelOf(r.host.ProviderFor("worker")))
+	target := r.EscalationProvider(d)
 	to := first(cfg.TargetModel, providers.ModelOf(target))
 	preserved := append([]model.ToolTrace{}, c.ToolTraces...)
 	if c.Metadata == nil {
@@ -104,24 +103,24 @@ func (f *Factory) maybeEscalate(c model.Case, d model.Domain, req providers.Requ
 	}
 	c.Metadata["preserved_tool_traces"] = preserved
 	c.Metadata["escalated_model"] = to
-	_ = f.save("case", c.ID, c)
+	_ = r.host.Save("case", c.ID, c)
 
 	reviseReq := req
 	reviseReq.Purpose = "escalate"
-	reviseReq.Instructions = strings.TrimSpace(req.Instructions + "\nThis case escalated after " + trigger + ". Reuse completed read-only tool traces; do not re-run them. Completed traces: " + fmt.Sprint(runtime.TraceSummaries(preserved)))
+	reviseReq.Instructions = strings.TrimSpace(req.Instructions + "\nThis case escalated after " + trigger + ". Reuse completed read-only tool traces; do not re-run them. Completed traces: " + fmt.Sprint(TraceSummaries(preserved)))
 	var resp providers.Response
 	if target.Name() == "offline" {
-		resp, err = f.complete(d, reviseReq, facts, lessons)
+		resp, err = r.host.Complete(d, reviseReq, facts, lessons)
 	} else {
 		resp, err = target.Complete(context.Background(), reviseReq)
-		f.recordModelCall(d.ID, "escalation", target, resp)
+		r.host.RecordModelCall(d.ID, "escalation", target, resp)
 	}
 	if err != nil {
 		return prop, err
 	}
 	usage := tokenUsageFrom(resp.Usage)
-	cost := f.usageCostFor(d, resp.Usage, 0, target)
-	state, _ = f.loadSwarmState(c)
+	cost := r.host.UsageCostFor(d, resp.Usage, 0, target)
+	state, _ = r.LoadSwarmState(c)
 	if state.Telemetry.ModelUsage == nil {
 		state.Telemetry.ModelUsage = map[string]model.TokenUsage{}
 	}
@@ -135,7 +134,7 @@ func (f *Factory) maybeEscalate(c model.Case, d model.Domain, req providers.Requ
 	state.Telemetry.PreservedTraces = len(preserved)
 	state.Telemetry.ModelUsage[to] = addUsage(state.Telemetry.ModelUsage[to], usage)
 	state.Telemetry.ModelCost[to] += cost
-	_ = f.saveSwarmState(c, state, false)
+	_ = r.SaveSwarmState(c, state, false)
 
 	if resp.Parsed == nil {
 		resp.Parsed = providers.ExtractJSONObject(resp.Text)
@@ -149,17 +148,17 @@ func (f *Factory) maybeEscalate(c model.Case, d model.Domain, req providers.Requ
 	}
 	prop.Escalated = true
 	if prop.ID != "" {
-		_ = f.save("proposal", prop.ID, prop)
+		_ = r.host.Save("proposal", prop.ID, prop)
 	}
 
 	c.EscalationCount++
 	c.CurrentModel = to
-	c.UpdatedAt = f.Clock.NowISO()
-	_ = f.save("case", c.ID, c)
-	_, _ = f.appendBoard(c, d, "worker", "escalation", model.BoardKindHandoff,
+	c.UpdatedAt = r.host.Clock().NowISO()
+	_ = r.host.Save("case", c.ID, c)
+	_, _ = r.AppendBoard(c, d, "worker", "escalation", model.BoardKindHandoff,
 		fmt.Sprintf("escalated %s -> %s trigger=%s preserved_traces=%d", from, to, trigger, len(preserved)),
 		nil, nil, usage, false)
-	f.event("model_escalation", map[string]any{
+	r.host.Event("model_escalation", map[string]any{
 		"case_id": c.ID, "trigger": trigger, "from_model": from, "to_model": to,
 		"tokens": usage.TotalTokens, "cost": cost, "preserved_traces": len(preserved),
 		"escalations": c.EscalationCount,
@@ -168,5 +167,5 @@ func (f *Factory) maybeEscalate(c model.Case, d model.Domain, req providers.Requ
 }
 
 func preservedTrace(c model.Case, name string, args map[string]any) (model.ToolTrace, bool) {
-	return runtime.PreservedTrace(c, name, args)
+	return PreservedTrace(c, name, args)
 }

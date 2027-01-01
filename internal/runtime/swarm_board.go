@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"fmt"
@@ -9,7 +9,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
-func normalizeSwarmDiscovery(p model.SwarmPolicy) model.SwarmPolicy {
+func NormalizeSwarmDiscovery(p model.SwarmPolicy) model.SwarmPolicy {
 	if p.DiscoveryRounds <= 0 {
 		p.DiscoveryRounds = 3
 	}
@@ -34,7 +34,7 @@ func normalizeSwarmDiscovery(p model.SwarmPolicy) model.SwarmPolicy {
 	return p
 }
 
-func criticEnabled(p model.SwarmPolicy) bool {
+func CriticEnabled(p model.SwarmPolicy) bool {
 	if p.CriticEnabled == nil {
 		return true
 	}
@@ -42,11 +42,11 @@ func criticEnabled(p model.SwarmPolicy) bool {
 }
 
 // PostInvestigationFinding writes a redacted, tenant-scoped blackboard entry.
-func (f *Factory) PostInvestigationFinding(finding model.InvestigationFinding, dryRun bool) (model.InvestigationFinding, error) {
+func (r *Runner) PostInvestigationFinding(finding model.InvestigationFinding, dryRun bool) (model.InvestigationFinding, error) {
 	if strings.TrimSpace(finding.InvestigationID) == "" {
-		return finding, f.refuse("Finding", "investigation_id is required")
+		return finding, r.host.Refuse("Finding", "investigation_id is required")
 	}
-	run, err := f.getInvestigation(finding.InvestigationID)
+	run, err := r.host.GetInvestigation(finding.InvestigationID)
 	if err != nil {
 		return finding, err
 	}
@@ -54,7 +54,7 @@ func (f *Factory) PostInvestigationFinding(finding model.InvestigationFinding, d
 		finding.DomainID = run.DomainID
 	}
 	if finding.DomainID != run.DomainID {
-		return finding, f.refuse("Finding", "finding domain does not match the investigation")
+		return finding, r.host.Refuse("Finding", "finding domain does not match the investigation")
 	}
 	if finding.ID == "" {
 		finding.ID = ids.New("fnd")
@@ -67,15 +67,15 @@ func (f *Factory) PostInvestigationFinding(finding model.InvestigationFinding, d
 	}
 	finding.Body = redact.Text(finding.Body)
 	finding.Hypothesis = redact.Text(finding.Hypothesis)
-	finding.TenantID = f.Store.CurrentTenant()
-	finding.CreatedAt = f.Clock.NowISO()
+	finding.TenantID = r.host.Store().CurrentTenant()
+	finding.CreatedAt = r.host.Clock().NowISO()
 	if dryRun {
 		return finding, nil
 	}
-	if err := f.Store.PutFinding(finding); err != nil {
+	if err := r.host.Store().PutFinding(finding); err != nil {
 		return finding, err
 	}
-	f.event("investigation_finding", map[string]any{
+	r.host.Event("investigation_finding", map[string]any{
 		"id": finding.ID, "investigation_id": finding.InvestigationID, "kind": finding.Kind,
 		"execution_status": finding.ExecutionStatus, "author_id": finding.AuthorID,
 	})
@@ -83,18 +83,18 @@ func (f *Factory) PostInvestigationFinding(finding model.InvestigationFinding, d
 }
 
 // ListInvestigationFindings returns the shared investigation blackboard.
-func (f *Factory) ListInvestigationFindings(investigationID string) ([]model.InvestigationFinding, error) {
-	if _, err := f.getInvestigation(investigationID); err != nil {
+func (r *Runner) ListInvestigationFindings(investigationID string) ([]model.InvestigationFinding, error) {
+	if _, err := r.host.GetInvestigation(investigationID); err != nil {
 		return nil, err
 	}
-	return f.Store.ListFindings(investigationID)
+	return r.host.Store().ListFindings(investigationID)
 }
 
-func (f *Factory) findingContext(investigationID, authorID string, round int, limit int, share bool) string {
+func (r *Runner) FindingContext(investigationID, authorID string, round int, limit int, share bool) string {
 	if !share {
 		return ""
 	}
-	rows, err := f.Store.ListFindings(investigationID)
+	rows, err := r.host.Store().ListFindings(investigationID)
 	if err != nil || len(rows) == 0 {
 		return ""
 	}
@@ -130,11 +130,11 @@ func (f *Factory) findingContext(investigationID, authorID string, round int, li
 }
 
 // ChallengeInvestigationFinding records supporting or contradicting evidence against a finding.
-func (f *Factory) ChallengeInvestigationFinding(investigationID, actorID, targetID, kind, body string) (model.InvestigationFinding, error) {
+func (r *Runner) ChallengeInvestigationFinding(investigationID, actorID, targetID, kind, body string) (model.InvestigationFinding, error) {
 	if kind != model.FindingKindSupport && kind != model.FindingKindChallenge {
-		return model.InvestigationFinding{}, f.refuse("Finding", "kind must be support or challenge")
+		return model.InvestigationFinding{}, r.host.Refuse("Finding", "kind must be support or challenge")
 	}
-	return f.PostInvestigationFinding(model.InvestigationFinding{
+	return r.PostInvestigationFinding(model.InvestigationFinding{
 		InvestigationID: investigationID, AuthorID: actorID, AuthorRole: "reviewer",
 		Kind: kind, Body: body, TargetFindingID: targetID, ExecutionStatus: model.ExecutionOK,
 	}, false)

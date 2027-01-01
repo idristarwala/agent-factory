@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"testing"
@@ -8,17 +8,17 @@ import (
 
 func TestValidateProposalSchemaSingleAndMultiField(t *testing.T) {
 	single := model.Domain{AllowedAnswers: []string{"approve", "reject"}}
-	schema := proposalSchemaFor(single)
+	schema := ProposalSchemaFor(single)
 	ok := map[string]any{"answer": "approve", "answer_kind": "approve", "reasons": []any{"ok"}, "doubt": 0.1, "cited_evidence": []any{}}
-	if err := validateProposalSchema(ok, schema); err != nil {
+	if err := ValidateProposalSchema(ok, schema); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateProposalSchema(map[string]any{"answer": "approve"}, schema); err == nil {
+	if err := ValidateProposalSchema(map[string]any{"answer": "approve"}, schema); err == nil {
 		t.Fatal("expected missing fields to fail")
 	}
 
 	multi := model.Domain{AnswerFields: []model.AnswerField{{Name: "sku", Type: "string", Required: true}}}
-	mschema := proposalSchemaFor(multi)
+	mschema := ProposalSchemaFor(multi)
 	good := map[string]any{
 		"answer":         map[string]any{"sku": "A1"},
 		"answer_kind":    "structured",
@@ -27,7 +27,7 @@ func TestValidateProposalSchemaSingleAndMultiField(t *testing.T) {
 		"doubt":          0.2,
 		"cited_evidence": []any{},
 	}
-	if err := validateProposalSchema(good, mschema); err != nil {
+	if err := ValidateProposalSchema(good, mschema); err != nil {
 		t.Fatal(err)
 	}
 }

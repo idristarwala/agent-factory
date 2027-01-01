@@ -1,17 +1,6 @@
 package engine
 
-import (
-	"context"
-	"encoding/json"
-	"fmt"
-	"time"
-
-	"github.com/idristarwala/agent-factory/internal/codemode"
-	"github.com/idristarwala/agent-factory/internal/model"
-	"github.com/idristarwala/agent-factory/internal/providers"
-)
-
-const toolCodeMode = "code_mode"
+import "github.com/idristarwala/agent-factory/internal/model"
 
 func normalizeCodeMode(cfg model.CodeModeConfig) model.CodeModeConfig {
 	if cfg.TimeoutMS < 0 {
@@ -24,52 +13,4 @@ func normalizeCodeMode(cfg model.CodeModeConfig) model.CodeModeConfig {
 		cfg.MemoryMB = 0
 	}
 	return cfg
-}
-
-func (f *Factory) codeModeTool(d model.Domain) registeredTool {
-	return builtinTool(toolCodeMode, "Run a short Starlark script that batches registered read-only tools. The evaluator is gas- and allocation-capped with no network or filesystem APIs.", map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"script": map[string]any{"type": "string", "description": "Starlark CodeMode script or JSON batch of tool calls"},
-		},
-		"required": []any{"script"},
-	})
-}
-
-func (f *Factory) runCodeMode(ctx context.Context, c model.Case, d model.Domain, tools []registeredTool, script string, turn int, lessons []model.Lesson, rt *capabilityRuntime) (any, error) {
-	if !d.CodeMode.Enabled {
-		return nil, fmt.Errorf("code_mode is not enabled for this domain")
-	}
-	allowed := make([]string, 0, len(tools))
-	for _, tool := range tools {
-		if tool.Name == toolCodeMode || tool.Name == toolWebSearch {
-			// A script must not run paid searches in a loop.
-			continue
-		}
-		if isMutatingTool(tool, d, f.loadedDomain(d.ID)) {
-			continue
-		}
-		allowed = append(allowed, tool.Name)
-	}
-	host := func(name string, args map[string]any) (any, error) {
-		raw, _ := json.Marshal(args)
-		trace := f.executeToolCall(ctx, c, d, tools, providers.ToolCall{
-			ID: "codemode-" + name, Type: "function",
-			Function: providers.ToolCallFunction{Name: name, Arguments: string(raw)},
-		}, turn, lessons, rt)
-		if trace.IsError {
-			return nil, fmt.Errorf("%v", trace.Result)
-		}
-		return trace.Result, nil
-	}
-	timeout := time.Duration(d.CodeMode.TimeoutMS) * time.Millisecond
-	result, err := codemode.Run(context.Background(), script, allowed, host, codemode.Limits{
-		Timeout: timeout, CPUSeconds: d.CodeMode.CPUSeconds, MemoryMB: d.CodeMode.MemoryMB,
-		MaxSteps: d.CodeMode.MaxSteps, MaxRows: d.CodeMode.MaxRows, Analytics: d.CodeMode.Analytics,
-	})
-	if err != nil {
-		return nil, err
-	}
-	f.event("code_mode", map[string]any{"case_id": c.ID, "steps": result.Steps, "calls": len(result.Calls)})
-	return result.Value, nil
 }

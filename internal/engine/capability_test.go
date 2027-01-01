@@ -40,25 +40,25 @@ func TestLazyCapabilityLoadingHidesDeferredTools(t *testing.T) {
 		{ID: "rare", DeferLoading: true, Tools: []string{"rare_lookup"}, InlineTools: []model.CapabilityTool{{Name: "rare_lookup", ReadOnly: true, Result: "rare"}}},
 	}}
 	rt := newCapabilityRuntime(d, model.Case{ID: "c1", DomainID: "d1"})
-	if !rt.loaded["core"] || rt.loaded["rare"] {
-		t.Fatalf("loaded=%v", rt.loaded)
+	if !rt.Loaded["core"] || rt.Loaded["rare"] {
+		t.Fatalf("loaded=%v", rt.Loaded)
 	}
-	visible := namesOf(rt.inlineTools())
+	visible := namesOf(rt.InlineTools())
 	if !containsName(visible, "lookup") || containsName(visible, "rare_lookup") {
 		t.Fatalf("visible inline=%v", visible)
 	}
-	found := rt.search("rare")
+	found := rt.Search("rare")
 	if len(found) != 1 || found[0]["id"] != "rare" {
 		t.Fatalf("search=%v", found)
 	}
-	delta, err := rt.load("rare")
+	delta, err := rt.Load("rare")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !containsName(delta.Added, "rare_lookup") {
 		t.Fatalf("delta=%#v", delta)
 	}
-	visible = namesOf(rt.inlineTools())
+	visible = namesOf(rt.InlineTools())
 	if !containsName(visible, "rare_lookup") {
 		t.Fatalf("after load visible=%v", visible)
 	}
@@ -69,18 +69,18 @@ func TestToolWithdrawalRefusesStaleCalls(t *testing.T) {
 		{ID: "phase1", InlineTools: []model.CapabilityTool{{Name: "discover", ReadOnly: true}}, WithdrawAfterTools: []string{"discover"}},
 	}}
 	rt := newCapabilityRuntime(d, model.Case{ID: "c1"})
-	delta := rt.afterTool("discover")
+	delta := rt.AfterTool("discover")
 	if !containsName(delta.Withdrawn, "discover") {
 		t.Fatalf("withdrawn=%v", delta.Withdrawn)
 	}
-	if !rt.toolWithdrawn("discover") {
+	if !rt.ToolWithdrawn("discover") {
 		t.Fatal("expected discover to be withdrawn")
 	}
-	if names := namesOf(rt.inlineTools()); containsName(names, "discover") {
+	if names := namesOf(rt.InlineTools()); containsName(names, "discover") {
 		t.Fatalf("withdrawn tool still visible: %v", names)
 	}
 	f := openEngineFactory(t)
-	trace := f.executeToolCall(liveContext(), model.Case{ID: "c1"}, d, rt.inlineTools(), providers.ToolCall{
+	trace := f.executeToolCall(liveContext(), model.Case{ID: "c1"}, d, rt.InlineTools(), providers.ToolCall{
 		ID: "t1", Function: providers.ToolCallFunction{Name: "discover", Arguments: `{}`},
 	}, 1, nil, rt)
 	if !trace.IsError || !strings.Contains(fmtString(trace.Result), "withdrawn") {
@@ -92,9 +92,9 @@ func TestCompactionSurvivalReinjectsCriticalState(t *testing.T) {
 	rt := newCapabilityRuntime(model.Domain{Capabilities: []model.Capability{{
 		ID: "planner", CompactionSurvival: model.CompactionSurvivalSpec{KeepLatestBy: "active_plan", Keys: []string{"active_plan", "ownership_brief", "case_constraints"}},
 	}}}, model.Case{ID: "c1", DomainID: "d1", Kind: "order", Members: []string{"o1"}})
-	rt.recordSurvival("active_plan", "lookup then decide")
-	rt.recordSurvival("ownership_brief", "worker owns answer")
-	payload := rt.survivalPayload()
+	rt.RecordSurvival("active_plan", "lookup then decide")
+	rt.RecordSurvival("ownership_brief", "worker owns answer")
+	payload := rt.SurvivalPayload()
 	if payload["active_plan"] != "lookup then decide" {
 		t.Fatalf("payload=%v", payload)
 	}

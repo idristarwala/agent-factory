@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"context"
@@ -30,7 +30,7 @@ func edgeCacheKey(tool, key, raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (f *Factory) compressToolOutput(ctx context.Context, d model.Domain, toolName, raw string) string {
+func (r *Runner) CompressToolOutput(ctx context.Context, d model.Domain, toolName, raw string) string {
 	cfg := d.EdgeCompress
 	if !cfg.Enabled {
 		return raw
@@ -52,7 +52,7 @@ func (f *Factory) compressToolOutput(ctx context.Context, d model.Domain, toolNa
 	}
 	edgeMu.Unlock()
 
-	compressed, err := f.runEdgeCompressor(ctx, d, toolName, raw, cfg)
+	compressed, err := r.RunEdgeCompressor(ctx, d, toolName, raw, cfg)
 	if err != nil || strings.TrimSpace(compressed) == "" {
 		return raw
 	}
@@ -63,13 +63,13 @@ func (f *Factory) compressToolOutput(ctx context.Context, d model.Domain, toolNa
 	return compressed
 }
 
-func (f *Factory) runEdgeCompressor(ctx context.Context, d model.Domain, toolName, raw string, cfg EdgeCompressConfig) (string, error) {
-	if f.EdgeCompressor != nil {
-		return f.EdgeCompressor(ctx, toolName, raw)
+func (r *Runner) RunEdgeCompressor(ctx context.Context, d model.Domain, toolName, raw string, cfg EdgeCompressConfig) (string, error) {
+	if r.host.EdgeCompressor() != nil {
+		return r.host.EdgeCompressor()(ctx, toolName, raw)
 	}
-	provider := f.Provider
-	if f.Roles.Worker != nil {
-		provider = f.Roles.Worker
+	provider := r.host.Provider()
+	if r.host.Roles().Worker != nil {
+		provider = r.host.Roles().Worker
 	}
 	if provider == nil {
 		return raw, nil

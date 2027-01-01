@@ -1,60 +1,60 @@
-package engine
+package runtime
 
 import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
-func (f *Factory) beginSwarmCase(c model.Case, d model.Domain, specs []model.SpecialistTemplate, dryRun bool) {
+func (r *Runner) BeginSwarmCase(c model.Case, d model.Domain, specs []model.SpecialistTemplate, dryRun bool) {
 	if dryRun {
 		return
 	}
-	state, _ := f.loadSwarmState(c)
+	state, _ := r.LoadSwarmState(c)
 	state.Roster = []model.SwarmRosterEntry{}
 	for _, spec := range specs {
-		state.Roster = append(state.Roster, f.rosterEntry(spec))
+		state.Roster = append(state.Roster, r.RosterEntry(spec))
 	}
-	_ = f.saveSwarmState(c, state, false)
-	_, _ = f.appendBoard(c, d, "coordinator", "coordinator", model.BoardKindHandoff,
+	_ = r.SaveSwarmState(c, state, false)
+	_, _ = r.AppendBoard(c, d, "coordinator", "coordinator", model.BoardKindHandoff,
 		"case brief: "+d.Goal, nil, nil, model.TokenUsage{}, false)
 }
 
-func (f *Factory) rosterEntry(spec model.SpecialistTemplate) model.SwarmRosterEntry {
+func (r *Runner) RosterEntry(spec model.SpecialistTemplate) model.SwarmRosterEntry {
 	return model.SwarmRosterEntry{
-		ID: first(spec.ID, spec.Role), Role: first(spec.Role, spec.ID), Model: first(spec.ModelTier, providers.ModelOf(f.ProviderFor("worker"))),
+		ID: first(spec.ID, spec.Role), Role: first(spec.Role, spec.ID), Model: first(spec.ModelTier, providers.ModelOf(r.host.ProviderFor("worker"))),
 		Owns: append([]string{}, spec.Owns...), MustNotTouch: append([]string{}, spec.MustNotTouch...),
 		DoneCriteria: append([]string{}, spec.DoneCriteria...), Status: "idle", Parked: true, ToolStatus: "parked",
 	}
 }
 
 // extendRoster records agents the coordinator added while the case was running.
-func (f *Factory) extendRoster(c model.Case, added []model.SpecialistTemplate, dryRun bool) {
+func (r *Runner) ExtendRoster(c model.Case, added []model.SpecialistTemplate, dryRun bool) {
 	if dryRun {
 		return
 	}
-	state, _ := f.loadSwarmState(c)
+	state, _ := r.LoadSwarmState(c)
 	for _, spec := range added {
-		state.Roster = append(state.Roster, f.rosterEntry(spec))
+		state.Roster = append(state.Roster, r.RosterEntry(spec))
 	}
-	_ = f.saveSwarmState(c, state, false)
+	_ = r.SaveSwarmState(c, state, false)
 }
 
-func (f *Factory) finishProposeSwarm(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, prop model.Proposal) (model.Proposal, error) {
-	fresh, err := f.getCase(c.ID)
+func (r *Runner) FinishProposeSwarm(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, prop model.Proposal) (model.Proposal, error) {
+	fresh, err := r.host.GetCase(c.ID)
 	if err == nil {
 		c = fresh
 	}
-	if trigger := f.detectEscalationTrigger(c, d, facts, prop, nil); trigger != "" && trigger != "verifier_rejection" {
-		if escalated, escErr := f.maybeEscalate(c, d, req, facts, lessons, prop, trigger); escErr == nil {
+	if trigger := r.DetectEscalationTrigger(c, d, facts, prop, nil); trigger != "" && trigger != "verifier_rejection" {
+		if escalated, escErr := r.MaybeEscalate(c, d, req, facts, lessons, prop, trigger); escErr == nil {
 			prop = escalated
 		}
 	}
-	verified, err := f.runAdversarialVerifier(c, d, prop, facts, req)
+	verified, err := r.RunAdversarialVerifier(c, d, prop, facts, req)
 	if err != nil {
 		return prop, err
 	}
 	prop = verified
-	cold, coldErr := f.runColdVerifier(c, d, prop, facts, req, lessons)
+	cold, coldErr := r.RunColdVerifier(c, d, prop, facts, req, lessons)
 	if coldErr != nil {
 		return prop, coldErr
 	}
@@ -62,7 +62,7 @@ func (f *Factory) finishProposeSwarm(c model.Case, d model.Domain, req providers
 	return prop, nil
 }
 
-func (f *Factory) caseTrajectory(c model.Case, messages []model.CaseBoardMessage, state model.SwarmState) []model.TrajectoryStep {
+func (r *Runner) caseTrajectory(c model.Case, messages []model.CaseBoardMessage, state model.SwarmState) []model.TrajectoryStep {
 	steps := []model.TrajectoryStep{{Seq: 0, Kind: "brief", Actor: "coordinator", Label: "Initial brief", At: c.CreatedAt}}
 	seq := 1
 	for _, msg := range messages {
@@ -94,20 +94,20 @@ func (f *Factory) caseTrajectory(c model.Case, messages []model.CaseBoardMessage
 	return steps
 }
 
-func (f *Factory) CaseRoster(caseID string) ([]model.SwarmRosterEntry, error) {
-	c, err := f.getCase(caseID)
+func (r *Runner) CaseRoster(caseID string) ([]model.SwarmRosterEntry, error) {
+	c, err := r.host.GetCase(caseID)
 	if err != nil {
 		return nil, err
 	}
-	state, err := f.loadSwarmState(c)
+	state, err := r.LoadSwarmState(c)
 	if err != nil {
 		return nil, err
 	}
 	return state.Roster, nil
 }
 
-func (f *Factory) CaseTrajectory(caseID string) ([]model.TrajectoryStep, error) {
-	view, err := f.CaseBoardView(caseID)
+func (r *Runner) CaseTrajectory(caseID string) ([]model.TrajectoryStep, error) {
+	view, err := r.CaseBoardView(caseID)
 	if err != nil {
 		return nil, err
 	}
