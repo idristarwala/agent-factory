@@ -75,13 +75,6 @@ func admitObserve(t *testing.T, f *engine.Factory, domainID, item string) model.
 	return c
 }
 
-func TestParseMentionsAndBoardRouting(t *testing.T) {
-	got := engine.ParseMentions("please @matcher and @policy-check then @verifier", []string{"@Matcher"})
-	if len(got) != 3 || got[0] != "matcher" || got[1] != "policy-check" || got[2] != "verifier" {
-		t.Fatalf("mentions=%v", got)
-	}
-}
-
 func TestCaseBoardMentionsIdleWakeAndCaps(t *testing.T) {
 	f := openFactory(t)
 	require := false

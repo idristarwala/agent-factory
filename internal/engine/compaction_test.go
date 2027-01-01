@@ -66,10 +66,3 @@ func TestSpillToStoreAndSliceRetrieval(t *testing.T) {
 		t.Fatal("foreign case must not read another case artifact")
 	}
 }
-
-func TestSortedToolDefsStayAlphabetical(t *testing.T) {
-	defs := sortedToolDefs([]registeredTool{{Name: "zeta"}, {Name: "alpha"}})
-	if defs[0].Function.Name != "alpha" || defs[1].Function.Name != "zeta" {
-		t.Fatalf("tool order=%v", defs)
-	}
-}

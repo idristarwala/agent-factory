@@ -2,8 +2,12 @@ package engine
 
 import (
 	"context"
+	"sync"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/checks"
+	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/llm"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/runtime"
@@ -19,7 +23,25 @@ const (
 )
 
 func (f *Factory) runtimeRunner() *runtime.Runner {
-	return runtime.New(factoryRuntimeHost{f: f})
+	state := f.loopState()
+	r := runtime.New(factoryRuntimeHost{f: f})
+	r.BindState(state)
+	return r
+}
+
+// loopState is the process-wide token, board, and escalation state. WithTenant
+// copies the factory, so the runner itself is built per call and uses that
+// copy's store. The shared state stays on one pointer.
+func (f *Factory) loopState() *runtime.Runner {
+	if f.loopMu == nil {
+		f.loopMu = &sync.Mutex{}
+	}
+	f.loopMu.Lock()
+	defer f.loopMu.Unlock()
+	if f.loopRunner == nil {
+		f.loopRunner = runtime.New(factoryRuntimeHost{f: f})
+	}
+	return f.loopRunner
 }
 
 func (f *Factory) ClaimWork(workerID string, leaseSeconds float64) (*model.WorkItem, error) {
@@ -133,9 +155,6 @@ func DetectLoops(traces []model.ToolTrace, window, repeats int) *loopHit {
 func RepairToolArguments(raw string, schema map[string]any) (map[string]any, string, error) {
 	return runtime.RepairToolArguments(raw, schema)
 }
-func IsModelRefusal(resp providers.Response, err error) bool {
-	return runtime.IsModelRefusal(resp, err)
-}
 func WarnOnCacheBust(previous, current string) bool {
 	return runtime.WarnOnCacheBust(previous, current)
 }
@@ -233,7 +252,7 @@ func (h factoryRuntimeHost) Observe(caseID string) error {
 }
 
 func (h factoryRuntimeHost) Propose(caseID string) (model.Proposal, error) {
-	return h.f.Propose(caseID, "")
+	return h.f.runtimeRunner().Propose(caseID, "")
 }
 
 func (h factoryRuntimeHost) Check(proposalID string) error {
@@ -263,6 +282,10 @@ func (h factoryRuntimeHost) ChargeProvider(p providers.Provider) providers.Provi
 	return h.f.build.Charge(p, teamCalls)
 }
 
+func (h factoryRuntimeHost) ChargeTeam(p providers.Provider) providers.Provider {
+	return h.ChargeProvider(p)
+}
+
 func (h factoryRuntimeHost) WorkerProvider() providers.Provider {
 	if h.f == nil {
 		return nil
@@ -280,4 +303,348 @@ func (h factoryRuntimeHost) CanAffordRetry(d model.Domain, c model.Case, cost fl
 
 func (h factoryRuntimeHost) CallContext(caseID string) context.Context {
 	return runtime.CallContext(caseID)
+}
+
+func (h factoryRuntimeHost) Store() *store.Store {
+	if h.f == nil {
+		return nil
+	}
+	return h.f.Store
+}
+func (h factoryRuntimeHost) Clock() clock.Clock {
+	if h.f == nil {
+		return nil
+	}
+	return h.f.Clock
+}
+func (h factoryRuntimeHost) GetConfig(id string) (model.Configuration, error) {
+	return h.f.getConfig(id)
+}
+func (h factoryRuntimeHost) GetProposal(id string) (model.Proposal, error) {
+	return h.f.getProposal(id)
+}
+func (h factoryRuntimeHost) SaveCase(c model.Case) error { return h.f.saveCase(c) }
+func (h factoryRuntimeHost) ObserveCase(ctx context.Context, caseID string, names []string, records []map[string]any) error {
+	_, err := h.f.observe(ctx, caseID, names, inlineEvidenceFromMaps(records))
+	return err
+}
+
+func inlineEvidenceFromMaps(records []map[string]any) []InlineEvidence {
+	if len(records) == 0 {
+		return nil
+	}
+	out := make([]InlineEvidence, 0, len(records))
+	for _, rec := range records {
+		item := InlineEvidence{Value: rec["value"]}
+		if name, ok := rec["name"].(string); ok {
+			item.Name = name
+		}
+		if status, ok := rec["status"].(string); ok {
+			item.Status = model.EvidenceStatus(status)
+		}
+		if source, ok := rec["source"].(string); ok {
+			item.Source = source
+		}
+		if provenance, ok := rec["provenance"].(string); ok {
+			item.Provenance = provenance
+		}
+		out = append(out, item)
+	}
+	return out
+}
+func (h factoryRuntimeHost) Provider() providers.Provider {
+	if h.f == nil {
+		return nil
+	}
+	return h.f.Provider
+}
+func (h factoryRuntimeHost) Roles() providers.RoleSet {
+	if h.f == nil {
+		return providers.RoleSet{}
+	}
+	return h.f.Roles
+}
+func (h factoryRuntimeHost) ProviderFor(role string) providers.Provider { return h.f.ProviderFor(role) }
+func (h factoryRuntimeHost) EscalationProvider() providers.Provider {
+	if h.f == nil {
+		return nil
+	}
+	return h.f.EscalationProvider
+}
+func (h factoryRuntimeHost) VerifierProvider() providers.Provider {
+	if h.f == nil {
+		return nil
+	}
+	return h.f.VerifierProvider
+}
+func (h factoryRuntimeHost) ArbiterProvider() providers.Provider {
+	if h.f == nil {
+		return nil
+	}
+	return h.f.ArbiterProvider
+}
+func (h factoryRuntimeHost) FrontierAdvisor() providers.Provider {
+	if h.f == nil {
+		return nil
+	}
+	return h.f.FrontierAdvisor
+}
+func (h factoryRuntimeHost) ApplicableLessons(ctx context.Context, cfg model.Configuration, caseID string, facts []model.Evidence) []model.Lesson {
+	return h.f.applicableLessons(ctx, cfg, caseID, facts)
+}
+func (h factoryRuntimeHost) ActiveLessonStatements(ctx context.Context, cfg model.Configuration, caseID string, facts []model.Evidence) []string {
+	return h.f.activeLessonStatements(ctx, cfg, caseID, facts)
+}
+func (h factoryRuntimeHost) ApplyLessons(ctx context.Context, caseID string, cfg model.Configuration, facts []model.Evidence, answer any) (any, []string) {
+	return h.f.applyLessons(ctx, caseID, cfg, facts, answer)
+}
+func (h factoryRuntimeHost) WithRolePrompt(domainID, role, instructions string) string {
+	return h.f.withRolePrompt(domainID, role, instructions)
+}
+func (h factoryRuntimeHost) RolePrompt(domainID, role string) string {
+	return h.f.rolePrompt(domainID, role)
+}
+func (h factoryRuntimeHost) UsageCostFor(d model.Domain, usage providers.Usage, fallback float64, provider providers.Provider) float64 {
+	return h.f.usageCostFor(d, usage, fallback, provider)
+}
+func (h factoryRuntimeHost) RecordModelCall(domainID, role string, provider providers.Provider, resp providers.Response) {
+	h.f.recordModelCall(domainID, role, provider, resp)
+}
+func (h factoryRuntimeHost) SettleModelCall(d model.Domain, role, reservation string, fallback float64, usage providers.Usage, failed bool) error {
+	return h.f.settleModelCall(d, role, reservation, fallback, usage, failed)
+}
+func (h factoryRuntimeHost) FailModelCall(c model.Case, d model.Domain, reason string) error {
+	return h.f.failModelCall(c, d, reason)
+}
+func (h factoryRuntimeHost) FailModelCallErr(c model.Case, d model.Domain, reason string, cause error) error {
+	return h.f.failModelCallErr(c, d, reason, cause)
+}
+func (h factoryRuntimeHost) Complete(d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
+	return h.f.complete(d, req, facts, lessons)
+}
+func (h factoryRuntimeHost) CompleteCase(caseID string, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
+	return h.f.completeCase(caseID, d, req, facts, lessons)
+}
+func (h factoryRuntimeHost) ReserveBudget(domainID string, amount float64) (string, error) {
+	return h.f.ReserveBudget(domainID, amount)
+}
+func (h factoryRuntimeHost) BudgetSnapshot(domainID string) (map[string]float64, error) {
+	return h.f.BudgetSnapshot(domainID)
+}
+func (h factoryRuntimeHost) SnapshotFacts(ctx context.Context, snapshotID string) ([]model.Evidence, error) {
+	return h.f.snapshotFacts(ctx, snapshotID)
+}
+func (h factoryRuntimeHost) LoadedDomain(id string) runtime.LoadedDomain {
+	loaded := h.f.loadedDomain(id)
+	hooks := make([]runtime.Hook, 0, len(loaded.Hooks))
+	for _, hook := range loaded.Hooks {
+		hooks = append(hooks, runtime.Hook(hook))
+	}
+	return runtime.LoadedDomain{
+		ID: loaded.ID, MCP: loaded.MCP, Dir: loaded.Dir, MaxToolSteps: loaded.MaxToolSteps, MaxTurns: loaded.MaxTurns,
+		MCPReadOnly: loaded.MCPReadOnly, MutatingTools: loaded.MutatingTools, ReadOnlyTools: loaded.ReadOnlyTools,
+		ToolTimeoutSeconds: loaded.ToolTimeoutSeconds, OperatorLoaded: loaded.OperatorLoaded, Hooks: hooks,
+	}
+}
+func (h factoryRuntimeHost) CaseImages(c model.Case) []model.ImageEvidence { return h.f.caseImages(c) }
+func (h factoryRuntimeHost) MissingCited(caseID string, cited []string, known map[string]bool) []string {
+	return h.f.missingCited(caseID, cited, known)
+}
+func (h factoryRuntimeHost) WithFieldSources(caseID string, cited []string, fields any) []string {
+	return h.f.withFieldSources(caseID, cited, fields)
+}
+func (h factoryRuntimeHost) WithWebSources(caseID string, cited []string, snapshot map[string]any) map[string]any {
+	return h.f.withWebSources(caseID, cited, snapshot)
+}
+func (h factoryRuntimeHost) CitedWeb(caseID string, cited []string) ([]model.WebSource, []string) {
+	return h.f.citedWeb(caseID, cited)
+}
+func (h factoryRuntimeHost) RetrieveDecisionMemory(ctx context.Context, c model.Case, d model.Domain, facts []model.Evidence) ([]model.MemoryCitation, []string) {
+	return h.f.retrieveDecisionMemory(ctx, c, d, facts)
+}
+func (h factoryRuntimeHost) AssembleWindow(c model.Case, d model.Domain, cfg model.Configuration, lessons []string, snapshot map[string]any, userText string) llm.Window {
+	return h.f.assembleWindow(c, d, cfg, lessons, snapshot, userText)
+}
+func (h factoryRuntimeHost) PersistProvenance(c *model.Case, window llm.Window, kind string) {
+	h.f.persistProvenance(c, window, kind)
+}
+func (h factoryRuntimeHost) SkillAuthority(domainID string) string {
+	return h.f.skillAuthority(domainID)
+}
+func (h factoryRuntimeHost) ApplyOutcomeCalibration(d model.Domain, answer any) any {
+	return h.f.applyOutcomeCalibration(d, answer)
+}
+func (h factoryRuntimeHost) ApplyPinHold(prop model.Proposal, c model.Case, d model.Domain) (model.Proposal, error) {
+	return h.f.applyPinHold(prop, c, d)
+}
+func (h factoryRuntimeHost) AttachProposalToOpenSet(c model.Case, prop model.Proposal) error {
+	return h.f.attachProposalToOpenSet(c, prop)
+}
+func (h factoryRuntimeHost) PreserveSettledCase(c model.Case) model.Case {
+	return h.f.preserveSettledCase(c)
+}
+func (h factoryRuntimeHost) RecordLivePrediction(d model.Domain, c model.Case, prop model.Proposal, raw any) {
+	h.f.recordLivePrediction(d, c, prop, raw)
+}
+func (h factoryRuntimeHost) RuleRefs(lessonIDs []string) []model.RuleRef {
+	return h.f.ruleRefs(lessonIDs)
+}
+func (h factoryRuntimeHost) ObserveProposal(caseID string) { h.f.observeProposal(caseID) }
+func (h factoryRuntimeHost) ParseFieldProposals(d model.Domain, parsed map[string]any, defaultCited []string) ([]model.FieldProposal, map[string]any, error) {
+	return parseFieldProposals(d, parsed, defaultCited)
+}
+func (h factoryRuntimeHost) ApplyOfflineFieldRules(d model.Domain, facts []model.Evidence, lessons []string, input map[string]any) (map[string]any, []model.FieldProposal, []any) {
+	return applyOfflineFieldRules(d, facts, lessons, input)
+}
+func (h factoryRuntimeHost) SyncParsedFieldsWithAnswer(d model.Domain, parsed map[string]any, answer any, annotation string) {
+	syncParsedFieldsWithAnswer(d, parsed, answer, annotation)
+}
+func (h factoryRuntimeHost) CollectCited(fields []model.FieldProposal, fallback []string) []string {
+	return collectCited(fields, fallback)
+}
+func (h factoryRuntimeHost) FieldAnswerDocs(fields []model.FieldProposal) []map[string]any {
+	return fieldAnswerDocs(fields)
+}
+func (h factoryRuntimeHost) ScoreAgainstTruth(d model.Domain, answer, truth any) float64 {
+	return scoreAgainstTruth(d, answer, truth)
+}
+func (h factoryRuntimeHost) ApplyOfflineRules(rules []map[string]any, facts []model.Evidence, lessons []string, allowed []string) (string, []any) {
+	return applyOfflineRules(rules, facts, lessons, allowed)
+}
+func (h factoryRuntimeHost) RuntimeDomain(d model.Domain) (model.Domain, error) {
+	return h.f.runtimeDomain(d)
+}
+func (h factoryRuntimeHost) DomainTools(d model.Domain) ([]runtime.RegisteredTool, error) {
+	return h.f.domainTools(d)
+}
+func (h factoryRuntimeHost) PinnedHTTPTools(d model.Domain) []runtime.RegisteredTool {
+	return h.f.pinnedHTTPTools(d)
+}
+func (h factoryRuntimeHost) MemoryBuiltinTools(d model.Domain) []runtime.RegisteredTool {
+	return h.f.memoryBuiltinTools(d)
+}
+func (h factoryRuntimeHost) WikiBuiltinTools() []runtime.RegisteredTool {
+	return h.f.wikiBuiltinTools()
+}
+func (h factoryRuntimeHost) MCPResourceTools(d model.Domain) []runtime.RegisteredTool {
+	return h.f.mcpResourceTools(d)
+}
+func (h factoryRuntimeHost) CompareRecordsTool() runtime.RegisteredTool {
+	return h.f.compareRecordsTool()
+}
+func (h factoryRuntimeHost) PatternBuiltinTools() []runtime.RegisteredTool {
+	return h.f.patternBuiltinTools()
+}
+func (h factoryRuntimeHost) DomainForecastTools(d model.Domain) []runtime.RegisteredTool {
+	return h.f.domainForecastTools(d)
+}
+func (h factoryRuntimeHost) WebSearchTools(d model.Domain) []runtime.RegisteredTool {
+	return h.f.webSearchTools(d)
+}
+func (h factoryRuntimeHost) NamedForecastTools(d model.Domain, names []string) []runtime.RegisteredTool {
+	return h.f.namedForecastTools(d, names)
+}
+func (h factoryRuntimeHost) AdvertiseTools(tools []runtime.RegisteredTool) []providers.ToolDef {
+	return h.f.advertiseTools(tools)
+}
+func (h factoryRuntimeHost) HandlePatternTool(name string, args map[string]any) (any, bool, error) {
+	return h.f.handlePatternTool(name, args)
+}
+func (h factoryRuntimeHost) HandleForecastTool(name string, args map[string]any) (any, bool, error) {
+	return h.f.handleForecastTool(name, args)
+}
+func (h factoryRuntimeHost) FillSeries(ctx context.Context, c model.Case, args map[string]any) (map[string]any, error) {
+	return h.f.fillSeries(ctx, c, args)
+}
+func (h factoryRuntimeHost) ApplyOutcomeForecastPolicy(d model.Domain, args map[string]any) map[string]any {
+	return h.f.applyOutcomeForecastPolicy(d, args)
+}
+func (h factoryRuntimeHost) RememberForecastModel(caseID string, result any) {
+	h.f.rememberForecastModel(caseID, result)
+}
+func (h factoryRuntimeHost) SearchWeb(ctx context.Context, c model.Case, d model.Domain, query string) (string, model.TokenUsage, error) {
+	return h.f.searchWeb(ctx, c, d, query)
+}
+func (h factoryRuntimeHost) HandleCompareRecordsTool(name string, args map[string]any) (any, bool, error) {
+	return h.f.handleCompareRecordsTool(name, args)
+}
+func (h factoryRuntimeHost) HandleMCPResourceTool(d model.Domain, name string, args map[string]any) (any, bool, error) {
+	return h.f.handleMCPResourceTool(d, name, args)
+}
+func (h factoryRuntimeHost) HandleMemoryTool(c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
+	return h.f.handleMemoryTool(c, d, name, args)
+}
+func (h factoryRuntimeHost) HandleWikiTool(c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
+	return h.f.handleWikiTool(c, d, name, args)
+}
+func (h factoryRuntimeHost) CallAddonHTTPTool(d model.Domain, name string, args map[string]any) (any, error) {
+	return h.f.callAddonHTTPTool(d, name, args)
+}
+func (h factoryRuntimeHost) ScanToolSecrets(d model.Domain, toolName string, payload any) ([]model.SecretFinding, any, error) {
+	return h.f.scanToolSecrets(d, toolName, payload)
+}
+func (h factoryRuntimeHost) ApplyToolOutcome(d model.Domain, agentID, toolName, outcome string) (model.ToolTrustRecord, error) {
+	return h.f.applyToolOutcome(d, agentID, toolName, outcome)
+}
+func (h factoryRuntimeHost) BlockToolAsOf(ctx context.Context, tool string) (bool, string) {
+	return h.f.blockToolAsOf(ctx, tool)
+}
+func (h factoryRuntimeHost) RefuseProtectedWrite(args map[string]any) error {
+	return h.f.refuseProtectedWrite(args)
+}
+func (h factoryRuntimeHost) EnforceNeverAndNotYet(d model.Domain, agentID, toolName string) error {
+	return h.f.enforceNeverAndNotYet(d, agentID, toolName)
+}
+func (h factoryRuntimeHost) DestructiveToolGate(ctx context.Context, c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
+	return h.f.destructiveToolGate(ctx, c, d, toolName, args)
+}
+func (h factoryRuntimeHost) GateCriticForTool(c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
+	return h.f.gateCriticForTool(c, d, toolName, args)
+}
+func (h factoryRuntimeHost) TaintedWriteBlocked(c model.Case, d model.Domain, mutating bool) error {
+	return h.f.taintedWriteBlocked(c, d, mutating)
+}
+func (h factoryRuntimeHost) RequireDecideAuthority(actorID, op string) error {
+	return h.f.requireDecideAuthority(actorID, op)
+}
+func (h factoryRuntimeHost) RequirePolicyActor(actorID, op string) (model.Person, error) {
+	return h.f.requirePolicyActor(actorID, op)
+}
+func (h factoryRuntimeHost) Person(id string) (model.Person, error) { return h.f.person(id) }
+func (h factoryRuntimeHost) ListKind(kind string) ([]map[string]any, error) {
+	return h.f.listKind(kind)
+}
+func (h factoryRuntimeHost) GetInvestigation(id string) (model.InvestigationRun, error) {
+	return h.f.getInvestigation(id)
+}
+func (h factoryRuntimeHost) AppendStreamJSON(streamID string, payload map[string]any) {
+	h.f.appendStreamJSON(streamID, payload)
+}
+func (h factoryRuntimeHost) ActivePinsForCase(c model.Case) ([]model.DecisionPin, error) {
+	return h.f.activePinsForCase(c)
+}
+func (h factoryRuntimeHost) CaseLineage(caseID string) (map[string]any, error) {
+	return h.f.CaseLineage(caseID)
+}
+func (h factoryRuntimeHost) GroundTruth(c model.Case, opts runtime.AssessOptions) (any, bool) {
+	return h.f.groundTruth(c, AssessOptions{IncludeProposed: opts.IncludeProposed})
+}
+func (h factoryRuntimeHost) AsOfActive(ctx context.Context) bool { return asOfActive(ctx) }
+func (h factoryRuntimeHost) CrashAfterSteps() int {
+	if h.f == nil {
+		return 0
+	}
+	return h.f.CrashAfterSteps
+}
+func (h factoryRuntimeHost) EdgeCompressor() func(ctx context.Context, tool, raw string) (string, error) {
+	if h.f == nil {
+		return nil
+	}
+	return h.f.EdgeCompressor
+}
+func (h factoryRuntimeHost) InjectionJudge() checks.InjectionJudge {
+	if h.f == nil {
+		return nil
+	}
+	return h.f.InjectionJudge
 }

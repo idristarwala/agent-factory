@@ -96,7 +96,7 @@ func TestRuleReviewAndConflicts(t *testing.T) {
 	_ = s.CloseConflict(lesson, false, "owner-1", "done")
 	_ = TestsAgainst(lesson, d, model.RuleImpact{Verdict: model.RuleTooEarly, Compared: 2})
 	_ = SameRule(lesson, lesson)
-	_ = RuleStatements([]model.Lesson{lesson})
+	_ = ruleStatements([]model.Lesson{lesson})
 	_ = AboutTeam([]model.Lesson{{About: model.RuleAboutTeam}})
 	_ = s.ActiveRuleStatements("d1")
 	_ = s.RuleRefs([]string{lesson.ID})

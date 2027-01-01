@@ -213,7 +213,7 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Case advance and worker runtime live in their own package
 
-**Decision:** Work-queue claim, lease, recover, and case advance live in `internal/runtime`, together with context compaction, loop healing, customer-reply checks, retry helpers, escalation detection, failure dossiers, and deferred-pause types. The engine still observes, proposes, checks, and stores records. Recovery still marks an unproven sent action `Unknown` and never resends.
+**Decision:** Work-queue claim, lease, recover, case advance, propose, the tool loop, deferred tools, specialists, the case board, and verifiers live in `internal/runtime`, together with context compaction, loop healing, customer-reply checks, retry helpers, escalation detection, failure dossiers, and deferred-pause types. The engine still observes, checks, and stores records. Recovery still marks an unproven sent action `Unknown` and never resends.
 
 **Why:** `internal/engine` held worker scheduling and the tool-loop helpers together with learning and actions, which kept the package large. Runtime can claim and advance a case without owning rule or steward work.
 
