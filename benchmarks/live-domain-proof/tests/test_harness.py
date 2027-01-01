@@ -21,7 +21,7 @@ from harness.baselines import predict_baseline  # noqa: E402
 from harness.fake_provider import FakeProvider, reply_for, worker_answer  # noqa: E402
 from harness.metrics import load_jsonl, score_predictions  # noqa: E402
 from harness.models import refuse_model  # noqa: E402
-from harness.run import build_incomplete, eval_domain_limit, offline_failed  # noqa: E402
+from harness.run import build_incomplete, eval_domain_limit, offline_failed, refuse_resume_cap  # noqa: E402
 from harness.scorecard import render_markdown, write_results  # noqa: E402
 from harness.spend_proxy import CapReached, SpendCap  # noqa: E402
 
@@ -275,6 +275,13 @@ class SpendCapTests(unittest.TestCase):
             )
         )
 
+    def test_resume_cap_must_exceed_recorded_spend(self) -> None:
+        with self.assertRaises(SystemExit):
+            refuse_resume_cap(3.77, 3.77)
+        with self.assertRaises(SystemExit):
+            refuse_resume_cap(3.0, 3.77)
+        refuse_resume_cap(10.0, 3.77)
+
 
 class PolicyTests(unittest.TestCase):
     def test_refuses_expensive_and_older_models(self) -> None:
@@ -512,6 +519,102 @@ class OfflineHarnessTests(unittest.TestCase):
             scorecard = (Path(tmp) / "SCORECARD.md").read_text(encoding="utf-8")
             self.assertIn("Stopped early: `True`", scorecard)
             self.assertNotIn("kept a single agent", scorecard)
+
+    def test_resume_keeps_finished_domains_and_counts_prior_spend(self) -> None:
+        binary = REPO / "agent-factory"
+        if not binary.exists():
+            subprocess.run(["go", "build", "-o", str(binary), "./cmd/agent-factory"], cwd=str(REPO), check=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = os.environ.copy()
+            env["AGENT_FACTORY_BIN"] = str(binary)
+            env["LIVE_DOMAIN_PROOF_FAKE_COST"] = "0.01"
+            first = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "harness" / "run.py"),
+                    "--offline",
+                    "--domain",
+                    "incident-triage",
+                    "--domain",
+                    "support-routing",
+                    "--rounds",
+                    "1",
+                    "--spend-cap-usd",
+                    "4.20",
+                    "--out",
+                    tmp,
+                ],
+                cwd=str(REPO),
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=300,
+            )
+            self.assertNotEqual(first.returncode, 0, first.stderr + first.stdout)
+            before = json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))
+            self.assertTrue(before["stopped_early"])
+            self.assertTrue((Path(tmp) / "spend.json").exists())
+            finished = before["domains"][0]
+            self.assertEqual(finished["id"], "incident-triage")
+            self.assertFalse(finished.get("unfinished"))
+            unfinished = before["domains"][1]
+            self.assertEqual(unfinished["id"], "support-routing")
+            self.assertTrue(unfinished.get("unfinished") or unfinished.get("build_error"))
+            spent_before = float(before["spent_usd"])
+            refused = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "harness" / "run.py"),
+                    "--offline",
+                    "--resume",
+                    tmp,
+                    "--spend-cap-usd",
+                    str(spent_before),
+                ],
+                cwd=str(REPO),
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=60,
+            )
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("higher than spend", refused.stderr + refused.stdout)
+            resumed = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "harness" / "run.py"),
+                    "--offline",
+                    "--resume",
+                    tmp,
+                    "--rounds",
+                    "1",
+                    "--spend-cap-usd",
+                    "10",
+                ],
+                cwd=str(REPO),
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=300,
+            )
+            self.assertEqual(resumed.returncode, 0, resumed.stderr + resumed.stdout)
+            after = json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))
+            self.assertFalse(after["stopped_early"])
+            self.assertEqual(after["domains"][0]["build"]["id"], finished["build"]["id"])
+            self.assertEqual(after["domains"][0]["single"]["value"], finished["single"]["value"])
+            second = after["domains"][1]
+            self.assertFalse(second.get("unfinished"))
+            self.assertIsNone(second.get("build_error"))
+            self.assertGreater((second.get("single") or {}).get("scored") or 0, 0)
+            self.assertGreaterEqual(after["spent_usd"], spent_before)
+            self.assertLessEqual(after["spent_usd"], 10.0 + 1e-9)
+            self.assertEqual(len(after["attempts"]), 2)
+            self.assertEqual(after["attempts"][0]["cap_usd"], 4.2)
+            self.assertEqual(after["attempts"][1]["cap_usd"], 10)
+            self.assertAlmostEqual(after["attempts"][1]["spent_before_usd"], spent_before)
+            scorecard = (Path(tmp) / "SCORECARD.md").read_text(encoding="utf-8")
+            self.assertIn("Attempt 1: cap `4.2`", scorecard)
+            self.assertIn("Attempt 2: cap `10.0`", scorecard)
 
     def test_offline_failed_when_a_build_fails(self) -> None:
         self.assertTrue(offline_failed([]))

@@ -101,6 +101,7 @@ python3 benchmarks/proveit/forecast_excellence.py
 make forecast-test
 python3 benchmarks/live-domain-proof/harness/run.py --offline
 python3 benchmarks/live-domain-proof/harness/run.py --spend-cap-usd 5
+python3 benchmarks/live-domain-proof/harness/run.py --resume RESULTS_DIR --spend-cap-usd 10
 make live-domain-proof
 make live-domain-proof-offline
 make check

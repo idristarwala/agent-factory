@@ -6,12 +6,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
+import threading
 import time
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -331,6 +330,51 @@ def score_eval(domain: dict[str, Any], cases: list[dict[str, Any]], proc: subpro
     return scored
 
 
+def domain_finished(row: dict[str, Any] | None) -> bool:
+    if not row or row.get("unfinished") or row.get("build_error"):
+        return False
+    single = row.get("single") or {}
+    if single.get("unfinished") or single.get("run_error") or (single.get("scored") or 0) <= 0:
+        return False
+    team = row.get("team") or {}
+    if team.get("skipped"):
+        return True
+    return not team.get("unfinished") and not team.get("run_error") and (team.get("scored") or 0) > 0
+
+
+def load_resume(results_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    results_path = results_dir / "results.json"
+    ledger_path = results_dir / "spend.json"
+    if not results_path.exists():
+        raise SystemExit(f"resume needs {results_path}")
+    report = json.loads(results_path.read_text(encoding="utf-8"))
+    ledger = {}
+    if ledger_path.exists():
+        ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+    return report, ledger
+
+
+def prior_spend(report: dict[str, Any], ledger: dict[str, Any]) -> float:
+    values = [float(report.get("spent_usd") or 0.0), float(ledger.get("spent_usd") or 0.0)]
+    held = float(ledger.get("held_usd") or 0.0)
+    # A crash during a call leaves the reservation held. Count it, so resume
+    # cannot spend that money twice.
+    return max(values) + held
+
+
+def refuse_resume_cap(new_cap: float, spent: float) -> None:
+    if new_cap <= spent:
+        raise SystemExit(f"resume cap {new_cap} must be higher than spend already recorded ({spent})")
+
+
+def write_ledger(path: Path, spent: float, held: float, cap: float, attempts: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"spent_usd": spent, "held_usd": held, "cap_usd": cap, "attempts": attempts}
+    tmp = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
 def run_domain(
     bin_path: str,
     domain: dict[str, Any],
@@ -339,6 +383,8 @@ def run_domain(
     rounds: int,
     work: Path,
     cap: SpendCap | None = None,
+    prior_row: dict[str, Any] | None = None,
+    checkpoint: Any = None,
 ) -> tuple[dict[str, Any], float]:
     domain_dir = ROOT / "domains" / domain["id"]
     train = load_jsonl(domain_dir / "train.jsonl")
@@ -349,27 +395,37 @@ def run_domain(
     local["AGENT_FACTORY_DB"] = str(db)
     if remaining <= 0:
         raise SpendCapReached("spend cap reached")
+    prior_build = (prior_row or {}).get("build") if isinstance((prior_row or {}).get("build"), dict) else None
+    resume_build = bool(prior_row and db.exists() and build_finished(prior_build) and not (prior_row or {}).get("build_error"))
+    if not resume_build and db.exists():
+        db.unlink()
     build_limit = build_spending_limit(remaining)
     started = time.time()
-    build_proc = run_cli(
-        bin_path,
-        [
-            "build",
-            "--goal",
-            goal,
-            "--cases",
-            str(domain_dir / "train.jsonl"),
-            "--domain",
-            domain["id"],
-            "--spending-limit",
-            f"{build_limit:.6f}",
-            "--rounds",
-            str(rounds),
-            "--json",
-        ],
-        local,
-    )
-    build_seconds = time.time() - started
+    if resume_build:
+        build = prior_build
+        build_proc = subprocess.CompletedProcess(["build"], 0, "", "")
+        build_seconds = float((prior_row or {}).get("build_seconds") or 0.0)
+    else:
+        build_proc = run_cli(
+            bin_path,
+            [
+                "build",
+                "--goal",
+                goal,
+                "--cases",
+                str(domain_dir / "train.jsonl"),
+                "--domain",
+                domain["id"],
+                "--spending-limit",
+                f"{build_limit:.6f}",
+                "--rounds",
+                str(rounds),
+                "--json",
+            ],
+            local,
+        )
+        build_seconds = time.time() - started
+        build = parse_json_or_none(build_proc.stdout) or parse_json_or_none(build_proc.stderr)
     row: dict[str, Any] = {
         "id": domain["id"],
         "metric": domain["metric"],
@@ -380,7 +436,6 @@ def run_domain(
         "build_error": None,
         "team_kept": False,
     }
-    build = parse_json_or_none(build_proc.stdout) or parse_json_or_none(build_proc.stderr)
     recorded_cost = None
     if build and build.get("cost_usd") is not None:
         try:
@@ -393,7 +448,7 @@ def run_domain(
     else:
         build_cost = max(recorded_cost or 0.0, factory_cost or 0.0)
     proxy_refused = bool(cap and cap.snapshot().get("refused"))
-    incomplete = build_incomplete(build, proxy_refused)
+    incomplete = None if resume_build else build_incomplete(build, proxy_refused)
     if incomplete or ((build_proc.returncode != 0 or not build) and not build_finished(build)):
         reason = incomplete or str((build or {}).get("reason") or build_proc.stderr or build_proc.stdout or "build failed")
         row["build_error"] = str(reason)[:1500]
@@ -413,6 +468,8 @@ def run_domain(
         row["single"] = unfinished_score(domain["metric"], str(reason), len(holdout))
         baseline_preds = [predict_baseline(domain["id"], case, train) for case in holdout]
         row["baseline"] = score_predictions(domain, holdout, baseline_preds)
+        if checkpoint:
+            checkpoint(row)
         return row, build_cost
     row["build"] = {
         "id": build.get("id"),
@@ -429,6 +486,8 @@ def run_domain(
     row["build_cost_usd"] = build_cost
     row["team_kept"] = bool(build.get("team_kept"))
     spent = build_cost
+    if checkpoint:
+        checkpoint(row)
 
     def allow_eval() -> bool:
         already = factory_spent(bin_path, domain["id"], local)
@@ -442,8 +501,15 @@ def run_domain(
         return float(scored.get("cost_usd") or 0.0)
 
     holdout_path = domain_dir / "holdout.jsonl"
+    prior_team = (prior_row or {}).get("team") if resume_build else None
+    prior_single = (prior_row or {}).get("single") if resume_build else None
+    team_done = bool(prior_team and not prior_team.get("unfinished") and not prior_team.get("run_error") and ((prior_team.get("skipped") and not row["team_kept"]) or (prior_team.get("scored") or 0) > 0))
+    single_done = bool(prior_single and not prior_single.get("unfinished") and not prior_single.get("run_error") and (prior_single.get("scored") or 0) > 0)
     if row["team_kept"]:
-        if not allow_eval():
+        if team_done:
+            row["team"] = prior_team
+            spent += float((prior_team or {}).get("cost_usd") or 0.0)
+        elif not allow_eval():
             row["team"] = {
                 "metric": domain["metric"],
                 "unfinished": True,
@@ -463,6 +529,8 @@ def run_domain(
             disable = run_cli(bin_path, ["disable-specialists", "--domain", domain["id"]], local)
             if disable.returncode != 0:
                 row["team"]["run_error"] = ((row["team"].get("run_error") or "") + " disable-specialists: " + (disable.stderr or ""))[:1500]
+        if checkpoint:
+            checkpoint(row)
     else:
         row["team"] = {
             "metric": domain["metric"],
@@ -473,7 +541,10 @@ def run_domain(
             "cost_usd": 0.0,
         }
 
-    if not allow_eval():
+    if single_done:
+        row["single"] = prior_single
+        spent += float((prior_single or {}).get("cost_usd") or 0.0)
+    elif not allow_eval():
         row["single"] = {
             "metric": domain["metric"],
             "unfinished": True,
@@ -484,6 +555,10 @@ def run_domain(
             "run_error": "spend cap reached",
         }
     else:
+        if row["team_kept"] and team_done:
+            disable = run_cli(bin_path, ["disable-specialists", "--domain", domain["id"]], local)
+            if disable.returncode != 0:
+                row["team"]["run_error"] = ((row["team"].get("run_error") or "") + " disable-specialists: " + (disable.stderr or ""))[:1500]
         before = factory_spent(bin_path, domain["id"], local)
         single_proc = run_cli(bin_path, ["eval", "--domain", domain["id"], "--cases", str(holdout_path), "--live"], local)
         row["single"] = score_eval(domain, holdout, single_proc, WORKER_MODEL)
@@ -495,6 +570,8 @@ def run_domain(
     row["baseline"]["cost_usd"] = 0.0
     if (row.get("team") or {}).get("unfinished") or (row.get("single") or {}).get("unfinished"):
         row["unfinished"] = True
+    if checkpoint:
+        checkpoint(row)
     return row, spent
 
 
@@ -505,6 +582,7 @@ def main() -> int:
     parser.add_argument("--rounds", type=int, default=0, help="BuildSwarm rounds; default 1 offline and 3 live")
     parser.add_argument("--out", default="", help="results directory")
     parser.add_argument("--domain", action="append", default=[], help="limit to one domain id; repeatable")
+    parser.add_argument("--resume", default="", help="results directory from a stopped run")
     args = parser.parse_args()
 
     if args.spend_cap_usd <= 0:
@@ -513,9 +591,25 @@ def main() -> int:
     refuse_model(STEWARD_MODEL)
     refuse_model(JUDGE_MODEL)
 
+    resume_dir = Path(args.resume) if args.resume else None
+    prior_report: dict[str, Any] = {}
+    prior_ledger: dict[str, Any] = {}
+    already_spent = 0.0
+    attempts: list[dict[str, Any]] = []
+    if resume_dir is not None:
+        prior_report, prior_ledger = load_resume(resume_dir)
+        already_spent = prior_spend(prior_report, prior_ledger)
+        refuse_resume_cap(args.spend_cap_usd, already_spent)
+        if prior_report.get("mode") == "offline":
+            args.offline = True
+        elif prior_report.get("mode") == "live" and args.offline:
+            raise SystemExit("resume mode does not match the saved run")
+        attempts = list(prior_report.get("attempts") or prior_ledger.get("attempts") or [])
+
     fake = None
     proxy = None
-    cap = SpendCap(args.spend_cap_usd, float(os.environ.get("LIVE_DOMAIN_PROOF_CALL_RESERVE_USD") or DEFAULT_RESERVE_USD))
+    reserve = float(os.environ.get("LIVE_DOMAIN_PROOF_CALL_RESERVE_USD") or DEFAULT_RESERVE_USD)
+    cap = SpendCap(args.spend_cap_usd, reserve, spent=already_spent)
     mode = "offline" if args.offline else "live"
     rounds = args.rounds or (1 if args.offline else 3)
     base_env = os.environ.copy()
@@ -535,23 +629,66 @@ def main() -> int:
         env = live_env(base_env, key, proxy.url)
 
     stamp = date.today().isoformat()
-    out = Path(args.out) if args.out else ROOT / "results" / (f"{stamp}-offline" if args.offline else stamp)
+    if resume_dir is not None:
+        out = resume_dir
+    else:
+        out = Path(args.out) if args.out else ROOT / "results" / (f"{stamp}-offline" if args.offline else stamp)
+    out.mkdir(parents=True, exist_ok=True)
     bin_path = binary()
     selected = [item for item in DOMAINS if not args.domain or item["id"] in args.domain]
-    spent = 0.0
+    if resume_dir is not None and not args.domain:
+        saved_ids = [row.get("id") for row in prior_report.get("domains") or [] if row.get("id")]
+        if saved_ids:
+            selected = [item for item in DOMAINS if item["id"] in saved_ids] or selected
+    spent = already_spent
+    prior_rows = {row.get("id"): row for row in prior_report.get("domains") or []}
     rows: list[dict[str, Any]] = []
     stopped = False
     stop_reason = ""
-    work = Path(tempfile.mkdtemp(prefix="live-domain-proof-"))
+    work = out / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    attempt = {
+        "cap_usd": args.spend_cap_usd,
+        "spent_before_usd": already_spent,
+        "spent_after_usd": already_spent,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "resume": bool(resume_dir),
+    }
+    attempts.append(attempt)
+    saved_rows: list[dict[str, Any]] = [prior_rows[item["id"]] for item in selected if item["id"] in prior_rows] if resume_dir is not None else []
+    persist_lock = threading.Lock()
+
+    def persist(current_rows: list[dict[str, Any]], stopped_now: bool, reason: str) -> None:
+        nonlocal saved_rows
+        with persist_lock:
+            saved_rows = list(current_rows)
+            snap = cap.snapshot()
+            spent_now = float(snap["spent"])
+            held_now = float(snap["held"])
+            attempt["spent_after_usd"] = spent_now + held_now
+            write_ledger(out / "spend.json", spent_now, held_now, args.spend_cap_usd, attempts)
+            write_results(out, make_report(mode, args.spend_cap_usd, spent_now, stopped_now, reason, current_rows, args.offline, attempts))
+
+    cap.on_change = lambda _snap: persist(saved_rows, stopped, stop_reason)
+    persist(saved_rows, False, "")
     try:
         for domain in selected:
-            remaining = args.spend_cap_usd - spent
+            prior = prior_rows.get(domain["id"])
+            if domain_finished(prior):
+                rows.append(prior)
+                persist(rows, stopped, stop_reason)
+                continue
+            remaining = args.spend_cap_usd - float(cap.snapshot()["spent"])
             if remaining <= 0:
                 stopped = True
                 stop_reason = "spend cap reached"
                 break
             try:
-                row, domain_spent = run_domain(bin_path, domain, env, remaining, rounds, work, cap)
+                def checkpoint(partial: dict[str, Any], domain_id: str = domain["id"]) -> None:
+                    kept = [row for row in rows if row.get("id") != domain_id]
+                    persist(kept + [partial], False, "")
+
+                row, domain_spent = run_domain(bin_path, domain, env, remaining, rounds, work, cap, prior, checkpoint)
             except SpendCapReached as exc:
                 stopped = True
                 stop_reason = str(exc)
@@ -561,7 +698,7 @@ def main() -> int:
             if row.get("unfinished") or row.get("build_error") or (row.get("single") or {}).get("unfinished") or (row.get("team") or {}).get("unfinished"):
                 stopped = True
                 stop_reason = "spend cap reached" if cap.snapshot().get("refused") or budget_refusal(str(row.get("build_error") or "")) else (stop_reason or "run did not finish")
-            write_results(out, make_report(mode, args.spend_cap_usd, spent, stopped, stop_reason, rows, args.offline))
+            persist(rows, stopped, stop_reason)
             if spent >= args.spend_cap_usd or stopped:
                 stopped = True
                 stop_reason = stop_reason or "spend cap reached"
@@ -580,9 +717,11 @@ def main() -> int:
             proxy.stop()
         if fake is not None:
             fake.stop()
-        shutil.rmtree(work, ignore_errors=True)
 
-    report = make_report(mode, args.spend_cap_usd, spent, stopped, stop_reason, rows, args.offline)
+    attempt["spent_after_usd"] = spent
+    attempt["finished_at"] = datetime.now(timezone.utc).isoformat()
+    report = make_report(mode, args.spend_cap_usd, spent, stopped, stop_reason, rows, args.offline, attempts)
+    write_ledger(out / "spend.json", spent, 0.0, args.spend_cap_usd, attempts)
     write_results(out, report)
     print(json.dumps({"out": str(out), "spent_usd": spent, "stopped_early": stopped, "domains": [row["id"] for row in rows]}))
     if args.offline and offline_failed(rows):
@@ -600,6 +739,7 @@ def make_report(
     stop_reason: str,
     rows: list[dict[str, Any]],
     offline: bool,
+    attempts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     limitations = list(LIMITATIONS)
     if offline:
@@ -611,6 +751,7 @@ def make_report(
         "spent_usd": spent,
         "stopped_early": stopped,
         "stop_reason": stop_reason,
+        "attempts": attempts or [],
         "worker_model": WORKER_MODEL if not offline else "fake-provider",
         "steward_model": STEWARD_MODEL if not offline else "fake-provider",
         "judge_model": JUDGE_MODEL if not offline else "fake-provider",

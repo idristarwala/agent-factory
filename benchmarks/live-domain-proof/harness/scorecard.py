@@ -24,6 +24,20 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Spend cap USD: `{report.get('spend_cap_usd')}`",
         f"- Spent USD: `{_fmt(report.get('spent_usd'))}`",
         f"- Stopped early: `{report.get('stopped_early')}`",
+    ]
+    attempts = report.get("attempts") or []
+    if attempts:
+        lines.append("- Attempts:")
+        for index, attempt in enumerate(attempts, start=1):
+            lines.append(
+                "- Attempt {n}: cap `{cap}` USD, spent before `{before}`, spent after `{after}`".format(
+                    n=index,
+                    cap=attempt.get("cap_usd"),
+                    before=_fmt(attempt.get("spent_before_usd")),
+                    after=_fmt(attempt.get("spent_after_usd")),
+                )
+            )
+    lines.extend([
         f"- Worker: `{report.get('worker_model')}`",
         f"- Steward / arbiter / judge: `{report.get('steward_model')}`",
         "",
@@ -35,7 +49,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "",
         "| Domain | Metric | Team | Single | Baseline | Build USD | Team run USD | Single run USD | Team errors | Single errors |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ]
+    ])
     for row in report.get("domains") or []:
         unfinished = bool(row.get("unfinished") or row.get("build_error"))
         team = None if unfinished or (row.get("team") or {}).get("unfinished") else (row.get("team") or {}).get("value")
@@ -67,5 +81,11 @@ def render_markdown(report: dict[str, Any]) -> str:
 
 def write_results(out_dir: Path, report: dict[str, Any]) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "results.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    (out_dir / "SCORECARD.md").write_text(render_markdown(report), encoding="utf-8")
+    results = out_dir / "results.json"
+    scorecard = out_dir / "SCORECARD.md"
+    results_tmp = out_dir / "results.json.tmp"
+    scorecard_tmp = out_dir / "SCORECARD.md.tmp"
+    results_tmp.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    scorecard_tmp.write_text(render_markdown(report), encoding="utf-8")
+    results_tmp.replace(results)
+    scorecard_tmp.replace(scorecard)

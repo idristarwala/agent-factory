@@ -21,13 +21,24 @@ class CapReached(Exception):
 
 
 class SpendCap:
-    def __init__(self, limit: float, reserve: float = DEFAULT_RESERVE_USD) -> None:
+    def __init__(
+        self,
+        limit: float,
+        reserve: float = DEFAULT_RESERVE_USD,
+        spent: float = 0.0,
+        on_change: Any = None,
+    ) -> None:
         self.limit = float(limit)
         self.reserve = float(reserve)
-        self.spent = 0.0
+        self.spent = float(spent)
         self.held = 0.0
-        self.refused = False
+        self.refused = self.spent >= self.limit
+        self.on_change = on_change
         self._lock = threading.Lock()
+
+    def _changed(self) -> None:
+        if self.on_change is not None:
+            self.on_change(self.snapshot())
 
     def take(self) -> float:
         with self._lock:
@@ -39,7 +50,8 @@ class SpendCap:
                 raise CapReached("spend cap reached")
             held = self.reserve
             self.held += held
-            return held
+        self._changed()
+        return held
 
     def pay(self, held: float, cost: float) -> None:
         with self._lock:
@@ -47,6 +59,7 @@ class SpendCap:
             self.spent += max(0.0, cost)
             if self.spent >= self.limit:
                 self.refused = True
+        self._changed()
 
     def snapshot(self) -> dict[str, float | bool]:
         with self._lock:

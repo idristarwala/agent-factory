@@ -70,7 +70,7 @@ The offline scorecard uses small fixtures, so it shows that the pipeline works. 
 
 ## Live-domain proof
 
-`BuildSwarm` can be measured on small public domains with `make live-domain-proof`. Each domain gets a goal and training cases only. Held-out cases stay unseen until the build finishes. The harness compares the built team, one agent, and a hand-written baseline, and stops at a spend cap. `make live-domain-proof-offline` runs the same harness against a fake provider. Method, datasets, and licenses are in [Live-domain proof](benchmarks/live-domain-proof.md).
+`BuildSwarm` can be measured on small public domains with `make live-domain-proof`. Each domain gets a goal and training cases only. Held-out cases stay unseen until the build finishes. The harness compares the built team, one agent, and a hand-written baseline, and stops at a spend cap. A stopped run can resume from its results directory with a higher cumulative cap. `make live-domain-proof-offline` runs the same harness against a fake provider. Method, datasets, and licenses are in [Live-domain proof](benchmarks/live-domain-proof.md).
 
 Live outcomes are ingested with `POST /api/outcomes`. When a domain enables `outcome_autonomy`, those outcomes also score findings and actions, set per-type trust, apply learned calibration, and roll back degrading changes. Pass `higher_is_better` or set it on the domain before an action outcome can be scored. `GET /api/outcome-autonomy` and `agent-factory outcome-loop` show the closed loop.
 
