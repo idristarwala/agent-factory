@@ -265,6 +265,3 @@ func asStructuredMap(v any) (map[string]any, bool) {
 	return decide.AsStructuredMap(v)
 }
 func fieldDocMaps(raw any) []map[string]any { return decide.FieldDocMaps(raw) }
-func fieldMapFromProposal(prop model.Proposal) map[string]any {
-	return decide.FieldMapFromProposal(prop)
-}

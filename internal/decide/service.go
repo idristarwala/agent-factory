@@ -79,6 +79,3 @@ func AsStructuredMap(v any) (map[string]any, bool) {
 	return asStructuredMap(v)
 }
 func FieldDocMaps(raw any) []map[string]any { return fieldDocMaps(raw) }
-func FieldMapFromProposal(prop model.Proposal) map[string]any {
-	return fieldMapFromProposal(prop)
-}

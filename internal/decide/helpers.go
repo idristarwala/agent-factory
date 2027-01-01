@@ -61,30 +61,9 @@ func hasAuthority(person model.Person, domain model.Domain, action string) bool 
 }
 
 func speakerAuthority(person model.Person) string {
-	best := ""
-	bestRank := -1
-	for _, authority := range person.Authorities {
-		rank := authorityRank(authority)
-		if rank > bestRank {
-			best = authority
-			bestRank = rank
-		}
-	}
-	if best == "" && len(person.Authorities) > 0 {
-		return person.Authorities[0]
-	}
-	return best
+	return governance.SpeakerAuthority(person)
 }
 
 func authorityRank(authority string) int {
-	switch authority {
-	case "owner", "policy":
-		return 3
-	case "expert":
-		return 2
-	case "clerk":
-		return 1
-	default:
-		return 0
-	}
+	return governance.AuthorityRank(authority)
 }

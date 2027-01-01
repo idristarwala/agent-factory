@@ -121,9 +121,6 @@ func (f *Factory) Reopen(caseID, reason string) (model.Case, error) {
 func (f *Factory) ContradictWithEvidence(caseID, reason string) (model.Case, error) {
 	return f.observeSvc().ContradictWithEvidence(caseID, reason)
 }
-func (f *Factory) attachImages(c *model.Case, incoming []model.ImageEvidence) error {
-	return f.observeSvc().AttachImages(c, incoming)
-}
 func (f *Factory) caseImages(c model.Case) []model.ImageEvidence {
 	return f.observeSvc().CaseImages(c)
 }
@@ -135,9 +132,6 @@ func (f *Factory) decisionForProposal(proposalID string) (model.Decision, error)
 }
 func (f *Factory) openImages(ctx context.Context, cases []LabeledCase) []LabeledCase {
 	return f.observeSvc().OpenImages(ctx, cases)
-}
-func (f *Factory) startCaseIntake(c *model.Case, d model.Domain, jobFlag *bool, question string, unattended bool) error {
-	return f.observeSvc().StartCaseIntake(c, d, jobFlag, question, unattended)
 }
 func (f *Factory) intakeBlocksWork(kind, subjectID string) error {
 	return f.observeSvc().IntakeBlocksWork(kind, subjectID)
@@ -159,18 +153,6 @@ func (f *Factory) startInvestigationIntake(run *model.InvestigationRun, d model.
 }
 func (f *Factory) caseEvidenceMissing(ctx context.Context, c model.Case) (bool, string) {
 	return f.observeSvc().CaseEvidenceMissing(ctx, c)
-}
-func (f *Factory) rememberSnapshotEvidence(c *model.Case) {
-	f.observeSvc().RememberSnapshotEvidence(c)
-}
-func (f *Factory) rememberSubmittedEvidence(c *model.Case, records []InlineEvidence) {
-	f.observeSvc().RememberSubmittedEvidence(c, records)
-}
-func (f *Factory) retainedFactsByName(c model.Case) map[string]source.Lookup {
-	return f.observeSvc().RetainedFactsByName(c)
-}
-func (f *Factory) reuseRetainedLookup(c model.Case, lookup source.Lookup) source.Lookup {
-	return f.observeSvc().ReuseRetainedLookup(c, lookup)
 }
 func (f *Factory) RunTriage(req TriageRequest) (model.TriageRun, error) {
 	return f.observeSvc().RunTriage(req)
