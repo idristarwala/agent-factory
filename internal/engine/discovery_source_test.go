@@ -169,6 +169,42 @@ func TestModelPlanDoesNotClaimBroaderSliceCredit(t *testing.T) {
 	}
 }
 
+func TestModelPlanDoesNotClaimWrongMechanism(t *testing.T) {
+	f := openFactory(t)
+	d := loadDiscoveryPackBySliceKey(t, f, "sku")
+	planted, holdout := loadPhase13(t, "planted-seed-13")
+	prov := &recordingDiscoveryProvider{handler: func(n int, req providers.Request) (providers.Response, error) {
+		if req.Purpose == "discovery_critic" {
+			return providers.Response{Parsed: map[string]any{"blocked": []any{}}}, nil
+		}
+		plan := map[string]any{
+			"findings": []any{
+				map[string]any{"mechanism": "promo_spike", "slice": map[string]any{"store_id": "S2", "category": "grocery", "sku": "SKU-G1"}, "measure": "sales_qty"},
+			},
+		}
+		raw, _ := json.Marshal(plan)
+		return providers.Response{Text: string(raw), Parsed: plan}, nil
+	}}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	result, err := f.ConfirmDiscovery(d.ID, planted, holdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detector := false
+	for _, row := range result.Confirmed {
+		if row["mechanism"] == "phantom_inventory" && row["source"] == "model_plan" {
+			t.Fatalf("a wrong mechanism took model-plan credit for the detector finding: %#v", row)
+		}
+		if row["mechanism"] == "phantom_inventory" && row["source"] == "pack_detector" {
+			detector = true
+		}
+	}
+	if !detector {
+		t.Fatalf("the detector finding was not kept as pack_detector: %#v", result.Confirmed)
+	}
+}
+
 func TestModelPlanDoesNotClaimMismatchedChangeKind(t *testing.T) {
 	f := openFactory(t)
 	d := loadDiscoveryPackBySliceKey(t, f, "series_id")

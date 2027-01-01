@@ -303,21 +303,21 @@ func (f *Factory) addPackDetectorFindings(ctx context.Context, d model.Domain, r
 			continue
 		}
 		// Keep the model's source only when it already named the same rows for
-		// this measure and the change kinds agree. A broader guess must not
-		// take credit for a narrower detector finding.
+		// this measure and the same mechanism, or the same non-empty change
+		// kind. A different name with no change kind stays pack_detector.
 		if src := overlappingModelPath(out, hit, measure, records); src != "" {
 			hit.Path = src
 		}
-		// This field's own check names what happened in a slice. A model's other
-		// name for the same measure there is a guess at the same event, unless
-		// the two names are for different changes over time.
+		// This field's own check names what happened in a slice. Replace the
+		// earlier finding only when it named the same mechanism, or the same
+		// non-empty change over time. A different name stays, and the detector
+		// hit keeps pack_detector.
 		kept := out[:0]
 		for _, old := range out {
 			sameMeasure := first(old.Measure, measure) == first(hit.Measure, measure)
 			sameSlice := fmt.Sprint(old.Slice) == fmt.Sprint(hit.Slice) && sameMeasure
 			sameModelRows := sameMeasure && discoveryFindingSource(old.Path) == discoveryPathModelPlan && sameMeasureRows(old, hit, records, measure)
-			is, was := changeKind(hit.Mechanism), changeKind(old.Mechanism)
-			if (sameSlice || sameModelRows) && (is == "" || was == "" || is == was) {
+			if (sameSlice || sameModelRows) && sameModelPlanCredit(old, hit) {
 				continue
 			}
 			kept = append(kept, old)
@@ -584,6 +584,16 @@ func measureRowIndexes(hit detectedPattern, records []map[string]any, measure st
 	return out
 }
 
+// sameModelPlanCredit reports whether a model finding named the same event as a
+// detector hit. Empty change kinds do not make two different names the same event.
+func sameModelPlanCredit(old, hit detectedPattern) bool {
+	if old.Mechanism == hit.Mechanism {
+		return true
+	}
+	is, was := changeKind(hit.Mechanism), changeKind(old.Mechanism)
+	return is != "" && is == was
+}
+
 func overlappingModelPath(have []detectedPattern, hit detectedPattern, measure string, records []map[string]any) string {
 	for _, old := range have {
 		if discoveryFindingSource(old.Path) != discoveryPathModelPlan {
@@ -592,8 +602,7 @@ func overlappingModelPath(have []detectedPattern, hit detectedPattern, measure s
 		if first(old.Measure, measure) != first(hit.Measure, measure) {
 			continue
 		}
-		is, was := changeKind(hit.Mechanism), changeKind(old.Mechanism)
-		if is != "" && was != "" && is != was {
+		if !sameModelPlanCredit(old, hit) {
 			continue
 		}
 		if sameMeasureRows(old, hit, records, measure) {
