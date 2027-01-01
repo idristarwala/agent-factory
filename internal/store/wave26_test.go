@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
@@ -20,6 +21,7 @@ func TestOutcomeAuditChainAndTamper(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		st = st.For(store.WithTenant(context.Background(), "audit-chain-"+filepath.Base(t.TempDir())))
 		first, err := st.AppendOutcomeAudit(model.OutcomeAuditEntry{
 			ID: "aud-1", DomainID: "dom-a", Kind: "score", FindingType: "forecast", CreatedAt: "2026-01-01T00:00:00.000000000Z",
 		})
@@ -64,6 +66,7 @@ func TestOutcomeAuditConcurrentAppends(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		st = st.For(store.WithTenant(context.Background(), "audit-concurrent-"+filepath.Base(t.TempDir())))
 		const n = 8
 		domainID := "dom-concurrent-" + filepath.Base(t.TempDir())
 		var wg sync.WaitGroup

@@ -173,6 +173,14 @@ func scoredOutcome(item model.OutcomeScore) bool {
 }
 
 func (f *Factory) listOutcomeScores(domainID, findingType string) ([]model.OutcomeScore, error) {
+	return f.listOutcomeScoresFiltered(domainID, findingType, true)
+}
+
+func (f *Factory) listAllOutcomeScores(domainID string) ([]model.OutcomeScore, error) {
+	return f.listOutcomeScoresFiltered(domainID, "", false)
+}
+
+func (f *Factory) listOutcomeScoresFiltered(domainID, findingType string, scoredOnly bool) ([]model.OutcomeScore, error) {
 	rows, err := f.findDomain("outcome_score", domainID)
 	if err != nil {
 		return nil, err
@@ -186,7 +194,7 @@ func (f *Factory) listOutcomeScores(domainID, findingType string) ([]model.Outco
 		if findingType != "" && item.FindingType != findingType {
 			continue
 		}
-		if !scoredOutcome(item) {
+		if scoredOnly && !scoredOutcome(item) {
 			continue
 		}
 		out = append(out, item)
@@ -312,14 +320,7 @@ func (f *Factory) scoreOutcomeRecord(d model.Domain, in OutcomeInput, out model.
 			direction = d.OutcomeAutonomy.HigherIsBetter
 		}
 		if pre == nil || post == nil || direction == nil {
-			score.ActionResult = ""
-			score.Held = false
-			score.Score = 0
-			score.Metrics["unscored"] = "missing baseline, post metric, or metric direction"
-			if err := f.save("outcome_score", score.ID, score); err != nil {
-				return score, err
-			}
-			return score, nil
+			return model.OutcomeScore{}, nil
 		}
 		result, held, value := scoreActionMetrics(pre, post, cfg.RollbackDegrade, *direction)
 		score.ActionResult, score.Held, score.Score = result, held, value
@@ -431,7 +432,7 @@ func (f *Factory) closeOutcomeAfterRecord(d model.Domain, in OutcomeInput, out m
 	if err != nil {
 		return
 	}
-	if score.Kind == model.OutcomeKindAction && score.ActionResult == "" {
+	if score.ID == "" || (score.Kind == model.OutcomeKindAction && score.ActionResult == "") {
 		return
 	}
 	_, _ = f.applyTrustFromScores(d, score.FindingType)
@@ -681,6 +682,9 @@ func (f *Factory) gateOutcomeAutonomyExecute(d model.Domain, action model.Action
 		trust.Level = model.TrustLevelCanary
 	}
 	blast, capCost := capsForLevel(cfg, trust.Level)
+	if f.findingTypeBelowVerificationFloor(d, findingType) {
+		blast, capCost = capsForLevel(cfg, model.TrustLevelCanary)
+	}
 	if live+1 > blast {
 		trust.ExpansionHalted = true
 		trust.LiveActions = live
@@ -739,6 +743,9 @@ func (f *Factory) reserveOutcomeAutonomySlotTx(tx *sql.Tx, d model.Domain, actio
 		trust.Level = model.TrustLevelCanary
 	}
 	blast, capCost := capsForLevel(cfg, trust.Level)
+	if f.findingTypeBelowVerificationFloor(d, findingType) {
+		blast, capCost = capsForLevel(cfg, model.TrustLevelCanary)
+	}
 	if live+1 > blast {
 		return f.refuse("Execute", "blast-radius cap reached for finding type "+findingType)
 	}
@@ -1095,7 +1102,7 @@ func (f *Factory) CloseOutcomeLoop(domainID string) (model.OutcomeLoopReport, er
 	if err != nil {
 		return report, err
 	}
-	existing, _ := f.listOutcomeScores(domainID, "")
+	existing, _ := f.listAllOutcomeScores(domainID)
 	seen := map[string]bool{}
 	for _, item := range existing {
 		if item.OutcomeID != "" {
@@ -1115,7 +1122,7 @@ func (f *Factory) CloseOutcomeLoop(domainID string) (model.OutcomeLoopReport, er
 		if scoreErr != nil {
 			return report, scoreErr
 		}
-		if score.Kind == model.OutcomeKindAction && score.ActionResult == "" {
+		if score.ID == "" || (score.Kind == model.OutcomeKindAction && score.ActionResult == "") {
 			continue
 		}
 		report.Scored++
@@ -1322,7 +1329,12 @@ func (f *Factory) applyOutcomeCalibration(d model.Domain, answer any) any {
 
 func scoredForecastField(d model.Domain) string {
 	for _, field := range d.AnswerFields {
-		if strings.EqualFold(field.Type, "number") || strings.EqualFold(field.Type, "integer") {
+		if strings.EqualFold(field.Type, "number") {
+			return field.Name
+		}
+	}
+	for _, field := range d.AnswerFields {
+		if strings.EqualFold(field.Type, "integer") {
 			return field.Name
 		}
 	}
@@ -1387,11 +1399,8 @@ func rawScorePrediction(item model.OutcomeScore) (float64, bool) {
 func knownForecastModel(name string) string {
 	name = strings.TrimSpace(strings.ToLower(name))
 	name = strings.TrimPrefix(name, "go-fallback-")
-	if name == "go-fallback" {
-		return "go-fallback"
-	}
 	switch name {
-	case "naive", "seasonal_naive", "theta", "arima", "holt_winters", "mstl", "croston", "sba", "tsb", "auto":
+	case "naive", "seasonal_naive", "theta", "arima", "holt_winters", "mstl", "croston", "sba", "tsb":
 		return name
 	default:
 		return ""
@@ -1473,6 +1482,17 @@ func (f *Factory) requireMeasurableAction(d model.Domain, action model.Action) e
 		return f.refuse("Execute", "outcome autonomy needs a readable "+cfg.MetricField+" metric before an action can run")
 	}
 	return nil
+}
+
+func (f *Factory) findingTypeBelowVerificationFloor(d model.Domain, findingType string) bool {
+	if !outcomeAutonomyOn(d) || findingType == "" {
+		return false
+	}
+	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	policy := f.loadPolicy(d)
+	scores, _ := f.listOutcomeScores(d.ID, findingType)
+	recent := recentScores(scores, cfg.DriftWindow)
+	return len(recent) >= cfg.MinScoredOutcomes && meanScore(recent) < policy.VerificationMinScore
 }
 
 func (f *Factory) actionReadyToMeasure(cfg model.OutcomeAutonomyConfig, action model.Action) bool {

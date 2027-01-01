@@ -928,6 +928,39 @@ func TestOutcomeAutonomyCalibrationKeepsOtherFieldsAndStableScale(t *testing.T) 
 	}
 }
 
+func TestOutcomeAutonomyUnscoredOutcomeIsNotRewritten(t *testing.T) {
+	f := openFactory(t)
+	d := defineAutonomyParcelDomain(t, f, model.GovernanceAutonomous)
+	fake := internaltarget.NewFake()
+	fake.State = map[string]any{"weight": 2, "metric": 10.0}
+	f.RegisterTarget("fake", fake)
+	action, _ := authorizedAutonomyAction(t, f, d, "fake", "parcel-unscored-1")
+	if _, err := f.Execute(action.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
+		DomainID: d.ID, CaseID: action.CaseID, Actual: 20.0, ActionID: action.ID, IdempotencyKey: "unscored-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := f.Store.Find("outcome_score", "domain_id", d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := f.CloseOutcomeLoop(d.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, err := f.Store.Find("outcome_score", "domain_id", d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("unscored outcomes grew from %d to %d", len(before), len(after))
+	}
+}
+
 func TestOutcomeAutonomyWeakTypeDoesNotFailOtherChecks(t *testing.T) {
 	f := openFactory(t)
 	d := defineAutonomyDomain(t, f, model.GovernanceAutonomous)
