@@ -25,6 +25,9 @@ def main() -> int:
     if "body_path:" not in TEXT or "docs/release-notes/" not in TEXT:
         print("release.yml must publish docs/release-notes/<tag>.md", file=sys.stderr)
         return 1
+    if "scripts/check_embedded_ui.py" not in TEXT or "web/dist" not in TEXT:
+        print("release.yml must check that release binaries embed the UI built from current source", file=sys.stderr)
+        return 1
     print("release workflow hashes artifacts after scorecard copy")
     return 0
 

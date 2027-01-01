@@ -33,7 +33,7 @@ The tag must match `vX.Y.Z`, and its tree must contain the scorecard for that ve
 ## What the workflow does
 
 1. Checks out the tag with full history.
-2. Builds the web UI and embeds it in the binary.
+2. Builds the web UI from the tagged source, copies it into `internal/webui/dist`, embeds it in the binary, and checks that the Linux binary serves that build.
 3. Builds static binaries for Linux, macOS, and Windows on amd64 and arm64, with the version and commit set through `-ldflags`.
 4. Runs the release gates: sealed holdouts, baselines, false discoveries, generality, the domain-pack guard, learning curves, and public benchmark status.
 5. Verifies the scorecard. The recorded commit must be the tagged commit, one of its ancestors, or a commit with the same code and data. This allows a squash merge.

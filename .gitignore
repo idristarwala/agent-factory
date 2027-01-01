@@ -17,7 +17,10 @@ web/dist/
 sdk/ts/node_modules/
 sdk/ts/dist/
 sdk/python/**/__pycache__/
-# Built UI assets are copied here before go:embed. Keep them out of git;
-# Makefile and CI copy web/dist before a release build.
+# Built UI assets are copied here before go:embed. Keep hashed bundles out of git;
+# commit only placeholder.html so go build and go install work without Node.
+# Makefile, CI, and the release workflow copy web/dist before a release build.
+internal/webui/dist/*
+!internal/webui/dist/placeholder.html
 .env
 .DS_Store

@@ -64,10 +64,10 @@ A check that is skipped or fails to run is recorded as `could_not_tell`. It neve
 
 ## Change the web UI
 
-The UI is a React and TypeScript app in `web/`. It uses only the public HTTP API, and all permission checks happen on the server. After editing `web/src`, rebuild it and the binary:
+The UI is a React and TypeScript app in `web/`. It uses only the public HTTP API, and all permission checks happen on the server. `web/src/App.tsx` chooses the route. Shared state lives in `web/src/hooks/`, and screens live in `web/src/views/` and the existing page components. After editing `web/src`, rebuild it and the binary:
 
 ```bash
 make build
 ```
 
-`make build` copies the production bundle into `internal/webui/dist`, which is committed. CI fails if that folder is out of date.
+`make build` copies the production bundle into `internal/webui/dist`. Git keeps only `placeholder.html` there, so hashed bundles never land in a commit and a UI build does not dirty the placeholder. CI fails if a hashed bundle is tracked, and the binary smoke test checks that the served UI matches the current `web/` build. A plain `go build` works without Node; `serve` then asks you to run `make build` or download a release binary.
