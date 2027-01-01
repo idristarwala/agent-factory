@@ -1,4 +1,4 @@
-package engine
+package lessons
 
 import (
 	"context"
@@ -25,12 +25,12 @@ type gapBucket struct {
 }
 
 // MineGaps clusters repeated live failures into persisted Gap records.
-func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
-	if _, err := f.getDomain(domainID); err != nil {
+func (s *Service) MineGaps(domainID, window string) ([]model.Gap, error) {
+	if _, err := s.Host.GetDomain(domainID); err != nil {
 		return nil, err
 	}
 	dur, label := parseMineWindow(window)
-	cutoff := f.Clock.Now().Add(-dur)
+	cutoff := s.Clock().Now().Add(-dur)
 	buckets := map[string]*gapBucket{}
 	add := func(kind, key, caseID, signal string, detail map[string]any) {
 		if caseID == "" || key == "" {
@@ -50,14 +50,14 @@ func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
 		}
 	}
 
-	decisions, _ := f.listKind("decision")
+	decisions, _ := s.Host.ListKind("decision")
 	for _, raw := range decisions {
 		dec, err := decode[model.Decision](raw)
 		if err != nil {
 			continue
 		}
-		c, err := f.getCase(dec.CaseID)
-		if err != nil || c.DomainID != domainID || f.readTheWeb(c) || !inMineWindow(dec.DecidedAt, cutoff) {
+		c, err := s.Host.GetCase(dec.CaseID)
+		if err != nil || c.DomainID != domainID || s.Host.ReadTheWeb(c) || !inMineWindow(dec.DecidedAt, cutoff) {
 			continue
 		}
 		if dec.Verdict == "reject" {
@@ -71,14 +71,14 @@ func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
 		}
 	}
 
-	props, _ := f.listKind("proposal")
+	props, _ := s.Host.ListKind("proposal")
 	for _, raw := range props {
 		prop, err := decode[model.Proposal](raw)
 		if err != nil {
 			continue
 		}
-		c, err := f.getCase(prop.CaseID)
-		if err != nil || c.DomainID != domainID || f.readTheWeb(c) || !inMineWindow(prop.CreatedAt, cutoff) {
+		c, err := s.Host.GetCase(prop.CaseID)
+		if err != nil || c.DomainID != domainID || s.Host.ReadTheWeb(c) || !inMineWindow(prop.CreatedAt, cutoff) {
 			continue
 		}
 		for _, check := range prop.CheckResults {
@@ -88,7 +88,7 @@ func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
 			add("check_failure", check.CheckName, c.ID, "passed", map[string]any{"check": check.CheckName, "detail": check.Detail})
 		}
 		if c.SnapshotID != "" {
-			facts, _ := f.SnapshotFacts(c.SnapshotID)
+			facts, _ := s.Host.SnapshotFacts(c.SnapshotID)
 			for _, fact := range facts {
 				if fact.Status == model.EvidenceUnknown || fact.Status == model.EvidenceFailed {
 					add("evidence_gap", fact.Name+":"+string(fact.Status), c.ID, "unknown", map[string]any{"source": fact.Name, "status": fact.Status})
@@ -97,19 +97,19 @@ func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
 		}
 	}
 
-	shadows, _ := f.ListShadowRecords(domainID)
+	shadows, _ := s.ListShadowRecords(domainID)
 	for _, rec := range shadows {
 		if !rec.Compared || rec.Agreement || !inMineWindow(first(rec.ComparedAt, rec.CreatedAt), cutoff) {
 			continue
 		}
-		c, err := f.getCase(rec.CaseID)
-		if err != nil || c.DomainID != domainID || f.readTheWeb(c) {
+		c, err := s.Host.GetCase(rec.CaseID)
+		if err != nil || c.DomainID != domainID || s.Host.ReadTheWeb(c) {
 			continue
 		}
 		add("shadow_disagreement", "shadow", rec.CaseID, "disagree", map[string]any{"shadow_id": rec.ID})
 	}
 
-	existing, _ := f.ListGaps(domainID)
+	existing, _ := s.ListGaps(domainID)
 	seen := map[string]model.Gap{}
 	for _, gap := range existing {
 		seen[gap.Kind+"|"+gap.ClusterKey] = gap
@@ -131,7 +131,7 @@ func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
 			prev.Signals = uniqueGapStrings(append(prev.Signals, b.signals...))
 			prev.Window = label
 			prev.Detail = b.detail
-			if err := f.save("gap", prev.ID, prev); err != nil {
+			if err := s.Host.Save("gap", prev.ID, prev); err != nil {
 				return nil, err
 			}
 			gaps = append(gaps, prev)
@@ -139,27 +139,27 @@ func (f *Factory) MineGaps(domainID, window string) ([]model.Gap, error) {
 		}
 		gap := model.Gap{
 			ID: ids.New("gap"), DomainID: domainID, ExampleCaseIDs: b.cases,
-			SuspectedMissing: learning.ClassifyGap(b.signals), CreatedAt: f.Clock.NowISO(),
+			SuspectedMissing: learning.ClassifyGap(b.signals), CreatedAt: s.Clock().NowISO(),
 			Kind: b.kind, ClusterKey: b.key, Window: label, Signals: uniqueGapStrings(b.signals),
 			Status: "open", Detail: b.detail,
 		}
-		if err := f.save("gap", gap.ID, gap); err != nil {
+		if err := s.Host.Save("gap", gap.ID, gap); err != nil {
 			return nil, err
 		}
 		gaps = append(gaps, gap)
 	}
-	f.event("mine_gaps", map[string]any{"domain_id": domainID, "window": label, "gaps": len(gaps)})
+	s.Host.Event("mine_gaps", map[string]any{"domain_id": domainID, "window": label, "gaps": len(gaps)})
 	return gaps, nil
 }
 
-func (f *Factory) MineAllDomains(window string) ([]model.Gap, error) {
-	domains, err := f.ListDomains()
+func (s *Service) MineAllDomains(window string) ([]model.Gap, error) {
+	domains, err := s.Host.ListDomains()
 	if err != nil {
 		return nil, err
 	}
 	var all []model.Gap
 	for _, d := range domains {
-		gaps, err := f.MineGaps(d.ID, window)
+		gaps, err := s.MineGaps(d.ID, window)
 		if err != nil {
 			return all, err
 		}
@@ -206,8 +206,8 @@ func uniqueGapStrings(in []string) []string {
 	return out
 }
 
-func (f *Factory) ListGaps(domainID string) ([]model.Gap, error) {
-	all, err := f.listKind("gap")
+func (s *Service) ListGaps(domainID string) ([]model.Gap, error) {
+	all, err := s.Host.ListKind("gap")
 	if err != nil {
 		return nil, err
 	}
@@ -226,34 +226,34 @@ func (f *Factory) ListGaps(domainID string) ([]model.Gap, error) {
 	return out, nil
 }
 
-func (f *Factory) getGap(id string) (model.Gap, error) {
-	raw, err := f.Store.Get("gap", id)
+func (s *Service) GetGap(id string) (model.Gap, error) {
+	raw, err := s.Store().Get("gap", id)
 	if err != nil {
 		return model.Gap{}, err
 	}
 	if raw == nil {
-		return model.Gap{}, f.refuse("Diagnose", "unknown gap")
+		return model.Gap{}, s.Host.Refuse("Diagnose", "unknown gap")
 	}
 	return decode[model.Gap](raw)
 }
 
 // DraftFromGap asks the steward to draft a captured lesson or a declarative check.
-func (f *Factory) DraftFromGap(gapID, actorID, draftKind string) (map[string]any, error) {
-	gap, err := f.getGap(gapID)
+func (s *Service) DraftFromGap(gapID, actorID, draftKind string) (map[string]any, error) {
+	gap, err := s.GetGap(gapID)
 	if err != nil {
 		return nil, err
 	}
-	d, err := f.getDomain(gap.DomainID)
+	d, err := s.Host.GetDomain(gap.DomainID)
 	if err != nil {
 		return nil, err
 	}
 	if actorID != "" && actorID != "local" {
-		person, err := f.person(actorID)
+		person, err := s.Host.Person(actorID)
 		if err != nil {
 			return nil, err
 		}
 		if !hasAuthority(person, d, "decide") && !hasAuthority(person, d, "policy") {
-			return nil, f.refuse("Diagnose", "drafting from a gap needs decide or policy authority")
+			return nil, s.Host.Refuse("Diagnose", "drafting from a gap needs decide or policy authority")
 		}
 	}
 	kind := strings.ToLower(strings.TrimSpace(draftKind))
@@ -265,14 +265,14 @@ func (f *Factory) DraftFromGap(gapID, actorID, draftKind string) (map[string]any
 		}
 	}
 	if kind != "lesson" && kind != "check" {
-		return nil, f.refuse("Diagnose", "draft kind must be lesson or check")
+		return nil, s.Host.Refuse("Diagnose", "draft kind must be lesson or check")
 	}
-	statement, check := f.stewardDraft(gap, d, kind)
+	statement, check := s.StewardDraft(gap, d, kind)
 	if kind == "lesson" {
 		if learning.AsksToWidenPower(statement) {
-			return nil, f.refuse("Diagnose", "a drafted lesson cannot widen access or skip safeguards")
+			return nil, s.Host.Refuse("Diagnose", "a drafted lesson cannot widen access or skip safeguards")
 		}
-		lesson, err := f.CaptureLesson(gap.DomainID, statement, "owner", "", map[string]any{"kind": "all"}, "")
+		lesson, err := s.CaptureLesson(gap.DomainID, statement, "owner", "", map[string]any{"kind": "all"}, "")
 		if err != nil {
 			return nil, err
 		}
@@ -281,41 +281,41 @@ func (f *Factory) DraftFromGap(gapID, actorID, draftKind string) (map[string]any
 			lesson.OriginCaseID = gap.ExampleCaseIDs[0]
 			lesson.DiscoveryCaseIDs = append([]string{}, gap.ExampleCaseIDs...)
 		}
-		if err := f.save("lesson", lesson.ID, lesson); err != nil {
+		if err := s.Host.Save("lesson", lesson.ID, lesson); err != nil {
 			return nil, err
 		}
 		gap.DraftKind = "lesson"
 		gap.DraftLessonID = lesson.ID
 		gap.Status = "drafted"
-		_ = f.save("gap", gap.ID, gap)
-		f.event("gap_draft", map[string]any{"gap_id": gap.ID, "kind": "lesson", "lesson_id": lesson.ID})
+		_ = s.Host.Save("gap", gap.ID, gap)
+		s.Host.Event("gap_draft", map[string]any{"gap_id": gap.ID, "kind": "lesson", "lesson_id": lesson.ID})
 		return map[string]any{"gap": gap, "lesson": lesson, "kind": "lesson"}, nil
 	}
 	if check == nil {
 		check = fallbackGapCheck(gap)
 	}
 	if _, err := checks.Parse(check); err != nil {
-		return nil, f.refuse("Diagnose", "drafted check is invalid: "+err.Error())
+		return nil, s.Host.Refuse("Diagnose", "drafted check is invalid: "+err.Error())
 	}
 	draft := model.CheckDraft{
 		ID: ids.New("chkd"), DomainID: gap.DomainID, GapID: gap.ID, Check: check,
-		State: "captured", Provenance: "steward", CreatedAt: f.Clock.NowISO(),
+		State: "captured", Provenance: "steward", CreatedAt: s.Clock().NowISO(),
 	}
-	if err := f.save("check_draft", draft.ID, draft); err != nil {
+	if err := s.Host.Save("check_draft", draft.ID, draft); err != nil {
 		return nil, err
 	}
 	gap.DraftKind = "check"
 	gap.DraftCheckID = draft.ID
 	gap.Status = "drafted"
-	_ = f.save("gap", gap.ID, gap)
-	f.event("gap_draft", map[string]any{"gap_id": gap.ID, "kind": "check", "check_draft_id": draft.ID})
+	_ = s.Host.Save("gap", gap.ID, gap)
+	s.Host.Event("gap_draft", map[string]any{"gap_id": gap.ID, "kind": "check", "check_draft_id": draft.ID})
 	return map[string]any{"gap": gap, "check_draft": draft, "kind": "check"}, nil
 }
 
-func (f *Factory) stewardDraft(gap model.Gap, d model.Domain, kind string) (string, map[string]any) {
+func (s *Service) StewardDraft(gap model.Gap, d model.Domain, kind string) (string, map[string]any) {
 	fallbackLesson := fmt.Sprintf("When cases match gap %s, hold the answer for a person until the missing piece is supplied: %s", gap.ClusterKey, gap.SuspectedMissing)
 	fallbackCheck := fallbackGapCheck(gap)
-	steward := f.ProviderFor(providers.RoleSteward)
+	steward := s.Host.ProviderFor(providers.RoleSteward)
 	if steward == nil {
 		if kind == "check" {
 			return "", fallbackCheck
@@ -323,10 +323,10 @@ func (f *Factory) stewardDraft(gap model.Gap, d model.Domain, kind string) (stri
 		return fallbackLesson, nil
 	}
 	resp, err := steward.Complete(context.Background(), providers.Request{
-		Purpose: "diagnose", Instructions: f.withRolePrompt(d.ID, "steward", "Draft either a lesson statement or a declarative check from this gap. Do not widen authority."),
+		Purpose: "diagnose", Instructions: s.Host.WithRolePrompt(d.ID, "steward", "Draft either a lesson statement or a declarative check from this gap. Do not widen authority."),
 		Snapshot: map[string]any{"gap": gap, "domain_id": d.ID, "kind": kind, "goal": d.Goal},
 	})
-	f.event("model_call", map[string]any{"role": "steward", "purpose": "diagnose", "gap_id": gap.ID})
+	s.Host.Event("model_call", map[string]any{"role": "steward", "purpose": "diagnose", "gap_id": gap.ID})
 	if err != nil || resp.Failed || resp.Parsed == nil {
 		if kind == "check" {
 			return "", fallbackCheck
@@ -351,26 +351,26 @@ func (f *Factory) stewardDraft(gap model.Gap, d model.Domain, kind string) (stri
 }
 
 // ConfirmCheckDraft merges a confirmed steward check into a new domain configuration.
-func (f *Factory) ConfirmCheckDraft(draftID, actorID string) (model.Configuration, error) {
-	raw, err := f.Store.Get("check_draft", draftID)
+func (s *Service) ConfirmCheckDraft(draftID, actorID string) (model.Configuration, error) {
+	raw, err := s.Store().Get("check_draft", draftID)
 	if err != nil {
 		return model.Configuration{}, err
 	}
 	if raw == nil {
-		return model.Configuration{}, f.refuse("Diagnose", "unknown check draft")
+		return model.Configuration{}, s.Host.Refuse("Diagnose", "unknown check draft")
 	}
 	draft, err := decode[model.CheckDraft](raw)
 	if err != nil {
 		return model.Configuration{}, err
 	}
-	if _, err := f.requirePolicyActor(actorID, "ConfirmCheckDraft"); err != nil {
+	if _, err := s.Host.RequirePolicyActor(actorID, "ConfirmCheckDraft"); err != nil {
 		return model.Configuration{}, err
 	}
-	d, err := f.getDomain(draft.DomainID)
+	d, err := s.Host.GetDomain(draft.DomainID)
 	if err != nil {
 		return model.Configuration{}, err
 	}
-	current, err := f.getConfig(d.CurrentConfigurationID)
+	current, err := s.Host.GetConfig(d.CurrentConfigurationID)
 	if err != nil {
 		return model.Configuration{}, err
 	}
@@ -378,28 +378,28 @@ func (f *Factory) ConfirmCheckDraft(draftID, actorID string) (model.Configuratio
 		return current, nil
 	}
 	if _, err := checks.Parse(draft.Check); err != nil {
-		return model.Configuration{}, f.refuse("Diagnose", "check draft is invalid: "+err.Error())
+		return model.Configuration{}, s.Host.Refuse("Diagnose", "check draft is invalid: "+err.Error())
 	}
-	report, err := f.BacktestCheckDraft(draft.ID)
+	report, err := s.BacktestCheckDraft(draft.ID)
 	if err != nil {
 		return model.Configuration{}, err
 	}
 	draft.Backtest = &report
 	d.Checks = append(append([]map[string]any{}, d.Checks...), draft.Check)
-	cfg := f.newConfiguration(d, &current, current.ActiveLessonIDs)
+	cfg := s.Host.NewConfiguration(d, &current, current.ActiveLessonIDs)
 	d.CurrentConfigurationID = cfg.ID
-	if err := f.save("domain", d.ID, d); err != nil {
+	if err := s.Host.Save("domain", d.ID, d); err != nil {
 		return model.Configuration{}, err
 	}
-	if err := f.save("configuration", cfg.ID, cfg); err != nil {
+	if err := s.Host.Save("configuration", cfg.ID, cfg); err != nil {
 		return model.Configuration{}, err
 	}
 	draft.State = "confirmed"
 	draft.ConfirmedBy = actorID
-	if err := f.save("check_draft", draft.ID, draft); err != nil {
+	if err := s.Host.Save("check_draft", draft.ID, draft); err != nil {
 		return model.Configuration{}, err
 	}
-	f.event("confirm_check_draft", map[string]any{
+	s.Host.Event("confirm_check_draft", map[string]any{
 		"check_draft_id": draft.ID, "configuration_id": cfg.ID, "confirmed_by": actorID,
 		"backtest_id": report.ID, "false_positive_rate": report.FalsePositiveRate,
 		"precision": report.Precision, "recall": report.Recall, "cases": report.Cases,
@@ -422,8 +422,8 @@ func fallbackGapCheck(gap model.Gap) map[string]any {
 	}
 }
 
-func (f *Factory) ListCheckDrafts(domainID string) ([]model.CheckDraft, error) {
-	all, err := f.listKind("check_draft")
+func (s *Service) ListCheckDrafts(domainID string) ([]model.CheckDraft, error) {
+	all, err := s.Host.ListKind("check_draft")
 	if err != nil {
 		return nil, err
 	}

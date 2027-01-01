@@ -1,4 +1,4 @@
-package engine
+package lessons
 
 import (
 	"fmt"
@@ -8,34 +8,34 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
-func (f *Factory) surfaceLessonConflicts(lesson model.Lesson) {
-	conflicts := learning.FindConflicts(lesson, f.peerLessons(lesson))
+func (s *Service) SurfaceLessonConflicts(lesson model.Lesson) {
+	conflicts := learning.FindConflicts(lesson, s.PeerLessons(lesson))
 	if len(conflicts) == 0 {
 		return
 	}
-	f.recordLessonConflict(lesson, conflicts[0])
+	s.RecordLessonConflict(lesson, conflicts[0])
 }
 
 // recordLessonConflict opens the conflict and tells both people. It needs ruleMu,
 // because it saves the lesson again.
-func (f *Factory) recordLessonConflict(lesson, other model.Lesson) {
-	if existing, _ := f.Store.Get("conflict", lesson.ID); existing != nil {
-		f.notifyLessonConflict(lesson, other, existing)
+func (s *Service) RecordLessonConflict(lesson, other model.Lesson) {
+	if existing, _ := s.Store().Get("conflict", lesson.ID); existing != nil {
+		s.NotifyLessonConflict(lesson, other, existing)
 		return
 	}
 	settlement := learning.Settle(lesson, other)
 	settlement["id"] = lesson.ID
 	settlement["other_id"] = other.ID
 	settlement["status"] = "open"
-	_ = f.save("conflict", lesson.ID, settlement)
+	_ = s.Host.Save("conflict", lesson.ID, settlement)
 	lesson.RelatedLessonIDs = appendUnique(lesson.RelatedLessonIDs, other.ID)
-	_ = f.save("lesson", lesson.ID, lesson)
-	f.notifyLessonConflict(lesson, other, settlement)
+	_ = s.Host.Save("lesson", lesson.ID, lesson)
+	s.NotifyLessonConflict(lesson, other, settlement)
 }
 
-func (f *Factory) notifyLessonConflict(left, right model.Lesson, settlement map[string]any) {
-	leftPerson := f.lessonPerson(left)
-	rightPerson := f.lessonPerson(right)
+func (s *Service) NotifyLessonConflict(left, right model.Lesson, settlement map[string]any) {
+	leftPerson := s.LessonPerson(left)
+	rightPerson := s.LessonPerson(right)
 	recipients := uniqueNonEmpty([]string{leftPerson, rightPerson})
 	if len(recipients) == 0 {
 		recipients = uniqueNonEmpty([]string{left.Owner, right.Owner})
@@ -52,26 +52,26 @@ func (f *Factory) notifyLessonConflict(left, right model.Lesson, settlement map[
 				"recipients": recipients, "settlement": settlement,
 				"left_state": left.State, "right_state": right.State,
 			},
-			CreatedAt: f.Clock.NowISO(),
+			CreatedAt: s.Clock().NowISO(),
 		}
-		_ = f.save("owner_notification", note.ID, note)
-		f.event("owner_notification", map[string]any{
+		_ = s.Host.Save("owner_notification", note.ID, note)
+		s.Host.Event("owner_notification", map[string]any{
 			"id": note.ID, "kind": note.Kind, "recipient_id": recipient,
 			"lesson_id": left.ID, "other_lesson_id": right.ID,
 		})
 	}
-	f.event("lesson_conflict", map[string]any{
+	s.Host.Event("lesson_conflict", map[string]any{
 		"lesson_id": left.ID, "other_lesson_id": right.ID,
 		"recipients": recipients, "left_state": left.State, "right_state": right.State,
 	})
 }
 
-func (f *Factory) lessonPerson(lesson model.Lesson) string {
+func (s *Service) LessonPerson(lesson model.Lesson) string {
 	if lesson.UnderstoodBy != "" {
 		return lesson.UnderstoodBy
 	}
 	if lesson.OriginFeedbackID != "" {
-		if raw, err := f.Store.Get("feedback", lesson.OriginFeedbackID); err == nil && raw != nil {
+		if raw, err := s.Store().Get("feedback", lesson.OriginFeedbackID); err == nil && raw != nil {
 			if speaker, _ := raw["speaker_id"].(string); speaker != "" {
 				return speaker
 			}

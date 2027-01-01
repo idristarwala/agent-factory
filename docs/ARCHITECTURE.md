@@ -11,7 +11,8 @@ Every entity, state, and transition named here exists in the code. For the reaso
 | Layer | Package | Role |
 | --- | --- | --- |
 | Process entry | `cmd/agent-factory` | CLI commands, `serve`, `worker`, `queue`, version flags |
-| Engine | `internal/engine` | Operations, learning, actions, recovery |
+| Engine | `internal/engine` | Operations, actions, recovery |
+| Lessons | `internal/lessons` | Feedback, lesson lifecycle, replay, drift, gaps, outcomes, and rule learning |
 | Runtime | `internal/runtime` | Case advance, work leases, propose, the tool loop, deferred tools, and specialists |
 | Governance | `internal/governance` | Trust ladder, arbiter, approvals, rules, critic, and standing permissions |
 | Steward | `internal/steward` | BuildSwarm, ImproveSwarm, build budget, unseen cases |
@@ -51,6 +52,7 @@ flowchart TB
     HTTP["HTTP API internal/api"]
     UI["Embedded React SPA go:embed"]
     Engine["Engine"]
+    Lessons["Lessons internal/lessons"]
     Runtime["Runtime internal/runtime"]
     Governance["Governance internal/governance"]
     Steward["Steward internal/steward"]
@@ -72,6 +74,7 @@ flowchart TB
   HTTP --> Engine
   Pool --> Engine
   Engine --> Runtime
+  Engine --> Lessons
   Engine --> Governance
   Engine --> Steward
   Engine --> Roles

@@ -12,7 +12,7 @@ Give it a goal and past cases with known answers, and the steward (`internal/ste
 
 ## Features
 
-- **Learns from corrections.** Plain-language feedback becomes a rule with a clear scope. Each rule is tested on held-out cases, and its owner sees every decision it would change before it goes live.
+- **Learns from corrections.** Plain-language feedback becomes a rule with a clear scope. Each rule is tested on held-out cases, and its owner sees every decision it would change before it goes live. Feedback, lessons, replay, drift, and outcomes live in `internal/lessons`.
 - **People stay in charge.** Outside changes go through preview, approval, a single-use authorization, and a confirmed receipt. Neither feedback nor model output can widen an agent's permissions.
 - **Explains every answer.** Evidence, checks, decisions, and rules are recorded, so an explanation is read from the record and never invented by a model.
 - **Works in any field.** A domain is a folder of YAML, JSON Schema, and Markdown. No engine code changes.
@@ -68,7 +68,7 @@ flowchart LR
 
 The CLI, API, and domain files call a rule a `lesson`. [Names in the app](docs/getting-started.md#names-in-the-app) lists the other differences.
 
-[Architecture](docs/ARCHITECTURE.md) covers the request flow, storage, and state machines. Prove It scorecards are built in `internal/scorecard`. Trust, the arbiter, approvals, and rules live in `internal/governance`.
+[Architecture](docs/ARCHITECTURE.md) covers the request flow, storage, and state machines. Prove It scorecards are built in `internal/scorecard`. Trust, the arbiter, approvals, and rules live in `internal/governance`. Feedback, lessons, and outcomes live in `internal/lessons`.
 
 ## Use a live model
 

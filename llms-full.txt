@@ -68,6 +68,7 @@ A restart moves `sent` to `unknown`. An unknown result is never resent blindly. 
 - Prove It scorecard build and verification live in `internal/scorecard`. The engine still locks the evaluator and persists the run.
 - Trust ladder, arbiter, approvals, rules, critic reviews, quorum, and standing permissions live in `internal/governance`. The engine still runs cases and supplies the host.
 - Case advance, work leases, recover, propose, the tool loop, deferred tools, specialists, context compaction, loop healing, customer-reply checks, retry helpers, escalation detection, failure dossiers, and deferred-pause types live in `internal/runtime`. The engine still observes, checks, and stores records.
+- Feedback, the lesson lifecycle, replay, drift, gaps, outcomes, outcome autonomy, and rule learning live in `internal/lessons`. The engine still runs cases and supplies the host. Scoring stays in `internal/learning`.
 
 ## Domains
 
