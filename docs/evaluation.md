@@ -72,6 +72,10 @@ The Heizen exception adapter is separate. `python3 benchmarks/exception-sensing/
 
 The DataCo late-delivery adapter is `python3 benchmarks/exception-sensing/dataco/prepare.py --offline` and `python3 benchmarks/exception-sensing/dataco/score.py --offline`. It drops personal columns, leaves canceled shipments out of the on-time class, and reports derived routing labels. Detection, dedup, and slice scores take predictions keyed by id. The majority and per-mode baselines are learned on train.
 
+Store-inventory exceptions are derived by `benchmarks/exception-sensing/inventory/RULES.md`. Run `python3 benchmarks/exception-sensing/inventory/prepare.py --offline` and `python3 benchmarks/exception-sensing/inventory/score.py --offline`. Detection, dedup, and attribution score predictions keyed by id. Distractor false-positive rates count only clear days.
+
+The perpetual-inventory generator is `python3 benchmarks/exception-sensing/perpetual/generate.py --offline` and `python3 benchmarks/exception-sensing/perpetual/score.py --offline`. Agent ids do not name the scenario. Scoring takes predictions keyed by id, checks duplicate links, and reports false discoveries over everything flagged.
+
 Live outcomes are ingested with `POST /api/outcomes`. When a domain enables `outcome_autonomy`, those outcomes also score findings and actions, set per-type trust, apply learned calibration, and roll back degrading changes. Pass `higher_is_better` or set it on the domain before an action outcome can be scored. `GET /api/outcome-autonomy` and `agent-factory outcome-loop` show the closed loop.
 
 - [Latest scorecard](../benchmarks/PROVEIT_SCORECARD.md)
