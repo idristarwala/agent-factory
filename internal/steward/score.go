@@ -63,12 +63,8 @@ func withoutBlanks(answer any) any {
 
 var spaceAroundSeparator = regexp.MustCompile(`\s*([;,:|+/=])\s*`)
 
-// SameText ignores spacing around separators, so "a+b;c" is as right as
+// sameText ignores spacing around separators, so "a+b;c" is as right as
 // "a+b; c". A space between two words still counts: "1 2" is not "12".
-func SameText(got, want any) bool {
-	return sameText(got, want)
-}
-
 func sameText(got, want any) bool {
 	plain := func(value any) string {
 		return strings.Join(strings.Fields(spaceAroundSeparator.ReplaceAllString(fmt.Sprint(value), "$1")), " ")

@@ -1,4 +1,4 @@
-package engine
+package steward
 
 import (
 	"math"
@@ -8,36 +8,36 @@ import (
 )
 
 func TestLatestKnownValueReadsTheLastNumber(t *testing.T) {
-	item := LabeledCase{ID: "a", Input: map[string]any{"sales": "96, 98, 100", "sku": "p-1"}, Expected: 104.0}
-	got, ok := latestKnownValue(withEvidence(item), "answer")
+	item := Case{ID: "a", Input: map[string]any{"sales": "96, 98, 100", "sku": "p-1"}, Expected: 104.0, Evidence: []Evidence{{Name: "sales", Status: model.EvidencePresent, Value: "96, 98, 100"}, {Name: "sku", Status: model.EvidencePresent, Value: "p-1"}}}
+	got, ok := latestKnownValue(item, "answer")
 	if !ok || got != 100 {
 		t.Fatalf("latest %v %v", got, ok)
 	}
-	plain := LabeledCase{ID: "b", Input: map[string]any{"today": 42.0}, Expected: 43.0}
+	plain := Case{ID: "b", Input: map[string]any{"today": 42.0}, Expected: 43.0}
 	if got, ok := latestKnownValue(plain, "answer"); !ok || got != 42 {
 		t.Fatalf("today %v %v", got, ok)
 	}
-	missing := LabeledCase{ID: "c", Input: map[string]any{"sku": "p-2"}, Expected: 10.0}
+	missing := Case{ID: "c", Input: map[string]any{"sku": "p-2"}, Expected: 10.0}
 	if _, ok := latestKnownValue(missing, "answer"); ok {
 		t.Fatal("a case with no prior value should leave the baseline undefined")
 	}
-	failed := LabeledCase{ID: "d", Evidence: []InlineEvidence{{Name: "sales", Status: model.EvidenceFailed, Value: "1, 2, 3"}}, Expected: 4.0}
+	failed := Case{ID: "d", Evidence: []Evidence{{Name: "sales", Status: model.EvidenceFailed, Value: "1, 2, 3"}}, Expected: 4.0}
 	if _, ok := latestKnownValue(failed, "answer"); ok {
 		t.Fatal("failed evidence is not today's value")
 	}
-	observed := LabeledCase{ID: "e", Observations: []InlineEvidence{{Name: "history", Status: model.EvidencePresent, Value: "7, 8, 9"}}, Input: map[string]any{}, Expected: 10.0}
+	observed := Case{ID: "e", Observations: []Evidence{{Name: "history", Status: model.EvidencePresent, Value: "7, 8, 9"}}, Input: map[string]any{}, Expected: 10.0}
 	if got, ok := latestKnownValue(observed, "answer"); !ok || got != 9 {
 		t.Fatalf("present observations %v %v", got, ok)
 	}
-	failedObs := LabeledCase{ID: "f", Observations: []InlineEvidence{{Name: "sales", Status: model.EvidenceFailed, Value: "1, 2, 3"}}, Input: map[string]any{"sales": "1, 2, 3"}, Expected: 4.0}
+	failedObs := Case{ID: "f", Observations: []Evidence{{Name: "sales", Status: model.EvidenceFailed, Value: "1, 2, 3"}}, Input: map[string]any{"sales": "1, 2, 3"}, Expected: 4.0}
 	if _, ok := latestKnownValue(failedObs, "answer"); ok {
 		t.Fatal("failed observations must not fall back to input")
 	}
-	unknownObs := LabeledCase{ID: "g", Observations: []InlineEvidence{{Name: "sales", Status: model.EvidenceUnknown}}, Input: map[string]any{"sales": "1, 2, 3"}, Expected: 4.0}
+	unknownObs := Case{ID: "g", Observations: []Evidence{{Name: "sales", Status: model.EvidenceUnknown}}, Input: map[string]any{"sales": "1, 2, 3"}, Expected: 4.0}
 	if _, ok := latestKnownValue(unknownObs, "answer"); ok {
 		t.Fatal("unknown observations must not fall back to input")
 	}
-	omitted := LabeledCase{ID: "i", Observations: []InlineEvidence{{Name: "history", Value: "100, 100"}}, Input: map[string]any{"history": "100, 100"}, Expected: 104.0}
+	omitted := Case{ID: "i", Observations: []Evidence{{Name: "history", Value: "100, 100"}}, Input: map[string]any{"history": "100, 100"}, Expected: 104.0}
 	if _, ok := latestKnownValue(omitted, "answer"); ok {
 		t.Fatal("an omitted evidence status is unknown, not today's value")
 	}
@@ -49,7 +49,7 @@ func TestLatestKnownValueReadsTheLastNumber(t *testing.T) {
 	if _, kept := state["value"]; kept {
 		t.Fatal("unknown evidence must not keep its value")
 	}
-	postal := LabeledCase{ID: "h", Input: map[string]any{"postal_code": "94107", "category": "a"}, Expected: 10.0}
+	postal := Case{ID: "h", Input: map[string]any{"postal_code": "94107", "category": "a"}, Expected: 10.0}
 	if _, ok := latestKnownValue(postal, "answer"); ok {
 		t.Fatal("a postal code is not a prior series")
 	}
@@ -57,11 +57,11 @@ func TestLatestKnownValueReadsTheLastNumber(t *testing.T) {
 
 func TestSameAsTodayLeavesOutCasesWithNoPrior(t *testing.T) {
 	d := model.Domain{AnswerFields: []model.AnswerField{{Name: "answer", Type: "number"}}}
-	cases := []LabeledCase{
+	cases := []Case{
 		{ID: "with", Input: map[string]any{"sales": "100, 100"}, Expected: 104.0},
 		{ID: "without", Input: map[string]any{"sku": "x"}, Expected: 104.0},
 	}
-	score, compared := scoreSameAsToday(d, cases)
+	score, compared := ScoreSameAsToday(d, cases)
 	if compared != 1 || score.Total != 1 {
 		t.Fatalf("compared %d score %+v", compared, score)
 	}
@@ -73,8 +73,8 @@ func TestSameAsTodayLeavesOutCasesWithNoPrior(t *testing.T) {
 
 func TestStructuredForecastUsesItsOwnField(t *testing.T) {
 	d := model.Domain{}
-	cases := []LabeledCase{{ID: "a", Input: map[string]any{"history": "100, 100"}, Expected: map[string]any{"forecast": 104.0}}}
-	score, compared := scoreSameAsToday(d, cases)
+	cases := []Case{{ID: "a", Input: map[string]any{"history": "100, 100"}, Expected: map[string]any{"forecast": 104.0}}}
+	score, compared := ScoreSameAsToday(d, cases)
 	if compared != 1 {
 		t.Fatalf("compared %d", compared)
 	}
@@ -82,8 +82,8 @@ func TestStructuredForecastUsesItsOwnField(t *testing.T) {
 	if math.Abs(score.Rate()-want) > 1e-9 {
 		t.Fatalf("baseline rate %v want %v", score.Rate(), want)
 	}
-	scored := domainWithNumbers(d, cases)
-	near, _ := closeness(scored, asNumberAnswer(scored, map[string]any{"forecast": 999999.0}), asNumberAnswer(scored, cases[0].Expected))
+	scored := DomainWithNumbers(d, cases)
+	near, _ := Closeness(scored, AsNumberAnswer(scored, map[string]any{"forecast": 999999.0}), AsNumberAnswer(scored, cases[0].Expected))
 	if near != 0 {
 		t.Fatalf("a wild forecast scored %v", near)
 	}
@@ -91,16 +91,16 @@ func TestStructuredForecastUsesItsOwnField(t *testing.T) {
 
 func TestBaselineUsesTheAnswerInUse(t *testing.T) {
 	d := model.Domain{AnswerFields: []model.AnswerField{{Name: "answer", Type: "number"}}}
-	cases := []LabeledCase{
+	cases := []Case{
 		{ID: "kept", Input: map[string]any{"history": "100, 100"}, Expected: 100.0},
 		{ID: "waiting", Input: map[string]any{"history": "100, 100"}, Expected: 104.0},
 	}
 	checks := []model.AnswerCheck{{CaseID: "waiting", Status: model.AnswerWaiting, Recorded: 104.0}}
-	heldOut := usable(cases, checks)
+	heldOut := Usable(cases, checks)
 	if len(heldOut) != 1 || heldOut[0].ID != "kept" {
 		t.Fatalf("usable cases %+v", heldOut)
 	}
-	score, compared := scoreSameAsToday(d, heldOut)
+	score, compared := ScoreSameAsToday(d, heldOut)
 	if compared != 1 || score.Rate() != 1 {
 		t.Fatalf("baseline should use the answer in use, compared %d rate %v", compared, score.Rate())
 	}
@@ -108,7 +108,7 @@ func TestBaselineUsesTheAnswerInUse(t *testing.T) {
 
 func TestNearKeysStayWithTheScoredCase(t *testing.T) {
 	d := model.Domain{AnswerFields: []model.AnswerField{{Name: "answer", Type: "number"}}}
-	scored := []LabeledCase{
+	scored := []Case{
 		{ID: "c1", Input: map[string]any{"history": "100, 100"}, Expected: 104.0},
 		{ID: "", Input: map[string]any{"history": "100, 100"}, Expected: 104.0},
 		{ID: "", Input: map[string]any{"history": "100, 100"}, Expected: 104.0},
@@ -117,7 +117,7 @@ func TestNearKeysStayWithTheScoredCase(t *testing.T) {
 	}
 	score := model.SwarmScore{Total: 5, Numbers: 5, Near: map[string]float64{}}
 	for i := range scored {
-		score.Near[caseNearKey(scored[i], i)] = float64(i) / 10
+		score.Near[CaseNearKey(scored[i], i)] = float64(i) / 10
 	}
 	if score.Near["#3"] == score.Near["#4"] {
 		t.Fatal("duplicate ids must keep separate closeness")
@@ -143,18 +143,18 @@ func TestDigitPrefixedTextIsNotANumber(t *testing.T) {
 	if n, ok := plainNumber("104.5"); !ok || n != 104.5 {
 		t.Fatalf("numeric text %v %v", n, ok)
 	}
-	dated := []LabeledCase{{
+	dated := []Case{{
 		ID: "a", Input: map[string]any{"today": 100.0, "history": "1, 2"},
 		Expected: map[string]any{"due": "2026-12-31", "action": "hold"},
 	}}
 	if names := numericFieldNames(dated); len(names) != 0 {
 		t.Fatalf("a date field made the domain numeric: %v", names)
 	}
-	scalar := []LabeledCase{{ID: "b", Input: map[string]any{"today": 100.0}, Expected: "1-day"}}
+	scalar := []Case{{ID: "b", Input: map[string]any{"today": 100.0}, Expected: "1-day"}}
 	if names := numericFieldNames(scalar); len(names) != 0 {
 		t.Fatalf("digit-prefixed text made the domain numeric: %v", names)
 	}
-	item := LabeledCase{ID: "c", Input: map[string]any{"today": "2026-12-31", "last": "123-456"}, Expected: 10.0}
+	item := Case{ID: "c", Input: map[string]any{"today": "2026-12-31", "last": "123-456"}, Expected: 10.0}
 	if _, ok := latestKnownValue(item, "answer"); ok {
 		t.Fatal("a date or dashed code is not today's value")
 	}
@@ -171,15 +171,14 @@ func TestBuildDefaultsMinSkill(t *testing.T) {
 }
 
 func TestSkillOverBaseline(t *testing.T) {
-	// Repeating 100 when the answer is 104 is about 96% close.
 	base := 1 - 4.0/104.0
-	if skill := skillOver(base, base); math.Abs(skill) > 1e-12 {
+	if skill := SkillOver(base, base); math.Abs(skill) > 1e-12 {
 		t.Fatalf("repeating today has skill %v", skill)
 	}
-	if skill := skillOver(1, base); skill < 0.10 {
+	if skill := SkillOver(1, base); skill < 0.10 {
 		t.Fatalf("a perfect design should beat the baseline, skill %v", skill)
 	}
-	if skill := skillOver(0.5, 1); skill >= 0 {
+	if skill := SkillOver(0.5, 1); skill >= 0 {
 		t.Fatalf("a worse design got skill %v", skill)
 	}
 }

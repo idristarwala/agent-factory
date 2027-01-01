@@ -20,30 +20,30 @@ var todayNames = []string{"today", "current", "last", "latest", "previous", "las
 // ScoreSameAsToday scores repeating each case's latest known value. A case with
 // no prior value is left out, because the baseline is undefined for it.
 func ScoreSameAsToday(d model.Domain, cases []Case) (model.SwarmScore, int) {
-	d = domainWithNumbers(d, cases)
+	d = DomainWithNumbers(d, cases)
 	fields := NumberFields(d)
 	score := model.SwarmScore{Near: map[string]float64{}}
 	if len(fields) == 0 {
 		return score, 0
 	}
 	for i, item := range cases {
-		answer, ok := sameAsTodayAnswer(d, item, fields)
+		answer, ok := SameAsTodayAnswer(d, item, fields)
 		if !ok {
 			continue
 		}
-		near, exact := Closeness(d, asNumberAnswer(d, answer), asNumberAnswer(d, item.Expected))
+		near, exact := Closeness(d, AsNumberAnswer(d, answer), AsNumberAnswer(d, item.Expected))
 		score.Total++
 		score.Numbers += len(fields)
 		score.Fields += len(fields)
 		score.Closeness += near
 		score.NumbersExact += exact
-		score.FieldsCorrect += MatchingFields(asNumberAnswer(d, answer), asNumberAnswer(d, item.Expected))
-		if PastAnswerMatches(d, asNumberAnswer(d, answer), item.Expected) {
+		score.FieldsCorrect += MatchingFields(AsNumberAnswer(d, answer), AsNumberAnswer(d, item.Expected))
+		if PastAnswerMatches(d, AsNumberAnswer(d, answer), item.Expected) {
 			score.Correct++
 		} else {
 			score.Misses = append(score.Misses, model.SwarmMiss{CaseID: item.ID, Input: caseFacts(item), Expected: item.Expected, Got: answer})
 		}
-		score.Near[caseNearKey(item, i)] = near
+		score.Near[CaseNearKey(item, i)] = near
 	}
 	return score, score.Total
 }
@@ -73,7 +73,7 @@ func numericFieldNames(cases []Case) []string {
 	return names
 }
 
-func sameAsTodayAnswer(d model.Domain, item Case, fields []string) (any, bool) {
+func SameAsTodayAnswer(d model.Domain, item Case, fields []string) (any, bool) {
 	if len(fields) == 1 && len(d.AnswerFields) <= 1 {
 		value, ok := latestKnownValue(item, fields[0])
 		if !ok {
@@ -263,7 +263,7 @@ func strictNumber(value any) (float64, bool) {
 	}
 }
 
-func domainWithNumbers(d model.Domain, cases []Case) model.Domain {
+func DomainWithNumbers(d model.Domain, cases []Case) model.Domain {
 	if len(NumberFields(d)) > 0 {
 		return d
 	}
@@ -278,7 +278,7 @@ func domainWithNumbers(d model.Domain, cases []Case) model.Domain {
 	return d
 }
 
-func asNumberAnswer(d model.Domain, value any) any {
+func AsNumberAnswer(d model.Domain, value any) any {
 	if _, structured := asStructuredMap(value); structured {
 		return value
 	}
@@ -288,26 +288,26 @@ func asNumberAnswer(d model.Domain, value any) any {
 	return value
 }
 
-func comparedIndexes(d model.Domain, cases []Case) []int {
-	d = domainWithNumbers(d, cases)
+func ComparedIndexes(d model.Domain, cases []Case) []int {
+	d = DomainWithNumbers(d, cases)
 	fields := NumberFields(d)
 	var indexes []int
 	for i, item := range cases {
-		if _, ok := sameAsTodayAnswer(d, item, fields); ok {
+		if _, ok := SameAsTodayAnswer(d, item, fields); ok {
 			indexes = append(indexes, i)
 		}
 	}
 	return indexes
 }
 
-// comparedScored is comparedIndexes on the cases that are still in use, keeping
+// comparedScored is ComparedIndexes on the cases that are still in use, keeping
 // each case's index in the slice that was scored.
 func comparedScored(d model.Domain, scored []Case, checks []model.AnswerCheck) []int {
-	d = domainWithNumbers(d, scored)
+	d = DomainWithNumbers(d, scored)
 	fields := NumberFields(d)
 	var indexes []int
 	for _, i := range stillScored(scored, checks) {
-		if _, ok := sameAsTodayAnswer(d, scored[i], fields); ok {
+		if _, ok := SameAsTodayAnswer(d, scored[i], fields); ok {
 			indexes = append(indexes, i)
 		}
 	}
@@ -320,13 +320,13 @@ func nearKeyIn(cases []Case, caseID string) (string, bool) {
 	}
 	for i, item := range cases {
 		if item.ID == caseID {
-			return caseNearKey(item, i), true
+			return CaseNearKey(item, i), true
 		}
 	}
 	return "", false
 }
 
-func caseNearKey(_ Case, index int) string {
+func CaseNearKey(_ Case, index int) string {
 	return fmt.Sprintf("#%d", index)
 }
 
@@ -349,7 +349,7 @@ func closenessOn(score model.SwarmScore, cases []Case, indexes []int) float64 {
 	sum := 0.0
 	for _, i := range indexes {
 		if i >= 0 && i < len(cases) {
-			sum += score.Near[caseNearKey(cases[i], i)]
+			sum += score.Near[CaseNearKey(cases[i], i)]
 		}
 	}
 	numbers := score.Numbers
@@ -360,10 +360,10 @@ func closenessOn(score model.SwarmScore, cases []Case, indexes []int) float64 {
 	return sum / float64(len(indexes))
 }
 
-// skillOver is 1 - designError/baselineError. Error is 1 - closeness.
+// SkillOver is 1 - designError/baselineError. Error is 1 - closeness.
 // When repeating today is already perfect, skill is 0 if the design is also
 // perfect, because nobody can beat a perfect baseline, and negative otherwise.
-func skillOver(designRate, baselineRate float64) float64 {
+func SkillOver(designRate, baselineRate float64) float64 {
 	designErr := math.Max(0, 1-designRate)
 	baseErr := math.Max(0, 1-baselineRate)
 	if baseErr <= 1e-12 {

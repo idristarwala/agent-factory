@@ -83,10 +83,6 @@ func hideCases(practice []LabeledCase, hidden []int, from int) []int {
 	return steward.HideCases(practice, hidden, from)
 }
 
-func parseStewardDraft(parsed map[string]any, maxAgents int, grants []string) stewardDraftDomain {
-	return steward.ParseDraft(parsed, maxAgents, grants)
-}
-
 func addScores(parts ...model.SwarmScore) model.SwarmScore { return steward.AddScores(parts...) }
 
 func pastAnswerMatches(d model.Domain, got, want any) bool {
@@ -99,14 +95,6 @@ func numberFields(d model.Domain) []string { return steward.NumberFields(d) }
 
 func closeness(d model.Domain, got, want any) (float64, int) {
 	return steward.Closeness(d, got, want)
-}
-
-func sameText(got, want any) bool {
-	return steward.SameText(got, want)
-}
-
-func buildDefaults(in BuildSwarmInput) (BuildSwarmInput, error) {
-	return steward.BuildDefaults(in)
 }
 
 func buildCaller(actorID string) string {
@@ -136,14 +124,6 @@ func findCheck(checks []model.AnswerCheck, caseID string) *model.AnswerCheck {
 
 func usable(cases []LabeledCase, checks []model.AnswerCheck) []LabeledCase {
 	return steward.Usable(cases, checks)
-}
-
-func withBuildBudget(ctx context.Context, limit float64) (context.Context, *buildBudget) {
-	ctx, budget := steward.WithBudget(ctx, limit)
-	budget.SetCost(func(usage providers.Usage, modelID string) float64 {
-		return usageCostModel(model.Domain{}, usage, 0, modelID)
-	})
-	return ctx, budget
 }
 
 func paidByBuild(ctx context.Context, provider providers.Provider, kind string) providers.Provider {

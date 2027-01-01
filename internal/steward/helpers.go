@@ -242,8 +242,8 @@ func inputKey(item Case) string {
 	return key
 }
 
-// SplitPastCases keeps about a third of the cases away from the steward.
-func SplitPastCases(cases []Case) (practice, heldOut []Case) {
+// splitPastCases keeps about a third of the cases away from the steward.
+func splitPastCases(cases []Case) (practice, heldOut []Case) {
 	return ExtendSplit(nil, nil, cases)
 }
 

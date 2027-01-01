@@ -159,7 +159,7 @@ func (b *Builder) prepareBuild(in BuildSwarmInput) (*run, error) {
 	if err != nil {
 		return nil, b.host.Refuse("BuildSwarm", err.Error())
 	}
-	practice, heldOut := SplitPastCases(in.Cases)
+	practice, heldOut := splitPastCases(in.Cases)
 	run := &run{host: b.host, steward: steward, in: in, practice: practice, heldOut: heldOut, unseen: HideCases(practice, nil, 0), maySpend: in.limitUSD(), answers: answers, fields: fields}
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "build", Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: in.ActorID, CreatedAt: b.host.NowISO(),
@@ -839,11 +839,6 @@ func (r *run) adopt() error {
 	return r.host.Save("swarm_design", d.ID, record)
 }
 
-// BuildDefaults fills omitted build limits and governance.
-func BuildDefaults(in BuildSwarmInput) (BuildSwarmInput, error) {
-	return buildDefaults(in)
-}
-
 func buildDefaults(in BuildSwarmInput) (BuildSwarmInput, error) {
 	if in.MaxRounds <= 0 {
 		in.MaxRounds = defaultBuildRounds
@@ -1042,11 +1037,6 @@ func stewardSchema() map[string]any {
 
 // parseStewardDraft keeps only what the steward may decide. Other tools than
 // the grants are dropped, and model tiers, permissions, and limits are not read.
-// ParseDraft keeps only what the steward may decide.
-func ParseDraft(parsed map[string]any, maxAgents int, grants []string) Draft {
-	return parseStewardDraft(parsed, maxAgents, grants)
-}
-
 func parseStewardDraft(parsed map[string]any, maxAgents int, grants []string) Draft {
 	draft := Draft{
 		ID: SlugID(asString(parsed["id"])), CaseDefinition: strings.TrimSpace(asString(parsed["case_definition"])),
@@ -1138,7 +1128,7 @@ func (r *run) beatSameAsToday(result model.SwarmScore) string {
 	}
 	designRate := closenessOn(result, scored, comparedScored(d, scored, r.checks))
 	baseRate := baseline.Rate()
-	skill := skillOver(designRate, baseRate)
+	skill := SkillOver(designRate, baseRate)
 	r.build.Baseline = &baseline
 	r.build.DesignRate, r.build.BaselineRate, r.build.Skill, r.build.MinSkill = &designRate, &baseRate, &skill, &minSkill
 	if skill+1e-12 >= minSkill {
