@@ -243,7 +243,7 @@ func (p *httpProvider) formatWithTools(req Request) bool {
 	if len(req.Tools) == 0 || req.JSONSchema == nil || req.WebSearch {
 		return false
 	}
-	return p.kind == "anthropic" || p.name == "openai" || (p.kind == "gemini" && ofFamily(p.model, "gemini-3", "gemini-4"))
+	return p.kind == "anthropic" || p.name == "openai" || p.grokReasons() || (p.kind == "gemini" && ofFamily(p.model, "gemini-3", "gemini-4"))
 }
 
 func nativeJSONSchema(req Request) map[string]any {

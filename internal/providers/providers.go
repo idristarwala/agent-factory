@@ -592,10 +592,14 @@ func (p *httpProvider) tokenBudget(req Request) int {
 }
 
 func (p *httpProvider) effort(req Request) string {
+	effort := p.reasoningEffort
 	if v := strings.TrimSpace(req.ReasoningEffort); v != "" {
-		return v
+		effort = v
 	}
-	return p.reasoningEffort
+	if p.grokReasons() {
+		return grokEffort(p.model, effort)
+	}
+	return effort
 }
 
 func (p *httpProvider) clientFor(req Request) *http.Client {

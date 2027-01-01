@@ -36,6 +36,7 @@
 - Claude's prompts are cached, so the steps of an agent pay much less for the instructions, tools and history they repeat. Costs now follow each provider's prices for cached tokens, cache writes and long prompts. See #808.
 - Opening a SQLite database while another process writes to it no longer fails with "database is locked". See #816.
 - Agents that use tools get the strict answer format as well, with OpenAI, Claude and Gemini from version 3 on. A malformed final answer no longer costs an extra call there. See #811.
+- Grok 4.3 and later keep their reasoning while they use tools, and get the strict answer format too. The reasoning effort setting is sent at the nearest level the model accepts. See #815.
 
 ### Security
 
