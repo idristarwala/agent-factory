@@ -23,6 +23,7 @@ Read this when you change scoring, scorecards, backtests, live outcomes, or benc
 - Offline reproduction needs no paid model calls.
 - A live sweep is manual and cost-capped.
 - Live-domain proof: `make live-domain-proof` builds from a goal and training cases on four small public domains, scores unseen holdouts, and compares team, single agent, and a hand-written baseline. Default spend cap is $5. A stopped run can resume with `--resume RESULTS_DIR` and a higher cumulative cap. `make live-domain-proof-offline` uses a fake provider. Method: `docs/benchmarks/live-domain-proof.md`. See #765.
+- Release benchmark matrix: steward, judge, and arbiter are three different frontier models. A run is refused when any two of those roles share a model. Workers stay on the worker model.
 - Pattern discovery scorecards count model-plan recall and false discovery rate separately from the pack-detector fallback. `python3 benchmarks/phase13/harness/path_metrics.py` reports `by_source`, including planted FDR, null FDR, and combined FDR. `by_path` counts planted false discoveries as well as null findings. A repeated correct finding counts as a false discovery, so duplicates cannot lower FDR. Offline runs use the pack detector, so model-plan recall there is 0 unless a recorded model plan is supplied.
 
 ## Benchmark figures

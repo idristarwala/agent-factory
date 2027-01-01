@@ -25,12 +25,14 @@ from harness.fake_provider import FakeProvider  # noqa: E402
 from harness.spend_proxy import DEFAULT_RESERVE_USD, SpendCap, SpendProxy  # noqa: E402
 from harness.metrics import budget_refusal, load_jsonl, predictions_from_eval, score_predictions  # noqa: E402
 from harness.models import (  # noqa: E402
+    ARBITER_MODEL,
     JUDGE_MODEL,
     OPENROUTER_BASE,
     STEWARD_MODEL,
     WORKER_MODEL,
     conservative_token_cost_usd,
     refuse_model,
+    refuse_shared_roles,
     token_cost_usd,
 )
 from harness.scorecard import write_results  # noqa: E402
@@ -261,24 +263,28 @@ def set_domain_limit(bin_path: str, domain_id: str, env: dict[str, str], limit: 
     run_cli(bin_path, ["spending", "--domain", domain_id, "--limit", f"{limit:.6f}"], env)
 
 
-def live_env(base: dict[str, str], api_key: str, base_url: str) -> dict[str, str]:
+def live_env(base: dict[str, str], api_key: str, base_url: str, steward: str = STEWARD_MODEL, judge: str = JUDGE_MODEL, arbiter: str = ARBITER_MODEL) -> dict[str, str]:
     env = base.copy()
     env["AGENT_FACTORY_PROVIDER"] = "openai-compatible"
     env["OPENAI_COMPATIBLE_BASE_URL"] = base_url
     env["OPENAI_COMPATIBLE_API_KEY"] = api_key
     env["OPENAI_COMPATIBLE_MODEL"] = WORKER_MODEL
     env["AGENT_FACTORY_WORKER_MODEL"] = WORKER_MODEL
-    env["AGENT_FACTORY_STEWARD_MODEL"] = STEWARD_MODEL
-    env["AGENT_FACTORY_JUDGE_MODEL"] = JUDGE_MODEL
+    env["AGENT_FACTORY_STEWARD_MODEL"] = steward
+    env["AGENT_FACTORY_JUDGE_MODEL"] = judge
+    env["AGENT_FACTORY_ARBITER_MODEL"] = arbiter
     env["AGENT_FACTORY_WORKER_PROVIDER"] = "openai-compatible"
     env["AGENT_FACTORY_STEWARD_PROVIDER"] = "openai-compatible"
     env["AGENT_FACTORY_JUDGE_PROVIDER"] = "openai-compatible"
+    env["AGENT_FACTORY_ARBITER_PROVIDER"] = "openai-compatible"
     env["AGENT_FACTORY_WORKER_BASE_URL"] = base_url
     env["AGENT_FACTORY_STEWARD_BASE_URL"] = base_url
     env["AGENT_FACTORY_JUDGE_BASE_URL"] = base_url
+    env["AGENT_FACTORY_ARBITER_BASE_URL"] = base_url
     env["AGENT_FACTORY_WORKER_API_KEY"] = api_key
     env["AGENT_FACTORY_STEWARD_API_KEY"] = api_key
     env["AGENT_FACTORY_JUDGE_API_KEY"] = api_key
+    env["AGENT_FACTORY_ARBITER_API_KEY"] = api_key
     return env
 
 
@@ -652,13 +658,18 @@ def main() -> int:
     parser.add_argument("--domain", action="append", default=[], help="limit to one domain id; repeatable")
     parser.add_argument("--resume", default="", help="results directory from a stopped run")
     parser.add_argument("--build-timeout-seconds", type=int, default=0, help="stop a build after this many seconds; 0 means no timeout")
+    parser.add_argument("--steward-model", default=STEWARD_MODEL)
+    parser.add_argument("--judge-model", default=JUDGE_MODEL)
+    parser.add_argument("--arbiter-model", default=ARBITER_MODEL)
     args = parser.parse_args()
 
     if args.spend_cap_usd <= 0:
         raise SystemExit("spend cap must be greater than zero")
-    refuse_model(WORKER_MODEL)
-    refuse_model(STEWARD_MODEL)
-    refuse_model(JUDGE_MODEL)
+    refuse_model(WORKER_MODEL, "worker")
+    refuse_model(args.steward_model, "steward")
+    refuse_model(args.judge_model, "judge")
+    refuse_model(args.arbiter_model, "arbiter")
+    refuse_shared_roles(args.steward_model, args.judge_model, args.arbiter_model)
 
     resume_dir = Path(args.resume) if args.resume else None
     prior_report: dict[str, Any] = {}
@@ -686,7 +697,7 @@ def main() -> int:
         fake_cost = float(os.environ.get("LIVE_DOMAIN_PROOF_FAKE_COST") or 0.0002)
         fake = FakeProvider(cost=fake_cost).start()
         proxy = SpendProxy(fake.url, "offline-fake-key", cap).start()
-        env = live_env(base_env, "offline-fake-key", proxy.url)
+        env = live_env(base_env, "offline-fake-key", proxy.url, args.steward_model, args.judge_model, args.arbiter_model)
     else:
         if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
             raise SystemExit("live run is refused in CI")
@@ -695,7 +706,7 @@ def main() -> int:
             raise SystemExit("live run needs OPENROUTER_API_KEY")
         upstream = os.environ.get("OPENAI_COMPATIBLE_BASE_URL") or OPENROUTER_BASE
         proxy = SpendProxy(upstream, key, cap).start()
-        env = live_env(base_env, key, proxy.url)
+        env = live_env(base_env, key, proxy.url, args.steward_model, args.judge_model, args.arbiter_model)
 
     stamp = date.today().isoformat()
     if resume_dir is not None:
@@ -737,7 +748,7 @@ def main() -> int:
             held_now = float(snap["held"])
             attempt["spent_after_usd"] = spent_now + held_now
             write_ledger(out / "spend.json", spent_now, held_now, args.spend_cap_usd, attempts, [item["id"] for item in selected])
-            write_results(out, make_report(mode, args.spend_cap_usd, spent_now, stopped_now, reason, current_rows, args.offline, attempts, [item["id"] for item in selected]))
+            write_results(out, make_report(mode, args.spend_cap_usd, spent_now, stopped_now, reason, current_rows, args.offline, attempts, [item["id"] for item in selected], args.steward_model, args.judge_model, args.arbiter_model))
 
     cap.on_change = lambda _snap: persist(saved_rows, stopped, stop_reason)
     persist(saved_rows, False, "")
@@ -794,7 +805,7 @@ def main() -> int:
     if missing:
         stopped = True
         stop_reason = stop_reason or "run did not finish"
-    report = make_report(mode, args.spend_cap_usd, spent, stopped, stop_reason, rows, args.offline, attempts, [item["id"] for item in selected])
+    report = make_report(mode, args.spend_cap_usd, spent, stopped, stop_reason, rows, args.offline, attempts, [item["id"] for item in selected], args.steward_model, args.judge_model, args.arbiter_model)
     write_ledger(out / "spend.json", spent, 0.0, args.spend_cap_usd, attempts, [item["id"] for item in selected])
     write_results(out, report)
     print(json.dumps({"out": str(out), "spent_usd": spent, "stopped_early": stopped, "domains": [row["id"] for row in rows]}))
@@ -815,6 +826,9 @@ def make_report(
     offline: bool,
     attempts: list[dict[str, Any]] | None = None,
     selected_domains: list[str] | None = None,
+    steward: str = STEWARD_MODEL,
+    judge: str = JUDGE_MODEL,
+    arbiter: str = ARBITER_MODEL,
 ) -> dict[str, Any]:
     limitations = list(LIMITATIONS)
     if offline:
@@ -829,8 +843,9 @@ def make_report(
         "attempts": attempts or [],
         "selected_domains": selected_domains or [row.get("id") for row in rows],
         "worker_model": WORKER_MODEL if not offline else "fake-provider",
-        "steward_model": STEWARD_MODEL if not offline else "fake-provider",
-        "judge_model": JUDGE_MODEL if not offline else "fake-provider",
+        "steward_model": steward if not offline else "fake-provider",
+        "judge_model": judge if not offline else "fake-provider",
+        "arbiter_model": arbiter if not offline else "fake-provider",
         "domains": rows,
         "limitations": limitations,
         "summary": summarize(rows, mode),

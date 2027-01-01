@@ -39,7 +39,9 @@ def render_markdown(report: dict[str, Any]) -> str:
             )
     lines.extend([
         f"- Worker: `{report.get('worker_model')}`",
-        f"- Steward / arbiter / judge: `{report.get('steward_model')}`",
+        f"- Steward: `{report.get('steward_model')}`",
+        f"- Judge: `{report.get('judge_model')}`",
+        f"- Arbiter: `{report.get('arbiter_model')}`",
         "",
         (
             "This scorecard records a dry-run with a fake provider. Those numbers are not evidence of live accuracy."

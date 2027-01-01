@@ -70,7 +70,7 @@ v0.9.0 used a different set of models, so compare it only with its own baseline.
 
 - Every version runs the same fixed items. An item is correct only if it matches the labeled answer.
 - Errors, cut-off answers, and abstentions count as incorrect.
-- Each pairing has one model that proposes answers and one that acts as steward, arbiter, and judge.
+- Each pairing has one model that proposes answers. Steward, judge, and arbiter are three different frontier models. A release matrix run is refused when any two of those roles share a model.
 - Reasoning effort is low, the completion limit is 4,096 tokens, and background workers are off.
 - Each dataset and pairing starts from a fresh database.
 - Cases are submitted with `intake: false`, so no run waits for a person.

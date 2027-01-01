@@ -35,9 +35,11 @@ Training and held-out identifiers do not overlap. Classification samples keep ev
 Live runs use OpenRouter:
 
 - workers: `google/gemini-3.8-flash`
-- steward, arbiter, and judge: `x-ai/grok-4.7`
+- steward: `x-ai/grok-4.7`
+- judge: `anthropic/claude-sonnet-5.6`
+- arbiter: `openai/gpt-6.3-astra`
 
-The harness refuses older Flash models such as Gemini 2.5 Flash and refuses the expensive models already blocked by the Phase 13 live gate.
+Steward, judge, and arbiter must be three different models. Override them with `--steward-model`, `--judge-model`, and `--arbiter-model`. The harness refuses a run where any two of those roles share a model. Each call is priced at its own model's catalog rate: Grok 4.7 $2/$6 per million tokens, Claude Sonnet 5.6 $2/$10, and GPT 6.3 Astra $8/$40. The harness refuses older Flash models such as Gemini 2.5 Flash. Workers still refuse the expensive models blocked by the Phase 13 live gate.
 
 ## Cost cap
 

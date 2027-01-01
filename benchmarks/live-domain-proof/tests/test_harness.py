@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 from harness.baselines import predict_baseline  # noqa: E402
 from harness.fake_provider import FakeProvider, reply_for, worker_answer  # noqa: E402
 from harness.metrics import load_jsonl, score_predictions  # noqa: E402
-from harness.models import refuse_model  # noqa: E402
+from harness.models import refuse_model, refuse_shared_roles, token_cost_usd  # noqa: E402
 from harness.run import build_cost_usd, build_incomplete, eval_domain_limit, offline_failed, refuse_resume_cap, saved_build  # noqa: E402
 from harness.scorecard import render_markdown, write_results  # noqa: E402
 from harness.spend_proxy import CapReached, SpendCap  # noqa: E402
@@ -334,6 +334,19 @@ class PolicyTests(unittest.TestCase):
             refuse_model("google/gemini-2.5-flash")
         with self.assertRaises(SystemExit):
             refuse_model("anthropic/claude-opus-5.6")
+        refuse_model("openai/gpt-6.3-astra", "arbiter")
+        with self.assertRaises(SystemExit):
+            refuse_model("openai/gpt-6.3-astra", "worker")
+
+    def test_steward_judge_and_arbiter_must_differ(self) -> None:
+        refuse_shared_roles("x-ai/grok-4.7", "anthropic/claude-sonnet-5.6", "openai/gpt-6.3-astra")
+        with self.assertRaises(SystemExit):
+            refuse_shared_roles("x-ai/grok-4.7", "x-ai/grok-4.7", "openai/gpt-6.3-astra")
+
+    def test_each_role_is_priced_at_its_own_catalog_rate(self) -> None:
+        self.assertAlmostEqual(token_cost_usd("x-ai/grok-4.7", 1_000_000, 1_000_000), 8.0)
+        self.assertAlmostEqual(token_cost_usd("anthropic/claude-sonnet-5.6", 1_000_000, 1_000_000), 12.0)
+        self.assertAlmostEqual(token_cost_usd("openai/gpt-6.3-astra", 1_000_000, 1_000_000), 48.0)
 
     def test_live_requires_key_and_refuses_ci(self) -> None:
         env = os.environ.copy()
@@ -348,6 +361,26 @@ class PolicyTests(unittest.TestCase):
         )
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("CI", proc.stderr + proc.stdout)
+
+    def test_shared_role_models_are_refused_before_a_live_run(self) -> None:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "harness" / "run.py"),
+                "--steward-model",
+                "x-ai/grok-4.7",
+                "--judge-model",
+                "x-ai/grok-4.7",
+                "--arbiter-model",
+                "openai/gpt-6.3-astra",
+            ],
+            cwd=str(REPO),
+            env={k: v for k, v in os.environ.items() if k not in {"CI", "GITHUB_ACTIONS"}},
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("different models", proc.stderr + proc.stdout)
 
 
 class ScorecardTests(unittest.TestCase):
@@ -378,7 +411,13 @@ class ScorecardTests(unittest.TestCase):
         self.assertIn("dry-run", text)
         live = dict(report)
         live["mode"] = "live"
+        live["steward_model"] = "x-ai/grok-4.7"
+        live["judge_model"] = "anthropic/claude-sonnet-5.6"
+        live["arbiter_model"] = "openai/gpt-6.3-astra"
         live_text = render_markdown(live)
+        self.assertIn("Steward: `x-ai/grok-4.7`", live_text)
+        self.assertIn("Judge: `anthropic/claude-sonnet-5.6`", live_text)
+        self.assertIn("Arbiter: `openai/gpt-6.3-astra`", live_text)
         self.assertIn("live run", live_text)
         self.assertNotIn("did not execute the live", live_text)
         with tempfile.TemporaryDirectory() as tmp:
