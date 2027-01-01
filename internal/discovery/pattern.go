@@ -1,4 +1,4 @@
-package engine
+package discovery
 
 import (
 	"fmt"
@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-type detectedPattern struct {
+type Pattern struct {
 	Mechanism string
 	Slice     map[string]any
 	Onset     string
@@ -23,11 +23,11 @@ type detectedPattern struct {
 	// Every other p-value is recomputed from the records.
 	LevelShift bool
 	// EventOver marks an event that clearly started and stopped before the
-	// holdout, so later rows cannot repeat it. See endedEvent.
+	// holdout, so later rows cannot repeat it. See EndedEvent.
 	EventOver bool
-	// sqlSchema is the SQL layout this finding was executed against. Holdout
+	// SQLSchema is the SQL layout this finding was executed against. Holdout
 	// and replication reuse it instead of rebuilding aliases from other rows.
-	sqlSchema discoverySQLSchema
+	SQLSchema SQLSchema
 }
 
 func asString(v any) string {

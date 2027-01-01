@@ -1,4 +1,4 @@
-package engine
+package discovery
 
 import (
 	"math"
@@ -20,18 +20,18 @@ const (
 	// eventAlpha is stricter than the usual level, because later data cannot
 	// repeat an event that is over.
 	eventAlpha = learning.DefaultAlpha / 100
-	// eventOverReason tells a reader what kind of confirmation this is.
-	eventOverReason = "the event started and ended before the holdout, so later data cannot repeat it; it passed the stricter test for past events"
+	// EventOverReason tells a reader what kind of confirmation this is.
+	EventOverReason = "the event started and ended before the holdout, so later data cannot repeat it; it passed the stricter test for past events"
 )
 
-// endedEvent reports whether a finding is a past event: one unbroken stretch that
+// EndedEvent reports whether a finding is a past event: one unbroken stretch that
 // stands far apart from every other reading of the slice, with normal readings
 // before and after it. The holdout is later data, so it shows a slice that is back
 // to normal and can neither repeat nor refute the event. A drift, a level shift
 // that lasts, and scattered extremes do not qualify. Nor does a slice whose normal
 // readings hold most of its difference from the other rows: that difference is
 // still going on, so later data can refute it.
-func endedEvent(hit detectedPattern, records []map[string]any, measure string, timeFields ...string) bool {
+func EndedEvent(hit Pattern, records []map[string]any, measure string, timeFields ...string) bool {
 	if hit.PValue > eventAlpha {
 		return false
 	}
@@ -68,8 +68,8 @@ func endedEvent(hit detectedPattern, records []map[string]any, measure string, t
 // must look like the rest, or keep less than half of the difference: a store that
 // always sells a little more can still run out of stock. With no other rows there
 // is nothing to check.
-func eventExplains(event, normal []float64, hit detectedPattern, records []map[string]any, measure string) bool {
-	in, rest := splitMeasure(hit, records, measure)
+func eventExplains(event, normal []float64, hit Pattern, records []map[string]any, measure string) bool {
+	in, rest := SplitMeasure(hit, records, measure)
 	if len(rest) < 2 {
 		return true
 	}
@@ -107,7 +107,7 @@ func stretchInside(values []float64, gap float64, marked func(float64) bool) (ev
 
 // sliceSeries is the slice's readings in time order. It is not ok when a row has
 // no time, because then nothing says what came first.
-func sliceSeries(hit detectedPattern, records []map[string]any, measure string, timeFields ...string) ([]float64, bool) {
+func sliceSeries(hit Pattern, records []map[string]any, measure string, timeFields ...string) ([]float64, bool) {
 	timeFields = append(append([]string{}, timeFields...), "ts", "timestamp")
 	type point struct {
 		at  string
@@ -115,7 +115,7 @@ func sliceSeries(hit detectedPattern, records []map[string]any, measure string, 
 	}
 	points := []point{}
 	for _, rec := range records {
-		if val, ok := measureValue(rec, measure); ok && sliceMatches(hit.Slice, rec) {
+		if val, ok := measureValue(rec, measure); ok && SliceMatches(hit.Slice, rec) {
 			at := stampOf(rec, timeFields)
 			if at == "" {
 				return nil, false
@@ -132,10 +132,10 @@ func sliceSeries(hit detectedPattern, records []map[string]any, measure string, 
 }
 
 // sliceStillReports asks only that the slice still has readings in the holdout.
-func sliceStillReports(hit detectedPattern, holdout []map[string]any) bool {
+func sliceStillReports(hit Pattern, holdout []map[string]any) bool {
 	n := 0
 	for _, rec := range holdout {
-		if _, ok := measureValue(rec, hit.Measure); ok && sliceMatches(hit.Slice, rec) {
+		if _, ok := measureValue(rec, hit.Measure); ok && SliceMatches(hit.Slice, rec) {
 			n++
 		}
 	}

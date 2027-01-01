@@ -72,6 +72,10 @@ A domain folder holds `domain.yaml`, `schema.json`, `policies.yaml`, and `SKILL.
 
 Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `XAI_API_KEY`. For a gateway, set `AGENT_FACTORY_PROVIDER=openai-compatible`, `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, and `OPENAI_COMPATIBLE_MODEL`. Choose a model per role with `AGENT_FACTORY_WORKER_MODEL`, `AGENT_FACTORY_STEWARD_MODEL`, and `AGENT_FACTORY_JUDGE_MODEL`. With no provider set, the deterministic offline provider is used.
 
+## Discovery
+
+Dataset comparison, detectors, profiling, SQL and Starlark checks, and the bounded hypothesis loop live in `internal/discovery`. The engine stores investigations, runs a swarm when asked, and supplies models and scan tools.
+
 ## Forecasting
 
 Agents call tools such as `forecast_series` for numbers. Built-in Go models are labeled `go-fallback`. The optional sidecar, `PYTHONPATH=tools python3 -m forecast_mcp`, adds statsforecast, LightGBM, Chronos, and TimesFM. A missing backend returns an error.

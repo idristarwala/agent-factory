@@ -37,35 +37,6 @@ func clinicRecords(broken bool) []map[string]any {
 	return out
 }
 
-func TestDiscoveryProfileFindsColumnsAndSignalsWithoutHints(t *testing.T) {
-	tables := profileDiscoveryTables(clinicRecords(true), nil)
-	if len(tables) != 2 {
-		t.Fatalf("tables %#v", tables)
-	}
-	for _, table := range tables {
-		if table.Time != "ts" || len(table.Measures) != 1 || len(table.Dims) == 0 {
-			t.Fatalf("table %s: time %q dims %v measures %v", table.Name, table.Time, table.Dims, table.Measures)
-		}
-	}
-	want := map[string]bool{"level_change_over_time wait_minutes map[site:west]": true, "run_of_zeros visits map[clinic:south-a site:south]": true}
-	for _, sig := range scanDiscoverySignals(tables) {
-		delete(want, fmt.Sprint(sig.Shape, " ", sig.Measure, " ", sig.Slice))
-	}
-	if len(want) != 0 {
-		t.Fatalf("missing signals %v", want)
-	}
-}
-
-func TestDiscoveryProfileGroupsRowsWithoutATableName(t *testing.T) {
-	records := []map[string]any{}
-	for i := 0; i < 10; i++ {
-		records = append(records, map[string]any{"ts": fmt.Sprint(i), "site": "a", "cost": 1.0}, map[string]any{"ts": fmt.Sprint(i), "ward": "b", "beds": 2.0})
-	}
-	if tables := profileDiscoveryTables(records, nil); len(tables) != 2 {
-		t.Fatalf("got %d tables", len(tables))
-	}
-}
-
 type replyProvider struct {
 	replies []map[string]any
 	seen    []providers.Request

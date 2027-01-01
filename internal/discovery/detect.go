@@ -1,4 +1,4 @@
-package engine
+package discovery
 
 import (
 	"fmt"
@@ -6,16 +6,15 @@ import (
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/changepoint"
-	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
-func detectRecords(records []map[string]any, vocab model.PatternVocab) []detectedPattern {
-	var found []detectedPattern
-	found = append(found, detectDeclared(records, vocab)...)
+func detectRecords(records []map[string]any, vocab model.PatternVocab) []Pattern {
+	var found []Pattern
+	found = append(found, DetectDeclared(records, vocab)...)
 	if len(found) == 0 {
-		found = append(found, detectCompared(records)...)
+		found = append(found, DetectCompared(records)...)
 	}
 	if len(found) == 0 {
 		found = append(found, detectSeriesShifts(records)...)
@@ -23,7 +22,7 @@ func detectRecords(records []map[string]any, vocab model.PatternVocab) []detecte
 	return found
 }
 
-func detectSeriesShifts(records []map[string]any) []detectedPattern {
+func detectSeriesShifts(records []map[string]any) []Pattern {
 	if len(records) == 0 {
 		return nil
 	}
@@ -53,7 +52,7 @@ func detectSeriesShifts(records []map[string]any) []detectedPattern {
 	if len(groupBy) == 0 {
 		groupBy = []string{"table"}
 	}
-	var found []detectedPattern
+	var found []Pattern
 	for metric := range nums {
 		vocab := model.PatternVocab{
 			TimeFields: []string{"ts", "timestamp"},
@@ -62,7 +61,7 @@ func detectSeriesShifts(records []map[string]any) []detectedPattern {
 				{Mechanism: "mean_shift", GroupBy: groupBy, Metric: metric, Rule: "mean_shift", Threshold: 3, MinRun: 8},
 			},
 		}
-		found = append(found, detectDeclared(records, vocab)...)
+		found = append(found, DetectDeclared(records, vocab)...)
 	}
 	return found
 }
@@ -77,19 +76,19 @@ func looksNumeric(v any) bool {
 	}
 }
 
-func detectCompared(records []map[string]any) []detectedPattern {
+func DetectCompared(records []map[string]any) []Pattern {
 	recs := recordsFromAny(records)
-	compared, err := discovery.Compare(recs, discovery.Options{MinSupport: 2})
+	compared, err := Compare(recs, Options{MinSupport: 2})
 	if err != nil {
 		return nil
 	}
-	out := make([]detectedPattern, 0, len(compared.Candidates))
+	out := make([]Pattern, 0, len(compared.Candidates))
 	for _, cand := range compared.Candidates {
 		slice := map[string]any{}
 		for k, v := range cand.Slice.Dimensions {
 			slice[k] = v
 		}
-		out = append(out, detectedPattern{
+		out = append(out, Pattern{
 			Mechanism: first(cand.Mechanism, "slice_difference"),
 			Slice:     slice,
 			Support:   cand.Support,
@@ -100,7 +99,7 @@ func detectCompared(records []map[string]any) []detectedPattern {
 	return out
 }
 
-func detectDeclared(records []map[string]any, vocab model.PatternVocab) []detectedPattern {
+func DetectDeclared(records []map[string]any, vocab model.PatternVocab) []Pattern {
 	if len(vocab.Detectors) == 0 {
 		return nil
 	}
@@ -108,7 +107,7 @@ func detectDeclared(records []map[string]any, vocab model.PatternVocab) []detect
 	if len(timeFields) == 0 {
 		timeFields = []string{"ts", "timestamp"}
 	}
-	var found []detectedPattern
+	var found []Pattern
 	for _, det := range vocab.Detectors {
 		groupBy := det.GroupBy
 		if len(groupBy) == 0 {
@@ -142,7 +141,7 @@ func detectDeclared(records []map[string]any, vocab model.PatternVocab) []detect
 					slice[field] = parts[i]
 				}
 			}
-			found = append(found, detectedPattern{
+			found = append(found, Pattern{
 				Mechanism: det.Mechanism,
 				Slice:     slice,
 				Onset:     hit.onset,
@@ -307,15 +306,15 @@ func stampOf(row map[string]any, timeFields []string) string {
 	return ""
 }
 
-func holdoutSupports(p detectedPattern, holdout []map[string]any) bool {
+func holdoutSupports(p Pattern, holdout []map[string]any) bool {
 	return holdoutSupportsVocab(p, holdout, model.PatternVocab{})
 }
 
-func holdoutSupportsVocab(p detectedPattern, holdout []map[string]any, vocab model.PatternVocab) bool {
+func holdoutSupportsVocab(p Pattern, holdout []map[string]any, vocab model.PatternVocab) bool {
 	return holdoutSupportsFound(p, holdout, detectRecords(holdout, vocab))
 }
 
-func holdoutSupportsFound(p detectedPattern, holdout []map[string]any, found []detectedPattern) bool {
+func holdoutSupportsFound(p Pattern, holdout []map[string]any, found []Pattern) bool {
 	if len(holdout) == 0 {
 		return false
 	}
@@ -329,7 +328,7 @@ func holdoutSupportsFound(p detectedPattern, holdout []map[string]any, found []d
 			}
 		}
 	}
-	if holdoutEffectAgrees(p, holdout) {
+	if HoldoutEffectAgrees(p, holdout) {
 		return true
 	}
 	matched := 0
@@ -356,7 +355,7 @@ func holdoutSupportsFound(p detectedPattern, holdout []map[string]any, found []d
 	return p.Mechanism == "zero_run" && matched >= 8 && zeros*2 >= matched
 }
 
-func holdoutEffectAgrees(p detectedPattern, holdout []map[string]any) bool {
+func HoldoutEffectAgrees(p Pattern, holdout []map[string]any) bool {
 	if len(p.Slice) == 0 {
 		return false
 	}
@@ -413,7 +412,7 @@ func holdoutHasField(holdout []map[string]any, field string) bool {
 	return false
 }
 
-func inferHoldoutMeasure(p detectedPattern, holdout []map[string]any) string {
+func inferHoldoutMeasure(p Pattern, holdout []map[string]any) string {
 	preferred := []string{"sales_qty", "value", "actual_lead_hours", "ticket_count", "delay_days", "on_hand"}
 	for _, key := range preferred {
 		if _, sliced := p.Slice[key]; sliced {

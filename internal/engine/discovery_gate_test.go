@@ -219,11 +219,11 @@ func TestSwarmHoldoutUsesCandidateSQLSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if schema.aliases["group"] != "sql_group" {
-		t.Fatalf("partition alias = %#v", schema.aliases)
+	if schema.Aliases["group"] != "sql_group" {
+		t.Fatalf("partition alias = %#v", schema.Aliases)
 	}
 	query := "SELECT sql_group, AVG(CAST(value AS REAL)) AS effect, COUNT(*) AS n FROM records GROUP BY sql_group"
-	found, err := f.executeDiscoveryPlan(context.Background(), DiscoveryQueryPlan{Kind: "sql", SQL: query, Measure: "value", SliceKeys: []string{"group"}, sqlSchema: schema}, model.Domain{}, InvestigationRequest{}, partition)
+	found, err := f.executeDiscoveryPlan(context.Background(), DiscoveryQueryPlan{Kind: "sql", SQL: query, Measure: "value", SliceKeys: []string{"group"}, SQLSchema: schema}, model.Domain{}, InvestigationRequest{}, partition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestSwarmHoldoutUsesCandidateSQLSchema(t *testing.T) {
 			cand = hit
 		}
 	}
-	if cand.Mechanism == "" || len(cand.sqlSchema.names) == 0 {
+	if cand.Mechanism == "" || len(cand.SQLSchema.Names) == 0 {
 		t.Fatalf("partition SQL finding lost its schema: %#v", found)
 	}
 	allDiscovery := append([]map[string]any{}, partition...)
@@ -242,7 +242,7 @@ func TestSwarmHoldoutUsesCandidateSQLSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wrong.aliases["group"] == cand.sqlSchema.aliases["group"] {
+	if wrong.Aliases["group"] == cand.SQLSchema.Aliases["group"] {
 		t.Fatal("the wider discovery schema should rename the group alias")
 	}
 	d := model.Domain{ID: "gate", PatternVocab: model.PatternVocab{SliceKeys: []string{"group"}}}

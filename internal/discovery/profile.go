@@ -1,4 +1,4 @@
-package engine
+package discovery
 
 import (
 	"encoding/json"
@@ -31,10 +31,10 @@ var (
 	sliceMechanisms = []string{"slice_difference", "zero_run", "spike"}
 )
 
-// discoveryTable describes one kind of row: its label columns, its numeric
+// DiscoveryTable describes one kind of row: its label columns, its numeric
 // columns, and its time column. All of it is read from the records, so a user
 // states a goal and does not have to list columns.
-type discoveryTable struct {
+type DiscoveryTable struct {
 	Name     string
 	Time     string
 	Dims     []string
@@ -43,9 +43,9 @@ type discoveryTable struct {
 	Rows     []map[string]any
 }
 
-// profileDiscoveryTables splits records into kinds of row and finds the columns
+// ProfileDiscoveryTables splits records into kinds of row and finds the columns
 // worth searching. Rows without a table name are grouped by the columns they carry.
-func profileDiscoveryTables(records []map[string]any, timeFields []string) []discoveryTable {
+func ProfileDiscoveryTables(records []map[string]any, timeFields []string) []DiscoveryTable {
 	timeFields = uniqueNonEmpty(append(append([]string{}, timeFields...), "ts", "timestamp"))
 	isTime := map[string]bool{}
 	for _, field := range timeFields {
@@ -74,9 +74,9 @@ func profileDiscoveryTables(records []map[string]any, timeFields []string) []dis
 	if len(order) > profileMaxTables {
 		order = order[:profileMaxTables]
 	}
-	out := make([]discoveryTable, 0, len(order))
+	out := make([]DiscoveryTable, 0, len(order))
 	for _, name := range order {
-		table := discoveryTable{Name: name, Rows: groups[name], Values: map[string][]string{}}
+		table := DiscoveryTable{Name: name, Rows: groups[name], Values: map[string][]string{}}
 		present, numeric, levels := map[string]int{}, map[string]int{}, map[string]map[string]bool{}
 		for _, rec := range table.Rows {
 			for col, value := range rec {
@@ -132,7 +132,7 @@ func profileDiscoveryTables(records []map[string]any, timeFields []string) []dis
 }
 
 // tableMaps is the data dictionary the model reads.
-func tableMaps(tables []discoveryTable) []map[string]any {
+func tableMaps(tables []DiscoveryTable) []map[string]any {
 	out := make([]map[string]any, 0, len(tables))
 	for _, table := range tables {
 		dims := map[string]any{}
@@ -157,7 +157,7 @@ func tableMaps(tables []discoveryTable) []map[string]any {
 
 // tableSeries shows the values of a table that holds one series, in time order,
 // so the model can see the shape of a change and name it.
-func tableSeries(table discoveryTable) map[string][]float64 {
+func tableSeries(table DiscoveryTable) map[string][]float64 {
 	if table.Time == "" || len(table.Rows) < profileMinRows {
 		return nil
 	}
@@ -170,7 +170,7 @@ func tableSeries(table discoveryTable) map[string][]float64 {
 	}
 	out := map[string][]float64{}
 	for _, measure := range table.Measures {
-		values := seriesFromRecords(table.Rows, measure)
+		values := SeriesFromRecords(table.Rows, measure)
 		size := (len(values) + profileSeriesPoints - 1) / profileSeriesPoints
 		if size < 1 {
 			continue
@@ -182,7 +182,7 @@ func tableSeries(table discoveryTable) map[string][]float64 {
 	return out
 }
 
-type discoverySignal struct {
+type DiscoverySignal struct {
 	Table, Measure, Shape, Onset string
 	Slice                        map[string]any
 	Rows                         int
@@ -190,15 +190,15 @@ type discoverySignal struct {
 	members                      string
 }
 
-// scanDiscoverySignals measures every small slice of every table on every
+// ScanDiscoverySignals measures every small slice of every table on every
 // numeric column, against the other rows and against its own past. The signals
 // are leads for the model. They are not findings and carry no p-value, so
 // everything still has to pass the discovery and holdout tests.
-func scanDiscoverySignals(tables []discoveryTable) []discoverySignal {
-	out := []discoverySignal{}
+func ScanDiscoverySignals(tables []DiscoveryTable) []DiscoverySignal {
+	out := []DiscoverySignal{}
 	for _, table := range tables {
 		for _, measure := range table.Measures {
-			best := []discoverySignal{}
+			best := []DiscoverySignal{}
 			seen := map[string]int{}
 			for _, dims := range dimSets(table.Dims) {
 				for _, sig := range tableSignals(table, dims, measure) {
@@ -247,7 +247,7 @@ func dimSets(dims []string) [][]string {
 	return out
 }
 
-func tableSignals(table discoveryTable, dims []string, measure string) []discoverySignal {
+func tableSignals(table DiscoveryTable, dims []string, measure string) []DiscoverySignal {
 	type group struct {
 		slice map[string]any
 		rows  []int
@@ -286,7 +286,7 @@ func tableSignals(table discoveryTable, dims []string, measure string) []discove
 	if sd == 0 {
 		return nil
 	}
-	out := []discoverySignal{}
+	out := []DiscoverySignal{}
 	for _, key := range order {
 		g := groups[key]
 		if len(g.vals) < profileMinRows {
@@ -301,7 +301,7 @@ func tableSignals(table discoveryTable, dims []string, measure string) []discove
 			if table.Time != "" {
 				onset = asString(table.Rows[g.rows[at]][table.Time])
 			}
-			out = append(out, discoverySignal{Table: table.Name, Measure: measure, Shape: shape, Onset: onset, Slice: g.slice, Rows: len(g.vals), Score: score, Effect: effect, members: members})
+			out = append(out, DiscoverySignal{Table: table.Name, Measure: measure, Shape: shape, Onset: onset, Slice: g.slice, Rows: len(g.vals), Score: score, Effect: effect, members: members})
 		}
 		total := 0.0
 		for _, v := range g.vals {
@@ -364,7 +364,7 @@ func tableSignals(table discoveryTable, dims []string, measure string) []discove
 	return out
 }
 
-func signalMaps(signals []discoverySignal) []map[string]any {
+func signalMaps(signals []DiscoverySignal) []map[string]any {
 	out := make([]map[string]any, 0, len(signals))
 	for _, sig := range signals {
 		out = append(out, map[string]any{
@@ -375,8 +375,8 @@ func signalMaps(signals []discoverySignal) []map[string]any {
 	return out
 }
 
-// discoveryTest is an event test the model fills in instead of writing code.
-type discoveryTest struct {
+// DiscoveryTest is an event test the model fills in instead of writing code.
+type DiscoveryTest struct {
 	Mechanism string         `json:"mechanism"`
 	GroupBy   []string       `json:"group_by"`
 	Metric    string         `json:"metric"`
@@ -386,12 +386,12 @@ type discoveryTest struct {
 	Slice     map[string]any `json:"slice"`
 }
 
-var discoveryTestRules = map[string]bool{"zero_run": true, "threshold_cross": true, "mean_shift": true}
+var DiscoveryTestRules = map[string]bool{"zero_run": true, "threshold_cross": true, "mean_shift": true}
 
-func parseDiscoveryTests(raw any) []discoveryTest {
-	out := []discoveryTest{}
+func parseDiscoveryTests(raw any) []DiscoveryTest {
+	out := []DiscoveryTest{}
 	for _, row := range findingsFromAny(raw) {
-		test := discoveryTest{
+		test := DiscoveryTest{
 			Mechanism: asString(row["mechanism"]), Metric: first(asString(row["measure"]), asString(row["metric"])), Rule: asString(row["rule"]),
 			Threshold: asFloatVal(row["threshold"]), MinRun: int(asFloatVal(row["min_run"])), Slice: map[string]any{},
 		}
@@ -400,7 +400,7 @@ func parseDiscoveryTests(raw any) []discoveryTest {
 			test.GroupBy = append(test.GroupBy, key)
 		}
 		sort.Strings(test.GroupBy)
-		if test.Mechanism == "" || test.Metric == "" || !discoveryTestRules[test.Rule] || !sliceHasValues(test.Slice) {
+		if test.Mechanism == "" || test.Metric == "" || !DiscoveryTestRules[test.Rule] || !sliceHasValues(test.Slice) {
 			continue
 		}
 		out = append(out, test)
@@ -411,9 +411,9 @@ func parseDiscoveryTests(raw any) []discoveryTest {
 	return out
 }
 
-// discoveryTestScript turns event tests into the detector script, so a test runs
+// DiscoveryTestScript turns event tests into the detector script, so a test runs
 // in the same sandbox and repeats on the holdout like any other query.
-func discoveryTestScript(tests []discoveryTest) (string, error) {
+func DiscoveryTestScript(tests []DiscoveryTest) (string, error) {
 	encoded, err := json.Marshal(tests)
 	if err != nil {
 		return "", err
@@ -428,11 +428,11 @@ return result
 `, nil
 }
 
-// seriesChangeTest asks whether a slice changed over time, either in its level
+// SeriesChangeTest asks whether a slice changed over time, either in its level
 // or by a sudden break in its usual movement. It is the only evidence available
 // when no other rows carry the measure. Rows without a time order cannot show a
 // change. timeFields are the pack's time columns, tried before ts and timestamp.
-func seriesChangeTest(hit detectedPattern, records []map[string]any, measure string, timeFields ...string) (float64, float64) {
+func SeriesChangeTest(hit Pattern, records []map[string]any, measure string, timeFields ...string) (float64, float64) {
 	values, ok := sliceSeries(hit, records, measure, timeFields...)
 	if !ok || len(values) < profileMinRows {
 		return 1, 0
@@ -541,18 +541,18 @@ func bestSplit(values []float64) int {
 	return at
 }
 
-// dropRedundantSlices keeps one finding when two describe the same rows at
+// DropRedundantSlices keeps one finding when two describe the same rows at
 // different widths. A narrow slice goes when it looks like the rest of a broad
 // one, so a pattern split into pieces is reported once, whole. After that, a broad
 // slice goes when it is ordinary without the narrower ones left inside it.
-func dropRedundantSlices(found []detectedPattern, records []map[string]any, fallbackMeasure string, timeFields ...string) []detectedPattern {
-	measureOf := func(hit detectedPattern) string { return first(hit.Measure, fallbackMeasure) }
-	inside := func(narrow, broad detectedPattern) bool {
+func DropRedundantSlices(found []Pattern, records []map[string]any, fallbackMeasure string, timeFields ...string) []Pattern {
+	measureOf := func(hit Pattern) string { return first(hit.Measure, fallbackMeasure) }
+	inside := func(narrow, broad Pattern) bool {
 		return measureOf(narrow) == measureOf(broad) && len(narrow.Slice) > len(broad.Slice) && sliceContains(narrow.Slice, broad.Slice)
 	}
 	// comparable is false when one side has too few rows to say anything.
-	differs := func(hit detectedPattern, rows []map[string]any) (different, comparable bool) {
-		in, rest := splitMeasure(hit, rows, measureOf(hit))
+	differs := func(hit Pattern, rows []map[string]any) (different, comparable bool) {
+		in, rest := SplitMeasure(hit, rows, measureOf(hit))
 		if len(in) < 2 || len(rest) < 2 {
 			return false, false
 		}
@@ -566,18 +566,18 @@ func dropRedundantSlices(found []detectedPattern, records []map[string]any, fall
 			}
 			within := []map[string]any{}
 			for _, rec := range records {
-				if sliceMatches(broad.Slice, rec) {
+				if SliceMatches(broad.Slice, rec) {
 					within = append(within, rec)
 				}
 			}
 			different, comparable := differs(narrow, within)
 			// A short event barely moves an average, so look for it separately.
-			in, rest := splitMeasure(narrow, within, measureOf(narrow))
-			dropped[i] = comparable && !different && extremeSharePValue(in, rest) > learning.DefaultAlpha
+			in, rest := SplitMeasure(narrow, within, measureOf(narrow))
+			dropped[i] = comparable && !different && ExtremeSharePValue(in, rest) > learning.DefaultAlpha
 		}
 	}
 	for i, broad := range found {
-		rest, narrower := []map[string]any{}, []detectedPattern{}
+		rest, narrower := []map[string]any{}, []Pattern{}
 		for j, other := range found {
 			if !dropped[j] && inside(other, broad) {
 				narrower = append(narrower, other)
@@ -589,23 +589,23 @@ func dropRedundantSlices(found []detectedPattern, records []map[string]any, fall
 		for _, rec := range records {
 			covered := false
 			for _, hit := range narrower {
-				covered = covered || sliceMatches(hit.Slice, rec)
+				covered = covered || SliceMatches(hit.Slice, rec)
 			}
 			if !covered {
 				rest = append(rest, rec)
 			}
 		}
-		left, others := splitMeasure(broad, rest, measureOf(broad))
+		left, others := SplitMeasure(broad, rest, measureOf(broad))
 		if len(left) >= 2 && (broad.LevelShift || len(others) < 2) {
 			// It was measured against its own past, so ask that again of what is left.
-			p, _ := seriesChangeTest(broad, rest, measureOf(broad), timeFields...)
+			p, _ := SeriesChangeTest(broad, rest, measureOf(broad), timeFields...)
 			dropped[i] = p > learning.DefaultAlpha
 			continue
 		}
 		different, _ := differs(broad, rest)
 		dropped[i] = !different
 	}
-	out := make([]detectedPattern, 0, len(found))
+	out := make([]Pattern, 0, len(found))
 	for i, hit := range found {
 		if !dropped[i] {
 			out = append(out, hit)
