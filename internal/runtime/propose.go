@@ -306,6 +306,9 @@ func (r *Runner) Propose(caseID, configurationID string) (model.Proposal, error)
 		if beforeFields, beforeValues, beforeErr := r.host.ParseFieldProposals(d, beforeParsed, cited); beforeErr == nil {
 			prop.AnswerBeforeLessons = beforeValues
 			prop.FieldsBeforeLessons = beforeFields
+		} else {
+			// An incomplete earlier answer cannot clear person_required.
+			prop.AnswerBeforeLessons = beforeLessons
 		}
 	} else if beforeLessons != nil {
 		prop.AnswerBeforeLessons = beforeLessons

@@ -102,20 +102,16 @@ func (s *Service) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 		}
 	} else {
 		route := s.routeReview(c, prop)
-		held := false
 		if prop.HeldForPin || prop.ProposalSetID != "" {
 			route = "person"
-			held = true
 		}
 		if c.Tainted && d.TaintPolicy.RequireApproval {
 			route = "person"
-			held = true
 		}
 		if d.Arbiter.ColdVerifier && prop.ColdVerifierVerdict != "confirm" && prop.ColdVerifierVerdict != "correct" {
 			route = "person"
-			held = true
 		}
-		route = s.applyPersonRequired(d, c, prop, route, held)
+		route = s.applyPersonRequired(d, c, prop, route)
 		c.ReviewRoute = route
 		c = s.Host.PreserveSettledCase(c)
 		if err := s.Host.SaveCase(c); err != nil {
@@ -283,19 +279,13 @@ func (s *Service) MeasureChecker(name string, knownWrong []model.Proposal) map[s
 	return map[string]any{"error_rate": rate, "known_wrong": len(knownWrong), "passed_wrong": slipped}
 }
 
-func (s *Service) applyPersonRequired(d model.Domain, c model.Case, prop model.Proposal, route string, held bool) string {
+func (s *Service) applyPersonRequired(d model.Domain, c model.Case, prop model.Proposal, route string) string {
 	if d.PersonRequired == nil || len(d.PersonRequired.When) == 0 {
 		return route
 	}
-	mode := governanceMode(d)
 	if personRequiredMatches(d, c, prop, s) {
 		return "person"
 	}
-	// Autonomous mode keeps the ordinary review route. Marking the case
-	// standing without a standing permission would leave it undecided and
-	// out of the review queue.
-	_ = mode
-	_ = held
 	return route
 }
 
