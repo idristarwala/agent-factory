@@ -109,6 +109,74 @@ func TestDiscoverySQLAliasAvoidsCaseInsensitiveCollision(t *testing.T) {
 	}
 }
 
+func TestDiscoverySQLFoldsColumnCaseAcrossRows(t *testing.T) {
+	records := []map[string]any{
+		{"id": "1", "GROUP": "a"},
+		{"id": "2", "group": "b"},
+	}
+	rows, err := executeDiscoverySQL(`SELECT sql_group FROM records ORDER BY sql_group`, records, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, row := range rows {
+		value := asString(row["group"])
+		if value == "" {
+			value = asString(row["GROUP"])
+		}
+		got = append(got, value)
+	}
+	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("case-folded group values = %#v", rows)
+	}
+}
+
+func TestDiscoverySQLRejectsSameRowCaseCollision(t *testing.T) {
+	records := []map[string]any{
+		{"id": "1", "GROUP": "a", "group": "b"},
+	}
+	if _, err := executeDiscoverySQL(`SELECT sql_group FROM records`, records, 20); err == nil {
+		t.Fatal("same-row GROUP and group should be refused")
+	}
+}
+
+func TestDiscoverySQLHoldoutKeepsDiscoveryAlias(t *testing.T) {
+	discovery := []map[string]any{
+		{"id": "1", "group": "a", "sql_group": "taken", "value": 1.0},
+		{"id": "2", "group": "b", "sql_group": "taken", "value": 9.0},
+	}
+	aliases := discoverySQLAliases(discovery)
+	if aliases["group"] != "sql_group_2" {
+		t.Fatalf("discovery alias = %#v", aliases)
+	}
+	schema, err := discoverySQLSchemaFrom(discovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holdout := []map[string]any{
+		{"id": "h1", "group": "a", "value": 1.0},
+		{"id": "h2", "group": "b", "value": 9.0},
+	}
+	query := `SELECT sql_group_2, value FROM records WHERE sql_group_2 = 'b'`
+	if _, err := executeDiscoverySQL(query, holdout, 20); err == nil {
+		t.Fatal("holdout without the discovery schema should not invent sql_group_2")
+	}
+	rows, err := executeDiscoverySQLSchema(query, holdout, 20, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || asString(rows[0]["group"]) != "b" {
+		t.Fatalf("holdout lost the discovery alias: %#v", rows)
+	}
+	missing, err := executeDiscoverySQLSchema(`SELECT sql_group FROM records WHERE id = 'h1'`, holdout, 20, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 1 || missing[0]["sql_group"] != nil {
+		t.Fatalf("omitted discovery column was not NULL: %#v", missing)
+	}
+}
+
 func TestDiscoverySQLAliasReadsReservedColumn(t *testing.T) {
 	records := []map[string]any{
 		{"id": "s1", "table": "sales", "store_id": "S2"},

@@ -150,6 +150,7 @@ func (f *Factory) rescoreDetectedPattern(subjectID string) (bool, float64, error
 	}
 	cand := detectedPattern{Slice: evidence.Slice, Mechanism: evidence.Mechanism, QueryKind: evidence.QueryKind, Query: evidence.Query, Measure: evidence.Measure, SliceKeys: keys, LevelShift: evidence.LevelShift, EventOver: evidence.EventOver}
 	plan := candidateQueryPlan(cand, keys)
+	plan.sqlSchema = evidence.sqlSchema
 	if !planHasQuery(plan) {
 		// Without a query to run again, the slice test needs the direction.
 		cand.Effect = evidence.Effect

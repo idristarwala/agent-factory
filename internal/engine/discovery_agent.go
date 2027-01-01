@@ -192,7 +192,7 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 		if pre.Repaired != "" {
 			query = pre.Repaired
 		}
-		rows, err := executeDiscoverySQL(query, records, 20000)
+		rows, err := executeDiscoverySQLSchema(query, records, 20000, plan.sqlSchema)
 		if err != nil {
 			return nil, err
 		}
@@ -519,18 +519,29 @@ func sliceSupport(hit detectedPattern, records []map[string]any) int {
 }
 
 func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([]map[string]any, error) {
+	return executeDiscoverySQLSchema(query, records, maxRows, discoverySQLSchema{})
+}
+
+func executeDiscoverySQLSchema(query string, records []map[string]any, maxRows int, schema discoverySQLSchema) ([]map[string]any, error) {
 	if err := sqlLooksReadOnly(query); err != nil {
 		return nil, err
 	}
 	if maxRows <= 0 {
 		maxRows = 20000
 	}
+	if len(schema.names) == 0 {
+		var err error
+		schema, err = discoverySQLSchemaFrom(records)
+		if err != nil {
+			return nil, err
+		}
+	}
 	db, err := sql.Open("sqlite", "file:"+ids.New("discsql")+"?mode=memory")
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
-	names, sources, aliases := discoverySQLColumns(records)
+	names, sources, aliases := schema.names, schema.sources, schema.aliases
 	cols := make([]string, len(names))
 	for i, name := range names {
 		cols[i] = quoteSQLIdent(name) + " TEXT"
@@ -548,15 +559,19 @@ func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([
 	for i, rec := range records {
 		args := make([]any, len(names))
 		for j, name := range sources {
-			if name == "id" && asString(rec["id"]) == "" {
+			value, present, err := discoverySQLRecordValue(rec, name)
+			if err != nil {
+				return nil, err
+			}
+			if name == "id" && (!present || asString(value) == "") {
 				args[j] = fmt.Sprintf("row-%d", i+1)
 				continue
 			}
-			if rec[name] == nil {
+			if !present || value == nil {
 				args[j] = nil
 				continue
 			}
-			args[j] = fmt.Sprint(rec[name])
+			args[j] = fmt.Sprint(value)
 		}
 		if _, err := db.Exec(stmt, args...); err != nil {
 			return nil, err
@@ -594,14 +609,32 @@ func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([
 	return out, rows.Err()
 }
 
+// discoverySQLSchema is the column layout one discovery SQL run loads.
+type discoverySQLSchema struct {
+	names   []string
+	sources []string
+	aliases map[string]string
+}
+
+func discoverySQLSchemaFrom(records []map[string]any) (discoverySQLSchema, error) {
+	names, sources, aliases, err := discoverySQLColumns(records)
+	if err != nil {
+		return discoverySQLSchema{}, err
+	}
+	return discoverySQLSchema{names: names, sources: sources, aliases: aliases}, nil
+}
+
 // discoverySQLColumns lists the loaded columns, including a safe alias for each
 // SQLite keyword. Names are unique without regard to case, because SQLite is.
-func discoverySQLColumns(records []map[string]any) (names, sources []string, aliases map[string]string) {
+func discoverySQLColumns(records []map[string]any) (names, sources []string, aliases map[string]string, err error) {
 	names = []string{"id"}
 	sources = []string{"id"}
 	taken := map[string]bool{"id": true}
 	extra := []string{}
 	for _, rec := range records {
+		if err := rejectSQLCaseCollision(rec); err != nil {
+			return nil, nil, nil, err
+		}
 		for key := range rec {
 			folded := strings.ToLower(key)
 			if !safeSQLIdent(key) || taken[folded] {
@@ -625,7 +658,33 @@ func discoverySQLColumns(records []map[string]any) (names, sources []string, ali
 		sources = append(sources, key)
 		aliases[key] = alias
 	}
-	return names, sources, aliases
+	return names, sources, aliases, nil
+}
+
+func rejectSQLCaseCollision(rec map[string]any) error {
+	seen := map[string]string{}
+	for key := range rec {
+		folded := strings.ToLower(key)
+		if prev, ok := seen[folded]; ok && prev != key {
+			return fmt.Errorf("record has both %q and %q", prev, key)
+		}
+		seen[folded] = key
+	}
+	return nil
+}
+
+// discoverySQLRecordValue reads a column without regard to case. A missing
+// column is absent, and two spellings on one row are refused.
+func discoverySQLRecordValue(rec map[string]any, name string) (any, bool, error) {
+	if err := rejectSQLCaseCollision(rec); err != nil {
+		return nil, false, err
+	}
+	for key, value := range rec {
+		if strings.EqualFold(key, name) {
+			return value, true, nil
+		}
+	}
+	return nil, false, nil
 }
 
 // restoreDiscoverySQLAliases copies an alias projection back to the original
@@ -744,7 +803,10 @@ func discoverySQLAlias(name string, taken map[string]bool) string {
 }
 
 func discoverySQLAliases(records []map[string]any) map[string]string {
-	_, _, aliases := discoverySQLColumns(records)
+	_, _, aliases, err := discoverySQLColumns(records)
+	if err != nil {
+		return nil
+	}
 	return aliases
 }
 
