@@ -308,21 +308,32 @@ func (f *Factory) addPackDetectorFindings(ctx context.Context, d model.Domain, r
 		if src := overlappingModelPath(out, hit, measure, records); src != "" {
 			hit.Path = src
 		}
-		// This field's own check names what happened in a slice. Replace the
-		// earlier finding only when it named the same mechanism, or the same
-		// non-empty change over time. A different name stays, and the detector
-		// hit keeps pack_detector.
+		// This field's own check names what happened in a slice. A model's other
+		// name for the same measure there is a guess at the same event, unless
+		// the two names are for different changes over time. A query the model
+		// ran already found those rows, so that finding stays and the detector
+		// does not add a second name. The detector hit keeps the model source
+		// only when sameModelPlanCredit says so.
 		kept := out[:0]
+		queryFound := false
 		for _, old := range out {
 			sameMeasure := first(old.Measure, measure) == first(hit.Measure, measure)
 			sameSlice := fmt.Sprint(old.Slice) == fmt.Sprint(hit.Slice) && sameMeasure
 			sameModelRows := sameMeasure && discoveryFindingSource(old.Path) == discoveryPathModelPlan && sameMeasureRows(old, hit, records, measure)
-			if (sameSlice || sameModelRows) && sameModelPlanCredit(old, hit) {
+			is, was := changeKind(hit.Mechanism), changeKind(old.Mechanism)
+			if (sameSlice || sameModelRows) && (is == "" || was == "" || is == was) {
+				if modelQueryFinding(old) && !sameModelPlanCredit(old, hit) {
+					queryFound = true
+					kept = append(kept, old)
+				}
 				continue
 			}
 			kept = append(kept, old)
 		}
-		out = append(kept, hit)
+		out = kept
+		if !queryFound {
+			out = append(out, hit)
+		}
 	}
 	return out
 }
@@ -582,6 +593,20 @@ func measureRowIndexes(hit detectedPattern, records []map[string]any, measure st
 		out[i] = true
 	}
 	return out
+}
+
+// modelQueryFinding reports a finding the model produced by running a query,
+// rather than by naming a slice for the engine to test.
+func modelQueryFinding(hit detectedPattern) bool {
+	if discoveryFindingSource(hit.Path) != discoveryPathModelPlan {
+		return false
+	}
+	switch hit.QueryKind {
+	case "sql", "starlark":
+		return true
+	default:
+		return false
+	}
 }
 
 // sameModelPlanCredit reports whether a model finding named the same event as a

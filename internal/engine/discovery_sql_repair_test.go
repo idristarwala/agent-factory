@@ -248,19 +248,7 @@ func TestOverlayKeepsModelCreditForSameTicketRows(t *testing.T) {
 		}},
 	}}
 	out := (&Factory{}).addPackDetectorFindings(context.Background(), d, InvestigationRequest{}, records, have, "ticket_count", d.PatternVocab.SliceKeys)
-	modelKept, detectorKept := false, false
-	for _, hit := range out {
-		if hit.Mechanism == "slice_difference" && hit.Path == discoveryPathModelPlan {
-			modelKept = true
-		}
-		if hit.Mechanism == "ticket_burst_pos_version" && hit.Path == discoveryPathFallback {
-			detectorKept = true
-		}
-		if hit.Mechanism == "ticket_burst_pos_version" && hit.Path == discoveryPathModelPlan {
-			t.Fatalf("a different mechanism took model-plan credit: %#v", out)
-		}
-	}
-	if !modelKept || !detectorKept {
+	if len(out) != 1 || out[0].Mechanism != "ticket_burst_pos_version" || out[0].Path != discoveryPathFallback {
 		t.Fatalf("a different mechanism on the same ticket rows must stay pack_detector: %#v", out)
 	}
 	have[0].Mechanism = "ticket_burst_pos_version"
