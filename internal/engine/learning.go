@@ -1232,10 +1232,17 @@ func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 		return nil, err
 	}
 	var flaggedProps, flaggedActs, used []string
-	props, _ := f.listKind("proposal")
-	for _, raw := range props {
-		prop, _ := decode[model.Proposal](raw)
-		if contains(prop.LessonIDs, lessonID) {
+	usages, err := f.Store.ListLessonUsage(lessonID)
+	if err != nil {
+		return nil, err
+	}
+	for _, usage := range usages {
+		switch usage.SubjectKind {
+		case "proposal":
+			prop, getErr := f.getProposal(usage.SubjectID)
+			if getErr != nil {
+				continue
+			}
 			c, _ := f.getCase(prop.CaseID)
 			if c.DecisionID != "" {
 				used = append(used, c.DecisionID)
@@ -1248,18 +1255,19 @@ func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 				}
 				flaggedProps = append(flaggedProps, prop.ID)
 			}
-		}
-	}
-	acts, _ := f.listKind("action")
-	for _, raw := range acts {
-		action, _ := decode[model.Action](raw)
-		if contains(action.LessonIDs, lessonID) && (action.State == model.ActionProposed || action.State == model.ActionAuthorized) {
-			action.Flagged = true
-			action.FlagReason = "a lesson it used was withdrawn"
-			if err := f.save("action", action.ID, action); err != nil {
-				return nil, err
+		case "action":
+			action, getErr := f.getAction(usage.SubjectID)
+			if getErr != nil {
+				continue
 			}
-			flaggedActs = append(flaggedActs, action.ID)
+			if action.State == model.ActionProposed || action.State == model.ActionAuthorized {
+				action.Flagged = true
+				action.FlagReason = "a lesson it used was withdrawn"
+				if err := f.save("action", action.ID, action); err != nil {
+					return nil, err
+				}
+				flaggedActs = append(flaggedActs, action.ID)
+			}
 		}
 	}
 	result := map[string]any{"configuration_id": cfg.ID, "flagged_proposals": flaggedProps, "flagged_actions": flaggedActs, "decisions_that_used_it": used}

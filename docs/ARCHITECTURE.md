@@ -318,7 +318,7 @@ Conflict settlement order is higher authority, then more specific scope, then as
 
 ## Storage model
 
-Physical tables are defined in `internal/store`, in `schema.go` and the migrations. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. The store keeps indexed hot columns `domain_id`, `state`, `case_id`, `created_at`, and `tenant_id` beside the body, plus `scheduler_leases` for multi-node background jobs. Postgres keeps `records.body` as `JSONB` and hot `created_at` as `TIMESTAMPTZ`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
+Physical tables are defined in `internal/store`, in `schema.go` and the migrations. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. The store keeps indexed hot columns `domain_id`, `state`, `case_id`, `created_at`, and `tenant_id` beside the body, plus `scheduler_leases` for multi-node background jobs. `lesson_usage` records which proposals and actions used each lesson so withdrawal and pause do not scan every record. Tenant filters are bound with typed helpers rather than SQL keyword slicing. Postgres keeps `records.body` as `JSONB` and hot `created_at` as `TIMESTAMPTZ`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
 
 ### Physical tables
 
@@ -391,6 +391,7 @@ Physical tables are defined in `internal/store`, in `schema.go` and the migratio
 | `investigation_partitions` | `(tenant_id, id)` | Search partitions and their leases |
 | `observation_archive` | `(tenant_id, case_id, content_hash)` | Full text of trimmed tool output, for later recall |
 | `model_facts` | `(tenant_id, provider, model, capability)` | Request options that each model accepts or refuses |
+| `lesson_usage` | `(tenant_id, lesson_id, subject_kind, subject_id)` | Indexed links from a lesson to the proposals and actions that used it |
 
 ### Logical `records.kind` values
 
@@ -676,6 +677,13 @@ erDiagram
     TEXT ciphertext
     TEXT updated_at
   }
+  lesson_usage {
+    TEXT tenant_id PK
+    TEXT lesson_id PK
+    TEXT subject_kind PK
+    TEXT subject_id PK
+    TEXT case_id
+  }
 
   proveit_runs {
     TEXT id PK
@@ -699,6 +707,7 @@ erDiagram
   work_queue ||--o| records : mirrors_work
   open_members }o--|| records : points_at_case
   decisions_by_proposal }o--|| records : points_at_decision
+  lesson_usage }o--|| records : indexes_lesson_use
 ```
 
 ```mermaid
@@ -722,6 +731,8 @@ erDiagram
   PROPOSAL ||--o| DECISION : decided_once
   FEEDBACK ||--o{ LESSON : originates
   LESSON }o--o{ CONFIGURATION : activated_in
+  LESSON }o--o{ PROPOSAL : used_by
+  LESSON }o--o{ ACTION : used_by
   ACTION ||--o| PREVIEW : shows
   ACTION ||--o| AUTHORIZATION : permits
   ACTION ||--o{ RECEIPT : records

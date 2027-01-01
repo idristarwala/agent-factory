@@ -34,12 +34,7 @@ func (s *Store) AppendBoardMessageTx(tx *sql.Tx, msg model.CaseBoardMessage) (mo
 		}
 	}
 	var next int
-	seqQuery := `SELECT COALESCE(MAX(seq), 0) + 1 FROM case_board_messages WHERE case_id = ?`
-	seqArgs := []any{msg.CaseID}
-	if tenant := s.currentTenantID(); tenant != "" {
-		seqQuery += ` AND tenant_id = ?`
-		seqArgs = append(seqArgs, tenant)
-	}
+	seqQuery, seqArgs := s.bindTenant(`SELECT COALESCE(MAX(seq), 0) + 1 FROM case_board_messages WHERE case_id = ?`, []any{msg.CaseID}, "", true)
 	if err := tx.QueryRow(s.q(seqQuery), seqArgs...).Scan(&next); err != nil {
 		return model.CaseBoardMessage{}, err
 	}
@@ -72,13 +67,8 @@ func (s *Store) AppendBoardMessageTx(tx *sql.Tx, msg model.CaseBoardMessage) (mo
 }
 
 func (s *Store) ListBoardMessages(caseID string) ([]model.CaseBoardMessage, error) {
-	query := `SELECT id, case_id, seq, author_id, author_role, mentions, evidence_refs, kind, body, token_usage, created_at
-		FROM case_board_messages WHERE case_id = ?`
-	args := []any{caseID}
-	if tenant := s.currentTenantID(); tenant != "" {
-		query += ` AND tenant_id = ?`
-		args = append(args, tenant)
-	}
+	query, args := s.bindTenant(`SELECT id, case_id, seq, author_id, author_role, mentions, evidence_refs, kind, body, token_usage, created_at
+		FROM case_board_messages WHERE case_id = ?`, []any{caseID}, "", true)
 	query += ` ORDER BY seq ASC`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -98,12 +88,7 @@ func (s *Store) ListBoardMessages(caseID string) ([]model.CaseBoardMessage, erro
 
 func (s *Store) BoardMessageCount(caseID string) (int, error) {
 	var n int
-	query := `SELECT COUNT(*) FROM case_board_messages WHERE case_id = ?`
-	args := []any{caseID}
-	if tenant := s.currentTenantID(); tenant != "" {
-		query += ` AND tenant_id = ?`
-		args = append(args, tenant)
-	}
+	query, args := s.bindTenant(`SELECT COUNT(*) FROM case_board_messages WHERE case_id = ?`, []any{caseID}, "", true)
 	err := s.reader().QueryRow(s.q(query), args...).Scan(&n)
 	return n, err
 }

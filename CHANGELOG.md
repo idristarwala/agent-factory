@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Store
+
+- Lesson withdrawal and pause look up affected proposals and actions in the indexed `lesson_usage` table. Schema version 25 backfills that table from existing records. Saving a proposal or action updates the record and its usage rows in one transaction. Tenant filters are bound with typed helpers, including the default empty tenant, and store tests cover every migration up and down on SQLite and PostgreSQL. The Go coverage floor is 60%. See #761.
+
 ### Engine
 
 - Pattern discovery reports now tag every finding as `model_plan`, `pack_detector`, or `tool_scan` and score those sources separately. A model plan keeps that credit only when it already named the same rows and the same mechanism, or the same non-empty change over time. A different name with no change kind stays `pack_detector`. Same-row checks use record positions, because ids can repeat across tables. Discovery SQL reads every table and stores missing cells as SQL NULL. A reserved column name is also available under a safe alias, such as `sql_table` for `table`, and the query is run as written. Discovery Starlark may be longer than the ordinary 8,192-byte CodeMode cap. Each turn records the plan, its error, and its finding count. See #760.

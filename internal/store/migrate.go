@@ -50,6 +50,7 @@ func allMigrations() []migration {
 		{version: 22, up: (*Store).applySchemaV22, down: (*Store).MigrateDownV22},
 		{version: 23, up: (*Store).applySchemaV23, down: (*Store).MigrateDownV23},
 		{version: 24, up: (*Store).applySchemaV24, down: (*Store).MigrateDownV24},
+		{version: 25, up: (*Store).applySchemaV25, down: (*Store).MigrateDownV25},
 	}
 }
 
