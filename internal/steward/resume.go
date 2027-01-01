@@ -260,44 +260,52 @@ func (r *run) claimBuild() error {
 		liveBuilds.Delete(r.build.ID)
 		return r.host.Refuse("BuildSwarm", "build "+r.build.ID+" is still running")
 	}
+	stop := make(chan struct{})
+	r.leaseMu.Lock()
 	r.leaseToken = token
-	r.leaseStop = make(chan struct{})
-	go r.beatLease()
+	r.leaseStop = stop
+	r.leaseMu.Unlock()
+	go r.beatLease(stop, token)
 	return nil
 }
 
-func (r *run) beatLease() {
+func (r *run) beatLease(stop <-chan struct{}, token string) {
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {
 		select {
-		case <-r.leaseStop:
+		case <-stop:
 			return
 		case <-tick.C:
-			_ = r.host.Save("swarm_build_lease", r.build.ID, buildLease{PID: os.Getpid(), Token: r.leaseToken, UpdatedAt: r.host.NowISO()})
+			_ = r.host.Save("swarm_build_lease", r.build.ID, buildLease{PID: os.Getpid(), Token: token, UpdatedAt: r.host.NowISO()})
 		}
 	}
 }
 
 func (r *run) releaseBuild() {
-	if r.leaseStop != nil {
-		close(r.leaseStop)
-		r.leaseStop = nil
+	r.leaseMu.Lock()
+	stop := r.leaseStop
+	token := r.leaseToken
+	r.leaseStop = nil
+	r.leaseToken = ""
+	r.leaseMu.Unlock()
+	if stop != nil {
+		close(stop)
 	}
-	if r.build.ID == "" || r.leaseToken == "" {
+	if r.build.ID == "" || token == "" {
 		return
 	}
 	raw, err := r.host.Get("swarm_build_lease", r.build.ID)
 	if err != nil || raw == nil {
+		liveBuilds.Delete(r.build.ID)
 		return
 	}
 	saved, err := decode[buildLease](raw)
-	if err != nil || saved.Token != r.leaseToken {
+	if err != nil || saved.Token != token {
 		return
 	}
 	_ = r.host.Save("swarm_build_lease", r.build.ID, buildLease{})
 	liveBuilds.Delete(r.build.ID)
-	r.leaseToken = ""
 }
 
 func (r *run) hostBuildLive() bool {

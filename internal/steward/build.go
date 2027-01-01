@@ -398,6 +398,7 @@ type run struct {
 	// designDone is set once designing has finished and the final test may start.
 	designDone bool
 	// leaseToken is this run's claim on the build.
+	leaseMu    sync.Mutex
 	leaseToken string
 	leaseStop  chan struct{}
 	// tokenStopped is set when the token cap, not the spending limit, ended design work.
