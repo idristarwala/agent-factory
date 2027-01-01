@@ -75,7 +75,7 @@ For each role, `AGENT_FACTORY_<ROLE>_` accepts the suffixes `PROVIDER`, `MODEL`,
 
 `Retry-After` is honored. If an answer is cut off, the request is retried once with twice the budget, then once more in a compact form. An answer that is still incomplete is refused, never stored.
 
-Costs come from a built-in price list unless the domain sets `unit_costs`.
+Costs come from a built-in price list unless the domain sets `unit_costs`. The list includes lower prices for cached tokens and higher ones for cache writes and long prompts. `unit_costs` charge every prompt token the same.
 
 ## Storage
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 
@@ -369,10 +370,10 @@ func usageCostModel(d model.Domain, usage providers.Usage, fallback float64, mod
 			if rest.Total == 0 {
 				return reported
 			}
-			return reported + usageCostModel(d, providers.Usage{PromptTokens: rest.Prompt, CompletionTokens: rest.Completion, TotalTokens: rest.Total}, 0, modelID)
+			return reported + usageCostModel(d, providers.Usage{PromptTokens: rest.Prompt, CompletionTokens: rest.Completion, TotalTokens: rest.Total, AdjustUSD: usage.AdjustUSD}, 0, modelID)
 		}
 		if catalogPrompt, catalogCompletion, ok := providers.TokenRatesUSD(modelID); ok {
-			return float64(usage.PromptTokens)*catalogPrompt + float64(usage.CompletionTokens)*catalogCompletion
+			return math.Max(0, float64(usage.PromptTokens)*catalogPrompt+float64(usage.CompletionTokens)*catalogCompletion+usage.AdjustUSD)
 		}
 		warnUnpriced(modelID)
 		tokenRate = 0.0001

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
@@ -53,5 +54,46 @@ func TestAModelWithoutAPriceWarnsOnce(t *testing.T) {
 	usageCostModel(model.Domain{}, usage, 0, "gpt-6-luna")
 	if strings.Contains(logs.String(), "gpt-6-luna") {
 		t.Fatal("warned about a model with a price")
+	}
+}
+
+func TestCachedTokensLowerTheListPriceOnly(t *testing.T) {
+	usage := providers.Usage{PromptTokens: 1_000_000, CacheReadInputTokens: 1_000_000, AdjustUSD: -3.8}
+	sum := toProviderUsage(addProviderUsage(addProviderUsage(model.TokenUsage{}, usage), usage))
+	if got := usageCostModel(model.Domain{}, sum, 0, "claude-opus-5-6"); got < 0.399 || got > 0.401 {
+		t.Errorf("two cached calls cost %v, want 0.40", got)
+	}
+	mixed := providers.AddUsage(usage, providers.Usage{PromptTokens: 10, CostUSD: 1})
+	if got := usageCostModel(model.Domain{}, mixed, 0, "claude-opus-5-6"); got < 1.199 || got > 1.201 {
+		t.Errorf("a cached call and a reported charge cost %v, want 1.20", got)
+	}
+	own := model.Domain{UnitCosts: map[string]float64{"prompt_token": 0.000001}}
+	if got := usageCostModel(own, usage, 0, "claude-opus-5-6"); got < 0.999 || got > 1.001 {
+		t.Errorf("unit costs gave %v, want 1", got)
+	}
+}
+
+func TestACheckpointKeepsThePriceAdjustment(t *testing.T) {
+	// A long Claude prompt, and a write to its cache, cost more than the list price.
+	usage := providers.Usage{PromptTokens: 101_000, CompletionTokens: 100, TotalTokens: 101_100, CacheCreationInputTokens: 50_000, AdjustUSD: 0.0406}
+	stored := func(payload map[string]any) map[string]any {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	want := usageCostModel(model.Domain{}, usage, 0, "claude-haiku-5-5")
+	resumed := responseFromCheckpoint(stored(checkpointFromResponse(providers.Response{Usage: usage})))
+	if got := usageCostModel(model.Domain{}, resumed.Usage, 0, "claude-haiku-5-5"); got != want || got < usage.AdjustUSD {
+		t.Errorf("a resumed call costs %v, want %v", got, want)
+	}
+	trace := traceFromCheckpoint(stored(checkpointFromTrace(model.ToolTrace{Usage: &model.TokenUsage{AdjustUSD: 0.0406}})), 1, providers.ToolCall{})
+	if trace.Usage == nil || trace.Usage.AdjustUSD != 0.0406 {
+		t.Errorf("a resumed tool call lost the adjustment: %+v", trace.Usage)
 	}
 }
