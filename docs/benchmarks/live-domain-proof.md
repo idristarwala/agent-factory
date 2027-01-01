@@ -49,7 +49,7 @@ To continue a stopped run, raise the total cap and resume that results directory
 python3 benchmarks/live-domain-proof/harness/run.py --offline --resume benchmarks/live-domain-proof/results/<dir> --spend-cap-usd 10
 ```
 
-The new cap is the cumulative total, not an extra allowance. It must be higher than the spend already recorded. Finished domains stay as they are and are not rerun. An unfinished domain continues from its last finished step when the saved database is still there, and otherwise rebuilds. Prior spend counts against the new cap, and the proxy still refuses a call that would pass it. The scorecard shows total spend across attempts and records each attempt with its cap. Budget refusals are not scored as wrong answers. Eval token totals are priced at the dearer of the worker and steward catalog rates.
+The new cap is the cumulative total, not an extra allowance. It must be higher than the spend already recorded. The saved run keeps the full list of domains it meant to run, including ones it never reached. Finished domains stay as they are and are not rerun. An unfinished domain continues from its last finished step when the saved database is still there, and otherwise rebuilds. Specialists stay on until the team eval has finished. Prior spend counts against the new cap. If other calls are still holding a reservation, the proxy waits for them to settle before it refuses. The scorecard shows total spend across attempts and records each attempt with its cap. Budget refusals are not scored as wrong answers. Eval token totals are priced at the dearer of the worker and steward catalog rates.
 
 A live run of all four domains is meant to cost a few dollars. The default cap is the hard stop.
 

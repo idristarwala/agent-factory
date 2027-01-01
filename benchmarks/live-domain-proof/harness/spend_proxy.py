@@ -35,6 +35,7 @@ class SpendCap:
         self.refused = self.spent >= self.limit
         self.on_change = on_change
         self._lock = threading.Lock()
+        self._ready = threading.Condition(self._lock)
 
     def _changed(self) -> None:
         if self.on_change is not None:
@@ -42,23 +43,31 @@ class SpendCap:
 
     def take(self) -> float:
         with self._lock:
-            left = self.limit - self.spent - self.held
-            # Refuse when the full reservation does not fit. A partial hold
-            # would let a dearer reply push spent past the cap.
-            if self.refused or left < self.reserve:
-                self.refused = True
-                raise CapReached("spend cap reached")
-            held = self.reserve
-            self.held += held
+            while True:
+                left = self.limit - self.spent - self.held
+                # Refuse only when nothing is still held. Calls in progress may
+                # settle for less than their reservation and free room.
+                if self.spent >= self.limit or (left < self.reserve and self.held <= 1e-12):
+                    self.refused = True
+                    self._ready.notify_all()
+                    raise CapReached("spend cap reached")
+                if left >= self.reserve:
+                    held = self.reserve
+                    self.held += held
+                    break
+                self._ready.wait()
         self._changed()
         return held
 
     def pay(self, held: float, cost: float) -> None:
         with self._lock:
             self.held = max(0.0, self.held - held)
+            if self.held < 1e-12:
+                self.held = 0.0
             self.spent += max(0.0, cost)
             if self.spent >= self.limit:
                 self.refused = True
+            self._ready.notify_all()
         self._changed()
 
     def snapshot(self) -> dict[str, float | bool]:

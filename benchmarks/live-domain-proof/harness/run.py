@@ -367,9 +367,9 @@ def refuse_resume_cap(new_cap: float, spent: float) -> None:
         raise SystemExit(f"resume cap {new_cap} must be higher than spend already recorded ({spent})")
 
 
-def write_ledger(path: Path, spent: float, held: float, cap: float, attempts: list[dict[str, Any]]) -> None:
+def write_ledger(path: Path, spent: float, held: float, cap: float, attempts: list[dict[str, Any]], selected_domains: list[str] | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"spent_usd": spent, "held_usd": held, "cap_usd": cap, "attempts": attempts}
+    payload = {"spent_usd": spent, "held_usd": held, "cap_usd": cap, "attempts": attempts, "selected_domains": selected_domains or []}
     tmp = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
@@ -526,9 +526,11 @@ def run_domain(
             spent += note_eval_cost(before, row["team"])
             if cap and cap.snapshot().get("refused") and ((row["team"].get("scored") or 0) < len(holdout) or row["team"].get("run_error")):
                 row["team"] = unfinished_score(domain["metric"], "spend cap reached during the team eval", len(holdout))
-            disable = run_cli(bin_path, ["disable-specialists", "--domain", domain["id"]], local)
-            if disable.returncode != 0:
-                row["team"]["run_error"] = ((row["team"].get("run_error") or "") + " disable-specialists: " + (disable.stderr or ""))[:1500]
+            team_finished = not row["team"].get("unfinished") and not row["team"].get("run_error") and (row["team"].get("scored") or 0) > 0
+            if team_finished:
+                disable = run_cli(bin_path, ["disable-specialists", "--domain", domain["id"]], local)
+                if disable.returncode != 0:
+                    row["team"]["run_error"] = ((row["team"].get("run_error") or "") + " disable-specialists: " + (disable.stderr or ""))[:1500]
         if checkpoint:
             checkpoint(row)
     else:
@@ -541,9 +543,16 @@ def run_domain(
             "cost_usd": 0.0,
         }
 
+    team_ready = (not row["team_kept"]) or (
+        not (row.get("team") or {}).get("unfinished")
+        and not (row.get("team") or {}).get("run_error")
+        and ((row.get("team") or {}).get("scored") or 0) > 0
+    )
     if single_done:
         row["single"] = prior_single
         spent += float((prior_single or {}).get("cost_usd") or 0.0)
+    elif not team_ready:
+        row["single"] = unfinished_score(domain["metric"], "team eval did not finish", len(holdout))
     elif not allow_eval():
         row["single"] = {
             "metric": domain["metric"],
@@ -637,9 +646,10 @@ def main() -> int:
     bin_path = binary()
     selected = [item for item in DOMAINS if not args.domain or item["id"] in args.domain]
     if resume_dir is not None and not args.domain:
-        saved_ids = [row.get("id") for row in prior_report.get("domains") or [] if row.get("id")]
-        if saved_ids:
-            selected = [item for item in DOMAINS if item["id"] in saved_ids] or selected
+        saved_ids = list(prior_report.get("selected_domains") or prior_ledger.get("selected_domains") or [])
+        if not saved_ids:
+            saved_ids = [item["id"] for item in DOMAINS]
+        selected = [item for item in DOMAINS if item["id"] in saved_ids] or selected
     spent = already_spent
     prior_rows = {row.get("id"): row for row in prior_report.get("domains") or []}
     rows: list[dict[str, Any]] = []
@@ -666,8 +676,8 @@ def main() -> int:
             spent_now = float(snap["spent"])
             held_now = float(snap["held"])
             attempt["spent_after_usd"] = spent_now + held_now
-            write_ledger(out / "spend.json", spent_now, held_now, args.spend_cap_usd, attempts)
-            write_results(out, make_report(mode, args.spend_cap_usd, spent_now, stopped_now, reason, current_rows, args.offline, attempts))
+            write_ledger(out / "spend.json", spent_now, held_now, args.spend_cap_usd, attempts, [item["id"] for item in selected])
+            write_results(out, make_report(mode, args.spend_cap_usd, spent_now, stopped_now, reason, current_rows, args.offline, attempts, [item["id"] for item in selected]))
 
     cap.on_change = lambda _snap: persist(saved_rows, stopped, stop_reason)
     persist(saved_rows, False, "")
@@ -720,8 +730,12 @@ def main() -> int:
 
     attempt["spent_after_usd"] = spent
     attempt["finished_at"] = datetime.now(timezone.utc).isoformat()
-    report = make_report(mode, args.spend_cap_usd, spent, stopped, stop_reason, rows, args.offline, attempts)
-    write_ledger(out / "spend.json", spent, 0.0, args.spend_cap_usd, attempts)
+    missing = [item["id"] for item in selected if item["id"] not in {row.get("id") for row in rows}]
+    if missing:
+        stopped = True
+        stop_reason = stop_reason or "run did not finish"
+    report = make_report(mode, args.spend_cap_usd, spent, stopped, stop_reason, rows, args.offline, attempts, [item["id"] for item in selected])
+    write_ledger(out / "spend.json", spent, 0.0, args.spend_cap_usd, attempts, [item["id"] for item in selected])
     write_results(out, report)
     print(json.dumps({"out": str(out), "spent_usd": spent, "stopped_early": stopped, "domains": [row["id"] for row in rows]}))
     if args.offline and offline_failed(rows):
@@ -740,6 +754,7 @@ def make_report(
     rows: list[dict[str, Any]],
     offline: bool,
     attempts: list[dict[str, Any]] | None = None,
+    selected_domains: list[str] | None = None,
 ) -> dict[str, Any]:
     limitations = list(LIMITATIONS)
     if offline:
@@ -752,6 +767,7 @@ def make_report(
         "stopped_early": stopped,
         "stop_reason": stop_reason,
         "attempts": attempts or [],
+        "selected_domains": selected_domains or [row.get("id") for row in rows],
         "worker_model": WORKER_MODEL if not offline else "fake-provider",
         "steward_model": STEWARD_MODEL if not offline else "fake-provider",
         "judge_model": JUDGE_MODEL if not offline else "fake-provider",

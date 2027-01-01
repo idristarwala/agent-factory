@@ -163,6 +163,28 @@ class SpendCapTests(unittest.TestCase):
         self.assertLessEqual(cap.snapshot()["spent"], 0.05)
         self.assertLess(cap.snapshot()["limit"] - cap.snapshot()["spent"], 0.02)
 
+    def test_waiting_call_proceeds_after_held_reservation_settles(self) -> None:
+        cap = SpendCap(0.15, reserve=0.10)
+        first = cap.take()
+        started = threading.Event()
+        finished = threading.Event()
+        result: dict[str, float] = {}
+
+        def waiter() -> None:
+            started.set()
+            result["held"] = cap.take()
+            finished.set()
+
+        thread = threading.Thread(target=waiter)
+        thread.start()
+        self.assertTrue(started.wait(1))
+        self.assertFalse(finished.wait(0.2))
+        cap.pay(first, 0.01)
+        self.assertTrue(finished.wait(1))
+        self.assertEqual(result["held"], 0.10)
+        cap.pay(result["held"], 0.01)
+        thread.join(1)
+
     def test_dropped_connection_charges_the_reservation(self) -> None:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         from harness.spend_proxy import SpendProxy
@@ -615,6 +637,183 @@ class OfflineHarnessTests(unittest.TestCase):
             scorecard = (Path(tmp) / "SCORECARD.md").read_text(encoding="utf-8")
             self.assertIn("Attempt 1: cap `4.2`", scorecard)
             self.assertIn("Attempt 2: cap `10.0`", scorecard)
+
+    def test_resume_runs_domains_the_first_attempt_never_reached(self) -> None:
+        binary = REPO / "agent-factory"
+        if not binary.exists():
+            subprocess.run(["go", "build", "-o", str(binary), "./cmd/agent-factory"], cwd=str(REPO), check=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = os.environ.copy()
+            env["AGENT_FACTORY_BIN"] = str(binary)
+            env["LIVE_DOMAIN_PROOF_FAKE_COST"] = "0.01"
+            first = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "harness" / "run.py"),
+                    "--offline",
+                    "--rounds",
+                    "1",
+                    "--spend-cap-usd",
+                    "2.50",
+                    "--out",
+                    tmp,
+                ],
+                cwd=str(REPO),
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=300,
+            )
+            self.assertNotEqual(first.returncode, 0, first.stderr + first.stdout)
+            before = json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))
+            self.assertEqual(before["selected_domains"], ["incident-triage", "retail-demand", "support-routing", "document-extraction"])
+            self.assertEqual(before["domains"][0]["id"], "incident-triage")
+            self.assertTrue(before["domains"][0].get("unfinished") or before["stopped_early"])
+            self.assertLess(len(before["domains"]), 4)
+            resumed = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "harness" / "run.py"),
+                    "--offline",
+                    "--resume",
+                    tmp,
+                    "--rounds",
+                    "1",
+                    "--spend-cap-usd",
+                    "20",
+                ],
+                cwd=str(REPO),
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=300,
+            )
+            self.assertEqual(resumed.returncode, 0, resumed.stderr + resumed.stdout)
+            after = json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))
+            self.assertEqual([row["id"] for row in after["domains"]], before["selected_domains"])
+            self.assertFalse(after["stopped_early"])
+            for row in after["domains"]:
+                self.assertFalse(row.get("unfinished"), row.get("id"))
+                self.assertGreater((row.get("single") or {}).get("scored") or 0, 0)
+            self.assertLessEqual(after["spent_usd"], 20.0 + 1e-9)
+
+    def test_resume_after_a_cut_team_eval_keeps_the_team_score(self) -> None:
+        binary = REPO / "agent-factory"
+        if not binary.exists():
+            subprocess.run(["go", "build", "-o", str(binary), "./cmd/agent-factory"], cwd=str(REPO), check=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = os.environ.copy()
+            env["AGENT_FACTORY_BIN"] = str(binary)
+            env["LIVE_DOMAIN_PROOF_FAKE_COST"] = "0.01"
+            first = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "harness" / "run.py"),
+                    "--offline",
+                    "--domain",
+                    "support-routing",
+                    "--rounds",
+                    "1",
+                    "--spend-cap-usd",
+                    "3.30",
+                    "--out",
+                    tmp,
+                ],
+                cwd=str(REPO),
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=300,
+            )
+            self.assertNotEqual(first.returncode, 0, first.stderr + first.stdout)
+            before = json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))
+            row = before["domains"][0]
+            self.assertTrue(row.get("team_kept"), row.get("build"))
+            self.assertTrue((row.get("team") or {}).get("unfinished"), row.get("team"))
+            resumed = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "harness" / "run.py"),
+                    "--offline",
+                    "--resume",
+                    tmp,
+                    "--rounds",
+                    "1",
+                    "--spend-cap-usd",
+                    "12",
+                ],
+                cwd=str(REPO),
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=300,
+            )
+            self.assertEqual(resumed.returncode, 0, resumed.stderr + resumed.stdout)
+            after = json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))
+            team = after["domains"][0].get("team") or {}
+            single = after["domains"][0].get("single") or {}
+            self.assertFalse(team.get("unfinished"), team)
+            self.assertAlmostEqual(team.get("value"), 0.625)
+            self.assertAlmostEqual(single.get("value"), 1.0 / 6.0)
+            self.assertGreater(team.get("value"), single.get("value"))
+
+    def test_resume_from_each_stop_matches_an_uninterrupted_run(self) -> None:
+        binary = REPO / "agent-factory"
+        if not binary.exists():
+            subprocess.run(["go", "build", "-o", str(binary), "./cmd/agent-factory"], cwd=str(REPO), check=True)
+        env = os.environ.copy()
+        env["AGENT_FACTORY_BIN"] = str(binary)
+        env["LIVE_DOMAIN_PROOF_FAKE_COST"] = "0.01"
+
+        def run(args: list[str], out: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, str(ROOT / "harness" / "run.py"), "--offline", "--rounds", "1", "--out", out, *args],
+                cwd=str(REPO),
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=300,
+            )
+
+        with tempfile.TemporaryDirectory() as baseline_dir:
+            baseline_proc = run(["--domain", "incident-triage", "--domain", "support-routing", "--spend-cap-usd", "20"], baseline_dir)
+            self.assertEqual(baseline_proc.returncode, 0, baseline_proc.stderr + baseline_proc.stdout)
+            baseline = json.loads((Path(baseline_dir) / "results.json").read_text(encoding="utf-8"))
+
+        # Two stops keep CI short: one during the first domain, and one after it
+        # finishes with the second domain not yet done. The other resume tests
+        # cover a cut team eval and domains the first run never reached.
+        for cap in ("2.50", "4.20"):
+            with self.subTest(cap=cap):
+                with tempfile.TemporaryDirectory() as tmp:
+                    first = run(["--domain", "incident-triage", "--domain", "support-routing", "--spend-cap-usd", cap], tmp)
+                    self.assertNotEqual(first.returncode, 0, first.stderr + first.stdout)
+                    before = json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))
+                    self.assertTrue(before["stopped_early"] or not before["domains"], before)
+                    finished_ids = {
+                        row["id"]: row["build"]["id"]
+                        for row in before["domains"]
+                        if row.get("build") and not row.get("unfinished") and not row.get("build_error")
+                    }
+                    resumed = run(["--resume", tmp, "--spend-cap-usd", "20"], tmp)
+                    self.assertEqual(resumed.returncode, 0, resumed.stderr + resumed.stdout)
+                    after = json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))
+                    self.assertFalse(after["stopped_early"], after.get("stop_reason"))
+                    self.assertEqual([row["id"] for row in after["domains"]], ["incident-triage", "support-routing"])
+                    for got, want in zip(after["domains"], baseline["domains"]):
+                        self.assertEqual(got.get("team_kept"), want.get("team_kept"), got["id"])
+                        self.assertEqual((got.get("team") or {}).get("value"), (want.get("team") or {}).get("value"), got["id"])
+                        self.assertEqual((got.get("single") or {}).get("value"), (want.get("single") or {}).get("value"), got["id"])
+                        if got["id"] in finished_ids:
+                            self.assertEqual(got["build"]["id"], finished_ids[got["id"]])
+                    self.assertLessEqual(after["spent_usd"], 20.0 + 1e-9)
+                    stopped_spend = float(before["spent_usd"])
+                    baseline_spend = float(baseline["spent_usd"])
+                    if stopped_spend > 0.05:
+                        # A finished domain must not be paid for twice.
+                        self.assertLess(after["spent_usd"], stopped_spend + baseline_spend - 0.05)
+                    else:
+                        self.assertLessEqual(after["spent_usd"], baseline_spend + 0.05)
 
     def test_offline_failed_when_a_build_fails(self) -> None:
         self.assertTrue(offline_failed([]))
