@@ -284,7 +284,11 @@ def _statsforecast(history: list[float], horizon: int, requested_period: int, mo
             "engine": "python-stdlib-fallback",
             "model": "python-stdlib-fallback-naive",
             "fallback": True,
-            "fallback_note": "series is too short for a statsforecast backtest; repeating the last value",
+            "fallback_note": (
+                "series is too short for a statsforecast backtest; repeating the last value"
+                if choice is None or int(choice.get("folds") or 0) == 0
+                else "naive won the backtest; repeating the last value"
+            ),
             "point": _naive(history, horizon),
             "period": period,
             "horizon": horizon,

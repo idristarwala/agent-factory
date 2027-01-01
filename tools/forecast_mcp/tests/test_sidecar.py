@@ -61,6 +61,7 @@ class SidecarTests(unittest.TestCase):
         choice = _choose_statsforecast_model([1, 2, 3, 4, 5], 2, 0)
         self.assertEqual(choice["model"], "naive")
         self.assertIn("last value", choice["reason"])
+        self.assertEqual(choice["folds"], 0)
 
     def test_statsforecast_backend_fails_when_missing(self) -> None:
         try:

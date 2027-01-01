@@ -255,6 +255,32 @@ func TestSelectIntermittentCanPreferSBA(t *testing.T) {
 	}
 }
 
+func TestSelectShortSeriesKeepsLastValueFallback(t *testing.T) {
+	history := []any{10.0, 11.0, 12.0, 11.0, 12.0, 13.0, 12.0}
+	got, err := Handle(ToolSelectForecastModel, map[string]any{"values": history, "horizon": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	if row["selected"] != "naive" {
+		t.Fatalf("selected=%v, want naive", row["selected"])
+	}
+	reason := row["selection_reason"].(string)
+	if !strings.Contains(reason, "too short") || !strings.Contains(reason, "last value") {
+		t.Fatalf("reason=%q", reason)
+	}
+	if row["metric"] != "mae" {
+		t.Fatalf("metric=%v", row["metric"])
+	}
+	fc, err := Handle(ToolForecastSeries, map[string]any{"values": history, "horizon": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fc.(map[string]any)["selected"] != "naive" {
+		t.Fatalf("forecast_series selected %v", fc.(map[string]any)["selected"])
+	}
+}
+
 func TestSelectForecastModelReportsReason(t *testing.T) {
 	history := weeklyStockHistory()
 	got, err := Handle(ToolSelectForecastModel, map[string]any{

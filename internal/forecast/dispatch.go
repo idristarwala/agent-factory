@@ -310,6 +310,7 @@ func toolSelect(args map[string]any) (any, error) {
 	reason := ""
 	requestedPeriod := intArg(args["period"], 0)
 	metric := "mase"
+	shortFallback := false
 	if class.Class != "intermittent" && class.Class != "lumpy" {
 		choice := ChooseAutoModel(history, horizon, requestedPeriod, boolArg(args["non_negative"], true))
 		best = choice.Model
@@ -318,8 +319,14 @@ func toolSelect(args map[string]any) (any, error) {
 		for model, score := range choice.Scores {
 			scores[model] = score
 		}
+		// Fewer than two folds is the documented last-value fallback. Do not let a
+		// later MASE loop replace that choice or mix metrics.
+		shortFallback = choice.Folds < 2
 	}
 	for _, model := range models {
+		if shortFallback {
+			break
+		}
 		if _, seen := scores[model]; seen {
 			continue
 		}
