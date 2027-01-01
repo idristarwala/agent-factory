@@ -4,7 +4,7 @@
 
 ### Evaluation
 
-- The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
+- The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use ordinary ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
 
 ### Domains
 

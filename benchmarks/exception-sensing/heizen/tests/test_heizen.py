@@ -43,6 +43,11 @@ class HeizenAdapterTests(unittest.TestCase):
         self.assertEqual(report["patterns"]["missed"], [])
         self.assertGreater(report["dedup"]["train"]["planted"], 0)
         self.assertTrue(report["dedup"]["train"]["gold_hidden_from_agent"])
+        self.assertTrue(report["dedup"]["heldout"]["gold_hidden_from_agent"])
+        self.assertTrue(report["dedup"]["train"]["ids_hide_duplicates"])
+        self.assertTrue(report["dedup"]["heldout"]["ids_hide_duplicates"])
+        self.assertTrue(report["dedup"]["train"]["repeat_text_seen_on_originals"])
+        self.assertTrue(report["dedup"]["heldout"]["repeat_text_seen_on_originals"])
         self.assertEqual(report["dedup"]["train"]["missing_original"], [])
         self.assertIn("accuracy", report["severity"]["heldout_per_code_majority"])
         self.assertIn("accuracy", report["resolution_kind"]["heldout_per_code_majority"])
@@ -55,6 +60,25 @@ class HeizenAdapterTests(unittest.TestCase):
         self.assertTrue(train)
         self.assertTrue(held)
         self.assertEqual(train & held, set())
+
+    def test_duplicate_ids_and_text_do_not_reveal_repeats(self) -> None:
+        for split in ("train", "heldout"):
+            agent_rows = score.read_jsonl(SAMPLE / split / "agent.jsonl")
+            labels = {row["id"]: row for row in score.read_jsonl(SAMPLE / split / "labels.jsonl")}
+            ids = [row["id"] for row in agent_rows]
+            for index, left in enumerate(ids):
+                for right in ids[index + 1 :]:
+                    self.assertNotIn(left, right)
+                    self.assertNotIn(right, left)
+            originals = [row for row in agent_rows if not labels[row["id"]].get("duplicate_of")]
+            original_texts = [row["description"] for row in originals]
+            for row in agent_rows:
+                self.assertFalse(row["id"].endswith("-R1"))
+                self.assertNotIn("second report", row["description"].lower())
+                self.assertNotIn("same operational event", row["description"].lower())
+                if labels[row["id"]].get("duplicate_of"):
+                    paraphrase = row["description"].split("; ")[-1].rstrip(".")
+                    self.assertTrue(any(paraphrase in text for text in original_texts), row["id"])
 
     def test_descriptions_are_deterministic_and_omit_codes(self) -> None:
         first = prepare.paraphrase("B-PRC", "EX-1", 832)

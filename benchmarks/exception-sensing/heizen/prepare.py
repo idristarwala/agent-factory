@@ -16,6 +16,7 @@ import random
 import sys
 import urllib.request
 import zipfile
+from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -208,13 +209,41 @@ def paraphrase(code: str, record_id: str, seed: int) -> str:
     return text
 
 
-def agent_record(row: dict[str, str], seed: int) -> dict[str, str]:
+def other_paraphrase(code: str, original_id: str, seed: int) -> str:
+    chosen = paraphrase(code, original_id, seed)
+    for option in PARAPHRASES[code]:
+        if option != chosen:
+            return option
+    return chosen
+
+
+def shift_date(value: str, split_cut: str) -> str:
+    day = datetime.strptime(value, "%Y-%m-%d")
+    forward = day + timedelta(days=1)
+    shifted = forward if (value < split_cut) == (forward.strftime("%Y-%m-%d") < split_cut) else day - timedelta(days=1)
+    return shifted.strftime("%Y-%m-%d")
+
+
+def next_ordinary_id(used: set[str]) -> str:
+    numbers = []
+    for item in used:
+        if item.startswith("EX-") and item[3:].isdigit():
+            numbers.append(int(item[3:]))
+    candidate = (max(numbers) + 1) if numbers else 200001
+    while True:
+        record_id = f"EX-{candidate:06d}"
+        if record_id not in used and not any(record_id in other or other in record_id for other in used):
+            return record_id
+        candidate += 1
+
+
+def agent_record(row: dict[str, str], seed: int, description: str | None = None) -> dict[str, str]:
     record_id = row["exception_id"]
-    description = paraphrase(row["code"], record_id, seed)
+    if description is None:
+        description = paraphrase(row["code"], record_id, seed)
     site = row.get("site") or "unknown site"
     supplier = row.get("supplier_id") or "no supplier"
-    repeat = " A second report of the same operational event arrived." if record_id.endswith("-R1") else ""
-    text = f"{site}; {supplier}; {description}.{repeat}"
+    text = f"{site}; {supplier}; {description}."
     return {
         "id": record_id,
         "created_date": row["created_date"],
@@ -277,15 +306,24 @@ def keep_planted(rows: list[dict[str, str]], per_code: int, planted_keep: int, o
     return chosen
 
 
-def plant_duplicates(rows: list[dict[str, str]], seed: int, count: int) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+def plant_duplicates(
+    rows: list[dict[str, str]],
+    seed: int,
+    count: int,
+    used_ids: set[str],
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     rng = random.Random(seed)
     pool = list(rows)
     rng.shuffle(pool)
     extras = []
     labels = []
+    cut = MANIFEST["split"]["heldout_from"]
     for row in pool[:count]:
         clone = dict(row)
-        clone["exception_id"] = row["exception_id"] + "-R1"
+        clone["exception_id"] = next_ordinary_id(used_ids)
+        used_ids.add(clone["exception_id"])
+        clone["created_date"] = shift_date(row["created_date"], cut)
+        clone["_repeat_of"] = row["exception_id"]
         extras.append(clone)
         labels.append(label_record(clone, duplicate_of=row["exception_id"]))
     return extras, labels
@@ -298,13 +336,44 @@ def write_jsonl(path: Path, rows: list[dict[str, str]]) -> None:
             handle.write(json.dumps(row, sort_keys=True) + "\n")
 
 
-def write_split(out_dir: Path, train: list[dict[str, str]], held: list[dict[str, str]], seed: int, dup_count: int) -> dict:
-    train_dups, train_dup_labels = plant_duplicates(train, seed, dup_count)
-    held_dups, held_dup_labels = plant_duplicates(held, seed + 1, max(1, dup_count // 2))
+def repeat_description(row: dict[str, str], seed: int, original_texts: list[str]) -> str:
+    original_id = row["_repeat_of"]
+    preferred = other_paraphrase(row["code"], original_id, seed)
+    if any(preferred in text for text in original_texts):
+        return preferred
+    fallback = paraphrase(row["code"], original_id, seed)
+    if any(fallback in text for text in original_texts):
+        return fallback
+    raise SystemExit(f"repeat of {original_id} has no paraphrase used by an original")
+
+
+def agent_rows_for(originals: list[dict[str, str]], repeats: list[dict[str, str]], seed: int) -> list[dict[str, str]]:
+    original_agents = [agent_record(row, seed) for row in originals]
+    original_texts = [row["description"] for row in original_agents]
+    repeat_agents = [
+        agent_record(row, seed, description=repeat_description(row, seed, original_texts))
+        for row in repeats
+    ]
+    return original_agents + repeat_agents
+
+
+def write_split(
+    out_dir: Path,
+    train: list[dict[str, str]],
+    held: list[dict[str, str]],
+    seed: int,
+    dup_count: int,
+    used_ids: set[str] | None = None,
+) -> dict:
+    reserved = set(used_ids or ())
+    reserved.update(row["exception_id"] for row in train)
+    reserved.update(row["exception_id"] for row in held)
+    train_dups, train_dup_labels = plant_duplicates(train, seed, dup_count, reserved)
+    held_dups, held_dup_labels = plant_duplicates(held, seed + 1, max(1, dup_count // 2), reserved)
     train_all = train + train_dups
     held_all = held + held_dups
-    write_jsonl(out_dir / "train" / "agent.jsonl", [agent_record(row, seed) for row in train_all])
-    write_jsonl(out_dir / "heldout" / "agent.jsonl", [agent_record(row, seed) for row in held_all])
+    write_jsonl(out_dir / "train" / "agent.jsonl", agent_rows_for(train, train_dups, seed))
+    write_jsonl(out_dir / "heldout" / "agent.jsonl", agent_rows_for(held, held_dups, seed))
     write_jsonl(out_dir / "train" / "labels.jsonl", [label_record(row) for row in train] + train_dup_labels)
     write_jsonl(out_dir / "heldout" / "labels.jsonl", [label_record(row) for row in held] + held_dup_labels)
     summary = {
@@ -364,7 +433,14 @@ def main() -> int:
         train = keep_planted(train, per_code=2, planted_keep=10, other_keep=3)
         held = keep_planted(held, per_code=1, planted_keep=6, other_keep=2)
     out = Path(args.out) if args.out else (SAMPLE if args.write_sample else CACHE / "prepared")
-    summary = write_split(out, train, held, int(MANIFEST["seed"]), dup_count=6)
+    summary = write_split(
+        out,
+        train,
+        held,
+        int(MANIFEST["seed"]),
+        dup_count=6,
+        used_ids={row["exception_id"] for row in rows},
+    )
     print(json.dumps(summary, indent=2))
     return 0
 

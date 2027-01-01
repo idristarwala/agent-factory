@@ -63,8 +63,26 @@ def read_jsonl(path: Path) -> list[dict]:
     return rows
 
 
+REPEAT_MARKERS = (
+    "second report",
+    "same operational event",
+    "-r1",
+)
+
+
+def ids_hide_duplicates(agent_rows: list[dict]) -> bool:
+    ids = [str(row.get("id") or "") for row in agent_rows]
+    for index, left in enumerate(ids):
+        for right in ids[index + 1 :]:
+            if left and right and (left in right or right in left):
+                return False
+    return True
+
+
 def leak_report(agent_rows: list[dict]) -> list[str]:
     leaks = []
+    if not ids_hide_duplicates(agent_rows):
+        leaks.append("an agent id contains or extends another id")
     for row in agent_rows:
         for key in row:
             if key in LABEL_COLUMNS or key in {"family", "code", "severity", "owner_role", "resolution_kind"}:
@@ -76,6 +94,9 @@ def leak_report(agent_rows: list[dict]) -> list[str]:
         for name in TYPE_NAMES:
             if name.lower() in blob:
                 leaks.append(f"{row.get('id')}: agent row contains type name {name}")
+        for marker in REPEAT_MARKERS:
+            if marker in blob:
+                leaks.append(f"{row.get('id')}: agent row contains repeat marker {marker}")
     return leaks
 
 
@@ -193,10 +214,24 @@ def dedup_report(agent_rows: list[dict], labels: list[dict]) -> dict:
     leaked = [row["id"] for row in agent_rows if row.get("related_id")]
     originals = {dup for dup in gold.values() if dup}
     missing_original = sorted(originals - {row["id"] for row in agent_rows})
+    original_texts = [
+        row.get("description") or ""
+        for row in agent_rows
+        if row["id"] not in set(planted)
+    ]
+    unique_repeat_text = []
+    by_id = {row["id"]: row for row in agent_rows}
+    for row_id in planted:
+        text = (by_id.get(row_id) or {}).get("description") or ""
+        paraphrase = text.split("; ")[-1].rstrip(".")
+        if paraphrase and not any(paraphrase in original for original in original_texts):
+            unique_repeat_text.append(row_id)
     return {
         "planted": len(planted),
-        "gold_hidden_from_agent": leaked == [],
+        "gold_hidden_from_agent": leaked == [] and ids_hide_duplicates(agent_rows) and unique_repeat_text == [],
         "missing_original": missing_original,
+        "ids_hide_duplicates": ids_hide_duplicates(agent_rows),
+        "repeat_text_seen_on_originals": unique_repeat_text == [],
     }
 
 
