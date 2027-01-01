@@ -1,41 +1,16 @@
-package engine
+package discovery
 
 import (
 	"context"
 	"fmt"
 	"math"
 	"math/rand"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
-
-// clinicRecords holds two kinds of row with no column hints. One site's waits
-// jump halfway through, and one clinic's visits stop for a while.
-func clinicRecords(broken bool) []map[string]any {
-	rng := rand.New(rand.NewSource(4))
-	out := []map[string]any{}
-	for hour := 0; hour < 60; hour++ {
-		at := fmt.Sprintf("2026-05-%02dT%02d:00:00Z", 1+hour/24, hour%24)
-		for _, site := range []string{"north", "south", "west"} {
-			wait := 20 + rng.Float64()*4
-			if broken && site == "west" && hour >= 30 {
-				wait += 15
-			}
-			out = append(out, map[string]any{"table": "waits", "ts": at, "site": site, "wait_minutes": wait})
-			visits := float64(5 + rng.Intn(4))
-			if broken && site == "south" && hour >= 10 && hour < 34 {
-				visits = 0
-			}
-			out = append(out, map[string]any{"table": "visits", "ts": at, "site": site, "clinic": site + "-a", "visits": visits})
-		}
-	}
-	return out
-}
 
 type replyProvider struct {
 	replies []map[string]any
@@ -50,15 +25,9 @@ func (p *replyProvider) Complete(_ context.Context, req providers.Request) (prov
 	return providers.Response{Parsed: p.replies[at]}, nil
 }
 
-func discoverWith(t *testing.T, prov *replyProvider, d model.Domain, records []map[string]any) (DiscoveryQueryPlan, []detectedPattern) {
+func discoverWith(t *testing.T, prov *replyProvider, d model.Domain, records []map[string]any) (DiscoveryQueryPlan, []Pattern) {
 	t.Helper()
-	f, err := Open(filepath.Join(t.TempDir(), "factory.db"), providers.NewOffline(), clock.NewFrozen())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = f.Close() })
-	f.Provider = prov
-	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, InvestigationRequest{Question: "What changed at our clinics?"}, records, "all")
+	plan, found, err := loopWith(prov).RunDiscoverySpecialist(context.Background(), d, Request{Question: "What changed at our clinics?"}, records, "all")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +40,7 @@ func TestDiscoveryNeedsOnlyAGoalAndFindsSeveralPatterns(t *testing.T) {
 		"tests":    []any{map[string]any{"mechanism": "zero_run", "slice": map[string]any{"site": "south", "clinic": "south-a"}, "measure": "visits", "rule": "zero_run", "min_run": 12}},
 	}}}
 	plan, found := discoverWith(t, prov, model.Domain{ID: "goal-only"}, clinicRecords(true))
-	if plan.Path != discoveryPathModelPlan || len(prov.seen) != 1 {
+	if plan.Path != "model_plan" || len(prov.seen) != 1 {
 		t.Fatalf("path %s after %d calls", plan.Path, len(prov.seen))
 	}
 	got := map[string]bool{}
@@ -122,7 +91,7 @@ func TestDetectorStillRunsWhenTheModelFindsSomething(t *testing.T) {
 	for _, hit := range found {
 		paths[hit.Mechanism] = hit.Path
 	}
-	if paths["regime_shift"] != discoveryPathModelPlan || paths["closed_clinic"] != discoveryPathFallback {
+	if paths["regime_shift"] != "model_plan" || paths["closed_clinic"] != discoveryPathFallback {
 		t.Fatalf("paths %v", paths)
 	}
 }
@@ -136,7 +105,7 @@ func seriesRecords(values []float64) []map[string]any {
 }
 
 func TestSingleSeriesNeedsAChangeOverTime(t *testing.T) {
-	hit := detectedPattern{Slice: map[string]any{"series": "a"}}
+	hit := Pattern{Slice: map[string]any{"series": "a"}}
 	rejected := func(phi float64) int {
 		n := 0
 		for seed := int64(0); seed < 400; seed++ {
@@ -199,10 +168,10 @@ func TestShortBurstCountsButNoiseDoesNot(t *testing.T) {
 }
 
 func TestScriptThatIgnoresTheDataIsTestedAsAClaim(t *testing.T) {
-	f := &Factory{}
+	f := &Loop{}
 	plan := DiscoveryQueryPlan{Kind: "starlark", Measure: "wait_minutes", Starlark: `result = [{"mechanism": "regime_shift", "slice": {"site": "west"}, "support": 60, "effect": 9.0}]`}
-	found, err := f.executeDiscoveryPlan(context.Background(), plan, model.Domain{}, InvestigationRequest{}, clinicRecords(true))
-	if err != nil || len(found) != 1 || found[0].QueryKind != discoveryKindClaim || found[0].Query != "" {
+	found, err := f.ExecuteDiscoveryPlan(context.Background(), plan, model.Domain{}, Request{}, clinicRecords(true))
+	if err != nil || len(found) != 1 || found[0].QueryKind != "slice_claim" || found[0].Query != "" {
 		t.Fatalf("a constant script would repeat itself on any holdout: %#v %v", found, err)
 	}
 }
@@ -217,9 +186,9 @@ func TestRedundantSlicesCollapse(t *testing.T) {
 			}
 		}
 	}
-	broad := detectedPattern{Mechanism: "regime_shift", Slice: map[string]any{"site": "west"}, Measure: "wait_minutes"}
-	narrow := detectedPattern{Mechanism: "slice_difference", Slice: map[string]any{"site": "west", "door": "main"}, Measure: "wait_minutes"}
-	got := dropRedundantSlices([]detectedPattern{narrow, broad}, records, "")
+	broad := Pattern{Mechanism: "regime_shift", Slice: map[string]any{"site": "west"}, Measure: "wait_minutes"}
+	narrow := Pattern{Mechanism: "slice_difference", Slice: map[string]any{"site": "west", "door": "main"}, Measure: "wait_minutes"}
+	got := dropRedundantSlices([]Pattern{narrow, broad}, records, "")
 	if len(got) != 1 {
 		t.Fatalf("one change reported %d times: %#v", len(got), got)
 	}
@@ -230,7 +199,7 @@ func TestScriptsMayUsePythonNoneChecksAndSum(t *testing.T) {
 waits = [r["wait_minutes"] for r in records if r.get("site") == "west" and r.get("wait_minutes") is not None]
 result = [{"mechanism": "regime_shift", "slice": {"site": "west"}, "effect": sum(waits) / len(waits)}] if waits else []
 `}
-	found, err := (&Factory{}).executeDiscoveryPlan(context.Background(), plan, model.Domain{}, InvestigationRequest{}, clinicRecords(true))
+	found, err := (&Loop{}).ExecuteDiscoveryPlan(context.Background(), plan, model.Domain{}, Request{}, clinicRecords(true))
 	if err != nil || len(found) != 1 || found[0].Effect < 20 || found[0].QueryKind != "starlark" {
 		t.Fatalf("%#v %v", found, err)
 	}
@@ -265,7 +234,7 @@ func TestSignalsTellAChangedCycleFromAJump(t *testing.T) {
 		}
 	}
 	for name, ok := range map[string]bool{"seasonality_break": true, "regime_shift": false} {
-		hit := detectedPattern{Mechanism: name, Slice: map[string]any{"series": "a"}}
+		hit := Pattern{Mechanism: name, Slice: map[string]any{"series": "a"}}
 		if p, _ := seriesChangeTest(hit, seriesRecords(cycle), "value"); (p < 1e-3) != ok {
 			t.Fatalf("%s on a changed cycle gave p=%g", name, p)
 		}
@@ -292,11 +261,11 @@ func supplierRecords() []map[string]any {
 }
 
 func TestAPatternSplitIntoPiecesIsReportedWhole(t *testing.T) {
-	found := []detectedPattern{{Mechanism: "late_delivery", Slice: map[string]any{"supplier": "a"}, Measure: "days"}}
+	found := []Pattern{{Mechanism: "late_delivery", Slice: map[string]any{"supplier": "a"}, Measure: "days"}}
 	for _, store := range []string{"s1", "s2", "s3", "s4", "s5", "s6"} {
-		found = append(found, detectedPattern{Mechanism: "late_delivery", Slice: map[string]any{"supplier": "a", "store": store}, Measure: "days"})
+		found = append(found, Pattern{Mechanism: "late_delivery", Slice: map[string]any{"supplier": "a", "store": store}, Measure: "days"})
 	}
-	got := verifyDiscoveryFindings(found, supplierRecords(), DiscoveryQueryPlan{Measure: "days"})
+	got := VerifyDiscoveryFindings(found, supplierRecords(), DiscoveryQueryPlan{Measure: "days"})
 	if len(got) != 1 || len(got[0].Slice) != 1 {
 		t.Fatalf("the whole supplier is late, not separate stores: %#v", got)
 	}
@@ -307,7 +276,7 @@ func TestAPatternSplitIntoPiecesIsReportedWhole(t *testing.T) {
 			rec["days"] = rec["days"].(float64) - 4
 		}
 	}
-	got = verifyDiscoveryFindings(found[:2], records, DiscoveryQueryPlan{Measure: "days"})
+	got = VerifyDiscoveryFindings(found[:2], records, DiscoveryQueryPlan{Measure: "days"})
 	if len(got) != 1 || len(got[0].Slice) != 2 {
 		t.Fatalf("only one store is late: %#v", got)
 	}
@@ -348,9 +317,9 @@ func TestAShortEventIsNotMergedIntoABroaderClaim(t *testing.T) {
 			}
 		}
 	}
-	event := detectedPattern{Mechanism: "stockout", Slice: map[string]any{"store": "s2", "sku": "a"}, Measure: "sold"}
-	broad := detectedPattern{Mechanism: "slice_difference", Slice: map[string]any{"store": "s2"}, Measure: "sold"}
-	for _, hit := range dropRedundantSlices([]detectedPattern{event, broad}, records, "") {
+	event := Pattern{Mechanism: "stockout", Slice: map[string]any{"store": "s2", "sku": "a"}, Measure: "sold"}
+	broad := Pattern{Mechanism: "slice_difference", Slice: map[string]any{"store": "s2"}, Measure: "sold"}
+	for _, hit := range dropRedundantSlices([]Pattern{event, broad}, records, "") {
 		if hit.Mechanism == "stockout" {
 			return
 		}
@@ -367,11 +336,11 @@ func TestAWeakDetectorHitDoesNotReplaceAModelFinding(t *testing.T) {
 		}
 	}
 	d := model.Domain{PatternVocab: model.PatternVocab{Detectors: []model.PatternDetector{{Mechanism: "long_wait", GroupBy: []string{"site"}, Metric: "wait_minutes", Rule: "threshold_cross", Threshold: 1, MinRun: 1}}}}
-	have := []detectedPattern{
-		{Mechanism: "slice_difference", Slice: map[string]any{"site": "south"}, Measure: "wait_minutes", QueryKind: discoveryKindClaim, PValue: 1e-6},
-		{Mechanism: "long_wait", Slice: map[string]any{"site": "west"}, Measure: "visits", QueryKind: discoveryKindClaim, PValue: 1e-6},
+	have := []Pattern{
+		{Mechanism: "slice_difference", Slice: map[string]any{"site": "south"}, Measure: "wait_minutes", QueryKind: "slice_claim", PValue: 1e-6},
+		{Mechanism: "long_wait", Slice: map[string]any{"site": "west"}, Measure: "visits", QueryKind: "slice_claim", PValue: 1e-6},
 	}
-	got := (&Factory{}).addPackDetectorFindings(context.Background(), d, InvestigationRequest{}, records, have, "wait_minutes", []string{"site"})
+	got := (&Loop{}).AddPackDetectorFindings(context.Background(), d, Request{}, records, have, "wait_minutes", []string{"site"})
 	kept := map[string]bool{}
 	for _, hit := range got {
 		kept[hit.Mechanism+fmt.Sprint(hit.Slice)+hit.Measure] = true
@@ -425,11 +394,11 @@ func TestABroadChangeSurvivesAnEventInsideIt(t *testing.T) {
 			}
 		}
 	}
-	broad := detectedPattern{Mechanism: "regime_shift", Slice: map[string]any{"site": "west"}, Measure: "wait", LevelShift: true}
-	narrow := detectedPattern{Mechanism: "spike", Slice: map[string]any{"site": "west", "door": "side"}, Measure: "wait"}
+	broad := Pattern{Mechanism: "regime_shift", Slice: map[string]any{"site": "west"}, Measure: "wait", LevelShift: true}
+	narrow := Pattern{Mechanism: "spike", Slice: map[string]any{"site": "west", "door": "side"}, Measure: "wait"}
 	has := func(shift float64) bool {
 		add(shift)
-		for _, hit := range dropRedundantSlices([]detectedPattern{narrow, broad}, records, "") {
+		for _, hit := range dropRedundantSlices([]Pattern{narrow, broad}, records, "") {
 			if hit.LevelShift {
 				return true
 			}

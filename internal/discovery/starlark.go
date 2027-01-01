@@ -26,7 +26,7 @@ type DiscoveryQueryPlan struct {
 	TimeFields []string `json:"-"`
 	// SQLSchema is the discovery SQL layout. Holdout runs reuse it so an alias
 	// chosen during discovery still exists when a later partition omits a column.
-	SQLSchema SQLSchema
+	SQLSchema SQLSchema `json:"-"`
 }
 
 const discoveryStarlarkTemplate = `
@@ -287,8 +287,8 @@ func inferMeasure(req Request, records []map[string]any, vocab model.PatternVoca
 	}
 	// Nobody named a measure, so take the one with the strongest signal, and
 	// otherwise the first number in the largest table.
-	tables := ProfileDiscoveryTables(records, vocab.TimeFields)
-	if signals := ScanDiscoverySignals(tables); len(signals) > 0 {
+	tables := profileDiscoveryTables(records, vocab.TimeFields)
+	if signals := scanDiscoverySignals(tables); len(signals) > 0 {
 		return signals[0].Measure
 	}
 	for _, table := range tables {

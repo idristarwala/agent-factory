@@ -30,7 +30,7 @@ func clinicRecords(broken bool) []map[string]any {
 }
 
 func TestDiscoveryProfileFindsColumnsAndSignalsWithoutHints(t *testing.T) {
-	tables := ProfileDiscoveryTables(clinicRecords(true), nil)
+	tables := profileDiscoveryTables(clinicRecords(true), nil)
 	if len(tables) != 2 {
 		t.Fatalf("tables %#v", tables)
 	}
@@ -40,7 +40,7 @@ func TestDiscoveryProfileFindsColumnsAndSignalsWithoutHints(t *testing.T) {
 		}
 	}
 	want := map[string]bool{"level_change_over_time wait_minutes map[site:west]": true, "run_of_zeros visits map[clinic:south-a site:south]": true}
-	for _, sig := range ScanDiscoverySignals(tables) {
+	for _, sig := range scanDiscoverySignals(tables) {
 		delete(want, fmt.Sprint(sig.Shape, " ", sig.Measure, " ", sig.Slice))
 	}
 	if len(want) != 0 {
@@ -53,7 +53,7 @@ func TestDiscoveryProfileGroupsRowsWithoutATableName(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		records = append(records, map[string]any{"ts": fmt.Sprint(i), "site": "a", "cost": 1.0}, map[string]any{"ts": fmt.Sprint(i), "ward": "b", "beds": 2.0})
 	}
-	if tables := ProfileDiscoveryTables(records, nil); len(tables) != 2 {
+	if tables := profileDiscoveryTables(records, nil); len(tables) != 2 {
 		t.Fatalf("got %d tables", len(tables))
 	}
 }

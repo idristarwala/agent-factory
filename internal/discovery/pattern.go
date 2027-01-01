@@ -23,7 +23,7 @@ type Pattern struct {
 	// Every other p-value is recomputed from the records.
 	LevelShift bool
 	// EventOver marks an event that clearly started and stopped before the
-	// holdout, so later rows cannot repeat it. See EndedEvent.
+	// holdout, so later rows cannot repeat it. See endedEvent.
 	EventOver bool
 	// SQLSchema is the SQL layout this finding was executed against. Holdout
 	// and replication reuse it instead of rebuilding aliases from other rows.

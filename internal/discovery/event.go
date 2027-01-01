@@ -24,14 +24,14 @@ const (
 	EventOverReason = "the event started and ended before the holdout, so later data cannot repeat it; it passed the stricter test for past events"
 )
 
-// EndedEvent reports whether a finding is a past event: one unbroken stretch that
+// endedEvent reports whether a finding is a past event: one unbroken stretch that
 // stands far apart from every other reading of the slice, with normal readings
 // before and after it. The holdout is later data, so it shows a slice that is back
 // to normal and can neither repeat nor refute the event. A drift, a level shift
 // that lasts, and scattered extremes do not qualify. Nor does a slice whose normal
 // readings hold most of its difference from the other rows: that difference is
 // still going on, so later data can refute it.
-func EndedEvent(hit Pattern, records []map[string]any, measure string, timeFields ...string) bool {
+func endedEvent(hit Pattern, records []map[string]any, measure string, timeFields ...string) bool {
 	if hit.PValue > eventAlpha {
 		return false
 	}
@@ -69,7 +69,7 @@ func EndedEvent(hit Pattern, records []map[string]any, measure string, timeField
 // always sells a little more can still run out of stock. With no other rows there
 // is nothing to check.
 func eventExplains(event, normal []float64, hit Pattern, records []map[string]any, measure string) bool {
-	in, rest := SplitMeasure(hit, records, measure)
+	in, rest := splitMeasure(hit, records, measure)
 	if len(rest) < 2 {
 		return true
 	}

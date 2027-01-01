@@ -140,34 +140,5 @@ func rowsFromValue(v any) []map[string]any {
 }
 
 func truncatedAnswer(resp providers.Response) bool {
-	if resp.Truncated {
-		return true
-	}
-	finish := strings.ToLower(strings.TrimSpace(resp.FinishReason))
-	switch finish {
-	case "length", "max_tokens", "max_tokens_reached":
-		return true
-	}
-	if resp.Parsed == nil && looksLikeTruncatedJSON(resp.Text) {
-		return true
-	}
-	return false
-}
-
-func looksLikeTruncatedJSON(text string) bool {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return false
-	}
-	start := strings.Index(text, "{")
-	if start < 0 {
-		return false
-	}
-	var obj map[string]any
-	return json.Unmarshal([]byte(text[start:]), &obj) != nil
-}
-
-// DetectRecords runs pack detectors, then comparison, then series shifts.
-func DetectRecords(records []map[string]any, vocab model.PatternVocab) []Pattern {
-	return detectRecords(records, vocab)
+	return providers.TruncatedAnswer(resp)
 }

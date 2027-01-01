@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/domains"
@@ -28,112 +27,6 @@ func (s scriptedDiscoveryProvider) Complete(_ context.Context, req providers.Req
 	}
 	raw, _ := json.Marshal(s.plan)
 	return providers.Response{Text: string(raw), Parsed: s.plan}, nil
-}
-
-func TestDiscoverySpecialistExecutesScriptedStarlark(t *testing.T) {
-	f := openFactory(t)
-	scripted := scriptedDiscoveryProvider{plan: map[string]any{
-		"kind": "starlark",
-		"starlark": `
-findings = []
-grouped = {}
-for rec in records:
-    key = str(rec.get("store_id")) + "|" + str(rec.get("sku"))
-    grouped.setdefault(key, []).append(rec)
-for key, items in grouped.items():
-    zeros = 0
-    for rec in items:
-        if float(rec.get("sales_qty") or 0) == 0:
-            zeros += 1
-    if zeros >= 8:
-        parts = key.split("|")
-        findings.append({"mechanism": "phantom_inventory", "slice": {"store_id": parts[0], "sku": parts[1]}, "support": zeros, "effect": float(zeros), "measure": "sales_qty"})
-result = findings
-`,
-		"measure":    "sales_qty",
-		"slice_keys": []any{"store_id", "sku"},
-	}}
-	f.Provider = scripted
-	f.Roles.Worker = scripted
-	d, _, err := f.Define(engine.DefineInput{
-		Goal: "discover", Authorities: map[string][]string{"owner": {"decide", "act", "policy"}},
-		People: []model.Person{owner()}, AllowedAnswers: []string{"yes", "no"}, AllowedActions: []string{"mark"},
-		CaseDefinition: "row", Risk: "low", SpendingLimit: 50, HMax: 0.05, ExpertTimeLimit: 20,
-		Sources: []map[string]any{{"name": "x"}}, Checks: []map[string]any{{"name": "format"}},
-		RandomReviewRate: engine.Float64Ptr(-1),
-		PatternVocab:     model.PatternVocab{SliceKeys: []string{"store_id", "sku"}, Mechanisms: []string{"phantom_inventory"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var records []map[string]any
-	for i := 0; i < 16; i++ {
-		qty := 4.0
-		if i >= 4 {
-			qty = 0
-		}
-		records = append(records, map[string]any{"id": fmt.Sprintf("r%d", i), "store_id": "S2", "sku": "SKU-G1", "sales_qty": qty, "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", i)})
-		records = append(records, map[string]any{"id": fmt.Sprintf("c%d", i), "store_id": "S1", "sku": "SKU-D1", "sales_qty": 5.0, "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", i)})
-	}
-	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "find phantom inventory", Measures: []string{"sales_qty"}, GroupBy: []string{"store_id", "sku"}}, records, "all")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan.Kind != "starlark" || !strings.Contains(plan.Starlark, "phantom_inventory") {
-		t.Fatalf("plan %#v", plan)
-	}
-	if len(found) == 0 {
-		t.Fatal("expected starlark findings")
-	}
-	ok := false
-	for _, hit := range found {
-		if fmt.Sprint(hit.Slice["store_id"]) == "S2" && fmt.Sprint(hit.Slice["sku"]) == "SKU-G1" {
-			ok = true
-		}
-	}
-	if !ok {
-		t.Fatalf("missing planted slice: %#v", found)
-	}
-}
-
-func TestDiscoverySpecialistExecutesReadOnlySQL(t *testing.T) {
-	f := openFactory(t)
-	scripted := scriptedDiscoveryProvider{plan: map[string]any{
-		"kind":       "sql",
-		"sql":        "SELECT store_id, sku, AVG(CAST(sales_qty AS REAL)) AS mean_value, COUNT(*) AS n FROM records GROUP BY store_id, sku",
-		"measure":    "sales_qty",
-		"slice_keys": []any{"store_id", "sku"},
-		"mechanism":  "slice_difference",
-	}}
-	f.Provider = scripted
-	f.Roles.Worker = scripted
-	d, _, err := f.Define(engine.DefineInput{
-		Goal: "discover", Authorities: map[string][]string{"owner": {"decide", "act", "policy"}},
-		People: []model.Person{owner()}, AllowedAnswers: []string{"yes", "no"}, AllowedActions: []string{"mark"},
-		CaseDefinition: "row", Risk: "low", SpendingLimit: 50, HMax: 0.05, ExpertTimeLimit: 20,
-		Sources: []map[string]any{{"name": "x"}}, Checks: []map[string]any{{"name": "format"}},
-		RandomReviewRate: engine.Float64Ptr(-1),
-		PatternVocab:     model.PatternVocab{SliceKeys: []string{"store_id", "sku"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var records []map[string]any
-	for i := 0; i < 8; i++ {
-		records = append(records,
-			map[string]any{"id": fmt.Sprint(2 * i), "store_id": "S2", "sku": "SKU-G1", "sales_qty": 0.0},
-			map[string]any{"id": fmt.Sprint(2*i + 1), "store_id": "S1", "sku": "SKU-D1", "sales_qty": 5.0 + float64(i%2)})
-	}
-	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "sql", Measures: []string{"sales_qty"}}, records, "all")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan.Kind != "sql" {
-		t.Fatalf("kind %s", plan.Kind)
-	}
-	if len(found) == 0 {
-		t.Fatal("expected sql findings")
-	}
 }
 
 func TestDiscoverySpecialistHoldoutReexecutesQuery(t *testing.T) {
@@ -229,10 +122,10 @@ func loadDiscoveryPackBySliceKeys(t *testing.T, f *engine.Factory, keys ...strin
 
 func plantedPhase13RecordsForEngine() (discovery, holdout []map[string]any) {
 	return []map[string]any{
-			{"table": "sales", "ts": "2026-03-01T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 5.0},
-		}, []map[string]any{
-			{"table": "sales", "ts": "2026-03-04T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 0.0},
-		}
+		{"table": "sales", "ts": "2026-03-01T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 5.0},
+	}, []map[string]any{
+		{"table": "sales", "ts": "2026-03-04T00:00:00Z", "store_id": "S1", "category": "dairy", "sku": "SKU-D1", "sales_qty": 0.0},
+	}
 }
 
 func TestProveItMinNullTrialsMatchesPythonGate(t *testing.T) {
@@ -316,71 +209,6 @@ func TestConfirmDiscoveryScansFullPartitionIncludingLaterTables(t *testing.T) {
 	}
 }
 
-func TestDiscoverySpecialistRejectsMutatingSQL(t *testing.T) {
-	f := openFactory(t)
-	scripted := scriptedDiscoveryProvider{plan: map[string]any{
-		"kind": "sql",
-		"sql":  "DELETE FROM records",
-	}}
-	f.Provider = scripted
-	f.Roles.Worker = scripted
-	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id"}})
-	plan, _, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "bad sql"}, []map[string]any{{"id": "1", "store_id": "S1", "sales_qty": 1.0}}, "all")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !plan.Recovered || plan.Recovery == "" {
-		t.Fatalf("mutating sql must recover without executing the mutation: %#v", plan)
-	}
-	if strings.Contains(strings.ToLower(plan.SQL), "delete") {
-		t.Fatalf("recovered plan still carries mutating sql: %#v", plan)
-	}
-}
-
-type retryDiscoveryProvider struct {
-	calls atomic.Int32
-	first map[string]any
-	next  map[string]any
-}
-
-func (s *retryDiscoveryProvider) Name() string { return "retry-discovery" }
-
-func (s *retryDiscoveryProvider) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
-	if req.Purpose != "discovery_specialist" {
-		return providers.Response{Parsed: map[string]any{"answer": "complete"}}, nil
-	}
-	plan := s.next
-	if s.calls.Add(1) == 1 {
-		plan = s.first
-	}
-	raw, _ := json.Marshal(plan)
-	return providers.Response{Text: string(raw), Parsed: plan}, nil
-}
-
-type errorDiscoveryProvider struct{}
-
-func (errorDiscoveryProvider) Name() string { return "error-discovery" }
-
-func (errorDiscoveryProvider) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
-	if req.Purpose == "discovery_specialist" {
-		return providers.Response{}, fmt.Errorf("discovery model unavailable")
-	}
-	return providers.Response{Parsed: map[string]any{"answer": "complete"}}, nil
-}
-
-func discoveryStarlarkFixtureRecords() []map[string]any {
-	var records []map[string]any
-	for i := 0; i < 16; i++ {
-		qty := 4.0
-		if i >= 4 {
-			qty = 0
-		}
-		records = append(records, map[string]any{"id": fmt.Sprintf("r%d", i), "store_id": "S2", "sku": "SKU-G1", "sales_qty": qty, "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", i)})
-		records = append(records, map[string]any{"id": fmt.Sprintf("c%d", i), "store_id": "S1", "sku": "SKU-D1", "sales_qty": 5.0, "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", i)})
-	}
-	return records
-}
-
 func TestDiscoverySpecialistRecoversInvalidStarlarkWithToolScan(t *testing.T) {
 	f := openFactory(t)
 	scripted := scriptedDiscoveryProvider{plan: map[string]any{
@@ -421,71 +249,28 @@ func TestDiscoverySpecialistRecoversInvalidStarlarkWithToolScan(t *testing.T) {
 	}
 }
 
-func TestDiscoverySpecialistRepairRetryUsesCorrectedPlan(t *testing.T) {
-	f := openFactory(t)
-	prov := &retryDiscoveryProvider{
-		first: map[string]any{"kind": "starlark", "starlark": "result =", "measure": "sales_qty"},
-		next: map[string]any{
-			"kind": "starlark",
-			"starlark": `
-findings = []
-for rec in records:
-    if str(rec.get("store_id")) == "S2" and float(rec.get("sales_qty") or 0) == 0:
-        findings.append({"mechanism": "phantom_inventory", "slice": {"store_id": "S2", "sku": str(rec.get("sku"))}, "support": 1, "effect": 1.0, "measure": "sales_qty"})
-result = findings
-`,
-			"measure": "sales_qty",
-		},
+type errorDiscoveryProvider struct{}
+
+func (errorDiscoveryProvider) Name() string { return "error-discovery" }
+
+func (errorDiscoveryProvider) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+	if req.Purpose == "discovery_specialist" {
+		return providers.Response{}, fmt.Errorf("discovery model unavailable")
 	}
-	f.Provider = prov
-	f.Roles.Worker = prov
-	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}, Mechanisms: []string{"phantom_inventory"}})
-	plan, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "retry", Measures: []string{"sales_qty"}}, discoveryStarlarkFixtureRecords(), "all")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !plan.Recovered || plan.Recovery != "repair_retry" {
-		t.Fatalf("expected repair retry, got %#v calls=%d", plan, prov.calls.Load())
-	}
-	if len(found) == 0 {
-		t.Fatal("repaired plan should return findings")
-	}
+	return providers.Response{Parsed: map[string]any{"answer": "complete"}}, nil
 }
 
-func TestDiscoverySpecialistRecoversInvalidSQL(t *testing.T) {
-	f := openFactory(t)
-	scripted := scriptedDiscoveryProvider{plan: map[string]any{
-		"kind": "sql",
-		"sql":  "SELECT * FROM table",
-	}}
-	f.Provider = scripted
-	f.Roles.Worker = scripted
-	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}})
-	plan, _, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "sql", Measures: []string{"sales_qty"}}, discoveryStarlarkFixtureRecords(), "all")
-	if err != nil {
-		t.Fatal(err)
+func discoveryStarlarkFixtureRecords() []map[string]any {
+	var records []map[string]any
+	for i := 0; i < 16; i++ {
+		qty := 4.0
+		if i >= 4 {
+			qty = 0
+		}
+		records = append(records, map[string]any{"id": fmt.Sprintf("r%d", i), "store_id": "S2", "sku": "SKU-G1", "sales_qty": qty, "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", i)})
+		records = append(records, map[string]any{"id": fmt.Sprintf("c%d", i), "store_id": "S1", "sku": "SKU-D1", "sales_qty": 5.0, "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", i)})
 	}
-	if !plan.Recovered {
-		t.Fatalf("invalid sql should recover: %#v", plan)
-	}
-}
-
-func TestDiscoverySpecialistRecoversMissingStarlarkResult(t *testing.T) {
-	f := openFactory(t)
-	scripted := scriptedDiscoveryProvider{plan: map[string]any{
-		"kind":     "starlark",
-		"starlark": "x = 1\nresult = None",
-	}}
-	f.Provider = scripted
-	f.Roles.Worker = scripted
-	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}})
-	plan, _, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "missing", Measures: []string{"sales_qty"}}, discoveryStarlarkFixtureRecords(), "all")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !plan.Recovered || !strings.Contains(plan.OriginalError, "no result") {
-		t.Fatalf("missing result should recover: %#v", plan)
-	}
+	return records
 }
 
 func TestSwarmInvestigationRecoversInvalidDiscoveryPlan(t *testing.T) {

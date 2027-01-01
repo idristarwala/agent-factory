@@ -58,8 +58,8 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 		ledger = append(ledger, ledgerFromPattern(hit, "tested", 0))
 	}
 
-	tables := ProfileDiscoveryTables(records, d.PatternVocab.TimeFields)
-	signals := ScanDiscoverySignals(tables)
+	tables := profileDiscoveryTables(records, d.PatternVocab.TimeFields)
+	signals := scanDiscoverySignals(tables)
 
 	var lastErr error
 	modelFindings := []Pattern{}
@@ -93,7 +93,7 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 				ledger = append(ledger, ledgerFromPattern(hit, "tested", turn))
 			}
 		}
-		parsed := ParseDiscoveryPlan(resp, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, TimeFields: d.PatternVocab.TimeFields})
+		parsed := parseDiscoveryPlan(resp, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, TimeFields: d.PatternVocab.TimeFields})
 		found, tried, turnErr := l.runDiscoveryTurn(ctx, parsed, resp, d, req, records)
 		l.recordDiscoveryPlan(d.ID, partition, turn, parsed, found, turnErr)
 		if !tried {
@@ -154,7 +154,7 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 		}
 		if plan.Turns == 0 {
 			plan = parsed
-			plan.Kind = DiscoveryPlanKind(parsed)
+			plan.Kind = discoveryPlanKind(parsed)
 			if !PlanHasQuery(parsed) {
 				plan.Kind = modelFindings[len(modelFindings)-1].QueryKind
 			}
@@ -227,7 +227,7 @@ func (l *Loop) runDiscoveryTurn(ctx context.Context, plan DiscoveryQueryPlan, re
 	queries := []DiscoveryQueryPlan{}
 	if src := discoveryResponseMap(resp); src != nil {
 		if tests := parseDiscoveryTests(src["tests"]); len(tests) > 0 {
-			script, err := DiscoveryTestScript(tests)
+			script, err := discoveryTestScript(tests)
 			if err != nil {
 				errs = append(errs, err.Error())
 			} else {
@@ -254,7 +254,7 @@ func (l *Loop) runDiscoveryTurn(ctx context.Context, plan DiscoveryQueryPlan, re
 		}
 		// Queries come first. The same slice found by a query keeps the query, which
 		// the holdout can repeat even when the event is over by then.
-		found = append(found, ScoreDiscoveryFindings(named, records, plan)...)
+		found = append(found, scoreDiscoveryFindings(named, records, plan)...)
 	}
 	if len(errs) > 0 {
 		return found, tried, fmt.Errorf("%s", strings.Join(errs, "; "))
@@ -316,7 +316,7 @@ func (l *Loop) AddPackDetectorFindings(ctx context.Context, d model.Domain, req 
 		for _, old := range out {
 			sameMeasure := first(old.Measure, measure) == first(hit.Measure, measure)
 			sameSlice := fmt.Sprint(old.Slice) == fmt.Sprint(hit.Slice) && sameMeasure
-			sameModelRows := sameMeasure && DiscoveryFindingSource(old.Path) == discoveryPathModelPlan && SameMeasureRows(old, hit, records, measure)
+			sameModelRows := sameMeasure && DiscoveryFindingSource(old.Path) == discoveryPathModelPlan && sameMeasureRows(old, hit, records, measure)
 			is, was := changeKind(hit.Mechanism), changeKind(old.Mechanism)
 			if (sameSlice || sameModelRows) && (is == "" || was == "" || is == was) {
 				continue
@@ -412,7 +412,7 @@ func (l *Loop) promptDiscoveryLoop(ctx context.Context, d model.Domain, req Requ
 		"detectors":    detectorMaps(d.PatternVocab),
 		"record_count": len(records),
 		"sql_table":    "records",
-		"sql_aliases":  DiscoverySQLAliases(records),
+		"sql_aliases":  discoverySQLAliases(records),
 		"turn":         turn,
 		"max_turns":    discoveryLoopMaxTurns,
 		"scan":         usefulNotes,
@@ -554,7 +554,7 @@ func DiscoveryFindingSource(path string) string {
 	}
 }
 
-func SameMeasureRows(a, b Pattern, records []map[string]any, measure string) bool {
+func sameMeasureRows(a, b Pattern, records []map[string]any, measure string) bool {
 	left := measureRowIndexes(a, records, first(a.Measure, measure))
 	right := measureRowIndexes(b, records, first(b.Measure, measure))
 	if len(left) == 0 || len(left) != len(right) {
@@ -606,7 +606,7 @@ func overlappingModelPath(have []Pattern, hit Pattern, measure string, records [
 		if !sameModelPlanCredit(old, hit) {
 			continue
 		}
-		if SameMeasureRows(old, hit, records, measure) {
+		if sameMeasureRows(old, hit, records, measure) {
 			return old.Path
 		}
 	}
@@ -747,22 +747,22 @@ func defaultDiscoveryToolArgs(tool Tool, records []map[string]any, keys []string
 		args["measure"] = measure
 	}
 	if _, ok := props["values"]; ok {
-		values := SeriesFromRecords(records, measure)
+		values := seriesFromRecords(records, measure)
 		if len(values) == 0 {
 			return nil
 		}
 		args["values"] = values
 	}
 	if _, ok := props["history"]; ok {
-		values := SeriesFromRecords(records, measure)
+		values := seriesFromRecords(records, measure)
 		if len(values) == 0 {
 			return nil
 		}
 		args["history"] = values
 	}
 	if _, ok := props["sales"]; ok {
-		sales := SeriesFromRecords(records, FirstPresentMeasure(records, "sales_qty", measure))
-		inventory := SeriesFromRecords(records, FirstPresentMeasure(records, "on_hand", "inventory"))
+		sales := seriesFromRecords(records, firstPresentMeasure(records, "sales_qty", measure))
+		inventory := seriesFromRecords(records, firstPresentMeasure(records, "on_hand", "inventory"))
 		if len(sales) == 0 || len(inventory) == 0 {
 			return nil
 		}
@@ -809,12 +809,12 @@ func mergeDiscoveryToolArgs(args map[string]any, records []map[string]any, keys 
 		args["measure"] = measure
 	}
 	if _, ok := args["values"]; !ok {
-		if values := SeriesFromRecords(records, measure); len(values) > 0 {
+		if values := seriesFromRecords(records, measure); len(values) > 0 {
 			args["values"] = values
 		}
 	}
 	if _, ok := args["history"]; !ok {
-		if values := SeriesFromRecords(records, measure); len(values) > 0 {
+		if values := seriesFromRecords(records, measure); len(values) > 0 {
 			args["history"] = values
 		}
 	}
@@ -843,7 +843,7 @@ func skipDiscoveryForecastScan(name string) bool {
 	}
 }
 
-func FirstPresentMeasure(records []map[string]any, names ...string) string {
+func firstPresentMeasure(records []map[string]any, names ...string) string {
 	for _, name := range names {
 		if name == "" {
 			continue
@@ -884,7 +884,7 @@ func findingsFromForecastResult(tool string, raw any, records []map[string]any, 
 			indexes = append(indexes, int(asFloatVal(row["index"])))
 		}
 	}
-	values := SeriesFromRecords(records, measure)
+	values := seriesFromRecords(records, measure)
 	best := Pattern{PValue: 1}
 	for _, idx := range indexes {
 		p, effect := levelShiftTest(values, idx)
@@ -893,7 +893,7 @@ func findingsFromForecastResult(tool string, raw any, records []map[string]any, 
 		}
 		best = Pattern{
 			Mechanism: "regime_shift", Slice: slice, Support: len(values), PValue: p, Effect: effect,
-			Onset: SeriesStampAt(records, measure, idx), Measure: measure,
+			Onset: seriesStampAt(records, measure, idx), Measure: measure,
 			SliceKeys: append([]string{}, keys...), QueryKind: "tool", Query: tool, Path: discoveryPathToolScan, LevelShift: true,
 		}
 	}
@@ -956,7 +956,7 @@ func blockMeans(values []float64, size int) []float64 {
 	return out
 }
 
-func SeriesStampAt(records []map[string]any, measure string, index int) string {
+func seriesStampAt(records []map[string]any, measure string, index int) string {
 	for _, rec := range records {
 		if _, ok := measureValue(rec, measure); !ok {
 			continue
@@ -999,7 +999,7 @@ func forecastSeriesSlice(records []map[string]any, keys []string, measure string
 	return nil
 }
 
-func SeriesFromRecords(records []map[string]any, measure string) []float64 {
+func seriesFromRecords(records []map[string]any, measure string) []float64 {
 	out := make([]float64, 0, len(records))
 	for _, rec := range records {
 		if v, ok := measureValue(rec, measure); ok {
@@ -1145,7 +1145,7 @@ func sliceFromToolRow(row map[string]any, keys []string) map[string]any {
 }
 
 func filterDiscoveryFindings(found []Pattern, records []map[string]any, plan DiscoveryQueryPlan) []Pattern {
-	scored := ScoreDiscoveryFindings(found, records, plan)
+	scored := scoreDiscoveryFindings(found, records, plan)
 	kept := make([]Pattern, 0, len(scored))
 	seen := map[string]bool{}
 	for _, hit := range scored {
@@ -1198,7 +1198,7 @@ func VerifyDiscoveryFindings(found []Pattern, records []map[string]any, plan Dis
 	if len(found) == 0 {
 		return found
 	}
-	found = ScoreDiscoveryFindings(found, records, plan)
+	found = scoreDiscoveryFindings(found, records, plan)
 	raw := make([]float64, len(found))
 	for i, hit := range found {
 		raw[i] = learning.ClampPValue(hit.PValue)
@@ -1213,7 +1213,7 @@ func VerifyDiscoveryFindings(found []Pattern, records []map[string]any, plan Dis
 		if !DiscoveryEffectPasses(hit, records, first(hit.Measure, plan.Measure)) {
 			continue
 		}
-		hit.EventOver = EndedEvent(hit, records, first(hit.Measure, plan.Measure), plan.TimeFields...)
+		hit.EventOver = endedEvent(hit, records, first(hit.Measure, plan.Measure), plan.TimeFields...)
 		if hit.EventOver && changeKind(hit.Mechanism) == "level" {
 			// The slice went back to normal, so its level did not shift.
 			continue
@@ -1221,7 +1221,7 @@ func VerifyDiscoveryFindings(found []Pattern, records []map[string]any, plan Dis
 		out = append(out, hit)
 	}
 	// Pieces of one pattern go first, so they cannot use up the cap.
-	return capDiscoveryFindings(DropRedundantSlices(out, records, plan.Measure, plan.TimeFields...))
+	return capDiscoveryFindings(dropRedundantSlices(out, records, plan.Measure, plan.TimeFields...))
 }
 
 // DiscoveryEffectPasses applies the effect-size floor to the slice against the
@@ -1231,14 +1231,14 @@ func DiscoveryEffectPasses(hit Pattern, records []map[string]any, measure string
 	if hit.LevelShift {
 		return true
 	}
-	in, rest := SplitMeasure(hit, records, measure)
+	in, rest := splitMeasure(hit, records, measure)
 	if len(in) < 2 || len(rest) < 2 {
 		return true
 	}
 	return learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff)
 }
 
-func SplitMeasure(hit Pattern, records []map[string]any, measure string) ([]float64, []float64) {
+func splitMeasure(hit Pattern, records []map[string]any, measure string) ([]float64, []float64) {
 	in, rest := []float64{}, []float64{}
 	for _, rec := range records {
 		val, ok := measureValue(rec, measure)
@@ -1351,7 +1351,7 @@ func findingsFromModelResponse(resp providers.Response, plan DiscoveryQueryPlan)
 		return nil
 	}
 	if nested, ok := src["findings"]; ok {
-		return ParseDiscoveryFindings(nested, plan)
+		return parseDiscoveryFindings(nested, plan)
 	}
 	return nil
 }
@@ -1366,7 +1366,7 @@ func emptyPlanReason(resp providers.Response) string {
 	if resp.Parsed == nil {
 		return "unparseable"
 	}
-	if _, ok := resp.Parsed["answer"]; ok && !PlanHasQuery(ParseDiscoveryPlan(resp, DiscoveryQueryPlan{})) {
+	if _, ok := resp.Parsed["answer"]; ok && !PlanHasQuery(parseDiscoveryPlan(resp, DiscoveryQueryPlan{})) {
 		return "nested_plan"
 	}
 	return "no_plan_fields"

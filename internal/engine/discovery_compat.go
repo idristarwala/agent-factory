@@ -93,15 +93,6 @@ func (f *Factory) discoveryRegistryTools(d model.Domain) []registeredTool {
 	return tools
 }
 
-func (f *Factory) discoveryToolDefs(d model.Domain) []providers.ToolDef {
-	registered := f.discoveryRegistryTools(d)
-	out := make([]providers.ToolDef, 0, len(registered))
-	for _, tool := range registered {
-		out = append(out, providers.ToolDef{Type: "function", Function: providers.ToolFunction{Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema}})
-	}
-	return out
-}
-
 func (f *Factory) callDiscoveryRegistryTool(d model.Domain, name string, args map[string]any) (any, error) {
 	if got, handled, err := f.handlePatternTool(name, args); handled {
 		return got, err
@@ -140,13 +131,6 @@ func (f *Factory) replicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand detect
 	return f.discoveryLoop().ReplicateDiscoveryHoldout(plan, cand, holdout, d, discoveryRequest(req))
 }
 
-func (f *Factory) addPackDetectorFindings(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, have []detectedPattern, measure string, keys []string) []detectedPattern {
-	return f.discoveryLoop().AddPackDetectorFindings(ctx, d, discoveryRequest(req), records, have, measure, keys)
-}
-
-func detectRecords(records []map[string]any, vocab model.PatternVocab) []detectedPattern {
-	return discovery.DetectRecords(records, vocab)
-}
 func detectCompared(records []map[string]any) []detectedPattern {
 	return discovery.DetectCompared(records)
 }
@@ -159,59 +143,22 @@ func holdoutEffectAgrees(p detectedPattern, holdout []map[string]any) bool {
 func inferCategoricalKeys(records []map[string]any) []string {
 	return discovery.InferCategoricalKeys(records)
 }
-func endedEvent(hit detectedPattern, records []map[string]any, measure string, timeFields ...string) bool {
-	return discovery.EndedEvent(hit, records, measure, timeFields...)
-}
 func discoveryFindingSource(path string) string { return discovery.DiscoveryFindingSource(path) }
-func sameMeasureRows(a, b detectedPattern, records []map[string]any, measure string) bool {
-	return discovery.SameMeasureRows(a, b, records, measure)
-}
-func firstPresentMeasure(records []map[string]any, names ...string) string {
-	return discovery.FirstPresentMeasure(records, names...)
-}
-func seriesStampAt(records []map[string]any, measure string, index int) string {
-	return discovery.SeriesStampAt(records, measure, index)
-}
-func seriesFromRecords(records []map[string]any, measure string) []float64 {
-	return discovery.SeriesFromRecords(records, measure)
-}
 func verifyDiscoveryFindings(found []detectedPattern, records []map[string]any, plan DiscoveryQueryPlan) []detectedPattern {
 	return discovery.VerifyDiscoveryFindings(found, records, plan)
 }
 func discoveryEffectPasses(hit detectedPattern, records []map[string]any, measure string) bool {
 	return discovery.DiscoveryEffectPasses(hit, records, measure)
 }
-func splitMeasure(hit detectedPattern, records []map[string]any, measure string) ([]float64, []float64) {
-	return discovery.SplitMeasure(hit, records, measure)
-}
 func planHasQuery(plan DiscoveryQueryPlan) bool { return discovery.PlanHasQuery(plan) }
-func parseDiscoveryPlan(resp providers.Response, fallback DiscoveryQueryPlan) DiscoveryQueryPlan {
-	return discovery.ParseDiscoveryPlan(resp, fallback)
+func discoveryPlanQuery(plan DiscoveryQueryPlan) string {
+	return discovery.DiscoveryPlanQuery(plan)
 }
-func planHasFields(src map[string]any) bool             { return discovery.PlanHasFields(src) }
-func discoveryPlanKind(plan DiscoveryQueryPlan) string  { return discovery.DiscoveryPlanKind(plan) }
-func discoveryPlanQuery(plan DiscoveryQueryPlan) string { return discovery.DiscoveryPlanQuery(plan) }
 func candidateQueryPlan(cand detectedPattern, keys []string) DiscoveryQueryPlan {
 	return discovery.CandidateQueryPlan(cand, keys)
 }
-func parseDiscoveryFindings(raw any, plan DiscoveryQueryPlan) []detectedPattern {
-	return discovery.ParseDiscoveryFindings(raw, plan)
-}
-func scoreDiscoveryFindings(found []detectedPattern, records []map[string]any, plan DiscoveryQueryPlan) []detectedPattern {
-	return discovery.ScoreDiscoveryFindings(found, records, plan)
-}
-func discoverySlicePValue(hit detectedPattern, records []map[string]any, measure string, timeFields ...string) float64 {
-	return discovery.DiscoverySlicePValue(hit, records, measure, timeFields...)
-}
-func extremeSharePValue(in, rest []float64) float64 { return discovery.ExtremeSharePValue(in, rest) }
 func sliceMatches(slice map[string]any, rec map[string]any) bool {
 	return discovery.SliceMatches(slice, rec)
-}
-func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([]map[string]any, error) {
-	return discovery.ExecuteDiscoverySQL(query, records, maxRows)
-}
-func executeDiscoverySQLSchema(query string, records []map[string]any, maxRows int, schema discoverySQLSchema) ([]map[string]any, error) {
-	return discovery.ExecuteDiscoverySQLSchema(query, records, maxRows, schema)
 }
 func holdoutSupportsSlice(cand detectedPattern, holdout []map[string]any) bool {
 	return discovery.HoldoutSupportsSlice(cand, holdout)
@@ -219,27 +166,9 @@ func holdoutSupportsSlice(cand detectedPattern, holdout []map[string]any) bool {
 func holdoutSupportsQuery(cand detectedPattern, found []detectedPattern, holdout []map[string]any) bool {
 	return discovery.HoldoutSupportsQuery(cand, found, holdout)
 }
-func discoverySQLAliases(records []map[string]any) map[string]string {
-	return discovery.DiscoverySQLAliases(records)
-}
 func discoverySQLSchemaFrom(records []map[string]any) (discoverySQLSchema, error) {
 	return discovery.SQLSchemaFrom(records)
 }
 func casesToDiscoveryRecords(cases []model.Case) []map[string]any {
 	return discovery.CasesToDiscoveryRecords(cases)
 }
-func profileDiscoveryTables(records []map[string]any, timeFields []string) []discoveryTable {
-	return discovery.ProfileDiscoveryTables(records, timeFields)
-}
-func scanDiscoverySignals(tables []discoveryTable) []discoverySignal {
-	return discovery.ScanDiscoverySignals(tables)
-}
-func seriesChangeTest(hit detectedPattern, records []map[string]any, measure string, timeFields ...string) (float64, float64) {
-	return discovery.SeriesChangeTest(hit, records, measure, timeFields...)
-}
-func dropRedundantSlices(found []detectedPattern, records []map[string]any, fallbackMeasure string, timeFields ...string) []detectedPattern {
-	return discovery.DropRedundantSlices(found, records, fallbackMeasure, timeFields...)
-}
-
-type discoveryTable = discovery.DiscoveryTable
-type discoverySignal = discovery.DiscoverySignal

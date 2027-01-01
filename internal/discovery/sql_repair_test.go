@@ -23,7 +23,7 @@ func TestDiscoverySQLLeavesQueriesUnchanged(t *testing.T) {
 		`SELECT "table", "group" FROM records WHERE "table" = 'tickets'`,
 	}
 	for _, query := range queries {
-		if _, err := ExecuteDiscoverySQL(query, records, 20); err != nil {
+		if _, err := executeDiscoverySQL(query, records, 20); err != nil {
 			t.Fatalf("query failed as written: %v (%s)", err, query)
 		}
 	}
@@ -34,7 +34,7 @@ func TestDiscoverySQLLiteralProjectionKeepsFromClause(t *testing.T) {
 		{"id": "1", "from": "tickets", "order": "a", "store_id": "S4"},
 	}
 	query := "SELECT 'ticket_burst' FROM records"
-	rows, err := ExecuteDiscoverySQL(query, records, 20)
+	rows, err := executeDiscoverySQL(query, records, 20)
 	if err != nil {
 		t.Fatalf("literal projection failed: %v", err)
 	}
@@ -57,11 +57,11 @@ func TestDiscoverySQLAliasProjectionKeepsSliceKey(t *testing.T) {
 		{"id": "1", "group": "a", "value": 1.0},
 		{"id": "2", "group": "b", "value": 9.0},
 	}
-	rows, err := ExecuteDiscoverySQL(`SELECT sql_group, AVG(CAST(value AS REAL)) AS effect FROM records GROUP BY sql_group`, records, 20)
+	rows, err := executeDiscoverySQL(`SELECT sql_group, AVG(CAST(value AS REAL)) AS effect FROM records GROUP BY sql_group`, records, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := ParseDiscoveryFindings(rows, DiscoveryQueryPlan{Kind: "sql", SliceKeys: []string{"group"}, Measure: "value"})
+	found := parseDiscoveryFindings(rows, DiscoveryQueryPlan{Kind: "sql", SliceKeys: []string{"group"}, Measure: "value"})
 	if len(found) != 2 {
 		t.Fatalf("alias projection rows = %#v findings = %#v", rows, found)
 	}
@@ -79,11 +79,11 @@ func TestDiscoverySQLAliasesOmittedKeyword(t *testing.T) {
 		{"id": "1", "limit": "low", "store_id": "S2"},
 		{"id": "2", "limit": "high", "store_id": "S4"},
 	}
-	aliases := DiscoverySQLAliases(records)
+	aliases := discoverySQLAliases(records)
 	if aliases["limit"] != "sql_limit" {
 		t.Fatalf("alias = %#v", aliases)
 	}
-	rows, err := ExecuteDiscoverySQL(`SELECT store_id FROM records WHERE sql_limit = 'high'`, records, 20)
+	rows, err := executeDiscoverySQL(`SELECT store_id FROM records WHERE sql_limit = 'high'`, records, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,11 +96,11 @@ func TestDiscoverySQLAliasAvoidsCaseInsensitiveCollision(t *testing.T) {
 	records := []map[string]any{
 		{"id": "1", "table": "tickets", "SQL_TABLE": "other", "store_id": "S4"},
 	}
-	aliases := DiscoverySQLAliases(records)
+	aliases := discoverySQLAliases(records)
 	if aliases["table"] == "" || strings.EqualFold(aliases["table"], "SQL_TABLE") {
 		t.Fatalf("alias collided with an existing column: %#v", aliases)
 	}
-	rows, err := ExecuteDiscoverySQL(`SELECT store_id FROM records WHERE `+aliases["table"]+` = 'tickets'`, records, 20)
+	rows, err := executeDiscoverySQL(`SELECT store_id FROM records WHERE `+aliases["table"]+` = 'tickets'`, records, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestDiscoverySQLFoldsColumnCaseAcrossRows(t *testing.T) {
 		{"id": "1", "GROUP": "a"},
 		{"id": "2", "group": "b"},
 	}
-	rows, err := ExecuteDiscoverySQL(`SELECT sql_group FROM records ORDER BY sql_group`, records, 20)
+	rows, err := executeDiscoverySQL(`SELECT sql_group FROM records ORDER BY sql_group`, records, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestDiscoverySQLRejectsSameRowCaseCollision(t *testing.T) {
 	records := []map[string]any{
 		{"id": "1", "GROUP": "a", "group": "b"},
 	}
-	if _, err := ExecuteDiscoverySQL(`SELECT sql_group FROM records`, records, 20); err == nil {
+	if _, err := executeDiscoverySQL(`SELECT sql_group FROM records`, records, 20); err == nil {
 		t.Fatal("same-row GROUP and group should be refused")
 	}
 }
@@ -145,7 +145,7 @@ func TestDiscoverySQLHoldoutKeepsDiscoveryAlias(t *testing.T) {
 		{"id": "1", "group": "a", "sql_group": "taken", "value": 1.0},
 		{"id": "2", "group": "b", "sql_group": "taken", "value": 9.0},
 	}
-	aliases := DiscoverySQLAliases(discovery)
+	aliases := discoverySQLAliases(discovery)
 	if aliases["group"] != "sql_group_2" {
 		t.Fatalf("discovery alias = %#v", aliases)
 	}
@@ -158,17 +158,17 @@ func TestDiscoverySQLHoldoutKeepsDiscoveryAlias(t *testing.T) {
 		{"id": "h2", "group": "b", "value": 9.0},
 	}
 	query := `SELECT sql_group_2, value FROM records WHERE sql_group_2 = 'b'`
-	if _, err := ExecuteDiscoverySQL(query, holdout, 20); err == nil {
+	if _, err := executeDiscoverySQL(query, holdout, 20); err == nil {
 		t.Fatal("holdout without the discovery schema should not invent sql_group_2")
 	}
-	rows, err := ExecuteDiscoverySQLSchema(query, holdout, 20, schema)
+	rows, err := executeDiscoverySQLSchema(query, holdout, 20, schema)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 1 || asString(rows[0]["group"]) != "b" {
 		t.Fatalf("holdout lost the discovery alias: %#v", rows)
 	}
-	missing, err := ExecuteDiscoverySQLSchema(`SELECT sql_group FROM records WHERE id = 'h1'`, holdout, 20, schema)
+	missing, err := executeDiscoverySQLSchema(`SELECT sql_group FROM records WHERE id = 'h1'`, holdout, 20, schema)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,25 +182,25 @@ func TestDiscoverySQLAliasReadsReservedColumn(t *testing.T) {
 		{"id": "s1", "table": "sales", "store_id": "S2"},
 		{"id": "t1", "table": "tickets", "store_id": "S4"},
 	}
-	aliases := DiscoverySQLAliases(records)
+	aliases := discoverySQLAliases(records)
 	if aliases["table"] != "sql_table" {
 		t.Fatalf("alias = %#v", aliases)
 	}
-	rows, err := ExecuteDiscoverySQL(`SELECT store_id FROM records WHERE sql_table = 'tickets'`, records, 20)
+	rows, err := executeDiscoverySQL(`SELECT store_id FROM records WHERE sql_table = 'tickets'`, records, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 1 || asString(rows[0]["store_id"]) != "S4" {
 		t.Fatalf("alias did not read the reserved column: %#v", rows)
 	}
-	quoted, err := ExecuteDiscoverySQL(`SELECT store_id FROM records WHERE "table" = 'tickets'`, records, 20)
+	quoted, err := executeDiscoverySQL(`SELECT store_id FROM records WHERE "table" = 'tickets'`, records, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(quoted) != 1 || asString(quoted[0]["store_id"]) != "S4" {
 		t.Fatalf("quoted reserved column failed: %#v", quoted)
 	}
-	if _, err := ExecuteDiscoverySQL(`SELECT store_id FROM records WHERE table = 'tickets'`, records, 20); err == nil {
+	if _, err := executeDiscoverySQL(`SELECT store_id FROM records WHERE table = 'tickets'`, records, 20); err == nil {
 		t.Fatal("unquoted reserved column should stay a syntax error")
 	}
 }
@@ -212,10 +212,10 @@ func TestSameMeasureRowsUsesRecordPositionWhenIDsRepeat(t *testing.T) {
 	}
 	sales := Pattern{Slice: map[string]any{"store_id": "S2"}, Measure: "sales_qty"}
 	tickets := Pattern{Slice: map[string]any{"store_id": "S4"}, Measure: "sales_qty"}
-	if SameMeasureRows(sales, tickets, records, "sales_qty") {
+	if sameMeasureRows(sales, tickets, records, "sales_qty") {
 		t.Fatal("repeated ids made different slices look like the same rows")
 	}
-	if !SameMeasureRows(sales, sales, records, "sales_qty") {
+	if !sameMeasureRows(sales, sales, records, "sales_qty") {
 		t.Fatal("the same slice should still match its own rows")
 	}
 }
@@ -285,21 +285,21 @@ func TestExecuteDiscoverySQLBindsMissingCellsAsNull(t *testing.T) {
 		{"id": "s1", "table": "sales", "store_id": "S2", "sales_qty": 0.0},
 		{"id": "t1", "table": "tickets", "store_id": "S4", "pos_version": "pos-3.1", "ticket_count": 9.0},
 	}
-	rows, err := ExecuteDiscoverySQL(`SELECT COUNT(ticket_count) AS n FROM records`, records, 20)
+	rows, err := executeDiscoverySQL(`SELECT COUNT(ticket_count) AS n FROM records`, records, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 1 || asString(rows[0]["n"]) != "1" {
 		t.Fatalf("COUNT should ignore missing ticket_count, got %#v", rows)
 	}
-	rows, err = ExecuteDiscoverySQL(`SELECT pos_version FROM records WHERE pos_version IS NOT NULL`, records, 20)
+	rows, err = executeDiscoverySQL(`SELECT pos_version FROM records WHERE pos_version IS NOT NULL`, records, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 1 || asString(rows[0]["pos_version"]) != "pos-3.1" {
 		t.Fatalf("IS NOT NULL matched missing cells: %#v", rows)
 	}
-	rows, err = ExecuteDiscoverySQL(`SELECT pos_version, COUNT(*) AS n FROM records GROUP BY pos_version`, records, 20)
+	rows, err = executeDiscoverySQL(`SELECT pos_version, COUNT(*) AS n FROM records GROUP BY pos_version`, records, 20)
 	if err != nil {
 		t.Fatal(err)
 	}

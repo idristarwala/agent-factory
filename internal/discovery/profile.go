@@ -43,9 +43,9 @@ type DiscoveryTable struct {
 	Rows     []map[string]any
 }
 
-// ProfileDiscoveryTables splits records into kinds of row and finds the columns
+// profileDiscoveryTables splits records into kinds of row and finds the columns
 // worth searching. Rows without a table name are grouped by the columns they carry.
-func ProfileDiscoveryTables(records []map[string]any, timeFields []string) []DiscoveryTable {
+func profileDiscoveryTables(records []map[string]any, timeFields []string) []DiscoveryTable {
 	timeFields = uniqueNonEmpty(append(append([]string{}, timeFields...), "ts", "timestamp"))
 	isTime := map[string]bool{}
 	for _, field := range timeFields {
@@ -170,7 +170,7 @@ func tableSeries(table DiscoveryTable) map[string][]float64 {
 	}
 	out := map[string][]float64{}
 	for _, measure := range table.Measures {
-		values := SeriesFromRecords(table.Rows, measure)
+		values := seriesFromRecords(table.Rows, measure)
 		size := (len(values) + profileSeriesPoints - 1) / profileSeriesPoints
 		if size < 1 {
 			continue
@@ -190,11 +190,11 @@ type DiscoverySignal struct {
 	members                      string
 }
 
-// ScanDiscoverySignals measures every small slice of every table on every
+// scanDiscoverySignals measures every small slice of every table on every
 // numeric column, against the other rows and against its own past. The signals
 // are leads for the model. They are not findings and carry no p-value, so
 // everything still has to pass the discovery and holdout tests.
-func ScanDiscoverySignals(tables []DiscoveryTable) []DiscoverySignal {
+func scanDiscoverySignals(tables []DiscoveryTable) []DiscoverySignal {
 	out := []DiscoverySignal{}
 	for _, table := range tables {
 		for _, measure := range table.Measures {
@@ -411,9 +411,9 @@ func parseDiscoveryTests(raw any) []DiscoveryTest {
 	return out
 }
 
-// DiscoveryTestScript turns event tests into the detector script, so a test runs
+// discoveryTestScript turns event tests into the detector script, so a test runs
 // in the same sandbox and repeats on the holdout like any other query.
-func DiscoveryTestScript(tests []DiscoveryTest) (string, error) {
+func discoveryTestScript(tests []DiscoveryTest) (string, error) {
 	encoded, err := json.Marshal(tests)
 	if err != nil {
 		return "", err
@@ -428,11 +428,11 @@ return result
 `, nil
 }
 
-// SeriesChangeTest asks whether a slice changed over time, either in its level
+// seriesChangeTest asks whether a slice changed over time, either in its level
 // or by a sudden break in its usual movement. It is the only evidence available
 // when no other rows carry the measure. Rows without a time order cannot show a
 // change. timeFields are the pack's time columns, tried before ts and timestamp.
-func SeriesChangeTest(hit Pattern, records []map[string]any, measure string, timeFields ...string) (float64, float64) {
+func seriesChangeTest(hit Pattern, records []map[string]any, measure string, timeFields ...string) (float64, float64) {
 	values, ok := sliceSeries(hit, records, measure, timeFields...)
 	if !ok || len(values) < profileMinRows {
 		return 1, 0
@@ -541,18 +541,18 @@ func bestSplit(values []float64) int {
 	return at
 }
 
-// DropRedundantSlices keeps one finding when two describe the same rows at
+// dropRedundantSlices keeps one finding when two describe the same rows at
 // different widths. A narrow slice goes when it looks like the rest of a broad
 // one, so a pattern split into pieces is reported once, whole. After that, a broad
 // slice goes when it is ordinary without the narrower ones left inside it.
-func DropRedundantSlices(found []Pattern, records []map[string]any, fallbackMeasure string, timeFields ...string) []Pattern {
+func dropRedundantSlices(found []Pattern, records []map[string]any, fallbackMeasure string, timeFields ...string) []Pattern {
 	measureOf := func(hit Pattern) string { return first(hit.Measure, fallbackMeasure) }
 	inside := func(narrow, broad Pattern) bool {
 		return measureOf(narrow) == measureOf(broad) && len(narrow.Slice) > len(broad.Slice) && sliceContains(narrow.Slice, broad.Slice)
 	}
 	// comparable is false when one side has too few rows to say anything.
 	differs := func(hit Pattern, rows []map[string]any) (different, comparable bool) {
-		in, rest := SplitMeasure(hit, rows, measureOf(hit))
+		in, rest := splitMeasure(hit, rows, measureOf(hit))
 		if len(in) < 2 || len(rest) < 2 {
 			return false, false
 		}
@@ -572,8 +572,8 @@ func DropRedundantSlices(found []Pattern, records []map[string]any, fallbackMeas
 			}
 			different, comparable := differs(narrow, within)
 			// A short event barely moves an average, so look for it separately.
-			in, rest := SplitMeasure(narrow, within, measureOf(narrow))
-			dropped[i] = comparable && !different && ExtremeSharePValue(in, rest) > learning.DefaultAlpha
+			in, rest := splitMeasure(narrow, within, measureOf(narrow))
+			dropped[i] = comparable && !different && extremeSharePValue(in, rest) > learning.DefaultAlpha
 		}
 	}
 	for i, broad := range found {
@@ -595,10 +595,10 @@ func DropRedundantSlices(found []Pattern, records []map[string]any, fallbackMeas
 				rest = append(rest, rec)
 			}
 		}
-		left, others := SplitMeasure(broad, rest, measureOf(broad))
+		left, others := splitMeasure(broad, rest, measureOf(broad))
 		if len(left) >= 2 && (broad.LevelShift || len(others) < 2) {
 			// It was measured against its own past, so ask that again of what is left.
-			p, _ := SeriesChangeTest(broad, rest, measureOf(broad), timeFields...)
+			p, _ := seriesChangeTest(broad, rest, measureOf(broad), timeFields...)
 			dropped[i] = p > learning.DefaultAlpha
 			continue
 		}

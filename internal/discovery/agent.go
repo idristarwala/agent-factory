@@ -47,7 +47,7 @@ func (l *Loop) recordDiscoveryRecovery(domainID, partition string, plan Discover
 	})
 }
 
-func ParseDiscoveryPlan(resp providers.Response, fallback DiscoveryQueryPlan) DiscoveryQueryPlan {
+func parseDiscoveryPlan(resp providers.Response, fallback DiscoveryQueryPlan) DiscoveryQueryPlan {
 	plan := fallback
 	src := resp.Parsed
 	if src == nil && strings.TrimSpace(resp.Text) != "" {
@@ -82,7 +82,7 @@ func unwrapDiscoveryPlan(src map[string]any) map[string]any {
 	if src == nil {
 		return nil
 	}
-	if PlanHasFields(src) {
+	if planHasFields(src) {
 		return src
 	}
 	if nested := nestedPlanMap(src["answer"]); nested != nil {
@@ -97,7 +97,7 @@ func unwrapDiscoveryPlan(src map[string]any) map[string]any {
 	return src
 }
 
-func PlanHasFields(src map[string]any) bool {
+func planHasFields(src map[string]any) bool {
 	if src == nil {
 		return false
 	}
@@ -116,9 +116,9 @@ func PlanHasFields(src map[string]any) bool {
 	return false
 }
 
-// DiscoveryPlanKind follows the query the plan carries, because a model can
+// discoveryPlanKind follows the query the plan carries, because a model can
 // label its plan with the wrong kind or with none.
-func DiscoveryPlanKind(plan DiscoveryQueryPlan) string {
+func discoveryPlanKind(plan DiscoveryQueryPlan) string {
 	starlark, sql := strings.TrimSpace(plan.Starlark) != "", strings.TrimSpace(plan.SQL) != ""
 	switch {
 	case plan.Kind == "sql" && sql, sql && !starlark:
@@ -130,7 +130,7 @@ func DiscoveryPlanKind(plan DiscoveryQueryPlan) string {
 }
 
 func DiscoveryPlanQuery(plan DiscoveryQueryPlan) string {
-	if DiscoveryPlanKind(plan) == "sql" {
+	if discoveryPlanKind(plan) == "sql" {
 		return plan.SQL
 	}
 	return plan.Starlark
@@ -182,7 +182,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 	}
 	var raw any
 	plan.TimeFields = d.PatternVocab.TimeFields
-	plan.Kind = DiscoveryPlanKind(plan)
+	plan.Kind = discoveryPlanKind(plan)
 	switch plan.Kind {
 	case "sql":
 		pre := PreflightSQL(plan.SQL, records)
@@ -201,7 +201,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 				return nil, schemaErr
 			}
 		}
-		rows, err := ExecuteDiscoverySQLSchema(query, records, 20000, schema)
+		rows, err := executeDiscoverySQLSchema(query, records, 20000, schema)
 		if err != nil {
 			return nil, err
 		}
@@ -247,7 +247,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 			return nil, fmt.Errorf("starlark discovery script produced an invalid result")
 		}
 	}
-	found := ParseDiscoveryFindings(raw, plan)
+	found := parseDiscoveryFindings(raw, plan)
 	if len(found) > 0 && len(records) > 0 && plan.Kind != "sql" && scriptIgnoresRecords(ctx, plan, d, req) {
 		// A script that names its findings without reading a row would repeat them
 		// on any holdout. Test those slices directly instead.
@@ -255,7 +255,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 			found[i].QueryKind, found[i].Query = discoveryKindClaim, ""
 		}
 	}
-	found = ScoreDiscoveryFindings(found, records, plan)
+	found = scoreDiscoveryFindings(found, records, plan)
 	if plan.Kind == "sql" {
 		for i := range found {
 			found[i].SQLSchema = plan.SQLSchema
@@ -322,7 +322,7 @@ func usableDiscoveryResult(raw any) bool {
 	}
 }
 
-func ParseDiscoveryFindings(raw any, plan DiscoveryQueryPlan) []Pattern {
+func parseDiscoveryFindings(raw any, plan DiscoveryQueryPlan) []Pattern {
 	rows := findingsFromAny(raw)
 	out := make([]Pattern, 0, len(rows))
 	for _, row := range rows {
@@ -393,11 +393,11 @@ func findingsFromAny(raw any) []map[string]any {
 	}
 }
 
-// ScoreDiscoveryFindings measures every finding on the records. A p-value or
+// scoreDiscoveryFindings measures every finding on the records. A p-value or
 // support that arrives with a finding is a claim, whoever wrote it, so it never
 // reaches the gates. A slice named without its own query also gets its effect
 // from the records.
-func ScoreDiscoveryFindings(found []Pattern, records []map[string]any, plan DiscoveryQueryPlan) []Pattern {
+func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan DiscoveryQueryPlan) []Pattern {
 	out := make([]Pattern, 0, len(found))
 	for _, hit := range found {
 		if hit.LevelShift {
@@ -412,24 +412,24 @@ func ScoreDiscoveryFindings(found []Pattern, records []map[string]any, plan Disc
 		if hit.QueryKind == "tool" || hit.QueryKind == discoveryKindClaim {
 			hit.Support = rows
 			hit.Effect = 0
-			if in, rest := SplitMeasure(hit, records, measure); len(in) > 0 && len(rest) > 1 {
+			if in, rest := splitMeasure(hit, records, measure); len(in) > 0 && len(rest) > 1 {
 				hit.Effect = meanOf(in) - meanOf(rest)
 			} else if hit.QueryKind == discoveryKindClaim {
-				hit.PValue, hit.Effect = SeriesChangeTest(hit, records, measure, plan.TimeFields...)
+				hit.PValue, hit.Effect = seriesChangeTest(hit, records, measure, plan.TimeFields...)
 				hit.LevelShift = true
 				out = append(out, hit)
 				continue
 			}
 		}
-		hit.PValue = DiscoverySlicePValue(hit, records, measure, plan.TimeFields...)
+		hit.PValue = discoverySlicePValue(hit, records, measure, plan.TimeFields...)
 		out = append(out, hit)
 	}
 	return out
 }
 
-// DiscoverySlicePValue is never zero, because zero means "not computed" to the
+// discoverySlicePValue is never zero, because zero means "not computed" to the
 // callers. An exact separation keeps a tiny positive value.
-func DiscoverySlicePValue(hit Pattern, records []map[string]any, measure string, timeFields ...string) float64 {
+func discoverySlicePValue(hit Pattern, records []map[string]any, measure string, timeFields ...string) float64 {
 	return math.Max(slicePValue(hit, records, measure, timeFields...), 1e-300)
 }
 
@@ -468,18 +468,18 @@ func slicePValue(hit Pattern, records []map[string]any, measure string, timeFiel
 		return learning.FisherExactTwoSided(inHits, inN-inHits, outHits, outN-outHits)
 	}
 	if len(outNum) >= 2 {
-		return math.Min(1, 2*math.Min(learning.WelchTTest(inNum, outNum), ExtremeSharePValue(inNum, outNum)))
+		return math.Min(1, 2*math.Min(learning.WelchTTest(inNum, outNum), extremeSharePValue(inNum, outNum)))
 	}
 	// No other rows carry the measure, so the slice can only be compared with
 	// its own past. Being present in every row is not evidence.
-	p, _ := SeriesChangeTest(hit, records, measure, timeFields...)
+	p, _ := seriesChangeTest(hit, records, measure, timeFields...)
 	return p
 }
 
-// ExtremeSharePValue asks whether extreme values are more common in the slice. A
+// extremeSharePValue asks whether extreme values are more common in the slice. A
 // short burst barely moves an average, so the mean test alone would miss it. The
 // p-value is multiplied by the number of cut points tried.
-func ExtremeSharePValue(in, rest []float64) float64 {
+func extremeSharePValue(in, rest []float64) float64 {
 	seen := map[float64]bool{}
 	cuts := []float64{}
 	for _, v := range append(append([]float64{}, in...), rest...) {
@@ -569,11 +569,11 @@ func sliceSupport(hit Pattern, records []map[string]any) int {
 	return n
 }
 
-func ExecuteDiscoverySQL(query string, records []map[string]any, maxRows int) ([]map[string]any, error) {
-	return ExecuteDiscoverySQLSchema(query, records, maxRows, SQLSchema{})
+func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([]map[string]any, error) {
+	return executeDiscoverySQLSchema(query, records, maxRows, SQLSchema{})
 }
 
-func ExecuteDiscoverySQLSchema(query string, records []map[string]any, maxRows int, schema SQLSchema) ([]map[string]any, error) {
+func executeDiscoverySQLSchema(query string, records []map[string]any, maxRows int, schema SQLSchema) ([]map[string]any, error) {
 	if err := sqlLooksReadOnly(query); err != nil {
 		return nil, err
 	}
@@ -654,7 +654,7 @@ func ExecuteDiscoverySQLSchema(query string, records []map[string]any, maxRows i
 		for i, name := range colNames {
 			row[name] = sqlCell(vals[i])
 		}
-		restoreDiscoverySQLAliases(row, aliases)
+		restorediscoverySQLAliases(row, aliases)
 		out = append(out, row)
 	}
 	return out, rows.Err()
@@ -750,9 +750,9 @@ func discoverySQLColumns(records []map[string]any) (names, sources []string, ali
 	return names, sources, aliases, nil
 }
 
-// restoreDiscoverySQLAliases copies an alias projection back to the original
+// restorediscoverySQLAliases copies an alias projection back to the original
 // column name, so a slice key such as group is still present.
-func restoreDiscoverySQLAliases(row map[string]any, aliases map[string]string) {
+func restorediscoverySQLAliases(row map[string]any, aliases map[string]string) {
 	for original, alias := range aliases {
 		if _, exists := row[original]; exists {
 			continue
@@ -803,13 +803,13 @@ func HoldoutSupportsSlice(cand Pattern, holdout []map[string]any) bool {
 	if cand.LevelShift {
 		return HoldoutEffectAgrees(cand, holdout)
 	}
-	in, rest := SplitMeasure(cand, holdout, cand.Measure)
+	in, rest := splitMeasure(cand, holdout, cand.Measure)
 	if len(in) < 2 || len(rest) < 2 || cand.Effect == 0 {
 		return false
 	}
 	return (meanOf(in) > meanOf(rest)) == (cand.Effect > 0) &&
 		learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff) &&
-		DiscoverySlicePValue(cand, holdout, cand.Measure) <= learning.DefaultAlpha
+		discoverySlicePValue(cand, holdout, cand.Measure) <= learning.DefaultAlpha
 }
 
 func HoldoutSupportsQuery(cand Pattern, found []Pattern, holdout []map[string]any) bool {
@@ -865,7 +865,7 @@ func discoverySQLAlias(name string, taken map[string]bool) string {
 	return alias
 }
 
-func DiscoverySQLAliases(records []map[string]any) map[string]string {
+func discoverySQLAliases(records []map[string]any) map[string]string {
 	_, _, aliases, err := discoverySQLColumns(records)
 	if err != nil {
 		return nil
