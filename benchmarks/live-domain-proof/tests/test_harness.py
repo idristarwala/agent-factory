@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 from harness.baselines import predict_baseline  # noqa: E402
 from harness.fake_provider import FakeProvider, reply_for, worker_answer  # noqa: E402
 from harness.metrics import load_jsonl, score_predictions  # noqa: E402
-from harness.seal import audit_transcripts, strip_case  # noqa: E402
+from harness.seal import audit_transcripts, id_reveals_answer, strip_case  # noqa: E402
 from harness.models import refuse_model, refuse_shared_roles, token_cost_usd  # noqa: E402
 from harness.run import build_cost_usd, build_incomplete, eval_domain_limit, offline_failed, refuse_resume_cap, saved_build  # noqa: E402
 from harness.scorecard import render_markdown, write_results  # noqa: E402
@@ -90,6 +90,8 @@ class DatasetTests(unittest.TestCase):
                 train_keys = {evidence_key(row) for row in train}
                 for row in hold:
                     self.assertNotIn(evidence_key(row), train_keys)
+            for row in train + hold:
+                self.assertFalse(id_reveals_answer(row), row.get("id"))
             self.assertTrue(domain["source_url"])
             self.assertTrue((folder / "PROVENANCE.md").exists())
             self.assertTrue((folder / "goal.txt").exists())
@@ -127,8 +129,14 @@ class MetricTests(unittest.TestCase):
         self.assertNotIn("form", extract["expected"])
 
     def test_stripped_cases_and_canary_audit(self) -> None:
-        case = {"id": "hold-1", "expected": "secret-label", "evidence": []}
-        self.assertNotIn("expected", strip_case(case))
+        case = {"id": "hold-1", "expected": "secret-label", "evidence": [{"name": "text", "value": "hello"}]}
+        visible = strip_case(case)
+        self.assertEqual(visible, {"text": "hello"})
+        self.assertNotIn("expected", visible)
+        self.assertNotIn("id", visible)
+        self.assertTrue(id_reveals_answer({"id": "activate_my_card-8", "expected": "activate_my_card"}))
+        empty = audit_transcripts([], canary="CANARY-LDP-test", sealed_dir=ROOT / "sealed-missing", holdout=[case], train=[])
+        self.assertFalse(empty["passed"])
         clean = audit_transcripts(
             [{"phase": "build", "messages": [{"content": "train only"}], "response": {}}],
             canary="CANARY-LDP-test",
@@ -511,6 +519,15 @@ class OfflineHarnessTests(unittest.TestCase):
             scorecard = (Path(tmp) / "SCORECARD.md").read_text(encoding="utf-8")
             self.assertIn("dry-run with a fake provider", scorecard)
             self.assertNotIn("records a live run", scorecard)
+            self.assertTrue(report.get("audit", {}).get("passed"), report.get("audit"))
+            visible = load_jsonl(Path(tmp) / "work" / "support-routing" / "agent" / "holdout-cases.jsonl")
+            self.assertTrue(visible)
+            self.assertEqual(set(visible[0]), {"text"})
+            transcripts = (Path(tmp) / "transcripts.jsonl").read_text(encoding="utf-8")
+            self.assertTrue(transcripts.strip())
+            for row in load_jsonl(ROOT / "domains" / "support-routing" / "holdout.jsonl"):
+                self.assertNotIn(row["id"], transcripts)
+                self.assertNotIn(str(row["expected"]), row["id"])
 
     def test_spend_cap_stops_cleanly(self) -> None:
         binary = REPO / "agent-factory"

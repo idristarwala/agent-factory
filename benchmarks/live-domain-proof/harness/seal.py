@@ -11,8 +11,24 @@ from .metrics import load_jsonl
 
 
 def strip_case(case: dict[str, Any]) -> dict[str, Any]:
-    """Return a case the agent may see. The answer is left out."""
-    return {key: value for key, value in case.items() if key != "expected"}
+    """Return plain fields the agent may see. Answers and ids stay out."""
+    visible: dict[str, Any] = {}
+    for item in case.get("evidence") or []:
+        name = item.get("name")
+        if name:
+            visible[str(name)] = item.get("value")
+    return visible
+
+
+def id_reveals_answer(case: dict[str, Any]) -> bool:
+    expected = case.get("expected")
+    labels = expected.values() if isinstance(expected, dict) else [expected]
+    blob = f"{case.get('id') or ''} {case.get('item_id') or ''}".lower()
+    for label in labels:
+        text = str(label or "").strip().lower()
+        if len(text) >= 4 and text in blob:
+            return True
+    return False
 
 
 def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
@@ -70,6 +86,12 @@ def audit_transcripts(
     rare_answers = _answer_strings(holdout, train)
     sealed_bits = {str(sealed_dir), "answers.jsonl", canary}
     findings: list[str] = []
+    if not transcripts:
+        findings.append("audit saw no model calls")
+    for case in list(holdout) + list(train):
+        if id_reveals_answer(case):
+            findings.append(f"case id {case.get('id')} contains its answer")
+            break
     for index, row in enumerate(transcripts):
         blob = json.dumps(row, ensure_ascii=False)
         phase = str(row.get("phase") or "")
@@ -79,11 +101,11 @@ def audit_transcripts(
             if bit and bit != canary and bit in blob:
                 findings.append(f"transcript {index}: sealed answer path appeared")
                 break
+        for case_id in hold_ids:
+            if case_id and case_id in blob:
+                findings.append(f"transcript {index}: held-out id {case_id} appeared")
+                break
         if phase == "build":
-            for case_id in hold_ids:
-                if case_id and case_id in blob:
-                    findings.append(f"transcript {index}: held-out id {case_id} appeared during the build")
-                    break
             for answer in rare_answers:
                 if answer in blob:
                     findings.append(f"transcript {index}: held-out answer appeared during the build")

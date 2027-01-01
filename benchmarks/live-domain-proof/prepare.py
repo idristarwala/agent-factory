@@ -392,10 +392,12 @@ def prepare_support() -> dict[str, Any]:
         bucket = by_label[label]
         RNG.shuffle(bucket)
         for index, row in enumerate(bucket[:8]):
+            # The id must not contain the queue name. The answer is `expected`.
+            case_id = "sr-" + hashlib.sha256(row["text"].strip().encode("utf-8")).hexdigest()[:12]
             cases.append(
                 {
-                    "id": f"{label}-{index+1}",
-                    "item_id": f"{label}-{index+1}",
+                    "id": case_id,
+                    "item_id": case_id,
                     "expected": label,
                     "evidence": [
                         evidence("text", row["text"].strip(), "banking77"),

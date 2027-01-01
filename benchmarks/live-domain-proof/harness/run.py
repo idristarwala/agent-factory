@@ -845,6 +845,11 @@ def main() -> int:
     sealed_root = out / "sealed"
     sealed_root.mkdir(parents=True, exist_ok=True)
     canary = str(prior_report.get("canary") or "") or new_canary()
+    prior_transcripts: list[dict[str, Any]] = []
+    prior_models = list(prior_report.get("models_seen") or [])
+    prior_audit_failed = bool(resume_dir is not None and not (prior_report.get("audit") or {}).get("passed", True))
+    if resume_dir is not None and (resume_dir / "transcripts.jsonl").exists():
+        prior_transcripts = load_jsonl(resume_dir / "transcripts.jsonl")
     attempt = {
         "cap_usd": args.spend_cap_usd,
         "spent_before_usd": already_spent,
@@ -916,10 +921,13 @@ def main() -> int:
             if proxy.spend_cap.snapshot()["refused"]:
                 stopped = True
                 stop_reason = stop_reason or "spend cap reached"
-            models_seen = proxy.models_seen()
-            transcripts = proxy.transcripts()
+            models_seen = sorted(set(prior_models) | set(proxy.models_seen()))
+            transcripts = prior_transcripts + proxy.transcripts()
             sampling = proxy.sampling()
             proxy.stop()
+        else:
+            models_seen = prior_models
+            transcripts = prior_transcripts
         holdout_all = []
         train_all = []
         for domain in selected:
@@ -928,6 +936,9 @@ def main() -> int:
             train_all.extend(load_jsonl(folder / "train.jsonl"))
         audit = audit_transcripts(transcripts, canary=canary, sealed_dir=sealed_root, holdout=holdout_all, train=train_all)
         (out / "transcripts.jsonl").write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in transcripts), encoding="utf-8")
+        if prior_audit_failed:
+            audit["passed"] = False
+            audit["findings"] = ["a previous attempt failed the transcript audit"] + list(audit.get("findings") or [])
         if not audit["passed"]:
             stopped = True
             stop_reason = "transcript audit failed"
