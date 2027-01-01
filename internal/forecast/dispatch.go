@@ -110,13 +110,18 @@ func pitSeries(args map[string]any) ([]float64, CutoffResult, error) {
 		if err != nil {
 			return nil, cut, fmt.Errorf("inventory cannot be read: %w", err)
 		}
-		if len(inventory) != len(values) {
-			return nil, cut, fmt.Errorf("inventory has %d periods and the series has %d", len(inventory), len(values))
-		}
-		// The same cutoff keeps each stock level beside its own period.
-		stock, err := ApplyCutoff(inventory, stamps, asOf, cutoff, false)
+		stockLevels, err := periodStock(values, inventory)
 		if err != nil {
 			return nil, cut, err
+		}
+		// Align on the full series first so a boundary reading stays with its
+		// period, then apply the same cutoff that dropped future flows.
+		stock, err := ApplyCutoff(stockLevels, stamps, asOf, cutoff, false)
+		if err != nil {
+			return nil, cut, err
+		}
+		if len(stock.Values) != len(cut.Values) {
+			return nil, cut, fmt.Errorf("inventory cutoff left %d periods and the series has %d", len(stock.Values), len(cut.Values))
 		}
 		// Weeks with nothing to sell say nothing about demand.
 		filled, windows, _ := ImputeStockouts(cut.Values, stock.Values)
@@ -193,6 +198,10 @@ func toolBacktest(args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	stock, err := alignedStock(values, args["inventory"])
+	if err != nil {
+		return nil, err
+	}
 	horizon := intArg(args["horizon"], 8)
 	period := intArg(args["period"], 0)
 	if period <= 0 {
@@ -218,30 +227,41 @@ func toolBacktest(args map[string]any) (any, error) {
 	maseSum, wqlSum := 0.0, 0.0
 	leak := 0
 	used := 0
+	censoredHoldout := 0
 	for o := 0; o < origins; o++ {
 		end := len(values) - horizon - o*step
 		if end < minTrain {
 			break
 		}
-		train := values[:end]
+		// Impute only this fold's training window so a stockout at the origin
+		// cannot borrow the held-back actuals.
+		train := append([]float64{}, values[:end]...)
+		if stock != nil {
+			train, _, _ = ImputeStockouts(train, stock[:end])
+		}
 		actual := values[end : end+horizon]
+		pointAll := clipNonNeg(forecastModel(model, train, horizon, period, DetectPeriods(train)))
 		// Guard: training never sees actual.
 		if end+horizon > len(values) {
 			leak++
 			break
 		}
 		_ = stamps
-		point := clipNonNeg(forecastModel(model, train, horizon, period, DetectPeriods(train)))
-		qs := residualQuantiles(train, point, []float64{0.1, 0.5, 0.9})
-		qmap := map[float64][]float64{0.1: qs["0.10"], 0.5: qs["0.50"], 0.9: qs["0.90"]}
-		mase := MASE(actual, point, train, period)
-		wql := WQL(actual, qmap)
+		scoredActual, scoredPoint, skipped := observedHoldout(actual, pointAll, values, stock, end)
+		censoredHoldout += skipped
+		if len(scoredActual) == 0 {
+			continue
+		}
+		qs := residualQuantiles(train, pointAll, []float64{0.1, 0.5, 0.9})
+		qmap := observedQuantiles(qs, actual, values, stock, end)
+		mase := MASE(scoredActual, scoredPoint, train, period)
+		wql := WQL(scoredActual, qmap)
 		maseSum += mase
 		wqlSum += wql
 		used++
 		folds = append(folds, map[string]any{
 			"origin": end, "mase": round6(mase), "wql": round6(wql),
-			"train_n": len(train), "horizon": horizon,
+			"train_n": len(train), "horizon": horizon, "censored_holdout": skipped,
 		})
 	}
 	if used == 0 {
@@ -250,8 +270,36 @@ func toolBacktest(args map[string]any) (any, error) {
 	return map[string]any{
 		"engine": EngineGoFallback, "model": "go-fallback-" + model, "fallback": true,
 		"folds": folds, "mase": round6(maseSum / float64(used)), "wql": round6(wqlSum / float64(used)),
-		"origins": used, "leakage_events": leak, "period": period,
+		"origins": used, "leakage_events": leak, "period": period, "censored_holdout": censoredHoldout,
 	}, nil
+}
+
+// observedHoldout drops censored holdout periods from the score. Those weeks
+// have no observed demand, so they are reported rather than filled.
+func observedHoldout(actual, point, sales, stock []float64, start int) (scoredActual, scoredPoint []float64, skipped int) {
+	for i := range actual {
+		if stock != nil && sales[start+i] == 0 && stock[start+i] <= 0 {
+			skipped++
+			continue
+		}
+		scoredActual = append(scoredActual, actual[i])
+		scoredPoint = append(scoredPoint, point[i])
+	}
+	return scoredActual, scoredPoint, skipped
+}
+
+func observedQuantiles(qs map[string][]float64, actual, sales, stock []float64, start int) map[float64][]float64 {
+	out := map[float64][]float64{0.1: {}, 0.5: {}, 0.9: {}}
+	keys := map[float64]string{0.1: "0.10", 0.5: "0.50", 0.9: "0.90"}
+	for i := range actual {
+		if stock != nil && sales[start+i] == 0 && stock[start+i] <= 0 {
+			continue
+		}
+		for q, key := range keys {
+			out[q] = append(out[q], qs[key][i])
+		}
+	}
+	return out
 }
 
 func toolSelect(args map[string]any) (any, error) {
@@ -394,7 +442,11 @@ func toolImpute(args map[string]any) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("inventory is required for stockout imputation")
 	}
-	imputed, windows, flags := ImputeStockouts(sales, inv)
+	stock, err := stockForSales(sales, inv)
+	if err != nil {
+		return nil, err
+	}
+	imputed, windows, flags := ImputeStockouts(sales, stock)
 	return map[string]any{
 		"engine": EngineGoFallback, "fallback": true, "imputed": imputed,
 		"windows": windows, "censored": flags, "n_windows": len(windows),
@@ -562,6 +614,50 @@ func holdoutMASE(series []float64, horizon, period int) float64 {
 	actual := series[len(series)-horizon:]
 	point := HoltWinters(train, horizon, period)
 	return MASE(actual, point, train, period)
+}
+
+// alignedStock maps inventory onto the series periods. A missing or empty
+// inventory means the series is scored as observed.
+func alignedStock(values []float64, raw any) ([]float64, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if given, isList := raw.([]any); isList && len(given) == 0 {
+		return nil, nil
+	}
+	inventory, _, err := ParseSeries(raw)
+	if err != nil {
+		return nil, fmt.Errorf("inventory cannot be read: %w", err)
+	}
+	return periodStock(values, inventory)
+}
+
+// periodStock maps stock readings onto the series periods.
+// Same length: one reading per period.
+// One extra reading: levels sit at both ends of each period, so period i uses
+// the level at its start and the last level is the close after the last flow.
+// A series one longer than inventory is refused: that can be nine sales with a
+// missing stock snapshot, which must not be forecast as if stock were unused.
+func periodStock(series, inventory []float64) ([]float64, error) {
+	switch {
+	case len(inventory) == len(series):
+		return inventory, nil
+	case len(inventory) == len(series)+1:
+		return append([]float64{}, inventory[:len(series)]...), nil
+	default:
+		return nil, inventoryShapeError(len(inventory), len(series))
+	}
+}
+
+// stockForSales aligns inventory to a sales series for stockout imputation.
+// Sales stay the period flows, so inventory may match that length or hold one
+// extra boundary level. A longer sales series is not treated as stock levels.
+func stockForSales(sales, inventory []float64) ([]float64, error) {
+	return periodStock(sales, inventory)
+}
+
+func inventoryShapeError(invN, seriesN int) error {
+	return fmt.Errorf("inventory has %d values and the series has %d; expected one stock level per period, or one more stock level than flows because a level is recorded at each end of a period. To forecast the levels themselves, pass them as values and omit inventory", invN, seriesN)
 }
 
 func firstArg(args map[string]any, keys ...string) any {
