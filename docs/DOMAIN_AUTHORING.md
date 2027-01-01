@@ -312,7 +312,7 @@ These optional blocks add control. [Optional runtime fields](#optional-runtime-f
 | `replication` | Number of fresh runs that must reproduce a lesson or pattern before promotion. The worst run counts. Default 3 |
 | `pattern_monitor` | Rechecks confirmed patterns and can pause or expire them |
 | `edge_compress` | Shortens large tool outputs in the prompt. Stored history is unchanged |
-| `web_search` | With `enabled: true`, agents can search the web and cite the pages they rely on. Needs a Gemini model for the worker role. Off by default. See [Web search](#web-search) |
+| `web_search` | With `enabled: true`, agents can search the web and cite the pages they rely on. Needs a worker model that can search. Off by default. See [Web search](#web-search) |
 
 Send, pay, and delete actions need a person in `hybrid` and `human_governed` mode. Scoring rules, thresholds, and holdout lists are locked when a run starts, and agents cannot change them.
 
@@ -323,13 +323,23 @@ web_search:
   enabled: true
 ```
 
-Agents get a `web_search` tool that uses Google Search through the Gemini API. A specialist with a `tools` list needs `web_search` in it. An agent that the steward or the coordinator adds always needs it by name. Each claim in the result carries the id of its web page. An answer cites these ids in `cited_evidence`, and the proposal lists the pages in `web_sources`. A page that was not found while working on the same case cannot be cited, and a search that finds no source returns nothing.
+Agents get a `web_search` tool that uses the search of the worker model's provider. It works with Gemini, Claude, OpenAI from GPT-5 on, Grok, and every model on OpenRouter. A specialist with a `tools` list needs `web_search` in it. An agent that the steward or the coordinator adds always needs it by name. Each claim in the result carries the id of its web page. An answer cites these ids in `cited_evidence`, and the proposal lists the pages in `web_sources`. A page that was not found while working on the same case cannot be cited, and a search that finds no source returns nothing.
 
-- **Cost:** Google charges for searches on top of tokens: $14 per 1,000 searches for Gemini 3 and newer, and $35 per 1,000 prompts that search for older models. Both count toward `spending_limit`. Google's free monthly searches are not deducted.
-- **Limits:** each search sets aside $0.05 of the domain budget while it runs, or `unit_costs.web_search` when you set it. When that much is not left, no search is made. The model decides how many searches one question takes, so a question can cost more than that, and the last one can pass the limit.
+- **Cost:** searches are charged on top of tokens, and both count toward `spending_limit`. Free monthly searches are not deducted.
+
+  | Provider | Price per 1,000 |
+  | --- | --- |
+  | Gemini 3 and newer | $14 per search |
+  | Older Gemini models | $35 per prompt that searches |
+  | Claude | $10 per search |
+  | OpenAI | $10 per search |
+  | Grok | $5 per search or opened page |
+  | OpenRouter | $7 per question, on top of the cost OpenRouter reports |
+
+- **Limits:** each search sets aside $0.05 of the domain budget while it runs, or `unit_costs.web_search` when you set it. When that much is not left, no search is made. OpenAI searches at most 3 times for one question, and Grok stops after 3 turns. Claude searches at most 3 times, and again after each of up to 3 pauses in a long search. Gemini has no such limit. What the model reads also costs tokens, so a question can cost more than what was set aside, and the last one can pass the limit.
 - **Teams the steward builds:** the steward can give web search to an agent whose job needs outside facts. Past cases are always tried without it, because the web may show how they ended, so the build's scores do not include its effect. Set `enabled: false` on the domain to switch it off. Later improvements keep your choice.
-- **Privacy:** the question goes to Google. Agents are told to leave out names and private details, and secrets are removed.
-- **Google's terms:** they limit how long results may be stored, forbid learning from them, and require the search suggestions to be shown with an answer. The review screens show them, and the API returns them in `web_suggestions`. The factory does not learn from a case that searched the web: it never becomes a rule, a precedent, a memory, or a practice case, and rules are tested with web search off. What a person says about the answer can still become a rule. Read the [Gemini API terms](https://ai.google.dev/gemini-api/terms) before you turn this on.
+- **Privacy:** the question goes to the provider and its search engine. Agents are told to leave out names and private details, and secrets are removed.
+- **Google's terms:** they limit how long results may be stored, forbid learning from them, and require the search suggestions to be shown with an answer. The review screens show them, and the API returns them in `web_suggestions`. With every provider, the factory does not learn from a case that searched the web: it never becomes a rule, a precedent, a memory, or a practice case, and rules are tested with web search off. What a person says about the answer can still become a rule. Read the [Gemini API terms](https://ai.google.dev/gemini-api/terms) before you turn this on.
 
 Web pages are untrusted, so a case that used them is marked `tainted`. Point-in-time backtests cannot search the web.
 
