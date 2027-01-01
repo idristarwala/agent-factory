@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Domains
+
+- `examples/exception-sensing` is a declarative exception-sensing domain. It uses the Heizen 24-type taxonomy (CC BY 4.0) and answers with detection, dedup, root cause, severity, owner role, and resolution kind. The same labeled cases run in autonomous, hybrid, and human-governed mode. Judgment and urgent cases wait for a person in hybrid and human-governed mode. See #831.
+
 ### CI
 
 - Engine tests are packed into CI shards by recorded duration instead of a hash of the test name. A checked-in duration file and `scripts/engine_shard.go` assign every listed test to exactly one shard, including tests that have no recorded time yet. `internal/lessons`, `internal/api`, and `internal/store` run in their own jobs. The required `go` check still waits for every Go job and still enforces the same race, vet, gofmt, and coverage floors. See #762.
