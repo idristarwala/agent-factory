@@ -4078,6 +4078,83 @@
           "reason": {
             "type": "string"
           },
+          "resume": {
+            "additionalProperties": false,
+            "properties": {
+              "best_draft": {
+                "additionalProperties": {
+                  "description": "JSON value"
+                },
+                "type": "object"
+              },
+              "best_shown": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "best_unseen": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "case_usd": {
+                "type": "number"
+              },
+              "charged_usd": {
+                "type": "number"
+              },
+              "feedback": {
+                "additionalProperties": {
+                  "description": "JSON value"
+                },
+                "type": "object"
+              },
+              "held_out": {
+                "items": {
+                  "additionalProperties": {
+                    "description": "JSON value"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "input": {
+                "additionalProperties": {
+                  "description": "JSON value"
+                },
+                "type": "object"
+              },
+              "next_round": {
+                "type": "integer"
+              },
+              "practice": {
+                "items": {
+                  "additionalProperties": {
+                    "description": "JSON value"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "spent_usd": {
+                "type": "number"
+              },
+              "trial": {
+                "items": {
+                  "additionalProperties": {
+                    "description": "JSON value"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "unseen": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
           "rounds": {
             "items": {
               "additionalProperties": false,
