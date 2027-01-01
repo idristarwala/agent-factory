@@ -323,7 +323,7 @@ func (f *Factory) runPartitionSearch(ctx context.Context, run model.Investigatio
 		_, _ = f.PostInvestigationFinding(model.InvestigationFinding{
 			InvestigationID: run.ID, DomainID: run.DomainID, Round: round, AuthorID: part.PartitionKey, AuthorRole: "specialist",
 			Kind: model.FindingKindFinding, Hypothesis: statement, Slice: hit.Slice, Mechanism: hit.Mechanism,
-			Statistics: map[string]any{"p_value": hit.PValue, "effect_size": hit.Effect, "support": hit.Support, "query_kind": hit.QueryKind, "query": hit.Query},
+			Statistics: map[string]any{"p_value": hit.PValue, "effect_size": hit.Effect, "support": hit.Support, "query_kind": hit.QueryKind, "query": hit.Query, "path": hit.Path, "source": discoveryFindingSource(hit.Path)},
 			Confidence: 1 - hit.PValue, ExecutionStatus: model.ExecutionOK, Body: statement,
 		}, false)
 	}
@@ -362,7 +362,7 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			}
 		}
 		plan := candidateQueryPlan(cand, keys)
-		cacheKey := plan.Kind + "|" + discoveryPlanQuery(plan) + "|" + fmt.Sprint(plan.SliceKeys) + "|" + plan.Measure
+		cacheKey := plan.Kind + "|" + discoveryPlanQuery(plan) + "|" + fmt.Sprint(plan.SliceKeys) + "|" + plan.Measure + "|" + plan.sqlSchema.identity()
 		holdFound, cached := holdoutCache[cacheKey]
 		if !cached && planHasQuery(plan) {
 			var holdErr error
@@ -381,11 +381,8 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 		holdSupport := 0
 		for _, rec := range holdout {
 			match := true
-			for k, v := range cand.Slice {
-				if asString(rec[k]) != asString(v) {
-					match = false
-					break
-				}
+			if !sliceMatches(cand.Slice, rec) {
+				match = false
 			}
 			if match {
 				holdSupport++
@@ -433,12 +430,12 @@ func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRu
 			"slice": cand.Slice, "mechanism": cand.Mechanism, "onset": cand.Onset, "support": cand.Support,
 			"effect_size": cand.Effect, "p_value": cand.PValue, "adjusted_p": adjusted[i], "hypothesis_count": family,
 			"validation_status": verdict, "confirmed": verdict == "confirmed", "reason": reason,
-			"holdout": holdOK, "harm_pass": harm.Pass, "path": cand.Path, "e_value": learning.PToE(cand.PValue),
+			"holdout": holdOK, "harm_pass": harm.Pass, "path": cand.Path, "source": discoveryFindingSource(cand.Path), "e_value": learning.PToE(cand.PValue),
 			"correction": method, "event_over": cand.EventOver,
 		}
 		if verdict == "confirmed" {
 			subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: cand.Effect, LevelShift: cand.LevelShift, EventOver: cand.EventOver})
+			f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: holdout, Vocab: d.PatternVocab, SliceKeys: keys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: cand.Effect, LevelShift: cand.LevelShift, EventOver: cand.EventOver, sqlSchema: cand.sqlSchema})
 			gate, gateErr := f.RunReplicationGate(run.DomainID, "pattern", subject, 1, true)
 			item["replication"] = gate
 			if gateErr != nil || !gate.Passed {
