@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJSON, postJSON } from "./api";
-import { buildResult, buildSteps, goodEnough, keptOld, keptReason, money, mostAnswers, readable, type BuildRequest } from "./builds";
+import { buildResult, buildSteps, goodEnough, keptOld, keptReason, money, mostAnswers, readable, stopsWhen, type BuildRequest } from "./builds";
 import { PastAnswers } from "./PastAnswers";
 import type { SwarmBuildView } from "./types";
 
@@ -89,9 +89,9 @@ export function BuildPage({ id, request, canBuild, onStarted, onStartOver, onAge
         <p className="row-detail goal-label">Your goal</p>
         <p>{build.goal}</p>
       </section>
-      {(build.spending_limit ?? 0) > 0 && (
+      {(build.unlimited_spending || (build.spending_limit ?? 0) > 0) && (
         <p className="row-detail">
-          Spending limit {money(build.spending_limit ?? 0)}
+          {build.unlimited_spending ? "No spending limit" : `Spending limit ${money(build.spending_limit ?? 0)}`}
           {build.cost_usd != null ? `, spent ${money(build.cost_usd)}` : ""}.
         </p>
       )}
@@ -233,8 +233,7 @@ function Questions({
       <p className="row-detail">
         This starts the build and spends money with your AI provider
         {examples > 0 ? `, for up to ${mostAnswers(examples)} answers. ` : ". "}
-        It stops when it has spent about {money(request.spending_limit ?? build.spending_limit ?? 25)}
-        {(request.max_tokens ?? build.max_tokens) != null ? `, or used about ${(request.max_tokens ?? build.max_tokens ?? 0).toLocaleString("en-US")} tokens` : ""}. You cannot stop it by hand before that.
+        {stopsWhen(request.unlimited_spending ? undefined : (request.spending_limit ?? build.spending_limit ?? 25), request.max_tokens ?? build.max_tokens)}
       </p>
       {error && (
         <p role="alert" className="row-warning">

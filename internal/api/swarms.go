@@ -32,6 +32,7 @@ func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 		MinSkill      float64           `json:"min_skill"`
 		Governance    string            `json:"governance_mode"`
 		SpendingLimit *float64          `json:"spending_limit"`
+		Unlimited     bool              `json:"unlimited_spending"`
 		MaxTokens     *int              `json:"max_tokens"`
 	}
 	if err := readJSON(r, &in); err != nil {
@@ -41,6 +42,7 @@ func (s *Server) startSwarmBuild(w http.ResponseWriter, r *http.Request) {
 	req := engine.BuildSwarmInput{
 		Goal: in.Goal, DomainID: in.DomainID, Rules: in.Rules, Answers: in.Answers, ActorID: actor(r).ID,
 		MaxRounds: in.MaxRounds, MaxAgents: in.MaxAgents, MinSkill: in.MinSkill, Governance: in.Governance,
+		UnlimitedSpending: in.Unlimited,
 	}
 	if in.SpendingLimit != nil {
 		if err := engine.CheckBuildSpendingLimit(*in.SpendingLimit); err != nil {
@@ -75,6 +77,28 @@ func (s *Server) improveSwarm(w http.ResponseWriter, r *http.Request, domainID s
 	}
 	build, err := s.fac(r).StartSwarmImprove(domainID, actor(r).ID)
 	writeResult(w, build, err)
+}
+
+// spending serves /api/domains/{id}/spending: what a domain spent, and its limit.
+func (s *Server) spending(w http.ResponseWriter, r *http.Request, domainID string) {
+	switch r.Method {
+	case http.MethodGet:
+		spending, err := s.fac(r).Spending(domainID)
+		writeResult(w, spending, err)
+	case http.MethodPost:
+		var in struct {
+			Limit     float64 `json:"spending_limit"`
+			Unlimited bool    `json:"unlimited_spending"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			writeErr(w, err)
+			return
+		}
+		spending, err := s.fac(r).SetSpending(domainID, actor(r).ID, in.Limit, in.Unlimited)
+		writeResult(w, spending, err)
+	default:
+		writeMethod(w, "GET or POST /api/domains/{id}/spending")
+	}
 }
 
 // pastAnswers serves /api/domains/{id}/past-answers: the past answers the

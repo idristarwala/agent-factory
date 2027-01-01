@@ -546,6 +546,21 @@ func (c *Client) GetSwarmBuild(id string) (map[string]any, error) {
 	return out, err
 }
 
+// Spending is GET /api/v1/domains/{id}/spending.
+func (c *Client) Spending(domainID string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get("/api/v1/domains/"+url.PathEscape(domainID)+"/spending", &out)
+	return out, err
+}
+
+// SetSpending is POST /api/v1/domains/{id}/spending. A limit is in USD, and with
+// unlimited it must be zero.
+func (c *Client) SetSpending(domainID string, limit float64, unlimited bool) (map[string]any, error) {
+	var out map[string]any
+	err := c.post("/api/v1/domains/"+url.PathEscape(domainID)+"/spending", map[string]any{"spending_limit": limit, "unlimited_spending": unlimited}, &out)
+	return out, err
+}
+
 // PastAnswers is GET /api/v1/domains/{id}/past-answers.
 func (c *Client) PastAnswers(domainID string) ([]map[string]any, error) {
 	var out []map[string]any

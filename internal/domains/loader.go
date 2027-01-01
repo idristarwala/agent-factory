@@ -31,6 +31,7 @@ type Domain struct {
 	Authorities               map[string][]string         `json:"authorities" yaml:"authorities"`
 	Risk                      string                      `json:"risk" yaml:"risk"`
 	SpendingLimit             float64                     `json:"spending_limit" yaml:"spending_limit"`
+	UnlimitedSpending         bool                        `json:"unlimited_spending,omitempty" yaml:"unlimited_spending"`
 	HMax                      float64                     `json:"h_max" yaml:"h_max"`
 	ExpertTimeLimit           float64                     `json:"expert_time_limit" yaml:"expert_time_limit"`
 	CannotAnswerScore         float64                     `json:"cannot_answer_score" yaml:"cannot_answer_score"`
@@ -449,8 +450,8 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	if manifest.ID == "" || manifest.Goal == "" || manifest.CaseDefinition == "" {
 		return nil, fmt.Errorf("domain manifest is missing id, goal, or case_definition")
 	}
-	if manifest.HMax <= 0 || manifest.SpendingLimit <= 0 || manifest.ExpertTimeLimit <= 0 {
-		return nil, fmt.Errorf("harm limit h_max, spending limit B, and expert time T must be positive")
+	if manifest.HMax <= 0 || manifest.ExpertTimeLimit <= 0 {
+		return nil, fmt.Errorf("harm limit h_max and expert time T must be positive")
 	}
 	if len(manifest.AllowedAnswers) == 0 && len(manifest.AnswerFields) == 0 {
 		return nil, fmt.Errorf("allowed_answers or answer_fields is required")
@@ -506,6 +507,10 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	}
 	if pack.Policies != nil {
 		applyPolicyLimits(manifest, pack.Policies)
+	}
+	// policies.yaml may set the limit too.
+	if err := model.CheckSpending(manifest.SpendingLimit, manifest.UnlimitedSpending); err != nil {
+		return nil, err
 	}
 	if len(pack.Prompts) > 0 {
 		manifest.RolePrompts = pack.Prompts

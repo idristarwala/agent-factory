@@ -102,7 +102,7 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	}
 	in.ActorID, in.DomainID, in.Rules = actorID, domainID, ruleStatements(rules)
 	// The owner may have changed these since the build.
-	in.SpendingLimit, in.Governance = d.SpendingLimit, domainGovernanceMode(d)
+	in.SpendingLimit, in.UnlimitedSpending, in.Governance = d.SpendingLimit, d.UnlimitedSpending, domainGovernanceMode(d)
 	in.webSearch = design.ownerWebSearch(d)
 	in.Cases = append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
 	answers, fields, err := answerShape(in.Cases)
@@ -113,7 +113,7 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	if err != nil {
 		return nil, err
 	}
-	left := d.SpendingLimit - budget["used"]
+	left := d.LimitUSD() - budget["used"]
 	if left <= 0 {
 		return nil, f.refuse("ImproveSwarm", "the domain has used its spending limit, so nothing is left for an improvement")
 	}
@@ -122,7 +122,7 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	run.build = model.SwarmBuild{
 		ID: ids.New("build"), Kind: "improve", DomainID: domainID, Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: actorID, CreatedAt: f.Clock.NowISO(),
 		PracticeCases: len(run.practice), HeldOutCases: len(run.heldOut), Agents: design.Draft.Agents, TeamKept: design.TeamKept, Rounds: []model.SwarmBuildRound{},
-		SpendingLimit: d.SpendingLimit, MaxTokens: in.MaxTokens,
+		SpendingLimit: d.SpendingLimit, UnlimitedSpending: d.UnlimitedSpending, MaxTokens: in.MaxTokens,
 	}
 	return run, nil
 }

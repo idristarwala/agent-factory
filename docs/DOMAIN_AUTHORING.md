@@ -35,7 +35,7 @@ authorities:
   expert: [decide, act]
   owner: [decide, act, policy]       # policy is required to classify a lesson
 risk: medium                         # high or critical routes review as consequential
-spending_limit: 200                  # B; must be positive
+spending_limit: 200                  # B; must be positive, or leave it out and set unlimited_spending: true
 h_max: 0.08                          # harm limit; must be positive
 expert_time_limit: 40                # T; must be positive. Active human review time is tracked against T
 # review_ops:
@@ -155,7 +155,7 @@ Decide whether listings in one case are versions of the same product.
 
 ## Required limits
 
-`h_max`, `spending_limit` (B), and `expert_time_limit` (T) must be positive. A domain needs either `allowed_answers` or `answer_fields`. `id`, `goal`, and `case_definition` must be present.
+`h_max`, `spending_limit` (B), and `expert_time_limit` (T) must be positive. To have no spending limit, leave out `spending_limit` and set `unlimited_spending: true`. A pack that extends one with a limit also sets `spending_limit: 0`. A missing or zero limit alone is an error. A domain needs either `allowed_answers` or `answer_fields`. `id`, `goal`, and `case_definition` must be present.
 
 ## Load and validation flow
 

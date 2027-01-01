@@ -183,7 +183,10 @@ func (f *Factory) patternReplicationPassed(base, cand map[string][]float64) (boo
 // RunReplicationGate re-runs a candidate N times and judges the worst run.
 func (f *Factory) RunReplicationGate(domainID, subjectKind, subjectID string, baseline float64, passed bool) (model.ReplicationGate, error) {
 	d, err := f.getDomain(domainID)
-	if err != nil {
+	// Discovery also runs on data without a saved domain. Then there is no limit to
+	// keep. A saved domain with a limit of zero may spend nothing.
+	saved := err == nil
+	if !saved {
 		d = model.Domain{ID: domainID}
 	}
 	n, threshold, cost := f.replicationPolicy(d)
@@ -192,8 +195,8 @@ func (f *Factory) RunReplicationGate(domainID, subjectKind, subjectID string, ba
 		N: n, Threshold: threshold, Runs: []model.ReplicationRun{}, CreatedAt: f.Clock.NowISO(),
 		TenantID: f.Store.CurrentTenant(),
 	}
-	guard := NewBudgetGuard(d.SpendingLimit)
-	if snap, snapErr := f.Store.BudgetSnapshot(domainID, d.SpendingLimit); snapErr == nil {
+	guard := NewBudgetGuard(d.LimitUSD())
+	if snap, snapErr := f.Store.BudgetSnapshot(domainID, d.LimitUSD()); snapErr == nil {
 		if used := snap["used"]; used > 0 {
 			_ = guard.Reserve(used)
 			guard.Commit(used, used)
@@ -205,7 +208,7 @@ func (f *Factory) RunReplicationGate(domainID, subjectKind, subjectID string, ba
 	}
 	runs := make([]replication.Run, 0, n)
 	for i := 0; i < n; i++ {
-		if d.SpendingLimit > 0 && !guard.Reserve(cost) {
+		if saved && (d.LimitUSD() <= 0 || !guard.Reserve(cost)) {
 			gate.BudgetExhausted = true
 			gate.Passed = false
 			gate.Reason = "replication stopped at the run budget; candidate stays unpromoted"
@@ -234,9 +237,9 @@ func (f *Factory) RunReplicationGate(domainID, subjectKind, subjectID string, ba
 			Index: result.Index, Seed: result.Seed, SessionID: result.SessionID,
 			Score: result.Score, Passed: result.Passed, Error: result.Error, DoneOK: result.DoneOK,
 		})
-		if d.SpendingLimit > 0 {
+		if saved {
 			guard.Commit(cost, cost)
-			if reservation, reserveErr := f.Store.ReserveBudget(domainID, cost, d.SpendingLimit); reserveErr == nil {
+			if reservation, reserveErr := f.Store.ReserveBudget(domainID, cost, d.LimitUSD()); reserveErr == nil {
 				_ = f.Store.SettleBudget(reservation, &cost)
 			} else {
 				gate.BudgetExhausted = true
