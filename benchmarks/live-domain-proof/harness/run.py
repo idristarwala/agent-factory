@@ -138,6 +138,70 @@ def factory_spent(bin_path: str, domain_id: str, env: dict[str, str]) -> float |
 EVAL_HEADROOM_USD = 5.0
 
 
+def build_spending_limit(remaining: float, headroom: float = EVAL_HEADROOM_USD) -> float:
+    # The proxy is the hard cap. A tight factory limit refuses the team's final
+    # test while money is still left, and BuildSwarm then looks as if one agent won.
+    return float(remaining) + float(headroom)
+
+
+def score_budget_errors(score: Any) -> list[str]:
+    if not isinstance(score, dict):
+        return []
+    found = []
+    for miss in score.get("misses") or []:
+        error = str((miss or {}).get("error") or "")
+        if budget_refusal(error):
+            found.append(error)
+    return found
+
+
+def build_finished(build: dict[str, Any] | None) -> bool:
+    if not build or str(build.get("status") or "") != "ready":
+        return False
+    single = build.get("single") if isinstance(build.get("single"), dict) else {}
+    if not single.get("total"):
+        return False
+    if score_budget_errors(single) or score_budget_errors(build.get("team")):
+        return False
+    reason = str(build.get("reason") or "")
+    if budget_refusal(reason) or "gave no answer" in reason.lower():
+        return False
+    return True
+
+
+def build_incomplete(build: dict[str, Any] | None, proxy_refused: bool) -> str | None:
+    if build_finished(build):
+        return None
+    if proxy_refused:
+        return "spend cap reached during the build"
+    if not build:
+        return "build produced no record"
+    reason = str(build.get("reason") or "")
+    status = str(build.get("status") or "")
+    if status and status != "ready":
+        return reason or status
+    if budget_refusal(reason) or "gave no answer" in reason.lower():
+        return reason
+    for key in ("single", "team"):
+        errors = score_budget_errors(build.get(key))
+        if errors:
+            return errors[0]
+    return None
+
+
+def unfinished_score(metric: str, reason: str, cases: int) -> dict[str, Any]:
+    return {
+        "metric": metric,
+        "unfinished": True,
+        "reason": reason,
+        "value": None,
+        "scored": 0,
+        "errors": cases,
+        "cost_usd": 0.0,
+        "run_error": reason,
+    }
+
+
 def eval_domain_limit(already_spent: float, remaining: float, spent: float, headroom: float = EVAL_HEADROOM_USD) -> float | None:
     leftover = remaining - spent
     if leftover <= 0:
@@ -201,7 +265,7 @@ def summarize(rows: list[dict[str, Any]], mode: str) -> str:
         team = (row.get("team") or {}).get("value")
         single = (row.get("single") or {}).get("value")
         baseline = (row.get("baseline") or {}).get("value")
-        if team is None and single is None:
+        if row.get("unfinished") or row.get("build_error") or (team is None and single is None):
             notes.append(f"{row['id']}: the build or eval did not finish.")
             continue
         better_high = metric != "wape"
@@ -274,6 +338,7 @@ def run_domain(
     remaining: float,
     rounds: int,
     work: Path,
+    cap: SpendCap | None = None,
 ) -> tuple[dict[str, Any], float]:
     domain_dir = ROOT / "domains" / domain["id"]
     train = load_jsonl(domain_dir / "train.jsonl")
@@ -284,7 +349,7 @@ def run_domain(
     local["AGENT_FACTORY_DB"] = str(db)
     if remaining <= 0:
         raise SpendCapReached("spend cap reached")
-    build_limit = remaining
+    build_limit = build_spending_limit(remaining)
     started = time.time()
     build_proc = run_cli(
         bin_path,
@@ -324,14 +389,28 @@ def run_domain(
             recorded_cost = None
     factory_cost = factory_spent(bin_path, domain["id"], local)
     if recorded_cost is None and factory_cost is None:
-        build_cost = build_limit
+        build_cost = remaining
     else:
         build_cost = max(recorded_cost or 0.0, factory_cost or 0.0)
-    if build_proc.returncode != 0 or not build:
-        row["build_error"] = str((build or {}).get("reason") or build_proc.stderr or build_proc.stdout or "build failed")[:1500]
+    proxy_refused = bool(cap and cap.snapshot().get("refused"))
+    incomplete = build_incomplete(build, proxy_refused)
+    if incomplete or ((build_proc.returncode != 0 or not build) and not build_finished(build)):
+        reason = incomplete or str((build or {}).get("reason") or build_proc.stderr or build_proc.stdout or "build failed")
+        row["build_error"] = str(reason)[:1500]
         row["build_cost_usd"] = build_cost
+        row["unfinished"] = True
         if build:
-            row["build"] = {"id": build.get("id"), "status": build.get("status"), "cost_usd": build_cost, "reason": build.get("reason")}
+            row["build"] = {
+                "id": build.get("id"),
+                "status": build.get("status"),
+                "cost_usd": build_cost,
+                "reason": build.get("reason"),
+                "team_kept": build.get("team_kept"),
+                "single": build.get("single"),
+                "team": build.get("team"),
+            }
+        row["team"] = unfinished_score(domain["metric"], str(reason), len(holdout))
+        row["single"] = unfinished_score(domain["metric"], str(reason), len(holdout))
         baseline_preds = [predict_baseline(domain["id"], case, train) for case in holdout]
         row["baseline"] = score_predictions(domain, holdout, baseline_preds)
         return row, build_cost
@@ -379,6 +458,8 @@ def run_domain(
             team_proc = run_cli(bin_path, ["eval", "--domain", domain["id"], "--cases", str(holdout_path), "--live"], local)
             row["team"] = score_eval(domain, holdout, team_proc, WORKER_MODEL)
             spent += note_eval_cost(before, row["team"])
+            if cap and cap.snapshot().get("refused") and ((row["team"].get("scored") or 0) < len(holdout) or row["team"].get("run_error")):
+                row["team"] = unfinished_score(domain["metric"], "spend cap reached during the team eval", len(holdout))
             disable = run_cli(bin_path, ["disable-specialists", "--domain", domain["id"]], local)
             if disable.returncode != 0:
                 row["team"]["run_error"] = ((row["team"].get("run_error") or "") + " disable-specialists: " + (disable.stderr or ""))[:1500]
@@ -407,6 +488,8 @@ def run_domain(
         single_proc = run_cli(bin_path, ["eval", "--domain", domain["id"], "--cases", str(holdout_path), "--live"], local)
         row["single"] = score_eval(domain, holdout, single_proc, WORKER_MODEL)
         spent += note_eval_cost(before, row["single"])
+        if cap and cap.snapshot().get("refused") and ((row["single"].get("scored") or 0) < len(holdout) or row["single"].get("run_error")):
+            row["single"] = unfinished_score(domain["metric"], "spend cap reached during the single-agent eval", len(holdout))
     baseline_preds = [predict_baseline(domain["id"], case, train) for case in holdout]
     row["baseline"] = score_predictions(domain, holdout, baseline_preds)
     row["baseline"]["cost_usd"] = 0.0
@@ -468,16 +551,16 @@ def main() -> int:
                 stop_reason = "spend cap reached"
                 break
             try:
-                row, domain_spent = run_domain(bin_path, domain, env, remaining, rounds, work)
+                row, domain_spent = run_domain(bin_path, domain, env, remaining, rounds, work, cap)
             except SpendCapReached as exc:
                 stopped = True
                 stop_reason = str(exc)
                 break
             rows.append(row)
             spent = float(cap.snapshot()["spent"])
-            if row.get("unfinished") or (row.get("single") or {}).get("unfinished") or (row.get("team") or {}).get("unfinished"):
+            if row.get("unfinished") or row.get("build_error") or (row.get("single") or {}).get("unfinished") or (row.get("team") or {}).get("unfinished"):
                 stopped = True
-                stop_reason = "spend cap reached"
+                stop_reason = "spend cap reached" if cap.snapshot().get("refused") or budget_refusal(str(row.get("build_error") or "")) else (stop_reason or "run did not finish")
             write_results(out, make_report(mode, args.spend_cap_usd, spent, stopped, stop_reason, rows, args.offline))
             if spent >= args.spend_cap_usd or stopped:
                 stopped = True
@@ -541,13 +624,13 @@ def offline_failed(rows: list[dict[str, Any]]) -> bool:
     if not rows:
         return True
     for row in rows:
-        if row.get("build_error"):
+        if row.get("build_error") or row.get("unfinished"):
             return True
         single = row.get("single") or {}
-        if single.get("run_error") or (single.get("scored") or 0) <= 0:
+        if single.get("unfinished") or single.get("run_error") or (single.get("scored") or 0) <= 0:
             return True
         team = row.get("team") or {}
-        if not team.get("skipped") and (team.get("run_error") or (team.get("scored") or 0) <= 0):
+        if team.get("unfinished") or (not team.get("skipped") and (team.get("run_error") or (team.get("scored") or 0) <= 0)):
             return True
     return False
 

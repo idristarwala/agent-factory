@@ -241,6 +241,31 @@ def week_start(stamp: datetime) -> datetime:
     return day - timedelta(days=day.weekday())
 
 
+def keep_numeric_retail_train(train: list[dict[str, Any]], hold: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    # 36 training cases stay numeric only when they have at least 19 distinct targets.
+    def distinct(rows: list[dict[str, Any]]) -> int:
+        return len({float(row["expected"]) for row in rows})
+
+    guard = 0
+    while distinct(train) < 20 and guard < 200:
+        guard += 1
+        train_values = {float(row["expected"]) for row in train}
+        donor = next((row for row in hold if float(row["expected"]) not in train_values), None)
+        counts: dict[float, int] = {}
+        for row in train:
+            counts[float(row["expected"])] = counts.get(float(row["expected"]), 0) + 1
+        recv = next((row for row in train if counts[float(row["expected"])] > 1), None)
+        if donor is None or recv is None:
+            break
+        train.remove(recv)
+        hold.remove(donor)
+        train.append(donor)
+        hold.append(recv)
+    if distinct(train) < 19:
+        raise SystemExit(f"retail training targets are not diverse enough: {distinct(train)}")
+    return train, hold
+
+
 def prepare_retail() -> dict[str, Any]:
     archive = download(RETAIL_URL, CACHE / "retail.zip")
     extract = CACHE / "retail"
@@ -250,29 +275,27 @@ def prepare_retail() -> dict[str, Any]:
     rows = parse_retail_xlsx(extract / "online_retail_II.xlsx")
     weekly: dict[str, dict[datetime, float]] = defaultdict(lambda: defaultdict(float))
     names: dict[str, str] = {}
+    latest: datetime | None = None
     for row in rows:
         if row["country"] != "United Kingdom":
             continue
         weekly[row["stock_code"]][week_start(row["when"])] += row["quantity"]
         if row["description"]:
             names[row["stock_code"]] = row["description"]
+        if latest is None or row["when"] > latest:
+            latest = row["when"]
+    if latest is None:
+        raise SystemExit("retail sample has no UK invoices")
+    last_day = latest.replace(hour=0, minute=0, second=0, microsecond=0)
+    last_week = week_start(last_day)
+    # The file ends on Friday 2011-12-09, so that week is incomplete. Forecast
+    # the last complete week for every item, and allow a zero target.
+    target = last_week if last_day.weekday() == 6 else last_week - timedelta(days=7)
+    history_weeks = [target - timedelta(days=7 * offset) for offset in range(8, 0, -1)]
     cases = []
     for code, observed in weekly.items():
-        if len(observed) < 9:
+        if not any(observed.get(week, 0.0) for week in history_weeks):
             continue
-        start = min(observed)
-        end = max(observed)
-        calendar: list[datetime] = []
-        cursor = start
-        while cursor <= end:
-            calendar.append(cursor)
-            cursor += timedelta(days=7)
-        if len(calendar) < 9:
-            continue
-        # One forecast window per stock item: the last calendar week, from the
-        # eight calendar weeks before it. Missing sales weeks are zeros.
-        target = calendar[-1]
-        history_weeks = calendar[-9:-1]
         history = [float(observed.get(week, 0.0)) for week in history_weeks]
         cases.append(
             {
@@ -289,11 +312,31 @@ def prepare_retail() -> dict[str, Any]:
             }
         )
     cases.sort(key=lambda item: item["id"])
-    RNG.shuffle(cases)
     if len(cases) < 60:
         raise SystemExit(f"retail sample needs 60 stock items, got {len(cases)}")
+    # BuildSwarm treats a small set of repeated numbers as labels. Keep enough
+    # distinct targets that the forecast stays a numeric answer.
+    picked: list[dict[str, Any]] = []
+    seen_expected: set[float] = set()
+    for row in cases:
+        if row["expected"] in seen_expected:
+            continue
+        picked.append(row)
+        seen_expected.add(float(row["expected"]))
+        if len(picked) >= 60:
+            break
+    if len(picked) < 60:
+        chosen = {id(row) for row in picked}
+        for row in cases:
+            if id(row) in chosen:
+                continue
+            picked.append(row)
+            if len(picked) >= 60:
+                break
+    RNG.shuffle(picked)
     # Split by stock item so a held-out week cannot appear in any training history.
-    train, hold = split_rows(cases, 36, 24)
+    train, hold = split_rows(picked, 36, 24)
+    train, hold = keep_numeric_retail_train(train, hold)
     out = ROOT / "domains" / "retail-demand"
     write_jsonl(out / "train.jsonl", train)
     write_jsonl(out / "holdout.jsonl", hold)

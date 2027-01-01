@@ -4,7 +4,7 @@
 
 ### Benchmarks
 
-- A live-domain proof harness builds a team from a goal and training cases on four small public domains, scores held-out cases the build never saw, and compares the team with one agent and a hand-written baseline. `make live-domain-proof` runs the live OpenRouter path with a default $5 cap. `make live-domain-proof-offline` uses a fake provider. Calls with an unknown cost are charged the reservation, and held-out evals keep enough factory headroom that the proxy remains the hard stop. Incident cases omit impact and urgency, so the baseline is not a perfect rule. The live scorecard is still to be published. See #765.
+- A live-domain proof harness builds a team from a goal and training cases on four small public domains, scores held-out cases the build never saw, and compares the team with one agent and a hand-written baseline. `make live-domain-proof` runs the live OpenRouter path with a default $5 cap. `make live-domain-proof-offline` uses a fake provider. Calls with an unknown cost are charged the reservation, and held-out evals keep enough factory headroom that the proxy remains the hard stop. Incident cases omit impact and urgency, so the baseline is not a perfect rule. A build that runs out of budget is unfinished, not a single-agent result. Retail cases forecast the last complete week and allow a zero target. The live scorecard is still to be published. See #765.
 
 ### CI
 

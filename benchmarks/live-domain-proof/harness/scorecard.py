@@ -37,8 +37,9 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in report.get("domains") or []:
-        team = (row.get("team") or {}).get("value")
-        single = (row.get("single") or {}).get("value")
+        unfinished = bool(row.get("unfinished") or row.get("build_error"))
+        team = None if unfinished or (row.get("team") or {}).get("unfinished") else (row.get("team") or {}).get("value")
+        single = None if unfinished or (row.get("single") or {}).get("unfinished") else (row.get("single") or {}).get("value")
         baseline = (row.get("baseline") or {}).get("value")
         lines.append(
             "| {id} | {metric} | {team} | {single} | {baseline} | {build} | {team_cost} | {single_cost} | {team_err} | {single_err} |".format(

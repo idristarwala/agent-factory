@@ -21,7 +21,7 @@
       "license": "CC-BY-4.0",
       "license_url": "https://creativecommons.org/licenses/by/4.0/",
       "citation": "Chen, D. (2019). Online Retail II. UCI Machine Learning Repository.",
-      "sample": "One UK forecast window per stock item, split by stock item. History is eight calendar weeks, with zeros for weeks that had no sales. 36 train, 24 held-out.",
+      "sample": "One UK forecast window per stock item for the last complete week, 2011-11-28, split by stock item. History is eight calendar weeks, with zeros for weeks that had no sales. 36 train, 24 held-out.",
       "task": "Forecast next week's unit demand."
     },
     {

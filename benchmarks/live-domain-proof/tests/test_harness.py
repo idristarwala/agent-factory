@@ -21,7 +21,7 @@ from harness.baselines import predict_baseline  # noqa: E402
 from harness.fake_provider import FakeProvider, reply_for, worker_answer  # noqa: E402
 from harness.metrics import load_jsonl, score_predictions  # noqa: E402
 from harness.models import refuse_model  # noqa: E402
-from harness.run import eval_domain_limit, offline_failed  # noqa: E402
+from harness.run import build_incomplete, eval_domain_limit, offline_failed  # noqa: E402
 from harness.scorecard import render_markdown, write_results  # noqa: E402
 from harness.spend_proxy import CapReached, SpendCap  # noqa: E402
 
@@ -60,6 +60,13 @@ class DatasetTests(unittest.TestCase):
                     sku = next(item["value"] for item in row["evidence"] if item["name"] == "stock_code")
                     week = next(item["value"] for item in row["evidence"] if item["name"] == "week_of")
                     self.assertNotIn((sku, week), hold_weeks)
+                retail_weeks = {
+                    next(item["value"] for item in row["evidence"] if item["name"] == "week_of")
+                    for row in train + hold
+                }
+                self.assertEqual(retail_weeks, {"2011-11-28"})
+                self.assertTrue(any(float(row["expected"]) == 0.0 for row in train + hold))
+                self.assertGreaterEqual(len({float(row["expected"]) for row in train}), 19)
             if domain["id"] == "document-extraction":
                 for row in train + hold:
                     text = next(item["value"] for item in row["evidence"] if item["name"] == "label_text")
@@ -241,6 +248,32 @@ class SpendCapTests(unittest.TestCase):
         self.assertGreater(eval_domain_limit(1.6, 2.6, 1.6) - 1.6, 2.0)
         self.assertIsNone(eval_domain_limit(5.0, 5.0, 5.0))
         self.assertIsNone(eval_domain_limit(2.5, 2.0, 2.5))
+
+    def test_budget_short_build_is_incomplete(self) -> None:
+        build = {
+            "status": "ready",
+            "team_kept": False,
+            "reason": "one agent runs",
+            "single": {"total": 12, "correct": 0, "misses": []},
+            "team": {
+                "total": 12,
+                "correct": 0,
+                "misses": [{"case_id": "a", "error": "committed spending would exceed the domain limit"}],
+            },
+        }
+        self.assertIn("spending", build_incomplete(build, False) or "")
+        self.assertIsNone(
+            build_incomplete(
+                {
+                    "status": "ready",
+                    "team_kept": False,
+                    "reason": "one agent runs",
+                    "single": {"total": 12, "correct": 8, "misses": []},
+                    "team": {"total": 12, "correct": 7, "misses": []},
+                },
+                False,
+            )
+        )
 
 
 class PolicyTests(unittest.TestCase):
@@ -434,6 +467,52 @@ class OfflineHarnessTests(unittest.TestCase):
                     self.assertGreater(team.get("scored") or 0, 0)
             self.assertEqual(kept, 2)
 
+    def test_second_domain_budget_stop_is_unfinished_not_single_agent(self) -> None:
+        binary = REPO / "agent-factory"
+        if not binary.exists():
+            subprocess.run(["go", "build", "-o", str(binary), "./cmd/agent-factory"], cwd=str(REPO), check=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = os.environ.copy()
+            env["AGENT_FACTORY_BIN"] = str(binary)
+            env["LIVE_DOMAIN_PROOF_FAKE_COST"] = "0.01"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "harness" / "run.py"),
+                    "--offline",
+                    "--domain",
+                    "incident-triage",
+                    "--domain",
+                    "support-routing",
+                    "--rounds",
+                    "1",
+                    "--spend-cap-usd",
+                    "4.20",
+                    "--out",
+                    tmp,
+                ],
+                cwd=str(REPO),
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=300,
+            )
+            report = json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))
+            self.assertTrue(report["stopped_early"], proc.stderr + proc.stdout)
+            self.assertLessEqual(report["spent_usd"], 4.20 + 1e-9)
+            self.assertGreaterEqual(len(report["domains"]), 2, report)
+            second = report["domains"][1]
+            self.assertEqual(second["id"], "support-routing")
+            self.assertTrue(second.get("unfinished") or second.get("build_error"), second)
+            team = second.get("team") or {}
+            self.assertFalse(team.get("skipped"), team)
+            self.assertNotIn("kept a single agent", str(team.get("reason") or ""))
+            self.assertIsNone(team.get("value"))
+            self.assertIsNone((second.get("single") or {}).get("value"))
+            scorecard = (Path(tmp) / "SCORECARD.md").read_text(encoding="utf-8")
+            self.assertIn("Stopped early: `True`", scorecard)
+            self.assertNotIn("kept a single agent", scorecard)
+
     def test_offline_failed_when_a_build_fails(self) -> None:
         self.assertTrue(offline_failed([]))
         self.assertTrue(
@@ -456,6 +535,19 @@ class OfflineHarnessTests(unittest.TestCase):
                         "build_error": None,
                         "single": {"scored": 24, "run_error": None},
                         "team": {"skipped": True},
+                    }
+                ]
+            )
+        )
+        self.assertTrue(
+            offline_failed(
+                [
+                    {
+                        "id": "support-routing",
+                        "unfinished": True,
+                        "build_error": "spend cap reached during the build",
+                        "single": {"scored": 0, "unfinished": True, "value": None},
+                        "team": {"unfinished": True, "skipped": False, "value": None},
                     }
                 ]
             )
