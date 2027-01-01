@@ -20,6 +20,7 @@ make build
 Contributors also run:
 
 ```bash
+make precheck   # same checks as required CI; paste the summary into the pull request
 go vet ./...
 go test -race ./...
 npm ci && npm run typecheck && npm run build   # in web/

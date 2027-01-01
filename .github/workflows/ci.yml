@@ -290,6 +290,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 scripts/check_agent_docs.py
+      - run: python3 scripts/check_precheck.py
       - run: python3 scripts/check_prepared_scorecard.py
       - run: python3 scripts/check_release_workflow.py
       - run: python3 scripts/generate_routedef.py && git diff --exit-code internal/api/routedef_table.go
