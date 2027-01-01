@@ -822,6 +822,9 @@ func (f *Factory) Define(in DefineInput) (model.Domain, model.Configuration, err
 	if len(missing) > 0 {
 		return model.Domain{}, model.Configuration{}, f.refuse("Define", "nobody holds the authority that it names: "+strings.Join(missing, ", "))
 	}
+	if err := model.CheckSpending(in.SpendingLimit, in.UnlimitedSpending); err != nil {
+		return model.Domain{}, model.Configuration{}, f.refuse("Define", err.Error())
+	}
 	for _, p := range in.People {
 		if err := f.RegisterPerson(p); err != nil {
 			return model.Domain{}, model.Configuration{}, err

@@ -3,6 +3,7 @@ package api_test
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -17,6 +18,22 @@ func TestSpendingRoute(t *testing.T) {
 	}
 	if code, body := load(); code < 400 {
 		t.Fatalf("a missing limit was taken for no limit: %d %s", code, fmt.Sprint(body))
+	}
+	// The engine refuses it too, so no other way in can leave the limit out.
+	for _, limit := range []any{nil, 0, -1} {
+		define := map[string]any{"DomainID": "letters", "Goal": "Sort letters", "CaseDefinition": "letter", "AllowedAnswers": []string{"big", "small"},
+			"Risk": "low", "HMax": 0.05, "ExpertTimeLimit": 40, "Skill": "Sort by size."}
+		if limit != nil {
+			define["SpendingLimit"] = limit
+		}
+		code, body := postStatus(t, token, srv.URL+"/api/define", define)
+		if code < 400 || !strings.Contains(fmt.Sprint(body), "spending_limit must be positive") {
+			t.Fatalf("limit %v: %d %s", limit, code, fmt.Sprint(body))
+		}
+		define["SpendingLimit"] = 5
+		if code, body := postStatus(t, token, srv.URL+"/api/define", define); code != http.StatusOK {
+			t.Fatalf("%d %s", code, fmt.Sprint(body))
+		}
 	}
 	domain["unlimited_spending"] = true
 	if code, body := load(); code != http.StatusOK {

@@ -432,9 +432,6 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	if manifest.HMax <= 0 || manifest.ExpertTimeLimit <= 0 {
 		return nil, fmt.Errorf("harm limit h_max and expert time T must be positive")
 	}
-	if err := model.CheckSpending(manifest.SpendingLimit, manifest.UnlimitedSpending); err != nil {
-		return nil, err
-	}
 	if len(manifest.AllowedAnswers) == 0 && len(manifest.AnswerFields) == 0 {
 		return nil, fmt.Errorf("allowed_answers or answer_fields is required")
 	}
@@ -489,6 +486,10 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	}
 	if pack.Policies != nil {
 		applyPolicyLimits(manifest, pack.Policies)
+	}
+	// policies.yaml may set the limit too.
+	if err := model.CheckSpending(manifest.SpendingLimit, manifest.UnlimitedSpending); err != nil {
+		return nil, err
 	}
 	if len(pack.Prompts) > 0 {
 		manifest.RolePrompts = pack.Prompts

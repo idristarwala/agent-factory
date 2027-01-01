@@ -94,6 +94,15 @@ func TestReplicationConfigurableNAndBudget(t *testing.T) {
 	if _, err := f.RequireReplication(tight.ID, "finding", "fnd-2", 1, true); err == nil {
 		t.Fatal("budget exhaustion must refuse promotion")
 	}
+
+	// A domain from before limits were checked may hold zero. That is not "no limit".
+	tight.SpendingLimit = 0
+	if err := f.save("domain", tight.ID, tight); err != nil {
+		t.Fatal(err)
+	}
+	if gate, err := f.RunReplicationGate(tight.ID, "finding", "fnd-3", 1, true); err != nil || gate.Passed || !gate.BudgetExhausted || len(gate.Runs) != 0 {
+		t.Fatalf("zero limit %#v %v", gate, err)
+	}
 }
 
 func TestEvaluatorLockTamperAndWriteRefusal(t *testing.T) {

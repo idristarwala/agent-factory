@@ -32,6 +32,18 @@ func TestADomainFileChoosesNoSpendingLimit(t *testing.T) {
 			if (err == nil) != accepted || (accepted && !d.UnlimitedSpending) {
 				t.Errorf("extends %q with %q: err %v", extends, spending, err)
 			}
+			policies := filepath.Join(child, "policies.yaml")
+			for policy, fits := range map[string]bool{"spending_limit: 0\n": strings.Contains(spending, "true"), "spending_limit: 5\n": !strings.Contains(spending, "true")} {
+				if err := os.WriteFile(policies, []byte(policy), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := domains.Load(child); (err == nil) != fits {
+					t.Errorf("extends %q with %q and policy %q: err %v", extends, spending, policy, err)
+				}
+			}
+			if err := os.Remove(policies); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }
