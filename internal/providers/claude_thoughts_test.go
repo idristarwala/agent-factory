@@ -94,3 +94,74 @@ func TestClaudeKeepsReasoningBetweenToolCalls(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeTextGoesBackWhereItWasWritten(t *testing.T) {
+	const s1, s2 = `{"signature":"sig-1","thinking":"","type":"thinking"}`, `{"signature":"sig-2","thinking":"","type":"thinking"}`
+	const c1, c2 = `{"id":"c1","input":{"at":1},"name":"look","type":"tool_use"}`, `{"id":"c2","input":{"at":1},"name":"look","type":"tool_use"}`
+	text := func(s string) string { return `{"text":"` + s + `","type":"text"}` }
+	turns := map[string][]string{
+		"two texts before one call": {s1, text("First."), s2, text("Second."), c1},
+		"text between calls":        {s1, c1, text("Again."), s2, c2},
+		"text before any reasoning": {text("First."), c1, s2, c2},
+		"text after the last call":  {s1, c1, c2, text("Done.")},
+	}
+	for name, blocks := range turns {
+		want := "[" + strings.Join(blocks, ",") + "]"
+		whole, _, calls, _, err := extractChat("anthropic", []byte(`{"stop_reason":"tool_use","content":`+want+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var events strings.Builder
+		for i, raw := range blocks {
+			var block map[string]any
+			_ = json.Unmarshal([]byte(raw), &block)
+			delta := map[string]any{}
+			switch block["type"] {
+			case "text":
+				delta = map[string]any{"type": "text_delta", "text": block["text"]}
+				block["text"] = ""
+			case "thinking":
+				delta = map[string]any{"type": "signature_delta", "signature": block["signature"]}
+				block["signature"] = ""
+			case "tool_use":
+				delta = map[string]any{"type": "input_json_delta", "partial_json": string(mustJSON(block["input"]))}
+				block["input"] = map[string]any{}
+			}
+			for _, event := range []map[string]any{
+				{"type": "content_block_start", "index": i, "content_block": block},
+				{"type": "content_block_delta", "index": i, "delta": delta},
+			} {
+				events.WriteString("data: " + string(mustJSON(event)) + "\n\n")
+			}
+		}
+		streamed, _, _, streamedCalls, err := readSSETokens("anthropic", strings.NewReader(events.String()), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for way, msg := range map[string]Message{
+			"whole":    {Role: "assistant", Content: whole, ToolCalls: calls},
+			"streamed": {Role: "assistant", Content: streamed, ToolCalls: streamedCalls},
+		} {
+			if got := string(mustJSON(claudeTurn(msg, true))); got != want {
+				t.Errorf("%s, %s:\n got %s\nwant %s", name, way, got, want)
+			}
+			// Text that was changed since goes back as it is now, without reasoning.
+			msg.Content = "Shortened."
+			if got := string(mustJSON(claudeTurn(msg, true))); strings.Contains(got, "sig-") || !strings.HasPrefix(got, "["+text("Shortened.")) {
+				t.Errorf("%s, %s: changed text sent as %s", name, way, got)
+			}
+		}
+	}
+}
+
+func TestClaudeReasoningCheckOnlyWhereItRuns(t *testing.T) {
+	call := ToolCall{ID: "c1", ThoughtSignature: claudeThoughtPrefix + `[{"type":"thinking","thinking":"","signature":"sig-1"}]`}
+	req := Request{ReasoningEffort: "high", Messages: []Message{{Role: "user", Content: "Go"}, {Role: "assistant", ToolCalls: []ToolCall{call}}, {Role: "tool", ToolCallID: "c1", Content: "a"}}}
+	for model, checks := range map[string]bool{"claude-sonnet-4-6": false, "claude-opus-5": false, "claude-fable-5-1": true, "claude-haiku-5-5": true} {
+		_, raw, headers := newHTTP("anthropic", "http://x", "k", model, "anthropic", defaultOptions()).buildCall(req, "", false)
+		body := string(mustJSON(raw))
+		if !strings.Contains(body, "sig-1") || strings.Contains(body, "block_binding") != checks || (headers["anthropic-beta"] != "") != checks {
+			t.Errorf("%s: %q %s", model, headers["anthropic-beta"], body)
+		}
+	}
+}

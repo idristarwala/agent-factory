@@ -929,37 +929,7 @@ func anthropicMessages(req Request, prompt string, thoughts bool) []map[string]a
 			})
 		case "assistant":
 			if len(msg.ToolCalls) > 0 {
-				var content []map[string]any
-				said := msg.Content == ""
-				say := func() {
-					if !said {
-						said = true
-						content = append(content, map[string]any{"type": "text", "text": msg.Content})
-					}
-				}
-				for i, call := range msg.ToolCalls {
-					if thoughts {
-						for _, block := range claudeThoughtsBefore(call) {
-							if block["type"] == "text" {
-								say()
-							} else {
-								content = append(content, block)
-							}
-						}
-					}
-					if i == 0 {
-						say()
-					}
-					var args any
-					_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
-					if args == nil {
-						args = map[string]any{}
-					}
-					content = append(content, map[string]any{
-						"type": "tool_use", "id": call.ID, "name": call.Function.Name, "input": args,
-					})
-				}
-				out = append(out, map[string]any{"role": "assistant", "content": content})
+				out = append(out, map[string]any{"role": "assistant", "content": claudeTurn(msg, thoughts)})
 				continue
 			}
 			out = append(out, map[string]any{"role": "assistant", "content": msg.Content})
@@ -1490,7 +1460,7 @@ func extractChat(kind string, raw []byte) (string, bool, []ToolCall, string, err
 			return "", false, nil, "", fmt.Errorf("empty anthropic content")
 		}
 		var texts []string
-		var before []map[string]any
+		var blocks []map[string]any
 		var calls []ToolCall
 		for _, item := range content {
 			part, _ := item.(map[string]any)
@@ -1499,19 +1469,19 @@ func extractChat(kind string, raw []byte) (string, bool, []ToolCall, string, err
 				args, _ := json.Marshal(part["input"])
 				calls = append(calls, ToolCall{
 					ID: fmt.Sprint(part["id"]), Type: "function",
-					Function:         ToolCallFunction{Name: fmt.Sprint(part["name"]), Arguments: string(args)},
-					ThoughtSignature: packClaudeThoughts(before),
+					Function: ToolCallFunction{Name: fmt.Sprint(part["name"]), Arguments: string(args)},
 				})
-				before = nil
+				blocks = append(blocks, map[string]any{"type": "tool_use"})
 			case "thinking", "redacted_thinking":
-				before = append(before, part)
+				blocks = append(blocks, part)
 			default:
-				before = append(before, map[string]any{"type": "text"})
 				if text, ok := part["text"].(string); ok {
+					blocks = append(blocks, map[string]any{"type": "text", "text": text})
 					texts = append(texts, text)
 				}
 			}
 		}
+		packClaudeThoughts(calls, blocks)
 		stop, _ := doc["stop_reason"].(string)
 		return strings.Join(texts, "\n"), stop == "max_tokens", calls, stop, nil
 	case "gemini":

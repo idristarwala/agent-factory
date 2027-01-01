@@ -212,9 +212,9 @@ type streamToolAcc struct {
 	calls     []ToolCall
 	index     map[int]int
 	geminiSeq int
-	// before is what Claude wrote since its last tool call, and blocks finds its
-	// open reasoning blocks by index.
-	before []map[string]any
+	// wrote is Claude's reply in order, and blocks finds its open reasoning and
+	// text blocks by index.
+	wrote  []map[string]any
 	blocks map[int]map[string]any
 	// done and err are set by the last event of an OpenAI response.
 	done bool
@@ -277,15 +277,15 @@ func (a *streamToolAcc) anthropicEvent(payload map[string]any) {
 		idx := int(asFloat(payload["index"]))
 		switch block["type"] {
 		case "tool_use":
-		case "text":
-			a.before = append(a.before, map[string]any{"type": "text"})
-			return
-		case "thinking", "redacted_thinking":
+		case "text", "thinking", "redacted_thinking":
+			if block["type"] == "text" {
+				block = map[string]any{"type": "text", "text": fmtString(block["text"])}
+			}
 			if a.blocks == nil {
 				a.blocks = map[int]map[string]any{}
 			}
 			a.blocks[idx] = block
-			a.before = append(a.before, block)
+			a.wrote = append(a.wrote, block)
 			return
 		default:
 			return
@@ -296,10 +296,9 @@ func (a *streamToolAcc) anthropicEvent(payload map[string]any) {
 		}
 		call := ToolCall{
 			ID: fmt.Sprint(block["id"]), Type: "function",
-			Function:         ToolCallFunction{Name: fmt.Sprint(block["name"]), Arguments: string(args)},
-			ThoughtSignature: packClaudeThoughts(a.before),
+			Function: ToolCallFunction{Name: fmt.Sprint(block["name"]), Arguments: string(args)},
 		}
-		a.before = nil
+		a.wrote = append(a.wrote, map[string]any{"type": "tool_use"})
 		a.calls = append(a.calls, call)
 		if a.index == nil {
 			a.index = map[int]int{}
@@ -308,7 +307,7 @@ func (a *streamToolAcc) anthropicEvent(payload map[string]any) {
 	case "content_block_delta":
 		delta, _ := payload["delta"].(map[string]any)
 		idx := int(asFloat(payload["index"]))
-		if field := map[string]string{"thinking_delta": "thinking", "signature_delta": "signature"}[fmtString(delta["type"])]; field != "" {
+		if field := map[string]string{"thinking_delta": "thinking", "signature_delta": "signature", "text_delta": "text"}[fmtString(delta["type"])]; field != "" {
 			if block := a.blocks[idx]; block != nil {
 				block[field] = fmtString(block[field]) + fmtString(delta[field])
 			}
@@ -403,6 +402,7 @@ func readSSETokens(kind string, r io.Reader, onToken TokenHandler) (string, Usag
 	if kind == responsesKind && !acc.done {
 		return text.String(), usage, finish, nil, io.ErrUnexpectedEOF
 	}
+	packClaudeThoughts(acc.calls, acc.wrote)
 	return text.String(), usage, finish, acc.calls, nil
 }
 
