@@ -329,9 +329,9 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Unknown routes are refused
 
-**Decision:** One generated table holds the permissions, limits, and path rules for every route. CI fails if a route is missing.
+**Decision:** One generated table holds the permissions, limits, and path rules for every route. CI fails if a route is missing. A registered path called with a method that is not in the table returns `405`. Owner-scoped and policy-scoped routes require owner or policy authority, including for browser sessions and unscoped tokens.
 
-**Why:** A new route must not ship without protection.
+**Why:** A new route must not ship without protection, and an extra method on a known path must not skip that protection.
 
 ### Explanations read the record
 

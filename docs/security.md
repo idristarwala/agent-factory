@@ -18,7 +18,7 @@ Agent Factory assumes that models, evidence, and tool results can be wrong or ho
 | `expert` | 2 |
 | `clerk` | 1 |
 
-A domain grants actions such as `decide`, `act`, and `policy` to roles. Every `/api` route is listed in one security table with its scopes and required role, and a route missing from that table returns `403`.
+A domain grants actions such as `decide`, `act`, and `policy` to roles. Every `/api` route is listed in one security table with its scopes and required role, and a route missing from that table returns `403`. A registered path called with an unlisted method returns `405`. Owner-scoped routes and policy-scoped routes require `owner` or `policy` authority, including for browser sessions and unscoped tokens.
 
 These steps always need more than a normal role:
 

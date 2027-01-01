@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- API authorization applies to every method on a registered path. An unlisted method returns `405` instead of skipping scope and authority checks. `DELETE /api/addons/{name}/remove` and `POST /api/shadow/{id}` use the same owner or policy gate as their sibling methods. Owner-scoped and policy-scoped routes require owner or policy authority, including for clerk sessions and unscoped tokens. See #922.
+
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.

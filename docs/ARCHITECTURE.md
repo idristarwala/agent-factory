@@ -163,7 +163,7 @@ The engine exposes these operations.
 | Live drift | drift monitor, circuit-breaker | `GET /api/drift`, `GET /api/circuit-breakers` |
 | Recover | `Recover` | runs on `engine.Open` |
 
-Route authorization, rate limits, and path confinement come from one declarative security table, and an unmapped `/api` path returns `403`. The [HTTP API](api.md) reference lists every route.
+Route authorization, rate limits, and path confinement come from one declarative security table. An unmapped `/api` path returns `403`. A registered path with an unlisted method returns `405`. Owner-scoped and policy-scoped routes require owner or policy authority. The [HTTP API](api.md) reference lists every route.
 
 A domain `execution_mode` of `practice` or `shadow` keeps the same proposal and approval path, then records the payload that would have been sent. Specialist-team Propose is used only after the single-agent baseline gate passes or an owner override is stored. Multi-specialist cases write an append-only Case Board. An optional adversarial verifier runs after Propose and before Decide.
 

@@ -212,6 +212,8 @@ def main() -> int:
         read_scope = scope if method in {"GET", "HEAD"} else ""
         write_scope = scope if method not in {"GET", "HEAD", "OPTIONS"} else ""
         min_auth = "owner_or_policy" if privileged(method, path) else ""
+        if min_auth == "" and (read_scope in {"owner", "policy"} or write_scope in {"owner", "policy"}):
+            min_auth = "owner_or_policy"
         if (method, path) in OWNER_ONLY:
             min_auth = "owner"
         bucket = rate_bucket(method, path)
