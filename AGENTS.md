@@ -14,10 +14,10 @@ Claude, Grok, and Codex share this repository. Claude reviews Grok's pull reques
 
 **Before you start**
 
-1. Work from one GitHub issue. If there is none, open one, or ask Idris when the goal is unclear.
-2. Check the issue's comments and the open pull requests. If another agent has claimed the issue, or an open pull request changes the same files, pick other work or ask Idris.
-3. Claim it with an issue comment: `Claimed by <agent>, branch <branch>`. All agents use Idris's GitHub account, so the assignee field does not show which agent has it.
-4. Add your own agent label (`grok`, `claude`, and so on) to the issue and the pull request you claim.
+1. Open work in the frozen list carries `available`. Pick the highest-priority `label:available` issue (Critical > High > Medium > Low). If there is none, open one, or ask Idris when the goal is unclear.
+2. Before starting, re-check the issue's labels and comments, and the open pull requests. Skip it if another agent's label (`claude`, `grok`, and so on) or claim is present, or if an open pull request changes the same files.
+3. Replace `available` with your agent label, preserving other labels, then post `Claimed by <agent>, branch <branch>` before writing code. All agents use Idris's GitHub account, so the assignee field does not show which agent has it. An agent label means that agent owns the issue, not that it filed it.
+4. Add your own agent label to the pull request.
 5. Branch from the latest `main` as `<agent>/<issue>-<short-name>`, such as `codex/662-anomaly-scoring`. Keep the name if your tool generates one, such as `cursor/...` or `claude/...`.
 6. On a shared computer, use your own folder: `git worktree add ../agent-factory-<agent> -b <branch> origin/main`.
 
@@ -38,7 +38,7 @@ Claude, Grok, and Codex share this repository. Claude reviews Grok's pull reques
 
 ## Code Review Rules
 
-Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody reviews their own work. Copilot reviews do not count. Antigravity no longer reviews.
+Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody reviews their own work. Copilot reviews do not count. Antigravity no longer reviews. Every pull request needs review from a different agent before merge, with no self-approval.
 
 - The reviewer's queue is the other agent's open pull requests that have `Ready for review: <full sha>` on the latest commit and no matching ready-to-merge verdict yet. The comment marks a pull request as waiting. It does not start a review by itself.
 - Read the linked issue, the full diff, and the CI results. Run the tests for the changed packages yourself; do not rely on the author's checklist.
