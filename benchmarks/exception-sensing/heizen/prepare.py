@@ -257,6 +257,7 @@ def agent_record(row: dict[str, str], seed: int, description: str | None = None)
 def label_record(row: dict[str, str], duplicate_of: str = "") -> dict[str, str]:
     return {
         "id": row["exception_id"],
+        "source_id": row.get("_source_id") or row["exception_id"],
         "family": row["family"],
         "code": row["code"],
         "exception_type": row["exception_type"],
@@ -322,8 +323,9 @@ def plant_duplicates(
         clone = dict(row)
         clone["exception_id"] = next_ordinary_id(used_ids)
         used_ids.add(clone["exception_id"])
-        clone["created_date"] = shift_date(row["created_date"], cut)
+        clone["created_date"] = row["created_date"]
         clone["_repeat_of"] = row["exception_id"]
+        clone["_source_id"] = row["exception_id"]
         extras.append(clone)
         labels.append(label_record(clone, duplicate_of=row["exception_id"]))
     return extras, labels
@@ -357,6 +359,36 @@ def agent_rows_for(originals: list[dict[str, str]], repeats: list[dict[str, str]
     return original_agents + repeat_agents
 
 
+def remap_ids(
+    agent_rows: list[dict[str, str]],
+    labels: list[dict[str, str]],
+    mapping: dict[str, str],
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    remapped_agents = []
+    for row in agent_rows:
+        item = dict(row)
+        item["id"] = mapping[row["id"]]
+        remapped_agents.append(item)
+    remapped_labels = []
+    for row in labels:
+        item = dict(row)
+        item["id"] = mapping[row["id"]]
+        if item.get("duplicate_of"):
+            item["duplicate_of"] = mapping[item["duplicate_of"]]
+        remapped_labels.append(item)
+    remapped_agents.sort(key=lambda row: (row["created_date"], row["id"]))
+    remapped_labels.sort(key=lambda row: row["id"])
+    return remapped_agents, remapped_labels
+
+
+def shuffled_id_map(rows: list[dict[str, str]], seed: int) -> dict[str, str]:
+    current = [row["exception_id"] for row in rows]
+    assigned = [f"EX-{100000 + index:06d}" for index in range(len(current))]
+    rng = random.Random(seed)
+    rng.shuffle(assigned)
+    return dict(zip(current, assigned))
+
+
 def write_split(
     out_dir: Path,
     train: list[dict[str, str]],
@@ -372,10 +404,17 @@ def write_split(
     held_dups, held_dup_labels = plant_duplicates(held, seed + 1, max(1, dup_count // 2), reserved)
     train_all = train + train_dups
     held_all = held + held_dups
-    write_jsonl(out_dir / "train" / "agent.jsonl", agent_rows_for(train, train_dups, seed))
-    write_jsonl(out_dir / "heldout" / "agent.jsonl", agent_rows_for(held, held_dups, seed))
-    write_jsonl(out_dir / "train" / "labels.jsonl", [label_record(row) for row in train] + train_dup_labels)
-    write_jsonl(out_dir / "heldout" / "labels.jsonl", [label_record(row) for row in held] + held_dup_labels)
+    train_agents = agent_rows_for(train, train_dups, seed)
+    held_agents = agent_rows_for(held, held_dups, seed)
+    train_labels = [label_record(row) for row in train] + train_dup_labels
+    held_labels = [label_record(row) for row in held] + held_dup_labels
+    mapping = shuffled_id_map(train_all + held_all, seed + 17)
+    train_agents, train_labels = remap_ids(train_agents, train_labels, mapping)
+    held_agents, held_labels = remap_ids(held_agents, held_labels, mapping)
+    write_jsonl(out_dir / "train" / "agent.jsonl", train_agents)
+    write_jsonl(out_dir / "heldout" / "agent.jsonl", held_agents)
+    write_jsonl(out_dir / "train" / "labels.jsonl", train_labels)
+    write_jsonl(out_dir / "heldout" / "labels.jsonl", held_labels)
     summary = {
         "source": MANIFEST["source_url"],
         "download_url": MANIFEST["download_url"],

@@ -16,7 +16,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 MANIFEST = json.loads((HERE / "manifest.json").read_text(encoding="utf-8"))
 SAMPLE = HERE / "sample"
-LABEL_COLUMNS = set(MANIFEST["label_columns"]) | {"duplicate_of", "is_exception", "exception_type"}
+LABEL_COLUMNS = set(MANIFEST["label_columns"]) | {"duplicate_of", "is_exception", "exception_type", "source_id"}
 CODES = {
     "P-STK", "P-EXC", "P-FCH", "P-CAP", "P-MDM",
     "B-NCF", "B-PRC", "B-DTE", "B-QTY", "B-UOM", "B-SUB",

@@ -79,6 +79,15 @@ class HeizenAdapterTests(unittest.TestCase):
                 if labels[row["id"]].get("duplicate_of"):
                     paraphrase = row["description"].split("; ")[-1].rstrip(".")
                     self.assertTrue(any(paraphrase in text for text in original_texts), row["id"])
+            repeat_ids = [row["id"] for row in agent_rows if labels[row["id"]].get("duplicate_of")]
+            self.assertTrue(repeat_ids)
+            highest = set(sorted(ids)[-len(repeat_ids) :])
+            self.assertNotEqual(set(repeat_ids), highest)
+            last_ids = [row["id"] for row in agent_rows[-len(repeat_ids) :]]
+            self.assertNotEqual(set(last_ids), set(repeat_ids))
+            self.assertFalse(any("source_id" in row for row in agent_rows))
+            for label in labels.values():
+                self.assertTrue(label.get("source_id"))
 
     def test_descriptions_are_deterministic_and_omit_codes(self) -> None:
         first = prepare.paraphrase("B-PRC", "EX-1", 832)

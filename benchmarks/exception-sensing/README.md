@@ -6,7 +6,7 @@ Adapters that turn public exception logs into train and held-out cases for `exam
 
 `heizen/prepare.py` downloads the Heizen zip, checks the recorded sha256, and writes a date split. CI uses the committed sample in `heizen/sample/` and makes no network or paid calls.
 
-The committed sample is enriched so the two planted suppliers still stand out after the slice: it keeps several rows of each planted pair and at most one row per other supplier for those codes. On the full 2,000-row file the same check finds SUP-019 with 77 `B-NCF` rows against 10 for the next supplier, and SUP-007 with 45 `B-PRC` rows against 8, with no false flags. Treat those full-file counts as the result. Planted repeats use ordinary `EX-` ids and a paraphrase that also appears on original rows, so a duplicate has to be matched on its content.
+The committed sample is enriched so the two planted suppliers still stand out after the slice: it keeps several rows of each planted pair and at most one row per other supplier for those codes. On the full 2,000-row file the same check finds SUP-019 with 77 `B-NCF` rows against 10 for the next supplier, and SUP-007 with 45 `B-PRC` rows against 8, with no false flags. Treat those full-file counts as the result. After planting, every row of both splits gets a new id from a seeded shuffle, and the source id stays in the label file. Agent files are sorted by date and the new id, so repeats are neither the highest ids nor the last rows. Repeats keep the original date. Some original rows already look like a repeat, with the same site, supplier, and type one day apart; those pairs are not planted duplicates.
 
 ```bash
 python3 benchmarks/exception-sensing/heizen/prepare.py --offline
