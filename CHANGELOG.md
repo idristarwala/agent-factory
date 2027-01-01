@@ -13,6 +13,7 @@
 - A steward build estimates the final held-back test from the measured cost of a past case, with a safety margin, and skips or shrinks that test when the remaining budget cannot cover it. If a build stops after a design has been scored, that design is kept and marked as not finally tested. See #771.
 - Agents can search the web with Gemini when a domain sets `web_search: { enabled: true }`. Each claim carries the id of its page, answers cite these ids, and the proposal lists the pages in `web_sources`. A page that was not found while working on the same case is refused. Search fees count toward the spending limit. The factory does not learn from a case that searched the web. See #748.
 - The steward can give web search to the agents it builds when the worker model is Gemini. Past cases are tried without it, and the result says so. An owner who switches it off keeps it off through later improvements. Each search sets aside part of the domain budget while it runs. See #782.
+- Forecasting tools accept stock levels recorded at each end of a period. Eight weekly flows with nine levels now run, each week paired with its opening stock, and `impute_stockouts` and `backtest_forecast` use the same alignment. `backtest_forecast` fills stockouts only inside each training fold and scores the observed holdout. To forecast those nine levels, pass them as the series and omit inventory. Other length mismatches still fail, and the error says which shapes are accepted. See #789.
 
 ### Security
 
