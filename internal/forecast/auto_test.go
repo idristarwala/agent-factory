@@ -279,6 +279,36 @@ func TestSelectShortSeriesKeepsLastValueFallback(t *testing.T) {
 	if fc.(map[string]any)["selected"] != "naive" {
 		t.Fatalf("forecast_series selected %v", fc.(map[string]any)["selected"])
 	}
+
+	longHorizon := []any{10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0}
+	got, err = Handle(ToolSelectForecastModel, map[string]any{"values": longHorizon, "horizon": 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row = got.(map[string]any)
+	if row["selected"] != "naive" {
+		t.Fatalf("horizon 4 selected=%v, want naive", row["selected"])
+	}
+	if !strings.Contains(row["selection_reason"].(string), "last value") {
+		t.Fatalf("reason=%q", row["selection_reason"])
+	}
+	if row["metric"] != "mae" {
+		t.Fatalf("horizon 4 metric=%v", row["metric"])
+	}
+	scores, ok := row["scores"].(map[string]float64)
+	if !ok {
+		t.Fatalf("horizon 4 scores type %T", row["scores"])
+	}
+	if len(scores) != 0 {
+		t.Fatalf("horizon 4 scores=%v, want empty", scores)
+	}
+	fc, err = Handle(ToolForecastSeries, map[string]any{"values": longHorizon, "horizon": 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fc.(map[string]any)["selected"] != "naive" {
+		t.Fatalf("forecast_series horizon 4 selected %v", fc.(map[string]any)["selected"])
+	}
 }
 
 func TestSelectForecastModelReportsReason(t *testing.T) {

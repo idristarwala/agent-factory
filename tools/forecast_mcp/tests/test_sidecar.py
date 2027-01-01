@@ -7,6 +7,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -61,7 +62,31 @@ class SidecarTests(unittest.TestCase):
         choice = _choose_statsforecast_model([1, 2, 3, 4, 5], 2, 0)
         self.assertEqual(choice["model"], "naive")
         self.assertIn("last value", choice["reason"])
-        self.assertEqual(choice["folds"], 0)
+        self.assertLess(choice["folds"], 2)
+        # 11 points at horizon 3 cannot support two library folds.
+        choice = _choose_statsforecast_model(list(range(11)), 3, 0)
+        self.assertEqual(choice["model"], "naive")
+        self.assertLess(choice["folds"], 2)
+        stdlib = choose_auto_model(list(range(11)), 3, 0)
+        self.assertEqual(stdlib["model"], "naive")
+        self.assertLess(stdlib["folds"], 2)
+
+    def test_statsforecast_auto_uses_rolling_origin_folds(self) -> None:
+        series = [float(i) for i in range(20)]
+
+        def fake_point(history, horizon, period, model):
+            start = history[-1] + 1
+            if model == "autoarima":
+                return [start + i for i in range(horizon)], "AutoARIMA"
+            return [history[-1]] * horizon, model
+
+        with patch("forecast_mcp.backends._statsforecast_point", side_effect=fake_point):
+            choice = _choose_statsforecast_model(series, 3, 0)
+        self.assertGreaterEqual(choice["folds"], 2)
+        self.assertEqual(choice["model"], "autoarima")
+        self.assertIn("rolling-origin", choice["reason"])
+        self.assertIn("autoarima", choice["scores"])
+        self.assertEqual(choice["scores"]["autoarima"], 0.0)
 
     def test_statsforecast_backend_fails_when_missing(self) -> None:
         try:

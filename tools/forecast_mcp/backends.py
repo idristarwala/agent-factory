@@ -241,34 +241,51 @@ def _statsforecast_point(history: list[float], horizon: int, period: int, model:
 
 def _choose_statsforecast_model(history: list[float], horizon: int, period: int) -> dict[str, Any]:
     candidates = ["naive", "autoets", "autoarima", "theta", "mstl"]
+    horizon = max(1, horizon)
     min_train = max(8, horizon + 2)
-    if len(history) < min_train + horizon:
+    origins = []
+    for offset in range(3):
+        end = len(history) - horizon - offset * horizon
+        if end < min_train or end + horizon > len(history):
+            break
+        origins.append(end)
+    if len(origins) < 2:
         return {
             "model": "naive",
-            "reason": f"series of {len(history)} points is too short to backtest statsforecast models; repeating the last value",
+            "reason": f"series of {len(history)} points is too short for a reliable backtest at horizon {horizon}; repeating the last value",
             "scores": {},
-            "folds": 0,
+            "folds": len(origins),
         }
-    train, actual = history[:-horizon], history[-horizon:]
-    fold_period = period or detect_period(train)
-    scores: dict[str, float] = {}
-    for name in candidates:
-        try:
-            if name == "naive":
-                pred = _naive(train, horizon)
-            else:
-                pred, _ = _statsforecast_point(train, horizon, fold_period, name)
-            scores[name] = round(_mae(actual, pred), 6)
-        except Exception:
-            continue
+    weighted = {name: 0.0 for name in candidates}
+    failed = set()
+    weight_sum = 0.0
+    for index, end in enumerate(origins):
+        weight = float(len(origins) - index)
+        weight_sum += weight
+        train, actual = history[:end], history[end : end + horizon]
+        fold_period = period or detect_period(train)
+        for name in candidates:
+            if name in failed:
+                continue
+            try:
+                if name == "naive":
+                    pred = _naive(train, horizon)
+                else:
+                    pred, _ = _statsforecast_point(train, horizon, fold_period, name)
+                weighted[name] += weight * _mae(actual, pred)
+            except Exception:
+                failed.add(name)
+    scores = {name: round(weighted[name] / weight_sum, 6) for name in candidates if name not in failed}
     if not scores:
         return {"model": "naive", "reason": "statsforecast backtest failed; repeating the last value", "scores": {}, "folds": 0}
     best = min(scores, key=scores.get)
     return {
         "model": best,
-        "reason": f"lowest holdout MAE {scores[best]:.4f} on the last {horizon} observations",
+        "reason": (
+            f"lowest recency-weighted rolling-origin MAE {scores[best]:.4f} across {len(origins)} folds"
+        ),
         "scores": scores,
-        "folds": 1,
+        "folds": len(origins),
     }
 
 
@@ -286,7 +303,7 @@ def _statsforecast(history: list[float], horizon: int, requested_period: int, mo
             "fallback": True,
             "fallback_note": (
                 "series is too short for a statsforecast backtest; repeating the last value"
-                if choice is None or int(choice.get("folds") or 0) == 0
+                if choice is None or int(choice.get("folds") or 0) < 2
                 else "naive won the backtest; repeating the last value"
             ),
             "point": _naive(history, horizon),

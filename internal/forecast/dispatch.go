@@ -298,11 +298,7 @@ func toolSelect(args map[string]any) (any, error) {
 		return nil, err
 	}
 	horizon := intArg(args["horizon"], 8)
-	models := []string{"seasonal_naive", "holt_winters", "theta", "arima", "mstl"}
 	class := ClassifyDemand(history)
-	if class.Class == "intermittent" || class.Class == "lumpy" {
-		models = []string{"croston", "sba", "tsb", "seasonal_naive"}
-	}
 	best := ""
 	bestMASE := math.Inf(1)
 	scores := map[string]float64{}
@@ -310,8 +306,32 @@ func toolSelect(args map[string]any) (any, error) {
 	reason := ""
 	requestedPeriod := intArg(args["period"], 0)
 	metric := "mase"
-	shortFallback := false
-	if class.Class != "intermittent" && class.Class != "lumpy" {
+	if class.Class == "intermittent" || class.Class == "lumpy" {
+		// Legacy MASE comparison is only for intermittent demand. A smooth or
+		// trending series keeps the auto choice even when scores are empty.
+		for _, model := range []string{"croston", "sba", "tsb", "seasonal_naive"} {
+			var mase float64
+			if model == "croston" || model == "sba" || model == "tsb" {
+				mase = intermittentBacktestMASE(history, horizon, model)
+			} else {
+				raw, err := toolBacktest(map[string]any{"values": history, "horizon": horizon, "model": model, "origins": 3})
+				if err != nil {
+					continue
+				}
+				mase = raw.(map[string]any)["mase"].(float64)
+			}
+			scores[model] = mase
+			if mase < bestMASE {
+				bestMASE = mase
+				best = model
+			}
+		}
+		reason = fmt.Sprintf("lowest backtest error among intermittent models: %s", best)
+		if best == "" {
+			best = "naive"
+			reason = "no model completed a backtest; repeating the last value"
+		}
+	} else {
 		choice := ChooseAutoModel(history, horizon, requestedPeriod, boolArg(args["non_negative"], true))
 		best = choice.Model
 		reason = choice.Reason
@@ -319,39 +339,6 @@ func toolSelect(args map[string]any) (any, error) {
 		for model, score := range choice.Scores {
 			scores[model] = score
 		}
-		// Fewer than two folds is the documented last-value fallback. Do not let a
-		// later MASE loop replace that choice or mix metrics.
-		shortFallback = choice.Folds < 2
-	}
-	for _, model := range models {
-		if shortFallback {
-			break
-		}
-		if _, seen := scores[model]; seen {
-			continue
-		}
-		var mase float64
-		if model == "croston" || model == "sba" || model == "tsb" {
-			mase = intermittentBacktestMASE(history, horizon, model)
-		} else {
-			raw, err := toolBacktest(map[string]any{"values": history, "horizon": horizon, "model": model, "origins": 3})
-			if err != nil {
-				continue
-			}
-			mase = raw.(map[string]any)["mase"].(float64)
-		}
-		scores[model] = mase
-		if mase < bestMASE {
-			bestMASE = mase
-			best = model
-		}
-	}
-	if class.Class == "intermittent" || class.Class == "lumpy" {
-		reason = fmt.Sprintf("lowest backtest error among intermittent models: %s", best)
-	}
-	if best == "" {
-		best = "naive"
-		reason = "no model completed a backtest; repeating the last value"
 	}
 	invSum := 0.0
 	for _, mase := range scores {
