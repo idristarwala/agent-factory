@@ -395,19 +395,17 @@ func toolSelect(args map[string]any) (any, error) {
 		// Legacy MASE comparison is only for intermittent demand. A smooth or
 		// trending series keeps the auto choice even when scores are empty.
 		for _, model := range []string{"croston", "sba", "tsb", "seasonal_naive"} {
-			var mase float64
-			if isIntermittentModel(model) {
-				mase = intermittentBacktestMASE(observed, inventory, horizon, model)
-			} else {
-				btArgs := map[string]any{"values": observed, "horizon": horizon, "model": model, "origins": 3}
-				if len(inventory) == len(observed) {
-					btArgs["inventory"] = inventory
-				}
-				raw, err := toolBacktest(btArgs)
-				if err != nil {
-					continue
-				}
-				mase = raw.(map[string]any)["mase"].(float64)
+			btArgs := map[string]any{"values": observed, "horizon": horizon, "model": model, "origins": 3}
+			if len(inventory) == len(observed) {
+				btArgs["inventory"] = inventory
+			}
+			raw, err := toolBacktest(btArgs)
+			if err != nil {
+				continue
+			}
+			mase := raw.(map[string]any)["mase"].(float64)
+			if math.IsInf(mase, 0) || math.IsNaN(mase) {
+				continue
 			}
 			scores[model] = mase
 			if mase < bestMASE {
@@ -458,24 +456,6 @@ func toolSelect(args map[string]any) (any, error) {
 		"weights": weights, "demand_class": class, "forecast": fc, "cutoff": cut,
 		"leakage_events": cut.LeakageEvents, "selection_reason": reason, "metric": metric,
 	}, nil
-}
-
-func intermittentBacktestMASE(observed, inventory []float64, horizon int, model string) float64 {
-	if len(observed) <= horizon+4 {
-		return 1
-	}
-	end := len(observed) - horizon
-	train, actual := inventoryFold(observed, inventory, end, horizon)
-	point := forecastCandidate(model, train, horizon, 1, nil)
-	var stock []float64
-	if len(inventory) == len(observed) {
-		stock = inventory
-	}
-	scoredActual, scoredPoint, _ := observedHoldout(actual, point, observed, stock, end)
-	if len(scoredActual) == 0 {
-		return math.Inf(1)
-	}
-	return MASE(scoredActual, scoredPoint, train, 1)
 }
 
 func toolTSFM(args map[string]any) (any, error) {

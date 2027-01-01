@@ -147,14 +147,15 @@ func TestSelectIntermittentForecastMatchesReportedModel(t *testing.T) {
 	selected := row["selected"].(string)
 	scores := row["scores"].(map[string]float64)
 	for _, model := range []string{"croston", "sba", "tsb"} {
-		want := intermittentBacktestMASE(observed, stock, 2, model)
-		if math.Abs(scores[model]-want) > 1e-12 {
-			t.Fatalf("%s score %v, want fold-local %v", model, scores[model], want)
+		raw, err := Handle(ToolBacktestForecast, map[string]any{
+			"values": asAnySeries(observed), "inventory": asAnySeries(stock), "horizon": 2, "origins": 3, "model": model,
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		full, _, _ := ImputeStockouts(observed, stock)
-		leaked := intermittentBacktestMASE(full, nil, 2, model)
-		if math.Abs(leaked-want) > 1e-12 && math.Abs(scores[model]-leaked) <= 1e-12 {
-			t.Fatalf("%s scored full-history imputation %v", model, leaked)
+		want := raw.(map[string]any)["mase"].(float64)
+		if math.Abs(scores[model]-want) > 1e-12 {
+			t.Fatalf("%s score %v, want rolling backtest %v", model, scores[model], want)
 		}
 	}
 

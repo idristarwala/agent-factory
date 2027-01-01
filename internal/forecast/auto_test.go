@@ -1,6 +1,7 @@
 package forecast
 
 import (
+	"encoding/json"
 	"math"
 	"strings"
 	"testing"
@@ -449,6 +450,44 @@ func TestAutoIgnoresSoldOutHoldoutWeeks(t *testing.T) {
 	honest := ChooseAutoModel(censored, censoredStock, 4, 0, true)
 	if honest.Model != "arima" {
 		t.Fatalf("ChooseAutoModel selected %v, want arima", honest.Model)
+	}
+}
+
+func TestSelectSoldOutNewestWindowMarshals(t *testing.T) {
+	values := make([]any, 36)
+	stock := make([]any, 36)
+	for i := 0; i < 36; i++ {
+		stock[i] = 5.0
+		if i%4 == 0 {
+			values[i] = 2.0
+		} else {
+			values[i] = 0.0
+		}
+	}
+	for i := 32; i < 36; i++ {
+		values[i] = 0.0
+		stock[i] = 0.0
+	}
+	got, err := Handle(ToolSelectForecastModel, map[string]any{
+		"values": values, "inventory": stock, "horizon": 4,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	scores := row["scores"].(map[string]float64)
+	for model, score := range scores {
+		if math.IsInf(score, 0) || math.IsNaN(score) {
+			t.Fatalf("%s score %v cannot be encoded", model, score)
+		}
+	}
+	if _, err := json.Marshal(got); err != nil {
+		t.Fatalf("select result does not marshal: %v", err)
+	}
+	for _, model := range []string{"croston", "sba", "tsb", "seasonal_naive"} {
+		if _, ok := scores[model]; !ok {
+			t.Fatalf("%s missing from scores %#v", model, scores)
+		}
 	}
 }
 
