@@ -521,8 +521,20 @@ func (s *Service) prepareDecision(proposalID, actorID, verdict, comment, standin
 		if err := s.Host.ColdVerifierBlocksAction(d, prop, true); err != nil {
 			return preparedDecision{}, err
 		}
-		if personRequiredMatches(d, c, prop, s) {
+		if d.PersonRequired != nil && personRequiredMatches(d, c, prop, s) {
 			return preparedDecision{}, s.Host.Refuse("Decide", "person_required needs a person; a standing permission is not enough")
+		}
+		if c.Tainted && d.TaintPolicy.RequireApproval {
+			return preparedDecision{}, s.Host.Refuse("Decide", "tainted run requires a recorded human approval")
+		}
+		for _, raw := range checks {
+			check, decodeErr := decode[model.CheckResult](raw)
+			if decodeErr != nil {
+				return preparedDecision{}, s.Host.Refuse("Decide", "standing permission cannot decide until every check has passed")
+			}
+			if check.Finding != model.CheckPassed {
+				return preparedDecision{}, s.Host.Refuse("Decide", "standing permission cannot decide until every check has passed")
+			}
 		}
 	} else {
 		person, err := s.Host.Person(actorID)

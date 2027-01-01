@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- A standing permission decides only after every required check has passed. A tainted case with `taint_policy.require_approval` cannot be decided by a standing permission, and Execute refuses that case unless a person made the stored decision. Human approval of a tainted case still works. See #914.
+
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
