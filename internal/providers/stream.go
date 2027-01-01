@@ -187,6 +187,7 @@ func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt strin
 	if err != nil {
 		return Response{}, &ProviderError{Kind: ErrInvalid, Message: err.Error()}
 	}
+	usage.AdjustUSD = priceAdjustment(p.model, usage)
 	parsed := parseJSONObject(text)
 	truncated := finish == "length"
 	return Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: usage, FinishReason: finish, ToolCalls: toolCalls}, nil
@@ -212,6 +213,10 @@ type streamToolAcc struct {
 	calls     []ToolCall
 	index     map[int]int
 	geminiSeq int
+	// wrote is Claude's reply in order, and blocks finds its open reasoning and
+	// text blocks by index.
+	wrote  []map[string]any
+	blocks map[int]map[string]any
 	// done and err are set by the last event of an OpenAI response.
 	done bool
 	err  error
@@ -270,10 +275,22 @@ func (a *streamToolAcc) anthropicEvent(payload map[string]any) {
 	switch fmt.Sprint(payload["type"]) {
 	case "content_block_start":
 		block, _ := payload["content_block"].(map[string]any)
-		if fmt.Sprint(block["type"]) != "tool_use" {
+		idx := int(asFloat(payload["index"]))
+		switch block["type"] {
+		case "tool_use":
+		case "text", "thinking", "redacted_thinking":
+			if block["type"] == "text" {
+				block = map[string]any{"type": "text", "text": fmtString(block["text"])}
+			}
+			if a.blocks == nil {
+				a.blocks = map[int]map[string]any{}
+			}
+			a.blocks[idx] = block
+			a.wrote = append(a.wrote, block)
+			return
+		default:
 			return
 		}
-		idx := int(asFloat(payload["index"]))
 		args, _ := json.Marshal(block["input"])
 		if string(args) == "null" || string(args) == "{}" {
 			args = []byte("")
@@ -282,6 +299,7 @@ func (a *streamToolAcc) anthropicEvent(payload map[string]any) {
 			ID: fmt.Sprint(block["id"]), Type: "function",
 			Function: ToolCallFunction{Name: fmt.Sprint(block["name"]), Arguments: string(args)},
 		}
+		a.wrote = append(a.wrote, map[string]any{"type": "tool_use"})
 		a.calls = append(a.calls, call)
 		if a.index == nil {
 			a.index = map[int]int{}
@@ -289,10 +307,16 @@ func (a *streamToolAcc) anthropicEvent(payload map[string]any) {
 		a.index[idx] = len(a.calls) - 1
 	case "content_block_delta":
 		delta, _ := payload["delta"].(map[string]any)
+		idx := int(asFloat(payload["index"]))
+		if field := map[string]string{"thinking_delta": "thinking", "signature_delta": "signature", "text_delta": "text"}[fmtString(delta["type"])]; field != "" {
+			if block := a.blocks[idx]; block != nil {
+				block[field] = fmtString(block[field]) + fmtString(delta[field])
+			}
+			return
+		}
 		if fmt.Sprint(delta["type"]) != "input_json_delta" {
 			return
 		}
-		idx := int(asFloat(payload["index"]))
 		pos, ok := a.index[idx]
 		if !ok || pos < 0 || pos >= len(a.calls) {
 			return
@@ -379,6 +403,7 @@ func readSSETokens(kind string, r io.Reader, onToken TokenHandler) (string, Usag
 	if kind == responsesKind && !acc.done {
 		return text.String(), usage, finish, nil, io.ErrUnexpectedEOF
 	}
+	packClaudeThoughts(acc.calls, acc.wrote)
 	return text.String(), usage, finish, acc.calls, nil
 }
 
@@ -388,7 +413,7 @@ func mergeStreamUsage(dst, src Usage) Usage {
 		return dst
 	}
 	out := dst
-	if src.PromptTokens > 0 {
+	if src.PromptTokens > out.PromptTokens {
 		out.PromptTokens = src.PromptTokens
 	}
 	if src.CompletionTokens > out.CompletionTokens {

@@ -105,6 +105,9 @@ type Usage struct {
 	// ToolUSD is the price of provider tools, such as web searches. It comes on
 	// top of the tokens.
 	ToolUSD float64 `json:"tool_usd,omitempty"`
+	// AdjustUSD corrects the list price of the tokens for cached tokens, cache
+	// writes and long prompts. Unit costs set by the domain ignore it.
+	AdjustUSD float64 `json:"adjust_usd,omitempty"`
 	// PaidUSD is the part of the cost the domain budget was already charged.
 	PaidUSD float64 `json:"paid_usd,omitempty"`
 	// Unpriced holds the tokens of a sum that no provider gave a charge for.
@@ -612,6 +615,7 @@ func addUsage(a, b Usage) Usage {
 		CacheReadInputTokens:     a.CacheReadInputTokens + b.CacheReadInputTokens,
 		CostUSD:                  a.CostUSD + b.CostUSD,
 		ToolUSD:                  a.ToolUSD + b.ToolUSD,
+		AdjustUSD:                a.AdjustUSD + b.AdjustUSD,
 		PaidUSD:                  a.PaidUSD + b.PaidUSD,
 		Unpriced: UnpricedTokens{
 			Summed: true, Prompt: left.Prompt + right.Prompt,
@@ -691,6 +695,7 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			}
 			parsed := parseJSONObject(text)
 			out := Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: extractUsage(raw), ToolCalls: toolCalls, FinishReason: finish}
+			out.Usage.AdjustUSD = priceAdjustment(p.model, out.Usage)
 			if req.WebSearch {
 				if finish == "pause_turn" {
 					return p.continueSearch(ctx, req, prompt, out, raw)
@@ -749,26 +754,36 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 	case "anthropic":
 		payload := map[string]any{
 			"model": p.model, "max_tokens": p.tokenBudget(req),
-			"messages": anthropicMessages(req, prompt),
 		}
+		claudeThinking(payload, p.model, p.effort(req))
+		thoughts := p.keepClaudeThoughts(payload, req, headers)
+		payload["messages"] = anthropicMessages(req, prompt, thoughts)
 		if system := providerSystemPrompt(req); system != "" {
-			payload["system"] = system
+			payload["system"] = []map[string]any{{"type": "text", "text": system, "cache_control": map[string]any{"type": "ephemeral"}}}
+		}
+		if len(req.Tools) > 0 && !req.WebSearch {
+			// An agent sends its history again with every step.
+			payload["cache_control"] = map[string]any{"type": "ephemeral"}
 		}
 		if req.WebSearch {
 			if len(req.paused) > 0 {
-				payload["messages"] = append(anthropicMessages(req, prompt), map[string]any{"role": "assistant", "content": req.paused})
+				payload["messages"] = append(anthropicMessages(req, prompt, thoughts), map[string]any{"role": "assistant", "content": req.paused})
 			}
 			payload["tools"] = []map[string]any{{"type": "web_search_20250305", "name": "web_search", "max_uses": maxSearches}}
 		} else if tools := anthropicTools(req.Tools); len(tools) > 0 {
 			payload["tools"] = tools
 		} else if schema := nativeJSONSchema(req); schema != nil {
-			payload["output_config"] = map[string]any{"format": map[string]any{"type": "json_schema", "schema": req.JSONSchema}}
+			config, _ := payload["output_config"].(map[string]any)
+			if config == nil {
+				config = map[string]any{}
+				payload["output_config"] = config
+			}
+			config["format"] = map[string]any{"type": "json_schema", "schema": req.JSONSchema}
 		}
-		claudeThinking(payload, p.model, p.effort(req))
 		headers["x-api-key"] = p.key
 		headers["anthropic-version"] = "2023-06-01"
 		if anthropicHasMemoryTool(req.Tools) {
-			headers["anthropic-beta"] = "memory-2025-08-18"
+			addBeta(headers, "memory-2025-08-18")
 		}
 		p.applyExtraHeaders(headers)
 		return p.base + "/v1/messages", payload, headers
@@ -868,7 +883,7 @@ func openaiMessages(req Request, prompt string) []map[string]any {
 			item["tool_call_id"] = msg.ToolCallID
 		}
 		if len(msg.ToolCalls) > 0 {
-			item["tool_calls"] = withoutOpenAIThoughts(msg.ToolCalls)
+			item["tool_calls"] = withoutForeignThoughts(msg.ToolCalls)
 			if msg.Content == "" {
 				item["content"] = nil
 			}
@@ -894,7 +909,7 @@ func openaiUserContent(text string, images []ImagePart) any {
 	return parts
 }
 
-func anthropicMessages(req Request, prompt string) []map[string]any {
+func anthropicMessages(req Request, prompt string, thoughts bool) []map[string]any {
 	if len(req.Messages) == 0 {
 		return []map[string]any{{"role": "user", "content": anthropicUserContent(prompt, req.Images)}}
 	}
@@ -923,21 +938,7 @@ func anthropicMessages(req Request, prompt string) []map[string]any {
 			})
 		case "assistant":
 			if len(msg.ToolCalls) > 0 {
-				var content []map[string]any
-				if msg.Content != "" {
-					content = append(content, map[string]any{"type": "text", "text": msg.Content})
-				}
-				for _, call := range msg.ToolCalls {
-					var args any
-					_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
-					if args == nil {
-						args = map[string]any{}
-					}
-					content = append(content, map[string]any{
-						"type": "tool_use", "id": call.ID, "name": call.Function.Name, "input": args,
-					})
-				}
-				out = append(out, map[string]any{"role": "assistant", "content": content})
+				out = append(out, map[string]any{"role": "assistant", "content": claudeTurn(msg, thoughts)})
 				continue
 			}
 			out = append(out, map[string]any{"role": "assistant", "content": msg.Content})
@@ -1064,7 +1065,7 @@ func geminiContents(req Request, prompt string) []map[string]any {
 		}
 		if len(msg.ToolCalls) > 0 {
 			var parts []map[string]any
-			for _, call := range withoutOpenAIThoughts(msg.ToolCalls) {
+			for _, call := range withoutForeignThoughts(msg.ToolCalls) {
 				var args any
 				_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 				item := map[string]any{"functionCall": map[string]any{"name": call.Function.Name, "args": args}}
@@ -1468,6 +1469,7 @@ func extractChat(kind string, raw []byte) (string, bool, []ToolCall, string, err
 			return "", false, nil, "", fmt.Errorf("empty anthropic content")
 		}
 		var texts []string
+		var blocks []map[string]any
 		var calls []ToolCall
 		for _, item := range content {
 			part, _ := item.(map[string]any)
@@ -1478,12 +1480,17 @@ func extractChat(kind string, raw []byte) (string, bool, []ToolCall, string, err
 					ID: fmt.Sprint(part["id"]), Type: "function",
 					Function: ToolCallFunction{Name: fmt.Sprint(part["name"]), Arguments: string(args)},
 				})
+				blocks = append(blocks, map[string]any{"type": "tool_use"})
+			case "thinking", "redacted_thinking":
+				blocks = append(blocks, part)
 			default:
 				if text, ok := part["text"].(string); ok {
+					blocks = append(blocks, map[string]any{"type": "text", "text": text})
 					texts = append(texts, text)
 				}
 			}
 		}
+		packClaudeThoughts(calls, blocks)
 		stop, _ := doc["stop_reason"].(string)
 		return strings.Join(texts, "\n"), stop == "max_tokens", calls, stop, nil
 	case "gemini":
@@ -1610,6 +1617,7 @@ func extractUsage(raw []byte) Usage {
 			return Usage{
 				PromptTokens: prompt, CompletionTokens: completion,
 				ReasoningTokens: thoughts, TotalTokens: total,
+				CacheReadInputTokens: int(asFloat(meta["cachedContentTokenCount"])),
 			}
 		}
 		return Usage{}
@@ -1636,6 +1644,16 @@ func extractUsage(raw []byte) Usage {
 	}
 	out.CacheCreationInputTokens = int(asFloat(usage["cache_creation_input_tokens"]))
 	out.CacheReadInputTokens = int(asFloat(usage["cache_read_input_tokens"]))
+	if usage["prompt_tokens"] == nil {
+		// Claude leaves cached tokens out of its input tokens. Others include them.
+		out.PromptTokens += out.CacheCreationInputTokens + out.CacheReadInputTokens
+	}
+	for _, field := range []string{"prompt_tokens_details", "input_tokens_details"} {
+		if details, ok := usage[field].(map[string]any); ok {
+			out.CacheReadInputTokens = max(out.CacheReadInputTokens, int(asFloat(details["cached_tokens"])))
+			out.CacheCreationInputTokens = max(out.CacheCreationInputTokens, int(asFloat(details["cache_write_tokens"])))
+		}
+	}
 	if cost := asFloat(usage["cost"]); cost > 0 {
 		out.CostUSD = cost
 	}

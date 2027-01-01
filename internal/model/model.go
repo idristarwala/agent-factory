@@ -886,6 +886,9 @@ type TokenUsage struct {
 	CostUSD float64 `json:"cost_usd,omitempty"`
 	// ToolUSD is the price of provider tools, such as web searches, on top of tokens.
 	ToolUSD float64 `json:"tool_usd,omitempty"`
+	// AdjustUSD corrects the list price of the tokens for cached tokens, cache
+	// writes and long prompts.
+	AdjustUSD float64 `json:"adjust_usd,omitempty"`
 	// PaidUSD is the part of the cost the domain budget was already charged.
 	PaidUSD float64 `json:"paid_usd,omitempty"`
 	// Unpriced holds the tokens of a sum that no provider gave a charge for.
