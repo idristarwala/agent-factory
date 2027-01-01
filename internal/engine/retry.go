@@ -2,28 +2,19 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/runtime"
 )
 
-type proposeCallKey struct{}
-
 func withProposeCall(ctx context.Context, req providers.Request) context.Context {
-	if ctx == nil {
-		ctx = liveContext()
-	}
-	return context.WithValue(ctx, proposeCallKey{}, req)
+	return runtime.WithProposeCall(ctx, req)
 }
 
 func proposeCallFrom(ctx context.Context) (providers.Request, bool) {
-	if ctx == nil {
-		return providers.Request{}, false
-	}
-	req, ok := ctx.Value(proposeCallKey{}).(providers.Request)
-	return req, ok
+	return runtime.ProposeCallFrom(ctx)
 }
 
 func (f *Factory) completeProposal(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, reservation string, cost float64) (providers.Response, string, error) {
@@ -93,7 +84,7 @@ func (f *Factory) recoverTruncatedProposal(c model.Case, d model.Domain, req pro
 }
 
 func truncationRecoveryPrompt() string {
-	return "Truncation recovery: the previous completion hit the output-token limit before a complete answer was produced. Reasoning consumed the budget. Return a complete JSON proposal now. Do not continue hidden reasoning. Do not repeat the truncated text."
+	return runtime.TruncationRecoveryPrompt()
 }
 
 func (f *Factory) runProposeModel(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string) (providers.Response, error) {
@@ -161,49 +152,25 @@ func (f *Factory) canAffordRetry(d model.Domain, c model.Case, cost float64, usa
 }
 
 func truncatedAnswer(resp providers.Response) bool {
-	return providers.TruncatedAnswer(resp)
+	return runtime.TruncatedAnswer(resp)
 }
 
 func reasoningObserved(provider providers.Provider, resp providers.Response) bool {
-	if resp.Usage.ReasoningTokens > 0 {
-		return true
-	}
-	return providers.IsReasoningModel(providers.ModelOf(provider))
+	return runtime.ReasoningObserved(provider, resp)
 }
 
 func knownEvidenceIDs(facts []model.Evidence) map[string]bool {
-	known := map[string]bool{}
-	for _, fact := range facts {
-		known[fact.ID] = true
-	}
-	return known
+	return runtime.KnownEvidenceIDs(facts)
 }
 
 func missingCitations(cited []string, known map[string]bool) []string {
-	var missing []string
-	seen := map[string]bool{}
-	for _, id := range cited {
-		if id == "" || known[id] || seen[id] {
-			continue
-		}
-		seen[id] = true
-		missing = append(missing, id)
-	}
-	return missing
+	return runtime.MissingCitations(cited, known)
 }
 
 func validEvidenceIDs(known map[string]bool) []string {
-	out := make([]string, 0, len(known))
-	for id := range known {
-		out = append(out, id)
-	}
-	return out
+	return runtime.ValidEvidenceIDs(known)
 }
 
 func citationRepairPrompt(missing []string, known map[string]bool) string {
-	return fmt.Sprintf(
-		"Citation repair: these cited evidence IDs do not exist: %s. Valid evidence IDs from the snapshot: %s. Return a complete JSON answer that cites only valid evidence IDs.",
-		strings.Join(missing, ", "),
-		strings.Join(validEvidenceIDs(known), ", "),
-	)
+	return runtime.CitationRepairPrompt(missing, known)
 }

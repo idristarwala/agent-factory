@@ -76,7 +76,7 @@ Agent Factory learns from plain-language corrections while people keep control o
 
 - `cmd/agent-factory`: CLI and process entry
 - `internal/engine`: operations, learning, and actions
-- `internal/runtime`: case advance, work leases, compaction, loop healing, and customer replies
+- `internal/runtime`: case advance, work leases, compaction, loop healing, retries, escalation, and deferred pauses
 - `internal/governance`: trust ladder, arbiter, approvals, rules, and related safeguards
 - `internal/steward`: BuildSwarm, ImproveSwarm, build budget, and unseen cases
 - `internal/scorecard`: Prove It scorecard build, verify, and publication checks

@@ -35,7 +35,7 @@ internal/providers 78.8
 internal/publicbench 65.5
 internal/quickstart 67.4
 internal/rca 78.0
-internal/runtime 59.0
+internal/runtime 59.9
 internal/redact 66.0
 internal/replication 84.5
 internal/reports 56.4

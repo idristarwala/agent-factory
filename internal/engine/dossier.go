@@ -3,107 +3,31 @@ package engine
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/runtime"
 )
 
 const (
-	defaultEscalateAfter = 3
-	dossierByteCap       = 10 << 10
-	advisorTokenCap      = 500
-	reviewTokenCap       = 600
+	dossierByteCap  = runtime.DossierByteCap
+	advisorTokenCap = runtime.AdvisorTokenCap
+	reviewTokenCap  = runtime.ReviewTokenCap
 )
 
 // EscalatingModel is a thread-safe wrapper that can hot-promote a worker to Frontier.
-type EscalatingModel struct {
-	mu            sync.Mutex
-	current       providers.Provider
-	frontier      providers.Provider
-	failures      int
-	advised       bool
-	promoted      bool
-	escalateAfter int
-}
+type EscalatingModel = runtime.EscalatingModel
 
 // FailureDossier is the bounded advisor payload.
-type FailureDossier struct {
-	Goal     string   `json:"goal"`
-	Artifact string   `json:"artifact,omitempty"`
-	Errors   []string `json:"errors"`
-	Bytes    int      `json:"bytes"`
-}
+type FailureDossier = runtime.FailureDossier
 
 func NewEscalatingModel(worker, frontier providers.Provider, after int) *EscalatingModel {
-	if after <= 0 {
-		after = defaultEscalateAfter
-	}
-	return &EscalatingModel{current: worker, frontier: frontier, escalateAfter: after}
-}
-
-func (m *EscalatingModel) Provider() providers.Provider {
-	if m == nil {
-		return nil
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.current
-}
-
-func (m *EscalatingModel) Promoted() bool {
-	if m == nil {
-		return false
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.promoted
-}
-
-func (m *EscalatingModel) RecordFailure() (needAdvice, promoted bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.failures++
-	if m.failures >= m.escalateAfter && !m.advised {
-		return true, false
-	}
-	if m.advised && !m.promoted && m.frontier != nil {
-		m.current = m.frontier
-		m.promoted = true
-		return false, true
-	}
-	return false, false
-}
-
-func (m *EscalatingModel) MarkAdvised() {
-	m.mu.Lock()
-	m.advised = true
-	m.failures = 0
-	m.mu.Unlock()
+	return runtime.NewEscalatingModel(worker, frontier, after)
 }
 
 func BuildFailureDossier(goal, artifact string, errors []string) FailureDossier {
-	d := FailureDossier{Goal: goal, Artifact: artifact, Errors: append([]string{}, errors...)}
-	raw := goal + artifact + strings.Join(errors, "\n")
-	if len(raw) > dossierByteCap {
-		keep := dossierByteCap - len(goal)
-		if keep < 0 {
-			keep = 0
-		}
-		if len(artifact) > keep/2 {
-			artifact = artifact[:keep/2]
-		}
-		joined := strings.Join(errors, "\n")
-		if len(joined) > keep/2 {
-			joined = joined[len(joined)-keep/2:]
-		}
-		d.Artifact = artifact
-		d.Errors = []string{joined}
-		raw = goal + artifact + joined
-	}
-	d.Bytes = len(raw)
-	return d
+	return runtime.BuildFailureDossier(goal, artifact, errors)
 }
 
 func (f *Factory) caseEscalator(c model.Case, d model.Domain) *EscalatingModel {
