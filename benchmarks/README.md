@@ -107,5 +107,6 @@ The item files for the live suite are not in this repository. The datasets are p
 | --- | --- |
 | [Release scorecard](PROVEIT_SCORECARD.md) | Comparison with independent baselines, published with each release |
 | [Pattern discovery](phase13/README.md) | Planted-pattern generator, datasets, and grader |
+| [DataCo late delivery](exception-sensing/dataco/ATTRIBUTION.md) | Late-delivery slice with personal columns removed |
 | [Public benchmarks](PUBLIC_BENCHMARKS.md) | Files for TSB-AD, M5-style forecasting, and τ-bench |
 | [Domain-pack challenge](CHALLENGE.md) | Submit a difficult domain |

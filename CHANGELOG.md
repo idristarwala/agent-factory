@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Evaluation
+
+- The DataCo late-delivery adapter drops customer personal columns, splits by order date, and keeps canceled shipments out of the on-time class. Detection, order-item dedup, and slice attribution are scored against the Phase 13 late-delivery fixture. Severity, owner role, and resolution kind are derived by documented rules. CI uses the committed sample. See #833.
+
 ### Domains
 
 - `examples/exception-sensing` is a declarative exception-sensing domain. It uses the Heizen 24-type taxonomy (CC BY 4.0) and answers with detection, dedup, root cause, severity, owner role, and resolution kind. The same labeled cases run in autonomous, hybrid, and human-governed mode. See #831.
