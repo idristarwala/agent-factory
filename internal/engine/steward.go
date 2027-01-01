@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -774,7 +773,11 @@ func (r *stewardRun) adopt() error {
 		// The owner may have changed web search while this ran.
 		if d, err := r.f.getDomain(r.build.DomainID); err == nil {
 			best := *r.best
-			r.in.webSearch = r.current.ownerWebSearch(d)
+			if on := d.WebSearch.Enabled; r.in.webSearch != nil {
+				r.in.webSearch = &on
+			} else {
+				r.in.webSearch = r.current.ownerWebSearch(d)
+			}
 			best.WebSearch.Enabled = r.in.allowsWebSearch(r.bestDraft)
 			r.best = &best
 		}
@@ -820,7 +823,7 @@ func (r *stewardRun) adopt() error {
 	} else if r.finalNote != "" {
 		r.build.Reason += "; " + r.finalNote
 	}
-	if r.searchesTheWeb() {
+	if d.WebSearch.Enabled {
 		r.build.Reason += "; its agents can search the web, which was off while past cases were tried"
 	}
 	r.judge()
@@ -840,16 +843,6 @@ func (r *stewardRun) adopt() error {
 		record.RulesCheckedAt = len(r.practice) + len(r.heldOut)
 	}
 	return r.f.save("swarm_design", d.ID, record)
-}
-
-// searchesTheWeb says whether anyone in the adopted design can use web search.
-func (r *stewardRun) searchesTheWeb() bool {
-	if !r.build.TeamKept {
-		return r.best.WebSearch.Enabled
-	}
-	return r.best.WebSearch.Enabled && slices.ContainsFunc(r.best.Specialists, func(agent model.SpecialistTemplate) bool {
-		return contains(agent.Tools, toolWebSearch)
-	})
 }
 
 func buildDefaults(in BuildSwarmInput) (BuildSwarmInput, error) {

@@ -117,6 +117,12 @@ func recallCases(t *testing.T) []engine.LabeledCase {
 }
 
 func TestStewardGivesAnAgentWebSearch(t *testing.T) {
+	// The owner's last setting, made while an improvement runs, decides.
+	t.Run("switched off meanwhile", func(t *testing.T) { stewardGrantsWebSearch(t, false) })
+	t.Run("switched on meanwhile", func(t *testing.T) { stewardGrantsWebSearch(t, true) })
+}
+
+func stewardGrantsWebSearch(t *testing.T, meanwhile bool) {
 	gemini := &stewardGemini{maySearch: map[string]int{}}
 	llm := httptest.NewServer(gemini)
 	t.Cleanup(llm.Close)
@@ -172,7 +178,7 @@ func TestStewardGivesAnAgentWebSearch(t *testing.T) {
 		}
 	}
 	// It is still kept after a design without web search has been adopted, and so
-	// are the owner's prices. They switch it off while the improvement runs.
+	// are the owner's prices. They change it while the improvement runs.
 	set := func(on bool) {
 		t.Helper()
 		if d, err = findDomain(f, d.ID); err != nil {
@@ -183,25 +189,25 @@ func TestStewardGivesAnAgentWebSearch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	set(true)
+	set(!meanwhile)
 	gemini.improving, gemini.spawning = true, false
-	gemini.designing = func() { set(false) }
+	gemini.designing = func() { set(meanwhile) }
 	improved, err := f.ImproveSwarm(context.Background(), d.ID, "")
 	if err != nil || improved.Status != model.SwarmBuildReady || strings.HasPrefix(improved.Reason, "unchanged") {
 		t.Fatalf("the better design was not adopted: %s: %s %v", improved.Status, improved.Reason, err)
 	}
-	if strings.Contains(improved.Reason, "search the web") {
-		t.Fatalf("the result claims a web search that is off: %s", improved.Reason)
+	if strings.Contains(improved.Reason, "search the web") != meanwhile {
+		t.Fatalf("web search is %v, but the result says: %s", meanwhile, improved.Reason)
 	}
-	if kept, grantable, err := f.ImprovementWebSearch(d.ID); err != nil || kept || grantable {
+	if kept, grantable, err := f.ImprovementWebSearch(d.ID); err != nil || kept != meanwhile || grantable != meanwhile {
 		t.Fatalf("the owner's choice was forgotten: kept %v, grantable %v, %v", kept, grantable, err)
 	}
 	if d, err = findDomain(f, d.ID); err != nil || d.UnitCosts["web_search"] != 0.2 {
 		t.Fatalf("the owner's prices were dropped: %v %v", d.UnitCosts, err)
 	}
-	set(true)
-	if kept, _, err := f.ImprovementWebSearch(d.ID); err != nil || !kept {
-		t.Fatalf("switched on again, but kept %v, %v", kept, err)
+	set(!meanwhile)
+	if kept, _, err := f.ImprovementWebSearch(d.ID); err != nil || kept == meanwhile {
+		t.Fatalf("changed again, but kept %v, %v", kept, err)
 	}
 }
 

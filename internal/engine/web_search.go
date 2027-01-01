@@ -71,13 +71,20 @@ func (f *Factory) searchWeb(ctx context.Context, c model.Case, d model.Domain, q
 	f.recordModelCall(d.ID, toolWebSearch, provider, resp)
 	usage := addProviderUsage(model.TokenUsage{}, resp.Usage)
 	cost := f.usageCostFor(d, resp.Usage, 0, provider)
+	var payErr error
 	if cost == 0 {
-		_ = f.Store.ReleaseBudget(reservation)
-	} else if settleErr := f.Store.SettleBudget(reservation, &cost); settleErr == nil {
+		payErr = f.Store.ReleaseBudget(reservation)
+	} else if payErr = f.Store.SettleBudget(reservation, &cost); payErr == nil {
 		usage.PaidUSD = cost
+	} else {
+		// The turn pays instead, so the hold must not count as well.
+		payErr = errors.Join(payErr, f.Store.ReleaseBudget(reservation))
 	}
 	if err != nil {
-		return "", usage, fmt.Errorf("the web search failed: %w", err)
+		return "", usage, fmt.Errorf("the web search failed: %w", errors.Join(err, payErr))
+	}
+	if payErr != nil {
+		return "", usage, fmt.Errorf("the cost of the web search could not be booked: %w", payErr)
 	}
 	if resp.Failed || resp.Search == nil || len(resp.Search.Sources) == 0 || strings.TrimSpace(resp.Text) == "" {
 		return "", usage, fmt.Errorf("the web search returned no sources, so nothing was learned; treat the fact as unknown")
