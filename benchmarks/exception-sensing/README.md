@@ -27,3 +27,13 @@ python3 -m unittest discover -s benchmarks/exception-sensing/dataco/tests
 ```
 
 See `dataco/ATTRIBUTION.md` for the source credit.
+
+## Store inventory
+
+`inventory/prepare.py` downloads the public Kaggle file, checks the recorded sha256, and derives exceptions with the rules in `inventory/RULES.md`. CI uses the committed sample in `inventory/sample/` and makes no network or paid calls.
+
+```bash
+python3 benchmarks/exception-sensing/inventory/prepare.py --offline
+python3 benchmarks/exception-sensing/inventory/score.py --offline
+python3 -m unittest discover -s benchmarks/exception-sensing/inventory/tests
+```
