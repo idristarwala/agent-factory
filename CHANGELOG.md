@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Steward
+
+- A stopped `agent-factory build` can continue with `build --resume BUILD_ID --spending-limit USD`. Finished rounds, the best design so far, the held-out split, and prior spend are kept. The new limit must be higher than what the build already spent, and that spend counts toward it. See #840.
+
 ### CI
 
 - Engine tests are packed into CI shards by recorded duration instead of a hash of the test name. A checked-in duration file and `scripts/engine_shard.go` assign every listed test to exactly one shard, including tests that have no recorded time yet. `internal/lessons`, `internal/api`, and `internal/store` run in their own jobs. The required `go` check still waits for every Go job and still enforces the same race, vet, gofmt, and coverage floors. See #762.

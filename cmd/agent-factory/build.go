@@ -38,14 +38,16 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	ask := fs.Bool("ask-me", false, "a person settles past answers that look wrong and approves rules; without it, agents do")
 	unlimited := fs.Bool("unlimited", false, "have no spending limit")
 	asJSON := fs.Bool("json", false, "print the full build record")
+	resume := fs.String("resume", "", "continue this build from its saved progress")
 	var rules, replies textList
 	fs.Var(&rules, "rule", "a rule you already know; repeat for more")
 	fs.Var(&replies, "reply", "\"question=answer\" for a question the steward asked; repeat for more")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if strings.TrimSpace(*goal) == "" {
+	if strings.TrimSpace(*resume) == "" && strings.TrimSpace(*goal) == "" {
 		fmt.Fprintln(stderr, "usage: agent-factory build --goal TEXT [--cases FILE] [--answer COLUMN] [--rule TEXT] [--min-skill N] [--spending-limit USD | --unlimited] [--max-tokens N] [--ask-me] [--json]")
+		fmt.Fprintln(stderr, "       agent-factory build --resume BUILD_ID --spending-limit USD [--json]")
 		return 2
 	}
 	limitSet, tokensSet := false, false
@@ -102,7 +104,17 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	defer f.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	build, err := f.BuildSwarm(ctx, in)
+	var build model.SwarmBuild
+	var err error
+	if strings.TrimSpace(*resume) != "" {
+		if !limitSet {
+			fmt.Fprintln(stderr, "build --resume needs a new --spending-limit higher than what the build already spent")
+			return 2
+		}
+		build, err = f.ResumeSwarmBuild(ctx, strings.TrimSpace(*resume), "local", *limit)
+	} else {
+		build, err = f.BuildSwarm(ctx, in)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

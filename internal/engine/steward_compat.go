@@ -34,6 +34,12 @@ func (f *Factory) BuildSwarm(ctx context.Context, in BuildSwarmInput) (model.Swa
 	return f.stewardBuilder().BuildSwarm(ctx, in)
 }
 
+// ResumeSwarmBuild continues a stopped build with a higher spending limit.
+// Money already spent counts toward the new limit.
+func (f *Factory) ResumeSwarmBuild(ctx context.Context, id, actorID string, spendingLimit float64) (model.SwarmBuild, error) {
+	return f.stewardBuilder().ResumeSwarmBuild(ctx, id, actorID, spendingLimit)
+}
+
 // StartSwarmBuild checks the request, then builds in the background.
 func (f *Factory) StartSwarmBuild(in BuildSwarmInput) (model.SwarmBuild, error) {
 	return f.stewardBuilder().StartSwarmBuild(in)

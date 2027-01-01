@@ -170,10 +170,16 @@ func (b *Builder) prepareBuild(in BuildSwarmInput) (*run, error) {
 }
 
 func (r *run) create(ctx context.Context) error {
-	if err := r.readRules(ctx); err != nil {
-		return r.keepOrFail(ctx, err)
+	if !r.resuming {
+		if err := r.readRules(ctx); err != nil {
+			return r.keepOrFail(ctx, err)
+		}
 	}
-	r.design(ctx, map[string]any{})
+	feedback := r.feedback
+	if feedback == nil {
+		feedback = map[string]any{}
+	}
+	r.design(ctx, feedback)
 	if r.build.Status == model.SwarmBuildNeedsAnswers {
 		return nil
 	}
@@ -251,6 +257,9 @@ func (r *run) start(work func(context.Context) error) (model.SwarmBuild, error) 
 
 func (r *run) finish(ctx context.Context, work func(context.Context) error) (model.SwarmBuild, error) {
 	ctx, r.budget = WithBudget(r.host.WithPictures(ctx), r.maySpend, r.host.CallCost)
+	if r.priorSpent > 0 {
+		r.budget.SetSpent(r.priorSpent)
+	}
 	defer r.budget.Stop()
 	if r.build.Kind == "improve" {
 		r.budget.SetDomain(DomainBudget{
@@ -262,9 +271,13 @@ func (r *run) finish(ctx context.Context, work func(context.Context) error) (mod
 		r.build.Status, r.build.Reason = model.SwarmBuildFailed, err.Error()
 	}
 	r.build.Step, r.build.CostUSD = "", r.budget.Total()
+	r.saveCheckpoint()
 	err := r.budget.Unpaid()
 	if r.build.Kind == "build" {
 		err = r.chargeBuild()
+	}
+	if r.build.Status == model.SwarmBuildReady && r.build.Single != nil {
+		r.build.Resume = nil
 	}
 	if err != nil {
 		r.build.Reason += "; what it cost could not be charged to the domain: " + err.Error()
@@ -276,19 +289,28 @@ func (r *run) finish(ctx context.Context, work func(context.Context) error) (mod
 // chargeBuild counts what a build cost against the domain it made. An
 // improvement pays call by call instead, because its domain is in use.
 func (r *run) chargeBuild() error {
-	if r.build.CostUSD <= 0 {
+	delta := r.build.CostUSD - r.charged
+	if delta <= 0 {
 		return nil
 	}
 	d, err := r.host.GetDomain(r.build.DomainID)
 	if err != nil {
 		return nil // The build failed before it made a domain.
 	}
-	return r.host.RecordSpending(d.ID, r.build.CostUSD, d.LimitUSD())
+	if err := r.host.RecordSpending(d.ID, delta, d.LimitUSD()); err != nil {
+		return err
+	}
+	r.charged = r.build.CostUSD
+	return nil
 }
 
 // step records progress, so a person watching sees what is happening.
 func (r *run) step(text string) {
-	r.build.Step, r.build.UpdatedAt, r.build.CostUSD = text, r.host.NowISO(), r.budget.Total()
+	r.build.Step, r.build.UpdatedAt = text, r.host.NowISO()
+	if r.budget != nil {
+		r.build.CostUSD = r.budget.Total()
+	}
+	r.saveCheckpoint()
 	r.saveErr = r.host.Save("swarm_build", r.build.ID, r.build)
 }
 
@@ -347,6 +369,16 @@ type run struct {
 	scoredHeldOut []Case
 	// checkTokens is what the checks used. They run side by side.
 	checkTokens atomic.Int64
+	// nextRound is the design round a resumed build starts at.
+	nextRound int
+	// priorSpent is money this build already spent before it was resumed.
+	priorSpent float64
+	// charged is build cost already recorded on the domain.
+	charged float64
+	// feedback is what the next design is told about the last one.
+	feedback map[string]any
+	// resuming is set when this run continues a saved build.
+	resuming bool
 	// tokenStopped is set when the token cap, not the spending limit, ended design work.
 	tokenStopped bool
 }
@@ -354,7 +386,11 @@ type run struct {
 // design drafts, loads, and tries designs until one gets every practice case
 // right or the rounds run out. It keeps the best one.
 func (r *run) design(ctx context.Context, feedback map[string]any) {
-	for round := 1; round <= r.in.MaxRounds; round++ {
+	start := 1
+	if r.nextRound > 1 {
+		start = r.nextRound
+	}
+	for round := start; round <= r.in.MaxRounds; round++ {
 		if ctx.Err() != nil {
 			r.build.Reason = r.stopWhy(ctx)
 			return
@@ -427,6 +463,9 @@ func (r *run) design(ctx context.Context, feedback map[string]any) {
 		}
 		if all.Correct == all.Total || answered(&all) != nil || round == r.in.MaxRounds {
 			r.build.Rounds = append(r.build.Rounds, record)
+			r.nextRound = round + 1
+			r.feedback = feedback
+			r.saveCheckpoint()
 			return
 		}
 		record.Causes = r.studyMistakes(ctx, draft, score)
@@ -437,10 +476,13 @@ func (r *run) design(ctx context.Context, feedback map[string]any) {
 		if better {
 			feedback = mistakeFeedback(draft, score)
 			feedback["causes"] = record.Causes
-			continue
+		} else {
+			tried, _ := feedback["changes_that_did_not_help"].([]map[string]any)
+			feedback["changes_that_did_not_help"] = append(tried, changeThatFailed(draft, score, record.Causes))
 		}
-		tried, _ := feedback["changes_that_did_not_help"].([]map[string]any)
-		feedback["changes_that_did_not_help"] = append(tried, changeThatFailed(draft, score, record.Causes))
+		r.nextRound = round + 1
+		r.feedback = feedback
+		r.saveCheckpoint()
 	}
 }
 
