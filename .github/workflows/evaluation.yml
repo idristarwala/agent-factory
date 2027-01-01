@@ -39,6 +39,11 @@ jobs:
           python3 benchmarks/exception-sensing/heizen/prepare.py --offline
           python3 benchmarks/exception-sensing/heizen/score.py --offline
           python3 -m unittest discover -s benchmarks/exception-sensing/heizen/tests
+      - name: dataco late-delivery adapter offline check
+        run: |
+          python3 benchmarks/exception-sensing/dataco/prepare.py --offline
+          python3 benchmarks/exception-sensing/dataco/score.py --offline
+          python3 -m unittest discover -s benchmarks/exception-sensing/dataco/tests
       - name: forecasting sidecar unit tests
         run: PYTHONPATH=tools python3 -m unittest discover -s tools/forecast_mcp/tests
       - name: prove it offline smoke
