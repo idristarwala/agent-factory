@@ -88,17 +88,11 @@ func (f *Factory) learnRules(ctx context.Context, domainID string, discover bool
 	}
 	total := len(design.Practice) + len(design.HeldOut)
 	recheck := total >= design.RulesCheckedAt+newCasesBeforeRecheck
+	complete := recheck
 	if discover || recheck {
 		if err := f.discoverRules(ctx, d, design, &report); err != nil {
 			report.Notes = append(report.Notes, "looking for new rules stopped: "+err.Error())
-		} else {
-			// Only a full round counts. Otherwise asking often would put off the
-			// next test of the rules that have a result.
-			if recheck {
-				if design, err = f.changeDesign(domainID, func(saved *swarmDesign) { saved.RulesCheckedAt = total }); err != nil {
-					return report, err
-				}
-			}
+			complete = false
 		}
 	}
 	failed := map[string]bool{}
@@ -107,8 +101,16 @@ func (f *Factory) learnRules(ctx context.Context, domainID string, discover bool
 	if err := f.reviewRules(ctx, d, failed, recheck, &report); err != nil {
 		return report, err
 	}
-	if err := f.testRules(ctx, d, design, recheck, &report); err != nil {
+	tested, err := f.testRules(ctx, d, design, recheck, &report)
+	if err != nil {
 		return report, err
+	}
+	// Only a full round that finished counts. Otherwise asking often, or a spent
+	// budget, would put off the next test of the rules that have a result.
+	if complete && tested {
+		if _, err := f.changeDesign(domainID, func(saved *swarmDesign) { saved.RulesCheckedAt = total }); err != nil {
+			return report, err
+		}
 	}
 	if err := f.reviewRules(ctx, d, failed, recheck, &report); err != nil {
 		return report, err
@@ -448,11 +450,12 @@ func (f *Factory) unusedFindings(domainID string, known []model.Lesson) ([]map[s
 }
 
 // testRules measures new rules and decides which go on. On a recheck it also
-// measures the rules that are on, and pauses a harmful one.
-func (f *Factory) testRules(ctx context.Context, d model.Domain, design swarmDesign, recheck bool, report *model.RuleReport) error {
+// measures the rules that are on, and pauses a harmful one. It says whether it
+// could finish.
+func (f *Factory) testRules(ctx context.Context, d model.Domain, design swarmDesign, recheck bool, report *model.RuleReport) (bool, error) {
 	rules, err := f.domainRules(d.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	discovered := 0
 	for _, rule := range rules {
@@ -464,14 +467,14 @@ func (f *Factory) testRules(ctx context.Context, d model.Domain, design swarmDes
 		isNew := ruleState(rule) == model.RuleTesting
 		isOn := rule.State == model.LessonActive && rule.About != "" && rule.About != model.RuleAboutTeam
 		if d, err = f.getDomain(d.ID); err != nil {
-			return err
+			return false, err
 		}
 		if !isNew && !isOn || !recheck && rule.Impact != nil && (isOn || agentsDecide(d) && rule.Impact.Error == "") {
 			// A new rule with a result stays in testing until there are more cases.
 			continue
 		}
 		if err := ctx.Err(); err != nil {
-			return err
+			return false, err
 		}
 		cases, runs, alpha := casesFor(rule, design), 1, ruleAlpha
 		if rule.Source == model.RuleDiscovered {
@@ -486,16 +489,16 @@ func (f *Factory) testRules(ctx context.Context, d model.Domain, design swarmDes
 		impact, err := f.measureRule(ctx, d, rule, cases, runs, alpha)
 		if err != nil {
 			report.Notes = append(report.Notes, "testing rules stopped: "+err.Error())
-			return nil
+			return false, nil
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return false, ctx.Err()
 		}
 		if err := f.applyImpact(rule.ID, impact, report); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return true, nil
 }
 
 func casesFor(rule model.Lesson, design swarmDesign) []LabeledCase {

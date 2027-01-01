@@ -385,7 +385,13 @@ func (f *Factory) ApproveRule(ruleID, actorID, reason string) (model.Rule, error
 		return model.Rule{}, err
 	}
 	if lesson.State == model.LessonActive {
-		return f.ruleView(lesson), nil
+		if lesson.About != "" {
+			// Agents leave a rule alone once a person stands behind it.
+			lesson.PolicyConfirmedBy = first(actorID, "local")
+			lesson.OverrideReason = first(strings.TrimSpace(reason), lesson.OverrideReason)
+			err = f.save("lesson", lesson.ID, lesson)
+		}
+		return f.ruleView(lesson), err
 	}
 	if lesson.State == model.LessonClosed {
 		return model.Rule{}, f.refuse("Rules", "this rule was switched off for good; add it again instead")
@@ -845,7 +851,8 @@ func (f *Factory) chooseUnasked(ruleID, actorID, reason string) (model.Rule, err
 		return model.Rule{}, err
 	}
 	for _, rule := range rules {
-		if ruleState(rule) != model.RuleWaiting {
+		// A rule an agent refused can still be chosen, but it asks no question.
+		if state := ruleState(rule); state != model.RuleWaiting && (state != model.RulePaused || rule.ID != chosen.ID) {
 			continue
 		}
 		other, clash := f.ruleConflict(rule)

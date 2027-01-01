@@ -558,3 +558,81 @@ func TestAPersonCanChooseBeforeTheAgentsDo(t *testing.T) {
 		}
 	}
 }
+
+func TestAPersonCanChooseARuleAnAgentRefused(t *testing.T) {
+	m := &swarmModel{governance: model.GovernanceAutonomous, review: decision(false, "The older rule is clearer.")}
+	m.soloLimit, m.teamLimit, m.readings = 60, 60, []string{reading("x", "answers", "none")}
+	f := ruleFactory(t, m, "Parcels are big from 60 up.")
+	old := onlyRule(t, f)
+	m.readings = []string{reading("Parcels are big from 50 up.", "answers", "none", old.ID)}
+	correct(t, f, "carl", answer(t, f, 54).CaseID, "50 and over is big now.", "big")
+	learn(t, f)
+	rules, _ := f.ListRules("parcels")
+	for _, rule := range rules {
+		if rule.ID == old.ID {
+			continue
+		}
+		if rule.State != model.RulePaused {
+			t.Fatalf("%+v", rule)
+		}
+		if on, err := f.ChooseRule(rule.ID, "ana", "It is our policy."); err != nil || on.State != model.RuleOn {
+			t.Fatalf("%+v %v", on, err)
+		}
+	}
+	if got := stateOf(t, f, old.ID); got.State != model.RulePaused {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestAPersonCanStandBehindARuleThatIsOn(t *testing.T) {
+	m := &swarmModel{governance: model.GovernanceAutonomous, soloLimit: 60, teamLimit: 60, readings: []string{reading("x", "answers", "none")}}
+	f := ruleFactory(t, m, "Parcels are big from 60 up.")
+	old := onlyRule(t, f)
+	if rule, err := f.ApproveRule(old.ID, "ana", "It is our policy."); err != nil || rule.ConfirmedBy != "ana" || rule.ConfirmedWhy != "It is our policy." {
+		t.Fatalf("%+v %v", rule, err)
+	}
+	m.readings, m.review = []string{reading("Parcels are big from 50 up.", "answers", "none", old.ID)}, decision(true, "Newer is better.", old.ID)
+	correct(t, f, "carl", answer(t, f, 54).CaseID, "50 and over is big now.", "big")
+	learn(t, f)
+	if got := stateOf(t, f, old.ID); got.State != model.RuleOn || len(m.ruleReviews) != 1 {
+		t.Fatalf("%d reviews, %+v", len(m.ruleReviews), got)
+	}
+}
+
+func TestARoundWithoutMoneyIsDoneAgain(t *testing.T) {
+	m := &swarmModel{soloLimit: 1000, teamLimit: 1000, found: discovered("Parcels are big from 50 up.", "money")}
+	f := ruleFactory(t, m)
+	learn(t, f)
+	id := onlyRule(t, f).ID
+	waiting, err := f.Store.Get("lesson", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting["id"], waiting["statement"] = "les_zz", "Parcels are big from 55 up."
+	if err := f.Store.Put("lesson", "les_zz", waiting); err != nil {
+		t.Fatal(err)
+	}
+	rewrite(t, f, "lesson", id, map[string]any{"impact": model.RuleImpact{Verdict: model.RuleTooEarly, Compared: 3, Fixed: 1}, "wait_reason": ""})
+	nextRound(t, f, m)
+	settleMore(t, f, 101)
+	d, err := f.Store.Get("domain", "parcels")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := d["spending_limit"]
+	m.review = func(raw string) string {
+		// The money is gone after the search for rules and before their test.
+		rewrite(t, f, "domain", "parcels", map[string]any{"spending_limit": 0.000001})
+		return decision(false, "It is not clear.")(raw)
+	}
+	learn(t, f)
+	if rule := stateOf(t, f, id); rule.Impact.Compared != 3 {
+		t.Fatalf("it was tested without money: %+v", rule.Impact)
+	}
+	m.review = decision(true, "The tests bear it out.")
+	rewrite(t, f, "domain", "parcels", map[string]any{"spending_limit": limit})
+	learn(t, f)
+	if rule := stateOf(t, f, id); rule.Impact.Compared <= 3 {
+		t.Fatalf("the round was not done again: %+v", rule.Impact)
+	}
+}
