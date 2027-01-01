@@ -192,7 +192,6 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 		if pre.Repaired != "" {
 			query = pre.Repaired
 		}
-		query = repairDiscoverySQL(query, records)
 		rows, err := executeDiscoverySQL(query, records, 20000)
 		if err != nil {
 			return nil, err
@@ -545,9 +544,18 @@ func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([
 		}
 	}
 	sort.Strings(extra)
+	sources := []string{"id"}
 	for _, key := range extra {
 		cols = append(cols, quoteSQLIdent(key)+" TEXT")
 		names = append(names, key)
+		sources = append(sources, key)
+		if sqlReservedIdent(key) {
+			alias := discoverySQLAlias(key, seen)
+			seen[alias] = true
+			cols = append(cols, quoteSQLIdent(alias)+" TEXT")
+			names = append(names, alias)
+			sources = append(sources, key)
+		}
 	}
 	if _, err := db.Exec(`CREATE TABLE records (` + strings.Join(cols, ",") + `)`); err != nil {
 		return nil, err
@@ -561,7 +569,7 @@ func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([
 	stmt := `INSERT INTO records(` + strings.Join(quoted, ",") + `) VALUES (` + strings.Join(placeholders, ",") + `)`
 	for i, rec := range records {
 		args := make([]any, len(names))
-		for j, name := range names {
+		for j, name := range sources {
 			if name == "id" && asString(rec["id"]) == "" {
 				args[j] = fmt.Sprintf("row-%d", i+1)
 				continue
@@ -692,21 +700,6 @@ func quoteSQLIdent(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
-func repairDiscoverySQL(query string, records []map[string]any) string {
-	reserved := map[string]string{}
-	for _, rec := range records {
-		for key := range rec {
-			if sqlReservedIdent(key) {
-				reserved[strings.ToLower(key)] = key
-			}
-		}
-	}
-	if len(reserved) == 0 {
-		return query
-	}
-	return quoteReservedSQLIdents(query, reserved)
-}
-
 func sqlReservedIdent(name string) bool {
 	switch strings.ToLower(name) {
 	case "table", "index", "order", "group", "check", "default", "select", "from", "where":
@@ -716,216 +709,38 @@ func sqlReservedIdent(name string) bool {
 	}
 }
 
-func quoteReservedSQLIdents(query string, reserved map[string]string) string {
-	var b strings.Builder
-	i := 0
-	prev := ""
-	clause := "start"
-	pendingFilter := false
-	filterDepth := 0
-	for i < len(query) {
-		if next, ok := skipSQLTrivia(query, i); ok {
-			b.WriteString(query[i:next])
-			i = next
-			continue
-		}
-		if query[i] == '\'' {
-			next := skipSQLString(query, i)
-			b.WriteString(query[i:next])
-			i = next
-			continue
-		}
-		if query[i] == '"' || query[i] == '`' || query[i] == '[' {
-			next := skipSQLQuotedIdent(query, i)
-			b.WriteString(query[i:next])
-			prev = "ident"
-			i = next
-			continue
-		}
-		if sqlIdentStart(query[i]) {
-			start := i
-			i++
-			for i < len(query) && sqlIdentByte(query[i]) {
-				i++
-			}
-			word := query[start:i]
-			nextWord := peekSQLWord(query, i)
-			lower := strings.ToLower(word)
-			keyword := sqlKeywordUse(word, prev, nextWord, clause, filterDepth > 0)
-			if _, ok := reserved[lower]; ok && !keyword {
-				b.WriteString(quoteSQLIdent(word))
-				prev = "ident"
-			} else {
-				b.WriteString(word)
-				prev = lower
-				if filterDepth == 0 {
-					clause = nextSQLClause(clause, lower, nextWord, keyword)
-				}
-			}
-			if lower == "filter" {
-				pendingFilter = true
-			}
-			continue
-		}
-		if query[i] == '(' {
-			if pendingFilter {
-				filterDepth = 1
-				pendingFilter = false
-			} else if filterDepth > 0 {
-				filterDepth++
-			}
-		}
-		if query[i] == ')' && filterDepth > 0 {
-			filterDepth--
-		}
-		b.WriteByte(query[i])
-		if query[i] > ' ' {
-			prev = string(query[i])
-		}
-		i++
+func discoverySQLAlias(name string, taken map[string]bool) string {
+	base := "sql_" + strings.ToLower(name)
+	alias := base
+	for n := 2; taken[alias]; n++ {
+		alias = fmt.Sprintf("%s_%d", base, n)
 	}
-	return b.String()
+	return alias
 }
 
-func nextSQLClause(clause, word, next string, keyword bool) string {
-	if !keyword {
-		return clause
-	}
-	switch word {
-	case "select":
-		return "select"
-	case "from":
-		return "from"
-	case "where":
-		return "where"
-	case "group", "order":
-		if strings.EqualFold(next, "by") {
-			return word
-		}
-	}
-	return clause
-}
-
-func sqlKeywordUse(word, prev, next, clause string, inFilter bool) bool {
-	lower := strings.ToLower(word)
-	if lower == "select" && (prev == "" || prev == "(" || prev == ")" || prev == "union" || prev == "all" || prev == "intersect" || prev == "except" || prev == "as") {
-		return true
-	}
-	switch clause {
-	case "select":
-		// FILTER (WHERE ...) is a clause inside the select list. FROM ends the list.
-		if inFilter && lower == "where" && prev == "(" {
-			return true
-		}
-		return lower == "from" && prev != "select" && prev != "distinct" && prev != "," && prev != "("
-	case "from":
-		return lower == "where" || ((lower == "group" || lower == "order") && strings.EqualFold(next, "by"))
-	case "where", "group", "order":
-		if inFilter && lower == "where" && prev == "(" {
-			return true
-		}
-		return (lower == "group" || lower == "order") && strings.EqualFold(next, "by")
-	}
-	switch lower {
-	case "select":
-		// A query can start after a CTE, a set operator, or a closing parenthesis.
-		return prev == "" || prev == "(" || prev == ")" || prev == "union" || prev == "all" || prev == "intersect" || prev == "except" || prev == "as"
-	case "from":
-		return prev != "" && prev != "delete" && prev != "distinct" && prev != "select" && prev != "," && prev != "(" && prev != "."
-	case "where":
-		return prev != "" && prev != "," && prev != "select" && prev != "distinct" && prev != "by" && (prev != "(" || inFilter)
-	case "group", "order":
-		return strings.EqualFold(next, "by")
-	case "index", "check", "default":
-		return prev == "create" || prev == "unique" || prev == "primary"
-	case "table":
-		return prev == "create" || prev == "drop" || prev == "alter"
-	default:
-		return false
-	}
-}
-
-func skipSQLTrivia(query string, i int) (int, bool) {
-	if i+1 < len(query) && query[i] == '-' && query[i+1] == '-' {
-		i += 2
-		for i < len(query) && query[i] != '\n' {
-			i++
-		}
-		return i, true
-	}
-	if i+1 < len(query) && query[i] == '/' && query[i+1] == '*' {
-		i += 2
-		for i+1 < len(query) && !(query[i] == '*' && query[i+1] == '/') {
-			i++
-		}
-		if i+1 < len(query) {
-			i += 2
-		} else {
-			i = len(query)
-		}
-		return i, true
-	}
-	return i, false
-}
-
-func skipSQLString(query string, i int) int {
-	i++
-	for i < len(query) {
-		if query[i] == '\'' {
-			if i+1 < len(query) && query[i+1] == '\'' {
-				i += 2
+func discoverySQLAliases(records []map[string]any) map[string]string {
+	taken := map[string]bool{"id": true}
+	names := []string{}
+	for _, rec := range records {
+		for key := range rec {
+			if !safeSQLIdent(key) || taken[key] {
 				continue
 			}
-			return i + 1
+			taken[key] = true
+			names = append(names, key)
 		}
-		i++
 	}
-	return len(query)
-}
-
-func skipSQLQuotedIdent(query string, i int) int {
-	open, close := query[i], query[i]
-	if open == '[' {
-		close = ']'
-	}
-	i++
-	for i < len(query) {
-		if query[i] == close {
-			if close != ']' && i+1 < len(query) && query[i+1] == close {
-				i += 2
-				continue
-			}
-			return i + 1
+	sort.Strings(names)
+	out := map[string]string{}
+	for _, key := range names {
+		if !sqlReservedIdent(key) {
+			continue
 		}
-		i++
+		alias := discoverySQLAlias(key, taken)
+		taken[alias] = true
+		out[key] = alias
 	}
-	return len(query)
-}
-
-func peekSQLWord(query string, i int) string {
-	for i < len(query) && query[i] <= ' ' {
-		i++
-	}
-	if next, ok := skipSQLTrivia(query, i); ok {
-		return peekSQLWord(query, next)
-	}
-	if i >= len(query) || !sqlIdentStart(query[i]) {
-		return ""
-	}
-	start := i
-	i++
-	for i < len(query) && sqlIdentByte(query[i]) {
-		i++
-	}
-	return query[start:i]
-}
-
-func sqlIdentStart(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_'
-}
-
-func sqlIdentByte(b byte) bool {
-	return sqlIdentStart(b) || b >= '0' && b <= '9'
+	return out
 }
 
 func casesToDiscoveryRecords(cases []model.Case) []map[string]any {

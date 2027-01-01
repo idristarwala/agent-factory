@@ -3,74 +3,56 @@ package engine
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
-func TestRepairDiscoverySQLLeavesClausesStringsAndComments(t *testing.T) {
+func TestDiscoverySQLLeavesQueriesUnchanged(t *testing.T) {
 	records := []map[string]any{
-		{"table": "sales", "group": "a", "note": "pivot table", "store_id": "S1"},
+		{"id": "1", "table": "tickets", "group": "a", "select": "x", "from": "y", "where": "z", "store_id": "S4"},
 	}
-	query := "SELECT store_id, COUNT(*) AS n FROM records WHERE table = 'tickets' AND note = 'pivot table' AND note = 'table' GROUP BY store_id ORDER BY n DESC -- table\n/* group */"
-	got := repairDiscoverySQL(query, records)
-	if !strings.Contains(got, `WHERE "table" = 'tickets'`) {
-		t.Fatalf("reserved column was not quoted: %s", got)
+	queries := []string{
+		"WITH x AS (SELECT id FROM records) SELECT id FROM x",
+		"SELECT id FROM records EXCEPT SELECT id FROM records",
+		"SELECT id FROM records INTERSECT SELECT id FROM records",
+		"SELECT store_id, COUNT(*) AS n FROM records GROUP BY store_id ORDER BY n DESC",
+		"SELECT COUNT(*) FILTER (WHERE store_id = 'S4') FROM records",
+		"SELECT sql_table, sql_group, sql_select, sql_from, sql_where FROM records WHERE sql_table = 'tickets'",
+		`SELECT "table", "group" FROM records WHERE "table" = 'tickets'`,
 	}
-	if !strings.Contains(got, `note = 'pivot table'`) || !strings.Contains(got, `note = 'table'`) {
-		t.Fatalf("string literal was rewritten: %s", got)
-	}
-	if !strings.Contains(got, "GROUP BY store_id ORDER BY n DESC") {
-		t.Fatalf("SQL clauses were rewritten: %s", got)
-	}
-	if !strings.Contains(got, "-- table") || !strings.Contains(got, "/* group */") {
-		t.Fatalf("SQL comment was rewritten: %s", got)
+	for _, query := range queries {
+		if _, err := executeDiscoverySQL(query, records, 20); err != nil {
+			t.Fatalf("query failed as written: %v (%s)", err, query)
+		}
 	}
 }
 
-func TestRepairDiscoverySQLKeepsSelectClausesAndColumnNames(t *testing.T) {
-	records := []map[string]any{{"select": "x", "from": "y", "id": "1"}}
-	cte := repairDiscoverySQL("WITH x AS (SELECT id FROM records) SELECT id FROM x", records)
-	if strings.Contains(cte, `"SELECT"`) || strings.Contains(cte, `"select"`) {
-		t.Fatalf("CTE SELECT was quoted: %s", cte)
+func TestDiscoverySQLAliasReadsReservedColumn(t *testing.T) {
+	records := []map[string]any{
+		{"id": "s1", "table": "sales", "store_id": "S2"},
+		{"id": "t1", "table": "tickets", "store_id": "S4"},
 	}
-	except := repairDiscoverySQL("SELECT id FROM records EXCEPT SELECT id FROM records", records)
-	if strings.Contains(strings.ToUpper(except), `"SELECT"`) {
-		t.Fatalf("EXCEPT SELECT was quoted: %s", except)
+	aliases := discoverySQLAliases(records)
+	if aliases["table"] != "sql_table" {
+		t.Fatalf("alias = %#v", aliases)
 	}
-	intersect := repairDiscoverySQL("SELECT id FROM records INTERSECT SELECT id FROM records", records)
-	if strings.Contains(strings.ToUpper(intersect), `"SELECT"`) {
-		t.Fatalf("INTERSECT SELECT was quoted: %s", intersect)
+	rows, err := executeDiscoverySQL(`SELECT store_id FROM records WHERE sql_table = 'tickets'`, records, 20)
+	if err != nil {
+		t.Fatal(err)
 	}
-	column := repairDiscoverySQL("SELECT from FROM records", records)
-	if !strings.Contains(column, `SELECT "from" FROM records`) {
-		t.Fatalf("from column was not quoted: %s", column)
+	if len(rows) != 1 || asString(rows[0]["store_id"]) != "S4" {
+		t.Fatalf("alias did not read the reserved column: %#v", rows)
 	}
-	if _, err := executeDiscoverySQL(cte, []map[string]any{{"id": "1", "select": "x"}}, 10); err != nil {
-		t.Fatalf("CTE query failed: %v (%s)", err, cte)
+	quoted, err := executeDiscoverySQL(`SELECT store_id FROM records WHERE "table" = 'tickets'`, records, 20)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := executeDiscoverySQL(column, []map[string]any{{"id": "1", "from": "y"}}, 10); err != nil {
-		t.Fatalf("quoted from column failed: %v (%s)", err, column)
+	if len(quoted) != 1 || asString(quoted[0]["store_id"]) != "S4" {
+		t.Fatalf("quoted reserved column failed: %#v", quoted)
 	}
-	whereRecords := []map[string]any{{"id": "1", "where": "a"}}
-	whereCol := repairDiscoverySQL("SELECT where FROM records", whereRecords)
-	if !strings.Contains(whereCol, `SELECT "where" FROM records`) {
-		t.Fatalf("where column was not quoted: %s", whereCol)
-	}
-	wherePred := repairDiscoverySQL("SELECT id FROM records WHERE where = 'a'", whereRecords)
-	if !strings.Contains(wherePred, `WHERE "where" = 'a'`) {
-		t.Fatalf("where predicate column was not quoted: %s", wherePred)
-	}
-	filter := repairDiscoverySQL("SELECT COUNT(*) FILTER (WHERE id = '1') FROM records", whereRecords)
-	if !strings.Contains(filter, "FILTER (WHERE id = '1')") {
-		t.Fatalf("FILTER WHERE was rewritten: %s", filter)
-	}
-	if _, err := executeDiscoverySQL(wherePred, whereRecords, 10); err != nil {
-		t.Fatalf("where predicate failed: %v (%s)", err, wherePred)
-	}
-	if _, err := executeDiscoverySQL(filter, whereRecords, 10); err != nil {
-		t.Fatalf("FILTER query failed: %v (%s)", err, filter)
+	if _, err := executeDiscoverySQL(`SELECT store_id FROM records WHERE table = 'tickets'`, records, 20); err == nil {
+		t.Fatal("unquoted reserved column should stay a syntax error")
 	}
 }
 
@@ -86,18 +68,6 @@ func TestSameMeasureRowsUsesRecordPositionWhenIDsRepeat(t *testing.T) {
 	}
 	if !sameMeasureRows(sales, sales, records, "sales_qty") {
 		t.Fatal("the same slice should still match its own rows")
-	}
-}
-
-func TestRepairDiscoverySQLKeepsUnicodeOffsets(t *testing.T) {
-	records := []map[string]any{{"table": "sales", "store_id": "S1"}}
-	query := "SELECT store_id FROM records WHERE note = 'İstanbul' AND table = 'sales'"
-	got := repairDiscoverySQL(query, records)
-	if !strings.Contains(got, "İstanbul") {
-		t.Fatalf("unicode literal was damaged: %s", got)
-	}
-	if !strings.Contains(got, `"table" = 'sales'`) {
-		t.Fatalf("reserved column after unicode was not quoted: %s", got)
 	}
 }
 
@@ -146,25 +116,13 @@ func TestExecuteTicketSQLPlanFindsBurstSlice(t *testing.T) {
 			map[string]any{"id": fmt.Sprintf("s-%d", hour), "table": "sales", "ts": fmt.Sprintf("2026-03-01T%02d:00:00Z", hour), "store_id": "S2", "sales_qty": 5.0},
 		)
 	}
-	query := repairDiscoverySQL("SELECT store_id, pos_version, service_node, MAX(CAST(ticket_count AS REAL)) AS effect, COUNT(*) AS n FROM records WHERE table = 'tickets' GROUP BY store_id, pos_version, service_node", records)
+	query := "SELECT store_id, pos_version, service_node, MAX(CAST(ticket_count AS REAL)) AS effect, COUNT(*) AS n FROM records WHERE sql_table = 'tickets' GROUP BY store_id, pos_version, service_node"
 	found, err := (&Factory{}).executeDiscoveryPlan(context.Background(), DiscoveryQueryPlan{Kind: "sql", SQL: query, Measure: "ticket_count", SliceKeys: []string{"store_id", "pos_version", "service_node"}}, model.Domain{}, InvestigationRequest{}, records)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(found) == 0 {
 		t.Fatal("ticket SQL plan returned no findings")
-	}
-}
-
-func TestRepairTicketQueryQuotesTableColumn(t *testing.T) {
-	records := []map[string]any{{"table": "tickets", "store_id": "S4", "pos_version": "pos-3.1", "service_node": "pos-gateway", "ticket_count": 9.0}}
-	query := "SELECT store_id, pos_version, service_node, MAX(CAST(ticket_count AS REAL)) AS effect, COUNT(*) AS n FROM records WHERE table = 'tickets' GROUP BY store_id, pos_version, service_node"
-	got := repairDiscoverySQL(query, records)
-	if !strings.Contains(got, `WHERE "table" = 'tickets'`) {
-		t.Fatalf("ticket query was not repaired: %s", got)
-	}
-	if !strings.Contains(got, "GROUP BY store_id, pos_version, service_node") {
-		t.Fatalf("GROUP BY was rewritten: %s", got)
 	}
 }
 

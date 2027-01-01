@@ -216,7 +216,7 @@ func TestDiscoverySQLReadsEveryTableAndQuotedNames(t *testing.T) {
 	planted, _ := loadPhase13(t, "planted-seed-13")
 	prov := scriptedDiscoveryProvider{plan: map[string]any{
 		"kind":    "sql",
-		"sql":     "SELECT store_id, pos_version, service_node, MAX(CAST(ticket_count AS REAL)) AS effect, COUNT(*) AS n FROM records WHERE table = 'tickets' GROUP BY store_id, pos_version, service_node",
+		"sql":     "SELECT store_id, pos_version, service_node, MAX(CAST(ticket_count AS REAL)) AS effect, COUNT(*) AS n FROM records WHERE sql_table = 'tickets' GROUP BY store_id, pos_version, service_node",
 		"measure": "ticket_count",
 	}}
 	f.Provider = prov
