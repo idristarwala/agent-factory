@@ -33,16 +33,21 @@ jobs:
         run: test -z "$(gofmt -l . | grep -v '^web/' || true)"
       - name: vet
         run: go vet ./...
+      - name: engine shard matrix
+        run: go run scripts/engine_shard.go check-workflow 8
       - name: test
         run: |
-          # Engine tests run in go-engine shards. Extracted packages such as
-          # internal/scorecard stay in this job.
-          mapfile -t pkgs < <(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... | grep -v '/internal/engine$')
-          go test -race -timeout 10m -covermode=atomic -coverprofile=coverage.out "${pkgs[@]}"
+          # Engine tests run in go-engine shards. Slow packages run in their own jobs.
+          mapfile -t pkgs < <(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... | grep -Ev '/internal/(engine|lessons|api|store)$')
+          go test -race -timeout 10m -covermode=atomic -coverprofile=coverage-packages.out "${pkgs[@]}"
       - name: package boundaries
         run: go run scripts/check_deps.go
-      - name: coverage floor
-        run: python3 scripts/check_coverage_floor.py coverage.out
+      - name: upload coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-packages
+          path: coverage-packages.out
+          if-no-files-found: error
       - name: govulncheck
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
@@ -52,6 +57,75 @@ jobs:
           python3 scripts/check_webui_placeholder.py
           CGO_ENABLED=0 go build -o /tmp/agent-factory-plain ./cmd/agent-factory
           /tmp/agent-factory-plain version
+
+  go-lessons:
+    name: go-lessons
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOFLAGS: -gcflags=modernc.org/...=-d=checkptr=0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/ci.yml
+      - name: test
+        run: go test -race -timeout 10m -covermode=atomic -coverprofile=coverage-lessons.out ./internal/lessons
+      - name: upload coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-lessons
+          path: coverage-lessons.out
+          if-no-files-found: error
+
+  go-api:
+    name: go-api
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOFLAGS: -gcflags=modernc.org/...=-d=checkptr=0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/ci.yml
+      - name: test
+        run: go test -race -timeout 10m -covermode=atomic -coverprofile=coverage-api.out ./internal/api
+      - name: upload coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-api
+          path: coverage-api.out
+          if-no-files-found: error
+
+  go-store:
+    name: go-store
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOFLAGS: -gcflags=modernc.org/...=-d=checkptr=0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/ci.yml
+      - name: test
+        run: go test -race -timeout 10m -covermode=atomic -coverprofile=coverage-store.out ./internal/store
+      - name: upload coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-store
+          path: coverage-store.out
+          if-no-files-found: error
 
   go-engine:
     name: go-engine-${{ matrix.shard }}
@@ -77,15 +151,40 @@ jobs:
   go:
     name: go
     if: ${{ always() }}
-    needs: [go-packages, go-engine]
+    needs: [go-packages, go-lessons, go-api, go-store, go-engine]
     runs-on: ubuntu-latest
     steps:
-      - name: require Go shards
+      - name: require Go jobs
         run: |
           echo "go-packages=${{ needs.go-packages.result }}"
+          echo "go-lessons=${{ needs.go-lessons.result }}"
+          echo "go-api=${{ needs.go-api.result }}"
+          echo "go-store=${{ needs.go-store.result }}"
           echo "go-engine=${{ needs.go-engine.result }}"
           test "${{ needs.go-packages.result }}" = success
+          test "${{ needs.go-lessons.result }}" = success
+          test "${{ needs.go-api.result }}" = success
+          test "${{ needs.go-store.result }}" = success
           test "${{ needs.go-engine.result }}" = success
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/ci.yml
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: coverage-*
+          path: coverage-artifacts
+      - name: coverage floor
+        run: |
+          python3 scripts/merge_coverage.py coverage.out \
+            coverage-artifacts/coverage-packages/coverage-packages.out \
+            coverage-artifacts/coverage-lessons/coverage-lessons.out \
+            coverage-artifacts/coverage-api/coverage-api.out \
+            coverage-artifacts/coverage-store/coverage-store.out
+          python3 scripts/check_coverage_floor.py coverage.out
 
   postgres:
     name: postgres
@@ -263,12 +362,62 @@ jobs:
       - name: test
         shell: bash
         run: |
-          # Engine tests run in windows-engine shards. Extracted packages such as
-          # internal/scorecard stay in this job.
-          mapfile -t pkgs < <(go list ./... | grep -v '/internal/engine$')
+          # Engine tests run in windows-engine shards. Slow packages run in their own jobs.
+          mapfile -t pkgs < <(go list ./... | grep -Ev '/internal/(engine|lessons|api|store)$')
           go test -timeout 25m "${pkgs[@]}"
       - name: package boundaries
         run: go run scripts/check_deps.go
+
+  windows-lessons:
+    name: windows-lessons
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+      - name: use the fast disk for test files
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: test
+        run: go test -timeout 15m ./internal/lessons
+
+  windows-api:
+    name: windows-api
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+      - name: use the fast disk for test files
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: test
+        run: go test -timeout 15m ./internal/api
+
+  windows-store:
+    name: windows-store
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+      - name: use the fast disk for test files
+        shell: bash
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: test
+        run: go test -timeout 15m ./internal/store
 
   windows-engine:
     name: windows-engine-${{ matrix.shard }}
@@ -299,13 +448,18 @@ jobs:
   windows:
     name: windows
     if: ${{ always() }}
-    needs: [windows-packages, windows-engine]
+    needs: [windows-packages, windows-lessons, windows-api, windows-store, windows-engine]
     runs-on: ubuntu-latest
     steps:
       - name: require Windows shards
         run: |
           echo "windows-packages=${{ needs.windows-packages.result }}"
+          echo "windows-lessons=${{ needs.windows-lessons.result }}"
+          echo "windows-api=${{ needs.windows-api.result }}"
+          echo "windows-store=${{ needs.windows-store.result }}"
           echo "windows-engine=${{ needs.windows-engine.result }}"
           test "${{ needs.windows-packages.result }}" = success
+          test "${{ needs.windows-lessons.result }}" = success
+          test "${{ needs.windows-api.result }}" = success
+          test "${{ needs.windows-store.result }}" = success
           test "${{ needs.windows-engine.result }}" = success
-
