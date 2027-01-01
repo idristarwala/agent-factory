@@ -55,3 +55,19 @@ func TestAModelWithoutAPriceWarnsOnce(t *testing.T) {
 		t.Fatal("warned about a model with a price")
 	}
 }
+
+func TestCachedTokensLowerTheListPriceOnly(t *testing.T) {
+	usage := providers.Usage{PromptTokens: 1_000_000, CacheReadInputTokens: 1_000_000, AdjustUSD: -3.8}
+	sum := toProviderUsage(addProviderUsage(addProviderUsage(model.TokenUsage{}, usage), usage))
+	if got := usageCostModel(model.Domain{}, sum, 0, "claude-opus-5-6"); got < 0.399 || got > 0.401 {
+		t.Errorf("two cached calls cost %v, want 0.40", got)
+	}
+	mixed := providers.AddUsage(usage, providers.Usage{PromptTokens: 10, CostUSD: 1})
+	if got := usageCostModel(model.Domain{}, mixed, 0, "claude-opus-5-6"); got < 1.199 || got > 1.201 {
+		t.Errorf("a cached call and a reported charge cost %v, want 1.20", got)
+	}
+	own := model.Domain{UnitCosts: map[string]float64{"prompt_token": 0.000001}}
+	if got := usageCostModel(own, usage, 0, "claude-opus-5-6"); got < 0.999 || got > 1.001 {
+		t.Errorf("unit costs gave %v, want 1", got)
+	}
+}

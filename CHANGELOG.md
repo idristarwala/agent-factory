@@ -33,6 +33,7 @@
 - Web search works with Claude, OpenAI from GPT-5 on, Grok, and every model on OpenRouter, besides Gemini. Each uses its provider's own search, with the same citations, budget and ban on learning. See #802.
 - The reasoning effort setting now reaches Claude and Gemini, at the nearest level the model accepts. Claude 5 models and Gemini models that reason by default get a reply budget of 16,384 tokens instead of 8,192. See #805.
 - Claude keeps its reasoning while it uses tools. The reasoning blocks go back with the tool results, and the API leaves out any that no longer fit after an earlier turn was shortened. See #807.
+- Claude's prompts are cached, so the steps of an agent pay much less for the instructions, tools and history they repeat. Costs now follow each provider's prices for cached tokens, cache writes and long prompts. See #808.
 
 ### Security
 

@@ -187,6 +187,7 @@ func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt strin
 	if err != nil {
 		return Response{}, &ProviderError{Kind: ErrInvalid, Message: err.Error()}
 	}
+	usage.AdjustUSD = priceAdjustment(p.model, usage)
 	parsed := parseJSONObject(text)
 	truncated := finish == "length"
 	return Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: usage, FinishReason: finish, ToolCalls: toolCalls}, nil
@@ -412,7 +413,7 @@ func mergeStreamUsage(dst, src Usage) Usage {
 		return dst
 	}
 	out := dst
-	if src.PromptTokens > 0 {
+	if src.PromptTokens > out.PromptTokens {
 		out.PromptTokens = src.PromptTokens
 	}
 	if src.CompletionTokens > out.CompletionTokens {
