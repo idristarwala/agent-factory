@@ -469,15 +469,6 @@ func (p *httpProvider) completionTokensField() string {
 	return "max_tokens"
 }
 
-// chatEffort is the reasoning effort for a chat completion. From GPT-5.4,
-// OpenAI accepts function tools there only without reasoning.
-func (p *httpProvider) chatEffort(req Request) string {
-	if p.name == "openai" && len(req.Tools) > 0 && ofFamily(p.model, "gpt-5.4", "gpt-5.5", "gpt-6") {
-		return "none"
-	}
-	return p.effort(req)
-}
-
 func (p *httpProvider) applyExtraHeaders(headers map[string]string) {
 	for k, v := range p.extraHeaders {
 		headers[k] = v
@@ -683,7 +674,7 @@ func (p *httpProvider) completeOnce(ctx context.Context, req Request, prompt str
 			return Response{}, lastErr
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			text, truncated, toolCalls, finish, err := extractChat(p.kind, raw)
+			text, truncated, toolCalls, finish, err := extractChat(p.wire(req), raw)
 			if err != nil {
 				lastErr = &ProviderError{Kind: ErrInvalid, Message: err.Error()}
 				if transientReadError(err) && ctx.Err() == nil && attempt < attempts-1 {
@@ -742,7 +733,13 @@ func (p *httpProvider) attachCacheKey(ctx context.Context, payload any) any {
 
 func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (string, any, map[string]string) {
 	headers := map[string]string{"Content-Type": "application/json"}
-	switch p.kind {
+	switch p.wire(req) {
+	case responsesKind:
+		if p.key != "" {
+			headers["Authorization"] = "Bearer " + p.key
+		}
+		p.applyExtraHeaders(headers)
+		return p.base + "/responses", p.responsesPayload(req, prompt), headers
 	case "anthropic":
 		payload := map[string]any{
 			"model": p.model, "max_tokens": p.tokenBudget(req),
@@ -812,7 +809,7 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 				payload["tools"] = req.Tools
 			}
 		}
-		if effort := p.chatEffort(req); effort != "" {
+		if effort := p.effort(req); effort != "" {
 			payload["reasoning_effort"] = effort
 			if p.name != "openai" {
 				// Gateways read this form. OpenAI refuses fields it does not know.
@@ -854,7 +851,7 @@ func openaiMessages(req Request, prompt string) []map[string]any {
 			item["tool_call_id"] = msg.ToolCallID
 		}
 		if len(msg.ToolCalls) > 0 {
-			item["tool_calls"] = msg.ToolCalls
+			item["tool_calls"] = withoutOpenAIThoughts(msg.ToolCalls)
 			if msg.Content == "" {
 				item["content"] = nil
 			}
@@ -1050,7 +1047,7 @@ func geminiContents(req Request, prompt string) []map[string]any {
 		}
 		if len(msg.ToolCalls) > 0 {
 			var parts []map[string]any
-			for _, call := range msg.ToolCalls {
+			for _, call := range withoutOpenAIThoughts(msg.ToolCalls) {
 				var args any
 				_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 				item := map[string]any{"functionCall": map[string]any{"name": call.Function.Name, "args": args}}
@@ -1446,6 +1443,8 @@ func extractChat(kind string, raw []byte) (string, bool, []ToolCall, string, err
 		return "", false, nil, "", fmt.Errorf("invalid provider json")
 	}
 	switch kind {
+	case responsesKind:
+		return extractResponses(doc)
 	case "anthropic":
 		content, _ := doc["content"].([]any)
 		if len(content) == 0 {
@@ -1610,6 +1609,9 @@ func extractUsage(raw []byte) Usage {
 		out.CompletionTokens = int(asFloat(usage["output_tokens"]))
 	}
 	if details, ok := usage["completion_tokens_details"].(map[string]any); ok {
+		out.ReasoningTokens = int(asFloat(details["reasoning_tokens"]))
+	}
+	if details, ok := usage["output_tokens_details"].(map[string]any); ok && out.ReasoningTokens == 0 {
 		out.ReasoningTokens = int(asFloat(details["reasoning_tokens"]))
 	}
 	if out.ReasoningTokens == 0 {
