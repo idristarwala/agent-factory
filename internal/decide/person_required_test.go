@@ -174,6 +174,71 @@ func TestPersonRequiredRefusesStandingDecision(t *testing.T) {
 	}
 }
 
+func TestPersonRequiredUnparsedEarlierAnswerWaits(t *testing.T) {
+	f := openFactory(t)
+	d, _, err := f.Define(engine.DefineInput{
+		Goal: "Route a synthetic record", CaseDefinition: "record",
+		Authorities: map[string][]string{"owner": {"decide", "act", "policy"}},
+		People:      []model.Person{{ID: "owner-1", Name: "Owner", Authorities: []string{"owner", "decide", "policy"}}},
+		AnswerFields: []model.AnswerField{
+			{Name: "kind", Type: "enum", Required: true, Enum: []string{"rule", "judgment"}},
+		},
+		AllowedActions: []string{"record"}, Risk: "low", SpendingLimit: 50, HMax: 0.05, ExpertTimeLimit: 20,
+		Sources: []map[string]any{{"name": "kind"}}, Checks: []map[string]any{{"name": "format"}, {"name": "allowed"}, {"name": "citations"}},
+		RandomReviewRate: engine.Float64Ptr(-1), GovernanceMode: model.GovernanceHybrid,
+		PersonRequired: &model.PersonRequired{
+			When: map[string]any{"field": "kind", "op": "eq", "value": "judgment"},
+		},
+		OfflineRules: []map[string]any{{
+			"when": "default", "fields": map[string]any{"kind": "rule"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := source.NewMemory()
+	src.Put("rec-before", source.Lookup{Name: "kind", Status: model.EvidencePresent, Value: "rule", Sensitivity: model.SensitivityInternal})
+	f.RegisterSource(d.ID, src)
+	if _, err := f.GrantStanding("owner-1", d.ID, "record", "decide", 1, 99, 0, "", 1); err != nil {
+		t.Fatal(err)
+	}
+	c, err := f.Admit(d.ID, "rec-before", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Observe(c.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := f.Store.Get("proposal", prop.ID)
+	if err != nil || raw == nil {
+		t.Fatal(err)
+	}
+	raw["answer_before_lessons"] = map[string]any{}
+	raw["fields_before_lessons"] = []any{}
+	if err := f.Store.Put("proposal", prop.ID, raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Check(prop.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := f.Store.Get("case", c.ID)
+	if err != nil || stored == nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(stored)
+	var got model.Case
+	if err := json.Unmarshal(encoded, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Condition != model.CaseWaitingForPerson {
+		t.Fatalf("unparsed earlier answer skipped the person: %s", got.Condition)
+	}
+}
+
 func TestPersonRequiredUnknownConditionWaits(t *testing.T) {
 	f := openFactory(t)
 	d, _, err := f.Define(engine.DefineInput{
