@@ -41,13 +41,13 @@ The harness refuses older Flash models such as Gemini 2.5 Flash and refuses the 
 
 ## Cost cap
 
-`--spend-cap-usd` defaults to 5. Every model call, including held-out evals, goes through a local proxy that reserves money before the call and refuses the call when the cap is used up. Each build also receives the remaining cap as `--spending-limit`. A failed build still counts its recorded cost, or the whole build limit if no cost was recorded. When the cap is reached, the harness stops, marks unfinished domains, and writes the scorecard. Budget refusals are not scored as wrong answers. Eval token totals are priced at the dearer of the worker and steward catalog rates.
+`--spend-cap-usd` defaults to 5. Every model call, including held-out evals, goes through a local proxy that reserves money before the call and refuses the call when the remaining cap cannot cover that reservation. Each call reserves $0.10 before it is sent, which covers a large catalog-priced reply. A timeout, a dropped connection, or a successful reply with no usable cost is charged that reservation. Each build also receives the remaining cap as `--spending-limit`. Before a held-out eval, the factory domain limit is raised above the money already spent so a worst-case reservation does not refuse the eval while the proxy still has room. A failed build still counts its recorded cost, or the whole build limit if no cost was recorded. When the cap is reached, the harness stops, marks unfinished domains, and writes the scorecard. Budget refusals are not scored as wrong answers. Eval token totals are priced at the dearer of the worker and steward catalog rates.
 
 A live run of all four domains is meant to cost a few dollars. The default cap is the hard stop.
 
 ## Baselines
 
-- Incident triage: a short impact-and-urgency rule, with the training majority as fallback.
+- Incident triage: the training majority priority for the incident category, with the overall training majority as fallback. Impact and urgency are not in the cases.
 - Retail demand: repeat the latest known week (`today`).
 - Support routing: keyword rules for the eight queues.
 - Document extraction: a regular expression for the brand and a fixed route word list.
@@ -80,5 +80,5 @@ Both write `results.json` and `SCORECARD.md` under `benchmarks/live-domain-proof
 - Dry-run numbers come from a fake provider and are not accuracy evidence.
 - Catalog token prices estimate eval cost. A gateway invoice can differ.
 - Document extraction scores published openFDA `brand_name` and `route` only. The brand must appear in the excerpt.
-- Incident priority in this extract is strongly related to impact and urgency, so the hand-written rule is a strong baseline.
+- Incident cases omit impact and urgency. In this extract those two fields determine priority, so leaving them in would make the hand-written rule score every held-out case.
 - A missing forecast is scored as a full miss. A live scorecard is published only after a live run.

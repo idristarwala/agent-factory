@@ -11,9 +11,9 @@ from typing import Any
 
 from .models import conservative_token_cost_usd, token_cost_usd
 
-# One call is reserved at this amount before it is sent. A dearer reply still
-# settles at its real cost, and the next call is refused if nothing is left.
-DEFAULT_RESERVE_USD = 0.02
+# One call is reserved at this amount before it is sent. The next call is
+# refused unless the full reservation still fits under the cap.
+DEFAULT_RESERVE_USD = 0.10
 
 
 class CapReached(Exception):
@@ -32,10 +32,12 @@ class SpendCap:
     def take(self) -> float:
         with self._lock:
             left = self.limit - self.spent - self.held
-            if self.refused or left <= 0:
+            # Refuse when the full reservation does not fit. A partial hold
+            # would let a dearer reply push spent past the cap.
+            if self.refused or left < self.reserve:
                 self.refused = True
                 raise CapReached("spend cap reached")
-            held = min(self.reserve, left)
+            held = self.reserve
             self.held += held
             return held
 
@@ -59,17 +61,21 @@ def request_model(raw: bytes) -> str:
     return str(payload.get("model") or "")
 
 
-def response_cost(raw: bytes, model: str) -> float:
+def response_cost(raw: bytes, model: str) -> float | None:
     try:
         payload = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return 0.0
-    usage = payload.get("usage") or {}
+        return None
+    usage = payload.get("usage")
+    if not isinstance(usage, dict):
+        return None
     if usage.get("cost") is not None:
         try:
             return float(usage["cost"])
         except (TypeError, ValueError):
-            pass
+            return None
+    if "prompt_tokens" not in usage and "completion_tokens" not in usage:
+        return None
     prompt = int(usage.get("prompt_tokens") or 0)
     completion = int(usage.get("completion_tokens") or 0)
     if model:
@@ -114,7 +120,8 @@ class ProxyHandler(BaseHTTPRequestHandler):
             status = exc.code
             content_type = exc.headers.get("Content-Type") or "application/json"
         except Exception as exc:  # noqa: BLE001
-            self.spend_cap.pay(held, 0.0)
+            # The request was sent, so the provider may already have charged it.
+            self.spend_cap.pay(held, held)
             body = json.dumps({"error": {"message": str(exc)}}).encode("utf-8")
             self.send_response(502)
             self.send_header("Content-Type", "application/json")
@@ -123,6 +130,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         cost = response_cost(payload, request_model(raw))
+        if cost is None:
+            # An HTTP error with no usage can stay free. Any other unreadable
+            # reply is charged the reservation, because the call already ran.
+            cost = 0.0 if status >= 400 else held
         self.spend_cap.pay(held, cost)
         self.send_response(status)
         self.send_header("Content-Type", content_type)

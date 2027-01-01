@@ -54,16 +54,16 @@ def majority_label(train: list[dict[str, Any]]) -> Any:
     return counts.most_common(1)[0][0] if counts else ""
 
 
-def incident_baseline(case: dict[str, Any], fallback: str) -> str:
-    facts = evidence_map(case)
-    impact = str(facts.get("impact") or "")
-    urgency = str(facts.get("urgency") or "")
-    if "1 - High" in impact and "1 - High" in urgency:
-        return "1 - Critical"
-    if "1 - High" in impact or "1 - High" in urgency:
-        return "2 - High"
-    if "3 - Low" in impact and "3 - Low" in urgency:
-        return "4 - Low"
+def incident_baseline(case: dict[str, Any], fallback: str, train: list[dict[str, Any]] | None = None) -> str:
+    category = str(evidence_map(case).get("category") or "")
+    counts: dict[str, int] = {}
+    for row in train or []:
+        if str(evidence_map(row).get("category") or "") != category:
+            continue
+        label = str(row.get("expected") or "")
+        counts[label] = counts.get(label, 0) + 1
+    if counts:
+        return max(counts, key=counts.get)
     return fallback or "3 - Moderate"
 
 
@@ -111,7 +111,7 @@ def extraction_baseline(case: dict[str, Any]) -> dict[str, str]:
 def predict_baseline(domain_id: str, case: dict[str, Any], train: list[dict[str, Any]]) -> Any:
     fallback = majority_label(train) if train else ""
     if domain_id == "incident-triage":
-        return incident_baseline(case, fallback)
+        return incident_baseline(case, fallback, train)
     if domain_id == "retail-demand":
         return retail_baseline(case)
     if domain_id == "support-routing":

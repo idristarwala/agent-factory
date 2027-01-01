@@ -168,8 +168,6 @@ def prepare_incident() -> dict[str, Any]:
                 evidence("subcategory", row.get("subcategory") or "", "incident_event_log"),
                 evidence("symptom", row.get("u_symptom") or "", "incident_event_log"),
                 evidence("contact_type", row.get("contact_type") or "", "incident_event_log"),
-                evidence("impact", row.get("impact") or "", "incident_event_log"),
-                evidence("urgency", row.get("urgency") or "", "incident_event_log"),
                 evidence("location", row.get("location") or "", "incident_event_log"),
             ],
         }
@@ -187,7 +185,7 @@ def prepare_incident() -> dict[str, Any]:
     write_jsonl(out / "train.jsonl", train)
     write_jsonl(out / "holdout.jsonl", hold)
     (out / "goal.txt").write_text(
-        "Triage each IT incident and assign its priority as 1 - Critical, 2 - High, 3 - Moderate, or 4 - Low.\n",
+        "Triage each IT incident and assign its priority as 1 - Critical, 2 - High, 3 - Moderate, or 4 - Low. Impact and urgency are not given.\n",
         encoding="utf-8",
     )
     return {

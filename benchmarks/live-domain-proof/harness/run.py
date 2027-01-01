@@ -63,6 +63,7 @@ LIMITATIONS = [
     "Hand-written baselines are simple rules or same-as-today forecasts, not production systems.",
     "A dry-run uses a fake provider. Those numbers only show that the harness runs.",
     "Live cost is measured from build records, factory spending, and eval token counts at catalog prices. Gateway invoices can differ.",
+    "Incident cases omit impact and urgency, because those two fields determine priority in this extract. The baseline is the training majority for the incident category.",
 ]
 
 
@@ -132,6 +133,20 @@ def factory_spent(bin_path: str, domain_id: str, env: dict[str, str]) -> float |
         return float(payload.get("spent_usd") or 0.0)
     except (TypeError, ValueError):
         return None
+
+
+EVAL_HEADROOM_USD = 5.0
+
+
+def eval_domain_limit(already_spent: float, remaining: float, spent: float, headroom: float = EVAL_HEADROOM_USD) -> float | None:
+    leftover = remaining - spent
+    if leftover <= 0:
+        return None
+    # Domain limits are cumulative, so the build's spend still counts. The
+    # factory also reserves a worst-case amount before each eval call. Give it
+    # the money already spent, the remaining cap, and extra headroom. The proxy
+    # is still the hard stop on real spending.
+    return float(already_spent) + float(remaining) + float(headroom)
 
 
 def set_domain_limit(bin_path: str, domain_id: str, env: dict[str, str], limit: float) -> None:
@@ -337,12 +352,11 @@ def run_domain(
     spent = build_cost
 
     def allow_eval() -> bool:
-        leftover = remaining - spent
-        if leftover <= 0:
+        already = factory_spent(bin_path, domain["id"], local)
+        limit = eval_domain_limit(already if already is not None else spent, remaining, spent)
+        if limit is None:
             return False
-        # Eval runs in a scratch database whose spend starts at zero, so the
-        # domain limit for that eval is only what is left of the total cap.
-        set_domain_limit(bin_path, domain["id"], local, leftover)
+        set_domain_limit(bin_path, domain["id"], local, limit)
         return True
 
     def note_eval_cost(before: float | None, scored: dict[str, Any]) -> float:

@@ -8,7 +8,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +21,7 @@ from harness.baselines import predict_baseline  # noqa: E402
 from harness.fake_provider import FakeProvider, reply_for, worker_answer  # noqa: E402
 from harness.metrics import load_jsonl, score_predictions  # noqa: E402
 from harness.models import refuse_model  # noqa: E402
-from harness.run import offline_failed  # noqa: E402
+from harness.run import eval_domain_limit, offline_failed  # noqa: E402
 from harness.scorecard import render_markdown, write_results  # noqa: E402
 from harness.spend_proxy import CapReached, SpendCap  # noqa: E402
 
@@ -64,8 +66,20 @@ class DatasetTests(unittest.TestCase):
                     self.assertIn(row["expected"]["brand_name"].lower(), text.lower())
                     self.assertNotIn("form", row["expected"])
             if domain["id"] == "incident-triage":
-                def evidence_key(row):
+                for row in train + hold:
+                    names = {item["name"] for item in row["evidence"]}
+                    self.assertNotIn("impact", names)
+                    self.assertNotIn("urgency", names)
+                baseline_hits = sum(
+                    1
+                    for row in hold
+                    if predict_baseline("incident-triage", row, train) == row["expected"]
+                )
+                self.assertLess(baseline_hits, len(hold))
+
+                def evidence_key(row: dict) -> tuple:
                     return tuple((item["name"], str(item["value"])) for item in row["evidence"])
+
                 train_keys = {evidence_key(row) for row in train}
                 for row in hold:
                     self.assertNotIn(evidence_key(row), train_keys)
@@ -107,8 +121,8 @@ class FakeProviderTests(unittest.TestCase):
         design = json.loads(reply_for('{"messages":[{"content":"You are the steward. {\\"goal\\":\\"Route tickets\\",\\"known_answers\\":[\\"a\\",\\"b\\"]}"}]}'))
         self.assertEqual(design["allowed_answers"], ["a", "b"])
         self.assertGreaterEqual(len(design["agents"]), 2)
-        prompt = '{"messages":[{"content":"Synthesize the specialist outputs evidence \\"name\\":\\"impact\\" \\"value\\":\\"1 - High\\" \\"name\\":\\"urgency\\" \\"value\\":\\"1 - High\\""}]}'
-        self.assertEqual(worker_answer(prompt), "1 - Critical")
+        prompt = '{"messages":[{"content":"Synthesize the specialist outputs evidence \\"name\\":\\"category\\" \\"value\\":\\"Category 1\\" \\"name\\":\\"symptom\\" \\"value\\":\\"Symptom 1\\""}]}'
+        self.assertEqual(worker_answer(prompt), "3 - Moderate")
 
     def test_server_answers_chat_completions(self) -> None:
         fake = FakeProvider().start()
@@ -130,14 +144,103 @@ class FakeProviderTests(unittest.TestCase):
 
 class SpendCapTests(unittest.TestCase):
     def test_pre_call_reservation_refuses_when_nothing_is_left(self) -> None:
-        cap = SpendCap(0.05, reserve=0.50)
+        cap = SpendCap(0.05, reserve=0.02)
         held = cap.take()
-        self.assertGreater(held, 0)
-        cap.pay(held, 0.05)
+        self.assertEqual(held, 0.02)
+        cap.pay(held, 0.02)
+        held = cap.take()
+        cap.pay(held, 0.02)
         with self.assertRaises(CapReached):
             cap.take()
         self.assertTrue(cap.snapshot()["refused"])
         self.assertLessEqual(cap.snapshot()["spent"], 0.05)
+        self.assertLess(cap.snapshot()["limit"] - cap.snapshot()["spent"], 0.02)
+
+    def test_dropped_connection_charges_the_reservation(self) -> None:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from harness.spend_proxy import SpendProxy
+
+        class DropHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A003
+                return
+
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(length)
+                self.connection.close()
+
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), DropHandler)
+        thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        thread.start()
+        cap = SpendCap(0.10, reserve=0.02)
+        proxy = SpendProxy(f"http://127.0.0.1:{upstream.server_address[1]}", "k", cap).start()
+        try:
+            reached = 0
+            for _ in range(20):
+                req = urllib.request.Request(
+                    proxy.url + "/chat/completions",
+                    data=b'{"model":"x","messages":[]}',
+                    headers={"Content-Type": "application/json"},
+                )
+                try:
+                    urllib.request.urlopen(req, timeout=5)
+                except Exception:
+                    pass
+                reached += 1
+                if cap.snapshot()["refused"]:
+                    break
+            self.assertLess(reached, 20)
+            self.assertGreater(cap.snapshot()["spent"], 0)
+            self.assertLessEqual(cap.snapshot()["spent"], 0.10 + 1e-9)
+        finally:
+            proxy.stop()
+            upstream.shutdown()
+            upstream.server_close()
+
+    def test_unreadable_reply_charges_the_reservation(self) -> None:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from harness.spend_proxy import SpendProxy
+
+        class BadHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A003
+                return
+
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(length)
+                body = b"not-json"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), BadHandler)
+        thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        thread.start()
+        cap = SpendCap(0.10, reserve=0.02)
+        proxy = SpendProxy(f"http://127.0.0.1:{upstream.server_address[1]}", "k", cap).start()
+        try:
+            for _ in range(5):
+                req = urllib.request.Request(
+                    proxy.url + "/chat/completions",
+                    data=b'{"model":"x","messages":[]}',
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+            self.assertAlmostEqual(cap.snapshot()["spent"], 0.10)
+            self.assertTrue(cap.snapshot()["refused"])
+        finally:
+            proxy.stop()
+            upstream.shutdown()
+            upstream.server_close()
+
+    def test_eval_limit_keeps_headroom_for_the_factory_reservation(self) -> None:
+        self.assertEqual(eval_domain_limit(1.6, 2.6, 1.6), 1.6 + 2.6 + 5.0)
+        self.assertGreater(eval_domain_limit(1.6, 2.6, 1.6) - 1.6, 2.0)
+        self.assertIsNone(eval_domain_limit(5.0, 5.0, 5.0))
+        self.assertIsNone(eval_domain_limit(2.5, 2.0, 2.5))
 
 
 class PolicyTests(unittest.TestCase):
@@ -259,7 +362,7 @@ class OfflineHarnessTests(unittest.TestCase):
                     "--rounds",
                     "1",
                     "--spend-cap-usd",
-                    "0.05",
+                    "0.25",
                     "--out",
                     tmp,
                 ],
@@ -271,15 +374,65 @@ class OfflineHarnessTests(unittest.TestCase):
             )
             report = json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))
             self.assertTrue(report["stopped_early"] or report["domains"], proc.stderr + proc.stdout)
-            self.assertLessEqual(report["spent_usd"], 0.05 + 1e-9)
+            self.assertLessEqual(report["spent_usd"], 0.25 + 1e-9)
             fake_spent = json.loads(Path(ledger).read_text(encoding="utf-8"))
-            self.assertLessEqual(fake_spent["usd"], 0.05 + 0.02)
+            self.assertLessEqual(fake_spent["usd"], 0.25 + 1e-9)
             self.assertTrue((Path(tmp) / "SCORECARD.md").exists())
             if report["domains"]:
                 single = report["domains"][0].get("single") or {}
                 if single.get("unfinished"):
                     self.assertIsNone(single.get("value"))
                     self.assertTrue(report["stopped_early"])
+
+    def test_two_domains_keep_team_scores_when_the_cap_covers_them(self) -> None:
+        # At $0.01 per fake call, two domains cost about $7. A $10 cap covers
+        # that real cost. The old tight factory limit still refused the team eval.
+        binary = REPO / "agent-factory"
+        if not binary.exists():
+            subprocess.run(["go", "build", "-o", str(binary), "./cmd/agent-factory"], cwd=str(REPO), check=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = os.environ.copy()
+            env["AGENT_FACTORY_BIN"] = str(binary)
+            env["LIVE_DOMAIN_PROOF_FAKE_COST"] = "0.01"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "harness" / "run.py"),
+                    "--offline",
+                    "--domain",
+                    "incident-triage",
+                    "--domain",
+                    "support-routing",
+                    "--rounds",
+                    "1",
+                    "--spend-cap-usd",
+                    "10",
+                    "--out",
+                    tmp,
+                ],
+                cwd=str(REPO),
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=300,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            report = json.loads((Path(tmp) / "results.json").read_text(encoding="utf-8"))
+            self.assertEqual([row["id"] for row in report["domains"]], ["incident-triage", "support-routing"])
+            self.assertFalse(report["stopped_early"])
+            self.assertLessEqual(report["spent_usd"], 10.0 + 1e-9)
+            kept = 0
+            for row in report["domains"]:
+                self.assertIsNone(row.get("build_error"), row.get("build_error"))
+                self.assertGreater((row.get("single") or {}).get("scored") or 0, 0)
+                self.assertFalse((row.get("single") or {}).get("unfinished"))
+                if row.get("team_kept"):
+                    kept += 1
+                    team = row.get("team") or {}
+                    self.assertFalse(team.get("unfinished"), team)
+                    self.assertIsNone(team.get("run_error"), team.get("run_error"))
+                    self.assertGreater(team.get("scored") or 0, 0)
+            self.assertEqual(kept, 2)
 
     def test_offline_failed_when_a_build_fails(self) -> None:
         self.assertTrue(offline_failed([]))

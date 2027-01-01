@@ -14,6 +14,20 @@ from .baselines import extraction_baseline, incident_baseline, retail_baseline, 
 
 COST_PER_CALL = 0.0002
 SPENT = {"usd": 0.0, "calls": 0}
+_INCIDENT_TRAIN: list[dict[str, Any]] | None = None
+
+
+def incident_train() -> list[dict[str, Any]]:
+    global _INCIDENT_TRAIN
+    if _INCIDENT_TRAIN is None:
+        path = Path(__file__).resolve().parents[1] / "domains" / "incident-triage" / "train.jsonl"
+        rows = []
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    rows.append(json.loads(line))
+        _INCIDENT_TRAIN = rows
+    return _INCIDENT_TRAIN
 
 
 def _content(raw: str) -> str:
@@ -151,9 +165,9 @@ def worker_answer(text: str) -> Any:
         if team:
             return support_baseline(case, "card_arrival")
         return "card_arrival"
-    if "impact" in facts or "urgency" in facts:
+    if "category" in facts and "symptom" in facts:
         if team:
-            return incident_baseline(case, "3 - Moderate")
+            return incident_baseline(case, "3 - Moderate", incident_train())
         return "3 - Moderate"
     answers = _known_answers(text)
     return answers[0] if answers else "unknown"
