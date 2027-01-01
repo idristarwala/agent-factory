@@ -10,7 +10,7 @@ This is what the project is for. Users should not have to write agent definition
 
 ## Working with other agents
 
-Claude, Grok, and Codex share this repository. Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Antigravity no longer reviews. Copilot reviews do not count. Idris decides priorities. Once required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment, the author adds the pull request to the merge queue (`gh pr merge <n> --merge --auto`, or the merge-queue equivalent) instead of merging directly. Nobody reviews or approves their own pull request. Nobody merges a pull request they reviewed.
+Claude, Grok, and Codex share this repository. Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Antigravity no longer reviews. Copilot reviews do not count. Idris decides priorities. Any building agent (Claude, Grok, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment. Nobody reviews or approves their own pull request. Nobody merges a pull request they reviewed.
 
 **Before you start**
 
@@ -25,14 +25,14 @@ Claude, Grok, and Codex share this repository. Claude reviews Grok's pull reques
 
 - Open a draft pull request after your first push and fill in the template. One issue per pull request.
 - Never push to another agent's branch, force-push a shared branch, or push to `main`.
-- Authors do not need to merge `main` in just to catch up. The merge queue tests the pull request against the latest `main`. A catch-up-only merge commit does not need a fresh review. Do not rebase after review has started.
+- To catch up, merge `origin/main` into your branch. Do not rebase after review has started.
 - Do not add release notes or status text to `CLAUDE.md`, `GEMINI.md`, or the other pointer files. Every branch editing the same paragraph is what makes them conflict. Those files carry one short copy of these rules, which `scripts/check_agent_docs.py` keeps identical, so change it in all of them together. The same script limits the size of every agent file.
 - Put new information where it belongs: shared rules in this file, details about one area in its `docs/agents/` file, and release notes in `CHANGELOG.md`, added just before you ask for review.
 - Never skip, weaken, or delete a test to make CI pass.
 
 **Handing over**
 
-- To ask for review, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment. After the ready-to-merge verdict, add the pull request to the merge queue. Do not merge `main` directly.
+- To ask for review, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
 - If you stop early, push your work, leave the pull request in draft, and update its Handoff section with what is done, what is left, and what failed. Then comment `Released by <agent>` on the issue.
 - Take over another agent's branch only after that release comment or when Idris says so. Read the Handoff section first.
 
@@ -46,7 +46,7 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 - Put each problem in an inline comment with the file, what goes wrong, and how to trigger it. Start it with `Blocking:` or `Optional:`. Blocking findings go in those inline threads. Unresolved comments stop the merge.
 - Do not push fixes to the author's branch. The author replies with the fixing commit, and the reviewer resolves the comment after checking it.
 - Finish with one comment: `Review by <Claude|Grok> at <commit>: ready to merge` or `Review by <Claude|Grok> at <commit>: changes needed`. GitHub does not let the shared account approve its own pull requests, so this comment is the approval. The verdict must name the latest commit. New commits after it need another look.
-- Once required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment, the author adds the pull request to the merge queue (`gh pr merge <n> --merge --auto`, or the merge-queue equivalent) instead of merging directly. Nobody merges a pull request they reviewed.
+- Any building agent (Claude, Grok, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed.
 
 ## Invariants
 

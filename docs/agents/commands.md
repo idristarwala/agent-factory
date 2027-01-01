@@ -110,17 +110,9 @@ make forecast-test
 make check
 ```
 
-## Merge queue
+## Merge queue checks
 
-Required checks for `main` are `go`, `postgres`, `web`, `binary-quickstart`, and `agent-docs`. `.github/workflows/ci.yml` runs those jobs on `pull_request`, on `push` to `main`, and on `merge_group` (`checks_requested`). Check names stay the same in a merge-queue run. Jobs that need a diff base use `github.event.merge_group.base_sha` and `github.event.merge_group.head_sha`. Pull-request-only steps, such as comments, do not run on `merge_group`.
-
-Once required CI is green, no review thread is unresolved, and the latest commit has the other agent's ready-to-merge comment, the author adds the pull request to the merge queue:
-
-```bash
-gh pr merge <n> --merge --auto
-```
-
-Use the merge-queue equivalent if that command is unavailable. Do not merge `main` directly. Authors do not need to merge `main` into the branch just to catch up, and a catch-up-only merge commit does not need a fresh review. The queue tests the pull request against the latest `main`. Every other review rule stays the same. The repository owner still has to enable the merge-queue rule on `main` before GitHub will queue merges.
+Required checks for `main` are `go`, `postgres`, `web`, `binary-quickstart`, and `agent-docs`. `.github/workflows/ci.yml` runs those jobs on `pull_request`, on `push` to `main`, and on `merge_group` (`checks_requested`). Check names stay the same in a merge-queue run. Jobs that need a diff base use `github.event.merge_group.base_sha` and `github.event.merge_group.head_sha`. Pull-request-only steps, such as comments, do not run on `merge_group`. The merge-queue rule itself is not enabled: authors still merge after required CI is green and the other agent has approved the latest commit.
 
 ## What the build, test, and release commands do
 

@@ -6,7 +6,7 @@ alwaysApply: true
 <!-- shared-agent-rules:start -->
 ## Rules for every agent
 
-Claude and Grok share this repository and review each other's pull requests. Claude reviews Grok's work. Grok reviews Claude's work. Nobody reviews their own pull request. Copilot reviews do not count. Antigravity no longer reviews. Once required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment, the author adds the pull request to the merge queue instead of merging directly. Nobody merges a pull request they reviewed. Read "Working with other agents", "Code Review Rules", and "Invariants" at the top of the root `AGENTS.md` before you change or review anything. If this file and `AGENTS.md` disagree, `AGENTS.md` wins.
+Claude and Grok share this repository and review each other's pull requests. Claude reviews Grok's work. Grok reviews Claude's work. Nobody reviews their own pull request. Copilot reviews do not count. Antigravity no longer reviews. Any building agent (Claude, Grok, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed. Read "Working with other agents", "Code Review Rules", and "Invariants" at the top of the root `AGENTS.md` before you change or review anything. If this file and `AGENTS.md` disagree, `AGENTS.md` wins.
 
 **If you are building**
 
