@@ -4,7 +4,7 @@
 
 ### Benchmarks
 
-- A live-domain proof harness builds a team from a goal and training cases on four small public domains, scores held-out cases the build never saw, and compares the team with one agent and a hand-written baseline. `make live-domain-proof` runs the live OpenRouter path with a default $5 cap. `make live-domain-proof-offline` uses a fake provider. See #765.
+- A live-domain proof harness builds a team from a goal and training cases on four small public domains, scores held-out cases the build never saw, and compares the team with one agent and a hand-written baseline. `make live-domain-proof` runs the live OpenRouter path with a default $5 cap. `make live-domain-proof-offline` uses a fake provider. The live scorecard is still to be published. See #765.
 
 ### CI
 

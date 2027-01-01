@@ -22,13 +22,13 @@ For each domain the harness:
 | Incident triage | [UCI incident event log](https://archive.ics.uci.edu/dataset/498/incident+management+process+enriched+event+log) | CC BY 4.0 | 36 | 24 | accuracy |
 | Retail demand | [UCI Online Retail II](https://archive.ics.uci.edu/dataset/502/online+retail+ii) | CC BY 4.0 | 36 | 24 | WAPE, with MAE also recorded |
 | Support routing | [Banking77](https://github.com/PolyAI-LDN/task-specific-datasets/tree/master/banking_data) | CC BY 4.0 | 36 | 24 | accuracy |
-| Document extraction | [openFDA drug labels](https://open.fda.gov/apis/drug/label/) | public openFDA labeling | 36 | 24 | field accuracy |
+| Document extraction | [openFDA drug labels](https://open.fda.gov/apis/drug/label/) | public openFDA labeling | 36 | 24 | field accuracy for brand and route |
 
 Provenance notes sit beside each sample. `datasets.json` lists the source URLs and licenses. The committed files are small derived samples, not the original archives.
 
 ## Splits
 
-Training and held-out identifiers do not overlap. Classification samples keep every label in the training split. The held-out files are used only after the build finishes.
+Training and held-out identifiers do not overlap. Classification samples keep every label in the training split. Retail cases are one forecast window per stock item, split by stock item, so a held-out week cannot appear in any training history. Missing retail weeks are zeros. The held-out files are used only after the build finishes.
 
 ## Models
 
@@ -41,7 +41,7 @@ The harness refuses older Flash models such as Gemini 2.5 Flash and refuses the 
 
 ## Cost cap
 
-`--spend-cap-usd` defaults to 5. Each build receives the remaining cap as `--spending-limit`, which is the factory's hard build budget. After a build, the domain limit is raised only by what is left of the total cap so held-out evals can run. When the cap is reached, the harness stops and writes the scorecard for the domains that finished.
+`--spend-cap-usd` defaults to 5. Every model call, including held-out evals, goes through a local proxy that reserves money before the call and refuses the call when the cap is used up. Each build also receives the remaining cap as `--spending-limit`. A failed build still counts its recorded cost, or the whole build limit if no cost was recorded. When the cap is reached, the harness stops, marks unfinished domains, and writes the scorecard. Budget refusals are not scored as wrong answers. Eval token totals are priced at the dearer of the worker and steward catalog rates.
 
 A live run of all four domains is meant to cost a few dollars. The default cap is the hard stop.
 
@@ -50,7 +50,7 @@ A live run of all four domains is meant to cost a few dollars. The default cap i
 - Incident triage: a short impact-and-urgency rule, with the training majority as fallback.
 - Retail demand: repeat the latest known week (`today`).
 - Support routing: keyword rules for the eight queues.
-- Document extraction: regular expressions and a fixed route and form word list.
+- Document extraction: a regular expression for the brand and a fixed route word list.
 
 These are simple hand-written baselines, not production systems.
 
@@ -59,15 +59,17 @@ These are simple hand-written baselines, not production systems.
 Offline dry-run, no API key:
 
 ```bash
-make live-domain-proof-offline
+python3 benchmarks/live-domain-proof/harness/run.py --offline
 ```
 
 Live run:
 
 ```bash
 export OPENROUTER_API_KEY=...
-make live-domain-proof
+python3 benchmarks/live-domain-proof/harness/run.py --spend-cap-usd 5
 ```
+
+`make live-domain-proof-offline` and `make live-domain-proof` are the same commands when `make` is installed.
 
 Both write `results.json` and `SCORECARD.md` under `benchmarks/live-domain-proof/results/<date>/` or `<date>-offline/`.
 
@@ -77,5 +79,6 @@ Both write `results.json` and `SCORECARD.md` under `benchmarks/live-domain-proof
 - One model pairing is measured.
 - Dry-run numbers come from a fake provider and are not accuracy evidence.
 - Catalog token prices estimate eval cost. A gateway invoice can differ.
-- openFDA `form` labels are derived from dosage text with a documented word list.
+- Document extraction scores published openFDA `brand_name` and `route` only. The brand must appear in the excerpt.
 - Incident priority in this extract is strongly related to impact and urgency, so the hand-written rule is a strong baseline.
+- A missing forecast is scored as a full miss. A live scorecard is published only after a live run.

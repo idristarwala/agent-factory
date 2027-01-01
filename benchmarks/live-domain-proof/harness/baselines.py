@@ -105,14 +105,7 @@ def extraction_baseline(case: dict[str, Any]) -> dict[str, str]:
         if any(word in lowered for word in words):
             route = label
             break
-    form = "other"
-    for name in FORM_WORDS:
-        if name in lowered:
-            form = name
-            break
-    if form == "other" and ("adhesive" in lowered or "transdermal system" in lowered):
-        form = "patch"
-    return {"brand_name": brand, "route": route, "form": form}
+    return {"brand_name": brand, "route": route}
 
 
 def predict_baseline(domain_id: str, case: dict[str, Any], train: list[dict[str, Any]]) -> Any:

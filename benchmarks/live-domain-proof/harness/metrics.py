@@ -81,6 +81,11 @@ def wape(pairs: list[tuple[float, float]]) -> float | None:
     return sum(abs(pred - actual) for pred, actual in pairs) / denom
 
 
+def budget_refusal(error: str | None) -> bool:
+    text = (error or "").lower()
+    return "spending" in text or "budget" in text or "spend cap" in text
+
+
 def score_predictions(domain: dict[str, Any], cases: list[dict[str, Any]], predictions: list[Any]) -> dict[str, Any]:
     metric = domain["metric"]
     errors = 0
@@ -89,14 +94,18 @@ def score_predictions(domain: dict[str, Any], cases: list[dict[str, Any]], predi
         for case, pred in zip(cases, predictions):
             actual = as_float(case.get("expected"))
             guess = as_float(pred)
-            if actual is None or guess is None:
+            if actual is None:
                 errors += 1
                 continue
+            if guess is None:
+                # A missing forecast is a full miss: treat it as a zero forecast.
+                errors += 1
+                guess = 0.0
             pairs.append((guess, actual))
         return {
             "metric": metric,
             "n": len(cases),
-            "scored": len(pairs),
+            "scored": len(cases) - errors,
             "errors": errors,
             "mae": mae(pairs),
             "wape": wape(pairs),
@@ -127,15 +136,17 @@ def score_predictions(domain: dict[str, Any], cases: list[dict[str, Any]], predi
     }
 
 
-def predictions_from_eval(scorecard: dict[str, Any], cases: list[dict[str, Any]]) -> list[Any]:
+def predictions_from_eval(scorecard: dict[str, Any], cases: list[dict[str, Any]]) -> tuple[list[Any], list[str]]:
     by_id = {}
     for row in scorecard.get("cases") or []:
         by_id[str(row.get("id"))] = row
     out = []
+    errors = []
     for case in cases:
         row = by_id.get(str(case.get("id")))
         if not row or row.get("error"):
             out.append(None)
+            errors.append(str((row or {}).get("error") or "missing eval row"))
         else:
             out.append(row.get("proposed"))
-    return out
+    return out, errors

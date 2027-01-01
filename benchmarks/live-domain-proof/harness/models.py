@@ -42,3 +42,10 @@ def refuse_model(model: str) -> None:
 def token_cost_usd(model: str, prompt_tokens: int, completion_tokens: int) -> float:
     prompt_rate, completion_rate = PRICES.get(model, PRICES[WORKER_MODEL])
     return (prompt_tokens * prompt_rate + completion_tokens * completion_rate) / 1_000_000
+
+
+def conservative_token_cost_usd(prompt_tokens: int, completion_tokens: int) -> float:
+    """Price a mixed eval at the dearer of the worker and steward catalog rates."""
+    prompt_rate = max(PRICES[WORKER_MODEL][0], PRICES[STEWARD_MODEL][0])
+    completion_rate = max(PRICES[WORKER_MODEL][1], PRICES[STEWARD_MODEL][1])
+    return (prompt_tokens * prompt_rate + completion_tokens * completion_rate) / 1_000_000

@@ -1,1 +1,1 @@
-Extract the brand name, route of administration, and dosage form from each FDA drug-label excerpt.
+Extract the brand name and route of administration from each FDA drug-label excerpt.

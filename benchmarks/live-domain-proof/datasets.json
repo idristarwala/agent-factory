@@ -21,7 +21,7 @@
       "license": "CC-BY-4.0",
       "license_url": "https://creativecommons.org/licenses/by/4.0/",
       "citation": "Chen, D. (2019). Online Retail II. UCI Machine Learning Repository.",
-      "sample": "UK weekly unit sales for stock items with at least 16 weeks of history. Each case forecasts the next week from the previous eight. 36 train, 24 held-out.",
+      "sample": "One UK forecast window per stock item, split by stock item. History is eight calendar weeks, with zeros for weeks that had no sales. 36 train, 24 held-out.",
       "task": "Forecast next week's unit demand."
     },
     {
@@ -41,8 +41,8 @@
       "license": "public domain (US Government work) with openFDA terms",
       "license_url": "https://open.fda.gov/license/",
       "citation": "U.S. Food and Drug Administration. openFDA drug labeling API.",
-      "sample": "Sixty Structured Product Labels with brand, route, and a derived dosage form. 36 train, 24 held-out.",
-      "task": "Extract brand name, route, and dosage form from a label excerpt."
+      "sample": "Sixty Structured Product Labels whose published brand name appears in the excerpt. 36 train, 24 held-out.",
+      "task": "Extract brand name and route from a label excerpt."
     }
   ]
 }

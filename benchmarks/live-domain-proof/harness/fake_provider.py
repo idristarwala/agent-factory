@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 from .baselines import extraction_baseline, incident_baseline, retail_baseline, support_baseline
 
 COST_PER_CALL = 0.0002
+SPENT = {"usd": 0.0, "calls": 0}
 
 
 def _content(raw: str) -> str:
@@ -215,6 +218,11 @@ class FakeHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length).decode("utf-8", "replace")
         text = reply_for(raw)
+        SPENT["usd"] += float(self.cost)
+        SPENT["calls"] += 1
+        ledger = os.environ.get("LIVE_DOMAIN_PROOF_FAKE_LEDGER")
+        if ledger:
+            Path(ledger).write_text(json.dumps(SPENT), encoding="utf-8")
         body = {
             "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": text}}],
             "usage": {
@@ -249,6 +257,8 @@ class FakeProvider:
         return f"http://{host}:{port}"
 
     def start(self) -> "FakeProvider":
+        SPENT["usd"] = 0.0
+        SPENT["calls"] = 0
         self.thread.start()
         return self
 

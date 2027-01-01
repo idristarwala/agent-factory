@@ -21,12 +21,14 @@ sys.path.insert(0, str(ROOT))
 
 from harness.baselines import predict_baseline  # noqa: E402
 from harness.fake_provider import FakeProvider  # noqa: E402
-from harness.metrics import load_jsonl, predictions_from_eval, score_predictions  # noqa: E402
+from harness.spend_proxy import DEFAULT_RESERVE_USD, SpendCap, SpendProxy  # noqa: E402
+from harness.metrics import budget_refusal, load_jsonl, predictions_from_eval, score_predictions  # noqa: E402
 from harness.models import (  # noqa: E402
     JUDGE_MODEL,
     OPENROUTER_BASE,
     STEWARD_MODEL,
     WORKER_MODEL,
+    conservative_token_cost_usd,
     refuse_model,
     token_cost_usd,
 )
@@ -60,12 +62,14 @@ LIMITATIONS = [
     "The held-out files are never given to BuildSwarm. BuildSwarm still holds back about a third of the training cases for its own final test.",
     "Hand-written baselines are simple rules or same-as-today forecasts, not production systems.",
     "A dry-run uses a fake provider. Those numbers only show that the harness runs.",
-    "Live cost is measured from build records and eval token counts at catalog prices. Gateway invoices can differ.",
-    "This pull request did not execute the live OpenRouter run.",
+    "Live cost is measured from build records, factory spending, and eval token counts at catalog prices. Gateway invoices can differ.",
 ]
 
 
-class SpendCap(Exception):
+OFFLINE_LIMITATION = "This pull request did not execute the live OpenRouter run."
+
+
+class SpendCapReached(Exception):
     pass
 
 
@@ -88,14 +92,19 @@ def git_commit() -> str:
 
 
 def run_cli(bin_path: str, args: list[str], env: dict[str, str], timeout: int = 1800) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [bin_path, *args],
-        cwd=str(REPO),
-        env=env,
-        text=True,
-        capture_output=True,
-        timeout=timeout,
-    )
+    try:
+        return subprocess.run(
+            [bin_path, *args],
+            cwd=str(REPO),
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        stdout = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        stderr = exc.stderr.decode() if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        return subprocess.CompletedProcess(exc.cmd, 1, stdout, (stderr + "\ntimeout").strip())
 
 
 def parse_json(text: str) -> dict[str, Any]:
@@ -103,6 +112,32 @@ def parse_json(text: str) -> dict[str, Any]:
     if start < 0:
         raise ValueError(text[:500] or "empty output")
     return json.loads(text[start:])
+
+
+def parse_json_or_none(text: str) -> dict[str, Any] | None:
+    try:
+        return parse_json(text)
+    except (ValueError, json.JSONDecodeError):
+        return None
+
+
+def factory_spent(bin_path: str, domain_id: str, env: dict[str, str]) -> float | None:
+    proc = run_cli(bin_path, ["spending", "--domain", domain_id, "--json"], env)
+    if proc.returncode != 0:
+        return None
+    payload = parse_json_or_none(proc.stdout)
+    if not payload:
+        return None
+    try:
+        return float(payload.get("spent_usd") or 0.0)
+    except (TypeError, ValueError):
+        return None
+
+
+def set_domain_limit(bin_path: str, domain_id: str, env: dict[str, str], limit: float) -> None:
+    if limit <= 0:
+        return
+    run_cli(bin_path, ["spending", "--domain", domain_id, "--limit", f"{limit:.6f}"], env)
 
 
 def live_env(base: dict[str, str], api_key: str, base_url: str) -> dict[str, str]:
@@ -129,6 +164,14 @@ def live_env(base: dict[str, str], api_key: str, base_url: str) -> dict[str, str
 def eval_cost(scorecard: dict[str, Any], model: str) -> float:
     usage = scorecard.get("token_usage") or {}
     return token_cost_usd(model, int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
+
+
+def recorded_eval_cost(scorecard: dict[str, Any], model: str) -> float:
+    fake_cost = os.environ.get("LIVE_DOMAIN_PROOF_FAKE_COST")
+    usage = scorecard.get("token_usage") or {}
+    if fake_cost:
+        return float(fake_cost) * int(usage.get("calls") or 0)
+    return conservative_token_cost_usd(int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
 
 
 def summarize(rows: list[dict[str, Any]], mode: str) -> str:
@@ -161,7 +204,10 @@ def summarize(rows: list[dict[str, Any]], mode: str) -> str:
             vs_single = ""
             if team is not None and single is not None:
                 vs_single = " The team beat one agent." if team < single else " The team did not beat one agent."
-        notes.append(f"{row['id']}: the built agent is {vs_base} the hand-written baseline.{vs_single}")
+        errors = ((row.get("team") or {}).get("errors") or 0) + ((row.get("single") or {}).get("errors") or 0)
+        notes.append(
+            f"{row['id']}: the built agent is {vs_base} the hand-written baseline.{vs_single} Run errors: {errors}."
+        )
     return " ".join(notes) if notes else "No domain finished."
 
 
@@ -172,14 +218,36 @@ def score_eval(domain: dict[str, Any], cases: list[dict[str, Any]], proc: subpro
         started_error = (proc.stderr or proc.stdout or "eval failed")[:1000]
         predictions = [None] * len(cases)
     else:
-        payload = parse_json(proc.stdout)
-        scorecard = payload.get("scorecard") or payload
-        predictions = predictions_from_eval(scorecard, cases)
+        payload = parse_json_or_none(proc.stdout)
+        if payload is None:
+            started_error = "eval output was not JSON"
+            predictions = [None] * len(cases)
+            case_errors = ["missing eval row"] * len(cases)
+        else:
+            scorecard = payload.get("scorecard") or payload
+            predictions, case_errors = predictions_from_eval(scorecard, cases)
+    if proc.returncode != 0:
+        case_errors = [started_error or "eval failed"] * len(cases)
+    budget_errors = [err for err in case_errors if budget_refusal(err)]
+    if budget_errors:
+        return {
+            "metric": domain["metric"],
+            "n": len(cases),
+            "scored": 0,
+            "errors": len(cases),
+            "value": None,
+            "unfinished": True,
+            "reason": "held-out cases were refused for spending",
+            "cost_usd": recorded_eval_cost(scorecard, model) if scorecard else 0.0,
+            "run_error": budget_errors[0],
+            "latency_seconds": scorecard.get("latency_seconds"),
+            "token_usage": scorecard.get("token_usage"),
+        }
     scored = score_predictions(domain, cases, predictions)
     scored["latency_seconds"] = scorecard.get("latency_seconds")
     scored["mean_latency_seconds"] = scorecard.get("mean_latency_seconds")
     scored["token_usage"] = scorecard.get("token_usage")
-    scored["cost_usd"] = eval_cost(scorecard, model) if scorecard else 0.0
+    scored["cost_usd"] = recorded_eval_cost(scorecard, model) if scorecard else 0.0
     scored["run_error"] = started_error
     return scored
 
@@ -200,7 +268,7 @@ def run_domain(
     local = env.copy()
     local["AGENT_FACTORY_DB"] = str(db)
     if remaining <= 0:
-        raise SpendCap("spend cap reached")
+        raise SpendCapReached("spend cap reached")
     build_limit = remaining
     started = time.time()
     build_proc = run_cli(
@@ -232,14 +300,26 @@ def run_domain(
         "build_error": None,
         "team_kept": False,
     }
-    if build_proc.returncode != 0:
-        row["build_error"] = (build_proc.stderr or build_proc.stdout or "build failed")[:1500]
-        row["build_cost_usd"] = 0.0
+    build = parse_json_or_none(build_proc.stdout) or parse_json_or_none(build_proc.stderr)
+    recorded_cost = None
+    if build and build.get("cost_usd") is not None:
+        try:
+            recorded_cost = float(build.get("cost_usd") or 0.0)
+        except (TypeError, ValueError):
+            recorded_cost = None
+    factory_cost = factory_spent(bin_path, domain["id"], local)
+    if recorded_cost is None and factory_cost is None:
+        build_cost = build_limit
+    else:
+        build_cost = max(recorded_cost or 0.0, factory_cost or 0.0)
+    if build_proc.returncode != 0 or not build:
+        row["build_error"] = str((build or {}).get("reason") or build_proc.stderr or build_proc.stdout or "build failed")[:1500]
+        row["build_cost_usd"] = build_cost
+        if build:
+            row["build"] = {"id": build.get("id"), "status": build.get("status"), "cost_usd": build_cost, "reason": build.get("reason")}
         baseline_preds = [predict_baseline(domain["id"], case, train) for case in holdout]
         row["baseline"] = score_predictions(domain, holdout, baseline_preds)
-        return row, 0.0
-    build = parse_json(build_proc.stdout)
-    build_cost = float(build.get("cost_usd") or 0.0)
+        return row, build_cost
     row["build"] = {
         "id": build.get("id"),
         "status": build.get("status"),
@@ -255,19 +335,39 @@ def run_domain(
     row["build_cost_usd"] = build_cost
     row["team_kept"] = bool(build.get("team_kept"))
     spent = build_cost
-    leftover = remaining - spent
-    if leftover > 0:
-        new_limit = build_cost + leftover
-        run_cli(bin_path, ["spending", "--domain", domain["id"], "--limit", f"{new_limit:.6f}"], local)
+
+    def allow_eval() -> bool:
+        leftover = remaining - spent
+        if leftover <= 0:
+            return False
+        # Eval runs in a scratch database whose spend starts at zero, so the
+        # domain limit for that eval is only what is left of the total cap.
+        set_domain_limit(bin_path, domain["id"], local, leftover)
+        return True
+
+    def note_eval_cost(before: float | None, scored: dict[str, Any]) -> float:
+        return float(scored.get("cost_usd") or 0.0)
 
     holdout_path = domain_dir / "holdout.jsonl"
     if row["team_kept"]:
-        team_proc = run_cli(bin_path, ["eval", "--domain", domain["id"], "--cases", str(holdout_path), "--live"], local)
-        row["team"] = score_eval(domain, holdout, team_proc, WORKER_MODEL)
-        spent += float(row["team"].get("cost_usd") or 0.0)
-        disable = run_cli(bin_path, ["disable-specialists", "--domain", domain["id"]], local)
-        if disable.returncode != 0:
-            row["team"]["run_error"] = ((row["team"].get("run_error") or "") + " disable-specialists: " + (disable.stderr or ""))[:1500]
+        if not allow_eval():
+            row["team"] = {
+                "metric": domain["metric"],
+                "unfinished": True,
+                "reason": "spend cap reached before the team eval",
+                "value": None,
+                "errors": len(holdout),
+                "cost_usd": 0.0,
+                "run_error": "spend cap reached",
+            }
+        else:
+            before = factory_spent(bin_path, domain["id"], local)
+            team_proc = run_cli(bin_path, ["eval", "--domain", domain["id"], "--cases", str(holdout_path), "--live"], local)
+            row["team"] = score_eval(domain, holdout, team_proc, WORKER_MODEL)
+            spent += note_eval_cost(before, row["team"])
+            disable = run_cli(bin_path, ["disable-specialists", "--domain", domain["id"]], local)
+            if disable.returncode != 0:
+                row["team"]["run_error"] = ((row["team"].get("run_error") or "") + " disable-specialists: " + (disable.stderr or ""))[:1500]
     else:
         row["team"] = {
             "metric": domain["metric"],
@@ -278,12 +378,26 @@ def run_domain(
             "cost_usd": 0.0,
         }
 
-    single_proc = run_cli(bin_path, ["eval", "--domain", domain["id"], "--cases", str(holdout_path), "--live"], local)
-    row["single"] = score_eval(domain, holdout, single_proc, WORKER_MODEL)
-    spent += float(row["single"].get("cost_usd") or 0.0)
+    if not allow_eval():
+        row["single"] = {
+            "metric": domain["metric"],
+            "unfinished": True,
+            "reason": "spend cap reached before the single-agent eval",
+            "value": None,
+            "errors": len(holdout),
+            "cost_usd": 0.0,
+            "run_error": "spend cap reached",
+        }
+    else:
+        before = factory_spent(bin_path, domain["id"], local)
+        single_proc = run_cli(bin_path, ["eval", "--domain", domain["id"], "--cases", str(holdout_path), "--live"], local)
+        row["single"] = score_eval(domain, holdout, single_proc, WORKER_MODEL)
+        spent += note_eval_cost(before, row["single"])
     baseline_preds = [predict_baseline(domain["id"], case, train) for case in holdout]
     row["baseline"] = score_predictions(domain, holdout, baseline_preds)
     row["baseline"]["cost_usd"] = 0.0
+    if (row.get("team") or {}).get("unfinished") or (row.get("single") or {}).get("unfinished"):
+        row["unfinished"] = True
     return row, spent
 
 
@@ -303,19 +417,25 @@ def main() -> int:
     refuse_model(JUDGE_MODEL)
 
     fake = None
+    proxy = None
+    cap = SpendCap(args.spend_cap_usd, float(os.environ.get("LIVE_DOMAIN_PROOF_CALL_RESERVE_USD") or DEFAULT_RESERVE_USD))
     mode = "offline" if args.offline else "live"
     rounds = args.rounds or (1 if args.offline else 3)
     base_env = os.environ.copy()
     if args.offline:
-        fake = FakeProvider().start()
-        env = live_env(base_env, "offline-fake-key", fake.url)
+        fake_cost = float(os.environ.get("LIVE_DOMAIN_PROOF_FAKE_COST") or 0.0002)
+        fake = FakeProvider(cost=fake_cost).start()
+        proxy = SpendProxy(fake.url, "offline-fake-key", cap).start()
+        env = live_env(base_env, "offline-fake-key", proxy.url)
     else:
         if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
             raise SystemExit("live run is refused in CI")
         key = os.environ.get("OPENROUTER_API_KEY") or os.environ.get("OPENAI_COMPATIBLE_API_KEY")
         if not key:
             raise SystemExit("live run needs OPENROUTER_API_KEY")
-        env = live_env(base_env, key, os.environ.get("OPENAI_COMPATIBLE_BASE_URL") or OPENROUTER_BASE)
+        upstream = os.environ.get("OPENAI_COMPATIBLE_BASE_URL") or OPENROUTER_BASE
+        proxy = SpendProxy(upstream, key, cap).start()
+        env = live_env(base_env, key, proxy.url)
 
     stamp = date.today().isoformat()
     out = Path(args.out) if args.out else ROOT / "results" / (f"{stamp}-offline" if args.offline else stamp)
@@ -335,45 +455,87 @@ def main() -> int:
                 break
             try:
                 row, domain_spent = run_domain(bin_path, domain, env, remaining, rounds, work)
-            except SpendCap as exc:
+            except SpendCapReached as exc:
                 stopped = True
                 stop_reason = str(exc)
                 break
             rows.append(row)
-            spent += domain_spent
-            if spent >= args.spend_cap_usd:
+            spent = float(cap.snapshot()["spent"])
+            if row.get("unfinished") or (row.get("single") or {}).get("unfinished") or (row.get("team") or {}).get("unfinished"):
                 stopped = True
                 stop_reason = "spend cap reached"
+            write_results(out, make_report(mode, args.spend_cap_usd, spent, stopped, stop_reason, rows, args.offline))
+            if spent >= args.spend_cap_usd or stopped:
+                stopped = True
+                stop_reason = stop_reason or "spend cap reached"
                 break
-            reason = str((row.get("build") or {}).get("reason") or "")
+            reason = str((row.get("build") or {}).get("reason") or row.get("build_error") or "")
             if "spending" in reason.lower() and spent >= args.spend_cap_usd * 0.99:
                 stopped = True
                 stop_reason = "spend cap reached"
                 break
     finally:
+        if proxy is not None:
+            spent = max(spent, float(proxy.spend_cap.snapshot()["spent"]))
+            if proxy.spend_cap.snapshot()["refused"]:
+                stopped = True
+                stop_reason = stop_reason or "spend cap reached"
+            proxy.stop()
         if fake is not None:
             fake.stop()
         shutil.rmtree(work, ignore_errors=True)
 
-    report = {
-        "mode": mode,
-        "commit": git_commit(),
-        "spend_cap_usd": args.spend_cap_usd,
-        "spent_usd": spent,
-        "stopped_early": stopped,
-        "stop_reason": stop_reason,
-        "worker_model": WORKER_MODEL if not args.offline else "fake-provider",
-        "steward_model": STEWARD_MODEL if not args.offline else "fake-provider",
-        "judge_model": JUDGE_MODEL if not args.offline else "fake-provider",
-        "domains": rows,
-        "limitations": LIMITATIONS,
-        "summary": summarize(rows, mode),
-    }
+    report = make_report(mode, args.spend_cap_usd, spent, stopped, stop_reason, rows, args.offline)
     write_results(out, report)
     print(json.dumps({"out": str(out), "spent_usd": spent, "stopped_early": stopped, "domains": [row["id"] for row in rows]}))
+    if args.offline and offline_failed(rows):
+        return 1
     if not rows and not stopped:
         return 1
     return 0
+
+
+def make_report(
+    mode: str,
+    cap: float,
+    spent: float,
+    stopped: bool,
+    stop_reason: str,
+    rows: list[dict[str, Any]],
+    offline: bool,
+) -> dict[str, Any]:
+    limitations = list(LIMITATIONS)
+    if offline:
+        limitations.append(OFFLINE_LIMITATION)
+    return {
+        "mode": mode,
+        "commit": git_commit(),
+        "spend_cap_usd": cap,
+        "spent_usd": spent,
+        "stopped_early": stopped,
+        "stop_reason": stop_reason,
+        "worker_model": WORKER_MODEL if not offline else "fake-provider",
+        "steward_model": STEWARD_MODEL if not offline else "fake-provider",
+        "judge_model": JUDGE_MODEL if not offline else "fake-provider",
+        "domains": rows,
+        "limitations": limitations,
+        "summary": summarize(rows, mode),
+    }
+
+
+def offline_failed(rows: list[dict[str, Any]]) -> bool:
+    if not rows:
+        return True
+    for row in rows:
+        if row.get("build_error"):
+            return True
+        single = row.get("single") or {}
+        if single.get("run_error") or (single.get("scored") or 0) <= 0:
+            return True
+        team = row.get("team") or {}
+        if not team.get("skipped") and (team.get("run_error") or (team.get("scored") or 0) <= 0):
+            return True
+    return False
 
 
 if __name__ == "__main__":

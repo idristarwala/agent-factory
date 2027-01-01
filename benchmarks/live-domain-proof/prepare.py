@@ -153,27 +153,35 @@ def prepare_incident() -> dict[str, Any]:
     for label in ("1 - Critical", "2 - High", "4 - Low", "3 - Moderate"):
         bucket = by_priority.get(label, [])
         RNG.shuffle(bucket)
-        take = 12 if label != "3 - Moderate" else 24
+        take = 20 if label != "3 - Moderate" else 40
         picked.extend(bucket[:take])
     RNG.shuffle(picked)
     cases = []
-    for row in picked[:60]:
-        cases.append(
-            {
-                "id": row["number"],
-                "item_id": row["number"],
-                "expected": row["priority"].strip(),
-                "evidence": [
-                    evidence("category", row.get("category") or "", "incident_event_log"),
-                    evidence("subcategory", row.get("subcategory") or "", "incident_event_log"),
-                    evidence("symptom", row.get("u_symptom") or "", "incident_event_log"),
-                    evidence("contact_type", row.get("contact_type") or "", "incident_event_log"),
-                    evidence("impact", row.get("impact") or "", "incident_event_log"),
-                    evidence("urgency", row.get("urgency") or "", "incident_event_log"),
-                    evidence("location", row.get("location") or "", "incident_event_log"),
-                ],
-            }
-        )
+    seen_evidence: set[tuple[tuple[str, str], ...]] = set()
+    for row in picked:
+        item = {
+            "id": row["number"],
+            "item_id": row["number"],
+            "expected": row["priority"].strip(),
+            "evidence": [
+                evidence("category", row.get("category") or "", "incident_event_log"),
+                evidence("subcategory", row.get("subcategory") or "", "incident_event_log"),
+                evidence("symptom", row.get("u_symptom") or "", "incident_event_log"),
+                evidence("contact_type", row.get("contact_type") or "", "incident_event_log"),
+                evidence("impact", row.get("impact") or "", "incident_event_log"),
+                evidence("urgency", row.get("urgency") or "", "incident_event_log"),
+                evidence("location", row.get("location") or "", "incident_event_log"),
+            ],
+        }
+        key = tuple((fact["name"], str(fact["value"])) for fact in item["evidence"])
+        if key in seen_evidence:
+            continue
+        seen_evidence.add(key)
+        cases.append(item)
+        if len(cases) >= 60:
+            break
+    if len(cases) < 60:
+        raise SystemExit(f"incident sample too small after dropping duplicate evidence: {len(cases)}")
     train, hold = stratified_split(cases, 36, 24, lambda row: row["expected"])
     out = ROOT / "domains" / "incident-triage"
     write_jsonl(out / "train.jsonl", train)
@@ -250,44 +258,49 @@ def prepare_retail() -> dict[str, Any]:
         weekly[row["stock_code"]][week_start(row["when"])] += row["quantity"]
         if row["description"]:
             names[row["stock_code"]] = row["description"]
-    candidates = []
-    for code, series in weekly.items():
-        weeks = sorted(series)
-        if len(weeks) < 16:
-            continue
-        candidates.append((code, weeks, series))
-    candidates.sort(key=lambda item: (-len(item[1]), item[0]))
     cases = []
-    for code, weeks, series in candidates:
-        history_weeks = weeks[:-1]
-        for index in range(8, len(history_weeks)):
-            target = history_weeks[index]
-            history = [series[week] for week in history_weeks[index - 8 : index]]
-            cases.append(
-                {
-                    "id": f"{code}-{target.date().isoformat()}",
-                    "item_id": f"{code}-{target.date().isoformat()}",
-                    "expected": series[target],
-                    "evidence": [
-                        evidence("stock_code", code, "online_retail_ii"),
-                        evidence("description", names.get(code, ""), "online_retail_ii"),
-                        evidence("history", history, "online_retail_ii"),
-                        evidence("today", history[-1], "online_retail_ii"),
-                        evidence("week_of", target.date().isoformat(), "online_retail_ii"),
-                    ],
-                }
-            )
-            if len(cases) >= 80:
-                break
-        if len(cases) >= 80:
-            break
+    for code, observed in weekly.items():
+        if len(observed) < 9:
+            continue
+        start = min(observed)
+        end = max(observed)
+        calendar: list[datetime] = []
+        cursor = start
+        while cursor <= end:
+            calendar.append(cursor)
+            cursor += timedelta(days=7)
+        if len(calendar) < 9:
+            continue
+        # One forecast window per stock item: the last calendar week, from the
+        # eight calendar weeks before it. Missing sales weeks are zeros.
+        target = calendar[-1]
+        history_weeks = calendar[-9:-1]
+        history = [float(observed.get(week, 0.0)) for week in history_weeks]
+        cases.append(
+            {
+                "id": f"{code}-{target.date().isoformat()}",
+                "item_id": f"{code}-{target.date().isoformat()}",
+                "expected": float(observed.get(target, 0.0)),
+                "evidence": [
+                    evidence("stock_code", code, "online_retail_ii"),
+                    evidence("description", names.get(code, ""), "online_retail_ii"),
+                    evidence("history", history, "online_retail_ii"),
+                    evidence("today", history[-1], "online_retail_ii"),
+                    evidence("week_of", target.date().isoformat(), "online_retail_ii"),
+                ],
+            }
+        )
+    cases.sort(key=lambda item: item["id"])
     RNG.shuffle(cases)
+    if len(cases) < 60:
+        raise SystemExit(f"retail sample needs 60 stock items, got {len(cases)}")
+    # Split by stock item so a held-out week cannot appear in any training history.
     train, hold = split_rows(cases, 36, 24)
     out = ROOT / "domains" / "retail-demand"
     write_jsonl(out / "train.jsonl", train)
     write_jsonl(out / "holdout.jsonl", hold)
     (out / "goal.txt").write_text(
-        "Forecast next week's unit demand for this retail stock item from the last eight weeks of UK sales.\n",
+        "Forecast next week's unit demand for this retail stock item from the last eight calendar weeks of UK sales. A week with no sales counts as zero.\n",
         encoding="utf-8",
     )
     return {
@@ -348,31 +361,6 @@ def prepare_support() -> dict[str, Any]:
     }
 
 
-def dosage_form(text: str) -> str:
-    lowered = text.lower()
-    for name in (
-        "tablet",
-        "capsule",
-        "injection",
-        "cream",
-        "ointment",
-        "solution",
-        "suspension",
-        "patch",
-        "spray",
-        "drops",
-        "inhaler",
-        "gel",
-        "lotion",
-        "patch",
-    ):
-        if name in lowered:
-            return name
-    if "adhesive" in lowered or "transdermal system" in lowered:
-        return "patch"
-    return "other"
-
-
 def fetch_fda_labels() -> list[dict[str, Any]]:
     cached = CACHE / "fda_labels.json"
     if cached.exists():
@@ -388,12 +376,13 @@ def fetch_fda_labels() -> list[dict[str, Any]]:
         "openfda.route:INHALATION",
         "openfda.route:NASAL",
         "openfda.route:TRANSDERMAL",
+        "openfda.route:INTRAMUSCULAR",
     ]
     for query in queries:
         url = (
             "https://api.fda.gov/drug/label.json?search="
             + query
-            + "+AND+_exists_:description&limit=15"
+            + "+AND+_exists_:description&limit=20"
         )
         req = Request(url, headers={"User-Agent": "agent-factory-live-domain-proof/1.0"})
         with urlopen(req, timeout=60) as resp:
@@ -426,29 +415,34 @@ def prepare_extraction() -> dict[str, Any]:
     RNG.shuffle(labels)
     cases = []
     for item in labels:
-        text = (item.get("description") or "") + "\n" + (item.get("dosage_forms_and_strengths") or "")
+        text = ((item.get("description") or "") + "\n" + (item.get("dosage_forms_and_strengths") or "")).strip()
+        brand = str(item.get("brand_name") or "").strip()
+        route = str(item.get("route") or "").strip()
+        if not brand or not route or brand.lower() not in text.lower():
+            continue
         cases.append(
             {
                 "id": item["id"],
                 "item_id": item["id"],
                 "expected": {
-                    "brand_name": item["brand_name"],
-                    "route": item["route"],
-                    "form": dosage_form(text),
+                    "brand_name": brand,
+                    "route": route,
                 },
                 "evidence": [
-                    evidence("label_text", text.strip(), "openfda_drug_label"),
+                    evidence("label_text", text, "openfda_drug_label"),
                 ],
             }
         )
         if len(cases) >= 60:
             break
+    if len(cases) < 60:
+        raise SystemExit(f"extraction sample needs 60 labels whose brand appears in the excerpt, got {len(cases)}")
     train, hold = stratified_split(cases, 36, 24, lambda row: row["expected"]["route"])
     out = ROOT / "domains" / "document-extraction"
     write_jsonl(out / "train.jsonl", train)
     write_jsonl(out / "holdout.jsonl", hold)
     (out / "goal.txt").write_text(
-        "Extract the brand name, route of administration, and dosage form from each FDA drug-label excerpt.\n",
+        "Extract the brand name and route of administration from each FDA drug-label excerpt.\n",
         encoding="utf-8",
     )
     blob = json.dumps(labels, sort_keys=True).encode("utf-8")

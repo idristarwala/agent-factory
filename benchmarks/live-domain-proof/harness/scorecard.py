@@ -27,7 +27,11 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Worker: `{report.get('worker_model')}`",
         f"- Steward / arbiter / judge: `{report.get('steward_model')}`",
         "",
-        "This scorecard records what the harness measured. A dry-run uses a fake provider and is not evidence of live accuracy. A live run is the only measurement of goal-plus-data builds.",
+        (
+            "This scorecard records a dry-run with a fake provider. Those numbers are not evidence of live accuracy."
+            if report.get("mode") != "live"
+            else "This scorecard records a live run of goal-plus-data builds."
+        ),
         "",
         "| Domain | Metric | Team | Single | Baseline | Build USD | Team run USD | Single run USD | Team errors | Single errors |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
