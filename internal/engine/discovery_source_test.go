@@ -331,12 +331,48 @@ func TestDiscoverySQLReadsEveryTableAndQuotedNames(t *testing.T) {
 	}
 	ok := false
 	for _, hit := range found {
-		if hit.Path == "model_plan" && fmt.Sprint(hit.Slice["store_id"]) == "S4" && fmt.Sprint(hit.Slice["pos_version"]) == "pos-3.1" {
+		if fmt.Sprint(hit.Slice["store_id"]) == "S4" && fmt.Sprint(hit.Slice["pos_version"]) == "pos-3.1" {
 			ok = true
 		}
 	}
 	if !ok {
 		t.Fatalf("SQL plan missed ticket columns from a later table: path=%s found=%#v", plan.Path, found)
+	}
+}
+
+func TestModelQueryDoesNotHideDetectorName(t *testing.T) {
+	f := openFactory(t)
+	d := loadDiscoveryPackBySliceKeys(t, f, "sku", "supplier_id")
+	planted, holdout := loadPhase13(t, "planted-seed-13")
+	prov := scriptedDiscoveryProvider{plan: map[string]any{
+		"kind":    "sql",
+		"sql":     "SELECT store_id, category, 'slice_difference' AS mechanism, AVG(CAST(sales_qty AS REAL)) AS effect, COUNT(*) AS support FROM records WHERE store_id = 'S3' AND category = 'produce' GROUP BY store_id, category",
+		"measure": "sales_qty",
+	}}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	result, err := f.ConfirmDiscovery(d.ID, planted, holdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	promo, creep := false, false
+	for _, row := range result.Confirmed {
+		slice, _ := row["slice"].(map[string]any)
+		if row["mechanism"] == "slice_difference" && fmt.Sprint(slice["store_id"]) == "S3" && fmt.Sprint(slice["category"]) == "produce" {
+			t.Fatalf("a generic query name replaced the detector finding: %#v", row)
+		}
+		if row["mechanism"] == "promo_spike" && fmt.Sprint(slice["store_id"]) == "S3" && fmt.Sprint(slice["category"]) == "produce" {
+			promo = true
+			if row["source"] == "model_plan" {
+				t.Fatalf("a generic query name took model-plan credit for the detector finding: %#v", row)
+			}
+		}
+		if row["mechanism"] == "supplier_lead_time_creep" && fmt.Sprint(slice["supplier_id"]) == "SUP-C" {
+			creep = true
+		}
+	}
+	if !promo || !creep {
+		t.Fatalf("detector names missing after a generic SQL query: promo=%v creep=%v confirmed=%#v", promo, creep, result.Confirmed)
 	}
 }
 
