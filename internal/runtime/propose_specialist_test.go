@@ -384,7 +384,7 @@ func TestEscalationTriggerTelemetryBudgetAndOfflineDeterminism(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !escalated.Escalated && escalated.Answer == nil {
+	if !escalated.Escalated {
 		t.Fatalf("escalated=%+v", escalated)
 	}
 }

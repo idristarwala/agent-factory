@@ -46,6 +46,23 @@ func New(host Host) *Runner {
 	}
 }
 
+// BindState makes r use the shared token, board, and escalation state from state.
+// The host stays the one passed to New, so a tenant copy can keep its own store.
+func (r *Runner) BindState(state *Runner) {
+	if r == nil || state == nil || r == state {
+		return
+	}
+	r.tokenMu = state.tokenMu
+	r.tokenSinks = state.tokenSinks
+	r.redactMu = state.redactMu
+	r.tokenRedactors = state.tokenRedactors
+	r.boardMu = state.boardMu
+	r.boardSubs = state.boardSubs
+	r.swarmMu = state.swarmMu
+	r.escalateMu = state.escalateMu
+	r.caseEscalation = state.caseEscalation
+}
+
 // Host is the factory surface runtime case execution, propose, tools, and specialists need.
 type Host interface {
 	Now() time.Time

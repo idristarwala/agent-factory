@@ -23,6 +23,16 @@ const (
 )
 
 func (f *Factory) runtimeRunner() *runtime.Runner {
+	state := f.loopState()
+	r := runtime.New(factoryRuntimeHost{f: f})
+	r.BindState(state)
+	return r
+}
+
+// loopState is the process-wide token, board, and escalation state. WithTenant
+// copies the factory, so the runner itself is built per call and uses that
+// copy's store. The shared state stays on one pointer.
+func (f *Factory) loopState() *runtime.Runner {
 	if f.loopMu == nil {
 		f.loopMu = &sync.Mutex{}
 	}
@@ -315,8 +325,32 @@ func (h factoryRuntimeHost) GetProposal(id string) (model.Proposal, error) {
 }
 func (h factoryRuntimeHost) SaveCase(c model.Case) error { return h.f.saveCase(c) }
 func (h factoryRuntimeHost) ObserveCase(ctx context.Context, caseID string, names []string, records []map[string]any) error {
-	_, err := h.f.observe(ctx, caseID, names, nil)
+	_, err := h.f.observe(ctx, caseID, names, inlineEvidenceFromMaps(records))
 	return err
+}
+
+func inlineEvidenceFromMaps(records []map[string]any) []InlineEvidence {
+	if len(records) == 0 {
+		return nil
+	}
+	out := make([]InlineEvidence, 0, len(records))
+	for _, rec := range records {
+		item := InlineEvidence{Value: rec["value"]}
+		if name, ok := rec["name"].(string); ok {
+			item.Name = name
+		}
+		if status, ok := rec["status"].(string); ok {
+			item.Status = model.EvidenceStatus(status)
+		}
+		if source, ok := rec["source"].(string); ok {
+			item.Source = source
+		}
+		if provenance, ok := rec["provenance"].(string); ok {
+			item.Provenance = provenance
+		}
+		out = append(out, item)
+	}
+	return out
 }
 func (h factoryRuntimeHost) Provider() providers.Provider {
 	if h.f == nil {
