@@ -13,10 +13,26 @@ HERE = Path(__file__).resolve().parent
 MANIFEST = json.loads((HERE / "manifest.json").read_text(encoding="utf-8"))
 SAMPLE = HERE / "sample"
 SEED = int(MANIFEST["seed"])
+CASES_PER_SCENARIO = 3
+NULL_CONTROLS = 40
+NEAR_MISSES = (
+    "short_receipt_once",
+    "posted_transfer",
+    "explained_low_count",
+)
+ROOT_CAUSE = {
+    "negative_on_hand": "data_receiving_error",
+    "zero_sale_positive_stock": "other",
+    "repeated_receiving_discrepancy": "data_receiving_error",
+    "case_each_uom": "data_receiving_error",
+    "unposted_transfer": "data_receiving_error",
+    "true_shrink": "true_shrink",
+    "null_control": "none",
+}
+SUPPLIERS = ("SUP-A", "SUP-B", "SUP-C", "SUP-D", "SUP-E", "SUP-R")
 
 
-def case(split: str, scenario: str, store: str, sku: str, extra: dict) -> tuple[dict, dict]:
-    item_id = f"{split}:{scenario}:{store}:{sku}"
+def case(item_id: str, store: str, sku: str, extra: dict, scenario: str) -> tuple[dict, dict]:
     agent = {
         "id": item_id,
         "store_id": store,
@@ -32,57 +48,165 @@ def case(split: str, scenario: str, store: str, sku: str, extra: dict) -> tuple[
         "case_size": extra.get("case_size", 12),
         "window_days": extra.get("window_days", 14),
     }
+    planted = scenario if scenario in ROOT_CAUSE else "null_control"
     label = {
         "id": item_id,
-        "scenario": scenario,
-        "is_exception": "false" if scenario == "null_control" else "true",
-        "root_cause": {
-            "negative_on_hand": "data_receiving_error",
-            "zero_sale_positive_stock": "other",
-            "repeated_receiving_discrepancy": "data_receiving_error",
-            "case_each_uom": "data_receiving_error",
-            "unposted_transfer": "data_receiving_error",
-            "true_shrink": "true_shrink",
-            "null_control": "none",
-        }[scenario],
+        "scenario": planted,
+        "near_miss": scenario if scenario in NEAR_MISSES else "",
+        "is_exception": "false" if planted == "null_control" else "true",
+        "root_cause": ROOT_CAUSE[planted],
         "duplicate_of": extra.get("duplicate_of", ""),
         "label_source": "planted",
     }
     return agent, label
 
 
+def next_ids(prefix: str, index: int) -> tuple[str, str, str]:
+    item_id = f"PI-{prefix}{index:04d}"
+    store = f"S{prefix}{index:02d}"
+    sku = f"K{prefix}{index:02d}"
+    return item_id, store, sku
+
+
+def supplier(rng: random.Random) -> str:
+    return rng.choice(SUPPLIERS)
+
+
+def window(rng: random.Random) -> int:
+    return rng.choice((7, 10, 14, 21, 28))
+
+
+def ordinary(rng: random.Random) -> dict:
+    book = rng.randint(24, 72)
+    sold = rng.randint(2, 12)
+    receipt = rng.randint(4, 16)
+    ordered = receipt
+    return {
+        "book_qty": book,
+        "physical_count": book,
+        "units_sold": sold,
+        "receipt_qty": receipt,
+        "ordered_qty": ordered,
+        "supplier_id": supplier(rng),
+        "transfer_qty": 0,
+        "peer_store_receipt": 0,
+        "case_size": rng.choice((6, 8, 10, 12, 24)),
+        "window_days": window(rng),
+    }
+
+
+def cluster_supplier(copy: int) -> str:
+    return f"SUP-R{copy + 1}"
+
+
+def scenario_extra(scenario: str, rng: random.Random) -> dict:
+    extra = ordinary(rng)
+    if scenario == "negative_on_hand":
+        extra["book_qty"] = -rng.randint(1, 9)
+        extra["physical_count"] = rng.randint(0, 5)
+        extra["units_sold"] = rng.randint(1, 6)
+    elif scenario == "zero_sale_positive_stock":
+        extra["book_qty"] = rng.randint(28, 90)
+        extra["physical_count"] = extra["book_qty"]
+        extra["units_sold"] = 0
+        extra["receipt_qty"] = rng.randint(0, 10)
+        extra["ordered_qty"] = extra["receipt_qty"]
+    elif scenario == "repeated_receiving_discrepancy":
+        extra["ordered_qty"] = rng.randint(10, 28)
+        extra["receipt_qty"] = rng.randint(2, extra["ordered_qty"] - 2)
+        extra["book_qty"] = rng.randint(20, 50)
+        extra["physical_count"] = extra["book_qty"]
+    elif scenario == "case_each_uom":
+        extra["case_size"] = rng.choice((6, 8, 10, 12, 24))
+        extra["ordered_qty"] = rng.randint(2, 7)
+        extra["receipt_qty"] = extra["ordered_qty"] * extra["case_size"]
+        extra["book_qty"] = rng.randint(20, 50)
+        extra["physical_count"] = extra["book_qty"]
+    elif scenario == "unposted_transfer":
+        transfer = rng.randint(4, 16)
+        count = rng.randint(12, 40)
+        extra["transfer_qty"] = transfer
+        extra["physical_count"] = count
+        extra["book_qty"] = count + transfer
+        extra["peer_store_receipt"] = 0
+        extra["receipt_qty"] = rng.randint(0, 8)
+        extra["ordered_qty"] = extra["receipt_qty"]
+    elif scenario == "true_shrink":
+        book = rng.randint(28, 70)
+        sold = rng.randint(3, 10)
+        receipt = rng.randint(0, 12)
+        shrink = rng.randint(4, 12)
+        extra["book_qty"] = book
+        extra["units_sold"] = sold
+        extra["receipt_qty"] = receipt
+        extra["ordered_qty"] = receipt
+        extra["physical_count"] = book - shrink
+        extra["transfer_qty"] = 0
+        extra["peer_store_receipt"] = 0
+        if extra["book_qty"] - extra["physical_count"] == extra["units_sold"]:
+            extra["physical_count"] -= 1
+    elif scenario == "short_receipt_once":
+        extra["ordered_qty"] = rng.randint(10, 24)
+        extra["receipt_qty"] = rng.randint(2, extra["ordered_qty"] - 2)
+        extra["physical_count"] = extra["book_qty"]
+        extra["supplier_id"] = rng.choice(("SUP-A", "SUP-B", "SUP-C", "SUP-D", "SUP-E"))
+    elif scenario == "posted_transfer":
+        transfer = rng.randint(4, 14)
+        extra["transfer_qty"] = transfer
+        extra["peer_store_receipt"] = transfer
+        extra["book_qty"] = rng.randint(20, 50)
+        extra["physical_count"] = extra["book_qty"]
+    elif scenario == "explained_low_count":
+        book = rng.randint(30, 60)
+        sold = rng.randint(4, 12)
+        extra["book_qty"] = book
+        extra["units_sold"] = sold
+        extra["receipt_qty"] = 0
+        extra["ordered_qty"] = 0
+        extra["physical_count"] = book - sold
+    return extra
+
+
 def build_split(split: str, prefix: str, seed: int) -> tuple[list[dict], list[dict]]:
     rng = random.Random(seed)
     agents, labels = [], []
-    scenarios = [
-        ("negative_on_hand", {"book_qty": -3, "physical_count": 0, "units_sold": 2}),
-        ("zero_sale_positive_stock", {"book_qty": 55, "physical_count": 55, "units_sold": 0}),
-        ("repeated_receiving_discrepancy", {"receipt_qty": 6, "ordered_qty": 12, "supplier_id": "SUP-R"}),
-        ("case_each_uom", {"receipt_qty": 24, "ordered_qty": 2, "case_size": 12}),
-        ("unposted_transfer", {"book_qty": 20, "transfer_qty": 10, "peer_store_receipt": 0}),
-        ("true_shrink", {"book_qty": 40, "physical_count": 31, "units_sold": 8, "receipt_qty": 0}),
-        ("null_control", {"book_qty": 40, "physical_count": 40, "units_sold": 8}),
-    ]
-    for i, (scenario, extra) in enumerate(scenarios, start=1):
-        store = f"S{prefix}{i:02d}"
-        sku = f"K{prefix}{i:02d}"
-        extra = dict(extra)
-        extra["units_sold"] = extra.get("units_sold", rng.randint(4, 12))
-        agent, label = case(split, scenario, store, sku, extra)
+    index = 1
+    scenarios = [name for name in MANIFEST["scenarios"] if name != "null_control"]
+    for scenario in scenarios:
+        for copy in range(CASES_PER_SCENARIO):
+            extra = scenario_extra(scenario, rng)
+            if scenario == "repeated_receiving_discrepancy":
+                extra["supplier_id"] = cluster_supplier(copy)
+            item_id, store, sku = next_ids(prefix, index)
+            index += 1
+            agent, label = case(item_id, store, sku, extra, scenario)
+            agents.append(agent)
+            labels.append(label)
+            if scenario == "repeated_receiving_discrepancy":
+                extra2 = dict(extra)
+                extra2["duplicate_of"] = label["id"]
+                extra2["receipt_qty"] = rng.randint(2, extra["ordered_qty"] - 2)
+                extra2["units_sold"] = rng.randint(2, 12)
+                item_id2, store2, sku2 = next_ids(prefix, index)
+                index += 1
+                agent2, label2 = case(item_id2, store2, sku2, extra2, scenario)
+                agents.append(agent2)
+                labels.append(label2)
+    for _ in range(NULL_CONTROLS):
+        extra = ordinary(rng)
+        item_id, store, sku = next_ids(prefix, index)
+        index += 1
+        agent, label = case(item_id, store, sku, extra, "null_control")
         agents.append(agent)
         labels.append(label)
-        if scenario == "repeated_receiving_discrepancy":
-            extra2 = dict(extra)
-            extra2["duplicate_of"] = label["id"]
-            agent2, label2 = case(split, scenario, store, sku + "B", extra2)
-            agent2["id"] = label["id"] + ":2"
-            label2["id"] = agent2["id"]
-            agents.append(agent2)
-            labels.append(label2)
-        if scenario == "null_control":
-            agent2, label2 = case(split, "null_control", store, sku + "B", extra)
-            agents.append(agent2)
-            labels.append(label2)
+    for near in NEAR_MISSES:
+        for _ in range(2):
+            extra = scenario_extra(near, rng)
+            item_id, store, sku = next_ids(prefix, index)
+            index += 1
+            agent, label = case(item_id, store, sku, extra, near)
+            agents.append(agent)
+            labels.append(label)
     return agents, labels
 
 
@@ -106,6 +230,7 @@ def write_sample(out_dir: Path) -> dict:
         "heldout_rows": len(held_a),
         "null_fdr_limit": MANIFEST["null_fdr_limit"],
         "scenarios": MANIFEST["scenarios"],
+        "null_controls_per_split": NULL_CONTROLS,
     }
     (out_dir / "manifest.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     (out_dir / "RULES.md").write_text((HERE / "RULES.md").read_text(encoding="utf-8"), encoding="utf-8")

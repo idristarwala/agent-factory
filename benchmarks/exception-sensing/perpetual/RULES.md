@@ -1,17 +1,21 @@
 # Planted perpetual-inventory scenarios
 
-The generator is seeded with 835. Train uses stores S1xx and SKUs K1xx. Held-out uses stores S2xx and SKUs K2xx.
+The generator is seeded with 835. Train uses stores S1xx and SKUs K1xx. Held-out uses stores S2xx and SKUs K2xx. Agent ids are ordinary `PI-` values and do not name the scenario.
+
+Quantities, case sizes, suppliers, and windows are drawn from the seed. Each split has several cases of every scenario, at least 40 null controls, and near misses.
 
 | Scenario | What is planted | root_cause |
 | --- | --- | --- |
 | negative_on_hand | book quantity below zero | data_receiving_error |
 | zero_sale_positive_stock | no sales across the window, stock stays positive | other |
 | repeated_receiving_discrepancy | the same supplier is short on two receipts | data_receiving_error |
-| case_each_uom | received quantity is off by a case multiple of 12 | data_receiving_error |
-| unposted_transfer | one store drops stock and the other store has no matching receipt | data_receiving_error |
-| true_shrink | physical count is below book with no movement that explains it | true_shrink |
+| case_each_uom | received quantity is the ordered cases times the case size | data_receiving_error |
+| unposted_transfer | a transfer left the shelf and was not posted, so book is the transfer above the count and the peer store has no matching receipt | data_receiving_error |
+| true_shrink | physical count is below book, no transfer is open, and the gap is not equal to units sold | true_shrink |
 | null_control | ordinary receipts, sales, and counts | none |
 
-Repeated receiving discrepancies of the same supplier are one cluster. Later rows get `duplicate_of`.
+Near misses stay null controls: a short receipt that happens once, a transfer that was posted, and a low count whose gap equals units sold.
 
-Null controls must produce no confirmed exceptions. The stated false-discovery limit is 0.05.
+Repeated receiving discrepancies of the same supplier are one cluster. Later rows get `duplicate_of`. Dedup scores that link, not just the scenario name.
+
+Null controls must produce no confirmed exceptions. False-discovery rate is false discoveries divided by everything flagged. The stated limit is 0.05.

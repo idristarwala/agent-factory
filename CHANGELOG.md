@@ -4,7 +4,7 @@
 
 ### Evaluation
 
-- A seeded generator plants perpetual-inventory and shrink scenarios, including null controls. Train and held-out use different stores and SKUs. Scoring reports detection, dedup of repeated receiving discrepancies, and root cause that separates receiving errors from true shrink. Null controls stay under a 0.05 false-discovery limit. See #835.
+- A seeded generator plants perpetual-inventory and shrink scenarios, including null controls and near misses. Train and held-out use different stores, SKUs, and quantities. Agent ids do not name the scenario. Scoring takes predictions keyed by id and reports detection, linked dedup, and root cause. Null controls stay under a 0.05 false-discovery limit. See #835.
 
 ### Domains
 

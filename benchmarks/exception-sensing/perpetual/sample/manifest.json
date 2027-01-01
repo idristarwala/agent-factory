@@ -1,7 +1,7 @@
 {
   "seed": 835,
-  "train_rows": 9,
-  "heldout_rows": 9,
+  "train_rows": 67,
+  "heldout_rows": 67,
   "null_fdr_limit": 0.05,
   "scenarios": [
     "negative_on_hand",
@@ -11,5 +11,6 @@
     "unposted_transfer",
     "true_shrink",
     "null_control"
-  ]
+  ],
+  "null_controls_per_split": 40
 }

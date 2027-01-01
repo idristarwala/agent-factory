@@ -16,6 +16,13 @@ import score  # noqa: E402
 
 SAMPLE = HERE / "sample"
 MANIFEST = json.loads((HERE / "manifest.json").read_text(encoding="utf-8"))
+SCENARIO_TOKENS = tuple(MANIFEST["scenarios"]) + (
+    "data_receiving_error",
+    "true_shrink",
+    "short_receipt_once",
+    "posted_transfer",
+    "explained_low_count",
+)
 
 
 class PerpetualTests(unittest.TestCase):
@@ -32,19 +39,63 @@ class PerpetualTests(unittest.TestCase):
         for name in MANIFEST["scenarios"]:
             self.assertIn(name, report["scenarios_present"])
 
+    def test_ids_and_values_hide_scenario_names(self) -> None:
+        for split in ("train", "heldout"):
+            for row in score.read_jsonl(SAMPLE / split / "agent.jsonl"):
+                blob = json.dumps(row).lower()
+                self.assertTrue(row["id"].startswith("PI-"))
+                for token in SCENARIO_TOKENS:
+                    self.assertNotIn(token.lower(), blob)
+                    self.assertNotIn(token.lower(), row["id"].lower())
+
+    def test_heldout_cases_are_not_copies_of_train(self) -> None:
+        train = {score.feature_key(row) for row in score.read_jsonl(SAMPLE / "train" / "agent.jsonl")}
+        held = {score.feature_key(row) for row in score.read_jsonl(SAMPLE / "heldout" / "agent.jsonl")}
+        self.assertTrue(train)
+        self.assertTrue(held)
+        self.assertLess(len(train & held), min(len(train), len(held)))
+        train_qty = {(row["book_qty"], row["physical_count"], row["receipt_qty"], row["case_size"]) for row in score.read_jsonl(SAMPLE / "train" / "agent.jsonl")}
+        held_qty = {(row["book_qty"], row["physical_count"], row["receipt_qty"], row["case_size"]) for row in score.read_jsonl(SAMPLE / "heldout" / "agent.jsonl")}
+        self.assertNotEqual(train_qty, held_qty)
+
     def test_root_cause_separates_receiving_errors_from_shrink(self) -> None:
-        report = score.score_dir(SAMPLE)
-        self.assertEqual(report["heldout"]["root_cause_accuracy"], 1.0)
         labels = score.read_jsonl(SAMPLE / "heldout" / "labels.jsonl")
         causes = {row["scenario"]: row["root_cause"] for row in labels}
         self.assertEqual(causes["true_shrink"], "true_shrink")
         self.assertEqual(causes["unposted_transfer"], "data_receiving_error")
         self.assertEqual(causes["case_each_uom"], "data_receiving_error")
+        agents = {row["id"]: row for row in score.read_jsonl(SAMPLE / "heldout" / "agent.jsonl")}
+        for label in labels:
+            if label["scenario"] != "unposted_transfer":
+                continue
+            agent = agents[label["id"]]
+            self.assertEqual(agent["book_qty"] - agent["physical_count"], agent["transfer_qty"])
+            self.assertEqual(agent["peer_store_receipt"], 0)
 
     def test_null_controls_stay_under_the_fdr_limit(self) -> None:
         report = score.score_dir(SAMPLE)
+        self.assertGreaterEqual(report["train"]["null_rows"], 40)
+        self.assertGreaterEqual(report["heldout"]["null_rows"], 40)
         self.assertLessEqual(report["train"]["null_fdr"], MANIFEST["null_fdr_limit"])
         self.assertLessEqual(report["heldout"]["null_fdr"], MANIFEST["null_fdr_limit"])
+        flagged = report["heldout"]["flagged"]
+        discoveries = report["heldout"]["false_discoveries"]
+        expected = discoveries / flagged if flagged else 0.0
+        self.assertEqual(report["heldout"]["null_fdr"], round(expected, 4))
+
+    def test_unlinked_repeats_lower_the_dedup_score(self) -> None:
+        train_a = score.read_jsonl(SAMPLE / "train" / "agent.jsonl")
+        held_a = score.read_jsonl(SAMPLE / "heldout" / "agent.jsonl")
+        train_l = score.read_jsonl(SAMPLE / "train" / "labels.jsonl")
+        held_l = score.read_jsonl(SAMPLE / "heldout" / "labels.jsonl")
+        perfect = score.score_predictions(held_a, held_l, score.perfect_predictions(held_l), "perfect")
+        unlinked = score.score_predictions(held_a, held_l, score.unlinked_repeat_predictions(held_l), "unlinked")
+        self.assertEqual(perfect["dedup_recall"], 1.0)
+        self.assertEqual(perfect["detection_recall"], 1.0)
+        self.assertLess(unlinked["dedup_recall"], perfect["dedup_recall"])
+        self.assertGreater(perfect["null_rows"], 0)
+        self.assertGreaterEqual(len(train_a), 40)
+        self.assertGreaterEqual(len(train_l), 40)
 
     def test_offline_generate_does_not_need_network(self) -> None:
         import subprocess
