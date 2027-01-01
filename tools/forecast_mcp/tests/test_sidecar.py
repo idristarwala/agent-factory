@@ -12,7 +12,14 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from forecast_mcp.backends import MissingBackend, _choose_statsforecast_model, choose_auto_model, forecast_series, forecast_tsfm  # noqa: E402
+from forecast_mcp.backends import (  # noqa: E402
+    MissingBackend,
+    _choose_statsforecast_model,
+    choose_auto_model,
+    forecast_series,
+    forecast_tsfm,
+    impute_stockouts,
+)
 from forecast_mcp.server import handle_rpc  # noqa: E402
 
 
@@ -70,6 +77,33 @@ class SidecarTests(unittest.TestCase):
         stdlib = choose_auto_model(list(range(11)), 3, 0)
         self.assertEqual(stdlib["model"], "naive")
         self.assertLess(stdlib["folds"], 2)
+
+    def test_auto_imputes_each_training_fold_separately(self) -> None:
+        observed = [10.0] * 9 + [0.0, 100.0, 100.0]
+        inventory = [5.0] * 9 + [0.0, 5.0, 5.0]
+        full = impute_stockouts(observed, inventory)
+        self.assertEqual(full[9], 40.0)
+        self.assertEqual(impute_stockouts(observed[:10], inventory[:10])[9], 10.0)
+        honest = choose_auto_model(observed, 2, 0, inventory)
+        leaked = choose_auto_model(full, 2, 0)
+        self.assertNotEqual(honest["scores"]["naive"], leaked["scores"]["naive"])
+        got = forecast_series(
+            {"values": observed, "inventory": inventory, "horizon": 2, "backend": "python-stdlib"}
+        )
+        self.assertEqual(got["scores"]["naive"], honest["scores"]["naive"])
+        self.assertNotEqual(got["scores"]["naive"], leaked["scores"]["naive"])
+
+        seen: list[list[float]] = []
+
+        def fake_point(history, horizon, period, model):
+            seen.append(list(history))
+            return [history[-1]] * horizon, model
+
+        with patch("forecast_mcp.backends._statsforecast_point", side_effect=fake_point):
+            _choose_statsforecast_model(observed, 2, 0, inventory)
+        self.assertTrue(seen)
+        self.assertTrue(any(len(train) == 10 and train[-1] == 10.0 for train in seen))
+        self.assertFalse(any(len(train) == 10 and train[-1] == 40.0 for train in seen))
 
     def test_statsforecast_auto_uses_rolling_origin_folds(self) -> None:
         series = [float(i) for i in range(20)]

@@ -209,8 +209,8 @@ func TestAutoDetectsPeriodFromTrainingFoldsOnly(t *testing.T) {
 	if DetectPeriod(history) == DetectPeriod(history[:10]) {
 		t.Fatalf("fixture does not change the detected period: full=%d train=%d", DetectPeriod(history), DetectPeriod(history[:10]))
 	}
-	leaked := ChooseAutoModel(history, 2, DetectPeriod(history), true)
-	honest := ChooseAutoModel(history, 2, 0, true)
+	leaked := ChooseAutoModel(history, nil, 2, DetectPeriod(history), true)
+	honest := ChooseAutoModel(history, nil, 2, 0, true)
 	if leaked.Scores["holt_winters"] == honest.Scores["holt_winters"] && leaked.Scores["seasonal_naive"] == honest.Scores["seasonal_naive"] {
 		t.Fatalf("omitted period still scored with the full-history period: leaked=%#v honest=%#v", leaked.Scores, honest.Scores)
 	}
@@ -308,6 +308,56 @@ func TestSelectShortSeriesKeepsLastValueFallback(t *testing.T) {
 	}
 	if fc.(map[string]any)["selected"] != "naive" {
 		t.Fatalf("forecast_series horizon 4 selected %v", fc.(map[string]any)["selected"])
+	}
+}
+
+func stockoutLeakFixture() (values, inventory []any, observed, stock []float64) {
+	observed = []float64{10, 10, 10, 10, 10, 10, 10, 10, 10, 0, 100, 100}
+	stock = []float64{5, 5, 5, 5, 5, 5, 5, 5, 5, 0, 5, 5}
+	return asAnySeries(observed), asAnySeries(stock), observed, stock
+}
+
+func TestAutoImputesEachTrainingFoldSeparately(t *testing.T) {
+	values, inventory, observed, stock := stockoutLeakFixture()
+	full, _, _ := ImputeStockouts(observed, stock)
+	if full[9] != 40 {
+		t.Fatalf("full-history impute filled %v, want 40", full[9])
+	}
+	trainOnly, _, _ := ImputeStockouts(observed[:10], stock[:10])
+	if trainOnly[9] != 10 {
+		t.Fatalf("training-only impute filled %v, want 10", trainOnly[9])
+	}
+
+	honest := ChooseAutoModel(observed, stock, 2, 0, true)
+	leaked := ChooseAutoModel(full, nil, 2, 0, true)
+	if honest.Scores["naive"] == leaked.Scores["naive"] {
+		t.Fatalf("fixture does not distinguish leaked imputation: honest=%v leaked=%v", honest.Scores["naive"], leaked.Scores["naive"])
+	}
+
+	got, err := Handle(ToolForecastSeries, map[string]any{
+		"values": values, "inventory": inventory, "horizon": 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	scores := row["scores"].(map[string]float64)
+	if scores["naive"] != honest.Scores["naive"] {
+		t.Fatalf("forecast_series naive score %v, want leak-free %v (leaked %v)", scores["naive"], honest.Scores["naive"], leaked.Scores["naive"])
+	}
+	if scores["naive"] == leaked.Scores["naive"] {
+		t.Fatalf("forecast_series scored the full-history imputed fold: %v", scores)
+	}
+
+	sel, err := Handle(ToolSelectForecastModel, map[string]any{
+		"values": values, "inventory": inventory, "horizon": 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selScores := sel.(map[string]any)["scores"].(map[string]float64)
+	if selScores["naive"] != honest.Scores["naive"] {
+		t.Fatalf("select_forecast_model naive score %v, want leak-free %v", selScores["naive"], honest.Scores["naive"])
 	}
 }
 

@@ -86,13 +86,30 @@ func ToolNames() []string {
 }
 
 func pitSeries(args map[string]any) ([]float64, CutoffResult, error) {
+	observed, inventory, cut, err := pitObserved(args)
+	if err != nil {
+		return nil, cut, err
+	}
+	if len(inventory) == len(observed) {
+		// Weeks with nothing to sell say nothing about demand.
+		filled, windows, _ := ImputeStockouts(observed, inventory)
+		cut.Values, cut.ImputedStockouts = filled, windows
+		return filled, cut, nil
+	}
+	return observed, cut, nil
+}
+
+// pitObserved keeps cutoff-aligned sales and inventory. Auto selection imputes
+// each training fold from these observed values so later stockouts cannot
+// rewrite earlier demand.
+func pitObserved(args map[string]any) ([]float64, []float64, CutoffResult, error) {
 	values, stamps, err := ParseSeries(args["values"])
 	if err != nil {
 		if args["history"] != nil {
 			values, stamps, err = ParseSeries(args["history"])
 		}
 		if err != nil {
-			return nil, CutoffResult{}, err
+			return nil, nil, CutoffResult{}, err
 		}
 	}
 	asOf := strings.TrimSpace(fmt.Sprint(args["as_of"]))
@@ -103,36 +120,45 @@ func pitSeries(args map[string]any) ([]float64, CutoffResult, error) {
 	refuse := boolArg(args["refuse_future"], false)
 	cut, err := ApplyCutoff(values, stamps, asOf, cutoff, refuse)
 	if err != nil {
-		return nil, cut, err
+		return nil, nil, cut, err
 	}
+	var inventory []float64
 	if given, isList := args["inventory"].([]any); args["inventory"] != nil && (!isList || len(given) > 0) {
-		inventory, _, err := ParseSeries(args["inventory"])
+		parsed, _, err := ParseSeries(args["inventory"])
 		if err != nil {
-			return nil, cut, fmt.Errorf("inventory cannot be read: %w", err)
+			return nil, nil, cut, fmt.Errorf("inventory cannot be read: %w", err)
 		}
-		if len(inventory) != len(values) {
-			return nil, cut, fmt.Errorf("inventory has %d periods and the series has %d", len(inventory), len(values))
+		if len(parsed) != len(values) {
+			return nil, nil, cut, fmt.Errorf("inventory has %d periods and the series has %d", len(parsed), len(values))
 		}
 		// The same cutoff keeps each stock level beside its own period.
-		stock, err := ApplyCutoff(inventory, stamps, asOf, cutoff, false)
+		stock, err := ApplyCutoff(parsed, stamps, asOf, cutoff, false)
 		if err != nil {
-			return nil, cut, err
+			return nil, nil, cut, err
 		}
-		// Weeks with nothing to sell say nothing about demand.
-		filled, windows, _ := ImputeStockouts(cut.Values, stock.Values)
-		cut.Values, cut.ImputedStockouts = filled, windows
+		inventory = stock.Values
 	}
 	if len(cut.Values) == 0 {
-		return nil, cut, fmt.Errorf("no observations remain at or before the cutoff")
+		return nil, nil, cut, fmt.Errorf("no observations remain at or before the cutoff")
 	}
-	return cut.Values, cut, nil
+	return cut.Values, inventory, cut, nil
+}
+
+func imputedHistory(observed, inventory []float64) ([]float64, []StockoutWindow) {
+	if len(inventory) != len(observed) {
+		return observed, nil
+	}
+	filled, windows, _ := ImputeStockouts(observed, inventory)
+	return filled, windows
 }
 
 func toolForecastSeries(args map[string]any) (any, error) {
-	history, cut, err := pitSeries(args)
+	observed, inventory, cut, err := pitObserved(args)
 	if err != nil {
 		return nil, err
 	}
+	history, windows := imputedHistory(observed, inventory)
+	cut.Values, cut.ImputedStockouts = history, windows
 	horizon := intArg(args["horizon"], 8)
 	if horizon <= 0 {
 		horizon = 8
@@ -143,7 +169,7 @@ func toolForecastSeries(args map[string]any) (any, error) {
 	requested := strings.TrimSpace(fmt.Sprint(args["model"]))
 	requestedPeriod := intArg(args["period"], 0)
 	nonNegative := boolArg(args["non_negative"], true)
-	model, choice := resolveForecastModel(requested, history, horizon, requestedPeriod, nonNegative)
+	model, choice := resolveForecastModel(requested, observed, inventory, horizon, requestedPeriod, nonNegative)
 	period := requestedPeriod
 	if period <= 0 {
 		period = DetectPeriod(history)
@@ -255,7 +281,7 @@ func toolBacktest(args map[string]any) (any, error) {
 		if model == "auto" {
 			// Backtest points are clipped, so selection scores clipped forecasts.
 			// Pass the caller's period, or 0 so each fold detects from training data only.
-			foldModel = ChooseAutoModel(train, horizon, requestedPeriod, true).Model
+			foldModel = ChooseAutoModel(train, nil, horizon, requestedPeriod, true).Model
 			if requestedPeriod <= 0 {
 				foldPeriod = DetectPeriod(train)
 			}
@@ -293,10 +319,12 @@ func toolBacktest(args map[string]any) (any, error) {
 }
 
 func toolSelect(args map[string]any) (any, error) {
-	history, cut, err := pitSeries(args)
+	observed, inventory, cut, err := pitObserved(args)
 	if err != nil {
 		return nil, err
 	}
+	history, windows := imputedHistory(observed, inventory)
+	cut.Values, cut.ImputedStockouts = history, windows
 	horizon := intArg(args["horizon"], 8)
 	class := ClassifyDemand(history)
 	best := ""
@@ -332,7 +360,7 @@ func toolSelect(args map[string]any) (any, error) {
 			reason = "no model completed a backtest; repeating the last value"
 		}
 	} else {
-		choice := ChooseAutoModel(history, horizon, requestedPeriod, boolArg(args["non_negative"], true))
+		choice := ChooseAutoModel(observed, inventory, horizon, requestedPeriod, boolArg(args["non_negative"], true))
 		best = choice.Model
 		reason = choice.Reason
 		metric = choice.Metric

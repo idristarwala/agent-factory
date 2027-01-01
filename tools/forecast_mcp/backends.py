@@ -123,7 +123,72 @@ def _naive(history: Sequence[float], horizon: int) -> list[float]:
     return seasonal_naive(history, horizon, 1)
 
 
-def choose_auto_model(history: Sequence[float], horizon: int, period: int) -> dict[str, Any]:
+def impute_stockouts(sales: Sequence[float], inventory: Sequence[float] | None) -> list[float]:
+    """Fill zero-sales, zero-inventory periods from nearby in-stock demand."""
+    sales = [float(v) for v in sales]
+    if inventory is None or len(inventory) != len(sales):
+        return sales
+    inventory = [float(v) for v in inventory]
+    flags = [sales[i] == 0 and inventory[i] <= 0 for i in range(len(sales))]
+    imputed = list(sales)
+    in_window = False
+    start = 0
+    for i, censored in enumerate(flags):
+        if censored and not in_window:
+            in_window = True
+            start = i
+        if in_window and (not censored or i == len(sales) - 1):
+            end = i if censored and i == len(sales) - 1 else i - 1
+            if end >= start:
+                fill = _neighbor_demand(sales, flags, start, end)
+                for j in range(start, end + 1):
+                    imputed[j] = fill
+            in_window = False
+    return imputed
+
+
+def _neighbor_demand(sales: Sequence[float], censored: Sequence[bool], start: int, end: int) -> float:
+    vals: list[float] = []
+    i = start - 1
+    while i >= 0 and len(vals) < 4:
+        if not censored[i]:
+            vals.append(float(sales[i]))
+        i -= 1
+    i = end + 1
+    while i < len(sales) and len(vals) < 8:
+        if not censored[i]:
+            vals.append(float(sales[i]))
+        i += 1
+    if not vals:
+        return 0.0
+    return max(0.0, sum(vals) / len(vals))
+
+
+def _inventory_arg(args: dict[str, Any], n: int) -> list[float] | None:
+    raw = args.get("inventory")
+    if raw is None:
+        return None
+    inventory = _floats(raw)
+    if not inventory:
+        return None
+    if len(inventory) != n:
+        raise ValueError(f"inventory has {len(inventory)} periods and the series has {n}")
+    return inventory
+
+
+def _fold_train(history: Sequence[float], inventory: Sequence[float] | None, end: int) -> list[float]:
+    train = [float(v) for v in history[:end]]
+    if inventory is None:
+        return train
+    return impute_stockouts(train, inventory[:end])
+
+
+def choose_auto_model(
+    history: Sequence[float],
+    horizon: int,
+    period: int,
+    inventory: Sequence[float] | None = None,
+) -> dict[str, Any]:
     """Pick a stdlib model by rolling-origin MAE on the series itself."""
     history = [float(v) for v in history]
     horizon = max(1, horizon)
@@ -152,7 +217,8 @@ def choose_auto_model(history: Sequence[float], horizon: int, period: int) -> di
     for index, end in enumerate(origins):
         weight = float(len(origins) - index)
         weight_sum += weight
-        train, actual = history[:end], history[end : end + horizon]
+        train = _fold_train(history, inventory, end)
+        actual = history[end : end + horizon]
         fold_period = period or detect_period(train)
         for name, fn in candidates.items():
             # Score the same unclipped forecasts the stdlib path returns.
@@ -172,20 +238,22 @@ def choose_auto_model(history: Sequence[float], horizon: int, period: int) -> di
 
 
 def forecast_series(args: dict[str, Any]) -> dict[str, Any]:
-    history = _floats(args.get("values") or args.get("history") or [])
+    observed = _floats(args.get("values") or args.get("history") or [])
+    inventory = _inventory_arg(args, len(observed))
+    history = impute_stockouts(observed, inventory)
     horizon = int(args.get("horizon") or 8)
     requested_period = int(args.get("period") or 0)
     period = requested_period or detect_period(history)
     backend = str(args.get("backend") or os.environ.get("AGENT_FACTORY_FORECAST_BACKEND") or "auto")
     model = str(args.get("model") or "auto")
     if backend in {"statsforecast", "auto"} and statsforecast_available() and backend != "go-fallback":
-        return _statsforecast(history, horizon, requested_period, model)
+        return _statsforecast(observed, history, inventory, horizon, requested_period, model)
     if backend == "statsforecast":
         raise MissingBackend("statsforecast is required; refusing to present a fallback as statsforecast")
     requested = model
     choice = None
     if model in {"", "auto"}:
-        choice = choose_auto_model(history, horizon, requested_period)
+        choice = choose_auto_model(observed, horizon, requested_period, inventory)
         model = str(choice["model"])
     if model in {"holt_winters", "autoets", "ets"}:
         point = holt_winters(history, horizon, period)
@@ -239,7 +307,12 @@ def _statsforecast_point(history: list[float], horizon: int, period: int, model:
     return [float(v) for v in pred[col].tolist()], col
 
 
-def _choose_statsforecast_model(history: list[float], horizon: int, period: int) -> dict[str, Any]:
+def _choose_statsforecast_model(
+    history: list[float],
+    horizon: int,
+    period: int,
+    inventory: Sequence[float] | None = None,
+) -> dict[str, Any]:
     candidates = ["naive", "autoets", "autoarima", "theta", "mstl"]
     horizon = max(1, horizon)
     min_train = max(8, horizon + 2)
@@ -262,7 +335,8 @@ def _choose_statsforecast_model(history: list[float], horizon: int, period: int)
     for index, end in enumerate(origins):
         weight = float(len(origins) - index)
         weight_sum += weight
-        train, actual = history[:end], history[end : end + horizon]
+        train = _fold_train(history, inventory, end)
+        actual = history[end : end + horizon]
         fold_period = period or detect_period(train)
         for name in candidates:
             if name in failed:
@@ -289,11 +363,18 @@ def _choose_statsforecast_model(history: list[float], horizon: int, period: int)
     }
 
 
-def _statsforecast(history: list[float], horizon: int, requested_period: int, model: str) -> dict[str, Any]:
+def _statsforecast(
+    observed: list[float],
+    history: list[float],
+    inventory: list[float] | None,
+    horizon: int,
+    requested_period: int,
+    model: str,
+) -> dict[str, Any]:
     requested = model
     choice = None
     if model in {"", "auto"}:
-        choice = _choose_statsforecast_model(history, horizon, requested_period)
+        choice = _choose_statsforecast_model(observed, horizon, requested_period, inventory)
         model = str(choice["model"])
     period = requested_period or detect_period(history)
     if model == "naive":

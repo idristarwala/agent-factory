@@ -40,7 +40,7 @@ func forecastCandidate(model string, history []float64, horizon, period int, per
 // cannot support two training folds fall back to repeating the last value.
 // nonNegative must match the forecasts the caller will return: score clipped
 // points only when the returned forecast is clipped.
-func ChooseAutoModel(history []float64, horizon, period int, nonNegative bool) AutoChoice {
+func ChooseAutoModel(history, inventory []float64, horizon, period int, nonNegative bool) AutoChoice {
 	if horizon < 1 {
 		horizon = 1
 	}
@@ -63,7 +63,9 @@ func ChooseAutoModel(history []float64, horizon, period int, nonNegative bool) A
 	for i, end := range origins {
 		weight := float64(len(origins) - i) // most recent origin first
 		weightSum += weight
-		train := history[:end]
+		train := foldTrain(history, inventory, end)
+		// Score the observed holdout. Full-history imputation is reserved for
+		// the final forecast, after a model has been chosen.
 		actual := history[end : end+horizon]
 		foldPeriod := period
 		if foldPeriod <= 0 {
@@ -125,10 +127,19 @@ func mae(actual, pred []float64) float64 {
 	return s / float64(n)
 }
 
-func resolveForecastModel(requested string, history []float64, horizon, period int, nonNegative bool) (string, *AutoChoice) {
+func foldTrain(history, inventory []float64, end int) []float64 {
+	train := history[:end]
+	if len(inventory) != len(history) {
+		return train
+	}
+	filled, _, _ := ImputeStockouts(train, inventory[:end])
+	return filled
+}
+
+func resolveForecastModel(requested string, history, inventory []float64, horizon, period int, nonNegative bool) (string, *AutoChoice) {
 	if !isAutoModel(requested) {
 		return requested, nil
 	}
-	choice := ChooseAutoModel(history, horizon, period, nonNegative)
+	choice := ChooseAutoModel(history, inventory, horizon, period, nonNegative)
 	return choice.Model, &choice
 }
