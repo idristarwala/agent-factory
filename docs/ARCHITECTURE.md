@@ -11,7 +11,8 @@ Every entity, state, and transition named here exists in the code. For the reaso
 | Layer | Package | Role |
 | --- | --- | --- |
 | Process entry | `cmd/agent-factory` | CLI commands, `serve`, `worker`, `queue`, version flags |
-| Engine | `internal/engine` | Operations, authority, learning, actions, recovery |
+| Engine | `internal/engine` | Operations, learning, actions, recovery |
+| Governance | `internal/governance` | Trust ladder, arbiter, approvals, rules, critic, and standing permissions |
 | Discovery | `internal/discovery` | Dataset comparison, detectors, profiling, and the bounded hypothesis loop |
 | Scorecard | `internal/scorecard` | Prove It scorecard build, verify, and publication checks |
 | Learning rules | `internal/learning` | Lesson transition table, conflict settlement, paired assessment |

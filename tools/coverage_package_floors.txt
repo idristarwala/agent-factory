@@ -21,6 +21,7 @@ internal/errs 56.6
 internal/eval 65.5
 internal/evaluator 84.7
 internal/forecast 74.5
+internal/governance 52.6
 internal/ids 74.5
 internal/images 49.5
 internal/learning 60.9

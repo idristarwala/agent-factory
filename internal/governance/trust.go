@@ -1,4 +1,4 @@
-package engine
+package governance
 
 import (
 	"context"
@@ -82,18 +82,18 @@ func declaredToolTier(d model.Domain, toolName string) string {
 	return cfg.DefaultTier
 }
 
-func (f *Factory) currentToolTier(d model.Domain, agentID, toolName string) string {
+func (s *Service) CurrentToolTier(d model.Domain, agentID, toolName string) string {
 	declared := declaredToolTier(d, toolName)
 	if declared == model.ToolTierNever {
 		return model.ToolTierNever
 	}
-	if f == nil || f.Store == nil || d.ID == "" {
+	if s == nil || s.store() == nil || d.ID == "" {
 		return declared
 	}
 	if agentID == "" {
 		agentID = defaultTrustAgent
 	}
-	rec, err := f.Store.GetToolTrust(d.ID, agentID, toolName)
+	rec, err := s.store().GetToolTrust(d.ID, agentID, toolName)
 	if err != nil || rec == nil || strings.TrimSpace(rec.Tier) == "" {
 		return declared
 	}
@@ -103,31 +103,31 @@ func (f *Factory) currentToolTier(d model.Domain, agentID, toolName string) stri
 	return rec.Tier
 }
 
-func (f *Factory) ensureToolTrust(d model.Domain, agentID, toolName string) (model.ToolTrustRecord, error) {
+func (s *Service) ensureToolTrust(d model.Domain, agentID, toolName string) (model.ToolTrustRecord, error) {
 	if agentID == "" {
 		agentID = defaultTrustAgent
 	}
-	if rec, err := f.Store.GetToolTrust(d.ID, agentID, toolName); err != nil {
+	if rec, err := s.store().GetToolTrust(d.ID, agentID, toolName); err != nil {
 		return model.ToolTrustRecord{}, err
 	} else if rec != nil {
 		return *rec, nil
 	}
 	rec := model.ToolTrustRecord{
 		ID: d.ID + ":" + agentID + ":" + toolName, DomainID: d.ID, AgentID: agentID, ToolName: toolName,
-		Tier: declaredToolTier(d, toolName), UpdatedAt: f.Clock.NowISO(),
+		Tier: declaredToolTier(d, toolName), UpdatedAt: s.clock().NowISO(),
 	}
-	return rec, f.Store.PutToolTrust(rec)
+	return rec, s.store().PutToolTrust(rec)
 }
 
-func (f *Factory) recordTierChange(d model.Domain, agentID, toolName, from, to, reason string) error {
+func (s *Service) recordTierChange(d model.Domain, agentID, toolName, from, to, reason string) error {
 	change := model.ToolTierChange{
 		ID: ids.New("tier"), DomainID: d.ID, AgentID: agentID, ToolName: toolName,
-		FromTier: from, ToTier: to, Reason: reason, CreatedAt: f.Clock.NowISO(),
+		FromTier: from, ToTier: to, Reason: reason, CreatedAt: s.clock().NowISO(),
 	}
-	if err := f.Store.PutTierChange(change); err != nil {
+	if err := s.store().PutTierChange(change); err != nil {
 		return err
 	}
-	f.event("tool_tier_change", map[string]any{
+	s.event("tool_tier_change", map[string]any{
 		"domain_id": d.ID, "agent_id": agentID, "tool_name": toolName,
 		"from_tier": from, "to_tier": to, "reason": reason,
 	})
@@ -135,35 +135,35 @@ func (f *Factory) recordTierChange(d model.Domain, agentID, toolName, from, to, 
 }
 
 // ToolTier returns the current tier for a tool in a domain.
-func (f *Factory) ToolTier(domainID, agentID, toolName string) (string, error) {
-	d, err := f.getDomain(domainID)
+func (s *Service) ToolTier(domainID, agentID, toolName string) (string, error) {
+	d, err := s.getDomain(domainID)
 	if err != nil {
 		return "", err
 	}
-	return f.currentToolTier(d, agentID, toolName), nil
+	return s.CurrentToolTier(d, agentID, toolName), nil
 }
 
 // ListToolTrust lists persisted track records for a domain.
-func (f *Factory) ListToolTrust(domainID string) ([]model.ToolTrustRecord, error) {
-	return f.Store.ListToolTrust(domainID)
+func (s *Service) ListToolTrust(domainID string) ([]model.ToolTrustRecord, error) {
+	return s.store().ListToolTrust(domainID)
 }
 
 // ListTierChanges lists recorded promotions and demotions.
-func (f *Factory) ListTierChanges(domainID string) ([]model.ToolTierChange, error) {
-	return f.Store.ListTierChanges(domainID)
+func (s *Service) ListTierChanges(domainID string) ([]model.ToolTierChange, error) {
+	return s.store().ListTierChanges(domainID)
 }
 
 // RecordToolOutcome updates the track record and may promote or demote the tool.
-func (f *Factory) RecordToolOutcome(domainID, agentID, toolName, outcome string) (model.ToolTrustRecord, error) {
-	d, err := f.getDomain(domainID)
+func (s *Service) RecordToolOutcome(domainID, agentID, toolName, outcome string) (model.ToolTrustRecord, error) {
+	d, err := s.getDomain(domainID)
 	if err != nil {
 		return model.ToolTrustRecord{}, err
 	}
-	return f.applyToolOutcome(d, agentID, toolName, outcome)
+	return s.ApplyToolOutcome(d, agentID, toolName, outcome)
 }
 
-func (f *Factory) applyToolOutcome(d model.Domain, agentID, toolName, outcome string) (model.ToolTrustRecord, error) {
-	if d.ID == "" || f.Store == nil {
+func (s *Service) ApplyToolOutcome(d model.Domain, agentID, toolName, outcome string) (model.ToolTrustRecord, error) {
+	if d.ID == "" || s.store() == nil {
 		return model.ToolTrustRecord{}, nil
 	}
 	if !trustLadderActive(d) && declaredToolTier(d, toolName) != model.ToolTierNever {
@@ -172,7 +172,7 @@ func (f *Factory) applyToolOutcome(d model.Domain, agentID, toolName, outcome st
 	if agentID == "" {
 		agentID = defaultTrustAgent
 	}
-	rec, err := f.ensureToolTrust(d, agentID, toolName)
+	rec, err := s.ensureToolTrust(d, agentID, toolName)
 	if err != nil {
 		return rec, err
 	}
@@ -200,8 +200,8 @@ func (f *Factory) applyToolOutcome(d model.Domain, agentID, toolName, outcome st
 			rec.Tier = model.ToolTierNotYet
 		}
 	}
-	rec.UpdatedAt = f.Clock.NowISO()
-	if err := f.Store.PutToolTrust(rec); err != nil {
+	rec.UpdatedAt = s.clock().NowISO()
+	if err := s.store().PutToolTrust(rec); err != nil {
 		return rec, err
 	}
 	if rec.Tier != from {
@@ -209,27 +209,27 @@ func (f *Factory) applyToolOutcome(d model.Domain, agentID, toolName, outcome st
 		if rec.Tier == model.ToolTierNotYet {
 			reason = "policy violation, secret finding, or repeated failure"
 		}
-		_ = f.recordTierChange(d, agentID, toolName, from, rec.Tier, reason)
+		_ = s.recordTierChange(d, agentID, toolName, from, rec.Tier, reason)
 	}
 	return rec, nil
 }
 
-func (f *Factory) enforceNeverAndNotYet(d model.Domain, agentID, toolName string) error {
-	tier := f.currentToolTier(d, agentID, toolName)
+func (s *Service) EnforceNeverAndNotYet(d model.Domain, agentID, toolName string) error {
+	tier := s.CurrentToolTier(d, agentID, toolName)
 	if tier == model.ToolTierNever {
-		_, _ = f.applyToolOutcome(d, agentID, toolName, "violation")
-		f.event("tool_refused", map[string]any{"domain_id": d.ID, "tool_name": toolName, "tier": tier, "reason": "never"})
+		_, _ = s.ApplyToolOutcome(d, agentID, toolName, "violation")
+		s.event("tool_refused", map[string]any{"domain_id": d.ID, "tool_name": toolName, "tier": tier, "reason": "never"})
 		return fmt.Errorf("tool %s is on the never tier and cannot be dispatched", toolName)
 	}
 	cfg := normalizeTrustLadder(d.TrustLadder)
 	if tier == model.ToolTierNotYet && cfg.NotYetDispatch == model.NotYetDispatchDeny {
-		f.event("tool_refused", map[string]any{"domain_id": d.ID, "tool_name": toolName, "tier": tier, "reason": "not_yet"})
+		s.event("tool_refused", map[string]any{"domain_id": d.ID, "tool_name": toolName, "tier": tier, "reason": "not_yet"})
 		return fmt.Errorf("tool %s is not-yet trusted and cannot be dispatched", toolName)
 	}
 	return nil
 }
 
-func (f *Factory) scanToolSecrets(d model.Domain, toolName string, payload any) ([]model.SecretFinding, any, error) {
+func (s *Service) ScanToolSecrets(d model.Domain, toolName string, payload any) ([]model.SecretFinding, any, error) {
 	findings := redact.Scan(payload)
 	redacted := redact.Value(payload)
 	if len(findings) == 0 {
@@ -239,7 +239,7 @@ func (f *Factory) scanToolSecrets(d model.Domain, toolName string, payload any) 
 	for _, item := range findings {
 		out = append(out, model.SecretFinding{Kind: item.Kind, Path: item.Path, Excerpt: item.Excerpt})
 	}
-	f.event("tool_secret_finding", map[string]any{
+	s.event("tool_secret_finding", map[string]any{
 		"domain_id": d.ID, "tool_name": toolName, "count": len(out), "findings": out,
 	})
 	policy := strings.TrimSpace(d.TrustLadder.SecretPolicy)
@@ -328,27 +328,27 @@ func actionCostUSD(action model.Action, content map[string]any) float64 {
 	return 0
 }
 
-func (f *Factory) requireDestructiveApproval(ctx context.Context, c model.Case, d model.Domain, proposal destructiveProposal) error {
-	mode := domainGovernanceMode(d)
+func (s *Service) RequireDestructiveApproval(ctx context.Context, c model.Case, d model.Domain, proposal destructiveProposal) error {
+	mode := DomainGovernanceMode(d)
 	if mode == model.GovernanceAutonomous {
 		policy := normalizeTrustLadder(d.TrustLadder).DestructivePolicy
 		switch policy {
 		case model.DestructivePolicyDeny:
-			f.event("destructive_denied", map[string]any{"case_id": c.ID, "subject": proposal.Subject, "governance_mode": mode, "actor_id": "arbiter"})
+			s.event("destructive_denied", map[string]any{"case_id": c.ID, "subject": proposal.Subject, "governance_mode": mode, "actor_id": "arbiter"})
 			return fmt.Errorf("destructive action %s is denied by autonomous policy", proposal.Subject)
 		case model.DestructivePolicyAllow, model.DestructivePolicyApprove:
 			// allow and approve are explicit operator grants. They do not call a
 			// model. approve means the owner already approved this class of action
 			// for autonomous running; it is not a per-action arbiter verdict.
-			f.event("arbiter_deferred_decision", map[string]any{
+			s.event("arbiter_deferred_decision", map[string]any{
 				"case_id": c.ID, "subject": proposal.Subject, "approved": true, "governance_mode": mode,
 				"actor_id": "policy", "destructive": true, "policy": policy,
 			})
 			return nil
 		case model.DestructivePolicyArbitrate:
-			return f.arbitrateDestructive(ctx, c, d, proposal)
+			return s.ArbitrateDestructive(ctx, c, d, proposal)
 		default:
-			f.event("destructive_denied", map[string]any{"case_id": c.ID, "subject": proposal.Subject, "governance_mode": mode, "actor_id": "arbiter"})
+			s.event("destructive_denied", map[string]any{"case_id": c.ID, "subject": proposal.Subject, "governance_mode": mode, "actor_id": "arbiter"})
 			return fmt.Errorf("destructive action %s is denied by autonomous policy", proposal.Subject)
 		}
 	}
@@ -357,11 +357,11 @@ func (f *Factory) requireDestructiveApproval(ctx context.Context, c model.Case, 
 
 var errNeedsApproval = fmt.Errorf("destructive action requires human approval")
 
-func (f *Factory) destructiveToolGate(ctx context.Context, c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
+func (s *Service) DestructiveToolGate(ctx context.Context, c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
 	if !toolLooksDestructive(d, toolName, args) {
 		return nil, nil
 	}
-	if err := f.requireDestructiveApproval(ctx, c, d, destructiveProposal{
+	if err := s.RequireDestructiveApproval(ctx, c, d, destructiveProposal{
 		Subject: toolName, Kind: "tool", Target: toolName, Params: args,
 	}); err != nil {
 		if err == errNeedsApproval {
@@ -376,23 +376,23 @@ func (f *Factory) destructiveToolGate(ctx context.Context, c model.Case, d model
 	return nil, nil
 }
 
-func (f *Factory) destructiveExecuteGate(c model.Case, d model.Domain, action model.Action, content map[string]any) error {
+func (s *Service) DestructiveExecuteGate(c model.Case, d model.Domain, action model.Action, content map[string]any) error {
 	if !actionLooksDestructive(d, action, content) {
 		return nil
 	}
-	if err := f.requireDestructiveApproval(f.callContext(c.ID), c, d, destructiveProposal{
+	if err := s.RequireDestructiveApproval(s.callContext(c.ID), c, d, destructiveProposal{
 		Subject: first(action.Target, action.ID), Kind: "action", Target: action.Target, Params: content, Action: &action,
 	}); err != nil {
 		if err == errNeedsApproval {
 			if action.StandingPermissionID != "" {
-				return f.refuse("Execute", "destructive send, pay, or delete requires a person; standing permission is not enough")
+				return s.refuse("Execute", "destructive send, pay, or delete requires a person; standing permission is not enough")
 			}
 			if action.AuthorizationID == "" {
-				return f.refuse("Execute", "destructive action requires human approval")
+				return s.refuse("Execute", "destructive action requires human approval")
 			}
 			return nil
 		}
-		return f.refuse("Execute", err.Error())
+		return s.refuse("Execute", err.Error())
 	}
 	return nil
 }

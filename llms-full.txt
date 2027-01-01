@@ -65,6 +65,7 @@ A restart moves `sent` to `unknown`. An unknown result is never resent blindly. 
 - Explanations are read from the record.
 - The engine contains no names from any field of work.
 - Prove It scorecard build and verification live in `internal/scorecard`. The engine still locks the evaluator and persists the run.
+- Trust ladder, arbiter, approvals, rules, critic reviews, quorum, and standing permissions live in `internal/governance`. The engine still runs cases and supplies the host.
 
 ## Domains
 

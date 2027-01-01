@@ -1,4 +1,4 @@
-package engine
+package governance
 
 import (
 	"encoding/json"
@@ -9,95 +9,95 @@ import (
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
-func (f *Factory) AuthorizeSession(previewID, actorID string, hours float64, standingID, secondActor, sessionID string) (model.Authorization, error) {
-	authz, err := f.Authorize(previewID, actorID, hours, standingID, secondActor)
+func (s *Service) AuthorizeSession(previewID, actorID string, hours float64, standingID, secondActor, sessionID string) (model.Authorization, error) {
+	authz, err := s.Authorize(previewID, actorID, hours, standingID, secondActor)
 	if err != nil {
 		return authz, err
 	}
-	secret, err := f.SessionSecret()
+	secret, err := s.SessionSecret()
 	if err != nil {
 		return authz, err
 	}
 	authz.SessionID = sessionID
 	authz.Signature = quorumSignature(secret, authz.ID, actorID, sessionID, authz.CreatedAt)
-	if err := f.save("authorization", authz.ID, authz); err != nil {
+	if err := s.save("authorization", authz.ID, authz); err != nil {
 		return authz, err
 	}
 	return authz, nil
 }
 
-func (f *Factory) CosignSession(authID, actorID, sessionID string) (model.Authorization, error) {
-	raw, err := f.Store.Get("authorization", authID)
+func (s *Service) CosignSession(authID, actorID, sessionID string) (model.Authorization, error) {
+	raw, err := s.store().Get("authorization", authID)
 	if err != nil {
 		return model.Authorization{}, err
 	}
 	if raw == nil {
-		return model.Authorization{}, f.refuse("Authorize", "unknown authorization")
+		return model.Authorization{}, s.refuse("Authorize", "unknown authorization")
 	}
 	authz, err := decode[model.Authorization](raw)
 	if err != nil {
 		return model.Authorization{}, err
 	}
 	if sessionID != "" && authz.SessionID != "" && sessionID == authz.SessionID {
-		return model.Authorization{}, f.refuse("Authorize", "a distinct second session must cosign")
+		return model.Authorization{}, s.refuse("Authorize", "a distinct second session must cosign")
 	}
-	authz, err = f.Cosign(authID, actorID)
+	authz, err = s.Cosign(authID, actorID)
 	if err != nil {
 		return authz, err
 	}
-	secret, err := f.SessionSecret()
+	secret, err := s.SessionSecret()
 	if err != nil {
 		return authz, err
 	}
 	authz.SecondSessionID = sessionID
-	authz.SecondSignature = quorumSignature(secret, authz.ID, actorID, sessionID, f.Clock.NowISO())
-	if err := f.save("authorization", authz.ID, authz); err != nil {
+	authz.SecondSignature = quorumSignature(secret, authz.ID, actorID, sessionID, s.clock().NowISO())
+	if err := s.save("authorization", authz.ID, authz); err != nil {
 		return authz, err
 	}
 	return authz, nil
 }
 
-func (f *Factory) DomainNeedsForceQuorum(domainID string) bool {
-	d, err := f.getDomain(domainID)
+func (s *Service) DomainNeedsForceQuorum(domainID string) bool {
+	d, err := s.getDomain(domainID)
 	if err != nil {
 		return false
 	}
 	return d.HighRiskRequiresTwoPeople
 }
 
-func (f *Factory) RequestForceOverride(kind, subjectID, domainID, actorID, sessionID, reason string, payload map[string]any) (model.ForceOverride, error) {
+func (s *Service) RequestForceOverride(kind, subjectID, domainID, actorID, sessionID, reason string, payload map[string]any) (model.ForceOverride, error) {
 	if reason == "" {
-		return model.ForceOverride{}, f.refuse("override", "override requires a non-empty override_reason")
+		return model.ForceOverride{}, s.refuse("override", "override requires a non-empty override_reason")
 	}
-	person, err := f.person(actorID)
+	person, err := s.person(actorID)
 	if err != nil {
 		return model.ForceOverride{}, err
 	}
 	if !overrideAuthority(person) {
-		return model.ForceOverride{}, f.refuse("override", "override needs owner or policy authority")
+		return model.ForceOverride{}, s.refuse("override", "override needs owner or policy authority")
 	}
-	secret, err := f.SessionSecret()
+	secret, err := s.SessionSecret()
 	if err != nil {
 		return model.ForceOverride{}, err
 	}
 	row := model.ForceOverride{
 		ID: ids.New("ovr"), Kind: kind, SubjectID: subjectID, DomainID: domainID, ActorID: actorID,
-		SessionID: sessionID, Reason: reason, Payload: payload, Status: "pending_second_approval", CreatedAt: f.Clock.NowISO(),
+		SessionID: sessionID, Reason: reason, Payload: payload, Status: "pending_second_approval", CreatedAt: s.clock().NowISO(),
 	}
 	row.Signature = quorumSignature(secret, row.ID, actorID, sessionID, row.CreatedAt)
-	if err := f.Store.PutForceOverride(store.ForceOverride{
+	if err := s.store().PutForceOverride(store.ForceOverride{
 		ID: row.ID, Kind: row.Kind, SubjectID: row.SubjectID, DomainID: row.DomainID, ActorID: row.ActorID,
 		SessionID: row.SessionID, Signature: row.Signature, Reason: row.Reason, Payload: encodePayload(payload),
 		Status: row.Status, CreatedAt: row.CreatedAt,
 	}); err != nil {
 		return model.ForceOverride{}, err
 	}
-	f.event("force_override_requested", map[string]any{"id": row.ID, "kind": kind, "subject_id": subjectID, "actor_id": actorID})
+	s.event("force_override_requested", map[string]any{"id": row.ID, "kind": kind, "subject_id": subjectID, "actor_id": actorID})
 	return row, nil
 }
 
-func (f *Factory) CosignForceOverride(id, actorID, sessionID string) (model.ForceOverride, any, error) {
-	raw, err := f.Store.GetForceOverride(id)
+func (s *Service) CosignForceOverride(id, actorID, sessionID string) (model.ForceOverride, any, error) {
+	raw, err := s.store().GetForceOverride(id)
 	if err != nil {
 		return model.ForceOverride{}, nil, err
 	}
@@ -105,57 +105,56 @@ func (f *Factory) CosignForceOverride(id, actorID, sessionID string) (model.Forc
 		return model.ForceOverride{}, nil, errs.Refuse("unknown override")
 	}
 	if raw.Status != "pending_second_approval" {
-		return model.ForceOverride{}, nil, f.refuse("override", "override is not waiting for a second person")
+		return model.ForceOverride{}, nil, s.refuse("override", "override is not waiting for a second person")
 	}
 	if actorID == "" || actorID == raw.ActorID {
-		return model.ForceOverride{}, nil, f.refuse("override", "a distinct second person must cosign")
+		return model.ForceOverride{}, nil, s.refuse("override", "a distinct second person must cosign")
 	}
 	if sessionID != "" && raw.SessionID != "" && sessionID == raw.SessionID {
-		return model.ForceOverride{}, nil, f.refuse("override", "a distinct second session must cosign")
+		return model.ForceOverride{}, nil, s.refuse("override", "a distinct second session must cosign")
 	}
-	person, err := f.person(actorID)
+	person, err := s.person(actorID)
 	if err != nil {
 		return model.ForceOverride{}, nil, err
 	}
 	if !overrideAuthority(person) {
-		return model.ForceOverride{}, nil, f.refuse("override", "override needs owner or policy authority")
+		return model.ForceOverride{}, nil, s.refuse("override", "override needs owner or policy authority")
 	}
-	secret, err := f.SessionSecret()
+	secret, err := s.SessionSecret()
 	if err != nil {
 		return model.ForceOverride{}, nil, err
 	}
 	raw.SecondActorID = actorID
 	raw.SecondSessionID = sessionID
-	raw.SecondSignature = quorumSignature(secret, raw.ID, actorID, sessionID, f.Clock.NowISO())
+	raw.SecondSignature = quorumSignature(secret, raw.ID, actorID, sessionID, s.clock().NowISO())
 	raw.Status = "approved"
-	raw.SettledAt = f.Clock.NowISO()
-	if err := f.Store.PutForceOverride(*raw); err != nil {
+	raw.SettledAt = s.clock().NowISO()
+	if err := s.store().PutForceOverride(*raw); err != nil {
 		return model.ForceOverride{}, nil, err
 	}
-	result, err := f.applyForceOverride(*raw)
+	result, err := s.applyForceOverride(*raw)
 	if err != nil {
 		return publicOverride(*raw), nil, err
 	}
-	f.event("force_override_cosign", map[string]any{"id": raw.ID, "actor_id": actorID})
+	s.event("force_override_cosign", map[string]any{"id": raw.ID, "actor_id": actorID})
 	return publicOverride(*raw), result, nil
 }
 
-func (f *Factory) applyForceOverride(raw store.ForceOverride) (any, error) {
+func (s *Service) applyForceOverride(raw store.ForceOverride) (any, error) {
 	var payload map[string]any
 	_ = json.Unmarshal([]byte(raw.Payload), &payload)
 	switch raw.Kind {
 	case "activate_lesson":
-		consented := stringSlice(payload["consented_case_ids"])
-		return f.ActivateLessonForceReason(raw.SubjectID, raw.ActorID, consented, true, raw.Reason)
+		return s.Host.ApplyForceOverride(raw.Kind, raw.SubjectID, raw.ActorID, raw.Reason, payload)
 	case "promote_specialists":
-		return f.PromoteSpecialists(raw.SubjectID, raw.ActorID, raw.Reason, true)
+		return s.Host.ApplyForceOverride(raw.Kind, raw.SubjectID, raw.ActorID, raw.Reason, payload)
 	default:
-		return nil, f.refuse("override", "unknown override kind")
+		return nil, s.refuse("override", "unknown override kind")
 	}
 }
 
-func (f *Factory) ListForceOverrides(status string) ([]model.ForceOverride, error) {
-	rows, err := f.Store.ListForceOverrides(status)
+func (s *Service) ListForceOverrides(status string) ([]model.ForceOverride, error) {
+	rows, err := s.store().ListForceOverrides(status)
 	if err != nil {
 		return nil, err
 	}
