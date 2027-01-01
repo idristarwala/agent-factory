@@ -4,6 +4,7 @@
 
 ### Evaluation
 
+- The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
 - A seeded generator plants perpetual-inventory and shrink scenarios, including null controls and near misses. Train and held-out use different stores, SKUs, and quantities. Agent ids do not name the scenario. Scoring takes predictions keyed by id and reports detection, linked dedup, and root cause. Null controls stay under a 0.05 false-discovery limit. See #835.
 
 ### Domains

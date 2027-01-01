@@ -1,0 +1,41 @@
+{"created_date": "2026-11-01", "description": "DC East; SUP-024; the supplier date misses the required receipt day.", "id": "EX-100008", "related_id": "", "site": "DC East", "supplier_id": "SUP-024"}
+{"created_date": "2026-11-01", "description": "DC West; SUP-038; the supplier has not confirmed the purchase order.", "id": "EX-100053", "related_id": "", "site": "DC West", "supplier_id": "SUP-038"}
+{"created_date": "2026-11-01", "description": "DC West; SUP-008; case and each counts were mixed on the acknowledgement.", "id": "EX-100115", "related_id": "", "site": "DC West", "supplier_id": "SUP-008"}
+{"created_date": "2026-11-02", "description": "DC East; SUP-019; no acknowledgement came back for the open order.", "id": "EX-100054", "related_id": "", "site": "DC East", "supplier_id": "SUP-019"}
+{"created_date": "2026-11-02", "description": "DC East; SUP-031; accounts payable cannot clear the invoice against the receipt.", "id": "EX-100065", "related_id": "", "site": "DC East", "supplier_id": "SUP-031"}
+{"created_date": "2026-11-02", "description": "Plant 2; no supplier; the forecast was rewritten by more than the allowed swing.", "id": "EX-100069", "related_id": "", "site": "Plant 2", "supplier_id": ""}
+{"created_date": "2026-11-02", "description": "Plant 2; no supplier; projected available stock runs out inside the replenishment window.", "id": "EX-100075", "related_id": "", "site": "Plant 2", "supplier_id": ""}
+{"created_date": "2026-11-02", "description": "DC West; SUP-015; the acknowledgement quantity does not match the order within tolerance.", "id": "EX-100080", "related_id": "", "site": "DC West", "supplier_id": "SUP-015"}
+{"created_date": "2026-11-02", "description": "Plant 1; SUP-014; delivered units are over or under the packing list.", "id": "EX-100094", "related_id": "", "site": "Plant 1", "supplier_id": "SUP-014"}
+{"created_date": "2026-11-03", "description": "Plant 2; no supplier; customs has not released the inbound load.", "id": "EX-100000", "related_id": "", "site": "Plant 2", "supplier_id": ""}
+{"created_date": "2026-11-03", "description": "DC East; no supplier; the freight invoice does not match the rated shipment.", "id": "EX-100021", "related_id": "", "site": "DC East", "supplier_id": ""}
+{"created_date": "2026-11-03", "description": "Plant 2; SUP-020; the warehouse has the delivery and the system still shows it open.", "id": "EX-100055", "related_id": "", "site": "Plant 2", "supplier_id": "SUP-020"}
+{"created_date": "2026-11-03", "description": "Plant 2; SUP-028; a request arrived to replace the supplier account on file.", "id": "EX-100063", "related_id": "", "site": "Plant 2", "supplier_id": "SUP-028"}
+{"created_date": "2026-11-03", "description": "Plant 2; no supplier; customs has not released the inbound load.", "id": "EX-100072", "related_id": "", "site": "Plant 2", "supplier_id": ""}
+{"created_date": "2026-11-03", "description": "DC East; no supplier; the customer short-paid and left a deduction.", "id": "EX-100086", "related_id": "", "site": "DC East", "supplier_id": ""}
+{"created_date": "2026-11-03", "description": "DC West; SUP-027; the acknowledgement names a substitute product.", "id": "EX-100098", "related_id": "", "site": "DC West", "supplier_id": "SUP-027"}
+{"created_date": "2026-11-03", "description": "DC West; SUP-010; the same invoice appears to have been entered twice.", "id": "EX-100114", "related_id": "", "site": "DC West", "supplier_id": "SUP-010"}
+{"created_date": "2026-11-04", "description": "Plant 1; no supplier; planning parameters on the item master do not match operations.", "id": "EX-100016", "related_id": "", "site": "Plant 1", "supplier_id": ""}
+{"created_date": "2026-11-04", "description": "Plant 1; no supplier; the schedule needs more hours than the line can run.", "id": "EX-100028", "related_id": "", "site": "Plant 1", "supplier_id": ""}
+{"created_date": "2026-11-04", "description": "DC East; no supplier; the carrier did not collect the shipment.", "id": "EX-100030", "related_id": "", "site": "DC East", "supplier_id": ""}
+{"created_date": "2026-11-04", "description": "DC East; SUP-019; no acknowledgement came back for the open order.", "id": "EX-100032", "related_id": "", "site": "DC East", "supplier_id": "SUP-019"}
+{"created_date": "2026-11-04", "description": "DC West; no supplier; the shipment is tracking later than the promised arrival.", "id": "EX-100041", "related_id": "", "site": "DC West", "supplier_id": ""}
+{"created_date": "2026-11-04", "description": "DC West; no supplier; on-hand quantity sits well above the target band.", "id": "EX-100052", "related_id": "", "site": "DC West", "supplier_id": ""}
+{"created_date": "2026-11-04", "description": "Plant 2; SUP-019; the supplier has not confirmed the purchase order.", "id": "EX-100071", "related_id": "", "site": "Plant 2", "supplier_id": "SUP-019"}
+{"created_date": "2026-11-04", "description": "Plant 1; SUP-026; the supplier has not confirmed the purchase order.", "id": "EX-100113", "related_id": "", "site": "Plant 1", "supplier_id": "SUP-026"}
+{"created_date": "2026-11-05", "description": "Plant 2; no supplier; the tender came back rejected.", "id": "EX-100082", "related_id": "", "site": "Plant 2", "supplier_id": ""}
+{"created_date": "2026-11-05", "description": "DC West; SUP-019; the supplier has not confirmed the purchase order.", "id": "EX-100101", "related_id": "", "site": "DC West", "supplier_id": "SUP-019"}
+{"created_date": "2026-11-06", "description": "DC East; SUP-017; the supplier acknowledgement quotes a price beyond tolerance.", "id": "EX-100039", "related_id": "", "site": "DC East", "supplier_id": "SUP-017"}
+{"created_date": "2026-11-06", "description": "Plant 1; SUP-040; the supplier acknowledgement quotes a price beyond tolerance.", "id": "EX-100070", "related_id": "", "site": "Plant 1", "supplier_id": "SUP-040"}
+{"created_date": "2026-11-06", "description": "Plant 1; SUP-019; the supplier has not confirmed the purchase order.", "id": "EX-100083", "related_id": "", "site": "Plant 1", "supplier_id": "SUP-019"}
+{"created_date": "2026-11-06", "description": "DC East; SUP-017; the confirmed unit price sits outside the agreed band.", "id": "EX-100085", "related_id": "", "site": "DC East", "supplier_id": "SUP-017"}
+{"created_date": "2026-11-09", "description": "DC East; SUP-019; no acknowledgement came back for the open order.", "id": "EX-100005", "related_id": "", "site": "DC East", "supplier_id": "SUP-019"}
+{"created_date": "2026-11-11", "description": "DC East; SUP-007; the inbound lot failed the quality check.", "id": "EX-100033", "related_id": "", "site": "DC East", "supplier_id": "SUP-007"}
+{"created_date": "2026-11-14", "description": "Plant 1; SUP-007; the confirmed unit price sits outside the agreed band.", "id": "EX-100022", "related_id": "", "site": "Plant 1", "supplier_id": "SUP-007"}
+{"created_date": "2026-11-21", "description": "DC West; SUP-020; the receipt includes crushed or broken units.", "id": "EX-100002", "related_id": "", "site": "DC West", "supplier_id": "SUP-020"}
+{"created_date": "2026-11-25", "description": "Plant 1; SUP-007; the supplier acknowledgement quotes a price beyond tolerance.", "id": "EX-100107", "related_id": "", "site": "Plant 1", "supplier_id": "SUP-007"}
+{"created_date": "2026-12-05", "description": "DC East; SUP-007; the confirmed unit price sits outside the agreed band.", "id": "EX-100042", "related_id": "", "site": "DC East", "supplier_id": "SUP-007"}
+{"created_date": "2026-12-06", "description": "DC West; SUP-007; the supplier acknowledgement quotes a price beyond tolerance.", "id": "EX-100006", "related_id": "", "site": "DC West", "supplier_id": "SUP-007"}
+{"created_date": "2026-12-06", "description": "DC West; SUP-007; the confirmed unit price sits outside the agreed band.", "id": "EX-100036", "related_id": "", "site": "DC West", "supplier_id": "SUP-007"}
+{"created_date": "2026-12-11", "description": "DC East; SUP-007; the supplier acknowledgement quotes a price beyond tolerance.", "id": "EX-100084", "related_id": "", "site": "DC East", "supplier_id": "SUP-007"}
+{"created_date": "2026-12-12", "description": "DC West; SUP-007; the confirmed unit price sits outside the agreed band.", "id": "EX-100109", "related_id": "", "site": "DC West", "supplier_id": "SUP-007"}
