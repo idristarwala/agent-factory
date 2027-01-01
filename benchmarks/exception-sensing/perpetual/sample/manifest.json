@@ -1,0 +1,16 @@
+{
+  "seed": 835,
+  "train_rows": 67,
+  "heldout_rows": 67,
+  "null_fdr_limit": 0.05,
+  "scenarios": [
+    "negative_on_hand",
+    "zero_sale_positive_stock",
+    "repeated_receiving_discrepancy",
+    "case_each_uom",
+    "unposted_transfer",
+    "true_shrink",
+    "null_control"
+  ],
+  "null_controls_per_split": 40
+}

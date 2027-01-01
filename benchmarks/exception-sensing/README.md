@@ -15,3 +15,35 @@ python3 -m unittest discover -s benchmarks/exception-sensing/heizen/tests
 ```
 
 See `ATTRIBUTION.md` for the CC BY 4.0 credit.
+
+## DataCo
+
+`dataco/prepare.py` downloads the public Kaggle mirror, checks the recorded sha256, drops customer personal columns, and writes a chronological split. CI uses the committed sample in `dataco/sample/` and makes no network or paid calls.
+
+```bash
+python3 benchmarks/exception-sensing/dataco/prepare.py --offline
+python3 benchmarks/exception-sensing/dataco/score.py --offline
+python3 -m unittest discover -s benchmarks/exception-sensing/dataco/tests
+```
+
+See `dataco/ATTRIBUTION.md` for the source credit.
+
+## Store inventory
+
+`inventory/prepare.py` downloads the public Kaggle file, checks the recorded sha256, and derives exceptions with the rules in `inventory/RULES.md`. CI uses the committed sample in `inventory/sample/` and makes no network or paid calls.
+
+```bash
+python3 benchmarks/exception-sensing/inventory/prepare.py --offline
+python3 benchmarks/exception-sensing/inventory/score.py --offline
+python3 -m unittest discover -s benchmarks/exception-sensing/inventory/tests
+```
+
+## Perpetual inventory
+
+`perpetual/generate.py` writes a seeded train and held-out set with planted scenarios, null controls, and near misses. Labels stay out of the agent files. CI regenerates the set offline and makes no network or paid calls.
+
+```bash
+python3 benchmarks/exception-sensing/perpetual/generate.py --offline
+python3 benchmarks/exception-sensing/perpetual/score.py --offline
+python3 -m unittest discover -s benchmarks/exception-sensing/perpetual/tests
+```

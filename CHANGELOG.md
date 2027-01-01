@@ -10,6 +10,9 @@
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
+- The DataCo late-delivery adapter drops customer personal columns, splits by order date, and keeps canceled shipments out of the on-time class. Detection, order-item dedup, and slice attribution score predictions keyed by id. Majority and per-mode baselines are learned on train. Severity, owner role, and resolution kind are derived by documented rules. CI uses the committed sample. See #833.
+- Store-inventory exceptions are derived by versioned rules for forecast divergence, low days of cover, and promo-adjusted overstock. Holiday, promotion, and weather days are distractors unless a rule fires. Detection, consecutive-day dedup, and root-cause attribution score predictions keyed by id. CI uses the committed CC0 sample. See #834.
+- A seeded generator plants perpetual-inventory and shrink scenarios, including null controls and near misses. Train and held-out use different stores, SKUs, and quantities. Agent ids do not name the scenario. Scoring takes predictions keyed by id and reports detection, linked dedup, and root cause. Null controls stay under a 0.05 false-discovery limit. See #835.
 
 ### Domains
 
@@ -18,6 +21,7 @@
 
 ### CI
 
+- Required checks `go`, `postgres`, `web`, `binary-quickstart`, and `agent-docs` now also run on GitHub `merge_group` events. Check names stay the same. The merge-queue rule is not enabled. See #935.
 - Engine tests are packed into CI shards by recorded duration instead of a hash of the test name. A checked-in duration file and `scripts/engine_shard.go` assign every listed test to exactly one shard, including tests that have no recorded time yet. `internal/lessons`, `internal/api`, and `internal/store` run in their own jobs. The required `go` check still waits for every Go job and still enforces the same race, vet, gofmt, and coverage floors. See #762.
 
 ### UI
@@ -31,6 +35,7 @@
 
 ### Store
 
+- PostgreSQL `ClaimWork` now emits `LIMIT 1 FOR UPDATE SKIP LOCKED`. Completing, failing, dead-lettering, and renewing a work lease update `work_queue` only when the fencing token still matches, so a stale worker cannot overwrite a job another worker has claimed. See #926.
 - Schema version 26 adds the append-only `outcome_audit` hash chain used by outcome-grounded autonomy. SQLite and PostgreSQL both migrate it up and down. See #673.
 - Lesson withdrawal and pause look up affected proposals and actions in the indexed `lesson_usage` table. Schema version 25 backfills that table from existing records. Saving a proposal or action updates the record and its usage rows in one transaction. Tenant filters are bound with typed helpers, including the default empty tenant, and store tests cover every migration up and down on SQLite and PostgreSQL. The Go coverage floor is 60%. See #761.
 

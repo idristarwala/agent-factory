@@ -169,14 +169,15 @@
       "source_url": "https://data.mendeley.com/datasets/8gx2fvg2k6/5",
       "kaggle_url": "https://www.kaggle.com/datasets/shashwatwork/dataco-smart-supply-chain-for-big-data-analysis",
       "license": "Mendeley CC-BY; Kaggle listing CC0",
-      "checksum": "record-after-download",
-      "access": "manual",
-      "manual_download": true,
-      "login_required": true,
+      "checksum": "96f3a04ce2e5384248b393f20221ab9d16b33f94b9af72439170e8e220d7b0b1",
+      "checksum_algorithm": "sha256",
+      "access": "public",
+      "manual_download": false,
+      "login_required": false,
       "redistribute_in_git": false,
       "fixture": "benchmarks/phase13/fixtures/inventory/dataco",
       "cost_assumptions": "benchmarks/phase13/costs/dataco.json",
-      "notes": "Kaggle download needs a login. Warehouse and backorder fields are absent; grade only dimensions present, or use controlled injections."
+      "notes": "The Kaggle API download works without login. CC BY 4.0 allows a small derived sample; the full file stays out of git. Warehouse and backorder fields are absent; grade only dimensions present, or use controlled injections."
     },
     {
       "id": "online-retail-ii",
