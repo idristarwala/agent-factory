@@ -198,6 +198,10 @@ func toolBacktest(args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	values, err = imputeAlignedStock(values, args["inventory"])
+	if err != nil {
+		return nil, err
+	}
 	horizon := intArg(args["horizon"], 8)
 	period := intArg(args["period"], 0)
 	if period <= 0 {
@@ -571,6 +575,27 @@ func holdoutMASE(series []float64, horizon, period int) float64 {
 	actual := series[len(series)-horizon:]
 	point := HoltWinters(train, horizon, period)
 	return MASE(actual, point, train, period)
+}
+
+// imputeAlignedStock fills censored weeks when inventory is present. An empty
+// inventory is treated as no stock, matching the other forecasting tools.
+func imputeAlignedStock(values []float64, raw any) ([]float64, error) {
+	if raw == nil {
+		return values, nil
+	}
+	if given, isList := raw.([]any); isList && len(given) == 0 {
+		return values, nil
+	}
+	inventory, _, err := ParseSeries(raw)
+	if err != nil {
+		return nil, fmt.Errorf("inventory cannot be read: %w", err)
+	}
+	stock, err := periodStock(values, inventory)
+	if err != nil {
+		return nil, err
+	}
+	filled, _, _ := ImputeStockouts(values, stock)
+	return filled, nil
 }
 
 // periodStock maps stock readings onto the series periods.

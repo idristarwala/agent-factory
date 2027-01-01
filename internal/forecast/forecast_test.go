@@ -201,7 +201,7 @@ func TestEightFlowsAcceptNineStockLevels(t *testing.T) {
 	flows := []any{12.0, 9.0, 11.0, 8.0, 10.0, 7.0, 9.0, 6.0}
 	levels := []any{40.0, 28.0, 19.0, 30.0, 22.0, 12.0, 25.0, 16.0, 10.0}
 	for _, tool := range []string{
-		ToolForecastSeries, ToolSelectForecastModel, ToolClassifyDemand,
+		ToolForecastSeries, ToolBacktestForecast, ToolSelectForecastModel, ToolClassifyDemand,
 		ToolForecastIntermittent, ToolDetectRegimes, ToolResidualCritic,
 	} {
 		if _, err := Handle(tool, map[string]any{
@@ -292,6 +292,10 @@ func TestMismatchedStockShapeNamesExpectedLengths(t *testing.T) {
 	_, err := Handle(ToolForecastSeries, missingSnapshot)
 	if err == nil || !strings.Contains(err.Error(), "inventory has 8 values and the series has 9") || !strings.Contains(err.Error(), "omit inventory") {
 		t.Fatalf("forecast_series accepted 9 sales with 8 stock readings: %v", err)
+	}
+	_, err = Handle(ToolBacktestForecast, missingSnapshot)
+	if err == nil || !strings.Contains(err.Error(), "inventory has 8 values and the series has 9") {
+		t.Fatalf("backtest_forecast accepted 9 sales with 8 stock readings: %v", err)
 	}
 	_, err = Handle(ToolImputeStockouts, missingSnapshot)
 	if err == nil || !strings.Contains(err.Error(), "inventory has") {
