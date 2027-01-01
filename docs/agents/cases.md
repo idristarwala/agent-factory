@@ -1,6 +1,6 @@
 # Cases, evidence, and intake
 
-Read this when you change case routes, evidence sources, conversations, triage, or intake.
+Read this when you change case routes, evidence sources, conversations, triage, or intake. Admit, observe, intake, triage, evidence retention, and case images live in `internal/observe`. The engine still loads domains and supplies sources.
 
 - `POST /api/admit` and `POST /api/cases` open a case. Both accept inline `evidence` or `observations` so the snapshot is stored before any worker can claim the case. Optional `input` and `metadata` objects are stored on the case for scoped lesson matching. Optional `images` attachments accept safe `https://` URLs or `data:image/(png|jpeg|webp|gif);base64,...` payloads. `file://`, `javascript:`, SVG, private hosts, and oversized data URLs are refused. `auto_advance: false` skips the background queue.
 - `GET /api/cases`, `/api/proposals`, `/api/lessons`, `/api/actions`, `/api/conflicts`, and `/api/questions` return the full list by default. Pass `limit`, `offset`, or `cursor` to receive `{items, next_cursor, limit, offset, total}`. Optional `status`, `domain_id`, `condition`, and `state` filters are applied in SQL. `GET /api/proposals?status=pending` returns proposals that still need a decision.

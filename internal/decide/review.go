@@ -1,4 +1,4 @@
-package engine
+package decide
 
 import (
 	"bytes"
@@ -17,12 +17,12 @@ import (
 
 const defaultClaimLease = 5 * time.Minute
 
-func (f *Factory) beginHumanReview(c model.Case) model.Case {
-	d, err := f.getDomain(c.DomainID)
+func (s *Service) beginHumanReview(c model.Case) model.Case {
+	d, err := s.Host.GetDomain(c.DomainID)
 	if err != nil {
 		return c
 	}
-	now := f.Clock.NowISO()
+	now := s.Host.Clock().NowISO()
 	if c.WaitingSince == "" {
 		c.WaitingSince = now
 	}
@@ -30,20 +30,20 @@ func (f *Factory) beginHumanReview(c model.Case) model.Case {
 		c.RequiredAuthority = "clerk"
 	}
 	if c.SLADueAt == "" {
-		c.SLADueAt = clock.Format(f.Clock.Now().Add(slaDuration(d)).UTC())
+		c.SLADueAt = clock.Format(s.Host.Clock().Now().Add(slaDuration(d)).UTC())
 	}
 	if !c.CalibrationRequired && d.ReviewOps.CalibrationRate > 0 {
-		f.mu.Lock()
-		sample := f.RNG.Float64()
-		f.mu.Unlock()
+		s.Host.Mu().Lock()
+		sample := s.Host.RNG().Float64()
+		s.Host.Mu().Unlock()
 		if sample < d.ReviewOps.CalibrationRate {
 			c.CalibrationRequired = true
 			c.CalibrationStatus = "pending"
 		}
 	}
-	_ = f.saveCase(c)
+	_ = s.Host.SaveCase(c)
 	if c.ReviewRoute == "consequential" || d.Risk == "high" || d.Risk == "critical" {
-		f.notifyReview(d, c, "waiting_for_person", "Consequential case is waiting for a person")
+		s.notifyReview(d, c, "waiting_for_person", "Consequential case is waiting for a person")
 	}
 	return c
 }
@@ -73,33 +73,33 @@ func claimLease(d model.Domain) time.Duration {
 	return defaultClaimLease
 }
 
-func (f *Factory) ClaimCase(caseID, actorID, sessionID string) (model.ReviewClaim, error) {
-	c, err := f.getCase(caseID)
+func (s *Service) ClaimCase(caseID, actorID, sessionID string) (model.ReviewClaim, error) {
+	c, err := s.Host.GetCase(caseID)
 	if err != nil {
 		return model.ReviewClaim{}, err
 	}
 	if c.Condition != model.CaseWaitingForPerson {
-		return model.ReviewClaim{}, f.refuse("claim", "only a case waiting for a person can be claimed")
+		return model.ReviewClaim{}, s.Host.Refuse("claim", "only a case waiting for a person can be claimed")
 	}
-	d, err := f.getDomain(c.DomainID)
+	d, err := s.Host.GetDomain(c.DomainID)
 	if err != nil {
 		return model.ReviewClaim{}, err
 	}
-	person, err := f.person(actorID)
+	person, err := s.Host.Person(actorID)
 	if err != nil {
 		return model.ReviewClaim{}, err
 	}
-	if !f.reviewerEligible(person, d, c) {
-		return model.ReviewClaim{}, f.refuse("claim", "this reviewer is not eligible for the case")
+	if !s.reviewerEligible(person, d, c) {
+		return model.ReviewClaim{}, s.Host.Refuse("claim", "this reviewer is not eligible for the case")
 	}
-	existing, err := f.liveClaim(caseID)
+	existing, err := s.liveClaim(caseID)
 	if err != nil {
 		return model.ReviewClaim{}, err
 	}
 	if existing != nil && existing.ClaimedBy != actorID {
-		return model.ReviewClaim{}, f.refuse("claim", "case is already claimed")
+		return model.ReviewClaim{}, s.Host.Refuse("claim", "case is already claimed")
 	}
-	now := f.Clock.Now()
+	now := s.Host.Clock().Now()
 	claim := model.ReviewClaim{
 		CaseID: caseID, ClaimedBy: actorID, SessionID: sessionID,
 		ClaimedAt: clock.Format(now.UTC()), ClaimedUntil: clock.Format(now.Add(claimLease(d)).UTC()),
@@ -108,7 +108,7 @@ func (f *Factory) ClaimCase(caseID, actorID, sessionID string) (model.ReviewClai
 		claim.ClaimedAt = existing.ClaimedAt
 		claim.RenewedAt = clock.Format(now.UTC())
 	}
-	if err := f.Store.PutReviewClaim(store.ReviewClaim{
+	if err := s.Host.Store().PutReviewClaim(store.ReviewClaim{
 		CaseID: claim.CaseID, ClaimedBy: claim.ClaimedBy, ClaimedUntil: claim.ClaimedUntil,
 		ClaimedAt: claim.ClaimedAt, SessionID: claim.SessionID, RenewedAt: claim.RenewedAt,
 	}); err != nil {
@@ -116,24 +116,24 @@ func (f *Factory) ClaimCase(caseID, actorID, sessionID string) (model.ReviewClai
 	}
 	c.ClaimedBy = claim.ClaimedBy
 	c.ClaimedUntil = claim.ClaimedUntil
-	_ = f.saveCase(c)
-	f.event("review_claim", map[string]any{"case_id": caseID, "actor_id": actorID})
+	_ = s.Host.SaveCase(c)
+	s.Host.Event("review_claim", map[string]any{"case_id": caseID, "actor_id": actorID})
 	return claim, nil
 }
 
-func (f *Factory) RenewClaim(caseID, actorID, sessionID string) (model.ReviewClaim, error) {
-	claim, err := f.liveClaim(caseID)
+func (s *Service) RenewClaim(caseID, actorID, sessionID string) (model.ReviewClaim, error) {
+	claim, err := s.liveClaim(caseID)
 	if err != nil {
 		return model.ReviewClaim{}, err
 	}
 	if claim == nil || claim.ClaimedBy != actorID {
-		return model.ReviewClaim{}, f.refuse("claim", "no live claim to renew")
+		return model.ReviewClaim{}, s.Host.Refuse("claim", "no live claim to renew")
 	}
-	return f.ClaimCase(caseID, actorID, sessionID)
+	return s.ClaimCase(caseID, actorID, sessionID)
 }
 
-func (f *Factory) ReleaseClaim(caseID, actorID string) error {
-	claim, err := f.Store.GetReviewClaim(caseID)
+func (s *Service) ReleaseClaim(caseID, actorID string) error {
+	claim, err := s.Host.Store().GetReviewClaim(caseID)
 	if err != nil {
 		return err
 	}
@@ -141,38 +141,38 @@ func (f *Factory) ReleaseClaim(caseID, actorID string) error {
 		return nil
 	}
 	if actorID != "" && claim.ClaimedBy != actorID {
-		person, perr := f.person(actorID)
+		person, perr := s.Host.Person(actorID)
 		if perr != nil || (!contains(person.Authorities, "owner") && !contains(person.Authorities, "policy")) {
-			return f.refuse("claim", "only the claimant or an owner can release this claim")
+			return s.Host.Refuse("claim", "only the claimant or an owner can release this claim")
 		}
 	}
-	if err := f.Store.DeleteReviewClaim(caseID); err != nil {
+	if err := s.Host.Store().DeleteReviewClaim(caseID); err != nil {
 		return err
 	}
-	if c, err := f.getCase(caseID); err == nil {
+	if c, err := s.Host.GetCase(caseID); err == nil {
 		start := claim.RenewedAt
 		if start == "" {
 			start = claim.ClaimedAt
 		}
-		f.addReviewSeconds(&c, start)
+		s.addReviewSeconds(&c, start)
 		c.ClaimedBy = ""
 		c.ClaimedUntil = ""
-		_ = f.saveCase(c)
+		_ = s.Host.SaveCase(c)
 	}
-	f.event("review_release", map[string]any{"case_id": caseID, "actor_id": actorID})
+	s.Host.Event("review_release", map[string]any{"case_id": caseID, "actor_id": actorID})
 	return nil
 }
 
-func (f *Factory) ReviewQueue(actorID, domainID, skill string) ([]model.ReviewQueueItem, error) {
-	person, err := f.person(actorID)
+func (s *Service) ReviewQueue(actorID, domainID, skill string) ([]model.ReviewQueueItem, error) {
+	person, err := s.Host.Person(actorID)
 	if err != nil {
 		return nil, err
 	}
-	all, err := f.Store.Find("case", "condition", string(model.CaseWaitingForPerson))
+	all, err := s.Host.Store().Find("case", "condition", string(model.CaseWaitingForPerson))
 	if err != nil {
 		return nil, err
 	}
-	now := f.Clock.Now()
+	now := s.Host.Clock().Now()
 	var out []model.ReviewQueueItem
 	for _, raw := range all {
 		c, err := decode[model.Case](raw)
@@ -182,23 +182,23 @@ func (f *Factory) ReviewQueue(actorID, domainID, skill string) ([]model.ReviewQu
 		if domainID != "" && c.DomainID != domainID {
 			continue
 		}
-		d, err := f.getDomain(c.DomainID)
+		d, err := s.Host.GetDomain(c.DomainID)
 		if err != nil {
 			continue
 		}
 		if skill != "" && d.Skill != "" && !strings.Contains(strings.ToLower(d.Skill), strings.ToLower(skill)) && !contains(person.Skills, skill) {
 			continue
 		}
-		if !f.reviewerEligible(person, d, c) {
+		if !s.reviewerEligible(person, d, c) {
 			continue
 		}
-		claim, _ := f.liveClaim(c.ID)
+		claim, _ := s.liveClaim(c.ID)
 		if claim != nil && claim.ClaimedBy != actorID {
 			continue
 		}
 		doubt := 0.0
 		if c.ProposalID != "" {
-			if prop, err := f.getProposal(c.ProposalID); err == nil {
+			if prop, err := s.Host.GetProposal(c.ProposalID); err == nil {
 				doubt = prop.Doubt
 			}
 		}
@@ -246,7 +246,7 @@ func reviewPriority(risk string, doubt, ageSeconds float64) float64 {
 	return weight*1000 + doubt*100 + ageSeconds/60
 }
 
-func (f *Factory) reviewerEligible(person model.Person, d model.Domain, c model.Case) bool {
+func (s *Service) reviewerEligible(person model.Person, d model.Domain, c model.Case) bool {
 	if !hasAuthority(person, d, "decide") && !contains(person.Authorities, "owner") {
 		return false
 	}
@@ -273,13 +273,13 @@ func (f *Factory) reviewerEligible(person model.Person, d model.Domain, c model.
 	return true
 }
 
-func (f *Factory) liveClaim(caseID string) (*model.ReviewClaim, error) {
-	raw, err := f.Store.GetReviewClaim(caseID)
+func (s *Service) liveClaim(caseID string) (*model.ReviewClaim, error) {
+	raw, err := s.Host.Store().GetReviewClaim(caseID)
 	if err != nil || raw == nil {
 		return nil, err
 	}
-	if raw.ClaimedUntil != "" && clock.After(f.Clock.NowISO(), raw.ClaimedUntil) {
-		_ = f.Store.DeleteReviewClaim(caseID)
+	if raw.ClaimedUntil != "" && clock.After(s.Host.Clock().NowISO(), raw.ClaimedUntil) {
+		_ = s.Host.Store().DeleteReviewClaim(caseID)
 		return nil, nil
 	}
 	claim := model.ReviewClaim{
@@ -289,83 +289,83 @@ func (f *Factory) liveClaim(caseID string) (*model.ReviewClaim, error) {
 	return &claim, nil
 }
 
-func (f *Factory) assertReviewAccess(c model.Case, d model.Domain, actorID, standingID string) error {
+func (s *Service) assertReviewAccess(c model.Case, d model.Domain, actorID, standingID string) error {
 	if standingID != "" {
 		return nil
 	}
-	person, err := f.person(actorID)
+	person, err := s.Host.Person(actorID)
 	if err != nil {
 		return err
 	}
 	if c.RequiredAuthority != "" && authorityRank(speakerAuthority(person)) < authorityRank(c.RequiredAuthority) && !contains(person.Authorities, "owner") {
-		return f.refuse("Decide", "this case is escalated to "+c.RequiredAuthority)
+		return s.Host.Refuse("Decide", "this case is escalated to "+c.RequiredAuthority)
 	}
-	claim, err := f.liveClaim(c.ID)
+	claim, err := s.liveClaim(c.ID)
 	if err != nil {
 		return err
 	}
 	if claim != nil && claim.ClaimedBy != actorID {
-		return f.refuse("Decide", "case is claimed by another reviewer")
+		return s.Host.Refuse("Decide", "case is claimed by another reviewer")
 	}
 	return nil
 }
 
-func (f *Factory) maybeCalibrationVote(proposalID, actorID, verdict, comment, standingID string, fieldDecisions []model.FieldDecision) (model.Decision, bool, error) {
+func (s *Service) maybeCalibrationVote(proposalID, actorID, verdict, comment, standingID string, fieldDecisions []model.FieldDecision) (model.Decision, bool, error) {
 	if standingID != "" {
 		return model.Decision{}, false, nil
 	}
-	prop, err := f.getProposal(proposalID)
+	prop, err := s.Host.GetProposal(proposalID)
 	if err != nil {
 		return model.Decision{}, false, err
 	}
-	c, err := f.getCase(prop.CaseID)
+	c, err := s.Host.GetCase(prop.CaseID)
 	if err != nil {
 		return model.Decision{}, false, err
 	}
 	if !c.CalibrationRequired || c.CalibrationStatus == "agreed" || c.CalibrationStatus == "disagreed" {
 		return model.Decision{}, false, nil
 	}
-	d, err := f.getDomain(c.DomainID)
+	d, err := s.Host.GetDomain(c.DomainID)
 	if err != nil {
 		return model.Decision{}, false, err
 	}
-	if err := f.assertReviewAccess(c, d, actorID, standingID); err != nil {
+	if err := s.assertReviewAccess(c, d, actorID, standingID); err != nil {
 		return model.Decision{}, true, err
 	}
-	person, err := f.person(actorID)
+	person, err := s.Host.Person(actorID)
 	if err != nil {
 		return model.Decision{}, true, err
 	}
 	if !hasAuthority(person, d, "decide") {
-		return model.Decision{}, true, f.refuse("Decide", "the person lacks authority")
+		return model.Decision{}, true, s.Host.Refuse("Decide", "the person lacks authority")
 	}
 	if !validDecisionVerdict(verdict) {
-		return model.Decision{}, true, f.refuse("Decide", "verdict must be accept or reject")
+		return model.Decision{}, true, s.Host.Refuse("Decide", "verdict must be accept or reject")
 	}
-	existing, _ := f.Store.Find("calibration_review", "proposal_id", proposalID)
+	existing, _ := s.Host.Store().Find("calibration_review", "proposal_id", proposalID)
 	for _, raw := range existing {
 		rev, err := decode[model.CalibrationReview](raw)
 		if err == nil && rev.ActorID == actorID {
-			return model.Decision{}, true, f.refuse("Decide", "this reviewer already submitted a calibration vote")
+			return model.Decision{}, true, s.Host.Refuse("Decide", "this reviewer already submitted a calibration vote")
 		}
 	}
 	vote := model.CalibrationReview{
 		ID: ids.New("cal"), CaseID: c.ID, ProposalID: prop.ID, DomainID: d.ID,
-		ActorID: actorID, Verdict: verdict, Comment: comment, CreatedAt: f.Clock.NowISO(),
+		ActorID: actorID, Verdict: verdict, Comment: comment, CreatedAt: s.Host.Clock().NowISO(),
 	}
-	if prepared, prepErr := f.prepareDecision(proposalID, actorID, verdict, comment, standingID, fieldDecisions, false, "", true); prepErr == nil {
+	if prepared, prepErr := s.prepareDecision(proposalID, actorID, verdict, comment, standingID, fieldDecisions, false, "", true); prepErr == nil {
 		vote.FieldDecisions = prepared.dec.FieldDecisions
 	} else if len(fieldDecisions) > 0 {
 		vote.FieldDecisions = append([]model.FieldDecision{}, fieldDecisions...)
 	}
-	if err := f.save("calibration_review", vote.ID, vote); err != nil {
+	if err := s.Host.Save("calibration_review", vote.ID, vote); err != nil {
 		return model.Decision{}, true, err
 	}
 	votes := append(existing, map[string]any{"actor_id": actorID, "verdict": verdict})
 	if len(existing) == 0 {
 		c.CalibrationStatus = "awaiting_second"
-		_ = f.saveCase(c)
-		f.event("calibration_vote", map[string]any{"case_id": c.ID, "actor_id": actorID, "verdict": verdict})
+		_ = s.Host.SaveCase(c)
+		s.Host.Event("calibration_vote", map[string]any{"case_id": c.ID, "actor_id": actorID, "verdict": verdict})
 		return model.Decision{
 			ID: vote.ID, ProposalID: prop.ID, CaseID: c.ID, ActorID: actorID, ActorKind: "person",
 			Verdict: verdict, Comment: comment, DecidedAt: vote.CreatedAt, Calibration: true,
@@ -375,23 +375,23 @@ func (f *Factory) maybeCalibrationVote(proposalID, actorID, verdict, comment, st
 	if firstVote.Verdict == verdict {
 		c.CalibrationStatus = "agreed"
 		c.CalibrationRequired = false
-		_ = f.saveCase(c)
-		f.event("calibration_agreed", map[string]any{"case_id": c.ID, "verdict": verdict})
+		_ = s.Host.SaveCase(c)
+		s.Host.Event("calibration_agreed", map[string]any{"case_id": c.ID, "verdict": verdict})
 		return model.Decision{}, false, nil
 	}
 	c.CalibrationStatus = "disagreed"
 	c.RequiredAuthority = "owner"
-	_ = f.saveCase(c)
-	f.notifyReview(d, c, "calibration_disagreement", "Independent reviewers disagreed; rubric may be ambiguous")
-	f.event("calibration_disagreed", map[string]any{"case_id": c.ID, "votes": votes})
+	_ = s.Host.SaveCase(c)
+	s.notifyReview(d, c, "calibration_disagreement", "Independent reviewers disagreed; rubric may be ambiguous")
+	s.Host.Event("calibration_disagreed", map[string]any{"case_id": c.ID, "votes": votes})
 	return model.Decision{
 		ID: vote.ID, ProposalID: prop.ID, CaseID: c.ID, ActorID: actorID, ActorKind: "person",
 		Verdict: verdict, Comment: comment, DecidedAt: vote.CreatedAt, Calibration: true, CalibrationComplete: true,
 	}, true, nil
 }
 
-func (f *Factory) CalibrationReport(domainID string) (model.CalibrationReport, error) {
-	all, err := f.listKind("calibration_review")
+func (s *Service) CalibrationReport(domainID string) (model.CalibrationReport, error) {
+	all, err := s.Host.ListKind("calibration_review")
 	if err != nil {
 		return model.CalibrationReport{}, err
 	}
@@ -453,14 +453,14 @@ func (f *Factory) CalibrationReport(domainID string) (model.CalibrationReport, e
 }
 
 // TickReviewOps expires leases, tracks expert time, and escalates SLA breaches.
-func (f *Factory) TickReviewOps() error {
-	claims, err := f.Store.ListReviewClaims()
+func (s *Service) TickReviewOps() error {
+	claims, err := s.Host.Store().ListReviewClaims()
 	if err != nil {
 		return err
 	}
-	now := f.Clock.NowISO()
+	now := s.Host.Clock().NowISO()
 	for _, claim := range claims {
-		c, err := f.getCase(claim.CaseID)
+		c, err := s.Host.GetCase(claim.CaseID)
 		if err != nil {
 			continue
 		}
@@ -468,18 +468,18 @@ func (f *Factory) TickReviewOps() error {
 		if start == "" {
 			start = claim.ClaimedAt
 		}
-		f.addReviewSeconds(&c, start)
+		s.addReviewSeconds(&c, start)
 		if claim.ClaimedUntil != "" && clock.After(now, claim.ClaimedUntil) {
-			_ = f.Store.DeleteReviewClaim(claim.CaseID)
+			_ = s.Host.Store().DeleteReviewClaim(claim.CaseID)
 			c.ClaimedBy = ""
 			c.ClaimedUntil = ""
 		} else {
 			claim.RenewedAt = now
-			_ = f.Store.PutReviewClaim(claim)
+			_ = s.Host.Store().PutReviewClaim(claim)
 		}
-		_ = f.saveCase(c)
+		_ = s.Host.SaveCase(c)
 	}
-	waiting, err := f.Store.Find("case", "condition", string(model.CaseWaitingForPerson))
+	waiting, err := s.Host.Store().Find("case", "condition", string(model.CaseWaitingForPerson))
 	if err != nil {
 		return err
 	}
@@ -488,23 +488,23 @@ func (f *Factory) TickReviewOps() error {
 		if err != nil {
 			continue
 		}
-		d, err := f.getDomain(c.DomainID)
+		d, err := s.Host.GetDomain(c.DomainID)
 		if err != nil {
 			continue
 		}
 		limitSeconds := d.ExpertTimeLimit * 60
 		if limitSeconds > 0 && c.ReviewSeconds > limitSeconds {
-			f.escalateReview(d, c, "expert_time_limit")
+			s.escalateReview(d, c, "expert_time_limit")
 			continue
 		}
 		if c.SLADueAt != "" && clock.After(now, c.SLADueAt) {
-			f.escalateReview(d, c, "sla")
+			s.escalateReview(d, c, "sla")
 		}
 	}
 	return nil
 }
 
-func (f *Factory) addReviewSeconds(c *model.Case, start string) {
+func (s *Service) addReviewSeconds(c *model.Case, start string) {
 	if c == nil || start == "" {
 		return
 	}
@@ -512,22 +512,22 @@ func (f *Factory) addReviewSeconds(c *model.Case, start string) {
 	if err != nil {
 		return
 	}
-	delta := f.Clock.Now().Sub(t).Seconds()
+	delta := s.Host.Clock().Now().Sub(t).Seconds()
 	if delta > 0 {
 		c.ReviewSeconds += delta
 	}
 }
 
-func (f *Factory) escalateReview(d model.Domain, c model.Case, reason string) {
+func (s *Service) escalateReview(d model.Domain, c model.Case, reason string) {
 	next := nextReviewAuthority(first(c.RequiredAuthority, "clerk"))
 	if next == c.RequiredAuthority {
 		return
 	}
 	c.RequiredAuthority = next
-	c.SLADueAt = clock.Format(f.Clock.Now().Add(slaDuration(d)).UTC())
-	_ = f.saveCase(c)
-	f.notifyReview(d, c, "review_escalation", "Review escalated to "+next+" after "+reason)
-	f.event("review_escalation", map[string]any{"case_id": c.ID, "to": next, "reason": reason})
+	c.SLADueAt = clock.Format(s.Host.Clock().Now().Add(slaDuration(d)).UTC())
+	_ = s.Host.SaveCase(c)
+	s.notifyReview(d, c, "review_escalation", "Review escalated to "+next+" after "+reason)
+	s.Host.Event("review_escalation", map[string]any{"case_id": c.ID, "to": next, "reason": reason})
 }
 
 func nextReviewAuthority(current string) string {
@@ -541,39 +541,39 @@ func nextReviewAuthority(current string) string {
 	}
 }
 
-func (f *Factory) notifyReview(d model.Domain, c model.Case, kind, title string) {
+func (s *Service) notifyReview(d model.Domain, c model.Case, kind, title string) {
 	note := model.OwnerNotification{
 		ID: ids.New("note"), DomainID: d.ID, Kind: kind, Title: title,
-		Body: title + " (" + c.ID + ")", RefID: c.ID, CreatedAt: f.Clock.NowISO(),
+		Body: title + " (" + c.ID + ")", RefID: c.ID, CreatedAt: s.Host.Clock().NowISO(),
 		Payload: map[string]any{"case_id": c.ID, "risk": d.Risk, "route": c.ReviewRoute, "required_authority": c.RequiredAuthority},
 	}
-	_ = f.save("owner_notification", note.ID, note)
+	_ = s.Host.Save("owner_notification", note.ID, note)
 	payload := map[string]any{"kind": kind, "title": title, "case_id": c.ID, "domain_id": d.ID, "risk": d.Risk}
 	webhook := first(d.ReviewOps.NotifyWebhook, os.Getenv("AGENT_FACTORY_REVIEW_WEBHOOK_URL"))
 	slack := first(d.ReviewOps.NotifySlack, os.Getenv("AGENT_FACTORY_SLACK_WEBHOOK_URL"))
 	email := first(d.ReviewOps.NotifyEmail, os.Getenv("AGENT_FACTORY_EMAIL_WEBHOOK"))
 	if webhook != "" {
-		f.postReviewNotice(webhook, payload)
+		s.postReviewNotice(webhook, payload)
 	}
 	if slack != "" {
-		f.postReviewNotice(slack, map[string]any{"text": title + " " + c.ID})
+		s.postReviewNotice(slack, map[string]any{"text": title + " " + c.ID})
 	}
 	if email != "" {
 		if strings.Contains(email, "://") {
-			f.postReviewNotice(email, payload)
+			s.postReviewNotice(email, payload)
 		} else {
 			note.Payload["email"] = email
-			_ = f.save("owner_notification", note.ID, note)
+			_ = s.Host.Save("owner_notification", note.ID, note)
 		}
 	}
 }
 
-func (f *Factory) postReviewNotice(rawURL string, payload map[string]any) {
+func (s *Service) postReviewNotice(rawURL string, payload map[string]any) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return
 	}
-	client := f.EgressPolicy().Client(10 * time.Second)
+	client := s.Host.EgressPolicy().Client(10 * time.Second)
 	req, err := http.NewRequest(http.MethodPost, rawURL, bytes.NewReader(body))
 	if err != nil {
 		return
@@ -581,7 +581,7 @@ func (f *Factory) postReviewNotice(rawURL string, payload map[string]any) {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		f.event("review_notify_failed", map[string]any{"url": rawURL, "error": err.Error()})
+		s.Host.Event("review_notify_failed", map[string]any{"url": rawURL, "error": err.Error()})
 		return
 	}
 	_ = resp.Body.Close()

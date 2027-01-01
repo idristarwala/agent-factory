@@ -1,6 +1,7 @@
 # Per-package Go coverage floors. CI fails if a listed package drops below its floor.
 # Values sit just below the measured statement coverage on this branch.
 cmd/agent-factory 41.1
+internal/actions 37.6
 internal/addons 72.0
 internal/api 68.1
 internal/auth 63.8
@@ -11,6 +12,7 @@ internal/changepoint 84.1
 internal/checks 41.7
 internal/clock 55.7
 internal/codemode 65.1
+internal/decide 46.7
 internal/confine 56.2
 internal/discovery 73.6
 internal/domains 63.0
@@ -30,6 +32,7 @@ internal/llm 66.8
 internal/mcp 65.3
 internal/model 28.7
 internal/obs 70.2
+internal/observe 51.9
 internal/openapi 96.4
 internal/predicate 58.1
 internal/providers 78.8

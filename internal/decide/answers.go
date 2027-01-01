@@ -1,4 +1,4 @@
-package engine
+package decide
 
 import (
 	"encoding/json"
@@ -254,7 +254,7 @@ func checkContext(prop model.Proposal, c model.Case, facts []model.Evidence) che
 	return checks.Context{Answer: prop.Answer, Fields: fieldMapFromProposal(prop), Input: input, Evidence: evidence, Facts: predFacts}
 }
 
-func applyOfflineFieldRules(d model.Domain, facts []model.Evidence, lessons []string, input map[string]any) (map[string]any, []model.FieldProposal, []any) {
+func (s *Service) applyOfflineFieldRules(d model.Domain, facts []model.Evidence, lessons []string, input map[string]any) (map[string]any, []model.FieldProposal, []any) {
 	values := map[string]any{}
 	for _, rule := range d.OfflineRules {
 		raw, ok := rule["fields"].(map[string]any)
@@ -262,7 +262,7 @@ func applyOfflineFieldRules(d model.Domain, facts []model.Evidence, lessons []st
 			continue
 		}
 		when, _ := rule["when"].(string)
-		if when == "" || when == "default" || offlineWhenMatches(rule, facts, lessons) {
+		if when == "" || when == "default" || s.offlineWhenMatches(rule, facts, lessons) {
 			for k, v := range raw {
 				values[k] = v
 			}
@@ -306,9 +306,9 @@ func applyOfflineFieldRules(d model.Domain, facts []model.Evidence, lessons []st
 	return values, fields, []any{"offline structured fields"}
 }
 
-func offlineWhenMatches(rule map[string]any, facts []model.Evidence, lessons []string) bool {
+func (s *Service) offlineWhenMatches(rule map[string]any, facts []model.Evidence, lessons []string) bool {
 	when, _ := rule["when"].(string)
-	answer, reasons := applyOfflineRules([]map[string]any{rule, {"when": "default", "answer": ""}}, facts, lessons, []string{"_offline_"})
+	answer, reasons := s.Host.ApplyOfflineRules([]map[string]any{rule, {"when": "default", "answer": ""}}, facts, lessons, []string{"_offline_"})
 	_ = reasons
 	if when == "default" {
 		return true
@@ -316,13 +316,13 @@ func offlineWhenMatches(rule map[string]any, facts []model.Evidence, lessons []s
 	return answer != "" && answer != "_offline_"
 }
 
-func (f *Factory) refreshSnapshotForRetry(c model.Case) error {
-	facts, err := f.SnapshotFacts(c.SnapshotID)
+func (s *Service) refreshSnapshotForRetry(c model.Case) error {
+	facts, err := s.Host.SnapshotFacts(c.SnapshotID)
 	if err != nil {
 		return err
 	}
 	if len(facts) == 0 {
-		_, err := f.Observe(c.ID, nil)
+		_, err := s.Host.Observe(c.ID, nil)
 		return err
 	}
 	records := make([]InlineEvidence, 0, len(facts))
@@ -332,7 +332,7 @@ func (f *Factory) refreshSnapshotForRetry(c model.Case) error {
 			Sensitivity: fact.Sensitivity, Provenance: first(fact.Provenance, "retry snapshot"),
 		})
 	}
-	_, err = f.ObserveRecords(c.ID, records)
+	_, err = s.Host.ObserveRecords(c.ID, records)
 	return err
 }
 

@@ -68,7 +68,7 @@ flowchart LR
 
 The CLI, API, and domain files call a rule a `lesson`. [Names in the app](docs/getting-started.md#names-in-the-app) lists the other differences.
 
-[Architecture](docs/ARCHITECTURE.md) covers the request flow, storage, and state machines. Prove It scorecards are built in `internal/scorecard`. Trust, the arbiter, approvals, and rules live in `internal/governance`. Feedback, lessons, and outcomes live in `internal/lessons`.
+[Architecture](docs/ARCHITECTURE.md) covers the request flow, storage, and state machines. Prove It scorecards are built in `internal/scorecard`. Trust, the arbiter, approvals, and rules live in `internal/governance`. Feedback, lessons, and outcomes live in `internal/lessons`. Admit and observe live in `internal/observe`. Checks and decisions live in `internal/decide`. Preview, execute, and delivery live in `internal/actions`.
 
 ## Use a live model
 

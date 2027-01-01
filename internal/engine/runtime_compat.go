@@ -494,7 +494,7 @@ func (h factoryRuntimeHost) ParseFieldProposals(d model.Domain, parsed map[strin
 	return parseFieldProposals(d, parsed, defaultCited)
 }
 func (h factoryRuntimeHost) ApplyOfflineFieldRules(d model.Domain, facts []model.Evidence, lessons []string, input map[string]any) (map[string]any, []model.FieldProposal, []any) {
-	return applyOfflineFieldRules(d, facts, lessons, input)
+	return h.f.applyOfflineFieldRules(d, facts, lessons, input)
 }
 func (h factoryRuntimeHost) SyncParsedFieldsWithAnswer(d model.Domain, parsed map[string]any, answer any, annotation string) {
 	syncParsedFieldsWithAnswer(d, parsed, answer, annotation)

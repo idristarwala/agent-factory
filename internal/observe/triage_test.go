@@ -1,4 +1,4 @@
-package engine_test
+package observe_test
 
 import (
 	"path/filepath"

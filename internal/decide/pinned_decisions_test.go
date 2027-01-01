@@ -1,4 +1,4 @@
-package engine_test
+package decide_test
 
 import (
 	"os"

@@ -1,6 +1,6 @@
 # Human review and outside actions
 
-Read this when you change decisions, review queues, pins, delivery, authorization, practice mode, tool trust, or done criteria.
+Read this when you change decisions, review queues, pins, delivery, authorization, practice mode, tool trust, or done criteria. Checks, decisions, review queues, pins, proposal sets, and done criteria live in `internal/decide`. Preview, authorization, execute, settle, delivery readback, and undo live in `internal/actions`.
 
 - `POST /api/decide` accepts the verdicts `accept` and `reject`. Multi-field proposals may also send `field_decisions` with per-field `accepted`, `corrected`, or `rejected` verdicts, corrected values, and rationales. The authenticated actor is stored as the reviewer. Optional `pin: true` keeps the human-chosen value pinned for each case member and field until a person releases it.
 - Human review operations: `GET /api/review/queue` filters by authority and skill and sorts by risk, doubt, and age. `POST /api/cases/{id}/claim`, `/claim/renew`, and `/claim/release` manage reviewer leases (`claimed_by`, `claimed_until`). Active review time is tracked against `expert_time_limit`. Per-risk SLA timers escalate `clerk -> expert -> owner`. Consequential cases emit webhook, Slack, or email notifications when they hit `waiting_for_person`. `review_ops.calibration_rate` routes a sample to two independent reviewers; `GET /api/review/calibration` reports raw agreement, Cohen's kappa, and ambiguous cases.
