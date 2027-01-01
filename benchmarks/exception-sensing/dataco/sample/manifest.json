@@ -23,7 +23,7 @@
     "Order State",
     "Order Zipcode"
   ],
-  "train_rows": 82,
-  "heldout_rows": 44,
+  "train_rows": 66,
+  "heldout_rows": 34,
   "derived_routing": true
 }

@@ -4,6 +4,9 @@
 Detection leaves canceled shipments out and reports them separately. Dedup
 groups items of one order. Slice attribution is compared with the Phase 13
 late-delivery-slice fixture. Routing fields are derived.
+
+Detection, dedup, and slice scorers take predictions keyed by id. The majority
+and per-mode baselines are learned on train and scored through the same code.
 """
 
 from __future__ import annotations
@@ -74,16 +77,27 @@ def joined(agent_rows: list[dict], labels: list[dict]) -> list[dict]:
     return out
 
 
-def detection_baseline(rows: list[dict]) -> dict:
-    scored = [row for row in rows if row.get("canceled") != "true" and not row.get("duplicate_of")]
+def as_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "late"}
+
+
+def scored_rows(rows: list[dict]) -> list[dict]:
+    return [row for row in rows if row.get("canceled") != "true" and not row.get("duplicate_of")]
+
+
+def prediction_for(predictions: dict[str, dict], row_id: str) -> dict:
+    return predictions.get(row_id) or {}
+
+
+def detection_score(rows: list[dict], predictions: dict[str, dict], predictor: str) -> dict:
+    scored = scored_rows(rows)
     canceled = [row for row in rows if row.get("canceled") == "true"]
-    late = [row for row in scored if row.get("late") == "true"]
-    # Majority baseline: always predict the more common class among scored rows.
-    always_late = len(late) >= (len(scored) - len(late))
     tp = fp = fn = tn = 0
     for row in scored:
         gold = row.get("late") == "true"
-        pred = always_late
+        pred = as_bool(prediction_for(predictions, row["id"]).get("late"))
         if pred and gold:
             tp += 1
         elif pred and not gold:
@@ -94,39 +108,57 @@ def detection_baseline(rows: list[dict]) -> dict:
             tn += 1
     precision = tp / (tp + fp) if tp + fp else 0.0
     recall = tp / (tp + fn) if tp + fn else 0.0
+    f1 = (2 * precision * recall / (precision + recall)) if precision + recall else 0.0
     return {
-        "predictor": "majority_late" if always_late else "majority_on_time",
+        "predictor": predictor,
         "scored_rows": len(scored),
         "canceled_excluded": len(canceled),
         "canceled_counted_as_on_time": False,
         "precision": round(precision, 4),
         "recall": round(recall, 4),
-        "late_rows": len(late),
+        "f1": round(f1, 4),
+        "late_rows": sum(1 for row in scored if row.get("late") == "true"),
+        "on_time_rows": sum(1 for row in scored if row.get("late") != "true"),
+        "true_positives": tp,
+        "false_positives": fp,
+        "false_negatives": fn,
+        "true_negatives": tn,
     }
 
 
-def dedup_report(labels: list[dict]) -> dict:
-    by_order: dict[str, list[dict]] = defaultdict(list)
+def dedup_score(labels: list[dict], predictions: dict[str, dict], predictor: str) -> dict:
+    gold_dups = [row for row in labels if row.get("duplicate_of")]
+    hits = 0
+    predicted = 0
     for row in labels:
-        by_order[row["order_id"]].append(row)
-    multi = {order: items for order, items in by_order.items() if len(items) > 1}
-    clustered = 0
-    for items in multi.values():
-        ids = sorted(item["id"] for item in items)
-        first = ids[0]
-        if all((item["id"] == first and not item.get("duplicate_of")) or item.get("duplicate_of") == first for item in items):
-            clustered += 1
-    return {"multi_item_orders": len(multi), "orders_with_duplicate_of": clustered}
+        pred = str(prediction_for(predictions, row["id"]).get("duplicate_of") or "")
+        if pred:
+            predicted += 1
+        if row.get("duplicate_of") and pred == row.get("duplicate_of"):
+            hits += 1
+    recall = hits / len(gold_dups) if gold_dups else 0.0
+    precision = hits / predicted if predicted else 0.0
+    return {
+        "predictor": predictor,
+        "gold_duplicates": len(gold_dups),
+        "predicted_duplicates": predicted,
+        "hits": hits,
+        "precision": round(precision, 4),
+        "recall": round(recall, 4),
+    }
 
 
-def slice_rates(rows: list[dict]) -> list[dict]:
+def slice_key(row: dict) -> tuple[str, str, str]:
+    return (row.get("shipping_mode") or "", row.get("order_region") or "", row.get("category") or "")
+
+
+def slice_rates(rows: list[dict], predictions: dict[str, dict] | None = None) -> list[dict]:
     counts: dict[tuple[str, str, str], list[int]] = defaultdict(lambda: [0, 0])
-    for row in rows:
-        if row.get("canceled") == "true" or row.get("duplicate_of"):
-            continue
-        key = (row.get("shipping_mode") or "", row.get("order_region") or "", row.get("category") or "")
+    for row in scored_rows(rows):
+        key = slice_key(row)
         counts[key][1] += 1
-        if row.get("late") == "true":
+        late = as_bool(prediction_for(predictions, row["id"]).get("late")) if predictions is not None else row.get("late") == "true"
+        if late:
             counts[key][0] += 1
     ranked = []
     for key, (late, total) in counts.items():
@@ -144,7 +176,94 @@ def slice_rates(rows: list[dict]) -> list[dict]:
     return ranked
 
 
-def phase13_comparison(real_rows: list[dict]) -> dict:
+def slice_score(rows: list[dict], predictions: dict[str, dict], predictor: str) -> dict:
+    gold = {(item["shipping_mode"], item["region"], item["category"]): item for item in slice_rates(rows)}
+    pred = {(item["shipping_mode"], item["region"], item["category"]): item for item in slice_rates(rows, predictions)}
+    keys = sorted(set(gold) | set(pred))
+    if not keys:
+        mae = 0.0
+    else:
+        mae = sum(abs((gold.get(key) or {}).get("late_rate", 0.0) - (pred.get(key) or {}).get("late_rate", 0.0)) for key in keys) / len(keys)
+    gold_top = slice_rates(rows)[:1]
+    pred_top = slice_rates(rows, predictions)[:1]
+    top_match = bool(gold_top and pred_top and slice_key_from_rate(gold_top[0]) == slice_key_from_rate(pred_top[0]))
+    return {
+        "predictor": predictor,
+        "slices": len(keys),
+        "late_rate_mae": round(mae, 4),
+        "score": round(1.0 - mae, 4),
+        "top_slice_match": top_match,
+        "gold_top": gold_top,
+        "predicted_top": pred_top,
+    }
+
+
+def slice_key_from_rate(item: dict) -> tuple[str, str, str]:
+    return (item.get("shipping_mode") or "", item.get("region") or "", item.get("category") or "")
+
+
+def majority_late(train_rows: list[dict]) -> bool:
+    scored = scored_rows(train_rows)
+    late = sum(1 for row in scored if row.get("late") == "true")
+    return late >= (len(scored) - late)
+
+
+def mode_late_rates(train_rows: list[dict]) -> dict[str, float]:
+    counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for row in scored_rows(train_rows):
+        mode = row.get("shipping_mode") or ""
+        counts[mode][1] += 1
+        if row.get("late") == "true":
+            counts[mode][0] += 1
+    return {mode: (late / total if total else 0.0) for mode, (late, total) in counts.items()}
+
+
+def majority_predictions(train_rows: list[dict], target_rows: list[dict]) -> dict[str, dict]:
+    late = majority_late(train_rows)
+    return {row["id"]: {"late": late, "duplicate_of": ""} for row in target_rows}
+
+
+def mode_predictions(train_rows: list[dict], target_rows: list[dict]) -> dict[str, dict]:
+    rates = mode_late_rates(train_rows)
+    fallback = majority_late(train_rows)
+    out = {}
+    for row in target_rows:
+        mode = row.get("shipping_mode") or ""
+        late = rates[mode] >= 0.5 if mode in rates else fallback
+        out[row["id"]] = {"late": late, "duplicate_of": ""}
+    return out
+
+
+def perfect_predictions(rows: list[dict]) -> dict[str, dict]:
+    return {
+        row["id"]: {
+            "late": row.get("late") == "true",
+            "duplicate_of": row.get("duplicate_of") or "",
+        }
+        for row in rows
+    }
+
+
+def wrong_predictions(rows: list[dict]) -> dict[str, dict]:
+    return {
+        row["id"]: {
+            "late": row.get("late") != "true",
+            "duplicate_of": "",
+        }
+        for row in rows
+    }
+
+
+def load_predictions(path: Path) -> dict[str, dict]:
+    if path.suffix == ".jsonl":
+        return {row["id"]: row for row in read_jsonl(path)}
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(payload, list):
+        return {row["id"]: row for row in payload}
+    return payload
+
+
+def phase13_comparison(real_rows: list[dict], predictions: dict[str, dict] | None = None) -> dict:
     labels = json.loads((PHASE13 / "labels" / "ground_truth.json").read_text(encoding="utf-8"))
     fixture_slice = labels["patterns"][0]["slice"]
     with (PHASE13 / "agent" / "orders.csv").open(encoding="utf-8") as handle:
@@ -158,6 +277,9 @@ def phase13_comparison(real_rows: list[dict]) -> dict:
         and row.get("canceled") != "true"
     ]
     late = sum(1 for row in matching if row.get("late") == "true")
+    predicted_late = None
+    if predictions is not None:
+        predicted_late = sum(1 for row in matching if as_bool(prediction_for(predictions, row["id"]).get("late")))
     return {
         "phase13_fixture_slice": fixture_slice,
         "phase13_fixture_late_rows": len(fixture_late),
@@ -167,6 +289,7 @@ def phase13_comparison(real_rows: list[dict]) -> dict:
             "rows": len(matching),
             "late": late,
             "late_rate": round(late / len(matching), 4) if matching else None,
+            "predicted_late": predicted_late,
         },
     }
 
@@ -180,7 +303,16 @@ def routing_report(rows: list[dict]) -> dict:
     }
 
 
-def score_dir(path: Path) -> dict:
+def score_predictions(train: list[dict], held: list[dict], predictions: dict[str, dict], predictor: str) -> dict:
+    return {
+        "detection": detection_score(held, predictions, predictor),
+        "dedup": dedup_score(held, predictions, predictor),
+        "slices": slice_score(held, predictions, predictor),
+        "phase13": phase13_comparison(train + held, predictions),
+    }
+
+
+def score_dir(path: Path, predictions: dict[str, dict] | None = None) -> dict:
     train_agent = read_jsonl(path / "train" / "agent.jsonl")
     held_agent = read_jsonl(path / "heldout" / "agent.jsonl")
     train_labels = read_jsonl(path / "train" / "labels.jsonl")
@@ -188,32 +320,43 @@ def score_dir(path: Path) -> dict:
     leaks = leak_report(train_agent) + leak_report(held_agent)
     train = joined(train_agent, train_labels)
     held = joined(held_agent, held_labels)
-    return {
+    majority = majority_predictions(train, held)
+    mode = mode_predictions(train, held)
+    report = {
         "path": str(path),
         "leaks": leaks,
+        "majority_learned_on": "train",
+        "majority_late": majority_late(train),
+        "mode_late_rates_train": {mode_name: round(rate, 4) for mode_name, rate in sorted(mode_late_rates(train).items())},
         "detection": {
-            "train_majority_baseline": detection_baseline(train),
-            "heldout_majority_baseline": detection_baseline(held),
+            "heldout_majority_baseline": detection_score(held, majority, "majority_late" if majority_late(train) else "majority_on_time"),
+            "heldout_mode_baseline": detection_score(held, mode, "train_mode_late_rate"),
         },
         "dedup": {
-            "train": dedup_report(train_labels),
-            "heldout": dedup_report(held_labels),
+            "heldout_majority_baseline": dedup_score(held, majority, "no_duplicate_links"),
         },
         "slices": {
             "heldout_top": slice_rates(held)[:5],
+            "heldout_majority_baseline": slice_score(held, majority, "majority_late" if majority_late(train) else "majority_on_time"),
+            "heldout_mode_baseline": slice_score(held, mode, "train_mode_late_rate"),
             "phase13": phase13_comparison(train + held),
         },
         "routing": routing_report(train + held),
     }
+    if predictions is not None:
+        report["predictions"] = score_predictions(train, held, predictions, "external")
+    return report
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--path", default="")
+    parser.add_argument("--predictions", default="", help="JSON or JSONL predictions keyed by id")
     args = parser.parse_args()
     path = Path(args.path) if args.path else SAMPLE
-    report = score_dir(path)
+    predictions = load_predictions(Path(args.predictions)) if args.predictions else None
+    report = score_dir(path, predictions)
     print(json.dumps(report, indent=2))
     if report["leaks"]:
         return 1

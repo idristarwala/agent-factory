@@ -159,28 +159,51 @@ def split_by_date(rows: list[dict[str, str]]) -> tuple[list[dict[str, str]], lis
     return train, held
 
 
+def order_is_canceled(items: list[dict[str, str]]) -> bool:
+    return any((item.get("Delivery Status") or "") == "Shipping canceled" for item in items)
+
+
+def order_is_late(items: list[dict[str, str]]) -> bool:
+    return any(
+        (item.get("Delivery Status") or "") == "Late delivery" or item.get("Late_delivery_risk") == "1"
+        for item in items
+    )
+
+
 def sample_rows(rows: list[dict[str, str]], seed: int, limit: int) -> list[dict[str, str]]:
     rng = random.Random(seed)
     by_order: dict[str, list[dict[str, str]]] = {}
     for row in rows:
         by_order.setdefault(str(row.get("Order Id") or ""), []).append(row)
-    canceled = [items for items in by_order.values() if any((item.get("Delivery Status") or "") == "Shipping canceled" for item in items)]
-    multi = [items for items in by_order.values() if len(items) > 1 and items not in canceled]
-    single = [items[0] for items in by_order.values() if len(items) == 1 and (items[0].get("Delivery Status") or "") != "Shipping canceled"]
-    rng.shuffle(canceled)
-    rng.shuffle(multi)
-    rng.shuffle(single)
+    canceled = [items for items in by_order.values() if order_is_canceled(items)]
+    late_multi = [items for items in by_order.values() if len(items) > 1 and not order_is_canceled(items) and order_is_late(items)]
+    ontime_multi = [items for items in by_order.values() if len(items) > 1 and not order_is_canceled(items) and not order_is_late(items)]
+    late_single = [items for items in by_order.values() if len(items) == 1 and not order_is_canceled(items) and order_is_late(items)]
+    ontime_single = [items for items in by_order.values() if len(items) == 1 and not order_is_canceled(items) and not order_is_late(items)]
+    for group in (canceled, late_multi, ontime_multi, late_single, ontime_single):
+        rng.shuffle(group)
     chosen: list[dict[str, str]] = []
     for items in canceled[:4]:
         chosen.extend(items)
-    for items in multi:
-        if len(chosen) >= limit:
+    for items in late_multi[:2]:
+        chosen.extend(items)
+    for items in ontime_multi[:2]:
+        chosen.extend(items)
+    scored_target = max(16, limit // 2)
+    late_target = max(8, round(scored_target * 0.57))
+    ontime_target = max(8, scored_target - late_target)
+    scored_late = 2
+    scored_ontime = 2
+    for items in late_single:
+        if scored_late >= late_target or len(chosen) >= limit:
             break
         chosen.extend(items)
-    for row in single:
-        if len(chosen) >= limit:
+        scored_late += 1
+    for items in ontime_single:
+        if scored_ontime >= ontime_target or len(chosen) >= limit:
             break
-        chosen.append(row)
+        chosen.extend(items)
+        scored_ontime += 1
     chosen.sort(key=lambda row: (parse_order_date(row.get("order date (DateOrders)") or ""), str(row.get("Order Item Id") or "")))
     return chosen
 

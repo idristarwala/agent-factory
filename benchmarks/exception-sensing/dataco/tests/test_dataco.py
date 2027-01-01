@@ -74,20 +74,42 @@ class DataCoAdapterTests(unittest.TestCase):
         report = score.score_dir(SAMPLE)
         held = report["detection"]["heldout_majority_baseline"]
         self.assertFalse(held["canceled_counted_as_on_time"])
-        train = report["detection"]["train_majority_baseline"]
-        self.assertGreater(train["canceled_excluded"], 0)
         self.assertGreater(held["canceled_excluded"], 0)
+        self.assertEqual(report["majority_learned_on"], "train")
 
     def test_committed_sample_hides_labels_and_pii(self) -> None:
         report = score.score_dir(SAMPLE)
         self.assertEqual(report["leaks"], [])
         self.assertEqual(report["routing"]["derived_rows"], report["routing"]["total_rows"])
-        self.assertGreater(report["dedup"]["train"]["multi_item_orders"], 0)
-        self.assertEqual(
-            report["dedup"]["train"]["orders_with_duplicate_of"],
-            report["dedup"]["train"]["multi_item_orders"],
-        )
+        self.assertGreater(report["dedup"]["heldout_majority_baseline"]["gold_duplicates"], 0)
         self.assertEqual(report["slices"]["phase13"]["phase13_fixture_slice"]["category"], "Cleats")
+        held_labels = score.read_jsonl(SAMPLE / "heldout" / "labels.jsonl")
+        scored = [row for row in held_labels if row.get("canceled") != "true" and not row.get("duplicate_of")]
+        late = sum(1 for row in scored if row.get("late") == "true")
+        on_time = len(scored) - late
+        self.assertGreaterEqual(late, 8)
+        self.assertGreaterEqual(on_time, 8)
+        self.assertAlmostEqual(late / len(scored), 0.57, delta=0.12)
+
+    def test_perfect_predictions_beat_wrong_predictions(self) -> None:
+        train_agent = score.read_jsonl(SAMPLE / "train" / "agent.jsonl")
+        held_agent = score.read_jsonl(SAMPLE / "heldout" / "agent.jsonl")
+        train = score.joined(train_agent, score.read_jsonl(SAMPLE / "train" / "labels.jsonl"))
+        held = score.joined(held_agent, score.read_jsonl(SAMPLE / "heldout" / "labels.jsonl"))
+        perfect = score.score_predictions(train, held, score.perfect_predictions(held), "perfect")
+        wrong = score.score_predictions(train, held, score.wrong_predictions(held), "wrong")
+        self.assertEqual(perfect["detection"]["precision"], 1.0)
+        self.assertEqual(perfect["detection"]["recall"], 1.0)
+        self.assertEqual(perfect["dedup"]["recall"], 1.0)
+        self.assertEqual(perfect["slices"]["late_rate_mae"], 0.0)
+        self.assertLess(wrong["detection"]["f1"], perfect["detection"]["f1"])
+        self.assertLess(wrong["dedup"]["recall"], perfect["dedup"]["recall"])
+        self.assertLess(wrong["slices"]["score"], perfect["slices"]["score"])
+        baseline = score.score_dir(SAMPLE)
+        self.assertLess(
+            baseline["detection"]["heldout_majority_baseline"]["f1"],
+            perfect["detection"]["f1"],
+        )
 
     def test_train_and_heldout_are_chronological(self) -> None:
         train = score.read_jsonl(SAMPLE / "train" / "agent.jsonl")

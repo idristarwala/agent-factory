@@ -4,7 +4,7 @@
 
 ### Evaluation
 
-- The DataCo late-delivery adapter drops customer personal columns, splits by order date, and keeps canceled shipments out of the on-time class. Detection, order-item dedup, and slice attribution are scored against the Phase 13 late-delivery fixture. Severity, owner role, and resolution kind are derived by documented rules. CI uses the committed sample. See #833.
+- The DataCo late-delivery adapter drops customer personal columns, splits by order date, and keeps canceled shipments out of the on-time class. Detection, order-item dedup, and slice attribution score predictions keyed by id. Majority and per-mode baselines are learned on train. Severity, owner role, and resolution kind are derived by documented rules. CI uses the committed sample. See #833.
 
 ### Domains
 
