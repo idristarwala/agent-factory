@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strconv"
 	"strings"
@@ -399,8 +400,11 @@ func (s *Store) withMigrationLock(fn func() error) error {
 	holder := fmt.Sprintf("migrate-%d", time.Now().UnixNano())
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		res, err := s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`), "migration_lock", holder)
-		if err != nil {
+		var res sql.Result
+		if err := s.retryBusy(func() (err error) {
+			res, err = s.db.Exec(s.q(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`), "migration_lock", holder)
+			return err
+		}); err != nil {
 			return err
 		}
 		n, _ := res.RowsAffected()
@@ -419,7 +423,10 @@ func (s *Store) withMigrationLock(fn func() error) error {
 		time.Sleep(25 * time.Millisecond)
 	}
 	defer func() {
-		_, _ = s.db.Exec(s.q(`DELETE FROM meta WHERE key = ? AND value = ?`), "migration_lock", holder)
+		_ = s.retryBusy(func() error {
+			_, err := s.db.Exec(s.q(`DELETE FROM meta WHERE key = ? AND value = ?`), "migration_lock", holder)
+			return err
+		})
 	}()
 	return fn()
 }
