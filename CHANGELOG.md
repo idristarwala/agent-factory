@@ -14,6 +14,10 @@
 
 - The arbiter can use its own model through `AGENT_FACTORY_ARBITER_MODEL`. When that is unset, the arbiter still uses the judge route, including the judge's headers. A domain `arbiter.model` still wins for that domain.
 
+### Evaluation
+
+- The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
+
 ### Domains
 
 - `examples/exception-sensing` is a declarative exception-sensing domain. It uses the Heizen 24-type taxonomy (CC BY 4.0) and answers with detection, dedup, root cause, severity, owner role, and resolution kind. The same labeled cases run in autonomous, hybrid, and human-governed mode. See #831.
