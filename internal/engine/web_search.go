@@ -74,11 +74,11 @@ func (f *Factory) searchWeb(ctx context.Context, c model.Case, d model.Domain, q
 	var payErr error
 	if cost == 0 {
 		payErr = f.Store.ReleaseBudget(reservation)
-	} else if payErr = f.Store.SettleBudget(reservation, &cost); payErr == nil {
-		usage.PaidUSD = cost
 	} else {
-		// The turn pays instead, so the hold must not count as well.
-		payErr = errors.Join(payErr, f.Store.ReleaseBudget(reservation))
+		// When this fails the hold stays and stands in for the price, so the
+		// money cannot be spent again and the turn does not pay it twice.
+		payErr = f.Store.SettleBudget(reservation, &cost)
+		usage.PaidUSD = cost
 	}
 	if err != nil {
 		return "", usage, fmt.Errorf("the web search failed: %w", errors.Join(err, payErr))

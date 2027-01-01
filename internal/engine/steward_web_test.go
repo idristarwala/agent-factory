@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -118,11 +119,12 @@ func recallCases(t *testing.T) []engine.LabeledCase {
 
 func TestStewardGivesAnAgentWebSearch(t *testing.T) {
 	// The owner's last setting, made while an improvement runs, decides.
-	t.Run("switched off meanwhile", func(t *testing.T) { stewardGrantsWebSearch(t, false) })
-	t.Run("switched on meanwhile", func(t *testing.T) { stewardGrantsWebSearch(t, true) })
+	t.Run("switched off meanwhile", func(t *testing.T) { stewardGrantsWebSearch(t, false, false) })
+	t.Run("switched on meanwhile", func(t *testing.T) { stewardGrantsWebSearch(t, true, false) })
+	t.Run("another improvement switched it off meanwhile", func(t *testing.T) { stewardGrantsWebSearch(t, false, true) })
 }
 
-func stewardGrantsWebSearch(t *testing.T, meanwhile bool) {
+func stewardGrantsWebSearch(t *testing.T, meanwhile, bySteward bool) {
 	gemini := &stewardGemini{maySearch: map[string]int{}}
 	llm := httptest.NewServer(gemini)
 	t.Cleanup(llm.Close)
@@ -167,6 +169,20 @@ func stewardGrantsWebSearch(t *testing.T, meanwhile bool) {
 	if !gemini.helped || gemini.maySearch["Read the case."] != 0 || gemini.maySearch["Help out."] != 0 {
 		t.Fatalf("an agent that was not given web search could search, or the helper never ran: %v", gemini.maySearch)
 	}
+	// Past cases are compared without web search here too.
+	past := newWebCase(t, f, d)
+	raw, err := f.Store.Get("case", past.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw["decision_id"] = "settled"
+	if err := errors.Join(f.Store.Put("case", past.ID, raw), f.Store.Put("decision", "settled", model.Decision{ID: "settled", ConfirmedAnswer: "yes"})); err != nil {
+		t.Fatal(err)
+	}
+	gate, err := f.EvaluateBaselineGate(d.ID, owner().ID, []string{past.ID})
+	if err != nil || gate.CaseCount != 1 || gemini.searches != 1 {
+		t.Fatalf("%d cases compared with %d searches: %v", gate.CaseCount, gemini.searches, err)
+	}
 	// An improvement keeps the owner's choice.
 	for _, on := range []bool{true, false} {
 		d.WebSearch.Enabled = on
@@ -191,7 +207,19 @@ func stewardGrantsWebSearch(t *testing.T, meanwhile bool) {
 	}
 	set(!meanwhile)
 	gemini.improving, gemini.spawning = true, false
-	gemini.designing = func() { set(meanwhile) }
+	gemini.designing = func() {
+		set(meanwhile)
+		if bySteward {
+			design, err := f.Store.Get("swarm_design", d.ID)
+			if err == nil {
+				design["web_search_adopted"] = meanwhile
+				err = f.Store.Put("swarm_design", d.ID, design)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		}
+	}
 	improved, err := f.ImproveSwarm(context.Background(), d.ID, "")
 	if err != nil || improved.Status != model.SwarmBuildReady || strings.HasPrefix(improved.Reason, "unchanged") {
 		t.Fatalf("the better design was not adopted: %s: %s %v", improved.Status, improved.Reason, err)
@@ -199,7 +227,7 @@ func stewardGrantsWebSearch(t *testing.T, meanwhile bool) {
 	if strings.Contains(improved.Reason, "search the web") != meanwhile {
 		t.Fatalf("web search is %v, but the result says: %s", meanwhile, improved.Reason)
 	}
-	if kept, grantable, err := f.ImprovementWebSearch(d.ID); err != nil || kept != meanwhile || grantable != meanwhile {
+	if kept, grantable, err := f.ImprovementWebSearch(d.ID); err != nil || kept != meanwhile || grantable != (meanwhile || bySteward) {
 		t.Fatalf("the owner's choice was forgotten: kept %v, grantable %v, %v", kept, grantable, err)
 	}
 	if d, err = findDomain(f, d.ID); err != nil || d.UnitCosts["web_search"] != 0.2 {

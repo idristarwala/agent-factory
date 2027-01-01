@@ -776,7 +776,12 @@ func (r *stewardRun) adopt() error {
 			if on := d.WebSearch.Enabled; r.in.webSearch != nil {
 				r.in.webSearch = &on
 			} else {
-				r.in.webSearch = r.current.ownerWebSearch(d)
+				// Another improvement may have been adopted since this one began.
+				latest, err := r.f.domainCases(d.ID)
+				if err != nil {
+					return err
+				}
+				r.in.webSearch = latest.ownerWebSearch(d)
 			}
 			best.WebSearch.Enabled = r.in.allowsWebSearch(r.bestDraft)
 			r.best = &best

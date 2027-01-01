@@ -1088,6 +1088,8 @@ func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []strin
 		singleCost += f.usageCostFor(d, singleResp.Usage, d.UnitCosts["propose"], f.ProviderFor("worker"))
 		teamDomain := d
 		teamDomain.TeamMode = model.TeamSpecialists
+		// The web may show how a past case ended.
+		teamDomain.WebSearch.Enabled = false
 		start = time.Now()
 		teamResp, err := f.proposeWithSpecialistsCall(c, teamDomain, req, facts, lessons, specialistCall{DryRun: true})
 		teamLat += float64(time.Since(start).Milliseconds())
