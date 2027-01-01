@@ -55,6 +55,7 @@ describe("starting a goal", () => {
     expect(screen.getByText("The first one is answered “returns”.")).toBeTruthy();
     await user.click(screen.getByRole("switch", { name: /Ask me before changing answers or rules/ }));
     await user.type(screen.getByLabelText(/Rules you already know/), "Bills go to billing{enter}{enter}Be quick");
+    expect(screen.getByRole("switch", { name: /No spending limit/ })).toHaveAttribute("aria-checked", "false");
     await user.click(screen.getByRole("button", { name: "Build my agents" }));
 
     const confirm = screen.getByRole("region", { name: "Before it starts" });
@@ -140,6 +141,24 @@ describe("starting a goal", () => {
     await user.click(screen.getByRole("button", { name: "Yes, start building" }));
     expect(await screen.findByText("Nothing was started: no model")).toBeTruthy();
     expect(screen.getByLabelText("Your goal")).toHaveValue("Sort mail");
+  });
+
+  it("says that nothing stops the spending when a person chose no limit", async () => {
+    const { posts } = serve("/start", { "POST /api/swarms/builds": building, "/api/swarms/builds/b1": building });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Your goal"), "Sort requests");
+    await user.type(screen.getByLabelText(/^Spending limit/), "12.5");
+    await user.click(screen.getByRole("switch", { name: /No spending limit/ }));
+    expect(screen.queryByLabelText(/^Spending limit/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Build my agents" }));
+    const confirm = screen.getByRole("region", { name: "Before it starts" });
+    expect(confirm).toHaveTextContent("You chose no spending limit, so it stops only when its tests are finished, or when it has used about 3,000,000 tokens.");
+    expect(confirm).not.toHaveTextContent("$25");
+    await user.click(within(confirm).getByRole("button", { name: "Yes, start building" }));
+    await screen.findByRole("heading", { level: 1, name: "Building your agents" });
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toMatchObject({ unlimited_spending: true });
+    expect(posts[0].body.spending_limit).toBeUndefined();
   });
 
   it("is only for an owner", async () => {

@@ -132,7 +132,7 @@ func (f *Factory) maybeEscalate(c model.Case, d model.Domain, req providers.Requ
 		f.event("model_escalation_capped", map[string]any{"case_id": c.ID, "reason": "max_case_tokens"})
 		return prop, nil
 	}
-	if d.SpecialistPolicy.MaxCostUSD > 0 && state.Telemetry.ModelCost != nil {
+	if !d.UnlimitedSpending && d.SpecialistPolicy.MaxCostUSD > 0 && state.Telemetry.ModelCost != nil {
 		spent := 0.0
 		for _, cost := range state.Telemetry.ModelCost {
 			spent += cost

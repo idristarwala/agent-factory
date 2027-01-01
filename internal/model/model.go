@@ -229,15 +229,18 @@ type FieldDecision struct {
 }
 
 type Domain struct {
-	ID                           string                 `json:"id"`
-	Goal                         string                 `json:"goal"`
-	CaseDefinition               string                 `json:"case_definition"`
-	AllowedAnswers               []string               `json:"allowed_answers"`
-	AnswerFields                 []AnswerField          `json:"answer_fields,omitempty"`
-	AllowedActions               []string               `json:"allowed_actions"`
-	Authorities                  map[string][]string    `json:"authorities"`
-	Risk                         string                 `json:"risk"`
-	SpendingLimit                float64                `json:"spending_limit"`
+	ID             string              `json:"id"`
+	Goal           string              `json:"goal"`
+	CaseDefinition string              `json:"case_definition"`
+	AllowedAnswers []string            `json:"allowed_answers"`
+	AnswerFields   []AnswerField       `json:"answer_fields,omitempty"`
+	AllowedActions []string            `json:"allowed_actions"`
+	Authorities    map[string][]string `json:"authorities"`
+	Risk           string              `json:"risk"`
+	SpendingLimit  float64             `json:"spending_limit"`
+	// UnlimitedSpending means an owner chose to have no spending limit. A limit
+	// of zero never means that.
+	UnlimitedSpending            bool                   `json:"unlimited_spending,omitempty"`
 	HMax                         float64                `json:"h_max"`
 	ExpertTimeLimit              float64                `json:"expert_time_limit"`
 	CannotAnswerScore            float64                `json:"cannot_answer_score"`

@@ -496,6 +496,15 @@ class AgentFactoryClient:
     def get_swarm_build(self, build_id: str) -> dict[str, Any]:
         return self._request("GET", "/api/v1/swarms/builds/" + urllib.parse.quote(build_id, safe=""))
 
+    def spending(self, domain_id: str) -> dict[str, Any]:
+        """What a domain has spent, and its limit in USD."""
+        return self._request("GET", "/api/v1/domains/" + urllib.parse.quote(domain_id, safe="") + "/spending")
+
+    def set_spending(self, domain_id: str, limit: float = 0, unlimited: bool = False) -> dict[str, Any]:
+        """Give a new limit in USD, or unlimited=True to have none."""
+        body = {"spending_limit": limit, "unlimited_spending": unlimited}
+        return self._request("POST", "/api/v1/domains/" + urllib.parse.quote(domain_id, safe="") + "/spending", body)
+
     def past_answers(self, domain_id: str) -> Any:
         """Past answers the evidence contradicts, and what became of them."""
         return self._request("GET", "/api/v1/domains/" + urllib.parse.quote(domain_id, safe="") + "/past-answers")

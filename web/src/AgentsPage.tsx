@@ -3,6 +3,7 @@ import { agentJob, agentName, buildNews, countText, effortText, groupWorks, made
 import { asRows, getJSON } from "./api";
 import type { Needs } from "./needs";
 import { isPractice, plainAnswer, plainName } from "./plain";
+import { Spending } from "./Spending";
 import type { AgentView, DomainView, SpecialistTrace, SwarmBuildView } from "./types";
 
 type Props = {
@@ -11,6 +12,8 @@ type Props = {
   focus: { domainId: string; agentId: string } | null;
   /** Changes when new work arrives, so the page loads again. */
   version: number;
+  /** Only an owner changes what a goal may spend. */
+  canChange: boolean;
   onOpenAgent: (domainId: string, agentId: string) => void;
   onOpenCase: (caseId: string) => void;
   onBack: () => void;
@@ -49,7 +52,7 @@ function LoadProblem({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-export function AgentsPage({ domains, needs, focus, version, onOpenAgent, onOpenCase, onBack, onRetry }: Props) {
+export function AgentsPage({ domains, needs, focus, version, canChange, onOpenAgent, onOpenCase, onBack, onRetry }: Props) {
   const builds = useRows<SwarmBuildView>("/api/swarms/builds", version);
 
   if (focus) {
@@ -107,6 +110,7 @@ export function AgentsPage({ domains, needs, focus, version, onOpenAgent, onOpen
             </header>
           )}
           <Team domain={domain} view={view} news={buildNews(domain, builds.rows)} onOpenAgent={onOpenAgent} />
+          <Spending key={version} domainId={String(domain.id)} canChange={canChange} />
         </section>
       ))}
     </div>

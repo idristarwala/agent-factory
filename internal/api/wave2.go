@@ -101,6 +101,12 @@ func (s *Server) domainWave2(w http.ResponseWriter, r *http.Request, path string
 		}
 		s.pastAnswers(w, r, domainID)
 		return true
+	case "spending":
+		if len(parts) > 2 {
+			return false
+		}
+		s.spending(w, r, domainID)
+		return true
 	case "improve":
 		s.improveSwarm(w, r, domainID)
 		return true

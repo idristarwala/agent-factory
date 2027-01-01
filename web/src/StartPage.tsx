@@ -1,6 +1,7 @@
 import { useState, type ChangeEvent } from "react";
 import { postJSON } from "./api";
-import { exampleNote, money, mostAnswers, parseSpendingLimit, parseTokenLimit, scaledBuildTokens, type BuildRequest } from "./builds";
+import { NoLimitSwitch } from "./Spending";
+import { exampleNote, money, mostAnswers, parseSpendingLimit, parseTokenLimit, scaledBuildTokens, stopsWhen, type BuildRequest } from "./builds";
 import { columnsOf, isLabeled, likelyAnswer, readExamples, withAnswer } from "./examples";
 import { countOf, plainName, plainValue } from "./plain";
 import type { Row, SwarmBuildView } from "./types";
@@ -35,6 +36,7 @@ export function StartPage({ first, connected, defaultLimit, defaultTokens, onSta
   const [limitText, setLimitText] = useState("");
   const [tokenText, setTokenText] = useState("");
   const [asking, setAsking] = useState(false);
+  const [unlimited, setUnlimited] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -44,7 +46,7 @@ export function StartPage({ first, connected, defaultLimit, defaultTokens, onSta
   const examples = labeled ? rows : column ? withAnswer(rows, column) : [];
   const skipped = column ? rows.length - examples.length : 0;
   const known = rules.split("\n").map((line) => line.trim()).filter(Boolean);
-  const parsedLimit = parseSpendingLimit(limitText);
+  const parsedLimit = unlimited ? {} : parseSpendingLimit(limitText);
   const parsedTokens = parseTokenLimit(tokenText);
   const chosenLimit = parsedLimit.value ?? defaultLimit;
   const chosenTokens = parsedTokens.value ?? scaledBuildTokens(defaultTokens, chosenLimit, defaultLimit);
@@ -75,7 +77,7 @@ export function StartPage({ first, connected, defaultLimit, defaultTokens, onSta
   }
 
   async function start() {
-    const request: BuildRequest = { goal: goal.trim(), cases: examples, answer_column: column, rules: known, ...(asking && { governance_mode: "human_governed" }) };
+    const request: BuildRequest = { goal: goal.trim(), cases: examples, answer_column: column, rules: known, ...(asking && { governance_mode: "human_governed" }), ...(unlimited && { unlimited_spending: true }) };
     if (parsedLimit.value != null) {
       request.spending_limit = parsedLimit.value;
     }
@@ -183,26 +185,29 @@ export function StartPage({ first, connected, defaultLimit, defaultTokens, onSta
             <textarea rows={3} value={rules} onChange={(event) => setRules(event.target.value)} />
             <span className="row-detail">Optional. Write one on each line, such as “Refunds over $200 go to a manager”.</span>
           </label>
-          <label>
-            Spending limit
-            <input
-              type="number"
-              min="0.01"
-              step="any"
-              inputMode="decimal"
-              value={limitText}
-              onChange={(event) => setLimitText(event.target.value)}
-              placeholder={String(defaultLimit)}
-            />
-            <span className="row-detail">
-              Optional. USD this build and the new agents may spend. Leave it empty to use {money(defaultLimit)}.
-            </span>
-          </label>
+          {!unlimited && (
+            <label>
+              Spending limit
+              <input
+                type="number"
+                min="0.01"
+                step="any"
+                inputMode="decimal"
+                value={limitText}
+                onChange={(event) => setLimitText(event.target.value)}
+                placeholder={String(defaultLimit)}
+              />
+              <span className="row-detail">
+                Optional. USD this build and the new agents may spend. Leave it empty to use {money(defaultLimit)}.
+              </span>
+            </label>
+          )}
           {parsedLimit.error && (
             <p role="alert" className="row-warning">
               {parsedLimit.error}
             </p>
           )}
+          <NoLimitSwitch on={unlimited} onChange={setUnlimited} detail="When this is on, no amount of money stops the build or your agents. You still see what they spent." />
           <label>
             Token limit
             <input
@@ -215,7 +220,7 @@ export function StartPage({ first, connected, defaultLimit, defaultTokens, onSta
               placeholder={String(chosenTokens)}
             />
             <span className="row-detail">
-              Optional. Tokens this build may use. Leave it empty to use {chosenTokens.toLocaleString("en-US")}. The spending limit still stops the build when the money is gone.
+              Optional. Tokens this build may use. Leave it empty to use {chosenTokens.toLocaleString("en-US")}. {!unlimited && "The spending limit still stops the build when the money is gone."}
             </span>
           </label>
           {parsedTokens.error && (
@@ -240,7 +245,7 @@ export function StartPage({ first, connected, defaultLimit, defaultTokens, onSta
         </fieldset>
       </form>
       {confirming && (
-        <Confirm examples={examples.length} limit={chosenLimit} tokens={chosenTokens} busy={busy} onStart={() => void start()} onCancel={() => setConfirming(false)} />
+        <Confirm examples={examples.length} limit={unlimited ? undefined : chosenLimit} tokens={chosenTokens} busy={busy} onStart={() => void start()} onCancel={() => setConfirming(false)} />
       )}
     </div>
   );
@@ -253,7 +258,7 @@ function Confirm({
   busy,
   onStart,
   onCancel,
-}: { examples: number; limit: number; tokens: number; busy: boolean; onStart: () => void; onCancel: () => void }) {
+}: { examples: number; limit: number | undefined; tokens: number; busy: boolean; onStart: () => void; onCancel: () => void }) {
   return (
     <section className="panel panel-question" aria-label="Before it starts">
       <h2 className="field-title">This spends money</h2>
@@ -264,7 +269,7 @@ function Confirm({
             ? `With ${countOf(examples, "example")}, it can try up to ${mostAnswers(examples)} answers, and a group of agents uses several calls for each. More examples cost more.`
             : "Without examples it only designs the agents, so it costs little."}
         </li>
-        <li>It stops when it has spent about {money(limit)}, or used about {tokens.toLocaleString("en-US")} tokens. You cannot stop it by hand before that.</li>
+        <li>{stopsWhen(limit, tokens)}</li>
         <li>Your goal{examples > 0 ? ", rules and examples are" : " and rules are"} sent to the AI model you connected.</li>
         <li>Nothing your agents decide is sent out. They start in practice only.</li>
       </ul>

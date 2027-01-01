@@ -36,6 +36,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	limit := fs.Float64("spending-limit", 0, "USD the build and the new domain may spend; default AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD or 25")
 	tokens := fs.Int("max-tokens", 0, "tokens the build may use; default AGENT_FACTORY_DEFAULT_BUILD_TOKENS or 3000000, scaled up when the spending limit is above the factory default")
 	ask := fs.Bool("ask-me", false, "a person settles past answers that look wrong and approves rules; without it, agents do")
+	unlimited := fs.Bool("unlimited", false, "have no spending limit")
 	asJSON := fs.Bool("json", false, "print the full build record")
 	var rules, replies textList
 	fs.Var(&rules, "rule", "a rule you already know; repeat for more")
@@ -44,7 +45,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if strings.TrimSpace(*goal) == "" {
-		fmt.Fprintln(stderr, "usage: agent-factory build --goal TEXT [--cases FILE] [--answer COLUMN] [--rule TEXT] [--min-skill N] [--spending-limit USD] [--max-tokens N] [--ask-me] [--json]")
+		fmt.Fprintln(stderr, "usage: agent-factory build --goal TEXT [--cases FILE] [--answer COLUMN] [--rule TEXT] [--min-skill N] [--spending-limit USD | --unlimited] [--max-tokens N] [--ask-me] [--json]")
 		return 2
 	}
 	limitSet, tokensSet := false, false
@@ -68,7 +69,10 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	in := engine.BuildSwarmInput{Goal: *goal, Rules: rules, DomainID: *domain, ActorID: "local", MaxRounds: *rounds, MaxAgents: *agents, MaxTokens: *tokens, MinSkill: *minSkill, SpendingLimit: *limit}
+	in := engine.BuildSwarmInput{Goal: *goal, Rules: rules, DomainID: *domain, ActorID: "local", MaxRounds: *rounds, MaxAgents: *agents, MaxTokens: *tokens, MinSkill: *minSkill, SpendingLimit: *limit, UnlimitedSpending: *unlimited}
+	if *unlimited {
+		fmt.Fprintln(stderr, noLimitWarning)
+	}
 	if *ask {
 		in.Governance = model.GovernanceHumanGoverned
 	}
@@ -169,6 +173,9 @@ func printBuild(out io.Writer, build model.SwarmBuild) {
 	}
 	if build.SpendingLimit > 0 {
 		fmt.Fprintf(out, "Spending limit: $%g.\n", build.SpendingLimit)
+	}
+	if build.UnlimitedSpending {
+		fmt.Fprintln(out, noLimitWarning)
 	}
 	if build.MaxTokens > 0 {
 		fmt.Fprintf(out, "Token limit: %d.\n", build.MaxTokens)

@@ -63,6 +63,16 @@ Past answers can be wrong too. When the evidence of a case contradicts its past 
 
 Add `--ask-me` to `build` to settle these yourself. Until you do, those cases are left out of the examples and the score.
 
+`spending` shows what a domain has spent and changes its limit:
+
+```bash
+./agent-factory spending --domain supplier-contract-routing
+./agent-factory spending --domain supplier-contract-routing --limit 100
+./agent-factory spending --domain supplier-contract-routing --unlimited
+```
+
+With `--unlimited`, on `spending` or on `build`, nothing stops the domain from spending. Its costs are still counted and shown, and you can set a limit again at any time.
+
 When a result is wrong, correct it and say why:
 
 ```bash

@@ -271,6 +271,16 @@ export class AgentFactoryClient {
     return this.request("GET", `/api/v1/swarms/builds/${encodeURIComponent(id)}`);
   }
 
+  /** What a domain has spent, and its limit in USD. */
+  spending(domainId: string): Promise<Json> {
+    return this.request("GET", `/api/v1/domains/${encodeURIComponent(domainId)}/spending`);
+  }
+
+  /** Give a new limit in USD, or unlimited_spending to have none. */
+  setSpending(domainId: string, to: { spending_limit: number } | { unlimited_spending: true }): Promise<Json> {
+    return this.request("POST", `/api/v1/domains/${encodeURIComponent(domainId)}/spending`, to);
+  }
+
   /** Past answers the evidence contradicts, and what became of them. */
   pastAnswers(domainId: string): Promise<Json[]> {
     return this.request("GET", `/api/v1/domains/${encodeURIComponent(domainId)}/past-answers`);

@@ -11,6 +11,8 @@ export type BuildRequest = {
   max_tokens?: number;
   /** Left out when agents settle past answers that look wrong. */
   governance_mode?: "human_governed";
+  /** Left out when the build has the normal limit. */
+  unlimited_spending?: true;
 };
 
 /** Built-in fallback when the server does not report a factory default. */
@@ -63,6 +65,15 @@ export function scaledBuildTokens(base: number, spending: number, factoryLimit: 
     return base;
   }
   return Math.max(base, Math.round(base * (spending / factoryLimit)));
+}
+
+/** Said before every build that spends money. No limit means that a person chose to have none. */
+export function stopsWhen(limit: number | undefined, tokens?: number): string {
+  const used = tokens === undefined ? "" : `used about ${tokens.toLocaleString("en-US")} tokens`;
+  const stop = limit === undefined
+    ? `You chose no spending limit, so it stops only when its tests are finished${used && `, or when it has ${used}`}.`
+    : `It stops when it has spent about ${money(limit)}${used && `, or ${used}`}.`;
+  return `${stop} You cannot stop it by hand before that.`;
 }
 
 /** The server takes at most three designs unless told otherwise. */

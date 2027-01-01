@@ -58,6 +58,8 @@ type SwarmBuild struct {
 	CostUSD float64 `json:"cost_usd,omitempty"`
 	// SpendingLimit is the USD cap for this build and, for a new domain, the domain it creates.
 	SpendingLimit float64 `json:"spending_limit,omitempty"`
+	// UnlimitedSpending says that an owner chose to have no cap in USD.
+	UnlimitedSpending bool `json:"unlimited_spending,omitempty"`
 	// MaxTokens is the token cap for this build. The spending limit remains the hard stop on money.
 	MaxTokens int `json:"max_tokens,omitempty"`
 	// GoalMet says whether enough held-back answers were right, more than one

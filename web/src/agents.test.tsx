@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -26,7 +26,7 @@ const traces = [
   { id: "t2", case_id: "c2", created_at: "2026-01-02", runs: [{ id: "r2", role: "Finds what the customer wants", status: "budget_exhausted" }, { id: "r3", role: "urgency-judge", status: "completed", finding: "NOT_URGENT" }] },
 ];
 
-function serve(path: string, domains: unknown[], builds: unknown = [build], tests: unknown = []) {
+function serve(path: string, domains: unknown[], builds: unknown = [build], tests: unknown = [], more: Record<string, unknown> = {}) {
   window.history.replaceState({}, "", path);
   const routes: Record<string, unknown> = {
     "/api/auth/me": { id: "p", name: "Person", role: "owner", authorities: ["owner"] },
@@ -35,6 +35,7 @@ function serve(path: string, domains: unknown[], builds: unknown = [build], test
     "/api/swarms/builds": builds,
     "/api/specialists": traces,
     "/api/evaluations": tests,
+    ...more,
   };
   vi.stubGlobal(
     "fetch",
@@ -64,6 +65,21 @@ describe("agents screen", () => {
     expect(within(list).getByRole("button", { name: "Urgency judge Decide how fast to reply." })).toBeTruthy();
     expect(screen.getByText(/The factory created these agents\..*practice only/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Agents" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("shows what a goal spent and lets an owner lift the limit on purpose", async () => {
+    const spending = { domain_id: "support", spending_limit: 25, unlimited_spending: false, spent_usd: 3.2 };
+    const routes = serve("/agents", [team], undefined, undefined, { "/api/domains/support/spending": spending });
+    const user = userEvent.setup();
+    const section = await screen.findByRole("region", { name: "Spending" });
+    expect(section).toHaveTextContent("$3.20 of $25.00");
+    await user.click(within(section).getByRole("button", { name: "Change limit" }));
+    expect(within(section).getByLabelText(/Limit in dollars/)).toHaveValue(25);
+    await user.click(within(section).getByRole("switch", { name: /No spending limit.*Nothing will stop your agents/ }));
+    expect(within(section).queryByLabelText(/Limit in dollars/)).toBeNull();
+    routes["/api/domains/support/spending"] = { ...spending, spending_limit: 0, unlimited_spending: true };
+    await user.click(within(section).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(section).toHaveTextContent("$3.20 so far. There is no limit."));
   });
 
   it("opens one agent with its instructions and its own latest work", async () => {
