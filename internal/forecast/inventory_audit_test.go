@@ -36,7 +36,15 @@ func expectedInventoryBacktestMASE(observed, inventory []float64, horizon, origi
 		train, actual := inventoryFold(observed, inventory, end, horizon)
 		foldPeriod := period
 		point := clipNonNeg(forecastCandidate(model, train, horizon, foldPeriod, DetectPeriods(train)))
-		sum += MASE(actual, point, train, period)
+		var stock []float64
+		if len(inventory) == len(observed) {
+			stock = inventory
+		}
+		scoredActual, scoredPoint, _ := observedHoldout(actual, point, observed, stock, end)
+		if len(scoredActual) == 0 {
+			continue
+		}
+		sum += MASE(scoredActual, scoredPoint, train, period)
 		used++
 	}
 	if used == 0 {

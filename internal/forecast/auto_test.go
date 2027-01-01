@@ -403,6 +403,55 @@ func TestAutoBacktestUsesInventoryAwareTrainingWindow(t *testing.T) {
 	}
 }
 
+func risingWeeklyStock() (values, stock []float64) {
+	values = make([]float64, 24)
+	stock = make([]float64, 24)
+	for i := range values {
+		values[i] = 100 + 4*float64(i)
+		stock[i] = 50
+	}
+	return values, stock
+}
+
+func TestAutoIgnoresSoldOutHoldoutWeeks(t *testing.T) {
+	values, stock := risingWeeklyStock()
+	full, err := Handle(ToolForecastSeries, map[string]any{
+		"values": asAnySeries(values), "inventory": asAnySeries(stock), "horizon": 4,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.(map[string]any)["selected"] != "arima" {
+		t.Fatalf("full-stock auto selected %v, want arima", full.(map[string]any)["selected"])
+	}
+
+	censored := append([]float64{}, values...)
+	censoredStock := append([]float64{}, stock...)
+	for i := 20; i < 24; i++ {
+		censored[i] = 0
+		censoredStock[i] = 0
+	}
+	scoredZeros := ChooseAutoModel(censored, nil, 4, 0, true)
+	if scoredZeros.Model == "arima" {
+		t.Fatalf("fixture does not change the choice when sold-out weeks are scored as zero: %#v", scoredZeros)
+	}
+
+	got, err := Handle(ToolForecastSeries, map[string]any{
+		"values": asAnySeries(censored), "inventory": asAnySeries(censoredStock), "horizon": 4,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	if row["selected"] != "arima" {
+		t.Fatalf("sold-out holdout changed auto to %v, want arima; scores=%v", row["selected"], row["scores"])
+	}
+	honest := ChooseAutoModel(censored, censoredStock, 4, 0, true)
+	if honest.Model != "arima" {
+		t.Fatalf("ChooseAutoModel selected %v, want arima", honest.Model)
+	}
+}
+
 func TestSelectForecastModelReportsReason(t *testing.T) {
 	history := weeklyStockHistory()
 	got, err := Handle(ToolSelectForecastModel, map[string]any{

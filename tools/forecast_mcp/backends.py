@@ -171,9 +171,33 @@ def _inventory_arg(args: dict[str, Any], n: int) -> list[float] | None:
     inventory = _floats(raw)
     if not inventory:
         return None
-    if len(inventory) != n:
-        raise ValueError(f"inventory has {len(inventory)} periods and the series has {n}")
-    return inventory
+    # Same length: one reading per period. One extra reading: a level at each
+    # end of the period, so period i uses the opening level.
+    if len(inventory) == n:
+        return inventory
+    if len(inventory) == n + 1:
+        return inventory[:n]
+    raise ValueError(
+        f"inventory has {len(inventory)} values and the series has {n}; "
+        "expected one stock level per period, or one more stock level than flows"
+    )
+
+
+def _observed_holdout(
+    actual: Sequence[float],
+    pred: Sequence[float],
+    sales: Sequence[float],
+    stock: Sequence[float] | None,
+    start: int,
+) -> tuple[list[float], list[float]]:
+    scored_actual: list[float] = []
+    scored_pred: list[float] = []
+    for i, value in enumerate(actual):
+        if stock is not None and sales[start + i] == 0 and stock[start + i] <= 0:
+            continue
+        scored_actual.append(float(value))
+        scored_pred.append(float(pred[i]))
+    return scored_actual, scored_pred
 
 
 def _fold_train(history: Sequence[float], inventory: Sequence[float] | None, end: int) -> list[float]:
@@ -200,12 +224,18 @@ def choose_auto_model(
         if end < min_train or end + horizon > len(history):
             break
         origins.append(end)
-    if len(origins) < 2:
+    scored = []
+    for end in origins:
+        actual = history[end : end + horizon]
+        kept, _ = _observed_holdout(actual, actual, history, inventory, end)
+        if kept:
+            scored.append(end)
+    if len(scored) < 2:
         return {
             "model": "naive",
             "reason": f"series of {len(history)} points is too short for a reliable backtest at horizon {horizon}; repeating the last value",
             "scores": {},
-            "folds": len(origins),
+            "folds": len(scored),
         }
     candidates = {
         "naive": lambda train, h, p: _naive(train, h),
@@ -214,8 +244,8 @@ def choose_auto_model(
     }
     weighted = {name: 0.0 for name in candidates}
     weight_sum = 0.0
-    for index, end in enumerate(origins):
-        weight = float(len(origins) - index)
+    for index, end in enumerate(scored):
+        weight = float(len(scored) - index)
         weight_sum += weight
         train = _fold_train(history, inventory, end)
         actual = history[end : end + horizon]
@@ -223,17 +253,18 @@ def choose_auto_model(
         for name, fn in candidates.items():
             # Score the same unclipped forecasts the stdlib path returns.
             pred = list(fn(train, horizon, fold_period))
-            weighted[name] += weight * _mae(actual, pred)
+            scored_actual, scored_pred = _observed_holdout(actual, pred, history, inventory, end)
+            weighted[name] += weight * _mae(scored_actual, scored_pred)
     scores = {name: round(weighted[name] / weight_sum, 6) for name in candidates}
     best = min(candidates, key=lambda name: (scores[name], name != "naive", name))
     return {
         "model": best,
         "reason": (
-            f"lowest recency-weighted rolling-origin MAE {scores[best]:.4f} across {len(origins)} folds; "
+            f"lowest recency-weighted rolling-origin MAE {scores[best]:.4f} across {len(scored)} folds; "
             f"holt_winters scored {scores['holt_winters']:.4f}"
         ),
         "scores": scores,
-        "folds": len(origins),
+        "folds": len(scored),
     }
 
 
@@ -322,18 +353,24 @@ def _choose_statsforecast_model(
         if end < min_train or end + horizon > len(history):
             break
         origins.append(end)
-    if len(origins) < 2:
+    scored = []
+    for end in origins:
+        actual = history[end : end + horizon]
+        kept, _ = _observed_holdout(actual, actual, history, inventory, end)
+        if kept:
+            scored.append(end)
+    if len(scored) < 2:
         return {
             "model": "naive",
             "reason": f"series of {len(history)} points is too short for a reliable backtest at horizon {horizon}; repeating the last value",
             "scores": {},
-            "folds": len(origins),
+            "folds": len(scored),
         }
     weighted = {name: 0.0 for name in candidates}
     failed = set()
     weight_sum = 0.0
-    for index, end in enumerate(origins):
-        weight = float(len(origins) - index)
+    for index, end in enumerate(scored):
+        weight = float(len(scored) - index)
         weight_sum += weight
         train = _fold_train(history, inventory, end)
         actual = history[end : end + horizon]
@@ -346,7 +383,8 @@ def _choose_statsforecast_model(
                     pred = _naive(train, horizon)
                 else:
                     pred, _ = _statsforecast_point(train, horizon, fold_period, name)
-                weighted[name] += weight * _mae(actual, pred)
+                scored_actual, scored_pred = _observed_holdout(actual, pred, history, inventory, end)
+                weighted[name] += weight * _mae(scored_actual, scored_pred)
             except Exception:
                 failed.add(name)
     scores = {name: round(weighted[name] / weight_sum, 6) for name in candidates if name not in failed}
@@ -356,10 +394,10 @@ def _choose_statsforecast_model(
     return {
         "model": best,
         "reason": (
-            f"lowest recency-weighted rolling-origin MAE {scores[best]:.4f} across {len(origins)} folds"
+            f"lowest recency-weighted rolling-origin MAE {scores[best]:.4f} across {len(scored)} folds"
         ),
         "scores": scores,
-        "folds": len(origins),
+        "folds": len(scored),
     }
 
 

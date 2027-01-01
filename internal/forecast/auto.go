@@ -49,8 +49,20 @@ func ChooseAutoModel(history, inventory []float64, horizon, period int, nonNegat
 	choice := AutoChoice{Metric: "mae", Scores: map[string]float64{}}
 	minTrain := max(6, horizon+2)
 	origins := autoOrigins(history, horizon, minTrain)
-	choice.Folds = len(origins)
-	if len(origins) == 0 {
+	var stock []float64
+	if len(inventory) == len(history) {
+		stock = inventory
+	}
+	var scored []int
+	for _, end := range origins {
+		_, actual := inventoryFold(history, inventory, end, horizon)
+		kept, _, _ := observedHoldout(actual, actual, history, stock, end)
+		if len(kept) > 0 {
+			scored = append(scored, end)
+		}
+	}
+	choice.Folds = len(scored)
+	if len(scored) == 0 {
 		choice.Model = "naive"
 		choice.Reason = fmt.Sprintf("series of %d points is too short for a reliable backtest at horizon %d; repeating the last value", len(history), horizon)
 		return choice
@@ -60,8 +72,8 @@ func ChooseAutoModel(history, inventory []float64, horizon, period int, nonNegat
 	bestScore := math.Inf(1)
 	weightSum := 0.0
 	weighted := map[string]float64{}
-	for i, end := range origins {
-		weight := float64(len(origins) - i) // most recent origin first
+	for i, end := range scored {
+		weight := float64(len(scored) - i) // most recent scored origin first
 		weightSum += weight
 		train, actual := inventoryFold(history, inventory, end, horizon)
 		foldPeriod := period
@@ -74,7 +86,8 @@ func ChooseAutoModel(history, inventory []float64, horizon, period int, nonNegat
 			if nonNegative {
 				pred = clipNonNeg(pred)
 			}
-			weighted[model] += weight * mae(actual, pred)
+			scoredActual, scoredPred, _ := observedHoldout(actual, pred, history, stock, end)
+			weighted[model] += weight * mae(scoredActual, scoredPred)
 		}
 	}
 	for _, model := range autoCandidates {
@@ -85,7 +98,7 @@ func ChooseAutoModel(history, inventory []float64, horizon, period int, nonNegat
 			best = model
 		}
 	}
-	if len(origins) < 2 {
+	if len(scored) < 2 {
 		choice.Model = "naive"
 		choice.Reason = fmt.Sprintf("series of %d points is too short for a reliable backtest at horizon %d; repeating the last value", len(history), horizon)
 		return choice

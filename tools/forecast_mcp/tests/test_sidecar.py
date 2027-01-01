@@ -105,6 +105,41 @@ class SidecarTests(unittest.TestCase):
         self.assertTrue(any(len(train) == 10 and train[-1] == 10.0 for train in seen))
         self.assertFalse(any(len(train) == 10 and train[-1] == 40.0 for train in seen))
 
+    def test_auto_leaves_sold_out_holdout_weeks_out_of_the_score(self) -> None:
+        values = [100.0 + 4 * i for i in range(24)]
+        stock = [50.0] * 24
+        full = choose_auto_model(values, 4, 0, stock)
+        censored = list(values)
+        censored_stock = list(stock)
+        for i in range(20, 24):
+            censored[i] = 0.0
+            censored_stock[i] = 0.0
+        scored_as_zero = choose_auto_model(censored, 4, 0)
+        honest = choose_auto_model(censored, 4, 0, censored_stock)
+        self.assertNotEqual(scored_as_zero["model"], honest["model"])
+        self.assertEqual(honest["model"], full["model"])
+        got = forecast_series(
+            {"values": censored, "inventory": censored_stock, "horizon": 4, "backend": "python-stdlib"}
+        )
+        self.assertEqual(got["selected"], full["model"])
+
+        seen = []
+
+        def fake_point(history, horizon, period, model):
+            seen.append(list(history))
+            return [history[-1]] * horizon, model
+
+        with patch("forecast_mcp.backends._statsforecast_point", side_effect=fake_point):
+            library = _choose_statsforecast_model(censored, 4, 0, censored_stock)
+        self.assertGreaterEqual(library["folds"], 2)
+        self.assertTrue(seen)
+
+    def test_sidecar_accepts_eight_flows_with_nine_levels(self) -> None:
+        flows = [12.0, 9.0, 11.0, 8.0, 10.0, 7.0, 9.0, 6.0]
+        levels = [40.0, 28.0, 19.0, 30.0, 22.0, 12.0, 25.0, 16.0, 10.0]
+        got = forecast_series({"values": flows, "inventory": levels, "horizon": 2, "backend": "python-stdlib"})
+        self.assertEqual(len(got["point"]), 2)
+
     def test_statsforecast_auto_uses_rolling_origin_folds(self) -> None:
         series = [float(i) for i in range(20)]
 
