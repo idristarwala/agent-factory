@@ -202,7 +202,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 	}
 	req := InvestigationRequest{DomainID: domainID, Question: "Find every real pattern in this data.", GroupBy: vocab.SliceKeys, CleanMemory: true}
 	if seed := proveItSeed(); seed != 0 {
-		req.Seed = seed
+		req.ModelSeed = seed
 	}
 	if temp, ok := proveItTemperature(); ok {
 		req.Temperature = &temp

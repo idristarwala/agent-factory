@@ -89,7 +89,7 @@ func (p *httpProvider) responsesPayload(req Request, prompt string) map[string]a
 	if effort := p.effort(req); effort != "" {
 		payload["reasoning"] = map[string]any{"effort": effort}
 	}
-	applySampling(payload, req, "openai")
+	applySampling(payload, req, responsesKind, p.model)
 	return payload
 }
 

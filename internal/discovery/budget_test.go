@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/rand"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -150,6 +151,36 @@ func (p *repeatRejectProvider) Complete(_ context.Context, req providers.Request
 	return providers.Response{Parsed: plan, Text: `{"kind":"findings"}`}, nil
 }
 
+func TestDiscoveryCallSkipsProviderTruncationRetry(t *testing.T) {
+	prov := &truncationProbe{}
+	loop := loopWith(prov)
+	_, _, _ = loop.RunDiscoverySpecialist(context.Background(), model.Domain{ID: "dom"}, Request{
+		Question: "truncate", Measures: []string{"sales_qty"}, MaxTokens: 200000, MaxCostUSD: 5,
+	}, discoveryStarlarkFixtureRecords(), "all")
+	if !prov.saw {
+		t.Fatal("provider was not called")
+	}
+	if !prov.skip {
+		t.Fatal("discovery must skip the provider truncation retry so each billed call has its own reservation")
+	}
+}
+
+type truncationProbe struct {
+	saw  bool
+	skip bool
+}
+
+func (p *truncationProbe) Name() string { return "truncation-probe" }
+
+func (p *truncationProbe) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+	if req.Purpose == discoveryLoopPurpose {
+		p.saw = true
+		p.skip = req.SkipTruncationRetry
+	}
+	plan := map[string]any{"kind": "starlark", "starlark": "result = []", "measure": "sales_qty"}
+	return providers.Response{Parsed: plan, Text: `{"kind":"starlark"}`, Truncated: true, FinishReason: "length"}, nil
+}
+
 func TestDiscoveryLoopStopsBeforeExceedingTokenBudget(t *testing.T) {
 	prov := scriptedDiscoveryProvider{plan: map[string]any{
 		"kind": "starlark", "starlark": "result = []", "measure": "sales_qty",
@@ -218,6 +249,33 @@ func stringIndex(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+func TestEstimatePromptTokensCountsToolsSchemaAndNonASCII(t *testing.T) {
+	tools := make([]providers.ToolDef, 12)
+	for i := range tools {
+		tools[i] = providers.ToolDef{Type: "function", Function: providers.ToolFunction{Name: "scan", Description: strings.Repeat("column ", 80)}}
+	}
+	plain := EstimatePromptTokens(providers.Request{Instructions: "find patterns"})
+	withTools := EstimatePromptTokens(providers.Request{Instructions: "find patterns", Tools: tools, JSONSchema: map[string]any{"type": "object", "description": strings.Repeat("field ", 40)}})
+	if withTools < plain+1000 {
+		t.Fatalf("tools and schema were left out: plain=%d with=%d", plain, withTools)
+	}
+	cjk := EstimatePromptTokens(providers.Request{Instructions: strings.Repeat("売上", 200)})
+	if cjk < 400 {
+		t.Fatalf("non-ASCII estimate too small: %d", cjk)
+	}
+}
+
+func TestSeedSpentKeepsEarlierSpend(t *testing.T) {
+	b := NewBudget(1, 100, map[string]float64{"token": 0.001})
+	b.SeedSpent(0.4, 40)
+	if b.SpentCost() != 0.4 || b.SpentTokens() != 40 {
+		t.Fatalf("spent cost=%v tokens=%d", b.SpentCost(), b.SpentTokens())
+	}
+	if _, err := b.Reserve("offline", 10, 60); !errors.Is(err, ErrBudgetExhausted) {
+		t.Fatalf("restart must count earlier tokens: %v", err)
+	}
 }
 
 func TestRefuseUnverifiedValidatedMemory(t *testing.T) {

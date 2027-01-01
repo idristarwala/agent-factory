@@ -50,6 +50,7 @@ type InvestigationRequest struct {
 	CleanMemory     bool                `json:"clean_memory,omitempty"`
 	Budget          *discovery.Budget   `json:"-"`
 	Temperature     *float64            `json:"temperature,omitempty"`
+	ModelSeed       int64               `json:"model_seed,omitempty"`
 }
 
 func (f *Factory) compareRecordsTool() registeredTool {

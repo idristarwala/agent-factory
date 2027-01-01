@@ -37,7 +37,12 @@ func (f *Factory) loadDiscoveryMemory(domainID string, req InvestigationRequest)
 }
 
 func (f *Factory) bindDiscoveryBudget(d model.Domain, req InvestigationRequest) *discovery.Budget {
+	return f.bindDiscoveryBudgetSpent(d, req, 0, 0)
+}
+
+func (f *Factory) bindDiscoveryBudgetSpent(d model.Domain, req InvestigationRequest, spentCost float64, spentTokens int) *discovery.Budget {
 	if req.Budget != nil {
+		req.Budget.SeedSpent(spentCost, spentTokens)
 		return req.Budget
 	}
 	// An explicit max_cost_usd is the hard run cap. When the caller leaves it
@@ -48,6 +53,7 @@ func (f *Factory) bindDiscoveryBudget(d model.Domain, req InvestigationRequest) 
 		limit = 0
 	}
 	budget := discovery.NewBudget(limit, req.MaxTokens, d.UnitCosts)
+	budget.SeedSpent(spentCost, spentTokens)
 	budget.BindDomainHold(
 		func(amount float64) (string, error) {
 			if _, err := f.getDomain(d.ID); err != nil {
@@ -88,29 +94,67 @@ func (f *Factory) persistDiscoveryOutcome(d model.Domain, req InvestigationReque
 		if row.ID == "" {
 			row.ID = ids.New("dtr")
 		}
+		row.Measure = trace.Measure
+		row.Slice = trace.Slice
 		_ = f.Store.PutDiscoveryTrace(row)
 	}
+	// Discovery-row support is not confirmation. Validated memory is written
+	// only after holdout and false-discovery checks.
 	if req.CleanMemory {
 		return
 	}
 	scope := memoryScope(req)
-	seen := map[string]bool{}
-	for _, hit := range found {
-		kind := discovery.ClassifyMemoryKind("supported", hit.Mechanism, req.Question)
-		f.rememberDiscovery(d.ID, req, scope, kind, discovery.MemorySourceCode, hit.Mechanism, first(hit.Measure, plan.Measure), hit.Slice, hit.Mechanism+" "+fmt.Sprint(hit.Slice), true, now)
-		seen[discovery.MemoryFingerprint(kind, hit.Mechanism, first(hit.Measure, plan.Measure), hit.Slice)] = true
-	}
 	for _, trace := range plan.Traces {
 		if trace.Verdict == "supported" {
 			continue
 		}
-		kind := discovery.MemoryFailed
-		fp := discovery.MemoryFingerprint(kind, trace.Mechanism, plan.Measure, nil)
-		if seen[fp] {
+		f.rememberDiscovery(d.ID, req, scope, discovery.MemoryFailed, discovery.MemorySourceLLM, trace.Mechanism, first(trace.Measure, plan.Measure), trace.Slice, trace.Hypothesis, false, now)
+	}
+	_ = found
+}
+
+// rememberConfirmedDiscovery writes validated memory only for patterns that
+// passed holdout and false-discovery checks. Candidates the holdout rejected
+// are stored as failed. Trace verdicts are updated to match.
+func (f *Factory) rememberConfirmedDiscovery(d model.Domain, req InvestigationRequest, candidates []detectedPattern, confirmed []map[string]any) {
+	if f == nil || f.Store == nil || req.CleanMemory {
+		return
+	}
+	now := f.Clock.NowISO()
+	scope := memoryScope(req)
+	kept := map[string]bool{}
+	for _, row := range confirmed {
+		mechanism := strings.TrimSpace(fmt.Sprint(row["mechanism"]))
+		measure := strings.TrimSpace(fmt.Sprint(row["measure"]))
+		slice, _ := row["slice"].(map[string]any)
+		kind := discovery.ClassifyMemoryKind("supported", mechanism, req.Question)
+		statement := mechanism + " " + fmt.Sprint(slice)
+		f.rememberDiscovery(d.ID, req, scope, kind, discovery.MemorySourceCode, mechanism, measure, slice, statement, true, now)
+		kept[mechanism+"|"+fmt.Sprint(slice)] = true
+	}
+	for _, cand := range candidates {
+		key := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
+		if kept[key] {
 			continue
 		}
-		f.rememberDiscovery(d.ID, req, scope, kind, discovery.MemorySourceLLM, trace.Mechanism, plan.Measure, nil, trace.Hypothesis, false, now)
-		seen[fp] = true
+		f.rememberDiscovery(d.ID, req, scope, discovery.MemoryFailed, discovery.MemorySourceCode, cand.Mechanism, cand.Measure, cand.Slice, cand.Mechanism+" "+fmt.Sprint(cand.Slice), true, now)
+	}
+	if req.InvestigationID == "" {
+		return
+	}
+	traces, err := f.Store.ListDiscoveryTraces(req.InvestigationID)
+	if err != nil {
+		return
+	}
+	for _, trace := range traces {
+		key := trace.Mechanism + "|" + fmt.Sprint(trace.Slice)
+		switch {
+		case kept[key]:
+			trace.Verdict = "confirmed"
+		case trace.Verdict == "supported":
+			trace.Verdict = "holdout_rejected"
+		}
+		_ = f.Store.PutDiscoveryTrace(trace)
 	}
 }
 

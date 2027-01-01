@@ -72,7 +72,6 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 	providerFailed := false
 	staleTurns := 0
 	traces := []HypothesisTrace{}
-	callCost, callTokens := 0.0, 0
 	var callLatency int64
 	for turn := 1; turn <= discoveryLoopMaxTurns; turn++ {
 		if stopped, reason := req.Budget.Stopped(); stopped {
@@ -83,12 +82,25 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 			break
 		}
 		turns = turn
+		beforeCost, beforeTokens := 0.0, 0
+		if req.Budget != nil {
+			beforeCost, beforeTokens = req.Budget.SpentCost(), req.Budget.SpentTokens()
+		}
 		started := time.Now()
 		resp, callErr := l.promptDiscoveryLoop(ctx, d, req, records, partition, turn, scanNotes, tables, signals, ledger, lastErr)
 		callLatency = time.Since(started).Milliseconds()
+		callCost, callTokens := 0.0, 0
 		if req.Budget != nil {
-			callCost, callTokens = req.Budget.SpentCost(), req.Budget.SpentTokens()
+			callCost = req.Budget.SpentCost() - beforeCost
+			callTokens = req.Budget.SpentTokens() - beforeTokens
+			if callCost < 0 {
+				callCost = 0
+			}
+			if callTokens < 0 {
+				callTokens = 0
+			}
 		}
+		turnTraceStart := len(traces)
 		if callErr != nil {
 			lastErr = callErr
 			if errors.Is(callErr, ErrBudgetExhausted) {
@@ -169,6 +181,7 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 			traces = append(traces, hypothesisTrace(d.ID, req, partition, hit, parsed, turn, callCost, callTokens, callLatency, "supported"))
 			fresh++
 		}
+		shareTurnSpend(traces[turnTraceStart:], callCost, callTokens)
 		if fresh == 0 {
 			staleTurns++
 			if staleTurns >= diminishingReturnsTurns {
@@ -288,8 +301,21 @@ func hypothesisTrace(domainID string, req Request, partition string, hit Pattern
 	return HypothesisTrace{
 		ID: ids.New("dtr"), DomainID: domainID, InvestigationID: req.InvestigationID,
 		Hypothesis: hit.Mechanism + " " + fmt.Sprint(hit.Slice), Mechanism: hit.Mechanism,
+		Measure: first(hit.Measure, plan.Measure), Slice: hit.Slice,
 		Turn: turn, Partition: partition, CostUSD: cost, Tokens: tokens, LatencyMS: latency,
 		Queries: uniqueNonEmpty(queries), Verdict: verdict,
+	}
+}
+
+func shareTurnSpend(traces []HypothesisTrace, cost float64, tokens int) {
+	if len(traces) == 0 {
+		return
+	}
+	shareCost := cost / float64(len(traces))
+	shareTokens := tokens / len(traces)
+	for i := range traces {
+		traces[i].CostUSD = shareCost
+		traces[i].Tokens = shareTokens
 	}
 }
 
@@ -515,16 +541,17 @@ func (l *Loop) promptDiscoveryLoop(ctx context.Context, d model.Domain, req Requ
 	}
 	instructions := discoveryLoopPrompt(d, req, keys, measure, turn)
 	reqComplete := providers.Request{
-		Purpose:        discoveryLoopPurpose,
-		Instructions:   instructions,
-		Snapshot:       snapshot,
-		Tools:          tools,
-		JSONSchema:     discoveryPlanSchema(),
-		JSONSchemaName: "discovery_query_plan",
-		MaxTokens:      8192,
-		Temperature:    req.Temperature,
-		TemperatureSet: req.TemperatureSet || req.Temperature != nil,
-		Seed:           req.Seed,
+		Purpose:             discoveryLoopPurpose,
+		Instructions:        instructions,
+		Snapshot:            snapshot,
+		Tools:               tools,
+		JSONSchema:          discoveryPlanSchema(),
+		JSONSchemaName:      "discovery_query_plan",
+		MaxTokens:           8192,
+		Temperature:         req.Temperature,
+		TemperatureSet:      req.TemperatureSet || req.Temperature != nil,
+		Seed:                req.Seed,
+		SkipTruncationRetry: true,
 	}
 	resp, err := l.completeDiscoveryTurn(ctx, provider, reqComplete, req.Budget)
 	if err != nil {
@@ -545,6 +572,7 @@ func (l *Loop) completeDiscoveryTurn(ctx context.Context, provider providers.Pro
 		return resp, nil
 	}
 	retry := req
+	retry.SkipTruncationRetry = true
 	retry.MaxTokens = providers.EscalateMaxTokens(req.MaxTokens, false)
 	resp, err = budgetedComplete(ctx, provider, retry, budget)
 	if err != nil {
@@ -572,8 +600,15 @@ func budgetedComplete(ctx context.Context, provider providers.Provider, req prov
 	if req.MaxTokens <= 0 {
 		req.MaxTokens = providers.DefaultMaxTokens
 	}
+	req.SkipTruncationRetry = true
 	promptTokens := EstimatePromptTokens(req)
-	hold, err := budget.Reserve(providers.ModelOf(provider), promptTokens, req.MaxTokens)
+	reserveTokens := req.MaxTokens
+	// A refused response format can bill a second call inside Complete.
+	if req.JSONSchema != nil {
+		reserveTokens += req.MaxTokens
+		promptTokens *= 2
+	}
+	hold, err := budget.Reserve(providers.ModelOf(provider), promptTokens, reserveTokens)
 	if err != nil {
 		return providers.Response{}, err
 	}
@@ -1405,10 +1440,14 @@ func (l *Loop) criticDiscoveryFindings(ctx context.Context, d model.Domain, req 
 		return kept
 	}
 	resp, err := budgetedComplete(ctx, provider, providers.Request{
-		Purpose:      discoveryCriticPurpose,
-		Instructions: `Check the mechanism named for each finding. The engine already measured the slice, effect, and p-value, so do not judge those. Block a finding only when the signals or the detectors contradict its mechanism, such as a rise named as a drop. When unsure, keep it. Return JSON {"blocked": [ids]}, with an empty list when every name fits.`,
-		Snapshot:     map[string]any{"question": req.Question, "findings": patternsToCritic(kept), "scan": scanNotes, "signals": signalMaps(signals), "detectors": detectorMaps(d.PatternVocab), "mechanisms": discoveryMechanisms(d)},
-		MaxTokens:    2048,
+		Purpose:             discoveryCriticPurpose,
+		Instructions:        `Check the mechanism named for each finding. The engine already measured the slice, effect, and p-value, so do not judge those. Block a finding only when the signals or the detectors contradict its mechanism, such as a rise named as a drop. When unsure, keep it. Return JSON {"blocked": [ids]}, with an empty list when every name fits.`,
+		Snapshot:            map[string]any{"question": req.Question, "findings": patternsToCritic(kept), "scan": scanNotes, "signals": signalMaps(signals), "detectors": detectorMaps(d.PatternVocab), "mechanisms": discoveryMechanisms(d)},
+		MaxTokens:           2048,
+		SkipTruncationRetry: true,
+		Temperature:         req.Temperature,
+		TemperatureSet:      req.TemperatureSet || req.Temperature != nil,
+		Seed:                req.Seed,
 	}, req.Budget)
 	if err != nil || resp.Parsed == nil {
 		return kept

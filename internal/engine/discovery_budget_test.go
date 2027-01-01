@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +41,57 @@ func TestSwarmChargesActualSpendNotTheEstimate(t *testing.T) {
 	}
 	if run.TokensUsed <= 0 && run.CostUSD <= 0 {
 		t.Fatalf("actual spend was not recorded: %#v", run)
+	}
+}
+
+func TestHoldoutRejectionIsNotRememberedAsValidated(t *testing.T) {
+	f := openFactory(t)
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id"}, Mechanisms: []string{"slice_difference"}})
+	discovery := []map[string]any{}
+	holdout := []map[string]any{}
+	for i := 0; i < 12; i++ {
+		discovery = append(discovery, map[string]any{"id": fmt.Sprintf("d%d", i), "store_id": "S1", "sales_qty": 2.0})
+		discovery = append(discovery, map[string]any{"id": fmt.Sprintf("e%d", i), "store_id": "S2", "sales_qty": 20.0})
+		holdout = append(holdout, map[string]any{"id": fmt.Sprintf("h%d", i), "store_id": "S1", "sales_qty": 8.0})
+		holdout = append(holdout, map[string]any{"id": fmt.Sprintf("k%d", i), "store_id": "S2", "sales_qty": 8.0})
+	}
+	run, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "which store differs", Records: discovery, HoldoutRecords: holdout,
+		Measures: []string{"sales_qty"}, GroupBy: []string{"store_id"},
+		Swarm: true, Wait: true, MaxRounds: 1, MaxWallMS: 60000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.ConfirmedPatterns) != 0 {
+		t.Fatalf("holdout with no difference confirmed %#v", run.ConfirmedPatterns)
+	}
+	rows, err := f.ListDiscoveryMemory(d.ID, "validated", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("unconfirmed finding stored as validated: %#v", rows)
+	}
+}
+
+func TestFailedMemoryKeepsEachSlice(t *testing.T) {
+	f := openFactory(t)
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id"}})
+	for _, storeID := range []string{"S1", "S9"} {
+		if _, err := f.WriteDiscoveryMemory(model.DiscoveryMemoryEntry{
+			DomainID: d.ID, Kind: "failed", Source: "llm", Mechanism: "slice_difference", Measure: "sales_qty",
+			Slice: map[string]any{"store_id": storeID}, Statement: "store " + storeID + " sells less", Verified: false,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := f.ListDiscoveryMemory(d.ID, "failed", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("failed slices collapsed: %#v", rows)
 	}
 }
 

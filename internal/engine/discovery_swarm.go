@@ -12,6 +12,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
 func wantsSwarm(req InvestigationRequest) bool {
@@ -54,9 +55,24 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 	}
 	snapHash := snapshotHashOf(append(append([]map[string]any{}, rawDiscovery...), rawHoldout...))
 
-	guard := NewBudgetGuard(discoveryLimitUSD(d, policy, req.MaxCostUSD))
+	guardLimit := discoveryLimitUSD(d, policy, req.MaxCostUSD)
+	// Partition estimates used to be a few cents. Actual model spend is larger,
+	// so an unset run cap follows the domain spending limit.
+	if req.MaxCostUSD <= 0 && !d.UnlimitedSpending && d.LimitUSD() > guardLimit {
+		guardLimit = d.LimitUSD()
+	}
+	guard := NewBudgetGuard(guardLimit)
 	req.InvestigationID = run.ID
-	req.Budget = f.bindDiscoveryBudget(d, req)
+	req.Budget = f.bindDiscoveryBudgetSpent(d, req, run.CostUSD, run.TokensUsed)
+	if req.Temperature != nil || req.ModelSeed != 0 {
+		modelID := ""
+		if p := f.workerProvider(); p != nil {
+			modelID = providers.ModelOf(p)
+		}
+		if !providers.SamplingSupported(modelID, req.Temperature != nil, req.ModelSeed != 0) {
+			run.Warning = strings.TrimSpace(run.Warning + " sampling was not fixed for this model")
+		}
+	}
 
 	partitions := f.ensurePartitions(run, req, rawDiscovery)
 	completedRounds, _ := f.Store.ListRounds(run.ID)
@@ -135,6 +151,11 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 				}
 			}
 			guard.Commit(item.EstimatedCost, actual)
+			if req.Budget != nil {
+				run.CostUSD = req.Budget.SpentCost()
+				run.TokensUsed = req.Budget.SpentTokens()
+				_ = f.save("investigation_run", run.ID, run)
+			}
 			claimed.Findings = patternsToMaps(found)
 			claimed.UpdatedAt = f.Clock.NowISO()
 			if execErr != nil {
@@ -220,6 +241,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 		}
 
 		confirmed := f.confirmSwarmPatterns(d, run, snapHash, merged, rawDiscovery, rawHoldout, snap)
+		f.rememberConfirmedDiscovery(d, req, merged, confirmed)
 		if len(confirmed) == 0 && len(run.ConfirmedPatterns) > 0 {
 			confirmed = run.ConfirmedPatterns
 		}

@@ -12,6 +12,7 @@ func TestProvidersSendTemperatureAndSeedWhenSet(t *testing.T) {
 		{"openai", "gpt-4.1", "openai", true},
 		{"anthropic", "claude-sonnet-5", "anthropic", false},
 		{"gemini", "gemini-3.8-flash", "gemini", true},
+		{"openai", "o3-mini", "openai", true},
 	}
 	for _, tc := range cases {
 		p := newHTTP(tc.kind, "http://localhost", "k", tc.model, tc.wire, defaultOptions())
@@ -21,8 +22,10 @@ func TestProvidersSendTemperatureAndSeedWhenSet(t *testing.T) {
 		if tc.wire == "gemini" {
 			got = payload["generationConfig"].(map[string]any)
 		}
-		if got["temperature"] != 0.0 {
-			t.Errorf("%s temperature=%v", tc.kind, got["temperature"])
+		_, hasTemp := got["temperature"]
+		wantTemp := tc.model == "gpt-4.1" || tc.model == "gemini-3.8-flash"
+		if hasTemp != wantTemp {
+			t.Errorf("%s %s temperature sent=%v want %v payload=%v", tc.kind, tc.model, hasTemp, wantTemp, got)
 		}
 		_, hasSeed := got["seed"]
 		if hasSeed != tc.seed {

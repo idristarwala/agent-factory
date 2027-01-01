@@ -89,7 +89,7 @@ func discoveryRequest(req InvestigationRequest) discovery.Request {
 		Budget:          req.Budget,
 		Temperature:     req.Temperature,
 		TemperatureSet:  req.Temperature != nil,
-		Seed:            req.Seed,
+		Seed:            req.ModelSeed,
 	}
 }
 

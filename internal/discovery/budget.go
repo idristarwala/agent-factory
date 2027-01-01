@@ -56,6 +56,35 @@ func NewBudget(maxCostUSD float64, maxTokens int, unitCosts map[string]float64) 
 	return &Budget{maxCost: maxCostUSD, maxTokens: maxTokens, unitCosts: copied, domainHolds: map[string]string{}}
 }
 
+// SeedSpent records spend from an earlier process so a restart cannot spend the cap again.
+func (b *Budget) SeedSpent(cost float64, tokens int) {
+	if b == nil {
+		return
+	}
+	if cost < 0 {
+		cost = 0
+	}
+	if tokens < 0 {
+		tokens = 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cost > b.spentCost {
+		b.spentCost = cost
+	}
+	if tokens > b.spentTokens {
+		b.spentTokens = tokens
+	}
+	if b.maxCost > 0 && b.spentCost > b.maxCost+1e-12 {
+		b.stopped = true
+		b.reason = "max_cost_usd"
+	}
+	if b.maxTokens > 0 && b.spentTokens > b.maxTokens {
+		b.stopped = true
+		b.reason = "max_tokens"
+	}
+}
+
 // BindDomainHold attaches the durable domain reservation used by other model calls.
 // A refused domain hold stops the discovery call before it runs.
 func (b *Budget) BindDomainHold(reserve func(float64) (string, error), settle func(id string, reserved, actual float64, uncertain bool)) {
@@ -72,22 +101,49 @@ func (b *Budget) BindDomainHold(reserve func(float64) (string, error), settle fu
 }
 
 // EstimatePromptTokens is a conservative token count for reservation.
-// Four characters per token under-counts some scripts, so the estimate is
-// padded and never smaller than the raw instruction and snapshot size.
+// It includes instructions, snapshot, tools, schema, messages, and lessons.
+// ASCII is counted at four bytes per token. Other bytes count as one token
+// each, so Japanese and Chinese are not under-counted.
 func EstimatePromptTokens(req providers.Request) int {
-	n := len(req.Instructions)
+	tokens := estimateTextTokens(req.Instructions)
 	if req.Snapshot != nil {
-		raw, err := json.Marshal(req.Snapshot)
-		if err == nil {
-			n += len(raw)
+		if raw, err := json.Marshal(req.Snapshot); err == nil {
+			tokens += estimateTextTokens(string(raw))
 		}
 	}
-	tokens := (n + 3) / 4
+	if len(req.Tools) > 0 {
+		if raw, err := json.Marshal(req.Tools); err == nil {
+			tokens += estimateTextTokens(string(raw))
+		}
+	}
+	if req.JSONSchema != nil {
+		if raw, err := json.Marshal(req.JSONSchema); err == nil {
+			tokens += estimateTextTokens(string(raw))
+		}
+	}
+	tokens += estimateTextTokens(req.JSONSchemaName)
+	for _, msg := range req.Messages {
+		tokens += estimateTextTokens(msg.Role) + estimateTextTokens(msg.Content) + estimateTextTokens(msg.Name)
+	}
+	for _, lesson := range req.Lessons {
+		tokens += estimateTextTokens(lesson)
+	}
 	if tokens < 1 {
 		tokens = 1
 	}
-	// Pad so a tokenizer that splits more aggressively still fits in the hold.
-	return tokens + tokens/4 + 16
+	return tokens + 16
+}
+
+func estimateTextTokens(s string) int {
+	ascii, other := 0, 0
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x80 {
+			ascii++
+		} else {
+			other++
+		}
+	}
+	return (ascii+3)/4 + other
 }
 
 // WorstCaseUsage is the prompt estimate plus the completion cap.
