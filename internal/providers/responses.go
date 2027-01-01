@@ -12,15 +12,20 @@ const responsesKind = "openai-responses"
 
 // wire is the format one call is sent in. From GPT-5.4, OpenAI's Chat
 // Completions accepts tools only without reasoning, and its Responses API
-// takes both. OpenAI and xAI search the web only there.
+// takes both. xAI hands out Grok's reasoning only on its Responses API. OpenAI
+// and xAI search the web only there.
 func (p *httpProvider) wire(req Request) string {
 	if req.WebSearch && (p.searcher() == "openai" || p.searcher() == "xai") {
 		return responsesKind
 	}
-	if p.name == "openai" && len(req.Tools) > 0 && gptFrom(p.model, 5, 4) {
+	if len(req.Tools) > 0 && (p.name == "openai" && gptFrom(p.model, 5, 4) || p.grokReasons()) {
 		return responsesKind
 	}
 	return p.kind
+}
+
+func (p *httpProvider) grokReasons() bool {
+	return p.name == "xai" && ofFamily(p.model, "grok-4.3", "grok-4.5", "grok-4.6", "grok-4.7", "grok-5")
 }
 
 // gptFrom reports whether a model is this GPT version or a later one, such as
@@ -71,7 +76,15 @@ func (p *httpProvider) responsesPayload(req Request, prompt string) map[string]a
 		payload["text"] = map[string]any{"format": format}
 	}
 	if system := providerSystemPrompt(req); system != "" && len(req.Messages) > 0 {
-		payload["instructions"] = system
+		if p.name == "xai" {
+			// xAI documents a system message, not instructions.
+			payload["input"] = append([]any{map[string]any{"role": "system", "content": system}}, p.responsesInput(req, prompt)...)
+		} else {
+			payload["instructions"] = system
+		}
+	}
+	if p.grokReasons() {
+		payload["include"] = []string{"reasoning.encrypted_content"}
 	}
 	if effort := p.effort(req); effort != "" {
 		payload["reasoning"] = map[string]any{"effort": effort}
@@ -150,7 +163,7 @@ func (p *httpProvider) responsesTurn(msg Message) []any {
 
 // openaiThoughts is what came before a tool call: reasoning items as OpenAI
 // sent them, and the place and phase of a message without its text. Only the
-// model that wrote the reasoning gets it back. Model is the dated id from the
+// model that wrote the reasoning gets it back, or any Grok model for Grok's. Model is the dated id from the
 // reply, such as gpt-6-luna-2026-10-01 for gpt-6-luna.
 type openaiThoughts struct {
 	Model string           `json:"model"`
@@ -165,13 +178,17 @@ func thoughtsBefore(call ToolCall, model string) []map[string]any {
 		return nil
 	}
 	var thoughts openaiThoughts
-	if json.Unmarshal([]byte(raw), &thoughts) != nil || !strings.HasPrefix(thoughts.Model, model) {
+	if json.Unmarshal([]byte(raw), &thoughts) != nil {
+		return nil
+	}
+	// xAI ties reasoning to the team, not to the model.
+	if !strings.HasPrefix(thoughts.Model, model) && !(ofFamily(model, "grok") && ofFamily(thoughts.Model, "grok")) {
 		return nil
 	}
 	return thoughts.Items
 }
 
-// withoutForeignThoughts drops reasoning that only OpenAI or Claude can read,
+// withoutForeignThoughts drops reasoning that only OpenAI, Grok or Claude can read,
 // for a case that moved to another provider.
 func withoutForeignThoughts(calls []ToolCall) []ToolCall {
 	out := make([]ToolCall, len(calls))
