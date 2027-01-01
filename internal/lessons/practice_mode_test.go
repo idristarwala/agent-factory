@@ -1,4 +1,4 @@
-package engine_test
+package lessons_test
 
 import (
 	"os"

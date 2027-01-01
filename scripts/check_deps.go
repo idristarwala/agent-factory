@@ -17,6 +17,7 @@ var forbidden = map[string][]string{
 	"github.com/idristarwala/agent-factory/internal/discovery":  {"internal/engine", "internal/api"},
 	"github.com/idristarwala/agent-factory/internal/governance": {"internal/engine", "internal/api"},
 	"github.com/idristarwala/agent-factory/internal/runtime":    {"internal/engine", "internal/api"},
+	"github.com/idristarwala/agent-factory/internal/lessons":    {"internal/engine", "internal/api"},
 	"github.com/idristarwala/agent-factory/internal/steward":    {"internal/engine", "internal/api"},
 	"github.com/idristarwala/agent-factory/internal/scorecard":  {"internal/engine", "internal/api"},
 }

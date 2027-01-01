@@ -1,4 +1,4 @@
-package engine
+package lessons
 
 import (
 	"fmt"
@@ -21,7 +21,7 @@ const (
 	circuitActor     = "circuit-breaker"
 )
 
-func (f *Factory) attributeDecisionDrift(prop model.Proposal, dec model.Decision) {
+func (s *Service) AttributeDecisionDrift(prop model.Proposal, dec model.Decision) {
 	harm := 0.0
 	kind := driftKindAccept
 	if dec.Verdict == "reject" {
@@ -35,7 +35,7 @@ func (f *Factory) attributeDecisionDrift(prop model.Proposal, dec model.Decision
 	if standing == "" {
 		standing = propStandingPermission(prop, dec)
 	}
-	f.recordDriftForProposal(prop, standing, kind, harm, "", "")
+	s.RecordDriftForProposal(prop, standing, kind, harm, "", "")
 }
 
 func fieldCorrectionHarm(dec model.Decision) bool {
@@ -56,87 +56,87 @@ func propStandingPermission(prop model.Proposal, dec model.Decision) string {
 	return ""
 }
 
-func (f *Factory) attributeCorrectionDrift(originalProposalID string) {
+func (s *Service) AttributeCorrectionDrift(originalProposalID string) {
 	if originalProposalID == "" {
 		return
 	}
-	prop, err := f.getProposal(originalProposalID)
+	prop, err := s.Host.GetProposal(originalProposalID)
 	if err != nil {
 		return
 	}
 	standing := ""
-	if c, err := f.getCase(prop.CaseID); err == nil && c.DecisionID != "" {
-		if raw, _ := f.Store.Get("decision", c.DecisionID); raw != nil {
+	if c, err := s.Host.GetCase(prop.CaseID); err == nil && c.DecisionID != "" {
+		if raw, _ := s.Store().Get("decision", c.DecisionID); raw != nil {
 			if dec, decErr := decode[model.Decision](raw); decErr == nil {
 				standing = dec.StandingPermissionID
 			}
 		}
 	}
-	f.recordDriftForProposal(prop, standing, driftKindCorrect, 1, "", "")
+	s.RecordDriftForProposal(prop, standing, driftKindCorrect, 1, "", "")
 }
 
-func (f *Factory) attributeShadowDrift(rec model.ShadowRecord) {
+func (s *Service) AttributeShadowDrift(rec model.ShadowRecord) {
 	if !rec.Compared || rec.Agreement {
 		return
 	}
 	if rec.ProposalID == "" {
 		return
 	}
-	prop, err := f.getProposal(rec.ProposalID)
+	prop, err := s.Host.GetProposal(rec.ProposalID)
 	if err != nil {
 		return
 	}
-	f.recordDriftForProposal(prop, "", driftKindShadow, 1, rec.ActionID, rec.ID)
+	s.RecordDriftForProposal(prop, "", driftKindShadow, 1, rec.ActionID, rec.ID)
 }
 
-func (f *Factory) attributeUndoDrift(action model.Action) {
+func (s *Service) AttributeUndoDrift(action model.Action) {
 	propID := ""
-	if c, err := f.getCase(action.CaseID); err == nil {
+	if c, err := s.Host.GetCase(action.CaseID); err == nil {
 		propID = c.ProposalID
 	}
 	if propID != "" {
-		if prop, err := f.getProposal(propID); err == nil {
-			f.recordDriftForProposal(prop, action.StandingPermissionID, driftKindUndo, 1, action.ID, "")
+		if prop, err := s.Host.GetProposal(propID); err == nil {
+			s.RecordDriftForProposal(prop, action.StandingPermissionID, driftKindUndo, 1, action.ID, "")
 			return
 		}
 	}
-	subjects := driftSubjectSet{lessons: append([]string{}, action.LessonIDs...)}
+	subjects := DriftSubjectSet{lessons: append([]string{}, action.LessonIDs...)}
 	for _, lessonID := range action.LessonIDs {
-		f.recordDriftSample(action.DomainID, lessonID, action.StandingPermissionID, "", "", action.CaseID, "", action.ID, driftKindUndo, 1, subjects)
+		s.RecordDriftSample(action.DomainID, lessonID, action.StandingPermissionID, "", "", action.CaseID, "", action.ID, driftKindUndo, 1, subjects)
 	}
 	if len(action.LessonIDs) == 0 && action.StandingPermissionID != "" {
-		f.recordDriftSample(action.DomainID, "", action.StandingPermissionID, "", "", action.CaseID, "", action.ID, driftKindUndo, 1, subjects)
+		s.RecordDriftSample(action.DomainID, "", action.StandingPermissionID, "", "", action.CaseID, "", action.ID, driftKindUndo, 1, subjects)
 	}
 }
 
-func (f *Factory) recordDriftForProposal(prop model.Proposal, standingID, kind string, harm float64, actionID, _ string) {
-	c, err := f.getCase(prop.CaseID)
+func (s *Service) RecordDriftForProposal(prop model.Proposal, standingID, kind string, harm float64, actionID, _ string) {
+	c, err := s.Host.GetCase(prop.CaseID)
 	if err != nil {
 		return
 	}
-	subjects := f.driftSubjects(prop, c)
+	subjects := s.DriftSubjects(prop, c)
 	if len(prop.LessonIDs) == 0 && standingID == "" && len(subjects.checks) == 0 && len(subjects.rules) == 0 {
 		return
 	}
 	for _, lessonID := range prop.LessonIDs {
-		f.recordDriftSample(c.DomainID, lessonID, standingID, "", "", c.ID, prop.ID, actionID, kind, harm, subjects)
+		s.RecordDriftSample(c.DomainID, lessonID, standingID, "", "", c.ID, prop.ID, actionID, kind, harm, subjects)
 	}
 	if len(prop.LessonIDs) == 0 && standingID != "" {
-		f.recordDriftSample(c.DomainID, "", standingID, "", "", c.ID, prop.ID, actionID, kind, harm, subjects)
+		s.RecordDriftSample(c.DomainID, "", standingID, "", "", c.ID, prop.ID, actionID, kind, harm, subjects)
 	}
 	if len(prop.LessonIDs) == 0 && standingID == "" {
-		f.recordDriftSample(c.DomainID, "", "", "", "", c.ID, prop.ID, actionID, kind, harm, subjects)
+		s.RecordDriftSample(c.DomainID, "", "", "", "", c.ID, prop.ID, actionID, kind, harm, subjects)
 	}
 }
 
-type driftSubjectSet struct {
+type DriftSubjectSet struct {
 	lessons []string
 	checks  []string
 	rules   []string
 }
 
-func (f *Factory) driftSubjects(prop model.Proposal, c model.Case) driftSubjectSet {
-	out := driftSubjectSet{lessons: append([]string{}, prop.LessonIDs...)}
+func (s *Service) DriftSubjects(prop model.Proposal, c model.Case) DriftSubjectSet {
+	out := DriftSubjectSet{lessons: append([]string{}, prop.LessonIDs...)}
 	for _, result := range prop.CheckResults {
 		if result.CheckName != "" {
 			out.checks = append(out.checks, result.CheckName)
@@ -145,25 +145,25 @@ func (f *Factory) driftSubjects(prop model.Proposal, c model.Case) driftSubjectS
 	return out
 }
 
-func (f *Factory) recordDriftSample(domainID, lessonID, standingID, checkID, ruleID, caseID, proposalID, actionID, kind string, harm float64, subjects driftSubjectSet) {
+func (s *Service) RecordDriftSample(domainID, lessonID, standingID, checkID, ruleID, caseID, proposalID, actionID, kind string, harm float64, subjects DriftSubjectSet) {
 	sample := model.DriftSample{
 		ID: ids.New("dft"), DomainID: domainID, LessonID: lessonID, StandingPermissionID: standingID,
 		CheckID: checkID, RuleID: ruleID, CaseID: caseID, ProposalID: proposalID, ActionID: actionID,
 		Kind: kind, Harm: harm, CoActiveLessonIDs: append([]string{}, subjects.lessons...),
 		CoActiveCheckIDs: append([]string{}, subjects.checks...), CoActiveRuleIDs: append([]string{}, subjects.rules...),
-		CreatedAt: f.Clock.NowISO(),
+		CreatedAt: s.Clock().NowISO(),
 	}
-	if err := f.save("drift_sample", sample.ID, sample); err != nil {
+	if err := s.Host.Save("drift_sample", sample.ID, sample); err != nil {
 		return
 	}
-	f.event("drift_sample", map[string]any{"id": sample.ID, "lesson_id": lessonID, "standing_permission_id": standingID, "check_id": checkID, "rule_id": ruleID, "kind": kind, "harm": harm})
+	s.Host.Event("drift_sample", map[string]any{"id": sample.ID, "lesson_id": lessonID, "standing_permission_id": standingID, "check_id": checkID, "rule_id": ruleID, "kind": kind, "harm": harm})
 	if lessonID != "" {
-		_ = f.refreshDriftMetric(domainID, lessonID, "")
-		_ = f.maybeTripLessonBreaker(domainID, lessonID)
+		_ = s.RefreshDriftMetric(domainID, lessonID, "")
+		_ = s.MaybeTripLessonBreaker(domainID, lessonID)
 	}
 	if standingID != "" {
-		_ = f.refreshDriftMetric(domainID, "", standingID)
-		_ = f.maybeTripPermissionBreaker(domainID, standingID)
+		_ = s.RefreshDriftMetric(domainID, "", standingID)
+		_ = s.MaybeTripPermissionBreaker(domainID, standingID)
 	}
 }
 
@@ -174,9 +174,9 @@ func driftMetricID(domainID, lessonID, standingID string) string {
 	return domainID + ":permission:" + standingID
 }
 
-func (f *Factory) refreshDriftMetric(domainID, lessonID, standingID string) model.DriftMetric {
-	all := f.loadDriftSamples()
-	samples := filterRecentDriftSamples(all, domainID, lessonID, standingID, "", "")
+func (s *Service) RefreshDriftMetric(domainID, lessonID, standingID string) model.DriftMetric {
+	all := s.LoadDriftSamples()
+	samples := FilterRecentDriftSamples(all, domainID, lessonID, standingID, "", "")
 	harmEvents := 0
 	rawSum := 0.0
 	for _, sample := range samples {
@@ -195,29 +195,29 @@ func (f *Factory) refreshDriftMetric(domainID, lessonID, standingID string) mode
 		harm = leaveOneOutHarmFrom(all, domainID, "lesson", lessonID, samples)
 		loo = true
 	}
-	d, _ := f.getDomain(domainID)
+	d, _ := s.Host.GetDomain(domainID)
 	metric := model.DriftMetric{
 		ID: driftMetricID(domainID, lessonID, standingID), DomainID: domainID, LessonID: lessonID,
 		StandingPermissionID: standingID, Samples: len(samples), HarmEvents: harmEvents, Harm: harm,
-		RawHarm: rawHarm, LeaveOneOut: loo, HMax: d.HMax, MinSamples: driftMinSamples, UpdatedAt: f.Clock.NowISO(),
+		RawHarm: rawHarm, LeaveOneOut: loo, HMax: d.HMax, MinSamples: driftMinSamples, UpdatedAt: s.Clock().NowISO(),
 	}
-	_ = f.save("drift_metric", metric.ID, metric)
+	_ = s.Host.Save("drift_metric", metric.ID, metric)
 	return metric
 }
 
-func (f *Factory) loadDriftSamples() []model.DriftSample {
+func (s *Service) LoadDriftSamples() []model.DriftSample {
 	tenant := ""
-	if f.Store != nil {
-		tenant = f.Store.CurrentTenant()
+	if s.Store() != nil {
+		tenant = s.Store().CurrentTenant()
 	}
-	f.driftMu.Lock()
-	if f.driftCacheOK && f.driftCacheTenant == tenant {
-		out := append([]model.DriftSample{}, f.driftCache...)
-		f.driftMu.Unlock()
+	s.driftMu.Lock()
+	if s.driftCacheOK && s.driftCacheTenant == tenant {
+		out := append([]model.DriftSample{}, s.driftCache...)
+		s.driftMu.Unlock()
 		return out
 	}
-	f.driftMu.Unlock()
-	all, _ := f.listKind("drift_sample")
+	s.driftMu.Unlock()
+	all, _ := s.Host.ListKind("drift_sample")
 	out := make([]model.DriftSample, 0, len(all))
 	for _, raw := range all {
 		sample, err := decode[model.DriftSample](raw)
@@ -226,19 +226,19 @@ func (f *Factory) loadDriftSamples() []model.DriftSample {
 		}
 		out = append(out, sample)
 	}
-	f.driftMu.Lock()
-	f.driftCache = append([]model.DriftSample{}, out...)
-	f.driftCacheOK = true
-	f.driftCacheTenant = tenant
-	f.driftMu.Unlock()
+	s.driftMu.Lock()
+	s.driftCache = append([]model.DriftSample{}, out...)
+	s.driftCacheOK = true
+	s.driftCacheTenant = tenant
+	s.driftMu.Unlock()
 	return out
 }
 
-func (f *Factory) recentDriftSamples(domainID, lessonID, standingID, checkID, ruleID string) []model.DriftSample {
-	return filterRecentDriftSamples(f.loadDriftSamples(), domainID, lessonID, standingID, checkID, ruleID)
+func (s *Service) RecentDriftSamples(domainID, lessonID, standingID, checkID, ruleID string) []model.DriftSample {
+	return FilterRecentDriftSamples(s.LoadDriftSamples(), domainID, lessonID, standingID, checkID, ruleID)
 }
 
-func filterRecentDriftSamples(all []model.DriftSample, domainID, lessonID, standingID, checkID, ruleID string) []model.DriftSample {
+func FilterRecentDriftSamples(all []model.DriftSample, domainID, lessonID, standingID, checkID, ruleID string) []model.DriftSample {
 	var matched []model.DriftSample
 	for _, sample := range all {
 		if sample.DomainID != domainID {
@@ -281,8 +281,8 @@ func filterRecentDriftSamples(all []model.DriftSample, domainID, lessonID, stand
 	return matched
 }
 
-func (f *Factory) leaveOneOutHarm(domainID, kind, subjectID string, subjectSamples []model.DriftSample) float64 {
-	return leaveOneOutHarmFrom(f.loadDriftSamples(), domainID, kind, subjectID, subjectSamples)
+func (s *Service) LeaveOneOutHarm(domainID, kind, subjectID string, subjectSamples []model.DriftSample) float64 {
+	return leaveOneOutHarmFrom(s.LoadDriftSamples(), domainID, kind, subjectID, subjectSamples)
 }
 
 func leaveOneOutHarmFrom(all []model.DriftSample, domainID, kind, subjectID string, subjectSamples []model.DriftSample) float64 {
@@ -344,8 +344,8 @@ func coActiveFor(kind string, sample model.DriftSample) []string {
 	}
 }
 
-func (f *Factory) samplesWithoutSubject(domainID, kind, subjectID string) []model.DriftSample {
-	return samplesWithoutSubjectFrom(f.loadDriftSamples(), domainID, kind, subjectID)
+func (s *Service) SamplesWithoutSubject(domainID, kind, subjectID string) []model.DriftSample {
+	return samplesWithoutSubjectFrom(s.LoadDriftSamples(), domainID, kind, subjectID)
 }
 
 func samplesWithoutSubjectFrom(all []model.DriftSample, domainID, kind, subjectID string) []model.DriftSample {
@@ -413,22 +413,22 @@ func meanHarm(samples []model.DriftSample) float64 {
 }
 
 // LeaveOneOutDrift returns marginal harm for active lessons, checks, and rules.
-func (f *Factory) LeaveOneOutDrift(domainID string) ([]model.DriftAttribution, error) {
+func (s *Service) LeaveOneOutDrift(domainID string) ([]model.DriftAttribution, error) {
 	if strings.TrimSpace(domainID) == "" {
-		return nil, f.refuse("Pause", "domain_id is required")
+		return nil, s.Host.Refuse("Pause", "domain_id is required")
 	}
-	d, err := f.getDomain(domainID)
+	d, err := s.Host.GetDomain(domainID)
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := f.getConfig(d.CurrentConfigurationID)
+	cfg, err := s.Host.GetConfig(d.CurrentConfigurationID)
 	if err != nil {
 		return nil, err
 	}
-	all := f.loadDriftSamples()
+	all := s.LoadDriftSamples()
 	var out []model.DriftAttribution
 	for _, lessonID := range cfg.ActiveLessonIDs {
-		samples := filterRecentDriftSamples(all, domainID, lessonID, "", "", "")
+		samples := FilterRecentDriftSamples(all, domainID, lessonID, "", "", "")
 		without := samplesWithoutSubjectFrom(all, domainID, "lesson", lessonID)
 		out = append(out, model.DriftAttribution{
 			DomainID: domainID, SubjectKind: "lesson", SubjectID: lessonID, Samples: len(samples),
@@ -441,7 +441,7 @@ func (f *Factory) LeaveOneOutDrift(domainID string) ([]model.DriftAttribution, e
 		if id == "" {
 			continue
 		}
-		samples := filterRecentDriftSamples(all, domainID, "", "", id, "")
+		samples := FilterRecentDriftSamples(all, domainID, "", "", id, "")
 		without := samplesWithoutSubjectFrom(all, domainID, "check", id)
 		out = append(out, model.DriftAttribution{
 			DomainID: domainID, SubjectKind: "check", SubjectID: id, Samples: len(samples),
@@ -457,7 +457,7 @@ func (f *Factory) LeaveOneOutDrift(domainID string) ([]model.DriftAttribution, e
 		if id == "" || id == "<nil>" {
 			id = fmt.Sprintf("rule-%d", i)
 		}
-		samples := filterRecentDriftSamples(all, domainID, "", "", "", id)
+		samples := FilterRecentDriftSamples(all, domainID, "", "", "", id)
 		without := samplesWithoutSubjectFrom(all, domainID, "rule", id)
 		out = append(out, model.DriftAttribution{
 			DomainID: domainID, SubjectKind: "rule", SubjectID: id, Samples: len(samples),
@@ -517,16 +517,16 @@ func checksID(raw map[string]any) string {
 	return ""
 }
 
-func (f *Factory) maybeTripLessonBreaker(domainID, lessonID string) error {
-	metric := f.refreshDriftMetric(domainID, lessonID, "")
+func (s *Service) MaybeTripLessonBreaker(domainID, lessonID string) error {
+	metric := s.RefreshDriftMetric(domainID, lessonID, "")
 	if metric.Samples < driftMinSamples || metric.Harm <= metric.HMax {
 		return nil
 	}
-	lesson, err := f.getLesson(lessonID)
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil || lesson.State != model.LessonActive {
 		return err
 	}
-	result, err := f.pauseLessonAutomatic(lessonID, fmt.Sprintf("rolling live harm %.3f exceeded h_max %.3f after %d samples", metric.Harm, metric.HMax, metric.Samples))
+	result, err := s.PauseLessonAutomatic(lessonID, fmt.Sprintf("rolling live harm %.3f exceeded h_max %.3f after %d samples", metric.Harm, metric.HMax, metric.Samples))
 	if err != nil {
 		return err
 	}
@@ -535,9 +535,9 @@ func (f *Factory) maybeTripLessonBreaker(domainID, lessonID string) error {
 		ConfigurationID: fmt.Sprint(result["configuration_id"]), Harm: metric.Harm, HMax: metric.HMax,
 		Samples: metric.Samples, FlaggedProposals: stringSlice(result["flagged_proposals"]),
 		FlaggedActions: stringSlice(result["flagged_actions"]),
-		Reason:         "rolling live harm breached the domain h_max", CreatedAt: f.Clock.NowISO(),
+		Reason:         "rolling live harm breached the domain h_max", CreatedAt: s.Clock().NowISO(),
 	}
-	if err := f.save("circuit_breaker", event.ID, event); err != nil {
+	if err := s.Host.Save("circuit_breaker", event.ID, event); err != nil {
 		return err
 	}
 	note := model.OwnerNotification{
@@ -545,65 +545,65 @@ func (f *Factory) maybeTripLessonBreaker(domainID, lessonID string) error {
 		Title: "Lesson paused by the live harm circuit-breaker",
 		Body:  fmt.Sprintf("Lesson %s was paused after rolling harm %.3f exceeded h_max %.3f.", lessonID, metric.Harm, metric.HMax),
 		RefID: event.ID, Payload: map[string]any{"lesson_id": lessonID, "harm": metric.Harm, "h_max": metric.HMax, "samples": metric.Samples},
-		CreatedAt: f.Clock.NowISO(),
+		CreatedAt: s.Clock().NowISO(),
 	}
-	_ = f.save("owner_notification", note.ID, note)
-	f.event("circuit_breaker", map[string]any{"id": event.ID, "lesson_id": lessonID, "harm": metric.Harm, "h_max": metric.HMax, "configuration_id": event.ConfigurationID})
-	f.event("owner_notification", map[string]any{"id": note.ID, "kind": note.Kind, "lesson_id": lessonID})
+	_ = s.Host.Save("owner_notification", note.ID, note)
+	s.Host.Event("circuit_breaker", map[string]any{"id": event.ID, "lesson_id": lessonID, "harm": metric.Harm, "h_max": metric.HMax, "configuration_id": event.ConfigurationID})
+	s.Host.Event("owner_notification", map[string]any{"id": note.ID, "kind": note.Kind, "lesson_id": lessonID})
 	return nil
 }
 
-func (f *Factory) maybeTripPermissionBreaker(domainID, standingID string) error {
-	metric := f.refreshDriftMetric(domainID, "", standingID)
+func (s *Service) MaybeTripPermissionBreaker(domainID, standingID string) error {
+	metric := s.RefreshDriftMetric(domainID, "", standingID)
 	if metric.Samples < driftMinSamples || metric.Harm <= metric.HMax {
 		return nil
 	}
-	perm, err := f.getPermission(standingID)
+	perm, err := s.Host.GetPermission(standingID)
 	if err != nil || !perm.Active {
 		return err
 	}
 	perm.Active = false
 	perm.Narrowed = true
-	if err := f.save("permission", perm.ID, perm); err != nil {
+	if err := s.Host.Save("permission", perm.ID, perm); err != nil {
 		return err
 	}
 	event := model.CircuitBreakerEvent{
 		ID: ids.New("brk"), DomainID: domainID, StandingPermissionID: standingID,
 		Harm: metric.Harm, HMax: metric.HMax, Samples: metric.Samples,
-		Reason: "standing permission rolling live harm breached the domain h_max", CreatedAt: f.Clock.NowISO(),
+		Reason: "standing permission rolling live harm breached the domain h_max", CreatedAt: s.Clock().NowISO(),
 	}
-	_ = f.save("circuit_breaker", event.ID, event)
+	_ = s.Host.Save("circuit_breaker", event.ID, event)
 	note := model.OwnerNotification{
 		ID: ids.New("ntf"), DomainID: domainID, Kind: "circuit_breaker",
 		Title: "Standing permission narrowed by the live harm circuit-breaker",
 		Body:  fmt.Sprintf("Standing permission %s was narrowed after rolling harm %.3f exceeded h_max %.3f.", standingID, metric.Harm, metric.HMax),
-		RefID: event.ID, CreatedAt: f.Clock.NowISO(),
+		RefID: event.ID, CreatedAt: s.Clock().NowISO(),
 	}
-	_ = f.save("owner_notification", note.ID, note)
-	f.event("circuit_breaker", map[string]any{"id": event.ID, "standing_permission_id": standingID, "harm": metric.Harm})
+	_ = s.Host.Save("owner_notification", note.ID, note)
+	s.Host.Event("circuit_breaker", map[string]any{"id": event.ID, "standing_permission_id": standingID, "harm": metric.Harm})
 	return nil
 }
 
-func (f *Factory) pauseLessonAutomatic(lessonID, reason string) (map[string]any, error) {
-	f.ruleMu.Lock()
-	defer f.ruleMu.Unlock()
-	return f.pauseLessonAs(lessonID, circuitActor, reason)
+func (s *Service) PauseLessonAutomatic(lessonID, reason string) (map[string]any, error) {
+	s.RuleMu().Lock()
+	defer s.RuleMu().Unlock()
+	return s.PauseLessonAs(lessonID, circuitActor, reason)
 }
 
 // pauseLessonAs needs ruleMu.
-func (f *Factory) pauseLessonAs(lessonID, actor, reason string) (map[string]any, error) {
-	lesson, err := f.getLesson(lessonID)
+func (s *Service) PauseLessonAs(lessonID, actor, reason string) (map[string]any, error) {
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil {
 		return nil, err
 	}
-	d, err := f.getDomain(lesson.DomainID)
+	d, err := s.Host.GetDomain(lesson.DomainID)
 	if err != nil {
 		return nil, err
 	}
 	if err := learning.Transition(&lesson, model.LessonPaused); err != nil {
-		return nil, f.refuse("Pause", err.Error())
+		return nil, s.Host.Refuse("Pause", err.Error())
 	}
-	current, err := f.getConfig(d.CurrentConfigurationID)
+	current, err := s.Host.GetConfig(d.CurrentConfigurationID)
 	if err != nil {
 		return nil, err
 	}
@@ -613,18 +613,18 @@ func (f *Factory) pauseLessonAs(lessonID, actor, reason string) (map[string]any,
 			remaining = append(remaining, id)
 		}
 	}
-	cfg := f.newConfiguration(d, &current, remaining)
+	cfg := s.Host.NewConfiguration(d, &current, remaining)
 	d.CurrentConfigurationID = cfg.ID
 	lesson.Learned = false
 	markPaused(&lesson, actor, reason)
-	if err := f.Store.ActivateConfiguration(d, lesson, cfg); err != nil {
+	if err := s.Store().ActivateConfiguration(d, lesson, cfg); err != nil {
 		return nil, err
 	}
 	flag := "a lesson it used was paused by the live harm circuit-breaker"
 	if actor != circuitActor {
 		flag = "a rule it followed was paused: " + reason
 	}
-	return f.flagPaused(lessonID, cfg.ID, flag, reason), nil
+	return s.FlagPaused(lessonID, cfg.ID, flag, reason), nil
 }
 
 func markPaused(lesson *model.Lesson, actor, reason string) {
@@ -635,43 +635,43 @@ func markPaused(lesson *model.Lesson, actor, reason string) {
 }
 
 // flagPaused flags open work that used a lesson that is now off.
-func (f *Factory) flagPaused(lessonID, configurationID, flag, reason string) map[string]any {
-	flaggedProps, flaggedActs := f.flagLessonWork(lessonID, flag)
+func (s *Service) FlagPaused(lessonID, configurationID, flag, reason string) map[string]any {
+	flaggedProps, flaggedActs := s.FlagLessonWork(lessonID, flag)
 	result := map[string]any{"configuration_id": configurationID, "flagged_proposals": flaggedProps, "flagged_actions": flaggedActs, "reason": reason}
-	f.event("pause_lesson", result)
+	s.Host.Event("pause_lesson", result)
 	return result
 }
 
-func (f *Factory) flagLessonWork(lessonID, reason string) ([]string, []string) {
+func (s *Service) FlagLessonWork(lessonID, reason string) ([]string, []string) {
 	var flaggedProps, flaggedActs []string
-	usages, err := f.Store.ListLessonUsage(lessonID)
+	usages, err := s.Store().ListLessonUsage(lessonID)
 	if err != nil {
 		return flaggedProps, flaggedActs
 	}
 	for _, usage := range usages {
 		switch usage.SubjectKind {
 		case "proposal":
-			prop, getErr := f.getProposal(usage.SubjectID)
+			prop, getErr := s.Host.GetProposal(usage.SubjectID)
 			if getErr != nil {
 				continue
 			}
-			c, _ := f.getCase(prop.CaseID)
+			c, _ := s.Host.GetCase(prop.CaseID)
 			if c.Condition.Open() {
 				prop.Flagged = true
 				prop.FlagReason = reason
-				if err := f.save("proposal", prop.ID, prop); err == nil {
+				if err := s.Host.Save("proposal", prop.ID, prop); err == nil {
 					flaggedProps = append(flaggedProps, prop.ID)
 				}
 			}
 		case "action":
-			action, getErr := f.getAction(usage.SubjectID)
+			action, getErr := s.Host.GetAction(usage.SubjectID)
 			if getErr != nil {
 				continue
 			}
 			if action.State == model.ActionProposed || action.State == model.ActionAuthorized {
 				action.Flagged = true
 				action.FlagReason = reason
-				if err := f.save("action", action.ID, action); err == nil {
+				if err := s.Host.Save("action", action.ID, action); err == nil {
 					flaggedActs = append(flaggedActs, action.ID)
 				}
 			}
@@ -680,8 +680,8 @@ func (f *Factory) flagLessonWork(lessonID, reason string) ([]string, []string) {
 	return flaggedProps, flaggedActs
 }
 
-func (f *Factory) ListDriftMetrics(domainID string) ([]model.DriftMetric, error) {
-	all, err := f.findDomain("drift_metric", domainID)
+func (s *Service) ListDriftMetrics(domainID string) ([]model.DriftMetric, error) {
+	all, err := s.Host.FindDomain("drift_metric", domainID)
 	if err != nil {
 		return nil, err
 	}
@@ -700,8 +700,8 @@ func (f *Factory) ListDriftMetrics(domainID string) ([]model.DriftMetric, error)
 	return out, nil
 }
 
-func (f *Factory) ListCircuitBreakers(domainID string) ([]model.CircuitBreakerEvent, error) {
-	all, err := f.findDomain("circuit_breaker", domainID)
+func (s *Service) ListCircuitBreakers(domainID string) ([]model.CircuitBreakerEvent, error) {
+	all, err := s.Host.FindDomain("circuit_breaker", domainID)
 	if err != nil {
 		return nil, err
 	}
@@ -720,8 +720,8 @@ func (f *Factory) ListCircuitBreakers(domainID string) ([]model.CircuitBreakerEv
 	return out, nil
 }
 
-func (f *Factory) ListOwnerNotifications(domainID string) ([]model.OwnerNotification, error) {
-	all, err := f.findDomain("owner_notification", domainID)
+func (s *Service) ListOwnerNotifications(domainID string) ([]model.OwnerNotification, error) {
+	all, err := s.Host.FindDomain("owner_notification", domainID)
 	if err != nil {
 		return nil, err
 	}

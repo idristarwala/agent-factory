@@ -1,4 +1,4 @@
-package engine
+package lessons
 
 import (
 	stdctx "context"
@@ -14,57 +14,57 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
-func (f *Factory) RecordFeedback(speaker, words string, lookingAt map[string]any, caseID, proposalID string, correction any) (model.Feedback, error) {
-	return f.RecordFeedbackPin(speaker, words, lookingAt, caseID, proposalID, correction, false, "")
+func (s *Service) RecordFeedback(speaker, words string, lookingAt map[string]any, caseID, proposalID string, correction any) (model.Feedback, error) {
+	return s.RecordFeedbackPin(speaker, words, lookingAt, caseID, proposalID, correction, false, "")
 }
 
-func (f *Factory) RecordFeedbackPin(speaker, words string, lookingAt map[string]any, caseID, proposalID string, correction any, pin bool, pinReason string) (model.Feedback, error) {
-	person, err := f.person(speaker)
+func (s *Service) RecordFeedbackPin(speaker, words string, lookingAt map[string]any, caseID, proposalID string, correction any, pin bool, pinReason string) (model.Feedback, error) {
+	person, err := s.Host.Person(speaker)
 	if err != nil {
-		return model.Feedback{}, f.refuse("feedback", "unknown speaker")
+		return model.Feedback{}, s.Host.Refuse("feedback", "unknown speaker")
 	}
 	if !canSubmitFeedback(person) {
-		return model.Feedback{}, f.refuse("feedback", "the speaker lacks permission to submit feedback")
+		return model.Feedback{}, s.Host.Refuse("feedback", "the speaker lacks permission to submit feedback")
 	}
 	fb := model.Feedback{
 		ID: ids.New("fb"), SpeakerID: speaker, OriginalWords: words, LookingAt: lookingAt,
-		CaseID: caseID, ProposalID: proposalID, CreatedAt: f.Clock.NowISO(),
+		CaseID: caseID, ProposalID: proposalID, CreatedAt: s.Clock().NowISO(),
 	}
-	if err := f.save("feedback", fb.ID, fb); err != nil {
+	if err := s.Host.Save("feedback", fb.ID, fb); err != nil {
 		return model.Feedback{}, err
 	}
 	if learning.AsksToWidenPower(words) {
-		return f.answerFeedback(fb, model.FeedbackDeclined, "feedback cannot increase access, authority, spending, or freedom from review")
+		return s.AnswerFeedback(fb, model.FeedbackDeclined, "feedback cannot increase access, authority, spending, or freedom from review")
 	}
 	if learning.IsVague(words) {
-		return f.answerFeedback(fb, model.FeedbackAsked, "the feedback is vague; a clearer statement is needed")
+		return s.AnswerFeedback(fb, model.FeedbackAsked, "the feedback is vague; a clearer statement is needed")
 	}
 	if caseID != "" && correction != nil {
-		c, err := f.getCase(caseID)
+		c, err := s.Host.GetCase(caseID)
 		if err != nil {
 			return fb, err
 		}
-		d, err := f.getDomain(c.DomainID)
+		d, err := s.Host.GetDomain(c.DomainID)
 		if err != nil {
 			return fb, err
 		}
-		person, err := f.person(speaker)
+		person, err := s.Host.Person(speaker)
 		if err != nil {
 			return fb, err
 		}
 		if hasAuthority(person, d, "decide") {
 			if c.ProposalID != "" {
-				if prop, propErr := f.getProposal(c.ProposalID); propErr == nil {
-					f.recordAntiPrecedent(d, c, prop, speaker, words, prop.Answer)
+				if prop, propErr := s.Host.GetProposal(c.ProposalID); propErr == nil {
+					s.Host.RecordAntiPrecedent(d, c, prop, speaker, words, prop.Answer)
 				}
 			}
-			if err := f.applyHumanCorrection(c, d, speaker, words, correction, pin, pinReason); err != nil {
+			if err := s.ApplyHumanCorrection(c, d, speaker, words, correction, pin, pinReason); err != nil {
 				return fb, err
 			}
-			return f.answerFeedback(f.awaitRule(fb), model.FeedbackApplied, "authorized correction recorded as the accepted answer")
+			return s.AnswerFeedback(s.AwaitRule(fb), model.FeedbackApplied, "authorized correction recorded as the accepted answer")
 		}
-		fb = f.awaitRule(fb)
-		return f.answerFeedback(fb, model.FeedbackHeld, "the speaker lacks authority; the correction was passed to someone who has it")
+		fb = s.AwaitRule(fb)
+		return s.AnswerFeedback(fb, model.FeedbackHeld, "the speaker lacks authority; the correction was passed to someone who has it")
 	}
 	context := map[string]any{"case_id": caseID, "correction": correction}
 	if lookingAt != nil {
@@ -72,10 +72,10 @@ func (f *Factory) RecordFeedbackPin(speaker, words string, lookingAt map[string]
 			context["domain_id"] = domainID
 		}
 	}
-	return f.Interpret(fb.ID, context)
+	return s.Interpret(fb.ID, context)
 }
 
-func (f *Factory) applyHumanCorrection(c model.Case, d model.Domain, speaker, words string, correction any, pin bool, pinReason string) error {
+func (s *Service) ApplyHumanCorrection(c model.Case, d model.Domain, speaker, words string, correction any, pin bool, pinReason string) error {
 	originalProposalID := c.ProposalID
 	var answer any = strings.TrimSpace(fmt.Sprint(correction))
 	if domainHasFields(d) {
@@ -83,44 +83,44 @@ func (f *Factory) applyHumanCorrection(c model.Case, d model.Domain, speaker, wo
 			parsed := map[string]any{"answer": m, "fields": correctionFields(m)}
 			_, values, err := parseFieldProposals(d, parsed, nil)
 			if err != nil {
-				return f.refuse("feedback", err.Error())
+				return s.Host.Refuse("feedback", err.Error())
 			}
 			answer = values
 		} else if fmt.Sprint(correction) != "cannot_answer" {
-			return f.refuse("feedback", "a multi-field correction needs a field map")
+			return s.Host.Refuse("feedback", "a multi-field correction needs a field map")
 		}
 	} else {
 		text := strings.TrimSpace(fmt.Sprint(correction))
 		if text == "" || text == "<nil>" {
-			return f.refuse("feedback", "a correction needs the person's answer")
+			return s.Host.Refuse("feedback", "a correction needs the person's answer")
 		}
 		if text != "cannot_answer" && !contains(d.AllowedAnswers, text) {
-			return f.refuse("feedback", "the corrected answer is not allowed")
+			return s.Host.Refuse("feedback", "the corrected answer is not allowed")
 		}
 		answer = text
 	}
 	if c.Condition == model.CaseCompleted || (c.DecisionID != "" && c.Condition != model.CaseInProgress) {
 		if c.Condition == model.CaseCompleted {
-			if _, err := f.Reopen(c.ID, "authorized correction"); err != nil {
+			if _, err := s.Host.Reopen(c.ID, "authorized correction"); err != nil {
 				return err
 			}
 		}
-		reloaded, err := f.getCase(c.ID)
+		reloaded, err := s.Host.GetCase(c.ID)
 		if err != nil {
 			return err
 		}
 		c = reloaded
 	}
 	if c.SnapshotID == "" {
-		if _, err := f.Observe(c.ID, nil); err != nil {
+		if _, err := s.Host.Observe(c.ID, nil); err != nil {
 			return err
 		}
-		reloaded, err := f.getCase(c.ID)
+		reloaded, err := s.Host.GetCase(c.ID)
 		if err != nil {
 			return err
 		}
 		c = reloaded
-	} else if raw, err := f.Store.Get("snapshot", c.SnapshotID); err != nil {
+	} else if raw, err := s.Store().Get("snapshot", c.SnapshotID); err != nil {
 		return err
 	} else if raw != nil {
 		snap, err := decode[model.Snapshot](raw)
@@ -128,73 +128,73 @@ func (f *Factory) applyHumanCorrection(c model.Case, d model.Domain, speaker, wo
 			return err
 		}
 		if snap.Frozen || snap.UsedByProposalID != "" {
-			if _, err := f.Observe(c.ID, nil); err != nil {
+			if _, err := s.Host.Observe(c.ID, nil); err != nil {
 				return err
 			}
-			reloaded, err := f.getCase(c.ID)
+			reloaded, err := s.Host.GetCase(c.ID)
 			if err != nil {
 				return err
 			}
 			c = reloaded
 		}
 	}
-	prop, err := f.recordCorrectionProposal(c, d, answer, words)
+	prop, err := s.RecordCorrectionProposal(c, d, answer, words)
 	if err != nil {
 		return err
 	}
-	if _, err := f.Check(prop.ID, nil); err != nil {
+	if _, err := s.Host.Check(prop.ID, nil); err != nil {
 		return err
 	}
-	if _, err := f.DecidePinned(prop.ID, speaker, "accept", words, "", nil, pin, first(pinReason, words)); err != nil {
+	if _, err := s.Host.DecidePinned(prop.ID, speaker, "accept", words, "", nil, pin, first(pinReason, words)); err != nil {
 		return err
 	}
-	got, err := f.getCase(c.ID)
+	got, err := s.Host.GetCase(c.ID)
 	if err != nil {
 		return err
 	}
 	if got.DecisionID == "" {
-		return f.refuse("feedback", "the correction was not recorded as a decision")
+		return s.Host.Refuse("feedback", "the correction was not recorded as a decision")
 	}
-	raw, err := f.Store.Get("decision", got.DecisionID)
+	raw, err := s.Store().Get("decision", got.DecisionID)
 	if err != nil {
 		return err
 	}
 	if raw == nil {
-		return f.refuse("feedback", "the correction was not recorded as a decision")
+		return s.Host.Refuse("feedback", "the correction was not recorded as a decision")
 	}
 	dec, err := decode[model.Decision](raw)
 	if err != nil {
 		return err
 	}
 	if !answersEqual(dec.ConfirmedAnswer, answer) {
-		return f.refuse("feedback", "the accepted answer does not match the person's correction")
+		return s.Host.Refuse("feedback", "the accepted answer does not match the person's correction")
 	}
-	f.attributeCorrectionDrift(originalProposalID)
+	s.AttributeCorrectionDrift(originalProposalID)
 	return nil
 }
 
-func (f *Factory) recordCorrectionProposal(c model.Case, d model.Domain, answer any, words string) (model.Proposal, error) {
+func (s *Service) RecordCorrectionProposal(c model.Case, d model.Domain, answer any, words string) (model.Proposal, error) {
 	if c.SnapshotID == "" {
-		return model.Proposal{}, f.refuse("feedback", "a snapshot is required")
+		return model.Proposal{}, s.Host.Refuse("feedback", "a snapshot is required")
 	}
 	cfgID := d.CurrentConfigurationID
 	if cfgID == "" {
-		return model.Proposal{}, f.refuse("feedback", "the domain has no configuration")
+		return model.Proposal{}, s.Host.Refuse("feedback", "the domain has no configuration")
 	}
-	cfg, err := f.getConfig(cfgID)
+	cfg, err := s.Host.GetConfig(cfgID)
 	if err != nil {
 		return model.Proposal{}, err
 	}
-	facts, err := f.SnapshotFacts(c.SnapshotID)
+	facts, err := s.Host.SnapshotFacts(c.SnapshotID)
 	if err != nil {
 		return model.Proposal{}, err
 	}
-	rawSnap, err := f.Store.Get("snapshot", c.SnapshotID)
+	rawSnap, err := s.Store().Get("snapshot", c.SnapshotID)
 	if err != nil {
 		return model.Proposal{}, err
 	}
 	if rawSnap == nil {
-		return model.Proposal{}, f.refuse("feedback", "a snapshot is required")
+		return model.Proposal{}, s.Host.Refuse("feedback", "a snapshot is required")
 	}
 	snap, err := decode[model.Snapshot](rawSnap)
 	if err != nil {
@@ -219,7 +219,7 @@ func (f *Factory) recordCorrectionProposal(c model.Case, d model.Domain, answer 
 		var err error
 		fields, values, err = parseFieldProposals(d, parsed, cited)
 		if err != nil {
-			return model.Proposal{}, f.refuse("feedback", err.Error())
+			return model.Proposal{}, s.Host.Refuse("feedback", err.Error())
 		}
 		answer = values
 	}
@@ -227,43 +227,43 @@ func (f *Factory) recordCorrectionProposal(c model.Case, d model.Domain, answer 
 		ID: ids.New("prop"), CaseID: c.ID, SnapshotID: snap.ID, ConfigurationID: cfg.ID,
 		AnswerKind: kind, Answer: answer, Reasons: []string{"authorized human correction"},
 		Doubt: 0, LessonIDs: []string{}, CitedEvidence: cited,
-		Complete: true, CreatedAt: f.Clock.NowISO(), CannotAnswerReason: reason, Fields: fields,
+		Complete: true, CreatedAt: s.Clock().NowISO(), CannotAnswerReason: reason, Fields: fields,
 	}
 	snap.Frozen = true
 	snap.UsedByProposalID = prop.ID
-	if err := f.save("snapshot", snap.ID, snap); err != nil {
+	if err := s.Host.Save("snapshot", snap.ID, snap); err != nil {
 		return model.Proposal{}, err
 	}
-	if err := f.save("proposal", prop.ID, prop); err != nil {
+	if err := s.Host.Save("proposal", prop.ID, prop); err != nil {
 		return model.Proposal{}, err
 	}
 	c.ProposalID = prop.ID
 	c.ConfigurationID = cfg.ID
-	c.UpdatedAt = f.Clock.NowISO()
-	if err := f.save("case", c.ID, c); err != nil {
+	c.UpdatedAt = s.Clock().NowISO()
+	if err := s.Host.Save("case", c.ID, c); err != nil {
 		return model.Proposal{}, err
 	}
-	f.event("correction", map[string]any{"proposal_id": prop.ID, "case_id": c.ID, "answer": answer})
+	s.Host.Event("correction", map[string]any{"proposal_id": prop.ID, "case_id": c.ID, "answer": answer})
 	return prop, nil
 }
 
-func (f *Factory) answerFeedback(fb model.Feedback, outcome model.FeedbackOutcome, reason string) (model.Feedback, error) {
+func (s *Service) AnswerFeedback(fb model.Feedback, outcome model.FeedbackOutcome, reason string) (model.Feedback, error) {
 	fb.Outcome = &outcome
 	fb.OutcomeReason = reason
-	if err := f.save("feedback", fb.ID, fb); err != nil {
+	if err := s.Host.Save("feedback", fb.ID, fb); err != nil {
 		return fb, err
 	}
-	f.event("feedback", map[string]any{"feedback_id": fb.ID, "outcome": outcome, "reason": reason})
+	s.Host.Event("feedback", map[string]any{"feedback_id": fb.ID, "outcome": outcome, "reason": reason})
 	return fb, nil
 }
 
-func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Feedback, error) {
-	raw, err := f.Store.Get("feedback", feedbackID)
+func (s *Service) Interpret(feedbackID string, context map[string]any) (model.Feedback, error) {
+	raw, err := s.Store().Get("feedback", feedbackID)
 	if err != nil {
 		return model.Feedback{}, err
 	}
 	if raw == nil {
-		return model.Feedback{}, f.refuse("Interpret", "unknown feedback")
+		return model.Feedback{}, s.Host.Refuse("Interpret", "unknown feedback")
 	}
 	fb, err := decode[model.Feedback](raw)
 	if err != nil {
@@ -274,27 +274,27 @@ func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Fe
 	}
 	readings := storedReadings(context)
 	if len(readings) == 0 {
-		readings = f.interpretReadings(fb, context)
+		readings = s.InterpretReadings(fb, context)
 	}
-	if unknown, fields := f.unknownReadingField(fb, context, readings); unknown != "" && context["choice"] == nil {
-		return f.askFeedbackQuestion(fb, context, readings, learning.QuestionForUnknownField(unknown, fields))
+	if unknown, fields := s.UnknownReadingField(fb, context, readings); unknown != "" && context["choice"] == nil {
+		return s.AskFeedbackQuestion(fb, context, readings, learning.QuestionForUnknownField(unknown, fields))
 	}
 	if len(readings) > 1 && context["choice"] == nil {
 		q := learning.QuestionFor(readings, fmt.Sprint(context["disagreeing_case"]))
 		qid := ids.New("qst")
-		if err := f.save("question", qid, map[string]any{
+		if err := s.Host.Save("question", qid, map[string]any{
 			"id": qid, "feedback_id": fb.ID, "question": q, "status": "open",
 			"readings": readingsToMaps(readings), "context": context,
 		}); err != nil {
 			return model.Feedback{}, err
 		}
 		fb.OutcomeReason = q
-		held, err := f.answerFeedback(fb, model.FeedbackAsked, q)
+		held, err := s.AnswerFeedback(fb, model.FeedbackAsked, q)
 		if err != nil {
 			return held, err
 		}
 		held.LookingAt = mergeLookingAt(held.LookingAt, map[string]any{"question_id": qid})
-		if err := f.save("feedback", held.ID, held); err != nil {
+		if err := s.Host.Save("feedback", held.ID, held); err != nil {
 			return held, err
 		}
 		return held, nil
@@ -304,50 +304,50 @@ func (f *Factory) Interpret(feedbackID string, context map[string]any) (model.Fe
 		idx = 0
 	}
 	chosen := readings[idx]
-	if unknown, fields := f.unknownReadingField(fb, context, []learning.Reading{chosen}); unknown != "" {
-		return f.askFeedbackQuestion(fb, context, readings, learning.QuestionForUnknownField(unknown, fields))
+	if unknown, fields := s.UnknownReadingField(fb, context, []learning.Reading{chosen}); unknown != "" {
+		return s.AskFeedbackQuestion(fb, context, readings, learning.QuestionForUnknownField(unknown, fields))
 	}
 	if chosen.OneTime {
-		return f.answerFeedback(fb, model.FeedbackApplied, "one-time correction; it will not become a lesson")
+		return s.AnswerFeedback(fb, model.FeedbackApplied, "one-time correction; it will not become a lesson")
 	}
 	domainID, _ := context["domain_id"].(string)
 	if domainID == "" && fb.CaseID != "" {
-		c, _ := f.getCase(fb.CaseID)
+		c, _ := s.Host.GetCase(fb.CaseID)
 		domainID = c.DomainID
 	}
 	if domainID == "" {
-		return f.answerFeedback(fb, model.FeedbackHeld, "no domain context for a lesson")
+		return s.AnswerFeedback(fb, model.FeedbackHeld, "no domain context for a lesson")
 	}
-	person, err := f.person(fb.SpeakerID)
+	person, err := s.Host.Person(fb.SpeakerID)
 	if err != nil {
-		return fb, f.refuse("feedback", "unknown speaker")
+		return fb, s.Host.Refuse("feedback", "unknown speaker")
 	}
 	if !canSubmitFeedback(person) {
-		return fb, f.refuse("feedback", "the speaker lacks permission to submit feedback")
+		return fb, s.Host.Refuse("feedback", "the speaker lacks permission to submit feedback")
 	}
-	lesson, err := f.CaptureLesson(domainID, chosen.Statement, speakerAuthority(person), fb.ID, chosen.Scope, "")
+	lesson, err := s.CaptureLesson(domainID, chosen.Statement, speakerAuthority(person), fb.ID, chosen.Scope, "")
 	if err != nil {
 		return fb, err
 	}
 	lesson.Effect = chosen.Effect
 	lesson.OriginCaseID = fb.CaseID
 	lesson.Source, lesson.SourceActorID = model.RuleFeedback, fb.SpeakerID
-	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+	if err := s.Host.Save("lesson", lesson.ID, lesson); err != nil {
 		return fb, err
 	}
-	return f.answerFeedback(fb, model.FeedbackHeld, "lesson candidate captured; confirm the statement and scope")
+	return s.AnswerFeedback(fb, model.FeedbackHeld, "lesson candidate captured; confirm the statement and scope")
 }
 
-func (f *Factory) interpretReadings(fb model.Feedback, context map[string]any) []learning.Reading {
-	steward := f.ProviderFor(providers.RoleSteward)
+func (s *Service) InterpretReadings(fb model.Feedback, context map[string]any) []learning.Reading {
+	steward := s.Host.ProviderFor(providers.RoleSteward)
 	if steward != nil && steward.Name() != "offline" {
 		domainHint, _ := context["domain_id"].(string)
 		if domainHint == "" && fb.CaseID != "" {
-			if c, cerr := f.getCase(fb.CaseID); cerr == nil {
+			if c, cerr := s.Host.GetCase(fb.CaseID); cerr == nil {
 				domainHint = c.DomainID
 			}
 		}
-		fields := f.domainFieldNames(domainHint)
+		fields := s.DomainFieldNames(domainHint)
 		if context["fields"] == nil && len(fields) > 0 {
 			context["fields"] = fields
 		}
@@ -356,7 +356,7 @@ func (f *Factory) interpretReadings(fb model.Feedback, context map[string]any) [
 			instructions = strings.TrimSpace(instructions + "\nUse only these domain field names: " + strings.Join(fields, ", ") + ". If the feedback names a field that is not in this list, ask which field was meant instead of inventing a lesson.")
 		}
 		resp, err := steward.Complete(stdctx.Background(), providers.Request{
-			Purpose: "interpret", Instructions: f.withRolePrompt(domainHint, "steward", instructions),
+			Purpose: "interpret", Instructions: s.Host.WithRolePrompt(domainHint, "steward", instructions),
 			Snapshot:     map[string]any{"feedback": fb.OriginalWords, "context": context, "fields": fields},
 			AnswerFields: fieldDocsFromNames(fields),
 		})
@@ -366,10 +366,10 @@ func (f *Factory) interpretReadings(fb model.Feedback, context map[string]any) [
 				body[k] = v
 			}
 		}
-		f.event("model_call", body)
+		s.Host.Event("model_call", body)
 		domainID, _ := context["domain_id"].(string)
 		if domainID == "" && fb.CaseID != "" {
-			if c, cerr := f.getCase(fb.CaseID); cerr == nil {
+			if c, cerr := s.Host.GetCase(fb.CaseID); cerr == nil {
 				domainID = c.DomainID
 			}
 		}
@@ -378,16 +378,16 @@ func (f *Factory) interpretReadings(fb model.Feedback, context map[string]any) [
 			if total == 0 {
 				total = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
 			}
-			_ = f.Store.RecordUsage(ids.New("use"), domainID, "steward", resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, total, 0, f.Clock.NowISO())
+			_ = s.Store().RecordUsage(ids.New("use"), domainID, "steward", resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, total, 0, s.Clock().NowISO())
 		}
 		if domainID, _ := context["domain_id"].(string); domainID != "" {
-			if d, derr := f.getDomain(domainID); derr == nil {
-				_ = f.settleModelCall(d, "steward", "", d.UnitCosts["propose"], resp.Usage, err != nil)
+			if d, derr := s.Host.GetDomain(domainID); derr == nil {
+				_ = s.Host.SettleModelCall(d, "steward", "", d.UnitCosts["propose"], resp.Usage, err != nil)
 			}
 		} else if fb.CaseID != "" {
-			if c, cerr := f.getCase(fb.CaseID); cerr == nil {
-				if d, derr := f.getDomain(c.DomainID); derr == nil {
-					_ = f.settleModelCall(d, "steward", "", d.UnitCosts["propose"], resp.Usage, err != nil)
+			if c, cerr := s.Host.GetCase(fb.CaseID); cerr == nil {
+				if d, derr := s.Host.GetDomain(c.DomainID); derr == nil {
+					_ = s.Host.SettleModelCall(d, "steward", "", d.UnitCosts["propose"], resp.Usage, err != nil)
 				}
 			}
 		}
@@ -400,9 +400,9 @@ func (f *Factory) interpretReadings(fb model.Feedback, context map[string]any) [
 	return learning.ReadingsFor(fb.OriginalWords, context)
 }
 
-func (f *Factory) CaptureLesson(domainID, statement, authority, origin string, scope map[string]any, kind model.LessonKind) (model.Lesson, error) {
+func (s *Service) CaptureLesson(domainID, statement, authority, origin string, scope map[string]any, kind model.LessonKind) (model.Lesson, error) {
 	if learning.AsksToWidenPower(statement) {
-		return model.Lesson{}, f.refuse("lesson", "a lesson cannot widen access or skip safeguards")
+		return model.Lesson{}, s.Host.Refuse("lesson", "a lesson cannot widen access or skip safeguards")
 	}
 	if scope == nil {
 		scope = map[string]any{"kind": "unknown"}
@@ -410,33 +410,33 @@ func (f *Factory) CaptureLesson(domainID, statement, authority, origin string, s
 	lesson := model.Lesson{
 		ID: ids.New("les"), DomainID: domainID, Statement: learning.ScrubPersonal(statement), Kind: kind, Scope: scope,
 		OriginFeedbackID: origin, Authority: authority, State: model.LessonCaptured, Evidence: map[string]any{},
-		RelatedLessonIDs: []string{}, CreatedAt: f.Clock.NowISO(), Provenance: "person", Owner: authority, Effect: map[string]any{},
+		RelatedLessonIDs: []string{}, CreatedAt: s.Clock().NowISO(), Provenance: "person", Owner: authority, Effect: map[string]any{},
 	}
-	f.ruleMu.Lock()
-	defer f.ruleMu.Unlock()
-	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+	s.RuleMu().Lock()
+	defer s.RuleMu().Unlock()
+	if err := s.Host.Save("lesson", lesson.ID, lesson); err != nil {
 		return model.Lesson{}, err
 	}
-	f.surfaceLessonConflicts(lesson)
+	s.SurfaceLessonConflicts(lesson)
 	return lesson, nil
 }
 
-func (f *Factory) ConfirmUnderstanding(lessonID, actorID, statement string, scope map[string]any) (model.Lesson, error) {
-	f.ruleMu.Lock()
-	defer f.ruleMu.Unlock()
-	lesson, err := f.getLesson(lessonID)
+func (s *Service) ConfirmUnderstanding(lessonID, actorID, statement string, scope map[string]any) (model.Lesson, error) {
+	s.RuleMu().Lock()
+	defer s.RuleMu().Unlock()
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil {
 		return lesson, err
 	}
-	person, err := f.person(actorID)
+	person, err := s.Host.Person(actorID)
 	if err != nil {
 		return lesson, err
 	}
 	if !contains(person.Authorities, lesson.Authority) && !contains(person.Authorities, "owner") {
-		return lesson, f.refuse("Interpret", "only the speaker or equal authority can confirm")
+		return lesson, s.Host.Refuse("Interpret", "only the speaker or equal authority can confirm")
 	}
 	if err := learning.Transition(&lesson, model.LessonUnderstood); err != nil {
-		return lesson, f.refuse("Interpret", err.Error())
+		return lesson, s.Host.Refuse("Interpret", err.Error())
 	}
 	before := lesson
 	lesson.Statement = learning.ScrubPersonal(statement)
@@ -446,68 +446,68 @@ func (f *Factory) ConfirmUnderstanding(lessonID, actorID, statement string, scop
 		// What was tested and reviewed was another rule.
 		lesson.Impact, lesson.Review = nil, nil
 	}
-	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+	if err := s.Host.Save("lesson", lesson.ID, lesson); err != nil {
 		return lesson, err
 	}
-	f.surfaceLessonConflicts(lesson)
+	s.SurfaceLessonConflicts(lesson)
 	return lesson, nil
 }
 
-func (f *Factory) ClassifyLesson(lessonID, actorID string, kind model.LessonKind) (model.Lesson, error) {
-	f.ruleMu.Lock()
-	defer f.ruleMu.Unlock()
-	lesson, err := f.getLesson(lessonID)
+func (s *Service) ClassifyLesson(lessonID, actorID string, kind model.LessonKind) (model.Lesson, error) {
+	s.RuleMu().Lock()
+	defer s.RuleMu().Unlock()
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil {
 		return lesson, err
 	}
-	d, err := f.getDomain(lesson.DomainID)
+	d, err := s.Host.GetDomain(lesson.DomainID)
 	if err != nil {
 		return lesson, err
 	}
-	person, err := f.person(actorID)
+	person, err := s.Host.Person(actorID)
 	if err != nil {
 		return lesson, err
 	}
 	if !hasAuthority(person, d, "policy") && !contains(person.Authorities, "policy") && !contains(person.Authorities, "owner") {
-		return lesson, f.refuse("lesson", "calling something policy is itself a decision")
+		return lesson, s.Host.Refuse("lesson", "calling something policy is itself a decision")
 	}
-	conflicts := learning.FindConflicts(lesson, f.peerLessons(lesson))
+	conflicts := learning.FindConflicts(lesson, s.PeerLessons(lesson))
 	if len(conflicts) > 0 {
-		if settled, _ := f.Store.Get("conflict", lesson.ID); settled != nil && fmt.Sprint(settled["status"]) == "settled" {
+		if settled, _ := s.Store().Get("conflict", lesson.ID); settled != nil && fmt.Sprint(settled["status"]) == "settled" {
 			if fmt.Sprint(settled["winner"]) != lesson.ID {
-				return lesson, f.refuse("lesson", "a settled conflict selected a different lesson")
+				return lesson, s.Host.Refuse("lesson", "a settled conflict selected a different lesson")
 			}
 		} else {
 			settlement := learning.Settle(lesson, conflicts[0])
 			lesson.RelatedLessonIDs = []string{conflicts[0].ID}
-			if err := f.save("lesson", lesson.ID, lesson); err != nil {
+			if err := s.Host.Save("lesson", lesson.ID, lesson); err != nil {
 				return lesson, err
 			}
 			settlement["id"] = lesson.ID
-			if err := f.save("conflict", lesson.ID, settlement); err != nil {
+			if err := s.Host.Save("conflict", lesson.ID, settlement); err != nil {
 				return lesson, err
 			}
-			f.notifyLessonConflict(lesson, conflicts[0], settlement)
+			s.NotifyLessonConflict(lesson, conflicts[0], settlement)
 			if ask, _ := settlement["ask_people"].(bool); ask || fmt.Sprint(settlement["winner"]) != lesson.ID {
-				return lesson, f.refuse("lesson", "conflict brought to the people who own the lessons")
+				return lesson, s.Host.Refuse("lesson", "conflict brought to the people who own the lessons")
 			}
 			settlement["status"] = "settled"
-			_ = f.save("conflict", lesson.ID, settlement)
+			_ = s.Host.Save("conflict", lesson.ID, settlement)
 		}
 	}
 	if err := learning.Transition(&lesson, model.LessonUnderAssessment); err != nil {
-		return lesson, f.refuse("lesson", err.Error())
+		return lesson, s.Host.Refuse("lesson", err.Error())
 	}
 	lesson.Kind = kind
 	lesson.PolicyConfirmedBy = actorID
-	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+	if err := s.Host.Save("lesson", lesson.ID, lesson); err != nil {
 		return lesson, err
 	}
 	return lesson, nil
 }
 
-func (f *Factory) activeLessons() []model.Lesson {
-	all, _ := f.findField("lesson", "state", string(model.LessonActive))
+func (s *Service) ActiveLessons() []model.Lesson {
+	all, _ := s.Host.FindField("lesson", "state", string(model.LessonActive))
 	var out []model.Lesson
 	for _, raw := range all {
 		lesson, err := decode[model.Lesson](raw)
@@ -518,8 +518,8 @@ func (f *Factory) activeLessons() []model.Lesson {
 	return out
 }
 
-func (f *Factory) peerLessons(candidate model.Lesson) []model.Lesson {
-	all, _ := f.findDomain("lesson", candidate.DomainID)
+func (s *Service) PeerLessons(candidate model.Lesson) []model.Lesson {
+	all, _ := s.Host.FindDomain("lesson", candidate.DomainID)
 	var out []model.Lesson
 	for _, raw := range all {
 		lesson, err := decode[model.Lesson](raw)
@@ -534,22 +534,22 @@ func (f *Factory) peerLessons(candidate model.Lesson) []model.Lesson {
 	return out
 }
 
-func (f *Factory) PrepareActivation(lessonID, actorID string, kind model.LessonKind) (model.Lesson, error) {
-	lesson, err := f.getLesson(lessonID)
+func (s *Service) PrepareActivation(lessonID, actorID string, kind model.LessonKind) (model.Lesson, error) {
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil {
 		return lesson, err
 	}
 	if lesson.State == model.LessonCaptured {
-		if _, err := f.ConfirmUnderstanding(lessonID, actorID, lesson.Statement, lesson.Scope); err != nil {
+		if _, err := s.ConfirmUnderstanding(lessonID, actorID, lesson.Statement, lesson.Scope); err != nil {
 			return lesson, err
 		}
 	}
-	lesson, err = f.getLesson(lessonID)
+	lesson, err = s.Host.GetLesson(lessonID)
 	if err != nil {
 		return lesson, err
 	}
 	if lesson.State == model.LessonUnderstood {
-		return f.ClassifyLesson(lessonID, actorID, kind)
+		return s.ClassifyLesson(lessonID, actorID, kind)
 	}
 	return lesson, nil
 }
@@ -571,71 +571,71 @@ type AssessOptions struct {
 	DisableEarlyStop bool
 }
 
-func (f *Factory) AssessLesson(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
+func (s *Service) AssessLesson(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
 	_ = baseline
 	_ = candidate
 	_ = identicalA
 	_ = identicalB
-	return f.AssessLessonHeldOut(lessonID, nil, nil, nil, nil, true)
+	return s.AssessLessonHeldOut(lessonID, nil, nil, nil, nil, true)
 }
 
-func (f *Factory) AssessLessonHeldOut(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, heldOut bool) (map[string]any, error) {
+func (s *Service) AssessLessonHeldOut(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, heldOut bool) (map[string]any, error) {
 	_ = baseline
 	_ = candidate
 	_ = identicalA
 	_ = identicalB
 	_ = heldOut
-	return f.AssessLessonWithOptions(lessonID, nil, nil, nil, nil, AssessOptions{HeldOut: true})
+	return s.AssessLessonWithOptions(lessonID, nil, nil, nil, nil, AssessOptions{HeldOut: true})
 }
 
-func (f *Factory) AssessLessonWithOptions(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, opts AssessOptions) (map[string]any, error) {
-	return f.assessLessonWithOptions(liveContext(), lessonID, baseline, candidate, identicalA, identicalB, opts)
+func (s *Service) AssessLessonWithOptions(lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, opts AssessOptions) (map[string]any, error) {
+	return s.AssessLessonWithOptionsCtx(liveContext(), lessonID, baseline, candidate, identicalA, identicalB, opts)
 }
 
-func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, opts AssessOptions) (map[string]any, error) {
+func (s *Service) AssessLessonWithOptionsCtx(ctx stdctx.Context, lessonID string, baseline, candidate, identicalA, identicalB map[string][]float64, opts AssessOptions) (map[string]any, error) {
 	_ = baseline
 	_ = candidate
 	_ = identicalA
 	_ = identicalB
-	lesson, err := f.getLesson(lessonID)
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil {
 		return nil, err
 	}
 	if lesson.State != model.LessonUnderAssessment {
-		return nil, f.refuse("Assess", "only an understood lesson under assessment can be assessed")
+		return nil, s.Host.Refuse("Assess", "only an understood lesson under assessment can be assessed")
 	}
 	opts.HeldOut = true
-	replayedBase, replayedCand, replay, report, err := f.replayHeldOut(ctx, lesson, opts)
+	replayedBase, replayedCand, replay, report, err := s.ReplayHeldOut(ctx, lesson, opts)
 	excluded := report.Excluded
 	if err != nil {
 		return nil, err
 	}
 	origin := lesson.OriginCaseID
 	if origin != "" && onlyOrigin(replayedBase, origin) {
-		return nil, f.refuse("Assess", "the evidence includes only the case that the lesson came from")
+		return nil, s.Host.Refuse("Assess", "the evidence includes only the case that the lesson came from")
 	}
 	ids := keys(replayedBase)
 	family := lesson.FamilyID
 	if family == "" && origin != "" {
-		f.mu.RLock()
-		family = f.Families[origin]
-		f.mu.RUnlock()
+		s.Host.RLock()
+		family = s.Families()[origin]
+		s.Host.RUnlock()
 	}
-	f.mu.RLock()
-	kept := learning.ExcludeOrigin(ids, origin, f.Families, family, f.FinalIDs)
-	f.mu.RUnlock()
-	d, err := f.getDomain(lesson.DomainID)
+	s.Host.RLock()
+	kept := learning.ExcludeOrigin(ids, origin, s.Families(), family, s.FinalIDs())
+	s.Host.RUnlock()
+	d, err := s.Host.GetDomain(lesson.DomainID)
 	if err != nil {
 		return nil, err
 	}
 	holdoutAudit := map[string]any{}
 	if opts.RequireHoldout || lessonNeedsHoldout(lesson) {
-		kept, holdoutAudit, err = f.applyHoldout(lesson, kept, opts)
+		kept, holdoutAudit, err = s.Host.ApplyHoldout(lesson, kept, opts)
 		if err != nil {
 			return nil, err
 		}
 	}
-	cfg, err := f.getConfig(d.CurrentConfigurationID)
+	cfg, err := s.Host.GetConfig(d.CurrentConfigurationID)
 	if err != nil {
 		return nil, err
 	}
@@ -654,9 +654,9 @@ func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, b
 			"holdout": holdoutAudit, "excluded_missing_evidence": excludedMissingEvidence(excluded),
 		}
 		attachReplayReport(result, report, d, minHeldOutCases(opts))
-		f.recordJudge(lesson, result, 0)
+		s.RecordJudge(lesson, result, 0)
 		lesson.Evidence = result
-		if err := f.saveEvidence(lesson); err != nil {
+		if err := s.SaveEvidence(lesson); err != nil {
 			return nil, err
 		}
 		return result, nil
@@ -675,24 +675,24 @@ func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, b
 		if v, ok := replay[id]; ok {
 			filteredReplay[id] = v
 		}
-		if c, err := f.getCase(id); err == nil {
-			facts, _ := f.snapshotFacts(ctx, c.SnapshotID)
-			if f.lessonApplies(lesson, c.ID, facts) {
+		if c, err := s.Host.GetCase(id); err == nil {
+			facts, _ := s.Host.SnapshotFactsCtx(ctx, c.SnapshotID)
+			if s.Host.LessonApplies(lesson, c.ID, facts) {
 				inScope++
 			}
 		}
 	}
 	if lesson.Kind == model.LessonPolicy {
-		result := f.assessPolicyLesson(ctx, lesson, d, cfg, filteredBase, filteredCand, filteredReplay, inScope, minHeldOutCases(opts))
+		result := s.AssessPolicyLesson(ctx, lesson, d, cfg, filteredBase, filteredCand, filteredReplay, inScope, minHeldOutCases(opts))
 		attachReplayReport(result, report, d, minHeldOutCases(opts))
 		if len(excluded) > 0 {
 			result["excluded_missing_evidence"] = excludedMissingEvidence(excluded)
 		}
 		lesson.Evidence = result
-		if err := f.saveEvidence(lesson); err != nil {
+		if err := s.SaveEvidence(lesson); err != nil {
 			return nil, err
 		}
-		f.event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"], "replay": true, "kind": "policy"})
+		s.Host.Event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"], "replay": true, "kind": "policy"})
 		return result, nil
 	}
 	result, err := learning.AssessPairs(filteredBase, filteredCand, learning.AssessRepeats)
@@ -710,7 +710,7 @@ func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, b
 	result["baseline"] = filteredBase
 	result["candidate"] = filteredCand
 	result["in_scope_held_out"] = inScope
-	f.recordJudge(lesson, result, len(filteredBase))
+	s.RecordJudge(lesson, result, len(filteredBase))
 	result["held_out"] = true
 	result["held_out_cases"] = len(filteredBase)
 	result["lesson_id"] = lesson.ID
@@ -728,15 +728,15 @@ func (f *Factory) assessLessonWithOptions(ctx stdctx.Context, lessonID string, b
 		result["excluded_missing_evidence"] = excludedMissingEvidence(excluded)
 	}
 	runID := first(opts.DiscoveryRunID, lesson.DiscoveryRunID)
-	f.applyFamilyCorrection(result, runID, opts.HypothesisCount)
-	applyNonRegressionVerdict(result, inScope, minHeldOutCases(opts), f.harmPolicy(d, lesson.Kind), harmCasesFromReplay(result))
+	s.Host.ApplyFamilyCorrection(result, runID, opts.HypothesisCount)
+	ApplyNonRegressionVerdict(result, inScope, minHeldOutCases(opts), s.Host.HarmPolicy(d, lesson.Kind), harmCasesFromReplay(result))
 	attachReplayReport(result, report, d, minHeldOutCases(opts))
-	f.attachMatchedControls(d, lesson, result)
+	s.Host.AttachMatchedControls(d, lesson, result)
 	lesson.Evidence = result
-	if err := f.saveEvidence(lesson); err != nil {
+	if err := s.SaveEvidence(lesson); err != nil {
 		return nil, err
 	}
-	f.event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"], "replay": true})
+	s.Host.Event("assess", map[string]any{"lesson_id": lesson.ID, "verdict": result["verdict"], "replay": true})
 	return result, nil
 }
 
@@ -758,23 +758,23 @@ func splitHalfRuns(baseline map[string][]float64) (map[string][]float64, map[str
 	return odd, even
 }
 
-func (f *Factory) assessPolicyLesson(ctx stdctx.Context, lesson model.Lesson, d model.Domain, cfg model.Configuration, baseline, candidate map[string][]float64, replay map[string]any, inScope, minCases int) map[string]any {
+func (s *Service) AssessPolicyLesson(ctx stdctx.Context, lesson model.Lesson, d model.Domain, cfg model.Configuration, baseline, candidate map[string][]float64, replay map[string]any, inScope, minCases int) map[string]any {
 	outHarm, inFlips := 0.0, []string{}
 	outCases := 0
 	for id, rowRaw := range replay {
 		row := asMap(rowRaw)
-		c, err := f.getCase(id)
+		c, err := s.Host.GetCase(id)
 		if err != nil {
 			continue
 		}
-		facts, _ := f.snapshotFacts(ctx, c.SnapshotID)
+		facts, _ := s.Host.SnapshotFactsCtx(ctx, c.SnapshotID)
 		baseAnswers := anySlice(row["baseline_answers"])
 		candAnswers := anySlice(row["candidate_answers"])
 		flipped := false
 		if len(baseAnswers) > 0 && len(candAnswers) > 0 && !answersEqual(baseAnswers[0], candAnswers[0]) {
 			flipped = true
 		}
-		if f.lessonApplies(lesson, c.ID, facts) {
+		if s.Host.LessonApplies(lesson, c.ID, facts) {
 			if flipped {
 				inFlips = append(inFlips, id)
 			}
@@ -791,7 +791,7 @@ func (f *Factory) assessPolicyLesson(ctx stdctx.Context, lesson model.Lesson, d 
 	}
 	verdict := "inconclusive"
 	reason := "policy assessment needs in-scope held-out cases"
-	policy := f.harmPolicy(d, model.LessonPolicy)
+	policy := s.Host.HarmPolicy(d, model.LessonPolicy)
 	if outHarm > 0 && policy.Strict {
 		verdict = "failed"
 		reason = "policy replay found out-of-scope regressions"
@@ -813,7 +813,7 @@ func (f *Factory) assessPolicyLesson(ctx stdctx.Context, lesson model.Lesson, d 
 	}
 }
 
-func attachReplayReport(result map[string]any, report replayReport, d model.Domain, minCases int) {
+func attachReplayReport(result map[string]any, report ReplayReport, d model.Domain, minCases int) {
 	result["missing_cases"] = report.MissingCount
 	result["missing_case_ids"] = report.Missing
 	result["replay_cost_usd"] = report.CostUSD
@@ -856,7 +856,7 @@ func minHeldOutCases(opts AssessOptions) int {
 	return defaultHeldOutMinCases
 }
 
-func applyNonRegressionVerdict(result map[string]any, evaluated, minCases int, policy learning.HarmPolicy, degradedCases []learning.HarmCase) {
+func ApplyNonRegressionVerdict(result map[string]any, evaluated, minCases int, policy learning.HarmPolicy, degradedCases []learning.HarmCase) {
 	improved := int(asFloat(result["fixed"]))
 	degraded := int(asFloat(result["broken"]))
 	result["improved"] = improved
@@ -908,10 +908,10 @@ func applyNonRegressionVerdict(result map[string]any, evaluated, minCases int, p
 	result["reason"] = "zero_regression_policy_maintenance"
 }
 
-func (f *Factory) heldOutCaseEligible(c model.Case, opts AssessOptions) bool {
+func (s *Service) HeldOutCaseEligible(c model.Case, opts AssessOptions) bool {
 	explicit := len(opts.HeldOutCaseIDs) > 0
 	if c.DecisionID != "" {
-		decRaw, _ := f.Store.Get("decision", c.DecisionID)
+		decRaw, _ := s.Store().Get("decision", c.DecisionID)
 		if decRaw == nil {
 			return explicit || opts.IncludeProposed
 		}
@@ -927,11 +927,11 @@ func (f *Factory) heldOutCaseEligible(c model.Case, opts AssessOptions) bool {
 	return explicit || opts.IncludeProposed
 }
 
-func (f *Factory) PreviewActivation(lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
-	return f.previewActivation(liveContext(), lessonID, settled, candidateRuns, baseline, candidate, identicalA, identicalB)
+func (s *Service) PreviewActivation(lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
+	return s.PreviewActivationCtx(liveContext(), lessonID, settled, candidateRuns, baseline, candidate, identicalA, identicalB)
 }
 
-func (f *Factory) previewActivation(ctx stdctx.Context, lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
+func (s *Service) PreviewActivationCtx(ctx stdctx.Context, lessonID string, settled map[string]any, candidateRuns map[string][]any, baseline, candidate, identicalA, identicalB map[string][]float64) (map[string]any, error) {
 	_ = ctx
 	_ = settled
 	_ = candidateRuns
@@ -939,25 +939,25 @@ func (f *Factory) previewActivation(ctx stdctx.Context, lessonID string, settled
 	_ = candidate
 	_ = identicalA
 	_ = identicalB
-	lesson, err := f.getLesson(lessonID)
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil {
 		return nil, err
 	}
-	d, err := f.getDomain(lesson.DomainID)
+	d, err := s.Host.GetDomain(lesson.DomainID)
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := f.getConfig(d.CurrentConfigurationID)
+	cfg, err := s.Host.GetConfig(d.CurrentConfigurationID)
 	if err != nil {
 		return nil, err
 	}
-	if reason := f.assessmentFresh(lesson, d, cfg); reason != "" {
-		return nil, f.refuse("Preview", reason)
+	if reason := s.AssessmentFresh(lesson, d, cfg); reason != "" {
+		return nil, s.Host.Refuse("Preview", reason)
 	}
-	if err := f.completePreviewReplay(ctx, lesson, d, cfg); err != nil {
+	if err := s.CompletePreviewReplay(ctx, lesson, d, cfg); err != nil {
 		return nil, err
 	}
-	lesson, err = f.getLesson(lessonID)
+	lesson, err = s.Host.GetLesson(lessonID)
 	if err != nil {
 		return nil, err
 	}
@@ -1009,7 +1009,7 @@ func (f *Factory) previewActivation(ctx stdctx.Context, lessonID string, settled
 		"out_of_scope_harm":  lesson.Evidence["out_of_scope_harm"],
 		"in_scope_flipped":   lesson.Evidence["in_scope_flipped"],
 	}
-	if err := f.save("activation_preview", lessonID, preview); err != nil {
+	if err := s.Host.Save("activation_preview", lessonID, preview); err != nil {
 		return nil, err
 	}
 	return preview, nil
@@ -1017,7 +1017,7 @@ func (f *Factory) previewActivation(ctx stdctx.Context, lessonID string, settled
 
 // completePreviewReplay fills held-out cases that assessment skipped after an
 // early stop, so the owner still sees every settled decision that would change.
-func (f *Factory) completePreviewReplay(ctx stdctx.Context, lesson model.Lesson, d model.Domain, cfg model.Configuration) error {
+func (s *Service) CompletePreviewReplay(ctx stdctx.Context, lesson model.Lesson, d model.Domain, cfg model.Configuration) error {
 	if lesson.Evidence == nil {
 		return nil
 	}
@@ -1025,7 +1025,7 @@ func (f *Factory) completePreviewReplay(ctx stdctx.Context, lesson model.Lesson,
 	if replay == nil {
 		replay = map[string]any{}
 	}
-	eligible, truths, _, err := f.eligibleReplayCases(lesson, AssessOptions{HeldOut: true})
+	eligible, truths, _, err := s.EligibleReplayCases(lesson, AssessOptions{HeldOut: true})
 	if err != nil {
 		return err
 	}
@@ -1041,7 +1041,7 @@ func (f *Factory) completePreviewReplay(ctx stdctx.Context, lesson model.Lesson,
 	}
 	base := floatMap(lesson.Evidence["baseline"])
 	cand := floatMap(lesson.Evidence["candidate"])
-	reserve := f.replayCallReserve(d)
+	reserve := s.ReplayCallReserve(d)
 	for _, c := range eligible {
 		if _, ok := replay[c.ID]; ok {
 			continue
@@ -1049,26 +1049,26 @@ func (f *Factory) completePreviewReplay(ctx stdctx.Context, lesson model.Lesson,
 		truth := truths[c.ID]
 		var baseRuns, candRuns []float64
 		var baseAnswers, candAnswers []any
-		cached := f.storedBaselineAnswers(lesson)[c.ID]
+		cached := s.StoredBaselineAnswers(lesson)[c.ID]
 		for i := 0; i < learning.AssessRepeats; i++ {
 			var baseAnswer any
 			if len(cached) > i {
 				baseAnswer = cached[i]
 			} else {
-				answer, _, _, callErr := f.replayPaidAnswer(ctx, d, c, cfg, nil, reserve)
+				answer, _, _, callErr := s.ReplayPaidAnswer(ctx, d, c, cfg, nil, reserve)
 				if callErr != nil {
 					return callErr
 				}
 				baseAnswer = answer
 			}
-			candAnswer, _, _, callErr := f.replayPaidAnswer(ctx, d, c, cfg, &lesson, reserve)
+			candAnswer, _, _, callErr := s.ReplayPaidAnswer(ctx, d, c, cfg, &lesson, reserve)
 			if callErr != nil {
 				return callErr
 			}
 			baseAnswers = append(baseAnswers, baseAnswer)
 			candAnswers = append(candAnswers, candAnswer)
-			baseRuns = append(baseRuns, scoreAgainstTruth(d, baseAnswer, truth))
-			candRuns = append(candRuns, scoreAgainstTruth(d, candAnswer, truth))
+			baseRuns = append(baseRuns, ScoreAgainstTruth(d, baseAnswer, truth))
+			candRuns = append(candRuns, ScoreAgainstTruth(d, candAnswer, truth))
 		}
 		base[c.ID] = baseRuns
 		cand[c.ID] = candRuns
@@ -1076,75 +1076,75 @@ func (f *Factory) completePreviewReplay(ctx stdctx.Context, lesson model.Lesson,
 			"ground_truth": truth, "baseline_answers": baseAnswers, "candidate_answers": candAnswers,
 			"baseline_scores": baseRuns, "candidate_scores": candRuns,
 			"field_diffs": replayFieldDiffs(d, candAnswers, truth),
-			"in_scope":    f.replayCaseInScope(ctx, lesson, c),
+			"in_scope":    s.ReplayCaseInScope(ctx, lesson, c),
 		}
 	}
 	lesson.Evidence["replay_cases"] = replay
 	lesson.Evidence["baseline"] = base
 	lesson.Evidence["candidate"] = cand
 	lesson.Evidence["held_out_cases"] = len(base)
-	return f.saveEvidence(lesson)
+	return s.SaveEvidence(lesson)
 }
 
 // saveEvidence stores what an assessment found. Someone may have changed the
 // lesson while it ran; then the evidence is about something else.
-func (f *Factory) saveEvidence(assessed model.Lesson) error {
-	f.ruleMu.Lock()
-	defer f.ruleMu.Unlock()
-	lesson, err := f.getLesson(assessed.ID)
+func (s *Service) SaveEvidence(assessed model.Lesson) error {
+	s.RuleMu().Lock()
+	defer s.RuleMu().Unlock()
+	lesson, err := s.Host.GetLesson(assessed.ID)
 	if err != nil {
 		return err
 	}
 	if lesson.State != assessed.State || !sameRule(lesson, assessed) {
-		return f.refuse("Assess", "the lesson changed while it was assessed")
+		return s.Host.Refuse("Assess", "the lesson changed while it was assessed")
 	}
 	lesson.Evidence = assessed.Evidence
-	return f.save("lesson", lesson.ID, lesson)
+	return s.Host.Save("lesson", lesson.ID, lesson)
 }
 
-func (f *Factory) ActivateLesson(lessonID, actorID string, consented []string) (model.Configuration, error) {
-	return f.ActivateLessonForce(lessonID, actorID, consented, false)
+func (s *Service) ActivateLesson(lessonID, actorID string, consented []string) (model.Configuration, error) {
+	return s.ActivateLessonForce(lessonID, actorID, consented, false)
 }
 
-func (f *Factory) ActivateLessonForce(lessonID, actorID string, consented []string, force bool) (model.Configuration, error) {
-	return f.ActivateLessonForceReason(lessonID, actorID, consented, force, "")
+func (s *Service) ActivateLessonForce(lessonID, actorID string, consented []string, force bool) (model.Configuration, error) {
+	return s.ActivateLessonForceReason(lessonID, actorID, consented, force, "")
 }
 
-func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented []string, force bool, overrideReason string) (model.Configuration, error) {
-	lesson, err := f.getLesson(lessonID)
+func (s *Service) ActivateLessonForceReason(lessonID, actorID string, consented []string, force bool, overrideReason string) (model.Configuration, error) {
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil {
-		return model.Configuration{}, f.refuse("Activate", "unknown lesson")
+		return model.Configuration{}, s.Host.Refuse("Activate", "unknown lesson")
 	}
-	d, err := f.getDomain(lesson.DomainID)
+	d, err := s.Host.GetDomain(lesson.DomainID)
 	if err != nil {
 		return model.Configuration{}, err
 	}
-	person, err := f.person(actorID)
+	person, err := s.Host.Person(actorID)
 	if err != nil {
 		return model.Configuration{}, err
 	}
 	if !hasAuthority(person, d, "decide") {
-		return model.Configuration{}, f.refuse("Activate", "activation needs someone with authority")
+		return model.Configuration{}, s.Host.Refuse("Activate", "activation needs someone with authority")
 	}
 	if lesson.Kind == model.LessonPolicy && !overrideAuthority(person) {
-		return model.Configuration{}, f.refuse("Activate", "policy lesson activation needs a policy or owner actor")
+		return model.Configuration{}, s.Host.Refuse("Activate", "policy lesson activation needs a policy or owner actor")
 	}
 	if learning.AsksToWidenPower(lesson.Statement) {
-		return model.Configuration{}, f.refuse("Activate", "activation cannot widen access")
+		return model.Configuration{}, s.Host.Refuse("Activate", "activation cannot widen access")
 	}
-	current, err := f.getConfig(d.CurrentConfigurationID)
+	current, err := s.Host.GetConfig(d.CurrentConfigurationID)
 	if err != nil {
 		return model.Configuration{}, err
 	}
-	if reason := f.assessmentFresh(lesson, d, current); reason != "" {
-		return model.Configuration{}, f.refuse("Activate", reason)
+	if reason := s.AssessmentFresh(lesson, d, current); reason != "" {
+		return model.Configuration{}, s.Host.Refuse("Activate", reason)
 	}
-	preview, _ := f.Store.Get("activation_preview", lessonID)
+	preview, _ := s.Store().Get("activation_preview", lessonID)
 	if preview == nil {
-		return model.Configuration{}, f.refuse("Activate", "before activation, changed settled decisions and measured harm must be shown")
+		return model.Configuration{}, s.Host.Refuse("Activate", "before activation, changed settled decisions and measured harm must be shown")
 	}
 	if fmt.Sprint(preview["source"]) != "assessment" {
-		return model.Configuration{}, f.refuse("Activate", "activation preview must come from the system assessment")
+		return model.Configuration{}, s.Host.Refuse("Activate", "activation preview must come from the system assessment")
 	}
 	changed := stringSlice(preview["changed_settled_decisions"])
 	consent := map[string]bool{}
@@ -1152,23 +1152,23 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 		consent[id] = true
 	}
 	if lesson.State != model.LessonUnderAssessment {
-		return model.Configuration{}, f.refuse("Activate", "lesson is not ready for activation")
+		return model.Configuration{}, s.Host.Refuse("Activate", "lesson is not ready for activation")
 	}
-	if conflicts := learning.FindConflicts(lesson, f.activeLessons()); len(conflicts) > 0 {
-		return model.Configuration{}, f.refuse("Activate", "it conflicts with an active lesson")
+	if conflicts := learning.FindConflicts(lesson, s.ActiveLessons()); len(conflicts) > 0 {
+		return model.Configuration{}, s.Host.Refuse("Activate", "it conflicts with an active lesson")
 	}
 	overridden := ""
 	if !force {
-		if reason := activationBlockReason(lesson); reason != "" {
-			f.event("refusal", map[string]any{"operation": "Activate", "reason": reason})
+		if reason := ActivationBlockReason(lesson); reason != "" {
+			s.Host.Event("refusal", map[string]any{"operation": "Activate", "reason": reason})
 			return model.Configuration{}, errs.NewConflict(reason)
 		}
 	} else {
 		if strings.TrimSpace(overrideReason) == "" {
-			return model.Configuration{}, f.refuse("Activate", "override activation requires a non-empty override_reason")
+			return model.Configuration{}, s.Host.Refuse("Activate", "override activation requires a non-empty override_reason")
 		}
 		if !overrideAuthority(person) {
-			return model.Configuration{}, f.refuse("Activate", "override activation needs owner or policy authority")
+			return model.Configuration{}, s.Host.Refuse("Activate", "override activation needs owner or policy authority")
 		}
 		overridden = strings.ToLower(fmt.Sprint(lesson.Evidence["verdict"]))
 		if judge := judgeVerdict(lesson.Evidence); judge != "" {
@@ -1177,21 +1177,21 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 	}
 	for _, id := range changed {
 		if !consent[id] {
-			return model.Configuration{}, f.refuse("Activate", "settled decisions would change and have not been accepted")
+			return model.Configuration{}, s.Host.Refuse("Activate", "settled decisions would change and have not been accepted")
 		}
 	}
 	if len(changed) > 0 && !overrideAuthority(person) {
-		return model.Configuration{}, f.refuse("Activate", "consented_case_ids require a policy or owner actor")
+		return model.Configuration{}, s.Host.Refuse("Activate", "consented_case_ids require a policy or owner actor")
 	}
 	if lesson.Kind != model.LessonPolicy && asFloat(preview["harm"]) > d.HMax {
-		return model.Configuration{}, f.refuse("Activate", "measured harm is above the domain limit")
+		return model.Configuration{}, s.Host.Refuse("Activate", "measured harm is above the domain limit")
 	}
 	if lesson.Kind == model.LessonPolicy && asFloat(lesson.Evidence["out_of_scope_harm"]) > d.HMax {
-		return model.Configuration{}, f.refuse("Activate", "out-of-scope harm is above the domain limit")
+		return model.Configuration{}, s.Host.Refuse("Activate", "out-of-scope harm is above the domain limit")
 	}
 	if !force {
-		score, passed := replicationScoreFromVerdict(fmt.Sprint(lesson.Evidence["verdict"]))
-		gate, gateErr := f.RequireReplication(lesson.DomainID, "lesson", lesson.ID, score, passed)
+		score, passed := ReplicationScoreFromVerdict(fmt.Sprint(lesson.Evidence["verdict"]))
+		gate, gateErr := s.RequireReplication(lesson.DomainID, "lesson", lesson.ID, score, passed)
 		if gateErr != nil {
 			return model.Configuration{}, gateErr
 		}
@@ -1199,21 +1199,21 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 	}
 	// The checks above can replay cases, which takes long. Nothing they judged may
 	// have changed since.
-	f.ruleMu.Lock()
-	defer f.ruleMu.Unlock()
+	s.RuleMu().Lock()
+	defer s.RuleMu().Unlock()
 	checked := lesson
-	if lesson, err = f.getLesson(lessonID); err != nil {
+	if lesson, err = s.Host.GetLesson(lessonID); err != nil {
 		return model.Configuration{}, err
 	}
-	if d, err = f.getDomain(lesson.DomainID); err != nil {
+	if d, err = s.Host.GetDomain(lesson.DomainID); err != nil {
 		return model.Configuration{}, err
 	}
 	if lesson.State != checked.State || !sameRule(lesson, checked) || d.CurrentConfigurationID != current.ID {
-		return model.Configuration{}, f.refuse("Activate", "the lesson or the domain changed during the checks; try again")
+		return model.Configuration{}, s.Host.Refuse("Activate", "the lesson or the domain changed during the checks; try again")
 	}
 	lesson.Evidence = checked.Evidence
 	lessons := append(append([]string{}, current.ActiveLessonIDs...), lesson.ID)
-	cfg := f.newConfiguration(d, &current, lessons)
+	cfg := s.Host.NewConfiguration(d, &current, lessons)
 	lesson.State = model.LessonActive
 	lesson.Learned = true
 	lesson.ConfigurationID = cfg.ID
@@ -1223,12 +1223,12 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 		lesson.OverriddenVerdict = overridden
 	}
 	d.CurrentConfigurationID = cfg.ID
-	if err := f.Store.ActivateConfiguration(d, lesson, cfg); err != nil {
+	if err := s.Store().ActivateConfiguration(d, lesson, cfg); err != nil {
 		return cfg, err
 	}
 	for _, id := range changed {
 		if consent[id] {
-			_, _ = f.Reopen(id, "consent to a changed decision reopens it")
+			_, _ = s.Host.Reopen(id, "consent to a changed decision reopens it")
 		}
 	}
 	event := map[string]any{"lesson_id": lesson.ID, "configuration_id": cfg.ID, "activated_by": actorID}
@@ -1237,29 +1237,29 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 		event["overridden_verdict"] = lesson.OverriddenVerdict
 		event["force"] = true
 	}
-	f.event("activate", event)
+	s.Host.Event("activate", event)
 	return cfg, nil
 }
 
-func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, error) {
-	f.ruleMu.Lock()
-	defer f.ruleMu.Unlock()
-	lesson, err := f.getLesson(lessonID)
+func (s *Service) WithdrawLesson(lessonID, actorID string) (map[string]any, error) {
+	s.RuleMu().Lock()
+	defer s.RuleMu().Unlock()
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil {
 		return nil, err
 	}
-	d, err := f.getDomain(lesson.DomainID)
+	d, err := s.Host.GetDomain(lesson.DomainID)
 	if err != nil {
 		return nil, err
 	}
-	person, err := f.person(actorID)
+	person, err := s.Host.Person(actorID)
 	if err != nil {
 		return nil, err
 	}
 	if !hasAuthority(person, d, "decide") {
-		return nil, f.refuse("withdraw", "withdrawal needs someone with authority")
+		return nil, s.Host.Refuse("withdraw", "withdrawal needs someone with authority")
 	}
-	current, err := f.getConfig(d.CurrentConfigurationID)
+	current, err := s.Host.GetConfig(d.CurrentConfigurationID)
 	if err != nil {
 		return nil, err
 	}
@@ -1269,45 +1269,45 @@ func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 			remaining = append(remaining, id)
 		}
 	}
-	cfg := f.newConfiguration(d, &current, remaining)
+	cfg := s.Host.NewConfiguration(d, &current, remaining)
 	lesson.State = model.LessonClosed
 	d.CurrentConfigurationID = cfg.ID
-	if err := f.Store.ActivateConfiguration(d, lesson, cfg); err != nil {
+	if err := s.Store().ActivateConfiguration(d, lesson, cfg); err != nil {
 		return nil, err
 	}
 	var flaggedProps, flaggedActs, used []string
-	usages, err := f.Store.ListLessonUsage(lessonID)
+	usages, err := s.Store().ListLessonUsage(lessonID)
 	if err != nil {
 		return nil, err
 	}
 	for _, usage := range usages {
 		switch usage.SubjectKind {
 		case "proposal":
-			prop, getErr := f.getProposal(usage.SubjectID)
+			prop, getErr := s.Host.GetProposal(usage.SubjectID)
 			if getErr != nil {
 				continue
 			}
-			c, _ := f.getCase(prop.CaseID)
+			c, _ := s.Host.GetCase(prop.CaseID)
 			if c.DecisionID != "" {
 				used = append(used, c.DecisionID)
 			}
 			if c.Condition.Open() {
 				prop.Flagged = true
 				prop.FlagReason = "a lesson it used was withdrawn"
-				if err := f.save("proposal", prop.ID, prop); err != nil {
+				if err := s.Host.Save("proposal", prop.ID, prop); err != nil {
 					return nil, err
 				}
 				flaggedProps = append(flaggedProps, prop.ID)
 			}
 		case "action":
-			action, getErr := f.getAction(usage.SubjectID)
+			action, getErr := s.Host.GetAction(usage.SubjectID)
 			if getErr != nil {
 				continue
 			}
 			if action.State == model.ActionProposed || action.State == model.ActionAuthorized {
 				action.Flagged = true
 				action.FlagReason = "a lesson it used was withdrawn"
-				if err := f.save("action", action.ID, action); err != nil {
+				if err := s.Host.Save("action", action.ID, action); err != nil {
 					return nil, err
 				}
 				flaggedActs = append(flaggedActs, action.ID)
@@ -1315,32 +1315,32 @@ func (f *Factory) WithdrawLesson(lessonID, actorID string) (map[string]any, erro
 		}
 	}
 	result := map[string]any{"configuration_id": cfg.ID, "flagged_proposals": flaggedProps, "flagged_actions": flaggedActs, "decisions_that_used_it": used}
-	f.event("withdraw_lesson", result)
+	s.Host.Event("withdraw_lesson", result)
 	return result, nil
 }
 
-func (f *Factory) PauseLesson(lessonID, actorID string) (map[string]any, error) {
-	f.ruleMu.Lock()
-	defer f.ruleMu.Unlock()
-	lesson, err := f.getLesson(lessonID)
+func (s *Service) PauseLesson(lessonID, actorID string) (map[string]any, error) {
+	s.RuleMu().Lock()
+	defer s.RuleMu().Unlock()
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil {
 		return nil, err
 	}
-	d, err := f.getDomain(lesson.DomainID)
+	d, err := s.Host.GetDomain(lesson.DomainID)
 	if err != nil {
 		return nil, err
 	}
-	person, err := f.person(actorID)
+	person, err := s.Host.Person(actorID)
 	if err != nil {
 		return nil, err
 	}
 	if !hasAuthority(person, d, "decide") {
-		return nil, f.refuse("Pause", "pause needs someone with authority")
+		return nil, s.Host.Refuse("Pause", "pause needs someone with authority")
 	}
 	if err := learning.Transition(&lesson, model.LessonPaused); err != nil {
-		return nil, f.refuse("Pause", err.Error())
+		return nil, s.Host.Refuse("Pause", err.Error())
 	}
-	current, err := f.getConfig(d.CurrentConfigurationID)
+	current, err := s.Host.GetConfig(d.CurrentConfigurationID)
 	if err != nil {
 		return nil, err
 	}
@@ -1350,60 +1350,60 @@ func (f *Factory) PauseLesson(lessonID, actorID string) (map[string]any, error) 
 			remaining = append(remaining, id)
 		}
 	}
-	cfg := f.newConfiguration(d, &current, remaining)
+	cfg := s.Host.NewConfiguration(d, &current, remaining)
 	d.CurrentConfigurationID = cfg.ID
 	lesson.Learned = false
-	if err := f.Store.ActivateConfiguration(d, lesson, cfg); err != nil {
+	if err := s.Store().ActivateConfiguration(d, lesson, cfg); err != nil {
 		return nil, err
 	}
 	return map[string]any{"configuration_id": cfg.ID}, nil
 }
 
-func (f *Factory) StartTrial(lessonID string, caseIDs []string) (model.Lesson, error) {
-	f.ruleMu.Lock()
-	defer f.ruleMu.Unlock()
-	lesson, err := f.getLesson(lessonID)
+func (s *Service) StartTrial(lessonID string, caseIDs []string) (model.Lesson, error) {
+	s.RuleMu().Lock()
+	defer s.RuleMu().Unlock()
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil {
 		return lesson, err
 	}
 	if err := learning.Transition(&lesson, model.LessonOnTrial); err != nil {
-		return lesson, f.refuse("trial", err.Error())
+		return lesson, s.Host.Refuse("trial", err.Error())
 	}
 	lesson.TrialCaseIDs = caseIDs
 	lesson.Learned = false
-	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+	if err := s.Host.Save("lesson", lesson.ID, lesson); err != nil {
 		return lesson, err
 	}
 	return lesson, nil
 }
 
-func (f *Factory) HoldLesson(lessonID, reason string) (model.Lesson, error) {
-	f.ruleMu.Lock()
-	defer f.ruleMu.Unlock()
-	lesson, err := f.getLesson(lessonID)
+func (s *Service) HoldLesson(lessonID, reason string) (model.Lesson, error) {
+	s.RuleMu().Lock()
+	defer s.RuleMu().Unlock()
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil {
 		return lesson, err
 	}
 	if err := learning.Transition(&lesson, model.LessonHeld); err != nil {
-		return lesson, f.refuse("hold", err.Error())
+		return lesson, s.Host.Refuse("hold", err.Error())
 	}
 	if lesson.Evidence == nil {
 		lesson.Evidence = map[string]any{}
 	}
 	lesson.Evidence["held_reason"] = reason
-	if err := f.save("lesson", lesson.ID, lesson); err != nil {
+	if err := s.Host.Save("lesson", lesson.ID, lesson); err != nil {
 		return lesson, err
 	}
 	return lesson, nil
 }
 
-func (f *Factory) Diagnose(domainID string, failed []string) (model.Gap, error) {
+func (s *Service) Diagnose(domainID string, failed []string) (model.Gap, error) {
 	if len(failed) < 2 {
-		return model.Gap{}, f.refuse("Diagnose", "one failure is not a pattern")
+		return model.Gap{}, s.Host.Refuse("Diagnose", "one failure is not a pattern")
 	}
 	var signals []string
 	for _, id := range failed {
-		c, err := f.getCase(id)
+		c, err := s.Host.GetCase(id)
 		if err != nil {
 			return model.Gap{}, err
 		}
@@ -1411,7 +1411,7 @@ func (f *Factory) Diagnose(domainID string, failed []string) (model.Gap, error) 
 			signals = append(signals, c.FailureReason)
 		}
 		if c.SnapshotID != "" {
-			facts, _ := f.SnapshotFacts(c.SnapshotID)
+			facts, _ := s.Host.SnapshotFacts(c.SnapshotID)
 			for _, fact := range facts {
 				if fact.Status == model.EvidenceUnknown || fact.Status == model.EvidenceFailed {
 					signals = append(signals, "unknown")
@@ -1419,15 +1419,15 @@ func (f *Factory) Diagnose(domainID string, failed []string) (model.Gap, error) 
 			}
 		}
 	}
-	gap := model.Gap{ID: ids.New("gap"), DomainID: domainID, ExampleCaseIDs: failed, SuspectedMissing: learning.ClassifyGap(signals), CreatedAt: f.Clock.NowISO()}
-	if err := f.save("gap", gap.ID, gap); err != nil {
+	gap := model.Gap{ID: ids.New("gap"), DomainID: domainID, ExampleCaseIDs: failed, SuspectedMissing: learning.ClassifyGap(signals), CreatedAt: s.Clock().NowISO()}
+	if err := s.Host.Save("gap", gap.ID, gap); err != nil {
 		return model.Gap{}, err
 	}
 	return gap, nil
 }
 
-func (f *Factory) EvidenceStillCounts(lessonID, configurationID string) bool {
-	lesson, err := f.getLesson(lessonID)
+func (s *Service) EvidenceStillCounts(lessonID, configurationID string) bool {
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil {
 		return false
 	}
@@ -1455,10 +1455,10 @@ func keys(m map[string][]float64) []string {
 	return out
 }
 
-func (f *Factory) AnswerQuestion(questionID, actorID string, choice int) (model.Feedback, error) {
-	raw, _ := f.Store.Get("question", questionID)
+func (s *Service) AnswerQuestion(questionID, actorID string, choice int) (model.Feedback, error) {
+	raw, _ := s.Store().Get("question", questionID)
 	if raw == nil {
-		all, _ := f.listKind("question")
+		all, _ := s.Host.ListKind("question")
 		for _, item := range all {
 			if fmt.Sprint(item["feedback_id"]) == questionID || fmt.Sprint(item["id"]) == questionID {
 				raw = item
@@ -1467,10 +1467,10 @@ func (f *Factory) AnswerQuestion(questionID, actorID string, choice int) (model.
 		}
 	}
 	if raw == nil {
-		return model.Feedback{}, f.refuse("AnswerQuestion", "unknown question")
+		return model.Feedback{}, s.Host.Refuse("AnswerQuestion", "unknown question")
 	}
 	if status, _ := raw["status"].(string); status == "answered" {
-		return model.Feedback{}, f.refuse("AnswerQuestion", "question is already answered")
+		return model.Feedback{}, s.Host.Refuse("AnswerQuestion", "question is already answered")
 	}
 	feedbackID, _ := raw["feedback_id"].(string)
 	if feedbackID == "" {
@@ -1483,11 +1483,11 @@ func (f *Factory) AnswerQuestion(questionID, actorID string, choice int) (model.
 	context["choice"] = float64(choice)
 	context["readings"] = raw["readings"]
 	if actorID != "" {
-		if _, err := f.person(actorID); err != nil {
+		if _, err := s.Host.Person(actorID); err != nil {
 			return model.Feedback{}, err
 		}
 	}
-	fb, err := f.Interpret(feedbackID, context)
+	fb, err := s.Interpret(feedbackID, context)
 	if err != nil {
 		return fb, err
 	}
@@ -1498,32 +1498,32 @@ func (f *Factory) AnswerQuestion(questionID, actorID string, choice int) (model.
 	if id == "" {
 		id = questionID
 	}
-	if err := f.save("question", id, raw); err != nil {
+	if err := s.Host.Save("question", id, raw); err != nil {
 		return fb, err
 	}
-	f.event("answer_question", map[string]any{"question_id": id, "feedback_id": feedbackID, "choice": choice})
+	s.Host.Event("answer_question", map[string]any{"question_id": id, "feedback_id": feedbackID, "choice": choice})
 	return fb, nil
 }
 
-func (f *Factory) SettleConflict(conflictID, actorID, winner, reason string) (map[string]any, error) {
-	raw, err := f.Store.Get("conflict", conflictID)
+func (s *Service) SettleConflict(conflictID, actorID, winner, reason string) (map[string]any, error) {
+	raw, err := s.Store().Get("conflict", conflictID)
 	if err != nil {
 		return nil, err
 	}
 	if raw == nil {
-		return nil, f.refuse("conflict", "unknown conflict")
+		return nil, s.Host.Refuse("conflict", "unknown conflict")
 	}
-	if err := f.requireDecideAuthority(actorID, "conflict"); err != nil {
+	if err := s.Host.RequireDecideAuthority(actorID, "conflict"); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(winner) == "" {
-		return nil, f.refuse("conflict", "a winning lesson is required")
+		return nil, s.Host.Refuse("conflict", "a winning lesson is required")
 	}
-	if _, err := f.getLesson(winner); err != nil {
+	if _, err := s.Host.GetLesson(winner); err != nil {
 		return nil, err
 	}
 	// Act on the rules first: a choice that could not be carried out stays open.
-	if err := f.settleRules(raw, winner, actorID, reason); err != nil {
+	if err := s.Host.SettleRules(raw, winner, actorID, reason); err != nil {
 		return nil, err
 	}
 	raw["winner"] = winner
@@ -1532,10 +1532,10 @@ func (f *Factory) SettleConflict(conflictID, actorID, winner, reason string) (ma
 	raw["settle_reason"] = reason
 	raw["status"] = "settled"
 	raw["id"] = conflictID
-	if err := f.save("conflict", conflictID, raw); err != nil {
+	if err := s.Host.Save("conflict", conflictID, raw); err != nil {
 		return nil, err
 	}
-	f.event("settle_conflict", map[string]any{"conflict_id": conflictID, "winner": winner, "actor_id": actorID})
+	s.Host.Event("settle_conflict", map[string]any{"conflict_id": conflictID, "winner": winner, "actor_id": actorID})
 	return raw, nil
 }
 
@@ -1570,34 +1570,34 @@ func readingsFromAny(v any) []learning.Reading {
 	}
 }
 
-func (f *Factory) askFeedbackQuestion(fb model.Feedback, context map[string]any, readings []learning.Reading, q string) (model.Feedback, error) {
+func (s *Service) AskFeedbackQuestion(fb model.Feedback, context map[string]any, readings []learning.Reading, q string) (model.Feedback, error) {
 	qid := ids.New("qst")
-	if err := f.save("question", qid, map[string]any{
+	if err := s.Host.Save("question", qid, map[string]any{
 		"id": qid, "feedback_id": fb.ID, "question": q, "status": "open",
 		"readings": readingsToMaps(readings), "context": context,
 	}); err != nil {
 		return model.Feedback{}, err
 	}
 	fb.OutcomeReason = q
-	held, err := f.answerFeedback(fb, model.FeedbackAsked, q)
+	held, err := s.AnswerFeedback(fb, model.FeedbackAsked, q)
 	if err != nil {
 		return held, err
 	}
 	held.LookingAt = mergeLookingAt(held.LookingAt, map[string]any{"question_id": qid})
-	if err := f.save("feedback", held.ID, held); err != nil {
+	if err := s.Host.Save("feedback", held.ID, held); err != nil {
 		return held, err
 	}
 	return held, nil
 }
 
-func (f *Factory) unknownReadingField(fb model.Feedback, context map[string]any, readings []learning.Reading) (string, []string) {
+func (s *Service) UnknownReadingField(fb model.Feedback, context map[string]any, readings []learning.Reading) (string, []string) {
 	domainID, _ := context["domain_id"].(string)
 	if domainID == "" && fb.CaseID != "" {
-		if c, err := f.getCase(fb.CaseID); err == nil {
+		if c, err := s.Host.GetCase(fb.CaseID); err == nil {
 			domainID = c.DomainID
 		}
 	}
-	fields := f.domainFieldNames(domainID)
+	fields := s.DomainFieldNames(domainID)
 	if len(fields) == 0 {
 		return "", fields
 	}
@@ -1609,11 +1609,11 @@ func (f *Factory) unknownReadingField(fb model.Feedback, context map[string]any,
 	return "", fields
 }
 
-func (f *Factory) domainFieldNames(domainID string) []string {
+func (s *Service) DomainFieldNames(domainID string) []string {
 	if domainID == "" {
 		return nil
 	}
-	d, err := f.getDomain(domainID)
+	d, err := s.Host.GetDomain(domainID)
 	if err != nil {
 		return nil
 	}
@@ -1665,7 +1665,7 @@ func choiceIndex(v any) int {
 	}
 }
 
-func activationBlockReason(lesson model.Lesson) string {
+func ActivationBlockReason(lesson model.Lesson) string {
 	if lesson.Evidence == nil {
 		return "activation requires a fresh assessment of the current lesson and domain configuration"
 	}

@@ -1,4 +1,4 @@
-package engine
+package lessons
 
 import (
 	"context"
@@ -21,7 +21,7 @@ const (
 	replayAnswerAttempts  = 2
 )
 
-type replayReport struct {
+type ReplayReport struct {
 	Missing         []string
 	MissingCount    int
 	Eligible        int
@@ -39,7 +39,7 @@ type replayReport struct {
 	Excluded        []map[string]any
 }
 
-type replayCheckpoint struct {
+type ReplayCheckpoint struct {
 	LessonID          string               `json:"lesson_id"`
 	LessonFingerprint string               `json:"lesson_fingerprint"`
 	DomainFingerprint string               `json:"domain_fingerprint"`
@@ -87,43 +87,43 @@ func replayEarlyStopEnabled(d model.Domain, opts AssessOptions) bool {
 	return true
 }
 
-func (f *Factory) replayCallReserve(d model.Domain) float64 {
+func (s *Service) ReplayCallReserve(d model.Domain) float64 {
 	tokens := d.Replay.EstimateTokensPerCall
 	if tokens <= 0 {
 		tokens = 512
 	}
 	usage := providers.Usage{PromptTokens: tokens / 2, CompletionTokens: tokens - tokens/2, TotalTokens: tokens}
 	fallback := 0.0
-	if f.liveWorker() {
+	if s.Host.LiveWorker() {
 		fallback = d.UnitCosts["propose"]
 		if fallback <= 0 {
 			fallback = 0.01
 		}
 	}
-	cost := usageCostModel(d, usage, fallback, providers.ModelOf(f.ProviderFor("worker")))
+	cost := usageCostModel(d, usage, fallback, providers.ModelOf(s.Host.ProviderFor("worker")))
 	if cost <= 0 {
 		return fallback
 	}
 	return cost
 }
 
-func (f *Factory) EstimateLessonReplay(lessonID string, opts AssessOptions) (map[string]any, error) {
-	lesson, err := f.getLesson(lessonID)
+func (s *Service) EstimateLessonReplay(lessonID string, opts AssessOptions) (map[string]any, error) {
+	lesson, err := s.Host.GetLesson(lessonID)
 	if err != nil {
 		return nil, err
 	}
-	d, err := f.getDomain(lesson.DomainID)
+	d, err := s.Host.GetDomain(lesson.DomainID)
 	if err != nil {
 		return nil, err
 	}
-	eligible, _, _, err := f.eligibleReplayCases(lesson, opts)
+	eligible, _, _, err := s.EligibleReplayCases(lesson, opts)
 	if err != nil {
 		return nil, err
 	}
-	n, _, _ := f.replicationPolicy(d)
+	n, _, _ := s.ReplicationPolicy(d)
 	calls := len(eligible) * learning.AssessRepeats * 2
 	replicationCalls := n * len(eligible) * learning.AssessRepeats
-	perCall := f.replayCallReserve(d)
+	perCall := s.ReplayCallReserve(d)
 	expected := float64(calls) * perCall
 	return map[string]any{
 		"lesson_id": lesson.ID, "domain_id": d.ID, "cases": len(eligible),
@@ -134,7 +134,7 @@ func (f *Factory) EstimateLessonReplay(lessonID string, opts AssessOptions) (map
 	}, nil
 }
 
-func (f *Factory) eligibleReplayCases(lesson model.Lesson, opts AssessOptions) ([]model.Case, map[string]any, []map[string]any, error) {
+func (s *Service) EligibleReplayCases(lesson model.Lesson, opts AssessOptions) ([]model.Case, map[string]any, []map[string]any, error) {
 	wanted := map[string]bool{}
 	for _, id := range opts.HeldOutCaseIDs {
 		if id != "" {
@@ -144,7 +144,7 @@ func (f *Factory) eligibleReplayCases(lesson model.Lesson, opts AssessOptions) (
 	var eligible []model.Case
 	truths := map[string]any{}
 	var excluded []map[string]any
-	cases, _ := f.listKind("case")
+	cases, _ := s.Host.ListKind("case")
 	ctx := liveContext()
 	for _, raw := range cases {
 		c, err := decode[model.Case](raw)
@@ -155,7 +155,7 @@ func (f *Factory) eligibleReplayCases(lesson model.Lesson, opts AssessOptions) (
 			continue
 		}
 		if opts.DiscoveryOnly {
-			if split, splitErr := f.EnsureHoldoutSplit(lesson.DomainID); splitErr == nil {
+			if split, splitErr := s.Host.EnsureHoldoutSplit(lesson.DomainID); splitErr == nil {
 				part := split.PartitionOf(c.ID)
 				if part == learning.PartitionValidation || part == learning.PartitionTest {
 					continue
@@ -165,14 +165,14 @@ func (f *Factory) eligibleReplayCases(lesson model.Lesson, opts AssessOptions) (
 		if len(wanted) > 0 && !wanted[c.ID] {
 			continue
 		}
-		if !f.heldOutCaseEligible(c, opts) {
+		if !s.HeldOutCaseEligible(c, opts) {
 			continue
 		}
-		if missing, reason := f.caseEvidenceMissing(ctx, c); missing {
+		if missing, reason := s.Host.CaseEvidenceMissing(ctx, c); missing {
 			excluded = append(excluded, map[string]any{"case_id": c.ID, "reason": reason})
 			continue
 		}
-		truth, ok := f.groundTruth(c, opts)
+		truth, ok := s.GroundTruth(c, opts)
 		if !ok {
 			continue
 		}
@@ -182,26 +182,26 @@ func (f *Factory) eligibleReplayCases(lesson model.Lesson, opts AssessOptions) (
 	return eligible, truths, excluded, nil
 }
 
-func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts AssessOptions) (map[string][]float64, map[string][]float64, map[string]any, replayReport, error) {
-	report := replayReport{}
+func (s *Service) ReplayHeldOut(ctx context.Context, lesson model.Lesson, opts AssessOptions) (map[string][]float64, map[string][]float64, map[string]any, ReplayReport, error) {
+	report := ReplayReport{}
 	baseline := map[string][]float64{}
 	candidate := map[string][]float64{}
 	replay := map[string]any{}
-	d, err := f.getDomain(lesson.DomainID)
+	d, err := s.Host.GetDomain(lesson.DomainID)
 	if err != nil {
 		return nil, nil, nil, report, err
 	}
-	cfg, err := f.getConfig(d.CurrentConfigurationID)
+	cfg, err := s.Host.GetConfig(d.CurrentConfigurationID)
 	if err != nil {
 		return nil, nil, nil, report, err
 	}
-	eligible, truths, excluded, err := f.eligibleReplayCases(lesson, opts)
+	eligible, truths, excluded, err := s.EligibleReplayCases(lesson, opts)
 	if err != nil {
 		return nil, nil, nil, report, err
 	}
 	report.Excluded = excludedMissingEvidence(excluded)
 	workers := replayWorkerCount(d, opts, len(eligible))
-	estimate, _ := f.EstimateLessonReplay(lesson.ID, opts)
+	estimate, _ := s.EstimateLessonReplay(lesson.ID, opts)
 	expectedCost := asFloat(estimate["expected_cost_usd"])
 	report.Eligible = len(eligible)
 	report.Workers = workers
@@ -210,7 +210,7 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 
 	lessonFP := learning.LessonFingerprint(lesson)
 	domainFP := learning.DomainFingerprint(d, cfg)
-	if ckpt, ok := f.loadReplayCheckpoint(lesson.ID, lessonFP, domainFP, cfg.ID); ok && (opts.Resume || ckpt.Status == "stopped" || ckpt.Status == "running") {
+	if ckpt, ok := s.LoadReplayCheckpoint(lesson.ID, lessonFP, domainFP, cfg.ID); ok && (opts.Resume || ckpt.Status == "stopped" || ckpt.Status == "running") {
 		for id, scores := range ckpt.Baseline {
 			baseline[id] = append([]float64{}, scores...)
 		}
@@ -226,7 +226,7 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 	}
 	reusedBaseline := map[string][]any{}
 	if opts.ReuseBaseline {
-		if stored := f.storedBaselineAnswers(lesson); len(stored) > 0 {
+		if stored := s.StoredBaselineAnswers(lesson); len(stored) > 0 {
 			reusedBaseline = stored
 			report.BaselineReused = true
 		}
@@ -234,12 +234,12 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 
 	progress := model.ReplayProgress{
 		ID: ids.New("rpl"), LessonID: lesson.ID, DomainID: lesson.DomainID, Total: len(eligible),
-		Workers: workers, Status: "running", StartedAt: f.Clock.NowISO(), UpdatedAt: f.Clock.NowISO(),
+		Workers: workers, Status: "running", StartedAt: s.Clock().NowISO(), UpdatedAt: s.Clock().NowISO(),
 		ExpectedCostUSD: expectedCost, CostUSD: report.CostUSD, Resumed: report.Resumed,
 		Completed: len(baseline),
 	}
-	_ = f.save("replay_progress", progress.ID, progress)
-	_ = f.save("replay_progress", lesson.ID, progress)
+	_ = s.Host.Save("replay_progress", progress.ID, progress)
+	_ = s.Host.Save("replay_progress", lesson.ID, progress)
 
 	pending := make([]model.Case, 0, len(eligible))
 	for _, c := range eligible {
@@ -266,7 +266,7 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 	var stop atomic.Bool
 	var stopReason atomic.Value
 	early := replayEarlyStopEnabled(d, opts)
-	reserve := f.replayCallReserve(d)
+	reserve := s.ReplayCallReserve(d)
 
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -296,7 +296,7 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 					if len(cached) > i {
 						baseAnswer = cached[i]
 					} else {
-						answer, usage, cost, callErr := f.replayPaidAnswer(ctx, d, c, cfg, nil, reserve)
+						answer, usage, cost, callErr := s.ReplayPaidAnswer(ctx, d, c, cfg, nil, reserve)
 						caseUsage = addUsageToProvider(caseUsage, usage)
 						caseCost += cost
 						if callErr != nil {
@@ -313,7 +313,7 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 						}
 						baseAnswer = answer
 					}
-					candAnswer, usage, cost, callErr := f.replayPaidAnswer(ctx, d, c, cfg, &lesson, reserve)
+					candAnswer, usage, cost, callErr := s.ReplayPaidAnswer(ctx, d, c, cfg, &lesson, reserve)
 					caseUsage = addUsageToProvider(caseUsage, usage)
 					caseCost += cost
 					if callErr != nil {
@@ -330,8 +330,8 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 					}
 					baseAnswers = append(baseAnswers, baseAnswer)
 					candAnswers = append(candAnswers, candAnswer)
-					baseRuns = append(baseRuns, scoreAgainstTruth(d, baseAnswer, truth))
-					candRuns = append(candRuns, scoreAgainstTruth(d, candAnswer, truth))
+					baseRuns = append(baseRuns, ScoreAgainstTruth(d, baseAnswer, truth))
+					candRuns = append(candRuns, ScoreAgainstTruth(d, candAnswer, truth))
 				}
 				if stopped {
 					results <- caseResult{id: c.ID, stopped: true, reason: reason, cost: caseCost, usage: caseUsage}
@@ -347,7 +347,7 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 						"ground_truth": truth, "baseline_answers": baseAnswers, "candidate_answers": candAnswers,
 						"baseline_scores": baseRuns, "candidate_scores": candRuns,
 						"field_diffs": replayFieldDiffs(d, candAnswers, truth),
-						"in_scope":    f.replayCaseInScope(ctx, lesson, c),
+						"in_scope":    s.ReplayCaseInScope(ctx, lesson, c),
 					},
 				}
 			}
@@ -367,7 +367,7 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 
 	missing := []string{}
 	for result := range results {
-		progress.UpdatedAt = f.Clock.NowISO()
+		progress.UpdatedAt = s.Clock().NowISO()
 		report.CostUSD += result.cost
 		report.Usage = addUsageToProvider(report.Usage, result.usage)
 		progress.CostUSD = report.CostUSD
@@ -388,10 +388,10 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 		baseline[result.id] = result.base
 		candidate[result.id] = result.cand
 		replay[result.id] = result.replay
-		f.mu.Lock()
-		f.AssessUse[result.id]++
-		f.mu.Unlock()
-		f.persistGovernance()
+		s.Host.Lock()
+		s.AssessUse()[result.id]++
+		s.Host.Unlock()
+		s.Host.PersistGovernance()
 		if early && !report.Stopped && len(baseline) >= earlyStopMinCases {
 			fixed, broken, unchanged := pairCounts(baseline, candidate)
 			remaining := len(eligible) - len(baseline) - len(missing)
@@ -404,9 +404,9 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 				stopReason.Store("replay stopped early because the result is already clear")
 			}
 		}
-		_ = f.save("replay_progress", progress.ID, progress)
-		_ = f.save("replay_progress", lesson.ID, progress)
-		f.saveReplayCheckpoint(lesson, lessonFP, domainFP, cfg.ID, baseline, candidate, replay, missing, "running", report)
+		_ = s.Host.Save("replay_progress", progress.ID, progress)
+		_ = s.Host.Save("replay_progress", lesson.ID, progress)
+		s.SaveReplayCheckpoint(lesson, lessonFP, domainFP, cfg.ID, baseline, candidate, replay, missing, "running", report)
 	}
 	report.Missing = missing
 	report.MissingCount = len(missing)
@@ -419,11 +419,11 @@ func (f *Factory) replayHeldOut(ctx context.Context, lesson model.Lesson, opts A
 	progress.Missing = report.MissingCount
 	progress.EarlyStopped = report.EarlyStopped
 	progress.CostUSD = report.CostUSD
-	progress.FinishedAt = f.Clock.NowISO()
+	progress.FinishedAt = s.Clock().NowISO()
 	progress.UpdatedAt = progress.FinishedAt
-	_ = f.save("replay_progress", progress.ID, progress)
-	_ = f.save("replay_progress", lesson.ID, progress)
-	f.saveReplayCheckpoint(lesson, lessonFP, domainFP, cfg.ID, baseline, candidate, replay, missing, status, report)
+	_ = s.Host.Save("replay_progress", progress.ID, progress)
+	_ = s.Host.Save("replay_progress", lesson.ID, progress)
+	s.SaveReplayCheckpoint(lesson, lessonFP, domainFP, cfg.ID, baseline, candidate, replay, missing, status, report)
 	return baseline, candidate, replay, report, nil
 }
 
@@ -460,30 +460,30 @@ func isBudgetStop(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), "spending") || strings.Contains(strings.ToLower(err.Error()), "budget")
 }
 
-func (f *Factory) replayPaidAnswer(ctx context.Context, d model.Domain, c model.Case, cfg model.Configuration, candidate *model.Lesson, reserve float64) (any, providers.Usage, float64, error) {
+func (s *Service) ReplayPaidAnswer(ctx context.Context, d model.Domain, c model.Case, cfg model.Configuration, candidate *model.Lesson, reserve float64) (any, providers.Usage, float64, error) {
 	reservation := ""
 	if reserve > 0 {
-		id, err := f.ReserveBudget(d.ID, reserve)
+		id, err := s.Host.ReserveBudget(d.ID, reserve)
 		if err != nil {
 			return nil, providers.Usage{}, 0, err
 		}
 		reservation = id
 	}
-	answer, usage, err := f.replayAnswerUsage(ctx, c, d, cfg, candidate)
+	answer, usage, err := s.ReplayAnswerUsage(ctx, c, d, cfg, candidate)
 	fallback := 0.0
-	if f.liveWorker() && usage.TotalTokens == 0 && usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
+	if s.Host.LiveWorker() && usage.TotalTokens == 0 && usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
 		fallback = d.UnitCosts["propose"]
 	}
-	cost := usageCostModel(d, usage, fallback, providers.ModelOf(f.ProviderFor("worker")))
+	cost := usageCostModel(d, usage, fallback, providers.ModelOf(s.Host.ProviderFor("worker")))
 	if reservation != "" {
-		_ = f.settleModelCall(d, "worker", reservation, fallback, usage, err != nil)
+		_ = s.Host.SettleModelCall(d, "worker", reservation, fallback, usage, err != nil)
 	} else if cost > 0 {
-		_ = f.settleModelCall(d, "worker", "", fallback, usage, err != nil)
+		_ = s.Host.SettleModelCall(d, "worker", "", fallback, usage, err != nil)
 	}
 	return answer, usage, cost, err
 }
 
-func (f *Factory) storedBaselineAnswers(lesson model.Lesson) map[string][]any {
+func (s *Service) StoredBaselineAnswers(lesson model.Lesson) map[string][]any {
 	out := map[string][]any{}
 	if lesson.Evidence == nil {
 		return out
@@ -499,17 +499,17 @@ func (f *Factory) storedBaselineAnswers(lesson model.Lesson) map[string][]any {
 	return out
 }
 
-func (f *Factory) loadReplayCheckpoint(lessonID, lessonFP, domainFP, cfgID string) (replayCheckpoint, bool) {
-	raw, err := f.Store.Get("replay_checkpoint", lessonID)
+func (s *Service) LoadReplayCheckpoint(lessonID, lessonFP, domainFP, cfgID string) (ReplayCheckpoint, bool) {
+	raw, err := s.Store().Get("replay_checkpoint", lessonID)
 	if err != nil || raw == nil {
-		return replayCheckpoint{}, false
+		return ReplayCheckpoint{}, false
 	}
-	ckpt, err := decode[replayCheckpoint](raw)
+	ckpt, err := decode[ReplayCheckpoint](raw)
 	if err != nil {
-		return replayCheckpoint{}, false
+		return ReplayCheckpoint{}, false
 	}
 	if ckpt.LessonFingerprint != lessonFP || ckpt.DomainFingerprint != domainFP || ckpt.ConfigurationID != cfgID {
-		return replayCheckpoint{}, false
+		return ReplayCheckpoint{}, false
 	}
 	if ckpt.Baseline == nil {
 		ckpt.Baseline = map[string][]float64{}
@@ -523,17 +523,17 @@ func (f *Factory) loadReplayCheckpoint(lessonID, lessonFP, domainFP, cfgID strin
 	return ckpt, true
 }
 
-func (f *Factory) saveReplayCheckpoint(lesson model.Lesson, lessonFP, domainFP, cfgID string, baseline, candidate map[string][]float64, replay map[string]any, missing []string, status string, report replayReport) {
-	_ = f.save("replay_checkpoint", lesson.ID, replayCheckpoint{
+func (s *Service) SaveReplayCheckpoint(lesson model.Lesson, lessonFP, domainFP, cfgID string, baseline, candidate map[string][]float64, replay map[string]any, missing []string, status string, report ReplayReport) {
+	_ = s.Host.Save("replay_checkpoint", lesson.ID, ReplayCheckpoint{
 		LessonID: lesson.ID, LessonFingerprint: lessonFP, DomainFingerprint: domainFP, ConfigurationID: cfgID,
 		Baseline: baseline, Candidate: candidate, Replay: replay, Missing: missing, Status: status,
 		CostUSD: report.CostUSD, Usage: report.Usage,
 	})
 }
 
-func (f *Factory) replayCaseInScope(ctx context.Context, lesson model.Lesson, c model.Case) bool {
-	facts, _ := f.snapshotFacts(ctx, c.SnapshotID)
-	return f.lessonApplies(lesson, c.ID, facts)
+func (s *Service) ReplayCaseInScope(ctx context.Context, lesson model.Lesson, c model.Case) bool {
+	facts, _ := s.Host.SnapshotFactsCtx(ctx, c.SnapshotID)
+	return s.Host.LessonApplies(lesson, c.ID, facts)
 }
 
 func replayFieldDiffs(d model.Domain, answers []any, truth any) []map[string]any {
@@ -546,29 +546,29 @@ func replayFieldDiffs(d model.Domain, answers []any, truth any) []map[string]any
 	return learning.StructuralFieldDiffs(answers[len(answers)-1], truth)
 }
 
-func (f *Factory) ReplayProgressFor(lessonID string) (model.ReplayProgress, error) {
-	raw, err := f.Store.Get("replay_progress", lessonID)
+func (s *Service) ReplayProgressFor(lessonID string) (model.ReplayProgress, error) {
+	raw, err := s.Store().Get("replay_progress", lessonID)
 	if err != nil {
 		return model.ReplayProgress{}, err
 	}
 	if raw == nil {
-		return model.ReplayProgress{}, f.refuse("Assess", "no replay progress is recorded for this lesson")
+		return model.ReplayProgress{}, s.Host.Refuse("Assess", "no replay progress is recorded for this lesson")
 	}
 	return decode[model.ReplayProgress](raw)
 }
 
-func (f *Factory) replayAnswer(ctx context.Context, c model.Case, d model.Domain, cfg model.Configuration, candidate *model.Lesson) (any, error) {
-	answer, _, err := f.replayAnswerUsage(ctx, c, d, cfg, candidate)
+func (s *Service) ReplayAnswer(ctx context.Context, c model.Case, d model.Domain, cfg model.Configuration, candidate *model.Lesson) (any, error) {
+	answer, _, err := s.ReplayAnswerUsage(ctx, c, d, cfg, candidate)
 	return answer, err
 }
 
-func (f *Factory) replayAnswerUsage(ctx context.Context, c model.Case, d model.Domain, cfg model.Configuration, candidate *model.Lesson) (any, providers.Usage, error) {
-	facts, err := f.snapshotFacts(ctx, c.SnapshotID)
+func (s *Service) ReplayAnswerUsage(ctx context.Context, c model.Case, d model.Domain, cfg model.Configuration, candidate *model.Lesson) (any, providers.Usage, error) {
+	facts, err := s.Host.SnapshotFactsCtx(ctx, c.SnapshotID)
 	if err != nil {
 		return nil, providers.Usage{}, err
 	}
-	applicable := f.applicableLessons(ctx, cfg, c.ID, facts)
-	if candidate != nil && f.lessonApplies(*candidate, c.ID, facts) {
+	applicable := s.Host.ApplicableLessons(ctx, cfg, c.ID, facts)
+	if candidate != nil && s.Host.LessonApplies(*candidate, c.ID, facts) {
 		applicable = append(applicable, *candidate)
 	}
 	cfg.Instructions = withRules(cfg.Instructions, applicable)
@@ -576,11 +576,11 @@ func (f *Factory) replayAnswerUsage(ctx context.Context, c model.Case, d model.D
 	for _, item := range applicable {
 		lessons = append(lessons, item.Statement)
 	}
-	images := f.caseImages(c)
-	_, memorySnippets := f.retrieveDecisionMemory(ctx, c, d, facts)
+	images := s.Host.CaseImages(c)
+	_, memorySnippets := s.Host.RetrieveDecisionMemory(ctx, c, d, facts)
 	snapshotDoc := map[string]any{
 		"facts": factDocs(facts), "input": c.Input, "images": images,
-		"tool_traces": readOnlyToolTraces(c.ToolTraces), "decision_memory": memorySnippets,
+		"tool_traces": ReadOnlyToolTraces(c.ToolTraces), "decision_memory": memorySnippets,
 	}
 	req := providers.Request{
 		Instructions: redact.Text(cfg.Instructions), Snapshot: asMap(redact.Value(snapshotDoc)),
@@ -591,14 +591,14 @@ func (f *Factory) replayAnswerUsage(ctx context.Context, c model.Case, d model.D
 	var usage providers.Usage
 	var lastErr error
 	for attempt := 0; attempt < replayAnswerAttempts; attempt++ {
-		resp, callErr := f.complete(d, req, facts, lessons)
+		resp, callErr := s.Host.Complete(d, req, facts, lessons)
 		usage = addUsageToProvider(usage, resp.Usage)
 		if callErr != nil {
 			lastErr = callErr
 			continue
 		}
 		if truncatedAnswer(resp) {
-			recovered, recoverUsage, recoverErr := f.recoverTruncatedReplay(d, req, facts, lessons, resp)
+			recovered, recoverUsage, recoverErr := s.RecoverTruncatedReplay(d, req, facts, lessons, resp)
 			usage = addUsageToProvider(usage, recoverUsage)
 			if recoverErr != nil {
 				lastErr = recoverErr
@@ -607,20 +607,20 @@ func (f *Factory) replayAnswerUsage(ctx context.Context, c model.Case, d model.D
 			resp = recovered
 		}
 		if resp.Failed {
-			lastErr = f.refuse("Assess", first(resp.FailureReason, "model service failed during replay"))
+			lastErr = s.Host.Refuse("Assess", first(resp.FailureReason, "model service failed during replay"))
 			continue
 		}
 		if resp.Parsed == nil || resp.Parsed["answer"] == nil {
-			lastErr = f.refuse("Assess", "replay produced an incomplete answer")
+			lastErr = s.Host.Refuse("Assess", "replay produced an incomplete answer")
 			continue
 		}
 		answer := resp.Parsed["answer"]
-		answer, _ = f.applyLessonList(c.ID, facts, answer, applicable)
+		answer, _ = s.ApplyLessonList(c.ID, facts, answer, applicable)
 		if domainHasFields(d) && fmt.Sprint(answer) != "cannot_answer" {
 			resp.Parsed["answer"] = answer
 			_, values, parseErr := parseFieldProposals(d, resp.Parsed, stringSlice(resp.Parsed["cited_evidence"]))
 			if parseErr != nil {
-				lastErr = f.refuse("Assess", parseErr.Error())
+				lastErr = s.Host.Refuse("Assess", parseErr.Error())
 				continue
 			}
 			return values, usage, nil
@@ -628,18 +628,18 @@ func (f *Factory) replayAnswerUsage(ctx context.Context, c model.Case, d model.D
 		return answer, usage, nil
 	}
 	if lastErr == nil {
-		lastErr = f.refuse("Assess", "replay produced an incomplete answer")
+		lastErr = s.Host.Refuse("Assess", "replay produced an incomplete answer")
 	}
 	return nil, usage, lastErr
 }
 
-func (f *Factory) recoverTruncatedReplay(d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, resp providers.Response) (providers.Response, providers.Usage, error) {
+func (s *Service) RecoverTruncatedReplay(d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, resp providers.Response) (providers.Response, providers.Usage, error) {
 	var extra providers.Usage
-	nextTokens := providers.EscalateMaxTokens(req.MaxTokens, reasoningObserved(f.ProviderFor("worker"), resp))
+	nextTokens := providers.EscalateMaxTokens(req.MaxTokens, reasoningObserved(s.Host.ProviderFor("worker"), resp))
 	if nextTokens > req.MaxTokens {
 		req.MaxTokens = nextTokens
-		f.event("truncation_retry", map[string]any{"purpose": "replay", "max_tokens": nextTokens, "finish_reason": resp.FinishReason})
-		retried, err := f.complete(d, req, facts, lessons)
+		s.Host.Event("truncation_retry", map[string]any{"purpose": "replay", "max_tokens": nextTokens, "finish_reason": resp.FinishReason})
+		retried, err := s.Host.Complete(d, req, facts, lessons)
 		extra = addUsageToProvider(extra, retried.Usage)
 		if err != nil {
 			return retried, extra, err
@@ -652,29 +652,29 @@ func (f *Factory) recoverTruncatedReplay(d model.Domain, req providers.Request, 
 	req.Instructions = strings.TrimSpace(req.Instructions + "\n" + truncationRecoveryPrompt())
 	req.ReasoningEffort = "none"
 	req.SkipTruncationRetry = true
-	f.event("truncation_recovery", map[string]any{
+	s.Host.Event("truncation_recovery", map[string]any{
 		"purpose": "replay", "max_tokens": req.MaxTokens, "finish_reason": resp.FinishReason,
 		"reasoning_tokens": resp.Usage.ReasoningTokens, "completion_tokens": resp.Usage.CompletionTokens,
 	})
-	recovered, err := f.complete(d, req, facts, lessons)
+	recovered, err := s.Host.Complete(d, req, facts, lessons)
 	extra = addUsageToProvider(extra, recovered.Usage)
 	if err != nil {
 		return recovered, extra, err
 	}
 	if truncatedAnswer(recovered) || recovered.Parsed == nil || recovered.Parsed["answer"] == nil {
-		return recovered, extra, f.refuse("Assess", "replay produced an incomplete answer")
+		return recovered, extra, s.Host.Refuse("Assess", "replay produced an incomplete answer")
 	}
 	return recovered, extra, nil
 }
 
-func (f *Factory) applyLessonList(caseID string, facts []model.Evidence, answer any, lessons []model.Lesson) (any, []string) {
+func (s *Service) ApplyLessonList(caseID string, facts []model.Evidence, answer any, lessons []model.Lesson) (any, []string) {
 	current := answer
-	live := f.liveWorker()
+	live := s.Host.LiveWorker()
 	abstain := fmt.Sprint(answer) == "cannot_answer" && incompleteEvidence(facts)
-	ordered := settleLessonOrder(lessons)
+	ordered := SettleLessonOrder(lessons)
 	applied := make([]string, 0, len(ordered))
 	for _, lesson := range ordered {
-		if !f.lessonApplies(lesson, caseID, facts) {
+		if !s.Host.LessonApplies(lesson, caseID, facts) {
 			continue
 		}
 		applied = append(applied, lesson.ID)
@@ -696,7 +696,7 @@ func (f *Factory) applyLessonList(caseID string, facts []model.Evidence, answer 
 	return current, applied
 }
 
-func readOnlyToolTraces(traces []model.ToolTrace) []model.ToolTrace {
+func ReadOnlyToolTraces(traces []model.ToolTrace) []model.ToolTrace {
 	out := make([]model.ToolTrace, 0, len(traces))
 	for _, trace := range traces {
 		if trace.IsError {
@@ -707,7 +707,7 @@ func readOnlyToolTraces(traces []model.ToolTrace) []model.ToolTrace {
 	return out
 }
 
-func settleLessonOrder(lessons []model.Lesson) []model.Lesson {
+func SettleLessonOrder(lessons []model.Lesson) []model.Lesson {
 	out := append([]model.Lesson{}, lessons...)
 	sortLessonsByID(out)
 	kept := make([]model.Lesson, 0, len(out))
@@ -759,12 +759,12 @@ func sortLessonsByID(lessons []model.Lesson) {
 	}
 }
 
-func (f *Factory) groundTruth(c model.Case, opts AssessOptions) (any, bool) {
-	if f.readTheWeb(c) {
+func (s *Service) GroundTruth(c model.Case, opts AssessOptions) (any, bool) {
+	if s.Host.ReadTheWeb(c) {
 		return nil, false
 	}
 	if c.DecisionID != "" {
-		raw, _ := f.Store.Get("decision", c.DecisionID)
+		raw, _ := s.Store().Get("decision", c.DecisionID)
 		if raw != nil {
 			dec, err := decode[model.Decision](raw)
 			if err == nil {
@@ -772,7 +772,7 @@ func (f *Factory) groundTruth(c model.Case, opts AssessOptions) (any, bool) {
 					return dec.ConfirmedAnswer, true
 				}
 				if dec.Verdict == "accept" && c.ProposalID != "" {
-					prop, err := f.getProposal(c.ProposalID)
+					prop, err := s.Host.GetProposal(c.ProposalID)
 					if err == nil {
 						return prop.Answer, true
 					}
@@ -781,7 +781,7 @@ func (f *Factory) groundTruth(c model.Case, opts AssessOptions) (any, bool) {
 		}
 	}
 	if (opts.IncludeProposed || len(opts.HeldOutCaseIDs) > 0) && c.ProposalID != "" {
-		prop, err := f.getProposal(c.ProposalID)
+		prop, err := s.Host.GetProposal(c.ProposalID)
 		if err == nil {
 			return prop.Answer, true
 		}
@@ -789,7 +789,7 @@ func (f *Factory) groundTruth(c model.Case, opts AssessOptions) (any, bool) {
 	return nil, false
 }
 
-func scoreAgainstTruth(d model.Domain, answer, truth any) float64 {
+func ScoreAgainstTruth(d model.Domain, answer, truth any) float64 {
 	kind := model.AnswerGiven
 	if fmt.Sprint(answer) == "cannot_answer" {
 		kind = model.AnswerCannotAnswer
@@ -816,7 +816,7 @@ func scoreAgainstTruth(d model.Domain, answer, truth any) float64 {
 	return learning.ScoreAnswer(kind, fmt.Sprint(answer), fmt.Sprint(truth), d.CannotAnswerScore, d.PersonMustDecideScore, correctIsPerson)
 }
 
-func (f *Factory) assessmentFresh(lesson model.Lesson, d model.Domain, cfg model.Configuration) string {
+func (s *Service) AssessmentFresh(lesson model.Lesson, d model.Domain, cfg model.Configuration) string {
 	if lesson.Evidence == nil || lesson.Evidence["verdict"] == nil || fmt.Sprint(lesson.Evidence["verdict"]) == "" {
 		return "activation requires a fresh assessment of the current lesson and domain configuration"
 	}
@@ -839,13 +839,13 @@ func overrideAuthority(person model.Person) bool {
 	return contains(person.Authorities, "owner") || contains(person.Authorities, "policy")
 }
 
-func (f *Factory) recordJudge(lesson model.Lesson, result map[string]any, cases int) {
-	judge := f.ProviderFor(providers.RoleJudge)
+func (s *Service) RecordJudge(lesson model.Lesson, result map[string]any, cases int) {
+	judge := s.Host.ProviderFor(providers.RoleJudge)
 	if judge == nil {
 		return
 	}
 	resp, err := judge.Complete(context.Background(), providers.Request{
-		Purpose: "assess", Instructions: f.withRolePrompt(lesson.DomainID, "judge", lesson.Statement),
+		Purpose: "assess", Instructions: s.Host.WithRolePrompt(lesson.DomainID, "judge", lesson.Statement),
 		Snapshot: map[string]any{"lesson_id": lesson.ID, "baseline_cases": cases, "replay": result["replay_cases"]},
 	})
 	body := map[string]any{"role": "judge", "provider": judge.Name(), "model": providers.ModelOf(judge)}
@@ -854,14 +854,14 @@ func (f *Factory) recordJudge(lesson model.Lesson, result map[string]any, cases 
 			body[k] = v
 		}
 	}
-	f.event("model_call", body)
+	s.Host.Event("model_call", body)
 	total := resp.Usage.TotalTokens
 	if total == 0 {
 		total = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
 	}
-	_ = f.Store.RecordUsage(ids.New("use"), lesson.DomainID, "judge", resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, total, 0, f.Clock.NowISO())
-	if d, derr := f.getDomain(lesson.DomainID); derr == nil {
-		_ = f.settleModelCall(d, "judge", "", d.UnitCosts["propose"], resp.Usage, err != nil)
+	_ = s.Store().RecordUsage(ids.New("use"), lesson.DomainID, "judge", resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, total, 0, s.Clock().NowISO())
+	if d, derr := s.Host.GetDomain(lesson.DomainID); derr == nil {
+		_ = s.Host.SettleModelCall(d, "judge", "", d.UnitCosts["propose"], resp.Usage, err != nil)
 	}
 	result["judge_provider"] = judge.Name()
 	result["judge_model"] = providers.ModelOf(judge)

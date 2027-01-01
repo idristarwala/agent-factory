@@ -1,4 +1,4 @@
-package engine_test
+package lessons_test
 
 import (
 	"fmt"
@@ -284,5 +284,3 @@ func attachItem(f *engine.Factory, domainID, itemID string) {
 	mem.Put(itemID, source.Lookup{Name: "weight", Status: model.EvidencePresent, Value: 2, Sensitivity: model.SensitivityInternal})
 	mem.Put(itemID, source.Lookup{Name: "destination", Status: model.EvidencePresent, Value: "north", Sensitivity: model.SensitivityInternal})
 }
-
-func boolPtr(v bool) *bool { return &v }

@@ -1,4 +1,4 @@
-package engine
+package lessons
 
 import (
 	"fmt"
@@ -10,28 +10,28 @@ import (
 )
 
 // BacktestCheck evaluates a candidate check against historical decided cases.
-func (f *Factory) BacktestCheck(domainID string, raw map[string]any) (model.CheckBacktest, error) {
+func (s *Service) BacktestCheck(domainID string, raw map[string]any) (model.CheckBacktest, error) {
 	if strings.TrimSpace(domainID) == "" {
-		return model.CheckBacktest{}, f.refuse("Diagnose", "domain_id is required")
+		return model.CheckBacktest{}, s.Host.Refuse("Diagnose", "domain_id is required")
 	}
-	if _, err := f.getDomain(domainID); err != nil {
+	if _, err := s.Host.GetDomain(domainID); err != nil {
 		return model.CheckBacktest{}, err
 	}
 	spec, err := checks.Parse(raw)
 	if err != nil {
-		return model.CheckBacktest{}, f.refuse("Diagnose", "check is invalid: "+err.Error())
+		return model.CheckBacktest{}, s.Host.Refuse("Diagnose", "check is invalid: "+err.Error())
 	}
-	return f.scoreCheckBacktest(domainID, "", spec)
+	return s.ScoreCheckBacktest(domainID, "", spec)
 }
 
 // BacktestCheckDraft scores a steward check draft against historical decisions.
-func (f *Factory) BacktestCheckDraft(draftID string) (model.CheckBacktest, error) {
-	raw, err := f.Store.Get("check_draft", draftID)
+func (s *Service) BacktestCheckDraft(draftID string) (model.CheckBacktest, error) {
+	raw, err := s.Store().Get("check_draft", draftID)
 	if err != nil {
 		return model.CheckBacktest{}, err
 	}
 	if raw == nil {
-		return model.CheckBacktest{}, f.refuse("Diagnose", "unknown check draft")
+		return model.CheckBacktest{}, s.Host.Refuse("Diagnose", "unknown check draft")
 	}
 	draft, err := decode[model.CheckDraft](raw)
 	if err != nil {
@@ -39,31 +39,31 @@ func (f *Factory) BacktestCheckDraft(draftID string) (model.CheckBacktest, error
 	}
 	spec, err := checks.Parse(draft.Check)
 	if err != nil {
-		return model.CheckBacktest{}, f.refuse("Diagnose", "check draft is invalid: "+err.Error())
+		return model.CheckBacktest{}, s.Host.Refuse("Diagnose", "check draft is invalid: "+err.Error())
 	}
-	report, err := f.scoreCheckBacktest(draft.DomainID, draft.ID, spec)
+	report, err := s.ScoreCheckBacktest(draft.DomainID, draft.ID, spec)
 	if err != nil {
 		return model.CheckBacktest{}, err
 	}
 	draft.Backtest = &report
-	if err := f.save("check_draft", draft.ID, draft); err != nil {
+	if err := s.Host.Save("check_draft", draft.ID, draft); err != nil {
 		return model.CheckBacktest{}, err
 	}
-	_ = f.save("check_backtest", report.ID, report)
-	f.event("check_backtest", map[string]any{
+	_ = s.Host.Save("check_backtest", report.ID, report)
+	s.Host.Event("check_backtest", map[string]any{
 		"id": report.ID, "check_draft_id": draft.ID, "domain_id": draft.DomainID,
 		"false_positive_rate": report.FalsePositiveRate, "precision": report.Precision, "recall": report.Recall,
 	})
 	return report, nil
 }
 
-func (f *Factory) scoreCheckBacktest(domainID, draftID string, spec checks.Spec) (model.CheckBacktest, error) {
-	cases, err := f.findDomain("case", domainID)
+func (s *Service) ScoreCheckBacktest(domainID, draftID string, spec checks.Spec) (model.CheckBacktest, error) {
+	cases, err := s.Host.FindDomain("case", domainID)
 	if err != nil {
 		return model.CheckBacktest{}, err
 	}
 	report := model.CheckBacktest{
-		ID: ids.New("cbt"), DomainID: domainID, CheckDraftID: draftID, CheckID: spec.ID, CreatedAt: f.Clock.NowISO(),
+		ID: ids.New("cbt"), DomainID: domainID, CheckDraftID: draftID, CheckID: spec.ID, CreatedAt: s.Clock().NowISO(),
 		HistoricalCutoffEnforced: false,
 		HistoricalCutoffNote:     "check backtests score stored snapshots and decisions; they do not enforce a point-in-time as-of cutoff. Use POST /api/backtests for historical replay.",
 	}
@@ -72,7 +72,7 @@ func (f *Factory) scoreCheckBacktest(domainID, draftID string, spec checks.Spec)
 		if err != nil || c.DecisionID == "" || c.ProposalID == "" {
 			continue
 		}
-		decRaw, _ := f.Store.Get("decision", c.DecisionID)
+		decRaw, _ := s.Store().Get("decision", c.DecisionID)
 		if decRaw == nil {
 			continue
 		}
@@ -80,11 +80,11 @@ func (f *Factory) scoreCheckBacktest(domainID, draftID string, spec checks.Spec)
 		if err != nil || dec.Reopened {
 			continue
 		}
-		prop, err := f.getProposal(c.ProposalID)
+		prop, err := s.Host.GetProposal(c.ProposalID)
 		if err != nil {
 			continue
 		}
-		facts, _ := f.SnapshotFacts(first(prop.SnapshotID, c.SnapshotID))
+		facts, _ := s.Host.SnapshotFacts(first(prop.SnapshotID, c.SnapshotID))
 		result := checks.Evaluate(spec, checkContext(prop, c, facts))
 		accepted := historicalAccepted(dec)
 		rejected := historicalRejected(dec)
@@ -154,8 +154,8 @@ func historicalDecisionLabel(dec model.Decision) string {
 	return strings.ToLower(dec.Verdict)
 }
 
-func (f *Factory) ListCheckBacktests(domainID string) ([]model.CheckBacktest, error) {
-	all, err := f.findDomain("check_backtest", domainID)
+func (s *Service) ListCheckBacktests(domainID string) ([]model.CheckBacktest, error) {
+	all, err := s.Host.FindDomain("check_backtest", domainID)
 	if err != nil {
 		return nil, err
 	}

@@ -15,13 +15,13 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/clock"
-	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/governance"
 	"github.com/idristarwala/agent-factory/internal/ids"
+	"github.com/idristarwala/agent-factory/internal/lessons"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -95,6 +95,8 @@ type Factory struct {
 	ReplicationScorer  func(ReplicationRequest) model.ReplicationRun
 	replicationMu      *sync.Mutex
 	replicationHoldout map[string]replicationEvidence
+	lessonsMu          *sync.Mutex
+	lessonsSvc         *lessons.Service
 	criticMu           *sync.Mutex
 	CriticFixture      *model.CriticFixture
 	lastCriticContext  model.CriticContext
@@ -107,22 +109,6 @@ type Factory struct {
 	FrontierAdvisor    providers.Provider
 	escalateMu         *sync.Mutex
 	caseEscalation     map[string]*EscalatingModel
-}
-
-type replicationEvidence struct {
-	Slice     map[string]any
-	Mechanism string
-	Holdout   []map[string]any
-	Vocab     model.PatternVocab
-	SliceKeys []string
-	Query     string
-	QueryKind string
-	Measure   string
-	SQLSchema discovery.SQLSchema
-	// Effect and LevelShift let a finding without a query repeat its own test.
-	Effect     float64
-	LevelShift bool
-	EventOver  bool
 }
 
 const (
@@ -540,10 +526,7 @@ func (f *Factory) save(kind string, id string, obj any) error {
 		}
 	}
 	if kind == "drift_sample" {
-		f.driftMu.Lock()
-		f.driftCacheOK = false
-		f.driftCache = nil
-		f.driftMu.Unlock()
+		f.lessons().InvalidateDriftCache()
 	}
 	if kind == "domain" {
 		if d, ok := obj.(model.Domain); ok {

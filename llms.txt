@@ -22,7 +22,7 @@ A domain is a folder of files that describes one kind of work. The worker model 
 
 ## Understand
 
-- [Architecture](docs/ARCHITECTURE.md): components, flows, storage, and state machines. Prove It scorecards are built in `internal/scorecard`. Goal builds live in `internal/steward`. Trust, the arbiter, approvals, and rules live in `internal/governance`. Case advance, propose, the tool loop, deferred tools, and specialists live in `internal/runtime`
+- [Architecture](docs/ARCHITECTURE.md): components, flows, storage, and state machines. Prove It scorecards are built in `internal/scorecard`. Goal builds live in `internal/steward`. Trust, the arbiter, approvals, and rules live in `internal/governance`. Case advance, propose, the tool loop, deferred tools, and specialists live in `internal/runtime`. Feedback, lessons, replay, drift, and outcomes live in `internal/lessons`
 - [Design decisions](DESIGN.md): choices and reasons
 - [Evaluation](docs/evaluation.md): scoring a domain, live outcomes, outcome autonomy, and the release scorecard
 - [Benchmarks](benchmarks/README.md): results and method

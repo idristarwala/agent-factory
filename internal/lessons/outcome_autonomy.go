@@ -1,4 +1,4 @@
-package engine
+package lessons
 
 import (
 	"database/sql"
@@ -33,7 +33,7 @@ const (
 	defaultMetricField           = "metric"
 )
 
-func normalizeOutcomeAutonomy(cfg model.OutcomeAutonomyConfig) model.OutcomeAutonomyConfig {
+func NormalizeOutcomeAutonomy(cfg model.OutcomeAutonomyConfig) model.OutcomeAutonomyConfig {
 	if cfg.MinScoredOutcomes <= 0 {
 		cfg.MinScoredOutcomes = defaultMinScoredOutcomes
 	}
@@ -88,7 +88,7 @@ func normalizeOutcomeAutonomy(cfg model.OutcomeAutonomyConfig) model.OutcomeAuto
 	return cfg
 }
 
-func outcomeAutonomyOn(d model.Domain) bool {
+func OutcomeAutonomyOn(d model.Domain) bool {
 	return d.OutcomeAutonomy.Enabled
 }
 
@@ -96,30 +96,30 @@ func trustRecordID(domainID, findingType string) string {
 	return domainID + ":" + findingType
 }
 
-func (f *Factory) appendOutcomeAudit(entry model.OutcomeAuditEntry) error {
+func (s *Service) AppendOutcomeAudit(entry model.OutcomeAuditEntry) error {
 	if entry.ID == "" {
 		entry.ID = ids.New("aud")
 	}
 	if entry.CreatedAt == "" {
-		entry.CreatedAt = f.Clock.NowISO()
+		entry.CreatedAt = s.Clock().NowISO()
 	}
-	_, err := f.Store.AppendOutcomeAudit(entry)
+	_, err := s.Store().AppendOutcomeAudit(entry)
 	return err
 }
 
-func (f *Factory) loadTrust(domainID, findingType string) model.FindingTypeTrust {
-	raw, _ := f.Store.Get("finding_type_trust", trustRecordID(domainID, findingType))
+func (s *Service) LoadTrust(domainID, findingType string) model.FindingTypeTrust {
+	raw, _ := s.Store().Get("finding_type_trust", trustRecordID(domainID, findingType))
 	if raw != nil {
 		if rec, err := decode[model.FindingTypeTrust](raw); err == nil && rec.ID != "" {
 			return rec
 		}
 	}
-	d, _ := f.getDomain(domainID)
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	d, _ := s.Host.GetDomain(domainID)
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
 	return model.FindingTypeTrust{
 		ID: trustRecordID(domainID, findingType), DomainID: domainID, FindingType: findingType,
 		Level: model.TrustLevelCanary, BlastRadiusCap: cfg.CanaryBlastRadius, CostCapUSD: cfg.CanaryCostUSD,
-		UpdatedAt: f.Clock.NowISO(),
+		UpdatedAt: s.Clock().NowISO(),
 	}
 }
 
@@ -139,13 +139,13 @@ func capsForLevel(cfg model.OutcomeAutonomyConfig, level string) (int, float64) 
 	}
 }
 
-func (f *Factory) saveTrust(rec model.FindingTypeTrust) error {
-	rec.UpdatedAt = f.Clock.NowISO()
-	return f.save("finding_type_trust", rec.ID, rec)
+func (s *Service) SaveTrust(rec model.FindingTypeTrust) error {
+	rec.UpdatedAt = s.Clock().NowISO()
+	return s.Host.Save("finding_type_trust", rec.ID, rec)
 }
 
-func (f *Factory) listTrust(domainID string) ([]model.FindingTypeTrust, error) {
-	rows, err := f.findDomain("finding_type_trust", domainID)
+func (s *Service) ListTrust(domainID string) ([]model.FindingTypeTrust, error) {
+	rows, err := s.Host.FindDomain("finding_type_trust", domainID)
 	if err != nil {
 		return nil, err
 	}
@@ -172,16 +172,16 @@ func scoredOutcome(item model.OutcomeScore) bool {
 	return item.ID != ""
 }
 
-func (f *Factory) listOutcomeScores(domainID, findingType string) ([]model.OutcomeScore, error) {
-	return f.listOutcomeScoresFiltered(domainID, findingType, true)
+func (s *Service) ListOutcomeScores(domainID, findingType string) ([]model.OutcomeScore, error) {
+	return s.ListOutcomeScoresFiltered(domainID, findingType, true)
 }
 
-func (f *Factory) listAllOutcomeScores(domainID string) ([]model.OutcomeScore, error) {
-	return f.listOutcomeScoresFiltered(domainID, "", false)
+func (s *Service) ListAllOutcomeScores(domainID string) ([]model.OutcomeScore, error) {
+	return s.ListOutcomeScoresFiltered(domainID, "", false)
 }
 
-func (f *Factory) listOutcomeScoresFiltered(domainID, findingType string, scoredOnly bool) ([]model.OutcomeScore, error) {
-	rows, err := f.findDomain("outcome_score", domainID)
+func (s *Service) ListOutcomeScoresFiltered(domainID, findingType string, scoredOnly bool) ([]model.OutcomeScore, error) {
+	rows, err := s.Host.FindDomain("outcome_score", domainID)
 	if err != nil {
 		return nil, err
 	}
@@ -229,20 +229,20 @@ func recentScores(scores []model.OutcomeScore, window int) []model.OutcomeScore 
 	return scores[len(scores)-window:]
 }
 
-func (f *Factory) findingTypeForOutcome(d model.Domain, in OutcomeInput, pred model.LivePrediction) string {
+func (s *Service) FindingTypeForOutcome(d model.Domain, in OutcomeInput, pred model.LivePrediction) string {
 	if in.ActionID != "" {
-		if action, err := f.getAction(in.ActionID); err == nil && action.DomainID == d.ID {
+		if action, err := s.Host.GetAction(in.ActionID); err == nil && action.DomainID == d.ID {
 			if action.FindingType != "" {
 				return action.FindingType
 			}
-			return f.findingTypeForAction(d, action)
+			return s.FindingTypeForAction(d, action)
 		}
 	}
 	if strings.TrimSpace(in.FindingType) != "" {
 		return strings.TrimSpace(in.FindingType)
 	}
 	if in.FindingID != "" {
-		if raw, _ := f.Store.Get("finding", in.FindingID); raw != nil {
+		if raw, _ := s.Store().Get("finding", in.FindingID); raw != nil {
 			if finding, err := decode[model.FindingSubmission](raw); err == nil {
 				if finding.Mechanism != "" {
 					return finding.Mechanism
@@ -257,7 +257,7 @@ func (f *Factory) findingTypeForOutcome(d model.Domain, in OutcomeInput, pred mo
 		return "forecast:" + pred.TargetField
 	}
 	if in.ActionID != "" {
-		if action, err := f.getAction(in.ActionID); err == nil && action.Target != "" {
+		if action, err := s.Host.GetAction(in.ActionID); err == nil && action.Target != "" {
 			return "action:" + action.Target
 		}
 	}
@@ -288,16 +288,16 @@ func classifyFindingResult(actual any) string {
 	return ""
 }
 
-func (f *Factory) scoreOutcomeRecord(d model.Domain, in OutcomeInput, out model.LiveOutcome, pred model.LivePrediction, matched bool) (model.OutcomeScore, error) {
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
-	policy := f.loadPolicy(d)
-	findingType := f.findingTypeForOutcome(d, in, pred)
-	existing, _ := f.listOutcomeScores(d.ID, "")
+func (s *Service) ScoreOutcomeRecord(d model.Domain, in OutcomeInput, out model.LiveOutcome, pred model.LivePrediction, matched bool) (model.OutcomeScore, error) {
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	policy := s.LoadPolicy(d)
+	findingType := s.FindingTypeForOutcome(d, in, pred)
+	existing, _ := s.ListOutcomeScores(d.ID, "")
 	score := model.OutcomeScore{
 		ID: ids.New("osc"), DomainID: d.ID, FindingType: findingType, OutcomeID: out.ID,
 		PredictionID: pred.ID, FindingID: in.FindingID, ActionID: in.ActionID, CaseID: out.CaseID,
 		ModelName: knownForecastModel(first(pred.ModelName, first(predModelName(pred), in.ModelName))), VerificationIDs: append([]string{}, in.VerificationIDs...),
-		Seq: len(existing) + 1, CreatedAt: f.Clock.NowISO(), Metrics: map[string]any{},
+		Seq: len(existing) + 1, CreatedAt: s.Clock().NowISO(), Metrics: map[string]any{},
 	}
 	if out.PreviousID != "" {
 		if prev, ok := scoreForOutcome(existing, out.PreviousID); ok {
@@ -350,20 +350,20 @@ func (f *Factory) scoreOutcomeRecord(d model.Domain, in OutcomeInput, out model.
 		}
 	default:
 		if !matched {
-			return model.OutcomeScore{}, f.refuse("OutcomeAutonomy", "unmatched outcome is not scored")
+			return model.OutcomeScore{}, s.Host.Refuse("OutcomeAutonomy", "unmatched outcome is not scored")
 		}
 		score.Kind = model.OutcomeKindForecast
 		if out.Score != nil {
 			score.Score = *out.Score
 		} else if !out.Censored {
-			got, metrics := f.scorePrediction(d, pred, out.Actual, out.TargetField)
+			got, metrics := s.ScorePrediction(d, pred, out.Actual, out.TargetField)
 			score.Score = got
 			score.Metrics = metrics
 		}
-		if predicted, ok := learning.ParseScoreNumber(f.predictionValue(out)); ok {
+		if predicted, ok := learning.ParseScoreNumber(s.PredictionValue(out)); ok {
 			score.Metrics["predicted"] = predicted
 		}
-		if raw, ok := learning.ParseScoreNumber(f.rawPredictionValue(out, pred)); ok {
+		if raw, ok := learning.ParseScoreNumber(s.RawPredictionValue(out, pred)); ok {
 			score.Metrics["raw_predicted"] = raw
 		}
 		if actual, ok := learning.ParseScoreNumber(out.Actual); ok {
@@ -371,10 +371,10 @@ func (f *Factory) scoreOutcomeRecord(d model.Domain, in OutcomeInput, out model.
 		}
 		score.Held = score.Score >= policy.VerificationMinScore
 	}
-	if err := f.save("outcome_score", score.ID, score); err != nil {
+	if err := s.Host.Save("outcome_score", score.ID, score); err != nil {
 		return score, err
 	}
-	if err := f.appendOutcomeAudit(model.OutcomeAuditEntry{
+	if err := s.AppendOutcomeAudit(model.OutcomeAuditEntry{
 		DomainID: d.ID, Kind: "score", FindingID: score.FindingID, FindingType: score.FindingType,
 		VerificationIDs: score.VerificationIDs, ActionID: score.ActionID, OutcomeID: score.OutcomeID, ScoreID: score.ID,
 		Detail: map[string]any{"kind": score.Kind, "score": score.Score, "held": score.Held, "finding_result": score.FindingResult, "action_result": score.ActionResult},
@@ -424,32 +424,32 @@ func scoreActionMetrics(pre, post *float64, degrade float64, higherIsBetter bool
 	return model.ActionUnchanged, true, 0.6
 }
 
-func (f *Factory) closeOutcomeAfterRecord(d model.Domain, in OutcomeInput, out model.LiveOutcome, pred model.LivePrediction, matched bool) {
-	if !outcomeAutonomyOn(d) || out.Censored || out.Unmatched && in.FindingID == "" && in.ActionID == "" {
+func (s *Service) CloseOutcomeAfterRecord(d model.Domain, in OutcomeInput, out model.LiveOutcome, pred model.LivePrediction, matched bool) {
+	if !OutcomeAutonomyOn(d) || out.Censored || out.Unmatched && in.FindingID == "" && in.ActionID == "" {
 		return
 	}
-	score, err := f.scoreOutcomeRecord(d, in, out, pred, matched)
+	score, err := s.ScoreOutcomeRecord(d, in, out, pred, matched)
 	if err != nil {
 		return
 	}
 	if score.ID == "" || (score.Kind == model.OutcomeKindAction && score.ActionResult == "") {
 		return
 	}
-	_, _ = f.applyTrustFromScores(d, score.FindingType)
+	_, _ = s.ApplyTrustFromScores(d, score.FindingType)
 	if score.Kind == model.OutcomeKindAction && score.ActionResult == model.ActionDegraded && score.ActionID != "" {
-		_ = f.rollbackDegradedAction(d, score, out)
+		_ = s.RollbackDegradedAction(d, score, out)
 	}
-	_ = f.feedOutcomePolicy(d)
-	_ = f.pauseHarmfulOutcomeRules(d, score)
+	_ = s.FeedOutcomePolicy(d)
+	_ = s.PauseHarmfulOutcomeRules(d, score)
 }
 
-func (f *Factory) applyTrustFromScores(d model.Domain, findingType string) (model.FindingTypeTrust, error) {
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
-	scores, err := f.listOutcomeScores(d.ID, findingType)
+func (s *Service) ApplyTrustFromScores(d model.Domain, findingType string) (model.FindingTypeTrust, error) {
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	scores, err := s.ListOutcomeScores(d.ID, findingType)
 	if err != nil {
 		return model.FindingTypeTrust{}, err
 	}
-	rec := f.loadTrust(d.ID, findingType)
+	rec := s.LoadTrust(d.ID, findingType)
 	from := rec.Level
 	rec.ScoredOutcomes = len(scores)
 	rec.MeanScore = meanScore(scores)
@@ -483,20 +483,20 @@ func (f *Factory) applyTrustFromScores(d model.Domain, findingType string) (mode
 	promote := trustRank(want) > trustRank(from)
 	if promote && !agentsDecide(d) {
 		rec.PendingLevel = want
-		if err := f.saveTrust(rec); err != nil {
+		if err := s.SaveTrust(rec); err != nil {
 			return rec, err
 		}
-		_ = f.appendOutcomeAudit(model.OutcomeAuditEntry{
+		_ = s.AppendOutcomeAudit(model.OutcomeAuditEntry{
 			DomainID: d.ID, Kind: "trust_pending", FindingType: findingType, TrustFrom: from, TrustTo: want,
 			Detail: map[string]any{"governance_mode": domainGovernanceMode(d), "mean_score": rec.MeanScore, "scored": rec.ScoredOutcomes},
 		})
 		return rec, nil
 	}
 	if promote && agentsDecide(d) {
-		if err := f.arbiterAllowsExpansion(d, findingType, from, want); err != nil {
+		if err := s.ArbiterAllowsExpansion(d, findingType, from, want); err != nil {
 			rec.PendingLevel = want
-			_ = f.saveTrust(rec)
-			_ = f.appendOutcomeAudit(model.OutcomeAuditEntry{
+			_ = s.SaveTrust(rec)
+			_ = s.AppendOutcomeAudit(model.OutcomeAuditEntry{
 				DomainID: d.ID, Kind: "trust_blocked", FindingType: findingType, TrustFrom: from, TrustTo: want,
 				Detail: map[string]any{"reason": err.Error()},
 			})
@@ -505,7 +505,7 @@ func (f *Factory) applyTrustFromScores(d model.Domain, findingType string) (mode
 	}
 	rec.Level = want
 	rec.PendingLevel = ""
-	if err := f.saveTrust(rec); err != nil {
+	if err := s.SaveTrust(rec); err != nil {
 		return rec, err
 	}
 	if from != want {
@@ -515,7 +515,7 @@ func (f *Factory) applyTrustFromScores(d model.Domain, findingType string) (mode
 		} else if promote {
 			kind = "promote"
 		}
-		_ = f.appendOutcomeAudit(model.OutcomeAuditEntry{
+		_ = s.AppendOutcomeAudit(model.OutcomeAuditEntry{
 			DomainID: d.ID, Kind: kind, FindingType: findingType, TrustFrom: from, TrustTo: want,
 			Detail: map[string]any{"mean_score": rec.MeanScore, "recent_mean": rec.RecentMean, "scored": rec.ScoredOutcomes, "blast_radius_cap": rec.BlastRadiusCap, "cost_cap_usd": rec.CostCapUSD},
 		})
@@ -536,13 +536,13 @@ func trustRank(level string) int {
 	}
 }
 
-func (f *Factory) arbiterAllowsExpansion(d model.Domain, findingType, from, to string) error {
+func (s *Service) ArbiterAllowsExpansion(d model.Domain, findingType, from, to string) error {
 	cfg := normalizeTrustLadder(d.TrustLadder)
 	if cfg.DestructivePolicy != model.DestructivePolicyArbitrate {
 		return nil
 	}
 	c := model.Case{ID: "outcome-loop-" + d.ID, DomainID: d.ID}
-	return f.arbitrateDestructive(f.callContext(c.ID), c, d, destructiveProposal{
+	return s.Host.ArbitrateDestructive(s.Host.CallContext(c.ID), c, d, destructiveProposal{
 		Subject: "expand autonomy for " + findingType + " from " + from + " to " + to,
 		Kind:    "autonomy_expansion",
 		Target:  findingType,
@@ -551,46 +551,46 @@ func (f *Factory) arbiterAllowsExpansion(d model.Domain, findingType, from, to s
 }
 
 // ConfirmFindingTrust applies a pending promotion in hybrid or human-governed mode.
-func (f *Factory) ConfirmFindingTrust(domainID, findingType, actorID string) (model.FindingTypeTrust, error) {
-	d, err := f.getDomain(domainID)
+func (s *Service) ConfirmFindingTrust(domainID, findingType, actorID string) (model.FindingTypeTrust, error) {
+	d, err := s.Host.GetDomain(domainID)
 	if err != nil {
 		return model.FindingTypeTrust{}, err
 	}
-	if !outcomeAutonomyOn(d) {
-		return model.FindingTypeTrust{}, f.refuse("OutcomeAutonomy", "outcome autonomy is not enabled")
+	if !OutcomeAutonomyOn(d) {
+		return model.FindingTypeTrust{}, s.Host.Refuse("OutcomeAutonomy", "outcome autonomy is not enabled")
 	}
 	if agentsDecide(d) {
-		return model.FindingTypeTrust{}, f.refuse("OutcomeAutonomy", "autonomous domains promote finding types without a person")
+		return model.FindingTypeTrust{}, s.Host.Refuse("OutcomeAutonomy", "autonomous domains promote finding types without a person")
 	}
-	person, err := f.person(actorID)
+	person, err := s.Host.Person(actorID)
 	if err != nil {
-		return model.FindingTypeTrust{}, f.refuse("OutcomeAutonomy", "unknown actor")
+		return model.FindingTypeTrust{}, s.Host.Refuse("OutcomeAutonomy", "unknown actor")
 	}
 	if !hasAuthority(person, d, "policy") && !hasAuthority(person, d, "decide") {
-		return model.FindingTypeTrust{}, f.refuse("OutcomeAutonomy", "confirming a trust promotion needs policy or decide authority")
+		return model.FindingTypeTrust{}, s.Host.Refuse("OutcomeAutonomy", "confirming a trust promotion needs policy or decide authority")
 	}
-	rec := f.loadTrust(domainID, findingType)
+	rec := s.LoadTrust(domainID, findingType)
 	if rec.PendingLevel == "" {
-		return rec, f.refuse("OutcomeAutonomy", "no pending trust change")
+		return rec, s.Host.Refuse("OutcomeAutonomy", "no pending trust change")
 	}
 	from := rec.Level
 	rec.Level = rec.PendingLevel
 	rec.PendingLevel = ""
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
 	rec.BlastRadiusCap, rec.CostCapUSD = capsForLevel(cfg, rec.Level)
-	if err := f.saveTrust(rec); err != nil {
+	if err := s.SaveTrust(rec); err != nil {
 		return rec, err
 	}
-	_ = f.appendOutcomeAudit(model.OutcomeAuditEntry{
+	_ = s.AppendOutcomeAudit(model.OutcomeAuditEntry{
 		DomainID: domainID, Kind: "promote", FindingType: findingType, TrustFrom: from, TrustTo: rec.Level,
 		Detail: map[string]any{"actor_id": actorID, "governance_mode": domainGovernanceMode(d)},
 	})
 	return rec, nil
 }
 
-func (f *Factory) scoredActionIDs(domainID string) map[string]bool {
+func (s *Service) ScoredActionIDs(domainID string) map[string]bool {
 	out := map[string]bool{}
-	scores, _ := f.listOutcomeScores(domainID, "")
+	scores, _ := s.ListOutcomeScores(domainID, "")
 	for _, item := range scores {
 		if item.ActionID != "" && item.ActionResult != "" {
 			out[item.ActionID] = true
@@ -599,25 +599,25 @@ func (f *Factory) scoredActionIDs(domainID string) map[string]bool {
 	return out
 }
 
-func (f *Factory) liveActionsForType(domainID, findingType, excludeActionID string) (int, float64, error) {
-	return f.liveActionsForTypeTx(nil, domainID, findingType, excludeActionID)
+func (s *Service) LiveActionsForType(domainID, findingType, excludeActionID string) (int, float64, error) {
+	return s.LiveActionsForTypeTx(nil, domainID, findingType, excludeActionID)
 }
 
-func (f *Factory) liveActionsForTypeTx(tx *sql.Tx, domainID, findingType, excludeActionID string) (int, float64, error) {
+func (s *Service) LiveActionsForTypeTx(tx *sql.Tx, domainID, findingType, excludeActionID string) (int, float64, error) {
 	var rows []map[string]any
 	var err error
 	if tx != nil {
-		rows, err = f.Store.FindTx(tx, "canary_action", "domain_id", domainID)
+		rows, err = s.Store().FindTx(tx, "canary_action", "domain_id", domainID)
 	} else {
-		rows, err = f.findDomain("canary_action", domainID)
+		rows, err = s.Host.FindDomain("canary_action", domainID)
 	}
 	if err != nil {
 		return 0, 0, err
 	}
-	d, _ := f.getDomain(domainID)
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
-	scored := f.scoredActionIDs(domainID)
-	cutoff := f.Clock.Now().Add(-time.Duration(cfg.CostWindowHours) * time.Hour)
+	d, _ := s.Host.GetDomain(domainID)
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	scored := s.ScoredActionIDs(domainID)
+	cutoff := s.Clock().Now().Add(-time.Duration(cfg.CostWindowHours) * time.Hour)
 	n := 0
 	var spent float64
 	for _, raw := range rows {
@@ -632,7 +632,7 @@ func (f *Factory) liveActionsForTypeTx(tx *sql.Tx, domainID, findingType, exclud
 		if actionID == "" || actionID == excludeActionID {
 			continue
 		}
-		action, err := f.getAction(actionID)
+		action, err := s.Host.GetAction(actionID)
 		if err != nil {
 			continue
 		}
@@ -656,24 +656,24 @@ func (f *Factory) liveActionsForTypeTx(tx *sql.Tx, domainID, findingType, exclud
 	return n, spent, nil
 }
 
-func (f *Factory) gateOutcomeAutonomyExecute(d model.Domain, action model.Action) error {
-	if !outcomeAutonomyOn(d) {
+func (s *Service) GateOutcomeAutonomyExecute(d model.Domain, action model.Action) error {
+	if !OutcomeAutonomyOn(d) {
 		return nil
 	}
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
-	tgt := f.targetFor(action.Target)
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	tgt := s.Host.TargetFor(action.Target)
 	if tgt == nil || !targetSupportsUndo(tgt) {
-		if err := f.appendOutcomeAudit(model.OutcomeAuditEntry{
+		if err := s.AppendOutcomeAudit(model.OutcomeAuditEntry{
 			DomainID: d.ID, Kind: "refuse_no_rollback", ActionID: action.ID,
 			Detail: map[string]any{"target": action.Target},
 		}); err != nil {
 			return err
 		}
-		return f.refuse("Execute", "outcome autonomy executes only actions with a defined rollback")
+		return s.Host.Refuse("Execute", "outcome autonomy executes only actions with a defined rollback")
 	}
-	findingType := f.findingTypeForAction(d, action)
-	trust := f.loadTrust(d.ID, findingType)
-	live, spent, err := f.liveActionsForType(d.ID, findingType, action.ID)
+	findingType := s.FindingTypeForAction(d, action)
+	trust := s.LoadTrust(d.ID, findingType)
+	live, spent, err := s.LiveActionsForType(d.ID, findingType, action.ID)
 	if err != nil {
 		return err
 	}
@@ -682,59 +682,59 @@ func (f *Factory) gateOutcomeAutonomyExecute(d model.Domain, action model.Action
 		trust.Level = model.TrustLevelCanary
 	}
 	blast, capCost := capsForLevel(cfg, trust.Level)
-	if f.findingTypeBelowVerificationFloor(d, findingType) {
+	if s.FindingTypeBelowVerificationFloor(d, findingType) {
 		blast, capCost = capsForLevel(cfg, model.TrustLevelCanary)
 	}
 	if live+1 > blast {
 		trust.ExpansionHalted = true
 		trust.LiveActions = live
-		_ = f.saveTrust(trust)
-		_ = f.appendOutcomeAudit(model.OutcomeAuditEntry{
+		_ = s.SaveTrust(trust)
+		_ = s.AppendOutcomeAudit(model.OutcomeAuditEntry{
 			DomainID: d.ID, Kind: "cap", FindingType: findingType, ActionID: action.ID, TrustFrom: trust.Level, TrustTo: trust.Level,
 			Detail: map[string]any{"reason": "blast_radius", "live": live, "cap": blast},
 		})
-		return f.refuse("Execute", "blast-radius cap reached for finding type "+findingType)
+		return s.Host.Refuse("Execute", "blast-radius cap reached for finding type "+findingType)
 	}
 	if spent+cost > capCost {
 		trust.ExpansionHalted = true
 		trust.SpentUSD = spent
-		_ = f.saveTrust(trust)
-		_ = f.appendOutcomeAudit(model.OutcomeAuditEntry{
+		_ = s.SaveTrust(trust)
+		_ = s.AppendOutcomeAudit(model.OutcomeAuditEntry{
 			DomainID: d.ID, Kind: "cap", FindingType: findingType, ActionID: action.ID, TrustFrom: trust.Level, TrustTo: trust.Level,
 			Detail: map[string]any{"reason": "cost", "spent": spent, "cap": capCost},
 		})
-		return f.refuse("Execute", "cost cap reached for finding type "+findingType)
+		return s.Host.Refuse("Execute", "cost cap reached for finding type "+findingType)
 	}
-	loopSpent, err := f.loopSpendInWindow(d.ID, action.ID)
+	loopSpent, err := s.LoopSpendInWindow(d.ID, action.ID)
 	if err != nil {
 		return err
 	}
 	if loopSpent+cost > cfg.LoopBudgetUSD {
-		return f.refuse("Execute", "outcome loop budget reached")
+		return s.Host.Refuse("Execute", "outcome loop budget reached")
 	}
-	if err := f.requireMeasurableAction(d, action); err != nil {
+	if err := s.RequireMeasurableAction(d, action); err != nil {
 		return err
 	}
 	return nil
 }
 
-func (f *Factory) reserveOutcomeAutonomySlotTx(tx *sql.Tx, d model.Domain, action model.Action) error {
-	if !outcomeAutonomyOn(d) {
+func (s *Service) ReserveOutcomeAutonomySlotTx(tx *sql.Tx, d model.Domain, action model.Action) error {
+	if !OutcomeAutonomyOn(d) {
 		return nil
 	}
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
-	findingType := f.findingTypeForAction(d, action)
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	findingType := s.FindingTypeForAction(d, action)
 	lockID := d.ID + ":" + findingType
-	if err := f.Store.PutTx(tx, "outcome_canary_lock", lockID, map[string]any{
-		"id": lockID, "domain_id": d.ID, "finding_type": findingType, "updated_at": f.Clock.NowISO(),
+	if err := s.Store().PutTx(tx, "outcome_canary_lock", lockID, map[string]any{
+		"id": lockID, "domain_id": d.ID, "finding_type": findingType, "updated_at": s.Clock().NowISO(),
 	}); err != nil {
 		return err
 	}
-	if _, err := f.Store.GetTxForUpdate(tx, "outcome_canary_lock", lockID); err != nil {
+	if _, err := s.Store().GetTxForUpdate(tx, "outcome_canary_lock", lockID); err != nil {
 		return err
 	}
-	trust := f.loadTrust(d.ID, findingType)
-	live, spent, err := f.liveActionsForTypeTx(tx, d.ID, findingType, action.ID)
+	trust := s.LoadTrust(d.ID, findingType)
+	live, spent, err := s.LiveActionsForTypeTx(tx, d.ID, findingType, action.ID)
 	if err != nil {
 		return err
 	}
@@ -743,40 +743,40 @@ func (f *Factory) reserveOutcomeAutonomySlotTx(tx *sql.Tx, d model.Domain, actio
 		trust.Level = model.TrustLevelCanary
 	}
 	blast, capCost := capsForLevel(cfg, trust.Level)
-	if f.findingTypeBelowVerificationFloor(d, findingType) {
+	if s.FindingTypeBelowVerificationFloor(d, findingType) {
 		blast, capCost = capsForLevel(cfg, model.TrustLevelCanary)
 	}
 	if live+1 > blast {
-		return f.refuse("Execute", "blast-radius cap reached for finding type "+findingType)
+		return s.Host.Refuse("Execute", "blast-radius cap reached for finding type "+findingType)
 	}
 	if spent+cost > capCost {
-		return f.refuse("Execute", "cost cap reached for finding type "+findingType)
+		return s.Host.Refuse("Execute", "cost cap reached for finding type "+findingType)
 	}
-	loopSpent, err := f.loopSpendInWindowTx(tx, d.ID, action.ID)
+	loopSpent, err := s.LoopSpendInWindowTx(tx, d.ID, action.ID)
 	if err != nil {
 		return err
 	}
 	if loopSpent+cost > cfg.LoopBudgetUSD {
-		return f.refuse("Execute", "outcome loop budget reached")
+		return s.Host.Refuse("Execute", "outcome loop budget reached")
 	}
-	return f.Store.PutTx(tx, "canary_action", action.ID, map[string]any{
+	return s.Store().PutTx(tx, "canary_action", action.ID, map[string]any{
 		"id": action.ID, "domain_id": d.ID, "action_id": action.ID, "finding_type": findingType,
 		"trust_level": trust.Level, "cost_usd": cost, "canary": trust.Level == model.TrustLevelCanary || trust.Level == model.TrustLevelDemoted,
-		"created_at": f.Clock.NowISO(),
+		"created_at": s.Clock().NowISO(),
 	})
 }
 
-func (f *Factory) findingTypeForAction(d model.Domain, action model.Action) string {
+func (s *Service) FindingTypeForAction(d model.Domain, action model.Action) string {
 	if strings.TrimSpace(action.FindingType) != "" {
 		return strings.TrimSpace(action.FindingType)
 	}
-	if raw, _ := f.Store.Get("canary_action", action.ID); raw != nil {
+	if raw, _ := s.Store().Get("canary_action", action.ID); raw != nil {
 		if t, _ := raw["finding_type"].(string); t != "" {
 			return t
 		}
 	}
 	if action.FindingID != "" {
-		if raw, _ := f.Store.Get("finding", action.FindingID); raw != nil {
+		if raw, _ := s.Store().Get("finding", action.FindingID); raw != nil {
 			if finding, err := decode[model.FindingSubmission](raw); err == nil && finding.DomainID == d.ID {
 				if finding.Mechanism != "" {
 					return finding.Mechanism
@@ -788,18 +788,18 @@ func (f *Factory) findingTypeForAction(d model.Domain, action model.Action) stri
 		}
 	}
 	for _, lessonID := range action.LessonIDs {
-		lesson, err := f.getLesson(lessonID)
+		lesson, err := s.Host.GetLesson(lessonID)
 		if err != nil || lesson.SourceFindingID == "" {
 			continue
 		}
-		if raw, _ := f.Store.Get("finding", lesson.SourceFindingID); raw != nil {
+		if raw, _ := s.Store().Get("finding", lesson.SourceFindingID); raw != nil {
 			if finding, err := decode[model.FindingSubmission](raw); err == nil && finding.DomainID == d.ID && finding.Mechanism != "" {
 				return finding.Mechanism
 			}
 		}
 	}
 	if action.CaseID != "" {
-		preds, _ := f.ListPredictions(d.ID)
+		preds, _ := s.ListPredictions(d.ID)
 		for _, pred := range preds {
 			if pred.CaseID == action.CaseID && pred.TargetField != "" {
 				return "forecast:" + pred.TargetField
@@ -812,7 +812,7 @@ func (f *Factory) findingTypeForAction(d model.Domain, action model.Action) stri
 	return "action"
 }
 
-func (f *Factory) attachFindingToAction(d model.Domain, action *model.Action) {
+func (s *Service) AttachFindingToAction(d model.Domain, action *model.Action) {
 	if action == nil {
 		return
 	}
@@ -823,37 +823,37 @@ func (f *Factory) attachFindingToAction(d model.Domain, action *model.Action) {
 	}
 	if action.FindingID == "" {
 		for _, lessonID := range action.LessonIDs {
-			lesson, err := f.getLesson(lessonID)
+			lesson, err := s.Host.GetLesson(lessonID)
 			if err == nil && lesson.SourceFindingID != "" {
 				action.FindingID = lesson.SourceFindingID
 				break
 			}
 		}
 	}
-	action.FindingType = f.findingTypeForAction(d, *action)
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	action.FindingType = s.FindingTypeForAction(d, *action)
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
 	action.MetricField = cfg.MetricField
 	if action.HigherIsBetter == nil {
 		action.HigherIsBetter = cfg.HigherIsBetter
 	}
 }
 
-func (f *Factory) rollbackDegradedAction(d model.Domain, score model.OutcomeScore, out model.LiveOutcome) error {
-	action, err := f.getAction(score.ActionID)
+func (s *Service) RollbackDegradedAction(d model.Domain, score model.OutcomeScore, out model.LiveOutcome) error {
+	action, err := s.Host.GetAction(score.ActionID)
 	if err != nil {
 		return err
 	}
 	if action.DomainID != d.ID {
-		return f.refuse("OutcomeAutonomy", "cannot reverse an action from another domain")
+		return s.Host.Refuse("OutcomeAutonomy", "cannot reverse an action from another domain")
 	}
 	if action.State != model.ActionConfirmed {
 		return nil
 	}
 	rb := model.OutcomeRollback{
 		ID: ids.New("orb"), DomainID: d.ID, ActionID: action.ID, OutcomeID: out.ID, ScoreID: score.ID,
-		Reason: "post-action metric degraded beyond the configured threshold", CreatedAt: f.Clock.NowISO(),
+		Reason: "post-action metric degraded beyond the configured threshold", CreatedAt: s.Clock().NowISO(),
 	}
-	undone, undoErr := f.reverseDelivery(action.ID, model.OutcomeLoopActor, rb.Reason)
+	undone, undoErr := s.Host.ReverseDelivery(action.ID, model.OutcomeLoopActor, rb.Reason)
 	switch {
 	case undoErr == nil && undone.State == model.ActionUndone:
 		rb.Status = model.RollbackSucceeded
@@ -869,43 +869,43 @@ func (f *Factory) rollbackDegradedAction(d model.Domain, score model.OutcomeScor
 			rb.Proof = "rollback did not apply"
 		}
 	}
-	if err := f.save("outcome_rollback", rb.ID, rb); err != nil {
+	if err := s.Host.Save("outcome_rollback", rb.ID, rb); err != nil {
 		return err
 	}
-	_ = f.appendOutcomeAudit(model.OutcomeAuditEntry{
+	_ = s.AppendOutcomeAudit(model.OutcomeAuditEntry{
 		DomainID: d.ID, Kind: "rollback", FindingType: score.FindingType, FindingID: score.FindingID,
 		ActionID: action.ID, OutcomeID: out.ID, ScoreID: score.ID, RollbackID: rb.ID,
 		Detail: map[string]any{"status": rb.Status, "proof": rb.Proof, "reason": rb.Reason},
 	})
 	if rb.Status != model.RollbackSucceeded {
-		return f.refuse("OutcomeAutonomy", "automatic rollback "+rb.Status+": "+rb.Proof)
+		return s.Host.Refuse("OutcomeAutonomy", "automatic rollback "+rb.Status+": "+rb.Proof)
 	}
 	return nil
 }
 
-func (f *Factory) loadPolicy(d model.Domain) model.OutcomePolicy {
-	raw, _ := f.Store.Get("outcome_policy", d.ID)
+func (s *Service) LoadPolicy(d model.Domain) model.OutcomePolicy {
+	raw, _ := s.Store().Get("outcome_policy", d.ID)
 	if raw != nil {
 		if rec, err := decode[model.OutcomePolicy](raw); err == nil && rec.ID != "" {
 			return rec
 		}
 	}
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
 	return model.OutcomePolicy{
-		ID: d.ID, DomainID: d.ID, CalibrationScale: 1, VerificationMinScore: cfg.VerificationMinScore, UpdatedAt: f.Clock.NowISO(),
+		ID: d.ID, DomainID: d.ID, CalibrationScale: 1, VerificationMinScore: cfg.VerificationMinScore, UpdatedAt: s.Clock().NowISO(),
 	}
 }
 
-func (f *Factory) feedOutcomePolicy(d model.Domain) error {
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
-	scores, err := f.listOutcomeScores(d.ID, "")
+func (s *Service) FeedOutcomePolicy(d model.Domain) error {
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	scores, err := s.ListOutcomeScores(d.ID, "")
 	if err != nil {
 		return err
 	}
 	if len(scores) < cfg.CalibrationMinSamples {
 		return nil
 	}
-	current := f.loadPolicy(d)
+	current := s.LoadPolicy(d)
 	candidate := current
 	forecasts := forecastScores(scores)
 	train, holdout := splitOutcomeHoldout(forecasts)
@@ -958,11 +958,11 @@ func (f *Factory) feedOutcomePolicy(d model.Domain) error {
 	}
 	if policyHoldoutScore(d, eval, candidate) < policyHoldoutScore(d, eval, current) {
 		current.LastDiscardedChange = "candidate calibration, model, or verification threshold worsened holdout error"
-		current.UpdatedAt = f.Clock.NowISO()
-		if err := f.save("outcome_policy", current.ID, current); err != nil {
+		current.UpdatedAt = s.Clock().NowISO()
+		if err := s.Host.Save("outcome_policy", current.ID, current); err != nil {
 			return err
 		}
-		return f.appendOutcomeAudit(model.OutcomeAuditEntry{
+		return s.AppendOutcomeAudit(model.OutcomeAuditEntry{
 			DomainID: d.ID, Kind: "policy_discarded",
 			Detail: map[string]any{"reason": current.LastDiscardedChange, "candidate_scale": candidate.CalibrationScale, "candidate_model": candidate.SelectedModel, "candidate_verification": candidate.VerificationMinScore},
 		})
@@ -970,11 +970,11 @@ func (f *Factory) feedOutcomePolicy(d model.Domain) error {
 	candidate.LastRetainedChange = "outcomes updated calibration, model selection, and verification"
 	candidate.LastDiscardedChange = current.LastDiscardedChange
 	candidate.LoopSpentUSD = current.LoopSpentUSD
-	candidate.UpdatedAt = f.Clock.NowISO()
-	if err := f.save("outcome_policy", candidate.ID, candidate); err != nil {
+	candidate.UpdatedAt = s.Clock().NowISO()
+	if err := s.Host.Save("outcome_policy", candidate.ID, candidate); err != nil {
 		return err
 	}
-	return f.appendOutcomeAudit(model.OutcomeAuditEntry{
+	return s.AppendOutcomeAudit(model.OutcomeAuditEntry{
 		DomainID: d.ID, Kind: "policy_retained",
 		Detail: map[string]any{"scale": candidate.CalibrationScale, "model": candidate.SelectedModel, "verification_min_score": candidate.VerificationMinScore},
 	})
@@ -1061,23 +1061,23 @@ func policyHoldoutScore(d model.Domain, scores []model.OutcomeScore, policy mode
 	return sum / float64(n)
 }
 
-func (f *Factory) pauseHarmfulOutcomeRules(d model.Domain, score model.OutcomeScore) error {
+func (s *Service) PauseHarmfulOutcomeRules(d model.Domain, score model.OutcomeScore) error {
 	if score.ActionResult != model.ActionDegraded || score.ActionID == "" {
 		return nil
 	}
-	action, err := f.getAction(score.ActionID)
+	action, err := s.Host.GetAction(score.ActionID)
 	if err != nil {
 		return err
 	}
 	for _, lessonID := range action.LessonIDs {
-		lesson, err := f.getLesson(lessonID)
+		lesson, err := s.Host.GetLesson(lessonID)
 		if err != nil || lesson.State != model.LessonActive {
 			continue
 		}
-		if _, err := f.pauseLessonAs(lesson.ID, model.OutcomeLoopActor, "realized outcomes showed this rule made the target metric worse"); err != nil {
+		if _, err := s.PauseLessonAs(lesson.ID, model.OutcomeLoopActor, "realized outcomes showed this rule made the target metric worse"); err != nil {
 			continue
 		}
-		_ = f.appendOutcomeAudit(model.OutcomeAuditEntry{
+		_ = s.AppendOutcomeAudit(model.OutcomeAuditEntry{
 			DomainID: d.ID, Kind: "rule_paused", ActionID: action.ID, ScoreID: score.ID,
 			Detail: map[string]any{"lesson_id": lesson.ID, "governance_mode": domainGovernanceMode(d)},
 		})
@@ -1086,23 +1086,23 @@ func (f *Factory) pauseHarmfulOutcomeRules(d model.Domain, score model.OutcomeSc
 }
 
 // CloseOutcomeLoop scores unmatched realized work already stored, then updates trust, policy, and rollbacks.
-func (f *Factory) CloseOutcomeLoop(domainID string) (model.OutcomeLoopReport, error) {
-	d, err := f.getDomain(domainID)
+func (s *Service) CloseOutcomeLoop(domainID string) (model.OutcomeLoopReport, error) {
+	d, err := s.Host.GetDomain(domainID)
 	if err != nil {
 		return model.OutcomeLoopReport{}, err
 	}
-	report := model.OutcomeLoopReport{DomainID: domainID, Policy: f.loadPolicy(d)}
-	if !outcomeAutonomyOn(d) {
-		return report, f.refuse("OutcomeAutonomy", "outcome autonomy is not enabled")
+	report := model.OutcomeLoopReport{DomainID: domainID, Policy: s.LoadPolicy(d)}
+	if !OutcomeAutonomyOn(d) {
+		return report, s.Host.Refuse("OutcomeAutonomy", "outcome autonomy is not enabled")
 	}
-	if _, err := f.collectActionOutcomes(d); err != nil {
+	if _, err := s.CollectActionOutcomes(d); err != nil {
 		return report, err
 	}
-	outcomes, err := f.ListOutcomes(domainID)
+	outcomes, err := s.ListOutcomes(domainID)
 	if err != nil {
 		return report, err
 	}
-	existing, _ := f.listAllOutcomeScores(domainID)
+	existing, _ := s.ListAllOutcomeScores(domainID)
 	seen := map[string]bool{}
 	for _, item := range existing {
 		if item.OutcomeID != "" {
@@ -1116,9 +1116,9 @@ func (f *Factory) CloseOutcomeLoop(domainID string) (model.OutcomeLoopReport, er
 		if out.Unmatched && out.FindingID == "" && out.ActionID == "" {
 			continue
 		}
-		pred, matched := f.predictionForOutcome(out)
+		pred, matched := s.PredictionForOutcome(out)
 		in := outcomeInputFromLive(out)
-		score, scoreErr := f.scoreOutcomeRecord(d, in, out, pred, matched)
+		score, scoreErr := s.ScoreOutcomeRecord(d, in, out, pred, matched)
 		if scoreErr != nil {
 			return report, scoreErr
 		}
@@ -1126,8 +1126,8 @@ func (f *Factory) CloseOutcomeLoop(domainID string) (model.OutcomeLoopReport, er
 			continue
 		}
 		report.Scored++
-		before := f.loadTrust(domainID, score.FindingType)
-		after, _ := f.applyTrustFromScores(d, score.FindingType)
+		before := s.LoadTrust(domainID, score.FindingType)
+		after, _ := s.ApplyTrustFromScores(d, score.FindingType)
 		if trustRank(after.Level) > trustRank(before.Level) {
 			report.Promoted++
 		}
@@ -1135,34 +1135,34 @@ func (f *Factory) CloseOutcomeLoop(domainID string) (model.OutcomeLoopReport, er
 			report.Demoted++
 		}
 		if score.Kind == model.OutcomeKindAction && score.ActionResult == model.ActionDegraded && score.ActionID != "" {
-			if err := f.rollbackDegradedAction(d, score, out); err != nil {
+			if err := s.RollbackDegradedAction(d, score, out); err != nil {
 				report.RollbackFail++
 			} else {
 				report.RolledBack++
 			}
 		}
-		_ = f.pauseHarmfulOutcomeRules(d, score)
+		_ = s.PauseHarmfulOutcomeRules(d, score)
 	}
-	_ = f.feedOutcomePolicy(d)
-	trust, _ := f.listTrust(domainID)
+	_ = s.FeedOutcomePolicy(d)
+	trust, _ := s.ListTrust(domainID)
 	report.Trust = trust
-	report.Policy = f.loadPolicy(d)
-	report.AuditOK = f.Store.VerifyOutcomeAudit(domainID) == nil
+	report.Policy = s.LoadPolicy(d)
+	report.AuditOK = s.Store().VerifyOutcomeAudit(domainID) == nil
 	return report, nil
 }
 
 // CloseAllOutcomeLoops runs the closed loop for every enabled domain.
-func (f *Factory) CloseAllOutcomeLoops() ([]model.OutcomeLoopReport, error) {
-	domains, err := f.ListDomains()
+func (s *Service) CloseAllOutcomeLoops() ([]model.OutcomeLoopReport, error) {
+	domains, err := s.Host.ListDomains()
 	if err != nil {
 		return nil, err
 	}
 	var out []model.OutcomeLoopReport
 	for _, d := range domains {
-		if !outcomeAutonomyOn(d) {
+		if !OutcomeAutonomyOn(d) {
 			continue
 		}
-		report, loopErr := f.CloseOutcomeLoop(d.ID)
+		report, loopErr := s.CloseOutcomeLoop(d.ID)
 		if loopErr != nil {
 			return out, loopErr
 		}
@@ -1172,32 +1172,32 @@ func (f *Factory) CloseAllOutcomeLoops() ([]model.OutcomeLoopReport, error) {
 }
 
 // ListFindingTypeTrust returns per-type trust for a domain.
-func (f *Factory) ListFindingTypeTrust(domainID string) ([]model.FindingTypeTrust, error) {
-	return f.listTrust(domainID)
+func (s *Service) ListFindingTypeTrust(domainID string) ([]model.FindingTypeTrust, error) {
+	return s.ListTrust(domainID)
 }
 
 // OutcomeAutonomyStatus returns trust, policy, and audit health.
-func (f *Factory) OutcomeAutonomyStatus(domainID string) (model.OutcomeLoopReport, error) {
-	d, err := f.getDomain(domainID)
+func (s *Service) OutcomeAutonomyStatus(domainID string) (model.OutcomeLoopReport, error) {
+	d, err := s.Host.GetDomain(domainID)
 	if err != nil {
 		return model.OutcomeLoopReport{}, err
 	}
-	trust, err := f.listTrust(domainID)
+	trust, err := s.ListTrust(domainID)
 	if err != nil {
 		return model.OutcomeLoopReport{}, err
 	}
 	return model.OutcomeLoopReport{
-		DomainID: domainID, Trust: trust, Policy: f.loadPolicy(d),
-		AuditOK: f.Store.VerifyOutcomeAudit(domainID) == nil,
+		DomainID: domainID, Trust: trust, Policy: s.LoadPolicy(d),
+		AuditOK: s.Store().VerifyOutcomeAudit(domainID) == nil,
 	}, nil
 }
 
 // ListOutcomeAudit returns the tamper-evident trail after verifying it.
-func (f *Factory) ListOutcomeAudit(domainID string) ([]model.OutcomeAuditEntry, error) {
-	if err := f.Store.VerifyOutcomeAudit(domainID); err != nil {
-		return nil, f.refuse("OutcomeAutonomy", err.Error())
+func (s *Service) ListOutcomeAudit(domainID string) ([]model.OutcomeAuditEntry, error) {
+	if err := s.Store().VerifyOutcomeAudit(domainID); err != nil {
+		return nil, s.Host.Refuse("OutcomeAutonomy", err.Error())
 	}
-	return f.Store.ListOutcomeAudit(domainID)
+	return s.Store().ListOutcomeAudit(domainID)
 }
 
 func outcomeInputFromLive(out model.LiveOutcome) OutcomeInput {
@@ -1209,16 +1209,16 @@ func outcomeInputFromLive(out model.LiveOutcome) OutcomeInput {
 	}
 }
 
-func (f *Factory) collectActionOutcomes(d model.Domain) (int, error) {
-	if !outcomeAutonomyOn(d) {
+func (s *Service) CollectActionOutcomes(d model.Domain) (int, error) {
+	if !OutcomeAutonomyOn(d) {
 		return 0, nil
 	}
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
-	rows, err := f.findDomain("action", d.ID)
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	rows, err := s.Host.FindDomain("action", d.ID)
 	if err != nil {
 		return 0, err
 	}
-	scored := f.scoredActionIDs(d.ID)
+	scored := s.ScoredActionIDs(d.ID)
 	n := 0
 	for _, raw := range rows {
 		action, err := decode[model.Action](raw)
@@ -1231,10 +1231,10 @@ func (f *Factory) collectActionOutcomes(d model.Domain) (int, error) {
 		if action.PreMetric == nil {
 			continue
 		}
-		if !f.actionReadyToMeasure(cfg, action) {
+		if !s.ActionReadyToMeasure(cfg, action) {
 			continue
 		}
-		tgt := f.targetFor(action.Target)
+		tgt := s.Host.TargetFor(action.Target)
 		if tgt == nil {
 			continue
 		}
@@ -1251,7 +1251,7 @@ func (f *Factory) collectActionOutcomes(d model.Domain) (int, error) {
 		if direction == nil {
 			direction = cfg.HigherIsBetter
 		}
-		_, recErr := f.RecordOutcome("", OutcomeInput{
+		_, recErr := s.RecordOutcome("", OutcomeInput{
 			DomainID: d.ID, CaseID: action.CaseID, ActionID: action.ID, Actual: post,
 			PreMetric: action.PreMetric, PostMetric: &post, HigherIsBetter: direction,
 			FindingID: action.FindingID, FindingType: action.FindingType,
@@ -1280,13 +1280,13 @@ func metricFromState(state map[string]any, field string) (float64, bool) {
 	return 0, false
 }
 
-func (f *Factory) recordActionBaseline(d model.Domain, action *model.Action) {
-	if action == nil || !outcomeAutonomyOn(d) {
+func (s *Service) RecordActionBaseline(d model.Domain, action *model.Action) {
+	if action == nil || !OutcomeAutonomyOn(d) {
 		return
 	}
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
-	f.attachFindingToAction(d, action)
-	tgt := f.targetFor(action.Target)
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	s.AttachFindingToAction(d, action)
+	tgt := s.Host.TargetFor(action.Target)
 	if tgt == nil {
 		return
 	}
@@ -1299,11 +1299,11 @@ func (f *Factory) recordActionBaseline(d model.Domain, action *model.Action) {
 	}
 }
 
-func (f *Factory) applyOutcomeCalibration(d model.Domain, answer any) any {
-	if !outcomeAutonomyOn(d) {
+func (s *Service) ApplyOutcomeCalibration(d model.Domain, answer any) any {
+	if !OutcomeAutonomyOn(d) {
 		return answer
 	}
-	policy := f.loadPolicy(d)
+	policy := s.LoadPolicy(d)
 	if policy.CalibrationScale == 0 || policy.CalibrationScale == 1 {
 		return answer
 	}
@@ -1370,14 +1370,14 @@ func roundAnswerField(answer any, field string) any {
 	return copied
 }
 
-func (f *Factory) applyOutcomeForecastPolicy(d model.Domain, args map[string]any) map[string]any {
+func (s *Service) ApplyOutcomeForecastPolicy(d model.Domain, args map[string]any) map[string]any {
 	if args == nil {
 		args = map[string]any{}
 	}
-	if !outcomeAutonomyOn(d) {
+	if !OutcomeAutonomyOn(d) {
 		return args
 	}
-	policy := f.loadPolicy(d)
+	policy := s.LoadPolicy(d)
 	modelName := strings.TrimSpace(fmt.Sprint(args["model"]))
 	selected := knownForecastModel(policy.SelectedModel)
 	if selected != "" && (modelName == "" || modelName == "<nil>" || modelName == "auto") {
@@ -1407,7 +1407,7 @@ func knownForecastModel(name string) string {
 	}
 }
 
-func (f *Factory) rememberForecastModel(caseID string, result any) {
+func (s *Service) RememberForecastModel(caseID string, result any) {
 	row, ok := result.(map[string]any)
 	if !ok || caseID == "" {
 		return
@@ -1419,35 +1419,35 @@ func (f *Factory) rememberForecastModel(caseID string, result any) {
 	if name == "" {
 		return
 	}
-	_ = f.save("forecast_model", caseID, map[string]any{"id": caseID, "case_id": caseID, "model": name})
+	_ = s.Host.Save("forecast_model", caseID, map[string]any{"id": caseID, "case_id": caseID, "model": name})
 }
 
-func (f *Factory) forecastModelForCase(caseID string) string {
-	raw, _ := f.Store.Get("forecast_model", caseID)
+func (s *Service) ForecastModelForCase(caseID string) string {
+	raw, _ := s.Store().Get("forecast_model", caseID)
 	if raw == nil {
 		return ""
 	}
 	return knownForecastModel(fmt.Sprint(raw["model"]))
 }
 
-func (f *Factory) loopSpendInWindow(domainID, excludeActionID string) (float64, error) {
-	return f.loopSpendInWindowTx(nil, domainID, excludeActionID)
+func (s *Service) LoopSpendInWindow(domainID, excludeActionID string) (float64, error) {
+	return s.LoopSpendInWindowTx(nil, domainID, excludeActionID)
 }
 
-func (f *Factory) loopSpendInWindowTx(tx *sql.Tx, domainID, excludeActionID string) (float64, error) {
+func (s *Service) LoopSpendInWindowTx(tx *sql.Tx, domainID, excludeActionID string) (float64, error) {
 	var rows []map[string]any
 	var err error
 	if tx != nil {
-		rows, err = f.Store.FindTx(tx, "canary_action", "domain_id", domainID)
+		rows, err = s.Store().FindTx(tx, "canary_action", "domain_id", domainID)
 	} else {
-		rows, err = f.findDomain("canary_action", domainID)
+		rows, err = s.Host.FindDomain("canary_action", domainID)
 	}
 	if err != nil {
 		return 0, err
 	}
-	d, _ := f.getDomain(domainID)
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
-	cutoff := f.Clock.Now().Add(-time.Duration(cfg.CostWindowHours) * time.Hour)
+	d, _ := s.Host.GetDomain(domainID)
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	cutoff := s.Clock().Now().Add(-time.Duration(cfg.CostWindowHours) * time.Hour)
 	var spent float64
 	for _, raw := range rows {
 		item, err := decode[map[string]any](raw)
@@ -1469,37 +1469,37 @@ func (f *Factory) loopSpendInWindowTx(tx *sql.Tx, domainID, excludeActionID stri
 	return spent, nil
 }
 
-func (f *Factory) requireMeasurableAction(d model.Domain, action model.Action) error {
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+func (s *Service) RequireMeasurableAction(d model.Domain, action model.Action) error {
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
 	direction := action.HigherIsBetter
 	if direction == nil {
 		direction = cfg.HigherIsBetter
 	}
 	if direction == nil {
-		return f.refuse("Execute", "outcome autonomy needs higher_is_better before an action can run")
+		return s.Host.Refuse("Execute", "outcome autonomy needs higher_is_better before an action can run")
 	}
 	if action.PreMetric == nil {
-		return f.refuse("Execute", "outcome autonomy needs a readable "+cfg.MetricField+" metric before an action can run")
+		return s.Host.Refuse("Execute", "outcome autonomy needs a readable "+cfg.MetricField+" metric before an action can run")
 	}
 	return nil
 }
 
-func (f *Factory) findingTypeBelowVerificationFloor(d model.Domain, findingType string) bool {
-	if !outcomeAutonomyOn(d) || findingType == "" {
+func (s *Service) FindingTypeBelowVerificationFloor(d model.Domain, findingType string) bool {
+	if !OutcomeAutonomyOn(d) || findingType == "" {
 		return false
 	}
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
-	policy := f.loadPolicy(d)
-	scores, _ := f.listOutcomeScores(d.ID, findingType)
+	cfg := NormalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	policy := s.LoadPolicy(d)
+	scores, _ := s.ListOutcomeScores(d.ID, findingType)
 	recent := recentScores(scores, cfg.DriftWindow)
 	return len(recent) >= cfg.MinScoredOutcomes && meanScore(recent) < policy.VerificationMinScore
 }
 
-func (f *Factory) actionReadyToMeasure(cfg model.OutcomeAutonomyConfig, action model.Action) bool {
+func (s *Service) ActionReadyToMeasure(cfg model.OutcomeAutonomyConfig, action model.Action) bool {
 	stamp := first(action.SentAt, action.CreatedAt)
 	ts, err := time.Parse(clock.RFC3339FixedNano, stamp)
 	if err != nil {
 		return true
 	}
-	return !f.Clock.Now().Before(ts.Add(time.Duration(cfg.MeasureAfterHours) * time.Hour))
+	return !s.Clock().Now().Before(ts.Add(time.Duration(cfg.MeasureAfterHours) * time.Hour))
 }
