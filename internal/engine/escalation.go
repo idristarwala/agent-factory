@@ -7,33 +7,15 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/runtime"
 )
 
 func normalizeEscalation(cfg model.EscalationConfig) model.EscalationConfig {
-	if cfg.MaxEscalations <= 0 {
-		cfg.MaxEscalations = 1
-	}
-	if cfg.ConfidenceThreshold <= 0 {
-		cfg.ConfidenceThreshold = 0.6
-	}
-	if cfg.ToolErrorThreshold <= 0 {
-		cfg.ToolErrorThreshold = 2
-	}
-	if len(cfg.Triggers) == 0 {
-		cfg.Triggers = []string{"conflicting_evidence", "repeated_tool_errors", "low_confidence", "verifier_rejection"}
-	}
-	if cfg.TargetModel != "" || cfg.TargetProvider != "" || cfg.OfflineTrigger != "" {
-		cfg.Enabled = true
-	}
-	return cfg
+	return runtime.NormalizeEscalation(cfg)
 }
 
 func triggerEnabled(cfg model.EscalationConfig, trigger string) bool {
-	cfg = normalizeEscalation(cfg)
-	if !cfg.Enabled {
-		return false
-	}
-	return contains(cfg.Triggers, trigger)
+	return runtime.TriggerEnabled(cfg, trigger)
 }
 
 func (f *Factory) escalationProvider(d model.Domain) providers.Provider {
@@ -60,58 +42,16 @@ func (f *Factory) detectEscalationTrigger(c model.Case, d model.Domain, facts []
 	if contains(cfg.Triggers, "low_confidence") && prop.Doubt >= cfg.ConfidenceThreshold {
 		return "low_confidence"
 	}
-	if contains(cfg.Triggers, "repeated_tool_errors") && toolErrorCount(c.ToolTraces) >= cfg.ToolErrorThreshold {
+	if contains(cfg.Triggers, "repeated_tool_errors") && runtime.ToolErrorCount(c.ToolTraces) >= cfg.ToolErrorThreshold {
 		return "repeated_tool_errors"
 	}
-	if contains(cfg.Triggers, "conflicting_evidence") && (conflictingEvidence(facts) || conflictingSpecialists(runs)) {
+	if contains(cfg.Triggers, "conflicting_evidence") && (runtime.ConflictingEvidence(facts) || runtime.ConflictingSpecialists(runs)) {
 		return "conflicting_evidence"
 	}
 	if contains(cfg.Triggers, "verifier_rejection") && (prop.VerifierVerdict == model.VerifierReject || prop.VerifierVerdict == "escalated") {
 		return "verifier_rejection"
 	}
 	return ""
-}
-
-func toolErrorCount(traces []model.ToolTrace) int {
-	n := 0
-	for _, trace := range traces {
-		if trace.IsError {
-			n++
-		}
-	}
-	return n
-}
-
-func conflictingEvidence(facts []model.Evidence) bool {
-	seen := map[string]string{}
-	for _, fact := range facts {
-		if fact.Status != model.EvidencePresent {
-			continue
-		}
-		key := fact.Name
-		val := fmt.Sprint(fact.Value)
-		if prev, ok := seen[key]; ok && prev != val {
-			return true
-		}
-		seen[key] = val
-	}
-	return false
-}
-
-func conflictingSpecialists(runs []model.SpecialistRun) bool {
-	seen := map[string]bool{}
-	var firstAnswer string
-	for _, run := range runs {
-		if run.Answer == nil || run.Status != "completed" {
-			continue
-		}
-		key := fmt.Sprint(run.Answer)
-		if firstAnswer == "" {
-			firstAnswer = key
-		}
-		seen[key] = true
-	}
-	return len(seen) > 1
 }
 
 func (f *Factory) maybeEscalate(c model.Case, d model.Domain, req providers.Request, facts []model.Evidence, lessons []string, prop model.Proposal, forced string) (model.Proposal, error) {
@@ -168,7 +108,7 @@ func (f *Factory) maybeEscalate(c model.Case, d model.Domain, req providers.Requ
 
 	reviseReq := req
 	reviseReq.Purpose = "escalate"
-	reviseReq.Instructions = strings.TrimSpace(req.Instructions + "\nThis case escalated after " + trigger + ". Reuse completed read-only tool traces; do not re-run them. Completed traces: " + fmt.Sprint(traceSummaries(preserved)))
+	reviseReq.Instructions = strings.TrimSpace(req.Instructions + "\nThis case escalated after " + trigger + ". Reuse completed read-only tool traces; do not re-run them. Completed traces: " + fmt.Sprint(runtime.TraceSummaries(preserved)))
 	var resp providers.Response
 	if target.Name() == "offline" {
 		resp, err = f.complete(d, reviseReq, facts, lessons)
@@ -227,42 +167,6 @@ func (f *Factory) maybeEscalate(c model.Case, d model.Domain, req providers.Requ
 	return prop, nil
 }
 
-func traceSummaries(traces []model.ToolTrace) []map[string]any {
-	out := make([]map[string]any, 0, len(traces))
-	for _, trace := range traces {
-		if trace.IsError {
-			continue
-		}
-		out = append(out, map[string]any{"tool": trace.ToolName, "arguments": trace.Arguments, "result": trace.Result})
-	}
-	return out
-}
-
 func preservedTrace(c model.Case, name string, args map[string]any) (model.ToolTrace, bool) {
-	if c.Metadata == nil {
-		return model.ToolTrace{}, false
-	}
-	raw, ok := c.Metadata["preserved_tool_traces"]
-	if !ok {
-		return model.ToolTrace{}, false
-	}
-	switch traces := raw.(type) {
-	case []model.ToolTrace:
-		for _, trace := range traces {
-			if !trace.IsError && trace.ToolName == name && fmt.Sprint(trace.Arguments) == fmt.Sprint(args) {
-				return trace, true
-			}
-		}
-	case []any:
-		for _, item := range traces {
-			m, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			if fmt.Sprint(m["tool_name"]) == name && fmt.Sprint(m["arguments"]) == fmt.Sprint(args) && m["is_error"] != true {
-				return model.ToolTrace{ToolName: name, Arguments: args, Result: m["result"]}, true
-			}
-		}
-	}
-	return model.ToolTrace{}, false
+	return runtime.PreservedTrace(c, name, args)
 }

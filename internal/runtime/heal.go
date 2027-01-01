@@ -1,4 +1,4 @@
-package engine
+package runtime
 
 import (
 	"encoding/json"
@@ -12,14 +12,14 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v5"
 )
 
-type loopHit struct {
+type LoopHit struct {
 	Kind   string
 	Count  int
 	Sample string
 }
 
 // DetectLoops finds repeated identical, oscillating, or error tool-call loops.
-func DetectLoops(traces []model.ToolTrace, window, repeats int) *loopHit {
+func DetectLoops(traces []model.ToolTrace, window, repeats int) *LoopHit {
 	if window <= 0 {
 		window = 6
 	}
@@ -46,7 +46,7 @@ func traceKey(t model.ToolTrace) string {
 	return t.ToolName + "|" + string(b)
 }
 
-func identicalLoop(traces []model.ToolTrace, repeats int) *loopHit {
+func identicalLoop(traces []model.ToolTrace, repeats int) *LoopHit {
 	if len(traces) < repeats {
 		return nil
 	}
@@ -59,12 +59,12 @@ func identicalLoop(traces []model.ToolTrace, repeats int) *loopHit {
 		count++
 	}
 	if count >= repeats {
-		return &loopHit{Kind: "identical", Count: count, Sample: traces[len(traces)-1].ToolName}
+		return &LoopHit{Kind: "identical", Count: count, Sample: traces[len(traces)-1].ToolName}
 	}
 	return nil
 }
 
-func oscillatingLoop(traces []model.ToolTrace) *loopHit {
+func oscillatingLoop(traces []model.ToolTrace) *LoopHit {
 	if len(traces) < 4 {
 		return nil
 	}
@@ -73,12 +73,12 @@ func oscillatingLoop(traces []model.ToolTrace) *loopHit {
 	c := traceKey(traces[len(traces)-2])
 	d := traceKey(traces[len(traces)-1])
 	if a != b && a == c && b == d {
-		return &loopHit{Kind: "oscillating", Count: 4, Sample: traces[len(traces)-1].ToolName}
+		return &LoopHit{Kind: "oscillating", Count: 4, Sample: traces[len(traces)-1].ToolName}
 	}
 	return nil
 }
 
-func errorLoop(traces []model.ToolTrace, repeats int) *loopHit {
+func errorLoop(traces []model.ToolTrace, repeats int) *LoopHit {
 	if len(traces) < repeats {
 		return nil
 	}
@@ -91,12 +91,12 @@ func errorLoop(traces []model.ToolTrace, repeats int) *loopHit {
 		count++
 	}
 	if count >= repeats {
-		return &loopHit{Kind: "error", Count: count, Sample: name}
+		return &LoopHit{Kind: "error", Count: count, Sample: name}
 	}
 	return nil
 }
 
-func loopBreakMessage(hit *loopHit) model.ChatMessage {
+func LoopBreakMessage(hit *LoopHit) model.ChatMessage {
 	return model.ChatMessage{
 		Role: "user", Name: "loop_break",
 		Content: fmt.Sprintf("DetectLoops: %s loop on tool %s repeated %d times. Stop repeating this call. Choose a different tool or return the best evidence-backed answer now.", hit.Kind, hit.Sample, hit.Count),
@@ -239,7 +239,7 @@ func validateAgainstSchema(args map[string]any, schema map[string]any) error {
 	return nil
 }
 
-func repairPrompt(tool, schemaErr string) string {
+func RepairPrompt(tool, schemaErr string) string {
 	return fmt.Sprintf("RepairToolArguments: tool %s arguments failed validation: %s. Retry the same tool with valid JSON that matches the schema.", tool, schemaErr)
 }
 
@@ -282,51 +282,51 @@ func IsModelRefusal(resp providers.Response, err error) bool {
 	return false
 }
 
-func wrapUpMessage(remainingSteps, remainingTokens int, remainingCost float64) model.ChatMessage {
+func WrapUpMessage(remainingSteps, remainingTokens int, remainingCost float64) model.ChatMessage {
 	return model.ChatMessage{
 		Role: "user", Name: "wrap_up",
 		Content: fmt.Sprintf("WrapUpAtLimits: remaining tool steps=%d tokens=%d cost=%.4f. Stop gathering new facts. Synthesize the best evidence-backed proposal or answer now, citing evidence IDs you already have.", remainingSteps, remainingTokens, remainingCost),
 	}
 }
 
-func remainingBudgetMessage(remainingSteps, remainingTokens int, remainingCost float64) model.ChatMessage {
+func RemainingBudgetMessage(remainingSteps, remainingTokens int, remainingCost float64) model.ChatMessage {
 	return model.ChatMessage{
 		Role: "system", Name: "remaining_budget",
 		Content: fmt.Sprintf("ReportRemainingBudget: steps=%d tokens=%d cost=%.4f", remainingSteps, remainingTokens, remainingCost),
 	}
 }
 
-func (f *Factory) fallbackProvider(d model.Domain) providers.Provider {
-	if f.Fallback != nil {
-		return f.build.Charge(f.Fallback, teamCalls)
+func (r *Runner) fallbackProvider(d model.Domain) providers.Provider {
+	if r.host.FallbackProvider() != nil {
+		return r.host.ChargeProvider(r.host.FallbackProvider())
 	}
-	h := harnessOf(d)
+	h := HarnessOf(d)
 	if h.FallbackProvider != "" || h.FallbackModel != "" {
-		return f.build.Charge(providers.FallbackFromEnv(), teamCalls)
+		return r.host.ChargeProvider(providers.FallbackFromEnv())
 	}
-	return f.build.Charge(providers.FallbackFromEnv(), teamCalls)
+	return r.host.ChargeProvider(providers.FallbackFromEnv())
 }
 
-func (f *Factory) completeTurnWithFallback(c model.Case, d model.Domain, req providers.Request) (providers.Response, error) {
-	resp, err := f.completeTurnCase(c.ID, d, req)
+func (r *Runner) CompleteTurnWithFallback(c model.Case, d model.Domain, req providers.Request) (providers.Response, error) {
+	resp, err := r.host.CompleteTurnCase(c.ID, d, req)
 	if !IsModelRefusal(resp, err) {
 		return resp, err
 	}
-	fallback := f.fallbackProvider(d)
+	fallback := r.fallbackProvider(d)
 	if fallback == nil {
 		return resp, err
 	}
-	if !f.canAffordRetry(d, c, firstCost(d), resp.Usage) {
-		f.event("model_fallback_skipped", map[string]any{"case_id": c.ID, "reason": "budget"})
+	if !r.host.CanAffordRetry(d, c, firstCost(d), resp.Usage) {
+		r.host.Event("model_fallback_skipped", map[string]any{"case_id": c.ID, "reason": "budget"})
 		return resp, err
 	}
-	f.event("model_fallback", map[string]any{
-		"case_id": c.ID, "from": providers.ModelOf(f.ProviderFor("worker")),
+	r.host.Event("model_fallback", map[string]any{
+		"case_id": c.ID, "from": providers.ModelOf(r.host.WorkerProvider()),
 		"to": providers.ModelOf(fallback), "reason": fallbackReason(resp, err),
 	})
-	next, nextErr := fallback.Complete(f.callContext(c.ID), req)
+	next, nextErr := fallback.Complete(r.host.CallContext(c.ID), req)
 	body := map[string]any{"role": "worker", "provider": fallback.Name(), "model": providers.ModelOf(fallback), "purpose": "fallback"}
-	f.event("model_call", body)
+	r.host.Event("model_call", body)
 	return next, nextErr
 }
 
@@ -354,7 +354,7 @@ func fallbackReason(resp providers.Response, err error) string {
 	return "refusal"
 }
 
-func shouldWrapUp(steps, maxSteps, remaining int, usage model.TokenUsage, d model.Domain) bool {
+func ShouldWrapUp(steps, maxSteps, remaining int, usage model.TokenUsage, d model.Domain) bool {
 	if remaining <= 0 {
 		remaining = 2
 	}

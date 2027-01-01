@@ -185,11 +185,7 @@ func NormalizeTrustLadder(cfg model.TrustLadderConfig) model.TrustLadderConfig {
 }
 func NormalizeCritic(cfg model.CriticConfig) model.CriticConfig { return normalizeCritic(cfg) }
 func SameRule(a, b model.Lesson) bool                           { return sameRule(a, b) }
-func TrustLadderActive(d model.Domain) bool                     { return trustLadderActive(d) }
-func DeclaredToolTier(d model.Domain, toolName string) string {
-	return declaredToolTier(d, toolName)
-}
-func RuleState(lesson model.Lesson) string { return ruleState(lesson) }
+func RuleState(lesson model.Lesson) string                      { return ruleState(lesson) }
 func WithRules(instructions string, applicable []model.Lesson) string {
 	return withRules(instructions, applicable)
 }
@@ -200,12 +196,6 @@ func RuleVerdict(fixed, broken, compared int, helpAlpha float64) string {
 }
 func TestsAgainst(rule model.Lesson, d model.Domain, impact model.RuleImpact) string {
 	return testsAgainst(rule, d, impact)
-}
-func ActionLooksDestructive(d model.Domain, action model.Action, content map[string]any) bool {
-	return actionLooksDestructive(d, action, content)
-}
-func ToolLooksDestructive(d model.Domain, toolName string, args map[string]any) bool {
-	return toolLooksDestructive(d, toolName, args)
 }
 
 // DestructiveProposal is the action the arbiter must judge.

@@ -2,7 +2,7 @@
 
 Read this when you change how workers call tools, run CodeMode, or manage context.
 
-- During Propose and multi-turn tool loops, workers may call only tools the operator marked `read_only: true`. Unmarked tools are mutating and blocked.
+- During Propose and multi-turn tool loops, workers may call only tools the operator marked `read_only: true`. Unmarked tools are mutating and blocked. Context compaction, loop detection, argument repair, wrap-up messages, customer-reply checks, truncation retry, escalation detection, failure dossiers, and deferred-pause types live in `internal/runtime`.
 - Provider messages: before dispatch, the provider layer normalizes conversations so a request never ends on an assistant message unless `supports_assistant_prefill` is true. The default is false. Trailing assistant turns get a user continuation, empty trailing assistant turns are dropped, consecutive assistant turns merge, and every assistant tool call is paired with exactly one matching tool result before the next assistant or user message. Cancelled or skipped calls get an explicit error result. A provider-agnostic history validator checks that pairing in tests and before send.
 - Model facts: provider refusals for tools, images, streaming, system role, structured schema, context window, and unknown parameters are classified, cached per `(provider, model)`, and retried at most once with the unsupported feature removed. Unrecognized errors propagate unchanged.
 - Failure Dossier: after N consecutive lower-tier failures the engine builds a byte-capped dossier, asks a Frontier advisor with a 500-token cap, and hot-promotes the live model if failure recurs. Optional asymmetric review uses a 600-token cap.

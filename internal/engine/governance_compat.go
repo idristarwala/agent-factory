@@ -210,7 +210,6 @@ func ruleState(lesson model.Lesson) string { return governance.RuleState(lesson)
 func withRules(instructions string, applicable []model.Lesson) string {
 	return governance.WithRules(instructions, applicable)
 }
-func ruleStatements(rules []model.Lesson) []string { return governance.RuleStatements(rules) }
 func aboutTeam(rules []model.Lesson) []model.Lesson {
 	return governance.AboutTeam(rules)
 }

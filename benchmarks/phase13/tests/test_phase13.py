@@ -193,6 +193,11 @@ class Wave2GeneralityTests(unittest.TestCase):
             (governance / "coupled.go").write_text('package governance\nfunc x() { if domainID == "energy-load" { } }\n', encoding="utf-8")
             hits = scan_engine(governance, [ROOT / "domains" / "energy-load"])
             self.assertTrue(hits)
+            runtime = Path(tmp) / "runtime"
+            runtime.mkdir()
+            (runtime / "coupled.go").write_text('package runtime\nfunc x() { if domainID == "energy-load" { } }\n', encoding="utf-8")
+            hits = scan_engine(runtime, [ROOT / "domains" / "energy-load"])
+            self.assertTrue(hits)
 
     def test_fallback_yaml_parses_inline_flow_lists(self) -> None:
         from harness.schema import _scalar
