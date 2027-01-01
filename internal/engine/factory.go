@@ -1098,6 +1098,10 @@ func (f *Factory) newConfiguration(d model.Domain, parent *model.Configuration, 
 	if d.Skill != "" {
 		instructions += "\n" + d.Skill
 	}
+	arbiterModel := providers.ModelOf(f.ProviderFor(providers.RoleArbiter))
+	if modelID := strings.TrimSpace(d.Arbiter.Model); modelID != "" {
+		arbiterModel = modelID
+	}
 	return model.Configuration{
 		ID: ids.New("cfg"), DomainID: d.ID, Version: version, Goal: d.Goal, Instructions: instructions,
 		Models: map[string]any{
@@ -1105,7 +1109,7 @@ func (f *Factory) newConfiguration(d model.Domain, parent *model.Configuration, 
 			"worker":   providers.ModelOf(f.ProviderFor(providers.RoleWorker)),
 			"steward":  providers.ModelOf(f.ProviderFor(providers.RoleSteward)),
 			"judge":    providers.ModelOf(f.ProviderFor(providers.RoleJudge)),
-			"arbiter":  providers.ModelOf(f.ProviderFor(providers.RoleArbiter)),
+			"arbiter":  arbiterModel,
 		}, Tools: append([]string{}, d.AllowedActions...),
 		Checks: checks, Team: configurationTeam(d), ActiveLessonIDs: append([]string{}, lessons...),
 		PackID: d.PackID, PackVersion: d.PackVersion, CreatedAt: f.Clock.NowISO(), ParentID: parentID,

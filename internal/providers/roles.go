@@ -65,7 +65,7 @@ func BindRoles(base Provider) RoleSet {
 		Worker:   selectRole(RoleWorker, base),
 		Steward:  selectRole(RoleSteward, base),
 		Judge:    selectRole(RoleJudge, base),
-		Arbiter:  selectRoleIfSet(RoleArbiter, base),
+		Arbiter:  selectArbiter(selectRole(RoleJudge, base)),
 		Verifier: selectRole(RoleVerifier, base),
 	}
 }
@@ -81,16 +81,32 @@ func SelectNamed(kind, model, baseURL, apiKey, role string) Provider {
 	return buildNamed(kind, model, baseURL, apiKey, role)
 }
 
-// selectRoleIfSet returns nil when the role has no environment of its own,
-// so the caller can fall back to another role.
-func selectRoleIfSet(role string, fallback Provider) Provider {
-	upper := strings.ToUpper(role)
-	for _, suffix := range []string{"PROVIDER", "MODEL", "BASE_URL", "API_KEY", "MAX_TOKENS", "REASONING_EFFORT", "HEADERS", "MAX_TOKENS_FIELD", "USE_MAX_COMPLETION_TOKENS"} {
-		if _, ok := firstStringEnv("AGENT_FACTORY_" + upper + "_" + suffix); ok {
-			return selectRole(role, fallback)
+// selectArbiter returns nil when the arbiter has no settings of its own, so the
+// judge route is used. A secondary setting alone keeps the judge's model and
+// applies only that setting.
+func selectArbiter(judge Provider) Provider {
+	route := false
+	for _, suffix := range []string{"PROVIDER", "MODEL", "BASE_URL", "API_KEY"} {
+		if _, ok := firstStringEnv("AGENT_FACTORY_ARBITER_" + suffix); ok {
+			route = true
 		}
 	}
-	return nil
+	if route {
+		return selectRole(RoleArbiter, judge)
+	}
+	secondary := false
+	for _, suffix := range []string{"MAX_TOKENS", "REASONING_EFFORT", "HEADERS", "MAX_TOKENS_FIELD", "USE_MAX_COMPLETION_TOKENS"} {
+		if _, ok := firstStringEnv("AGENT_FACTORY_ARBITER_" + suffix); ok {
+			secondary = true
+		}
+	}
+	if !secondary {
+		return nil
+	}
+	if h, ok := judge.(*httpProvider); ok {
+		return buildNamed(h.kind, h.model, h.base, h.key, RoleArbiter)
+	}
+	return judge
 }
 
 func selectRole(role string, fallback Provider) Provider {

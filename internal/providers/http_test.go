@@ -465,6 +465,12 @@ func TestRoleRoutingAndFallback(t *testing.T) {
 	if providers.ModelOf(roles.For("arbiter")) != "judge-model" {
 		t.Fatalf("unset arbiter should use the judge route, got %s", providers.ModelOf(roles.For("arbiter")))
 	}
+	t.Setenv("AGENT_FACTORY_ARBITER_MAX_TOKENS", "2000")
+	roles = providers.BindRoles(live)
+	if providers.ModelOf(roles.For("arbiter")) != "judge-model" {
+		t.Fatalf("arbiter max tokens alone changed the model to %s", providers.ModelOf(roles.For("arbiter")))
+	}
+	t.Setenv("AGENT_FACTORY_ARBITER_MAX_TOKENS", "")
 	t.Setenv("AGENT_FACTORY_ARBITER_MODEL", "arbiter-model")
 	roles = providers.BindRoles(live)
 	if providers.ModelOf(roles.For("arbiter")) != "arbiter-model" {
