@@ -302,3 +302,44 @@ func TestMismatchedStockShapeNamesExpectedLengths(t *testing.T) {
 		t.Fatalf("impute accepted 9 sales with 8 inventory values: %v", err)
 	}
 }
+
+func TestBacktestImputesStockoutsWithoutHoldoutLeakage(t *testing.T) {
+	values := make([]any, 0, 16)
+	inventory := make([]any, 0, 16)
+	for i := 0; i < 11; i++ {
+		values = append(values, 10.0)
+		inventory = append(inventory, 5.0)
+	}
+	values = append(values, 0.0)
+	inventory = append(inventory, 0.0)
+	for i := 0; i < 4; i++ {
+		values = append(values, 100.0)
+		inventory = append(inventory, 5.0)
+	}
+	raw, _, err := ParseSeries(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stock, _, err := ParseSeries(inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	train, _, _ := ImputeStockouts(append([]float64{}, raw[:12]...), stock[:12])
+	if train[11] != 10 {
+		t.Fatalf("training fill used holdout demand: %v", train[11])
+	}
+	leaked, _, _ := ImputeStockouts(raw, stock)
+	if leaked[11] == train[11] {
+		t.Fatalf("fixture does not distinguish a holdout leak: train=%v full=%v", train[11], leaked[11])
+	}
+	got, err := Handle(ToolBacktestForecast, map[string]any{
+		"values": values, "inventory": inventory, "horizon": 4.0, "origins": 1.0, "min_train": 8.0, "model": "arima",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	if row["leakage_events"] != 0 {
+		t.Fatalf("backtest reported leakage: %#v", row)
+	}
+}
