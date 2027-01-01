@@ -112,58 +112,342 @@ def chronos_available() -> bool:
     return True
 
 
+def _mae(actual: Sequence[float], pred: Sequence[float]) -> float:
+    n = min(len(actual), len(pred))
+    if n == 0:
+        return float("inf")
+    return sum(abs(actual[i] - pred[i]) for i in range(n)) / n
+
+
+def _naive(history: Sequence[float], horizon: int) -> list[float]:
+    return seasonal_naive(history, horizon, 1)
+
+
+def impute_stockouts(sales: Sequence[float], inventory: Sequence[float] | None) -> list[float]:
+    """Fill zero-sales, zero-inventory periods from nearby in-stock demand."""
+    sales = [float(v) for v in sales]
+    if inventory is None or len(inventory) != len(sales):
+        return sales
+    inventory = [float(v) for v in inventory]
+    flags = [sales[i] == 0 and inventory[i] <= 0 for i in range(len(sales))]
+    imputed = list(sales)
+    in_window = False
+    start = 0
+    for i, censored in enumerate(flags):
+        if censored and not in_window:
+            in_window = True
+            start = i
+        if in_window and (not censored or i == len(sales) - 1):
+            end = i if censored and i == len(sales) - 1 else i - 1
+            if end >= start:
+                fill = _neighbor_demand(sales, flags, start, end)
+                for j in range(start, end + 1):
+                    imputed[j] = fill
+            in_window = False
+    return imputed
+
+
+def _neighbor_demand(sales: Sequence[float], censored: Sequence[bool], start: int, end: int) -> float:
+    vals: list[float] = []
+    i = start - 1
+    while i >= 0 and len(vals) < 4:
+        if not censored[i]:
+            vals.append(float(sales[i]))
+        i -= 1
+    i = end + 1
+    while i < len(sales) and len(vals) < 8:
+        if not censored[i]:
+            vals.append(float(sales[i]))
+        i += 1
+    if not vals:
+        return 0.0
+    return max(0.0, sum(vals) / len(vals))
+
+
+def _inventory_arg(args: dict[str, Any], n: int) -> list[float] | None:
+    raw = args.get("inventory")
+    if raw is None:
+        return None
+    inventory = _floats(raw)
+    if not inventory:
+        return None
+    # Same length: one reading per period. One extra reading: a level at each
+    # end of the period, so period i uses the opening level.
+    if len(inventory) == n:
+        return inventory
+    if len(inventory) == n + 1:
+        return inventory[:n]
+    raise ValueError(
+        f"inventory has {len(inventory)} values and the series has {n}; "
+        "expected one stock level per period, or one more stock level than flows"
+    )
+
+
+def _observed_holdout(
+    actual: Sequence[float],
+    pred: Sequence[float],
+    sales: Sequence[float],
+    stock: Sequence[float] | None,
+    start: int,
+) -> tuple[list[float], list[float]]:
+    scored_actual: list[float] = []
+    scored_pred: list[float] = []
+    for i, value in enumerate(actual):
+        if stock is not None and sales[start + i] == 0 and stock[start + i] <= 0:
+            continue
+        scored_actual.append(float(value))
+        scored_pred.append(float(pred[i]))
+    return scored_actual, scored_pred
+
+
+def _fold_train(history: Sequence[float], inventory: Sequence[float] | None, end: int) -> list[float]:
+    train = [float(v) for v in history[:end]]
+    if inventory is None:
+        return train
+    return impute_stockouts(train, inventory[:end])
+
+
+def choose_auto_model(
+    history: Sequence[float],
+    horizon: int,
+    period: int,
+    inventory: Sequence[float] | None = None,
+) -> dict[str, Any]:
+    """Pick a stdlib model by rolling-origin MAE on the series itself."""
+    history = [float(v) for v in history]
+    horizon = max(1, horizon)
+    # period <= 0 means the caller omitted it. Detect from each training fold only.
+    min_train = max(6, horizon + 2)
+    origins = []
+    for offset in range(3):
+        end = len(history) - horizon - offset * horizon
+        if end < min_train or end + horizon > len(history):
+            break
+        origins.append(end)
+    scored = []
+    for end in origins:
+        actual = history[end : end + horizon]
+        kept, _ = _observed_holdout(actual, actual, history, inventory, end)
+        if kept:
+            scored.append(end)
+    if len(scored) < 2:
+        return {
+            "model": "naive",
+            "reason": f"series of {len(history)} points is too short for a reliable backtest at horizon {horizon}; repeating the last value",
+            "scores": {},
+            "folds": len(scored),
+        }
+    candidates = {
+        "naive": lambda train, h, p: _naive(train, h),
+        "seasonal_naive": seasonal_naive,
+        "holt_winters": holt_winters,
+    }
+    weighted = {name: 0.0 for name in candidates}
+    weight_sum = 0.0
+    for index, end in enumerate(scored):
+        weight = float(len(scored) - index)
+        weight_sum += weight
+        train = _fold_train(history, inventory, end)
+        actual = history[end : end + horizon]
+        fold_period = period or detect_period(train)
+        for name, fn in candidates.items():
+            # Score the same unclipped forecasts the stdlib path returns.
+            pred = list(fn(train, horizon, fold_period))
+            scored_actual, scored_pred = _observed_holdout(actual, pred, history, inventory, end)
+            weighted[name] += weight * _mae(scored_actual, scored_pred)
+    scores = {name: round(weighted[name] / weight_sum, 6) for name in candidates}
+    best = min(candidates, key=lambda name: (scores[name], name != "naive", name))
+    return {
+        "model": best,
+        "reason": (
+            f"lowest recency-weighted rolling-origin MAE {scores[best]:.4f} across {len(scored)} folds; "
+            f"holt_winters scored {scores['holt_winters']:.4f}"
+        ),
+        "scores": scores,
+        "folds": len(scored),
+    }
+
+
 def forecast_series(args: dict[str, Any]) -> dict[str, Any]:
-    history = _floats(args.get("values") or args.get("history") or [])
+    observed = _floats(args.get("values") or args.get("history") or [])
+    inventory = _inventory_arg(args, len(observed))
+    history = impute_stockouts(observed, inventory)
     horizon = int(args.get("horizon") or 8)
-    period = int(args.get("period") or 0) or detect_period(history)
+    requested_period = int(args.get("period") or 0)
+    period = requested_period or detect_period(history)
     backend = str(args.get("backend") or os.environ.get("AGENT_FACTORY_FORECAST_BACKEND") or "auto")
     model = str(args.get("model") or "auto")
     if backend in {"statsforecast", "auto"} and statsforecast_available() and backend != "go-fallback":
-        return _statsforecast(history, horizon, period, model)
+        return _statsforecast(observed, history, inventory, horizon, requested_period, model)
     if backend == "statsforecast":
         raise MissingBackend("statsforecast is required; refusing to present a fallback as statsforecast")
-    point = holt_winters(history, horizon, period) if model in {"auto", "holt_winters", "autoets", "ets"} else seasonal_naive(history, horizon, period)
-    return {
+    requested = model
+    choice = None
+    if model in {"", "auto"}:
+        choice = choose_auto_model(observed, horizon, requested_period, inventory)
+        model = str(choice["model"])
+    if model in {"holt_winters", "autoets", "ets"}:
+        point = holt_winters(history, horizon, period)
+        label = "holt_winters"
+    elif model == "naive":
+        point = _naive(history, horizon)
+        label = "naive"
+    else:
+        point = seasonal_naive(history, horizon, period)
+        label = "seasonal_naive"
+    result = {
         "engine": "python-stdlib-fallback",
-        "model": "python-stdlib-fallback-holt_winters",
+        "model": "python-stdlib-fallback-" + label,
         "fallback": True,
         "fallback_note": "statsforecast is not installed; this is not AutoETS/AutoARIMA/Theta/MSTL",
         "point": point,
         "period": period,
         "horizon": horizon,
+        "selected": label,
     }
+    if choice is not None:
+        result["requested_model"] = "auto" if requested in {"", "auto"} else requested
+        result["selection_reason"] = choice["reason"]
+        result["scores"] = choice["scores"]
+        result["selection_folds"] = choice["folds"]
+    return result
 
 
-def _statsforecast(history: list[float], horizon: int, period: int, model: str) -> dict[str, Any]:
-    import pandas as pd
-    from statsforecast import StatsForecast
+def _statsforecast_model(model: str, period: int):
     from statsforecast.models import AutoARIMA, AutoETS, AutoTheta, MSTL
 
+    if model in {"autoets", "holt_winters", "ets"}:
+        return AutoETS(season_length=max(1, period))
+    if model in {"autoarima", "arima"}:
+        return AutoARIMA(season_length=max(1, period))
+    if model in {"theta", "autotheta"}:
+        return AutoTheta(season_length=max(1, period))
+    if model == "mstl":
+        return MSTL(season_length=[max(2, period)])
+    return AutoETS(season_length=max(1, period))
+
+
+def _statsforecast_point(history: list[float], horizon: int, period: int, model: str) -> tuple[list[float], str]:
+    import pandas as pd
+    from statsforecast import StatsForecast
+
     frame = pd.DataFrame({"unique_id": ["s"] * len(history), "ds": list(range(len(history))), "y": history})
-    models = []
-    if model in {"auto", "autoets", "holt_winters", "ets"}:
-        models.append(AutoETS(season_length=max(1, period)))
-    elif model in {"autoarima", "arima"}:
-        models.append(AutoARIMA(season_length=max(1, period)))
-    elif model in {"theta", "autotheta"}:
-        models.append(AutoTheta(season_length=max(1, period)))
-    elif model == "mstl":
-        models.append(MSTL(season_length=[max(2, period)]))
-    else:
-        models.append(AutoETS(season_length=max(1, period)))
-    sf = StatsForecast(models=models, freq=1, n_jobs=1)
+    sf = StatsForecast(models=[_statsforecast_model(model, period)], freq=1, n_jobs=1)
     pred = sf.forecast(df=frame, h=horizon, level=[80, 90])
     col = [c for c in pred.columns if c not in {"unique_id", "ds"}][0]
-    point = [float(v) for v in pred[col].tolist()]
+    return [float(v) for v in pred[col].tolist()], col
+
+
+def _choose_statsforecast_model(
+    history: list[float],
+    horizon: int,
+    period: int,
+    inventory: Sequence[float] | None = None,
+) -> dict[str, Any]:
+    candidates = ["naive", "autoets", "autoarima", "theta", "mstl"]
+    horizon = max(1, horizon)
+    min_train = max(8, horizon + 2)
+    origins = []
+    for offset in range(3):
+        end = len(history) - horizon - offset * horizon
+        if end < min_train or end + horizon > len(history):
+            break
+        origins.append(end)
+    scored = []
+    for end in origins:
+        actual = history[end : end + horizon]
+        kept, _ = _observed_holdout(actual, actual, history, inventory, end)
+        if kept:
+            scored.append(end)
+    if len(scored) < 2:
+        return {
+            "model": "naive",
+            "reason": f"series of {len(history)} points is too short for a reliable backtest at horizon {horizon}; repeating the last value",
+            "scores": {},
+            "folds": len(scored),
+        }
+    weighted = {name: 0.0 for name in candidates}
+    failed = set()
+    weight_sum = 0.0
+    for index, end in enumerate(scored):
+        weight = float(len(scored) - index)
+        weight_sum += weight
+        train = _fold_train(history, inventory, end)
+        actual = history[end : end + horizon]
+        fold_period = period or detect_period(train)
+        for name in candidates:
+            if name in failed:
+                continue
+            try:
+                if name == "naive":
+                    pred = _naive(train, horizon)
+                else:
+                    pred, _ = _statsforecast_point(train, horizon, fold_period, name)
+                scored_actual, scored_pred = _observed_holdout(actual, pred, history, inventory, end)
+                weighted[name] += weight * _mae(scored_actual, scored_pred)
+            except Exception:
+                failed.add(name)
+    scores = {name: round(weighted[name] / weight_sum, 6) for name in candidates if name not in failed}
+    if not scores:
+        return {"model": "naive", "reason": "statsforecast backtest failed; repeating the last value", "scores": {}, "folds": 0}
+    best = min(scores, key=scores.get)
     return {
-        "engine": "statsforecast",
-        "model": col,
-        "fallback": False,
-        "point": point,
-        "period": period,
-        "horizon": horizon,
-        "library_version": __import__("statsforecast").__version__,
+        "model": best,
+        "reason": (
+            f"lowest recency-weighted rolling-origin MAE {scores[best]:.4f} across {len(scored)} folds"
+        ),
+        "scores": scores,
+        "folds": len(scored),
     }
+
+
+def _statsforecast(
+    observed: list[float],
+    history: list[float],
+    inventory: list[float] | None,
+    horizon: int,
+    requested_period: int,
+    model: str,
+) -> dict[str, Any]:
+    requested = model
+    choice = None
+    if model in {"", "auto"}:
+        choice = _choose_statsforecast_model(observed, horizon, requested_period, inventory)
+        model = str(choice["model"])
+    period = requested_period or detect_period(history)
+    if model == "naive":
+        result = {
+            "engine": "python-stdlib-fallback",
+            "model": "python-stdlib-fallback-naive",
+            "fallback": True,
+            "fallback_note": (
+                "series is too short for a statsforecast backtest; repeating the last value"
+                if choice is None or int(choice.get("folds") or 0) < 2
+                else "naive won the backtest; repeating the last value"
+            ),
+            "point": _naive(history, horizon),
+            "period": period,
+            "horizon": horizon,
+            "selected": "naive",
+        }
+    else:
+        point, col = _statsforecast_point(history, horizon, period, model)
+        result = {
+            "engine": "statsforecast",
+            "model": col,
+            "fallback": False,
+            "point": point,
+            "period": period,
+            "horizon": horizon,
+            "library_version": __import__("statsforecast").__version__,
+            "selected": model,
+        }
+    if choice is not None:
+        result["requested_model"] = "auto" if requested in {"", "auto"} else requested
+        result["selection_reason"] = choice["reason"]
+        result["scores"] = choice["scores"]
+        result["selection_folds"] = choice["folds"]
+    return result
 
 
 def forecast_tsfm(args: dict[str, Any]) -> dict[str, Any]:

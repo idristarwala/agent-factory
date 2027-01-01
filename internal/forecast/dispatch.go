@@ -86,13 +86,30 @@ func ToolNames() []string {
 }
 
 func pitSeries(args map[string]any) ([]float64, CutoffResult, error) {
+	observed, inventory, cut, err := pitObserved(args)
+	if err != nil {
+		return nil, cut, err
+	}
+	if len(inventory) == len(observed) {
+		// Weeks with nothing to sell say nothing about demand.
+		filled, windows, _ := ImputeStockouts(observed, inventory)
+		cut.Values, cut.ImputedStockouts = filled, windows
+		return filled, cut, nil
+	}
+	return observed, cut, nil
+}
+
+// pitObserved keeps cutoff-aligned sales and inventory. Auto selection imputes
+// each training fold from these observed values so later stockouts cannot
+// rewrite earlier demand.
+func pitObserved(args map[string]any) ([]float64, []float64, CutoffResult, error) {
 	values, stamps, err := ParseSeries(args["values"])
 	if err != nil {
 		if args["history"] != nil {
 			values, stamps, err = ParseSeries(args["history"])
 		}
 		if err != nil {
-			return nil, CutoffResult{}, err
+			return nil, nil, CutoffResult{}, err
 		}
 	}
 	asOf := strings.TrimSpace(fmt.Sprint(args["as_of"]))
@@ -103,41 +120,50 @@ func pitSeries(args map[string]any) ([]float64, CutoffResult, error) {
 	refuse := boolArg(args["refuse_future"], false)
 	cut, err := ApplyCutoff(values, stamps, asOf, cutoff, refuse)
 	if err != nil {
-		return nil, cut, err
+		return nil, nil, cut, err
 	}
+	var inventory []float64
 	if given, isList := args["inventory"].([]any); args["inventory"] != nil && (!isList || len(given) > 0) {
-		inventory, _, err := ParseSeries(args["inventory"])
+		parsed, _, err := ParseSeries(args["inventory"])
 		if err != nil {
-			return nil, cut, fmt.Errorf("inventory cannot be read: %w", err)
+			return nil, nil, cut, fmt.Errorf("inventory cannot be read: %w", err)
 		}
-		stockLevels, err := periodStock(values, inventory)
+		stockLevels, err := periodStock(values, parsed)
 		if err != nil {
-			return nil, cut, err
+			return nil, nil, cut, err
 		}
 		// Align on the full series first so a boundary reading stays with its
 		// period, then apply the same cutoff that dropped future flows.
 		stock, err := ApplyCutoff(stockLevels, stamps, asOf, cutoff, false)
 		if err != nil {
-			return nil, cut, err
+			return nil, nil, cut, err
 		}
 		if len(stock.Values) != len(cut.Values) {
-			return nil, cut, fmt.Errorf("inventory cutoff left %d periods and the series has %d", len(stock.Values), len(cut.Values))
+			return nil, nil, cut, fmt.Errorf("inventory cutoff left %d periods and the series has %d", len(stock.Values), len(cut.Values))
 		}
-		// Weeks with nothing to sell say nothing about demand.
-		filled, windows, _ := ImputeStockouts(cut.Values, stock.Values)
-		cut.Values, cut.ImputedStockouts = filled, windows
+		inventory = stock.Values
 	}
 	if len(cut.Values) == 0 {
-		return nil, cut, fmt.Errorf("no observations remain at or before the cutoff")
+		return nil, nil, cut, fmt.Errorf("no observations remain at or before the cutoff")
 	}
-	return cut.Values, cut, nil
+	return cut.Values, inventory, cut, nil
+}
+
+func imputedHistory(observed, inventory []float64) ([]float64, []StockoutWindow) {
+	if len(inventory) != len(observed) {
+		return observed, nil
+	}
+	filled, windows, _ := ImputeStockouts(observed, inventory)
+	return filled, windows
 }
 
 func toolForecastSeries(args map[string]any) (any, error) {
-	history, cut, err := pitSeries(args)
+	observed, inventory, cut, err := pitObserved(args)
 	if err != nil {
 		return nil, err
 	}
+	history, windows := imputedHistory(observed, inventory)
+	cut.Values, cut.ImputedStockouts = history, windows
 	horizon := intArg(args["horizon"], 8)
 	if horizon <= 0 {
 		horizon = 8
@@ -145,16 +171,16 @@ func toolForecastSeries(args map[string]any) (any, error) {
 	if horizon > 512 {
 		return nil, fmt.Errorf("horizon refuses more than 512 steps")
 	}
-	model := strings.TrimSpace(fmt.Sprint(args["model"]))
-	if model == "" || model == "<nil>" || model == "auto" {
-		model = "holt_winters"
-	}
-	period := intArg(args["period"], 0)
+	requested := strings.TrimSpace(fmt.Sprint(args["model"]))
+	requestedPeriod := intArg(args["period"], 0)
+	nonNegative := boolArg(args["non_negative"], true)
+	model, choice := resolveForecastModel(requested, observed, inventory, horizon, requestedPeriod, nonNegative)
+	period := requestedPeriod
 	if period <= 0 {
 		period = DetectPeriod(history)
 	}
 	periods := DetectPeriods(history)
-	point := forecastModel(model, history, horizon, period, periods)
+	point := forecastCandidate(model, history, horizon, period, periods)
 	qs := parseQuantiles(args["quantiles"])
 	fc := Forecast{
 		Engine: EngineGoFallback, Model: "go-fallback-" + model, Horizon: horizon,
@@ -162,15 +188,32 @@ func toolForecastSeries(args map[string]any) (any, error) {
 		Period: period, Periods: periods, Fallback: true,
 		FallbackNote: "pure-Go fallback; not statsforecast AutoETS/AutoARIMA/Theta/MSTL",
 	}
-	return map[string]any{
+	out := map[string]any{
 		"forecast": fc, "cutoff": cut, "engine": fc.Engine, "model": fc.Model,
 		"point": fc.Point, "quantiles": fc.Quantiles, "period": period, "periods": periods,
-		"fallback": true, "leakage_events": cut.LeakageEvents,
-	}, nil
+		"fallback": true, "leakage_events": cut.LeakageEvents, "selected": model,
+	}
+	if choice != nil {
+		fc.Selected, fc.Reason, fc.Scores = choice.Model, choice.Reason, choice.Scores
+		out["forecast"] = fc
+		out["requested_model"] = "auto"
+		out["selection_reason"] = choice.Reason
+		out["scores"] = choice.Scores
+		out["selection_folds"] = choice.Folds
+	} else {
+		fc.Selected = model
+		fc.Reason = "caller named the model"
+		out["forecast"] = fc
+		out["requested_model"] = model
+		out["selection_reason"] = fc.Reason
+	}
+	return out, nil
 }
 
 func forecastModel(model string, history []float64, horizon, period int, periods []int) []float64 {
 	switch model {
+	case "naive":
+		return naiveForecast(history, horizon)
 	case "seasonal_naive":
 		return SeasonalNaive(history, horizon, period)
 	case "theta":
@@ -181,9 +224,19 @@ func forecastModel(model string, history []float64, horizon, period int, periods
 		return MSTL(history, horizon, periods)
 	case "holt", "ets", "holt_winters", "autoets":
 		return HoltWinters(history, horizon, period)
+	case "croston":
+		return Croston(history, horizon, 0.1, false)
+	case "sba":
+		return Croston(history, horizon, 0.1, true)
+	case "tsb":
+		return TSB(history, horizon, 0.1, 0.05)
 	default:
 		return HoltWinters(history, horizon, period)
 	}
+}
+
+func isIntermittentModel(model string) bool {
+	return model == "croston" || model == "sba" || model == "tsb"
 }
 
 func clipNonNegIfRequested(point []float64, args map[string]any) []float64 {
@@ -194,30 +247,32 @@ func clipNonNegIfRequested(point []float64, args map[string]any) []float64 {
 }
 
 func toolBacktest(args map[string]any) (any, error) {
-	values, stamps, err := ParseSeries(firstArg(args, "values", "history"))
+	observed, inventory, _, err := pitObserved(args)
 	if err != nil {
 		return nil, err
 	}
-	stock, err := alignedStock(values, args["inventory"])
-	if err != nil {
-		return nil, err
+	var stock []float64
+	if len(inventory) == len(observed) {
+		stock = inventory
 	}
 	horizon := intArg(args["horizon"], 8)
-	period := intArg(args["period"], 0)
+	requestedPeriod := intArg(args["period"], 0)
+	period := requestedPeriod
 	if period <= 0 {
-		period = DetectPeriod(values)
+		period = DetectPeriod(observed)
 	}
 	origins := intArg(args["origins"], 3)
 	if origins < 1 {
 		origins = 1
 	}
-	model := strings.TrimSpace(fmt.Sprint(args["model"]))
-	if model == "" || model == "<nil>" {
-		model = "holt_winters"
+	requested := strings.TrimSpace(fmt.Sprint(args["model"]))
+	model := requested
+	if isAutoModel(requested) {
+		model = "auto"
 	}
 	minTrain := intArg(args["min_train"], max(period*2, 12))
-	if minTrain >= len(values) {
-		minTrain = max(4, len(values)/2)
+	if minTrain >= len(observed) {
+		minTrain = max(4, len(observed)/2)
 	}
 	step := intArg(args["step"], horizon)
 	if step < 1 {
@@ -229,49 +284,67 @@ func toolBacktest(args map[string]any) (any, error) {
 	used := 0
 	censoredHoldout := 0
 	for o := 0; o < origins; o++ {
-		end := len(values) - horizon - o*step
+		end := len(observed) - horizon - o*step
 		if end < minTrain {
+			break
+		}
+		// Guard: training never sees actual.
+		if end+horizon > len(observed) {
+			leak++
 			break
 		}
 		// Impute only this fold's training window so a stockout at the origin
 		// cannot borrow the held-back actuals.
-		train := append([]float64{}, values[:end]...)
-		if stock != nil {
-			train, _, _ = ImputeStockouts(train, stock[:end])
+		train, actual := inventoryFold(observed, inventory, end, horizon)
+		foldModel := model
+		foldPeriod := period
+		if model == "auto" {
+			// Nested selection sees the same observed window and aligned stock.
+			// Backtest points are clipped, so selection scores clipped forecasts.
+			var foldInventory []float64
+			if len(inventory) == len(observed) {
+				foldInventory = inventory[:end]
+			}
+			foldModel = ChooseAutoModel(observed[:end], foldInventory, horizon, requestedPeriod, true).Model
+			if requestedPeriod <= 0 {
+				foldPeriod = DetectPeriod(train)
+			}
 		}
-		actual := values[end : end+horizon]
-		pointAll := clipNonNeg(forecastModel(model, train, horizon, period, DetectPeriods(train)))
-		// Guard: training never sees actual.
-		if end+horizon > len(values) {
-			leak++
-			break
-		}
-		_ = stamps
-		scoredActual, scoredPoint, skipped := observedHoldout(actual, pointAll, values, stock, end)
+		point := clipNonNeg(forecastCandidate(foldModel, train, horizon, foldPeriod, DetectPeriods(train)))
+		scoredActual, scoredPoint, skipped := observedHoldout(actual, point, observed, stock, end)
 		censoredHoldout += skipped
 		if len(scoredActual) == 0 {
 			continue
 		}
-		qs := residualQuantiles(train, pointAll, []float64{0.1, 0.5, 0.9})
-		qmap := observedQuantiles(qs, actual, values, stock, end)
+		qs := residualQuantiles(train, point, []float64{0.1, 0.5, 0.9})
+		qmap := observedQuantiles(qs, actual, observed, stock, end)
 		mase := MASE(scoredActual, scoredPoint, train, period)
 		wql := WQL(scoredActual, qmap)
 		maseSum += mase
 		wqlSum += wql
 		used++
-		folds = append(folds, map[string]any{
+		fold := map[string]any{
 			"origin": end, "mase": round6(mase), "wql": round6(wql),
 			"train_n": len(train), "horizon": horizon, "censored_holdout": skipped,
-		})
+		}
+		if model == "auto" {
+			fold["selected"] = foldModel
+		}
+		folds = append(folds, fold)
 	}
 	if used == 0 {
 		return nil, fmt.Errorf("rolling-origin backtest has no valid folds")
 	}
-	return map[string]any{
+	out := map[string]any{
 		"engine": EngineGoFallback, "model": "go-fallback-" + model, "fallback": true,
 		"folds": folds, "mase": round6(maseSum / float64(used)), "wql": round6(wqlSum / float64(used)),
 		"origins": used, "leakage_events": leak, "period": period, "censored_holdout": censoredHoldout,
-	}, nil
+	}
+	if model == "auto" {
+		out["requested_model"] = "auto"
+		out["selection_reason"] = "each fold re-selects a model from the training window only"
+	}
+	return out, nil
 }
 
 // observedHoldout drops censored holdout periods from the score. Those weeks
@@ -303,35 +376,60 @@ func observedQuantiles(qs map[string][]float64, actual, sales, stock []float64, 
 }
 
 func toolSelect(args map[string]any) (any, error) {
-	history, cut, err := pitSeries(args)
+	observed, inventory, cut, err := pitObserved(args)
 	if err != nil {
 		return nil, err
 	}
+	history, windows := imputedHistory(observed, inventory)
+	cut.Values, cut.ImputedStockouts = history, windows
 	horizon := intArg(args["horizon"], 8)
-	models := []string{"seasonal_naive", "holt_winters", "theta", "arima", "mstl"}
 	class := ClassifyDemand(history)
-	if class.Class == "intermittent" || class.Class == "lumpy" {
-		models = []string{"croston", "sba", "tsb", "seasonal_naive"}
-	}
 	best := ""
 	bestMASE := math.Inf(1)
 	scores := map[string]float64{}
 	weights := map[string]float64{}
-	for _, model := range models {
-		var mase float64
-		if model == "croston" || model == "sba" || model == "tsb" {
-			mase = intermittentBacktestMASE(history, horizon, model)
-		} else {
-			raw, err := toolBacktest(map[string]any{"values": history, "horizon": horizon, "model": model, "origins": 3})
+	reason := ""
+	requestedPeriod := intArg(args["period"], 0)
+	metric := "mase"
+	if class.Class == "intermittent" || class.Class == "lumpy" {
+		// Legacy MASE comparison is only for intermittent demand. A smooth or
+		// trending series keeps the auto choice even when scores are empty.
+		for _, model := range []string{"croston", "sba", "tsb", "seasonal_naive"} {
+			// A short intermittent series still needs one fold. The default
+			// min_train of 12 would otherwise leave every candidate unscored.
+			btArgs := map[string]any{"values": observed, "horizon": horizon, "model": model, "origins": 3, "min_train": max(4, horizon)}
+			if len(inventory) == len(observed) {
+				btArgs["inventory"] = inventory
+			}
+			raw, err := toolBacktest(btArgs)
 			if err != nil {
 				continue
 			}
-			mase = raw.(map[string]any)["mase"].(float64)
+			mase := raw.(map[string]any)["mase"].(float64)
+			if math.IsInf(mase, 0) || math.IsNaN(mase) {
+				continue
+			}
+			scores[model] = mase
+			if mase < bestMASE {
+				bestMASE = mase
+				best = model
+			}
 		}
-		scores[model] = mase
-		if mase < bestMASE {
-			bestMASE = mase
-			best = model
+		reason = fmt.Sprintf("lowest backtest error among intermittent models: %s", best)
+		if best == "" {
+			best = "sba"
+			if class.Class == "lumpy" {
+				best = "tsb"
+			}
+			reason = "no intermittent model completed a backtest; using a demand-rate forecast"
+		}
+	} else {
+		choice := ChooseAutoModel(observed, inventory, horizon, requestedPeriod, boolArg(args["non_negative"], true))
+		best = choice.Model
+		reason = choice.Reason
+		metric = choice.Metric
+		for model, score := range choice.Scores {
+			scores[model] = score
 		}
 	}
 	invSum := 0.0
@@ -341,9 +439,19 @@ func toolSelect(args map[string]any) (any, error) {
 	for model, mase := range scores {
 		weights[model] = (1 / (mase + 1e-6)) / invSum
 	}
-	fc, err := toolForecastSeries(map[string]any{"values": history, "horizon": horizon, "model": best})
-	if err != nil && (best == "croston" || best == "sba" || best == "tsb") {
-		fc, err = toolIntermittent(map[string]any{"values": history, "horizon": horizon, "model": best})
+	fcArgs := map[string]any{"values": observed, "horizon": horizon, "model": best, "non_negative": boolArg(args["non_negative"], true)}
+	if len(inventory) == len(observed) {
+		fcArgs["inventory"] = inventory
+	}
+	if requestedPeriod > 0 {
+		fcArgs["period"] = requestedPeriod
+	}
+	var fc any
+	if isIntermittentModel(best) {
+		// toolForecastSeries used to accept these names and fit Holt-Winters.
+		fc, err = toolIntermittent(fcArgs)
+	} else {
+		fc, err = toolForecastSeries(fcArgs)
 	}
 	if err != nil {
 		return nil, err
@@ -351,26 +459,8 @@ func toolSelect(args map[string]any) (any, error) {
 	return map[string]any{
 		"engine": EngineGoFallback, "fallback": true, "selected": best, "scores": scores,
 		"weights": weights, "demand_class": class, "forecast": fc, "cutoff": cut,
-		"leakage_events": cut.LeakageEvents,
+		"leakage_events": cut.LeakageEvents, "selection_reason": reason, "metric": metric,
 	}, nil
-}
-
-func intermittentBacktestMASE(history []float64, horizon int, model string) float64 {
-	if len(history) <= horizon+4 {
-		return 1
-	}
-	train := history[:len(history)-horizon]
-	actual := history[len(history)-horizon:]
-	var point []float64
-	switch model {
-	case "sba":
-		point = Croston(train, horizon, 0.1, true)
-	case "tsb":
-		point = TSB(train, horizon, 0.1, 0.05)
-	default:
-		point = Croston(train, horizon, 0.1, false)
-	}
-	return MASE(actual, point, train, 1)
 }
 
 func toolTSFM(args map[string]any) (any, error) {
