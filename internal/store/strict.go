@@ -309,7 +309,7 @@ func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool,
 		if err != nil || !held {
 			return err
 		}
-		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'done' WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, token)
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'done' WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, s.currentTenantID(), token)
 		if err != nil {
 			return err
 		}
@@ -341,7 +341,7 @@ func (s *Store) FailWork(workID, token, nextAttempt string) error {
 		if err != nil || !held {
 			return err
 		}
-		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = ? WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, token, nextAttempt)
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = ? WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, nextAttempt, workID, s.currentTenantID(), token)
 		if err != nil {
 			return err
 		}
@@ -383,7 +383,7 @@ func (s *Store) DeadLetterWork(workID, token string) error {
 		if err != nil || !held {
 			return err
 		}
-		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'dead', fencing_token = NULL, worker_id = NULL, lease_until = NULL WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, token)
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'dead', fencing_token = NULL, worker_id = NULL, lease_until = NULL WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, s.currentTenantID(), token)
 		if err != nil {
 			return err
 		}
@@ -530,7 +530,7 @@ func (s *Store) RenewLease(workID, token, leaseUntil string) (bool, error) {
 		if err != nil || !held {
 			return err
 		}
-		n, err := s.execFencedWork(tx, `UPDATE work_queue SET lease_until = ? WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ? AND status = 'leased'`, workID, token, leaseUntil)
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET lease_until = ? WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ? AND status = 'leased'`, leaseUntil, workID, s.currentTenantID(), token)
 		if err != nil {
 			return err
 		}
@@ -646,8 +646,7 @@ func (s *Store) lockHeldWork(tx *sql.Tx, workID, token string, requireLeased boo
 	return true, nil
 }
 
-func (s *Store) execFencedWork(tx *sql.Tx, query, workID, token string, extra ...any) (int64, error) {
-	args := append(append([]any{}, extra...), workID, s.currentTenantID(), token)
+func (s *Store) execFencedWork(tx *sql.Tx, query string, args ...any) (int64, error) {
 	res, err := tx.Exec(s.q(query), args...)
 	if err != nil {
 		return 0, err

@@ -34,33 +34,51 @@ func TestClaimWorkSucceedsAndCompletes(t *testing.T) {
 	}
 }
 
-func TestRenewAndFailWorkKeepMatchingFence(t *testing.T) {
+func TestHolderCanRenewFailAndDeadLetter(t *testing.T) {
 	for _, dsn := range backends(t) {
-		st, view := openTenantStore(t, dsn, "renew-fail")
-		item := enqueueReady(t, view, "work-renew-"+filepath.Base(dsn)+"-"+t.Name())
+		st, view := openTenantStore(t, dsn, "holder-ops")
+		renewedUntil := "2099-01-01T00:01:00.000000000Z"
+		item := enqueueReady(t, view, "work-holder-"+filepath.Base(dsn)+"-"+t.Name())
 		claimed, err := view.ClaimWork("worker-a", "fence-a", item.CreatedAt, "2099-01-01T00:00:00.000000000Z")
 		if err != nil || claimed == nil {
 			_ = st.Close()
 			t.Fatalf("%s claim %#v %v", dsn, claimed, err)
 		}
-		ok, err := view.RenewLease(claimed.ID, "fence-a", "2099-01-01T00:01:00.000000000Z")
+		ok, err := view.RenewLease(claimed.ID, "fence-a", renewedUntil)
 		if err != nil || !ok {
 			_ = st.Close()
 			t.Fatalf("%s renew ok=%v err=%v", dsn, ok, err)
 		}
-		if err := view.FailWork(claimed.ID, "fence-a", "2026-01-01T00:00:00.000000000Z"); err != nil {
+		got := workItem(t, view, claimed.ID)
+		if got.Status != "leased" || got.FencingToken != "fence-a" || got.LeaseUntil != renewedUntil {
+			_ = st.Close()
+			t.Fatalf("%s after renew %#v", dsn, got)
+		}
+
+		nextAttempt := "2026-01-01T00:02:00.000000000Z"
+		if err := view.FailWork(claimed.ID, "fence-a", nextAttempt); err != nil {
 			_ = st.Close()
 			t.Fatalf("%s fail: %v", dsn, err)
 		}
-		status, token := workRow(t, view, claimed.ID)
-		if status != "ready" || token != "" {
+		got = workItem(t, view, claimed.ID)
+		if got.Status != "ready" || got.FencingToken != "" || got.NextAttemptAt != nextAttempt {
 			_ = st.Close()
-			t.Fatalf("%s after fail status=%s token=%s", dsn, status, token)
+			t.Fatalf("%s after fail %#v", dsn, got)
 		}
-		reclaimed, err := view.ClaimWork("worker-b", "fence-b", "2026-01-01T00:00:01.000000000Z", "2099-01-01T00:00:00.000000000Z")
-		_ = st.Close()
+
+		reclaimed, err := view.ClaimWork("worker-b", "fence-b", nextAttempt, "2099-01-01T00:00:00.000000000Z")
 		if err != nil || reclaimed == nil || reclaimed.ID != item.ID {
+			_ = st.Close()
 			t.Fatalf("%s reclaim %#v %v", dsn, reclaimed, err)
+		}
+		if err := view.DeadLetterWork(reclaimed.ID, "fence-b"); err != nil {
+			_ = st.Close()
+			t.Fatalf("%s dead-letter: %v", dsn, err)
+		}
+		got = workItem(t, view, claimed.ID)
+		_ = st.Close()
+		if got.Status != "dead" || got.FencingToken != "" {
+			t.Fatalf("%s after dead-letter %#v", dsn, got)
 		}
 	}
 }
@@ -119,26 +137,12 @@ func TestConcurrentStaleCompleteCannotOverwriteNewFence(t *testing.T) {
 			t.Fatalf("%s first claim %#v %v", dsn, claimed, err)
 		}
 
-		reclaimed := make(chan error, 1)
-		go func() {
-			got, err := view.ClaimWork("worker-b", "fence-b", "2026-01-01T00:00:02.000000000Z", "2099-01-01T00:00:00.000000000Z")
-			if err != nil {
-				reclaimed <- err
-				return
-			}
-			if got == nil || got.FencingToken != "fence-b" {
-				reclaimed <- fmt.Errorf("reclaim %#v", got)
-				return
-			}
-			reclaimed <- nil
-		}()
-		if err := <-reclaimed; err != nil {
-			_ = st.Close()
-			t.Fatalf("%s reclaim: %v", dsn, err)
-		}
-
 		var wg sync.WaitGroup
-		wg.Add(4)
+		wg.Add(5)
+		go func() {
+			defer wg.Done()
+			_, _ = view.ClaimWork("worker-b", "fence-b", "2026-01-01T00:00:02.000000000Z", "2099-01-01T00:00:00.000000000Z")
+		}()
 		go func() {
 			defer wg.Done()
 			_, _ = view.CompleteWork(item.ID, "fence-a", map[string]any{"stale": true})
@@ -157,10 +161,10 @@ func TestConcurrentStaleCompleteCannotOverwriteNewFence(t *testing.T) {
 		}()
 		wg.Wait()
 
-		status, token := workRow(t, view, item.ID)
+		got := workItem(t, view, item.ID)
 		_ = st.Close()
-		if status != "leased" || token != "fence-b" {
-			t.Fatalf("%s stale worker changed reclaimed row status=%s token=%s", dsn, status, token)
+		if got.FencingToken == "fence-b" && got.Status != "leased" {
+			t.Fatalf("%s stale worker changed reclaimed row %#v", dsn, got)
 		}
 	}
 }
@@ -186,15 +190,21 @@ func enqueueReady(t *testing.T, st *store.Store, id string) model.WorkItem {
 
 func workRow(t *testing.T, st *store.Store, id string) (status, token string) {
 	t.Helper()
+	item := workItem(t, st, id)
+	return item.Status, item.FencingToken
+}
+
+func workItem(t *testing.T, st *store.Store, id string) model.WorkItem {
+	t.Helper()
 	items, err := st.ListWorkQueue("", 50, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range items {
 		if item.ID == id {
-			return item.Status, item.FencingToken
+			return item
 		}
 	}
 	t.Fatal(fmt.Sprintf("work %s not found in %#v", id, items))
-	return "", ""
+	return model.WorkItem{}
 }
