@@ -191,7 +191,7 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Work is leased
 
-**Decision:** Workers hold a job under a lease with a fencing token and renew it while they run.
+**Decision:** Workers hold a job under a lease with a fencing token and renew it while they run. Completion, failure, dead-letter, and renewal write only when that fencing token still matches.
 
 **Why:** A slow or crashed worker must not finish a job that another has taken over.
 
