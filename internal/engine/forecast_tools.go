@@ -23,7 +23,7 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 		"properties": map[string]any{
 			"values":        numberSeries(),
 			"history":       numberSeries(),
-			"inventory":     map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "Stock for the same periods. Periods with no stock and no sales are filled in before fitting."},
+			"inventory":     map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "Stock for the same periods, or one more level than flows when a level is recorded at each end of a period. Periods with no stock and no sales are filled in before fitting."},
 			"horizon":       map[string]any{"type": "integer"},
 			"period":        map[string]any{"type": "integer"},
 			"model":         map[string]any{"type": "string"},
@@ -46,7 +46,7 @@ func (f *Factory) forecastBuiltinTools() []registeredTool {
 			"properties": map[string]any{
 				"sales":     map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
 				"values":    map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
-				"inventory": map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
+				"inventory": map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "Stock for the same periods, or one more level than sales when a level is recorded at each end of a period."},
 			},
 		}),
 		builtinTool(forecast.ToolReconcileHierarchy, "Reconcile hierarchical forecasts with MinT OLS and optional non-negativity so children sum to parents.", map[string]any{
