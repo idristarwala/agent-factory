@@ -15,4 +15,4 @@ Read this when you change corrections, lesson replay or activation, conflicts, c
 - A rule that contradicts one that is on waits for `POST /api/conflicts/{id}/settle`. The newest does not win by default. A rule about the team makes the steward redesign the team it built, once.
 - HTTP: `GET/POST /api/domains/{id}/rules`, `POST /api/domains/{id}/rules/learn`, `POST /api/rules/{id}/approve|pause`. CLI: `agent-factory rules`, `agent-factory feedback`. Proposals carry `rules`: the rules in force for the answer and where each came from. The scheduler learns for steward-built domains only.
 
-Lesson states in code: `captured`, `understood`, `under_assessment`, `on_trial`, `held`, `active`, `paused`, `closed`. Withdrawal sets `closed`.
+Lesson states in code: `captured`, `understood`, `under_assessment`, `on_trial`, `held`, `active`, `paused`, `closed`. Withdrawal sets `closed`. Withdrawal and pause look up in-flight proposals and actions through the indexed `lesson_usage` table instead of scanning every proposal and action record.

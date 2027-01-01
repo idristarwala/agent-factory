@@ -96,15 +96,16 @@ export DATABASE_URL="postgres://user:pass@host:5432/agent_factory?sslmode=requir
 
 Schema migrations run automatically and only once. `agent-factory db status` shows them, and `db rollback` reverts the latest.
 
-Set `AGENT_FACTORY_TENANT_ID` to isolate one tenant's rows in a shared database.
+Set `AGENT_FACTORY_TENANT_ID` to isolate one tenant's rows in a shared database. The default empty tenant is isolated the same way: a bound tenant never sees another tenant's rows.
 
 ## Goal builds
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD` | `25` | Spending limit in USD for a goal build that does not set one. Must be greater than zero. `agent-factory build --spending-limit`, `spending_limit` on `POST /api/swarms/builds`, and the web build form override it for one build |
+| `AGENT_FACTORY_DEFAULT_BUILD_TOKENS` | `3000000` | Token cap for a goal build that does not set one. Must be a whole number greater than zero. `agent-factory build --max-tokens`, `max_tokens` on `POST /api/swarms/builds`, and the web build form override it for one build. When the token cap is omitted and the spending limit is above the factory default, the cap is scaled up in the same proportion so the larger budget can still be spent on design |
 
-The chosen limit is stored on the build record and becomes the new domain's spending limit.
+The chosen spending limit is stored on the build record and becomes the new domain's spending limit. The token cap is stored on the build record. The spending limit remains the hard stop on money.
 
 ## Workers
 

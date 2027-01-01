@@ -179,7 +179,7 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Two databases, one behavior
 
-**Decision:** SQLite runs on one machine without setup. PostgreSQL runs on many nodes. Both pass the same safety tests.
+**Decision:** SQLite runs on one machine without setup. PostgreSQL runs on many nodes. Both pass the same safety tests. Tenant filters are applied on every store read and write, and lesson withdrawal uses an indexed usage table rather than a full record scan.
 
 **Why:** Trying the system should need nothing installed, and production should need no rewrite.
 
@@ -234,6 +234,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 **Decision:** Every release is compared with classical methods, SQL search, and a single model on the same data. Losses are published with wins. A numeric steward goal is also scored against repeating each case's latest known value, and "goal met" requires a configurable skill margin over that baseline.
 
 **Why:** Beating an earlier version of itself does not show that a system is useful. Repeating today's value can already score high closeness, so that score alone is not enough.
+
+### Goal builds have a spending limit and a token cap
+
+**Decision:** The owner can set both how much a goal build may spend and how many tokens it may use. A larger spending limit raises the default token cap in the same proportion. The spending limit remains the hard stop on money, and the build reports which limit stopped it.
+
+**Why:** A fixed token cap stopped design work after a larger spending limit had been set, so the extra budget could not be used.
 
 ### Keep holdouts sealed
 

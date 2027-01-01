@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/canonical"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -41,7 +40,8 @@ func (s *Store) GetPin(id string) (*model.DecisionPin, error) {
 	var pin model.DecisionPin
 	var found bool
 	err := s.retryBusy(func() error {
-		got, err := s.scanPin(s.reader().QueryRow(s.q(`SELECT id, domain_id, subject_id, field, value, reason, actor_id, created_at, released_at, released_by, active FROM decision_pins WHERE id = ?`), id))
+		query, args := s.bindTenant(`SELECT id, domain_id, subject_id, field, value, reason, actor_id, created_at, released_at, released_by, active FROM decision_pins WHERE id = ?`, []any{id}, "", true)
+		got, err := s.scanPin(s.reader().QueryRow(s.q(query), args...))
 		if err == sql.ErrNoRows {
 			found = false
 			return nil
@@ -68,13 +68,13 @@ func (s *Store) ActivePinTx(tx *sql.Tx, domainID, subjectID, field string) (*mod
 }
 
 func (s *Store) activePinQuery(tx *sql.Tx, domainID, subjectID, field string) (*model.DecisionPin, error) {
-	query := s.q(`SELECT id, domain_id, subject_id, field, value, reason, actor_id, created_at, released_at, released_by, active
-		FROM decision_pins WHERE domain_id = ? AND subject_id = ? AND field = ? AND active = 1`)
+	query, args := s.bindTenant(`SELECT id, domain_id, subject_id, field, value, reason, actor_id, created_at, released_at, released_by, active
+		FROM decision_pins WHERE domain_id = ? AND subject_id = ? AND field = ? AND active = 1`, []any{domainID, subjectID, field}, "", true)
 	var row *sql.Row
 	if tx != nil {
-		row = tx.QueryRow(query, domainID, subjectID, field)
+		row = tx.QueryRow(s.q(query), args...)
 	} else {
-		row = s.reader().QueryRow(query, domainID, subjectID, field)
+		row = s.reader().QueryRow(s.q(query), args...)
 	}
 	pin, err := s.scanPin(row)
 	if err == sql.ErrNoRows {
@@ -99,14 +99,7 @@ func (s *Store) ListPins(domainID string, activeOnly bool) ([]model.DecisionPin,
 	case activeOnly:
 		query += ` WHERE active = 1`
 	}
-	if tenant := s.currentTenantID(); tenant != "" {
-		if strings.Contains(query, " WHERE ") {
-			query += ` AND tenant_id = ?`
-		} else {
-			query += ` WHERE tenant_id = ?`
-		}
-		args = append(args, tenant)
-	}
+	query, args = s.bindTenant(query, args, "", domainID != "" || activeOnly)
 	query += ` ORDER BY created_at, id`
 	var out []model.DecisionPin
 	err := s.retryBusy(func() error {
@@ -136,7 +129,8 @@ func (s *Store) ListPins(domainID string, activeOnly bool) ([]model.DecisionPin,
 }
 
 func (s *Store) ReleasePinTx(tx *sql.Tx, id, actorID, at string) error {
-	res, err := tx.Exec(s.q(`UPDATE decision_pins SET active = 0, released_at = ?, released_by = ? WHERE id = ? AND active = 1`), at, actorID, id)
+	query, args := s.bindTenant(`UPDATE decision_pins SET active = 0, released_at = ?, released_by = ? WHERE id = ? AND active = 1`, []any{at, actorID, id}, "", true)
+	res, err := tx.Exec(s.q(query), args...)
 	if err != nil {
 		return err
 	}
@@ -194,7 +188,8 @@ func (s *Store) PutProposalSetMemberTx(tx *sql.Tx, setID, proposalID, caseID str
 
 func (s *Store) ReplaceProposalSetMemberTx(tx *sql.Tx, setID, oldProposalID, newProposalID, caseID string, position int) error {
 	if oldProposalID != "" && oldProposalID != newProposalID {
-		if _, err := tx.Exec(s.q(`DELETE FROM proposal_set_members WHERE set_id = ? AND proposal_id = ?`), setID, oldProposalID); err != nil {
+		del, delArgs := s.bindTenant(`DELETE FROM proposal_set_members WHERE set_id = ? AND proposal_id = ?`, []any{setID, oldProposalID}, "", true)
+		if _, err := tx.Exec(s.q(del), delArgs...); err != nil {
 			return err
 		}
 	}
@@ -235,16 +230,16 @@ func (s *Store) GetProposalSetTx(tx *sql.Tx, id string) (*model.ProposalSet, err
 }
 
 func (s *Store) loadProposalSet(tx *sql.Tx, id string) (model.ProposalSet, error) {
-	query := s.q(`SELECT id, domain_id, title, state, manifest, created_at, decided_at, actor_id, comment, hold_reason, version FROM proposal_sets WHERE id = ?`)
+	query, args := s.bindTenant(`SELECT id, domain_id, title, state, manifest, created_at, decided_at, actor_id, comment, hold_reason, version FROM proposal_sets WHERE id = ?`, []any{id}, "", true)
 	var row *sql.Row
 	if tx != nil {
 		lock := query
 		if s.dialect == Postgres {
 			lock += ` FOR UPDATE`
 		}
-		row = tx.QueryRow(lock, id)
+		row = tx.QueryRow(s.q(lock), args...)
 	} else {
-		row = s.reader().QueryRow(query, id)
+		row = s.reader().QueryRow(s.q(query), args...)
 	}
 	var set model.ProposalSet
 	var decidedAt, actorID, comment, holdReason sql.NullString
@@ -273,13 +268,14 @@ func (s *Store) loadProposalSet(tx *sql.Tx, id string) (model.ProposalSet, error
 }
 
 func (s *Store) listSetMembers(tx *sql.Tx, setID string) ([][2]string, error) {
-	query := s.q(`SELECT proposal_id, case_id FROM proposal_set_members WHERE set_id = ? ORDER BY position, proposal_id`)
+	query, args := s.bindTenant(`SELECT proposal_id, case_id FROM proposal_set_members WHERE set_id = ?`, []any{setID}, "", true)
+	query += ` ORDER BY position, proposal_id`
 	var rows *sql.Rows
 	var err error
 	if tx != nil {
-		rows, err = tx.Query(query, setID)
+		rows, err = tx.Query(s.q(query), args...)
 	} else {
-		rows, err = s.reader().Query(query, setID)
+		rows, err = s.reader().Query(s.q(query), args...)
 	}
 	if err != nil {
 		return nil, err
@@ -303,14 +299,7 @@ func (s *Store) ListProposalSets(domainID string) ([]model.ProposalSet, error) {
 		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
 	}
-	if tenant := s.currentTenantID(); tenant != "" {
-		if strings.Contains(query, " WHERE ") {
-			query += ` AND tenant_id = ?`
-		} else {
-			query += ` WHERE tenant_id = ?`
-		}
-		args = append(args, tenant)
-	}
+	query, args = s.bindTenant(query, args, "", domainID != "")
 	query += ` ORDER BY created_at, id`
 	var ids []string
 	err := s.retryBusy(func() error {
@@ -349,7 +338,8 @@ func (s *Store) ListProposalSets(domainID string) ([]model.ProposalSet, error) {
 func (s *Store) SetIDForProposal(proposalID string) (string, error) {
 	var setID string
 	err := s.retryBusy(func() error {
-		err := s.reader().QueryRow(s.q(`SELECT set_id FROM proposal_set_members WHERE proposal_id = ?`), proposalID).Scan(&setID)
+		query, args := s.bindTenant(`SELECT set_id FROM proposal_set_members WHERE proposal_id = ?`, []any{proposalID}, "", true)
+		err := s.reader().QueryRow(s.q(query), args...).Scan(&setID)
 		if err == sql.ErrNoRows {
 			setID = ""
 			return nil
@@ -361,7 +351,8 @@ func (s *Store) SetIDForProposal(proposalID string) (string, error) {
 
 func (s *Store) SetIDForProposalTx(tx *sql.Tx, proposalID string) (string, error) {
 	var setID string
-	err := tx.QueryRow(s.q(`SELECT set_id FROM proposal_set_members WHERE proposal_id = ?`), proposalID).Scan(&setID)
+	query, args := s.bindTenant(`SELECT set_id FROM proposal_set_members WHERE proposal_id = ?`, []any{proposalID}, "", true)
+	err := tx.QueryRow(s.q(query), args...).Scan(&setID)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -391,7 +382,8 @@ func (s *Store) GetBulkPreview(id string) (*model.BulkPreview, error) {
 	err := s.retryBusy(func() error {
 		var body string
 		var used int
-		err := s.reader().QueryRow(s.q(`SELECT body, used FROM bulk_previews WHERE id = ?`), id).Scan(&body, &used)
+		query, args := s.bindTenant(`SELECT body, used FROM bulk_previews WHERE id = ?`, []any{id}, "", true)
+		err := s.reader().QueryRow(s.q(query), args...).Scan(&body, &used)
 		if err == sql.ErrNoRows {
 			found = false
 			return nil
@@ -413,7 +405,8 @@ func (s *Store) GetBulkPreview(id string) (*model.BulkPreview, error) {
 }
 
 func (s *Store) MarkBulkPreviewUsedTx(tx *sql.Tx, id string) error {
-	res, err := tx.Exec(s.q(`UPDATE bulk_previews SET used = 1 WHERE id = ? AND used = 0`), id)
+	query, args := s.bindTenant(`UPDATE bulk_previews SET used = 1 WHERE id = ? AND used = 0`, []any{id}, "", true)
+	res, err := tx.Exec(s.q(query), args...)
 	if err != nil {
 		return err
 	}
@@ -425,7 +418,8 @@ func (s *Store) MarkBulkPreviewUsedTx(tx *sql.Tx, id string) error {
 		return fmt.Errorf("bulk preview %s was already used", id)
 	}
 	var body string
-	if err := tx.QueryRow(s.q(`SELECT body FROM bulk_previews WHERE id = ?`), id).Scan(&body); err != nil {
+	bodyQuery, bodyArgs := s.bindTenant(`SELECT body FROM bulk_previews WHERE id = ?`, []any{id}, "", true)
+	if err := tx.QueryRow(s.q(bodyQuery), bodyArgs...).Scan(&body); err != nil {
 		return err
 	}
 	var preview model.BulkPreview
@@ -437,7 +431,8 @@ func (s *Store) MarkBulkPreviewUsedTx(tx *sql.Tx, id string) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(s.q(`UPDATE bulk_previews SET body = ? WHERE id = ?`), string(raw), id)
+	upd, updArgs := s.bindTenant(`UPDATE bulk_previews SET body = ? WHERE id = ?`, []any{string(raw), id}, "", true)
+	_, err = tx.Exec(s.q(upd), updArgs...)
 	return err
 }
 
