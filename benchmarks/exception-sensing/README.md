@@ -37,3 +37,13 @@ python3 benchmarks/exception-sensing/inventory/prepare.py --offline
 python3 benchmarks/exception-sensing/inventory/score.py --offline
 python3 -m unittest discover -s benchmarks/exception-sensing/inventory/tests
 ```
+
+## Perpetual inventory
+
+`perpetual/generate.py` writes a seeded train and held-out set with planted scenarios, null controls, and near misses. Labels stay out of the agent files. CI regenerates the set offline and makes no network or paid calls.
+
+```bash
+python3 benchmarks/exception-sensing/perpetual/generate.py --offline
+python3 benchmarks/exception-sensing/perpetual/score.py --offline
+python3 -m unittest discover -s benchmarks/exception-sensing/perpetual/tests
+```
