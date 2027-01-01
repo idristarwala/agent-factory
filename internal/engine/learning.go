@@ -1111,8 +1111,6 @@ func (f *Factory) ActivateLessonForce(lessonID, actorID string, consented []stri
 }
 
 func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented []string, force bool, overrideReason string) (model.Configuration, error) {
-	f.ruleMu.Lock()
-	defer f.ruleMu.Unlock()
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
 		return model.Configuration{}, f.refuse("Activate", "unknown lesson")
@@ -1199,6 +1197,21 @@ func (f *Factory) ActivateLessonForceReason(lessonID, actorID string, consented 
 		}
 		_ = gate
 	}
+	// The checks above can replay cases, which takes long. Nothing they judged may
+	// have changed since.
+	f.ruleMu.Lock()
+	defer f.ruleMu.Unlock()
+	checked := lesson
+	if lesson, err = f.getLesson(lessonID); err != nil {
+		return model.Configuration{}, err
+	}
+	if d, err = f.getDomain(lesson.DomainID); err != nil {
+		return model.Configuration{}, err
+	}
+	if lesson.State != checked.State || !sameRule(lesson, checked) || d.CurrentConfigurationID != current.ID {
+		return model.Configuration{}, f.refuse("Activate", "the lesson or the domain changed during the checks; try again")
+	}
+	lesson.Evidence = checked.Evidence
 	lessons := append(append([]string{}, current.ActiveLessonIDs...), lesson.ID)
 	cfg := f.newConfiguration(d, &current, lessons)
 	lesson.State = model.LessonActive
