@@ -166,12 +166,12 @@ func thoughtsBefore(call ToolCall, model string) []map[string]any {
 	return thoughts.Items
 }
 
-// withoutOpenAIThoughts drops reasoning that only OpenAI can read, for a case
-// that moved to another provider.
-func withoutOpenAIThoughts(calls []ToolCall) []ToolCall {
+// withoutForeignThoughts drops reasoning that only OpenAI or Claude can read,
+// for a case that moved to another provider.
+func withoutForeignThoughts(calls []ToolCall) []ToolCall {
 	out := make([]ToolCall, len(calls))
 	for i, call := range calls {
-		if strings.HasPrefix(call.ThoughtSignature, openaiThoughtPrefix) {
+		if strings.HasPrefix(call.ThoughtSignature, openaiThoughtPrefix) || strings.HasPrefix(call.ThoughtSignature, claudeThoughtPrefix) {
 			call.ThoughtSignature = ""
 		}
 		out[i] = call
