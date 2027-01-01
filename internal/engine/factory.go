@@ -310,6 +310,7 @@ func (f *Factory) WithTenant(ctx context.Context) *Factory {
 	// Request clones must share process maps. A nil map assigned on a clone
 	// would otherwise disappear before the next request, including MCP OAuth state.
 	f.shareRuntimeMaps()
+	_ = f.loopState()
 	f.sharedLessonsState()
 	clone := *f
 	if f.Store != nil {

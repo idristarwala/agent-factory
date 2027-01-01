@@ -11,32 +11,40 @@ import (
 )
 
 type fakeHost struct {
-	mu         sync.Mutex
-	now        time.Time
-	work       map[string]map[string]any
-	cases      map[string]model.Case
-	domains    map[string]model.Domain
-	actions    []model.Action
-	live       map[string]bool
-	events     []string
-	saved      []string
-	fenceOK    bool
-	pending    bool
-	intakeErr  error
-	observeErr error
-	propose    model.Proposal
-	proposeErr error
-	checkErr   error
+	mu                sync.Mutex
+	now               time.Time
+	work              map[string]map[string]any
+	cases             map[string]model.Case
+	domains           map[string]model.Domain
+	actions           []model.Action
+	live              map[string]bool
+	events            []string
+	saved             []string
+	savedVals         map[string]any
+	fenceOK           bool
+	fenceCalls        int
+	staleAfterPropose bool
+	pending           bool
+	intakeErr         error
+	observeErr        error
+	propose           model.Proposal
+	proposeErr        error
+	checkErr          error
+	failNext          string
+	failWorkID        string
+	deadLetter        []string
+	recoveries        int
 }
 
 func newFakeHost() *fakeHost {
 	return &fakeHost{
-		now:     time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC),
-		work:    map[string]map[string]any{},
-		cases:   map[string]model.Case{},
-		domains: map[string]model.Domain{},
-		live:    map[string]bool{},
-		fenceOK: true,
+		now:       time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC),
+		work:      map[string]map[string]any{},
+		cases:     map[string]model.Case{},
+		domains:   map[string]model.Domain{},
+		live:      map[string]bool{},
+		savedVals: map[string]any{},
+		fenceOK:   true,
 	}
 }
 
@@ -52,6 +60,10 @@ func (h *fakeHost) Save(kind, id string, value any) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.saved = append(h.saved, kind+":"+id)
+	if h.savedVals == nil {
+		h.savedVals = map[string]any{}
+	}
+	h.savedVals[kind+":"+id] = value
 	return nil
 }
 func (h *fakeHost) Get(kind, id string) (map[string]any, error) {
@@ -66,18 +78,31 @@ func (h *fakeHost) ClaimWork(workerID, token, now, leaseUntil string) (*model.Wo
 func (h *fakeHost) CompleteWork(workID, token string, result map[string]any) (bool, error) {
 	return true, nil
 }
-func (h *fakeHost) FailWork(workID, token, nextAttempt string) error { return nil }
-func (h *fakeHost) DeadLetterWork(workID, token string) error        { return nil }
+func (h *fakeHost) FailWork(workID, token, nextAttempt string) error {
+	h.failWorkID = workID
+	h.failNext = nextAttempt
+	return nil
+}
+func (h *fakeHost) DeadLetterWork(workID, token string) error {
+	h.deadLetter = append(h.deadLetter, workID)
+	return nil
+}
 func (h *fakeHost) RenewLease(workID, token, leaseUntil string) (bool, error) {
 	return true, nil
 }
-func (h *fakeHost) RecoverLeases(now string) error { return nil }
+func (h *fakeHost) RecoverLeases(now string) error {
+	h.recoveries++
+	return nil
+}
 func (h *fakeHost) LiveLeasedCases(now string) (map[string]bool, error) {
 	return h.live, nil
 }
-func (h *fakeHost) WorkFenceMatches(workID, token string) (bool, error) { return h.fenceOK, nil }
-func (h *fakeHost) PendingDeferred(caseID string) bool                  { return h.pending }
-func (h *fakeHost) SentActions() ([]model.Action, error)                { return h.actions, nil }
+func (h *fakeHost) WorkFenceMatches(workID, token string) (bool, error) {
+	h.fenceCalls++
+	return h.fenceOK, nil
+}
+func (h *fakeHost) PendingDeferred(caseID string) bool   { return h.pending }
+func (h *fakeHost) SentActions() ([]model.Action, error) { return h.actions, nil }
 func (h *fakeHost) GetCase(id string) (model.Case, error) {
 	c, ok := h.cases[id]
 	if !ok {
@@ -112,6 +137,9 @@ func (h *fakeHost) Propose(caseID string) (model.Proposal, error) {
 	c := h.cases[caseID]
 	c.ProposalID = h.propose.ID
 	h.cases[caseID] = c
+	if h.staleAfterPropose {
+		h.fenceOK = false
+	}
 	return h.propose, nil
 }
 func (h *fakeHost) Check(proposalID string) error { return h.checkErr }
