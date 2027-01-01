@@ -68,7 +68,7 @@ flowchart LR
 
 The CLI, API, and domain files call a rule a `lesson`. [Names in the app](docs/getting-started.md#names-in-the-app) lists the other differences.
 
-[Architecture](docs/ARCHITECTURE.md) covers the request flow, storage, and state machines.
+[Architecture](docs/ARCHITECTURE.md) covers the request flow, storage, and state machines. Prove It scorecards are built in `internal/scorecard`.
 
 ## Use a live model
 
