@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Docs
+
+- Claude reviews Grok's pull requests, and Grok reviews Claude's. Antigravity no longer reviews. Copilot reviews do not count. Ask for review with `Ready for review: <full sha>`. The unused `gemini-review` label is no longer required. See #796.
+
 ### Store
 
 - Lesson withdrawal and pause look up affected proposals and actions in the indexed `lesson_usage` table. Schema version 25 backfills that table from existing records. Saving a proposal or action updates the record and its usage rows in one transaction. Tenant filters are bound with typed helpers, including the default empty tenant, and store tests cover every migration up and down on SQLite and PostgreSQL. The Go coverage floor is 60%. See #761.

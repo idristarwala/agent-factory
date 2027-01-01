@@ -1,7 +1,7 @@
 <!-- shared-agent-rules:start -->
 ## Rules for every agent
 
-Several agents share this repository. Antigravity reviews, any other agent can build, and any building agent (Claude, Grok, Codex) may merge when CI is green, no review thread is unresolved, and the latest commit has Antigravity's `Review by <agent> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed. Read "Working with other agents", "Code Review Rules", and "Invariants" at the top of the root `AGENTS.md` before you change or review anything. If this file and `AGENTS.md` disagree, `AGENTS.md` wins.
+Claude and Grok share this repository and review each other's pull requests. Claude reviews Grok's work. Grok reviews Claude's work. Nobody reviews their own pull request. Copilot reviews do not count. Antigravity no longer reviews. Any building agent (Claude, Grok, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed. Read "Working with other agents", "Code Review Rules", and "Invariants" at the top of the root `AGENTS.md` before you change or review anything. If this file and `AGENTS.md` disagree, `AGENTS.md` wins.
 
 **If you are building**
 
@@ -9,16 +9,16 @@ Several agents share this repository. Antigravity reviews, any other agent can b
 2. Claim it with an issue comment: `Claimed by <agent>, branch <branch>`. Add your own agent label to the issue and the pull request.
 3. Work on your own branch from the latest `main`. Never push to `main` or to another agent's branch.
 4. Open a draft pull request early and keep its Handoff section current.
-5. When CI is green, mark it ready, comment `Ready for review: <commit>`, and add the `gemini-review` label. Never skip or weaken a test to get there.
+5. When CI is green, mark it ready and comment `Ready for review: <full sha>`. Name Claude as reviewer of Grok's pull request, and Grok as reviewer of Claude's. Do not add the unused `gemini-review` label. Never skip or weaken a test to get there.
 
 **If you are reviewing**
 
-Antigravity's queue is the open pull requests labeled `gemini-review`.
+The queue is the other agent's open pull requests that have `Ready for review: <full sha>` on the latest commit and no matching ready-to-merge verdict yet.
 
-1. Never review your own work. If Antigravity built the change, another agent reviews it.
+1. Never review your own work. Claude reviews Grok. Grok reviews Claude.
 2. Read the issue, the full diff, and the CI results, and run the tests for the changed packages.
 3. Put each problem in an inline comment that starts with `Blocking:` or `Optional:`. Do not push fixes to the author's branch.
-4. Finish with `Review by <agent> at <commit>: ready to merge` or `Review by <agent> at <commit>: changes needed`, then remove the `gemini-review` label.
+4. Finish with `Review by <Claude|Grok> at <commit>: ready to merge` or `Review by <Claude|Grok> at <commit>: changes needed`. The verdict must name the latest commit.
 
 `AGENTS.md` also lists the build and test commands and which `docs/agents/` file to read for each area. Do not add release notes or status text to this file.
 <!-- shared-agent-rules:end -->
