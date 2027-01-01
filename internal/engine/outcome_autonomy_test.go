@@ -431,3 +431,61 @@ func TestOutcomeAutonomySchedulerLoop(t *testing.T) {
 		t.Fatalf("scheduler loop %#v", reports)
 	}
 }
+
+func TestOutcomeAutonomyRespectsSpendingRules(t *testing.T) {
+	f := openFactory(t)
+	min := 0.0
+	_, _, err := f.Define(engine.DefineInput{
+		Goal: "Forecast demand", CaseDefinition: "sku",
+		Authorities: map[string][]string{"owner": {"decide", "act", "policy"}},
+		People:      []model.Person{owner()},
+		AnswerFields: []model.AnswerField{
+			{Name: "forecast", Type: "number", Required: true, Min: &min},
+		},
+		Risk: "low", SpendingLimit: 0, HMax: 0.2, ExpertTimeLimit: 20,
+		OutcomeAutonomy: autonomyConfig(),
+	})
+	if err == nil {
+		t.Fatal("a missing spending limit must stay an error; it is not unlimited")
+	}
+
+	d, _, err := f.Define(engine.DefineInput{
+		Goal: "Forecast demand and act on confirmed findings", CaseDefinition: "sku",
+		Authorities: map[string][]string{"owner": {"decide", "act", "policy"}, "clerk": {"decide", "act"}},
+		People:      []model.Person{owner()},
+		AnswerFields: []model.AnswerField{
+			{Name: "forecast", Type: "number", Required: true, Min: &min, Scoring: &model.ScoringConfig{Mode: "numeric", Metric: "smape"}},
+			{Name: "category", Type: "enum", Required: true, Enum: []string{"shoes", "apparel"}},
+		},
+		AllowedActions: []string{"update_forecast"},
+		Risk:           "low", UnlimitedSpending: true, HMax: 0.2, ExpertTimeLimit: 20,
+		Sources:          []map[string]any{{"name": "sku"}},
+		Checks:           []map[string]any{{"name": "format"}, {"name": "allowed"}, {"name": "citations"}},
+		RandomReviewRate: engine.Float64Ptr(-1),
+		Scoring:          &model.ScoringConfig{Mode: "numeric", Metric: "smape"},
+		GovernanceMode:   model.GovernanceAutonomous,
+		OutcomeAutonomy:  autonomyConfig(),
+		OfflineRules: []map[string]any{{
+			"when": "default", "fields": map[string]any{"forecast": 100.0, "category": "shoes"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.UnlimitedSpending || d.LimitUSD() != model.NoLimitUSD {
+		t.Fatalf("unlimited domain %#v", d)
+	}
+	scoreForecasts(t, f, d.ID, 5, 100, "unl-")
+	trust, err := f.ListFindingTypeTrust(d.ID)
+	if err != nil || len(trust) == 0 {
+		t.Fatalf("unlimited spending should still score outcomes: %#v %v", trust, err)
+	}
+
+	limited := defineAutonomyDomain(t, f, model.GovernanceAutonomous)
+	if _, err := f.ReserveBudget(limited.ID, limited.SpendingLimit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ReserveBudget(limited.ID, 0.01); err == nil {
+		t.Fatal("an exhausted spending limit must still stop new reservations")
+	}
+}
