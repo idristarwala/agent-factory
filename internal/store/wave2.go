@@ -30,14 +30,7 @@ func (s *Store) ListEvalRuns(domainID string) ([]model.EvalRun, error) {
 		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
 	}
-	if tenant := s.currentTenantID(); tenant != "" {
-		if len(args) == 0 {
-			query += ` WHERE tenant_id = ?`
-		} else {
-			query += ` AND tenant_id = ?`
-		}
-		args = append(args, tenant)
-	}
+	query, args = s.bindTenant(query, args, "", domainID != "")
 	query += ` ORDER BY created_at DESC, id DESC`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -61,7 +54,8 @@ func (s *Store) ListEvalRuns(domainID string) ([]model.EvalRun, error) {
 
 func (s *Store) GetEvalRun(id string) (*model.EvalRun, error) {
 	var body string
-	err := s.reader().QueryRow(s.q(`SELECT body FROM eval_runs WHERE id = ?`), id).Scan(&body)
+	query, args := s.bindTenant(`SELECT body FROM eval_runs WHERE id = ?`, []any{id}, "", true)
+	err := s.reader().QueryRow(s.q(query), args...).Scan(&body)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -151,14 +145,7 @@ func (s *Store) ListTriggers(domainID string) ([]model.InboundTrigger, error) {
 		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
 	}
-	if tenant := s.currentTenantID(); tenant != "" {
-		if len(args) == 0 {
-			query += ` WHERE tenant_id = ?`
-		} else {
-			query += ` AND tenant_id = ?`
-		}
-		args = append(args, tenant)
-	}
+	query, args = s.bindTenant(query, args, "", domainID != "")
 	query += ` ORDER BY created_at, id`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
@@ -192,7 +179,9 @@ func (s *Store) ListTriggers(domainID string) ([]model.InboundTrigger, error) {
 }
 
 func (s *Store) ListDueScheduleTriggers(now string) ([]model.InboundTrigger, error) {
-	rows, err := s.reader().Query(s.q(`SELECT id FROM inbound_triggers WHERE kind = ? AND enabled = 1 AND (next_run_at IS NULL OR next_run_at <= ?) ORDER BY next_run_at, id`), "schedule", now)
+	query, args := s.bindTenant(`SELECT id FROM inbound_triggers WHERE kind = ? AND enabled = 1 AND (next_run_at IS NULL OR next_run_at <= ?)`, []any{"schedule", now}, "", true)
+	query += ` ORDER BY next_run_at, id`
+	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -253,8 +242,9 @@ func (s *Store) PutTriggerRun(run model.TriggerRun) (model.TriggerRun, bool, err
 
 func (s *Store) UpdateTriggerRun(run model.TriggerRun) error {
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`UPDATE trigger_runs SET case_id = ?, status = ?, detail = ? WHERE id = ?`),
-			emptyToNil(run.CaseID), run.Status, emptyToNil(run.Detail), run.ID)
+		query, args := s.bindTenant(`UPDATE trigger_runs SET case_id = ?, status = ?, detail = ? WHERE id = ?`,
+			[]any{emptyToNil(run.CaseID), run.Status, emptyToNil(run.Detail), run.ID}, "", true)
+		_, err := s.db.Exec(s.q(query), args...)
 		return err
 	})
 }

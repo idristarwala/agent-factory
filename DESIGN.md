@@ -179,7 +179,7 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Two databases, one behavior
 
-**Decision:** SQLite runs on one machine without setup. PostgreSQL runs on many nodes. Both pass the same safety tests.
+**Decision:** SQLite runs on one machine without setup. PostgreSQL runs on many nodes. Both pass the same safety tests. Tenant filters are applied on every store read and write, and lesson withdrawal uses an indexed usage table rather than a full record scan.
 
 **Why:** Trying the system should need nothing installed, and production should need no rewrite.
 

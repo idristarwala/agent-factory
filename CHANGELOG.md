@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Store
+
+- Lesson withdrawal and pause look up affected proposals and actions in the indexed `lesson_usage` table. Schema version 25 backfills that table from existing records. Saving a proposal or action updates the record and its usage rows in one transaction. Tenant filters are bound with typed helpers, including the default empty tenant, and store tests cover every migration up and down on SQLite and PostgreSQL. The Go coverage floor is 60%. See #761.
+
 ### Engine
 
 - The owner can set a goal build's token cap beside the spending limit. `agent-factory build --max-tokens N`, `max_tokens` on `POST /api/swarms/builds`, and the web build form take a whole number greater than zero. Builds that omit it use `AGENT_FACTORY_DEFAULT_BUILD_TOKENS`, or 3,000,000 when that is unset, scaled up when the spending limit is above the factory default so a larger budget can still be spent on design. Zero and invalid values are refused. The spending limit stays the hard stop on money. The build reports when the token limit stopped it. See #787.

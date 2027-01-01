@@ -25,7 +25,7 @@ func (s *Store) GetGovernance(key string) (string, error) {
 	var value string
 	err := s.retryBusy(func() error {
 		value = ""
-		query, args := s.withTenant(`SELECT value FROM governance_state WHERE key = ?`, []any{key})
+		query, args := s.bindTenant(`SELECT value FROM governance_state WHERE key = ?`, []any{key}, "", true)
 		scanErr := s.reader().QueryRow(s.q(query), args...).Scan(&value)
 		if scanErr == sql.ErrNoRows {
 			return nil
@@ -187,7 +187,7 @@ func (s *Store) BudgetSnapshot(domainID string, limit float64) (map[string]float
 func (s *Store) InsertOpenMembers(tx *sql.Tx, domainID, kind, caseID string, members []string) error {
 	for _, member := range members {
 		var existing string
-		query, args := s.withTenant(`SELECT case_id FROM open_members WHERE domain_id = ? AND case_kind = ? AND member_id = ?`, []any{domainID, kind, member})
+		query, args := s.bindTenant(`SELECT case_id FROM open_members WHERE domain_id = ? AND case_kind = ? AND member_id = ?`, []any{domainID, kind, member}, "", true)
 		err := tx.QueryRow(s.q(query), args...).Scan(&existing)
 		if err == nil {
 			return fmt.Errorf("item %s is already an open case of the same kind", member)
@@ -290,8 +290,8 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 		item.FencingToken = token
 		item.LeaseUntil = leaseUntil
 		item.Attempts++
-		if _, err := tx.Exec(s.q(`UPDATE work_queue SET status = ?, worker_id = ?, fencing_token = ?, lease_until = ?, attempts = ? WHERE id = ?`),
-			item.Status, item.WorkerID, item.FencingToken, item.LeaseUntil, item.Attempts, item.ID); err != nil {
+		if _, err := tx.Exec(s.q(`UPDATE work_queue SET status = ?, worker_id = ?, fencing_token = ?, lease_until = ?, attempts = ? WHERE id = ? AND COALESCE(tenant_id, '') = ?`),
+			item.Status, item.WorkerID, item.FencingToken, item.LeaseUntil, item.Attempts, item.ID, s.currentTenantID()); err != nil {
 			return err
 		}
 		if err := s.PutTx(tx, "work", item.ID, item); err != nil {
@@ -307,7 +307,7 @@ func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool,
 	ok := false
 	err := s.Tx(func(tx *sql.Tx) error {
 		var current sql.NullString
-		err := tx.QueryRow(s.q(`SELECT fencing_token FROM work_queue WHERE id = ?`), workID).Scan(&current)
+		err := tx.QueryRow(s.q(`SELECT fencing_token FROM work_queue WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()).Scan(&current)
 		if err == sql.ErrNoRows {
 			return nil
 		}
@@ -317,7 +317,7 @@ func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool,
 		if !current.Valid || current.String != token {
 			return nil
 		}
-		if _, err := tx.Exec(s.q(`UPDATE work_queue SET status = 'done' WHERE id = ?`), workID); err != nil {
+		if _, err := tx.Exec(s.q(`UPDATE work_queue SET status = 'done' WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()); err != nil {
 			return err
 		}
 		raw, err := s.GetTx(tx, "work", workID)
@@ -342,14 +342,14 @@ func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool,
 func (s *Store) FailWork(workID, token, nextAttempt string) error {
 	return s.Tx(func(tx *sql.Tx) error {
 		var current sql.NullString
-		err := tx.QueryRow(s.q(`SELECT fencing_token FROM work_queue WHERE id = ?`), workID).Scan(&current)
+		err := tx.QueryRow(s.q(`SELECT fencing_token FROM work_queue WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()).Scan(&current)
 		if err != nil {
 			return err
 		}
 		if !current.Valid || current.String != token {
 			return nil
 		}
-		if _, err = tx.Exec(s.q(`UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = ? WHERE id = ?`), nextAttempt, workID); err != nil {
+		if _, err = tx.Exec(s.q(`UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = ? WHERE id = ? AND COALESCE(tenant_id, '') = ?`), nextAttempt, workID, s.currentTenantID()); err != nil {
 			return err
 		}
 		raw, err := s.GetTx(tx, "work", workID)
@@ -371,7 +371,7 @@ func (s *Store) FailWork(workID, token, nextAttempt string) error {
 func (s *Store) WorkFenceMatches(workID, token string) (bool, error) {
 	var current sql.NullString
 	var status string
-	err := s.reader().QueryRow(s.q(`SELECT fencing_token, status FROM work_queue WHERE id = ?`), workID).Scan(&current, &status)
+	err := s.reader().QueryRow(s.q(`SELECT fencing_token, status FROM work_queue WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()).Scan(&current, &status)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -384,14 +384,14 @@ func (s *Store) WorkFenceMatches(workID, token string) (bool, error) {
 func (s *Store) DeadLetterWork(workID, token string) error {
 	return s.Tx(func(tx *sql.Tx) error {
 		var current sql.NullString
-		err := tx.QueryRow(s.q(`SELECT fencing_token FROM work_queue WHERE id = ?`), workID).Scan(&current)
+		err := tx.QueryRow(s.q(`SELECT fencing_token FROM work_queue WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()).Scan(&current)
 		if err != nil {
 			return err
 		}
 		if !current.Valid || current.String != token {
 			return nil
 		}
-		if _, err = tx.Exec(s.q(`UPDATE work_queue SET status = 'dead', fencing_token = NULL, worker_id = NULL, lease_until = NULL WHERE id = ?`), workID); err != nil {
+		if _, err = tx.Exec(s.q(`UPDATE work_queue SET status = 'dead', fencing_token = NULL, worker_id = NULL, lease_until = NULL WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()); err != nil {
 			return err
 		}
 		raw, err := s.GetTx(tx, "work", workID)
@@ -494,7 +494,7 @@ func (s *Store) RetryDeadWork(workID string) error {
 }
 
 func (s *Store) RecoverLeases(now string) error {
-	_, err := s.db.Exec(s.q(`UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL WHERE status = 'leased' AND lease_until IS NOT NULL AND lease_until < ?`), now)
+	_, err := s.db.Exec(s.q(`UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL WHERE status = 'leased' AND lease_until IS NOT NULL AND lease_until < ? AND COALESCE(tenant_id, '') = ?`), now, s.currentTenantID())
 	return err
 }
 
@@ -529,7 +529,7 @@ func (s *Store) RenewLease(workID, token, leaseUntil string) (bool, error) {
 	err := s.Tx(func(tx *sql.Tx) error {
 		var current sql.NullString
 		var status string
-		err := tx.QueryRow(s.q(`SELECT fencing_token, status FROM work_queue WHERE id = ?`), workID).Scan(&current, &status)
+		err := tx.QueryRow(s.q(`SELECT fencing_token, status FROM work_queue WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()).Scan(&current, &status)
 		if err == sql.ErrNoRows {
 			return nil
 		}
@@ -539,7 +539,7 @@ func (s *Store) RenewLease(workID, token, leaseUntil string) (bool, error) {
 		if status != "leased" || !current.Valid || current.String != token {
 			return nil
 		}
-		if _, err := tx.Exec(s.q(`UPDATE work_queue SET lease_until = ? WHERE id = ?`), leaseUntil, workID); err != nil {
+		if _, err := tx.Exec(s.q(`UPDATE work_queue SET lease_until = ? WHERE id = ? AND COALESCE(tenant_id, '') = ?`), leaseUntil, workID, s.currentTenantID()); err != nil {
 			return err
 		}
 		raw, err := s.GetTx(tx, "work", workID)
@@ -572,14 +572,7 @@ func (s *Store) UsageTotals(domainID string) (map[string]float64, error) {
 		query += ` WHERE domain_id = ?`
 		args = append(args, domainID)
 	}
-	if tenant := s.currentTenantID(); tenant != "" {
-		if len(args) == 0 {
-			query += ` WHERE tenant_id = ?`
-		} else {
-			query += ` AND tenant_id = ?`
-		}
-		args = append(args, tenant)
-	}
+	query, args = s.bindTenant(query, args, "", domainID != "")
 	var prompt, completion, reasoning, total, calls float64
 	var cost float64
 	err := s.reader().QueryRow(s.q(query), args...).Scan(&prompt, &completion, &reasoning, &total, &cost, &calls)
@@ -622,7 +615,7 @@ func (s *Store) ConsumeStanding(tx *sql.Tx, permID string, amount float64, now s
 
 func (s *Store) HasOpenWork(caseID string) (bool, error) {
 	var n int
-	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM work_queue WHERE case_id = ? AND status IN ('ready', 'leased')`), caseID).Scan(&n)
+	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM work_queue WHERE case_id = ? AND status IN ('ready', 'leased') AND COALESCE(tenant_id, '') = ?`), caseID, s.currentTenantID()).Scan(&n)
 	return n > 0, err
 }
 

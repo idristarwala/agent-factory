@@ -50,7 +50,7 @@ func (s *Store) recordKey(id string) string {
 }
 
 func (s *Store) GetStream(id string) (*model.DurableStream, error) {
-	query, args := s.withTenant(`SELECT id, content_type, closed, next_seq, created_at, closed_at FROM durable_streams WHERE id = ?`, []any{s.streamKey(id)})
+	query, args := s.bindTenant(`SELECT id, content_type, closed, next_seq, created_at, closed_at FROM durable_streams WHERE id = ?`, []any{s.streamKey(id)}, "", true)
 	row := s.reader().QueryRow(s.q(query), args...)
 	var rec model.DurableStream
 	var closed int

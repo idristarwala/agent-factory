@@ -78,7 +78,7 @@ func (s *Store) Retain(policy RetentionPolicy, now time.Time) ([]ArchiveResult, 
 	}
 	var out []ArchiveResult
 	if policy.EventsTTL > 0 {
-		got, err := s.archiveQuery("events", `SELECT seq, at, kind, body FROM events WHERE at < ? ORDER BY seq`, clock.Format(now.Add(-policy.EventsTTL)), policy, func(rows *sql.Rows) (map[string]any, error) {
+		got, err := s.archiveQuery("events", `SELECT seq, at, kind, body FROM events WHERE at < ?`, clock.Format(now.Add(-policy.EventsTTL)), policy, func(rows *sql.Rows) (map[string]any, error) {
 			var seq int64
 			var at, kind, body string
 			if err := rows.Scan(&seq, &at, &kind, &body); err != nil {
@@ -190,7 +190,10 @@ func (s *Store) Retain(policy RetentionPolicy, now time.Time) ([]ArchiveResult, 
 }
 
 func (s *Store) archiveQuery(kind, query, cutoff string, policy RetentionPolicy, scan func(*sql.Rows) (map[string]any, error), del, delArg string) (ArchiveResult, error) {
-	query, args := s.withTenant(query, []any{cutoff})
+	query, args := s.bindTenant(query, []any{cutoff}, "", true)
+	if kind == "events" {
+		query += ` ORDER BY seq`
+	}
 	rows, err := s.db.Query(s.q(query), args...)
 	if err != nil {
 		return ArchiveResult{}, err
@@ -230,7 +233,7 @@ func (s *Store) archiveQuery(kind, query, cutoff string, policy RetentionPolicy,
 	if err != nil {
 		return ArchiveResult{}, err
 	}
-	delQuery, delArgs := s.withTenant(del, []any{delArg})
+	delQuery, delArgs := s.bindTenant(del, []any{delArg}, "", true)
 	if _, err := s.db.Exec(s.q(delQuery), delArgs...); err != nil {
 		return ArchiveResult{}, err
 	}

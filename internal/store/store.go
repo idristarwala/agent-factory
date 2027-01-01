@@ -445,6 +445,11 @@ func (s *Store) Put(kind, id string, body any) error {
 	if err != nil {
 		return err
 	}
+	if lessonUsageKind(kind) {
+		return s.Tx(func(tx *sql.Tx) error {
+			return s.putRawTx(tx, kind, id, raw)
+		})
+	}
 	hot := extractHotColumns(kind, id, raw, s.currentTenantID())
 	return s.retryBusy(func() error {
 		storedID := s.recordKey(id)
@@ -467,15 +472,22 @@ func (s *Store) PutTx(tx *sql.Tx, kind, id string, body any) error {
 	if err != nil {
 		return err
 	}
+	return s.putRawTx(tx, kind, id, raw)
+}
+
+func (s *Store) putRawTx(tx *sql.Tx, kind, id string, raw []byte) error {
 	hot := extractHotColumns(kind, id, raw, s.currentTenantID())
 	storedID := s.recordKey(id)
-	if err := s.refuseForeignRecord(kind, storedID); err != nil {
+	if err := s.refuseForeignRecordTx(tx, kind, storedID); err != nil {
 		return err
 	}
-	_, err = tx.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := tx.Exec(s.q(`INSERT INTO records(kind, id, body, domain_id, state, case_id, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id, kind, id) DO UPDATE SET body = excluded.body, domain_id = excluded.domain_id, state = excluded.state, case_id = excluded.case_id, created_at = excluded.created_at`),
 		kind, storedID, string(raw), emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), hot.TenantID)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.syncLessonUsageTx(tx, kind, storedID, raw, hot.TenantID)
 }
 
 func (s *Store) Get(kind, id string) (map[string]any, error) {
@@ -1070,8 +1082,18 @@ func (s *Store) retryBusy(fn func() error) error {
 }
 
 func (s *Store) refuseForeignRecord(kind, id string) error {
+	return s.refuseForeignRecordTx(nil, kind, id)
+}
+
+func (s *Store) refuseForeignRecordTx(tx *sql.Tx, kind, id string) error {
 	var tenant sql.NullString
-	err := s.reader().QueryRow(s.q(`SELECT tenant_id FROM records WHERE kind = ? AND id = ? AND COALESCE(tenant_id, '') = ?`), kind, id, s.currentTenantID()).Scan(&tenant)
+	query := s.q(`SELECT tenant_id FROM records WHERE kind = ? AND id = ? AND COALESCE(tenant_id, '') = ?`)
+	var err error
+	if tx != nil {
+		err = tx.QueryRow(query, kind, id, s.currentTenantID()).Scan(&tenant)
+	} else {
+		err = s.reader().QueryRow(query, kind, id, s.currentTenantID()).Scan(&tenant)
+	}
 	if err == sql.ErrNoRows {
 		return nil
 	}
@@ -1082,7 +1104,7 @@ func (s *Store) Lookup(key string) (map[string]any, error) {
 	var existing map[string]any
 	err := s.retryBusy(func() error {
 		var body string
-		query, args := s.withTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key})
+		query, args := s.bindTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key}, "", true)
 		err := s.reader().QueryRow(s.q(query), args...).Scan(&body)
 		if err == sql.ErrNoRows {
 			existing = nil
@@ -1100,7 +1122,7 @@ func (s *Store) Remember(key string, result map[string]any) (map[string]any, err
 	var existing map[string]any
 	err := s.Tx(func(tx *sql.Tx) error {
 		var body string
-		query, args := s.withTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key})
+		query, args := s.bindTenant(`SELECT result FROM idempotency WHERE key = ?`, []any{key}, "", true)
 		err := tx.QueryRow(s.q(query), args...).Scan(&body)
 		if err == nil {
 			return json.Unmarshal([]byte(body), &existing)
@@ -1193,7 +1215,7 @@ func (s *Store) PutCredential(actorID, tokenHash, createdAt string) error {
 
 func (s *Store) ActorByTokenHash(tokenHash string) (string, error) {
 	var actorID string
-	query, args := s.withTenant(`SELECT actor_id FROM credentials WHERE token_hash = ?`, []any{tokenHash})
+	query, args := s.bindTenant(`SELECT actor_id FROM credentials WHERE token_hash = ?`, []any{tokenHash}, "", true)
 	err := s.reader().QueryRow(s.q(query), args...).Scan(&actorID)
 	if err == sql.ErrNoRows {
 		return "", nil
@@ -1203,14 +1225,14 @@ func (s *Store) ActorByTokenHash(tokenHash string) (string, error) {
 
 func (s *Store) CredentialCount() (int, error) {
 	var n int
-	query, args := s.withTenant(`SELECT COUNT(*) FROM credentials`, nil)
+	query, args := s.bindTenant(`SELECT COUNT(*) FROM credentials`, nil, "", false)
 	err := s.reader().QueryRow(s.q(query), args...).Scan(&n)
 	return n, err
 }
 
 func (s *Store) HasCredential(actorID string) (bool, error) {
 	var n int
-	query, args := s.withTenant(`SELECT COUNT(*) FROM credentials WHERE actor_id = ?`, []any{actorID})
+	query, args := s.bindTenant(`SELECT COUNT(*) FROM credentials WHERE actor_id = ?`, []any{actorID}, "", true)
 	err := s.reader().QueryRow(s.q(query), args...).Scan(&n)
 	return n > 0, err
 }
@@ -1222,7 +1244,7 @@ func (s *Store) PutSession(id, actorID, tokenHash, expiresAt, createdAt string) 
 }
 
 func (s *Store) GetSession(id string) (actorID, tokenHash, expiresAt string, err error) {
-	query, args := s.withTenant(`SELECT actor_id, token_hash, expires_at FROM sessions WHERE id = ?`, []any{id})
+	query, args := s.bindTenant(`SELECT actor_id, token_hash, expires_at FROM sessions WHERE id = ?`, []any{id}, "", true)
 	err = s.reader().QueryRow(s.q(query), args...).Scan(&actorID, &tokenHash, &expiresAt)
 	if err == sql.ErrNoRows {
 		return "", "", "", nil
@@ -1231,7 +1253,7 @@ func (s *Store) GetSession(id string) (actorID, tokenHash, expiresAt string, err
 }
 
 func (s *Store) DeleteSession(id string) error {
-	query, args := s.withTenant(`DELETE FROM sessions WHERE id = ?`, []any{id})
+	query, args := s.bindTenant(`DELETE FROM sessions WHERE id = ?`, []any{id}, "", true)
 	_, err := s.db.Exec(s.q(query), args...)
 	return err
 }
