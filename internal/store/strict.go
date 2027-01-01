@@ -272,11 +272,7 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 		}
 		query += `
 			ORDER BY created_at, id`
-		if s.dialect == Postgres {
-			query += ` FOR UPDATE SKIP LOCKED LIMIT 1`
-		} else {
-			query += ` LIMIT 1`
-		}
+		query += workClaimSuffix(s.dialect)
 		row := tx.QueryRow(s.q(query), args...)
 		item, err := scanWork(row)
 		if err == sql.ErrNoRows {
@@ -306,19 +302,19 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool, error) {
 	ok := false
 	err := s.Tx(func(tx *sql.Tx) error {
-		var current sql.NullString
-		err := tx.QueryRow(s.q(`SELECT fencing_token FROM work_queue WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()).Scan(&current)
+		held, err := s.lockHeldWork(tx, workID, token, false)
 		if err == sql.ErrNoRows {
 			return nil
 		}
+		if err != nil || !held {
+			return err
+		}
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'done' WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, s.currentTenantID(), token)
 		if err != nil {
 			return err
 		}
-		if !current.Valid || current.String != token {
+		if n == 0 {
 			return nil
-		}
-		if _, err := tx.Exec(s.q(`UPDATE work_queue SET status = 'done' WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()); err != nil {
-			return err
 		}
 		raw, err := s.GetTx(tx, "work", workID)
 		if err != nil {
@@ -341,16 +337,16 @@ func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool,
 
 func (s *Store) FailWork(workID, token, nextAttempt string) error {
 	return s.Tx(func(tx *sql.Tx) error {
-		var current sql.NullString
-		err := tx.QueryRow(s.q(`SELECT fencing_token FROM work_queue WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()).Scan(&current)
+		held, err := s.lockHeldWork(tx, workID, token, false)
+		if err != nil || !held {
+			return err
+		}
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = ? WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, nextAttempt, workID, s.currentTenantID(), token)
 		if err != nil {
 			return err
 		}
-		if !current.Valid || current.String != token {
+		if n == 0 {
 			return nil
-		}
-		if _, err = tx.Exec(s.q(`UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = ? WHERE id = ? AND COALESCE(tenant_id, '') = ?`), nextAttempt, workID, s.currentTenantID()); err != nil {
-			return err
 		}
 		raw, err := s.GetTx(tx, "work", workID)
 		if err != nil {
@@ -383,16 +379,16 @@ func (s *Store) WorkFenceMatches(workID, token string) (bool, error) {
 
 func (s *Store) DeadLetterWork(workID, token string) error {
 	return s.Tx(func(tx *sql.Tx) error {
-		var current sql.NullString
-		err := tx.QueryRow(s.q(`SELECT fencing_token FROM work_queue WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()).Scan(&current)
+		held, err := s.lockHeldWork(tx, workID, token, false)
+		if err != nil || !held {
+			return err
+		}
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'dead', fencing_token = NULL, worker_id = NULL, lease_until = NULL WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, s.currentTenantID(), token)
 		if err != nil {
 			return err
 		}
-		if !current.Valid || current.String != token {
+		if n == 0 {
 			return nil
-		}
-		if _, err = tx.Exec(s.q(`UPDATE work_queue SET status = 'dead', fencing_token = NULL, worker_id = NULL, lease_until = NULL WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()); err != nil {
-			return err
 		}
 		raw, err := s.GetTx(tx, "work", workID)
 		if err != nil {
@@ -527,20 +523,19 @@ func (s *Store) LiveLeasedCases(now string) (map[string]bool, error) {
 func (s *Store) RenewLease(workID, token, leaseUntil string) (bool, error) {
 	ok := false
 	err := s.Tx(func(tx *sql.Tx) error {
-		var current sql.NullString
-		var status string
-		err := tx.QueryRow(s.q(`SELECT fencing_token, status FROM work_queue WHERE id = ? AND COALESCE(tenant_id, '') = ?`), workID, s.currentTenantID()).Scan(&current, &status)
+		held, err := s.lockHeldWork(tx, workID, token, true)
 		if err == sql.ErrNoRows {
 			return nil
 		}
+		if err != nil || !held {
+			return err
+		}
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET lease_until = ? WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ? AND status = 'leased'`, leaseUntil, workID, s.currentTenantID(), token)
 		if err != nil {
 			return err
 		}
-		if status != "leased" || !current.Valid || current.String != token {
+		if n == 0 {
 			return nil
-		}
-		if _, err := tx.Exec(s.q(`UPDATE work_queue SET lease_until = ? WHERE id = ? AND COALESCE(tenant_id, '') = ?`), leaseUntil, workID, s.currentTenantID()); err != nil {
-			return err
 		}
 		raw, err := s.GetTx(tx, "work", workID)
 		if err != nil {
@@ -617,6 +612,46 @@ func (s *Store) HasOpenWork(caseID string) (bool, error) {
 	var n int
 	err := s.reader().QueryRow(s.q(`SELECT COUNT(*) FROM work_queue WHERE case_id = ? AND status IN ('ready', 'leased') AND COALESCE(tenant_id, '') = ?`), caseID, s.currentTenantID()).Scan(&n)
 	return n > 0, err
+}
+
+// workClaimSuffix is the claim lock clause. PostgreSQL requires LIMIT before
+// FOR UPDATE SKIP LOCKED.
+func workClaimSuffix(dialect Dialect) string {
+	if dialect == Postgres {
+		return ` LIMIT 1 FOR UPDATE SKIP LOCKED`
+	}
+	return ` LIMIT 1`
+}
+
+// lockHeldWork reads the work row and, on PostgreSQL, locks it. held is true
+// only when the stored fencing token matches token. requireLeased also requires
+// status leased, which RenewLease uses.
+func (s *Store) lockHeldWork(tx *sql.Tx, workID, token string, requireLeased bool) (bool, error) {
+	query := `SELECT fencing_token, status FROM work_queue WHERE id = ? AND COALESCE(tenant_id, '') = ?`
+	if s.dialect == Postgres {
+		query += ` FOR UPDATE`
+	}
+	var current sql.NullString
+	var status string
+	err := tx.QueryRow(s.q(query), workID, s.currentTenantID()).Scan(&current, &status)
+	if err != nil {
+		return false, err
+	}
+	if !current.Valid || current.String != token {
+		return false, nil
+	}
+	if requireLeased && status != "leased" {
+		return false, nil
+	}
+	return true, nil
+}
+
+func (s *Store) execFencedWork(tx *sql.Tx, query string, args ...any) (int64, error) {
+	res, err := tx.Exec(s.q(query), args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 func scanWork(row *sql.Row) (model.WorkItem, error) {
