@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Evaluation
+
+- Store-inventory exceptions are derived by versioned rules for forecast divergence, low days of cover, and promo-adjusted overstock. Holiday, promotion, and weather days are distractors unless a rule fires. Consecutive days of the same exception are clustered. CI uses the committed CC0 sample. See #834.
+
 ### Domains
 
 - `examples/exception-sensing` is a declarative exception-sensing domain. It uses the Heizen 24-type taxonomy (CC BY 4.0) and answers with detection, dedup, root cause, severity, owner role, and resolution kind. The same labeled cases run in autonomous, hybrid, and human-governed mode. See #831.

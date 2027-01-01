@@ -1,0 +1,82 @@
+[
+  {
+    "split": "train",
+    "id": "2022-03-24:S003:P0018-X",
+    "kind": "planted_stockout"
+  },
+  {
+    "split": "train",
+    "id": "2022-04-26:S005:P0003-X",
+    "kind": "planted_stockout"
+  },
+  {
+    "split": "train",
+    "id": "2022-11-14:S005:P0015-X",
+    "kind": "planted_stockout"
+  },
+  {
+    "split": "train",
+    "id": "2023-03-10:S005:P0014-X",
+    "kind": "planted_stockout"
+  },
+  {
+    "split": "train",
+    "id": "2022-11-22:S002:P0002",
+    "kind": "promo_distractor"
+  },
+  {
+    "split": "train",
+    "id": "2023-04-03:S001:P0005",
+    "kind": "promo_distractor"
+  },
+  {
+    "split": "train",
+    "id": "2022-05-04:S005:P0015",
+    "kind": "promo_distractor"
+  },
+  {
+    "split": "train",
+    "id": "2022-10-20:S003:P0019",
+    "kind": "promo_distractor"
+  },
+  {
+    "split": "heldout",
+    "id": "2023-07-05:S005:P0010-X",
+    "kind": "planted_stockout"
+  },
+  {
+    "split": "heldout",
+    "id": "2023-10-13:S003:P0002-X",
+    "kind": "planted_stockout"
+  },
+  {
+    "split": "heldout",
+    "id": "2023-10-24:S002:P0015-X",
+    "kind": "planted_stockout"
+  },
+  {
+    "split": "heldout",
+    "id": "2023-08-30:S001:P0006-X",
+    "kind": "planted_stockout"
+  },
+  {
+    "split": "heldout",
+    "id": "2023-09-27:S003:P0017",
+    "kind": "promo_distractor"
+  },
+  {
+    "split": "heldout",
+    "id": "2023-08-30:S001:P0006",
+    "kind": "promo_distractor"
+  },
+  {
+    "split": "heldout",
+    "id": "2023-11-03:S001:P0004",
+    "kind": "promo_distractor"
+  },
+  {
+    "split": "heldout",
+    "id": "2023-07-05:S004:P0006",
+    "kind": "promo_distractor"
+  }
+]

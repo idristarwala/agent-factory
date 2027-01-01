@@ -81,6 +81,8 @@ python3 scripts/check_agent_docs.py
 python3 scripts/check_webui_placeholder.py
 python3 scripts/check_embedded_ui.py --binary ./agent-factory --dist web/dist
 python3 benchmarks/phase13/harness/smoke.py
+python3 benchmarks/exception-sensing/inventory/prepare.py --offline
+python3 benchmarks/exception-sensing/inventory/score.py --offline
 python3 benchmarks/proveit/smoke.py
 python3 benchmarks/proveit/reproduce.py --offline
 python3 benchmarks/proveit/reproduce.py --verify benchmarks/proveit/scorecards/v1.9.0 --commit "$(git rev-parse HEAD)"
