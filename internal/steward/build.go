@@ -250,8 +250,7 @@ func (r *run) start(work func(context.Context) error) (model.SwarmBuild, error) 
 }
 
 func (r *run) finish(ctx context.Context, work func(context.Context) error) (model.SwarmBuild, error) {
-	ctx, r.budget = WithBudget(r.host.WithPictures(ctx), r.maySpend)
-	r.budget.SetCost(r.host.CallCost)
+	ctx, r.budget = WithBudget(r.host.WithPictures(ctx), r.maySpend, r.host.CallCost)
 	defer r.budget.Stop()
 	if r.build.Kind == "improve" {
 		r.budget.SetDomain(DomainBudget{
@@ -291,19 +290,6 @@ func (r *run) chargeBuild() error {
 func (r *run) step(text string) {
 	r.build.Step, r.build.UpdatedAt, r.build.CostUSD = text, r.host.NowISO(), r.budget.Total()
 	r.saveErr = r.host.Save("swarm_build", r.build.ID, r.build)
-}
-
-// requireBuilder allows only an owner to build or change a team, because that
-// defines a domain. The command line acts for the owner.
-func (b *Builder) requireBuilder(actorID, op string) error {
-	caller := buildCaller(actorID)
-	if caller == "" {
-		return nil
-	}
-	if person, err := b.host.Person(caller); err != nil || !contains(person.Authorities, "owner") {
-		return b.host.Refuse(op, "only an owner can build or change a team")
-	}
-	return nil
 }
 
 // run is one build or improvement in progress.

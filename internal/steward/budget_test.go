@@ -10,8 +10,7 @@ import (
 )
 
 func TestParallelCallsCannotPassTheLimitTogether(t *testing.T) {
-	ctx, budget := WithBudget(context.Background(), 1)
-	budget.SetCost(func(usage providers.Usage, modelID string) float64 { return 0 })
+	ctx, budget := WithBudget(context.Background(), 1, func(usage providers.Usage, modelID string) float64 { return 0 })
 	held, err := budget.Take(TeamCalls)
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +57,29 @@ func TestParallelCallsCannotPassTheLimitTogether(t *testing.T) {
 	if budget.Total() > 1 {
 		t.Fatalf("spent %v", budget.Total())
 	}
+}
+
+func TestACallWithTokensAndNoCostStillCounts(t *testing.T) {
+	ctx, budget := WithBudget(context.Background(), 0.05, func(usage providers.Usage, modelID string) float64 {
+		return 0.01 * float64(usage.TotalTokens)
+	})
+	provider := PaidByBuild(ctx, tokenOnlyProvider{}, StewardCalls)
+	if _, err := provider.Complete(ctx, providers.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if budget.Total() != 0.1 {
+		t.Fatalf("tokens were not priced: spent %v", budget.Total())
+	}
+	if _, err := provider.Complete(ctx, providers.Request{}); err == nil || budget.Exceeded() == nil {
+		t.Fatal("a priced token call did not stop the build")
+	}
+}
+
+type tokenOnlyProvider struct{}
+
+func (tokenOnlyProvider) Name() string { return "tokens" }
+func (tokenOnlyProvider) Complete(context.Context, providers.Request) (providers.Response, error) {
+	return providers.Response{Usage: providers.Usage{TotalTokens: 10}}, nil
 }
 
 func TestBuildLimitsRefuseZeroAndKeepTheDefaults(t *testing.T) {

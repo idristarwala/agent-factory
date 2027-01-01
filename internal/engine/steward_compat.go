@@ -118,10 +118,6 @@ func trimMisses(misses []model.SwarmMiss) []model.SwarmMiss {
 
 func slugID(text string) string { return steward.SlugID(text) }
 
-func findCheck(checks []model.AnswerCheck, caseID string) *model.AnswerCheck {
-	return steward.FindCheck(checks, caseID)
-}
-
 func usable(cases []LabeledCase, checks []model.AnswerCheck) []LabeledCase {
 	return steward.Usable(cases, checks)
 }

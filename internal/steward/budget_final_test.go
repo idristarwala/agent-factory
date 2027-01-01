@@ -9,7 +9,7 @@ import (
 )
 
 func TestFinalTestSkippedWhenUnaffordable(t *testing.T) {
-	_, budget := WithBudget(context.Background(), 1)
+	_, budget := WithBudget(context.Background(), 1, nil)
 	budget.SetSpent(0.9)
 	held := make([]Case, 10)
 	r := &run{heldOut: held, caseUSD: 0.1, budget: budget, build: model.SwarmBuild{Kind: "build"}}
@@ -20,7 +20,7 @@ func TestFinalTestSkippedWhenUnaffordable(t *testing.T) {
 }
 
 func TestFinalTestShrinksOnlyWhenASubsetIsMeaningful(t *testing.T) {
-	_, budget := WithBudget(context.Background(), 10)
+	_, budget := WithBudget(context.Background(), 10, nil)
 	// 16 held-back cases, $0.10 each, two designs, 1.5 margin: $4.80 for the full test.
 	held := make([]Case, 16)
 	r := &run{heldOut: held, caseUSD: 0.1, budget: budget, build: model.SwarmBuild{Kind: "build"}}

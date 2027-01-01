@@ -182,7 +182,3 @@ func sortedKeys(row map[string]any) []string {
 func extendSplit(practice, heldOut, cases []LabeledCase) ([]LabeledCase, []LabeledCase) {
 	return steward.ExtendSplit(practice, heldOut, cases)
 }
-
-func answerShape(cases []LabeledCase) ([]string, []model.AnswerField, error) {
-	return steward.AnswerShape(cases)
-}

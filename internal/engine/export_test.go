@@ -6,6 +6,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/steward"
 )
 
 // AnswerWithoutWaiting removes the pauses between tries for one test.
@@ -58,7 +59,7 @@ func (f *Factory) ImprovementWebSearch(domainID string) (kept, grantable bool, e
 	in := design.Input
 	in.SetWebSearch(design.OwnerChoice(d))
 	in.Cases = append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
-	answers, fields, err := answerShape(in.Cases)
+	answers, fields, err := steward.AnswerShape(in.Cases)
 	if err != nil {
 		return false, false, err
 	}

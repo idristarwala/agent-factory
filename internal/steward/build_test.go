@@ -88,6 +88,47 @@ func TestNumericBuildReportsTheBaseline(t *testing.T) {
 	}
 }
 
+func TestABuildStopsWhenTokensHaveNoReportedCost(t *testing.T) {
+	host := newFakeHost(&scriptedSteward{designs: []string{fakeDesign}})
+	host.callUSD = 1
+	build, err := New(host).BuildSwarm(context.Background(), BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(), SpendingLimit: 0.5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if build.Status == model.SwarmBuildReady && build.Single != nil {
+		t.Fatalf("a token-only call passed the spending limit: %s %s", build.Status, build.Reason)
+	}
+	if build.CostUSD < 1 {
+		t.Fatalf("the token call was priced at %v", build.CostUSD)
+	}
+}
+
+func TestRuleAdoptionHoldsTheRuleLock(t *testing.T) {
+	host := newFakeHost(&scriptedSteward{designs: []string{fakeDesign}})
+	build, err := New(host).BuildSwarm(context.Background(), BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(), Rules: []string{"keep-size", "keep-weight"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if build.Status != model.SwarmBuildReady {
+		t.Fatalf("status %s reason %s", build.Status, build.Reason)
+	}
+	want := []string{"lock", "adopt:keep-size", "adopt:keep-weight", "unlock"}
+	if strings.Join(host.ruleLog, ",") != strings.Join(want, ",") {
+		t.Fatalf("rule lock %v", host.ruleLog)
+	}
+
+	host = newFakeHost(&scriptedSteward{designs: []string{fakeDesign}})
+	host.adoptErr = fmt.Errorf("rule store failed")
+	build, err = New(host).BuildSwarm(context.Background(), BuildSwarmInput{Goal: "Sort parcels", Cases: parcels(), Rules: []string{"keep-size"}})
+	if err == nil && build.Status == model.SwarmBuildReady {
+		t.Fatal("a failed rule adoption was kept")
+	}
+	want = []string{"lock", "adopt:keep-size", "unlock"}
+	if strings.Join(host.ruleLog, ",") != strings.Join(want, ",") {
+		t.Fatalf("failed adoption lock %v", host.ruleLog)
+	}
+}
+
 func TestImproveNeedsASavedDesign(t *testing.T) {
 	host := newFakeHost(&scriptedSteward{designs: []string{fakeDesign, fakeDesign}})
 	b := New(host)

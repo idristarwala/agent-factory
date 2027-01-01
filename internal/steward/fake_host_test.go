@@ -22,6 +22,9 @@ type fakeHost struct {
 	people   map[string]model.Person
 	refuse   error
 	now      time.Time
+	ruleLog  []string
+	adoptErr error
+	callUSD  float64
 }
 
 func newFakeHost(provider providers.Provider) *fakeHost {
@@ -124,12 +127,26 @@ func (h *fakeHost) ListKind(kind string) ([]map[string]any, error) {
 	return out, nil
 }
 func (h *fakeHost) Event(string, map[string]any) {}
-func (h *fakeHost) SuppliedRule(context.Context, model.Domain, string, string, []model.Lesson) (model.Lesson, error) {
-	return model.Lesson{}, nil
+func (h *fakeHost) SuppliedRule(_ context.Context, _ model.Domain, _ string, words string, _ []model.Lesson) (model.Lesson, error) {
+	return model.Lesson{ID: words, Statement: words, State: model.LessonActive}, nil
 }
-func (h *fakeHost) LockRules()   {}
-func (h *fakeHost) UnlockRules() {}
+func (h *fakeHost) LockRules() {
+	h.mu.Lock()
+	h.ruleLog = append(h.ruleLog, "lock")
+	h.mu.Unlock()
+}
+func (h *fakeHost) UnlockRules() {
+	h.mu.Lock()
+	h.ruleLog = append(h.ruleLog, "unlock")
+	h.mu.Unlock()
+}
 func (h *fakeHost) AdoptSuppliedRule(lesson model.Lesson) (model.Lesson, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ruleLog = append(h.ruleLog, "adopt:"+lesson.ID)
+	if h.adoptErr != nil {
+		return lesson, h.adoptErr
+	}
 	return lesson, nil
 }
 func (h *fakeHost) RuleRef(lesson model.Lesson) model.RuleRef {
@@ -225,7 +242,15 @@ func (h *fakeHost) AgentsCreatedDuringRuns(string, []model.SpecialistTemplate) [
 	return nil
 }
 func (h *fakeHost) RequireRuleAuthority(string, model.Domain) error { return nil }
-func (h *fakeHost) CallCost(providers.Usage, string) float64        { return 0.001 }
+func (h *fakeHost) CallCost(usage providers.Usage, _ string) float64 {
+	if h.callUSD > 0 {
+		return h.callUSD
+	}
+	if usage.TotalTokens > 0 {
+		return 0.001 * float64(usage.TotalTokens)
+	}
+	return 0.001
+}
 
 type scriptedSteward struct {
 	designs []string

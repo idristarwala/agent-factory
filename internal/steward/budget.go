@@ -66,7 +66,7 @@ func (b *Budget) Stop() {
 	}
 }
 
-// Spent is what the budget has paid so far. Tests use it to set a remaining amount.
+// SetSpent sets what the budget has paid so far. Tests use it to leave a remaining amount.
 func (b *Budget) SetSpent(spent float64) {
 	if b == nil {
 		return
@@ -78,9 +78,9 @@ func (b *Budget) SetSpent(spent float64) {
 
 type BudgetKey struct{}
 
-func WithBudget(ctx context.Context, limit float64) (context.Context, *Budget) {
+func WithBudget(ctx context.Context, limit float64, cost CostFunc) (context.Context, *Budget) {
 	ctx, stop := context.WithCancel(ctx)
-	budget := &Budget{limit: limit, stop: stop, dearest: map[string]float64{}, known: map[string]bool{}}
+	budget := &Budget{limit: limit, stop: stop, dearest: map[string]float64{}, known: map[string]bool{}, cost: cost}
 	budget.paid = sync.NewCond(&budget.mu)
 	return context.WithValue(ctx, BudgetKey{}, budget), budget
 }
@@ -244,21 +244,12 @@ func (p *paidProvider) Complete(ctx context.Context, req providers.Request) (pro
 	resp, err := p.Provider.Complete(ctx, req)
 	if p.budget.cost != nil {
 		cost = p.budget.cost(resp.Usage, p.Model())
-	} else {
-		cost = resp.Usage.CostUSD
 	}
 	return resp, err
 }
 
 // CostFunc prices one model call for the build budget.
 type CostFunc func(usage providers.Usage, modelID string) float64
-
-// SetCost sets how this budget prices a call.
-func (b *Budget) SetCost(cost CostFunc) {
-	if b != nil {
-		b.cost = cost
-	}
-}
 
 const (
 	StewardCalls = "steward"
