@@ -1,4 +1,4 @@
-package engine
+package steward
 
 import (
 	"fmt"
@@ -25,7 +25,7 @@ const (
 // not look good. Cases before from keep their side: the steward may have learned
 // from one it was shown. An answer keeps at least one example on the steward's
 // side, unless most answers are unique. A twin joins the case it repeats.
-func hideCases(practice []LabeledCase, hidden []int, from int) []int {
+func HideCases(practice []Case, hidden []int, from int) []int {
 	out := append([]int{}, hidden...)
 	if len(practice) < minCasesToHide {
 		return out
@@ -55,7 +55,7 @@ func hideCases(practice []LabeledCase, hidden []int, from int) []int {
 
 // sides splits a run of practice cases that starts at position from. It leaves
 // out the cases whose right answer nobody knows yet.
-func (r *stewardRun) sides(cases []LabeledCase, from int) (shown, unseen []LabeledCase) {
+func (r *run) sides(cases []Case, from int) (shown, unseen []Case) {
 	for i, item := range cases {
 		if check := r.checkOf(item.ID); check != nil && check.LeftOut() || r.skipped[item.ID] {
 			continue
@@ -69,22 +69,22 @@ func (r *stewardRun) sides(cases []LabeledCase, from int) (shown, unseen []Label
 	return shown, unseen
 }
 
-// practiceScore is how a design did on the cases the steward learned from, and
+// PracticeScore is how a design did on the cases the steward learned from, and
 // on practice cases it was not shown.
-type practiceScore struct {
+type PracticeScore struct {
 	shown, unseen model.SwarmScore
 }
 
-func (s practiceScore) all() model.SwarmScore { return addScores(s.shown, s.unseen) }
+func (s PracticeScore) all() model.SwarmScore { return AddScores(s.shown, s.unseen) }
 
-func (s practiceScore) plus(more practiceScore) practiceScore {
-	return practiceScore{shown: addScores(s.shown, more.shown), unseen: addScores(s.unseen, more.unseen)}
+func (s PracticeScore) plus(more PracticeScore) PracticeScore {
+	return PracticeScore{shown: AddScores(s.shown, more.shown), unseen: AddScores(s.unseen, more.unseen)}
 }
 
 // better compares designs on the unseen cases first. The cases the steward
 // learned from only decide between equals. A few unseen cases say too little on
 // their own, so then all cases count alike.
-func (s practiceScore) better(other practiceScore) bool {
+func (s PracticeScore) better(other PracticeScore) bool {
 	if s.unseen.Total < minUnseenToLead {
 		return s.all().Better(other.all())
 	}
@@ -104,9 +104,9 @@ func (s practiceScore) better(other practiceScore) bool {
 }
 
 // scorePractice answers practice cases that start at position from.
-func (r *stewardRun) scorePractice(score func([]LabeledCase) model.SwarmScore, cases []LabeledCase, from int) practiceScore {
+func (r *run) scorePractice(score func([]Case) model.SwarmScore, cases []Case, from int) PracticeScore {
 	shown, unseen := r.sides(cases, from)
-	var out practiceScore
+	var out PracticeScore
 	var wg sync.WaitGroup
 	if len(unseen) > 0 {
 		wg.Add(1)
@@ -124,7 +124,7 @@ func (r *stewardRun) scorePractice(score func([]LabeledCase) model.SwarmScore, c
 }
 
 // practiceGap warns when new cases go much worse than practice did.
-func practiceGap(practice, heldOut model.SwarmScore) string {
+func PracticeGap(practice, heldOut model.SwarmScore) string {
 	if practice.Total == 0 || heldOut.Total == 0 || practice.Rate()-heldOut.Rate() < wideGap {
 		return ""
 	}

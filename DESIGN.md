@@ -247,6 +247,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Beating an earlier version of itself does not show that a system is useful. Repeating today's value can already score high closeness, so that score alone is not enough.
 
+### Steward builds live in their own package
+
+**Decision:** `BuildSwarm`, `ImproveSwarm`, the build budget, unseen practice cases, and past-answer checks live in `internal/steward`. The engine still tries a design in throwaway factories, scores past cases, and adopts the result. Lesson changes still go through `ruleMu`, and money is still compared with `Domain.LimitUSD()`.
+
+**Why:** `internal/engine` held the steward loop together with case execution, which made the package large and caused merge conflicts. The steward can change a design without owning case runtime.
+
 ### Scorecard rendering lives outside the engine
 
 **Decision:** Prove It scorecard formatting, verification, and publication scans live in `internal/scorecard`. The engine still locks the evaluator, writes the run record, and exposes the same CLI and API methods.

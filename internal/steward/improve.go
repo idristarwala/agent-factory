@@ -1,26 +1,24 @@
-package engine
+package steward
 
 import (
 	"context"
-	"sort"
 
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
-	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
-// swarmDesign is what the steward remembers about a domain it built. Cases it
+// Design is what the steward remembers about a domain it built. Cases it
 // has practiced on and cases it must not see keep their side for good.
-type swarmDesign struct {
+type Design struct {
 	DomainID string          `json:"domain_id"`
 	Input    BuildSwarmInput `json:"input"`
-	Practice []LabeledCase   `json:"practice"`
-	HeldOut  []LabeledCase   `json:"held_out"`
+	Practice []Case          `json:"practice"`
+	HeldOut  []Case          `json:"held_out"`
 	// Unseen are the positions in Practice the steward is not shown.
-	Unseen    []int              `json:"unseen,omitempty"`
-	Draft     stewardDraftDomain `json:"draft"`
-	TeamKept  bool               `json:"team_kept"`
-	SeenCases []string           `json:"seen_cases,omitempty"`
+	Unseen    []int    `json:"unseen,omitempty"`
+	Draft     Draft    `json:"draft"`
+	TeamKept  bool     `json:"team_kept"`
+	SeenCases []string `json:"seen_cases,omitempty"`
 	// TeamRules are the rules about the team this design already answers to.
 	TeamRules []string `json:"team_rules,omitempty"`
 	// Checks are the past answers that were questioned. Practice and HeldOut
@@ -35,9 +33,13 @@ type swarmDesign struct {
 	UpdatedAt      string `json:"updated_at"`
 }
 
-// ownerWebSearch is the owner's choice about web search, or nil when they left
+// OwnerChoice is the owner's choice about web search, or nil when they left
 // it to the steward. It lasts through every later improvement.
-func (s swarmDesign) ownerWebSearch(d model.Domain) *bool {
+func (s Design) OwnerChoice(d model.Domain) *bool {
+	return s.ownerWebSearch(d)
+}
+
+func (s Design) ownerWebSearch(d model.Domain) *bool {
 	if on := d.WebSearch.Enabled; on != s.WebSearchAdopted {
 		return &on
 	}
@@ -45,7 +47,12 @@ func (s swarmDesign) ownerWebSearch(d model.Domain) *bool {
 }
 
 // allowsWebSearch says whether a domain with this design may search the web.
-func (in BuildSwarmInput) allowsWebSearch(draft stewardDraftDomain) bool {
+// AllowsWebSearch says whether a domain with this design may search the web.
+func (in BuildSwarmInput) AllowsWebSearch(draft Draft) bool {
+	return in.allowsWebSearch(draft)
+}
+
+func (in BuildSwarmInput) allowsWebSearch(draft Draft) bool {
 	if in.webSearch != nil {
 		return *in.webSearch
 	}
@@ -55,8 +62,8 @@ func (in BuildSwarmInput) allowsWebSearch(draft stewardDraftDomain) bool {
 // ImproveSwarm lets the steward change a team it built, using answers people
 // have settled since. The new design replaces the old one only when it gets
 // more held-back cases right.
-func (f *Factory) ImproveSwarm(ctx context.Context, domainID, actorID string) (model.SwarmBuild, error) {
-	run, err := f.prepareImprove(domainID, actorID)
+func (b *Builder) ImproveSwarm(ctx context.Context, domainID, actorID string) (model.SwarmBuild, error) {
+	run, err := b.prepareImprove(domainID, actorID)
 	if err != nil {
 		return model.SwarmBuild{}, err
 	}
@@ -64,76 +71,76 @@ func (f *Factory) ImproveSwarm(ctx context.Context, domainID, actorID string) (m
 }
 
 // StartSwarmImprove is ImproveSwarm in the background.
-func (f *Factory) StartSwarmImprove(domainID, actorID string) (model.SwarmBuild, error) {
-	run, err := f.prepareImprove(domainID, actorID)
+func (b *Builder) StartSwarmImprove(domainID, actorID string) (model.SwarmBuild, error) {
+	run, err := b.prepareImprove(domainID, actorID)
 	if err != nil {
 		return model.SwarmBuild{}, err
 	}
 	return run.start(run.improve)
 }
 
-func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) {
-	if err := f.requireBuilder(actorID, "ImproveSwarm"); err != nil {
+func (b *Builder) prepareImprove(domainID, actorID string) (*run, error) {
+	if err := b.host.RequireBuilder(actorID, "ImproveSwarm"); err != nil {
 		return nil, err
 	}
-	steward := f.ProviderFor(providers.RoleSteward)
+	steward := b.host.StewardProvider()
 	if steward.Name() == "offline" {
-		return nil, f.refuse("ImproveSwarm", "the steward needs a model; connect a provider first")
+		return nil, b.host.Refuse("ImproveSwarm", "the steward needs a model; connect a provider first")
 	}
-	known, err := f.loadDesign(domainID)
+	known, err := b.host.LoadDesign(domainID)
 	if err != nil {
 		return nil, err
 	}
 	if known.Draft.Skill == "" {
-		return nil, f.refuse("ImproveSwarm", "the steward did not build domain "+domainID)
+		return nil, b.host.Refuse("ImproveSwarm", "the steward did not build domain "+domainID)
 	}
-	d, err := f.getDomain(domainID)
+	d, err := b.host.GetDomain(domainID)
 	if err != nil {
 		return nil, err
 	}
-	design, err := f.domainCases(domainID)
+	design, err := b.host.DomainCases(domainID)
 	if err != nil {
 		return nil, err
 	}
-	rules := f.activeRules(d)
+	rules := b.host.ActiveRules(d)
 	in, err := buildDefaults(design.Input)
 	if err != nil {
-		return nil, f.refuse("ImproveSwarm", err.Error())
+		return nil, b.host.Refuse("ImproveSwarm", err.Error())
 	}
 	in.ActorID, in.DomainID, in.Rules = actorID, domainID, ruleStatements(rules)
 	// The owner may have changed these since the build.
 	in.SpendingLimit, in.UnlimitedSpending, in.Governance = d.SpendingLimit, d.UnlimitedSpending, domainGovernanceMode(d)
 	in.webSearch = design.ownerWebSearch(d)
-	in.Cases = append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
-	answers, fields, err := answerShape(in.Cases)
+	in.Cases = append(append([]Case{}, design.Practice...), design.HeldOut...)
+	answers, fields, err := AnswerShape(in.Cases)
 	if err != nil {
-		return nil, f.refuse("ImproveSwarm", err.Error())
+		return nil, b.host.Refuse("ImproveSwarm", err.Error())
 	}
-	budget, err := f.BudgetSnapshot(domainID)
+	budget, err := b.host.BudgetSnapshot(domainID)
 	if err != nil {
 		return nil, err
 	}
 	left := d.LimitUSD() - budget["used"]
 	if left <= 0 {
-		return nil, f.refuse("ImproveSwarm", "the domain has used its spending limit, so nothing is left for an improvement")
+		return nil, b.host.Refuse("ImproveSwarm", "the domain has used its spending limit, so nothing is left for an improvement")
 	}
-	run := &stewardRun{f: f, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, unseen: design.Unseen, maySpend: left, answers: answers, fields: fields, bestDraft: design.Draft, seen: design.SeenCases, current: design, rules: rules, checks: design.Checks, earlier: len(design.Checks)}
+	run := &run{host: b.host, steward: steward, in: in, practice: design.Practice, heldOut: design.HeldOut, unseen: design.Unseen, maySpend: left, answers: answers, fields: fields, bestDraft: design.Draft, seen: design.SeenCases, current: design, rules: rules, checks: design.Checks, earlier: len(design.Checks)}
 	run.settleWaiting()
 	run.build = model.SwarmBuild{
-		ID: ids.New("build"), Kind: "improve", DomainID: domainID, Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: actorID, CreatedAt: f.Clock.NowISO(),
+		ID: ids.New("build"), Kind: "improve", DomainID: domainID, Goal: in.Goal, Status: model.SwarmBuildRunning, CreatedBy: actorID, CreatedAt: b.host.NowISO(),
 		PracticeCases: len(run.practice), HeldOutCases: len(run.heldOut), Agents: design.Draft.Agents, TeamKept: design.TeamKept, Rounds: []model.SwarmBuildRound{},
 		SpendingLimit: d.SpendingLimit, UnlimitedSpending: d.UnlimitedSpending, MaxTokens: in.MaxTokens,
 	}
 	return run, nil
 }
 
-func (r *stewardRun) improve(ctx context.Context) error {
+func (r *run) improve(ctx context.Context) error {
 	draft, teamKept := r.current.Draft, r.current.TeamKept
 	asked := newTeamRules(r.rules, r.current.TeamRules)
 	if len(usable(r.heldOut, r.checks)) == 0 && len(asked) == 0 {
 		return r.unchanged("there are too few settled cases to compare designs")
 	}
-	current, err := r.f.stewardDomain(r.in, draft, r.answers, r.fields)
+	current, err := r.host.StewardDomain(r.in, draft, r.answers, r.fields)
 	if err != nil {
 		return err
 	}
@@ -154,7 +161,7 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	if len(all.Misses) > 0 {
 		feedback["causes"] = r.studyMistakes(ctx, draft, score)
 	}
-	if created := r.f.agentsCreatedDuringRuns(r.build.DomainID, draft.Agents); len(created) > 0 {
+	if created := r.host.AgentsCreatedDuringRuns(r.build.DomainID, draft.Agents); len(created) > 0 {
 		feedback["agents_added_during_runs"] = created
 	}
 	if len(asked) > 0 {
@@ -182,7 +189,7 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	if err := r.prepareFinalTest(); err != nil {
 		return r.unchanged(err.Error() + "; the current design stays in use")
 	}
-	previous := r.f.scoreDefinition(ctx, current, r.rules, r.casesForFinalTest(), teamKept)
+	previous := r.host.ScoreDefinition(ctx, current, r.rules, r.casesForFinalTest(), teamKept)
 	r.build.TotalTokens += previous.Tokens
 	if why := r.stopWhy(ctx); why != "" {
 		return r.unchanged(why + "; the current design stays in use")
@@ -206,7 +213,7 @@ func (r *stewardRun) improve(ctx context.Context) error {
 	return r.adopt()
 }
 
-func (r *stewardRun) unchanged(why string) error {
+func (r *run) unchanged(why string) error {
 	if !r.heldOutCompared {
 		r.discardHeldOutScores()
 	}
@@ -215,82 +222,4 @@ func (r *stewardRun) unchanged(why string) error {
 	r.build.AnswerChecks = append([]model.AnswerCheck{}, r.checks...)
 	r.build.Reason += answersSummary(r.build)
 	return r.saveChecks()
-}
-
-// settledCases turns cases people have decided into labeled cases.
-func (f *Factory) settledCases(domainID string, seen []string) ([]LabeledCase, []string, error) {
-	rows, err := f.listKind("case")
-	if err != nil {
-		return nil, nil, err
-	}
-	var out []LabeledCase
-	for _, raw := range rows {
-		c, err := decode[model.Case](raw)
-		if err != nil || c.DomainID != domainID || c.SnapshotID == "" || contains(seen, c.ID) {
-			continue
-		}
-		truth, ok := f.groundTruth(c, AssessOptions{IncludeProposed: false})
-		if !ok {
-			continue
-		}
-		facts, err := f.SnapshotFacts(c.SnapshotID)
-		if err != nil {
-			return nil, nil, err
-		}
-		item := LabeledCase{ID: c.ID, Input: c.Input, Expected: truth}
-		for _, fact := range facts {
-			item.Evidence = append(item.Evidence, InlineEvidence{Name: fact.Name, Status: fact.Status, Value: fact.Value, Source: fact.Source, Sensitivity: fact.Sensitivity})
-		}
-		item, _ = takeImages(item)
-		// The stored copies are what the answer was decided on.
-		if stored := f.caseImages(c); len(stored) > 0 {
-			item.Images = stored
-		}
-		out = append(out, item)
-		seen = append(seen, c.ID)
-	}
-	return out, seen, nil
-}
-
-// agentsCreatedDuringRuns lists agents the coordinator added for single cases,
-// most used first, so the steward can make a useful one permanent.
-func (f *Factory) agentsCreatedDuringRuns(domainID string, team []model.SpecialistTemplate) []map[string]any {
-	traces, err := f.ListSpecialistTraces("", domainID)
-	if err != nil {
-		return nil
-	}
-	known := map[string]bool{}
-	for _, agent := range team {
-		known[first(agent.Role, agent.ID)] = true
-	}
-	uses, prompts := map[string]int{}, map[string]string{}
-	for _, trace := range traces {
-		if f.readTheWeb(model.Case{ID: trace.CaseID}) {
-			continue
-		}
-		for _, run := range trace.Runs {
-			if !known[run.Role] {
-				uses[run.Role]++
-				prompts[run.Role] = run.Prompt
-			}
-		}
-	}
-	roles := make([]string, 0, len(uses))
-	for role := range uses {
-		roles = append(roles, role)
-	}
-	sort.Slice(roles, func(i, j int) bool {
-		if uses[roles[i]] != uses[roles[j]] {
-			return uses[roles[i]] > uses[roles[j]]
-		}
-		return roles[i] < roles[j]
-	})
-	var out []map[string]any
-	for i, role := range roles {
-		if i == 5 {
-			break
-		}
-		out = append(out, map[string]any{"role": role, "prompt": prompts[role], "cases": uses[role]})
-	}
-	return out
 }

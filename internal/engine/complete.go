@@ -91,20 +91,20 @@ func (f *Factory) chainedProvider(d model.Domain, primary providers.Provider) pr
 	}
 	for _, hop := range d.FallbackChain {
 		if p := providers.NamedFallback(hop.Provider, hop.Model, hop.BaseURL, ""); p != nil {
-			hops = append(hops, f.build.charge(p, teamCalls))
+			hops = append(hops, f.build.Charge(p, teamCalls))
 		}
 	}
 	if chained := providers.FallbackChainFromEnv(nil); chained != nil {
 		if chain, ok := chained.(*providers.Chain); ok {
 			for _, hop := range chain.Providers {
-				hops = append(hops, f.build.charge(hop, teamCalls))
+				hops = append(hops, f.build.Charge(hop, teamCalls))
 			}
 		} else {
-			hops = append(hops, f.build.charge(chained, teamCalls))
+			hops = append(hops, f.build.Charge(chained, teamCalls))
 		}
 	}
 	if f.Fallback != nil {
-		hops = append(hops, f.build.charge(f.Fallback, teamCalls))
+		hops = append(hops, f.build.Charge(f.Fallback, teamCalls))
 	}
 	if len(hops) <= 1 {
 		if len(hops) == 1 {

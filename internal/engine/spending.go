@@ -2,11 +2,6 @@ package engine
 
 import "github.com/idristarwala/agent-factory/internal/model"
 
-// limitUSD is what the build may cost.
-func (in BuildSwarmInput) limitUSD() float64 {
-	return model.Domain{SpendingLimit: in.SpendingLimit, UnlimitedSpending: in.UnlimitedSpending}.LimitUSD()
-}
-
 // discoveryLimitUSD is what one search for patterns may cost. A limit given with
 // the request always counts, also in a domain without a spending limit.
 func discoveryLimitUSD(d model.Domain, policy model.SwarmPolicy, asked float64) float64 {
