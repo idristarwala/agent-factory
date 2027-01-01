@@ -1,4 +1,4 @@
-package engine
+package decide
 
 import (
 	"database/sql"
@@ -10,7 +10,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
-func (f *Factory) resolveCaseCriteria(c model.Case, d model.Domain) *model.DoneCriteria {
+func (s *Service) resolveCaseCriteria(c model.Case, d model.Domain) *model.DoneCriteria {
 	if c.DoneCriteria != nil && len(c.DoneCriteria.Checks) > 0 {
 		return c.DoneCriteria
 	}
@@ -20,26 +20,26 @@ func (f *Factory) resolveCaseCriteria(c model.Case, d model.Domain) *model.DoneC
 	return nil
 }
 
-func (f *Factory) attachAdmitCriteria(c *model.Case, d model.Domain, requested *model.DoneCriteria) error {
+func (s *Service) attachAdmitCriteria(c *model.Case, d model.Domain, requested *model.DoneCriteria) error {
 	criteria := requested
 	if criteria == nil {
 		criteria = d.DoneCriteria
 	}
 	if criteria == nil || len(criteria.Checks) == 0 {
 		c.DoneUnchecked = true
-		f.event("done_criteria_unchecked", map[string]any{"case_id": c.ID, "domain_id": c.DomainID, "unchecked": true})
+		s.Host.Event("done_criteria_unchecked", map[string]any{"case_id": c.ID, "domain_id": c.DomainID, "unchecked": true})
 		return nil
 	}
 	normalized, err := done.Normalize(*criteria)
 	if err != nil {
-		return f.refuse("Admit", err.Error())
+		return s.Host.Refuse("Admit", err.Error())
 	}
 	c.DoneCriteria = &normalized
 	c.DoneUnchecked = false
 	return nil
 }
 
-func (f *Factory) caseMetrics(c model.Case) map[string]float64 {
+func (s *Service) caseMetrics(c model.Case) map[string]float64 {
 	metrics := done.MetricMap(c.Input, c.Metadata)
 	if c.Metadata != nil {
 		if nested, ok := c.Metadata["metrics"].(map[string]any); ok {
@@ -58,49 +58,49 @@ func (f *Factory) caseMetrics(c model.Case) map[string]float64 {
 	return metrics
 }
 
-func (f *Factory) artifactRoot(d model.Domain) string {
+func (s *Service) artifactRoot(d model.Domain) string {
 	return strings.TrimSpace(d.DomainDir)
 }
 
 // EvaluateCaseDone runs the declared checks for a case without changing completion by itself.
-func (f *Factory) EvaluateCaseDone(caseID string) (model.DoneEvaluation, error) {
-	c, err := f.getCase(caseID)
+func (s *Service) EvaluateCaseDone(caseID string) (model.DoneEvaluation, error) {
+	c, err := s.Host.GetCase(caseID)
 	if err != nil {
 		return model.DoneEvaluation{}, err
 	}
-	d, err := f.getDomain(c.DomainID)
+	d, err := s.Host.GetDomain(c.DomainID)
 	if err != nil {
 		return model.DoneEvaluation{}, err
 	}
-	return f.evaluateCaseDone(c, d)
+	return s.evaluateCaseDone(c, d)
 }
 
-func (f *Factory) evaluateCaseDone(c model.Case, d model.Domain) (model.DoneEvaluation, error) {
-	now := f.Clock.NowISO()
+func (s *Service) evaluateCaseDone(c model.Case, d model.Domain) (model.DoneEvaluation, error) {
+	now := s.Host.Clock().NowISO()
 	eval := model.DoneEvaluation{
-		ID: ids.New("done"), TenantID: f.Store.CurrentTenant(), DomainID: c.DomainID,
+		ID: ids.New("done"), TenantID: s.Host.Store().CurrentTenant(), DomainID: c.DomainID,
 		SubjectKind: "case", SubjectID: c.ID, Attempt: c.DoneAttempts + 1, CreatedAt: now,
 	}
-	criteria := f.resolveCaseCriteria(c, d)
+	criteria := s.resolveCaseCriteria(c, d)
 	if criteria == nil {
 		eval.Unchecked = true
 		eval.Passed = true
 		eval.Status = model.DoneStatusUnchecked
-		if err := f.Store.PutDoneEvaluation(eval); err != nil {
+		if err := s.Host.Store().PutDoneEvaluation(eval); err != nil {
 			return eval, err
 		}
-		f.event("done_criteria_evaluated", map[string]any{
+		s.Host.Event("done_criteria_evaluated", map[string]any{
 			"evaluation_id": eval.ID, "case_id": c.ID, "unchecked": true, "passed": true, "status": eval.Status,
 		})
 		return eval, nil
 	}
 	normalized, err := done.Normalize(*criteria)
 	if err != nil {
-		return eval, f.refuse("DoneCriteria", err.Error())
+		return eval, s.Host.Refuse("DoneCriteria", err.Error())
 	}
 	eval.ContractHash = normalized.Hash
 	eval.Results = done.Evaluate(normalized, done.Context{
-		Metrics: f.caseMetrics(c), ArtifactRoot: f.artifactRoot(d), Now: now,
+		Metrics: s.caseMetrics(c), ArtifactRoot: s.artifactRoot(d), Now: now,
 	})
 	eval.Passed = done.AllPassed(eval.Results)
 	if eval.Passed {
@@ -108,16 +108,16 @@ func (f *Factory) evaluateCaseDone(c model.Case, d model.Domain) (model.DoneEval
 	} else {
 		eval.Status = model.DoneStatusFailed
 	}
-	if err := f.Store.PutDoneEvaluation(eval); err != nil {
+	if err := s.Host.Store().PutDoneEvaluation(eval); err != nil {
 		return eval, err
 	}
 	for _, result := range eval.Results {
-		f.event("done_check", map[string]any{
+		s.Host.Event("done_check", map[string]any{
 			"evaluation_id": eval.ID, "case_id": c.ID, "check_id": result.CheckID, "kind": result.Kind,
 			"expected": result.Expected, "observed": result.Observed, "passed": result.Passed, "timestamp": result.Timestamp,
 		})
 	}
-	f.event("done_criteria_evaluated", map[string]any{
+	s.Host.Event("done_criteria_evaluated", map[string]any{
 		"evaluation_id": eval.ID, "case_id": c.ID, "contract_hash": eval.ContractHash,
 		"passed": eval.Passed, "status": eval.Status, "attempt": eval.Attempt,
 	})
@@ -125,12 +125,12 @@ func (f *Factory) evaluateCaseDone(c model.Case, d model.Domain) (model.DoneEval
 }
 
 // gateCaseCompletion evaluates declared checks before a case may be marked complete.
-func (f *Factory) gateCaseCompletion(c model.Case) (model.Case, bool, error) {
-	d, err := f.getDomain(c.DomainID)
+func (s *Service) gateCaseCompletion(c model.Case) (model.Case, bool, error) {
+	d, err := s.Host.GetDomain(c.DomainID)
 	if err != nil {
 		return c, false, err
 	}
-	eval, err := f.evaluateCaseDone(c, d)
+	eval, err := s.evaluateCaseDone(c, d)
 	if err != nil {
 		return c, false, err
 	}
@@ -138,7 +138,7 @@ func (f *Factory) gateCaseCompletion(c model.Case) (model.Case, bool, error) {
 	c.DoneAttempts = eval.Attempt
 	c.DoneUnchecked = eval.Unchecked
 	if eval.Passed {
-		if err := f.Store.Put("case", c.ID, c); err != nil {
+		if err := s.Host.Store().Put("case", c.ID, c); err != nil {
 			return c, false, err
 		}
 		return c, true, nil
@@ -153,54 +153,54 @@ func (f *Factory) gateCaseCompletion(c model.Case) (model.Case, bool, error) {
 	c.Metadata["done_failures"] = eval.Results
 	if c.DoneAttempts < maxAttempts {
 		c.Condition = model.CaseInProgress
-		c.UpdatedAt = f.Clock.NowISO()
-		if err := f.reopenCaseWork(c); err != nil {
+		c.UpdatedAt = s.Host.Clock().NowISO()
+		if err := s.reopenCaseWork(c); err != nil {
 			return c, false, err
 		}
-		f.event("done_criteria_retry", map[string]any{"case_id": c.ID, "attempt": c.DoneAttempts, "max_attempts": maxAttempts, "evaluation_id": eval.ID})
+		s.Host.Event("done_criteria_retry", map[string]any{"case_id": c.ID, "attempt": c.DoneAttempts, "max_attempts": maxAttempts, "evaluation_id": eval.ID})
 		return c, false, nil
 	}
 	c.Condition = model.CaseIncomplete
 	c.FailureReason = "done-criteria checks failed"
-	c.UpdatedAt = f.Clock.NowISO()
-	if err := f.Store.Tx(func(tx *sql.Tx) error {
-		if err := f.Store.CloseMembers(tx, c.ID); err != nil {
+	c.UpdatedAt = s.Host.Clock().NowISO()
+	if err := s.Host.Store().Tx(func(tx *sql.Tx) error {
+		if err := s.Host.Store().CloseMembers(tx, c.ID); err != nil {
 			return err
 		}
-		return f.Store.PutTx(tx, "case", c.ID, c)
+		return s.Host.Store().PutTx(tx, "case", c.ID, c)
 	}); err != nil {
 		return c, false, err
 	}
 	eval.Status = model.DoneStatusIncomplete
-	_ = f.Store.PutDoneEvaluation(eval)
-	f.event("done_criteria_incomplete", map[string]any{"case_id": c.ID, "evaluation_id": eval.ID, "attempt": c.DoneAttempts})
-	f.event("case_condition", map[string]any{"case_id": c.ID, "condition": model.CaseIncomplete, "reason": c.FailureReason})
+	_ = s.Host.Store().PutDoneEvaluation(eval)
+	s.Host.Event("done_criteria_incomplete", map[string]any{"case_id": c.ID, "evaluation_id": eval.ID, "attempt": c.DoneAttempts})
+	s.Host.Event("case_condition", map[string]any{"case_id": c.ID, "condition": model.CaseIncomplete, "reason": c.FailureReason})
 	return c, false, nil
 }
 
-func (f *Factory) reopenCaseWork(c model.Case) error {
-	now := f.Clock.NowISO()
-	return f.Store.Tx(func(tx *sql.Tx) error {
-		_ = f.Store.InsertOpenMembers(tx, c.DomainID, c.Kind, c.ID, c.Members)
-		if err := f.Store.PutTx(tx, "case", c.ID, c); err != nil {
+func (s *Service) reopenCaseWork(c model.Case) error {
+	now := s.Host.Clock().NowISO()
+	return s.Host.Store().Tx(func(tx *sql.Tx) error {
+		_ = s.Host.Store().InsertOpenMembers(tx, c.DomainID, c.Kind, c.ID, c.Members)
+		if err := s.Host.Store().PutTx(tx, "case", c.ID, c); err != nil {
 			return err
 		}
 		work := model.WorkItem{ID: ids.New("work"), CaseID: c.ID, Kind: "advance", Status: "ready", NextAttemptAt: now, CreatedAt: now}
-		return f.Store.EnqueueWork(tx, work)
+		return s.Host.Store().EnqueueWork(tx, work)
 	})
 }
 
 // applyDoneGateAfterDecision re-checks a case that a decision marked complete.
-func (f *Factory) applyDoneGateAfterDecision(caseID string) {
-	c, err := f.getCase(caseID)
+func (s *Service) applyDoneGateAfterDecision(caseID string) {
+	c, err := s.Host.GetCase(caseID)
 	if err != nil || c.Condition != model.CaseCompleted {
 		return
 	}
-	_, _, _ = f.gateCaseCompletion(c)
+	_, _, _ = s.gateCaseCompletion(c)
 }
 
-func (f *Factory) finishInvestigationDone(run model.InvestigationRun) (model.InvestigationRun, error) {
-	d, err := f.getDomain(run.DomainID)
+func (s *Service) finishInvestigationDone(run model.InvestigationRun) (model.InvestigationRun, error) {
+	d, err := s.Host.GetDomain(run.DomainID)
 	if err != nil {
 		return run, err
 	}
@@ -208,9 +208,9 @@ func (f *Factory) finishInvestigationDone(run model.InvestigationRun) (model.Inv
 	if criteria == nil {
 		criteria = d.DoneCriteria
 	}
-	now := f.Clock.NowISO()
+	now := s.Host.Clock().NowISO()
 	eval := model.DoneEvaluation{
-		ID: ids.New("done"), TenantID: f.Store.CurrentTenant(), DomainID: run.DomainID,
+		ID: ids.New("done"), TenantID: s.Host.Store().CurrentTenant(), DomainID: run.DomainID,
 		SubjectKind: "investigation", SubjectID: run.ID, Attempt: 1, CreatedAt: now,
 	}
 	if criteria == nil || len(criteria.Checks) == 0 {
@@ -218,8 +218,8 @@ func (f *Factory) finishInvestigationDone(run model.InvestigationRun) (model.Inv
 		eval.Passed = true
 		eval.Status = model.DoneStatusUnchecked
 		run.DoneUnchecked = true
-		_ = f.Store.PutDoneEvaluation(eval)
-		f.event("done_criteria_unchecked", map[string]any{"investigation_id": run.ID, "unchecked": true})
+		_ = s.Host.Store().PutDoneEvaluation(eval)
+		s.Host.Event("done_criteria_unchecked", map[string]any{"investigation_id": run.ID, "unchecked": true})
 		run.DoneEvaluationID = eval.ID
 		return run, nil
 	}
@@ -235,7 +235,7 @@ func (f *Factory) finishInvestigationDone(run model.InvestigationRun) (model.Inv
 		metrics["no_pattern"] = 1
 	}
 	eval.ContractHash = normalized.Hash
-	eval.Results = done.Evaluate(normalized, done.Context{Metrics: metrics, ArtifactRoot: f.artifactRoot(d), Now: now})
+	eval.Results = done.Evaluate(normalized, done.Context{Metrics: metrics, ArtifactRoot: s.artifactRoot(d), Now: now})
 	eval.Passed = done.AllPassed(eval.Results)
 	if eval.Passed {
 		eval.Status = model.DoneStatusPassed
@@ -244,11 +244,11 @@ func (f *Factory) finishInvestigationDone(run model.InvestigationRun) (model.Inv
 		run.Status, run.State = model.InvestigationIncomplete, model.InvestigationIncomplete
 		run.Error = "done-criteria checks failed"
 	}
-	_ = f.Store.PutDoneEvaluation(eval)
+	_ = s.Host.Store().PutDoneEvaluation(eval)
 	run.DoneEvaluationID = eval.ID
 	run.DoneCriteria = &normalized
 	for _, result := range eval.Results {
-		f.event("done_check", map[string]any{
+		s.Host.Event("done_check", map[string]any{
 			"evaluation_id": eval.ID, "investigation_id": run.ID, "check_id": result.CheckID, "kind": result.Kind,
 			"expected": result.Expected, "observed": result.Observed, "passed": result.Passed, "timestamp": result.Timestamp,
 		})
@@ -257,13 +257,13 @@ func (f *Factory) finishInvestigationDone(run model.InvestigationRun) (model.Inv
 }
 
 // ListDoneEvaluations returns stored evaluations for a subject.
-func (f *Factory) ListDoneEvaluations(subjectKind, subjectID string) ([]model.DoneEvaluation, error) {
-	return f.Store.ListDoneEvaluations(subjectKind, subjectID)
+func (s *Service) ListDoneEvaluations(subjectKind, subjectID string) ([]model.DoneEvaluation, error) {
+	return s.Host.Store().ListDoneEvaluations(subjectKind, subjectID)
 }
 
 // GetDoneEvaluation loads one evaluation.
-func (f *Factory) GetDoneEvaluation(id string) (model.DoneEvaluation, error) {
-	got, err := f.Store.GetDoneEvaluation(id)
+func (s *Service) GetDoneEvaluation(id string) (model.DoneEvaluation, error) {
+	got, err := s.Host.Store().GetDoneEvaluation(id)
 	if err != nil {
 		return model.DoneEvaluation{}, err
 	}

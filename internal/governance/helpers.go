@@ -20,6 +20,37 @@ func HasAuthority(person model.Person, domain model.Domain, action string) bool 
 	return hasAuthority(person, domain, action)
 }
 
+// SpeakerAuthority returns the highest authority a person holds.
+func SpeakerAuthority(person model.Person) string {
+	best := ""
+	bestRank := -1
+	for _, authority := range person.Authorities {
+		rank := AuthorityRank(authority)
+		if rank > bestRank {
+			best = authority
+			bestRank = rank
+		}
+	}
+	if best == "" && len(person.Authorities) > 0 {
+		return person.Authorities[0]
+	}
+	return best
+}
+
+// AuthorityRank orders owner and policy above expert, clerk, and unknown roles.
+func AuthorityRank(authority string) int {
+	switch authority {
+	case "owner", "policy":
+		return 3
+	case "expert":
+		return 2
+	case "clerk":
+		return 1
+	default:
+		return 0
+	}
+}
+
 func hasAuthority(person model.Person, domain model.Domain, action string) bool {
 	for authority, actions := range domain.Authorities {
 		ok := false

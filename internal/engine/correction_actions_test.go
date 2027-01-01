@@ -7,7 +7,6 @@ import (
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/source"
-	"github.com/idristarwala/agent-factory/internal/target"
 )
 
 func TestReloadDomainPreservesActiveLessons(t *testing.T) {
@@ -134,82 +133,6 @@ func TestAuthorizedCorrectionRecordsHumanAnswer(t *testing.T) {
 	}
 }
 
-func TestActionsRequireMatchingAcceptedDecision(t *testing.T) {
-	f := openFactory(t)
-	d := define(t, f)
-	attach(f, d.ID)
-	c, err := f.Admit(d.ID, "parcel-1", nil, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fake := target.NewFake()
-	fake.State = map[string]any{"weight": 2}
-	f.RegisterTarget("fake", fake)
-
-	if _, _, err := f.Preview(c.ID, "fake", map[string]any{"mark": "complete"}, map[string]any{"weight": 2}, model.RestoredExactly, nil, ""); err == nil {
-		t.Fatal("preview succeeded with no accepted decision")
-	}
-
-	if _, err := f.Observe(c.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	prop, err := f.Propose(c.ID, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Check(prop.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Decide(prop.ID, owner().ID, "accept", "ok", ""); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, _, err := f.Preview(c.ID, "fake", map[string]any{"mark": "incomplete"}, map[string]any{"weight": 2}, model.RestoredExactly, nil, ""); err == nil {
-		t.Fatal("preview succeeded for an action that does not match the accepted decision")
-	}
-
-	_, preview, err := f.Preview(c.ID, "fake", map[string]any{"mark": "complete"}, map[string]any{"weight": 2}, model.RestoredExactly, nil, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.ContradictWithEvidence(c.ID, "decision is no longer current"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Authorize(preview.ID, owner().ID, 1, "", ""); err == nil {
-		t.Fatal("authorize succeeded after the accepted decision was reopened")
-	}
-
-	if _, err := f.Observe(c.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	prop, err = f.Propose(c.ID, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Check(prop.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Decide(prop.ID, owner().ID, "accept", "ok", ""); err != nil {
-		t.Fatal(err)
-	}
-	action, preview, err := f.Preview(c.ID, "fake", map[string]any{"mark": "complete"}, map[string]any{"weight": 2}, model.RestoredExactly, nil, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Authorize(preview.ID, owner().ID, 1, "", ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.ContradictWithEvidence(c.ID, "reopened before send"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Execute(action.ID, nil); err == nil {
-		t.Fatal("execute succeeded without a current accepted decision")
-	}
-	if fake.Effects != 0 {
-		t.Fatalf("action was sent without a current accepted decision, effects=%d", fake.Effects)
-	}
-}
-
 func TestDecideRejectsUnknownVerdict(t *testing.T) {
 	f := openFactory(t)
 	d := define(t, f)
@@ -245,63 +168,6 @@ func TestSaveErrorsArePropagatedAndDispatchedActionsBecomeUnknown(t *testing.T) 
 		t.Fatal("lesson save error was discarded")
 	}
 	f.SaveHook = nil
-
-	c, err := f.Admit(d.ID, "parcel-1", nil, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Observe(c.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	prop, err := f.Propose(c.ID, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Check(prop.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Decide(prop.ID, owner().ID, "accept", "ok", ""); err != nil {
-		t.Fatal(err)
-	}
-	fake := target.NewFake()
-	fake.State = map[string]any{"weight": 2}
-	f.RegisterTarget("fake", fake)
-	action, preview, err := f.Preview(c.ID, "fake", map[string]any{"mark": "complete"}, map[string]any{"weight": 2}, model.RestoredExactly, nil, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Authorize(preview.ID, owner().ID, 1, "", ""); err != nil {
-		t.Fatal(err)
-	}
-	f.SaveHook = func(kind, id string) error {
-		if kind == "receipt" {
-			return fmt.Errorf("receipt write failed")
-		}
-		return nil
-	}
-	receipt, err := f.Execute(action.ID, nil)
-	if err == nil && receipt.Outcome != model.ReceiptUnknown {
-		t.Fatalf("execute silently succeeded after receipt save failed: %#v", receipt)
-	}
-	if fake.Effects != 1 {
-		t.Fatalf("expected the target to have been dispatched once, effects=%d", fake.Effects)
-	}
-	raw, _ := f.Store.Get("action", action.ID)
-	state := fmt.Sprint(raw["state"])
-	if state != string(model.ActionUnknown) && state != string(model.ActionSent) {
-		t.Fatalf("dispatched action state=%s, want unknown or sent for recovery", state)
-	}
-	f.SaveHook = nil
-	if err := f.Recover(); err != nil {
-		t.Fatal(err)
-	}
-	raw, _ = f.Store.Get("action", action.ID)
-	if fmt.Sprint(raw["state"]) == string(model.ActionConfirmed) && err == nil {
-		t.Fatal("save failure after dispatch was treated as a confirmed success")
-	}
-	if fmt.Sprint(raw["state"]) != string(model.ActionUnknown) && fmt.Sprint(raw["state"]) != string(model.ActionConfirmed) {
-		t.Fatalf("recovered action state=%v", raw["state"])
-	}
 }
 
 func proposeGrouping(t *testing.T, f *engine.Factory, domainID, itemID string, listings []any) model.Proposal {

@@ -23,14 +23,7 @@ type AssessOptions = lessons.AssessOptions
 type OutcomeInput = lessons.OutcomeInput
 type ReplicationRequest = lessons.ReplicationRequest
 type replicationEvidence = lessons.ReplicationEvidence
-type driftSubjectSet = lessons.DriftSubjectSet
-type replayReport = lessons.ReplayReport
-type replayCheckpoint = lessons.ReplayCheckpoint
-type DriftSubjectSet = lessons.DriftSubjectSet
-type ReplayReport = lessons.ReplayReport
-type ReplayCheckpoint = lessons.ReplayCheckpoint
 type ReplicationEvidence = lessons.ReplicationEvidence
-type ruleReading = lessons.RuleReading
 
 type factoryLessonsHost struct{ f *Factory }
 

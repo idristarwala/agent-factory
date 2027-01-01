@@ -11,7 +11,10 @@ Every entity, state, and transition named here exists in the code. For the reaso
 | Layer | Package | Role |
 | --- | --- | --- |
 | Process entry | `cmd/agent-factory` | CLI commands, `serve`, `worker`, `queue`, version flags |
-| Engine | `internal/engine` | Operations, actions, recovery |
+| Engine | `internal/engine` | Factory wiring, records, and hosts |
+| Observe | `internal/observe` | Admit, observe, intake, triage, and case images |
+| Decide | `internal/decide` | Checks, decisions, review queues, pins, proposal sets, and done criteria |
+| Actions | `internal/actions` | Preview, authorization, execute, settle, delivery readback, and undo |
 | Lessons | `internal/lessons` | Feedback, lesson lifecycle, replay, drift, gaps, outcomes, and rule learning |
 | Runtime | `internal/runtime` | Case advance, work leases, propose, the tool loop, deferred tools, and specialists |
 | Governance | `internal/governance` | Trust ladder, arbiter, approvals, rules, critic, and standing permissions |
@@ -52,6 +55,9 @@ flowchart TB
     HTTP["HTTP API internal/api"]
     UI["Embedded React SPA go:embed"]
     Engine["Engine"]
+    Observe["Observe internal/observe"]
+    Decide["Decide internal/decide"]
+    Actions["Actions internal/actions"]
     Lessons["Lessons internal/lessons"]
     Runtime["Runtime internal/runtime"]
     Governance["Governance internal/governance"]
@@ -74,6 +80,9 @@ flowchart TB
   HTTP --> Engine
   Pool --> Engine
   Engine --> Runtime
+  Engine --> Observe
+  Engine --> Decide
+  Engine --> Actions
   Engine --> Lessons
   Engine --> Governance
   Engine --> Steward

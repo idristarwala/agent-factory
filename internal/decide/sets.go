@@ -1,4 +1,4 @@
-package engine
+package decide
 
 import (
 	"database/sql"
@@ -26,27 +26,27 @@ type CreateSetInput struct {
 	Members     []SetMemberInput `json:"members"`
 }
 
-func (f *Factory) ListProposalSets(domainID string) ([]model.ProposalSet, error) {
-	return f.Store.ListProposalSets(domainID)
+func (s *Service) ListProposalSets(domainID string) ([]model.ProposalSet, error) {
+	return s.Host.Store().ListProposalSets(domainID)
 }
 
-func (f *Factory) ProposalSetView(setID string) (map[string]any, error) {
-	set, err := f.Store.GetProposalSet(setID)
+func (s *Service) ProposalSetView(setID string) (map[string]any, error) {
+	set, err := s.Host.Store().GetProposalSet(setID)
 	if err != nil {
 		return nil, err
 	}
 	if set == nil {
-		return nil, f.refuse("set", "unknown proposal set")
+		return nil, s.Host.Refuse("set", "unknown proposal set")
 	}
 	members := make([]map[string]any, 0, len(set.ProposalIDs))
 	for _, proposalID := range set.ProposalIDs {
-		members = append(members, f.Explain(proposalID))
+		members = append(members, s.Host.Explain(proposalID))
 	}
 	return map[string]any{"set": set, "members": members, "generated_by_model": false}, nil
 }
 
-func (f *Factory) CreateProposalSet(in CreateSetInput) (model.ProposalSet, error) {
-	d, err := f.getDomain(in.DomainID)
+func (s *Service) CreateProposalSet(in CreateSetInput) (model.ProposalSet, error) {
+	d, err := s.Host.GetDomain(in.DomainID)
 	if err != nil {
 		return model.ProposalSet{}, err
 	}
@@ -54,10 +54,10 @@ func (f *Factory) CreateProposalSet(in CreateSetInput) (model.ProposalSet, error
 	if len(in.Members) > 0 {
 		for _, member := range in.Members {
 			if strings.TrimSpace(member.ItemID) == "" {
-				return model.ProposalSet{}, f.refuse("set", "each set member needs an item_id")
+				return model.ProposalSet{}, s.Host.Refuse("set", "each set member needs an item_id")
 			}
 			auto := false
-			c, err := f.AdmitCase(AdmitOptions{
+			c, err := s.Host.AdmitCase(AdmitOptions{
 				DomainID: d.ID, ItemID: member.ItemID, Related: member.Related, Kind: member.Kind,
 				Evidence: member.Evidence, Input: member.Input, Metadata: member.Metadata, AutoAdvance: &auto,
 				Unattended: true,
@@ -66,78 +66,78 @@ func (f *Factory) CreateProposalSet(in CreateSetInput) (model.ProposalSet, error
 				return model.ProposalSet{}, err
 			}
 			if c.SnapshotID == "" {
-				if _, err := f.Observe(c.ID, nil); err != nil {
+				if _, err := s.Host.Observe(c.ID, nil); err != nil {
 					return model.ProposalSet{}, err
 				}
 			}
-			prop, err := f.Propose(c.ID, "")
+			prop, err := s.Host.Propose(c.ID, "")
 			if err != nil {
 				return model.ProposalSet{}, err
 			}
-			if _, err := f.Check(prop.ID, nil); err != nil {
+			if _, err := s.Check(prop.ID, nil); err != nil {
 				return model.ProposalSet{}, err
 			}
 			proposalIDs = append(proposalIDs, prop.ID)
 		}
 	}
 	if len(proposalIDs) < 2 {
-		return model.ProposalSet{}, f.refuse("set", "a proposal set needs at least two related proposals")
+		return model.ProposalSet{}, s.Host.Refuse("set", "a proposal set needs at least two related proposals")
 	}
-	if err := f.proposalSetOwnershipConflict(proposalIDs); err != nil {
+	if err := s.Host.ProposalSetOwnershipConflict(proposalIDs); err != nil {
 		return model.ProposalSet{}, err
 	}
 	set := model.ProposalSet{
 		ID: ids.New("set"), DomainID: d.ID, Title: first(in.Title, "Related records"),
-		State: model.SetOpen, Manifest: in.Manifest, CreatedAt: f.Clock.NowISO(), Version: 1,
+		State: model.SetOpen, Manifest: in.Manifest, CreatedAt: s.Host.Clock().NowISO(), Version: 1,
 	}
-	err = f.Store.Tx(func(tx *sql.Tx) error {
-		if err := f.Store.PutProposalSetTx(tx, set); err != nil {
+	err = s.Host.Store().Tx(func(tx *sql.Tx) error {
+		if err := s.Host.Store().PutProposalSetTx(tx, set); err != nil {
 			return err
 		}
 		for i, proposalID := range proposalIDs {
-			prop, err := f.getProposalTx(tx, proposalID)
+			prop, err := s.Host.GetProposalTx(tx, proposalID)
 			if err != nil {
 				return err
 			}
-			c, err := f.getCaseTx(tx, prop.CaseID)
+			c, err := s.Host.GetCaseTx(tx, prop.CaseID)
 			if err != nil {
 				return err
 			}
 			if c.DomainID != d.ID {
 				return fmt.Errorf("proposal %s does not belong to this domain", proposalID)
 			}
-			existing, err := f.Store.SetIDForProposalTx(tx, proposalID)
+			existing, err := s.Host.Store().SetIDForProposalTx(tx, proposalID)
 			if err != nil {
 				return err
 			}
 			if existing != "" {
 				return fmt.Errorf("proposal %s already belongs to a set", proposalID)
 			}
-			if err := f.Store.PutProposalSetMemberTx(tx, set.ID, prop.ID, c.ID, i); err != nil {
+			if err := s.Host.Store().PutProposalSetMemberTx(tx, set.ID, prop.ID, c.ID, i); err != nil {
 				return err
 			}
 			prop.ProposalSetID = set.ID
-			if err := f.Store.PutTx(tx, "proposal", prop.ID, prop); err != nil {
+			if err := s.Host.Store().PutTx(tx, "proposal", prop.ID, prop); err != nil {
 				return err
 			}
 			c.ProposalSetID = set.ID
-			c.UpdatedAt = f.Clock.NowISO()
-			if err := f.Store.PutTx(tx, "case", c.ID, c); err != nil {
+			c.UpdatedAt = s.Host.Clock().NowISO()
+			if err := s.Host.Store().PutTx(tx, "case", c.ID, c); err != nil {
 				return err
 			}
 			set.ProposalIDs = append(set.ProposalIDs, prop.ID)
 			set.CaseIDs = append(set.CaseIDs, c.ID)
 		}
-		return f.Store.PutTx(tx, "proposal_set", set.ID, set)
+		return s.Host.Store().PutTx(tx, "proposal_set", set.ID, set)
 	})
 	if err != nil {
-		return model.ProposalSet{}, f.refuse("set", err.Error())
+		return model.ProposalSet{}, s.Host.Refuse("set", err.Error())
 	}
-	f.event("proposal_set_created", map[string]any{"set_id": set.ID, "proposal_ids": set.ProposalIDs, "domain_id": d.ID})
+	s.Host.Event("proposal_set_created", map[string]any{"set_id": set.ID, "proposal_ids": set.ProposalIDs, "domain_id": d.ID})
 	return set, nil
 }
 
-func (f *Factory) attachProposalToOpenSet(c model.Case, prop model.Proposal) error {
+func (s *Service) attachProposalToOpenSet(c model.Case, prop model.Proposal) error {
 	setID := c.ProposalSetID
 	if setID == "" && c.Metadata != nil {
 		setID = strings.TrimSpace(fmt.Sprint(c.Metadata["proposal_set_id"]))
@@ -148,18 +148,18 @@ func (f *Factory) attachProposalToOpenSet(c model.Case, prop model.Proposal) err
 	if setID == "" {
 		return nil
 	}
-	set, err := f.Store.GetProposalSet(setID)
+	set, err := s.Host.Store().GetProposalSet(setID)
 	if err != nil {
 		return err
 	}
 	if set == nil {
-		return f.refuse("set", "unknown proposal set")
+		return s.Host.Refuse("set", "unknown proposal set")
 	}
 	if set.State != model.SetOpen && set.State != model.SetHeld {
-		return f.refuse("set", "the proposal set is already settled")
+		return s.Host.Refuse("set", "the proposal set is already settled")
 	}
-	return f.Store.Tx(func(tx *sql.Tx) error {
-		existing, err := f.Store.SetIDForProposalTx(tx, prop.ID)
+	return s.Host.Store().Tx(func(tx *sql.Tx) error {
+		existing, err := s.Host.Store().SetIDForProposalTx(tx, prop.ID)
 		if err != nil {
 			return err
 		}
@@ -181,82 +181,82 @@ func (f *Factory) attachProposalToOpenSet(c model.Case, prop model.Proposal) err
 			}
 		}
 		if replaced {
-			if err := f.Store.ReplaceProposalSetMemberTx(tx, set.ID, oldID, prop.ID, c.ID, position); err != nil {
+			if err := s.Host.Store().ReplaceProposalSetMemberTx(tx, set.ID, oldID, prop.ID, c.ID, position); err != nil {
 				return err
 			}
 			set.ProposalIDs[position] = prop.ID
-		} else if err := f.Store.PutProposalSetMemberTx(tx, set.ID, prop.ID, c.ID, position); err != nil {
+		} else if err := s.Host.Store().PutProposalSetMemberTx(tx, set.ID, prop.ID, c.ID, position); err != nil {
 			return err
 		} else {
 			set.ProposalIDs = append(set.ProposalIDs, prop.ID)
 			set.CaseIDs = append(set.CaseIDs, c.ID)
 		}
 		prop.ProposalSetID = set.ID
-		if err := f.Store.PutTx(tx, "proposal", prop.ID, prop); err != nil {
+		if err := s.Host.Store().PutTx(tx, "proposal", prop.ID, prop); err != nil {
 			return err
 		}
 		c.ProposalSetID = set.ID
-		if err := f.Store.PutTx(tx, "case", c.ID, c); err != nil {
+		if err := s.Host.Store().PutTx(tx, "case", c.ID, c); err != nil {
 			return err
 		}
-		return f.Store.PutTx(tx, "proposal_set", set.ID, set)
+		return s.Host.Store().PutTx(tx, "proposal_set", set.ID, set)
 	})
 }
 
-func (f *Factory) DecideProposalSet(setID, actorID, verdict, comment string, expectedVersion int) (model.ProposalSet, error) {
+func (s *Service) DecideProposalSet(setID, actorID, verdict, comment string, expectedVersion int) (model.ProposalSet, error) {
 	switch verdict {
 	case "accept", "reject", "hold":
 	default:
-		return model.ProposalSet{}, f.refuse("set", "verdict must be accept, reject, or hold")
+		return model.ProposalSet{}, s.Host.Refuse("set", "verdict must be accept, reject, or hold")
 	}
-	person, err := f.person(actorID)
+	person, err := s.Host.Person(actorID)
 	if err != nil {
 		return model.ProposalSet{}, err
 	}
-	set, err := f.Store.GetProposalSet(setID)
+	set, err := s.Host.Store().GetProposalSet(setID)
 	if err != nil {
 		return model.ProposalSet{}, err
 	}
 	if set == nil {
-		return model.ProposalSet{}, f.refuse("set", "unknown proposal set")
+		return model.ProposalSet{}, s.Host.Refuse("set", "unknown proposal set")
 	}
-	d, err := f.getDomain(set.DomainID)
+	d, err := s.Host.GetDomain(set.DomainID)
 	if err != nil {
 		return model.ProposalSet{}, err
 	}
 	if !hasAuthority(person, d, "decide") {
-		return model.ProposalSet{}, f.refuse("set", "the person lacks authority")
+		return model.ProposalSet{}, s.Host.Refuse("set", "the person lacks authority")
 	}
 	if set.State == model.SetAccepted || set.State == model.SetRejected {
-		return model.ProposalSet{}, f.refuse("set", "the proposal set is already settled")
+		return model.ProposalSet{}, s.Host.Refuse("set", "the proposal set is already settled")
 	}
 	if expectedVersion > 0 && set.Version != expectedVersion {
-		return model.ProposalSet{}, f.refuse("set", "the proposal set version is stale")
+		return model.ProposalSet{}, s.Host.Refuse("set", "the proposal set version is stale")
 	}
 	if verdict == "hold" {
-		return f.holdProposalSet(*set, actorID, first(comment, "held for review"))
+		return s.holdProposalSet(*set, actorID, first(comment, "held for review"))
 	}
 	prepared := make([]preparedDecision, 0, len(set.ProposalIDs))
 	for _, proposalID := range set.ProposalIDs {
-		item, err := f.prepareDecision(proposalID, actorID, verdict, comment, "", nil, false, "", true)
+		item, err := s.prepareDecision(proposalID, actorID, verdict, comment, "", nil, false, "", true)
 		if err != nil {
-			held, holdErr := f.holdProposalSet(*set, actorID, err.Error())
+			held, holdErr := s.holdProposalSet(*set, actorID, err.Error())
 			if holdErr != nil {
 				return model.ProposalSet{}, err
 			}
-			return held, f.refuse("set", "the set was held because a member could not be settled: "+err.Error())
+			return held, s.Host.Refuse("set", "the set was held because a member could not be settled: "+err.Error())
 		}
 		if verdict == "accept" {
-			if err := f.refusePinOverwrite(item.c, item.d, item.dec.ConfirmedAnswer, item.prop.Fields, false); err != nil {
-				held, holdErr := f.holdProposalSet(*set, actorID, err.Error())
+			if err := s.refusePinOverwrite(item.c, item.d, item.dec.ConfirmedAnswer, item.prop.Fields, false); err != nil {
+				held, holdErr := s.holdProposalSet(*set, actorID, err.Error())
 				if holdErr != nil {
 					return model.ProposalSet{}, err
 				}
-				return held, f.refuse("set", "the set was held because a member conflicts with a pin: "+err.Error())
+				return held, s.Host.Refuse("set", "the set was held because a member conflicts with a pin: "+err.Error())
 			}
 			checks := item.prop.CheckResults
 			if len(checks) == 0 {
-				found, _ := f.Store.Find("check", "proposal_id", item.prop.ID)
+				found, _ := s.Host.Store().Find("check", "proposal_id", item.prop.ID)
 				for _, raw := range found {
 					if decoded, err := decode[model.CheckResult](raw); err == nil {
 						checks = append(checks, decoded)
@@ -265,18 +265,18 @@ func (f *Factory) DecideProposalSet(setID, actorID, verdict, comment string, exp
 			}
 			for _, check := range checks {
 				if check.Finding != model.CheckPassed {
-					held, holdErr := f.holdProposalSet(*set, actorID, "exact check did not pass on "+item.prop.ID)
+					held, holdErr := s.holdProposalSet(*set, actorID, "exact check did not pass on "+item.prop.ID)
 					if holdErr != nil {
 						return model.ProposalSet{}, holdErr
 					}
-					return held, f.refuse("set", "the set was held because an exact check did not pass")
+					return held, s.Host.Refuse("set", "the set was held because an exact check did not pass")
 				}
 			}
 		}
 		prepared = append(prepared, item)
 	}
-	err = f.Store.Tx(func(tx *sql.Tx) error {
-		fresh, err := f.Store.GetProposalSetTx(tx, set.ID)
+	err = s.Host.Store().Tx(func(tx *sql.Tx) error {
+		fresh, err := s.Host.Store().GetProposalSetTx(tx, set.ID)
 		if err != nil {
 			return err
 		}
@@ -290,7 +290,7 @@ func (f *Factory) DecideProposalSet(setID, actorID, verdict, comment string, exp
 			return fmt.Errorf("the proposal set is already settled")
 		}
 		for _, item := range prepared {
-			if err := f.decidePreparedTx(tx, item); err != nil {
+			if err := s.decidePreparedTx(tx, item); err != nil {
 				return err
 			}
 		}
@@ -300,37 +300,37 @@ func (f *Factory) DecideProposalSet(setID, actorID, verdict, comment string, exp
 		}
 		fresh.ActorID = actorID
 		fresh.Comment = comment
-		fresh.DecidedAt = f.Clock.NowISO()
+		fresh.DecidedAt = s.Host.Clock().NowISO()
 		fresh.HoldReason = ""
 		fresh.Version++
-		if err := f.Store.PutProposalSetTx(tx, *fresh); err != nil {
+		if err := s.Host.Store().PutProposalSetTx(tx, *fresh); err != nil {
 			return err
 		}
-		return f.Store.PutTx(tx, "proposal_set", fresh.ID, fresh)
+		return s.Host.Store().PutTx(tx, "proposal_set", fresh.ID, fresh)
 	})
 	if err != nil {
-		_, _ = f.holdProposalSet(*set, actorID, err.Error())
-		return model.ProposalSet{}, f.refuse("set", "the set was held because it could not be settled atomically: "+err.Error())
+		_, _ = s.holdProposalSet(*set, actorID, err.Error())
+		return model.ProposalSet{}, s.Host.Refuse("set", "the set was held because it could not be settled atomically: "+err.Error())
 	}
-	updated, err := f.Store.GetProposalSet(set.ID)
+	updated, err := s.Host.Store().GetProposalSet(set.ID)
 	if err != nil || updated == nil {
 		return model.ProposalSet{}, err
 	}
-	f.event("proposal_set_decided", map[string]any{"set_id": set.ID, "verdict": verdict, "actor_id": actorID, "proposal_ids": set.ProposalIDs})
+	s.Host.Event("proposal_set_decided", map[string]any{"set_id": set.ID, "verdict": verdict, "actor_id": actorID, "proposal_ids": set.ProposalIDs})
 	for _, item := range prepared {
-		f.attributeDecisionDrift(item.prop, item.dec)
+		s.Host.AttributeDecisionDrift(item.prop, item.dec)
 	}
 	if verdict == "accept" {
 		for _, item := range prepared {
-			_ = f.spawnDownstream(item.c, item.d, item.prop, item.dec, "approved")
+			_ = s.Host.SpawnDownstream(item.c, item.d, item.prop, item.dec, "approved")
 		}
 	}
 	return *updated, nil
 }
 
-func (f *Factory) holdProposalSet(set model.ProposalSet, actorID, reason string) (model.ProposalSet, error) {
-	err := f.Store.Tx(func(tx *sql.Tx) error {
-		fresh, err := f.Store.GetProposalSetTx(tx, set.ID)
+func (s *Service) holdProposalSet(set model.ProposalSet, actorID, reason string) (model.ProposalSet, error) {
+	err := s.Host.Store().Tx(func(tx *sql.Tx) error {
+		fresh, err := s.Host.Store().GetProposalSetTx(tx, set.ID)
 		if err != nil {
 			return err
 		}
@@ -344,11 +344,11 @@ func (f *Factory) holdProposalSet(set model.ProposalSet, actorID, reason string)
 		fresh.HoldReason = reason
 		fresh.ActorID = actorID
 		fresh.Version++
-		if err := f.Store.PutProposalSetTx(tx, *fresh); err != nil {
+		if err := s.Host.Store().PutProposalSetTx(tx, *fresh); err != nil {
 			return err
 		}
 		for _, caseID := range fresh.CaseIDs {
-			raw, err := f.Store.GetTx(tx, "case", caseID)
+			raw, err := s.Host.Store().GetTx(tx, "case", caseID)
 			if err != nil {
 				return err
 			}
@@ -362,21 +362,21 @@ func (f *Factory) holdProposalSet(set model.ProposalSet, actorID, reason string)
 			if c.Condition.Open() {
 				c.Condition = model.CaseWaitingForPerson
 				c.FailureReason = reason
-				c.UpdatedAt = f.Clock.NowISO()
-				if err := f.Store.PutTx(tx, "case", c.ID, c); err != nil {
+				c.UpdatedAt = s.Host.Clock().NowISO()
+				if err := s.Host.Store().PutTx(tx, "case", c.ID, c); err != nil {
 					return err
 				}
 			}
 		}
-		return f.Store.PutTx(tx, "proposal_set", fresh.ID, fresh)
+		return s.Host.Store().PutTx(tx, "proposal_set", fresh.ID, fresh)
 	})
 	if err != nil {
 		return model.ProposalSet{}, err
 	}
-	updated, err := f.Store.GetProposalSet(set.ID)
+	updated, err := s.Host.Store().GetProposalSet(set.ID)
 	if err != nil || updated == nil {
 		return model.ProposalSet{}, err
 	}
-	f.event("proposal_set_held", map[string]any{"set_id": set.ID, "reason": reason, "actor_id": actorID})
+	s.Host.Event("proposal_set_held", map[string]any{"set_id": set.ID, "reason": reason, "actor_id": actorID})
 	return *updated, nil
 }

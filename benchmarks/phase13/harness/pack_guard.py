@@ -3,7 +3,7 @@
 
 The guard:
 - loads every discovered pack into an unmodified engine binary
-- fails if internal/engine, internal/discovery, internal/steward, internal/governance, internal/runtime, internal/lessons, or internal/domains contains a pack id or a
+- fails if internal/engine, internal/discovery, internal/steward, internal/governance, internal/runtime, internal/lessons, internal/observe, internal/decide, internal/actions, or internal/domains contains a pack id or a
   pack-unique slice/mechanism name that is not in the historical default vocabulary
 - fails a pack-only tree when domain test cannot run
 - can be pointed at a synthetic engine file to prove the domain-specific branch check
@@ -96,10 +96,10 @@ def git_coupling() -> list[str]:
             return []
     names = [line.strip() for line in diff.splitlines() if line.strip()]
     pack_changed = any(name.startswith("benchmarks/phase13/domains/") or name.startswith("examples/") for name in names)
-    engine_changed = [name for name in names if name.startswith("internal/engine/") or name.startswith("internal/discovery/") or name.startswith("internal/steward/") or name.startswith("internal/governance/") or name.startswith("internal/runtime/") or name.startswith("internal/lessons/") or name.startswith("internal/domains/")]
+    engine_changed = [name for name in names if name.startswith("internal/engine/") or name.startswith("internal/discovery/") or name.startswith("internal/steward/") or name.startswith("internal/governance/") or name.startswith("internal/runtime/") or name.startswith("internal/lessons/") or name.startswith("internal/observe/") or name.startswith("internal/decide/") or name.startswith("internal/actions/") or name.startswith("internal/domains/")]
     if pack_changed and engine_changed:
         # Generic contract files are allowed; pack-id mentions in the diff are not.
-        patch = subprocess.check_output(["git", "diff", "origin/main...HEAD", "--", "internal/engine", "internal/discovery", "internal/steward", "internal/governance", "internal/runtime", "internal/lessons", "internal/domains"], cwd=str(REPO), text=True, stderr=subprocess.DEVNULL)
+        patch = subprocess.check_output(["git", "diff", "origin/main...HEAD", "--", "internal/engine", "internal/discovery", "internal/steward", "internal/governance", "internal/runtime", "internal/lessons", "internal/observe", "internal/decide", "internal/actions", "internal/domains"], cwd=str(REPO), text=True, stderr=subprocess.DEVNULL)
         packs = discover_packs()
         hits = []
         for pack in packs:
@@ -120,6 +120,9 @@ def main() -> int:
     parser.add_argument("--governance-root", default=str(REPO / "internal" / "governance"))
     parser.add_argument("--runtime-root", default=str(REPO / "internal" / "runtime"))
     parser.add_argument("--lessons-root", default=str(REPO / "internal" / "lessons"))
+    parser.add_argument("--observe-root", default=str(REPO / "internal" / "observe"))
+    parser.add_argument("--decide-root", default=str(REPO / "internal" / "decide"))
+    parser.add_argument("--actions-root", default=str(REPO / "internal" / "actions"))
     parser.add_argument("--domains-root", default=str(REPO / "internal" / "domains"))
     parser.add_argument("--skip-load", action="store_true")
     parser.add_argument("--simulate-engine-file", default="")
@@ -133,8 +136,11 @@ def main() -> int:
     governance_root = Path(args.governance_root)
     runtime_root = Path(args.runtime_root)
     lessons_root = Path(args.lessons_root)
+    observe_root = Path(args.observe_root)
+    decide_root = Path(args.decide_root)
+    actions_root = Path(args.actions_root)
     domains_root = Path(args.domains_root)
-    hits = scan_engine(engine_root, packs) + scan_engine(discovery_root, packs) + scan_engine(steward_root, packs) + scan_engine(governance_root, packs) + scan_engine(runtime_root, packs) + scan_engine(lessons_root, packs) + scan_engine(domains_root, packs)
+    hits = scan_engine(engine_root, packs) + scan_engine(discovery_root, packs) + scan_engine(steward_root, packs) + scan_engine(governance_root, packs) + scan_engine(runtime_root, packs) + scan_engine(lessons_root, packs) + scan_engine(observe_root, packs) + scan_engine(decide_root, packs) + scan_engine(actions_root, packs) + scan_engine(domains_root, packs)
     if args.simulate_engine_file:
         simulated = Path(args.simulate_engine_file)
         hits.extend(scan_engine(simulated.parent, packs) if simulated.is_dir() else [])

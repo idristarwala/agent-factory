@@ -1,4 +1,4 @@
-package engine
+package observe
 
 import (
 	"strings"
@@ -8,40 +8,40 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
-func (f *Factory) attachImages(c *model.Case, incoming []model.ImageEvidence) error {
+func (s *Service) attachImages(c *model.Case, incoming []model.ImageEvidence) error {
 	if len(incoming) == 0 {
 		return nil
 	}
 	normalized, err := images.Normalize(c.ID, incoming)
 	if err != nil {
-		return f.refuse("Admit", err.Error())
+		return s.Host.Refuse("Admit", err.Error())
 	}
 	for i, img := range normalized {
 		if strings.HasPrefix(strings.ToLower(img.URL), "https://") {
-			snap, snapErr := images.Snapshot(img, f.EgressPolicy())
+			snap, snapErr := images.Snapshot(img, s.Host.EgressPolicy())
 			if snapErr != nil {
-				return f.refuse("Admit", snapErr.Error())
+				return s.Host.Refuse("Admit", snapErr.Error())
 			}
 			normalized[i] = snap
 		}
 	}
 	c.Images = append([]model.ImageEvidence{}, c.Images...)
 	c.Images = append(c.Images, normalized...)
-	now := f.Clock.NowISO()
+	now := s.Host.Clock().NowISO()
 	for _, img := range normalized {
-		if err := f.Store.PutCaseImage(img, "", now); err != nil {
+		if err := s.Host.Store().PutCaseImage(img, "", now); err != nil {
 			return err
 		}
 	}
 	c.UpdatedAt = now
-	return f.save("case", c.ID, *c)
+	return s.Host.Save("case", c.ID, *c)
 }
 
-func (f *Factory) caseImages(c model.Case) []model.ImageEvidence {
+func (s *Service) caseImages(c model.Case) []model.ImageEvidence {
 	if len(c.Images) > 0 {
 		return c.Images
 	}
-	stored, err := f.Store.ListCaseImages(c.ID)
+	stored, err := s.Host.Store().ListCaseImages(c.ID)
 	if err != nil {
 		return nil
 	}
@@ -71,24 +71,24 @@ func imageIDs(list []model.ImageEvidence) []string {
 	return out
 }
 
-func (f *Factory) decisionForProposal(proposalID string) (model.Decision, error) {
-	all, err := f.Store.Find("decision", "proposal_id", proposalID)
+func (s *Service) decisionForProposal(proposalID string) (model.Decision, error) {
+	all, err := s.Host.Store().Find("decision", "proposal_id", proposalID)
 	if err != nil {
 		return model.Decision{}, err
 	}
 	if len(all) == 0 {
-		return model.Decision{}, f.refuse("pipeline", "decision is required")
+		return model.Decision{}, s.Host.Refuse("pipeline", "decision is required")
 	}
 	return decode[model.Decision](all[len(all)-1])
 }
 
-func (f *Factory) AttachCaseImages(caseID string, incoming []model.ImageEvidence) (model.Case, error) {
-	c, err := f.getCase(caseID)
+func (s *Service) AttachCaseImages(caseID string, incoming []model.ImageEvidence) (model.Case, error) {
+	c, err := s.Host.GetCase(caseID)
 	if err != nil {
 		return c, err
 	}
-	if err := f.attachImages(&c, incoming); err != nil {
+	if err := s.attachImages(&c, incoming); err != nil {
 		return c, err
 	}
-	return f.getCase(caseID)
+	return s.Host.GetCase(caseID)
 }

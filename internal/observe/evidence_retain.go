@@ -1,4 +1,4 @@
-package engine
+package observe
 
 import (
 	"context"
@@ -65,13 +65,13 @@ func lookupFromFact(fact model.Evidence) source.Lookup {
 	}
 }
 
-func (f *Factory) retainedFactsByName(c model.Case) map[string]source.Lookup {
+func (s *Service) retainedFactsByName(c model.Case) map[string]source.Lookup {
 	out := map[string]source.Lookup{}
 	for _, snapID := range []string{c.SnapshotID, c.RetainedSnapshotID} {
 		if snapID == "" {
 			continue
 		}
-		facts, err := f.SnapshotFacts(snapID)
+		facts, err := s.SnapshotFacts(snapID)
 		if err != nil {
 			continue
 		}
@@ -94,29 +94,29 @@ func (f *Factory) retainedFactsByName(c model.Case) map[string]source.Lookup {
 	return out
 }
 
-func (f *Factory) reuseRetainedLookup(c model.Case, lookup source.Lookup) source.Lookup {
+func (s *Service) reuseRetainedLookup(c model.Case, lookup source.Lookup) source.Lookup {
 	if lookup.Status != model.EvidenceUnknown {
 		return lookup
 	}
-	retained := f.retainedFactsByName(c)
+	retained := s.retainedFactsByName(c)
 	if kept, ok := retained[lookup.Name]; ok && kept.Status != model.EvidenceUnknown {
 		return kept
 	}
 	return lookup
 }
 
-func (f *Factory) rememberSubmittedEvidence(c *model.Case, records []InlineEvidence) {
+func (s *Service) rememberSubmittedEvidence(c *model.Case, records []InlineEvidence) {
 	if c == nil || len(records) == 0 {
 		return
 	}
 	c.SubmittedEvidence = submittedFromInline(records)
 }
 
-func (f *Factory) rememberSnapshotEvidence(c *model.Case) {
+func (s *Service) rememberSnapshotEvidence(c *model.Case) {
 	if c == nil || c.SnapshotID == "" {
 		return
 	}
-	facts, err := f.SnapshotFacts(c.SnapshotID)
+	facts, err := s.SnapshotFacts(c.SnapshotID)
 	if err != nil || len(facts) == 0 {
 		return
 	}
@@ -135,14 +135,14 @@ func (f *Factory) rememberSnapshotEvidence(c *model.Case) {
 	}
 }
 
-func (f *Factory) caseEvidenceMissing(ctx context.Context, c model.Case) (bool, string) {
+func (s *Service) caseEvidenceMissing(ctx context.Context, c model.Case) (bool, string) {
 	if c.SnapshotID == "" {
 		if c.RetainedSnapshotID != "" || len(c.SubmittedEvidence) > 0 {
 			return true, "snapshot is missing after reopen or correction"
 		}
 		return true, "case has no snapshot"
 	}
-	facts, err := f.snapshotFacts(ctx, c.SnapshotID)
+	facts, err := s.snapshotFacts(ctx, c.SnapshotID)
 	if err != nil || len(facts) == 0 {
 		return true, "snapshot has no evidence"
 	}
@@ -150,7 +150,7 @@ func (f *Factory) caseEvidenceMissing(ctx context.Context, c model.Case) (bool, 
 	for _, fact := range facts {
 		current[fact.Name] = fact
 	}
-	prior := f.retainedFactsByName(c)
+	prior := s.retainedFactsByName(c)
 	var lost []string
 	for name, kept := range prior {
 		if kept.Status != model.EvidencePresent {

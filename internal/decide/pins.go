@@ -1,4 +1,4 @@
-package engine
+package decide
 
 import (
 	"database/sql"
@@ -10,34 +10,34 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
-func (f *Factory) ListPins(domainID string, activeOnly bool) ([]model.DecisionPin, error) {
-	return f.Store.ListPins(domainID, activeOnly)
+func (s *Service) ListPins(domainID string, activeOnly bool) ([]model.DecisionPin, error) {
+	return s.Host.Store().ListPins(domainID, activeOnly)
 }
 
-func (f *Factory) PinValue(domainID, subjectID, field, actorID, reason string, value any) (model.DecisionPin, error) {
-	person, err := f.person(actorID)
+func (s *Service) PinValue(domainID, subjectID, field, actorID, reason string, value any) (model.DecisionPin, error) {
+	person, err := s.Host.Person(actorID)
 	if err != nil {
 		return model.DecisionPin{}, err
 	}
-	d, err := f.getDomain(domainID)
+	d, err := s.Host.GetDomain(domainID)
 	if err != nil {
 		return model.DecisionPin{}, err
 	}
 	if !hasAuthority(person, d, "decide") {
-		return model.DecisionPin{}, f.refuse("pin", "the person lacks authority")
+		return model.DecisionPin{}, s.Host.Refuse("pin", "the person lacks authority")
 	}
 	if strings.TrimSpace(subjectID) == "" {
-		return model.DecisionPin{}, f.refuse("pin", "subject_id is required")
+		return model.DecisionPin{}, s.Host.Refuse("pin", "subject_id is required")
 	}
 	if field == "" {
 		field = model.PinFieldAnswer
 	}
 	if value == nil {
-		return model.DecisionPin{}, f.refuse("pin", "a pinned value is required")
+		return model.DecisionPin{}, s.Host.Refuse("pin", "a pinned value is required")
 	}
 	var pin model.DecisionPin
-	err = f.Store.Tx(func(tx *sql.Tx) error {
-		created, err := f.putPinTx(tx, domainID, subjectID, field, actorID, reason, value)
+	err = s.Host.Store().Tx(func(tx *sql.Tx) error {
+		created, err := s.putPinTx(tx, domainID, subjectID, field, actorID, reason, value)
 		if err != nil {
 			return err
 		}
@@ -47,51 +47,51 @@ func (f *Factory) PinValue(domainID, subjectID, field, actorID, reason string, v
 	if err != nil {
 		return model.DecisionPin{}, err
 	}
-	f.event("pin", map[string]any{"pin_id": pin.ID, "domain_id": domainID, "subject_id": subjectID, "field": field, "actor_id": actorID})
+	s.Host.Event("pin", map[string]any{"pin_id": pin.ID, "domain_id": domainID, "subject_id": subjectID, "field": field, "actor_id": actorID})
 	return pin, nil
 }
 
-func (f *Factory) ReleasePin(pinID, actorID, reason string) (model.DecisionPin, error) {
-	person, err := f.person(actorID)
+func (s *Service) ReleasePin(pinID, actorID, reason string) (model.DecisionPin, error) {
+	person, err := s.Host.Person(actorID)
 	if err != nil {
 		return model.DecisionPin{}, err
 	}
-	existing, err := f.Store.GetPin(pinID)
+	existing, err := s.Host.Store().GetPin(pinID)
 	if err != nil {
 		return model.DecisionPin{}, err
 	}
 	if existing == nil {
-		return model.DecisionPin{}, f.refuse("pin", "unknown pin")
+		return model.DecisionPin{}, s.Host.Refuse("pin", "unknown pin")
 	}
-	d, err := f.getDomain(existing.DomainID)
+	d, err := s.Host.GetDomain(existing.DomainID)
 	if err != nil {
 		return model.DecisionPin{}, err
 	}
 	if !hasAuthority(person, d, "decide") {
-		return model.DecisionPin{}, f.refuse("pin", "the person lacks authority")
+		return model.DecisionPin{}, s.Host.Refuse("pin", "the person lacks authority")
 	}
 	if !existing.Active {
 		return *existing, nil
 	}
-	err = f.Store.Tx(func(tx *sql.Tx) error {
-		return f.Store.ReleasePinTx(tx, pinID, actorID, f.Clock.NowISO())
+	err = s.Host.Store().Tx(func(tx *sql.Tx) error {
+		return s.Host.Store().ReleasePinTx(tx, pinID, actorID, s.Host.Clock().NowISO())
 	})
 	if err != nil {
 		return model.DecisionPin{}, err
 	}
-	released, err := f.Store.GetPin(pinID)
+	released, err := s.Host.Store().GetPin(pinID)
 	if err != nil || released == nil {
 		return model.DecisionPin{}, err
 	}
-	f.event("pin_released", map[string]any{"pin_id": pinID, "actor_id": actorID, "reason": reason, "domain_id": existing.DomainID, "subject_id": existing.SubjectID, "field": existing.Field})
+	s.Host.Event("pin_released", map[string]any{"pin_id": pinID, "actor_id": actorID, "reason": reason, "domain_id": existing.DomainID, "subject_id": existing.SubjectID, "field": existing.Field})
 	return *released, nil
 }
 
-func (f *Factory) putPinTx(tx *sql.Tx, domainID, subjectID, field, actorID, reason string, value any) (model.DecisionPin, error) {
+func (s *Service) putPinTx(tx *sql.Tx, domainID, subjectID, field, actorID, reason string, value any) (model.DecisionPin, error) {
 	if field == "" {
 		field = model.PinFieldAnswer
 	}
-	existing, err := f.Store.ActivePinTx(tx, domainID, subjectID, field)
+	existing, err := s.Host.Store().ActivePinTx(tx, domainID, subjectID, field)
 	if err != nil {
 		return model.DecisionPin{}, err
 	}
@@ -99,21 +99,21 @@ func (f *Factory) putPinTx(tx *sql.Tx, domainID, subjectID, field, actorID, reas
 		if answersEqual(existing.Value, value) {
 			return *existing, nil
 		}
-		if err := f.Store.ReleasePinTx(tx, existing.ID, actorID, f.Clock.NowISO()); err != nil {
+		if err := s.Host.Store().ReleasePinTx(tx, existing.ID, actorID, s.Host.Clock().NowISO()); err != nil {
 			return model.DecisionPin{}, err
 		}
 	}
 	pin := model.DecisionPin{
 		ID: ids.New("pin"), DomainID: domainID, SubjectID: subjectID, Field: field,
-		Value: value, Reason: reason, ActorID: actorID, CreatedAt: f.Clock.NowISO(), Active: true,
+		Value: value, Reason: reason, ActorID: actorID, CreatedAt: s.Host.Clock().NowISO(), Active: true,
 	}
-	if err := f.Store.PutPinTx(tx, pin); err != nil {
+	if err := s.Host.Store().PutPinTx(tx, pin); err != nil {
 		return model.DecisionPin{}, err
 	}
 	return pin, nil
 }
 
-func (f *Factory) pinDecisionTx(tx *sql.Tx, d model.Domain, c model.Case, dec model.Decision, reason string) ([]string, error) {
+func (s *Service) pinDecisionTx(tx *sql.Tx, d model.Domain, c model.Case, dec model.Decision, reason string) ([]string, error) {
 	values := pinValues(d, dec)
 	if len(values) == 0 {
 		return nil, nil
@@ -125,7 +125,7 @@ func (f *Factory) pinDecisionTx(tx *sql.Tx, d model.Domain, c model.Case, dec mo
 	var idsOut []string
 	for _, subject := range subjects {
 		for field, value := range values {
-			pin, err := f.putPinTx(tx, d.ID, subject, field, dec.ActorID, first(reason, dec.Comment), value)
+			pin, err := s.putPinTx(tx, d.ID, subject, field, dec.ActorID, first(reason, dec.Comment), value)
 			if err != nil {
 				return nil, err
 			}
@@ -164,7 +164,7 @@ func pinValues(d model.Domain, dec model.Decision) map[string]any {
 	return out
 }
 
-func (f *Factory) pinConflictsFor(c model.Case, d model.Domain, answer any, fields []model.FieldProposal) ([]model.PinConflict, error) {
+func (s *Service) pinConflictsFor(c model.Case, d model.Domain, answer any, fields []model.FieldProposal) ([]model.PinConflict, error) {
 	subjects := c.Members
 	if len(subjects) == 0 {
 		subjects = []string{c.ID}
@@ -185,7 +185,7 @@ func (f *Factory) pinConflictsFor(c model.Case, d model.Domain, answer any, fiel
 	var conflicts []model.PinConflict
 	for _, subject := range subjects {
 		for field, value := range proposed {
-			pin, err := f.Store.ActivePin(d.ID, subject, field)
+			pin, err := s.Host.Store().ActivePin(d.ID, subject, field)
 			if err != nil {
 				return nil, err
 			}
@@ -203,23 +203,23 @@ func (f *Factory) pinConflictsFor(c model.Case, d model.Domain, answer any, fiel
 	return conflicts, nil
 }
 
-func (f *Factory) applyPinHold(prop model.Proposal, c model.Case, d model.Domain) (model.Proposal, error) {
-	conflicts, err := f.pinConflictsFor(c, d, prop.Answer, prop.Fields)
+func (s *Service) applyPinHold(prop model.Proposal, c model.Case, d model.Domain) (model.Proposal, error) {
+	conflicts, err := s.pinConflictsFor(c, d, prop.Answer, prop.Fields)
 	if err != nil {
 		return prop, err
 	}
 	prop.PinConflicts = conflicts
 	prop.HeldForPin = len(conflicts) > 0
-	if err := f.save("proposal", prop.ID, prop); err != nil {
+	if err := s.Host.Save("proposal", prop.ID, prop); err != nil {
 		return prop, err
 	}
 	if prop.HeldForPin {
-		f.event("pin_hold", map[string]any{"proposal_id": prop.ID, "case_id": c.ID, "conflicts": conflicts})
+		s.Host.Event("pin_hold", map[string]any{"proposal_id": prop.ID, "case_id": c.ID, "conflicts": conflicts})
 	}
 	return prop, nil
 }
 
-func (f *Factory) activePinsForCase(c model.Case) ([]model.DecisionPin, error) {
+func (s *Service) activePinsForCase(c model.Case) ([]model.DecisionPin, error) {
 	subjects := c.Members
 	if len(subjects) == 0 {
 		subjects = []string{c.ID}
@@ -227,7 +227,7 @@ func (f *Factory) activePinsForCase(c model.Case) ([]model.DecisionPin, error) {
 	seen := map[string]bool{}
 	var out []model.DecisionPin
 	for _, subject := range subjects {
-		pins, err := f.Store.ListPins(c.DomainID, true)
+		pins, err := s.Host.Store().ListPins(c.DomainID, true)
 		if err != nil {
 			return nil, err
 		}
@@ -245,8 +245,8 @@ func (f *Factory) activePinsForCase(c model.Case) ([]model.DecisionPin, error) {
 	return out, nil
 }
 
-func (f *Factory) refusePinOverwrite(c model.Case, d model.Domain, answer any, fields []model.FieldProposal, automated bool) error {
-	conflicts, err := f.pinConflictsFor(c, d, answer, fields)
+func (s *Service) refusePinOverwrite(c model.Case, d model.Domain, answer any, fields []model.FieldProposal, automated bool) error {
+	conflicts, err := s.pinConflictsFor(c, d, answer, fields)
 	if err != nil {
 		return err
 	}
@@ -258,7 +258,7 @@ func (f *Factory) refusePinOverwrite(c model.Case, d model.Domain, answer any, f
 	if automated {
 		who = "automated work"
 	}
-	return f.refuse("pin", fmt.Sprintf("%s cannot overwrite the pinned %s value for %s until a person releases the pin", who, firstConflict.Field, firstConflict.SubjectID))
+	return s.Host.Refuse("pin", fmt.Sprintf("%s cannot overwrite the pinned %s value for %s until a person releases the pin", who, firstConflict.Field, firstConflict.SubjectID))
 }
 
 func proposalVersion(prop model.Proposal) string {

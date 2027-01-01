@@ -1,4 +1,4 @@
-package engine
+package observe
 
 import (
 	"context"
@@ -72,20 +72,20 @@ func normalizeTriageCascade(in *model.TriageCascade) (*model.TriageCascade, erro
 }
 
 // RunTriage executes the domain cascade: deterministic filters, cheap model, then strong model.
-func (f *Factory) RunTriage(req TriageRequest) (model.TriageRun, error) {
+func (s *Service) RunTriage(req TriageRequest) (model.TriageRun, error) {
 	if strings.TrimSpace(req.DomainID) == "" {
-		return model.TriageRun{}, f.refuse("Triage", "domain_id is required")
+		return model.TriageRun{}, s.Host.Refuse("Triage", "domain_id is required")
 	}
-	d, err := f.getDomain(req.DomainID)
+	d, err := s.Host.GetDomain(req.DomainID)
 	if err != nil {
 		return model.TriageRun{}, err
 	}
 	if d.TriageCascade == nil {
-		return model.TriageRun{}, f.refuse("Triage", "domain does not declare a triage_cascade")
+		return model.TriageRun{}, s.Host.Refuse("Triage", "domain does not declare a triage_cascade")
 	}
 	cascade, err := normalizeTriageCascade(d.TriageCascade)
 	if err != nil {
-		return model.TriageRun{}, f.refuse("Triage", err.Error())
+		return model.TriageRun{}, s.Host.Refuse("Triage", err.Error())
 	}
 	rate := cascade.AuditRate
 	if req.AuditRate != nil {
@@ -99,9 +99,9 @@ func (f *Factory) RunTriage(req TriageRequest) (model.TriageRun, error) {
 	if req.BudgetUSD > 0 {
 		budget = req.BudgetUSD
 	}
-	now := f.Clock.NowISO()
+	now := s.Host.Clock().NowISO()
 	run := model.TriageRun{
-		ID: ids.New("tri"), TenantID: f.Store.CurrentTenant(), DomainID: d.ID,
+		ID: ids.New("tri"), TenantID: s.Host.Store().CurrentTenant(), DomainID: d.ID,
 		Status: model.TriageStatusCompleted, AuditSeed: seed, AuditRate: rate, BudgetUSD: budget,
 		ItemsIn: len(req.Items), CreatedAt: now,
 		StrongOnlyCostUSD: float64(len(req.Items)) * cascade.StrongCostUSD,
@@ -118,9 +118,9 @@ func (f *Factory) RunTriage(req TriageRequest) (model.TriageRun, error) {
 			decision := model.TriageItemDecision{ItemID: itemID, StageID: stage.ID, StageKind: stage.Kind, Item: item}
 			switch stage.Kind {
 			case model.TriageStageDeterministic:
-				action, reason, detErr := f.runDeterministicStage(stage, item)
+				action, reason, detErr := s.runDeterministicStage(stage, item)
 				if detErr != nil {
-					return run, f.refuse("Triage", detErr.Error())
+					return run, s.Host.Refuse("Triage", detErr.Error())
 				}
 				decision.Action = action
 				decision.Reason = reason
@@ -130,7 +130,7 @@ func (f *Factory) RunTriage(req TriageRequest) (model.TriageRun, error) {
 					decision.Action = model.TriageActionBudget
 					decision.Reason = "hard_budget_cap"
 					run.Decisions = append(run.Decisions, decision)
-					f.event("triage_stage_decision", map[string]any{
+					s.Host.Event("triage_stage_decision", map[string]any{
 						"run_id": run.ID, "domain_id": d.ID, "item_id": itemID, "stage_id": stage.ID,
 						"stage_kind": stage.Kind, "action": decision.Action, "reason": decision.Reason,
 					})
@@ -139,7 +139,7 @@ func (f *Factory) RunTriage(req TriageRequest) (model.TriageRun, error) {
 					next = append(next, item)
 					continue
 				}
-				label, tokens, labelErr := f.labelTriageItem(d, cascade, stage, item)
+				label, tokens, labelErr := s.labelTriageItem(d, cascade, stage, item)
 				guard.Commit(cost, cost)
 				report.Tokens += tokens
 				report.CostUSD += cost
@@ -152,7 +152,7 @@ func (f *Factory) RunTriage(req TriageRequest) (model.TriageRun, error) {
 				}
 			}
 			run.Decisions = append(run.Decisions, decision)
-			f.event("triage_stage_decision", map[string]any{
+			s.Host.Event("triage_stage_decision", map[string]any{
 				"run_id": run.ID, "domain_id": d.ID, "item_id": itemID, "stage_id": stage.ID,
 				"stage_kind": stage.Kind, "action": decision.Action, "label": decision.Label, "reason": decision.Reason,
 			})
@@ -199,11 +199,11 @@ func (f *Factory) RunTriage(req TriageRequest) (model.TriageRun, error) {
 	run.PassedItems = passed
 	run.ItemsPassed = len(passed)
 	run.SavingsUSD = run.StrongOnlyCostUSD - run.TotalCostUSD
-	run.FinishedAt = f.Clock.NowISO()
-	if err := f.Store.PutTriageRun(run); err != nil {
+	run.FinishedAt = s.Host.Clock().NowISO()
+	if err := s.Host.Store().PutTriageRun(run); err != nil {
 		return run, err
 	}
-	f.event("triage_run", map[string]any{
+	s.Host.Event("triage_run", map[string]any{
 		"run_id": run.ID, "domain_id": d.ID, "status": run.Status, "items_in": run.ItemsIn,
 		"items_passed": run.ItemsPassed, "items_discarded": run.ItemsDiscarded,
 		"total_cost_usd": run.TotalCostUSD, "strong_only_cost_usd": run.StrongOnlyCostUSD,
@@ -213,23 +213,23 @@ func (f *Factory) RunTriage(req TriageRequest) (model.TriageRun, error) {
 }
 
 // GetTriageRun loads one persisted cascade report.
-func (f *Factory) GetTriageRun(id string) (model.TriageRun, error) {
-	got, err := f.Store.GetTriageRun(id)
+func (s *Service) GetTriageRun(id string) (model.TriageRun, error) {
+	got, err := s.Host.Store().GetTriageRun(id)
 	if err != nil {
 		return model.TriageRun{}, err
 	}
 	if got == nil {
-		return model.TriageRun{}, f.refuse("Triage", "unknown triage run "+id)
+		return model.TriageRun{}, s.Host.Refuse("Triage", "unknown triage run "+id)
 	}
 	return *got, nil
 }
 
 // ListTriageRuns lists persisted cascade reports.
-func (f *Factory) ListTriageRuns(domainID string) ([]model.TriageRun, error) {
-	return f.Store.ListTriageRuns(domainID)
+func (s *Service) ListTriageRuns(domainID string) ([]model.TriageRun, error) {
+	return s.Host.Store().ListTriageRuns(domainID)
 }
 
-func (f *Factory) runDeterministicStage(stage model.TriageStage, item map[string]any) (string, string, error) {
+func (s *Service) runDeterministicStage(stage model.TriageStage, item map[string]any) (string, string, error) {
 	for _, rule := range stage.Rules {
 		if matchTriageRule(rule, item) {
 			action := strings.TrimSpace(rule.Action)
@@ -378,11 +378,11 @@ func starlarkKeepsItem(script string, item map[string]any) (bool, error) {
 	return true, nil
 }
 
-func (f *Factory) labelTriageItem(d model.Domain, cascade *model.TriageCascade, stage model.TriageStage, item map[string]any) (string, int, error) {
+func (s *Service) labelTriageItem(d model.Domain, cascade *model.TriageCascade, stage model.TriageStage, item map[string]any) (string, int, error) {
 	if label := fixtureTriageLabel(stage, item); label != "" {
 		return label, 8, nil
 	}
-	provider := f.Provider
+	provider := s.Host.Provider()
 	if provider == nil {
 		provider = providers.NewOffline()
 	}

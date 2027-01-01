@@ -211,6 +211,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Decision:** The trust ladder, arbiter, approvals, rules, critic, quorum, and standing permissions live in `internal/governance`. The engine still runs cases, scores rules in throwaway factories, and supplies store, clock, and model routing. Lesson changes still go through `ruleMu`. Money is still compared with `Domain.LimitUSD()`. The arbiter still calls a model and fails closed.
 
+### Observe, decide, and execute live in their own packages
+
+**Decision:** Admit, observe, intake, triage, and case images live in `internal/observe`. Checks, decisions, review queues, pins, proposal sets, and done criteria live in `internal/decide`. Preview, authorization, execute, settle, delivery readback, and undo live in `internal/actions`. The engine wires those packages, stores records, and supplies hosts. Each tenant copy builds the services from the calling factory. Recovery still marks an unproven sent action `Unknown` and never resends.
+
+**Why:** After the earlier extractions, `internal/engine` still held the remaining case stages. Splitting those stages leaves the engine as the composition root.
+
 ### Lessons and outcomes live in their own package
 
 **Decision:** Feedback, the lesson lifecycle, replay, drift, gaps, outcomes, outcome autonomy, and rule learning live in `internal/lessons`. The engine still runs cases and supplies store, clock, and throwaway scoring. Lesson changes still go through `ruleMu`. Money is still compared with `Domain.LimitUSD()`. Scoring, conflict settlement, and paired assessment stay in `internal/learning`.
