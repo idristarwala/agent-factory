@@ -585,9 +585,12 @@ func (f *Factory) maybeTripPermissionBreaker(domainID, standingID string) error 
 }
 
 func (f *Factory) pauseLessonAutomatic(lessonID, reason string) (map[string]any, error) {
+	f.ruleMu.Lock()
+	defer f.ruleMu.Unlock()
 	return f.pauseLessonAs(lessonID, circuitActor, reason)
 }
 
+// pauseLessonAs needs ruleMu.
 func (f *Factory) pauseLessonAs(lessonID, actor, reason string) (map[string]any, error) {
 	lesson, err := f.getLesson(lessonID)
 	if err != nil {
@@ -613,11 +616,7 @@ func (f *Factory) pauseLessonAs(lessonID, actor, reason string) (map[string]any,
 	cfg := f.newConfiguration(d, &current, remaining)
 	d.CurrentConfigurationID = cfg.ID
 	lesson.Learned = false
-	if lesson.Evidence == nil {
-		lesson.Evidence = map[string]any{}
-	}
-	lesson.Evidence["paused_by"] = actor
-	lesson.Evidence["pause_reason"] = reason
+	markPaused(&lesson, actor, reason)
 	if err := f.Store.ActivateConfiguration(d, lesson, cfg); err != nil {
 		return nil, err
 	}
@@ -625,10 +624,22 @@ func (f *Factory) pauseLessonAs(lessonID, actor, reason string) (map[string]any,
 	if actor != circuitActor {
 		flag = "a rule it followed was paused: " + reason
 	}
+	return f.flagPaused(lessonID, cfg.ID, flag, reason), nil
+}
+
+func markPaused(lesson *model.Lesson, actor, reason string) {
+	if lesson.Evidence == nil {
+		lesson.Evidence = map[string]any{}
+	}
+	lesson.Evidence["paused_by"], lesson.Evidence["pause_reason"] = actor, reason
+}
+
+// flagPaused flags open work that used a lesson that is now off.
+func (f *Factory) flagPaused(lessonID, configurationID, flag, reason string) map[string]any {
 	flaggedProps, flaggedActs := f.flagLessonWork(lessonID, flag)
-	result := map[string]any{"configuration_id": cfg.ID, "flagged_proposals": flaggedProps, "flagged_actions": flaggedActs, "reason": reason}
+	result := map[string]any{"configuration_id": configurationID, "flagged_proposals": flaggedProps, "flagged_actions": flaggedActs, "reason": reason}
 	f.event("pause_lesson", result)
-	return result, nil
+	return result
 }
 
 func (f *Factory) flagLessonWork(lessonID, reason string) ([]string, []string) {

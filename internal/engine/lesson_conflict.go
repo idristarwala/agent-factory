@@ -16,7 +16,8 @@ func (f *Factory) surfaceLessonConflicts(lesson model.Lesson) {
 	f.recordLessonConflict(lesson, conflicts[0])
 }
 
-// recordLessonConflict opens the conflict and tells both people.
+// recordLessonConflict opens the conflict and tells both people. It needs ruleMu,
+// because it saves the lesson again.
 func (f *Factory) recordLessonConflict(lesson, other model.Lesson) {
 	if existing, _ := f.Store.Get("conflict", lesson.ID); existing != nil {
 		f.notifyLessonConflict(lesson, other, existing)

@@ -637,8 +637,15 @@ func nullIfEmpty(v string) any {
 	return v
 }
 
-func (s *Store) ActivateConfiguration(domain model.Domain, lesson model.Lesson, config model.Configuration) error {
+// ActivateConfiguration puts a configuration in force together with the lesson it
+// was made for and the lessons that go off for it: all of them, or nothing.
+func (s *Store) ActivateConfiguration(domain model.Domain, lesson model.Lesson, config model.Configuration, off ...model.Lesson) error {
 	return s.Tx(func(tx *sql.Tx) error {
+		for _, other := range off {
+			if err := s.PutTx(tx, "lesson", other.ID, other); err != nil {
+				return err
+			}
+		}
 		if err := s.PutTx(tx, "lesson", lesson.ID, lesson); err != nil {
 			return err
 		}

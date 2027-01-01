@@ -35,7 +35,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	minSkill := fs.Float64("min-skill", 0, "how much lower a numeric design's error must be than repeating today's value, default 0.10")
 	limit := fs.Float64("spending-limit", 0, "USD the build and the new domain may spend; default AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD or 25")
 	tokens := fs.Int("max-tokens", 0, "tokens the build may use; default AGENT_FACTORY_DEFAULT_BUILD_TOKENS or 3000000, scaled up when the spending limit is above the factory default")
-	ask := fs.Bool("ask-me", false, "a person settles past answers that look wrong; without it, agents do")
+	ask := fs.Bool("ask-me", false, "a person settles past answers that look wrong and approves rules; without it, agents do")
 	asJSON := fs.Bool("json", false, "print the full build record")
 	var rules, replies textList
 	fs.Var(&rules, "rule", "a rule you already know; repeat for more")
