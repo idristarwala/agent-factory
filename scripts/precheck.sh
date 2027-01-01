@@ -7,16 +7,27 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 POSTGRES=0
+SELF_TEST=0
 SAVED_DATABASE_URL="${DATABASE_URL:-}"
+SAVED_AGENT_FACTORY_DB="${AGENT_FACTORY_DB:-}"
 # Required CI runs the race suite without DATABASE_URL. Keep Postgres for the
 # optional --postgres step only, matching the separate postgres CI job.
 unset DATABASE_URL
+PRECHECK_TMP="$(mktemp -d "${TMPDIR:-/tmp}/agent-factory-precheck.XXXXXX")"
+PRECHECK_PG_ADMIN=""
+PRECHECK_PG_ENGINE=""
+PRECHECK_PG_STORE=""
+SERVE_PID=""
+# Keep serve, smoke, and other local commands off the developer's own data.
+export AGENT_FACTORY_DB="$PRECHECK_TMP/factory.db"
 for arg in "$@"; do
   case "$arg" in
     --postgres) POSTGRES=1 ;;
+    --self-test) SELF_TEST=1 ;;
     -h|--help)
-      echo "Usage: scripts/precheck.sh [--postgres]"
+      echo "Usage: scripts/precheck.sh [--postgres] [--self-test]"
       echo "  --postgres  also run the required PostgreSQL CI tests; needs DATABASE_URL"
+      echo "  --self-test  check failure reporting and database isolation, then exit"
       exit 0
       ;;
     *)
@@ -152,8 +163,22 @@ binary_quickstart() {
   python3 scripts/sync_webui.py || return 1
   CGO_ENABLED=0 "$GO_BIN" build -o agent-factory ./cmd/agent-factory || return 1
   ./agent-factory version || return 1
-  ./agent-factory quickstart || return 1
+  # quickstart writes .agent-factory/quickstart.db in the working directory.
+  local qdir="$PRECHECK_TMP/quickstart"
+  mkdir -p "$qdir" || return 1
+  (
+    cd "$qdir" || exit 1
+    env -u DATABASE_URL AGENT_FACTORY_EXAMPLES="$ROOT/examples" "$ROOT/agent-factory" quickstart
+  ) || return 1
   python3 scripts/check_embedded_ui.py --binary ./agent-factory --dist web/dist
+}
+
+stop_serve() {
+  if [[ -n "${SERVE_PID:-}" ]]; then
+    kill "$SERVE_PID" >/dev/null 2>&1 || true
+    wait "$SERVE_PID" >/dev/null 2>&1 || true
+    SERVE_PID=""
+  fi
 }
 
 serve_smoke() {
@@ -161,21 +186,26 @@ serve_smoke() {
   if command -v python3 >/dev/null 2>&1; then
     port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
   fi
-  AGENT_FACTORY_BOOTSTRAP_TOKEN=ci-bootstrap-token \
-    ./agent-factory serve --addr "127.0.0.1:${port}" &
-  local pid=$!
+  local db="$PRECHECK_TMP/serve.db"
+  env -u DATABASE_URL AGENT_FACTORY_DB="$db" AGENT_FACTORY_BOOTSTRAP_TOKEN=ci-bootstrap-token \
+    ./agent-factory serve --addr "127.0.0.1:${port}" --no-workers &
+  SERVE_PID=$!
   local i
   for i in $(seq 1 30); do
+    if ! kill -0 "$SERVE_PID" >/dev/null 2>&1; then
+      stop_serve
+      echo "serve exited before becoming ready" >&2
+      return 1
+    fi
     if curl -fsS "http://127.0.0.1:${port}/healthz" >/dev/null; then
       break
     fi
     sleep 1
   done
-  curl -fsS "http://127.0.0.1:${port}/" | grep -q "Agent Factory" || { kill "$pid" >/dev/null 2>&1 || true; return 1; }
-  test "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/api/status")" = "401" || { kill "$pid" >/dev/null 2>&1 || true; return 1; }
-  curl -fsS -H "Authorization: Bearer ci-bootstrap-token" "http://127.0.0.1:${port}/api/status" >/dev/null || { kill "$pid" >/dev/null 2>&1 || true; return 1; }
-  kill "$pid" >/dev/null 2>&1 || true
-  wait "$pid" >/dev/null 2>&1 || true
+  curl -fsS "http://127.0.0.1:${port}/" | grep -q "Agent Factory" || { stop_serve; return 1; }
+  test "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/api/status")" = "401" || { stop_serve; return 1; }
+  curl -fsS -H "Authorization: Bearer ci-bootstrap-token" "http://127.0.0.1:${port}/api/status" >/dev/null || { stop_serve; return 1; }
+  stop_serve
 }
 
 openapi_check() {
@@ -201,12 +231,15 @@ windows_vet() {
   GOOS=windows "$GO_BIN" vet ./...
 }
 
-reset_postgres_db() {
+drop_precheck_db() {
   local admin="$1"
   local db="$2"
-  psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid();" >/dev/null
+  [[ "$db" == precheck_engine_* || "$db" == precheck_store_* ]] || {
+    echo "refusing to drop database ${db}: precheck drops only databases it created" >&2
+    return 1
+  }
+  psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid();" >/dev/null || true
   psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS ${db};"
-  psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE ${db};"
 }
 
 postgres_tests() {
@@ -214,26 +247,94 @@ postgres_tests() {
     echo "DATABASE_URL is unset" >&2
     return 1
   fi
-  local DATABASE_URL="$SAVED_DATABASE_URL"
-  need_cmd psql
-  local base="${DATABASE_URL%%\?*}"
+  need_cmd psql || return 1
+  local base="${SAVED_DATABASE_URL%%\?*}"
   local admin="${base%/*}"
-  local engine_db="${base##*/}"
   local query=""
-  if [[ "$DATABASE_URL" == *\?* ]]; then
-    query="?${DATABASE_URL#*\?}"
+  if [[ "$SAVED_DATABASE_URL" == *\?* ]]; then
+    query="?${SAVED_DATABASE_URL#*\?}"
   fi
-  # CI starts from an empty Postgres service. Recreate the databases so a
-  # second local run does not fail on leftover rows.
-  reset_postgres_db "$admin" "$engine_db" || return 1
-  reset_postgres_db "$admin" agent_factory_store || return 1
+  # Use DATABASE_URL only to reach the server. Never drop the named database.
+  PRECHECK_PG_ADMIN="$admin"
+  PRECHECK_PG_ENGINE="precheck_engine_$$"
+  PRECHECK_PG_STORE="precheck_store_$$"
+  psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE ${PRECHECK_PG_ENGINE};" || return 1
+  psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE ${PRECHECK_PG_STORE};" || return 1
   local pattern
   pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/engine)" || return 1
-  DATABASE_URL="${admin}/${engine_db}${query}" \
+  DATABASE_URL="${admin}/${PRECHECK_PG_ENGINE}${query}" \
     "$GO_BIN" test -race -timeout 10m ./internal/engine -count=1 -run "$pattern" || return 1
   pattern="$("$GO_BIN" run scripts/postgres_tests.go ./internal/store)" || return 1
-  DATABASE_URL="${admin}/agent_factory_store${query}" \
+  DATABASE_URL="${admin}/${PRECHECK_PG_STORE}${query}" \
     "$GO_BIN" test -race -timeout 10m ./internal/store -count=1 -run "$pattern"
+}
+
+cleanup_precheck() {
+  stop_serve
+  if [[ -n "${PRECHECK_PG_ENGINE:-}" && -n "${PRECHECK_PG_ADMIN:-}" ]]; then
+    drop_precheck_db "$PRECHECK_PG_ADMIN" "$PRECHECK_PG_ENGINE" || true
+    PRECHECK_PG_ENGINE=""
+  fi
+  if [[ -n "${PRECHECK_PG_STORE:-}" && -n "${PRECHECK_PG_ADMIN:-}" ]]; then
+    drop_precheck_db "$PRECHECK_PG_ADMIN" "$PRECHECK_PG_STORE" || true
+    PRECHECK_PG_STORE=""
+  fi
+  if [[ -n "${PRECHECK_TMP:-}" && -d "$PRECHECK_TMP" ]]; then
+    rm -rf "$PRECHECK_TMP"
+  fi
+  if [[ -n "${SAVED_AGENT_FACTORY_DB}" ]]; then
+    export AGENT_FACTORY_DB="$SAVED_AGENT_FACTORY_DB"
+  else
+    unset AGENT_FACTORY_DB
+  fi
+}
+
+self_test() {
+  local failed=0
+  first_fails() { false || return 1; true; }
+  if first_fails; then
+    echo "self-test failed: a function whose first command fails reported success" >&2
+    failed=1
+  fi
+  if grep -F 'CREATE DATABASE ${PRECHECK_PG_ENGINE}' scripts/precheck.sh >/dev/null && grep -F 'precheck_engine_$$' scripts/precheck.sh >/dev/null; then
+    :
+  else
+    echo "self-test failed: postgres tests do not create a unique engine database" >&2
+    failed=1
+  fi
+  if ! grep -q 'CREATE DATABASE ${PRECHECK_PG_ENGINE}' scripts/precheck.sh; then
+    echo "self-test failed: postgres tests do not create a unique engine database" >&2
+    failed=1
+  fi
+  if ! grep -q -- '--no-workers' scripts/precheck.sh || ! grep -q 'AGENT_FACTORY_DB="$db"' scripts/precheck.sh; then
+    echo "self-test failed: serve smoke does not isolate the database or disable workers" >&2
+    failed=1
+  fi
+  if [[ -n "${SAVED_DATABASE_URL:-}" ]] && command -v psql >/dev/null 2>&1; then
+    local base="${SAVED_DATABASE_URL%%\?*}"
+    local admin="${base%/*}"
+    local canary="precheck_canary_$$"
+    psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE ${canary};" || return 1
+    psql "${admin}/${canary}" -v ON_ERROR_STOP=1 -c "CREATE TABLE keep(id int); INSERT INTO keep VALUES (1);" || return 1
+    PRECHECK_PG_ADMIN="$admin"
+    PRECHECK_PG_ENGINE="precheck_engine_$$"
+    PRECHECK_PG_STORE="precheck_store_$$"
+    psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE ${PRECHECK_PG_ENGINE};" || return 1
+    drop_precheck_db "$admin" "$canary" && {
+      echo "self-test failed: drop_precheck_db dropped a database it did not create" >&2
+      failed=1
+    }
+    local kept
+    kept="$(psql "${admin}/${canary}" -tA -c "SELECT count(*) FROM keep")"
+    if [[ "$kept" != "1" ]]; then
+      echo "self-test failed: canary database was changed" >&2
+      failed=1
+    fi
+    drop_precheck_db "$admin" "$PRECHECK_PG_ENGINE" || true
+    PRECHECK_PG_ENGINE=""
+    psql "${admin}/postgres" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS ${canary};" || true
+  fi
+  return "$failed"
 }
 
 print_summary() {
@@ -257,11 +358,18 @@ print_summary() {
   echo "precheck: PASS"
 }
 
-trap 'FAILED=1; print_summary; exit 1' ERR
+trap 'FAILED=1; print_summary; cleanup_precheck; exit 1' ERR
+trap cleanup_precheck EXIT
 
 need_cmd python3
 need_cmd git
 need_cmd bash
+
+if [[ "$SELF_TEST" -eq 1 ]]; then
+  trap - ERR
+  self_test
+  exit $?
+fi
 
 # ci-step: docs/python3 scripts/check_agent_docs.py
 # The drift check itself is not a substitute for the named CI steps below.

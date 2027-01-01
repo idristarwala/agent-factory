@@ -271,11 +271,31 @@ def main() -> int:
             args.precheck.read_text(encoding="utf-8"),
         )
         errors.extend(self_test())
+        errors.extend(isolation_errors(args.precheck.read_text(encoding="utf-8")))
     if errors:
         print("\n".join(errors))
         return 1
     print("precheck covers required CI steps")
     return 0
+
+
+def isolation_errors(precheck_text: str) -> list[str]:
+    errors: list[str] = []
+    if "CREATE DATABASE ${PRECHECK_PG_ENGINE}" not in precheck_text:
+        errors.append("precheck --postgres must create a temporary engine database")
+    if "CREATE DATABASE ${PRECHECK_PG_STORE}" not in precheck_text:
+        errors.append("precheck --postgres must create a temporary store database")
+    if "precheck_engine_$$" not in precheck_text or "precheck_store_$$" not in precheck_text:
+        errors.append("precheck must not drop the database named in DATABASE_URL")
+    if "--no-workers" not in precheck_text:
+        errors.append("serve smoke must pass --no-workers")
+    if 'AGENT_FACTORY_DB="$db"' not in precheck_text:
+        errors.append("serve smoke must use a temporary AGENT_FACTORY_DB")
+    if "quickstart.db" in precheck_text and "PRECHECK_TMP/quickstart" not in precheck_text:
+        errors.append("quickstart must run in a temporary directory")
+    if "PRECHECK_TMP/quickstart" not in precheck_text:
+        errors.append("quickstart must run in a temporary directory")
+    return errors
 
 
 if __name__ == "__main__":
