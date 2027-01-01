@@ -24,7 +24,7 @@ func incidentRecords() []map[string]any {
 		if site == "C" {
 			value += 8
 		}
-		out = append(out, map[string]any{"id": fmt.Sprintf("i%d", i), "site": site, "incidents": value, "staff": float64(3 + i%6), "cost": float64(90 + i%11)})
+		out = append(out, map[string]any{"id": fmt.Sprintf("i%d", i), "ts": fmt.Sprintf("2026-03-%02dT%02d:00:00Z", 1+i/24, i%24), "site": site, "incidents": value, "staff": float64(3 + i%6), "cost": float64(90 + i%11)})
 	}
 	return out
 }

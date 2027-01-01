@@ -1218,24 +1218,147 @@ func VerifyDiscoveryFindings(found []Pattern, records []map[string]any, plan Dis
 			// The slice went back to normal, so its level did not shift.
 			continue
 		}
+		if verdict := VerifyFinding(hit, records, plan); !verdict.Passed {
+			continue
+		}
 		out = append(out, hit)
 	}
 	// Pieces of one pattern go first, so they cannot use up the cap.
 	return capDiscoveryFindings(dropRedundantSlices(out, records, plan.Measure, plan.TimeFields...))
 }
 
-// DiscoveryEffectPasses applies the effect-size floor to the slice against the
-// rest. A level shift is a claim about time that levelShiftTest already gated,
-// and a slice with no comparison rows has no contrast to measure.
+// DiscoveryEffectPasses applies the effect-size floor. A level shift is checked
+// on the series before and after the change, and a slice with fewer than two
+// comparison rows is underpowered rather than passed.
 func DiscoveryEffectPasses(hit Pattern, records []map[string]any, measure string) bool {
 	if hit.LevelShift {
-		return true
+		return levelShiftEffectPasses(hit, records, measure)
 	}
 	in, rest := splitMeasure(hit, records, measure)
-	if len(in) < 2 || len(rest) < 2 {
-		return true
+	if len(in) < 2 {
+		return false
+	}
+	if len(rest) < 2 {
+		// No comparison rows: the slice is a series, so require a change over time.
+		return levelShiftEffectPasses(hit, records, measure)
 	}
 	return learning.PassesEffectSize(in, rest, learning.DefaultEffectD, learning.DefaultCliff)
+}
+
+func levelShiftEffectPasses(hit Pattern, records []map[string]any, measure string) bool {
+	values := sliceSeriesValues(hit, records, measure)
+	if len(values) < 4 {
+		return false
+	}
+	index := levelShiftIndex(hit, records, measure, values)
+	minSide := 2
+	if len(values) >= 20 {
+		minSide = len(values) / 10
+		if minSide < 2 {
+			minSide = 2
+		}
+	}
+	if index < minSide || index > len(values)-minSide {
+		return false
+	}
+	before, after := values[:index], values[index:]
+	if !learning.PassesEffectSize(before, after, learning.DefaultEffectD, learning.DefaultCliff) {
+		return false
+	}
+	effect := math.Abs(meanOf(after) - meanOf(before))
+	spread := seriesSpread(append(append([]float64{}, before...), after...))
+	if spread < 1e-9 {
+		scale := math.Abs(meanOf(values))
+		if scale < 1 {
+			scale = 1
+		}
+		return effect+1e-12 >= 0.1*scale
+	}
+	// Cliff's delta can pass a tiny shift on a short noisy series. Require the
+	// mean change to clear the same practical floor as Cohen's d.
+	return effect+1e-12 >= learning.DefaultEffectD*spread
+}
+
+func seriesSpread(values []float64) float64 {
+	if len(values) < 2 {
+		return 0
+	}
+	mean := meanOf(values)
+	total := 0.0
+	for _, v := range values {
+		total += (v - mean) * (v - mean)
+	}
+	return math.Sqrt(total / float64(len(values)-1))
+}
+
+func sliceSeriesValues(hit Pattern, records []map[string]any, measure string) []float64 {
+	var values []float64
+	for _, rec := range records {
+		if len(hit.Slice) > 0 && !SliceMatches(hit.Slice, rec) {
+			continue
+		}
+		if v, ok := measureValue(rec, measure); ok {
+			values = append(values, v)
+		}
+	}
+	if len(values) == 0 {
+		return seriesFromRecords(records, measure)
+	}
+	return values
+}
+
+func levelShiftIndex(hit Pattern, records []map[string]any, measure string, values []float64) int {
+	if hit.Onset != "" {
+		seen := 0
+		var matches []int
+		for _, rec := range records {
+			if len(hit.Slice) > 0 && !SliceMatches(hit.Slice, rec) {
+				continue
+			}
+			if _, ok := measureValue(rec, measure); !ok {
+				continue
+			}
+			stamp := asString(rec["ts"])
+			if stamp == "" {
+				stamp = asString(rec["timestamp"])
+			}
+			if stamp == hit.Onset {
+				matches = append(matches, seen)
+			}
+			seen++
+		}
+		if len(matches) == 1 {
+			return matches[0]
+		}
+		if len(matches) > 1 {
+			best, bestGap := matches[0], -1.0
+			for _, idx := range matches {
+				if idx < 2 || idx > len(values)-2 {
+					continue
+				}
+				gap := math.Abs(meanOf(values[idx:]) - meanOf(values[:idx]))
+				if gap > bestGap {
+					best, bestGap = idx, gap
+				}
+			}
+			return best
+		}
+	}
+	minSide := 2
+	if len(values) >= 20 {
+		minSide = len(values) / 10
+		if minSide < 2 {
+			minSide = 2
+		}
+	}
+	bestIdx, bestGap := 0, -1.0
+	for i := minSide; i <= len(values)-minSide; i++ {
+		gap := math.Abs(meanOf(values[i:]) - meanOf(values[:i]))
+		if gap > bestGap {
+			bestGap, bestIdx = gap, i
+		}
+	}
+	return bestIdx
 }
 
 func splitMeasure(hit Pattern, records []map[string]any, measure string) ([]float64, []float64) {
@@ -1255,18 +1378,9 @@ func splitMeasure(hit Pattern, records []map[string]any, measure string) ([]floa
 }
 
 func (l *Loop) criticDiscoveryFindings(ctx context.Context, d model.Domain, req Request, found []Pattern, scanNotes []map[string]any, signals []DiscoverySignal) []Pattern {
-	allowed := map[string]bool{}
-	if len(d.PatternVocab.Mechanisms)+len(d.PatternVocab.Detectors) > 0 {
-		for _, mech := range discoveryMechanisms(d) {
-			allowed[mech] = true
-		}
-	}
 	kept := make([]Pattern, 0, len(found))
 	for _, hit := range found {
 		if !sliceHasValues(hit.Slice) {
-			continue
-		}
-		if len(allowed) > 0 && hit.Mechanism != "" && !allowed[hit.Mechanism] && hit.Mechanism != "slice_difference" {
 			continue
 		}
 		kept = append(kept, hit)
@@ -1286,26 +1400,58 @@ func (l *Loop) criticDiscoveryFindings(ctx context.Context, d model.Domain, req 
 	}
 	resp, err := provider.Complete(ctx, providers.Request{
 		Purpose:      discoveryCriticPurpose,
-		Instructions: `Check the mechanism named for each finding. The engine already measured the slice, effect, and p-value, so do not judge those. Block a finding only when the signals or the detectors contradict its mechanism, such as a rise named as a drop. When unsure, keep it. Return JSON {"blocked": [ids]}, with an empty list when every name fits.`,
+		Instructions: `Check the mechanism named for each finding. The engine already measured the slice, effect, and p-value, so do not judge those. A mechanism that is missing from the pack list is not a reason to drop it. Block a finding only when the signals or the detectors contradict its mechanism, such as a rise named as a drop, and give the evidence. When unsure, keep it. Return JSON {"blocked": [{"id": "F1", "reason": "..."}]}, with an empty list when every name fits.`,
 		Snapshot:     map[string]any{"question": req.Question, "findings": patternsToCritic(kept), "scan": scanNotes, "signals": signalMaps(signals), "detectors": detectorMaps(d.PatternVocab), "mechanisms": discoveryMechanisms(d)},
 	})
 	if err != nil || resp.Parsed == nil {
 		return kept
 	}
-	blocked := map[string]bool{}
-	for _, item := range stringSlice(resp.Parsed["blocked"]) {
-		blocked[item] = true
-	}
+	blocked := criticBlockedReasons(resp.Parsed["blocked"])
 	if len(blocked) == 0 {
 		return kept
 	}
 	out := make([]Pattern, 0, len(kept))
 	for i, hit := range kept {
 		key := hit.Mechanism + "|" + fmt.Sprint(hit.Slice)
-		if blocked[criticID(i)] || blocked[key] || blocked[hit.Mechanism] {
+		reason := first(blocked[criticID(i)], first(blocked[key], blocked[hit.Mechanism]))
+		if reason == "" {
+			out = append(out, hit)
 			continue
 		}
-		out = append(out, hit)
+		if l != nil && l.Host != nil {
+			l.Host.RecordEvent("discovery_critic_blocked", map[string]any{
+				"mechanism": hit.Mechanism, "slice": hit.Slice, "reason": reason,
+			})
+		}
+	}
+	return out
+}
+
+func criticBlockedReasons(raw any) map[string]string {
+	out := map[string]string{}
+	switch items := raw.(type) {
+	case []any:
+		for _, item := range items {
+			switch typed := item.(type) {
+			case string:
+				if strings.TrimSpace(typed) != "" {
+					out[typed] = "the critic blocked this mechanism because the signals or detectors contradict it"
+				}
+			case map[string]any:
+				id := strings.TrimSpace(asString(typed["id"]))
+				reason := strings.TrimSpace(asString(typed["reason"]))
+				if id == "" || reason == "" {
+					continue
+				}
+				out[id] = reason
+			}
+		}
+	case []string:
+		for _, item := range items {
+			if strings.TrimSpace(item) != "" {
+				out[item] = "the critic blocked this mechanism because the signals or detectors contradict it"
+			}
+		}
 	}
 	return out
 }

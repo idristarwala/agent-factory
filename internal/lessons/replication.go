@@ -175,12 +175,8 @@ func (s *Service) RescoreDetectedPattern(subjectID string) (bool, float64, error
 			keys = append(keys, key)
 		}
 	}
-	cand := detectedPattern{Slice: evidence.Slice, Mechanism: evidence.Mechanism, QueryKind: evidence.QueryKind, Query: evidence.Query, Measure: evidence.Measure, SliceKeys: keys, LevelShift: evidence.LevelShift, EventOver: evidence.EventOver, SQLSchema: evidence.SQLSchema}
+	cand := detectedPattern{Slice: evidence.Slice, Mechanism: evidence.Mechanism, QueryKind: evidence.QueryKind, Query: evidence.Query, Measure: evidence.Measure, SliceKeys: keys, LevelShift: evidence.LevelShift, EventOver: evidence.EventOver, SQLSchema: evidence.SQLSchema, Effect: evidence.Effect}
 	plan := candidateQueryPlan(cand, keys)
-	if !planHasQuery(plan) {
-		// Without a query to run again, the slice test needs the direction.
-		cand.Effect = evidence.Effect
-	}
 	ok, _, err := s.Host.ReplicateDiscoveryHoldout(plan, cand, evidence.Holdout, d, InvestigationRequest{GroupBy: keys, Measures: []string{evidence.Measure}})
 	if err != nil || !ok {
 		return false, 0, err

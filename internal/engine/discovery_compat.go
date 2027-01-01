@@ -163,6 +163,9 @@ func sliceMatches(slice map[string]any, rec map[string]any) bool {
 func holdoutSupportsSlice(cand detectedPattern, holdout []map[string]any) bool {
 	return discovery.HoldoutSupportsSlice(cand, holdout)
 }
+func meanDifferenceEffect(cand detectedPattern, records []map[string]any) float64 {
+	return discovery.MeanDifferenceEffect(cand, records)
+}
 func holdoutSupportsQuery(cand detectedPattern, found []detectedPattern, holdout []map[string]any) bool {
 	return discovery.HoldoutSupportsQuery(cand, found, holdout)
 }
