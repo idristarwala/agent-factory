@@ -412,6 +412,7 @@ func (l *Loop) promptDiscoveryLoop(ctx context.Context, d model.Domain, req Requ
 		"detectors":    detectorMaps(d.PatternVocab),
 		"record_count": len(records),
 		"sql_table":    "records",
+		"sql_tables":   sqlTableNames(records),
 		"sql_aliases":  discoverySQLAliases(records),
 		"turn":         turn,
 		"max_turns":    discoveryLoopMaxTurns,
@@ -536,7 +537,7 @@ Rules:
 - For an event that ended, such as a run of zeros or a burst, use "tests", not "findings".
 - Do not repeat a ledger entry. After a rejection, try something different or stop.
 
-Starlark is not Python: no imports, classes, "is", "**", f-strings, try, or list.sort (use sorted). sum, min, max, len and the stats module work. Set result to a list of {"mechanism", "slice", "measure", "support", "effect"} computed from records. Globals: records, detectors, slice_keys, group_by, measure, time_fields, mechanism. Every row is in records, including a table column that names the source table. SQL is one SELECT over table records. The query is run as written. A column whose name is a reserved word is also available under a safe alias, such as sql_table for table. Use that alias, or quote the original name.`, turn, discoveryLoopMaxTurns, req.Question, keys, measure))
+Starlark is not Python: no imports, classes, "is", "**", f-strings, try, or list.sort (use sorted). sum, min, max, len and the stats module work. Set result to a list of {"mechanism", "slice", "measure", "support", "effect"} computed from records. Globals: records, tables, table_schemas, detectors, slice_keys, group_by, measure, time_fields, mechanism. Every row is in records, including a table column that names the source table. tables holds the same rows split by table name, with numbers, booleans, and dates kept as typed values. SQL is one SELECT that may JOIN the named tables, or read the records union. The query is run as written. A column whose name is a reserved word is also available under a safe alias, such as sql_table for table. Use that alias, or quote the original name.`, turn, discoveryLoopMaxTurns, req.Question, keys, measure))
 }
 
 const discoveryMaxScript = 32768

@@ -53,6 +53,7 @@ go test -race ./...
 ./agent-factory outcome-loop --domain <id>
 ./agent-factory backtest-check --draft <id>
 ./agent-factory investigate --domain <id> --question "what patterns explain late deliveries?" --records records.json
+./agent-factory investigate --domain <id> --question "what patterns explain late deliveries?" --records sales.csv,promotions.jsonl
 ./agent-factory investigation --id <id> --results
 ./agent-factory investigation-cancel --id <id>
 ./agent-factory reassess-lessons --domain <id>

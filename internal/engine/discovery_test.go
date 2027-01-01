@@ -179,6 +179,30 @@ func TestProposeStillRequiresSnapshot(t *testing.T) {
 	}
 }
 
+func TestInvestigationLoadsNamedTablesAndRecordsSchema(t *testing.T) {
+	f := openFactory(t)
+	d := define(t, f)
+	run, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "do promoted sales differ?", Wait: true,
+		Tables: map[string][]map[string]any{
+			"sales": {
+				{"id": "s1", "store_id": "S1", "sku_id": "K1", "qty": 9, "sold_on": "2026-03-02"},
+				{"id": "s2", "store_id": "S1", "sku_id": "K1", "qty": 10, "sold_on": "2026-03-11"},
+			},
+			"promotions": {
+				{"id": "p1", "store_id": "S1", "sku_id": "K1", "start_on": "2026-03-01", "end_on": "2026-03-07"},
+			},
+		},
+		Measures: []string{"qty"}, GroupBy: []string{"store_id"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.SnapshotID == "" {
+		t.Fatal("missing snapshot")
+	}
+}
+
 func TestInvestigationPostgresRestart(t *testing.T) {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {

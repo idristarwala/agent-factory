@@ -85,6 +85,8 @@ func Generate(routes []Route) ([]byte, error) {
 	components["Investigation"] = objectSchema([]string{"id"}, schemaDoc{
 		"id": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"}, "question": schemaDoc{"type": "string"},
 		"status": schemaDoc{"type": "string"}, "created_at": schemaDoc{"type": "string"},
+		"records": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
+		"tables":  schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}}},
 	})
 	components["Backtest"] = objectSchema([]string{"id"}, schemaDoc{
 		"id": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"}, "as_of": schemaDoc{"type": "string"},

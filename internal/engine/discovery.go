@@ -22,29 +22,30 @@ const toolCompareRecords = "compare_records"
 
 // InvestigationRequest starts a dataset-level discovery run.
 type InvestigationRequest struct {
-	DomainID       string              `json:"domain_id"`
-	Question       string              `json:"question"`
-	Records        []map[string]any    `json:"records,omitempty"`
-	Sources        []string            `json:"sources,omitempty"`
-	Filters        map[string]any      `json:"filters,omitempty"`
-	TimeRange      map[string]any      `json:"time_range,omitempty"`
-	Measures       []string            `json:"measures,omitempty"`
-	GroupBy        []string            `json:"group_by,omitempty"`
-	MaxRows        int                 `json:"max_rows,omitempty"`
-	MaxTokens      int                 `json:"max_tokens,omitempty"`
-	MaxCostUSD     float64             `json:"max_cost_usd,omitempty"`
-	MaxWallMS      int                 `json:"max_wall_ms,omitempty"`
-	Wait           bool                `json:"wait,omitempty"`
-	Swarm          bool                `json:"swarm,omitempty"`
-	Seed           int64               `json:"seed,omitempty"`
-	PartitionBy    []string            `json:"partition_by,omitempty"`
-	PartitionKind  string              `json:"partition_kind,omitempty"`
-	MaxRounds      int                 `json:"max_rounds,omitempty"`
-	HoldoutRecords []map[string]any    `json:"holdout_records,omitempty"`
-	Scripts        []string            `json:"scripts,omitempty"`
-	DoneCriteria   *model.DoneCriteria `json:"done_criteria,omitempty"`
-	Intake         *bool               `json:"intake,omitempty"`
-	Unattended     bool                `json:"-"`
+	DomainID       string                      `json:"domain_id"`
+	Question       string                      `json:"question"`
+	Records        []map[string]any            `json:"records,omitempty"`
+	Tables         map[string][]map[string]any `json:"tables,omitempty"`
+	Sources        []string                    `json:"sources,omitempty"`
+	Filters        map[string]any              `json:"filters,omitempty"`
+	TimeRange      map[string]any              `json:"time_range,omitempty"`
+	Measures       []string                    `json:"measures,omitempty"`
+	GroupBy        []string                    `json:"group_by,omitempty"`
+	MaxRows        int                         `json:"max_rows,omitempty"`
+	MaxTokens      int                         `json:"max_tokens,omitempty"`
+	MaxCostUSD     float64                     `json:"max_cost_usd,omitempty"`
+	MaxWallMS      int                         `json:"max_wall_ms,omitempty"`
+	Wait           bool                        `json:"wait,omitempty"`
+	Swarm          bool                        `json:"swarm,omitempty"`
+	Seed           int64                       `json:"seed,omitempty"`
+	PartitionBy    []string                    `json:"partition_by,omitempty"`
+	PartitionKind  string                      `json:"partition_kind,omitempty"`
+	MaxRounds      int                         `json:"max_rounds,omitempty"`
+	HoldoutRecords []map[string]any            `json:"holdout_records,omitempty"`
+	Scripts        []string                    `json:"scripts,omitempty"`
+	DoneCriteria   *model.DoneCriteria         `json:"done_criteria,omitempty"`
+	Intake         *bool                       `json:"intake,omitempty"`
+	Unattended     bool                        `json:"-"`
 }
 
 func (f *Factory) compareRecordsTool() registeredTool {
@@ -272,6 +273,25 @@ func (f *Factory) materializeInvestigationDataset(req InvestigationRequest) ([]d
 	if len(req.Records) > 0 {
 		raw = append(raw, req.Records...)
 	}
+	if len(req.Tables) > 0 {
+		names := make([]string, 0, len(req.Tables))
+		for name := range req.Tables {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			for _, row := range req.Tables[name] {
+				copied := map[string]any{}
+				for k, v := range row {
+					copied[k] = v
+				}
+				if strings.TrimSpace(fmt.Sprint(copied["table"])) == "" || fmt.Sprint(copied["table"]) == "<nil>" {
+					copied["table"] = name
+				}
+				raw = append(raw, copied)
+			}
+		}
+	}
 	if len(req.Sources) > 0 {
 		d, err := f.getDomain(req.DomainID)
 		if err != nil {
@@ -289,7 +309,16 @@ func (f *Factory) materializeInvestigationDataset(req InvestigationRequest) ([]d
 				snap.Complete = false
 				snap.Warning = lookup.Warning
 			}
-			raw = append(raw, rowsFromValue(lookup.Value)...)
+			for _, row := range rowsFromValue(lookup.Value) {
+				copied := map[string]any{}
+				for k, v := range row {
+					copied[k] = v
+				}
+				if strings.TrimSpace(fmt.Sprint(copied["table"])) == "" || fmt.Sprint(copied["table"]) == "<nil>" {
+					copied["table"] = name
+				}
+				raw = append(raw, copied)
+			}
 			_ = d
 			_ = decl
 		}
@@ -318,6 +347,12 @@ func (f *Factory) materializeInvestigationDataset(req InvestigationRequest) ([]d
 	snap.RowCount = len(snap.Records)
 	if snap.RowCount == 0 {
 		snap.Complete = !snap.Truncated
+	}
+	if catalog, err := source.InferCatalog(snap.Records, nil); err == nil {
+		snap.Tables = catalog
+		if len(catalog.Warnings) > 0 && snap.Warning == "" {
+			snap.Warning = strings.Join(catalog.Warnings, "; ")
+		}
 	}
 	return records, snap, nil
 }

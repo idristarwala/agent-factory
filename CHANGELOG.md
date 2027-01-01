@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Discovery
+
+- Investigations load typed named tables through `internal/source`. Column types are inferred, mixed columns fall back to `TEXT` with a warning, SQL can join those tables, and the old silent 20,000-row cap is replaced by explicit row, byte, and time limits. Each table records its timestamp column and entity keys when they can be identified. Single-table `records` queries still work. `ReadOnlySQL` ignores comment markers, semicolons, and keywords inside string literals. Discovery SQL runs with `QueryContext`, a per-query timeout, and explicit row guardrails. See #860.
+
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.

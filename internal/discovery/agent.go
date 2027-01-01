@@ -2,7 +2,6 @@ package discovery
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -11,12 +10,10 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/codemode"
-	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
-
-	_ "modernc.org/sqlite"
+	"github.com/idristarwala/agent-factory/internal/source"
 )
 
 // discoveryMaxCuts bounds the thresholds one slice test may try.
@@ -201,7 +198,7 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 				return nil, schemaErr
 			}
 		}
-		rows, err := executeDiscoverySQLSchema(query, records, 20000, schema)
+		rows, err := executeDiscoverySQLSchemaContext(ctx, query, records, source.CatalogSQLMaxRows, schema)
 		if err != nil {
 			return nil, err
 		}
@@ -223,19 +220,25 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 		if len(timeFields) == 0 {
 			timeFields = []string{"ts", "timestamp"}
 		}
-		sample := records
-		if len(sample) > 20000 {
-			sample = sample[:20000]
+		if len(records) > source.CatalogSQLMaxRows {
+			return nil, fmt.Errorf("starlark discovery refuses more than %d rows", source.CatalogSQLMaxRows)
+		}
+		typed := starlarkReadyRecords(records)
+		tables, schemaMaps, err := starlarkTables(records, timeFields)
+		if err != nil {
+			return nil, err
 		}
 		result, err := codemode.EvalPure(ctx, script, map[string]any{
-			"records":     starlarkReadyRecords(sample),
-			"detectors":   detectorMaps(d.PatternVocab),
-			"slice_keys":  plan.SliceKeys,
-			"group_by":    req.GroupBy,
-			"measure":     plan.Measure,
-			"time_fields": timeFields,
-			"mechanism":   first(plan.Mechanism, "slice_difference"),
-		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: 64, MaxRows: 20000, MaxScript: discoveryMaxScript, Analytics: true})
+			"records":       typed,
+			"tables":        tables,
+			"table_schemas": schemaMaps,
+			"detectors":     detectorMaps(d.PatternVocab),
+			"slice_keys":    plan.SliceKeys,
+			"group_by":      req.GroupBy,
+			"measure":       plan.Measure,
+			"time_fields":   timeFields,
+			"mechanism":     first(plan.Mechanism, "slice_difference"),
+		}, codemode.Limits{Timeout: 15 * time.Second, MaxSteps: codemode.HardAnalyticsMaxSteps, MemoryMB: 64, MaxRows: source.CatalogSQLMaxRows, MaxScript: discoveryMaxScript, Analytics: true})
 		if err != nil {
 			return nil, err
 		}
@@ -267,7 +270,6 @@ func (l *Loop) ExecuteDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan
 		}
 		return abs(found[i].Effect) > abs(found[j].Effect)
 	})
-	_ = ids.New
 	return found, nil
 }
 
@@ -574,97 +576,75 @@ func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([
 }
 
 func executeDiscoverySQLSchema(query string, records []map[string]any, maxRows int, schema SQLSchema) ([]map[string]any, error) {
+	return executeDiscoverySQLSchemaContext(context.Background(), query, records, maxRows, schema)
+}
+
+func executeDiscoverySQLSchemaContext(ctx context.Context, query string, records []map[string]any, maxRows int, schema SQLSchema) ([]map[string]any, error) {
 	if err := sqlLooksReadOnly(query); err != nil {
 		return nil, err
 	}
 	if maxRows <= 0 {
-		maxRows = 20000
+		maxRows = source.CatalogSQLMaxRows
 	}
-	folded, err := foldDiscoveryRecords(records)
-	if err != nil {
+	if _, err := foldDiscoveryRecords(records); err != nil {
 		return nil, err
 	}
-	if len(schema.Names) == 0 {
+	if len(schema.Names) == 0 && len(schema.Catalog.Tables) == 0 {
+		var err error
 		schema, err = SQLSchemaFrom(records)
 		if err != nil {
 			return nil, err
 		}
 	}
-	db, err := sql.Open("sqlite", "file:"+ids.New("discsql")+"?mode=memory")
+	folded, err := foldDiscoveryRecords(records)
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
-	names, sources, aliases := schema.Names, schema.Sources, schema.Aliases
-	cols := make([]string, len(names))
-	for i, name := range names {
-		cols[i] = quoteSQLIdent(name) + " TEXT"
-	}
-	if _, err := db.Exec(`CREATE TABLE records (` + strings.Join(cols, ",") + `)`); err != nil {
-		return nil, err
-	}
-	placeholders := make([]string, len(names))
-	quoted := make([]string, len(names))
-	for i, name := range names {
-		placeholders[i] = "?"
-		quoted[i] = quoteSQLIdent(name)
-	}
-	stmt := `INSERT INTO records(` + strings.Join(quoted, ",") + `) VALUES (` + strings.Join(placeholders, ",") + `)`
-	for i, rec := range folded {
-		args := make([]any, len(names))
-		for j, name := range sources {
-			value, present := rec[strings.ToLower(name)]
-			if name == "id" && (!present || asString(value) == "") {
-				args[j] = fmt.Sprintf("row-%d", i+1)
-				continue
-			}
-			if !present || value == nil {
-				args[j] = nil
-				continue
-			}
-			args[j] = fmt.Sprint(value)
-		}
-		if _, err := db.Exec(stmt, args...); err != nil {
+	catalogSchema := schema.Catalog
+	if len(catalogSchema.Tables) == 0 {
+		inferred, err := source.InferCatalog(folded, schema.TimeFields)
+		if err != nil {
 			return nil, err
 		}
+		catalogSchema = inferred
 	}
-	rows, err := db.Query(query)
+	loaded, err := source.LoadCatalog(folded, catalogSchema, schema.TimeFields)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	colNames, err := rows.Columns()
+	defer loaded.Close()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	page, err := loaded.Query(ctx, query, source.CatalogQueryOptions(maxRows))
 	if err != nil {
 		return nil, err
 	}
-	var out []map[string]any
-	for rows.Next() {
-		if len(out) >= maxRows {
-			return out, fmt.Errorf("sql result truncated at %d rows", maxRows)
-		}
-		vals := make([]any, len(colNames))
-		ptrs := make([]any, len(colNames))
-		for i := range vals {
-			ptrs[i] = &vals[i]
-		}
-		if err := rows.Scan(ptrs...); err != nil {
-			return nil, err
-		}
-		row := map[string]any{}
-		for i, name := range colNames {
-			row[name] = sqlCell(vals[i])
-		}
+	if page.Meta.Truncated {
+		return page.Rows, fmt.Errorf("sql result truncated at %d rows", maxRows)
+	}
+	aliases := schema.Aliases
+	if aliases == nil {
+		aliases = loaded.Aliases["records"]
+	}
+	out := make([]map[string]any, 0, len(page.Rows))
+	for _, row := range page.Rows {
 		restorediscoverySQLAliases(row, aliases)
+		for _, tableAliases := range loaded.Aliases {
+			restorediscoverySQLAliases(row, tableAliases)
+		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // SQLSchema is the column layout one discovery SQL run loads.
 type SQLSchema struct {
-	Names   []string
-	Sources []string
-	Aliases map[string]string
+	Names      []string
+	Sources    []string
+	Aliases    map[string]string
+	Catalog    source.CatalogSchema
+	TimeFields []string
 }
 
 func SQLSchemaFrom(records []map[string]any) (SQLSchema, error) {
@@ -672,7 +652,11 @@ func SQLSchemaFrom(records []map[string]any) (SQLSchema, error) {
 	if err != nil {
 		return SQLSchema{}, err
 	}
-	return SQLSchema{Names: names, Sources: sources, Aliases: aliases}, nil
+	catalog, err := source.InferCatalog(records, nil)
+	if err != nil {
+		return SQLSchema{}, err
+	}
+	return SQLSchema{Names: names, Sources: sources, Aliases: aliases, Catalog: catalog}, nil
 }
 
 func (s SQLSchema) Identity() string {
@@ -766,15 +750,6 @@ func restorediscoverySQLAliases(row map[string]any, aliases map[string]string) {
 	}
 }
 
-func sqlCell(v any) any {
-	switch t := v.(type) {
-	case []byte:
-		return string(t)
-	default:
-		return t
-	}
-}
-
 func (l *Loop) ReplicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand Pattern, holdout []map[string]any, d model.Domain, req Request) (bool, Pattern, error) {
 	if len(holdout) == 0 {
 		return false, cand, nil
@@ -831,6 +806,45 @@ func HoldoutSupportsQuery(cand Pattern, found []Pattern, holdout []map[string]an
 	return holdoutSupportsFound(cand, holdout, found)
 }
 
+func starlarkTables(records []map[string]any, timeFields []string) (map[string]any, []map[string]any, error) {
+	groups, order, err := source.NamedTables(records)
+	if err != nil {
+		return nil, nil, err
+	}
+	catalog, err := source.InferCatalog(records, timeFields)
+	if err != nil {
+		return nil, nil, err
+	}
+	tables := map[string]any{}
+	for _, name := range order {
+		tables[name] = starlarkReadyRecords(groups[name])
+	}
+	schemas := make([]map[string]any, 0, len(catalog.Tables))
+	for _, table := range catalog.Tables {
+		schemas = append(schemas, map[string]any{
+			"name":                table.Name,
+			"row_count":           table.RowCount,
+			"timestamp_column":    table.TimestampColumn,
+			"timestamp_known":     table.TimestampKnown,
+			"timestamp_warning":   table.TimestampWarning,
+			"entity_keys":         table.EntityKeys,
+			"entity_keys_known":   table.EntityKeysKnown,
+			"entity_keys_warning": table.EntityKeysWarning,
+			"warnings":            table.Warnings,
+			"columns":             table.Columns,
+		})
+	}
+	return tables, schemas, nil
+}
+
+func sqlTableNames(records []map[string]any) []string {
+	_, order, err := source.NamedTables(records)
+	if err != nil {
+		return []string{"records"}
+	}
+	return order
+}
+
 func starlarkReadyRecords(records []map[string]any) []map[string]any {
 	out := make([]map[string]any, 0, len(records))
 	for _, rec := range records {
@@ -845,10 +859,6 @@ func starlarkReadyRecords(records []map[string]any) []map[string]any {
 		out = append(out, row)
 	}
 	return out
-}
-
-func quoteSQLIdent(name string) string {
-	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
 func sqlReservedIdent(name string) bool {
