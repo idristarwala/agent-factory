@@ -245,6 +245,7 @@ type Domain struct {
 	ExpertTimeLimit              float64                `json:"expert_time_limit"`
 	CannotAnswerScore            float64                `json:"cannot_answer_score"`
 	PersonMustDecideScore        float64                `json:"person_must_decide_score"`
+	PersonRequired               *PersonRequired        `json:"person_required,omitempty"`
 	PackID                       string                 `json:"pack_id"`
 	PackVersion                  string                 `json:"pack_version"`
 	CurrentConfigurationID       string                 `json:"current_configuration_id,omitempty"`
@@ -321,6 +322,13 @@ type Domain struct {
 	EdgeCompress                 EdgeCompressConfig     `json:"edge_compress,omitempty"`
 	WebSearch                    WebSearchConfig        `json:"web_search,omitempty"`
 	OutcomeAutonomy              OutcomeAutonomyConfig  `json:"outcome_autonomy,omitempty"`
+}
+
+// PersonRequired names answer conditions that must wait for a person.
+// Modes defaults to hybrid and human_governed. A match wins over a standing permission.
+type PersonRequired struct {
+	Modes []string       `json:"modes,omitempty" yaml:"modes"`
+	When  map[string]any `json:"when,omitempty" yaml:"when"`
 }
 
 // WebSearchConfig lets a domain's agents search the web.
@@ -998,6 +1006,9 @@ type Proposal struct {
 	ColdVerifierRounds  int              `json:"cold_verifier_rounds,omitempty"`
 	ColdVerifierClaims  []ColdClaim      `json:"cold_verifier_claims,omitempty"`
 	LessonAdjustments   []map[string]any `json:"lesson_adjustments,omitempty"`
+	// AnswerBeforeLessons is the answer before active lessons changed it.
+	AnswerBeforeLessons any             `json:"answer_before_lessons,omitempty"`
+	FieldsBeforeLessons []FieldProposal `json:"fields_before_lessons,omitempty"`
 	// Rules are the rules in force for this answer and where each came from.
 	Rules []RuleRef `json:"rules,omitempty"`
 }

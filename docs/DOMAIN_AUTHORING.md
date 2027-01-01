@@ -320,6 +320,21 @@ These optional blocks add control. [Optional runtime fields](#optional-runtime-f
 
 Send, pay, and delete actions need a person in `hybrid` and `human_governed` mode. Scoring rules, thresholds, and holdout lists are locked when a run starts, and agents cannot change them.
 
+A domain may also declare `person_required`. `when` uses the same predicate algebra as checks and reads the proposed answer fields. Every field it names must be an answer field. In the listed `modes` (default `hybrid` and `human_governed`), a match or an unknown result waits for a person and wins over a standing permission, including when that permission tries to decide the case. The check also reads the answer from before lessons changed it, so a lesson cannot clear the hold by rewriting those fields. A live model sees lessons in its prompt, so that earlier answer is the structured check; the prompt effect itself is not a separate recorded answer. Autonomous mode keeps the ordinary review queue.
+
+```yaml
+person_required:
+  modes: [hybrid, human_governed]
+  when:
+    any:
+      - field: resolution_kind
+        op: eq
+        value: judgment
+      - field: severity
+        op: eq
+        value: "1"
+```
+
 ## Web search
 
 ```yaml

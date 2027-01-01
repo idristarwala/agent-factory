@@ -6,6 +6,11 @@
 
 - A live-domain proof harness builds a team from a goal and training cases on four small public domains, scores held-out cases the build never saw, and compares the team with one agent and a hand-written baseline. `make live-domain-proof` runs the live OpenRouter path with a default $5 cap. `make live-domain-proof-offline` uses a fake provider. Calls with an unknown cost are charged the reservation, and held-out evals keep enough factory headroom that the proxy remains the hard stop. Incident cases omit impact and urgency, so the baseline is not a perfect rule. A build that runs out of budget is unfinished, not a single-agent result. Retail cases forecast the last complete week and allow a zero target. A stopped run can resume with a higher cumulative spend cap, keeping finished domains, domains not yet reached, and prior spend. A cut team eval is scored again as the team. Resume keeps an unfinished build's database and continues it. A build timeout is optional, and a stopped build records its real cost. Steward, judge, and arbiter are separate models, and a run is refused when any two of them match. The live scorecard is still to be published. See #765 and #840.
 
+### Domains
+
+- `examples/exception-sensing` is a declarative exception-sensing domain. It uses the Heizen 24-type taxonomy (CC BY 4.0) and answers with detection, dedup, root cause, severity, owner role, and resolution kind. The same labeled cases run in autonomous, hybrid, and human-governed mode. See #831.
+- Domains may declare `person_required`. In hybrid and human-governed mode a matching or unknown answer waits for a person, and that hold wins over a standing permission, including when the permission tries to decide the case. The check also uses the answer from before lessons. Autonomous mode keeps the ordinary review queue. See #831.
+
 ### CI
 
 - Engine tests are packed into CI shards by recorded duration instead of a hash of the test name. A checked-in duration file and `scripts/engine_shard.go` assign every listed test to exactly one shard, including tests that have no recorded time yet. `internal/lessons`, `internal/api`, and `internal/store` run in their own jobs. The required `go` check still waits for every Go job and still enforces the same race, vet, gofmt, and coverage floors. See #762.
