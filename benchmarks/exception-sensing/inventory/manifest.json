@@ -1,0 +1,26 @@
+{
+  "id": "store-inventory-exceptions",
+  "name": "Retail Store Inventory Forecasting",
+  "version": "kaggle-2024-11-24",
+  "source_url": "https://www.kaggle.com/datasets/anirudhchauhan/retail-store-inventory-forecasting-dataset",
+  "download_url": "https://www.kaggle.com/api/v1/datasets/download/anirudhchauhan/retail-store-inventory-forecasting-dataset",
+  "license": "CC0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "checksum_algorithm": "sha256",
+  "checksum": "194293b4bf66914491c4c56797b3a279f0f072a067e8a4f94921dae6b89b0169",
+  "access": "public",
+  "login_required": false,
+  "synthetic": true,
+  "rules_version": "2",
+  "split": {
+    "method": "chronological",
+    "heldout_from": "2023-07-01"
+  },
+  "thresholds": {
+    "forecast_ape": 0.50,
+    "stockout_days_cover": 1.50,
+    "overstock_cover": 4.00,
+    "promo_overstock_cover": 6.00
+  },
+  "seed": 834
+}
