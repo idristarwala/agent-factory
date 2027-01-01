@@ -9,6 +9,7 @@
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.
+- The DataCo late-delivery adapter drops customer personal columns, splits by order date, and keeps canceled shipments out of the on-time class. Detection, order-item dedup, and slice attribution score predictions keyed by id. Majority and per-mode baselines are learned on train. Severity, owner role, and resolution kind are derived by documented rules. CI uses the committed sample. See #833.
 
 ### Domains
 
