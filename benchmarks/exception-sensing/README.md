@@ -16,6 +16,18 @@ python3 -m unittest discover -s benchmarks/exception-sensing/heizen/tests
 
 See `ATTRIBUTION.md` for the CC BY 4.0 credit.
 
+## DataCo
+
+`dataco/prepare.py` downloads the public Kaggle mirror, checks the recorded sha256, drops customer personal columns, and writes a chronological split. CI uses the committed sample in `dataco/sample/` and makes no network or paid calls.
+
+```bash
+python3 benchmarks/exception-sensing/dataco/prepare.py --offline
+python3 benchmarks/exception-sensing/dataco/score.py --offline
+python3 -m unittest discover -s benchmarks/exception-sensing/dataco/tests
+```
+
+See `dataco/ATTRIBUTION.md` for the source credit.
+
 ## Store inventory
 
 `inventory/prepare.py` downloads the public Kaggle file, checks the recorded sha256, and derives exceptions with the rules in `inventory/RULES.md`. CI uses the committed sample in `inventory/sample/` and makes no network or paid calls.

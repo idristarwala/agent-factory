@@ -83,6 +83,8 @@ python3 scripts/check_embedded_ui.py --binary ./agent-factory --dist web/dist
 python3 benchmarks/phase13/harness/smoke.py
 python3 benchmarks/exception-sensing/heizen/prepare.py --offline
 python3 benchmarks/exception-sensing/heizen/score.py --offline
+python3 benchmarks/exception-sensing/dataco/prepare.py --offline
+python3 benchmarks/exception-sensing/dataco/score.py --offline
 python3 benchmarks/exception-sensing/inventory/prepare.py --offline
 python3 benchmarks/exception-sensing/inventory/score.py --offline
 python3 benchmarks/proveit/smoke.py
