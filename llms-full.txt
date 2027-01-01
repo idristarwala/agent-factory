@@ -26,6 +26,7 @@ npm ci && npm run typecheck && npm run build   # in web/
 make build   # builds the UI, copies it into internal/webui/dist, and compiles the binary
 # Git keeps internal/webui/dist/placeholder.html. Hashed bundles are not committed.
 python3 scripts/check_agent_docs.py
+python3 scripts/check_coverage_floor.py
 ```
 
 ## Case flow
