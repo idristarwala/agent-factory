@@ -96,7 +96,7 @@ export DATABASE_URL="postgres://user:pass@host:5432/agent_factory?sslmode=requir
 
 Schema migrations run automatically and only once. `agent-factory db status` shows them, and `db rollback` reverts the latest.
 
-Set `AGENT_FACTORY_TENANT_ID` to isolate one tenant's rows in a shared database.
+Set `AGENT_FACTORY_TENANT_ID` to isolate one tenant's rows in a shared database. The default empty tenant is isolated the same way: a bound tenant never sees another tenant's rows.
 
 ## Goal builds
 

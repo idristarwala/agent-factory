@@ -83,6 +83,7 @@ func compositePKTables() []tablePK {
 		{"observation_archive", []string{"case_id", "content_hash"}},
 		{"model_facts", []string{"provider", "model", "capability"}},
 		{"connector_secrets", []string{"kind", "name", "field"}},
+		{"lesson_usage", []string{"lesson_id", "subject_kind", "subject_id"}},
 	}
 }
 
@@ -202,7 +203,7 @@ func (s *Store) MigrateDownV24() error {
 	}
 	for i := len(compositePKTables()) - 1; i >= 0; i-- {
 		item := compositePKTables()[i]
-		if item.table == "connector_secrets" || item.table == "observation_archive" || item.table == "model_facts" {
+		if item.table == "connector_secrets" || item.table == "observation_archive" || item.table == "model_facts" || item.table == "lesson_usage" {
 			continue
 		}
 		exists, err := s.tableExists(item.table)
@@ -524,7 +525,7 @@ func integerKeyColumn(col string) bool {
 
 func (s *Store) rescopeLegacyKeys() error {
 	for _, item := range compositePKTables() {
-		if item.table == "connector_secrets" || item.table == "observation_archive" || item.table == "model_facts" {
+		if item.table == "connector_secrets" || item.table == "observation_archive" || item.table == "model_facts" || item.table == "lesson_usage" {
 			continue
 		}
 		exists, err := s.tableExists(item.table)

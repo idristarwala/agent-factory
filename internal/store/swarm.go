@@ -63,12 +63,7 @@ func (s *Store) UpdateHypothesis(rec model.HypothesisRecord) error {
 	if err != nil {
 		return err
 	}
-	query := `UPDATE hypothesis_ledger SET status = ?, body = ?, updated_at = ? WHERE id = ?`
-	args := []any{rec.Status, string(raw), rec.UpdatedAt, rec.ID}
-	if tenant := s.tenantKey(); tenant != "" {
-		query += ` AND tenant_id = ?`
-		args = append(args, tenant)
-	}
+	query, args := s.bindTenant(`UPDATE hypothesis_ledger SET status = ?, body = ?, updated_at = ? WHERE id = ?`, []any{rec.Status, string(raw), rec.UpdatedAt, rec.ID}, "", true)
 	return s.retryBusy(func() error {
 		_, err := s.db.Exec(s.q(query), args...)
 		return err

@@ -10,7 +10,7 @@ import (
 )
 
 // CurrentSchemaVersion is the stamped schema_version.
-const CurrentSchemaVersion = "24"
+const CurrentSchemaVersion = "25"
 
 // Ping verifies database connectivity.
 func (s *Store) Ping(ctx context.Context) error {
@@ -38,12 +38,12 @@ func (s *Store) WorkQueueStats(now time.Time) (depth int, leaseAge time.Duration
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	countQuery, countArgs := s.withTenant(`SELECT COUNT(*) FROM work_queue WHERE status IN ('ready', 'leased')`, nil)
+	countQuery, countArgs := s.bindTenant(`SELECT COUNT(*) FROM work_queue WHERE status IN ('ready', 'leased')`, nil, "", true)
 	err = s.reader().QueryRow(s.q(countQuery), countArgs...).Scan(&depth)
 	if err != nil {
 		return 0, 0, err
 	}
-	leaseQuery, leaseArgs := s.withTenant(`SELECT created_at FROM work_queue WHERE status = 'leased'`, nil)
+	leaseQuery, leaseArgs := s.bindTenant(`SELECT created_at FROM work_queue WHERE status = 'leased'`, nil, "", true)
 	rows, err := s.reader().Query(s.q(leaseQuery), leaseArgs...)
 	if err != nil {
 		return depth, 0, err
@@ -99,7 +99,7 @@ func (s *Store) CountActiveLessons() (map[string]int, int, error) {
 
 // UsageByDomainRole totals tokens grouped by domain and role.
 func (s *Store) UsageByDomainRole() ([]UsageRow, error) {
-	query, args := s.withTenant(`SELECT domain_id, role, COALESCE(SUM(total_tokens),0) FROM model_usage`, nil)
+	query, args := s.bindTenant(`SELECT domain_id, role, COALESCE(SUM(total_tokens),0) FROM model_usage`, nil, "", false)
 	query += ` GROUP BY domain_id, role`
 	rows, err := s.reader().Query(s.q(query), args...)
 	if err != nil {
