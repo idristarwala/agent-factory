@@ -26,6 +26,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/redact"
 	"github.com/idristarwala/agent-factory/internal/secrets"
 	"github.com/idristarwala/agent-factory/internal/source"
+	"github.com/idristarwala/agent-factory/internal/steward"
 	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/internal/streams"
 	"github.com/idristarwala/agent-factory/internal/supply"
@@ -41,7 +42,7 @@ type Factory struct {
 	designMu  *sync.Mutex
 	learnedAt time.Time
 	// build is the budget a steward build's throwaway factory pays from.
-	build              *buildBudget
+	build              *steward.Budget
 	Store              *store.Store
 	Provider           providers.Provider
 	Roles              providers.RoleSet
@@ -1428,14 +1429,8 @@ func (f *Factory) ContradictWithEvidence(caseID, reason string) (model.Case, err
 	return f.Reopen(caseID, reason)
 }
 
-type InlineEvidence struct {
-	Name        string               `json:"name"`
-	Status      model.EvidenceStatus `json:"status"`
-	Value       any                  `json:"value"`
-	Source      string               `json:"source"`
-	Sensitivity model.Sensitivity    `json:"sensitivity"`
-	Provenance  string               `json:"provenance"`
-}
+// InlineEvidence is one named fact attached to a past case.
+type InlineEvidence = steward.Evidence
 
 func (f *Factory) LoadDomain(dir string, people []model.Person) (model.Domain, model.Configuration, error) {
 	return f.LoadDomainAs("", dir, people)

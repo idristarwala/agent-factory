@@ -75,6 +75,7 @@ Agent Factory learns from plain-language corrections while people keep control o
 
 - `cmd/agent-factory`: CLI and process entry
 - `internal/engine`: operations, authority, learning, and actions
+- `internal/steward`: BuildSwarm, ImproveSwarm, build budget, and unseen cases
 - `internal/store`: SQLite and PostgreSQL
 - `internal/providers`: model providers
 - `internal/domains`, `examples/`: domain loader and starter domains

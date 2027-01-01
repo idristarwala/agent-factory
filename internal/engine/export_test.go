@@ -43,15 +43,30 @@ func StewardGrantsFor(worker providers.Provider) []string {
 // ImprovementWebSearch says whether the current design of a domain would keep
 // web search in an improvement, and whether the steward could grant it.
 func (f *Factory) ImprovementWebSearch(domainID string) (kept, grantable bool, err error) {
-	run, err := f.prepareImprove(domainID, "")
+	known, err := f.loadDesign(domainID)
 	if err != nil {
 		return false, false, err
 	}
-	def, err := f.stewardDomain(run.in, run.current.Draft, run.answers, run.fields)
+	d, err := f.getDomain(domainID)
 	if err != nil {
 		return false, false, err
 	}
-	return def.WebSearch.Enabled, contains(f.grantsFor(run.in), toolWebSearch), nil
+	design, err := f.domainCases(domainID)
+	if err != nil {
+		return false, false, err
+	}
+	in := design.Input
+	in.SetWebSearch(design.OwnerChoice(d))
+	in.Cases = append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
+	answers, fields, err := answerShape(in.Cases)
+	if err != nil {
+		return false, false, err
+	}
+	def, err := f.stewardDomain(in, known.Draft, answers, fields)
+	if err != nil {
+		return false, false, err
+	}
+	return def.WebSearch.Enabled, contains(f.grantsFor(in), toolWebSearch), nil
 }
 
 // AdoptedWebSearch is one adopted design: whether it grants web search, and what
@@ -68,10 +83,13 @@ func OwnerWebSearchAfter(steps []AdoptedWebSearch) bool {
 		if step.Grants {
 			draft.Tools = []string{toolWebSearch}
 		}
-		design.OwnerWebSearch = design.ownerWebSearch(d)
-		design.WebSearchAdopted = BuildSwarmInput{webSearch: design.OwnerWebSearch}.allowsWebSearch(draft)
+		design.OwnerWebSearch = design.OwnerChoice(d)
+		in := BuildSwarmInput{}
+		in.SetWebSearch(design.OwnerWebSearch)
+		design.WebSearchAdopted = in.AllowsWebSearch(draft)
 		d.WebSearch.Enabled = step.OwnerSets
 	}
-	in := BuildSwarmInput{webSearch: design.ownerWebSearch(d)}
-	return in.allowsWebSearch(stewardDraftDomain{Tools: []string{toolWebSearch}}) && in.allowsWebSearch(stewardDraftDomain{})
+	in := BuildSwarmInput{}
+	in.SetWebSearch(design.OwnerChoice(d))
+	return in.AllowsWebSearch(stewardDraftDomain{Tools: []string{toolWebSearch}}) && in.AllowsWebSearch(stewardDraftDomain{})
 }

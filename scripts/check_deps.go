@@ -14,6 +14,7 @@ var forbidden = map[string][]string{
 	"github.com/idristarwala/agent-factory/internal/store":   {"internal/engine", "internal/api"},
 	"github.com/idristarwala/agent-factory/internal/engine":  {"internal/api"},
 	"github.com/idristarwala/agent-factory/internal/confine": {"internal/engine", "internal/api", "internal/store"},
+	"github.com/idristarwala/agent-factory/internal/steward": {"internal/engine", "internal/api"},
 }
 
 func main() {

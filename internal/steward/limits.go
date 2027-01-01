@@ -1,4 +1,4 @@
-package engine
+package steward
 
 import (
 	"fmt"
@@ -10,6 +10,13 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
+const (
+	// DefaultLimitUSD is the spending limit a build uses when none is given.
+	DefaultLimitUSD = 25.0
+	// DefaultTokens is the token cap a build uses when none is given.
+	DefaultTokens = 3_000_000
+)
+
 // DefaultBuildLimitEnv is the factory-wide spending limit for a goal build
 // that does not set one. $25 is used when it is unset.
 const DefaultBuildLimitEnv = "AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD"
@@ -19,7 +26,7 @@ const DefaultBuildLimitEnv = "AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD"
 func DefaultBuildLimitUSD() (float64, error) {
 	raw := strings.TrimSpace(os.Getenv(DefaultBuildLimitEnv))
 	if raw == "" {
-		return defaultBuildLimitUSD, nil
+		return DefaultLimitUSD, nil
 	}
 	limit, err := strconv.ParseFloat(raw, 64)
 	if err != nil || !validBuildLimit(limit) {
@@ -50,7 +57,7 @@ const DefaultBuildTokensEnv = "AGENT_FACTORY_DEFAULT_BUILD_TOKENS"
 func DefaultBuildTokens() (int, error) {
 	raw := strings.TrimSpace(os.Getenv(DefaultBuildTokensEnv))
 	if raw == "" {
-		return defaultBuildTokens, nil
+		return DefaultTokens, nil
 	}
 	tokens, err := strconv.Atoi(raw)
 	if err != nil || tokens <= 0 {
@@ -71,7 +78,7 @@ func CheckBuildTokenLimit(tokens int) error {
 // limit above the factory default, so a larger budget can still be spent on design.
 func scaleBuildTokens(base int, spending, factoryLimit float64) int {
 	if base <= 0 {
-		base = defaultBuildTokens
+		base = DefaultTokens
 	}
 	if factoryLimit <= 0 || spending <= factoryLimit {
 		return base

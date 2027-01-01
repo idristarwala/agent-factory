@@ -1,4 +1,4 @@
-package engine
+package steward
 
 import (
 	"context"
@@ -27,19 +27,19 @@ const (
 
 // doubt is a past answer that the agents answered differently.
 type doubt struct {
-	item      LabeledCase
+	item      Case
 	suggested any
 }
 
 // graded is a set of cases and the scores of the designs that answered them.
 type graded struct {
-	cases  []LabeledCase
+	cases  []Case
 	scores []*model.SwarmScore
 }
 
 // checkPractice checks the practice cases. Every score was made on all of them,
 // so an earlier score stays comparable with a later one.
-func (r *stewardRun) checkPractice(ctx context.Context, scores ...*practiceScore) {
+func (r *run) checkPractice(ctx context.Context, scores ...*PracticeScore) {
 	shown, unseen := r.sides(r.trial, 0)
 	learned, hidden := graded{cases: shown}, graded{cases: unseen}
 	for _, score := range scores {
@@ -60,7 +60,7 @@ func (r *stewardRun) checkPractice(ctx context.Context, scores ...*practiceScore
 // separate check, which is not told who gave which answer, finds that the
 // evidence rules it out. The scores then count the answers now in use. reserve
 // is the money in USD that has to be left.
-func (r *stewardRun) checkAnswers(ctx context.Context, reserve float64, groups ...graded) {
+func (r *run) checkAnswers(ctx context.Context, reserve float64, groups ...graded) {
 	if r.asked == nil {
 		r.asked, r.compared, r.skipped = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	}
@@ -72,8 +72,8 @@ func (r *stewardRun) checkAnswers(ctx context.Context, reserve float64, groups .
 		}
 	}
 	doubts = doubts[:min(len(doubts), max(0, maxAnswerChecks-len(r.asked)))]
-	affords := func(checks int) bool { return r.budget.left(checkCalls, checks*checksPerAnswer) > reserve }
-	if len(doubts) == 0 || r.build.AnswersNote != "" || r.budget.exceeded() != nil || !affords(1) {
+	affords := func(checks int) bool { return r.budget.Left(CheckCalls, checks*checksPerAnswer) > reserve }
+	if len(doubts) == 0 || r.build.AnswersNote != "" || r.budget.Exceeded() != nil || !affords(1) {
 		return
 	}
 	r.step(fmt.Sprintf("Checking %d past answers the agents disagree with", len(doubts)))
@@ -113,7 +113,7 @@ func (r *stewardRun) checkAnswers(ctx context.Context, reserve float64, groups .
 			continue
 		}
 		for _, group := range groups {
-			if !slices.ContainsFunc(group.cases, func(item LabeledCase) bool { return item.ID == check.CaseID }) {
+			if !slices.ContainsFunc(group.cases, func(item Case) bool { return item.ID == check.CaseID }) {
 				continue
 			}
 			for _, score := range group.scores {
@@ -126,7 +126,7 @@ func (r *stewardRun) checkAnswers(ctx context.Context, reserve float64, groups .
 
 // doubts lists the cases in which every answer that differs from the past one
 // is the same.
-func (r *stewardRun) doubts(group graded) []doubt {
+func (r *run) doubts(group graded) []doubt {
 	d := model.Domain{AnswerFields: r.fields}
 	got := map[string][]any{}
 	for _, score := range group.scores {
@@ -146,7 +146,7 @@ func (r *stewardRun) doubts(group graded) []doubt {
 		if len(answers) == 0 || contains(r.seen, item.ID) || r.checkOf(item.ID) != nil {
 			continue
 		}
-		agree := !slices.ContainsFunc(answers, func(answer any) bool { return !pastAnswerMatches(d, answer, answers[0]) })
+		agree := !slices.ContainsFunc(answers, func(answer any) bool { return !PastAnswerMatches(d, answer, answers[0]) })
 		if next := (doubt{item, answers[0]}); agree && len(r.differences(item.Expected, answers[0])) > 0 && !r.asked[doubtKey(next)] {
 			out = append(out, next)
 		}
@@ -161,7 +161,7 @@ func doubtKey(d doubt) string {
 
 // differences names the parts of two answers that differ. Numbers are left out:
 // an estimate that is off says nothing about the past answer.
-func (r *stewardRun) differences(recorded, suggested any) []string {
+func (r *run) differences(recorded, suggested any) []string {
 	want, wantFields := asStructuredMap(recorded)
 	given, givenFields := asStructuredMap(suggested)
 	if len(r.fields) == 0 {
@@ -193,7 +193,7 @@ func part(answer any, name string) any {
 
 // judgeDoubt asks twice which answer the evidence supports. It returns nothing
 // when the past answer stands.
-func (r *stewardRun) judgeDoubt(ctx context.Context, d doubt) *model.AnswerCheck {
+func (r *run) judgeDoubt(ctx context.Context, d doubt) *model.AnswerCheck {
 	names := r.differences(d.item.Expected, d.suggested)
 	against, reasons := map[string]int{}, map[string]string{}
 	for turn := range checksPerAnswer {
@@ -225,7 +225,7 @@ func (r *stewardRun) judgeDoubt(ctx context.Context, d doubt) *model.AnswerCheck
 			return nil
 		}
 	}
-	check := model.AnswerCheck{CaseID: d.item.ID, Input: caseInput(d.item), Recorded: d.item.Expected, Suggested: d.suggested, Status: model.AnswerCorrected}
+	check := model.AnswerCheck{CaseID: d.item.ID, Input: CaseInput(d.item), Recorded: d.item.Expected, Suggested: d.suggested, Status: model.AnswerCorrected}
 	corrected := d.item.Expected
 	var why []string
 	for _, name := range names {
@@ -243,7 +243,7 @@ func (r *stewardRun) judgeDoubt(ctx context.Context, d doubt) *model.AnswerCheck
 		check.Status = model.AnswerWaiting
 	}
 	if check.Status == model.AnswerCorrected {
-		check.Answer, check.DecidedBy, check.DecidedAt = corrected, answerChecker, r.f.Clock.NowISO()
+		check.Answer, check.DecidedBy, check.DecidedAt = corrected, answerChecker, r.host.NowISO()
 	}
 	return &check
 }
@@ -264,9 +264,9 @@ func withPart(answer any, name string, value any) any {
 
 type answerVerdict struct{ fits, reason string }
 
-func (r *stewardRun) askChecker(ctx context.Context, item LabeledCase, questions []map[string]any) (map[string]answerVerdict, error) {
-	opened := r.f.openImages(ctx, []LabeledCase{item})[0]
-	brief := map[string]any{"goal": r.in.Goal, "case": caseInput(opened), "questions": questions}
+func (r *run) askChecker(ctx context.Context, item Case, questions []map[string]any) (map[string]answerVerdict, error) {
+	opened := r.host.OpenImages(ctx, []Case{item})[0]
+	brief := map[string]any{"goal": r.in.Goal, "case": CaseInput(opened), "questions": questions}
 	if len(r.in.Rules) > 0 {
 		brief["known_rules"] = r.in.Rules
 	}
@@ -282,8 +282,8 @@ func (r *stewardRun) askChecker(ctx context.Context, item LabeledCase, questions
 			},
 		},
 	}
-	resp, err := paidByBuild(ctx, r.steward, checkCalls).Complete(ctx, req)
-	r.f.recordModelCall("", "answer-check", r.steward, resp)
+	resp, err := PaidByBuild(ctx, r.steward, CheckCalls).Complete(ctx, req)
+	r.host.RecordModelCall("", "answer-check", r.steward, resp)
 	r.checkTokens.Add(int64(resp.Usage.TotalTokens))
 	if err != nil {
 		return nil, err
@@ -301,7 +301,7 @@ func (r *stewardRun) askChecker(ctx context.Context, item LabeledCase, questions
 }
 
 // apply keeps a check and puts the corrected answer in use.
-func (r *stewardRun) apply(check model.AnswerCheck) {
+func (r *run) apply(check model.AnswerCheck) {
 	r.checks = append(r.checks, check)
 	if check.LeftOut() {
 		return
@@ -314,7 +314,7 @@ func (r *stewardRun) apply(check model.AnswerCheck) {
 // of earlier runs stay, and so does what a person settled. A design that was
 // already scored without a doubtful case cannot be scored on it again, so such a
 // case stays out of the practice of this run, and all designs stay comparable.
-func (r *stewardRun) takeBack(groups []graded) {
+func (r *run) takeBack(groups []graded) {
 	shown, unseen := r.sides(r.trial, 0)
 	groups = append(slices.Clone(groups), graded{shown, []*model.SwarmScore{&r.bestScore.shown}}, graded{unseen, []*model.SwarmScore{&r.bestScore.unseen}})
 	mine := r.checks[r.earlier:]
@@ -327,7 +327,7 @@ func (r *stewardRun) takeBack(groups []graded) {
 		back, done := check, map[*model.SwarmScore]bool{}
 		back.Recorded, back.Answer = check.Answer, check.Recorded
 		for _, group := range groups {
-			if !slices.ContainsFunc(group.cases, func(item LabeledCase) bool { return item.ID == check.CaseID }) {
+			if !slices.ContainsFunc(group.cases, func(item Case) bool { return item.ID == check.CaseID }) {
 				continue
 			}
 			for _, score := range group.scores {
@@ -342,7 +342,7 @@ func (r *stewardRun) takeBack(groups []graded) {
 	}
 }
 
-func setAnswer(cases []LabeledCase, caseID string, answer any) bool {
+func setAnswer(cases []Case, caseID string, answer any) bool {
 	found := false
 	for i := range cases {
 		if cases[i].ID == caseID {
@@ -352,9 +352,9 @@ func setAnswer(cases []LabeledCase, caseID string, answer any) bool {
 	return found
 }
 
-func (r *stewardRun) checkOf(caseID string) *model.AnswerCheck { return findCheck(r.checks, caseID) }
+func (r *run) checkOf(caseID string) *model.AnswerCheck { return FindCheck(r.checks, caseID) }
 
-func findCheck(checks []model.AnswerCheck, caseID string) *model.AnswerCheck {
+func FindCheck(checks []model.AnswerCheck, caseID string) *model.AnswerCheck {
 	for i := range checks {
 		if checks[i].CaseID == caseID {
 			return &checks[i]
@@ -363,11 +363,15 @@ func findCheck(checks []model.AnswerCheck, caseID string) *model.AnswerCheck {
 	return nil
 }
 
-// usable drops the cases whose right answer nobody knows yet.
-func usable(cases []LabeledCase, checks []model.AnswerCheck) []LabeledCase {
-	out := make([]LabeledCase, 0, len(cases))
+// Usable drops the cases whose right answer nobody knows yet.
+func Usable(cases []Case, checks []model.AnswerCheck) []Case {
+	return usable(cases, checks)
+}
+
+func usable(cases []Case, checks []model.AnswerCheck) []Case {
+	out := make([]Case, 0, len(cases))
 	for _, item := range cases {
-		if check := findCheck(checks, item.ID); check == nil || !check.LeftOut() {
+		if check := FindCheck(checks, item.ID); check == nil || !check.LeftOut() {
 			out = append(out, item)
 		}
 	}
@@ -375,7 +379,7 @@ func usable(cases []LabeledCase, checks []model.AnswerCheck) []LabeledCase {
 }
 
 // regrade moves one case of a score from the past answer to the outcome of its check.
-func (r *stewardRun) regrade(score *model.SwarmScore, check model.AnswerCheck, cases []LabeledCase) {
+func (r *run) regrade(score *model.SwarmScore, check model.AnswerCheck, cases []Case) {
 	if score == nil {
 		return
 	}
@@ -421,13 +425,13 @@ func (r *stewardRun) regrade(score *model.SwarmScore, check model.AnswerCheck, c
 // gradeAnswer scores one answer against the known one.
 func gradeAnswer(d model.Domain, got, want any, noReply bool) model.SwarmScore {
 	fields, _ := asStructuredMap(want)
-	score := model.SwarmScore{Total: 1, Fields: len(fields), Numbers: len(numberFields(d))}
+	score := model.SwarmScore{Total: 1, Fields: len(fields), Numbers: len(NumberFields(d))}
 	if noReply {
 		return score
 	}
-	score.FieldsCorrect = matchingFields(got, want)
-	score.Closeness, score.NumbersExact = closeness(d, got, want)
-	if pastAnswerMatches(d, got, want) {
+	score.FieldsCorrect = MatchingFields(got, want)
+	score.Closeness, score.NumbersExact = Closeness(d, got, want)
+	if PastAnswerMatches(d, got, want) {
 		score.Correct = 1
 	}
 	return score
@@ -435,7 +439,7 @@ func gradeAnswer(d model.Domain, got, want any, noReply bool) model.SwarmScore {
 
 // settleWaiting uses the corrections that waited for a person, once the domain
 // leaves such decisions to its agents.
-func (r *stewardRun) settleWaiting() {
+func (r *run) settleWaiting() {
 	if r.in.Governance != model.GovernanceAutonomous {
 		return
 	}
@@ -445,7 +449,7 @@ func (r *stewardRun) settleWaiting() {
 		if check.Status != model.AnswerWaiting {
 			continue
 		}
-		check.Status, check.Answer, check.DecidedBy, check.DecidedAt = model.AnswerCorrected, check.Suggested, answerChecker, r.f.Clock.NowISO()
+		check.Status, check.Answer, check.DecidedBy, check.DecidedAt = model.AnswerCorrected, check.Suggested, answerChecker, r.host.NowISO()
 		setAnswer(r.practice, check.CaseID, check.Answer)
 		setAnswer(r.heldOut, check.CaseID, check.Answer)
 	}
@@ -453,8 +457,8 @@ func (r *stewardRun) settleWaiting() {
 
 // keepSettled takes over what a person settled while this run was working. The
 // caller holds designMu.
-func (r *stewardRun) keepSettled(domainID string) error {
-	saved, err := r.f.loadDesign(domainID)
+func (r *run) keepSettled(domainID string) error {
+	saved, err := r.host.LoadDesign(domainID)
 	if err != nil {
 		return err
 	}
@@ -475,13 +479,13 @@ func (r *stewardRun) keepSettled(domainID string) error {
 }
 
 // saveChecks keeps what was found about past answers when the design stays.
-func (r *stewardRun) saveChecks() error {
+func (r *run) saveChecks() error {
 	if len(r.checks) == 0 {
 		return nil
 	}
-	_, err := r.f.changeDesign(r.build.DomainID, func(saved *swarmDesign) {
+	_, err := r.host.ChangeDesign(r.build.DomainID, func(saved *Design) {
 		for _, check := range r.checks {
-			own := findCheck(saved.Checks, check.CaseID)
+			own := FindCheck(saved.Checks, check.CaseID)
 			switch {
 			case own == nil:
 				saved.Checks = append(saved.Checks, check)
@@ -528,11 +532,11 @@ func answersSummary(build model.SwarmBuild) string {
 }
 
 // PastAnswers lists the past answers of a domain that were questioned.
-func (f *Factory) PastAnswers(domainID string) ([]model.AnswerCheck, error) {
-	if _, err := f.getDomain(domainID); err != nil {
+func (b *Builder) PastAnswers(domainID string) ([]model.AnswerCheck, error) {
+	if _, err := b.host.GetDomain(domainID); err != nil {
 		return nil, err
 	}
-	design, err := f.loadDesign(domainID)
+	design, err := b.host.LoadDesign(domainID)
 	if err != nil {
 		return nil, err
 	}
@@ -541,23 +545,23 @@ func (f *Factory) PastAnswers(domainID string) ([]model.AnswerCheck, error) {
 
 // SettlePastAnswer lets a person put a past answer back, accept the agents'
 // answer, or give another one. Agents do not question it again.
-func (f *Factory) SettlePastAnswer(domainID, caseID, actorID, choice string, answer any) (model.AnswerCheck, error) {
-	d, err := f.getDomain(domainID)
+func (b *Builder) SettlePastAnswer(domainID, caseID, actorID, choice string, answer any) (model.AnswerCheck, error) {
+	d, err := b.host.GetDomain(domainID)
 	if err != nil {
 		return model.AnswerCheck{}, err
 	}
-	if err := f.requireRuleAuthority(actorID, d); err != nil {
+	if err := b.host.RequireRuleAuthority(actorID, d); err != nil {
 		return model.AnswerCheck{}, err
 	}
-	f.designMu.Lock()
-	defer f.designMu.Unlock()
-	design, err := f.loadDesign(domainID)
+	b.host.LockDesign()
+	defer b.host.UnlockDesign()
+	design, err := b.host.LoadDesign(domainID)
 	if err != nil {
 		return model.AnswerCheck{}, err
 	}
-	check := findCheck(design.Checks, caseID)
+	check := FindCheck(design.Checks, caseID)
 	if check == nil {
-		return model.AnswerCheck{}, f.refuse("PastAnswers", "no past answer of case "+caseID+" was questioned")
+		return model.AnswerCheck{}, b.host.Refuse("PastAnswers", "no past answer of case "+caseID+" was questioned")
 	}
 	switch choice {
 	case "restore":
@@ -566,34 +570,34 @@ func (f *Factory) SettlePastAnswer(domainID, caseID, actorID, choice string, ans
 		answer = check.Suggested
 	case "set":
 		if err := fitsAnswers(design, answer); err != nil {
-			return model.AnswerCheck{}, f.refuse("PastAnswers", err.Error())
+			return model.AnswerCheck{}, b.host.Refuse("PastAnswers", err.Error())
 		}
 	default:
-		return model.AnswerCheck{}, f.refuse("PastAnswers", "choose restore, accept or set")
+		return model.AnswerCheck{}, b.host.Refuse("PastAnswers", "choose restore, accept or set")
 	}
-	check.Status, check.Answer, check.DecidedBy, check.DecidedAt = model.AnswerSettled, answer, first(actorID, "local"), f.Clock.NowISO()
+	check.Status, check.Answer, check.DecidedBy, check.DecidedAt = model.AnswerSettled, answer, first(actorID, "local"), b.host.NowISO()
 	setAnswer(design.Practice, caseID, answer)
 	setAnswer(design.HeldOut, caseID, answer)
-	design.UpdatedAt = f.Clock.NowISO()
+	design.UpdatedAt = b.host.NowISO()
 	settled := *check
-	if err := f.save("swarm_design", domainID, design); err != nil {
+	if err := b.host.Save("swarm_design", domainID, design); err != nil {
 		return model.AnswerCheck{}, err
 	}
-	f.event("past_answer_settled", map[string]any{"domain_id": domainID, "case_id": caseID, "choice": choice, "actor_id": settled.DecidedBy})
+	b.host.Event("past_answer_settled", map[string]any{"domain_id": domainID, "case_id": caseID, "choice": choice, "actor_id": settled.DecidedBy})
 	return settled, nil
 }
 
 // fitsAnswers refuses an answer of another shape than the past ones.
-func fitsAnswers(design swarmDesign, answer any) error {
+func fitsAnswers(design Design, answer any) error {
 	if noAnswer(answer) {
 		return fmt.Errorf("give the right answer")
 	}
-	known := append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
+	known := append(append([]Case{}, design.Practice...), design.HeldOut...)
 	for _, check := range design.Checks {
 		// An answer that agents corrected everywhere is still one people gave.
-		known = append(known, LabeledCase{Expected: check.Recorded})
+		known = append(known, Case{Expected: check.Recorded})
 	}
-	answers, fields, err := answerShape(known)
+	answers, fields, err := AnswerShape(known)
 	if err != nil {
 		return err
 	}
@@ -621,8 +625,8 @@ func fitsAnswers(design swarmDesign, answer any) error {
 	return nil
 }
 
-func isStructured(design swarmDesign) bool {
-	for _, item := range append(append([]LabeledCase{}, design.Practice...), design.HeldOut...) {
+func isStructured(design Design) bool {
+	for _, item := range append(append([]Case{}, design.Practice...), design.HeldOut...) {
 		_, ok := asStructuredMap(item.Expected)
 		return ok
 	}
