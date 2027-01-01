@@ -63,10 +63,7 @@ func ChooseAutoModel(history, inventory []float64, horizon, period int, nonNegat
 	for i, end := range origins {
 		weight := float64(len(origins) - i) // most recent origin first
 		weightSum += weight
-		train := foldTrain(history, inventory, end)
-		// Score the observed holdout. Full-history imputation is reserved for
-		// the final forecast, after a model has been chosen.
-		actual := history[end : end+horizon]
+		train, actual := inventoryFold(history, inventory, end, horizon)
 		foldPeriod := period
 		if foldPeriod <= 0 {
 			foldPeriod = DetectPeriod(train)
@@ -127,13 +124,24 @@ func mae(actual, pred []float64) float64 {
 	return s / float64(n)
 }
 
-func foldTrain(history, inventory []float64, end int) []float64 {
-	train := history[:end]
-	if len(inventory) != len(history) {
-		return train
+// inventoryFold imputes one training window from that window's own sales and
+// stock, and returns the observed holdout. Later inventory never rewrites an
+// earlier fold, and the score is against the sales that were actually seen.
+func inventoryFold(observed, inventory []float64, end, horizon int) (train, actual []float64) {
+	train = observed[:end]
+	if len(inventory) == len(observed) {
+		filled, _, _ := ImputeStockouts(observed[:end], inventory[:end])
+		train = filled
 	}
-	filled, _, _ := ImputeStockouts(train, inventory[:end])
-	return filled
+	if horizon < 0 {
+		horizon = 0
+	}
+	if end+horizon > len(observed) {
+		actual = observed[end:]
+	} else {
+		actual = observed[end : end+horizon]
+	}
+	return train, actual
 }
 
 func resolveForecastModel(requested string, history, inventory []float64, horizon, period int, nonNegative bool) (string, *AutoChoice) {

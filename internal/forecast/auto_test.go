@@ -361,6 +361,48 @@ func TestAutoImputesEachTrainingFoldSeparately(t *testing.T) {
 	}
 }
 
+func TestAutoBacktestUsesInventoryAwareTrainingWindow(t *testing.T) {
+	values := []any{10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 0.0, 10.0, 10.0}
+	inventory := []any{5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 0.0, 5.0, 5.0}
+	raw, err := Handle(ToolBacktestForecast, map[string]any{
+		"values": values, "horizon": 2, "origins": 1, "model": "auto",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw.(map[string]any)["mase"].(float64) != 6 {
+		t.Fatalf("raw-sales auto backtest mase=%v, want 6 so the fixture still shows the old leak", raw.(map[string]any)["mase"])
+	}
+
+	got, err := Handle(ToolBacktestForecast, map[string]any{
+		"values": values, "inventory": inventory, "horizon": 2, "origins": 1, "model": "auto",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got.(map[string]any)
+	if row["mase"].(float64) == 6 {
+		t.Fatalf("inventory-aware auto backtest still scored the raw terminal zero: %#v", row)
+	}
+	fc, err := Handle(ToolForecastSeries, map[string]any{
+		"values": values[:7], "inventory": inventory[:7], "horizon": 2, "model": "naive",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	point := fc.(map[string]any)["point"].([]float64)
+	if len(point) != 2 || point[0] != 10 || point[1] != 10 {
+		t.Fatalf("training-window naive forecast=%v, want [10 10]", point)
+	}
+	if row["mase"].(float64) != 0 {
+		t.Fatalf("inventory-aware auto backtest mase=%v, want 0 after imputing the terminal stockout", row["mase"])
+	}
+	folds := row["folds"].([]map[string]any)
+	if len(folds) != 1 || folds[0]["selected"] != "naive" {
+		t.Fatalf("folds=%#v", folds)
+	}
+}
+
 func TestSelectForecastModelReportsReason(t *testing.T) {
 	history := weeklyStockHistory()
 	got, err := Handle(ToolSelectForecastModel, map[string]any{

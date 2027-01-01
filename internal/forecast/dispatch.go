@@ -232,7 +232,7 @@ func clipNonNegIfRequested(point []float64, args map[string]any) []float64 {
 }
 
 func toolBacktest(args map[string]any) (any, error) {
-	values, stamps, err := ParseSeries(firstArg(args, "values", "history"))
+	observed, inventory, _, err := pitObserved(args)
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +240,7 @@ func toolBacktest(args map[string]any) (any, error) {
 	requestedPeriod := intArg(args["period"], 0)
 	period := requestedPeriod
 	if period <= 0 {
-		period = DetectPeriod(values)
+		period = DetectPeriod(observed)
 	}
 	origins := intArg(args["origins"], 3)
 	if origins < 1 {
@@ -252,8 +252,8 @@ func toolBacktest(args map[string]any) (any, error) {
 		model = "auto"
 	}
 	minTrain := intArg(args["min_train"], max(period*2, 12))
-	if minTrain >= len(values) {
-		minTrain = max(4, len(values)/2)
+	if minTrain >= len(observed) {
+		minTrain = max(4, len(observed)/2)
 	}
 	step := intArg(args["step"], horizon)
 	if step < 1 {
@@ -264,24 +264,26 @@ func toolBacktest(args map[string]any) (any, error) {
 	leak := 0
 	used := 0
 	for o := 0; o < origins; o++ {
-		end := len(values) - horizon - o*step
+		end := len(observed) - horizon - o*step
 		if end < minTrain {
 			break
 		}
-		train := values[:end]
-		actual := values[end : end+horizon]
 		// Guard: training never sees actual.
-		if end+horizon > len(values) {
+		if end+horizon > len(observed) {
 			leak++
 			break
 		}
-		_ = stamps
+		train, actual := inventoryFold(observed, inventory, end, horizon)
 		foldModel := model
 		foldPeriod := period
 		if model == "auto" {
+			// Nested selection sees the same observed window and aligned stock.
 			// Backtest points are clipped, so selection scores clipped forecasts.
-			// Pass the caller's period, or 0 so each fold detects from training data only.
-			foldModel = ChooseAutoModel(train, nil, horizon, requestedPeriod, true).Model
+			var foldInventory []float64
+			if len(inventory) == len(observed) {
+				foldInventory = inventory[:end]
+			}
+			foldModel = ChooseAutoModel(observed[:end], foldInventory, horizon, requestedPeriod, true).Model
 			if requestedPeriod <= 0 {
 				foldPeriod = DetectPeriod(train)
 			}
@@ -342,7 +344,11 @@ func toolSelect(args map[string]any) (any, error) {
 			if model == "croston" || model == "sba" || model == "tsb" {
 				mase = intermittentBacktestMASE(history, horizon, model)
 			} else {
-				raw, err := toolBacktest(map[string]any{"values": history, "horizon": horizon, "model": model, "origins": 3})
+				btArgs := map[string]any{"values": observed, "horizon": horizon, "model": model, "origins": 3}
+				if len(inventory) == len(observed) {
+					btArgs["inventory"] = inventory
+				}
+				raw, err := toolBacktest(btArgs)
 				if err != nil {
 					continue
 				}
