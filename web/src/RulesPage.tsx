@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { asRows, getJSON, postJSON } from "./api";
-import { isHarmful, measured, openConflict, rivals, ruleCount, ruleFrom, ruleScore, ruleSource, ruleSources, ruleState, ruleWhy, type Rule, type RuleConflict } from "./rules";
+import { isHarmful, measured, openConflict, rivals, ruleCount, ruleFrom, ruleReview, ruleScore, ruleSource, ruleSources, ruleState, ruleWhy, type Rule, type RuleConflict } from "./rules";
 import type { DomainView } from "./types";
 
 type Props = {
@@ -327,10 +327,12 @@ function RuleDetail({
   const harmful = isHarmful(rule);
   const conflict = others.length > 0;
   const pair = others.length === 1 ? openConflict(conflicts, rule, others[0]) : undefined;
-  const canTurnOn = rule.state === "waiting" || rule.state === "paused";
+  const canTurnOn = rule.state === "waiting" || rule.state === "paused" || (rule.state === "testing" && (impact !== null || !!rule.impact?.error));
   const facts = [
     ["Where it came from", ruleFrom(rule)],
+    rule.outside ? ["Based on", "Information from outside the factory"] : null,
     ["Right now", ruleState(rule)],
+    ruleReview(rule) ? ["Who decided", ruleReview(rule)] : null,
     rule.words && rule.words !== rule.statement ? ["What was said", `“${rule.words}”`] : null,
     impact ? ["Result", `${ruleScore(rule).label}. ${ruleCount(rule)} It fixed ${impact.fixed ?? 0} and broke ${impact.broken ?? 0}.`] : null,
     rule.about === "team" ? ["What it is about", "Who works on a request, not the answer"] : null,
@@ -422,6 +424,14 @@ function RuleDetail({
 
       {canChange && rule.state === "off" && <p className="row-detail">This rule cannot be turned back on. Add it again if you need it.</p>}
 
+      {canChange && (rule.state === "waiting" || rule.state === "testing") && (
+        <div className="actions">
+          <button type="button" disabled={busy} onClick={onPause}>
+            Keep this rule off
+          </button>
+        </div>
+      )}
+
       {canChange && !conflict && (
         <div className="actions">
           {rule.state === "on" && (
@@ -431,7 +441,7 @@ function RuleDetail({
           )}
           {canTurnOn && !harmful && (
             <button type="button" className="primary" disabled={busy} onClick={() => onApprove("")}>
-              {rule.state === "waiting" ? "Approve" : "Turn it back on"}
+              {rule.state === "paused" ? "Turn it back on" : "Approve"}
             </button>
           )}
           {canTurnOn && harmful && !forcing && (

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/forecast"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
 func (f *Factory) forecastBuiltinTools() []registeredTool {
@@ -252,28 +254,37 @@ func forecastToolsEnabled(d model.Domain) bool {
 	return false
 }
 
-// stewardGrants are the tools a steward may give its agents. They only calculate:
-// they read nothing, reach no network, and change nothing.
+// stewardGrants are the calculating tools a steward may give its agents. They
+// read nothing, reach no network, and change nothing. grantsFor adds web search.
 var stewardGrants = []string{
 	forecast.ToolForecastSeries, forecast.ToolBacktestForecast, forecast.ToolSelectForecastModel,
 	forecast.ToolClassifyDemand, forecast.ToolForecastIntermittent, forecast.ToolImputeStockouts,
 	forecast.ToolDetectRegimes,
 }
 
-func grantable(names []string) []string {
+// grantsFor lists the tools the steward may give in this build. Web search is one
+// when the worker model can search and the owner has not switched it off.
+func (f *Factory) grantsFor(in BuildSwarmInput) []string {
+	if (in.webSearch != nil && !*in.webSearch) || !providers.SupportsWebSearch(f.workerProvider()) {
+		return stewardGrants
+	}
+	return append(slices.Clone(stewardGrants), toolWebSearch)
+}
+
+func grantable(names, grants []string) []string {
 	var out []string
 	for _, name := range names {
-		if contains(stewardGrants, name) && !contains(out, name) {
+		if contains(grants, name) && !contains(out, name) {
 			out = append(out, name)
 		}
 	}
 	return out
 }
 
-func stewardTools() []map[string]any {
+func stewardTools(grants []string) []map[string]any {
 	var out []map[string]any
-	for _, tool := range (&Factory{}).forecastBuiltinTools() {
-		if contains(stewardGrants, tool.Name) {
+	for _, tool := range append((&Factory{}).forecastBuiltinTools(), webSearchTool()) {
+		if contains(grants, tool.Name) {
 			out = append(out, map[string]any{"name": tool.Name, "purpose": tool.Description})
 		}
 	}

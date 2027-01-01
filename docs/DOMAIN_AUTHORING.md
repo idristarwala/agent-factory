@@ -271,7 +271,7 @@ Supported metrics are `mae`, `mape`, `rmse`, `wape`, `smape`, `mase`, and `pinba
 
 | Mode | Behavior |
 | --- | --- |
-| `autonomous` | Never waits for a person. Destructive actions follow `destructive_policy`. Unset policy is `deny`. `allow` and `approve` are explicit grants. `approve` means the owner already approved that class of action. `arbitrate` requires a real arbiter model verdict and fails closed |
+| `autonomous` | Never waits for a person. A separate agent approves or refuses new rules. Destructive actions follow `destructive_policy`. Unset policy is `deny`. `allow` and `approve` are explicit grants. `approve` means the owner already approved that class of action. `arbitrate` requires a real arbiter model verdict and fails closed |
 | `hybrid` (default) | Waits for a person until `deferred_policy.timeout_seconds`, then applies `deferred_policy.fallback`: `deny`, `escalate`, or `auto_arbitrate` |
 | `human_governed` | Waits for a person |
 
@@ -300,9 +300,11 @@ web_search:
   enabled: true
 ```
 
-Agents get a `web_search` tool that uses Google Search through the Gemini API. A specialist with a `tools` list needs `web_search` in it. Each claim in the result carries the id of its web page. An answer cites these ids in `cited_evidence`, and the proposal lists the pages in `web_sources`. A page that was not found while working on the same case cannot be cited, and a search that finds no source returns nothing.
+Agents get a `web_search` tool that uses Google Search through the Gemini API. A specialist with a `tools` list needs `web_search` in it. An agent that the steward or the coordinator adds always needs it by name. Each claim in the result carries the id of its web page. An answer cites these ids in `cited_evidence`, and the proposal lists the pages in `web_sources`. A page that was not found while working on the same case cannot be cited, and a search that finds no source returns nothing.
 
 - **Cost:** Google charges for searches on top of tokens: $14 per 1,000 searches for Gemini 3 and newer, and $35 per 1,000 prompts that search for older models. Both count toward `spending_limit`. Google's free monthly searches are not deducted.
+- **Limits:** each search sets aside $0.05 of the domain budget while it runs, or `unit_costs.web_search` when you set it. When that much is not left, no search is made. The model decides how many searches one question takes, so a question can cost more than that, and the last one can pass the limit.
+- **Teams the steward builds:** the steward can give web search to an agent whose job needs outside facts. Past cases are always tried without it, because the web may show how they ended, so the build's scores do not include its effect. Set `enabled: false` on the domain to switch it off. Later improvements keep your choice.
 - **Privacy:** the question goes to Google. Agents are told to leave out names and private details, and secrets are removed.
 - **Google's terms:** they limit how long results may be stored, forbid learning from them, and require the search suggestions to be shown with an answer. The review screens show them, and the API returns them in `web_suggestions`. The factory does not learn from a case that searched the web: it never becomes a rule, a precedent, a memory, or a practice case, and rules are tested with web search off. What a person says about the answer can still become a rule. Read the [Gemini API terms](https://ai.google.dev/gemini-api/terms) before you turn this on.
 

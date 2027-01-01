@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"database/sql"
@@ -398,7 +399,7 @@ func (f *Factory) recordModelCall(domainID, role string, provider providers.Prov
 }
 
 func (f *Factory) settleModelCall(d model.Domain, role, reservation string, fallback float64, usage providers.Usage, failed bool) error {
-	cost := usageCostModel(d, usage, fallback, providers.ModelOf(f.ProviderFor(role)))
+	cost := math.Max(0, usageCostModel(d, usage, fallback, providers.ModelOf(f.ProviderFor(role)))-usage.PaidUSD)
 	if failed && usage.TotalTokens == 0 && usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
 		cost = 0
 	}

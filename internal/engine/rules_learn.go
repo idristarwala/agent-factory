@@ -88,18 +88,40 @@ func (f *Factory) learnRules(ctx context.Context, domainID string, discover bool
 	}
 	total := len(design.Practice) + len(design.HeldOut)
 	recheck := total >= design.RulesCheckedAt+newCasesBeforeRecheck
+	complete := recheck
 	if discover || recheck {
 		if err := f.discoverRules(ctx, d, design, &report); err != nil {
 			report.Notes = append(report.Notes, "looking for new rules stopped: "+err.Error())
-		} else {
-			if design, err = f.changeDesign(domainID, func(saved *swarmDesign) { saved.RulesCheckedAt = total }); err != nil {
-				return report, err
-			}
+			complete = false
 		}
 	}
-	if err := f.testRules(ctx, d, design, recheck, &report); err != nil {
+	failed := map[string]bool{}
+	// Rules that nobody could compare are reviewed before they are tested, and
+	// tested rules that need approval after.
+	if err := f.reviewRules(ctx, d, failed, recheck, &report); err != nil {
 		return report, err
 	}
+	tested, err := f.testRules(ctx, d, design, recheck, &report)
+	if err != nil {
+		return report, err
+	}
+	// Only a full round that finished counts. Otherwise asking often, or a spent
+	// budget, would put off the next test of the rules that have a result.
+	if complete && tested {
+		if _, err := f.changeDesign(domainID, func(saved *swarmDesign) { saved.RulesCheckedAt = total }); err != nil {
+			return report, err
+		}
+	}
+	if err := f.reviewRules(ctx, d, failed, recheck, &report); err != nil {
+		return report, err
+	}
+	still := []model.Rule{}
+	for _, rule := range report.Waiting {
+		if now, err := f.getLesson(rule.ID); err == nil && ruleState(now) == model.RuleWaiting {
+			still = append(still, rule)
+		}
+	}
+	report.Waiting = still
 	return report, f.shapeTeam(ctx, domainID, &report)
 }
 
@@ -241,6 +263,10 @@ func ruleBrief(d model.Domain, known []model.Lesson, extra map[string]any) map[s
 }
 
 func (f *Factory) askForRules(ctx context.Context, d model.Domain, purpose string, extra map[string]any, known []model.Lesson) (map[string]any, error) {
+	return f.askAboutRules(ctx, d, providers.RoleSteward, purpose, extra, known)
+}
+
+func (f *Factory) askAboutRules(ctx context.Context, d model.Domain, role, purpose string, extra map[string]any, known []model.Lesson) (map[string]any, error) {
 	// Rules given with a goal are read before the domain, and its limit, exist.
 	reservation := ""
 	if d.ID != "" {
@@ -249,25 +275,25 @@ func (f *Factory) askForRules(ctx context.Context, d model.Domain, purpose strin
 			return nil, fmt.Errorf("%w: %v", errRuleBudget, err)
 		}
 	}
-	steward := f.ProviderFor(providers.RoleSteward)
-	resp, err := paidByBuild(ctx, steward, stewardCalls).Complete(ctx, providers.Request{
+	provider := f.ProviderFor(role)
+	resp, err := paidByBuild(ctx, provider, stewardCalls).Complete(ctx, providers.Request{
 		Purpose: purpose, Snapshot: asMap(redact.Value(canonicalReport(ruleBrief(d, known, extra)))), MaxTokens: 8000,
 	})
-	f.recordModelCall(d.ID, "steward", steward, resp)
+	f.recordModelCall(d.ID, role, provider, resp)
 	if d.ID != "" {
-		if settleErr := f.settleModelCall(d, providers.RoleSteward, reservation, 0, resp.Usage, err != nil); settleErr != nil {
+		if settleErr := f.settleModelCall(d, role, reservation, 0, resp.Usage, err != nil); settleErr != nil {
 			return nil, settleErr
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("the steward model call failed: %w", err)
+		return nil, fmt.Errorf("the %s model call failed: %w", role, err)
 	}
 	parsed := resp.Parsed
 	if parsed == nil {
 		parsed = providers.ExtractJSONObject(resp.Text)
 	}
 	if resp.Failed || parsed == nil {
-		return nil, fmt.Errorf("the steward's reply was not a JSON object")
+		return nil, fmt.Errorf("the %s's reply was not a JSON object", role)
 	}
 	return parsed, nil
 }
@@ -424,11 +450,12 @@ func (f *Factory) unusedFindings(domainID string, known []model.Lesson) ([]map[s
 }
 
 // testRules measures new rules and decides which go on. On a recheck it also
-// measures the rules that are on, and pauses a harmful one.
-func (f *Factory) testRules(ctx context.Context, d model.Domain, design swarmDesign, recheck bool, report *model.RuleReport) error {
+// measures the rules that are on, and pauses a harmful one. It says whether it
+// could finish.
+func (f *Factory) testRules(ctx context.Context, d model.Domain, design swarmDesign, recheck bool, report *model.RuleReport) (bool, error) {
 	rules, err := f.domainRules(d.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	discovered := 0
 	for _, rule := range rules {
@@ -439,11 +466,15 @@ func (f *Factory) testRules(ctx context.Context, d model.Domain, design swarmDes
 	for _, rule := range rules {
 		isNew := ruleState(rule) == model.RuleTesting
 		isOn := rule.State == model.LessonActive && rule.About != "" && rule.About != model.RuleAboutTeam
-		if !isNew && (!isOn || (!recheck && rule.Impact != nil)) {
+		if d, err = f.getDomain(d.ID); err != nil {
+			return false, err
+		}
+		if !isNew && !isOn || !recheck && rule.Impact != nil && (isOn || agentsDecide(d) && rule.Impact.Error == "") {
+			// A new rule with a result stays in testing until there are more cases.
 			continue
 		}
 		if err := ctx.Err(); err != nil {
-			return err
+			return false, err
 		}
 		cases, runs, alpha := casesFor(rule, design), 1, ruleAlpha
 		if rule.Source == model.RuleDiscovered {
@@ -458,16 +489,16 @@ func (f *Factory) testRules(ctx context.Context, d model.Domain, design swarmDes
 		impact, err := f.measureRule(ctx, d, rule, cases, runs, alpha)
 		if err != nil {
 			report.Notes = append(report.Notes, "testing rules stopped: "+err.Error())
-			return nil
+			return false, nil
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return false, ctx.Err()
 		}
-		if err := f.applyImpact(rule.ID, impact, report); err != nil {
-			return err
+		if err := f.applyImpact(rule, impact, report); err != nil {
+			return false, err
 		}
 	}
-	return nil
+	return true, nil
 }
 
 func casesFor(rule model.Lesson, design swarmDesign) []LabeledCase {
@@ -486,12 +517,12 @@ func casesFor(rule model.Lesson, design swarmDesign) []LabeledCase {
 }
 
 // applyImpact stores the measurement and moves the rule: on, waiting, or paused.
-func (f *Factory) applyImpact(ruleID string, impact model.RuleImpact, report *model.RuleReport) error {
+func (f *Factory) applyImpact(measured model.Lesson, impact model.RuleImpact, report *model.RuleReport) error {
 	f.ruleMu.Lock()
 	defer f.ruleMu.Unlock()
 	// Read it again: a person may have changed it while it was measured.
-	rule, err := f.getLesson(ruleID)
-	if err != nil {
+	rule, err := f.getLesson(measured.ID)
+	if err != nil || !sameRule(rule, measured) {
 		return err
 	}
 	wasNew := ruleState(rule) == model.RuleTesting
@@ -504,9 +535,15 @@ func (f *Factory) applyImpact(ruleID string, impact model.RuleImpact, report *mo
 			return nil
 		}
 		why := fmt.Sprintf("it made %d settled cases wrong and %d right", impact.Broken, impact.Fixed)
-		if rule.Source == model.RuleSupplied {
-			// A person set this as policy, so the factory reports it and leaves it on.
-			f.tellOwner(rule, "A supplied rule looks harmful", why)
+		if d, err := f.getDomain(rule.DomainID); err != nil {
+			return err
+		} else if agentsDecide(d) && rule.OverrideReason != "" || !agentsDecide(d) && rule.Source == model.RuleSupplied {
+			// A person wants it on, so the factory reports it and leaves it on.
+			title := "A supplied rule looks harmful"
+			if rule.Source != model.RuleSupplied {
+				title = "A rule you kept on looks harmful"
+			}
+			f.tellOwner(rule, title, why)
 			return nil
 		}
 		if _, err := f.pauseLessonAs(rule.ID, ruleActor, why); err != nil {
@@ -522,16 +559,19 @@ func (f *Factory) applyImpact(ruleID string, impact model.RuleImpact, report *mo
 	if !wasNew {
 		return nil
 	}
+	d, err := f.getDomain(rule.DomainID)
+	if err != nil {
+		return err
+	}
+	if agentsDecide(d) && testsAgainst(rule, d, impact) != "" {
+		return nil
+	}
 	if other, clash := f.ruleConflict(rule); clash {
 		if rule, err = f.holdForConflict(rule, other); err != nil {
 			return err
 		}
 		report.Waiting = append(report.Waiting, f.ruleView(rule))
 		return nil
-	}
-	d, err := f.getDomain(rule.DomainID)
-	if err != nil {
-		return err
 	}
 	actor := ruleActor
 	if rule.Source == model.RuleFeedback {
@@ -542,7 +582,7 @@ func (f *Factory) applyImpact(ruleID string, impact model.RuleImpact, report *mo
 		if err := f.save("lesson", rule.ID, rule); err != nil {
 			return err
 		}
-		f.tellOwner(rule, "A rule waits for your approval", why)
+		f.askOwner(rule)
 		report.Waiting = append(report.Waiting, f.ruleView(rule))
 		return nil
 	}
@@ -553,31 +593,34 @@ func (f *Factory) applyImpact(ruleID string, impact model.RuleImpact, report *mo
 	return nil
 }
 
-// whyRuleWaits returns why a new rule needs a person, or nothing when it may go on.
+// whyRuleWaits returns why a new rule needs approval, or nothing when it may go on.
 func (f *Factory) whyRuleWaits(rule model.Lesson, d model.Domain, impact model.RuleImpact) string {
-	if rule.Source != model.RuleDiscovered {
-		switch {
-		case !f.canSetRules(rule.SourceActorID, d):
-			return "someone who can set policy has to approve what this person said"
-		// The steward wrote this wording, so the person has not approved it yet.
-		case rule.Source == model.RuleFeedback && mayTouchPeople(rule) != "":
-			return mayTouchPeople(rule)
-		case rule.Source == model.RuleFeedback && impact.Error != "":
-			return "it could not be tested: " + impact.Error
-		case impact.Broken > impact.Fixed:
-			return fmt.Sprintf("it makes %d settled cases wrong and %d right", impact.Broken, impact.Fixed)
-		}
-		return ""
-	}
+	reviewed := agentsDecide(d) && rule.Review != nil && rule.Review.Approved
+	outside, touches := "", mayTouchPeople(rule)
 	switch {
+	case reviewed || rule.Source == model.RuleSupplied && f.canSetRules(rule.SourceActorID, d):
+	case rule.Source != model.RuleDiscovered && !f.canSetRules(rule.SourceActorID, d):
+		return "someone who can set policy has to approve what this person said"
 	case rule.UntrustedSource:
-		return "it rests on a finding from outside the factory"
-	case mayTouchPeople(rule) != "":
-		return mayTouchPeople(rule)
-	case !strings.EqualFold(d.Risk, "low"):
-		return "this domain is not marked low risk"
-	case impact.Error != "":
+		outside = "it rests on a finding from outside the factory"
+	case rule.Source == model.RuleDiscovered && touches == "" && !strings.EqualFold(d.Risk, "low"):
+		outside = "this domain is not marked low risk"
+	default:
+		// The steward wrote this wording, so nobody has approved it yet.
+		outside = touches
+	}
+	return first(outside, testsAgainst(rule, d, impact))
+}
+
+// testsAgainst says what the test results hold against a new rule.
+func testsAgainst(rule model.Lesson, d model.Domain, impact model.RuleImpact) string {
+	switch {
+	case rule.Source != model.RuleSupplied && impact.Error != "":
 		return "it could not be tested: " + impact.Error
+	case rule.Source != model.RuleDiscovered && impact.Broken > impact.Fixed:
+		return fmt.Sprintf("it makes %d settled cases wrong and %d right", impact.Broken, impact.Fixed)
+	case rule.Source != model.RuleDiscovered:
+		return ""
 	case impact.Verdict == model.RuleTooEarly:
 		return fmt.Sprintf("too few settled cases to tell if it helps: %d fixed and %d broken out of %d", impact.Fixed, impact.Broken, impact.Compared)
 	case impact.Verdict != model.RuleHelpful:

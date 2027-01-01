@@ -66,6 +66,11 @@ type swarmModel struct {
 	// check answers the checks of past answers, and checks keeps what they were shown.
 	check  func(raw string) string
 	checks []string
+	// governance is who decides in a rule test's domain, a person unless set.
+	governance string
+	// review answers the reviews of rules, and ruleReviews keeps what they were shown.
+	review      func(raw string) string
+	ruleReviews []string
 	// rulePrompts keeps what the steward was shown about rules.
 	rulePrompts []string
 }
@@ -107,6 +112,9 @@ func (m *swarmModel) reply(raw string) string {
 			m.readings = m.readings[1:]
 		}
 		return reading
+	case strings.Contains(raw, "Decide whether a new rule should govern this job"):
+		m.ruleReviews = append(m.ruleReviews, raw)
+		return m.review(raw)
 	case strings.Contains(raw, "Two answers were given for one case"):
 		m.checks = append(m.checks, raw)
 		if m.check == nil {

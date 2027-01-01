@@ -53,7 +53,7 @@ describe("starting a goal", () => {
     await user.selectOptions(screen.getByLabelText("Which column has the right answer?"), "Team");
     expect(screen.getByText(/1 row has no answer and will be left out/)).toBeTruthy();
     expect(screen.getByText("The first one is answered “returns”.")).toBeTruthy();
-    await user.click(screen.getByRole("switch", { name: /Ask me before changing a past answer/ }));
+    await user.click(screen.getByRole("switch", { name: /Ask me before changing answers or rules/ }));
     await user.type(screen.getByLabelText(/Rules you already know/), "Bills go to billing{enter}{enter}Be quick");
     await user.click(screen.getByRole("button", { name: "Build my agents" }));
 
