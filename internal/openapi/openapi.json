@@ -754,6 +754,9 @@
                     "cost_usd": {
                       "type": "number"
                     },
+                    "paid_usd": {
+                      "type": "number"
+                    },
                     "prompt_tokens": {
                       "type": "integer"
                     },
