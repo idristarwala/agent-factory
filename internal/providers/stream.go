@@ -105,9 +105,12 @@ func (p *httpProvider) streamUnguarded(ctx context.Context, req Request, onToken
 		AttachProposalSchema(&req)
 	}
 	prompt := buildPrompt(req)
-	useJSON := p.jsonObject && len(req.Tools) == 0
+	useJSON := p.jsonObject && (len(req.Tools) == 0 || p.formatWithTools(req))
 	resp, err := p.streamWithRetry(ctx, req, prompt, useJSON, onToken)
-	if err != nil && len(req.Tools) == 0 && req.JSONSchema != nil && isResponseFormatReject(err) {
+	if err != nil && p.formatWithTools(req) && isResponseFormatReject(err) {
+		req.JSONSchema, useJSON = nil, false
+		return p.streamWithRetry(ctx, req, prompt, false, onToken)
+	} else if err != nil && len(req.Tools) == 0 && req.JSONSchema != nil && isResponseFormatReject(err) {
 		plain := req
 		plain.JSONSchema = nil
 		if p.jsonObject {
