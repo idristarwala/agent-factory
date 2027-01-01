@@ -10,6 +10,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
 func TestResumeContinuesAStoppedBuildWithoutRepeatingFinishedRounds(t *testing.T) {
@@ -271,8 +272,23 @@ func TestResumeRetriesAPracticeRoundThatGotNoAnswers(t *testing.T) {
 	m.mu.Lock()
 	m.down = false
 	m.mu.Unlock()
-	// The provider breaker stays open for a moment after the refused calls.
-	time.Sleep(2 * time.Second)
+	// The breaker doubles its wait after a failed trial, so a fixed sleep can
+	// resume while the breaker is still open. Wait until a call is allowed.
+	breaker := providers.DefaultBreaker("openai:test-model-resume-blank")
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		stats := breaker.Stats()
+		if stats.State == providers.BreakerClosed {
+			break
+		}
+		if !stats.OpenedAt.IsZero() && time.Since(stats.OpenedAt) >= stats.Cooldown {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("breaker stayed open: %+v", stats)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	resumed, err := f.ResumeSwarmBuild(context.Background(), stopped.ID, "local", stopped.CostUSD+20)
 	if err != nil {
 		t.Fatal(err)
