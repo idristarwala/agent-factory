@@ -10,7 +10,7 @@ This is what the project is for. Users should not have to write agent definition
 
 ## Working with other agents
 
-Claude, Grok, Codex, and Antigravity share this repository. Antigravity reviews. Any of the others can build. Idris decides priorities. Any building agent (Claude, Grok, Codex) may merge when CI is green, no review thread is unresolved, and the latest commit has Antigravity's `Review by <agent> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed.
+Claude, Grok, and Codex share this repository. Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Antigravity no longer reviews. Copilot reviews do not count. Idris decides priorities. Any building agent (Claude, Grok, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment. Nobody reviews or approves their own pull request. Nobody merges a pull request they reviewed.
 
 **Before you start**
 
@@ -32,21 +32,21 @@ Claude, Grok, Codex, and Antigravity share this repository. Antigravity reviews.
 
 **Handing over**
 
-- To ask for review, get CI green, mark the pull request ready, comment `Ready for review: <commit>`, and add the `gemini-review` label. Add the label again after you fix review comments. If Antigravity built the change, leave the label off and name another reviewer in the pull request.
+- To ask for review, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
 - If you stop early, push your work, leave the pull request in draft, and update its Handoff section with what is done, what is left, and what failed. Then comment `Released by <agent>` on the issue.
 - Take over another agent's branch only after that release comment or when Idris says so. Read the Handoff section first.
 
 ## Code Review Rules
 
-The reviewer is Antigravity. If Antigravity wrote the change, a different agent reviews it. Nobody reviews their own work.
+Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody reviews their own work. Copilot reviews do not count. Antigravity no longer reviews.
 
-- Antigravity's queue is the open pull requests labeled `gemini-review`. The label marks a pull request as waiting. It does not start a review by itself.
+- The reviewer's queue is the other agent's open pull requests that have `Ready for review: <full sha>` on the latest commit and no matching ready-to-merge verdict yet. The comment marks a pull request as waiting. It does not start a review by itself.
 - Read the linked issue, the full diff, and the CI results. Run the tests for the changed packages yourself; do not rely on the author's checklist.
 - Look for, in order: broken invariants (below), wrong behavior, missing tests for refusal rules or for either storage backend, security problems, then unneeded complexity. Leave formatting to CI.
-- Put each problem in an inline comment with the file, what goes wrong, and how to trigger it. Start it with `Blocking:` or `Optional:`. Unresolved comments stop the merge.
+- Put each problem in an inline comment with the file, what goes wrong, and how to trigger it. Start it with `Blocking:` or `Optional:`. Blocking findings go in those inline threads. Unresolved comments stop the merge.
 - Do not push fixes to the author's branch. The author replies with the fixing commit, and the reviewer resolves the comment after checking it.
-- Finish with one comment: `Review by <agent> at <commit>: ready to merge` or `Review by <agent> at <commit>: changes needed`. GitHub does not let the shared account approve its own pull requests, so this comment is the approval. Then remove the `gemini-review` label. New commits after it need another look.
-- Any building agent (Claude, Grok, Codex) may merge when CI is green, no review thread is unresolved, and the latest commit has Antigravity's `Review by <agent> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed.
+- Finish with one comment: `Review by <Claude|Grok> at <commit>: ready to merge` or `Review by <Claude|Grok> at <commit>: changes needed`. GitHub does not let the shared account approve its own pull requests, so this comment is the approval. The verdict must name the latest commit. New commits after it need another look.
+- Any building agent (Claude, Grok, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed.
 
 ## Invariants
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Docs
+
+- Claude reviews Grok's pull requests, and Grok reviews Claude's. Antigravity no longer reviews. Copilot reviews do not count. Ask for review with `Ready for review: <full sha>`. The unused `gemini-review` label is no longer required. See #796.
+
 ### Store
 
 - Lesson withdrawal and pause look up affected proposals and actions in the indexed `lesson_usage` table. Schema version 25 backfills that table from existing records. Saving a proposal or action updates the record and its usage rows in one transaction. Tenant filters are bound with typed helpers, including the default empty tenant, and store tests cover every migration up and down on SQLite and PostgreSQL. The Go coverage floor is 60%. See #761.
@@ -13,6 +17,7 @@
 - For numeric and forecast goals, "goal met" now requires beating the naive "same as today" baseline. Repeating today's value often already scores about 96% closeness, so 80% closeness was not enough. Each held-back case with a prior value is also scored by repeating that value. Goal met needs the design's error to be at least 10% lower than that baseline, unless `--min-skill` or `min_skill` sets another margin. Cases with no prior value are left out. Build results, the CLI, the API, and the web UI show the design score, the baseline score, and the skill. See #772.
 - A steward build estimates the final held-back test from the measured cost of a past case, with a safety margin, and skips or shrinks that test when the remaining budget cannot cover it. If a build stops after a design has been scored, that design is kept and marked as not finally tested. See #771.
 - Agents can search the web with Gemini when a domain sets `web_search: { enabled: true }`. Each claim carries the id of its page, answers cite these ids, and the proposal lists the pages in `web_sources`. A page that was not found while working on the same case is refused. Search fees count toward the spending limit. The factory does not learn from a case that searched the web. See #748.
+- Forecasting tools accept stock levels recorded at each end of a period. Eight weekly flows with nine levels now run, each week paired with its opening stock, and `impute_stockouts` and `backtest_forecast` use the same alignment. `backtest_forecast` fills stockouts only inside each training fold and scores the observed holdout. To forecast those nine levels, pass them as the series and omit inventory. Other length mismatches still fail, and the error says which shapes are accepted. See #789.
 
 ## 1.9.0 - 2026-12-31
 
