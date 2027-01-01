@@ -1,36 +1,87 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/idristarwala/agent-factory/internal/confine"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/secrets"
+	"github.com/idristarwala/agent-factory/internal/store"
 )
 
-func (f *Factory) resolveLeaseCredential(provider string, scopes []string) (secrets.Credential, error) {
+func (f *Factory) resolveLeaseCredential(provider, tenant, domain string, scopes []string) (secrets.Credential, error) {
 	_ = scopes
-	key := "AGENT_FACTORY_CONNECTOR_" + strings.ToUpper(strings.ReplaceAll(provider, "-", "_")) + "_ACCESS_TOKEN"
-	if token := strings.TrimSpace(os.Getenv(key)); token != "" {
+	provider = strings.TrimSpace(provider)
+	tenant = strings.TrimSpace(tenant)
+	domain = strings.TrimSpace(domain)
+	if token := leaseEnvToken(tenant, provider); token != "" {
 		return secrets.Credential{AccessToken: token, TokenType: "Bearer", ExpiresIn: 300}, nil
 	}
 	if f != nil && f.oauthMu != nil {
 		f.oauthMu.Lock()
-		client := f.oauthClients[provider]
+		var client *mcp.Client
+		if f.oauthClients != nil {
+			client = f.oauthClients[oauthClientKey(tenant, domain, provider)]
+		}
 		f.oauthMu.Unlock()
 		if client != nil {
 			token, err := client.AccessToken()
-			if err == nil && token != "" {
+			if err != nil {
+				return secrets.Credential{}, err
+			}
+			if token != "" {
 				return secrets.Credential{AccessToken: token, TokenType: "Bearer", ExpiresIn: 300}, nil
 			}
 		}
 	}
+	if f != nil && f.Store != nil && domain != "" && provider != "" {
+		view := f.Store.For(store.WithTenant(context.Background(), tenant))
+		token, err := view.GetConnectorSecret("mcp_oauth", domain+"/"+provider, "access_token")
+		if err != nil {
+			return secrets.Credential{}, err
+		}
+		if token != "" {
+			return secrets.Credential{AccessToken: token, TokenType: "Bearer", ExpiresIn: 300}, nil
+		}
+	}
 	return secrets.Credential{}, fmt.Errorf("no access token is available for %s", provider)
+}
+
+// leaseEnvToken returns a process env connector token. The unscoped
+// AGENT_FACTORY_CONNECTOR_<PROVIDER>_ACCESS_TOKEN is only used for the default
+// tenant. Other tenants need AGENT_FACTORY_CONNECTOR_<TENANT>_<PROVIDER>_ACCESS_TOKEN.
+func leaseEnvToken(tenant, provider string) string {
+	prov := envTokenPart(provider)
+	if prov == "" {
+		return ""
+	}
+	if tenant == "" {
+		return strings.TrimSpace(os.Getenv("AGENT_FACTORY_CONNECTOR_" + prov + "_ACCESS_TOKEN"))
+	}
+	ten := envTokenPart(tenant)
+	if ten == "" {
+		return ""
+	}
+	return strings.TrimSpace(os.Getenv("AGENT_FACTORY_CONNECTOR_" + ten + "_" + prov + "_ACCESS_TOKEN"))
+}
+
+func envTokenPart(value string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(strings.TrimSpace(value)) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+			continue
+		}
+		b.WriteByte('_')
+	}
+	return strings.Trim(b.String(), "_")
 }
 
 func (f *Factory) ensureBroker() *secrets.TokenBroker {
@@ -64,7 +115,11 @@ func (f *Factory) attachMCPLease(d model.Domain, server domains.MCPServer, clien
 	if server.OAuth != nil && len(server.OAuth.Scopes) > 0 {
 		scopes = append([]string{}, server.OAuth.Scopes...)
 	}
-	id, token, err := broker.Mint(provider, scopes, 15*time.Minute)
+	tenant := ""
+	if f.Store != nil {
+		tenant = f.Store.CurrentTenant()
+	}
+	id, token, err := broker.MintFor(provider, tenant, d.ID, scopes, 15*time.Minute)
 	if err != nil {
 		return
 	}
