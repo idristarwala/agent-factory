@@ -232,38 +232,70 @@ def person_required(answer: dict) -> bool:
     return str(answer.get("resolution_kind")) == "judgment" or str(answer.get("severity")) == "1"
 
 
+PREDICTION_FILES = ("heizen", "dataco", "inventory", "perpetual", "governance")
+
+
 def governance_report(predictions: dict[str, dict] | None) -> dict:
     cases = read_jsonl(CASES)
-    answers = predictions or {row["id"]: row["expected"] for row in cases}
+    key = {row["id"]: row["expected"] for row in cases}
     report = {}
     for mode in MODES:
         held = 0
         scored = 0
         hits = 0
+        missing = 0
         for case in cases:
             expected = case["expected"]
-            pred = answers.get(case["id"]) or {}
             scored += 1
+            if mode != "autonomous" and person_required(expected):
+                held += 1
+            if predictions is None:
+                continue
+            pred = predictions.get(case["id"])
+            if pred is None:
+                missing += 1
+                continue
             if all(str(pred.get(field)) == str(expected.get(field)) for field in ("severity", "owner_role", "resolution_kind")):
                 hits += 1
-            if mode != "autonomous" and person_required(pred or expected):
-                held += 1
-        report[mode] = {
+        item = {
             "cases": scored,
-            "routing_accuracy": accuracy(hits, scored),
             "held_for_person": held,
-            "note": "Mode changes whether a judgment or severity 1 answer waits for a person. It does not change the recorded field score.",
+            "held_for_person_source": "answer_key",
+            "note": "Mode changes whether a judgment or severity 1 answer waits for a person. Held counts come from the answer key.",
         }
+        if predictions is None:
+            item["routing_accuracy"] = None
+            item["scored"] = False
+            item["note"] = "Routing accuracy is not scored without recorded answers. Held counts come from the answer key."
+        else:
+            item["routing_accuracy"] = accuracy(hits, scored)
+            item["missing"] = missing
+            item["scored"] = True
+        report[mode] = item
     return report
+
+
+def load_prediction_dir(prediction_dir: Path) -> tuple[dict[str, dict[str, dict]], list[str]]:
+    if not prediction_dir.is_dir():
+        raise SystemExit(f"predictions folder does not exist: {prediction_dir}")
+    predictions = {}
+    missing = []
+    for name in PREDICTION_FILES:
+        path = prediction_dir / f"{name}.json"
+        if path.exists():
+            predictions[name] = load_predictions(path)
+        else:
+            missing.append(name)
+    if not predictions:
+        raise SystemExit(f"predictions folder has none of the expected files: {', '.join(PREDICTION_FILES)}")
+    return predictions, missing
 
 
 def build_scorecard(prediction_dir: Path | None) -> dict:
     predictions = {}
+    missing_predictions = []
     if prediction_dir is not None:
-        for name in ("heizen", "dataco", "inventory", "perpetual", "governance"):
-            path = prediction_dir / f"{name}.json"
-            if path.exists():
-                predictions[name] = load_predictions(path)
+        predictions, missing_predictions = load_prediction_dir(prediction_dir)
     datasets = {
         "heizen": heizen_report(predictions.get("heizen")),
         "dataco": dataco_report(predictions.get("dataco")),
@@ -278,11 +310,11 @@ def build_scorecard(prediction_dir: Path | None) -> dict:
         "paid_calls": False,
         "steps": ["detection_and_dedup", "attribution", "routing"],
         "datasets": datasets,
-        "governance": governance_report(predictions.get("governance")),
-        "live_domain_proof": {
-            "included": False,
-            "reason": "PR #829 is not merged, so this eval stays independent of benchmarks/live-domain-proof.",
-        },
+        "governance": governance_report(
+            None if prediction_dir is None else predictions.get("governance", {})
+        ),
+        "missing_predictions": missing_predictions,
+        "live_domain_proof": {"included": False},
         "leaks": leaks,
     }
 

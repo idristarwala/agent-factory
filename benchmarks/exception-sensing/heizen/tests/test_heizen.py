@@ -52,7 +52,7 @@ class HeizenAdapterTests(unittest.TestCase):
         self.assertIn("accuracy", report["severity"]["heldout_text_majority"])
         self.assertIn("accuracy", report["resolution_kind"]["heldout_text_majority"])
         self.assertEqual(report["severity"]["heldout_text_majority"]["predictor"], "train_text_majority")
-        self.assertEqual(report["severity"]["oracle_code_upper_bound"]["predictor"], "oracle_code_upper_bound")
+        self.assertEqual(report["severity"]["oracle_code_majority"]["predictor"], "oracle_code_majority")
         self.assertNotIn("heldout_per_code_majority", report["severity"])
         self.assertIn("false_supplier_flags", report["patterns"]["frequency_baseline"])
 

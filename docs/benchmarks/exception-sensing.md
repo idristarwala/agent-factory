@@ -18,7 +18,7 @@ Each dataset reports three steps:
 
 A simple baseline is reported beside each step. Recorded answers can be passed with `--predictions`, a directory of `heizen.json`, `dataco.json`, `inventory.json`, `perpetual.json`, and `governance.json`. Missing predictions count as wrong.
 
-Governance mode does not change the recorded field score. In hybrid and human-governed mode, a judgment or severity `1` answer waits for a person. Autonomous mode does not hold those answers.
+Without recorded answers, governance routing accuracy is not scored. The count of cases held for a person comes from the answer key. In hybrid and human-governed mode, a judgment or severity `1` answer waits for a person. Autonomous mode does not hold those answers.
 
 ## Datasets
 
@@ -33,7 +33,7 @@ Train and held-out splits do not share ids. Heizen and the two Kaggle files spli
 
 ## Baselines
 
-- Heizen severity and resolution kind: global majority, and a text majority fitted on train descriptions. The per-code majority looks up the held-out code, which agent files hide, so it is reported only as `oracle_code_upper_bound`.
+- Heizen severity and resolution kind: global majority, and a text majority fitted on train descriptions. The per-code majority looks up the held-out code, which agent files hide, so it is reported as `oracle_code_majority`.
 - DataCo: majority late class and per-mode late rate, both learned on train.
 - Store inventory: train-majority exception flag and train-majority root cause.
 - Perpetual inventory: the documented rule baseline.
@@ -45,5 +45,5 @@ Heizen planted repeats share the original date, so dedup scores the unordered pa
 - The committed samples are small. They show that scoring works. They are not industry statistics. Heizen says its file is synthetic.
 - DataCo and store-inventory routing fields are derived, not source labels.
 - This eval does not call a model. A live score needs recorded or model answers passed in.
-- The live-domain proof in PR #829 is not merged, so this harness does not add domains to `benchmarks/live-domain-proof/`.
-- Roboflow vision cases are out of scope while #837 is paused.
+- Live-domain proof is not included.
+- Roboflow vision cases are out of scope.

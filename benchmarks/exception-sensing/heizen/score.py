@@ -4,7 +4,7 @@
 The scorer may read labels. Agent files must not contain those labels.
 Severity and resolution_kind are reported next to a text baseline fitted on
 train descriptions. The per-code majority uses the held-out code, which the
-agent cannot see, so it is reported only as an oracle upper bound.
+agent cannot see, so it is reported as oracle_code_majority.
 """
 
 from __future__ import annotations
@@ -169,7 +169,7 @@ def score_field(rows: list[dict], field: str, baseline: dict[str, str], predicto
         if row.get("duplicate_of"):
             continue
         total += 1
-        guess = baseline.get(row["code"]) if predictor == "oracle_code_upper_bound" else baseline.get("*")
+        guess = baseline.get(row["code"]) if predictor == "oracle_code_majority" else baseline.get("*")
         if guess == str(row[field]):
             hits += 1
     rate = hits / total if total else 0.0
@@ -307,14 +307,14 @@ def score_dir(path: Path) -> dict:
         "severity": {
             "heldout_global_majority": score_field(held, "severity", severity_global, "global_majority"),
             "heldout_text_majority": score_text_field(held_agent, held_labels, "severity", severity_text),
-            "oracle_code_upper_bound": score_field(held, "severity", severity_oracle, "oracle_code_upper_bound"),
-            "note": "The text baseline is fitted on train descriptions. The code oracle uses the held-out code, which agent files hide.",
+            "oracle_code_majority": score_field(held, "severity", severity_oracle, "oracle_code_majority"),
+            "note": "The text baseline is fitted on train descriptions. The code majority uses the held-out code, which agent files hide.",
         },
         "resolution_kind": {
             "heldout_global_majority": score_field(held, "resolution_kind", resolution_global, "global_majority"),
             "heldout_text_majority": score_text_field(held_agent, held_labels, "resolution_kind", resolution_text),
-            "oracle_code_upper_bound": score_field(held, "resolution_kind", resolution_oracle, "oracle_code_upper_bound"),
-            "note": "The text baseline is fitted on train descriptions. The code oracle uses the held-out code, which agent files hide.",
+            "oracle_code_majority": score_field(held, "resolution_kind", resolution_oracle, "oracle_code_majority"),
+            "note": "The text baseline is fitted on train descriptions. The code majority uses the held-out code, which agent files hide.",
         },
         "owner_role_note": "owner_role is fixed by family, so it is reported only as a trivial map.",
     }
