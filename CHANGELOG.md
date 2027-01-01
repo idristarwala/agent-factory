@@ -4,7 +4,7 @@
 
 ### Security
 
-- API authorization applies to every method on a registered path. An unlisted method returns `405` instead of skipping scope and authority checks. `DELETE /api/addons/{name}/remove` and `POST /api/shadow/{id}` use the same owner or policy gate as their sibling methods. Owner-scoped and policy-scoped routes require owner or policy authority, including for clerk sessions and unscoped tokens. See #922.
+- API authorization applies to every method on a registered path. An unlisted method returns `405` instead of skipping scope and authority checks. `DELETE /api/addons/{name}/remove` and `POST /api/shadow/{id}` use the same owner or policy gate as their sibling methods. Owner-scoped and policy-scoped routes require owner or policy authority, including for clerk sessions and unscoped tokens, except documented routes whose handlers already check a caller's own tokens and sessions or a domain's decide or policy grant. See #922.
 
 ### Evaluation
 

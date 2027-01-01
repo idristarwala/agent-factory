@@ -16,7 +16,31 @@ import (
 
 // Documented exceptions for owner- or policy-scoped routes that may keep an
 // empty MinAuthority. Keep this empty unless a route is intentionally open.
-var ownerPolicyAuthorityExceptions = map[string]string{}
+var ownerPolicyAuthorityExceptions = map[string]string{
+	"GET /api/tokens":                            "callers may list their own tokens",
+	"POST /api/tokens":                           "callers may issue a token for themselves",
+	"DELETE /api/tokens/{id}":                    "callers may revoke their own token",
+	"POST /api/tokens/{id}":                      "callers may revoke their own token",
+	"GET /api/sessions":                          "callers may list their own sessions",
+	"DELETE /api/sessions/{id}":                  "callers may end their own session",
+	"POST /api/sessions/{id}":                    "callers may end their own session",
+	"POST /api/standing-permissions":             "handler checks the domain decide grant",
+	"POST /api/standing-permissions/{id}/extend": "handler checks the domain decide grant",
+	"POST /api/pins":                             "handler checks the domain decide grant",
+	"DELETE /api/pins/{id}":                      "handler checks the domain decide grant",
+	"POST /api/pins/{id}/release":                "handler checks the domain decide grant",
+	"POST /api/domains/{id}/pins":                "handler checks the domain decide grant",
+	"DELETE /api/domains/{id}/pins/{pin}":        "handler checks the domain decide grant",
+	"POST /api/approvals/bulk-preview":           "handler checks the domain decide grant",
+	"POST /api/lessons/confirm-understanding":    "handler checks the lesson speaker authority",
+	"POST /api/feedback/confirm":                 "handler checks the lesson speaker authority",
+	"POST /api/lessons/pause":                    "handler checks the domain decide grant",
+	"POST /api/lessons/withdraw":                 "handler checks the domain decide grant",
+	"POST /api/lessons/activate":                 "handler checks the domain decide grant",
+	"POST /api/lessons/classify":                 "handler checks the domain policy grant",
+	"POST /api/patterns/{id}/review":             "handler checks the domain decide or policy grant",
+	"POST /api/cases/{id}/board":                 "handler checks the domain decide grant",
+}
 
 func TestOwnerAndPolicyRoutesDeclareMinAuthority(t *testing.T) {
 	for _, desc := range api.RouteDescriptors() {
@@ -50,6 +74,9 @@ func TestClerkSessionAndUnscopedTokenRefuseOwnerAndPolicyRoutes(t *testing.T) {
 			continue
 		}
 		if !clerkMustRefuse(desc) {
+			continue
+		}
+		if _, documented := ownerPolicyAuthorityExceptions[desc.Method+" "+desc.Path]; documented {
 			continue
 		}
 		path := instantiateRoute(desc.Path)
@@ -91,6 +118,103 @@ func TestAddonRemoveAndShadowPostRequireAuthority(t *testing.T) {
 	if code := bearerStatus(t, owner, http.MethodPost, srv.URL+"/api/shadow/sample-id"); code == http.StatusForbidden || code == http.StatusMethodNotAllowed {
 		t.Fatalf("owner POST /api/shadow/{id} -> %d, want the handler to run", code)
 	}
+}
+
+func TestClerkManagesOwnTokensAndSessions(t *testing.T) {
+	f, srv, owner := startAPI(t, "self-service-identity.db")
+	if err := f.RegisterPerson(model.Person{ID: "clerk-1", Name: "Clerk", Authorities: []string{"clerk"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RegisterPerson(model.Person{ID: "clerk-2", Name: "Other", Authorities: []string{"clerk"}}); err != nil {
+		t.Fatal(err)
+	}
+	clerk, err := f.IssueToken("clerk-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := f.IssueNamedToken("clerk-1", "clerk-1", "clerk-own", []string{"decide"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.IssueNamedToken("owner-1", "clerk-2", "other-own", []string{"decide"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = owner
+
+	if code := bearerStatus(t, clerk, http.MethodGet, srv.URL+"/api/tokens"); code != http.StatusOK {
+		t.Fatalf("clerk GET own tokens -> %d, want 200", code)
+	}
+	if code := bearerStatus(t, clerk, http.MethodGet, srv.URL+"/api/sessions"); code != http.StatusOK {
+		t.Fatalf("clerk GET own sessions -> %d, want 200", code)
+	}
+	if code := bearerStatus(t, clerk, http.MethodGet, srv.URL+"/api/actors"); code != http.StatusForbidden {
+		t.Fatalf("clerk GET /api/actors -> %d, want 403", code)
+	}
+	if code := bearerStatus(t, clerk, http.MethodGet, srv.URL+"/api/tokens?actor_id=clerk-2"); !refused(code) {
+		t.Fatalf("clerk list another actor's tokens -> %d, want a refusal", code)
+	}
+	if code := bearerStatus(t, clerk, http.MethodDelete, srv.URL+"/api/tokens/"+other.ID); !refused(code) {
+		t.Fatalf("clerk revoke another actor's token -> %d, want a refusal", code)
+	}
+	if code := bearerStatus(t, clerk, http.MethodDelete, srv.URL+"/api/tokens/"+own.ID); code != http.StatusOK {
+		t.Fatalf("clerk revoke own token -> %d, want 200", code)
+	}
+}
+
+func TestDomainExpertKeepsReviewAuthority(t *testing.T) {
+	f, srv, owner := startAPI(t, "domain-expert-rbac.db")
+	dir := writeDomain(t)
+	_ = post(t, owner, srv.URL+"/api/domains/load", map[string]any{"path": dir})
+	if err := f.RegisterPerson(model.Person{ID: "expert-1", Name: "Expert", Authorities: []string{"expert"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RegisterPerson(model.Person{ID: "clerk-1", Name: "Clerk", Authorities: []string{"clerk"}}); err != nil {
+		t.Fatal(err)
+	}
+	expert, err := f.IssueToken("expert-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clerk, err := f.IssueToken("clerk-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	grant := map[string]any{
+		"domain_id": "catalog-cleanup", "case_kind": "cluster", "action": "decide",
+		"configuration_min": 1, "configuration_max": 10, "error_limit": 0.2, "ends_at": "2027-01-01T00:00:00Z",
+	}
+	if code, body := postStatus(t, clerk, srv.URL+"/api/standing-permissions", grant); !refused(code) {
+		t.Fatalf("clerk grant standing -> %d %#v, want a refusal", code, body)
+	}
+	if code, body := postStatus(t, expert, srv.URL+"/api/standing-permissions", grant); code != http.StatusOK {
+		t.Fatalf("expert grant standing -> %d %#v, want 200", code, body)
+	}
+
+	pin := map[string]any{"domain_id": "catalog-cleanup", "subject_id": "cluster-1", "value": "normalize", "reason": "keep"}
+	if code, body := postStatus(t, clerk, srv.URL+"/api/pins", pin); !refused(code) {
+		t.Fatalf("clerk pin -> %d %#v, want a refusal", code, body)
+	}
+	if code, body := postStatus(t, expert, srv.URL+"/api/pins", pin); code == http.StatusForbidden {
+		t.Fatalf("expert pin -> %d %#v, want the handler to run", code, body)
+	}
+	if code, body := postStatus(t, clerk, srv.URL+"/api/domains/catalog-cleanup/pins", pin); !refused(code) {
+		t.Fatalf("clerk domain pin -> %d %#v, want a refusal", code, body)
+	}
+	if code, body := postStatus(t, expert, srv.URL+"/api/domains/catalog-cleanup/pins", pin); code == http.StatusForbidden {
+		t.Fatalf("expert domain pin -> %d %#v, want the handler to run", code, body)
+	}
+	if code, body := postStatus(t, clerk, srv.URL+"/api/approvals/bulk-preview", map[string]any{"proposal_ids": []string{"missing"}}); !refused(code) {
+		t.Fatalf("clerk bulk preview -> %d %#v, want a refusal", code, body)
+	}
+	if code, body := postStatus(t, expert, srv.URL+"/api/approvals/bulk-preview", map[string]any{"proposal_ids": []string{"missing"}}); code == http.StatusForbidden {
+		t.Fatalf("expert bulk preview -> %d %#v, want the handler to run", code, body)
+	}
+}
+
+func refused(code int) bool {
+	return code == http.StatusForbidden || code == http.StatusBadRequest
 }
 
 func TestRegisteredPathUnregisteredMethodReturns405(t *testing.T) {

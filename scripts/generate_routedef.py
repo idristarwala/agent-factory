@@ -93,6 +93,39 @@ def required_scope(method: str, path: str) -> str:
 # These define a domain, which only an owner may do.
 OWNER_ONLY = {("POST", "/api/swarms/builds"), ("POST", "/api/domains/{id}/improve"), ("POST", "/api/domains/{id}/spending")}
 
+# Handlers already let a caller manage their own tokens and sessions.
+# The engine asks for an owner only when the caller acts on someone else.
+SELF_SERVICE = {
+    ("GET", "/api/tokens"),
+    ("POST", "/api/tokens"),
+    ("DELETE", "/api/tokens/{id}"),
+    ("POST", "/api/tokens/{id}"),
+    ("GET", "/api/sessions"),
+    ("DELETE", "/api/sessions/{id}"),
+    ("POST", "/api/sessions/{id}"),
+}
+
+# Handlers check the domain's decide or policy grant, so a global owner or
+# policy role is the wrong gate. A clerk without that grant is still refused.
+DOMAIN_AUTHORITY = {
+    ("POST", "/api/standing-permissions"),
+    ("POST", "/api/standing-permissions/{id}/extend"),
+    ("POST", "/api/pins"),
+    ("DELETE", "/api/pins/{id}"),
+    ("POST", "/api/pins/{id}/release"),
+    ("POST", "/api/domains/{id}/pins"),
+    ("DELETE", "/api/domains/{id}/pins/{pin}"),
+    ("POST", "/api/approvals/bulk-preview"),
+    ("POST", "/api/lessons/confirm-understanding"),
+    ("POST", "/api/feedback/confirm"),
+    ("POST", "/api/lessons/pause"),
+    ("POST", "/api/lessons/withdraw"),
+    ("POST", "/api/lessons/activate"),
+    ("POST", "/api/lessons/classify"),
+    ("POST", "/api/patterns/{id}/review"),
+    ("POST", "/api/cases/{id}/board"),
+}
+
 
 def privileged(method: str, path: str) -> bool:
     if method in {"GET", "HEAD", "OPTIONS"}:
@@ -214,6 +247,8 @@ def main() -> int:
         min_auth = "owner_or_policy" if privileged(method, path) else ""
         if min_auth == "" and (read_scope in {"owner", "policy"} or write_scope in {"owner", "policy"}):
             min_auth = "owner_or_policy"
+        if (method, path) in SELF_SERVICE or (method, path) in DOMAIN_AUTHORITY:
+            min_auth = ""
         if (method, path) in OWNER_ONLY:
             min_auth = "owner"
         bucket = rate_bucket(method, path)
