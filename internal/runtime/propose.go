@@ -212,6 +212,10 @@ func (r *Runner) Propose(caseID, configurationID string) (model.Proposal, error)
 		r.host.SyncParsedFieldsWithAnswer(d, parsed, answer, "verifier-adjusted")
 	}
 	beforeLessons := answer
+	beforeParsed := map[string]any{}
+	for k, v := range parsed {
+		beforeParsed[k] = v
+	}
 	answer, _ = r.host.ApplyLessons(ctx, c.ID, cfg, facts, answer)
 	rawAnswer := answer
 	answer = r.host.ApplyOutcomeCalibration(d, answer)
@@ -296,6 +300,15 @@ func (r *Runner) Propose(caseID, configurationID string) (model.Proposal, error)
 		Escalated: verified.Escalated, ColdVerifierVerdict: verified.ColdVerifierVerdict,
 		ColdVerifierRounds: verified.ColdVerifierRounds, ColdVerifierClaims: verified.ColdVerifierClaims,
 		Flagged: verified.Flagged, FlagReason: verified.FlagReason,
+	}
+	if domainHasFields(d) {
+		beforeParsed["answer"] = beforeLessons
+		if beforeFields, beforeValues, beforeErr := r.host.ParseFieldProposals(d, beforeParsed, cited); beforeErr == nil {
+			prop.AnswerBeforeLessons = beforeValues
+			prop.FieldsBeforeLessons = beforeFields
+		}
+	} else if beforeLessons != nil {
+		prop.AnswerBeforeLessons = beforeLessons
 	}
 	if len(citations) > 0 {
 		prop.MemoryCitations = citations

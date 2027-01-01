@@ -197,6 +197,9 @@ func ValidateDefinition(d *Domain) error {
 	if err := validatePersonRequired(d.PersonRequired); err != nil {
 		return err
 	}
+	if err := validatePersonRequiredFields(d.PersonRequired, d.AnswerFields); err != nil {
+		return err
+	}
 	if err := validateSources(d.Sources); err != nil {
 		return err
 	}
@@ -475,6 +478,9 @@ func loadStandalone(pack *packFiles) (*Domain, error) {
 	if err := validatePersonRequired(manifest.PersonRequired); err != nil {
 		return nil, err
 	}
+	if err := validatePersonRequiredFields(manifest.PersonRequired, manifest.AnswerFields); err != nil {
+		return nil, err
+	}
 	if err := validateSources(manifest.Sources); err != nil {
 		return nil, err
 	}
@@ -731,6 +737,53 @@ func validatePersonRequired(req *model.PersonRequired) error {
 		}
 	}
 	return nil
+}
+
+func validatePersonRequiredFields(req *model.PersonRequired, fields []model.AnswerField) error {
+	if req == nil {
+		return nil
+	}
+	allowed := map[string]bool{}
+	for _, field := range fields {
+		allowed[field.Name] = true
+	}
+	for _, name := range predicateFields(req.When) {
+		name = strings.TrimPrefix(name, "proposal.")
+		if !allowed[name] {
+			return fmt.Errorf("person_required.when names unknown field %q", name)
+		}
+	}
+	return nil
+}
+
+func predicateFields(raw map[string]any) []string {
+	if raw == nil {
+		return nil
+	}
+	var out []string
+	for _, key := range []string{"field", "left", "right"} {
+		if name, ok := raw[key].(string); ok && strings.TrimSpace(name) != "" {
+			out = append(out, strings.TrimSpace(name))
+		}
+	}
+	for _, key := range []string{"all", "any"} {
+		switch items := raw[key].(type) {
+		case []any:
+			for _, item := range items {
+				if child, ok := item.(map[string]any); ok {
+					out = append(out, predicateFields(child)...)
+				}
+			}
+		case []map[string]any:
+			for _, child := range items {
+				out = append(out, predicateFields(child)...)
+			}
+		}
+	}
+	if child, ok := raw["not"].(map[string]any); ok {
+		out = append(out, predicateFields(child)...)
+	}
+	return out
 }
 
 func validateAnswerFields(fields []model.AnswerField) error {

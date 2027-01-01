@@ -5,7 +5,7 @@
 ### Domains
 
 - `examples/exception-sensing` is a declarative exception-sensing domain. It uses the Heizen 24-type taxonomy (CC BY 4.0) and answers with detection, dedup, root cause, severity, owner role, and resolution kind. The same labeled cases run in autonomous, hybrid, and human-governed mode. See #831.
-- Domains may declare `person_required`. In hybrid and human-governed mode a matching answer waits for a person, and that hold wins over a standing permission. Autonomous mode does not wait after checks pass. See #831.
+- Domains may declare `person_required`. In hybrid and human-governed mode a matching or unknown answer waits for a person, and that hold wins over a standing permission, including when the permission tries to decide the case. The check also uses the answer from before lessons. Autonomous mode keeps the ordinary review queue. See #831.
 
 ### CI
 

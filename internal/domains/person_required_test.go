@@ -69,3 +69,35 @@ person_required:
 		t.Fatal("expected person_required without when to fail")
 	}
 }
+
+func TestLoadRejectsUnknownPersonRequiredField(t *testing.T) {
+	dir := t.TempDir()
+	manifest := `id: bad-field
+goal: Route a synthetic record
+case_definition: record
+answer_fields:
+  - name: kind
+    type: enum
+    required: true
+    enum: [rule, judgment]
+authorities:
+  owner: [decide]
+spending_limit: 10
+h_max: 0.1
+expert_time_limit: 5
+person_required:
+  when:
+    field: knd
+    op: eq
+    value: judgment
+`
+	if err := os.WriteFile(filepath.Join(dir, "domain.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# Skill\nRoute the record.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := domains.Load(dir); err == nil {
+		t.Fatal("expected unknown person_required field to fail")
+	}
+}

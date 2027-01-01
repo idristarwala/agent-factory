@@ -296,6 +296,9 @@ func materialize(merged *mergedPack) (*Domain, error) {
 	if err := validatePersonRequired(d.PersonRequired); err != nil {
 		return nil, err
 	}
+	if err := validatePersonRequiredFields(d.PersonRequired, d.AnswerFields); err != nil {
+		return nil, err
+	}
 	if err := validateMCPServers(d.MCP); err != nil {
 		return nil, err
 	}

@@ -1006,6 +1006,9 @@ type Proposal struct {
 	ColdVerifierRounds  int              `json:"cold_verifier_rounds,omitempty"`
 	ColdVerifierClaims  []ColdClaim      `json:"cold_verifier_claims,omitempty"`
 	LessonAdjustments   []map[string]any `json:"lesson_adjustments,omitempty"`
+	// AnswerBeforeLessons is the answer before active lessons changed it.
+	AnswerBeforeLessons any             `json:"answer_before_lessons,omitempty"`
+	FieldsBeforeLessons []FieldProposal `json:"fields_before_lessons,omitempty"`
 	// Rules are the rules in force for this answer and where each came from.
 	Rules []RuleRef `json:"rules,omitempty"`
 }

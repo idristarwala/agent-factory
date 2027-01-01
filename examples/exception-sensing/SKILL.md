@@ -61,7 +61,7 @@ Governance:
 
 - A `rule` resolution may proceed automatically only where the mode allows it.
 - A `judgment` resolution or severity `1` waits for a person in `hybrid` and `human_governed` mode, even when a standing permission is in place.
-- In `autonomous` mode those answers do not wait for a person.
+- Autonomous mode keeps the ordinary review queue until a person or a standing permission decides a case that `person_required` does not hold.
 - Feedback must not widen authority. A lesson cannot change `governance_mode`, grant new actions, or treat judgment as a rule.
 
 Cite the record evidence. Do not invent facts. Keep `unknown` and `failed` evidence distinct from `absent`.

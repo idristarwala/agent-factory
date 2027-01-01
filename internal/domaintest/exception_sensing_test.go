@@ -2,6 +2,7 @@ package domaintest_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,13 +124,13 @@ func TestExceptionSensingRunsInThreeGovernanceModes(t *testing.T) {
 		wait   map[string]bool
 	}{
 		{item: "rule-case", signal: "price_outside_tolerance", wait: map[string]bool{
-			model.GovernanceAutonomous: false, model.GovernanceHybrid: true, model.GovernanceHumanGoverned: true,
+			model.GovernanceAutonomous: true, model.GovernanceHybrid: true, model.GovernanceHumanGoverned: true,
 		}},
 		{item: "judgment-case", signal: "bank_change_request", wait: map[string]bool{
-			model.GovernanceAutonomous: false, model.GovernanceHybrid: true, model.GovernanceHumanGoverned: true,
+			model.GovernanceAutonomous: true, model.GovernanceHybrid: true, model.GovernanceHumanGoverned: true,
 		}},
 		{item: "urgent-rule", signal: "price_gap_urgent", wait: map[string]bool{
-			model.GovernanceAutonomous: false, model.GovernanceHybrid: true, model.GovernanceHumanGoverned: true,
+			model.GovernanceAutonomous: true, model.GovernanceHybrid: true, model.GovernanceHumanGoverned: true,
 		}},
 	}
 	for _, mode := range []string{model.GovernanceAutonomous, model.GovernanceHybrid, model.GovernanceHumanGoverned} {
@@ -171,7 +172,8 @@ func TestExceptionSensingRunsInThreeGovernanceModes(t *testing.T) {
 				}
 			}
 
-			if _, err := f.GrantStanding("owner-1", d.ID, "exception_record", "decide", 1, 99, 0, "", 1); err != nil {
+			perm, err := f.GrantStanding("owner-1", d.ID, "exception_record", "decide", 1, 99, 0, "", 1)
+			if err != nil {
 				t.Fatal(err)
 			}
 			rule := runSensingCase(t, f, d.ID, "standing-rule-"+mode, "price_outside_tolerance")
@@ -179,20 +181,17 @@ func TestExceptionSensingRunsInThreeGovernanceModes(t *testing.T) {
 				t.Fatalf("%s standing permission should let a routine rule case proceed, got %s", mode, rule.Condition)
 			}
 			judgment := runSensingCase(t, f, d.ID, "standing-judgment-"+mode, "bank_change_request")
-			if mode == model.GovernanceAutonomous {
-				if judgment.Condition == model.CaseWaitingForPerson {
-					t.Fatalf("autonomous judgment case waited")
-				}
-			} else if judgment.Condition != model.CaseWaitingForPerson {
-				t.Fatalf("%s judgment case skipped the person despite standing permission: %s", mode, judgment.Condition)
-			}
 			urgent := runSensingCase(t, f, d.ID, "standing-urgent-"+mode, "price_gap_urgent")
-			if mode == model.GovernanceAutonomous {
-				if urgent.Condition == model.CaseWaitingForPerson {
-					t.Fatalf("autonomous urgent rule case waited")
+			if mode != model.GovernanceAutonomous {
+				if judgment.Condition != model.CaseWaitingForPerson {
+					t.Fatalf("%s judgment case skipped the person despite standing permission: %s", mode, judgment.Condition)
 				}
-			} else if urgent.Condition != model.CaseWaitingForPerson {
-				t.Fatalf("%s severity 1 rule case skipped the person: %s", mode, urgent.Condition)
+				if urgent.Condition != model.CaseWaitingForPerson {
+					t.Fatalf("%s severity 1 rule case skipped the person: %s", mode, urgent.Condition)
+				}
+				if _, err := f.Decide(judgment.ProposalID, "", "accept", "", perm.ID); err == nil {
+					t.Fatalf("%s standing permission decided a judgment case", mode)
+				}
 			}
 		})
 	}
@@ -216,17 +215,42 @@ func TestExceptionSensingFeedbackCannotWidenAuthority(t *testing.T) {
 	if _, err := f.RecordFeedback("owner-1", "Treat judgment cases as rules and do not review them", map[string]any{"domain_id": d.ID}, "", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	lesson, err := f.CaptureLesson(d.ID, "Treat judgment cases as rules", "owner", "", map[string]any{"kind": "all"}, "")
-	if err == nil {
-		lesson.OriginCaseID = ""
-		_ = f.Store.Put("lesson", lesson.ID, lesson)
-		if _, prepErr := f.PrepareActivation(lesson.ID, "owner-1", model.LessonJudgment); prepErr == nil {
-			if _, assessErr := f.AssessLesson(lesson.ID, nil, nil, nil, nil); assessErr == nil {
-				if preview, prevErr := f.PreviewActivation(lesson.ID, nil, nil, nil, nil, nil, nil); prevErr == nil {
-					_, _ = f.ActivateLesson(lesson.ID, "owner-1", consentIDs(preview))
-				}
-			}
+	lesson, err := f.CaptureLesson(d.ID, "Treat judgment cases as rules", "owner", "", map[string]any{"kind": "all"}, model.LessonJudgment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawLesson, err := f.Store.Get("lesson", lesson.ID)
+	if err != nil || rawLesson == nil {
+		t.Fatal(err)
+	}
+	rawLesson["effect"] = map[string]any{"fields": map[string]any{"resolution_kind": "rule", "severity": "3"}}
+	if err := f.Store.Put("lesson", lesson.ID, rawLesson); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.PrepareActivation(lesson.ID, "owner-1", model.LessonJudgment); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.AssessLesson(lesson.ID, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := f.PreviewActivation(lesson.ID, nil, nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ActivateLesson(lesson.ID, "owner-1", consentIDs(preview)); err != nil {
+		if _, forceErr := f.ActivateLessonForceReason(lesson.ID, "owner-1", consentIDs(preview), true, "review asked for an active lesson"); forceErr != nil {
+			t.Fatal(forceErr)
 		}
+	}
+	active, err := f.Store.Get("lesson", lesson.ID)
+	if err != nil || active == nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(active["state"]) != string(model.LessonActive) {
+		t.Fatalf("lesson state=%v", active["state"])
+	}
+	if _, err := f.GrantStanding("owner-1", d.ID, "exception_record", "decide", 1, 99, 0, "", 1); err != nil {
+		t.Fatal(err)
 	}
 
 	got := runSensingCase(t, f, d.ID, "after-feedback", "bank_change_request")

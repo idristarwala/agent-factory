@@ -291,9 +291,11 @@ func (s *Service) applyPersonRequired(d model.Domain, c model.Case, prop model.P
 	if personRequiredMatches(d, c, prop, s) {
 		return "person"
 	}
-	if mode == model.GovernanceAutonomous && !held {
-		return "standing"
-	}
+	// Autonomous mode keeps the ordinary review route. Marking the case
+	// standing without a standing permission would leave it undecided and
+	// out of the review queue.
+	_ = mode
+	_ = held
 	return route
 }
 
@@ -314,7 +316,57 @@ func personRequiredMatches(d model.Domain, c model.Case, prop model.Proposal, s 
 		return false
 	}
 	facts, _ := s.Host.SnapshotFacts(prop.SnapshotID)
-	return checks.WhenMatches(d.PersonRequired.When, checkContext(prop, c, facts))
+	if whenNeedsPerson(d.PersonRequired.When, checkContext(prop, c, facts)) {
+		return true
+	}
+	if prop.AnswerBeforeLessons == nil && len(prop.FieldsBeforeLessons) == 0 {
+		return false
+	}
+	before := prop
+	before.Answer = prop.AnswerBeforeLessons
+	before.Fields = prop.FieldsBeforeLessons
+	return whenNeedsPerson(d.PersonRequired.When, checkContext(before, c, facts))
+}
+
+func whenNeedsPerson(when map[string]any, ctx checks.Context) bool {
+	for _, name := range whenFields(when) {
+		name = strings.TrimPrefix(name, "proposal.")
+		if _, ok := ctx.Fields[name]; !ok {
+			return true
+		}
+	}
+	ok, unknown := checks.WhenResult(when, ctx)
+	return unknown || ok
+}
+
+func whenFields(raw map[string]any) []string {
+	if raw == nil {
+		return nil
+	}
+	var out []string
+	for _, key := range []string{"field", "left", "right"} {
+		if name, ok := raw[key].(string); ok && strings.TrimSpace(name) != "" {
+			out = append(out, strings.TrimSpace(name))
+		}
+	}
+	for _, key := range []string{"all", "any"} {
+		switch items := raw[key].(type) {
+		case []any:
+			for _, item := range items {
+				if child, ok := item.(map[string]any); ok {
+					out = append(out, whenFields(child)...)
+				}
+			}
+		case []map[string]any:
+			for _, child := range items {
+				out = append(out, whenFields(child)...)
+			}
+		}
+	}
+	if child, ok := raw["not"].(map[string]any); ok {
+		out = append(out, whenFields(child)...)
+	}
+	return out
 }
 
 func governanceMode(d model.Domain) string {
@@ -478,6 +530,9 @@ func (s *Service) prepareDecision(proposalID, actorID, verdict, comment, standin
 		actorID = standingID
 		if err := s.Host.ColdVerifierBlocksAction(d, prop, true); err != nil {
 			return preparedDecision{}, err
+		}
+		if personRequiredMatches(d, c, prop, s) {
+			return preparedDecision{}, s.Host.Refuse("Decide", "person_required needs a person; a standing permission is not enough")
 		}
 	} else {
 		person, err := s.Host.Person(actorID)
