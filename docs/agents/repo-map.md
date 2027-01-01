@@ -3,7 +3,8 @@
 Read this when you need more than the short map in `AGENTS.md`.
 
 - `cmd/agent-factory` — CLI and process entry
-- `internal/engine` — 16 operations, authority, learning, actions, capability bundles, compaction, loop self-healing, live drift monitoring, outcome-grounded autonomy, gap mining, deferred tool calls, step checkpoints, cold verifier, and sandboxed CodeMode
+- `internal/engine` — 16 operations, authority, learning, actions, capability bundles, compaction, loop self-healing, live drift monitoring, outcome-grounded autonomy, gap mining, deferred tool calls, step checkpoints, cold verifier, and sandboxed CodeMode. Scorecard generation still locks the evaluator and persists the run here; formatting and verification live in `internal/scorecard`
+- `internal/scorecard` — Prove It scorecard build, CSV and Markdown rendering, publication scans, and directory verification. It does not import `internal/engine`
 - `internal/codemode` — in-process Starlark CodeMode evaluator with gas, allocation, and timeout caps
 - `internal/streams` — Durable Streams backend (local SQLite/PostgreSQL by default, optional HTTP adapter)
 - `internal/store` — SQLite WAL and PostgreSQL, with tenant-scoped queries and indexed `lesson_usage`
