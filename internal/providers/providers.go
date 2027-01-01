@@ -764,6 +764,7 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 		} else if schema := nativeJSONSchema(req); schema != nil {
 			payload["output_config"] = map[string]any{"format": map[string]any{"type": "json_schema", "schema": req.JSONSchema}}
 		}
+		claudeThinking(payload, p.model, p.effort(req))
 		headers["x-api-key"] = p.key
 		headers["anthropic-version"] = "2023-06-01"
 		if anthropicHasMemoryTool(req.Tools) {
@@ -793,6 +794,9 @@ func (p *httpProvider) buildCall(req Request, prompt string, jsonObject bool) (s
 			}
 		} else {
 			payload["tools"] = geminiTools(req.Tools)
+		}
+		if thinking := geminiThinking(p.model, p.effort(req), p.tokenBudget(req)); thinking != nil {
+			payload["generationConfig"].(map[string]any)["thinkingConfig"] = thinking
 		}
 		if p.key != "" {
 			headers["x-goog-api-key"] = p.key

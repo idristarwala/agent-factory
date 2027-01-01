@@ -31,6 +31,7 @@
 - The default OpenAI model is `gpt-6-luna`, because OpenAI shuts down `gpt-4o-mini` on January 14, 2027. Requests to OpenAI's reasoning models use `max_completion_tokens`. Prices and token limits also recognize ids such as `openrouter/anthropic/claude-haiku-5.5`. See #755.
 - OpenAI models from GPT-5.4 on can reason while they use tools. These calls go to OpenAI's Responses API with the configured reasoning effort, and the model's encrypted reasoning returns with the tool results. `gpt-6-astra` and `gpt-6.1-sol` can use tools too. See #799.
 - Web search works with Claude, OpenAI from GPT-5 on, Grok, and every model on OpenRouter, besides Gemini. Each uses its provider's own search, with the same citations, budget and ban on learning. See #802.
+- The reasoning effort setting now reaches Claude and Gemini, at the nearest level the model accepts. Claude 5 models and Gemini models that reason by default get a reply budget of 16,384 tokens instead of 8,192. See #805.
 
 ### Security
 

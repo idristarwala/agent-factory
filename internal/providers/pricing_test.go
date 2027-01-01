@@ -57,6 +57,7 @@ func TestDefaultModelsAreCurrentAndPriced(t *testing.T) {
 
 func TestThinkingModelsGetRoomToAnswer(t *testing.T) {
 	for id, want := range map[string]bool{"claude-haiku-5-5": true, "grok-4.3": true, "x-ai/grok-4.7": true, "gemini-3.5-flash-lite": false, "gpt-4o-mini": false,
+		"claude-opus-5-6": true, "claude-sonnet-5": true, "claude-opus-4-8": false, "gemini-3.8-flash": true, "google/gemini-4-argon": true, "gemini-2.5-flash-lite": false, "gemini-2.0-flash": false,
 		"claude-haiku-5.5": true, "openrouter/anthropic/claude-haiku-5.5": true, "gpt-6-luna": true, "gpt-5.4-mini": true, "openai/gpt-6.1-sol": true, "o3-mini": true, "gpt-50": false} {
 		if got := providers.IsReasoningModel(id); got != want {
 			t.Errorf("%s: reasoning=%v, want %v", id, got, want)

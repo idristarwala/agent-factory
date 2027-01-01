@@ -53,7 +53,11 @@ func IsReasoningModel(model string) bool {
 	if n == "" {
 		return false
 	}
-	if ofFamily(n, "o1", "o3", "o4", "gpt-5", "gpt-6", "claude-haiku-5", "grok-4.3", "grok-4.5", "grok-4.6", "grok-4.7") {
+	if ofFamily(n, "o1", "o3", "o4", "gpt-5", "gpt-6", "claude-haiku-5", "claude-sonnet-5", "claude-opus-5", "claude-fable-5", "claude-mythos-5", "grok-4.3", "grok-4.5", "grok-4.6", "grok-4.7") {
+		return true
+	}
+	// Flash-Lite models think little or not at all unless they are asked to.
+	if ofFamily(n, "gemini-2.5-pro", "gemini-2.5-flash", "gemini-3", "gemini-4") && !strings.Contains(n, "flash-lite") {
 		return true
 	}
 	return strings.Contains(n, "reason") ||
