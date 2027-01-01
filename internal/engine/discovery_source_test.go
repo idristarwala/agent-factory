@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/engine"
-	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -214,10 +212,7 @@ func TestModelPlanDoesNotClaimMismatchedChangeKind(t *testing.T) {
 
 func TestDiscoverySQLReadsEveryTableAndQuotedNames(t *testing.T) {
 	f := openFactory(t)
-	d, _, err := f.LoadDomain(filepath.Join("..", "..", "benchmarks", "phase13", "domains", "pattern-discovery"), []model.Person{{ID: "owner-1", Name: "Owner", Authorities: []string{"owner", "expert", "clerk"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := loadDiscoveryPackBySliceKeys(t, f, "sku", "pos_version")
 	planted, _ := loadPhase13(t, "planted-seed-13")
 	prov := scriptedDiscoveryProvider{plan: map[string]any{
 		"kind":    "sql",
