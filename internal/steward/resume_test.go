@@ -13,14 +13,15 @@ import (
 func TestResumeHelpers(t *testing.T) {
 	rounds := []model.SwarmBuildRound{
 		{Round: 1, Practice: &model.SwarmScore{Total: 4, Correct: 3}},
-		{Round: 2, Error: "stopped"},
+		{Round: 2, Practice: &model.SwarmScore{Total: 4, Correct: 1, Errors: 3}, Error: "no answer"},
+		{Round: 3, Error: "stopped"},
 	}
 	kept := finishedRounds(rounds)
 	if len(kept) != 1 || kept[0].Round != 1 {
 		t.Fatalf("finished rounds %+v", kept)
 	}
-	if nextDesignRound(kept) != 2 {
-		t.Fatalf("next round %d", nextDesignRound(kept))
+	if nextDesignRound(rounds) != 2 {
+		t.Fatalf("next round %d", nextDesignRound(rounds))
 	}
 	if !pidAlive(os.Getpid()) {
 		t.Fatal("this process should look alive")

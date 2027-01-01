@@ -137,6 +137,13 @@ func (b *Builder) prepareResume(id, actorID string, opt ResumeOptions) (*run, er
 		return nil, b.host.Refuse("BuildSwarm", "the steward needs a model; connect a provider first")
 	}
 	build.Rounds = finishedRounds(build.Rounds)
+	if unansweredBest(checkpoint) {
+		// A practice score with mostly missing answers is not a finished design.
+		checkpoint.DesignDone = false
+		checkpoint.BestDraft = nil
+		checkpoint.BestShown = nil
+		checkpoint.BestUnseen = nil
+	}
 	build.Status = model.SwarmBuildRunning
 	build.Reason = ""
 	build.Step = ""
@@ -335,7 +342,7 @@ func pidAlive(pid int) bool {
 func finishedRounds(rounds []model.SwarmBuildRound) []model.SwarmBuildRound {
 	out := make([]model.SwarmBuildRound, 0, len(rounds))
 	for _, round := range rounds {
-		if round.Practice == nil {
+		if round.Practice == nil || answered(round.Practice) != nil {
 			continue
 		}
 		out = append(out, round)
@@ -346,9 +353,16 @@ func finishedRounds(rounds []model.SwarmBuildRound) []model.SwarmBuildRound {
 func nextDesignRound(rounds []model.SwarmBuildRound) int {
 	next := 1
 	for _, round := range rounds {
-		if round.Practice != nil && round.Round >= next {
+		if round.Practice != nil && answered(round.Practice) == nil && round.Round >= next {
 			next = round.Round + 1
 		}
 	}
 	return next
+}
+
+func unansweredBest(checkpoint *buildCheckpoint) bool {
+	if checkpoint == nil {
+		return false
+	}
+	return answered(checkpoint.BestShown) != nil || answered(checkpoint.BestUnseen) != nil
 }
