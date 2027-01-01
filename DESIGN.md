@@ -227,6 +227,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Reacting to single failures adds rules that do not generalize.
 
+### Outcomes set autonomy per finding type
+
+**Decision:** Realized outcomes score forecasts, findings, and actions. That track record sets trust and action scope for each finding type. New types start as canaries. Drift demotes them. A calibration, model, or verification change is kept only when holdout error does not worsen, and a kept change is applied to later forecasts and checks. Actions without a defined rollback are not executed, and a degrading action is rolled back automatically only in its own domain and only when the metric direction is known. The audit trail is a hash chain.
+
+**Why:** Emission-time checks cannot see what happened afterwards. Autonomy that does not shrink when results worsen is not safe to leave unattended. Feedback still cannot widen authority: promotion expands only within configured caps, and demotion or rollback only narrows.
+
 ## Evaluation
 
 ### Compare with independent baselines

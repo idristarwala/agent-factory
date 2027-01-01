@@ -82,10 +82,19 @@
           "domain_id": {
             "type": "string"
           },
+          "finding_id": {
+            "type": "string"
+          },
+          "finding_type": {
+            "type": "string"
+          },
           "flag_reason": {
             "type": "string"
           },
           "flagged": {
+            "type": "boolean"
+          },
+          "higher_is_better": {
             "type": "boolean"
           },
           "id": {
@@ -99,6 +108,12 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "metric_field": {
+            "type": "string"
+          },
+          "pre_metric": {
+            "type": "number"
           },
           "preview_id": {
             "type": "string"
@@ -2059,6 +2074,69 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "outcome_autonomy": {
+            "additionalProperties": false,
+            "properties": {
+              "action_cost_usd": {
+                "type": "number"
+              },
+              "calibration_min_samples": {
+                "type": "integer"
+              },
+              "canary_blast_radius": {
+                "type": "integer"
+              },
+              "canary_cost_usd": {
+                "type": "number"
+              },
+              "cost_window_hours": {
+                "type": "integer"
+              },
+              "demote_score": {
+                "type": "number"
+              },
+              "drift_drop": {
+                "type": "number"
+              },
+              "drift_window": {
+                "type": "integer"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "expanded_blast_radius": {
+                "type": "integer"
+              },
+              "expanded_cost_usd": {
+                "type": "number"
+              },
+              "higher_is_better": {
+                "type": "boolean"
+              },
+              "loop_budget_usd": {
+                "type": "number"
+              },
+              "measure_after_hours": {
+                "type": "integer"
+              },
+              "metric_field": {
+                "type": "string"
+              },
+              "min_scored_outcomes": {
+                "type": "integer"
+              },
+              "promote_score": {
+                "type": "number"
+              },
+              "rollback_degrade": {
+                "type": "number"
+              },
+              "verification_min_score": {
+                "type": "number"
+              }
+            },
+            "type": "object"
           },
           "outcome_pull": {
             "additionalProperties": false,
@@ -17160,6 +17238,336 @@
         },
         "security": [],
         "summary": "GET /api/openapi.json"
+      }
+    },
+    "/api/outcome-autonomy": {
+      "get": {
+        "operationId": "get_api_outcome_autonomy",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/JSONPayload"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/outcome-autonomy"
+      }
+    },
+    "/api/outcome-autonomy/audit": {
+      "get": {
+        "operationId": "get_api_outcome_autonomy_audit",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/JSONPayload"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/outcome-autonomy/audit"
+      }
+    },
+    "/api/outcome-autonomy/confirm": {
+      "post": {
+        "operationId": "post_api_outcome_autonomy_confirm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JSONPayload"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/outcome-autonomy/confirm"
+      }
+    },
+    "/api/outcome-autonomy/tick": {
+      "post": {
+        "operationId": "post_api_outcome_autonomy_tick",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JSONPayload"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/outcome-autonomy/tick"
+      }
+    },
+    "/api/outcome-autonomy/trust": {
+      "get": {
+        "operationId": "get_api_outcome_autonomy_trust",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/JSONPayload"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/outcome-autonomy/trust"
       }
     },
     "/api/outcomes": {

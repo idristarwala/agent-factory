@@ -668,6 +668,7 @@ func (f *Factory) callDiscoveryRegistryTool(d model.Domain, name string, args ma
 		return got, err
 	}
 	if _, offered := findTool(f.domainForecastTools(d), name); offered {
+		args = f.applyOutcomeForecastPolicy(d, args)
 		got, _, err := f.handleForecastTool(name, args)
 		return got, err
 	}
