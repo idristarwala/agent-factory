@@ -136,7 +136,8 @@ func parcelDomains(t *testing.T, f *engine.Factory) int {
 }
 
 func TestResumeAfterTheFinalTestStartsDoesNotDesignAgain(t *testing.T) {
-	m := &swarmModel{designs: []string{goodDesign, goodDesign, goodDesign}, soloLimit: 50, teamLimit: 50, slow: 30 * time.Millisecond}
+	answerSeen, answerHold := armHold()
+	m := &swarmModel{designs: []string{goodDesign, goodDesign, goodDesign}, soloLimit: 50, teamLimit: 50, slow: 30 * time.Millisecond, answerSeen: answerSeen, answerHold: answerHold, holdAfterAnswers: 1 << 30}
 	f := stewardFactory(t, m)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -149,18 +150,33 @@ func TestResumeAfterTheFinalTestStartsDoesNotDesignAgain(t *testing.T) {
 		done <- build
 	}()
 	waitForBuild(t, f, func(build model.SwarmBuild) bool {
-		return strings.Contains(build.Step, "Testing on")
+		return len(build.Rounds) > 0 && build.Rounds[0].Practice != nil
 	})
+	m.mu.Lock()
+	m.holdAfterAnswers = m.answerCalls
+	m.mu.Unlock()
+	select {
+	case <-answerSeen:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the final test never started")
+	}
 	if _, err := f.ResumeSwarmBuild(context.Background(), waitForBuild(t, f, func(model.SwarmBuild) bool { return true }).ID, "local", 40); err == nil || !strings.Contains(err.Error(), "still running") {
 		t.Fatalf("resume of a live build: %v", err)
 	}
 	cancel()
+	close(answerHold)
 	stopped := <-done
 	designs := len(m.briefs)
 	limit := stopped.CostUSD + 20
 	for i := 0; i < 3; i++ {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan model.SwarmBuild, 1)
+		answerSeen, answerHold = armHold()
+		m.mu.Lock()
+		m.answerSeen, m.answerHold = answerSeen, answerHold
+		m.holdAfterAnswers = 0
+		m.answerCalls = 0
+		m.mu.Unlock()
 		go func(limit float64) {
 			build, err := f.ResumeSwarmBuild(ctx, stopped.ID, "local", limit)
 			if err != nil {
@@ -168,10 +184,13 @@ func TestResumeAfterTheFinalTestStartsDoesNotDesignAgain(t *testing.T) {
 			}
 			done <- build
 		}(limit)
-		waitForBuild(t, f, func(build model.SwarmBuild) bool {
-			return strings.Contains(build.Step, "Testing on")
-		})
+		select {
+		case <-answerSeen:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the resumed final test never started")
+		}
 		cancel()
+		close(answerHold)
 		stopped = <-done
 		limit = stopped.CostUSD + 20
 		if len(m.briefs) != designs {
@@ -209,7 +228,8 @@ func TestResumeAfterTheFinalTestStartsDoesNotDesignAgain(t *testing.T) {
 
 func TestResumeKeepsARoundSavedBeforeTheMistakeStudy(t *testing.T) {
 	wrong := strings.Replace(goodDesign, "Parcels of 50 or more are big.", "Parcels are big from 80 up.", 1)
-	m := &swarmModel{designs: []string{wrong, goodDesign}, soloLimit: 50, teamLimit: 50, studySlow: 400 * time.Millisecond}
+	studySeen, studyHold := armHold()
+	m := &swarmModel{designs: []string{wrong, goodDesign}, soloLimit: 50, teamLimit: 50, studySeen: studySeen, studyHold: studyHold}
 	f := stewardFactory(t, m)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -221,10 +241,13 @@ func TestResumeKeepsARoundSavedBeforeTheMistakeStudy(t *testing.T) {
 		}
 		done <- build
 	}()
-	waitForBuild(t, f, func(build model.SwarmBuild) bool {
-		return strings.Contains(build.Step, "Studying") && len(build.Rounds) > 0 && build.Rounds[0].Practice != nil
-	})
+	select {
+	case <-studySeen:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the mistake study never started")
+	}
 	cancel()
+	close(studyHold)
 	stopped := <-done
 	if len(stopped.Rounds) == 0 || stopped.Rounds[0].Practice == nil {
 		t.Fatalf("the scored round was not saved before the study: %+v", stopped.Rounds)
@@ -302,9 +325,10 @@ func TestResumeRetriesAPracticeRoundThatGotNoAnswers(t *testing.T) {
 }
 
 func TestResumeKeepsSuppliedRulesAndCorrectedAnswers(t *testing.T) {
+	checkSeen, checkHold := armHold()
 	m := &swarmModel{
 		designs: []string{goodDesign}, soloLimit: 50, teamLimit: 50, slow: 20 * time.Millisecond,
-		check: sizeCheck,
+		check: sizeCheck, checkSeen: checkSeen, checkHold: checkHold,
 		readRule: func(string) string {
 			return reading("Parcels are big from 50 up.", "answers", "none")
 		},
@@ -323,10 +347,13 @@ func TestResumeKeepsSuppliedRulesAndCorrectedAnswers(t *testing.T) {
 		}
 		done <- build
 	}()
-	waitForBuild(t, f, func(build model.SwarmBuild) bool {
-		return strings.Contains(build.Step, "Checking")
-	})
+	select {
+	case <-checkSeen:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the answer check never started")
+	}
 	cancel()
+	close(checkHold)
 	stopped := <-done
 	resumed, err := f.ResumeSwarmBuild(context.Background(), stopped.ID, "local", stopped.CostUSD+20)
 	if err != nil {
