@@ -374,7 +374,7 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 	}
 	ui, err := webui.FS()
 	if err != nil || !webui.Ready() {
-		fmt.Fprintln(stderr, "embedded UI is missing; run make web before building a release binary")
+		fmt.Fprintln(stderr, "embedded UI is missing; run make web before serving the operator UI")
 		_ = f.Close()
 		return 1
 	}

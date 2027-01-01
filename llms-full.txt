@@ -23,6 +23,8 @@ Contributors also run:
 go vet ./...
 go test -race ./...
 npm ci && npm run typecheck && npm run build   # in web/
+make build   # builds the UI, copies it into internal/webui/dist, and compiles the binary
+# Git keeps a placeholder internal/webui/dist/index.html. Hashed bundles are not committed.
 python3 scripts/check_agent_docs.py
 ```
 

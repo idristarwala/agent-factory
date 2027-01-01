@@ -17,7 +17,7 @@ The same build without Make:
 
 ```bash
 cd web && npm ci && npm run typecheck && npm run build
-cd ../ && mkdir -p internal/webui/dist && cp -a web/dist/. internal/webui/dist/
+cd ../ && mkdir -p internal/webui/dist && rm -rf internal/webui/dist/* && cp -a web/dist/. internal/webui/dist/
 CGO_ENABLED=0 go build -o agent-factory ./cmd/agent-factory
 ./agent-factory quickstart
 ```

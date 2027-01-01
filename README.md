@@ -23,7 +23,7 @@ Give it a goal and past cases with known answers, and the steward writes the ins
 
 ## Quickstart
 
-You need Go 1.26 or later and Node 22 or later. No account or API key is required.
+You need Go 1.26 or later and Node 22 or later. No account or API key is required. `make build` compiles the web UI and embeds it. A plain `go build` or `go install` still works without Node, using a committed placeholder; `serve` then asks you to run `make web`.
 
 ```bash
 git clone https://github.com/idristarwala/agent-factory

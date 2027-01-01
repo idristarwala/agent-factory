@@ -71,3 +71,4 @@ check: lint vet test docs-check
 clean:
 	rm -f agent-factory agent-factory.exe
 	rm -rf web/dist
+	rm -rf internal/webui/dist/assets

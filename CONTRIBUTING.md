@@ -24,7 +24,10 @@ make build
 ```bash
 make check
 (cd web && npm ci && npm run typecheck && npm run build)
+python3 scripts/check_webui_placeholder.py
 ```
+
+Do not commit hashed files under `internal/webui/dist/assets/`. `make build` writes them locally for `go:embed`.
 
 `make check` formats, vets, and tests the Go code and checks the documentation. PostgreSQL tests are optional locally and always run in CI:
 
