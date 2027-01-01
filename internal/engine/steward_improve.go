@@ -26,9 +26,30 @@ type swarmDesign struct {
 	// Checks are the past answers that were questioned. Practice and HeldOut
 	// hold the answer in use, and a check keeps the one that was given.
 	Checks []model.AnswerCheck `json:"checks,omitempty"`
+	// WebSearchAdopted is what the adopted design set web search to. A domain that
+	// differs was changed by its owner, and OwnerWebSearch keeps that choice.
+	WebSearchAdopted bool  `json:"web_search_adopted,omitempty"`
+	OwnerWebSearch   *bool `json:"owner_web_search,omitempty"`
 	// RulesCheckedAt is how many settled cases there were at the last look for rules.
 	RulesCheckedAt int    `json:"rules_checked_at,omitempty"`
 	UpdatedAt      string `json:"updated_at"`
+}
+
+// ownerWebSearch is the owner's choice about web search, or nil when they left
+// it to the steward. It lasts through every later improvement.
+func (s swarmDesign) ownerWebSearch(d model.Domain) *bool {
+	if on := d.WebSearch.Enabled; on != s.WebSearchAdopted {
+		return &on
+	}
+	return s.OwnerWebSearch
+}
+
+// allowsWebSearch says whether a domain with this design may search the web.
+func (in BuildSwarmInput) allowsWebSearch(draft stewardDraftDomain) bool {
+	if in.webSearch != nil {
+		return *in.webSearch
+	}
+	return contains(draft.Tools, toolWebSearch)
 }
 
 // ImproveSwarm lets the steward change a team it built, using answers people
@@ -82,6 +103,7 @@ func (f *Factory) prepareImprove(domainID, actorID string) (*stewardRun, error) 
 	in.ActorID, in.DomainID, in.Rules = actorID, domainID, ruleStatements(rules)
 	// The owner may have changed these since the build.
 	in.SpendingLimit, in.Governance = d.SpendingLimit, domainGovernanceMode(d)
+	in.webSearch = design.ownerWebSearch(d)
 	in.Cases = append(append([]LabeledCase{}, design.Practice...), design.HeldOut...)
 	answers, fields, err := answerShape(in.Cases)
 	if err != nil {

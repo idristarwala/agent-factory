@@ -78,6 +78,8 @@ type BuildSwarmInput struct {
 	// SpendingLimit is the new domain's limit in USD, and what building it may cost.
 	// Zero uses the factory default. A negative value is refused.
 	SpendingLimit float64
+	// webSearch is the owner's own choice, when they changed what a design set.
+	webSearch *bool
 	// MinSkill is how much lower a numeric design's error must be than repeating
 	// today's value. Zero means the default of 10%. A negative value is refused.
 	MinSkill float64
@@ -102,7 +104,7 @@ type stewardDraftDomain struct {
 // instructions and the agents, tries them on past cases, corrects its own
 // mistakes, and measures the result on cases it never saw. The team is kept
 // only when it beats one agent there. The new domain starts in practice mode
-// with no permissions or outside actions, and no tools but those in stewardGrants.
+// with no permissions or outside actions, and no tools but those in grantsFor.
 func (f *Factory) BuildSwarm(ctx context.Context, in BuildSwarmInput) (model.SwarmBuild, error) {
 	run, err := f.prepareBuild(in)
 	if err != nil {
@@ -767,6 +769,24 @@ func (r *stewardRun) adopt() error {
 	if err := answered(r.build.Single, r.build.Team); err != nil {
 		return err
 	}
+	if r.build.Kind == "improve" {
+		// The owner may have changed web search while this ran.
+		if d, err := r.f.getDomain(r.build.DomainID); err == nil {
+			best := *r.best
+			if on := d.WebSearch.Enabled; r.in.webSearch != nil {
+				r.in.webSearch = &on
+			} else {
+				// Another improvement may have been adopted since this one began.
+				latest, err := r.f.domainCases(d.ID)
+				if err != nil {
+					return err
+				}
+				r.in.webSearch = latest.ownerWebSearch(d)
+			}
+			best.WebSearch.Enabled = r.in.allowsWebSearch(r.bestDraft)
+			r.best = &best
+		}
+	}
 	d, err := r.f.adoptDefinition(r.in, r.best, r.build)
 	if err != nil {
 		return err
@@ -808,6 +828,9 @@ func (r *stewardRun) adopt() error {
 	} else if r.finalNote != "" {
 		r.build.Reason += "; " + r.finalNote
 	}
+	if d.WebSearch.Enabled {
+		r.build.Reason += "; its agents can search the web, which was off while past cases were tried"
+	}
 	r.judge()
 	if r.build.Previous != nil {
 		r.build.Reason += "; the previous design got " + r.build.Previous.Tally()
@@ -819,7 +842,7 @@ func (r *stewardRun) adopt() error {
 		r.build.Reason += practiceGap(r.bestScore.all(), *result)
 	}
 	r.build.Reason += answersSummary(r.build)
-	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Unseen: r.unseen, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, Checks: r.checks, RulesCheckedAt: r.current.RulesCheckedAt, UpdatedAt: r.f.Clock.NowISO()}
+	record := swarmDesign{DomainID: d.ID, Input: r.in, Practice: r.practice, HeldOut: r.heldOut, Unseen: r.unseen, Draft: r.bestDraft, TeamKept: r.build.TeamKept, SeenCases: r.seen, TeamRules: teamRules, Checks: r.checks, RulesCheckedAt: r.current.RulesCheckedAt, WebSearchAdopted: d.WebSearch.Enabled, OwnerWebSearch: r.in.webSearch, UpdatedAt: r.f.Clock.NowISO()}
 	record.Input.Cases = nil
 	if r.build.Kind == "build" {
 		record.RulesCheckedAt = len(r.practice) + len(r.heldOut)
@@ -931,7 +954,7 @@ func (f *Factory) askSteward(ctx context.Context, steward providers.Provider, in
 		}
 		examples = append(examples, map[string]any{"input": caseInput(item), "answer": item.Expected})
 	}
-	brief := map[string]any{"goal": in.Goal, "past_cases": examples, "max_agents": in.MaxAgents, "available_tools": stewardTools()}
+	brief := map[string]any{"goal": in.Goal, "past_cases": examples, "max_agents": in.MaxAgents, "available_tools": stewardTools(f.grantsFor(in))}
 	if fields := imageFields(practice); len(fields) > 0 {
 		brief["image_fields"] = fields
 	}
@@ -968,7 +991,7 @@ func (f *Factory) askSteward(ctx context.Context, steward providers.Provider, in
 	if resp.Failed || parsed == nil {
 		return stewardDraftDomain{}, tokens, fmt.Errorf("the steward did not return a design: %s", first(resp.FailureReason, "the reply was not a JSON object"))
 	}
-	return parseStewardDraft(parsed, in.MaxAgents), tokens, nil
+	return parseStewardDraft(parsed, in.MaxAgents, f.grantsFor(in)), tokens, nil
 }
 
 // stewardThinks gives the steward room to reason. It works only a few times per
@@ -1017,9 +1040,9 @@ func stewardSchema() map[string]any {
 	}
 }
 
-// parseStewardDraft keeps only what the steward may decide. Tools, model tiers,
-// permissions, and limits are not read, so a draft cannot grant them.
-func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain {
+// parseStewardDraft keeps only what the steward may decide. Other tools than
+// the grants are dropped, and model tiers, permissions, and limits are not read.
+func parseStewardDraft(parsed map[string]any, maxAgents int, grants []string) stewardDraftDomain {
 	draft := stewardDraftDomain{
 		ID: slugID(asString(parsed["id"])), CaseDefinition: strings.TrimSpace(asString(parsed["case_definition"])),
 		Skill: strings.TrimSpace(asString(parsed["skill"])), Answers: stringSlice(parsed["allowed_answers"]),
@@ -1044,10 +1067,10 @@ func parseStewardDraft(parsed map[string]any, maxAgents int) stewardDraftDomain 
 			continue
 		}
 		seen[id] = true
-		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward", Tools: grantable(spec.Tools), After: after[id]})
+		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward", Tools: grantable(spec.Tools, grants), After: after[id]})
 		draft.Tools = append(draft.Tools, spec.Tools...)
 	}
-	draft.Tools = grantable(draft.Tools)
+	draft.Tools = grantable(draft.Tools, grants)
 	return draft
 }
 
@@ -1094,12 +1117,15 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 			MaxRounds: 2,
 		},
 	}
+	def.WebSearch.Enabled = in.allowsWebSearch(draft)
 	policy := &def.SpecialistPolicy
 	if len(draft.Agents) > 1 {
 		def.SwarmPolicy.MaxReplies = teamReplies
 	}
 	if len(draft.Tools) > 0 {
-		def.PatternVocab.Tasks, def.PatternVocab.Tools = []string{"forecasting"}, draft.Tools
+		if calculate := grantable(draft.Tools, stewardGrants); len(calculate) > 0 {
+			def.PatternVocab.Tasks, def.PatternVocab.Tools = []string{"forecasting"}, calculate
+		}
 		// Every tool call is another turn that rereads the case.
 		policy.MaxTotalTokens, policy.MaxTurnsPerSpecialist = 200000, 6
 	}
@@ -1462,7 +1488,7 @@ func (f *Factory) adoptDefinition(in BuildSwarmInput, def *domains.Domain, build
 		final.TeamMode = model.TeamSingle
 	}
 	if prev, prevErr := f.getDomain(final.ID); prevErr == nil {
-		final.ExecutionMode = prev.ExecutionMode
+		final.ExecutionMode, final.UnitCosts = prev.ExecutionMode, prev.UnitCosts
 	}
 	final.Hash = ""
 	version, err := canonical.Hash(final)

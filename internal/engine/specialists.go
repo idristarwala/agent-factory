@@ -452,7 +452,7 @@ func (f *Factory) planSpecialists(c model.Case, d model.Domain, req providers.Re
 	templates := append([]model.SpecialistTemplate{}, d.Specialists...)
 	steward := f.ProviderFor(providers.RoleSteward)
 	if steward.Name() != "offline" && budget.canSpawnSafe() {
-		planReq := coordinatorRequest(req)
+		planReq := f.coordinatorRequest(d, req, call)
 		resp, err := steward.Complete(call.context(), planReq)
 		f.recordModelCall(d.ID, "coordinator", steward, resp)
 		budget.addUsage(resp.Usage, f.usageCostFor(d, resp.Usage, 0, steward))
@@ -511,7 +511,7 @@ func (f *Factory) addSpecialists(c model.Case, d model.Domain, req providers.Req
 		}
 		reports = append(reports, report)
 	}
-	review := coordinatorRequest(req)
+	review := f.coordinatorRequest(d, req, call)
 	ask := redact.Text("The team has reported. Add agents only for a gap or a contradiction that would change the answer, and only new roles. Return an empty specialists array when the reports are enough. Reports: " + fmt.Sprint(reports))
 	if talking {
 		ask += redact.Text(" When two reports disagree, or a report skipped something the answer depends on, ask the agent that can settle it in questions. Otherwise leave questions empty.")
@@ -572,12 +572,15 @@ func reportLike(team, created []model.SpecialistTemplate) []model.SpecialistTemp
 
 // coordinatorRequest asks for a team. The case's own answer contract is dropped,
 // because a strict answer schema leaves no room for a list of specialists.
-func coordinatorRequest(req providers.Request) providers.Request {
+func (f *Factory) coordinatorRequest(d model.Domain, req providers.Request, call specialistCall) providers.Request {
 	req.Purpose = providers.PurposeCoordinate
 	req.AllowedAnswers, req.AnswerFields = nil, nil
 	req.JSONSchema, req.JSONSchemaName = specialistPlanSchema(), "agent_factory_team"
 	req.Tools = nil
 	req.Instructions = redact.Text(req.Instructions + "\nYou are the coordinator. Spawn only the specialists needed for this case. Do not request mutating tools.")
+	if len(f.webSearchTools(d)) > 0 && !asOfActive(call.context()) {
+		req.Instructions += " Agents here can search the web, but an agent you add can do so only when its tools list names web_search. It then has only the tools on that list."
+	}
 	if len(req.Messages) > 0 {
 		req.Messages = append(append([]providers.Message{}, req.Messages...), providers.Message{Role: "user", Content: providers.CoordinatePrompt})
 	}
@@ -672,7 +675,10 @@ func (f *Factory) runSpecialist(c model.Case, d model.Domain, req providers.Requ
 		return run
 	}
 	tools, _ := f.domainTools(d)
-	if !asOfActive(call.context()) {
+	// An agent the steward or a coordinator made searches only when it was given
+	// the tool by name.
+	mayWeb := (spec.CreatedBy != "steward" && spec.CreatedBy != "coordinator") || contains(spec.Tools, toolWebSearch)
+	if mayWeb && !asOfActive(call.context()) {
 		tools = append(tools, f.webSearchTools(d)...)
 	}
 	scoped := append(filterSpecialistTools(tools, spec.Tools), f.namedForecastTools(d, spec.Tools)...)
@@ -1082,6 +1088,8 @@ func (f *Factory) EvaluateBaselineGate(domainID, actorID string, heldOut []strin
 		singleCost += f.usageCostFor(d, singleResp.Usage, d.UnitCosts["propose"], f.ProviderFor("worker"))
 		teamDomain := d
 		teamDomain.TeamMode = model.TeamSpecialists
+		// The web may show how a past case ended.
+		teamDomain.WebSearch.Enabled = false
 		start = time.Now()
 		teamResp, err := f.proposeWithSpecialistsCall(c, teamDomain, req, facts, lessons, specialistCall{DryRun: true})
 		teamLat += float64(time.Since(start).Milliseconds())
