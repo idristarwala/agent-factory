@@ -91,7 +91,7 @@ export DATABASE_URL="postgres://user:pass@host:5432/agent_factory?sslmode=requir
 | | SQLite | PostgreSQL |
 | --- | --- | --- |
 | Best for | One machine | Several nodes |
-| Claiming work | Under the write lock | `FOR UPDATE SKIP LOCKED` |
+| Claiming work | Under the write lock | `LIMIT 1 FOR UPDATE SKIP LOCKED` |
 | Backup | Built in | Needs `pg_dump` on the path |
 
 Schema migrations run automatically and only once. `agent-factory db status` shows them, and `db rollback` reverts the latest.
