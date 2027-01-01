@@ -207,9 +207,13 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Decision:** Agents propose patterns. The engine computes every p-value and effect size from the data, corrects for the number of ideas tried, and confirms on held-back records. Detectors, profiling, SQL and Starlark checks, and the bounded hypothesis loop live in `internal/discovery`. The engine keeps investigation storage, swarm coordination, and the model and tool host.
 
+**Why:** Searching for long enough always finds something. Numbers reported by a model are not evidence.
+
 ### Governance stays ordinary code
 
 **Decision:** The trust ladder, arbiter, approvals, rules, critic, quorum, and standing permissions live in `internal/governance`. The engine still runs cases, scores rules in throwaway factories, and supplies store, clock, and model routing. Lesson changes still go through `ruleMu`. Money is still compared with `Domain.LimitUSD()`. The arbiter still calls a model and fails closed.
+
+**Why:** Authority checks should stay in one place, apart from case execution.
 
 ### Observe, decide, and execute live in their own packages
 
@@ -225,13 +229,9 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Case advance and worker runtime live in their own package
 
-**Decision:** Work-queue claim, lease, recover, case advance, propose, the tool loop, deferred tools, specialists, the case board, and verifiers live in `internal/runtime`, together with context compaction, loop healing, customer-reply checks, retry helpers, escalation detection, failure dossiers, and deferred-pause types. The engine still observes, checks, and stores records. Recovery still marks an unproven sent action `Unknown` and never resends.
+**Decision:** Work-queue claim, lease, recover, case advance, propose, the tool loop, deferred tools, specialists, the case board, and verifiers live in `internal/runtime`, together with context compaction, loop healing, customer-reply checks, retry helpers, escalation detection, failure dossiers, and deferred-pause types. The engine wires packages, stores records, and supplies hosts. Recovery still marks an unproven sent action `Unknown` and never resends.
 
 **Why:** `internal/engine` held worker scheduling and the tool-loop helpers together with learning and actions, which kept the package large. Runtime can claim and advance a case without owning rule or steward work.
-
-**Why:** Authority checks should stay in one place, apart from case execution.
-
-**Why:** Searching for long enough always finds something. Numbers reported by a model are not evidence.
 
 ### Specialists share findings
 

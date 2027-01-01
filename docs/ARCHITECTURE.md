@@ -62,6 +62,7 @@ flowchart TB
     Runtime["Runtime internal/runtime"]
     Governance["Governance internal/governance"]
     Steward["Steward internal/steward"]
+    Discovery["Discovery internal/discovery"]
     Scorecard["Scorecard internal/scorecard"]
     Pool["Worker pool 4 goroutines"]
     Roles["Role router worker steward judge"]
@@ -86,6 +87,7 @@ flowchart TB
   Engine --> Lessons
   Engine --> Governance
   Engine --> Steward
+  Engine --> Discovery
   Engine --> Roles
   Engine --> Loader
   Engine --> Sources
