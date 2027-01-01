@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- HTTP action targets send, read state, look up, and undo through the egress client. Construction refuses private, loopback, link-local, and metadata URLs, and redirects to those addresses are refused at dial time. List a private webhook host in `AGENT_FACTORY_EGRESS_ALLOWLIST`. An HTTP or MCP target with no readback URL or state tool reports `readback unconfigured` instead of matching cached local state. Idempotency and state caches are keyed by tenant and bounded by size and age. See #915.
+
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.

@@ -21,6 +21,27 @@ func sendTarget(ctx context.Context, tgt target.Target, key string, content, rel
 	return tgt.Send(key, content, reliedOn)
 }
 
+func readTargetState(ctx context.Context, tgt target.Target) (map[string]any, error) {
+	if reader, ok := tgt.(target.ContextReader); ok {
+		return reader.ReadStateContext(ctx)
+	}
+	return tgt.ReadState()
+}
+
+func lookupTarget(ctx context.Context, tgt target.Target, key string) *target.SendResult {
+	if lookup, ok := tgt.(target.ContextLookup); ok {
+		return lookup.LookupContext(ctx, key)
+	}
+	return tgt.Lookup(key)
+}
+
+func targetRemembers(ctx context.Context, tgt target.Target, key string) bool {
+	if lookup, ok := tgt.(target.ContextLookup); ok {
+		return lookup.RemembersContext(ctx, key)
+	}
+	return tgt.Remembers(key)
+}
+
 func (s *Service) Preview(caseID, targetName string, content, reliedOn map[string]any, rev model.Reversibility, lessonIDs []string, undoOf string) (model.Action, model.Preview, error) {
 	c, err := s.Host.GetCase(caseID)
 	if err != nil {
@@ -45,7 +66,7 @@ func (s *Service) Preview(caseID, targetName string, content, reliedOn map[strin
 		return model.Action{}, model.Preview{}, s.Host.Refuse("Preview", "unknown target "+targetName)
 	}
 	warning := ""
-	if _, err := tgt.ReadState(); err != nil {
+	if _, err := readTargetState(s.Host.CallContext(c.ID), tgt); err != nil {
 		if d.RequireTargetStateForPreview {
 			return model.Action{}, model.Preview{}, s.Host.Refuse("Preview", "the target's current state cannot be read and the domain requires it")
 		}
@@ -296,7 +317,7 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 		tgt = missingPracticeTarget{name: action.Target}
 	}
 	current := map[string]any{}
-	if state, err := tgt.ReadState(); err == nil {
+	if state, err := readTargetState(s.Host.CallContext(c.ID), tgt); err == nil {
 		current = state
 	}
 	action.PriorState = cloneMap(current)
@@ -544,8 +565,9 @@ func (s *Service) settleAction(actorID, actionID string, personOutcome *model.Re
 	if tgt == nil {
 		return model.Receipt{}, s.Host.Refuse("Settle", "unknown target")
 	}
-	if tgt.Capabilities().RemembersKey && tgt.Remembers(action.Key) {
-		result := tgt.Send(action.Key, action.Content, action.ReliedOn)
+	ctx := s.Host.CallContext(action.CaseID)
+	if tgt.Capabilities().RemembersKey && targetRemembers(ctx, tgt, action.Key) {
+		result := sendTarget(ctx, tgt, action.Key, action.Content, action.ReliedOn)
 		if result.Applied != nil && *result.Applied {
 			return s.confirmSettled(action, result.Proof)
 		}
@@ -555,7 +577,7 @@ func (s *Service) settleAction(actorID, actionID string, personOutcome *model.Re
 		return s.latestReceipt(action.ID)
 	}
 	if tgt.Capabilities().CanLookup {
-		found := tgt.Lookup(action.Key)
+		found := lookupTarget(ctx, tgt, action.Key)
 		if found != nil && found.Applied != nil && *found.Applied {
 			return s.confirmSettled(action, found.Proof)
 		}

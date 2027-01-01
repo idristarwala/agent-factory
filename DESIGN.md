@@ -155,6 +155,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Sending twice can be worse than not sending at all.
 
+### Readback comes from the remote system
+
+**Decision:** HTTP action targets use the egress client. Delivery verification reads a configured readback URL or state tool. Local send caches are not proof, and they stay isolated per tenant.
+
+**Why:** A target that confirms its own last write can hide a failed delivery, and a shared cache can leak one tenant's send into another.
+
 ## Tools and context
 
 ### Capabilities load when needed

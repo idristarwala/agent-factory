@@ -42,6 +42,8 @@ targets:
 
 Environment: `AGENT_FACTORY_TARGETS_CONFIG`, `AGENT_FACTORY_HTTP_TARGET=name=url`, `AGENT_FACTORY_HTTP_TARGET_URL`. Operator-loaded domain folders may declare `action_targets`. The HTTP API refuses `action_targets` so a caller cannot point the process at an arbitrary URL.
 
+HTTP targets use the egress policy. A loopback or private webhook needs its host in `AGENT_FACTORY_EGRESS_ALLOWLIST`. Configure `readback_url` or `state_url` (or an MCP `state_tool`) if delivery verification should read the remote system. Without that endpoint, verification stays `still_waiting` with note `readback unconfigured`.
+
 Custom Go binaries import `github.com/idristarwala/agent-factory/pkg/factory`, `pkg/target`, and `pkg/source`, then call `RegisterTarget` and `RegisterSource`.
 
 If execute runs with no target registered, the engine refuses and leaves the approval unused so the send can be retried after a target is configured.

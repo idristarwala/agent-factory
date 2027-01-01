@@ -1,18 +1,34 @@
 package target_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/idristarwala/agent-factory/internal/egress"
+	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/pkg/target"
 )
+
+func loopbackHTTP(t *testing.T, cfg target.HTTPConfig) *target.HTTP {
+	t.Helper()
+	policy := egress.LoopbackForTest()
+	cfg.Egress = &policy
+	tgt, err := target.NewHTTP(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tgt
+}
 
 func TestHTTPTargetAppliesApprovedChange(t *testing.T) {
 	var mu sync.Mutex
@@ -47,12 +63,9 @@ func TestHTTPTargetAppliesApprovedChange(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	tgt, err := target.NewHTTP(target.HTTPConfig{
+	tgt := loopbackHTTP(t, target.HTTPConfig{
 		Name: "webhook", URL: srv.URL + "/apply", StateURL: srv.URL + "/state", LookupURL: srv.URL + "/lookup",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	got, err := tgt.ReadState()
 	if err != nil {
 		t.Fatal(err)
@@ -92,10 +105,7 @@ func TestHTTPTargetSignsRetriesAndSendsIdempotencyKey(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"applied": true, "proof": "retried"})
 	}))
 	defer srv.Close()
-	tgt, err := target.NewHTTP(target.HTTPConfig{Name: "signed", URL: srv.URL, HMACSecret: "outbound-secret", MaxRetries: 3})
-	if err != nil {
-		t.Fatal(err)
-	}
+	tgt := loopbackHTTP(t, target.HTTPConfig{Name: "signed", URL: srv.URL, HMACSecret: "outbound-secret", MaxRetries: 3})
 	result := tgt.Send("idem-1", map[string]any{"group": "new"}, nil)
 	if result.Applied == nil || !*result.Applied || result.LostReply {
 		t.Fatalf("send=%#v", result)
@@ -113,10 +123,7 @@ func TestHTTPTargetMarksLostReplyAfterRetryExhaustion(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer srv.Close()
-	tgt, err := target.NewHTTP(target.HTTPConfig{Name: "flaky", URL: srv.URL, MaxRetries: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	tgt := loopbackHTTP(t, target.HTTPConfig{Name: "flaky", URL: srv.URL, MaxRetries: 1})
 	result := tgt.Send("k", map[string]any{"a": 1}, nil)
 	if !result.LostReply {
 		t.Fatalf("expected LostReply after retries, got %#v", result)
@@ -147,6 +154,7 @@ func TestLoadFileAndRegisterHTTPTarget(t *testing.T) {
 	if len(specs) != 1 || specs[0].Name != "warehouse" {
 		t.Fatalf("specs=%#v", specs)
 	}
+	t.Setenv("AGENT_FACTORY_EGRESS_ALLOWLIST", "127.0.0.1,localhost,::1")
 	registered := map[string]target.Target{}
 	if err := target.Register(specs, func(name string, tgt target.Target) { registered[name] = tgt }); err != nil {
 		t.Fatal(err)
@@ -170,5 +178,112 @@ func TestLoadFromEnvHTTPTargetFlag(t *testing.T) {
 	}
 	if len(specs) != 2 {
 		t.Fatalf("specs=%#v", specs)
+	}
+}
+
+func TestHTTPTargetRefusesPrivateLoopbackAndMetadataURLs(t *testing.T) {
+	t.Setenv("AGENT_FACTORY_EGRESS_ALLOWLIST", "")
+	blocked := []string{
+		"http://127.0.0.1/apply",
+		"https://127.0.0.1/apply",
+		"http://localhost/apply",
+		"https://10.0.0.8/apply",
+		"https://192.168.1.10/apply",
+		"https://169.254.169.254/latest/meta-data",
+		"http://[::1]/apply",
+	}
+	for _, raw := range blocked {
+		if _, err := target.NewHTTP(target.HTTPConfig{Name: "blocked", URL: raw}); err == nil {
+			t.Fatalf("expected %s to be refused", raw)
+		}
+	}
+	if _, err := target.NewHTTP(target.HTTPConfig{Name: "state", URL: "https://example.com/apply", StateURL: "https://127.0.0.1/state"}); err == nil {
+		t.Fatal("loopback state_url should be refused")
+	}
+	if _, err := target.NewHTTP(target.HTTPConfig{Name: "lookup", URL: "https://example.com/apply", LookupURL: "http://169.254.169.254/lookup"}); err == nil {
+		t.Fatal("metadata lookup_url should be refused")
+	}
+	if _, err := target.NewHTTP(target.HTTPConfig{Name: "undo", URL: "https://example.com/apply", UndoURL: "https://10.1.2.3/undo"}); err == nil {
+		t.Fatal("private undo_url should be refused")
+	}
+}
+
+func TestHTTPTargetRefusesRedirectToPrivateAddress(t *testing.T) {
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://169.254.169.254/latest", http.StatusFound)
+	}))
+	defer redir.Close()
+	parsed, err := url.Parse(redir.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := egress.Policy{AllowHosts: []string{parsed.Hostname()}}
+	tgt, err := target.NewHTTP(target.HTTPConfig{Name: "redir", URL: redir.URL, Egress: &policy, MaxRetries: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := tgt.Send("k", map[string]any{"a": 1}, nil)
+	if result.Applied != nil && *result.Applied {
+		t.Fatalf("redirect to metadata must fail, got %#v", result)
+	}
+	if !result.LostReply && (result.Applied == nil || *result.Applied) {
+		t.Fatalf("expected refused or lost reply after blocked redirect, got %#v", result)
+	}
+}
+
+func TestHTTPTargetWithoutReadbackDoesNotMatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"applied": true, "proof": "ok"})
+	}))
+	defer srv.Close()
+	tgt := loopbackHTTP(t, target.HTTPConfig{Name: "noread", URL: srv.URL})
+	result := tgt.Send("k", map[string]any{"group": "new"}, nil)
+	if result.Applied == nil || !*result.Applied {
+		t.Fatalf("send=%#v", result)
+	}
+	got := tgt.Verify("k", map[string]any{"group": "new"})
+	if got.State == "matched" {
+		t.Fatalf("unconfigured readback must not match: %#v", got)
+	}
+	if got.Note != "readback unconfigured" {
+		t.Fatalf("note=%q", got.Note)
+	}
+}
+
+func TestHTTPTargetCacheIsTenantIsolatedAndBounded(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		_ = json.NewEncoder(w).Encode(map[string]any{"applied": true, "proof": "ok"})
+	}))
+	defer srv.Close()
+	tgt := loopbackHTTP(t, target.HTTPConfig{Name: "tenant", URL: srv.URL})
+	ctxA := store.WithTenant(context.Background(), "tenant-a")
+	ctxB := store.WithTenant(context.Background(), "tenant-b")
+	first := tgt.SendContext(ctxA, "same-key", map[string]any{"group": "a"}, nil)
+	if first.Applied == nil || !*first.Applied {
+		t.Fatalf("send a=%#v", first)
+	}
+	if !tgt.RemembersContext(ctxA, "same-key") {
+		t.Fatal("tenant a should remember its key")
+	}
+	if tgt.RemembersContext(ctxB, "same-key") {
+		t.Fatal("tenant b must not see tenant a cache")
+	}
+	second := tgt.SendContext(ctxB, "same-key", map[string]any{"group": "b"}, nil)
+	if second.Applied == nil || !*second.Applied {
+		t.Fatalf("send b=%#v", second)
+	}
+	if hits != 2 {
+		t.Fatalf("tenant b reused tenant a idempotency cache, hits=%d", hits)
+	}
+	for i := 0; i < 300; i++ {
+		_ = tgt.SendContext(ctxA, "bound-"+strconv.Itoa(i), map[string]any{"n": i}, nil)
+	}
+	if tgt.RemembersContext(ctxA, "bound-0") {
+		t.Fatal("oldest idempotency entry should have been evicted")
+	}
+	if !tgt.RemembersContext(ctxA, "bound-299") {
+		t.Fatal("recent idempotency entry should remain")
 	}
 }
