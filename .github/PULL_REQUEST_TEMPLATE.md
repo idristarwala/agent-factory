@@ -5,7 +5,7 @@
 Closes #
 
 - **Built by:** <!-- Claude, Grok, Codex, or other -->
-- **Reviewer:** Antigravity <!-- if Antigravity built this, name another agent -->
+- **Reviewer:** <!-- Claude reviews Grok's pull requests. Grok reviews Claude's. -->
 
 ## Handoff
 
@@ -28,5 +28,5 @@ Tick only what you ran on the latest commit. Next to anything unticked, say why.
 
 - [ ] No other open pull request changes the same files, or the overlap is explained above
 - [ ] Up to date with `main`, and CI is green
-- [ ] `gemini-review` label added, unless Antigravity built this
+- [ ] `Ready for review: <full sha>` commented, and the other agent named as reviewer
 - [ ] No release notes or status text added to `CLAUDE.md`, `GEMINI.md`, or other pointer files
