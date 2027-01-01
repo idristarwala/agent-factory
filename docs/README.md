@@ -19,6 +19,7 @@
 
 - [Architecture](ARCHITECTURE.md): components, request flow, storage, and state machines
 - [Design decisions](../DESIGN.md): what was chosen and why
+- [Agent collaboration design](design/agent-collaboration.md): architecture, protocols, memory horizon, and empirical ablation plan (Epic #973)
 - [Safety properties](PROPERTIES.md): the refusal rules and the tests that prove them
 - [Evaluation](evaluation.md): how to score a domain and how releases are measured
 - [Benchmarks](../benchmarks/README.md): results and methodology
