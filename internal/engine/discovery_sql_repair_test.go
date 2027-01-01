@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -48,6 +49,63 @@ func TestDiscoverySQLLiteralProjectionKeepsFromClause(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("literal projection lost the literal: %#v", rows)
+	}
+}
+
+func TestDiscoverySQLAliasProjectionKeepsSliceKey(t *testing.T) {
+	records := []map[string]any{
+		{"id": "1", "group": "a", "value": 1.0},
+		{"id": "2", "group": "b", "value": 9.0},
+	}
+	rows, err := executeDiscoverySQL(`SELECT sql_group, AVG(CAST(value AS REAL)) AS effect FROM records GROUP BY sql_group`, records, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := parseDiscoveryFindings(rows, DiscoveryQueryPlan{Kind: "sql", SliceKeys: []string{"group"}, Measure: "value"})
+	if len(found) != 2 {
+		t.Fatalf("alias projection rows = %#v findings = %#v", rows, found)
+	}
+	seen := map[string]bool{}
+	for _, hit := range found {
+		seen[asString(hit.Slice["group"])] = true
+	}
+	if !seen["a"] || !seen["b"] {
+		t.Fatalf("alias projection dropped the group slice: %#v", found)
+	}
+}
+
+func TestDiscoverySQLAliasesOmittedKeyword(t *testing.T) {
+	records := []map[string]any{
+		{"id": "1", "limit": "low", "store_id": "S2"},
+		{"id": "2", "limit": "high", "store_id": "S4"},
+	}
+	aliases := discoverySQLAliases(records)
+	if aliases["limit"] != "sql_limit" {
+		t.Fatalf("alias = %#v", aliases)
+	}
+	rows, err := executeDiscoverySQL(`SELECT store_id FROM records WHERE sql_limit = 'high'`, records, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || asString(rows[0]["store_id"]) != "S4" {
+		t.Fatalf("sql_limit did not read the limit column: %#v", rows)
+	}
+}
+
+func TestDiscoverySQLAliasAvoidsCaseInsensitiveCollision(t *testing.T) {
+	records := []map[string]any{
+		{"id": "1", "table": "tickets", "SQL_TABLE": "other", "store_id": "S4"},
+	}
+	aliases := discoverySQLAliases(records)
+	if aliases["table"] == "" || strings.EqualFold(aliases["table"], "SQL_TABLE") {
+		t.Fatalf("alias collided with an existing column: %#v", aliases)
+	}
+	rows, err := executeDiscoverySQL(`SELECT store_id FROM records WHERE `+aliases["table"]+` = 'tickets'`, records, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || asString(rows[0]["store_id"]) != "S4" {
+		t.Fatalf("collision-safe alias failed: %#v", rows)
 	}
 }
 

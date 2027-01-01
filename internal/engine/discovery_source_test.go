@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/idristarwala/agent-factory/internal/engine"
+	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -243,6 +244,38 @@ func TestModelPlanDoesNotClaimMismatchedChangeKind(t *testing.T) {
 		if hit.Mechanism == "regime_shift" && hit.Path == "model_plan" {
 			t.Fatalf("a swing name took model-plan credit for a level detector finding: %#v", found)
 		}
+	}
+}
+
+func TestDiscoverySQLAliasProjectionKeepsGroupSlice(t *testing.T) {
+	f := openFactory(t)
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"group"}, Mechanisms: []string{"slice_difference"}})
+	records := []map[string]any{}
+	for i := 0; i < 24; i++ {
+		records = append(records,
+			map[string]any{"id": fmt.Sprintf("a-%d", i), "group": "a", "value": 1.0},
+			map[string]any{"id": fmt.Sprintf("b-%d", i), "group": "b", "value": 20.0},
+		)
+	}
+	prov := scriptedDiscoveryProvider{plan: map[string]any{
+		"kind":    "sql",
+		"sql":     "SELECT sql_group, AVG(CAST(value AS REAL)) AS effect, COUNT(*) AS n FROM records GROUP BY sql_group",
+		"measure": "value",
+	}}
+	f.Provider = prov
+	f.Roles.Worker = prov
+	_, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "group difference", Measures: []string{"value"}, GroupBy: []string{"group"}}, records, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := false
+	for _, hit := range found {
+		if hit.Path == "model_plan" && fmt.Sprint(hit.Slice["group"]) == "b" {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Fatalf("alias projection dropped the group slice: %#v", found)
 	}
 }
 

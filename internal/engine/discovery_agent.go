@@ -530,32 +530,10 @@ func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([
 		return nil, err
 	}
 	defer db.Close()
-	cols := []string{quoteSQLIdent("id") + " TEXT"}
-	names := []string{"id"}
-	seen := map[string]bool{"id": true}
-	extra := []string{}
-	for _, rec := range records {
-		for key := range rec {
-			if !safeSQLIdent(key) || seen[key] {
-				continue
-			}
-			seen[key] = true
-			extra = append(extra, key)
-		}
-	}
-	sort.Strings(extra)
-	sources := []string{"id"}
-	for _, key := range extra {
-		cols = append(cols, quoteSQLIdent(key)+" TEXT")
-		names = append(names, key)
-		sources = append(sources, key)
-		if sqlReservedIdent(key) {
-			alias := discoverySQLAlias(key, seen)
-			seen[alias] = true
-			cols = append(cols, quoteSQLIdent(alias)+" TEXT")
-			names = append(names, alias)
-			sources = append(sources, key)
-		}
+	names, sources, aliases := discoverySQLColumns(records)
+	cols := make([]string, len(names))
+	for i, name := range names {
+		cols[i] = quoteSQLIdent(name) + " TEXT"
 	}
 	if _, err := db.Exec(`CREATE TABLE records (` + strings.Join(cols, ",") + `)`); err != nil {
 		return nil, err
@@ -610,9 +588,60 @@ func executeDiscoverySQL(query string, records []map[string]any, maxRows int) ([
 		for i, name := range colNames {
 			row[name] = sqlCell(vals[i])
 		}
+		restoreDiscoverySQLAliases(row, aliases)
 		out = append(out, row)
 	}
 	return out, rows.Err()
+}
+
+// discoverySQLColumns lists the loaded columns, including a safe alias for each
+// SQLite keyword. Names are unique without regard to case, because SQLite is.
+func discoverySQLColumns(records []map[string]any) (names, sources []string, aliases map[string]string) {
+	names = []string{"id"}
+	sources = []string{"id"}
+	taken := map[string]bool{"id": true}
+	extra := []string{}
+	for _, rec := range records {
+		for key := range rec {
+			folded := strings.ToLower(key)
+			if !safeSQLIdent(key) || taken[folded] {
+				continue
+			}
+			taken[folded] = true
+			extra = append(extra, key)
+		}
+	}
+	sort.Strings(extra)
+	aliases = map[string]string{}
+	for _, key := range extra {
+		names = append(names, key)
+		sources = append(sources, key)
+		if !sqlReservedIdent(key) {
+			continue
+		}
+		alias := discoverySQLAlias(key, taken)
+		taken[strings.ToLower(alias)] = true
+		names = append(names, alias)
+		sources = append(sources, key)
+		aliases[key] = alias
+	}
+	return names, sources, aliases
+}
+
+// restoreDiscoverySQLAliases copies an alias projection back to the original
+// column name, so a slice key such as group is still present.
+func restoreDiscoverySQLAliases(row map[string]any, aliases map[string]string) {
+	for original, alias := range aliases {
+		if _, exists := row[original]; exists {
+			continue
+		}
+		for key, value := range row {
+			if strings.EqualFold(key, alias) {
+				row[original] = value
+				break
+			}
+		}
+	}
 }
 
 func sqlCell(v any) any {
@@ -701,46 +730,49 @@ func quoteSQLIdent(name string) string {
 }
 
 func sqlReservedIdent(name string) bool {
-	switch strings.ToLower(name) {
-	case "table", "index", "order", "group", "check", "default", "select", "from", "where":
-		return true
-	default:
-		return false
-	}
+	_, ok := sqliteKeywords[strings.ToLower(name)]
+	return ok
 }
 
 func discoverySQLAlias(name string, taken map[string]bool) string {
 	base := "sql_" + strings.ToLower(name)
 	alias := base
-	for n := 2; taken[alias]; n++ {
+	for n := 2; taken[strings.ToLower(alias)]; n++ {
 		alias = fmt.Sprintf("%s_%d", base, n)
 	}
 	return alias
 }
 
 func discoverySQLAliases(records []map[string]any) map[string]string {
-	taken := map[string]bool{"id": true}
-	names := []string{}
-	for _, rec := range records {
-		for key := range rec {
-			if !safeSQLIdent(key) || taken[key] {
-				continue
-			}
-			taken[key] = true
-			names = append(names, key)
-		}
-	}
-	sort.Strings(names)
-	out := map[string]string{}
-	for _, key := range names {
-		if !sqlReservedIdent(key) {
-			continue
-		}
-		alias := discoverySQLAlias(key, taken)
-		taken[alias] = true
-		out[key] = alias
-	}
-	return out
+	_, _, aliases := discoverySQLColumns(records)
+	return aliases
+}
+
+// sqliteKeywords is the SQLite keyword list. A column with one of these names
+// is also loaded under a safe alias.
+var sqliteKeywords = map[string]struct{}{
+	"abort": {}, "action": {}, "add": {}, "after": {}, "all": {}, "alter": {}, "always": {}, "analyze": {}, "and": {}, "as": {}, "asc": {}, "attach": {}, "autoincrement": {},
+	"before": {}, "begin": {}, "between": {}, "by": {}, "cascade": {}, "case": {}, "cast": {}, "check": {}, "collate": {}, "column": {}, "commit": {}, "conflict": {}, "constraint": {}, "create": {}, "cross": {}, "current": {}, "current_date": {}, "current_time": {}, "current_timestamp": {},
+	"database": {}, "default": {}, "deferrable": {}, "deferred": {}, "delete": {}, "desc": {}, "detach": {}, "distinct": {}, "do": {}, "drop": {},
+	"each": {}, "else": {}, "end": {}, "escape": {}, "except": {}, "exclude": {}, "exclusive": {}, "exists": {}, "explain": {},
+	"fail": {}, "filter": {}, "first": {}, "following": {}, "for": {}, "foreign": {}, "from": {}, "full": {},
+	"generated": {}, "glob": {}, "group": {}, "groups": {},
+	"having": {},
+	"if":     {}, "ignore": {}, "immediate": {}, "in": {}, "index": {}, "indexed": {}, "initially": {}, "inner": {}, "insert": {}, "instead": {}, "intersect": {}, "into": {}, "is": {}, "isnull": {},
+	"join": {},
+	"key":  {},
+	"last": {}, "left": {}, "like": {}, "limit": {},
+	"match": {}, "materialized": {},
+	"natural": {}, "no": {}, "not": {}, "nothing": {}, "notnull": {}, "null": {}, "nulls": {},
+	"of": {}, "offset": {}, "on": {}, "or": {}, "order": {}, "others": {}, "outer": {}, "over": {},
+	"partition": {}, "plan": {}, "pragma": {}, "preceding": {}, "primary": {},
+	"query": {},
+	"raise": {}, "range": {}, "recursive": {}, "references": {}, "regexp": {}, "reindex": {}, "release": {}, "rename": {}, "replace": {}, "restrict": {}, "returning": {}, "right": {}, "rollback": {}, "row": {}, "rows": {},
+	"savepoint": {}, "select": {}, "set": {},
+	"table": {}, "temp": {}, "temporary": {}, "then": {}, "ties": {}, "to": {}, "transaction": {}, "trigger": {},
+	"unbounded": {}, "union": {}, "unique": {}, "update": {}, "using": {},
+	"vacuum": {}, "values": {}, "view": {}, "virtual": {},
+	"when": {}, "where": {}, "window": {}, "with": {}, "without": {},
 }
 
 func casesToDiscoveryRecords(cases []model.Case) []map[string]any {
