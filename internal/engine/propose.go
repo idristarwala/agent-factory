@@ -219,6 +219,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 	}
 	beforeLessons := answer
 	answer, _ = f.applyLessons(ctx, c.ID, cfg, facts, answer)
+	rawAnswer := answer
 	answer = f.applyOutcomeCalibration(d, answer)
 	if domainHasFields(d) {
 		if !answersEqual(beforeLessons, answer) {
@@ -328,7 +329,7 @@ func (f *Factory) Propose(caseID, configurationID string) (model.Proposal, error
 		_ = f.settleModelCall(d, "worker", reservation, cost, resp.Usage, false)
 		return model.Proposal{}, err
 	}
-	f.recordLivePrediction(d, c, prop)
+	f.recordLivePrediction(d, c, prop, rawAnswer)
 	_ = f.Store.BindImagesToProposal(c.ID, prop.ID)
 	held, err := f.applyPinHold(prop, c, d)
 	if err != nil {
@@ -627,9 +628,6 @@ func (f *Factory) Check(proposalID string, skip map[string]bool) ([]model.CheckR
 	if d.DecisionMemory.Enabled && !contains(names, "case_citations") {
 		names = append(append([]string{}, names...), "case_citations")
 	}
-	if outcomeAutonomyOn(d) && !contains(names, "outcome_verification") {
-		names = append(append([]string{}, names...), "outcome_verification")
-	}
 	var results []model.CheckResult
 	retryReasons := []string{}
 	retryLimit := 0
@@ -771,11 +769,6 @@ func (f *Factory) retryAfterChecks(c model.Case, d model.Domain, reasons []strin
 
 func (f *Factory) runCheck(name string, prop model.Proposal, d model.Domain) (model.CheckFinding, string) {
 	switch name {
-	case "outcome_verification":
-		if blocked, detail := f.outcomeVerificationBlocks(d, prop); blocked {
-			return model.CheckFailed, detail
-		}
-		return model.CheckPassed, "meets the outcome verification floor"
 	case "format":
 		if prop.Complete && !prop.Truncated {
 			if domainHasFields(d) && prop.AnswerKind != model.AnswerCannotAnswer && len(prop.Fields) == 0 {

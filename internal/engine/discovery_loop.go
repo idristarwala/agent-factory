@@ -670,7 +670,7 @@ func (f *Factory) callDiscoveryRegistryTool(d model.Domain, name string, args ma
 	if _, offered := findTool(f.domainForecastTools(d), name); offered {
 		args = f.applyOutcomeForecastPolicy(d, args)
 		got, _, err := f.handleForecastTool(name, args)
-		return f.scaleForecastResult(d, got), err
+		return got, err
 	}
 	return nil, fmt.Errorf("unknown discovery tool %s", name)
 }

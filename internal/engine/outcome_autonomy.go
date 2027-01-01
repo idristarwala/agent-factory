@@ -29,6 +29,7 @@ const (
 	defaultLoopBudgetUSD         = 1.0
 	defaultActionCostUSD         = 0.10
 	defaultCostWindowHours       = 24
+	defaultMeasureAfterHours     = 1
 	defaultMetricField           = "metric"
 )
 
@@ -77,6 +78,9 @@ func normalizeOutcomeAutonomy(cfg model.OutcomeAutonomyConfig) model.OutcomeAuto
 	}
 	if cfg.CostWindowHours <= 0 {
 		cfg.CostWindowHours = defaultCostWindowHours
+	}
+	if cfg.MeasureAfterHours <= 0 {
+		cfg.MeasureAfterHours = defaultMeasureAfterHours
 	}
 	if strings.TrimSpace(cfg.MetricField) == "" {
 		cfg.MetricField = defaultMetricField
@@ -156,6 +160,18 @@ func (f *Factory) listTrust(domainID string) ([]model.FindingTypeTrust, error) {
 	return out, nil
 }
 
+func scoredOutcome(item model.OutcomeScore) bool {
+	if item.Kind == model.OutcomeKindAction && item.ActionResult == "" {
+		return false
+	}
+	if item.Metrics != nil {
+		if _, ok := item.Metrics["unscored"]; ok {
+			return false
+		}
+	}
+	return item.ID != ""
+}
+
 func (f *Factory) listOutcomeScores(domainID, findingType string) ([]model.OutcomeScore, error) {
 	rows, err := f.findDomain("outcome_score", domainID)
 	if err != nil {
@@ -168,6 +184,9 @@ func (f *Factory) listOutcomeScores(domainID, findingType string) ([]model.Outco
 			continue
 		}
 		if findingType != "" && item.FindingType != findingType {
+			continue
+		}
+		if !scoredOutcome(item) {
 			continue
 		}
 		out = append(out, item)
@@ -203,6 +222,14 @@ func recentScores(scores []model.OutcomeScore, window int) []model.OutcomeScore 
 }
 
 func (f *Factory) findingTypeForOutcome(d model.Domain, in OutcomeInput, pred model.LivePrediction) string {
+	if in.ActionID != "" {
+		if action, err := f.getAction(in.ActionID); err == nil && action.DomainID == d.ID {
+			if action.FindingType != "" {
+				return action.FindingType
+			}
+			return f.findingTypeForAction(d, action)
+		}
+	}
 	if strings.TrimSpace(in.FindingType) != "" {
 		return strings.TrimSpace(in.FindingType)
 	}
@@ -261,7 +288,7 @@ func (f *Factory) scoreOutcomeRecord(d model.Domain, in OutcomeInput, out model.
 	score := model.OutcomeScore{
 		ID: ids.New("osc"), DomainID: d.ID, FindingType: findingType, OutcomeID: out.ID,
 		PredictionID: pred.ID, FindingID: in.FindingID, ActionID: in.ActionID, CaseID: out.CaseID,
-		ModelName: first(in.ModelName, predModelName(pred)), VerificationIDs: append([]string{}, in.VerificationIDs...),
+		ModelName: knownForecastModel(first(pred.ModelName, first(predModelName(pred), in.ModelName))), VerificationIDs: append([]string{}, in.VerificationIDs...),
 		Seq: len(existing) + 1, CreatedAt: f.Clock.NowISO(), Metrics: map[string]any{},
 	}
 	if out.PreviousID != "" {
@@ -334,6 +361,9 @@ func (f *Factory) scoreOutcomeRecord(d model.Domain, in OutcomeInput, out model.
 		}
 		if predicted, ok := learning.ParseScoreNumber(f.predictionValue(out)); ok {
 			score.Metrics["predicted"] = predicted
+		}
+		if raw, ok := learning.ParseScoreNumber(f.rawPredictionValue(out, pred)); ok {
+			score.Metrics["raw_predicted"] = raw
 		}
 		if actual, ok := learning.ParseScoreNumber(out.Actual); ok {
 			score.Metrics["actual"] = actual
@@ -608,6 +638,9 @@ func (f *Factory) liveActionsForTypeTx(tx *sql.Tx, domainID, findingType, exclud
 		if action.State == model.ActionUndone || action.State == model.ActionDidNotHappen {
 			continue
 		}
+		if action.HigherIsBetter == nil && d.OutcomeAutonomy.HigherIsBetter == nil {
+			continue
+		}
 		if !scored[actionID] {
 			n++
 		}
@@ -668,9 +701,15 @@ func (f *Factory) gateOutcomeAutonomyExecute(d model.Domain, action model.Action
 		})
 		return f.refuse("Execute", "cost cap reached for finding type "+findingType)
 	}
-	policy := f.loadPolicy(d)
-	if policy.LoopSpentUSD+cost > cfg.LoopBudgetUSD {
+	loopSpent, err := f.loopSpendInWindow(d.ID, action.ID)
+	if err != nil {
+		return err
+	}
+	if loopSpent+cost > cfg.LoopBudgetUSD {
 		return f.refuse("Execute", "outcome loop budget reached")
+	}
+	if err := f.requireMeasurableAction(d, action); err != nil {
+		return err
 	}
 	return nil
 }
@@ -706,8 +745,11 @@ func (f *Factory) reserveOutcomeAutonomySlotTx(tx *sql.Tx, d model.Domain, actio
 	if spent+cost > capCost {
 		return f.refuse("Execute", "cost cap reached for finding type "+findingType)
 	}
-	policy := f.loadPolicy(d)
-	if policy.LoopSpentUSD+cost > cfg.LoopBudgetUSD {
+	loopSpent, err := f.loopSpendInWindowTx(tx, d.ID, action.ID)
+	if err != nil {
+		return err
+	}
+	if loopSpent+cost > cfg.LoopBudgetUSD {
 		return f.refuse("Execute", "outcome loop budget reached")
 	}
 	return f.Store.PutTx(tx, "canary_action", action.ID, map[string]any{
@@ -883,8 +925,14 @@ func (f *Factory) feedOutcomePolicy(d model.Domain) error {
 			candidate.VerificationMinScore = current.VerificationMinScore - 0.02
 		}
 	}
-	bestModel, bestMean := current.SelectedModel, -1.0
+	bestModel, bestMean := "", -1.0
+	if knownForecastModel(current.SelectedModel) != "" {
+		bestModel = current.SelectedModel
+	}
 	for name, vals := range modelMeans {
+		if knownForecastModel(name) == "" || len(vals) < cfg.CalibrationMinSamples {
+			continue
+		}
 		m := 0.0
 		for _, v := range vals {
 			m += v
@@ -947,7 +995,7 @@ func calibrationScaleFromScores(scores []model.OutcomeScore) (float64, bool) {
 	var sumActual, sumPredicted float64
 	n := 0
 	for _, item := range scores {
-		predicted, pok := learning.ParseScoreNumber(item.Metrics["predicted"])
+		predicted, pok := rawScorePrediction(item)
 		actual, aok := learning.ParseScoreNumber(item.Metrics["actual"])
 		if !pok || !aok || predicted == 0 {
 			continue
@@ -981,7 +1029,7 @@ func policyHoldoutScore(d model.Domain, scores []model.OutcomeScore, policy mode
 	var sum float64
 	n := 0
 	for _, item := range scores {
-		predicted, pok := learning.ParseScoreNumber(item.Metrics["predicted"])
+		predicted, pok := rawScorePrediction(item)
 		actual, aok := learning.ParseScoreNumber(item.Metrics["actual"])
 		if !pok || !aok {
 			sum += item.Score
@@ -1176,6 +1224,9 @@ func (f *Factory) collectActionOutcomes(d model.Domain) (int, error) {
 		if action.PreMetric == nil {
 			continue
 		}
+		if !f.actionReadyToMeasure(cfg, action) {
+			continue
+		}
 		tgt := f.targetFor(action.Target)
 		if tgt == nil {
 			continue
@@ -1241,20 +1292,6 @@ func (f *Factory) recordActionBaseline(d model.Domain, action *model.Action) {
 	}
 }
 
-func (f *Factory) chargeOutcomeLoop(d model.Domain, cost float64) error {
-	if !outcomeAutonomyOn(d) {
-		return nil
-	}
-	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
-	policy := f.loadPolicy(d)
-	if policy.LoopSpentUSD+cost > cfg.LoopBudgetUSD {
-		return f.refuse("Execute", "outcome loop budget reached")
-	}
-	policy.LoopSpentUSD += cost
-	policy.UpdatedAt = f.Clock.NowISO()
-	return f.save("outcome_policy", policy.ID, policy)
-}
-
 func (f *Factory) applyOutcomeCalibration(d model.Domain, answer any) any {
 	if !outcomeAutonomyOn(d) {
 		return answer
@@ -1263,10 +1300,62 @@ func (f *Factory) applyOutcomeCalibration(d model.Domain, answer any) any {
 	if policy.CalibrationScale == 0 || policy.CalibrationScale == 1 {
 		return answer
 	}
+	field := scoredForecastField(d)
+	if field == "" {
+		return answer
+	}
 	scale := policy.CalibrationScale
-	adj := learning.NumericAdjustment{Multiply: &scale}
+	adj := learning.NumericAdjustment{Field: field, Multiply: &scale}
+	for _, spec := range d.AnswerFields {
+		if spec.Name != field {
+			continue
+		}
+		adj.Min = spec.Min
+		adj.Max = spec.Max
+	}
 	next, _ := learning.ApplyNumericAdjustments(answer, []learning.NumericAdjustment{adj})
+	if spec, ok := answerField(d, field); ok && strings.EqualFold(spec.Type, "integer") {
+		next = roundAnswerField(next, field)
+	}
 	return next
+}
+
+func scoredForecastField(d model.Domain) string {
+	for _, field := range d.AnswerFields {
+		if strings.EqualFold(field.Type, "number") || strings.EqualFold(field.Type, "integer") {
+			return field.Name
+		}
+	}
+	return ""
+}
+
+func answerField(d model.Domain, name string) (model.AnswerField, bool) {
+	for _, field := range d.AnswerFields {
+		if field.Name == name {
+			return field, true
+		}
+	}
+	return model.AnswerField{}, false
+}
+
+func roundAnswerField(answer any, field string) any {
+	m, ok := answer.(map[string]any)
+	if !ok {
+		return answer
+	}
+	n, ok := learning.ParseScoreNumber(m[field])
+	if !ok {
+		return answer
+	}
+	copied := map[string]any{}
+	for k, v := range m {
+		copied[k] = v
+	}
+	copied[field] = float64(int(n + 0.5))
+	if n < 0 {
+		copied[field] = float64(int(n - 0.5))
+	}
+	return copied
 }
 
 func (f *Factory) applyOutcomeForecastPolicy(d model.Domain, args map[string]any) map[string]any {
@@ -1278,69 +1367,119 @@ func (f *Factory) applyOutcomeForecastPolicy(d model.Domain, args map[string]any
 	}
 	policy := f.loadPolicy(d)
 	modelName := strings.TrimSpace(fmt.Sprint(args["model"]))
-	if policy.SelectedModel != "" && (modelName == "" || modelName == "<nil>" || modelName == "auto") {
-		args["model"] = policy.SelectedModel
+	selected := knownForecastModel(policy.SelectedModel)
+	if selected != "" && (modelName == "" || modelName == "<nil>" || modelName == "auto") {
+		args["model"] = selected
 	}
 	return args
 }
 
-func (f *Factory) scaleForecastResult(d model.Domain, got any) any {
-	if !outcomeAutonomyOn(d) {
-		return got
+func rawScorePrediction(item model.OutcomeScore) (float64, bool) {
+	if item.Metrics == nil {
+		return 0, false
 	}
-	policy := f.loadPolicy(d)
-	if policy.CalibrationScale == 0 || policy.CalibrationScale == 1 {
-		return got
+	if n, ok := learning.ParseScoreNumber(item.Metrics["raw_predicted"]); ok {
+		return n, true
 	}
-	return scaleForecastValue(got, policy.CalibrationScale)
+	return learning.ParseScoreNumber(item.Metrics["predicted"])
 }
 
-func scaleForecastValue(got any, scale float64) any {
-	switch v := got.(type) {
-	case map[string]any:
-		out := map[string]any{}
-		for k, item := range v {
-			if k == "forecast" || k == "point" || k == "values" || k == "mean" {
-				out[k] = scaleForecastValue(item, scale)
-				continue
-			}
-			out[k] = item
-		}
-		return out
-	case []any:
-		out := make([]any, len(v))
-		for i, item := range v {
-			out[i] = scaleForecastValue(item, scale)
-		}
-		return out
-	case []float64:
-		out := make([]float64, len(v))
-		for i, item := range v {
-			out[i] = item * scale
-		}
-		return out
+func knownForecastModel(name string) string {
+	name = strings.TrimSpace(strings.ToLower(name))
+	name = strings.TrimPrefix(name, "go-fallback-")
+	if name == "go-fallback" {
+		return "go-fallback"
+	}
+	switch name {
+	case "naive", "seasonal_naive", "theta", "arima", "holt_winters", "mstl", "croston", "sba", "tsb", "auto":
+		return name
 	default:
-		if n, ok := learning.ParseScoreNumber(got); ok {
-			return n * scale
-		}
-		return got
+		return ""
 	}
 }
 
-func (f *Factory) outcomeVerificationBlocks(d model.Domain, prop model.Proposal) (bool, string) {
-	if !outcomeAutonomyOn(d) {
-		return false, ""
+func (f *Factory) rememberForecastModel(caseID string, result any) {
+	row, ok := result.(map[string]any)
+	if !ok || caseID == "" {
+		return
 	}
-	policy := f.loadPolicy(d)
-	confidence := 1 - prop.Doubt
-	if confidence < policy.VerificationMinScore {
-		return true, fmt.Sprintf("proposal confidence %.2f is below the outcome verification floor %.2f", confidence, policy.VerificationMinScore)
+	name := knownForecastModel(fmt.Sprint(row["selected"]))
+	if name == "" {
+		name = knownForecastModel(fmt.Sprint(row["model"]))
 	}
+	if name == "" {
+		return
+	}
+	_ = f.save("forecast_model", caseID, map[string]any{"id": caseID, "case_id": caseID, "model": name})
+}
+
+func (f *Factory) forecastModelForCase(caseID string) string {
+	raw, _ := f.Store.Get("forecast_model", caseID)
+	if raw == nil {
+		return ""
+	}
+	return knownForecastModel(fmt.Sprint(raw["model"]))
+}
+
+func (f *Factory) loopSpendInWindow(domainID, excludeActionID string) (float64, error) {
+	return f.loopSpendInWindowTx(nil, domainID, excludeActionID)
+}
+
+func (f *Factory) loopSpendInWindowTx(tx *sql.Tx, domainID, excludeActionID string) (float64, error) {
+	var rows []map[string]any
+	var err error
+	if tx != nil {
+		rows, err = f.Store.FindTx(tx, "canary_action", "domain_id", domainID)
+	} else {
+		rows, err = f.findDomain("canary_action", domainID)
+	}
+	if err != nil {
+		return 0, err
+	}
+	d, _ := f.getDomain(domainID)
 	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
-	scores, _ := f.listOutcomeScores(d.ID, "")
-	recent := recentScores(scores, cfg.DriftWindow)
-	if len(recent) >= cfg.MinScoredOutcomes && meanScore(recent) < policy.VerificationMinScore {
-		return true, fmt.Sprintf("recent outcome scores %.2f are below the verification floor %.2f", meanScore(recent), policy.VerificationMinScore)
+	cutoff := f.Clock.Now().Add(-time.Duration(cfg.CostWindowHours) * time.Hour)
+	var spent float64
+	for _, raw := range rows {
+		item, err := decode[map[string]any](raw)
+		if err != nil {
+			continue
+		}
+		actionID, _ := item["action_id"].(string)
+		if actionID == "" || actionID == excludeActionID {
+			continue
+		}
+		created := fmt.Sprint(item["created_at"])
+		if ts, parseErr := time.Parse(clock.RFC3339FixedNano, created); parseErr == nil && ts.Before(cutoff) {
+			continue
+		}
+		if cost, ok := learning.ParseScoreNumber(item["cost_usd"]); ok {
+			spent += cost
+		}
 	}
-	return false, ""
+	return spent, nil
+}
+
+func (f *Factory) requireMeasurableAction(d model.Domain, action model.Action) error {
+	cfg := normalizeOutcomeAutonomy(d.OutcomeAutonomy)
+	direction := action.HigherIsBetter
+	if direction == nil {
+		direction = cfg.HigherIsBetter
+	}
+	if direction == nil {
+		return f.refuse("Execute", "outcome autonomy needs higher_is_better before an action can run")
+	}
+	if action.PreMetric == nil {
+		return f.refuse("Execute", "outcome autonomy needs a readable "+cfg.MetricField+" metric before an action can run")
+	}
+	return nil
+}
+
+func (f *Factory) actionReadyToMeasure(cfg model.OutcomeAutonomyConfig, action model.Action) bool {
+	stamp := first(action.SentAt, action.CreatedAt)
+	ts, err := time.Parse(clock.RFC3339FixedNano, stamp)
+	if err != nil {
+		return true
+	}
+	return !f.Clock.Now().Before(ts.Add(time.Duration(cfg.MeasureAfterHours) * time.Hour))
 }

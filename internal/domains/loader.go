@@ -258,6 +258,9 @@ func validateOutcomeAutonomy(d *Domain) error {
 	if cfg.CostWindowHours < 0 {
 		return fmt.Errorf("outcome_autonomy cost_window_hours must be zero or positive")
 	}
+	if cfg.MeasureAfterHours < 0 {
+		return fmt.Errorf("outcome_autonomy measure_after_hours must be zero or positive")
+	}
 	return nil
 }
 

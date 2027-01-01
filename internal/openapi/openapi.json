@@ -2117,6 +2117,9 @@
               "loop_budget_usd": {
                 "type": "number"
               },
+              "measure_after_hours": {
+                "type": "integer"
+              },
               "metric_field": {
                 "type": "string"
               },

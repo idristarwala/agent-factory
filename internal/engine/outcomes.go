@@ -36,10 +36,10 @@ type OutcomeInput struct {
 	VerificationIDs []string `json:"verification_ids"`
 }
 
-func (f *Factory) recordLivePrediction(d model.Domain, c model.Case, prop model.Proposal) {
+func (f *Factory) recordLivePrediction(d model.Domain, c model.Case, prop model.Proposal, raw any) {
 	pred := model.LivePrediction{
 		ID: ids.New("prd"), DomainID: d.ID, CaseID: c.ID, ProposalID: prop.ID,
-		Predicted: prop.Answer, LessonIDs: append([]string{}, prop.LessonIDs...),
+		Predicted: prop.Answer, RawPredicted: raw, LessonIDs: append([]string{}, prop.LessonIDs...),
 		ConfigurationID: prop.ConfigurationID, CreatedAt: f.Clock.NowISO(),
 	}
 	if domainHasFields(d) {
@@ -50,10 +50,12 @@ func (f *Factory) recordLivePrediction(d model.Domain, c model.Case, prop model.
 			}
 		}
 	}
-	if outcomeAutonomyOn(d) {
-		if modelName := f.loadPolicy(d).SelectedModel; modelName != "" {
-			pred.Metrics = map[string]any{"model": modelName}
-		}
+	if modelName := f.forecastModelForCase(c.ID); modelName != "" {
+		pred.ModelName = modelName
+		pred.Metrics = map[string]any{"model": modelName}
+	} else if !f.liveWorker() {
+		pred.ModelName = "go-fallback"
+		pred.Metrics = map[string]any{"model": "go-fallback"}
 	}
 	_ = f.save("live_prediction", pred.ID, pred)
 }
@@ -276,6 +278,23 @@ func (f *Factory) predictionValue(out model.LiveOutcome) any {
 		}
 	}
 	return pred.Predicted
+}
+
+func (f *Factory) rawPredictionValue(out model.LiveOutcome, pred model.LivePrediction) any {
+	raw := pred.RawPredicted
+	if raw == nil {
+		raw = pred.Predicted
+	}
+	target := out.TargetField
+	if target == "" {
+		target = pred.TargetField
+	}
+	if target != "" {
+		if m, ok := raw.(map[string]any); ok {
+			return m[target]
+		}
+	}
+	return raw
 }
 
 func (f *Factory) scorePrediction(d model.Domain, pred model.LivePrediction, actual any, field string) (float64, map[string]any) {

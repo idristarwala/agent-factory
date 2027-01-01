@@ -285,11 +285,12 @@ outcome_autonomy:
   loop_budget_usd: 1
   action_cost_usd: 0.10
   cost_window_hours: 24
+  measure_after_hours: 1
   metric_field: metric
   higher_is_better: false
 ```
 
-`outcome_autonomy` stays opt-in. New finding types start as canaries. After `min_scored_outcomes` at or above `promote_score`, trust expands. Drift or a recent mean below `demote_score` demotes the type. Execute then requires a target that can undo. A canary slot is held only while the action is waiting for an outcome, and the cost cap counts spend inside `cost_window_hours`. The scheduler reads `metric_field` after execute and records the action outcome. Set `higher_is_better` on the domain, or pass it on the outcome; without a direction the action is not scored or rolled back. An `action_id` or `finding_id` from another domain is refused. Learned calibration, model choice, and the verification floor are applied to later forecasts and checks, and a change that worsens holdout error is discarded.
+`outcome_autonomy` stays opt-in. New finding types start as canaries. After `min_scored_outcomes` at or above `promote_score`, trust expands. Drift or a recent mean below `demote_score` demotes the type. Execute then requires a target that can undo. A canary slot is held only while the action is waiting for an outcome, and the cost cap counts spend inside `cost_window_hours`. The scheduler reads `metric_field` after `measure_after_hours` (default 1) and records the action outcome. Set `higher_is_better` on the domain; Execute refuses an action when the direction or the metric cannot be read. An `action_id` or `finding_id` from another domain is refused. Learned calibration, model choice, and the verification floor are applied to later forecasts and checks, and a change that worsens holdout error is discarded.
 
 ## Governance and tool permissions
 

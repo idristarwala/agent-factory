@@ -2139,6 +2139,8 @@ type LivePrediction struct {
 	MatchedOutcomeID  string         `json:"matched_outcome_id,omitempty"`
 	Score             *float64       `json:"score,omitempty"`
 	Metrics           map[string]any `json:"metrics,omitempty"`
+	RawPredicted      any            `json:"raw_predicted,omitempty"`
+	ModelName         string         `json:"model_name,omitempty"`
 }
 
 // LiveOutcome is a realized actual linked to a prior prediction.

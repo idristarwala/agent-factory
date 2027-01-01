@@ -65,6 +65,7 @@ func TestOutcomeAuditConcurrentAppends(t *testing.T) {
 			t.Fatal(err)
 		}
 		const n = 8
+		domainID := "dom-concurrent-" + filepath.Base(t.TempDir())
 		var wg sync.WaitGroup
 		errs := make(chan error, n)
 		for i := 0; i < n; i++ {
@@ -72,7 +73,7 @@ func TestOutcomeAuditConcurrentAppends(t *testing.T) {
 			go func(i int) {
 				defer wg.Done()
 				_, err := st.AppendOutcomeAudit(model.OutcomeAuditEntry{
-					ID: "aud-c-" + string(rune('a'+i)), DomainID: "dom-a", Kind: "score", CreatedAt: "2026-01-01T00:00:00.000000000Z",
+					ID: domainID + "-aud-" + string(rune('a'+i)), DomainID: domainID, Kind: "score", CreatedAt: "2026-01-01T00:00:00.000000000Z",
 				})
 				errs <- err
 			}(i)
@@ -85,7 +86,7 @@ func TestOutcomeAuditConcurrentAppends(t *testing.T) {
 				t.Fatalf("%s concurrent append: %v", dsn, err)
 			}
 		}
-		rows, err := st.ListOutcomeAudit("dom-a")
+		rows, err := st.ListOutcomeAudit(domainID)
 		if err != nil {
 			_ = st.Close()
 			t.Fatal(err)
@@ -94,7 +95,7 @@ func TestOutcomeAuditConcurrentAppends(t *testing.T) {
 			_ = st.Close()
 			t.Fatalf("%s kept %d concurrent audit rows, want %d", dsn, len(rows), n)
 		}
-		if err := st.VerifyOutcomeAudit("dom-a"); err != nil {
+		if err := st.VerifyOutcomeAudit(domainID); err != nil {
 			_ = st.Close()
 			t.Fatalf("%s verify: %v", dsn, err)
 		}

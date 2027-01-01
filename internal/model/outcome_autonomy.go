@@ -50,6 +50,7 @@ type OutcomeAutonomyConfig struct {
 	LoopBudgetUSD         float64 `json:"loop_budget_usd,omitempty" yaml:"loop_budget_usd"`
 	ActionCostUSD         float64 `json:"action_cost_usd,omitempty" yaml:"action_cost_usd"`
 	CostWindowHours       int     `json:"cost_window_hours,omitempty" yaml:"cost_window_hours"`
+	MeasureAfterHours     int     `json:"measure_after_hours,omitempty" yaml:"measure_after_hours"`
 	MetricField           string  `json:"metric_field,omitempty" yaml:"metric_field"`
 	HigherIsBetter        *bool   `json:"higher_is_better,omitempty" yaml:"higher_is_better"`
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/engine"
@@ -65,13 +66,20 @@ func defineAutonomyParcelDomain(t *testing.T, f *engine.Factory, mode string) mo
 		Checks:           []map[string]any{{"name": "format"}, {"name": "allowed"}, {"name": "citations"}},
 		RandomReviewRate: engine.Float64Ptr(-1),
 		GovernanceMode:   mode,
-		OutcomeAutonomy:  autonomyConfig(),
+		OutcomeAutonomy:  autonomyParcelConfig(),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	attach(f, d.ID)
 	return d
+}
+
+func autonomyParcelConfig() model.OutcomeAutonomyConfig {
+	cfg := autonomyConfig()
+	lowerBetter := false
+	cfg.HigherIsBetter = &lowerBetter
+	return cfg
 }
 
 func scoreForecasts(t *testing.T, f *engine.Factory, domainID string, n int, actual float64, prefix string) {
@@ -199,7 +207,7 @@ func TestOutcomeAutonomyCanaryCapAndRollbackRequired(t *testing.T) {
 	f := openFactory(t)
 	d := defineAutonomyParcelDomain(t, f, model.GovernanceAutonomous)
 	fake := internaltarget.NewFake()
-	fake.State = map[string]any{"weight": 2}
+	fake.State = map[string]any{"weight": 2, "metric": 10.0}
 	f.RegisterTarget("fake", fake)
 
 	action, _ := authorizedAutonomyAction(t, f, d, "fake", "parcel-canary-1")
@@ -213,7 +221,7 @@ func TestOutcomeAutonomyCanaryCapAndRollbackRequired(t *testing.T) {
 
 	blocked := internaltarget.NewFake()
 	blocked.UndoDisabled = true
-	blocked.State = map[string]any{"weight": 2}
+	blocked.State = map[string]any{"weight": 2, "metric": 10.0}
 	f.RegisterTarget("no-undo", blocked)
 	noUndo, _ := authorizedAutonomyAction(t, f, d, "no-undo", "parcel-canary-3")
 	if _, err := f.Execute(noUndo.ID, nil); err == nil {
@@ -250,7 +258,7 @@ func TestOutcomeAutonomyAutomaticRollbackAndFailedRollback(t *testing.T) {
 	f2 := openFactory(t)
 	dFail := defineAutonomyParcelDomain(t, f2, model.GovernanceAutonomous)
 	broken := internaltarget.NewFake()
-	broken.State = map[string]any{"weight": 2}
+	broken.State = map[string]any{"weight": 2, "metric": 10.0}
 	f2.RegisterTarget("broken", broken)
 	brokenAction, _ := authorizedAutonomyAction(t, f2, dFail, "broken", "parcel-roll-fail")
 	if _, err := f2.Execute(brokenAction.ID, nil); err != nil {
@@ -533,19 +541,21 @@ func TestOutcomeAutonomyRejectsForeignActionAndFinding(t *testing.T) {
 func TestOutcomeAutonomyUnknownDirectionDoesNotRollback(t *testing.T) {
 	f := openFactory(t)
 	d := defineAutonomyParcelDomain(t, f, model.GovernanceAutonomous)
+	loaded, err := f.Store.Get("domain", d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := autonomyConfig()
+	loaded["outcome_autonomy"] = cfg
+	if err := f.Store.Put("domain", d.ID, loaded); err != nil {
+		t.Fatal(err)
+	}
 	fake := internaltarget.NewFake()
 	fake.State = map[string]any{"weight": 2, "metric": 10.0}
 	f.RegisterTarget("fake", fake)
 	action, _ := authorizedAutonomyAction(t, f, d, "fake", "parcel-dir-1")
-	if _, err := f.Execute(action.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	pre, post := 10.0, 20.0
-	if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
-		DomainID: d.ID, CaseID: action.CaseID, Actual: 20.0, ActionID: action.ID,
-		PreMetric: &pre, PostMetric: &post, IdempotencyKey: "dir-1",
-	}); err != nil {
-		t.Fatal(err)
+	if _, err := f.Execute(action.ID, nil); err == nil {
+		t.Fatal("execute must refuse an action when higher_is_better is unset")
 	}
 	raw, err := f.Store.Get("action", action.ID)
 	if err != nil {
@@ -563,22 +573,15 @@ func TestOutcomeAutonomyMissingBaselineDoesNotFail(t *testing.T) {
 	fake.State = map[string]any{"weight": 2}
 	f.RegisterTarget("fake", fake)
 	action, _ := authorizedAutonomyAction(t, f, d, "fake", "parcel-base-1")
-	if _, err := f.Execute(action.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	lowerBetter := false
-	if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
-		DomainID: d.ID, CaseID: action.CaseID, Actual: 20.0, ActionID: action.ID,
-		HigherIsBetter: &lowerBetter, IdempotencyKey: "base-1",
-	}); err != nil {
-		t.Fatal(err)
+	if _, err := f.Execute(action.ID, nil); err == nil {
+		t.Fatal("execute must refuse an action whose metric cannot be read")
 	}
 	raw, err := f.Store.Get("action", action.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if autonomySprint(raw["state"]) == string(model.ActionUndone) {
-		t.Fatal("a missing baseline must not roll the action back")
+	if autonomySprint(raw["state"]) == string(model.ActionUndone) || autonomySprint(raw["state"]) == string(model.ActionConfirmed) {
+		t.Fatal("a missing baseline must not send or reverse the action")
 	}
 }
 
@@ -670,7 +673,7 @@ func TestOutcomeAutonomyRefusedExecuteDoesNotConsumeSlot(t *testing.T) {
 	f := openFactory(t)
 	d := defineAutonomyParcelDomain(t, f, model.GovernanceAutonomous)
 	fake := internaltarget.NewFake()
-	fake.State = map[string]any{"weight": 2}
+	fake.State = map[string]any{"weight": 2, "metric": 10.0}
 	f.RegisterTarget("fake", fake)
 	action, _ := authorizedAutonomyAction(t, f, d, "fake", "parcel-refuse-1")
 	if _, err := f.Execute(action.ID, map[string]any{"mark": "other"}); err == nil {
@@ -729,6 +732,18 @@ func TestOutcomeAutonomyAutomaticActionOutcomes(t *testing.T) {
 	if _, err := f.Execute(action.ID, nil); err != nil {
 		t.Fatal(err)
 	}
+	fake.State["metric"] = 20.0
+	if _, err := f.CloseAllOutcomeLoops(); err != nil {
+		t.Fatal(err)
+	}
+	early, err := f.Store.Get("action", action.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if autonomySprint(early["state"]) != string(model.ActionConfirmed) {
+		t.Fatalf("the loop must wait for measure_after_hours, got %#v", early["state"])
+	}
+	f.Clock.(*clock.Frozen).Advance(time.Hour)
 	fake.State["metric"] = 20.0
 	if _, err := f.CloseAllOutcomeLoops(); err != nil {
 		t.Fatal(err)
@@ -821,5 +836,104 @@ func TestOutcomeAutonomyFindingTrustReachesActions(t *testing.T) {
 	}
 	if _, err := f.Execute(action2.ID, nil); err != nil {
 		t.Fatalf("promoted finding trust should let a second action of that type run: %v", err)
+	}
+}
+
+func TestOutcomeAutonomyScoresActionWithSavedFindingType(t *testing.T) {
+	f := openFactory(t)
+	d := defineAutonomyParcelDomain(t, f, model.GovernanceAutonomous)
+	finding, err := f.SubmitFinding(owner().ID, engine.FindingInput{
+		DomainID: d.ID, Statement: "Regime shift", Slice: "parcel", Mechanism: "regime_shift",
+		DatasetRef: "parcel", Supporting: []model.FindingEvidence{{Ref: "parcel-score-type"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := internaltarget.NewFake()
+	fake.State = map[string]any{"weight": 2, "metric": 10.0}
+	f.RegisterTarget("fake", fake)
+	srcPutParcel(f, d.ID, "parcel-score-type")
+	c, err := f.Admit(d.ID, "parcel-score-type", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Observe(c.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Check(prop.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Decide(prop.ID, owner().ID, "accept", "ok", ""); err != nil {
+		t.Fatal(err)
+	}
+	action, preview, err := f.Preview(c.ID, "fake", map[string]any{"mark": "complete", "finding_id": finding.ID}, map[string]any{"weight": 2}, model.RestoredExactly, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Authorize(preview.ID, owner().ID, 1, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Execute(action.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	pre, post := 10.0, 5.0
+	lowerBetter := false
+	if _, err := f.RecordOutcome(owner().ID, engine.OutcomeInput{
+		DomainID: d.ID, CaseID: action.CaseID, Actual: 5.0, ActionID: action.ID,
+		PreMetric: &pre, PostMetric: &post, HigherIsBetter: &lowerBetter, IdempotencyKey: "score-type-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	trust, err := f.ListFindingTypeTrust(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range trust {
+		if item.FindingType == "regime_shift" && item.ScoredOutcomes == 1 {
+			found = true
+		}
+		if item.FindingType == "action:fake" && item.ScoredOutcomes > 0 {
+			t.Fatalf("action outcome was scored under the target instead of the saved finding type: %#v", trust)
+		}
+	}
+	if !found {
+		t.Fatalf("saved finding type was not scored: %#v", trust)
+	}
+}
+
+func TestOutcomeAutonomyCalibrationKeepsOtherFieldsAndStableScale(t *testing.T) {
+	f := openFactory(t)
+	d := defineAutonomyDomain(t, f, model.GovernanceAutonomous)
+	scoreForecasts(t, f, d.ID, 40, 80, "stable-")
+	status, err := f.OutcomeAutonomyStatus(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Policy.CalibrationScale < 0.75 || status.Policy.CalibrationScale > 0.85 {
+		t.Fatalf("constant bias should keep scale near 0.80, got %#v", status.Policy)
+	}
+	_, prop := settleForecast(t, f, d.ID, "sku-stable-next", 0)
+	fields, _ := prop.Answer.(map[string]any)
+	forecast, _ := fields["forecast"].(float64)
+	if forecast < 75 || forecast > 85 {
+		t.Fatalf("calibrated forecast drifted: %#v", prop.Answer)
+	}
+	if cat, _ := fields["category"].(string); cat != "shoes" {
+		t.Fatalf("calibration changed a non-forecast field: %#v", prop.Answer)
+	}
+}
+
+func TestOutcomeAutonomyWeakTypeDoesNotFailOtherChecks(t *testing.T) {
+	f := openFactory(t)
+	d := defineAutonomyDomain(t, f, model.GovernanceAutonomous)
+	scoreForecasts(t, f, d.ID, 5, 1, "weak-")
+	_, prop := settleForecast(t, f, d.ID, "sku-weak-next", 0)
+	if _, err := f.Check(prop.ID, nil); err != nil {
+		t.Fatalf("a weak finding type must not fail every later check: %v", err)
 	}
 }

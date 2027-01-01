@@ -368,9 +368,6 @@ func (f *Factory) Execute(actionID string, content map[string]any) (model.Receip
 		return f.recoverDispatchedUnknown(action, "action save failed after dispatch: "+err.Error())
 	}
 	if outcomeAutonomyOn(d) && action.State == model.ActionConfirmed {
-		if err := f.chargeOutcomeLoop(d, normalizeOutcomeAutonomy(d.OutcomeAutonomy).ActionCostUSD); err != nil {
-			return receipt, err
-		}
 		if err := f.appendOutcomeAudit(model.OutcomeAuditEntry{
 			DomainID: d.ID, Kind: "execute", FindingID: action.FindingID, FindingType: action.FindingType, ActionID: action.ID,
 			Detail: map[string]any{"target": action.Target, "pre_metric": action.PreMetric},
