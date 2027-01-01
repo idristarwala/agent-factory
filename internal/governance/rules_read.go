@@ -26,6 +26,12 @@ type ruleReading struct {
 	FindingID     string
 }
 
+// ReadRule asks the steward to read one candidate rule.
+func (s *Service) ReadRule(ctx context.Context, d model.Domain, extra map[string]any, known []model.Lesson) (statement, about, affects, findingID string, isRule bool, conflicts []string, err error) {
+	got, err := s.readRule(ctx, d, extra, known)
+	return got.Statement, got.About, got.Affects, got.FindingID, got.IsRule, got.ConflictsWith, err
+}
+
 func (s *Service) readRule(ctx context.Context, d model.Domain, extra map[string]any, known []model.Lesson) (ruleReading, error) {
 	parsed, err := s.askForRules(ctx, d, providers.PurposeReadRule, extra, known)
 	if err != nil {

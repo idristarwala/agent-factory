@@ -3,11 +3,9 @@ package engine
 import (
 	"context"
 	"fmt"
-	"log/slog"
-	"math"
 	"strings"
-	"sync"
 
+	"github.com/idristarwala/agent-factory/internal/governance"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -349,51 +347,7 @@ func (f *Factory) usageCostFor(d model.Domain, usage providers.Usage, fallback f
 }
 
 func usageCostModel(d model.Domain, usage providers.Usage, fallback float64, modelID string) float64 {
-	if fee := usage.ToolUSD; fee > 0 {
-		usage.ToolUSD = 0
-		return fee + usageCostModel(d, usage, fallback, modelID)
-	}
-	total := usage.TotalTokens
-	if total == 0 {
-		// OpenAI completion_tokens already includes reasoning_tokens.
-		total = usage.PromptTokens + usage.CompletionTokens
-	}
-	if total == 0 && usage.CostUSD == 0 {
-		return fallback
-	}
-	promptRate := d.UnitCosts["prompt_token"]
-	completionRate := d.UnitCosts["completion_token"]
-	tokenRate := d.UnitCosts["token"]
-	if promptRate == 0 && completionRate == 0 && tokenRate == 0 {
-		if reported := usage.CostUSD; reported > 0 {
-			rest := usage.Unpriced
-			if rest.Total == 0 {
-				return reported
-			}
-			return reported + usageCostModel(d, providers.Usage{PromptTokens: rest.Prompt, CompletionTokens: rest.Completion, TotalTokens: rest.Total, AdjustUSD: usage.AdjustUSD}, 0, modelID)
-		}
-		if catalogPrompt, catalogCompletion, ok := providers.TokenRatesUSD(modelID); ok {
-			return math.Max(0, float64(usage.PromptTokens)*catalogPrompt+float64(usage.CompletionTokens)*catalogCompletion+usage.AdjustUSD)
-		}
-		warnUnpriced(modelID)
-		tokenRate = 0.0001
-	}
-	if tokenRate > 0 && promptRate == 0 && completionRate == 0 {
-		return float64(total) * tokenRate
-	}
-	return float64(usage.PromptTokens)*promptRate + float64(usage.CompletionTokens)*completionRate
-}
-
-var unpricedModels sync.Map
-
-// warnUnpriced says once per model that its cost is a high placeholder.
-func warnUnpriced(modelID string) {
-	if modelID == "" {
-		return
-	}
-	if _, seen := unpricedModels.LoadOrStore(modelID, true); !seen {
-		slog.Warn("model has no known price, counting $100 per million tokens; set unit_costs in the domain", "model", modelID)
-	}
+	return governance.UsageCostModel(d, usage, fallback, modelID)
 }
 
 func usageFields(u providers.Usage) map[string]any {

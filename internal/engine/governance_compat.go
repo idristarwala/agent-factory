@@ -35,8 +35,6 @@ func (h factoryGovernanceHost) RememberPerson(person model.Person) {
 	h.f.People[person.ID] = person
 	h.f.mu.Unlock()
 }
-func (h factoryGovernanceHost) LockPeople()   { h.f.mu.Lock() }
-func (h factoryGovernanceHost) UnlockPeople() { h.f.mu.Unlock() }
 func (h factoryGovernanceHost) Provider() providers.Provider {
 	if h.f == nil {
 		return nil
@@ -106,12 +104,6 @@ func (h factoryGovernanceHost) ReserveBudget(domainID string, amount float64) (s
 }
 func (h factoryGovernanceHost) SnapshotFacts(ctx context.Context, snapshotID string) ([]model.Evidence, error) {
 	return h.f.snapshotFacts(ctx, snapshotID)
-}
-func (h factoryGovernanceHost) CaseFacts(c model.Case) ([]model.Evidence, error) {
-	if c.SnapshotID == "" {
-		return nil, nil
-	}
-	return h.f.snapshotFacts(liveContext(), c.SnapshotID)
 }
 func (h factoryGovernanceHost) NewConfiguration(d model.Domain, parent *model.Configuration, lessons []string) model.Configuration {
 	return h.f.newConfiguration(d, parent, lessons)
@@ -190,7 +182,10 @@ func (f *Factory) gov() *governance.Service {
 }
 
 func (f *Factory) caseFacts(c model.Case) ([]model.Evidence, error) {
-	return factoryGovernanceHost{f: f}.CaseFacts(c)
+	if c.SnapshotID == "" {
+		return nil, nil
+	}
+	return f.snapshotFacts(liveContext(), c.SnapshotID)
 }
 
 type BulkDecideItem = governance.BulkDecideItem
@@ -211,10 +206,6 @@ func deferredTimeout(d model.Domain) time.Duration {
 func normalizeTrustLadder(cfg model.TrustLadderConfig) model.TrustLadderConfig {
 	return governance.NormalizeTrustLadder(cfg)
 }
-func trustLadderActive(d model.Domain) bool { return governance.TrustLadderActive(d) }
-func declaredToolTier(d model.Domain, toolName string) string {
-	return governance.DeclaredToolTier(d, toolName)
-}
 func ruleState(lesson model.Lesson) string { return governance.RuleState(lesson) }
 func withRules(instructions string, applicable []model.Lesson) string {
 	return governance.WithRules(instructions, applicable)
@@ -229,12 +220,6 @@ func ruleVerdict(fixed, broken, compared int, helpAlpha float64) string {
 func testsAgainst(rule model.Lesson, d model.Domain, impact model.RuleImpact) string {
 	return governance.TestsAgainst(rule, d, impact)
 }
-func actionLooksDestructive(d model.Domain, action model.Action, content map[string]any) bool {
-	return governance.ActionLooksDestructive(d, action, content)
-}
-func toolLooksDestructive(d model.Domain, toolName string, args map[string]any) bool {
-	return governance.ToolLooksDestructive(d, toolName, args)
-}
 func agentsDecide(d model.Domain) bool {
 	return domainGovernanceMode(d) == model.GovernanceAutonomous
 }
@@ -245,9 +230,6 @@ func normalizeCritic(cfg model.CriticConfig) model.CriticConfig {
 	return governance.NormalizeCritic(cfg)
 }
 
-func (f *Factory) currentToolTier(d model.Domain, agentID, toolName string) string {
-	return f.gov().CurrentToolTier(d, agentID, toolName)
-}
 func (f *Factory) ToolTier(domainID, agentID, toolName string) (string, error) {
 	return f.gov().ToolTier(domainID, agentID, toolName)
 }
@@ -268,9 +250,6 @@ func (f *Factory) enforceNeverAndNotYet(d model.Domain, agentID, toolName string
 }
 func (f *Factory) scanToolSecrets(d model.Domain, toolName string, payload any) ([]model.SecretFinding, any, error) {
 	return f.gov().ScanToolSecrets(d, toolName, payload)
-}
-func (f *Factory) requireDestructiveApproval(ctx context.Context, c model.Case, d model.Domain, proposal destructiveProposal) error {
-	return f.gov().RequireDestructiveApproval(ctx, c, d, proposal)
 }
 func (f *Factory) destructiveToolGate(ctx context.Context, c model.Case, d model.Domain, toolName string, args map[string]any) (map[string]any, error) {
 	return f.gov().DestructiveToolGate(ctx, c, d, toolName, args)
@@ -369,15 +348,11 @@ func (f *Factory) CaseDomain(caseID string) (string, error) { return f.gov().Cas
 func (f *Factory) ChooseRule(ruleID, actorID, reason string) (model.Rule, error) {
 	return f.gov().ChooseRule(ruleID, actorID, reason)
 }
-func (f *Factory) closeConflict(rule model.Lesson, won bool, actorID, reason string) error {
-	return f.gov().CloseConflict(rule, won, actorID, reason)
-}
 func (f *Factory) LocalOwner() (string, error) { return f.gov().LocalOwner() }
 func (f *Factory) newRule(domainID, statement, source string) model.Lesson {
 	return f.gov().NewRule(domainID, statement, source)
 }
-func (f *Factory) agentsReview(d model.Domain) bool { return f.gov().AgentsReview(d) }
-func (f *Factory) askOwner(rule model.Lesson)       { f.gov().AskOwner(rule) }
+func (f *Factory) askOwner(rule model.Lesson) { f.gov().AskOwner(rule) }
 func (f *Factory) reviewRules(ctx context.Context, d model.Domain, failed map[string]bool, recheck bool, report *model.RuleReport) error {
 	return f.gov().ReviewRules(ctx, d, failed, recheck, report)
 }
@@ -411,9 +386,6 @@ func (f *Factory) ListForceOverrides(status string) ([]model.ForceOverride, erro
 	return f.gov().ListForceOverrides(status)
 }
 
-func (f *Factory) requireOwnerOrPolicy(actorID, op string) error {
-	return f.gov().RequireOwnerOrPolicy(actorID, op)
-}
 func (f *Factory) requireDecideAuthority(actorID, op string) error {
 	return f.gov().RequireDecideAuthority(actorID, op)
 }

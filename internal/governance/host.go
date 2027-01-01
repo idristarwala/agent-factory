@@ -19,8 +19,6 @@ type Host interface {
 	RuleMu() *sync.Mutex
 	People() map[string]model.Person
 	RememberPerson(person model.Person)
-	LockPeople()
-	UnlockPeople()
 
 	Provider() providers.Provider
 	Roles() providers.RoleSet
@@ -46,7 +44,6 @@ type Host interface {
 	RecordModelCall(domainID, role string, provider providers.Provider, resp providers.Response)
 	ReserveBudget(domainID string, amount float64) (string, error)
 	SnapshotFacts(ctx context.Context, snapshotID string) ([]model.Evidence, error)
-	CaseFacts(c model.Case) ([]model.Evidence, error)
 
 	NewConfiguration(d model.Domain, parent *model.Configuration, lessons []string) model.Configuration
 	PauseLessonAs(lessonID, actor, reason string) (map[string]any, error)

@@ -51,8 +51,6 @@ func (h *fakeHost) People() map[string]model.Person { return h.people }
 func (h *fakeHost) RememberPerson(person model.Person) {
 	h.people[person.ID] = person
 }
-func (h *fakeHost) LockPeople()                  {}
-func (h *fakeHost) UnlockPeople()                {}
 func (h *fakeHost) Provider() providers.Provider { return h.provider }
 func (h *fakeHost) Roles() providers.RoleSet     { return h.roles }
 func (h *fakeHost) ArbiterProvider() providers.Provider {
@@ -151,7 +149,6 @@ func (h *fakeHost) ReserveBudget(string, float64) (string, error)               
 func (h *fakeHost) SnapshotFacts(context.Context, string) ([]model.Evidence, error) {
 	return nil, nil
 }
-func (h *fakeHost) CaseFacts(model.Case) ([]model.Evidence, error) { return nil, nil }
 func (h *fakeHost) NewConfiguration(d model.Domain, parent *model.Configuration, lessons []string) model.Configuration {
 	cfg := model.Configuration{ID: "cfg-next", DomainID: d.ID, ActiveLessonIDs: lessons, Version: 2}
 	if parent != nil {

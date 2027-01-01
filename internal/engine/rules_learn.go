@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/governance"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
@@ -300,32 +301,15 @@ func (f *Factory) askAboutRules(ctx context.Context, d model.Domain, role, purpo
 }
 
 func (f *Factory) readRule(ctx context.Context, d model.Domain, extra map[string]any, known []model.Lesson) (ruleReading, error) {
-	parsed, err := f.askForRules(ctx, d, providers.PurposeReadRule, extra, known)
-	if err != nil {
-		return ruleReading{}, err
-	}
-	return parseRuleReading(known, parsed), nil
+	statement, about, affects, findingID, isRule, conflicts, err := f.gov().ReadRule(ctx, d, extra, known)
+	return ruleReading{IsRule: isRule, Statement: statement, About: about, Affects: affects, ConflictsWith: conflicts, FindingID: findingID}, err
 }
 
 // parseRuleReading keeps only known values. Anything unclear about what a rule
 // affects counts as something a person must see.
 func parseRuleReading(known []model.Lesson, parsed map[string]any) ruleReading {
-	out := ruleReading{Statement: strings.TrimSpace(asString(parsed["statement"])), About: "answers", Affects: "unclear", FindingID: asString(parsed["finding_id"])}
-	isRule, _ := parsed["is_rule"].(bool)
-	out.IsRule = isRule && out.Statement != ""
-	if strings.EqualFold(asString(parsed["about"]), model.RuleAboutTeam) {
-		out.About = model.RuleAboutTeam
-	}
-	switch affects := strings.ToLower(strings.TrimSpace(asString(parsed["affects"]))); affects {
-	case "none", "money", "permissions", "customers":
-		out.Affects = affects
-	}
-	for _, rule := range known {
-		if contains(stringSlice(parsed["conflicts_with"]), rule.ID) {
-			out.ConflictsWith = append(out.ConflictsWith, rule.ID)
-		}
-	}
-	return out
+	statement, about, affects, findingID, isRule, conflicts := governance.ParseRuleReading(known, parsed)
+	return ruleReading{IsRule: isRule, Statement: statement, About: about, Affects: affects, ConflictsWith: conflicts, FindingID: findingID}
 }
 
 // discoverRules asks the steward what general rule would fix the domain's

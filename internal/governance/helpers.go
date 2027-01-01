@@ -15,6 +15,11 @@ import (
 
 func decode[T any](raw map[string]any) (T, error) { return store.Decode[T](raw) }
 
+// HasAuthority reports whether a person holds an action in a domain.
+func HasAuthority(person model.Person, domain model.Domain, action string) bool {
+	return hasAuthority(person, domain, action)
+}
+
 func hasAuthority(person model.Person, domain model.Domain, action string) bool {
 	for authority, actions := range domain.Authorities {
 		ok := false
@@ -132,6 +137,11 @@ func factDocs(facts []model.Evidence) []any {
 		out = append(out, item)
 	}
 	return out
+}
+
+// UsageCostModel prices one model call from domain unit costs or the catalog.
+func UsageCostModel(d model.Domain, usage providers.Usage, fallback float64, modelID string) float64 {
+	return usageCostModel(d, usage, fallback, modelID)
 }
 
 func usageCostModel(d model.Domain, usage providers.Usage, fallback float64, modelID string) float64 {
