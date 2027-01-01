@@ -13,6 +13,7 @@ Every entity, state, and transition named here exists in the code. For the reaso
 | Process entry | `cmd/agent-factory` | CLI commands, `serve`, `worker`, `queue`, version flags |
 | Engine | `internal/engine` | Operations, authority, learning, actions, recovery |
 | Steward | `internal/steward` | BuildSwarm, ImproveSwarm, build budget, unseen cases |
+| Discovery | `internal/discovery` | Dataset comparison, detectors, profiling, and the bounded hypothesis loop |
 | Scorecard | `internal/scorecard` | Prove It scorecard build, verify, and publication checks |
 | Learning rules | `internal/learning` | Lesson transition table, conflict settlement, paired assessment |
 | Storage | `internal/store` | SQLite WAL by default; PostgreSQL when `DATABASE_URL` is a Postgres DSN |
@@ -953,6 +954,8 @@ A domain folder supplies goal, case definition, allowed answers and actions, aut
 Domains without MCP servers use a single model call. Messages, tool traces, and token usage are stored on the case.
 
 ## Pattern discovery
+
+Detectors, profiling, and the bounded hypothesis loop run in `internal/discovery`. The engine stores the investigation, runs a swarm when asked, and supplies models and scan tools.
 
 ```mermaid
 flowchart LR

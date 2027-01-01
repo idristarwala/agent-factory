@@ -1,4 +1,4 @@
-package engine
+package discovery
 
 import (
 	"fmt"
@@ -24,9 +24,9 @@ type DiscoveryQueryPlan struct {
 	Turns         int      `json:"turns,omitempty"`
 	// TimeFields are the time columns the pack declares, for tests over time.
 	TimeFields []string `json:"-"`
-	// sqlSchema is the discovery SQL layout. Holdout runs reuse it so an alias
+	// SQLSchema is the discovery SQL layout. Holdout runs reuse it so an alias
 	// chosen during discovery still exists when a later partition omits a column.
-	sqlSchema discoverySQLSchema
+	SQLSchema SQLSchema `json:"-"`
 }
 
 const discoveryStarlarkTemplate = `
@@ -221,14 +221,14 @@ result = findings
 return result
 `
 
-func discoverySliceKeys(d model.Domain, req InvestigationRequest, records []map[string]any) []string {
+func discoverySliceKeys(d model.Domain, req Request, records []map[string]any) []string {
 	keys := append([]string{}, d.PatternVocab.SliceKeys...)
 	if len(keys) == 0 {
 		keys = append(keys, req.GroupBy...)
 	}
 	if len(keys) == 0 {
 		keys = append(keys, req.PartitionBy...)
-		keys = append(keys, inferCategoricalKeys(records)...)
+		keys = append(keys, InferCategoricalKeys(records)...)
 		keys = uniqueNonEmpty(keys)
 		if len(keys) > 6 {
 			keys = keys[:6]
@@ -238,7 +238,7 @@ func discoverySliceKeys(d model.Domain, req InvestigationRequest, records []map[
 	return uniqueNonEmpty(keys)
 }
 
-func inferCategoricalKeys(records []map[string]any) []string {
+func InferCategoricalKeys(records []map[string]any) []string {
 	skip := map[string]bool{"id": true, "table": true, "ts": true, "timestamp": true}
 	counts := map[string]map[string]int{}
 	numeric := map[string]int{}
@@ -271,7 +271,7 @@ func inferCategoricalKeys(records []map[string]any) []string {
 	return keys
 }
 
-func inferMeasure(req InvestigationRequest, records []map[string]any, vocab model.PatternVocab) string {
+func inferMeasure(req Request, records []map[string]any, vocab model.PatternVocab) string {
 	if m := reqMeasure(req); m != "" {
 		return m
 	}

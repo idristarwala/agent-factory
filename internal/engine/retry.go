@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -162,31 +161,7 @@ func (f *Factory) canAffordRetry(d model.Domain, c model.Case, cost float64, usa
 }
 
 func truncatedAnswer(resp providers.Response) bool {
-	if resp.Truncated {
-		return true
-	}
-	finish := strings.ToLower(strings.TrimSpace(resp.FinishReason))
-	switch finish {
-	case "length", "max_tokens", "max_tokens_reached":
-		return true
-	}
-	if resp.Parsed == nil && looksLikeTruncatedJSON(resp.Text) {
-		return true
-	}
-	return false
-}
-
-func looksLikeTruncatedJSON(text string) bool {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return false
-	}
-	start := strings.Index(text, "{")
-	if start < 0 {
-		return false
-	}
-	var obj map[string]any
-	return json.Unmarshal([]byte(text[start:]), &obj) != nil
+	return providers.TruncatedAnswer(resp)
 }
 
 func reasoningObserved(provider providers.Provider, resp providers.Response) bool {

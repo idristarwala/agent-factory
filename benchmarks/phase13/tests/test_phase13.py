@@ -178,6 +178,16 @@ class Wave2GeneralityTests(unittest.TestCase):
             (fake / "coupled.go").write_text('package engine\nfunc x() { if domainID == "energy-load" { } }\n', encoding="utf-8")
             hits = scan_engine(fake, [ROOT / "domains" / "energy-load"])
             self.assertTrue(hits)
+            discovery = Path(tmp) / "discovery"
+            discovery.mkdir()
+            (discovery / "coupled.go").write_text('package discovery\nfunc x() { if domainID == "energy-load" { } }\n', encoding="utf-8")
+            hits = scan_engine(discovery, [ROOT / "domains" / "energy-load"])
+            self.assertTrue(hits)
+            steward = Path(tmp) / "steward"
+            steward.mkdir()
+            (steward / "coupled.go").write_text('package steward\nfunc x() { if domainID == "energy-load" { } }\n', encoding="utf-8")
+            hits = scan_engine(steward, [ROOT / "domains" / "energy-load"])
+            self.assertTrue(hits)
 
     def test_fallback_yaml_parses_inline_flow_lists(self) -> None:
         from harness.schema import _scalar

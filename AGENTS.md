@@ -82,7 +82,7 @@ Agent Factory learns from plain-language corrections while people keep control o
 - `internal/providers`: model providers
 - `internal/domains`, `examples/`: domain loader and starter domains
 - `internal/mcp`, `internal/codemode`: tool servers and sandboxed scripts
-- `internal/discovery`, `internal/eval`: pattern discovery and evaluation
+- `internal/discovery`, `internal/eval`: detectors, profiling, the discovery loop, and evaluation
 - `web/`: React operator UI
 - `sdk/`, `pkg/`: client SDKs and public Go extension APIs
 - `benchmarks/`: Phase 13 and Prove It harnesses

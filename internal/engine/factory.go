@@ -15,6 +15,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/egress"
@@ -113,7 +114,7 @@ type replicationEvidence struct {
 	Query     string
 	QueryKind string
 	Measure   string
-	sqlSchema discoverySQLSchema
+	SQLSchema discovery.SQLSchema
 	// Effect and LevelShift let a finding without a query repeat its own test.
 	Effect     float64
 	LevelShift bool
