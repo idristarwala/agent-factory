@@ -15,6 +15,11 @@
 - `examples/exception-sensing` is a declarative exception-sensing domain. It uses the Heizen 24-type taxonomy (CC BY 4.0) and answers with detection, dedup, root cause, severity, owner role, and resolution kind. The same labeled cases run in autonomous, hybrid, and human-governed mode. See #831.
 - Domains may declare `person_required`. In hybrid and human-governed mode a matching or unknown answer waits for a person, and that hold wins over a standing permission, including when the permission tries to decide the case. The check also uses the answer from before lessons. Autonomous mode keeps the ordinary review queue. See #831.
 
+### Steward
+
+- A model call that fails at no cost no longer counts as a known price of $0, so parallel calls in a build wait until one call shows what it really costs. See #735.
+- When the steward reads a discovered rule twice, the stricter reading of what the rule affects now counts. A rule first read as harmless and then as affecting money waits for approval where the domain asks for it. See #735.
+
 ### CI
 
 - Required checks `go`, `postgres`, `web`, `binary-quickstart`, and `agent-docs` now also run on GitHub `merge_group` events. Check names stay the same. The merge-queue rule is not enabled. See #935.
