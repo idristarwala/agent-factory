@@ -25,6 +25,9 @@ type detectedPattern struct {
 	// EventOver marks an event that clearly started and stopped before the
 	// holdout, so later rows cannot repeat it. See endedEvent.
 	EventOver bool
+	// sqlSchema is the SQL layout this finding was executed against. Holdout
+	// and replication reuse it instead of rebuilding aliases from other rows.
+	sqlSchema discoverySQLSchema
 }
 
 func asString(v any) string {
