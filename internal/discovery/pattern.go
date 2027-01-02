@@ -22,6 +22,10 @@ type Pattern struct {
 	// LevelShift marks a regime finding whose p-value came from levelShiftTest.
 	// Every other p-value is recomputed from the records.
 	LevelShift bool
+	// BeforeLevel and AfterLevel are the series means on each side of a level
+	// shift. Holdout confirmation requires the later rows to stay near AfterLevel.
+	BeforeLevel float64
+	AfterLevel  float64
 	// EventOver marks an event that clearly started and stopped before the
 	// holdout, so later rows cannot repeat it. See endedEvent.
 	EventOver bool

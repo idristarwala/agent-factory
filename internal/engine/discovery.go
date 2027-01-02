@@ -189,7 +189,11 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 		run.Warning = strings.TrimSpace(snap.Warning + " pattern validation cannot treat truncated data as complete")
 	}
 
-	discoveryRecs, holdoutRecs, discoveryIDs, holdoutIDs := splitHoldout(records)
+	var timeFields []string
+	if d, err := f.getDomain(req.DomainID); err == nil {
+		timeFields = d.PatternVocab.TimeFields
+	}
+	discoveryRecs, holdoutRecs, discoveryIDs, holdoutIDs := splitHoldoutFor(records, timeFields)
 	if len(req.HoldoutRecords) > 0 {
 		discoveryRecs = records
 		holdoutRecs = recordsFromAny(req.HoldoutRecords)
@@ -246,7 +250,7 @@ func (f *Factory) runInvestigation(ctx context.Context, id string, req Investiga
 	if err != nil {
 		return f.failInvestigation(run, err)
 	}
-	patterns := rankPatterns(req.Question, measure, compared, holdoutRecs, snap)
+	patterns := rankPatterns(req.Question, measure, compared, discoveryRecs, holdoutRecs, snap)
 	run.Patterns = patterns
 	run.NoPattern = len(patterns) == 0
 	run.Status, run.State = model.InvestigationCompleted, model.InvestigationCompleted
@@ -456,29 +460,32 @@ func (f *Factory) investigationCancelled(id string) (bool, model.InvestigationRu
 }
 
 func splitHoldout(records []discovery.Record) (discoveryRecs, holdout []discovery.Record, discoveryIDs, holdoutIDs []string) {
-	for i, rec := range records {
-		if i%10 >= 7 {
-			holdout = append(holdout, rec)
-			holdoutIDs = append(holdoutIDs, rec.ID)
-			continue
-		}
-		discoveryRecs = append(discoveryRecs, rec)
-		discoveryIDs = append(discoveryIDs, rec.ID)
-	}
-	if len(discoveryRecs) == 0 {
-		return records, nil, idsOf(records), nil
-	}
-	return discoveryRecs, holdout, discoveryIDs, holdoutIDs
+	return splitHoldoutFor(records, nil)
 }
 
-func rankPatterns(question, measure string, compared discovery.Result, holdout []discovery.Record, snap model.DatasetSnapshot) []map[string]any {
+func splitHoldoutFor(records []discovery.Record, timeFields []string) (discoveryRecs, holdout []discovery.Record, discoveryIDs, holdoutIDs []string) {
+	split := discovery.SplitInvestigationHoldoutFor(records, timeFields)
+	if len(split.Discovery) == 0 {
+		return records, nil, idsOf(records), nil
+	}
+	return split.Discovery, split.Holdout, split.DiscoveryIDs, split.HoldoutIDs
+}
+
+func rankPatterns(question, measure string, compared discovery.Result, discoveryRecs, holdout []discovery.Record, snap model.DatasetSnapshot) []map[string]any {
 	var out []map[string]any
+	checked := discovery.RecordsToHoldout(append(append([]discovery.Record{}, discoveryRecs...), holdout...))
 	for i, cand := range compared.Candidates {
 		status := "candidate"
+		reason := ""
 		if snap.Truncated {
 			status = "incomplete_truncated_data"
 		} else if holdoutConsistent(cand, measure, holdout) {
 			status = "holdout_consistent"
+			hit := discovery.Pattern{Mechanism: cand.Mechanism, Slice: cand.Scope, Measure: measure, Effect: cand.EffectSize, Support: cand.Support, QueryKind: discoveryKindClaim}
+			if verdict := discovery.VerifyFinding(hit, checked, discovery.DiscoveryQueryPlan{Measure: measure}); !verdict.Passed {
+				status = "verification_failed"
+				reason = strings.Join(verdict.Reasons, "; ")
+			}
 		} else if len(holdout) > 0 {
 			status = "holdout_inconsistent"
 		}
@@ -488,6 +495,9 @@ func rankPatterns(question, measure string, compared discovery.Result, holdout [
 			"supporting_ids": cand.SupportingIDs, "contradicting_ids": cand.ContradictingIDs,
 			"missing": cand.Missing, "type_mismatch": cand.TypeMismatch, "validation_status": status,
 			"measure_mean": cand.MeasureMean, "rest_mean": cand.RestMean,
+		}
+		if reason != "" {
+			item["reason"] = reason
 		}
 		out = append(out, item)
 	}
