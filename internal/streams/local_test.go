@@ -126,3 +126,77 @@ func TestLocalWaitSubscribeAndTextBody(t *testing.T) {
 		t.Fatal("empty json body")
 	}
 }
+
+func TestLocalWaitFromNowReturnsTheNextMessage(t *testing.T) {
+	local := openLocal(t)
+	ctx := context.Background()
+	for _, id := range []string{"empty", "used"} {
+		if _, err := local.Ensure(ctx, id, ""); err != nil {
+			t.Fatal(err)
+		}
+		if id == "used" {
+			if _, err := local.Append(ctx, id, []byte(`"old"`), model.StreamAppend{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			_, _ = local.Append(ctx, id, []byte(`"new"`), model.StreamAppend{})
+		}()
+		got, err := local.Wait(ctx, id, "now", 2*time.Second)
+		if err != nil || string(got.Body) != `["new"]` {
+			t.Fatalf("%s: wait from now returned %s, %v", id, got.Body, err)
+		}
+	}
+}
+
+// While the subscriber lock is held, Wait cannot subscribe. If it read first, it
+// would report the stream as missing.
+func TestLocalWaitSubscribesOnceBeforeItReads(t *testing.T) {
+	local := openLocal(t)
+	ctx := context.Background()
+	local.mu.Lock()
+	type result struct {
+		got ReadResult
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		got, err := local.Wait(ctx, "late", "-1", 2*time.Second)
+		done <- result{got, err}
+	}()
+	select {
+	case early := <-done:
+		local.mu.Unlock()
+		t.Fatalf("wait read before subscribing: %v", early.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if _, _, err := local.Store.CreateStream("late", DefaultContentType, "", false, nil); err != nil {
+		local.mu.Unlock()
+		t.Fatal(err)
+	}
+	local.mu.Unlock()
+
+	deadline := time.Now().Add(time.Second)
+	for count := 0; count == 0 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		local.mu.Lock()
+		for _, subs := range local.subs {
+			count += len(subs)
+		}
+		local.mu.Unlock()
+		if count > 1 {
+			t.Fatalf("wait subscribed %d times", count)
+		}
+	}
+	if _, err := local.Append(ctx, "late", []byte(`1`), model.StreamAppend{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err != nil || string(got.got.Body) != "[1]" {
+		t.Fatalf("wait %s, %v", got.got.Body, got.err)
+	}
+	local.mu.Lock()
+	defer local.mu.Unlock()
+	if len(local.subs) != 0 {
+		t.Fatalf("wait left subscribers behind: %d", len(local.subs))
+	}
+}

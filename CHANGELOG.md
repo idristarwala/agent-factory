@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Live updates
+
+- Long-polling a stream from `now` returns the next message instead of timing out, and a message that arrives while the wait is being set up wakes it at once on PostgreSQL. Reads from a remote stream server report error statuses, are limited to 32 MiB, and escape the stream id in the URL. See #933 and #991.
+- Server-sent events keep a multi-line payload in one event. The web UI waits longer after each failed reconnect, up to 30 seconds, signs out on a 401, and never saves the position of a failed response. See #986.
+- Someone leaving a case board's live view during a burst of messages no longer crashes the server. See #956.
+- `POST /api/domains/{id}/triggers` with `{"enabled": false}` stores a disabled trigger. Leaving `enabled` out still enables it. See #987.
+
+### Providers
+
+- Streaming model calls retry 429 and 5xx replies with backoff and `Retry-After`, as other calls do, and count them in the metrics. They never retry after the caller has seen a token. Long calls get the longer timeout they ask for, and a streamed reply is limited to 64 MiB. See #957.
+
 ### Evaluation
 
 - The Heizen exception adapter downloads the public zip, checks the recorded sha256, and writes a date-split sample. Agent files hide the scoring labels. Planted repeats use shuffled ids and a paraphrase that also appears on original rows. The offline check reports the two planted supplier patterns against a frequency baseline, planted duplicate reports, and severity and resolution-kind majority baselines. CI uses the committed sample and makes no network or paid calls. See #832.

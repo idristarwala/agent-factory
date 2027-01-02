@@ -282,13 +282,17 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 	w.WriteHeader(http.StatusOK)
 	deadline := time.Now().Add(55 * time.Second)
 	next := offset
+	// Subscribe before reading, so an append between a read and the wait below
+	// still wakes this loop.
+	wake, cancel := s.fac(r).StreamsBackend().Subscribe(id)
+	defer cancel()
 	for {
 		got, err := s.fac(r).StreamsBackend().Read(r.Context(), id, next, 1000)
 		if err != nil {
 			return
 		}
 		if len(got.Body) > 0 {
-			fmt.Fprintf(w, "id: %s\nevent: data\ndata: %s\n\n", got.NextOffset, got.Body)
+			writeStreamEvent(w, got.NextOffset, "data", got.Body)
 		}
 		control := map[string]any{"streamNextOffset": got.NextOffset}
 		if got.UpToDate {
@@ -301,7 +305,7 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 			control["streamCursor"] = got.Cursor
 		}
 		raw, _ := json.Marshal(control)
-		fmt.Fprintf(w, "id: %s\nevent: control\ndata: %s\n\n", got.NextOffset, raw)
+		writeStreamEvent(w, got.NextOffset, "control", raw)
 		flusher.Flush()
 		next = got.NextOffset
 		if got.Closed {
@@ -313,23 +317,36 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 		if len(got.Messages) > 0 {
 			continue
 		}
-		ch, cancel := s.fac(r).StreamsBackend().Subscribe(id)
 		timer := time.NewTimer(time.Until(deadline))
 		select {
 		case <-r.Context().Done():
-			cancel()
 			timer.Stop()
 			return
-		case <-ch:
-			cancel()
+		case <-wake:
 			timer.Stop()
 		case <-timer.C:
-			cancel()
 			fmt.Fprintf(w, ": keepalive\n\n")
 			flusher.Flush()
 			return
 		}
 	}
+}
+
+var (
+	sseLineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+	sseNoBreaks   = strings.NewReplacer("\r", "", "\n", "")
+)
+
+// writeStreamEvent writes one event. Every line of data gets its own data field, so a
+// line break in a payload cannot end the event or start a forged one.
+func writeStreamEvent(w io.Writer, id, event string, data []byte) {
+	var b strings.Builder
+	b.WriteString("id: " + sseNoBreaks.Replace(id) + "\nevent: " + event + "\n")
+	for _, line := range strings.Split(sseLineBreaks.Replace(string(data)), "\n") {
+		b.WriteString("data: " + line + "\n")
+	}
+	b.WriteString("\n")
+	_, _ = io.WriteString(w, b.String())
 }
 
 func producerOpts(r *http.Request) (model.StreamAppend, error) {
