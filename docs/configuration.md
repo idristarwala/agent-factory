@@ -7,6 +7,7 @@ Agent Factory is configured with environment variables and command flags. With n
 - [Request options](#request-options)
 - [Storage](#storage)
 - [Goal builds](#goal-builds)
+- [Pattern tools](#pattern-tools)
 - [Workers](#workers)
 - [Server and network](#server-and-network)
 - [Secrets and signatures](#secrets-and-signatures)
@@ -106,7 +107,36 @@ Set `AGENT_FACTORY_TENANT_ID` to isolate one tenant's rows in a shared database.
 | `AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD` | `25` | Spending limit in USD for a goal build that does not set one. Must be greater than zero. `agent-factory build --spending-limit`, `spending_limit` on `POST /api/swarms/builds`, and the web build form override it for one build |
 | `AGENT_FACTORY_DEFAULT_BUILD_TOKENS` | `3000000` | Token cap for a goal build that does not set one. Must be a whole number greater than zero. `agent-factory build --max-tokens`, `max_tokens` on `POST /api/swarms/builds`, and the web build form override it for one build. When the token cap is omitted and the spending limit is above the factory default, the cap is scaled up in the same proportion so the larger budget can still be spent on design |
 
+| `AGENT_FACTORY_TEAM_LIMITS` | unset | Limits for the teams the steward builds, as a list such as `agents=6,turns=10,tokens=300000,model_tiers=worker\|steward`. `agent-factory build --team-limits` and `team_limits` on `POST /api/swarms/builds` override each one for one build |
+
+The names in `AGENT_FACTORY_TEAM_LIMITS` are:
+
+| Name | Default | Most | Meaning |
+| --- | --- | --- | --- |
+| `designs` | 3 | 20 | Designs the steward may try. `--rounds` comes first |
+| `agents` | 4 | 32 | Agents on a team. `--max-agents` comes first |
+| `rounds` | 2 | 10 | Rounds on one case. Above 1, the coordinator can add agents |
+| `replies` | 2 | 10 | Times agents may answer each other on one case |
+| `turns` | 4, or 6 with tools | 50 | Turns one agent takes on a case. When unset, the steward may give one agent up to 12 |
+| `tokens` | from the cases and the design | 2000000 | Tokens for the whole team on one case |
+| `cost_usd` | 2 | 1000 | USD for the whole team on one case |
+| `seconds` | from the cases and the design | 3600 | Seconds for the whole team on one case |
+| `model_tiers` | `worker\|steward\|arbiter\|critic` | | Model roles the agents may use |
+
+In an investigation build, `turns` and `seconds` hold for each agent, and `tokens` and `cost_usd` for the whole investigation. A limit that you set holds, whatever the steward plans. A value below zero or above the most is refused.
+
 The chosen spending limit is stored on the build record and becomes the new domain's spending limit. The token cap is stored on the build record. The spending limit remains the hard stop on money.
+
+## Pattern tools
+
+These limits hold for the anomaly, change-point, root-cause, and causal tools. A call above a limit is refused with an error that names the variable, so data is never dropped without notice.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AGENT_FACTORY_PATTERN_MAX_POINTS` | `4096` | Most points in one series |
+| `AGENT_FACTORY_PATTERN_MAX_RECORDS` | `100000` | Most records in one call |
+| `AGENT_FACTORY_PATTERN_MAX_OUTPUT_ROWS` | `64` | Most ranked rows in one result. The result says when more were left out |
+| `AGENT_FACTORY_PATTERN_MAX_OPERATIONS` | `4000000000` | Most estimated work in one call. Raise it together with the other limits when a large input is refused for its cost |
 
 ## Workers
 

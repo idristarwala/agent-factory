@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/idristarwala/agent-factory/internal/worklimit"
 )
 
 func TestPatternToolsDeterministicAndBounded(t *testing.T) {
@@ -37,7 +39,7 @@ func TestPatternToolsDeterministicAndBounded(t *testing.T) {
 	if _, err := decomposeSeries(map[string]any{"values": "bad"}); err == nil {
 		t.Fatal("expected malformed series error")
 	}
-	tooLong := make([]any, patternMaxPoints+1)
+	tooLong := make([]any, worklimit.DefaultPoints+1)
 	if _, err := decomposeSeries(map[string]any{"values": tooLong}); err == nil {
 		t.Fatal("expected oversized series error")
 	}
@@ -174,7 +176,7 @@ func TestCausalToolsRefuseUnusableSeries(t *testing.T) {
 		"unknown value": {"records": rows(30, "unknown"), "columns": []any{"a", "b"}},
 		"NaN value":     {"records": rows(30, "NaN"), "columns": []any{"a", "b"}},
 		"NaN series":    {"series": map[string]any{"a": []any{"NaN", 1.0}, "b": []any{1.0, 2.0}}},
-		"too many rows": {"records": rows(patternMaxRecords+1, 1.0), "columns": []any{"a", "b"}},
+		"too many rows": {"records": rows(worklimit.DefaultRecords+1, 1.0), "columns": []any{"a", "b"}},
 		"too many vars": {"series": many},
 		"only labels":   {"series": map[string]any{"mechanism": numbers(30), "ground_truth": numbers(30)}},
 	} {
@@ -188,5 +190,98 @@ func TestCausalToolsRefuseUnusableSeries(t *testing.T) {
 	}
 	if nodes := fmt.Sprint(got["nodes"]); nodes != "[a b]" {
 		t.Fatalf("label column reached the graph: %s", nodes)
+	}
+}
+
+// Large panels need more than the defaults. Raising the limits must process every
+// row, and input over the new limit is still refused rather than cut short.
+func TestPatternToolsProcessLargePanelsWhenConfigured(t *testing.T) {
+	const points = 12000
+	values := make([]float64, points)
+	for i := range values {
+		values[i] = float64(i % 7)
+	}
+	values[points-10] = 500
+	if _, err := scoreAnomalies(map[string]any{"values": values}); err == nil || !strings.Contains(err.Error(), worklimit.PointsEnv) {
+		t.Fatalf("the default limit must name its setting: %v", err)
+	}
+	t.Setenv(worklimit.PointsEnv, "12000")
+	scored, err := scoreAnomalies(map[string]any{"values": values})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scores := scored["scores"].([]float64); len(scores) != points || scores[points-10] < 3.5 {
+		t.Fatalf("scored %d points, last spike %v", len(scores), scores[len(scores)-10])
+	}
+	if _, err := scoreAnomalies(map[string]any{"values": append(values, 1)}); err == nil {
+		t.Fatal("one point over the configured limit must be refused")
+	}
+
+	t.Setenv(worklimit.RecordsEnv, "130000")
+	records := make([]map[string]any, 130000)
+	for i := range records {
+		records[i] = map[string]any{"store": fmt.Sprintf("s%d", i%4), "late": i%4 == 3}
+	}
+	got, err := sliceDrilldown(map[string]any{"records": records, "group_by": []any{"store"}, "outcome": "late"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["n"] != len(records) || got["truncated"] != nil {
+		t.Fatalf("n=%v truncated=%v", got["n"], got["truncated"])
+	}
+}
+
+func TestCausalToolsReadMoreThan20000Records(t *testing.T) {
+	records := make([]map[string]any, 25000)
+	for i := range records {
+		promo := float64((i * 7919) % 101 % 2)
+		records[i] = map[string]any{"promo": promo, "sales": 3*promo + float64(i%5)}
+	}
+	got, err := estimateCausalEffect(map[string]any{"records": records, "columns": []any{"promo", "sales"}, "treatment": "promo", "outcome": "sales", "lag": 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["n"] != len(records) {
+		t.Fatalf("n=%v", got["n"])
+	}
+	if _, err := discoverCausalGraph(map[string]any{"records": records, "columns": []any{"promo", "sales"}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPatternToolsCheckTheWorkBudget(t *testing.T) {
+	values := make([]float64, 2000)
+	t.Setenv(worklimit.OperationsEnv, "1000000")
+	for name, run := range map[string]func() error{
+		"subsequences": func() error { _, err := scoreSubsequencesTool(map[string]any{"values": values}); return err },
+		"changepoints": func() error { _, err := detectChangepointsTool(map[string]any{"values": values}); return err },
+		"anomalies":    func() error { _, err := scoreAnomalies(map[string]any{"values": values}); return err },
+	} {
+		if err := run(); err == nil || !strings.Contains(err.Error(), worklimit.OperationsEnv) {
+			t.Fatalf("%s: err=%v", name, err)
+		}
+	}
+	t.Setenv(worklimit.OperationsEnv, "none")
+	if _, err := detectChangepointsTool(map[string]any{"values": values}); err == nil {
+		t.Fatal("a bad setting must be reported")
+	}
+}
+
+func TestPatternToolsSayWhenTheyReturnFewerRows(t *testing.T) {
+	var records []map[string]any
+	for i := 0; i < 400; i++ {
+		records = append(records, map[string]any{"sku": fmt.Sprintf("k%d", i%80), "late": i%80 < 70})
+	}
+	got, err := sliceDrilldown(map[string]any{"records": records, "group_by": []any{"sku"}, "outcome": "late"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["truncated"] != true || got["total_slices"] != 80 || len(got["slices"].([]map[string]any)) != worklimit.DefaultOutputRows {
+		t.Fatalf("truncated=%v total=%v", got["truncated"], got["total_slices"])
+	}
+	t.Setenv(worklimit.OutputRowsEnv, "80")
+	got, err = sliceDrilldown(map[string]any{"records": records, "group_by": []any{"sku"}, "outcome": "late"})
+	if err != nil || got["truncated"] != nil || len(got["slices"].([]map[string]any)) != 80 {
+		t.Fatalf("configured rows: %v %v", got["truncated"], err)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/rca"
 	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/timeseries"
+	"github.com/idristarwala/agent-factory/internal/worklimit"
 )
 
 const (
@@ -26,9 +27,6 @@ const (
 	toolLocalizeRCA       = "localize_multidim_rca"
 	toolDiscoverCausal    = "discover_causal_graph"
 	toolEstimateCausal    = "estimate_causal_effect"
-	patternMaxPoints      = 4096
-	patternMaxRecords     = 100000
-	patternMaxOutputRows  = 64
 	patternDefaultPeriod  = 24
 	patternZThreshold     = 3.5
 	patternSliceAlpha     = 0.05
@@ -239,6 +237,9 @@ func scoreAnomalies(args map[string]any) (map[string]any, error) {
 			periods = []int{period}
 		}
 	}
+	if err := checkPatternWork(toolScoreAnomalies, worklimit.ChangepointOps(len(values))); err != nil {
+		return nil, err
+	}
 	return timeseries.ScoreAnomalies(values, periods, threshold).ScoreMap(), nil
 }
 
@@ -250,6 +251,9 @@ func detectChangepointsTool(args map[string]any) (map[string]any, error) {
 	method := strings.TrimSpace(fmt.Sprint(args["method"]))
 	if method == "" || method == "<nil>" {
 		method = "both"
+	}
+	if err := checkPatternWork(toolDetectChangepoint, worklimit.ChangepointOps(len(values))); err != nil {
+		return nil, err
 	}
 	cps := timeseries.DetectChangepoints(values, method, floatArg(args["penalty"], 0))
 	rows := make([]map[string]any, 0, len(cps))
@@ -264,7 +268,11 @@ func scoreSubsequencesTool(args map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	got := timeseries.ScoreSubsequences(values, intArg(args["window"], 0))
+	window := intArg(args["window"], 0)
+	if err := checkPatternWork(toolScoreSubsequence, worklimit.SubsequenceOps(len(values), window)); err != nil {
+		return nil, err
+	}
+	got := timeseries.ScoreSubsequences(values, window)
 	return map[string]any{
 		"window": got.Window, "matrix_profile": got.MatrixProfile, "sub_pca": got.SubPCA,
 		"scores": got.Scores, "discords": got.Discords, "method": got.Method, "n": got.N,
@@ -272,10 +280,11 @@ func scoreSubsequencesTool(args map[string]any) (map[string]any, error) {
 }
 
 func localizeMultidimRCA(args map[string]any) (map[string]any, error) {
-	records := rcaRecords(typedToolRecords(args))
-	if len(records) > patternMaxRecords {
-		return nil, fmt.Errorf("localize_multidim_rca refuses more than %d records", patternMaxRecords)
+	rows, err := boundedToolRecords(toolLocalizeRCA, args)
+	if err != nil {
+		return nil, err
 	}
+	records := rcaRecords(rows)
 	got, err := rca.Localize(records, rca.Options{
 		Dimensions:  stringSlice(args["dimensions"]),
 		KPI:         cleanArg(args["kpi"]),
@@ -324,9 +333,13 @@ func estimateCausalEffect(args map[string]any) (map[string]any, error) {
 }
 
 func sliceDrilldown(args map[string]any) (map[string]any, error) {
-	records := typedToolRecords(args)
-	if len(records) > patternMaxRecords {
-		return nil, fmt.Errorf("slice_drilldown refuses more than %d records", patternMaxRecords)
+	lim, err := worklimit.Load()
+	if err != nil {
+		return nil, err
+	}
+	records, err := boundedToolRecords(toolSliceDrilldown, args)
+	if err != nil {
+		return nil, err
 	}
 	groupBy := stringSlice(args["group_by"])
 	outcome := strings.TrimSpace(fmt.Sprint(args["outcome"]))
@@ -388,11 +401,6 @@ func sliceDrilldown(args map[string]any) (map[string]any, error) {
 	rawP := make([]float64, 0, len(keys))
 	rows := make([]map[string]any, 0, len(keys))
 	n := 0
-	for _, rec := range clean {
-		n++
-		_ = rec
-	}
-	n = 0
 	for _, b := range groups {
 		n += b.n
 	}
@@ -431,24 +439,29 @@ func sliceDrilldown(args map[string]any) (map[string]any, error) {
 		}
 		return ei > ej
 	})
-	if len(ranked) > patternMaxOutputRows {
-		ranked = ranked[:patternMaxOutputRows]
-	}
-	sig := 0
+	sig, total := 0, len(ranked)
 	for _, row := range ranked {
 		if row["significant"] == true {
 			sig++
 		}
 	}
-	return map[string]any{"slices": ranked, "n": n, "significant": sig, "alpha": patternSliceAlpha}, nil
+	out := map[string]any{"slices": ranked, "n": n, "significant": sig, "alpha": patternSliceAlpha, "total_slices": total}
+	if total > lim.OutputRows {
+		out["slices"], out["truncated"] = ranked[:lim.OutputRows], true
+	}
+	return out, nil
 }
 
 func correlateLogsTraces(args map[string]any) (map[string]any, error) {
 	logs := rowsFromValue(args["logs"])
 	metrics := rowsFromValue(args["metrics"])
 	traces := rowsFromValue(args["traces"])
-	if len(logs)+len(metrics)+len(traces) > patternMaxRecords {
-		return nil, fmt.Errorf("correlate_logs_traces refuses more than %d rows", patternMaxRecords)
+	lim, err := worklimit.Load()
+	if err != nil {
+		return nil, err
+	}
+	if err := lim.CheckRecords(toolCorrelateLogs, len(logs)+len(metrics)+len(traces)); err != nil {
+		return nil, err
 	}
 	window := intArg(args["window_seconds"], 300)
 	if window <= 0 {
@@ -499,6 +512,7 @@ func correlateLogsTraces(args map[string]any) (map[string]any, error) {
 		return all[i].ts.Before(all[j].ts)
 	})
 	bursts := make([]map[string]any, 0)
+	truncated, work := false, 0
 	for i := 0; i < len(all); i++ {
 		counts := map[string]int{}
 		entities := map[string]int{}
@@ -511,11 +525,20 @@ func correlateLogsTraces(args map[string]any) (map[string]any, error) {
 			}
 			j++
 		}
+		// Each event costs a few map updates.
+		work += (j - i) * 64
+		if err := lim.CheckOperations(toolCorrelateLogs, work); err != nil {
+			return nil, err
+		}
 		if counts["log"]+counts["metric"]+counts["trace"] < 3 {
 			continue
 		}
 		if counts["log"] == 0 || (counts["metric"]+counts["trace"] == 0) {
 			continue
+		}
+		if len(bursts) == lim.OutputRows {
+			truncated = true
+			break
 		}
 		top := ""
 		topN := 0
@@ -536,22 +559,53 @@ func correlateLogsTraces(args map[string]any) (map[string]any, error) {
 			"candidate_upstream": top, "entity_field": entityField,
 			"log_offset_hours": logOff, "trace_offset_hours": traceOff,
 		})
-		if len(bursts) >= patternMaxOutputRows {
-			break
-		}
 		i = j - 1
 	}
-	return map[string]any{"bursts": bursts, "window_seconds": window, "aligned": true}, nil
+	out := map[string]any{"bursts": bursts, "window_seconds": window, "aligned": true}
+	if truncated {
+		out["truncated"] = true
+	}
+	return out, nil
+}
+
+func checkPatternWork(tool string, ops int) error {
+	lim, err := worklimit.Load()
+	if err != nil {
+		return err
+	}
+	return lim.CheckOperations(tool, ops)
+}
+
+// boundedToolRecords counts the rows before it copies and types them.
+func boundedToolRecords(tool string, args map[string]any) ([]map[string]any, error) {
+	lim, err := worklimit.Load()
+	if err != nil {
+		return nil, err
+	}
+	n := len(rowsFromValue(args["records"]))
+	if tables, ok := args["tables"].(map[string]any); ok {
+		for _, rows := range tables {
+			n += len(rowsFromValue(rows))
+		}
+	}
+	if err := lim.CheckRecords(tool, n); err != nil {
+		return nil, err
+	}
+	return typedToolRecords(args), nil
 }
 
 func floatSeries(raw any) ([]float64, error) {
 	if raw == nil {
 		return nil, fmt.Errorf("values are required")
 	}
+	lim, err := worklimit.Load()
+	if err != nil {
+		return nil, err
+	}
 	switch v := raw.(type) {
 	case []float64:
-		if len(v) > patternMaxPoints {
-			return nil, fmt.Errorf("series longer than %d", patternMaxPoints)
+		if err := lim.CheckPoints(len(v)); err != nil {
+			return nil, err
 		}
 		for _, item := range v {
 			if _, err := finiteFloat(item); err != nil {
@@ -560,8 +614,8 @@ func floatSeries(raw any) ([]float64, error) {
 		}
 		return append([]float64{}, v...), nil
 	case []any:
-		if len(v) > patternMaxPoints {
-			return nil, fmt.Errorf("series longer than %d", patternMaxPoints)
+		if err := lim.CheckPoints(len(v)); err != nil {
+			return nil, err
 		}
 		out := make([]float64, 0, len(v))
 		for _, item := range v {
@@ -799,9 +853,9 @@ func seriesMap(args map[string]any) (map[string][]float64, error) {
 		}
 		return out, nil
 	}
-	rows := typedToolRecords(args)
-	if len(rows) > patternMaxRecords {
-		return nil, fmt.Errorf("causal tools refuse more than %d records", patternMaxRecords)
+	rows, err := boundedToolRecords("causal tools", args)
+	if err != nil {
+		return nil, err
 	}
 	var cols []string
 	for _, col := range stringSlice(args["columns"]) {

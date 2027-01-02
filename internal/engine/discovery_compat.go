@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/idristarwala/agent-factory/internal/discovery"
+	"github.com/idristarwala/agent-factory/internal/forecast"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -53,7 +54,7 @@ func (h factoryDiscoveryHost) DiscoveryTools(d model.Domain) []discovery.Tool {
 	registered := h.f.discoveryRegistryTools(d)
 	out := make([]discovery.Tool, 0, len(registered))
 	for _, tool := range registered {
-		out = append(out, discovery.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema})
+		out = append(out, discovery.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema, Remote: tool.Name == forecast.ToolForecastTSFM})
 	}
 	if h.outside != nil {
 		for _, tool := range h.outside.Tools() {

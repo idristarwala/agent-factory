@@ -383,12 +383,20 @@ specialist_policy:
   max_turns_per_specialist: 4
   max_wall_time_seconds: 30
   max_concurrency: 3
+  allowed_model_tiers: [worker, steward]
 specialists:
   - id: reader
     role: evidence-reader
     prompt: Summarize the snapshot facts
     tools: [lookup]
+    model_tier: worker
+    permissions: [read]
+    limits:
+      max_turns: 6
+      max_tokens: 4000
 ```
+
+`model_tier`, `permissions`, and `limits` are optional for each agent. `model_tier` names one of the model roles you configured. `permissions` narrows the agent's tools to `read` (read the case and calculate), `script` (run sandboxed scripts), or `web` (search the web). `limits` takes `max_turns`, `max_tokens`, `max_cost_usd`, and `max_wall_time_seconds` for one case, checked before each turn. An agent that is woken to answer a teammate gets its turns again, while its tokens, cost, and time add up over the case. The team's totals for tokens, cost, and time hold as well. `allowed_model_tiers` says which roles an agent that is added during a case may use; the default is worker, steward, arbiter, and critic.
 
 Specialist-team mode stays gated by a replay against the single-agent baseline unless an owner override is recorded. Caps stop spawning cleanly and write a `budget_exhausted` event. Keep field names and specialist prompts in the domain folder.
 

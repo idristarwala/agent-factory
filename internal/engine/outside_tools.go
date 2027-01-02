@@ -204,6 +204,9 @@ func (f *Factory) staffPack(d model.Domain, def *domains.Domain) (model.Domain, 
 	if d.SpecialistPolicy.MaxTotalTokens == 0 {
 		d.SpecialistPolicy.MaxTotalTokens = def.SpecialistPolicy.MaxTotalTokens
 	}
+	if len(d.SpecialistPolicy.AllowedModelTiers) == 0 {
+		d.SpecialistPolicy.AllowedModelTiers = def.SpecialistPolicy.AllowedModelTiers
+	}
 	if err := f.save("domain", d.ID, d); err != nil {
 		return d, err
 	}

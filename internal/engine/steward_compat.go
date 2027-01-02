@@ -14,6 +14,12 @@ import (
 // BuildSwarmInput is all the steward needs: a goal, and past cases when there are any.
 type BuildSwarmInput = steward.BuildSwarmInput
 
+// TeamLimits are what the owner allows a steward-built team.
+type TeamLimits = steward.TeamLimits
+
+// ParseTeamLimits reads limits written as "agents=6,turns=10".
+func ParseTeamLimits(text string) (TeamLimits, error) { return steward.ParseTeamLimits(text) }
+
 type stewardDraftDomain = steward.Draft
 type swarmDesign = steward.Design
 type buildBudget = steward.Budget

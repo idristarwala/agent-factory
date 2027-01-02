@@ -65,6 +65,8 @@ type BuildSwarmInput struct {
 	ActorID   string
 	MaxRounds int
 	MaxAgents int
+	// Team holds the owner's limits for the team this build makes.
+	Team TeamLimits
 	// MaxTokens is the token cap for this build. Zero uses the factory default,
 	// scaled up when the spending limit is above the factory default. A negative
 	// value is refused.
@@ -188,6 +190,10 @@ func (b *Builder) prepareBuild(in BuildSwarmInput) (*run, error) {
 	in, err := buildDefaults(in)
 	if err != nil {
 		return nil, b.host.Refuse("BuildSwarm", err.Error())
+	}
+	if pack != nil && len(pack.SpecialistPolicy.AllowedModelTiers) > 0 {
+		// A loaded pack's own policy decides for the agents it gets.
+		in.Team.ModelTiers = pack.SpecialistPolicy.AllowedModelTiers
 	}
 	if in.Investigation() && len(in.Datasets) == 0 && len(in.Records) == 0 {
 		return nil, b.host.Refuse("BuildSwarm", "an investigation build needs datasets")
@@ -983,11 +989,16 @@ func (r *run) adopt() error {
 }
 
 func buildDefaults(in BuildSwarmInput) (BuildSwarmInput, error) {
+	team, err := in.Team.withDefaults()
+	if err != nil {
+		return in, err
+	}
+	in.Team = team
 	if in.MaxRounds <= 0 {
-		in.MaxRounds = defaultBuildRounds
+		in.MaxRounds = orInt(team.Designs, defaultBuildRounds)
 	}
 	if in.MaxAgents <= 0 {
-		in.MaxAgents = defaultBuildAgents
+		in.MaxAgents = orInt(team.Agents, defaultBuildAgents)
 	}
 	if in.MaxTokens < 0 {
 		return in, fmt.Errorf("a token limit must be greater than zero")
@@ -1107,6 +1118,8 @@ func (r *run) askSteward(ctx context.Context, steward providers.Provider, in Bui
 		brief["domain_pack"] = map[string]any{"id": r.pack.ID, "goal": r.pack.Goal, "guidance": r.pack.Skill}
 	}
 	brief["available_tools"] = tools
+	brief["model_tiers"] = model.SpecialistPolicy{AllowedModelTiers: in.Team.ModelTiers}.Tiers()
+	brief["most_per_agent"] = in.Team.agentCeiling()
 	if in.Investigation() {
 		brief["mode"] = "investigation"
 		brief["datasets"] = datasetBrief(in)
@@ -1148,6 +1161,9 @@ func (r *run) askSteward(ctx context.Context, steward providers.Provider, in Bui
 		return Draft{}, tokens, fmt.Errorf("the steward did not return a design: %s", first(resp.FailureReason, "the reply was not a JSON object"))
 	}
 	draft, err := parseStewardDraft(parsed, in.MaxAgents, grants)
+	if err == nil {
+		err = in.Team.holdAgents(&draft)
+	}
 	return draft, tokens, err
 }
 
@@ -1190,17 +1206,26 @@ func stewardSchema() map[string]any {
 			"id": text, "case_definition": text, "skill": text, "allowed_answers": texts,
 			"assumptions": texts, "questions": texts, "change": text, "tools": texts,
 			"agents": map[string]any{"type": "array", "items": map[string]any{
-				"type": "object", "additionalProperties": false, "required": []any{"id", "role", "prompt", "tools", "after"},
-				"properties": map[string]any{"id": text, "role": text, "prompt": text, "tools": texts, "after": texts},
+				"type": "object", "additionalProperties": false, "required": []any{"id", "role", "prompt", "tools", "after", "model_tier", "permissions", "limits"},
+				"properties": map[string]any{
+					"id": text, "role": text, "prompt": text, "tools": texts, "after": texts, "model_tier": text, "permissions": texts,
+					"limits": map[string]any{
+						"type": "object", "additionalProperties": false, "required": []any{"max_turns", "max_tokens", "max_cost_usd", "max_wall_time_seconds"},
+						"properties": map[string]any{
+							"max_turns": map[string]any{"type": "integer"}, "max_tokens": map[string]any{"type": "integer"},
+							"max_cost_usd": map[string]any{"type": "number"}, "max_wall_time_seconds": map[string]any{"type": "number"},
+						},
+					},
+				},
 			}},
 		},
 	}
 }
 
 // parseStewardDraft keeps only what the steward may decide. A tool the steward
-// may not grant is refused. Declared permissions and limits are honored only
-// inside policy: agents never receive authorities, and limits cannot exceed
-// the factory caps.
+// may not grant is refused. Declared model tiers, permissions and limits are kept
+// inside policy: agents never receive authorities, and holdAgents applies what the
+// owner allows this team.
 func parseStewardDraft(parsed map[string]any, maxAgents int, grants []string) (Draft, error) {
 	draft := Draft{
 		ID: SlugID(asString(parsed["id"])), CaseDefinition: strings.TrimSpace(asString(parsed["case_definition"])),
@@ -1235,10 +1260,17 @@ func parseStewardDraft(parsed map[string]any, maxAgents int, grants []string) (D
 		if err != nil {
 			return Draft{}, err
 		}
-		if err := honorAgentLimits(spec); err != nil {
+		if spec.ModelTier, err = (model.SpecialistPolicy{AllowedModelTiers: model.ModelTiers}).CheckModelTier(spec.ModelTier); err != nil {
 			return Draft{}, err
 		}
-		draft.Agents = append(draft.Agents, model.SpecialistTemplate{ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward", Tools: kept, After: after[id], ModelTier: spec.ModelTier})
+		agent := model.SpecialistTemplate{
+			ID: id, Role: first(spec.Role, id), Prompt: spec.Prompt, Reports: model.ReportsFinding, CreatedBy: "steward", Tools: kept, After: after[id],
+			ModelTier: spec.ModelTier, Permissions: spec.Permissions, Limits: spec.Limits,
+		}
+		if err := model.CheckSpecialist(agent); err != nil {
+			return Draft{}, fmt.Errorf("agent %s: %w", id, err)
+		}
+		draft.Agents = append(draft.Agents, agent)
 		draft.Tools = append(draft.Tools, spec.Tools...)
 	}
 	kept, err := requireGranted(draft.Tools, grants)
@@ -1279,15 +1311,6 @@ func refuseWidenedPower(parsed map[string]any) error {
 		return fmt.Errorf("the steward may not grant authorities")
 	}
 	return nil
-}
-
-func honorAgentLimits(spec model.SpecialistTemplate) error {
-	switch strings.ToLower(strings.TrimSpace(spec.ModelTier)) {
-	case "", "worker", "steward", "arbiter", "critic":
-		return nil
-	default:
-		return fmt.Errorf("model tier %q is not allowed", spec.ModelTier)
-	}
 }
 
 func boundedToolSteps(value any) int {
@@ -1334,7 +1357,11 @@ func datasetBrief(in BuildSwarmInput) []map[string]any {
 func draftDoc(draft Draft) map[string]any {
 	agents := []map[string]any{}
 	for _, agent := range draft.Agents {
-		agents = append(agents, map[string]any{"id": agent.ID, "role": agent.Role, "prompt": agent.Prompt, "tools": agent.Tools, "after": append([]string{}, agent.After...)})
+		doc := map[string]any{"id": agent.ID, "role": agent.Role, "prompt": agent.Prompt, "tools": agent.Tools, "after": append([]string{}, agent.After...), "model_tier": agent.ModelTier, "permissions": append([]string{}, agent.Permissions...)}
+		if agent.Limits != nil {
+			doc["limits"] = agent.Limits
+		}
+		agents = append(agents, doc)
 	}
 	return map[string]any{"id": draft.ID, "case_definition": draft.CaseDefinition, "skill": draft.Skill, "tools": draft.Tools, "agents": agents}
 }
