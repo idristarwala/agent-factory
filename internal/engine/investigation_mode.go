@@ -16,13 +16,21 @@ func investigationDomain(d model.Domain) bool {
 	return investigate.IsInvestigationTask(d.PatternVocab.Tasks)
 }
 
+func (f *Factory) investigationLimits(d model.Domain) investigate.Limits {
+	return investigate.Limits{
+		GrantedModules: codemode.ResolveGrantedModules(d.CodeMode.GrantedModules, d.PatternVocab.Tools),
+		Embedder:       f.codeModeEmbedder(),
+	}
+}
+
 func (f *Factory) investigationBuiltinTools(d model.Domain) []registeredTool {
 	if !investigationDomain(d) && !hasInvestigationTool(d.PatternVocab.Tools) {
 		return nil
 	}
+	allowed := nonModuleTools(d.PatternVocab.Tools)
 	var out []registeredTool
 	for _, tool := range investigate.Tools() {
-		if len(d.PatternVocab.Tools) > 0 && !contains(d.PatternVocab.Tools, tool.Name) && tool.Name != investigate.ToolListTables {
+		if len(allowed) > 0 && !contains(allowed, tool.Name) && tool.Name != investigate.ToolListTables {
 			continue
 		}
 		item := builtinTool(tool.Name, tool.Description, tool.InputSchema)
@@ -97,8 +105,8 @@ func (f *Factory) investigationSession(d model.Domain, caseID string) (*investig
 		f.investBudget[key] = budget
 	}
 	f.investMu.Unlock()
-	granted := d.PatternVocab.Tools
-	return &investigate.Session{Data: data, Budget: budget, Limits: investigate.Limits{}, Granted: granted}, nil
+	granted := nonModuleTools(d.PatternVocab.Tools)
+	return &investigate.Session{Data: data, Budget: budget, Limits: f.investigationLimits(d), Granted: granted}, nil
 }
 
 func (f *Factory) saveInvestigationDataset(domainID string, datasets map[string][]map[string]any, hidden []string) error {
@@ -200,7 +208,7 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 	runBudget := &investigate.Budget{MaxCalls: 32 * max(1, len(d.Specialists)), MaxTokens: maxTokens, UsedTokens: tokens}
 	agents := d.Specialists
 	if len(agents) == 0 {
-		granted := d.PatternVocab.Tools
+		granted := nonModuleTools(d.PatternVocab.Tools)
 		if len(granted) == 0 {
 			granted = investigate.ToolNames()
 		}
@@ -215,17 +223,14 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 			run.TokensUsed, run.CostUSD = tokens, cost
 			return f.failInvestigation(run, err)
 		}
-		granted := agent.Tools
+		granted := nonModuleTools(agent.Tools)
 		if len(granted) == 0 {
-			granted = d.PatternVocab.Tools
+			granted = nonModuleTools(d.PatternVocab.Tools)
 		}
 		outside := f.agentOutsideTools(ctx, d, run.ID, agent.Tools, len(d.Specialists) == 0)
 		session := &investigate.Session{
 			Data: data, Budget: runBudget,
-			Limits: investigate.Limits{
-				GrantedModules: codemode.ResolveGrantedModules(d.CodeMode.GrantedModules, d.PatternVocab.Tools),
-				Embedder:       f.codeModeEmbedder(),
-			},
+			Limits:  f.investigationLimits(d),
 			Granted: granted, Canaries: req.Canaries, Spend: spend, Guidance: d.Skill,
 		}
 		if outside != nil {

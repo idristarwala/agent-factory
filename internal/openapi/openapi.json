@@ -1490,9 +1490,6 @@
                 "type": "integer"
               }
             },
-            "required": [
-              "granted_modules"
-            ],
             "type": "object"
           },
           "command_policy": {

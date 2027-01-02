@@ -500,7 +500,7 @@ type CodeModeConfig struct {
 	MaxSteps       int      `json:"max_steps,omitempty" yaml:"max_steps"`
 	MaxRows        int      `json:"max_rows,omitempty" yaml:"max_rows"`
 	Analytics      bool     `json:"analytics,omitempty" yaml:"analytics"`
-	GrantedModules []string `json:"granted_modules" yaml:"granted_modules"`
+	GrantedModules []string `json:"granted_modules,omitzero" yaml:"granted_modules"`
 }
 
 // FallbackHop is one secondary provider in a domain fallback chain.

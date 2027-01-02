@@ -353,6 +353,37 @@ func stewardTools(grants []string) []map[string]any {
 			out = append(out, map[string]any{"name": tool.Name, "purpose": tool.Description})
 		}
 	}
+	for _, mod := range codeModeModuleDescriptions() {
+		if contains(grants, mod.name) {
+			out = append(out, map[string]any{"name": mod.name, "purpose": mod.purpose})
+		}
+	}
+	return out
+}
+
+type moduleDesc struct {
+	name    string
+	purpose string
+}
+
+func codeModeModuleDescriptions() []moduleDesc {
+	return []moduleDesc{
+		{name: "stats", purpose: "Built-in Starlark statistics module (stats.mean, stats.stdev, stats.welch_t, stats.mann_whitney, stats.binomial, stats.sign_test)."},
+		{name: "pattern", purpose: "Built-in Starlark pattern module (pattern.cusum, pattern.ewma, pattern.stl, pattern.acf, pattern.granger, pattern.rca)."},
+		{name: "retail", purpose: "Built-in Starlark retail analytics module (retail.phantom_inventory, retail.safety_stock, retail.perishable_spoilage, retail.cohort_retention, retail.rfm_clv, retail.case_pack_mismatch, retail.space_elasticity, retail.kmeans, retail.knn_peer_residuals, retail.mahalanobis_outliers)."},
+		{name: "text", purpose: "Built-in Starlark PII-gated free-text module (text.redact_and_fence, text.ngram_lift, text.emerging_phrases, text.theme_clusters)."},
+	}
+}
+
+// nonModuleTools filters built-in Starlark module names out of PatternVocab.Tools
+// so naming only modules never disables forecasting or investigation tools.
+func nonModuleTools(tools []string) []string {
+	var out []string
+	for _, name := range tools {
+		if !codemode.IsKnownModule(name) {
+			out = append(out, name)
+		}
+	}
 	return out
 }
 
@@ -373,9 +404,10 @@ func (f *Factory) domainForecastTools(d model.Domain) []registeredTool {
 	if !forecastToolsEnabled(d) {
 		return nil
 	}
+	allowed := nonModuleTools(d.PatternVocab.Tools)
 	var out []registeredTool
 	for _, tool := range f.forecastBuiltinTools() {
-		if len(d.PatternVocab.Tools) == 0 || contains(d.PatternVocab.Tools, tool.Name) {
+		if len(allowed) == 0 || contains(allowed, tool.Name) {
 			out = append(out, tool)
 		}
 	}

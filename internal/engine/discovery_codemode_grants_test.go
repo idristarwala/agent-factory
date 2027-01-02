@@ -234,4 +234,103 @@ result = [{"mechanism": "retail_signal", "slice": {"store_id": "S1"}, "measure":
 	if err := domains.ValidateDefinition(badDef); err == nil || !strings.Contains(err.Error(), "code_mode.granted_modules") {
 		t.Fatalf("expected ValidateDefinition to refuse unknown granted module, got %v", err)
 	}
+
+	// 6. CodeModeConfig.GrantedModules uses omitzero: nil is omitted, [] is written.
+	nilRaw, err := json.Marshal(model.CodeModeConfig{Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(nilRaw), "granted_modules") {
+		t.Fatalf("expected nil GrantedModules to be omitted from JSON, got %s", string(nilRaw))
+	}
+	emptyRaw, err := json.Marshal(model.CodeModeConfig{Enabled: true, GrantedModules: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(emptyRaw), `"granted_modules":[]`) {
+		t.Fatalf("expected empty GrantedModules to serialize as [], got %s", string(emptyRaw))
+	}
+}
+
+func TestModuleOnlyPatternVocabToolsKeepsInvestigationAndForecastTools(t *testing.T) {
+	f, err := engine.Open(filepath.Join(t.TempDir(), "mod-only.db"), providers.NewOffline(), clock.NewFrozen())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	emb := &countingEmbedder{}
+	f.SetEmbedder(emb)
+
+	d := defineDiscoveryDomain(t, f, model.PatternVocab{
+		Tasks:      []string{"investigation", "forecasting"},
+		Tools:      []string{"retail", "text"},
+		SliceKeys:  []string{"store_id"},
+		Mechanisms: []string{"retail_signal"},
+	})
+	records := []map[string]any{
+		{"store_id": "S1", "sales": 100.0},
+		{"store_id": "S2", "sales": 10.0},
+	}
+	// Run an open investigation: naming only [retail, text] must NOT switch off
+	// investigation tools like run_script, and run_script must enforce [retail, text]
+	// (allowing retail/text + embedder, refusing ungranted stats).
+	runScriptProv := &openInvestigateScriptProvider{}
+	f.Provider = runScriptProv
+	f.Roles.Worker = runScriptProv
+	run, err := f.StartDatasetInvestigation(context.Background(), d.ID, "Check retail module in run_script", map[string][]map[string]any{"records": records})
+	if err != nil {
+		t.Fatalf("StartDatasetInvestigation: %v", err)
+	}
+	if run.Status == model.InvestigationFailed {
+		t.Fatalf("expected open investigation to succeed when PatternVocab.Tools names only modules, got error: %s", run.Error)
+	}
+	if emb.calls == 0 {
+		t.Fatalf("expected Factory.Embedder to be invoked via run_script")
+	}
+	if !runScriptProv.sawStatsRefused {
+		t.Fatalf("expected ungranted stats module to be refused inside run_script")
+	}
+}
+
+type openInvestigateScriptProvider struct {
+	step            int
+	sawStatsRefused bool
+}
+
+func (p *openInvestigateScriptProvider) Name() string { return "open-inv-script" }
+
+func (p *openInvestigateScriptProvider) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+	// Check prior tool result for stats refusal.
+	for _, msg := range req.Messages {
+		if strings.Contains(msg.Content, "undefined: stats") {
+			p.sawStatsRefused = true
+		}
+	}
+	p.step++
+	switch p.step {
+	case 1:
+		return providers.Response{
+			ToolCalls: []providers.ToolCall{{
+				ID:   "call-1",
+				Type: "function",
+				Function: providers.ToolCallFunction{
+					Name:      investigate.ToolRunScript,
+					Arguments: `{"script":"result = stats.mean([1, 2, 3])"}`,
+				},
+			}},
+		}, nil
+	case 2:
+		return providers.Response{
+			ToolCalls: []providers.ToolCall{{
+				ID:   "call-2",
+				Type: "function",
+				Function: providers.ToolCallFunction{
+					Name:      investigate.ToolRunScript,
+					Arguments: `{"script":"result = text.theme_clusters([\"broken zipper\", \"zipper jammed\", \"late box\", \"late drop\"], k=2)"}`,
+				},
+			}},
+		}, nil
+	default:
+		return providers.Response{Text: `{"answer":"done","findings":[]}`}, nil
+	}
 }

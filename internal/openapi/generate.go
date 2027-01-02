@@ -333,7 +333,7 @@ func schemaFromType(typ reflect.Type, seen map[reflect.Type]bool) schemaDoc {
 				name = field.Name
 			}
 			props[name] = schemaFromType(field.Type, seen)
-			if !strings.Contains(opts, "omitempty") {
+			if !strings.Contains(opts, "omitempty") && !strings.Contains(opts, "omitzero") {
 				required = append(required, name)
 			}
 		}
