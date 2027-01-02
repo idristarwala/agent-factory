@@ -8,18 +8,20 @@ import (
 
 // Forecast is a labeled point and quantile forecast.
 type Forecast struct {
-	Engine       string               `json:"engine"`
-	Model        string               `json:"model"`
-	Horizon      int                  `json:"horizon"`
-	Point        []float64            `json:"point"`
-	Quantiles    map[string][]float64 `json:"quantiles"`
-	Period       int                  `json:"period"`
-	Periods      []int                `json:"periods,omitempty"`
-	Fallback     bool                 `json:"fallback"`
-	FallbackNote string               `json:"fallback_note,omitempty"`
-	Selected     string               `json:"selected,omitempty"`
-	Reason       string               `json:"selection_reason,omitempty"`
-	Scores       map[string]float64   `json:"scores,omitempty"`
+	Engine    string               `json:"engine"`
+	Model     string               `json:"model"`
+	Horizon   int                  `json:"horizon"`
+	Point     []float64            `json:"point"`
+	Quantiles map[string][]float64 `json:"quantiles"`
+	// QuantileMethod says what the quantiles were measured on.
+	QuantileMethod string             `json:"quantile_method,omitempty"`
+	Period         int                `json:"period"`
+	Periods        []int              `json:"periods,omitempty"`
+	Fallback       bool               `json:"fallback"`
+	FallbackNote   string             `json:"fallback_note,omitempty"`
+	Selected       string             `json:"selected,omitempty"`
+	Reason         string             `json:"selection_reason,omitempty"`
+	Scores         map[string]float64 `json:"scores,omitempty"`
 }
 
 // DetectPeriod finds the dominant seasonal period by autocorrelation.

@@ -69,7 +69,7 @@ func (f *Factory) stewardDomain(in BuildSwarmInput, draft stewardDraftDomain, an
 		def.SwarmPolicy.MaxReplies = teamReplies
 	}
 	if len(draft.Tools) > 0 {
-		if calculate := grantable(draft.Tools, stewardGrants); len(calculate) > 0 {
+		if calculate := grantable(draft.Tools, calculatingGrants()); len(calculate) > 0 {
 			def.PatternVocab.Tasks, def.PatternVocab.Tools = []string{"forecasting"}, calculate
 		}
 		// Every tool call is another turn that rereads the case.
