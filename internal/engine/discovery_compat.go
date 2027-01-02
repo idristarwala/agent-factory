@@ -166,6 +166,19 @@ type discoveryToolError struct{ name string }
 
 func (e *discoveryToolError) Error() string { return "unknown discovery tool " + e.name }
 
+// discoveryTrackRecord is how this domain's earlier findings turned out. A run
+// with clean memory starts without it, and so does a domain that is not saved.
+func (f *Factory) discoveryTrackRecord(domainID string, req InvestigationRequest) []model.OutcomeTrack {
+	if f == nil || f.Store == nil || req.CleanMemory {
+		return nil
+	}
+	tracks, err := f.lessons().OutcomeTrackRecord(domainID)
+	if err != nil {
+		return nil
+	}
+	return tracks
+}
+
 // RunDiscoverySpecialist runs a bounded tool-using hypothesis loop, verifies
 // slice-level findings, and falls back to the pack detector only as a recorded
 // safety net. Invalid, empty, truncated, or nested plans stay inside the loop.
@@ -173,6 +186,7 @@ func (f *Factory) RunDiscoverySpecialist(ctx context.Context, d model.Domain, re
 	dreq := discoveryRequest(req)
 	dreq.UnitCosts = d.UnitCosts
 	dreq.Memory = f.loadDiscoveryMemory(d.ID, req)
+	dreq.TrackRecord = f.discoveryTrackRecord(d.ID, req)
 	dreq.Budget = f.bindDiscoveryBudget(d, req)
 	loop, done := f.discoveryLoopFrom(ctx)
 	defer done()

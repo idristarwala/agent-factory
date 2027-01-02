@@ -6,12 +6,18 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 )
 
-// settledCases turns cases people have decided into labeled cases.
+// settledCases turns cases people have decided, and in autonomous mode cases
+// with a verified outcome, into labeled cases.
 func (f *Factory) settledCases(domainID string, seen []string) ([]LabeledCase, []string, error) {
 	rows, err := f.listKind("case")
 	if err != nil {
 		return nil, nil, err
 	}
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return nil, nil, err
+	}
+	agentsDecide := domainGovernanceMode(d) == model.GovernanceAutonomous
 	var out []LabeledCase
 	for _, raw := range rows {
 		c, err := decode[model.Case](raw)
@@ -22,11 +28,15 @@ func (f *Factory) settledCases(domainID string, seen []string) ([]LabeledCase, [
 		if !ok {
 			continue
 		}
+		_, outcomes, _ := f.lessons().OutcomeTruth(c, AssessOptions{})
+		if agentsDecide && len(outcomes) == 0 && f.lessons().ReservedCase(c.ID) && !f.lessons().PersonDecided(c) {
+			continue
+		}
 		facts, err := f.SnapshotFacts(c.SnapshotID)
 		if err != nil {
 			return nil, nil, err
 		}
-		item := LabeledCase{ID: c.ID, Input: c.Input, Metadata: c.Metadata, Expected: truth}
+		item := LabeledCase{ID: c.ID, Input: c.Input, Metadata: c.Metadata, Expected: truth, Outcomes: outcomes}
 		for _, fact := range facts {
 			item.Evidence = append(item.Evidence, InlineEvidence{Name: fact.Name, Status: fact.Status, Value: fact.Value, Source: fact.Source, Sensitivity: fact.Sensitivity})
 		}

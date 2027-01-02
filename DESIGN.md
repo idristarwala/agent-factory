@@ -275,6 +275,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Emission-time checks cannot see what happened afterwards. Autonomy that does not shrink when results worsen is not safe to leave unattended. Feedback still cannot widen authority: promotion expands only within configured caps, and demotion or rollback only narrows.
 
+### Verified outcomes teach the swarm in autonomous mode
+
+**Decision:** In autonomous mode a verified outcome is a right answer, after a person's decision and before an answer the agents accepted themselves. Verified means it names its source and method, its time window has passed, and a claim other than observation points to a record that shows it. A new design still has to win on held-back cases. Results of earlier findings decide where discovery looks first, never what it confirms. Outcomes reserved for final scoring teach nothing.
+
+**Why:** Without people grading cases, a swarm that learns only from decisions learns from its own answers. What happened afterwards is the one source that can prove it wrong.
+
 ## Evaluation
 
 ### Keep coverage from sliding backward

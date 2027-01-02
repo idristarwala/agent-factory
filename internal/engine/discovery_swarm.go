@@ -391,6 +391,7 @@ func (f *Factory) searchPartition(ctx context.Context, run model.InvestigationRu
 		}
 		return found[i].Effect > found[j].Effect
 	})
+	found = discovery.RankByTrackRecord(found, f.discoveryTrackRecord(d.ID, req), func(hit detectedPattern) string { return hit.Mechanism })
 	for _, hit := range found {
 		statement := hit.Mechanism + " " + fmt.Sprint(hit.Slice)
 		rec, _, err := f.RegisterHypothesis(run.DomainID, run.ID, snapHash, hit.Slice, hit.Mechanism, swarmHypothesisMeasure(req, hit), statement, part.PartitionKey, round, false)

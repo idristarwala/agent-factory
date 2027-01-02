@@ -27,6 +27,9 @@ type Request struct {
 	Temperature     *float64
 	TemperatureSet  bool
 	Seed            int64
+	// TrackRecord is how earlier findings and actions turned out. It orders
+	// hypotheses and never confirms or rejects one.
+	TrackRecord []model.OutcomeTrack
 }
 
 // Tool is one read-only scan tool the discovery loop may call.

@@ -4268,6 +4268,54 @@
           "min_skill": {
             "type": "number"
           },
+          "outcome_cases": {
+            "type": "integer"
+          },
+          "outcome_sources": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "case_id": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "observed_at": {
+                  "type": "string"
+                },
+                "outcome_id": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "target_field": {
+                  "type": "string"
+                },
+                "verification_ids": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "window_end": {
+                  "type": "string"
+                },
+                "window_start": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "outcome_id",
+                "source",
+                "method",
+                "observed_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "practice_cases": {
             "type": "integer"
           },
@@ -4458,6 +4506,44 @@
           },
           "total_tokens": {
             "type": "integer"
+          },
+          "track_record": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "finding_type": {
+                  "type": "string"
+                },
+                "held": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "mean_score": {
+                  "type": "number"
+                },
+                "outcomes": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "scored": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "finding_type",
+                "kind",
+                "scored",
+                "held",
+                "mean_score"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "unlimited_spending": {
             "type": "boolean"

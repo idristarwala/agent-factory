@@ -248,7 +248,7 @@ func (l *Loop) runDiscoveryHypothesisLoop(ctx context.Context, d model.Domain, r
 	}
 	kept, rejected := verifyDiscoveryFindings(combined, records, plan)
 	l.recordRejectedFindings(rejected)
-	combined = kept
+	combined = RankByTrackRecord(kept, req.TrackRecord, func(hit Pattern) string { return hit.Mechanism })
 	if len(combined) > 0 {
 		if plan.Path == "" {
 			plan.Path = discoveryPathLoop
@@ -528,7 +528,7 @@ func (l *Loop) promptDiscoveryLoop(ctx context.Context, d model.Domain, req Requ
 		"group_by":     req.GroupBy,
 		"measure":      measure,
 		"measures":     req.Measures,
-		"mechanisms":   discoveryMechanisms(d),
+		"mechanisms":   RankByTrackRecord(discoveryMechanisms(d), req.TrackRecord, func(name string) string { return name }),
 		"tables":       tableMaps(tables),
 		"signals":      signalMaps(signals),
 		"time_fields":  d.PatternVocab.TimeFields,
@@ -542,6 +542,9 @@ func (l *Loop) promptDiscoveryLoop(ctx context.Context, d model.Domain, req Requ
 		"scan":         usefulNotes,
 		"ledger":       ledgerMaps(ledger),
 		"tools":        toolNames(tools),
+	}
+	if len(req.TrackRecord) > 0 {
+		snapshot["track_record"] = trackMaps(req.TrackRecord)
 	}
 	if len(req.Memory) > 0 && !req.CleanMemory {
 		verified, synthesis := SplitMemory(req.Memory)
@@ -697,6 +700,7 @@ What you have:
 - tables: every kind of row, its slice_columns with example values, and its numeric measures. All of these columns are open to you. The pack suggests slice_keys %v and measure %q, but do not stop there.
 - signals: slices that stand out, strongest first. "differs_from_rest" compares a slice with other rows. "level_change_over_time" and "run_of_zeros" compare a slice with its own past. "swing_change_over_time" means the ups and downs changed around a similar or new level, as when a repeating cycle breaks. These are leads, not proof. Weak ones are usually noise.
 - detectors: checks this field already uses, if any. ledger: what earlier turns supported or rejected.
+- track_record: how each kind of finding turned out later, when known. Look first where earlier findings held up. It proves nothing about this data.
 
 There can be several separate patterns, in different tables. Propose every one the signals support, in one answer. If the data looks like noise, return empty lists. That is a good answer.
 

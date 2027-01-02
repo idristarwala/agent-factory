@@ -63,6 +63,7 @@ type Host interface {
 	WithPictures(ctx context.Context) context.Context
 	RecordModelCall(domainID, role string, provider providers.Provider, resp providers.Response)
 	AgentsCreatedDuringRuns(domainID string, team []model.SpecialistTemplate) []map[string]any
+	OutcomeTrackRecord(domainID string) ([]model.OutcomeTrack, error)
 	RequireRuleAuthority(actorID string, d model.Domain) error
 	CallCost(usage providers.Usage, modelID string) float64
 	StartDatasetInvestigation(ctx context.Context, domainID, question string, datasets map[string][]map[string]any) (model.InvestigationRun, error)

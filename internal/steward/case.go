@@ -22,6 +22,8 @@ type Case struct {
 	Observations []Evidence            `json:"observations,omitempty"`
 	Images       []model.ImageEvidence `json:"images,omitempty"`
 	Expected     any                   `json:"expected"`
-	Intervention *bool                 `json:"intervention,omitempty"`
-	CleanControl *bool                 `json:"clean_control,omitempty"`
+	// Outcomes say where Expected comes from when it is a verified outcome.
+	Outcomes     []model.OutcomeProvenance `json:"outcomes,omitempty"`
+	Intervention *bool                     `json:"intervention,omitempty"`
+	CleanControl *bool                     `json:"clean_control,omitempty"`
 }
