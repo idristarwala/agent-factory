@@ -178,15 +178,15 @@ func (f *Factory) domainTools(d model.Domain) ([]registeredTool, error) {
 	if sess == nil {
 		return namespaceCollidingTools(httpTools), nil
 	}
-	if err := f.refreshMCPTools(d, sess); err != nil {
+	if err := f.usableMCPTools(f.domainContext(d.ID), d, sess); err != nil {
 		return nil, err
 	}
 	return namespaceCollidingTools(append(f.mcpTools(sess), httpTools...)), nil
 }
 
-// refreshMCPTools lists tools again after a server says they changed. Tools
-// that wait for approval are compared with the stored manifest every time, so an
-// approval made by another process takes effect without a restart.
+// refreshMCPTools lists tools again after a server says they changed. The tools
+// are compared with the stored manifest every time, so an approval or an undo
+// made by another process takes effect without a restart.
 func (f *Factory) refreshMCPTools(d model.Domain, sess *mcpSession) error {
 	if sess == nil {
 		return nil
@@ -196,7 +196,6 @@ func (f *Factory) refreshMCPTools(d model.Domain, sess *mcpSession) error {
 	defer sess.refreshMu.Unlock()
 	f.mcpMu.Lock()
 	listed := append([][]mcp.Tool{}, sess.listed...)
-	waiting := len(sess.held) > 0
 	f.mcpMu.Unlock()
 	ctx, cancel := context.WithTimeout(f.domainContext(d.ID), toolTimeout(d, f.loadedDomain(d.ID)))
 	defer cancel()
@@ -210,9 +209,6 @@ func (f *Factory) refreshMCPTools(d model.Domain, sess *mcpSession) error {
 			listed[i] = tools
 			relisted = true
 		}
-	}
-	if !relisted && !waiting {
-		return nil
 	}
 	tools, held, err := f.activateMCPTools(d, sess, listed)
 	if err != nil {
