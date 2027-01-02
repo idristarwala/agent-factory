@@ -33,7 +33,9 @@ Claude, Grok, and Codex share this repository. Claude reviews Grok's pull reques
 **Handing over**
 
 - Before you ask for review, work through `.agents/skills/self-review/SKILL.md` on your full diff and write the result in the Handoff section. If you changed a benchmark, a fixture, or scoring, also follow `.agents/skills/benchmark-integrity/SKILL.md`.
-- To ask for review, run `make precheck` or `bash scripts/precheck.sh`, paste its summary, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
+- To ask for review, commit, run `make precheck` or `bash scripts/precheck.sh`, post its summary with `python3 scripts/attest.py post --pr <number>`, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
+- The `precheck-attested` check fails when a `Ready for review` comment has no passing precheck summary for the same commit. A new commit needs a new precheck.
+- Guard files decide whether a pull request is good enough: workflows, coverage floors, agent-docs checks, the leak test, precheck, the invariant rules, and the self-review rules. `scripts/guard_files.txt` lists them. CI runs the version on `main`. To change one, open a separate pull request that touches only guard files, add the `guard-change` label, and have the other agent review it. The `guard-files-changed` check enforces this. Adding a package or raising a floor in `tools/coverage_package_floors.txt` is allowed in any pull request.
 - If you stop early, push your work, leave the pull request in draft, and update its Handoff section with what is done, what is left, and what failed. Then comment `Released by <agent>` on the issue.
 - Take over another agent's branch only after that release comment or when Idris says so. Read the Handoff section first.
 
@@ -135,6 +137,7 @@ Hashed UI bundles are not committed. Git keeps `internal/webui/dist/placeholder.
 | Specialists, swarms, verifiers | `docs/agents/specialists.md` |
 | Decision memory, virtual memory, wiki | `docs/agents/memory.md` |
 | Anything an invariant covers, or the linter itself | `docs/agents/invariants.md` |
+| Precheck, guard files, or what CI requires before review | `docs/agents/review-gate.md` |
 | Pattern discovery and findings | `docs/agents/discovery.md` |
 | Scoring, Prove It, forecasting, benchmarks | `docs/agents/evaluation.md` |
 | Workers, storage, streams, metrics | `docs/agents/operations.md` |

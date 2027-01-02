@@ -215,3 +215,39 @@ func TestAResumedBuildKeepsItsSplit(t *testing.T) {
 	}
 	check("no saved split", again())
 }
+
+// slowRenewHost holds every renewal until the test lets it go.
+type slowRenewHost struct {
+	*fakeHost
+	started, finish chan struct{}
+}
+
+func (h slowRenewHost) RenewBuildLease(id, token string, ttl time.Duration) (bool, error) {
+	close(h.started)
+	<-h.finish
+	return h.fakeHost.RenewBuildLease(id, token, ttl)
+}
+
+func TestReleasingABuildWaitsForItsRenewal(t *testing.T) {
+	h := slowRenewHost{fakeHost: newFakeHost(nil), started: make(chan struct{}), finish: make(chan struct{})}
+	r := &run{host: h, build: model.SwarmBuild{ID: "build-slow-renewal"}}
+	if err := r.claimBuild(); err != nil {
+		t.Fatal(err)
+	}
+	<-h.started
+	released := make(chan struct{})
+	go func() {
+		r.releaseBuild()
+		close(released)
+	}()
+	select {
+	case <-released:
+		t.Fatal("the build was released while a renewal was still running")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(h.finish)
+	<-released
+	if lease := h.leaseLocked(r.build.ID); lease.Token != "" {
+		t.Fatalf("the lease is still held: %+v", lease)
+	}
+}
