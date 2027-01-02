@@ -3,6 +3,7 @@
 cmd/agent-factory 41.1
 internal/actions 50.3
 internal/addons 72.0
+internal/answerkey 85.0
 internal/api 68.1
 internal/auth 63.8
 internal/bizvalue 80.3

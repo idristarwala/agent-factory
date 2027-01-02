@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -65,6 +66,10 @@ var (
 	generalityColumns = []string{"pack", "field", "retail", "runnable", "score", "best_baseline", "relative", "fdr", "failed_fdr"}
 	businessColumns   = []string{"dataset_id", "method", "scenario", "stockout_dollars", "overstock_carrying_cost", "analyst_hours_saved", "cost_per_correct_finding", "net_value", "modeled"}
 	curveColumns      = []string{"dataset", "scenario", "month", "learning_mae", "frozen_mae", "baseline_mae", "delta_vs_frozen"}
+	csvColumns        = map[string][]string{
+		"datasets.csv": datasetColumns, "baseline_lift.csv": liftColumns, "false_discoveries.csv": fdrColumns,
+		"generality.csv": generalityColumns, "business_value.csv": businessColumns, "learning_curves.csv": curveColumns,
+	}
 	scorecardCSVFiles = []string{"datasets.csv", "baseline_lift.csv", "false_discoveries.csv", "generality.csv", "business_value.csv", "learning_curves.csv"}
 	scorecardRequired = []string{"manifest.json", "scorecard.json", "SCORECARD.md", "recorded.json", "datasets.csv", "baseline_lift.csv", "false_discoveries.csv", "generality.csv", "business_value.csv", "learning_curves.csv"}
 )
@@ -580,8 +585,9 @@ func Build(recorded map[string]any, version string) (map[string]any, map[string]
 		"csv_totals":     totals,
 		"limitations":    []string{"offline fixtures are not production measurements", "sealed labels are omitted", "restricted datasets are not redistributed"},
 	}
-	if recorded["replication"] != nil {
-		scorecard["replication"] = recorded["replication"]
+	// A summary without its runs is a claim nobody can check, so only runs count.
+	if replication := replicationFromRuns(nestedSlice(recorded["replication_runs"])); replication != nil {
+		scorecard["replication"] = replication
 	}
 	if hash := mapString(recorded, "evaluator_hash"); hash != "" {
 		scorecard["evaluator_hash"] = hash
@@ -589,19 +595,40 @@ func Build(recorded map[string]any, version string) (map[string]any, map[string]
 	return scorecard, tables
 }
 
-func ReplicationSummary(rows []map[string]any) map[string]any {
+// replicationFromRuns summarizes recorded repeated runs. It returns nil when no
+// metric was measured more than once, because one run replicates nothing.
+func replicationFromRuns(runs []any) map[string]any {
 	metrics := []map[string]any{}
-	for _, row := range rows {
-		score := 0.0
-		if v := asFloatPtr(row["agent_factory"]); v != nil {
-			score = *v
+	fewest := 0
+	for _, raw := range runs {
+		run := nestedMap(raw)
+		sum, worst, n := 0.0, 0.0, 0
+		for _, value := range nestedSlice(run["scores"]) {
+			score := asFloatPtr(value)
+			if score == nil {
+				continue
+			}
+			if n == 0 || (asBool(run["higher_is_better"]) == (*score < worst) && *score != worst) {
+				worst = *score
+			}
+			sum += *score
+			n++
+		}
+		if n < 2 {
+			continue
+		}
+		if fewest == 0 || n < fewest {
+			fewest = n
 		}
 		metrics = append(metrics, map[string]any{
-			"dataset_id": row["dataset_id"], "metric": row["metric"],
-			"n": 3, "mean": score, "worst": score,
+			"dataset_id": run["dataset_id"], "metric": run["metric"],
+			"n": n, "mean": sum / float64(n), "worst": worst,
 		})
 	}
-	return map[string]any{"n": 3, "metrics": metrics}
+	if len(metrics) == 0 {
+		return nil
+	}
+	return map[string]any{"n": fewest, "metrics": metrics}
 }
 
 func scorecardDir(version string) string {
@@ -649,14 +676,9 @@ func ScanPublication(root string) []string {
 	return errors
 }
 
-func fileSHA256(path string) (string, error) {
+func readNormalized(path string) (string, error) {
 	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	raw = []byte(strings.ReplaceAll(string(raw), "\r\n", "\n"))
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	return strings.ReplaceAll(string(raw), "\r\n", "\n"), err
 }
 
 // Verify fails closed on missing, inconsistent, or leaking artifacts.
@@ -677,13 +699,11 @@ func Verify(dir, expectedCommit string, requireGates bool) []string {
 	scorecard := readJSONFile(filepath.Join(dir, "scorecard.json"))
 	recorded := readJSONFile(filepath.Join(dir, "recorded.json"))
 	rebuilt, tables := Build(recorded, mapString(manifest, "version"))
-	if !asBool(scorecard["complete"]) {
+	errors = append(errors, scorecardDifferences(rebuilt, scorecard)...)
+	if !asBool(rebuilt["complete"]) {
 		errors = append(errors, "scorecard is incomplete")
 	}
-	missing := nestedSlice(nestedMap(scorecard["gates"])["missing_datasets"])
-	if len(missing) == 0 {
-		missing = nestedSlice(recorded["missing_datasets"])
-	}
+	missing := nestedSlice(recorded["missing_datasets"])
 	if len(missing) > 0 {
 		parts := make([]string, 0, len(missing))
 		for _, item := range missing {
@@ -691,13 +711,11 @@ func Verify(dir, expectedCommit string, requireGates bool) []string {
 		}
 		errors = append(errors, "missing datasets: "+strings.Join(parts, ", "))
 	}
-	if requireGates && !asBool(nestedMap(scorecard["gates"])["fdr_passed"]) {
+	if requireGates && !asBool(nestedMap(rebuilt["gates"])["fdr_passed"]) {
 		errors = append(errors, "blocking FDR gate failed")
 	}
-	if requireGates {
-		if v, ok := nestedMap(scorecard["gates"])["holdouts_complete"]; ok && !asBool(v) {
-			errors = append(errors, "sealed holdout results are incomplete")
-		}
+	if requireGates && !asBool(nestedMap(rebuilt["gates"])["holdouts_complete"]) {
+		errors = append(errors, "sealed holdout results are incomplete")
 	}
 	for _, name := range scorecardCSVFiles {
 		published, err := readCSVFile(filepath.Join(dir, name))
@@ -708,15 +726,21 @@ func Verify(dir, expectedCommit string, requireGates bool) []string {
 		if len(published) != len(tables[name]) {
 			errors = append(errors, fmt.Sprintf("%s row count %d != recorded %d", name, len(published), len(tables[name])))
 		}
-		if totals := nestedMap(scorecard["csv_totals"]); totals[name] != nil {
-			if asFloatPtr(totals[name]) != nil && int(*asFloatPtr(totals[name])) != len(published) {
-				errors = append(errors, name+" totals are inconsistent with scorecard.json")
-			}
+		text, err := readNormalized(filepath.Join(dir, name))
+		if err != nil {
+			errors = append(errors, name+" unreadable")
+			continue
 		}
-		if digest, err := fileSHA256(filepath.Join(dir, name)); err == nil {
-			if want := mapString(nestedMap(manifest["csv_sha256"]), name); want != "" && want != digest {
-				errors = append(errors, name+" checksum does not match manifest")
-			}
+		if len(published) == len(tables[name]) && text != WriteCSV(csvColumns[name], tables[name]) {
+			errors = append(errors, name+" values do not match recorded results")
+		}
+		sum := sha256.Sum256([]byte(text))
+		switch want := mapString(nestedMap(manifest["csv_sha256"]), name); want {
+		case hex.EncodeToString(sum[:]):
+		case "":
+			errors = append(errors, name+" has no checksum in the manifest")
+		default:
+			errors = append(errors, name+" checksum does not match manifest")
 		}
 	}
 	markdown, _ := os.ReadFile(filepath.Join(dir, "SCORECARD.md"))
@@ -728,6 +752,32 @@ func Verify(dir, expectedCommit string, requireGates bool) []string {
 	}
 	errors = append(errors, ScanPublication(dir)...)
 	return errors
+}
+
+// scorecardDifferences lists the top-level scorecard.json fields that differ
+// from the values rebuilt from recorded.json.
+func scorecardDifferences(rebuilt, published map[string]any) []string {
+	raw, err := json.Marshal(rebuilt)
+	if err != nil {
+		return []string{"scorecard.json cannot be rebuilt: " + err.Error()}
+	}
+	want := map[string]any{}
+	if err := json.Unmarshal(raw, &want); err != nil {
+		return []string{"scorecard.json cannot be rebuilt: " + err.Error()}
+	}
+	var out []string
+	for key, value := range want {
+		if !reflect.DeepEqual(value, published[key]) {
+			out = append(out, "scorecard.json "+key+" is inconsistent with recorded results")
+		}
+	}
+	for key := range published {
+		if _, ok := want[key]; !ok {
+			out = append(out, "scorecard.json "+key+" is not in recorded results")
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func readJSONFile(path string) map[string]any {
@@ -812,13 +862,9 @@ func WriteArtifacts(outDir, version, commit string, recorded, card map[string]an
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return err
 	}
-	columns := map[string][]string{
-		"datasets.csv": datasetColumns, "baseline_lift.csv": liftColumns, "false_discoveries.csv": fdrColumns,
-		"generality.csv": generalityColumns, "business_value.csv": businessColumns, "learning_curves.csv": curveColumns,
-	}
 	csvHash := map[string]any{}
 	for _, name := range scorecardCSVFiles {
-		text := WriteCSV(columns[name], tables[name])
+		text := WriteCSV(csvColumns[name], tables[name])
 		if err := os.WriteFile(filepath.Join(outDir, name), []byte(text), 0o644); err != nil {
 			return err
 		}
@@ -844,13 +890,9 @@ func WriteArtifacts(outDir, version, commit string, recorded, card map[string]an
 // WriteGolden is used by tests to compare deterministic CSV and Markdown.
 func WriteGolden(recorded map[string]any, version string) (map[string]string, string) {
 	scorecard, tables := Build(recorded, version)
-	columns := map[string][]string{
-		"datasets.csv": datasetColumns, "baseline_lift.csv": liftColumns, "false_discoveries.csv": fdrColumns,
-		"generality.csv": generalityColumns, "business_value.csv": businessColumns, "learning_curves.csv": curveColumns,
-	}
 	out := map[string]string{}
 	for _, name := range scorecardCSVFiles {
-		out[name] = WriteCSV(columns[name], tables[name])
+		out[name] = WriteCSV(csvColumns[name], tables[name])
 	}
 	return out, RenderMarkdown(scorecard, tables)
 }

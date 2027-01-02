@@ -1,6 +1,7 @@
 package bizvalue
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,9 +69,9 @@ func TestHandCalculatedStockoutOverstockAnalystAndCost(t *testing.T) {
 		t.Fatalf("hand carrying %v want 2", overGot.OverstockCarryingCost)
 	}
 
-	if got.AnalystHoursSaved != 1.8 {
-		// manual=10*12/60=2; review=3*4/60=0.2; saved=1.8
-		t.Fatalf("analyst hours %v want 1.8", got.AnalystHoursSaved)
+	if got.AnalystHoursSaved != 0.4 {
+		// resolved=3*12/60=0.6; review=3*4/60=0.2; saved=0.4. The other 7 alerts still need triage.
+		t.Fatalf("analyst hours %v want 0.4", got.AnalystHoursSaved)
 	}
 	if got.CostPerCorrectFinding == nil || *got.CostPerCorrectFinding != 0.4 {
 		if got.CostPerCorrectFinding == nil {
@@ -203,14 +204,57 @@ func TestManifestRequiresRetailCostFiles(t *testing.T) {
 
 func TestScorerDoesNotWriteGroundTruth(t *testing.T) {
 	dir := t.TempDir()
-	pred := []byte(`[{"id":"p1","forecast":3}]`)
-	visible := AgentVisibleCopy(pred)
+	pred := []byte(`[{"id":"p1","forecast":3,"latent_demand":9,"detail":{"ground_truth":4}}]`)
+	visible, err := AgentVisibleCopy(pred)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "predictions.json"), visible, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(dir, "predictions.json"))
 	if strings.Contains(string(raw), "latent_demand") || strings.Contains(string(raw), "ground_truth") {
 		t.Fatal("scorer exposed ground truth")
+	}
+	if !strings.Contains(string(raw), `"forecast":3`) {
+		t.Fatalf("prediction lost: %s", raw)
+	}
+}
+
+// The same file drives benchmarks/phase13/tests/test_bizvalue.py, so the Go and
+// Python scorers must agree on every row.
+func TestAnalystSavingsMatchSharedCases(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "benchmarks/phase13/fixtures/analyst_savings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shared struct {
+		Costs Assumptions `json:"costs"`
+		Cases []struct {
+			Input
+			Hours float64 `json:"analyst_hours_saved"`
+			USD   float64 `json:"analyst_savings_usd"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &shared); err != nil {
+		t.Fatal(err)
+	}
+	savings := map[string]float64{}
+	for _, item := range shared.Cases {
+		item.Input.Costs = shared.Costs
+		got, err := Score(item.Input, "default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.AnalystHoursSaved != item.Hours || got.AnalystSavingsUSD != item.USD {
+			t.Errorf("%s: hours %v usd %v, want %v and %v", item.Method, got.AnalystHoursSaved, got.AnalystSavingsUSD, item.Hours, item.USD)
+		}
+		savings[item.Method] = got.AnalystSavingsUSD
+	}
+	for _, method := range []string{"no_action", "finds_nothing"} {
+		if savings[method] != 0 || savings[method] >= savings["oracle"] {
+			t.Errorf("%s saves %v, oracle saves %v", method, savings[method], savings["oracle"])
+		}
 	}
 }
 

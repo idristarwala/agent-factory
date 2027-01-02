@@ -1,0 +1,94 @@
+// Package answerkey removes answer keys from data before an evaluated system sees it.
+package answerkey
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+)
+
+var keys = map[string]bool{
+	"truth": true, "ground_truth": true, "label": true, "labels": true,
+	"latent_demand": true, "expected": true, "expected_answer": true,
+	"answer_key": true, "gold": true, "gold_answer": true, "oracle": true,
+	"confirmed_answer": true, "correct": true, "is_correct": true,
+}
+
+// Key reports whether name holds an answer that only the scorer may read.
+func Key(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	return keys[strings.NewReplacer("-", "_", " ", "_").Replace(name)]
+}
+
+// Strip returns a copy of v without sealed keys at any depth.
+func Strip(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for name, item := range t {
+			if !Key(name) {
+				out[name] = Strip(item)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = Strip(item)
+		}
+		return out
+	case []map[string]any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = Strip(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// StripJSON removes sealed keys from a JSON document or from JSON Lines. It
+// refuses text it cannot parse, because that text may still hold an answer.
+func StripJSON(raw []byte) ([]byte, error) {
+	if json.Valid(raw) {
+		v, err := decode(raw)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(Strip(v))
+	}
+	var out bytes.Buffer
+	for i, line := range bytes.Split(raw, []byte("\n")) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		v, err := decode(line)
+		if err != nil {
+			return nil, fmt.Errorf("line %d is not JSON: %w", i+1, err)
+		}
+		clean, err := json.Marshal(Strip(v))
+		if err != nil {
+			return nil, err
+		}
+		out.Write(clean)
+		out.WriteByte('\n')
+	}
+	return out.Bytes(), nil
+}
+
+// decode keeps numbers exactly as written.
+func decode(raw []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("unexpected text after the value")
+	}
+	return v, nil
+}

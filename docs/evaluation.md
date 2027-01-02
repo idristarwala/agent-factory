@@ -21,6 +21,8 @@ To gate a domain in CI, name the file `eval-cases.jsonl` and set thresholds:
   --min-exact-match 0.8 --min-check-pass 0.8
 ```
 
+A domain can set its own `min_exact_match` and `min_check_pass` in `test.yaml`. Thresholds on the command line win over that file.
+
 ## Check the learning loop
 
 ```bash

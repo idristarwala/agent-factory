@@ -45,14 +45,14 @@ func TestPublicSubmissionStaysLocalAndRejectsSyntheticOfficial(t *testing.T) {
 	defer f.Close()
 	out := t.TempDir()
 	_, err = f.PreparePublicSubmission("owner-1", engine.PublicSubmissionInput{
-		Benchmark: "tsb-ad", Dataset: "tsb-ad", Synthetic: true, OutDir: out,
+		Benchmark: "tsb-ad", Dataset: "tsb-ad", Synthetic: true, OutDir: out, OutputRoot: out,
 		TSBAD: []publicbench.Point{{SeriesID: "s", Timestamp: "1", Score: 0.2}},
 	})
 	if err == nil {
 		t.Fatal("synthetic official export must fail")
 	}
 	rec, err := f.PreparePublicSubmission("owner-1", engine.PublicSubmissionInput{
-		Benchmark: "tsb-ad", Dataset: "tsb-ad-official", Synthetic: false, OutDir: out, License: "Apache-2.0",
+		Benchmark: "tsb-ad", Dataset: "tsb-ad-official", Synthetic: false, OutDir: out, OutputRoot: out, License: "Apache-2.0",
 		TSBAD: []publicbench.Point{{SeriesID: "s", Timestamp: "1", Score: 0.2}},
 	})
 	if err != nil {
