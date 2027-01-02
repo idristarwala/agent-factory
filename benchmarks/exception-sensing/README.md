@@ -2,6 +2,8 @@
 
 Adapters that turn public exception logs into train and held-out cases for `examples/exception-sensing`.
 
+The combined offline eval is `python3 benchmarks/exception-sensing/eval/run.py --offline`. Methodology is in `docs/benchmarks/exception-sensing.md`.
+
 ## Heizen
 
 `heizen/prepare.py` downloads the Heizen zip, checks the recorded sha256, and writes a date split. CI uses the committed sample in `heizen/sample/` and makes no network or paid calls.
