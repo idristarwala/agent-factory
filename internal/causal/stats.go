@@ -57,6 +57,13 @@ func lagTests(columns [][]float64, maxLag int) []lagTest {
 	if full {
 		inverse = invertGram(gram, all)
 	}
+	// Without full adjustment the columns used depend on the pair and the lag, not
+	// on which of the two is the target, so each inverse serves both directions.
+	type fit struct {
+		used    []int
+		inverse [][]float64
+	}
+	fits := map[[3]int]fit{}
 	for t := range columns {
 		withNow := make([]float64, len(past))
 		for i := range past {
@@ -70,15 +77,20 @@ func lagTests(columns [][]float64, maxLag int) []lagTest {
 			for lag := 1; lag <= maxLag; lag++ {
 				used, inv := all, inverse
 				if !full {
-					used = nil
-					for other := range columns {
-						for l := 1; l <= maxLag; l++ {
-							if other == t || other == s || l == lag {
-								used = append(used, other*maxLag+l-1)
+					key := [3]int{min(s, t), max(s, t), lag}
+					found, ok := fits[key]
+					if !ok {
+						for other := range columns {
+							for l := 1; l <= maxLag; l++ {
+								if other == t || other == s || l == lag {
+									found.used = append(found.used, other*maxLag+l-1)
+								}
 							}
 						}
+						found.inverse = invertGram(gram, found.used)
+						fits[key] = found
 					}
-					inv = invertGram(gram, used)
+					used, inv = found.used, found.inverse
 				}
 				corr, p := partialCorr(inv, withNow, nowNow, used, slices.Index(used, s*maxLag+lag-1), rows-1-len(used))
 				out = append(out, lagTest{source: s, target: t, lag: lag, corr: corr, p: p})
@@ -138,15 +150,18 @@ func invertGram(gram [][]float64, used []int) [][]float64 {
 		m[i][n+i] = 1
 	}
 	// The matrix is positive definite, so no row exchange is needed.
+	// Columns past n+i are still zero in row i, so each step stops there.
 	for i := range m {
-		div := m[i][i]
-		for c := i; c < 2*n; c++ {
-			m[i][c] /= div
+		pivot := m[i][i : n+i+1]
+		div := pivot[0]
+		for c := range pivot {
+			pivot[c] /= div
 		}
 		for r := range m {
 			if f := m[r][i]; r != i && f != 0 {
-				for c := i; c < 2*n; c++ {
-					m[r][c] -= f * m[i][c]
+				row := m[r][i : n+i+1]
+				for c, value := range pivot {
+					row[c] -= f * value
 				}
 			}
 		}
