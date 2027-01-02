@@ -188,6 +188,9 @@ func typedNumber(value any) string {
 		if text == "" {
 			return ""
 		}
+		if !plainDecimal(text) {
+			return "TEXT"
+		}
 		if _, err := strconv.ParseInt(text, 10, 64); err == nil {
 			return "INTEGER"
 		}
@@ -198,6 +201,27 @@ func typedNumber(value any) string {
 	default:
 		return "TEXT"
 	}
+}
+
+func plainDecimal(text string) bool {
+	if text == "" || strings.ContainsAny(text, "eE") {
+		return false
+	}
+	if text == "NaN" || text == "+Inf" || text == "-Inf" || text == "Inf" {
+		return false
+	}
+	start := 0
+	if text[0] == '+' || text[0] == '-' {
+		start = 1
+	}
+	if start >= len(text) {
+		return false
+	}
+	digits := text[start:]
+	if digits[0] == '0' && len(digits) > 1 && digits[1] != '.' {
+		return false
+	}
+	return true
 }
 
 func sqlValue(value any, kind string) any {

@@ -24,7 +24,11 @@ func (s *Session) runScript(ctx context.Context, script string, lim Limits) (any
 		if tool == ToolRunScript {
 			return nil, fmt.Errorf("run_script cannot nest another script")
 		}
-		return s.Call(ctx, tool, args)
+		got, err := s.Call(ctx, tool, args)
+		if err != nil {
+			return nil, err
+		}
+		return normalizeResult(got), nil
 	}
 	allowed := s.allowedTools()
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(lim.TimeoutMS)*time.Millisecond)

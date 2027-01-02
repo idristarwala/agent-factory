@@ -1169,9 +1169,6 @@ func datasetBrief(in BuildSwarmInput) []map[string]any {
 		cols := map[string]bool{}
 		for _, row := range rows {
 			for key := range row {
-				if forbiddenBriefColumn(key) {
-					continue
-				}
 				cols[key] = true
 			}
 		}

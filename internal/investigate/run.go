@@ -47,6 +47,8 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 	tokens := 0
 	cost := 0.0
 	answered := false
+	readable := false
+	retried := false
 	for turn := 0; turn < maxInvestigationTurns; turn++ {
 		if err := ctx.Err(); err != nil {
 			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost}, err
@@ -67,18 +69,35 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 		}
 		tokens += resp.Usage.TotalTokens
 		callCost := resp.Usage.CostUSD
-		cost += callCost
 		if s.Spend != nil {
-			if err := s.Spend.AfterCall(resp.Usage.TotalTokens, callCost); err != nil {
-				return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Findings: findings}, err
+			recorded, spendErr := s.Spend.AfterCall(resp.Usage.TotalTokens, callCost)
+			if recorded > 0 {
+				callCost = recorded
+			}
+			if spendErr != nil {
+				cost += callCost
+				return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Findings: findings}, spendErr
 			}
 		}
+		cost += callCost
 		if err := s.Budget.ChargeTokens(resp.Usage.TotalTokens); err != nil {
 			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Findings: findings}, err
 		}
 		if len(resp.ToolCalls) == 0 {
-			findings = parseFindings(resp)
+			parsed, ok := parseFindings(resp)
+			if !ok {
+				if !retried {
+					retried = true
+					messages = append(messages, providers.Message{Role: "assistant", Content: resp.Text})
+					messages = append(messages, providers.Message{Role: "user", Content: "Return JSON with a findings list. Use an empty list if nothing stands out."})
+					continue
+				}
+				answered = false
+				break
+			}
+			findings = parsed
 			answered = true
+			readable = true
 			break
 		}
 		messages = append(messages, providers.Message{Role: "assistant", Content: resp.Text, ToolCalls: resp.ToolCalls})
@@ -88,12 +107,13 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 				_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 			}
 			raw, callErr := s.Call(ctx, call.Function.Name, args)
-			entry := Call{Tool: call.Function.Name, Args: args, Result: raw}
+			shown := PromptResult(raw)
+			entry := Call{Tool: call.Function.Name, Args: args, Result: shown}
 			if callErr != nil {
 				entry.Error = callErr.Error()
 			}
 			transcript = append(transcript, entry)
-			payload, _ := json.Marshal(map[string]any{"result": raw, "error": entry.Error})
+			payload, _ := json.Marshal(map[string]any{"result": shown, "error": entry.Error})
 			messages = append(messages, providers.Message{Role: "tool", Content: string(payload), ToolCallID: call.ID, Name: call.Function.Name})
 		}
 	}
@@ -101,10 +121,10 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 	if s.Data != nil {
 		hidden = s.Data.HiddenColumns()
 	}
-	result := Result{Findings: findings, Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Answered: answered}
-	if !answered {
+	result := Result{Findings: findings, Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Answered: answered && readable}
+	if !answered || !readable {
 		result.Incomplete = true
-		result.Warning = "the investigation ended without a final answer"
+		result.Warning = "the investigation ended without a readable findings list"
 	}
 	if hiddenNote := hiddenWarning(hidden); hiddenNote != "" {
 		result.Warning = strings.TrimSpace(result.Warning + " " + hiddenNote)
@@ -137,15 +157,18 @@ func investigationSystemPrompt(schema []map[string]any) string {
 	return "You investigate a dataset. Use only the tools you were given. SQL is read-only. Scripts run in a sandbox with no network. Do not invent labels. Dataset schema: " + string(raw) + ". When finished, return JSON with key findings."
 }
 
-func parseFindings(resp providers.Response) []map[string]any {
+func parseFindings(resp providers.Response) ([]map[string]any, bool) {
 	parsed := resp.Parsed
 	if parsed == nil {
 		parsed = providers.ExtractJSONObject(resp.Text)
 	}
 	if parsed == nil {
-		return nil
+		return nil, false
 	}
-	raw, _ := parsed["findings"].([]any)
+	raw, ok := parsed["findings"].([]any)
+	if !ok {
+		return nil, false
+	}
 	var out []map[string]any
 	for _, item := range raw {
 		if row, ok := item.(map[string]any); ok {
@@ -154,14 +177,14 @@ func parseFindings(resp providers.Response) []map[string]any {
 			out = append(out, row)
 		}
 	}
-	return out
+	return out, true
 }
 
 func budgetCalls(b *Budget) int {
 	if b == nil {
 		return 0
 	}
-	return b.UsedCalls
+	return b.Calls()
 }
 
 func hiddenWarning(hidden []string) string {

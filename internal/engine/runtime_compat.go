@@ -550,8 +550,8 @@ func (h factoryRuntimeHost) InvestigationBuiltinTools(d model.Domain) []runtime.
 func (h factoryRuntimeHost) NamedInvestigationTools(d model.Domain, names []string) []runtime.RegisteredTool {
 	return h.f.namedInvestigationTools(d, names)
 }
-func (h factoryRuntimeHost) HandleInvestigationTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, bool, error) {
-	return h.f.handleInvestigationTool(ctx, d, name, args)
+func (h factoryRuntimeHost) HandleInvestigationTool(ctx context.Context, c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error) {
+	return h.f.handleInvestigationTool(ctx, c, d, name, args)
 }
 func (h factoryRuntimeHost) StartDatasetInvestigation(ctx context.Context, domainID, question string) (model.InvestigationRun, error) {
 	return h.f.StartRuntimeInvestigation(ctx, domainID, question)

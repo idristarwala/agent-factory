@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -243,6 +244,46 @@ func TestOpenEndedInvestigationRefusesSwarmOptions(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "cannot honor swarm") {
 		t.Fatalf("expected a refusal, got %#v %v", run, err)
+	}
+}
+
+func TestRuntimeRestartKeepsHiddenColumns(t *testing.T) {
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{
+			"content": `{"findings":[]}`,
+		}}}, "usage": map[string]any{"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": 0.000001}})
+	}))
+	t.Cleanup(llm.Close)
+	t.Setenv("AGENT_FACTORY_PROVIDER", "openai-compatible")
+	t.Setenv("OPENAI_COMPATIBLE_BASE_URL", llm.URL)
+	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "test")
+	t.Setenv("OPENAI_COMPATIBLE_MODEL", "hidden-invest")
+	f, err := engine.Open(t.TempDir()+"/hidden-invest.db", providers.SelectFromEnv(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	d, _, err := f.LoadDomainDefinitionFromAPI("", investigationDomainDef(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables := investigationTables()
+	tables["sales"][0]["gold"] = "secret"
+	if _, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "what stands out?", Datasets: tables, HiddenColumns: []string{"gold"}, OpenEnded: true, Wait: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.StartRuntimeInvestigation(context.Background(), d.ID, "what stands out?"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := f.Store.Get("investigation_dataset", d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden := fmt.Sprint(raw["hidden_columns"])
+	if !strings.Contains(hidden, "gold") {
+		t.Fatalf("hidden columns were dropped: %#v", raw["hidden_columns"])
 	}
 }
 

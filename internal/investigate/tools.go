@@ -95,9 +95,10 @@ type Session struct {
 }
 
 // Spend reserves cost before a model call and records the actual cost after.
+// AfterCall returns the cost that should be recorded on the run.
 type Spend interface {
 	BeforeCall(estimateTokens int) error
-	AfterCall(tokens int, cost float64) error
+	AfterCall(tokens int, cost float64) (float64, error)
 }
 
 // Call runs one investigation tool. Every call is charged to the budget first.
@@ -183,7 +184,7 @@ func (s *Session) Call(ctx context.Context, name string, args map[string]any) (a
 	if err != nil {
 		return nil, err
 	}
-	return PromptResult(got), nil
+	return got, nil
 }
 
 func (s *Session) allow(name string) error {

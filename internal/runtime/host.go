@@ -173,7 +173,7 @@ type Host interface {
 	NamedForecastTools(d model.Domain, names []string) []RegisteredTool
 	InvestigationBuiltinTools(d model.Domain) []RegisteredTool
 	NamedInvestigationTools(d model.Domain, names []string) []RegisteredTool
-	HandleInvestigationTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, bool, error)
+	HandleInvestigationTool(ctx context.Context, c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error)
 	StartDatasetInvestigation(ctx context.Context, domainID, question string) (model.InvestigationRun, error)
 	AdvertiseTools(tools []RegisteredTool) []providers.ToolDef
 	HandlePatternTool(name string, args map[string]any) (any, bool, error)

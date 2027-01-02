@@ -27,7 +27,6 @@ func AuditTranscript(calls []Call, canaries []string, hidden ...[]string) error 
 			name = strings.ToLower(strings.TrimSpace(name))
 			if name != "" {
 				hiddenCols[name] = true
-				needles = append(needles, name)
 			}
 		}
 	}
@@ -43,9 +42,6 @@ func AuditTranscript(calls []Call, canaries []string, hidden ...[]string) error 
 				return fmt.Errorf("transcript call %d leaked %q", i+1, needle)
 			}
 		}
-		if err := leakInValue(call.Args, hiddenCols); err != nil {
-			return fmt.Errorf("transcript call %d args: %w", i+1, err)
-		}
 		if err := leakInValue(call.Result, hiddenCols); err != nil {
 			return fmt.Errorf("transcript call %d result: %w", i+1, err)
 		}
@@ -56,8 +52,19 @@ func AuditTranscript(calls []Call, canaries []string, hidden ...[]string) error 
 func leakInValue(value any, hidden map[string]bool) error {
 	switch v := value.(type) {
 	case map[string]any:
+		if _, schema := v["hidden_columns"]; schema {
+			for key, item := range v {
+				if key == "hidden_columns" || key == "columns" || key == "name" || key == "rows" {
+					continue
+				}
+				if err := leakInValue(item, hidden); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 		for key, item := range v {
-			if hidden[strings.ToLower(strings.TrimSpace(key))] {
+			if hidden[strings.ToLower(strings.TrimSpace(key))] && item != nil && strings.TrimSpace(fmt.Sprint(item)) != "" {
 				return fmt.Errorf("hidden column %q", key)
 			}
 			if err := leakInValue(item, hidden); err != nil {

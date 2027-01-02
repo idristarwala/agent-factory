@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/idristarwala/agent-factory/internal/codemode"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -182,7 +183,11 @@ func TestPromptResultCapsRowsAndMasksPersonalFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, ok := got.(map[string]any)
+	raw, ok := got.(QueryResult)
+	if !ok || raw.RowCount != 80 {
+		t.Fatalf("script and tools should see every row, got %#v", got)
+	}
+	result, ok := PromptResult(got).(map[string]any)
 	if !ok {
 		t.Fatalf("result %#v", got)
 	}
@@ -246,6 +251,81 @@ func TestPatternAndCompareToolsRun(t *testing.T) {
 	}
 	if got == nil {
 		t.Fatal("script returned nothing")
+	}
+}
+
+func TestScriptSeesMoreThanFiftyRows(t *testing.T) {
+	rows := make([]map[string]any, 0, 1000)
+	for i := 0; i < 1000; i++ {
+		rows = append(rows, map[string]any{"qty": i})
+	}
+	data, err := OpenOneTable(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &Session{Data: data, Budget: &Budget{MaxCalls: 8}, Limits: Limits{}}
+	got, err := session.Call(context.Background(), ToolRunScript, map[string]any{
+		"script": "rows = call('query_sql', {'query': 'SELECT qty FROM records'})\nbest = 0\nfor row in rows['rows']:\n    if row['qty'] > best:\n        best = row['qty']\nresult = best",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, ok := got.(codemode.Result)
+	if !ok || fmt.Sprint(result.Value) != "999" {
+		t.Fatalf("script max = %#v", got)
+	}
+}
+
+func TestLeadingZeroCodesStayText(t *testing.T) {
+	data, err := OpenOneTable([]map[string]any{
+		{"code": "000"}, {"code": "001"}, {"code": "002"}, {"code": "1e3"}, {"code": "NaN"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := data.Query(context.Background(), `SELECT code FROM records WHERE code = '001'`, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RowCount != 1 || fmt.Sprint(got.Rows[0]["code"]) != "001" {
+		t.Fatalf("leading zero code changed: %#v", got)
+	}
+}
+
+func TestHiddenColumnNamesDoNotFailTheAudit(t *testing.T) {
+	data, err := OpenRecordsHidden(map[string][]map[string]any{
+		"sales": {{"id": "1", "qty": 4, "secret_cause": "hidden"}},
+	}, []string{"secret_cause"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &Session{Data: data, Budget: &Budget{MaxCalls: 8}, Limits: Limits{}, Canaries: nil}
+	provider := &scriptedProvider{turns: []providers.Response{
+		{ToolCalls: []providers.ToolCall{{ID: "c1", Function: providers.ToolCallFunction{Name: ToolListTables, Arguments: `{}`}}}, Usage: providers.Usage{TotalTokens: 4}},
+		{Text: `{"findings":[]}`, Parsed: map[string]any{"findings": []any{}}, Usage: providers.Usage{TotalTokens: 4}},
+	}}
+	got, err := session.Run(context.Background(), provider, "what stands out?", []string{ToolListTables})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Audit != "passed" || !got.Answered || len(got.Findings) != 0 {
+		t.Fatalf("hidden schema should not fail the run: %#v", got)
+	}
+}
+
+func TestUnreadableAnswerIsIncomplete(t *testing.T) {
+	data := sampleDataset(t)
+	session := &Session{Data: data, Budget: &Budget{MaxCalls: 8}, Limits: Limits{}}
+	provider := &scriptedProvider{turns: []providers.Response{
+		{Text: "nothing useful", Usage: providers.Usage{TotalTokens: 4}},
+		{Text: "still nothing", Usage: providers.Usage{TotalTokens: 4}},
+	}}
+	got, err := session.Run(context.Background(), provider, "what stands out?", ToolNames())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Incomplete {
+		t.Fatalf("unreadable answer should be incomplete: %#v", got)
 	}
 }
 

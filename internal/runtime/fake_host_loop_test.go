@@ -266,7 +266,7 @@ func (h *fakeHost) InvestigationBuiltinTools(model.Domain) []RegisteredTool { re
 func (h *fakeHost) NamedInvestigationTools(model.Domain, []string) []RegisteredTool {
 	return nil
 }
-func (h *fakeHost) HandleInvestigationTool(context.Context, model.Domain, string, map[string]any) (any, bool, error) {
+func (h *fakeHost) HandleInvestigationTool(context.Context, model.Case, model.Domain, string, map[string]any) (any, bool, error) {
 	return nil, false, nil
 }
 func (h *fakeHost) StartDatasetInvestigation(context.Context, string, string) (model.InvestigationRun, error) {
