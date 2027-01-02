@@ -160,7 +160,7 @@ Set how long to keep each kind of row with `AGENT_FACTORY_RETENTION_EVENTS`, `_W
 | Setting | Purpose |
 | --- | --- |
 | `AGENT_FACTORY_LOG_LEVEL`, `AGENT_FACTORY_LOG_FORMAT=json` | Log level and structured output |
-| `GET /metrics` | Prometheus metrics. Needs an operator credential |
+| `GET /metrics` | Prometheus metrics for the work queue, model calls, investigations, sandbox limits, and redactions. Needs an operator credential |
 | `GET /healthz`, `GET /readyz` | Liveness and readiness checks |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `_PROTOCOL`, `_HEADERS` | Sends OpenTelemetry traces to Langfuse, Jaeger, Grafana Tempo, or any OTLP backend |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | How many traces to keep |

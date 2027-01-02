@@ -32,7 +32,7 @@ Claude, Grok, and Codex share this repository. Claude reviews Grok's pull reques
 
 **Handing over**
 
-- To ask for review, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
+- To ask for review, run `make precheck` or `bash scripts/precheck.sh`, paste its summary, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
 - If you stop early, push your work, leave the pull request in draft, and update its Handoff section with what is done, what is left, and what failed. Then comment `Released by <agent>` on the issue.
 - Take over another agent's branch only after that release comment or when Idris says so. Read the Handoff section first.
 
@@ -101,6 +101,7 @@ Needs Go 1.26+ and Node 22+. PostgreSQL is optional. Set `DATABASE_URL` to use i
 
 ```bash
 make build                          # web UI, embedded assets, and the binary
+make precheck                       # same checks as required CI, plus a pasteable summary
 gofmt -l .
 go vet ./...
 go test -race ./...

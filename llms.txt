@@ -32,7 +32,7 @@ A domain is a folder of files that describes one kind of work. The worker model 
 ## Contribute
 
 - [AGENTS.md](AGENTS.md): rules for coding agents, including topic file names and coverage floors
-- [CONTRIBUTING.md](CONTRIBUTING.md): build, test, and pull requests
+- [CONTRIBUTING.md](CONTRIBUTING.md): build, test, `make precheck`, and pull requests
 - [Releasing](docs/RELEASING.md): release steps
 
 ## Optional

@@ -1,6 +1,7 @@
 package observe
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 )
 
 // IntakeConfirmInput confirms or corrects a pending clarify-first intake.
@@ -94,7 +96,7 @@ func intakeWaitsForPerson(mode string, unattended bool) bool {
 	return mode == model.GovernanceHybrid || mode == model.GovernanceHumanGoverned
 }
 
-func (s *Service) startCaseIntake(c *model.Case, d model.Domain, jobFlag *bool, question string, unattended bool) error {
+func (s *Service) startCaseIntake(c *model.Case, d model.Domain, jobFlag *bool, question string, unattended, hold bool) error {
 	if !intakeEnabled(d, jobFlag) {
 		return nil
 	}
@@ -104,7 +106,7 @@ func (s *Service) startCaseIntake(c *model.Case, d model.Domain, jobFlag *bool, 
 		ID: ids.New("intake"), TenantID: s.Host.Store().CurrentTenant(), DomainID: d.ID,
 		SubjectKind: "case", SubjectID: c.ID, GovernanceMode: mode,
 		Restatement: restatementFor(d.Goal, question), Questions: intakeQuestions(d.Intake),
-		CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now, UpdatedAt: now, HoldAdvance: hold,
 	}
 	if !intakeWaitsForPerson(mode, unattended) {
 		if d.Intake != nil && d.Intake.StewardStandin {
@@ -251,7 +253,14 @@ func (s *Service) ConfirmIntake(id string, in IntakeConfirmInput) (model.IntakeR
 			return rec, err
 		}
 		if c.Condition == model.CaseWaitingForPerson {
-			if _, err := s.setCondition(c, model.CaseInProgress, "intake confirmed"); err != nil {
+			// The case was admitted without work, because it had to wait.
+			resume := func(tx *sql.Tx) error {
+				if rec.HoldAdvance {
+					return nil
+				}
+				return s.enqueueAdvance(tx, c.ID, now, obs.Traceparent(obs.CaseContext(c.ID)))
+			}
+			if _, err := s.setCondition(c, model.CaseInProgress, "intake confirmed", resume); err != nil {
 				return rec, err
 			}
 		}

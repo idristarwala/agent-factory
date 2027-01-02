@@ -173,6 +173,9 @@ func (r *Runner) appendBoard(c model.Case, d model.Domain, authorID, role, kind,
 	return saved, nil
 }
 
+// SubscribeBoard sends new board messages until cancel is called, then closes
+// the channel. The sending goroutine closes it, so a send never meets a closed
+// channel.
 func (r *Runner) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, func()) {
 	ch := make(chan model.CaseBoardMessage, 16)
 	r.boardMu.Lock()
@@ -182,13 +185,15 @@ func (r *Runner) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, f
 	r.boardSubs[caseID] = append(r.boardSubs[caseID], ch)
 	r.boardMu.Unlock()
 	stop := make(chan struct{})
-	if r.host.Store() != nil {
+	sending := r.host.Store() != nil
+	if sending {
 		scoped := r.host.Store()
 		if tenant := r.host.Store().CurrentTenant(); tenant != "" {
 			scoped = r.host.Store().For(store.WithTenant(r.live(caseID), tenant))
 		}
 		peer, peerCancel := scoped.SubscribeNotify("board")
 		go func() {
+			defer close(ch)
 			defer peerCancel()
 			seen := 0
 			if msgs, err := scoped.ListBoardMessages(caseID); err == nil {
@@ -205,6 +210,11 @@ func (r *Runner) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, f
 					seen = 0
 				}
 				for _, msg := range msgs[seen:] {
+					select {
+					case <-stop:
+						return
+					default:
+					}
 					select {
 					case ch <- msg:
 					default:
@@ -250,7 +260,9 @@ func (r *Runner) SubscribeBoard(caseID string) (<-chan model.CaseBoardMessage, f
 			} else {
 				r.boardSubs[caseID] = kept
 			}
-			close(ch)
+			if !sending {
+				close(ch)
+			}
 		})
 	}
 	return ch, cancel

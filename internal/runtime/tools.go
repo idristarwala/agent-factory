@@ -653,7 +653,7 @@ func (r *Runner) executeToolCall(ctx context.Context, c model.Case, d model.Doma
 				trace.IsError = true
 				trace.Result = scanErr.Error()
 			}
-		} else if guarded, verdict := r.ApplyToolResultGuardrail(obs.Detach(ctx), c, d, call.Function.Name, trace.Result); verdict.Triggered {
+		} else if guarded, verdict := r.ApplyToolResultGuardrail(ctx, c, d, call.Function.Name, trace.Result); verdict.Triggered {
 			trace.Result = guarded
 			if verdict.Blocked {
 				trace.IsError = true
@@ -899,13 +899,13 @@ func (r *Runner) executeToolCall(ctx context.Context, c model.Case, d model.Doma
 		trace.Result = redact.Value(raw)
 		return trace
 	}
-	ctx, cancel := context.WithTimeout(obs.Detach(ctx), toolTimeout(d, r.host.LoadedDomain(d.ID)))
+	callCtx, cancel := context.WithTimeout(ctx, toolTimeout(d, r.host.LoadedDomain(d.ID)))
 	defer cancel()
 	callName := tool.OriginalName
 	if callName == "" {
 		callName = tool.Name
 	}
-	raw, err := tool.Client.CallTool(ctx, callName, args)
+	raw, err := tool.Client.CallTool(callCtx, callName, args)
 	trace.DurationMS = time.Since(started).Milliseconds()
 	if err != nil {
 		trace.IsError = true

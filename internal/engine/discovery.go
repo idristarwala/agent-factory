@@ -147,7 +147,13 @@ func (f *Factory) StartInvestigation(req InvestigationRequest) (model.Investigat
 
 func (f *Factory) runInvestigation(ctx context.Context, id string, req InvestigationRequest) (run model.InvestigationRun, err error) {
 	ctx, span := obs.Start(obs.WithDomain(ctx, req.DomainID), "investigation.run", obs.WithAttrs("agent_factory.investigation.id", id))
+	finished := obs.InvestigationStarted()
 	defer func() {
+		status := run.Status
+		if err != nil {
+			status = model.InvestigationFailed
+		}
+		finished(status, first(run.StopReason, "max_wall_time"))
 		traceInvestigation(span, run)
 		endStep(span, err)
 	}()

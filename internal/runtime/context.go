@@ -14,6 +14,13 @@ type claimNote struct {
 	At     time.Time
 }
 
+// A claim is normally dropped when its work ends. These bounds also drop claims
+// whose worker never got that far.
+const (
+	claimSweepSize = 1024
+	claimMaxAge    = time.Hour
+)
+
 var (
 	claimMu sync.Mutex
 	claims  = map[string]claimNote{}
@@ -22,8 +29,14 @@ var (
 // BindWorkContext stores the worker/request context for a case.
 func BindWorkContext(caseID string, ctx context.Context) { obs.BindCase(caseID, ctx) }
 
-// UnbindWorkContext drops a stored case context.
-func UnbindWorkContext(caseID string) { obs.UnbindCase(caseID) }
+// UnbindWorkContext drops what was stored for a case when its work finishes,
+// fails or pauses: the context, and a claim that never led to a proposal.
+func UnbindWorkContext(caseID string) {
+	obs.UnbindCase(caseID)
+	claimMu.Lock()
+	delete(claims, caseID)
+	claimMu.Unlock()
+}
 
 // CallContext returns the bound worker context with the running step as its
 // span, or a background context tagged with the case.
@@ -86,7 +99,15 @@ func NoteClaim(caseID, workID string) {
 		return
 	}
 	claimMu.Lock()
-	claims[caseID] = claimNote{WorkID: workID, At: time.Now()}
+	now := time.Now()
+	if len(claims) >= claimSweepSize {
+		for id, note := range claims {
+			if now.Sub(note.At) > claimMaxAge {
+				delete(claims, id)
+			}
+		}
+	}
+	claims[caseID] = claimNote{WorkID: workID, At: now}
 	claimMu.Unlock()
 }
 

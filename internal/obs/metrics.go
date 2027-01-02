@@ -74,6 +74,7 @@ func NewRegistry() *Registry {
 	r.gauge("agent_factory_work_lease_age_seconds", "Age of the oldest leased work item", nil)
 	r.gauge("agent_factory_active_lessons", "Active lessons", []string{"domain"})
 	r.gauge("agent_factory_tokens_total", "Token spend", []string{"domain", "role"})
+	registerDiscovery(r)
 	return r
 }
 
@@ -156,6 +157,14 @@ func (r *Registry) Set(name string, value float64, labels ...string) {
 		return
 	}
 	vec.values[makeSeriesKey(labels)] = value
+}
+
+func (r *Registry) addGauge(name string, delta float64, labels ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if vec := r.gauges[name]; vec != nil {
+		vec.values[makeSeriesKey(labels)] += delta
+	}
 }
 
 func (r *Registry) Observe(name string, value float64, labels ...string) {
@@ -281,7 +290,7 @@ func (r *Registry) WritePrometheus(w io.Writer) error {
 			return err
 		}
 		keys := sortedKeysHist(vec.buckets)
-		if len(keys) == 0 {
+		if len(keys) == 0 && len(vec.labels) == 0 {
 			keys = []seriesKey{{}}
 			vec.buckets[seriesKey{}] = &histogram{counts: make([]uint64, len(vec.bounds)+1)}
 		}

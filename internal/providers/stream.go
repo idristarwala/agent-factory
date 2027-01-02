@@ -131,30 +131,43 @@ func (p *httpProvider) streamCall(ctx context.Context, req Request, onToken Toke
 	return resp, err
 }
 
+// maxStreamBody bounds one streamed reply. It is larger than maxProviderBody
+// because each token arrives in its own event.
+const maxStreamBody = 64 << 20
+
+// streamRefusal is the status of a reply that was refused before it streamed.
+type streamRefusal struct {
+	status     int
+	retryAfter string
+}
+
 func (p *httpProvider) streamWithRetry(ctx context.Context, req Request, prompt string, jsonObject bool, onToken TokenHandler) (Response, error) {
-	attempts := p.retries
-	if attempts <= 0 {
-		attempts = 1
+	attempts := max(p.retries+1, 1)
+	emitted := false
+	handler := onToken
+	if onToken != nil {
+		handler = func(delta string) {
+			emitted = true
+			onToken(delta)
+		}
 	}
-	var lastErr error
-	for attempt := 0; attempt < attempts; attempt++ {
-		resp, err := p.streamOnce(ctx, req, prompt, jsonObject, onToken)
+	for attempt := 0; ; attempt++ {
+		resp, refusal, err := p.streamOnce(ctx, req, prompt, jsonObject, handler)
 		if err == nil {
 			return resp, nil
 		}
-		lastErr = err
-		if !transientReadError(err) || ctx.Err() != nil || attempt == attempts-1 {
+		// A retry after the caller has seen tokens would send them twice.
+		if emitted || ctx.Err() != nil || attempt >= attempts-1 || !(retryableStatus(refusal.status) || transientReadError(err)) {
 			return Response{}, err
 		}
-		noteRetry(ctx, lastErr)
-		if waitErr := p.sleep(ctx, backoffDuration(attempt, 0, "")); waitErr != nil {
+		noteRetry(ctx, err)
+		if waitErr := p.sleep(ctx, backoffDuration(attempt, refusal.status, refusal.retryAfter)); waitErr != nil {
 			return Response{}, &ProviderError{Kind: ErrTimeout, Message: waitErr.Error()}
 		}
 	}
-	return Response{}, lastErr
 }
 
-func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt string, jsonObject bool, onToken TokenHandler) (Response, error) {
+func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt string, jsonObject bool, onToken TokenHandler) (Response, streamRefusal, error) {
 	url, payload, headers := p.buildCall(req, prompt, jsonObject)
 	payload = p.attachCacheKey(ctx, payload)
 	enableStream(p.wire(req), payload, url)
@@ -171,7 +184,7 @@ func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt strin
 	body, _ := json.Marshal(payload)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return Response{}, &ProviderError{Kind: ErrProvider, Message: p.sanitize(err.Error())}
+		return Response{}, streamRefusal{}, &ProviderError{Kind: ErrProvider, Message: p.sanitize(err.Error())}
 	}
 	for k, v := range headers {
 		httpReq.Header.Set(k, v)
@@ -179,27 +192,48 @@ func (p *httpProvider) streamOnce(ctx context.Context, req Request, prompt strin
 	obs.InjectRequest(httpReq)
 	httpReq.Header.Set("Accept", "text/event-stream")
 	sent := time.Now()
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.clientFor(req).Do(httpReq)
 	if err != nil {
 		kind := ErrProvider
 		if strings.Contains(err.Error(), "deadline") || ctx.Err() != nil {
 			kind = ErrTimeout
 		}
-		return Response{}, &ProviderError{Kind: kind, Message: p.sanitize(err.Error())}
+		obs.IncProviderError(p.kind)
+		return Response{}, streamRefusal{}, &ProviderError{Kind: kind, Message: p.sanitize(err.Error())}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		raw, _ := readProviderBody(resp.Body, maxProviderBody)
-		return Response{}, p.statusError(resp.StatusCode, raw)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			obs.IncProvider429(p.kind)
+		} else {
+			obs.IncProviderError(p.kind)
+		}
+		return Response{}, streamRefusal{status: resp.StatusCode, retryAfter: resp.Header.Get("Retry-After")}, p.statusError(resp.StatusCode, raw)
 	}
-	text, usage, finish, toolCalls, err := readSSETokens(p.wire(req), watchStream(ctx, resp.Body, sent), onToken)
+	text, usage, finish, toolCalls, err := readSSETokens(p.wire(req), watchStream(ctx, &cappedReader{r: resp.Body, left: maxStreamBody}, sent), onToken)
 	if err != nil {
-		return Response{}, &ProviderError{Kind: ErrInvalid, Message: err.Error()}
+		return Response{}, streamRefusal{}, &ProviderError{Kind: ErrInvalid, Message: err.Error()}
 	}
 	usage.AdjustUSD = priceAdjustment(p.model, usage)
 	parsed := parseJSONObject(text)
 	truncated := finish == "length" || finish == "max_tokens"
-	return Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: usage, FinishReason: finish, ToolCalls: toolCalls}, nil
+	return Response{Text: text, Parsed: parsed, Truncated: truncated, Usage: usage, FinishReason: finish, ToolCalls: toolCalls}, streamRefusal{}, nil
+}
+
+// cappedReader fails once more than left bytes have been read.
+type cappedReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *cappedReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	if c.left < 0 {
+		return 0, fmt.Errorf("provider stream exceeded %d bytes", int64(maxStreamBody))
+	}
+	return n, err
 }
 
 func enableStream(kind string, payload any, _ string) {
