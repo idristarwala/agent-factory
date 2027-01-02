@@ -117,6 +117,16 @@ func (f *Factory) ProposeRollout(ctx context.Context, actorID string, in Rollout
 	if err != nil {
 		return Rollout{}, err
 	}
+	in.FindingID = finding.ID
+	if finding.ID == patternFindingID(finding.PatternID) {
+		if stored, err := f.Store.Get("finding", finding.ID); err != nil {
+			return Rollout{}, err
+		} else if stored == nil {
+			if err := f.save("finding", finding.ID, finding); err != nil {
+				return Rollout{}, err
+			}
+		}
+	}
 	in.Units = slices.Compact(slices.Sorted(slices.Values(in.Units)))
 	m := in.Measure
 	switch {
@@ -184,14 +194,18 @@ func (f *Factory) ProposeRollout(ctx context.Context, actorID string, in Rollout
 // the same as for everyone else.
 func (c domainCatalog) ProposeChange(ctx context.Context, proposal map[string]any, history []map[string]any) (any, error) {
 	if strings.TrimSpace(asString(proposal["finding_id"])) == "" {
-		rows, err := c.f.findDomain("finding", c.domain.ID)
-		if err != nil {
-			return nil, err
-		}
-		findings := []map[string]any{}
-		for _, raw := range rows {
-			if got, err := c.f.verifiedFinding(c.domain.ID, asString(raw["id"])); err == nil {
-				findings = append(findings, map[string]any{"id": got.ID, "statement": got.Statement})
+		findings, listed := []map[string]any{}, map[string]bool{}
+		for _, kind := range []string{"finding", "pattern"} {
+			rows, err := c.f.findDomain(kind, c.domain.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, raw := range rows {
+				id := asString(raw["id"])
+				if got, err := c.f.verifiedFinding(c.domain.ID, id); err == nil && !listed[got.ID] {
+					listed[got.ID] = true
+					findings = append(findings, map[string]any{"id": id, "statement": got.Statement})
+				}
 			}
 		}
 		targets := []string{}
@@ -226,6 +240,11 @@ func (f *Factory) verifiedFinding(domainID, id string) (model.FindingSubmission,
 	if err != nil {
 		return finding, err
 	}
+	if finding.ID == "" {
+		if finding, err = f.findingFromPattern(domainID, id); err != nil {
+			return finding, err
+		}
+	}
 	if finding.ID == "" || finding.DomainID != domainID {
 		return finding, f.refuse("Rollout", "unknown finding "+id)
 	}
@@ -233,6 +252,58 @@ func (f *Factory) verifiedFinding(domainID, id string) (model.FindingSubmission,
 		return finding, f.refuse("Rollout", "the finding is not verified: its status is "+first(finding.Status, "unknown"))
 	}
 	return finding, nil
+}
+
+// patternFindingID is the finding that stands for a pattern a discovery swarm
+// confirmed. The swarm stores only the pattern.
+func patternFindingID(patternID string) string { return "fnd_" + patternID }
+
+// findingFromPattern returns the finding behind a confirmed pattern. It is empty
+// when there is no such pattern. A person's last word on the pattern counts.
+func (f *Factory) findingFromPattern(domainID, id string) (model.FindingSubmission, error) {
+	none := model.FindingSubmission{}
+	pattern, err := store.GetTyped[PatternValidation](f.Store, "pattern", id)
+	if err != nil || pattern.ID == "" || pattern.DomainID != domainID {
+		return none, err
+	}
+	rows, err := f.findDomain("finding", domainID)
+	if err != nil {
+		return none, err
+	}
+	for _, raw := range rows {
+		if asString(raw["pattern_id"]) == id {
+			return decode[model.FindingSubmission](raw)
+		}
+	}
+	out := model.FindingSubmission{
+		ID: patternFindingID(id), DomainID: domainID, TenantID: f.Store.CurrentTenant(), Statement: pattern.Statement, Slice: pattern.Slice, Mechanism: pattern.Mechanism,
+		Status: pattern.Verdict, ValidationStatus: pattern.Verdict, Provenance: "discovery", PatternID: id, DiscoveryRunID: pattern.DiscoveryRunID,
+		VerifiedStatistics: map[string]any{"raw_p": pattern.RawP, "adjusted_p": pattern.AdjustedP, "correction": pattern.Correction, "hypothesis_count": pattern.HypothesisCount},
+		Confidence:         1 - pattern.AdjustedP, CreatedAt: pattern.CreatedAt, UpdatedAt: f.Clock.NowISO(),
+	}
+	if pattern.Verdict != "supports" {
+		return out, nil
+	}
+	out.Status = model.FindingValidated
+	reviews, err := f.listKind("pattern_audit")
+	if err != nil {
+		return none, err
+	}
+	last := ""
+	for _, raw := range reviews {
+		review, err := decode[model.PatternReviewAction](raw)
+		if err != nil {
+			return none, err
+		}
+		status, decides := map[string]string{
+			"approve": model.FindingApproved, "reject": model.FindingRejected, "investigate": model.FindingInvestigate,
+			"pause": model.FindingPaused, "withdraw": model.FindingWithdrawn,
+		}[review.Action]
+		if review.PatternID == id && decides && review.CreatedAt >= last {
+			last, out.Status = review.CreatedAt, status
+		}
+	}
+	return out, nil
 }
 
 func (f *Factory) declaresSource(d model.Domain, name string) bool {

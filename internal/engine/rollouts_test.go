@@ -225,6 +225,10 @@ func TestARolloutGoesFromFindingToVerifiedOutcomeWithoutAPerson(t *testing.T) {
 	if err != nil || len(outcomes) != 2 || outcomes[0].FindingID != "fnd-1" || outcomes[0].ActionID+outcomes[1].ActionID != r.Stages[0].ActionID+r.Stages[1].ActionID && outcomes[1].ActionID+outcomes[0].ActionID != r.Stages[0].ActionID+r.Stages[1].ActionID {
 		t.Fatalf("outcomes %+v %v", outcomes, err)
 	}
+	scores, err := s.f.listKind("outcome_score")
+	if err != nil || len(scores) != 2 || asString(scores[0]["method"]) != "counterfactual" || asString(scores[1]["method"]) != "counterfactual" {
+		t.Fatalf("scores %+v %v", scores, err)
+	}
 	// The stores are free for the next change.
 	if found, err := s.f.InterventionCoordinator().AcquireExperimentLock(actions.ExperimentLock{ID: "next", DomainID: s.d.ID, EntityDimension: "store", TreatmentIDs: r.Groups.Canary, ControlIDs: r.Groups.Control}); err != nil {
 		t.Fatalf("still reserved: %+v %v", found, err)
@@ -530,6 +534,50 @@ func TestAWithdrawnFindingStopsTheFullRollout(t *testing.T) {
 	}
 	s.days(5)
 	if r := s.tick(t); r.Status != rollout.Refused || len(strings.Fields(s.stores(t))) != 4 {
+		t.Fatalf("%s %s", r.Status, r.Reason)
+	}
+}
+
+// A discovery swarm stores what it confirmed as a pattern and not as a finding.
+func TestAPatternTheSwarmConfirmedCanBeActedOn(t *testing.T) {
+	s := newRolloutShop(t, model.GovernanceAutonomous, model.RolloutPolicy{})
+	for id, verdict := range map[string]string{"pat-1": "supports", "pat-2": "insufficient", "pat-3": "supports"} {
+		if err := s.f.save("pattern", id, PatternValidation{ID: id, DomainID: s.d.ID, Statement: "overpriced " + id, Mechanism: "overpriced", Verdict: verdict, AdjustedP: 0.01}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.f.ReviewPattern("pat-3", "owner-1", "withdraw", "a data error", ""); err != nil {
+		t.Fatal(err)
+	}
+	c := domainCatalog{f: s.f, domain: s.d, investigationID: "inv-1"}
+	listed, err := c.ProposeChange(context.Background(), map[string]any{}, nil)
+	if text := fmt.Sprint(listed); err != nil || !strings.Contains(text, "pat-1") || strings.Contains(text, "pat-2") || strings.Contains(text, "pat-3") {
+		t.Fatalf("%v %v", listed, err)
+	}
+	in := s.proposal()
+	for _, id := range []string{"pat-2", "pat-3", "pat-9"} {
+		in.FindingID = id
+		if r, err := s.f.ProposeRollout(context.Background(), "", in); err == nil {
+			t.Fatalf("%s is not verified: %+v", id, r)
+		}
+	}
+	in.FindingID = "pat-1"
+	r, err := s.f.ProposeRollout(context.Background(), "", in)
+	if err != nil || r.Status != rollout.Proposed {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if again, err := s.f.ProposeRollout(context.Background(), "", in); err != nil || again.ID != r.ID {
+		t.Fatalf("the same proposal made two rollouts: %v", err)
+	}
+	if r = s.tick(t); r.Status != rollout.Canary {
+		t.Fatalf("canary: %s %s", r.Status, r.Reason)
+	}
+	// Withdrawing the pattern stops the change, also now that a finding stands for it.
+	if _, err := s.f.ReviewPattern("pat-1", "owner-1", "withdraw", "a data error", ""); err != nil {
+		t.Fatal(err)
+	}
+	s.days(5)
+	if r = s.tick(t); r.Status != rollout.Refused || len(strings.Fields(s.stores(t))) != 4 {
 		t.Fatalf("%s %s", r.Status, r.Reason)
 	}
 }

@@ -582,7 +582,7 @@ func (f *Factory) confirmSwarmPatternVerdicts(ctx context.Context, d model.Domai
 				item["reason"] = reason
 			} else {
 				pattern := PatternValidation{
-					ID: ids.New("pat"), DomainID: run.DomainID, Statement: cand.Mechanism + " " + fmt.Sprint(cand.Slice),
+					ID: ids.New("pat"), DomainID: run.DomainID, Statement: cand.Mechanism + " " + fmt.Sprint(cand.Slice), Mechanism: cand.Mechanism,
 					Slice: sliceText(cand.Slice), Verdict: "supports", Reason: reason,
 					Holdout: map[string]any{"supported": holdOK, "investigation_id": run.ID},
 					RawP:    cand.PValue, AdjustedP: adjusted[i], Correction: method,

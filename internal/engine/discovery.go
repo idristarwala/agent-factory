@@ -813,6 +813,7 @@ type PatternValidation struct {
 	ID              string                 `json:"id"`
 	DomainID        string                 `json:"domain_id"`
 	Statement       string                 `json:"statement"`
+	Mechanism       string                 `json:"mechanism,omitempty"`
 	Slice           string                 `json:"slice,omitempty"`
 	Verdict         string                 `json:"verdict"`
 	Reason          string                 `json:"reason,omitempty"`

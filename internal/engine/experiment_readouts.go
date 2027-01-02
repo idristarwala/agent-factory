@@ -118,7 +118,7 @@ func (f *Factory) RecordExperimentReadout(ctx context.Context, actorID string, i
 		out, err := f.RecordOutcome(actorID, OutcomeInput{
 			DomainID: in.DomainID, TargetField: in.Spec.Outcome, Actual: got.Lift.Estimate, ObservedAt: ended.Format(time.RFC3339),
 			IdempotencyKey: "experiment:" + hash, FindingID: in.FindingID, ActionID: in.ActionID, FindingType: in.FindingType, FindingClaim: in.FindingClaim,
-			PreMetric: &without, PostMetric: &with, HigherIsBetter: in.HigherIsBetter, VerificationIDs: []string{rec.ID},
+			PreMetric: &without, Counterfactual: &without, PostMetric: &with, HigherIsBetter: in.HigherIsBetter, VerificationIDs: []string{rec.ID},
 		})
 		if err != nil {
 			return ExperimentReadout{}, err
