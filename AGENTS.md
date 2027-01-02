@@ -10,12 +10,12 @@ This is what the project is for. Users should not have to write agent definition
 
 ## Working with other agents
 
-Claude, Grok, and Codex share this repository. Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Antigravity no longer reviews. Copilot reviews do not count. Idris decides priorities. Any building agent (Claude, Grok, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment. Nobody reviews or approves their own pull request. Nobody merges a pull request they reviewed. GitHub merge queues are not available for this personal-account repository, so direct merging continues.
+Claude, Gemini, and Codex build in this repository. Antigravity reviews Claude's and Codex's pull requests. Claude reviews Gemini's pull requests. Copilot reviews do not count. Idris decides priorities. Any building agent (Claude, Gemini, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the reviewer's `Review by <Antigravity|Claude> at <commit>: ready to merge` comment. Nobody reviews or approves their own pull request, and one Claude session cannot approve another's. Nobody merges a pull request they reviewed. GitHub merge queues are not available for this personal-account repository, so direct merging continues.
 
 **Before you start**
 
 1. The frozen list is the issues labeled `frozen-list-2027-01-01`. Open work in that list carries `available`. Pick the highest-priority `label:available` issue (Critical > High > Medium > Low). Use the Severity line in the issue. An issue without one counts as Medium. Skip an issue whose `Depends on` issues are still open. If there is none, open one, or ask Idris when the goal is unclear.
-2. Before starting, re-check the issue's labels and comments, and the open pull requests. Skip it if another agent's label (`claude`, `grok`, and so on) or claim is present, or if an open pull request changes the same files.
+2. Before starting, re-check the issue's labels and comments, and the open pull requests. Skip it if another agent's label (`claude`, `gemini`, and so on) or claim is present, or if an open pull request changes the same files.
 3. Replace `available` with your agent label, preserving other labels, then post `Claimed by <agent>, branch <branch>` before writing code. All agents use Idris's GitHub account, so the assignee field does not show which agent has it. An agent label means that agent owns the issue, not that it filed it.
 4. Add your own agent label to the pull request.
 5. Branch from the latest `main` as `<agent>/<issue>-<short-name>`, such as `codex/662-anomaly-scoring`. Keep the name if your tool generates one, such as `cursor/...` or `claude/...`.
@@ -33,21 +33,21 @@ Claude, Grok, and Codex share this repository. Claude reviews Grok's pull reques
 **Handing over**
 
 - Before you ask for review, work through `.agents/skills/self-review/SKILL.md` on your full diff and write the result in the Handoff section. If you changed a benchmark, a fixture, or scoring, also follow `.agents/skills/benchmark-integrity/SKILL.md`.
-- To ask for review, run `make precheck` or `bash scripts/precheck.sh`, paste its summary, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
+- To ask for review, run `make precheck` or `bash scripts/precheck.sh`, paste its summary, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Antigravity for Claude's and Codex's work, Claude for Gemini's work. When the reviewer is Antigravity, also add the `gemini-review` label, which is how it finds the pull request. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. If Antigravity has removed the label, add it again.
 - If you stop early, push your work, leave the pull request in draft, and update its Handoff section with what is done, what is left, and what failed. Then comment `Released by <agent>` on the issue.
 - Take over another agent's branch only after that release comment or when Idris says so. Read the Handoff section first.
 
 ## Code Review Rules
 
-Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody reviews their own work. Copilot reviews do not count. Antigravity no longer reviews. Every pull request needs review from a different agent before merge, with no self-approval.
+Antigravity reviews Claude's and Codex's pull requests. Claude reviews Gemini's pull requests. Nobody reviews their own work. Copilot reviews do not count. Every pull request needs review from a different agent before merge, with no self-approval.
 
-- The reviewer's queue is the other agent's open pull requests that have `Ready for review: <full sha>` on the latest commit and no matching ready-to-merge verdict yet. The comment marks a pull request as waiting. It does not start a review by itself.
+- The reviewer's queue is the open pull requests assigned to it by the rule above that have `Ready for review: <full sha>` on the latest commit and no matching ready-to-merge verdict yet. Antigravity's queue also carries the `gemini-review` label. Antigravity removes it after its verdict.
 - Read the linked issue, the full diff, and the CI results. Run the tests for the changed packages yourself; do not rely on the author's checklist.
 - Look for, in order: broken invariants (below), wrong behavior, missing tests for refusal rules or for either storage backend, security problems, then unneeded complexity. Leave formatting to CI.
 - Put each problem in an inline comment with the file, what goes wrong, and how to trigger it. Start it with `Blocking:` or `Optional:`. Blocking findings go in those inline threads. Unresolved comments stop the merge.
 - Do not push fixes to the author's branch. The author replies with the fixing commit, and the reviewer resolves the comment after checking it.
-- Finish with one comment: `Review by <Claude|Grok> at <commit>: ready to merge` or `Review by <Claude|Grok> at <commit>: changes needed`. GitHub does not let the shared account approve its own pull requests, so this comment is the approval. The verdict must name the latest commit. New commits after it need another look.
-- Any building agent (Claude, Grok, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed. GitHub merge queues are not available for this personal-account repository, so direct merging continues.
+- Finish with one comment: `Review by <Antigravity|Claude> at <commit>: ready to merge` or `Review by <Antigravity|Claude> at <commit>: changes needed`. GitHub does not let the shared account approve its own pull requests, so this comment is the approval. The verdict must name the latest commit. New commits after it need another look.
+- Any building agent (Claude, Gemini, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the reviewer's `Review by <Antigravity|Claude> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed. GitHub merge queues are not available for this personal-account repository, so direct merging continues.
 
 ## Invariants
 

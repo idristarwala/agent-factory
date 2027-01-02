@@ -4,8 +4,8 @@
 
 Closes #
 
-- **Built by:** <!-- Claude, Grok, Codex, or other -->
-- **Reviewer:** <!-- Claude reviews Grok's pull requests. Grok reviews Claude's. -->
+- **Built by:** <!-- Claude, Gemini, Codex, or other -->
+- **Reviewer:** <!-- Antigravity reviews Claude's and Codex's pull requests. Claude reviews Gemini's. -->
 
 ## Handoff
 
@@ -37,5 +37,5 @@ Tick only what you ran on the latest commit. Next to anything unticked, say why.
 - [ ] Benchmark, fixture, or scoring change: followed `.agents/skills/benchmark-integrity/SKILL.md` (or not applicable)
 - [ ] `make precheck` summary pasted above
 - [ ] Up to date with `main`, and CI is green
-- [ ] `Ready for review: <full sha>` commented, and the other agent named as reviewer
+- [ ] `Ready for review: <full sha>` commented, the reviewer named, and `gemini-review` added when it is Antigravity
 - [ ] No release notes or status text added to `CLAUDE.md`, `GEMINI.md`, or other pointer files
