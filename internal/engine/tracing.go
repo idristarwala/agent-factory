@@ -178,7 +178,14 @@ func traceApproval(span *obs.Span, by string, standing bool, status string) {
 }
 
 func traceDecision(span *obs.Span, dec model.Decision, standingID string) {
-	traceApproval(span, "human", standingID != "", "")
+	by := "human"
+	if dec.ByAgent() {
+		by = model.DecisionByAgent
+	}
+	traceApproval(span, by, standingID != "", "")
+	if dec.ByAgent() {
+		span.Set("agent_factory.approval.automatic", true)
+	}
 	span.Set("agent_factory.decision.verdict", dec.Verdict)
 	obs.Score(span, "decision", "answer_accepted", dec.Verdict == "accept", dec.Verdict)
 }

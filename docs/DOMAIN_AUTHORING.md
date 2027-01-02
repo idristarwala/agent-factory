@@ -305,9 +305,11 @@ Outcome autonomy is on by default in an `autonomous` domain; set `disabled: true
 
 | Mode | Behavior |
 | --- | --- |
-| `autonomous` (default) | Rules, tool calls, and trust changes do not wait for a person. Answers and outside actions still use the review queue unless a standing permission covers them. A separate agent approves or refuses new rules and changed MCP tools. Destructive actions follow `destructive_policy`. Unset policy is `deny`. `allow` and `approve` are explicit grants. `approve` means the owner already approved that class of action. `arbitrate` requires a real arbiter model verdict and fails closed |
+| `autonomous` (default) | Answers, rules, tool calls, and trust changes do not wait for a person. A separate agent settles each answer, and approves or refuses new rules and changed MCP tools. Outside actions still need a standing permission. Destructive actions follow `destructive_policy`. Unset policy is `deny`. `allow` and `approve` are explicit grants. `approve` means the owner already approved that class of action. `arbitrate` requires a real arbiter model verdict and fails closed |
 | `hybrid` | Waits for a person until `deferred_policy.timeout_seconds`, then applies `deferred_policy.fallback`: `deny`, `escalate`, or `auto_arbitrate`. With `auto_arbitrate` the arbiter model decides, and a missing or failed arbiter means no |
 | `human_governed` | Waits for a person |
+
+In autonomous mode the arbiter settles an answer that no standing permission covers. It is a separate model call that sees the case, the answer, the check results, your rules, and the evidence. An answer that fails its checks or that the arbiter refuses goes back to the agents with the reason. When they run out of attempts the case ends as `failed`. If the arbiter cannot be reached, the answer stays open and is tried again. Each verdict keeps its reason, and you can reopen or correct the case at any time. Answers settled this way are not used as known answers in lesson tests or as precedents. Without a model for the arbiter role, answers wait in the review queue. These always wait for a person: a `person_required` match whose `modes` list `autonomous`, a case held by `taint_policy.require_approval`, a pin, or a proposal set, and an answer that the cold verifier did not confirm.
 
 `agent-factory domain waits ID` lists everything that can still wait for a person in a domain, and the setting that removes each wait.
 
@@ -331,7 +333,7 @@ These optional blocks add control. [Optional runtime fields](#optional-runtime-f
 
 Send, pay, and delete actions need a person in `hybrid` and `human_governed` mode. Scoring rules, thresholds, and holdout lists are locked when a run starts, and agents cannot change them.
 
-A domain may also declare `person_required`. `when` uses the same predicate algebra as checks and reads the proposed answer fields. Every field it names must be an answer field. In the listed `modes` (default `hybrid` and `human_governed`), a match or an unknown result waits for a person and wins over a standing permission, including when that permission tries to decide the case. The check also reads the answer from before lessons changed it, so a lesson cannot clear the hold by rewriting those fields. A live model sees lessons in its prompt, so that earlier answer is the structured check; the prompt effect itself is not a separate recorded answer. Autonomous mode keeps the ordinary review queue.
+A domain may also declare `person_required`. `when` uses the same predicate algebra as checks and reads the proposed answer fields. Every field it names must be an answer field. In the listed `modes` (default `hybrid` and `human_governed`), a match or an unknown result waits for a person and wins over a standing permission, including when that permission tries to decide the case. The check also reads the answer from before lessons changed it, so a lesson cannot clear the hold by rewriting those fields. A live model sees lessons in its prompt, so that earlier answer is the structured check; the prompt effect itself is not a separate recorded answer. In autonomous mode the arbiter settles these answers unless `modes` lists `autonomous`.
 
 ```yaml
 person_required:

@@ -103,6 +103,7 @@ type Host interface {
 	ObserveCase(ctx context.Context, caseID string, names []string, records []map[string]any) error
 	Propose(caseID string) (model.Proposal, error)
 	Check(proposalID string) error
+	SettleAnswer(caseID string) (model.Case, error)
 	SetCondition(c model.Case, cond model.CaseCondition, reason string) (model.Case, error)
 
 	RepairChatToolPairing(messages []model.ChatMessage) []model.ChatMessage

@@ -27,6 +27,8 @@ type destructiveProposal struct {
 	Action  *model.Action
 	// Pause is set when the arbiter answers a tool call that waits for a person.
 	Pause *model.DeferredToolRequest
+	// Answer is set when the arbiter judges a proposed answer.
+	Answer *model.Proposal
 }
 
 func (s *Service) arbiterTimeout() time.Duration {
@@ -169,6 +171,9 @@ func (s *Service) arbitrate(ctx context.Context, c model.Case, d model.Domain, p
 			return s.finishArbiterReceipt(d, receipt, fmt.Errorf("arbiter rejected %s: %s", proposal.Subject, receipt.Reason))
 		}
 	}
+	if proposal.Answer != nil {
+		receipt.Policy = model.ArbiterPolicyAnswer
+	}
 	provider, selectErr := s.destructiveArbiterProvider(d)
 	if provider != nil {
 		receipt.Provider = provider.Name()
@@ -251,6 +256,7 @@ func (s *Service) arbitrate(ctx context.Context, c model.Case, d model.Domain, p
 		receipt.Reason = "arbiter verdict was unparseable"
 		return s.finishArbiterReceipt(d, receipt, fmt.Errorf("arbiter rejected destructive action %s: %s", proposal.Subject, receipt.Reason))
 	}
+	receipt.Decided = true
 	receipt.Verdict = verdict
 	receipt.Reason = reason
 	receipt.Confidence = confidence
@@ -269,12 +275,12 @@ func (s *Service) offlineDestructiveVerdict(_ model.Case, d model.Domain, propos
 	switch verdict {
 	case model.ArbiterVerdictApprove, "allow":
 		receipt.Verdict = model.ArbiterVerdictApprove
-		receipt.Approved = true
+		receipt.Approved, receipt.Decided = true, true
 		receipt.Reason = "offline fixture approved the action"
 		receipt.Confidence = 1
 		return s.finishArbiterReceipt(d, receipt, nil)
 	case model.ArbiterVerdictReject, "deny":
-		receipt.Verdict = model.ArbiterVerdictReject
+		receipt.Verdict, receipt.Decided = model.ArbiterVerdictReject, true
 		receipt.Reason = "offline fixture rejected the action"
 		receipt.Confidence = 1
 		return s.finishArbiterReceipt(d, receipt, fmt.Errorf("arbiter rejected destructive action %s", proposal.Subject))
@@ -289,6 +295,9 @@ func (s *Service) arbiterRequest(c model.Case, d model.Domain, proposal destruct
 	facts, err := s.caseFacts(c)
 	if err != nil {
 		return providers.Request{}, err
+	}
+	if proposal.Answer != nil {
+		return s.answerRequest(c, d, *proposal.Answer, facts), nil
 	}
 	action := map[string]any{
 		"kind": proposal.Kind, "subject": proposal.Subject, "target": proposal.Target, "parameters": proposal.Params,
@@ -443,7 +452,8 @@ func (s *Service) finishArbiterReceipt(d model.Domain, receipt model.ArbiterRece
 		receipt.Verdict = model.ArbiterVerdictReject
 		receipt.Reason = "receipt save failed"
 		result = fmt.Errorf("arbiter rejected destructive action %s: receipt save failed", receipt.Subject)
-		if receipt.Policy != model.DeferredFallbackAutoArbitrate {
+		receipt.Decided = false
+		if receipt.Policy == model.DestructivePolicyArbitrate {
 			s.event("arbiter_destructive_verdict", arbiterEventBody(receipt))
 			return receipt, result
 		}
@@ -455,6 +465,12 @@ func (s *Service) finishArbiterReceipt(d model.Domain, receipt model.ArbiterRece
 		body["tool_call_id"] = receipt.ToolCallID
 		body["deferred_id"] = receipt.DeferredID
 		s.event("arbiter_deferred_decision", body)
+		return receipt, result
+	}
+	if receipt.Policy == model.ArbiterPolicyAnswer {
+		body := arbiterEventBody(receipt)
+		body["destructive"] = false
+		s.event("arbiter_answer_verdict", body)
 		return receipt, result
 	}
 	s.event("arbiter_destructive_verdict", arbiterEventBody(receipt))

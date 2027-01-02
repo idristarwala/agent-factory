@@ -77,7 +77,7 @@ func (s *Service) ScoreCheckBacktest(domainID, draftID string, spec checks.Spec)
 			continue
 		}
 		dec, err := decode[model.Decision](decRaw)
-		if err != nil || dec.Reopened {
+		if err != nil || dec.Reopened || dec.ByAgent() {
 			continue
 		}
 		prop, err := s.Host.GetProposal(c.ProposalID)

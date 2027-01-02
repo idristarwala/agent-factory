@@ -531,7 +531,7 @@ func (f *Factory) syncSettledMemory(d model.Domain) error {
 			continue
 		}
 		dec, err := decode[model.Decision](decRaw)
-		if err != nil || dec.Reopened {
+		if err != nil || dec.Reopened || dec.ByAgent() {
 			continue
 		}
 		facts := []model.Evidence{}

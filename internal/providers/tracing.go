@@ -45,7 +45,7 @@ var purposeRoles = map[string]string{
 	PurposeCoordinate: RoleSteward, "synthesize": RoleSteward, PurposeSteward: RoleSteward, PurposeStudyMistakes: RoleSteward,
 	PurposeCheckAnswer: RoleSteward, PurposeReadRule: RoleSteward, PurposeReviewRule: RoleSteward, PurposeFindRules: RoleSteward,
 	"interpret": RoleSteward, "diagnose": RoleSteward, "triage": RoleSteward,
-	"verify": RoleVerifier, "cold_verify": "arbiter", "arbiter_destructive": "arbiter",
+	"verify": RoleVerifier, "cold_verify": "arbiter", "arbiter_destructive": "arbiter", "arbiter_answer": "arbiter",
 	"discovery_critic": "critic", "asymmetric_review": "critic",
 	"assess": RoleJudge, "evaluate": RoleJudge, "injection_judge": RoleJudge,
 }

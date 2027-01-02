@@ -19,6 +19,15 @@ func DomainGovernanceMode(d model.Domain) string {
 	return model.GovernanceHybrid
 }
 
+// NoAnswerCondition is where a case goes when its attempts ended without an
+// answer. An autonomous domain has nobody to hand it to, so the case fails.
+func NoAnswerCondition(d model.Domain) model.CaseCondition {
+	if DomainGovernanceMode(d) == model.GovernanceAutonomous {
+		return model.CaseFailed
+	}
+	return model.CaseWaitingForPerson
+}
+
 // NewDomainMode is the mode to save for a domain that is being defined. prev is
 // the saved version of the domain, or nil for a new one.
 //

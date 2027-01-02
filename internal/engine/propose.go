@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
+	"github.com/idristarwala/agent-factory/internal/governance"
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -73,7 +74,7 @@ func (f *Factory) failModelCallErr(c model.Case, d model.Domain, reason string, 
 		return err
 	}
 	if c.Attempts >= d.MaxAttempts {
-		if _, err := f.setCondition(c, model.CaseWaitingForPerson, reason); err != nil {
+		if _, err := f.setCondition(c, governance.NoAnswerCondition(d), reason); err != nil {
 			return err
 		}
 		if errs.IsRateLimited(cause) {

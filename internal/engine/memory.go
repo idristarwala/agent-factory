@@ -252,7 +252,7 @@ func (f *Factory) retrieveDecisionMemory(ctx context.Context, c model.Case, d mo
 			continue
 		}
 		dec, ok := decisions[other.DecisionID]
-		if !ok || dec.Reopened {
+		if !ok || dec.Reopened || dec.ByAgent() {
 			continue
 		}
 		if dec.Verdict != "accept" && dec.Verdict != "reject" {

@@ -238,8 +238,13 @@ func (s *Service) Reopen(caseID, reason string) (model.Case, error) {
 		return stored, err
 	}
 	c := stored
-	if c.Condition != model.CaseCompleted {
-		return c, s.Host.Refuse("reopen", "only a completed case can be reopened")
+	if c.Condition != model.CaseCompleted && c.Condition != model.CaseFailed {
+		return c, s.Host.Refuse("reopen", "only a completed or failed case can be reopened")
+	}
+	if c.Condition == model.CaseFailed {
+		c.Attempts, c.FailureReason = 0, ""
+		delete(c.Metadata, "check_retries")
+		delete(c.Metadata, "check_retry_reasons")
 	}
 	reopened := c.DecisionID
 	if reopened != "" {

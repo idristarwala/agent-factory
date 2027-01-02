@@ -796,7 +796,7 @@ func (s *Service) GroundTruth(c model.Case, opts AssessOptions) (any, bool) {
 		raw, _ := s.Store().Get("decision", c.DecisionID)
 		if raw != nil {
 			dec, err := decode[model.Decision](raw)
-			if err == nil {
+			if err == nil && !dec.ByAgent() {
 				if dec.ConfirmedAnswer != nil {
 					return dec.ConfirmedAnswer, true
 				}

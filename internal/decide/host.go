@@ -47,6 +47,9 @@ type Host interface {
 	AdmitCase(in AdmitOptions) (model.Case, error)
 	MatchingPermission(d model.Domain, c model.Case, action string) *model.StandingPermission
 	AssertPermission(perm model.StandingPermission, d model.Domain, c model.Case, action string, amount float64) error
+	TraceDecision(caseID string, commit func() (model.Decision, error)) (model.Decision, error)
+	ArbiterReady(d model.Domain) bool
+	ArbitrateAnswer(c model.Case, d model.Domain, prop model.Proposal) (model.ArbiterReceipt, error)
 	ColdVerifierBlocksAction(d model.Domain, prop model.Proposal, standing bool) error
 	RecordAntiPrecedent(d model.Domain, c model.Case, prop model.Proposal, actorID, rationale string, rejected any)
 	AttributeMemoryOutcomes(c model.Case, d model.Domain, dec model.Decision, prop model.Proposal)

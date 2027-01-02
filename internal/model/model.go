@@ -1088,7 +1088,15 @@ type Decision struct {
 	PinIDs               []string        `json:"pin_ids,omitempty"`
 	Calibration          bool            `json:"calibration,omitempty"`
 	CalibrationComplete  bool            `json:"calibration_complete,omitempty"`
+	ArbiterReceiptID     string          `json:"arbiter_receipt_id,omitempty"`
 }
+
+// DecisionByAgent is the actor kind of a decision that an agent made.
+const DecisionByAgent = "agent"
+
+// ByAgent says whether an agent made the decision. Such an answer is an
+// agent's opinion: it must not serve as a known answer or as a precedent.
+func (d Decision) ByAgent() bool { return d.ActorKind == DecisionByAgent }
 
 type Feedback struct {
 	ID            string           `json:"id"`
