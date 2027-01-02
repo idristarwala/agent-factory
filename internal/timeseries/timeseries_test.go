@@ -102,6 +102,37 @@ func TestBOCPDFindsOnlineShift(t *testing.T) {
 	if !nearAny(got, 40, 6) {
 		t.Fatalf("BOCPD %#v missed shift near 40", got)
 	}
+	for _, cp := range got {
+		if cp.Score < 0.2 || cp.Score > 1 {
+			t.Fatalf("score %g is not the probability that confirmed the change", cp.Score)
+		}
+	}
+}
+
+func TestDetectChangepointsMergesBothMethods(t *testing.T) {
+	values := make([]float64, 80)
+	for i := range values {
+		values[i] = 1000 + 5*float64(i*37%11)
+		if i >= 40 {
+			values[i] += 400
+		}
+	}
+	online := DetectChangepoints(values, "bocpd", 0)
+	if len(online) != 1 || online[0].Method != "bocpd" || !nearAny(online, 40, 2) {
+		t.Fatalf("online change points %#v, want one near 40", online)
+	}
+	near := 0
+	for _, cp := range DetectChangepoints(values, "", 0) {
+		if absInt(cp.Index-40) <= 3 {
+			near++
+		}
+	}
+	if near != 1 {
+		t.Fatalf("the change both methods found is listed %d times", near)
+	}
+	if got := BOCPD(values[:7], 0, 0); got != nil {
+		t.Fatalf("seven points gave %#v", got)
+	}
 }
 
 func TestDetectChangepointsNullHasNoHits(t *testing.T) {
