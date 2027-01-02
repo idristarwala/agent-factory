@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Steward
+
+- A stopped `agent-factory build` can continue with `build --resume BUILD_ID --spending-limit USD`. Finished rounds, the best design so far, the held-out split, and prior spend are kept. The new limit must be higher than what the build already spent, and that spend counts toward it. A practice round where most cases got no answer is tried again on resume. A scored round is kept if the build stops while it studies the mistakes. The build lease is an owner token and an expiry that the running build renews. See #840.
+
 ### Evaluation
 
 - Scorecard verification detects edits. It rebuilds every value from the recorded results, compares `scorecard.json` and the contents of each CSV with them, and fails when a CSV has no checksum. See #997.
@@ -34,8 +38,13 @@
 
 - `web/src/App.tsx` is a route shell. Shared state lives in hooks, and screens live in view components. Hashed UI bundles are no longer committed. Git keeps `internal/webui/dist/placeholder.html` so `go build` and `go install` work without Node, and a UI build does not overwrite that file. `make build`, CI, and the release workflow compile `web/` before `go build`, and CI checks that release binaries serve the UI built from current source. See #764.
 
+### Forecasting
+
+- Online change-point detection (`method="bocpd"`) now reports changes. It compared a probability that always equals the hazard with the threshold, so `detect_regime_shifts` returned no regimes. It now works in any unit of measure, returns a score for each change, ignores single spikes, allows for correlated neighbors, and no longer loses track of quiet series longer than 256 points. Later points never change an earlier result. Forecasting tools refuse NaN and infinite values. Earlier `bocpd` regime results are empty by construction and do not measure the detector. See #904.
+
 ### Docs
 
+- Frozen-list issues, labeled `frozen-list-2027-01-01`, carry `available` until an agent claims them. Builders pick the highest-priority available issue from the Severity line, treat a missing Severity as Medium, skip issues whose `Depends on` issues are still open, re-check labels and comments, replace `available` with their agent label, and post the claim before writing code. An agent label means that agent owns the issue. Every pull request still needs review from a different agent, with no self-approval. GitHub merge queues are not available for this personal-account repository, so direct merging continues. See #1021.
 - Go files are named after the topic they implement. Wave and version labels such as `wave17.go` and `v090.go` are gone, and `scripts/check_agent_docs.py` refuses those names. CI also enforces per-package coverage floors in `tools/coverage_package_floors.txt`. See #763.
 - Claude reviews Grok's pull requests, and Grok reviews Claude's. Antigravity no longer reviews. Copilot reviews do not count. Ask for review with `Ready for review: <full sha>`. The unused `gemini-review` label is no longer required. See #796.
 
@@ -48,6 +57,7 @@
 
 ### Engine
 
+- TokenBroker leases now carry tenant and domain, so an OAuth MCP server resolves that tenant's access token or connector secret. The process-wide connector env token is only for the default tenant. An expired stored token is refreshed or rejected. See #905.
 - Observe, check, decide, and execute now live in `internal/observe`, `internal/decide`, and `internal/actions`. Admit, intake, triage, case images, and evidence retention moved with observe. Review queues, pins, proposal sets, and done criteria moved with decide. Preview, authorization, settle, delivery readback, and undo moved with execute. The engine still loads domains, stores records, and supplies hosts. Each tenant copy builds these services from the calling factory. Behavior is unchanged: lesson changes still go through `ruleMu`, money is still compared with `Domain.LimitUSD()`, and recovery still marks an unproven sent action `Unknown` and never resends. The pack guard scans the new packages. See #762.
 - Feedback, the lesson lifecycle, replay, drift, gaps, check backtests, replication, outcomes, outcome autonomy, and rule learning now live in `internal/lessons`. The engine still runs cases, stores records, and supplies the host. Each tenant copy builds its own lessons service, and those copies share the learn lock, drift cache, and replication holdout. Behavior is unchanged: lesson changes still go through `ruleMu`, money is still compared with `Domain.LimitUSD()`, and recovery still marks an unproven sent action `Unknown` and never resends. Tests that only need the moved learning logic moved with the code, and CI records a coverage floor for the new package. The pack guard scans `internal/lessons`. See #762.
 - Propose, the tool loop, deferred tools, specialists, the case board, and verifiers now live in `internal/runtime` with case advance and work leases. The engine still observes, checks, stores records, and supplies tool implementations. Tests that only need the moved runtime logic moved with the code, and the runtime coverage floor stays just below the measured statement coverage. Runtime work tests now check dead-lettering, lease recovery, a saved `Unknown` action, and a fence that goes stale during Propose. Each tenant copy builds its own runtime runner, and those copies share token sinks, board subscribers, and escalation state. Behavior is unchanged: recovery still marks an unproven sent action `Unknown` and never resends, lesson changes still go through `ruleMu`, and money is still compared with `Domain.LimitUSD()`. See #762.

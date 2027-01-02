@@ -47,6 +47,13 @@ type swarmModel struct {
 	// circuit breaker of the others.
 	model string
 	slow  time.Duration
+	// studySlow delays the call that asks what caused the mistakes.
+	studySlow time.Duration
+	// These hold a call open until the test releases it, so a short step cannot finish between polls.
+	checkSeen, checkHold          chan struct{}
+	studySeen, studyHold          chan struct{}
+	answerSeen, answerHold        chan struct{}
+	answerCalls, holdAfterAnswers int
 	// cost is what each call is charged, in USD.
 	cost float64
 	// tokens is what each call reports. Zero means 10.
@@ -211,6 +218,21 @@ func stewardFactory(t *testing.T, m *swarmModel) *engine.Factory {
 	return stewardFactoryAt(t, m, t.TempDir()+"/swarm.db")
 }
 
+func holdCall(r *http.Request, seen, hold chan struct{}) {
+	select {
+	case seen <- struct{}{}:
+	default:
+	}
+	select {
+	case <-hold:
+	case <-r.Context().Done():
+	}
+}
+
+func armHold() (chan struct{}, chan struct{}) {
+	return make(chan struct{}, 1), make(chan struct{})
+}
+
 func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Factory {
 	t.Helper()
 	m.findings = map[string]int{}
@@ -218,8 +240,27 @@ func stewardFactoryAt(t *testing.T, m *swarmModel, database string) *engine.Fact
 		raw, _ := io.ReadAll(r.Body)
 		text := string(raw)
 		m.mu.Lock()
-		down, cutOff := m.down, m.cutOff
+		down, cutOff, studySlow := m.down, m.cutOff, m.studySlow
+		checkSeen, checkHold := m.checkSeen, m.checkHold
+		studySeen, studyHold := m.studySeen, m.studyHold
+		answerSeen, answerHold := m.answerSeen, m.answerHold
+		holdAnswer := false
+		if answerHold != nil && !strings.Contains(text, "You are the steward.") && !strings.Contains(text, "Two answers were given for one case") && !strings.Contains(text, "Find out why this design got past cases wrong") {
+			m.answerCalls++
+			holdAnswer = m.answerCalls > m.holdAfterAnswers
+		}
 		m.mu.Unlock()
+		if studySlow > 0 && strings.Contains(text, "Find out why this design got past cases wrong") {
+			time.Sleep(studySlow)
+		}
+		switch {
+		case checkHold != nil && strings.Contains(text, "Two answers were given for one case"):
+			holdCall(r, checkSeen, checkHold)
+		case studyHold != nil && strings.Contains(text, "Find out why this design got past cases wrong"):
+			holdCall(r, studySeen, studyHold)
+		case holdAnswer:
+			holdCall(r, answerSeen, answerHold)
+		}
 		if down && !strings.Contains(text, "You are the steward.") {
 			http.Error(w, `{"error":{"message":"out of credit"}}`, http.StatusPaymentRequired)
 			return

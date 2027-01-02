@@ -79,6 +79,9 @@ type SwarmBuild struct {
 	CreatedAt  string    `json:"created_at"`
 	UpdatedAt  string    `json:"updated_at,omitempty"`
 	FinishedAt string    `json:"finished_at,omitempty"`
+	// CanResume says a stopped build still has saved progress to continue from.
+	// The progress itself, including past cases, is not part of this record.
+	CanResume bool `json:"can_resume,omitempty"`
 }
 
 // SwarmBuildRound is one design the steward tried.
