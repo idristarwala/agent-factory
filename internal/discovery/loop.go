@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1595,7 +1596,21 @@ func onePerProblem(found []Pattern) []Pattern {
 			out[at] = hit
 		}
 	}
-	return out
+	kept := out[:0:0]
+	for i, hit := range out {
+		if !slices.ContainsFunc(out, func(other Pattern) bool { return sameReadings(hit, other) && len(other.Slice) < len(hit.Slice) }) {
+			kept = append(kept, out[i])
+		}
+	}
+	return kept
+}
+
+// sameReadings reports whether two findings with the same name rest on the very same
+// rows, so that the columns only one of them names add nothing, such as the reason
+// that the values query already filters on.
+func sameReadings(a, b Pattern) bool {
+	return a.Basis != nil && b.Basis != nil && a.Basis.Past == b.Basis.Past && a.Mechanism == b.Mechanism && a.Measure == b.Measure &&
+		a.Support == b.Support && a.PValue == b.PValue && a.Effect == b.Effect && sliceContains(a.Slice, b.Slice)
 }
 
 // RejectedFinding is a candidate the verification gates dropped, with the reason.

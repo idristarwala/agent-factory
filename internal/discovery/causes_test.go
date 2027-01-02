@@ -106,3 +106,16 @@ func TestOfTwoFindingsInOnePlaceTheOneWithTheCauseStays(t *testing.T) {
 		t.Fatalf("got %#v", got)
 	}
 }
+
+func TestAColumnThatAddsNoRowsDoesNotMakeASecondFinding(t *testing.T) {
+	short := Pattern{Mechanism: "mispick", Slice: map[string]any{"picker": "P1"}, Measure: "rate", Basis: &Basis{}, PValue: 1e-9, Effect: 0.2, Support: 90}
+	long := short
+	long.Slice = map[string]any{"picker": "P1", "reason": "wrong"}
+	if got := onePerProblem([]Pattern{long, short}); len(got) != 1 || len(got[0].Slice) != 1 {
+		t.Fatalf("got %#v", got)
+	}
+	long.Effect, long.PValue = 0.4, 1e-12
+	if got := onePerProblem([]Pattern{long, short}); len(got) != 2 {
+		t.Fatalf("a part that is worse is its own finding: %#v", got)
+	}
+}

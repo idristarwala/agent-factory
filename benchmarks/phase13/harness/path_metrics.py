@@ -272,7 +272,7 @@ def report(binary: Path | None = None) -> dict[str, Any]:
     planted_result: dict[str, Any] = {}
     null_result: dict[str, Any] = {}
     if binary is not None:
-        with Seal(binary) as seal:
+        with Seal(binary, give=[Path(__file__).resolve().parents[1] / "domains"]) as seal:
             seal.hold(labels)
             planted_result = _run_discover(seal, planted_discovery, planted_holdout)
             null_result = _run_discover(seal, null, null_holdout)
