@@ -190,7 +190,7 @@ func (c domainMCPCaller) CallReadOnly(ctx context.Context, server, tool string, 
 	if sess == nil {
 		return nil, fmt.Errorf("mcp server %s is not connected", server)
 	}
-	if err := c.factory.refreshMCPTools(d, sess); err != nil {
+	if err := c.factory.usableMCPTools(ctx, d, sess); err != nil {
 		return nil, err
 	}
 	loaded := c.factory.loadedDomain(d.ID)

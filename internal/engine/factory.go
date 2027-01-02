@@ -149,6 +149,10 @@ type mcpSession struct {
 	// the fields below them.
 	servers   []domains.MCPServer
 	refreshMu sync.Mutex
+	// reviewMu orders agent reviews of changed tools and guards reviewAfter,
+	// the earliest time for the next one after a failure.
+	reviewMu    sync.Mutex
+	reviewAfter string
 	// listed is what each server offers. tools holds the approved ones, and
 	// held the observed digest of each tool that waits for approval.
 	listed     [][]mcp.Tool
