@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/pkg/target"
 )
 
@@ -37,8 +38,10 @@ func TestMCPHTTPTargetAppliesApprovedChange(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	policy := egress.LoopbackForTest()
 	tgt, err := target.NewMCP(target.MCPConfig{
-		Name: "mcp-apply", Transport: "http", URL: srv.URL, Tool: "apply_change",
+		Options: target.Options{Egress: &policy},
+		Name:    "mcp-apply", Transport: "http", URL: srv.URL, Tool: "apply_change",
 		StateTool: "read_state", LookupTool: "lookup_change",
 	})
 	if err != nil {

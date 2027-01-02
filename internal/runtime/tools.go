@@ -15,6 +15,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
+	"github.com/idristarwala/agent-factory/internal/untrusted"
 )
 
 const defaultMaxToolSteps = 15
@@ -282,7 +283,7 @@ func (r *Runner) RunToolLoop(ctx context.Context, c model.Case, d model.Domain, 
 	if skillAuth != "operator" {
 		messages = append(messages, stampMessage(model.ChatMessage{Role: "user", Content: cfg.Instructions}, "skill:"+d.ID, skillAuth))
 	}
-	evidenceText, _ := json.Marshal(snapshotDoc)
+	evidenceText, _ := json.Marshal(untrusted.FenceFacts(snapshotDoc))
 	messages = append(messages, stampMessage(model.ChatMessage{Role: "user", Content: "Evidence snapshot: " + string(evidenceText)}, "evidence_source:snapshot", "none"))
 	if userMessage != "" {
 		messages = append(messages, stampMessage(model.ChatMessage{Role: "user", Content: userMessage}, "user", "user"))
@@ -466,7 +467,7 @@ func (r *Runner) RunToolLoop(ctx context.Context, c model.Case, d model.Domain, 
 			content = r.CompressToolOutput(ctx, d, call.Function.Name, pruned)
 			content = r.MaybeSpill(c.ID, call.Function.Name, content, h)
 			messages = append(messages, stampMessage(model.ChatMessage{
-				Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: content,
+				Role: "tool", Name: call.Function.Name, ToolCallID: call.ID, Content: content, Untrusted: trace.Untrusted,
 			}, "mcp:"+call.Function.Name, llm.AuthorityNone))
 			c.Tainted = true
 			if !contains(c.TaintSources, "mcp:"+call.Function.Name) {
@@ -719,7 +720,8 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		_, _ = r.host.ApplyToolOutcome(d, defaultTrustAgent, call.Function.Name, "secret")
 	}
 	if call.Function.Name == toolCodeMode {
-		result, err := r.RunCodeMode(ctx, c, d, tools, strings.TrimSpace(fmt.Sprint(args["script"])), turn, lessons, rt)
+		result, outside, err := r.runCodeMode(ctx, c, d, tools, strings.TrimSpace(fmt.Sprint(args["script"])), turn, lessons, rt)
+		trace.Untrusted = outside
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
 			trace.IsError = true
@@ -797,6 +799,7 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		return trace
 	}
 	if result, handled, err := r.host.HandleMCPResourceTool(d, call.Function.Name, args); handled {
+		trace.Untrusted = true
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
 			trace.IsError = true
@@ -828,6 +831,8 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 	}
 	if rt != nil {
 		if result, handled, err := r.HandleBuiltinTool(c, rt, call.Function.Name, args); handled {
+			// These page through stored tool output, whoever produced it.
+			trace.Untrusted = call.Function.Name == toolReadArtifact || call.Function.Name == toolRecallObservation
 			trace.DurationMS = time.Since(started).Milliseconds()
 			if err != nil {
 				trace.IsError = true
@@ -874,15 +879,16 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 		trace.DurationMS = time.Since(started).Milliseconds()
 		return trace
 	}
+	trace.Untrusted = true
 	if tool.Client == nil {
 		raw, err := r.host.CallAddonHTTPTool(d, tool.Name, args)
 		trace.DurationMS = time.Since(started).Milliseconds()
 		if err != nil {
 			trace.IsError = true
-			trace.Result = err.Error()
+			trace.Result = untrusted.ScrubText(err.Error())
 			return trace
 		}
-		trace.Result = redact.Value(raw)
+		trace.Result = untrusted.Scrub(raw)
 		return trace
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, r.host.LoadedDomain(d.ID)))
@@ -891,17 +897,40 @@ func (r *Runner) ExecuteToolCall(ctx context.Context, c model.Case, d model.Doma
 	if callName == "" {
 		callName = tool.Name
 	}
-	raw, err := tool.Client.CallTool(ctx, callName, args)
-	trace.DurationMS = time.Since(started).Milliseconds()
-	if err != nil {
+	if err := r.recheckTool(d, tool); err != nil {
 		trace.IsError = true
 		trace.Result = err.Error()
 		return trace
 	}
+	raw, err := tool.Client.CallTool(ctx, callName, args)
+	trace.DurationMS = time.Since(started).Milliseconds()
+	if err != nil {
+		trace.IsError = true
+		trace.Result = untrusted.ScrubText(err.Error())
+		return trace
+	}
 	text, isError := mcp.FormatToolResult(raw)
-	trace.Result = redact.Value(text)
+	trace.Result = untrusted.ScrubText(text)
 	trace.IsError = isError
 	return trace
+}
+
+// recheckTool refuses an MCP tool that its server changed after this turn
+// offered it to the model.
+func (r *Runner) recheckTool(d model.Domain, tool RegisteredTool) error {
+	if !tool.Client.ToolsChanged() {
+		return nil
+	}
+	current, err := r.host.DomainTools(d)
+	if err != nil {
+		return err
+	}
+	for _, item := range current {
+		if item.Name == tool.Name && item.Server == tool.Server {
+			return nil
+		}
+	}
+	return fmt.Errorf("tool %s changed and waits for approval", tool.Name)
 }
 
 func (r *Runner) GuardTool(c model.Case, d model.Domain, tool RegisteredTool, args map[string]any, lessons []model.Lesson) error {
@@ -1002,7 +1031,7 @@ func systemPrompt(cfg model.Configuration, d model.Domain, lessons []string, sna
 }
 
 func proposalUserPrompt(d model.Domain, snapshot map[string]any, lessons []string) string {
-	b, _ := json.Marshal(map[string]any{"snapshot": snapshot, "lessons": lessons, "allowed": d.AllowedAnswers, "answer_fields": answerFieldDocs(d), "goal": d.Goal})
+	b, _ := json.Marshal(map[string]any{"snapshot": untrusted.FenceFacts(snapshot), "lessons": lessons, "allowed": d.AllowedAnswers, "answer_fields": answerFieldDocs(d), "goal": d.Goal})
 	if domainHasFields(d) {
 		return "Use tools if needed, then return a JSON object with keys answer (object of field values), fields (array of {name, value, reason, cited_evidence}), reasons (array of strings), doubt (number), cited_evidence (array of evidence id strings). Input: " + string(b)
 	}
@@ -1022,6 +1051,9 @@ func toProviderMessages(in []model.ChatMessage) []providers.Message {
 	out := make([]providers.Message, 0, len(in))
 	for _, msg := range in {
 		item := providers.Message{Role: msg.Role, Content: msg.Content, Name: msg.Name, ToolCallID: msg.ToolCallID}
+		if msg.Untrusted {
+			item.Content = untrusted.Fence(item.Content)
+		}
 		for _, call := range msg.ToolCalls {
 			item.ToolCalls = append(item.ToolCalls, providers.ToolCall{
 				ID: call.ID, Type: first(call.Type, "function"),

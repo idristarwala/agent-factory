@@ -18,6 +18,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/errs"
 	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/redact"
+	"github.com/idristarwala/agent-factory/internal/untrusted"
 )
 
 type Request struct {
@@ -1422,7 +1423,7 @@ func buildPrompt(req Request) string {
 	safe := redact.Value(map[string]any{
 		"purpose":             req.Purpose,
 		"instructions":        req.Instructions,
-		"snapshot":            req.Snapshot,
+		"snapshot":            untrusted.FenceFacts(req.Snapshot),
 		"lessons":             req.Lessons,
 		"lesson_guidance":     req.LessonGuidance,
 		"allowed":             req.AllowedAnswers,

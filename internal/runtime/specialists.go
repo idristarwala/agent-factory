@@ -14,6 +14,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/redact"
+	"github.com/idristarwala/agent-factory/internal/untrusted"
 )
 
 type SpecialistCall struct {
@@ -768,7 +769,7 @@ func (r *Runner) RunSpecialist(c model.Case, d model.Domain, req providers.Reque
 		}
 		specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "assistant", Content: resp.Text, ToolCalls: resp.ToolCalls})
 		for _, trace := range traces[len(traces)-len(resp.ToolCalls):] {
-			specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "tool", Name: trace.ToolName, ToolCallID: trace.ToolCallID, Content: ToolResultText(trace.Result)})
+			specialistReq.Messages = append(specialistReq.Messages, providers.Message{Role: "tool", Name: trace.ToolName, ToolCallID: trace.ToolCallID, Content: ToolResultText(promptResult(trace))})
 		}
 	}
 	if turns >= policy.MaxTurnsPerSpecialist && parsed == nil && run.Status == "completed" {
@@ -838,6 +839,15 @@ func (r *Runner) AskForReport(ctx context.Context, d model.Domain, worker provid
 }
 
 // toolResultText gives the model JSON, not Go's print format.
+// promptResult is a tool result as a prompt shows it: fenced when it came from
+// an outside tool.
+func promptResult(trace model.ToolTrace) any {
+	if !trace.Untrusted {
+		return trace.Result
+	}
+	return untrusted.Fence(ToolResultText(trace.Result))
+}
+
 func ToolResultText(result any) string {
 	if text, ok := result.(string); ok {
 		return text

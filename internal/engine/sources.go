@@ -181,8 +181,11 @@ func (c domainMCPCaller) CallReadOnly(server, tool string, args map[string]any) 
 	if sess == nil {
 		return nil, fmt.Errorf("mcp server %s is not connected", server)
 	}
+	if err := c.factory.refreshMCPTools(d, sess); err != nil {
+		return nil, err
+	}
 	loaded := c.factory.loadedDomain(d.ID)
-	for _, item := range sess.tools {
+	for _, item := range c.factory.mcpTools(sess) {
 		if item.Server != server {
 			continue
 		}
@@ -203,6 +206,9 @@ func (c domainMCPCaller) CallReadOnly(server, tool string, args map[string]any) 
 		defer cancel()
 		return item.Client.CallTool(ctx, name, args)
 	}
+	if c.factory.mcpToolHeld(sess, server, tool) {
+		return nil, fmt.Errorf("mcp tool %s/%s changed and waits for approval", server, tool)
+	}
 	return nil, fmt.Errorf("unknown mcp tool %s/%s", server, tool)
 }
 
@@ -219,13 +225,8 @@ func (c domainMCPCaller) clientFor(server string) (*mcp.Client, model.Domain, Lo
 		return nil, d, LoadedDomain{}, fmt.Errorf("mcp server %s is not connected", server)
 	}
 	loaded := c.factory.loadedDomain(d.ID)
-	for _, item := range sess.tools {
-		if item.Server == server && item.Client != nil {
-			return item.Client, d, loaded, nil
-		}
-	}
-	for i, item := range loaded.MCP {
-		if item.Name == server && i < len(sess.clients) {
+	for i, item := range sess.servers {
+		if item.Name == server {
 			return sess.clients[i], d, loaded, nil
 		}
 	}

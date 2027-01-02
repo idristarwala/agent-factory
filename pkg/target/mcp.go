@@ -23,6 +23,9 @@ type MCP struct {
 	mu         sync.Mutex
 	applied    map[string]SendResult
 	state      map[string]any
+	opts       Options
+	source     string
+	pins       map[string]string
 }
 
 // MCPConfig constructs an MCP action target.
@@ -37,6 +40,8 @@ type MCPConfig struct {
 	LookupTool     string
 	UndoTool       string
 	TimeoutSeconds float64
+	// Options supplies the egress policy, stored tool manifests, and audit log.
+	Options Options
 }
 
 // NewMCP connects to the configured MCP server. Stdio commands are allowed
@@ -56,7 +61,11 @@ func NewMCP(cfg MCPConfig) (*MCP, error) {
 			transport = "stdio"
 		}
 	}
-	client := &mcp.Client{Transport: transport, URL: cfg.URL, Egress: egress.Policy{AllowPrivate: true}}
+	policy := egress.FromEnv()
+	if cfg.Options.Egress != nil {
+		policy = *cfg.Options.Egress
+	}
+	client := &mcp.Client{Transport: transport, URL: cfg.URL, Egress: policy}
 	if cfg.TimeoutSeconds > 0 {
 		client.Timeout = time.Duration(cfg.TimeoutSeconds * float64(time.Second))
 	}
@@ -77,10 +86,15 @@ func NewMCP(cfg MCPConfig) (*MCP, error) {
 	if err := client.Connect(ctx); err != nil {
 		return nil, fmt.Errorf("MCP action target %s: %w", cfg.Name, err)
 	}
-	return &MCP{
+	out := &MCP{
 		N: cfg.Name, Tool: cfg.Tool, StateTool: cfg.StateTool, LookupTool: cfg.LookupTool, UndoTool: cfg.UndoTool,
-		client: client, applied: map[string]SendResult{}, state: map[string]any{},
-	}, nil
+		client: client, applied: map[string]SendResult{}, state: map[string]any{}, opts: cfg.Options,
+	}
+	if err := out.pin(ctx, mcp.SourceDigest(cfg.URL, client.Command)); err != nil {
+		_ = client.Close()
+		return nil, fmt.Errorf("MCP action target %s tools: %w", cfg.Name, err)
+	}
+	return out, nil
 }
 
 func (m *MCP) Name() string { return m.N }
@@ -116,6 +130,9 @@ func (m *MCP) Verify(key string, expected map[string]any) Readback {
 func (m *MCP) Undo(key string, content, prior map[string]any) SendResult {
 	if m.UndoTool == "" {
 		return SendResult{Applied: Bool(false), Proof: "target does not support undo"}
+	}
+	if err := m.checkTools(); err != nil {
+		return SendResult{Applied: Bool(false), Proof: err.Error()}
 	}
 	raw, err := m.call(m.UndoTool, map[string]any{"key": key, "content": content, "prior_state": prior})
 	if err != nil {
@@ -165,6 +182,9 @@ func (m *MCP) Send(key string, content, reliedOn map[string]any) SendResult {
 		return prev
 	}
 	m.mu.Unlock()
+	if err := m.checkTools(); err != nil {
+		return SendResult{Applied: Bool(false), Proof: err.Error()}
+	}
 	raw, err := m.call(m.Tool, map[string]any{"key": key, "content": content, "relied_on": reliedOn})
 	if err != nil {
 		return SendResult{Proof: "reply lost: " + err.Error(), LostReply: true}

@@ -128,8 +128,16 @@ func (f *Factory) EgressPolicy() egress.Policy {
 }
 
 type mcpSession struct {
-	clients    []*mcp.Client
+	clients []*mcp.Client
+	// servers and clients are fixed once the session is shared. mcpMu guards
+	// the fields below them.
+	servers   []domains.MCPServer
+	refreshMu sync.Mutex
+	// listed is what each server offers. tools holds the approved ones, and
+	// held the observed digest of each tool that waits for approval.
+	listed     [][]mcp.Tool
 	tools      []registeredTool
+	held       map[string]string
 	advertised map[*mcp.Client]map[string]bool
 }
 
@@ -1323,7 +1331,7 @@ func (f *Factory) registerDomainActionTargets(targets []domains.ActionTarget) er
 			UndoURL: item.UndoURL, ReadbackURL: item.ReadbackURL, UndoTool: item.UndoTool, Path: item.Path,
 		})
 	}
-	return publictarget.Register(specs, f.RegisterTarget)
+	return publictarget.RegisterWith(specs, f.TargetOptions(), f.RegisterTarget)
 }
 
 func provenanceFrom(loaded *domains.Domain) *model.DomainProvenance {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/egress"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/untrusted"
 )
 
 // Declarative binds named facts to HTTP, GraphQL, SQL, or MCP connectors.
@@ -190,29 +191,7 @@ func (d *Declarative) lookupMCP(spec Spec, req Request) Lookup {
 	if err != nil {
 		return failedLookup(spec.Name, provenance)
 	}
-	if raw == nil {
-		return absentLookup(spec.Name, provenance)
-	}
-	value := raw
-	if spec.JSONPath != "" {
-		extracted, ok := ExtractJSONPath(raw, spec.JSONPath)
-		if !ok {
-			if text, ok := raw.(string); ok {
-				extracted, ok = extractFromJSONText(text, spec.JSONPath)
-			}
-			if !ok {
-				return failedLookup(spec.Name, provenance)
-			}
-		}
-		value = extracted
-	}
-	if value == nil {
-		return absentLookup(spec.Name, provenance)
-	}
-	if !matchesSchema(value, spec.Schema) {
-		return failedLookup(spec.Name, provenance)
-	}
-	return presentLookup(spec.Name, provenance, value)
+	return mcpSnapshotLookup(spec, provenance, raw)
 }
 
 func (d *Declarative) lookupMCPResource(spec Spec, req Request) Lookup {
@@ -269,7 +248,10 @@ func mcpSnapshotLookup(spec Spec, provenance string, raw any) Lookup {
 	if !matchesSchema(value, spec.Schema) {
 		return failedLookup(spec.Name, provenance)
 	}
-	return presentLookup(spec.Name, provenance, value)
+	// The value becomes evidence, so it reaches prompts and memory.
+	lookup := presentLookup(spec.Name, provenance, untrusted.Scrub(value))
+	lookup.Untrusted = true
+	return lookup
 }
 
 func (d *Declarative) db(envName, dsn string) (*sql.DB, error) {

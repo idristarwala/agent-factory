@@ -622,6 +622,9 @@
                     "type": "object"
                   },
                   "type": "array"
+                },
+                "untrusted": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -756,6 +759,9 @@
                 },
                 "turn": {
                   "type": "integer"
+                },
+                "untrusted": {
+                  "type": "boolean"
                 },
                 "usage": {
                   "additionalProperties": false,

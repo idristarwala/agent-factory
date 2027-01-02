@@ -144,7 +144,7 @@ func (s *Service) buildInlineSnapshot(c model.Case, records []InlineEvidence, no
 		ev := model.Evidence{
 			ID: ids.New("ev"), CaseID: c.ID, Name: lookup.Name, Value: lookup.Value, Source: lookup.Source,
 			ObservedAt: now, Status: lookup.Status, Sensitivity: lookup.Sensitivity, Provenance: lookup.Provenance, CopiedFrom: lookup.CopiedFrom,
-			RowCount: lookup.RowCount, Truncated: lookup.Truncated, Complete: lookup.Complete, NextCursor: lookup.NextCursor, Warning: lookup.Warning,
+			RowCount: lookup.RowCount, Truncated: lookup.Truncated, Complete: lookup.Complete, NextCursor: lookup.NextCursor, Warning: lookup.Warning, Untrusted: lookup.Untrusted,
 		}
 		if ev.Sensitivity == "" {
 			ev.Sensitivity = model.SensitivityInternal
