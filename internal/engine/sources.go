@@ -137,7 +137,7 @@ func (f *Factory) bindDeclarativeSources(loaded *domains.Domain, fromHTTP bool) 
 	decl.Policy = f.EgressPolicy()
 	decl.MCP = domainMCPCaller{factory: f, domainID: loaded.ID}
 	f.mu.Lock()
-	if prev := f.Declaratives[loaded.ID]; prev != nil {
+	if prev := f.Declaratives[loaded.ID]; prev != nil && !f.borrowed[prev] {
 		_ = prev.Close()
 	}
 	if f.Declaratives == nil {
@@ -155,7 +155,9 @@ func (f *Factory) closeDeclaratives() {
 	f.mu.Lock()
 	items := make([]*source.Declarative, 0, len(f.Declaratives))
 	for _, item := range f.Declaratives {
-		items = append(items, item)
+		if !f.borrowed[item] {
+			items = append(items, item)
+		}
 	}
 	f.Declaratives = map[string]*source.Declarative{}
 	f.mu.Unlock()

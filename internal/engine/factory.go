@@ -44,15 +44,17 @@ type Factory struct {
 	// designMu is held only while a saved swarm design is read and written back.
 	designMu *sync.Mutex
 	// build is the budget a steward build's throwaway factory pays from.
-	build              *steward.Budget
-	Store              *store.Store
-	Provider           providers.Provider
-	Roles              providers.RoleSet
-	Clock              clock.Clock
-	RNG                *mathrand.Rand
-	Sources            map[string]source.Source
-	CustomSources      map[string]source.Source
-	Declaratives       map[string]*source.Declarative
+	build         *steward.Budget
+	Store         *store.Store
+	Provider      providers.Provider
+	Roles         providers.RoleSet
+	Clock         clock.Clock
+	RNG           *mathrand.Rand
+	Sources       map[string]source.Source
+	CustomSources map[string]source.Source
+	Declaratives  map[string]*source.Declarative
+	// borrowed marks declarative sources another Factory owns and closes.
+	borrowed           map[*source.Declarative]bool
 	Targets            map[string]target.Target
 	People             map[string]model.Person
 	Domains            map[string]LoadedDomain

@@ -13,6 +13,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
+	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/steward"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
@@ -190,6 +191,7 @@ func (f *Factory) scratchEvalFactory(d model.Domain, mode string) (*Factory, fun
 	}
 	if decl, ok := f.Declaratives[d.ID]; ok {
 		scratch.Declaratives[d.ID] = decl
+		scratch.borrowed = map[*source.Declarative]bool{decl: true}
 	}
 	f.mu.RUnlock()
 	if addons, err := f.Store.ListAddons(); err == nil {
