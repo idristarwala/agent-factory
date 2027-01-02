@@ -15,11 +15,6 @@
 - `examples/exception-sensing` is a declarative exception-sensing domain. It uses the Heizen 24-type taxonomy (CC BY 4.0) and answers with detection, dedup, root cause, severity, owner role, and resolution kind. The same labeled cases run in autonomous, hybrid, and human-governed mode. See #831.
 - Domains may declare `person_required`. In hybrid and human-governed mode a matching or unknown answer waits for a person, and that hold wins over a standing permission, including when the permission tries to decide the case. The check also uses the answer from before lessons. Autonomous mode keeps the ordinary review queue. See #831.
 
-### Steward
-
-- A model call that fails at no cost no longer counts as a known price of $0, so parallel calls in a build wait until one call shows what it really costs. See #735.
-- When the steward reads a discovered rule twice, the stricter reading of what the rule affects now counts. A rule first read as harmless and then as affecting money waits for approval where the domain asks for it. See #735.
-
 ### CI
 
 - Required checks `go`, `postgres`, `web`, `binary-quickstart`, and `agent-docs` now also run on GitHub `merge_group` events. Check names stay the same. The merge-queue rule is not enabled. See #935.
@@ -32,18 +27,6 @@
 ### Forecasting
 
 - Online change-point detection (`method="bocpd"`) now reports changes. It compared a probability that always equals the hazard with the threshold, so `detect_regime_shifts` returned no regimes. It now works in any unit of measure, returns a score for each change, ignores single spikes, allows for correlated neighbors, and no longer loses track of quiet series longer than 256 points. Later points never change an earlier result. Forecasting tools refuse NaN and infinite values. Earlier `bocpd` regime results are empty by construction and do not measure the detector. See #904.
-- `mstl` forecasts add each season once and at the right point in its cycle. They added the combined seasons once per period, and lost their place when the history did not end on a full cycle. `CRPSFromQuantiles` now equals the absolute error for a point forecast. `reconcile_hierarchy` refuses cycles and repeated node ids instead of crashing. See #931.
-- `as_of` now needs a readable timestamp for every value. Series without them kept every later value. Forecast tools accept `timestamps` beside plain `values`, `as_of` and `cutoff_index` both apply when both are given, and `impute_stockouts` respects them. `backtest_forecast` detects the season of each fold from its training data only, and reports it. Earlier backtest scores may have been too good. See #996.
-- Forecasts can use planned promotions, prices, holidays, and other known numbers: `future_covariates` for one series and `future` for a panel. The panel used to assume no promotion or holiday ahead. It now models each weekday on its own, compares stores by share of their own size, and forecasts new series from similar ones. Quantiles come from past forecast errors and may be lopsided, so a 95% service level can be read from them. Stockouts next to each other are no longer filled with each other's zeros. The steward can grant every forecasting tool, and `forecast_tsfm` when a model address is set. See #879.
-
-### Statistics
-
-- Change-point and regime detection no longer depend on the unit of the series, so a return rate that moves from 2% to 20% is found. A steady season is no longer reported as a change, and a change of slope is judged against the noise around it. `score_subsequences` scores only stretches that are unlike the rest. `AUPRC` counts rows with the same score together. See #932.
-- Causal effect estimates no longer depend on the level of the treatment. Without controls, the standard error was too small for any series far from zero, which made noise look significant. `pattern.estimate_causal_effect` accepts `controls`. See #955.
-- `discover_causal_graph` adjusts its p-values for every pair it tests, and holds the past of every series constant. On 24 unrelated series it used to return dozens of edges. `estimate_causal_effect` allows for rows that depend on their neighbors, for the number of lags it tried, and compares the effect with 199 shuffled treatments. An effect survives only at 5%, down from 10%. See #897.
-- A forecast that is as good as the naive one scores 0.5 under MASE at any scale. See #950.
-- Lesson assessment measures how much worse a case became from its replay scores. A lesson passes only when the 95% upper bound of its harm rate is within the limit, so a few bad cases need a larger sample. A pass with some worse cases has its own verdict, `passed_bounded_harm`. See #953.
-- A replication run whose score is not a finite number counts as failed, and so does a threshold that is not finite. See #993.
 
 ### Docs
 
