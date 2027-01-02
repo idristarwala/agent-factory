@@ -319,7 +319,7 @@ func (f *Factory) mcpOAuthClient(d model.Domain, server string) (*mcp.Client, er
 			return existing, nil
 		}
 		f.oauthMu.Unlock()
-		client, err := mcpClientFromServer(item, toolTimeout(d, loaded), first(loaded.Dir, d.DomainDir), f.EgressPolicy(), false)
+		client, err := mcpClientFromServer(item, toolTimeout(d, loaded), first(loaded.Dir, d.DomainDir), f.EgressPolicy(), !loaded.OperatorLoaded)
 		if err != nil {
 			return nil, err
 		}

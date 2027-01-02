@@ -101,6 +101,42 @@ func TestLeaseEnvFallbackIsTenantScoped(t *testing.T) {
 	}
 }
 
+func TestLeaseHTTPDomainCannotReadUnrelatedEnv(t *testing.T) {
+	t.Setenv("UNRELATED_PROCESS_SECRET", "leaked-secret")
+	for _, dsn := range leaseTestBackends(t) {
+		f := openLeaseFactory(t, dsn)
+		f.shareRuntimeMaps()
+		f.mu.Lock()
+		f.Domains["shop-http"] = LoadedDomain{
+			ID: "shop-http", OperatorLoaded: false,
+			MCP: []domains.MCPServer{{
+				Name: "warehouse",
+				OAuth: &domains.MCPOAuth{
+					TokenURL: "https://127.0.0.1/token", GrantType: "refresh_token",
+					ClientID: "client", ClientSecretEnv: "UNRELATED_PROCESS_SECRET",
+				},
+			}},
+		}
+		f.mu.Unlock()
+		if err := f.Store.PutConnectorSecret("mcp_oauth", "shop-http/warehouse", "access_token", "stale-token"); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Store.PutConnectorSecret("mcp_oauth", "shop-http/warehouse", "refresh_token", "refresh-token"); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Store.PutConnectorSecret("mcp_oauth", "shop-http/warehouse", "expiry", time.Now().Add(-48*time.Hour).UTC().Format(time.RFC3339Nano)); err != nil {
+			t.Fatal(err)
+		}
+		cred, err := f.resolveLeaseCredential("warehouse", "", "shop-http", []string{"tools"})
+		if err == nil {
+			t.Fatalf("%s HTTP-loaded domain leased %#v", dsn, cred)
+		}
+		if cred.AccessToken == "leaked-secret" {
+			t.Fatalf("%s HTTP-loaded domain read an unrelated process variable", dsn)
+		}
+	}
+}
+
 func TestLeaseRejectsExpiredStoredToken(t *testing.T) {
 	for _, dsn := range leaseTestBackends(t) {
 		f := openLeaseFactory(t, dsn)

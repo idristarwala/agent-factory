@@ -155,7 +155,7 @@ func (f *Factory) leaseOAuthClient(domainID, server string) (*mcp.Client, error)
 		if item.Name != server || item.OAuth == nil {
 			continue
 		}
-		client, err := mcpClientFromServer(item, toolTimeout(model.Domain{ID: domainID}, loaded), first(loaded.Dir, ""), f.EgressPolicy(), false)
+		client, err := mcpClientFromServer(item, toolTimeout(model.Domain{ID: domainID}, loaded), first(loaded.Dir, ""), f.EgressPolicy(), !loaded.OperatorLoaded)
 		if err != nil {
 			return nil, err
 		}
