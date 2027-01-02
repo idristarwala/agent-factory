@@ -126,7 +126,7 @@ export function FindingsPage({ domains, place, canChange, connected, version, on
   );
 
   if (place) {
-    const finding = data.findings.find((item) => item.id === place.id);
+    const finding = findingOf(place.id, data.findings);
     const search = data.searches.find((item) => item.id === place.id);
     const test = data.tests.find((item) => item.id === place.id);
     const change = data.changes.find((item) => item.id === place.id);
@@ -276,9 +276,10 @@ export function FindingsPage({ domains, place, canChange, connected, version, on
   );
 }
 
-/** A finding can be known by its own id or by the one it was submitted under. */
+/** A finding can be known by its own id, by the one it was submitted under, or by
+ * the id of the pattern it was before somebody proposed a change for it. */
 export function findingOf(id: string | undefined, findings: Finding[]): Finding | undefined {
-  return id ? findings.find((item) => item.id === id || item.finding_id === id) : undefined;
+  return id ? findings.find((item) => item.id === id || item.finding_id === id || item.id === `fnd_${id}`) : undefined;
 }
 
 function Section<T>({ label, items, none, children }: { label: string; items: T[]; none?: string; children: (item: T) => ReactNode }) {
@@ -359,7 +360,7 @@ export function DataWanted({ requests }: { requests: DataRequest[] }) {
 
 function FindingDetail({ finding, data, onOpen, onNumbers }: { finding: Finding; data: Discovery; onOpen: Props["onOpen"]; onNumbers: Props["onNumbers"] }) {
   const worth = impactWords(finding.impact);
-  const ids = [finding.id, finding.finding_id].filter(Boolean);
+  const ids = [finding.id, finding.finding_id, finding.id?.replace(/^fnd_/, "")].filter(Boolean);
   const changes = data.changes.filter((item) => ids.includes(item.finding_id));
   const tests = data.tests.filter((item) => ids.includes(item.finding_id));
   const search = data.searches.find((item) => item.id === finding.investigation_id);

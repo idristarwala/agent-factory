@@ -19,7 +19,7 @@ import {
   type Search,
   type Tree,
 } from "./findings";
-import { DataWanted, Facts, Line } from "./FindingsPage";
+import { DataWanted, Facts, findingOf, Line } from "./FindingsPage";
 import { countOf } from "./plain";
 import type { FindingsPlace } from "./route";
 
@@ -74,7 +74,7 @@ export function SearchDetail({ search, known, requests, canChange, busy, version
           <h2 className="list-label">What it found</h2>
           <ul className="list">
             {found.map((item, index) => {
-              const stored = known.find((row) => row.id && row.id === item.id);
+              const stored = findingOf(item.id, known);
               return (
                 <Line
                   key={String(item.id ?? index)}

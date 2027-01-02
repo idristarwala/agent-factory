@@ -116,6 +116,11 @@ describe("one finding, test or search", () => {
     expect(within(screen.getByRole("region", { name: "What was done about it" })).getAllByRole("listitem")).toHaveLength(2);
   });
 
+  it("still opens a finding after a change was proposed for it", async () => {
+    serve("/findings/finding/f-1", { over: { "/api/patterns": [{ ...findings[0], id: "fnd_f-1" }] } });
+    expect(await screen.findByRole("heading", { name: "Store 4 sells coffee below cost" })).toBeTruthy();
+  });
+
   it("says what is missing when a finding has no value", async () => {
     serve("/findings/finding/f-2");
     expect(await screen.findByText("To work it out, your agents need: unit cost.")).toBeTruthy();
