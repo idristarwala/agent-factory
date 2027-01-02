@@ -478,7 +478,7 @@ func (d *debate) complete(ctx context.Context, provider providers.Provider, purp
 	}
 	var req providers.Request
 	size, fits := 0, false
-	for _, view := range debateViews {
+	for level, view := range debateViews {
 		snapshot := map[string]any{
 			"question":  clipDiscoveryText(in.Request.Question, 2000),
 			"round":     in.Round,
@@ -501,10 +501,15 @@ func (d *debate) complete(ctx context.Context, provider providers.Provider, purp
 			}
 			snapshot["checks"] = rows
 		}
-		req = safeDiscoveryRequest(providers.Request{
+		raw := providers.Request{
 			Purpose: purpose, Instructions: instructions, Snapshot: snapshot, MaxTokens: debateAnswerTokens, SkipTruncationRetry: true,
 			Temperature: in.Request.Temperature, TemperatureSet: in.Request.TemperatureSet || in.Request.Temperature != nil, Seed: in.Request.Seed,
-		})
+		}
+		if level < len(debateViews)-1 && EstimatePromptTokens(raw) > limit {
+			// Masking is slow, and a prompt this long is not sent.
+			continue
+		}
+		req = safeDiscoveryRequest(raw)
 		if size = EstimatePromptTokens(req); size <= limit {
 			fits = true
 			break
