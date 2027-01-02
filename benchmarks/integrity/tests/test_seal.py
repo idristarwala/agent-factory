@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import tempfile
@@ -10,6 +11,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "benchmarks"))
@@ -80,8 +82,6 @@ class SealTests(unittest.TestCase):
         self.assertFalse([path for path in seal.workspace.rglob(".git")])
 
     def test_the_outside_environment_stays_outside(self) -> None:
-        import os
-
         os.environ["OPENROUTER_API_KEY"] = "not-a-real-key"
         self.addCleanup(os.environ.pop, "OPENROUTER_API_KEY", None)
         proc = self.seal("import os; print(sorted(os.environ))").run([])
@@ -102,6 +102,15 @@ except OSError: print("offline")
         proc = seal.run([str(REPO), str(seal.answers)])
         self.assertEqual(proc.stdout.split(), ["0", "0", "offline"], proc.stderr)
         self.assertTrue(seal.audit()["isolated"])
+
+    @unittest.skipUnless(isolation(), "this system has no private namespaces")
+    def test_settings_arrive_when_the_start_command_drops_them(self) -> None:
+        # sudo clears the environment. Without its settings the product would run with no pack.
+        start = ["env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", *isolation()]
+        with mock.patch("integrity.seal.isolation", return_value=start):
+            seal = self.seal("import os; print(os.environ.get('AGENT_FACTORY_REPO_ROOT'), os.environ.get('EXTRA'), os.getuid())")
+            proc = seal.run([], env={"EXTRA": "a b"})
+        self.assertEqual(proc.stdout.strip(), f"{seal.root} a b {os.getuid() if start[3] == 'sudo' else 0}", proc.stderr)
 
     @unittest.skipUnless(isolation(), "this system has no private namespaces")
     def test_model_calls_are_recorded_and_capped(self) -> None:

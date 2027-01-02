@@ -94,7 +94,7 @@ def isolation() -> list[str]:
     probe = ["sh", "-c", 'mount -t tmpfs none "$1" && test -z "$(ls -A "$1")"', "sh"]
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "file").write_text("x", encoding="utf-8")
-        for start in (["unshare", "-rmn"], ["sudo", "-nE", "unshare", "-mn"]):
+        for start in (["unshare", "-rmn"], ["sudo", "-n", "unshare", "-mn"]):
             try:
                 if subprocess.run(start + probe + [tmp], capture_output=True, timeout=20).returncode == 0:
                     return start
@@ -311,13 +311,15 @@ class Seal:
         start = isolation()
         if not start:
             return command
-        env.update({"SEAL_UID": str(os.getuid()), "SEAL_GID": str(os.getgid()), "SEAL_DROP": "1" if start[0] == "sudo" else "0"})
+        env.update({"SEAL_UID": str(os.getuid()), "SEAL_GID": str(os.getgid()), "SEAL_DROP": "1" if "sudo" in start else "0"})
         hidden = [str(REPO), str(self.answers)]
         if recorder_path is not None:
             python = shutil.which("python3", path="/usr/bin:/usr/local/bin") or "python3"
             command = [python, "-I", "-c", RELAY, str(recorder_path), str(MODEL_PORT)] + command
         enter = ENTER if recorder_path is None else ENTER.replace('[ "$SEAL_DROP" = 1 ]', "false")
-        return start + ["sh", "-c", enter, "sh", str(len(hidden))] + hidden + command
+        # sudo drops the environment, so the command carries its own. It holds no secrets.
+        own = ["env", "-i"] + [f"{name}={value}" for name, value in env.items()]
+        return start + own + ["sh", "-c", enter, "sh", str(len(hidden))] + hidden + command
 
     def _input_findings(self, entry: dict[str, Any]) -> list[str]:
         found = []
