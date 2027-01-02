@@ -412,6 +412,8 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 	if n > 0 {
 		pool = worker.New(f, n)
 		pool.Start(sigCtx)
+	} else {
+		f.ResumeInvestigations()
 	}
 	var schedWG interface{ Wait() }
 	stopSched := make(chan struct{})
@@ -476,6 +478,7 @@ func shutdownRuntime(srv *http.Server, stopSched, stopRetain chan struct{}, sche
 	if retainWG != nil {
 		retainWG.Wait()
 	}
+	f.StopInvestigations()
 	if pool != nil {
 		pool.Stop()
 	}
