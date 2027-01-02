@@ -84,7 +84,7 @@ func (s *Store) lockStreamTx(tx *sql.Tx, streamID string) error {
 		return nil
 	}
 	var id string
-	return tx.QueryRow(s.q(`SELECT id FROM durable_streams WHERE id = ? AND COALESCE(tenant_id, '') = ? FOR UPDATE`), streamID, s.currentTenantID()).Scan(&id)
+	return tx.QueryRow(s.q(`SELECT id FROM durable_streams WHERE id = ? AND tenant_id = ? FOR UPDATE`), streamID, s.currentTenantID()).Scan(&id)
 }
 
 // ListBoardPosts returns the posts numbered above after, in board order.

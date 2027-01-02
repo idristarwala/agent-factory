@@ -108,7 +108,7 @@ func (s *Store) ResetStreamConsumerOffset(streamID, consumerID string) error {
 
 func (s *Store) deleteStreamConsumer(id string) error {
 	return s.retryBusy(func() error {
-		_, err := s.db.Exec(s.q(`DELETE FROM records WHERE kind = ? AND id = ? AND COALESCE(tenant_id, '') = ?`), streamConsumerKind, id, s.currentTenantID())
+		_, err := s.db.Exec(s.q(`DELETE FROM records WHERE kind = ? AND id = ? AND tenant_id = ?`), streamConsumerKind, id, s.currentTenantID())
 		return err
 	})
 }
@@ -156,14 +156,14 @@ func (s *Store) ListStreamMessagesAsOf(streamID string, afterSeq int64, asOf str
 	if asOf == "" {
 		return s.ListStreamMessages(streamID, afterSeq, limit)
 	}
-	return s.queryStream(`SELECT seq, offset_token, body, created_at FROM stream_messages WHERE stream_id = ? AND seq > ? AND created_at <= ? AND COALESCE(tenant_id, '') = ? ORDER BY seq LIMIT ?`,
+	return s.queryStream(`SELECT seq, offset_token, body, created_at FROM stream_messages WHERE stream_id = ? AND seq > ? AND created_at <= ? AND tenant_id = ? ORDER BY seq LIMIT ?`,
 		streamID, s.streamKey(streamID), afterSeq, asOf, s.currentTenantID(), limit)
 }
 
 // ListStreamTail lists messages between afterSeq and beforeSeq, newest first. A
 // beforeSeq of 0 starts at the end of the stream.
 func (s *Store) ListStreamTail(streamID string, afterSeq, beforeSeq int64, asOf string, limit int) ([]model.StreamMessage, error) {
-	query := `SELECT seq, offset_token, body, created_at FROM stream_messages WHERE stream_id = ? AND seq > ? AND COALESCE(tenant_id, '') = ?`
+	query := `SELECT seq, offset_token, body, created_at FROM stream_messages WHERE stream_id = ? AND seq > ? AND tenant_id = ?`
 	args := []any{s.streamKey(streamID), afterSeq, s.currentTenantID()}
 	if beforeSeq > 0 {
 		query, args = query+` AND seq < ?`, append(args, beforeSeq)
@@ -176,7 +176,7 @@ func (s *Store) ListStreamTail(streamID string, afterSeq, beforeSeq int64, asOf 
 
 // GetStreamMessage returns one message, or nil when it is gone.
 func (s *Store) GetStreamMessage(streamID string, seq int64) (*model.StreamMessage, error) {
-	got, err := s.queryStream(`SELECT seq, offset_token, body, created_at FROM stream_messages WHERE stream_id = ? AND seq = ? AND COALESCE(tenant_id, '') = ?`,
+	got, err := s.queryStream(`SELECT seq, offset_token, body, created_at FROM stream_messages WHERE stream_id = ? AND seq = ? AND tenant_id = ?`,
 		streamID, s.streamKey(streamID), seq, s.currentTenantID())
 	if err != nil || len(got) == 0 {
 		return nil, err
@@ -267,7 +267,7 @@ func (s *Store) AppendStreamCheckpoint(streamID string, prevSeq, throughSeq int6
 // StreamsToCompact lists the open streams under the prefixes that have at least
 // backlog messages after their newest checkpoint.
 func (s *Store) StreamsToCompact(backlog int64, prefixes ...string) ([]string, error) {
-	rows, err := s.reader().Query(s.q(`SELECT id, next_seq FROM durable_streams WHERE closed = 0 AND next_seq > ? AND COALESCE(tenant_id, '') = ? ORDER BY id`), backlog, s.currentTenantID())
+	rows, err := s.reader().Query(s.q(`SELECT id, next_seq FROM durable_streams WHERE closed = 0 AND next_seq > ? AND tenant_id = ? ORDER BY id`), backlog, s.currentTenantID())
 	if err != nil {
 		return nil, err
 	}
@@ -374,7 +374,7 @@ func (s *Store) retainStreamMessages(cutoff string, policy RetentionPolicy, now 
 			last = min(last, mark-1)
 		}
 		for after := int64(0); after < last; {
-			page, err := s.queryStream(`SELECT seq, offset_token, body, created_at FROM stream_messages WHERE stream_id = ? AND seq > ? AND seq <= ? AND created_at < ? AND board_seq = 0 AND COALESCE(tenant_id, '') = ? ORDER BY seq LIMIT 1000`,
+			page, err := s.queryStream(`SELECT seq, offset_token, body, created_at FROM stream_messages WHERE stream_id = ? AND seq > ? AND seq <= ? AND created_at < ? AND board_seq = 0 AND tenant_id = ? ORDER BY seq LIMIT 1000`,
 				id, id, after, last, cutoff, s.currentTenantID())
 			if err != nil {
 				return ArchiveResult{}, err
@@ -395,18 +395,18 @@ func (s *Store) retainStreamMessages(cutoff string, policy RetentionPolicy, now 
 		return ArchiveResult{}, err
 	}
 	if count == 0 {
-		return ArchiveResult{Kind: kind}, nil
+		return ArchiveResult{Kind: kind, TenantID: s.currentTenantID()}, nil
 	}
-	dest, err := writeArchive(policy, kind, buf.Bytes())
+	dest, err := writeArchive(policy, s.currentTenantID(), kind, buf.Bytes())
 	if err != nil {
 		return ArchiveResult{}, err
 	}
 	err = s.Tx(func(tx *sql.Tx) error {
 		for id, last := range gone {
-			if _, err := tx.Exec(s.q(`UPDATE durable_streams SET pruned_through = ? WHERE id = ? AND pruned_through < ? AND COALESCE(tenant_id, '') = ?`), last, id, last, s.currentTenantID()); err != nil {
+			if _, err := tx.Exec(s.q(`UPDATE durable_streams SET pruned_through = ? WHERE id = ? AND pruned_through < ? AND tenant_id = ?`), last, id, last, s.currentTenantID()); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(s.q(`DELETE FROM stream_messages WHERE stream_id = ? AND seq <= ? AND created_at < ? AND board_seq = 0 AND COALESCE(tenant_id, '') = ?`), id, last, cutoff, s.currentTenantID()); err != nil {
+			if _, err := tx.Exec(s.q(`DELETE FROM stream_messages WHERE stream_id = ? AND seq <= ? AND created_at < ? AND board_seq = 0 AND tenant_id = ?`), id, last, cutoff, s.currentTenantID()); err != nil {
 				return err
 			}
 		}
@@ -417,5 +417,5 @@ func (s *Store) retainStreamMessages(cutoff string, policy RetentionPolicy, now 
 	if err != nil {
 		return ArchiveResult{}, err
 	}
-	return ArchiveResult{Kind: kind, Rows: count, Destination: dest}, nil
+	return ArchiveResult{Kind: kind, TenantID: s.currentTenantID(), Rows: count, Destination: dest}, nil
 }
