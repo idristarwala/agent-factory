@@ -222,7 +222,7 @@ func TestSQLHonorsCallerTimeout(t *testing.T) {
 	data := sampleDataset(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
 	defer cancel()
-	time.Sleep(time.Millisecond)
+	<-ctx.Done() // a coarse clock, as on Windows, can take longer than a short sleep
 	if _, err := data.Query(ctx, `SELECT store_id FROM sales`, Limits{TimeoutMS: 5000}); err == nil {
 		t.Fatal("expired context should stop SQL")
 	}
