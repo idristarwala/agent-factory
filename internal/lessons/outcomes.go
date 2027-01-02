@@ -41,6 +41,14 @@ type OutcomeInput struct {
 	Guardrails      []model.GuardrailReading `json:"guardrails"`
 	ModelName       string                   `json:"model_name"`
 	VerificationIDs []string                 `json:"verification_ids"`
+	// Source names where the actual was read, and Method says how it was
+	// established: observed, backtest, holdout_validation, or experiment.
+	Source      string `json:"source"`
+	Method      string `json:"method"`
+	WindowStart string `json:"window_start"`
+	WindowEnd   string `json:"window_end"`
+	// Reserved keeps the outcome for final scoring only.
+	Reserved bool `json:"reserved"`
 }
 
 func (s *Service) RecordLivePrediction(d model.Domain, c model.Case, prop model.Proposal, raw any) {
@@ -98,6 +106,9 @@ func (s *Service) RecordOutcome(actorID string, in OutcomeInput) (model.LiveOutc
 	if why := badComparison(in); why != "" {
 		return model.LiveOutcome{}, s.Host.Refuse("Outcome", why)
 	}
+	if why := badProvenance(in); why != "" {
+		return model.LiveOutcome{}, s.Host.Refuse("Outcome", why)
+	}
 	if in.IdempotencyKey != "" {
 		if existing, ok := s.FindOutcomeByKey(in.DomainID, in.IdempotencyKey); ok && !in.Correction {
 			return existing, nil
@@ -116,6 +127,12 @@ func (s *Service) RecordOutcome(actorID string, in OutcomeInput) (model.LiveOutc
 		ActionID: in.ActionID, PreMetric: in.PreMetric, PostMetric: in.PostMetric, HigherIsBetter: in.HigherIsBetter,
 		ControlPre: in.ControlPre, ControlPost: in.ControlPost, Counterfactual: in.Counterfactual, Guardrails: in.Guardrails,
 		ModelName: in.ModelName, VerificationIDs: append([]string{}, in.VerificationIDs...),
+		Source: strings.TrimSpace(in.Source), Method: in.Method, Reserved: in.Reserved,
+		WindowStart: in.WindowStart, WindowEnd: in.WindowEnd,
+	}
+	if out.Method != "" {
+		out.WindowStart = first(out.WindowStart, pred.CreatedAt)
+		out.WindowEnd = first(out.WindowEnd, observedAt)
 	}
 	if pred.ExpectedObserveAt != "" && stampAfter(observedAt, pred.ExpectedObserveAt) {
 		out.Late = true
@@ -532,6 +549,7 @@ func (s *Service) PullOutcomes(domainID, actorID string) ([]model.LiveOutcome, e
 			rec, recErr := s.RecordOutcome(actorID, OutcomeInput{
 				DomainID: domainID, CaseID: pred.CaseID, PredictionID: pred.ID,
 				TargetField: pred.TargetField, Actual: lookup.Value, IdempotencyKey: key,
+				Source: first(lookup.Source, name), Method: model.OutcomeObserved,
 			})
 			if recErr != nil {
 				return out, recErr

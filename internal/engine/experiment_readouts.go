@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/causal"
+	"github.com/idristarwala/agent-factory/internal/model"
 )
 
 const kindExperimentReadout = "experiment_readout"
@@ -24,7 +25,9 @@ type ExperimentReadoutInput struct {
 	EndedAt string `json:"ended_at,omitempty"`
 	// ReservedFrom is the first period kept for final scoring. A test that reaches
 	// into it teaches nothing.
-	ReservedFrom   string `json:"reserved_from,omitempty"`
+	ReservedFrom string `json:"reserved_from,omitempty"`
+	// Source says where the rows come from, such as the name of a data source.
+	Source         string `json:"source,omitempty"`
 	FindingID      string `json:"finding_id,omitempty"`
 	FindingType    string `json:"finding_type,omitempty"`
 	FindingClaim   string `json:"finding_claim,omitempty"`
@@ -112,6 +115,13 @@ func (f *Factory) RecordExperimentReadout(ctx context.Context, actorID string, i
 		rec.Verified = true
 	}
 	if rec.Verified {
+		start := ""
+		if day, err := endOf(in.Spec.Start); err == nil {
+			start = day.Format(time.RFC3339)
+			if !strings.Contains(in.Spec.Start, "T") {
+				start = day.Add(-24 * time.Hour).Format(time.RFC3339)
+			}
+		}
 		// The comparison is with what the treated units would have shown without the
 		// treatment, and not with their own past, which also holds the season.
 		without, with := got.Counterfactual, got.TreatedPost
@@ -119,6 +129,7 @@ func (f *Factory) RecordExperimentReadout(ctx context.Context, actorID string, i
 			DomainID: in.DomainID, TargetField: in.Spec.Outcome, Actual: got.Lift.Estimate, ObservedAt: ended.Format(time.RFC3339),
 			IdempotencyKey: "experiment:" + hash, FindingID: in.FindingID, ActionID: in.ActionID, FindingType: in.FindingType, FindingClaim: in.FindingClaim,
 			PreMetric: &without, Counterfactual: &without, PostMetric: &with, HigherIsBetter: in.HigherIsBetter, VerificationIDs: []string{rec.ID},
+			Source: first(in.Source, "rows given with the experiment"), Method: model.OutcomeExperiment, WindowStart: start, WindowEnd: ended.Format(time.RFC3339),
 		})
 		if err != nil {
 			return ExperimentReadout{}, err

@@ -391,14 +391,14 @@ func (f *Factory) searchPartition(ctx context.Context, run model.InvestigationRu
 		return nil, plan.HypothesesTested, err
 	}
 	sort.SliceStable(found, func(i, j int) bool {
-		if by := economics.Compare(found[i].Impact, found[j].Impact); by != 0 {
-			return by < 0
-		}
 		if found[i].Effect == found[j].Effect {
 			return found[i].Mechanism < found[j].Mechanism
 		}
 		return found[i].Effect > found[j].Effect
 	})
+	// What a finding is worth comes first. The track record orders the rest.
+	found = discovery.RankByTrackRecord(found, f.discoveryTrackRecord(d.ID, req), func(hit detectedPattern) string { return hit.Mechanism })
+	sort.SliceStable(found, func(i, j int) bool { return economics.Compare(found[i].Impact, found[j].Impact) < 0 })
 	for _, hit := range found {
 		statement := hit.Mechanism + " " + fmt.Sprint(hit.Slice)
 		rec, _, err := f.RegisterHypothesis(run.DomainID, run.ID, snapHash, hit.Slice, hit.Mechanism, swarmHypothesisMeasure(req, hit), statement, part.PartitionKey, round, false)

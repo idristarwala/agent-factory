@@ -145,7 +145,7 @@ func (x *exploration) describe() {
 	tables := profileDiscoveryTables(x.records, x.domain.PatternVocab.TimeFields)
 	x.signals = scanDiscoverySignals(tables)
 	x.coverage = newCoverage(tables)
-	x.mechanisms = discoveryMechanisms(x.domain, fitsData(x.domain.PatternVocab, x.records))
+	x.mechanisms = RankByTrackRecord(discoveryMechanisms(x.domain, fitsData(x.domain.PatternVocab, x.records)), x.req.TrackRecord, func(name string) string { return name })
 	x.dictionary = tableViews(tables)
 	x.sqlTables, x.sqlAliases = sqlTableNames(x.records), discoverySQLAliases(x.records)
 }
@@ -660,6 +660,9 @@ func (x *exploration) prompt(ctx context.Context, turn int) (providers.Response,
 		}
 		if x.testing {
 			snapshot["slice_keys"], snapshot["measure"], snapshot["mechanisms"] = x.keys, x.measure, x.mechanisms
+		}
+		if len(x.req.TrackRecord) > 0 {
+			snapshot["track_record"] = trackMaps(x.req.TrackRecord)
 		}
 		if len(x.req.Memory) > 0 && !x.req.CleanMemory {
 			verified, synthesis := SplitMemory(x.req.Memory)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/actions"
 	"github.com/idristarwala/agent-factory/internal/causal"
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/optimize"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -28,6 +29,8 @@ type rolloutShop struct {
 	// lift is what the change does to profit in each changed store and day.
 	lift      func(day int) float64
 	truncated bool
+	// discounts puts past discounts in the history, which each raised profit by 20.
+	discounts bool
 }
 
 // shakyTarget loses a reply or fails an undo on demand, and counts what it took.
@@ -99,7 +102,14 @@ func (s *rolloutShop) rows() ([]map[string]any, int) {
 				v += s.lift(day)
 			}
 			on = on || changed[fmt.Sprintf("%s/%d", name, day)]
-			out = append(out, map[string]any{"store": name, "day": s.start.AddDate(0, 0, day).Format("2006-01-02"), "profit": v})
+			row := map[string]any{"store": name, "day": s.start.AddDate(0, 0, day).Format("2006-01-02"), "profit": v}
+			if s.discounts {
+				row["discount"] = 0.0
+				if day < rolloutHistory && math.Sin(float64(31*store*day+17*day*day+5*store)) > 0.3 {
+					row["discount"], row["profit"] = 1.0, v+20
+				}
+			}
+			out = append(out, row)
 		}
 	}
 	return out, today
@@ -649,4 +659,49 @@ func TestPracticeModeSendsNothing(t *testing.T) {
 	if r := s.tick(t); r.Status != rollout.Practice || s.stores(t) != "" {
 		t.Fatalf("%s %s", r.Status, r.Reason)
 	}
+}
+
+// ActOnAPattern takes a pattern the discovery swarm confirmed in a domain that
+// exists through causal evidence, a canary and the full change, without a person.
+func ActOnAPattern(t *testing.T, f *Factory, domainID string) Rollout {
+	t.Helper()
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Clock = clock.NewFrozen()
+	s := &rolloutShop{f: f, arbiter: &arbiterFake{verdict: map[string]any{"verdict": "approve", "reason": "test", "confidence": 0.9}}, lift: func(int) float64 { return 20 }, discounts: true}
+	s.start = f.Clock.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -rolloutHistory)
+	f.ArbiterProvider = s.arbiter
+	d.AllowedActions, d.Sources = append(d.AllowedActions, "prices"), append(d.Sources, map[string]any{"name": "daily_sales"})
+	d.TrustLadder.DestructivePolicy = model.DestructivePolicyArbitrate
+	s.d = d
+	if err := f.save("domain", d.ID, d); err != nil {
+		t.Fatal(err)
+	}
+	if s.d, err = f.SetExecutionMode(d.ID, "owner-1", "live"); err != nil {
+		t.Fatal(err)
+	}
+	if s.file, err = target.NewLocalFile(target.FileConfig{Name: "prices", Path: filepath.Join(t.TempDir(), "prices.json")}); err != nil {
+		t.Fatal(err)
+	}
+	f.RegisterTarget("prices", s.file)
+	f.RegisterSource(d.ID, s)
+	if err := f.save("pattern", "pat-1", PatternValidation{ID: "pat-1", DomainID: d.ID, Statement: "profit is low where nothing is discounted", Mechanism: "overpriced", Verdict: "supports", AdjustedP: 0.01}); err != nil {
+		t.Fatal(err)
+	}
+	in, worth := s.proposal(), 1.0
+	in.FindingID, in.Simulation, in.Dose, in.MetricWorthUSD = "pat-1", nil, 1, &worth
+	in.Treatment = &causal.TreatmentSpec{Outcome: "profit", Treatment: "discount", Hold: []string{"store"}, Unit: "store", Time: "day"}
+	r, err := f.ProposeRollout(context.Background(), "", in)
+	if err != nil || r.Status != rollout.Proposed || r.Evidence["treatment_effect"] == nil {
+		t.Fatalf("propose: %s %s %v", r.Status, r.Reason, err)
+	}
+	for _, want := range []string{rollout.Canary, rollout.Full, rollout.Complete} {
+		if r = s.tick(t); r.Status != want {
+			t.Fatalf("%s instead of %s: %s %+v", r.Status, want, r.Reason, r.Readings)
+		}
+		s.days(5)
+	}
+	return r
 }

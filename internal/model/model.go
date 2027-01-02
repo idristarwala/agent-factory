@@ -2232,6 +2232,14 @@ type LiveOutcome struct {
 	Guardrails      []GuardrailReading `json:"guardrails,omitempty"`
 	ModelName       string             `json:"model_name,omitempty"`
 	VerificationIDs []string           `json:"verification_ids,omitempty"`
+	// Source, Method and the window say where the actual comes from. Without a
+	// source and a method the outcome is not verified and never counts as truth.
+	Source      string `json:"source,omitempty"`
+	Method      string `json:"method,omitempty"`
+	WindowStart string `json:"window_start,omitempty"`
+	WindowEnd   string `json:"window_end,omitempty"`
+	// Reserved keeps the outcome for final scoring. Nothing learns from it.
+	Reserved bool `json:"reserved,omitempty"`
 	// LoopErrors are steps of the closed loop that failed after the outcome was
 	// stored, such as a rollback that will be retried.
 	LoopErrors []string `json:"loop_errors,omitempty"`

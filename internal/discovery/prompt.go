@@ -240,6 +240,7 @@ What you have:
 - observations: what your queries returned. "recent" holds full results. "earlier" holds only the start of each. To see one in full again, run the same query again.
 - notes: what you wrote down last time.
 - ledger: "current" holds the problems you suspect. "settled" holds what was dropped or rejected.
+- track_record: how each kind of finding turned out later, when known. It proves nothing about this data.
 
 Return one JSON object with these keys. Nothing happens on a turn without "explore", so every answer has it until you have looked everywhere.
 - "explore": up to %d queries, as [{"sql": "..."}] or [{"starlark": "..."}]. You see up to %d rows of each on the next turn. Use all of them while there is something to look at.
@@ -266,6 +267,7 @@ Goal: %s
 
 What you have:
 - ledger: "current" holds the problems you suspect and the findings that passed. "settled" holds what was rejected, with the reasons, or dropped. Test every open problem. When a test was rejected because of how you measured it, test it again in a better way.
+- track_record: how each kind of finding turned out later, when known. It proves nothing about this data.
 - observations: what your queries returned. "recent" holds full results. "earlier" holds only the start of each. To see one in full again, run the same query again.
 - notes: what you wrote down last time. Return "notes" to replace them.
 - tables: every table with its columns. Suggested slice_keys are %v and the suggested measure is %q, but do not stop there.

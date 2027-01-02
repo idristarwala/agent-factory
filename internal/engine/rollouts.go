@@ -445,7 +445,7 @@ func (f *Factory) readStage(ctx context.Context, r *Rollout, rows []map[string]a
 	// repeats the reading and not the change.
 	record, err := f.RecordExperimentReadout(ctx, "", ExperimentReadoutInput{
 		DomainID: r.DomainID, Rows: got.Rows, Spec: got.Spec, EndedAt: clock.Format(got.Ended), ReservedFrom: r.Input.ReservedFrom,
-		FindingID: r.FindingID, FindingType: finding.Mechanism, FindingClaim: finding.Statement, ActionID: stage.ActionID, HigherIsBetter: r.Input.Measure.HigherIsBetter,
+		Source: r.Input.Source, FindingID: r.FindingID, FindingType: finding.Mechanism, FindingClaim: finding.Statement, ActionID: stage.ActionID, HigherIsBetter: r.Input.Measure.HigherIsBetter,
 	})
 	if err != nil {
 		return err
