@@ -5,6 +5,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -22,7 +23,11 @@ const (
 	eventOverReason        = discovery.EventOverReason
 )
 
-type factoryDiscoveryHost struct{ f *Factory }
+type factoryDiscoveryHost struct {
+	f *Factory
+	// outside is nil for a run that may not use MCP tools.
+	outside *outsideTools
+}
 
 func (h factoryDiscoveryHost) WorkerProvider() providers.Provider {
 	if h.f == nil {
@@ -50,10 +55,18 @@ func (h factoryDiscoveryHost) DiscoveryTools(d model.Domain) []discovery.Tool {
 	for _, tool := range registered {
 		out = append(out, discovery.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema})
 	}
+	if h.outside != nil {
+		for _, tool := range h.outside.Tools() {
+			out = append(out, discovery.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema, Outside: true})
+		}
+	}
 	return out
 }
 
 func (h factoryDiscoveryHost) CallDiscoveryTool(d model.Domain, name string, args map[string]any) (any, error) {
+	if h.outside != nil && h.outside.offers(name) {
+		return h.outside.forLoop(name, args)
+	}
 	return h.f.callDiscoveryRegistryTool(d, name, args)
 }
 
@@ -71,16 +84,65 @@ func (h factoryDiscoveryHost) RecordEvent(kind string, payload map[string]any) {
 	h.f.event(kind, payload)
 }
 
-func (f *Factory) discoveryLoop() *discovery.Loop {
-	return &discovery.Loop{Host: factoryDiscoveryHost{f: f}}
+type discoveryLoopKey struct{}
+
+func (f *Factory) discoveryLoopFrom(ctx context.Context) (*discovery.Loop, func()) {
+	if ctx != nil {
+		if loop, ok := ctx.Value(discoveryLoopKey{}).(*discovery.Loop); ok && loop != nil {
+			return loop, func() {}
+		}
+	}
+	loop := &discovery.Loop{Host: factoryDiscoveryHost{f: f}}
+	return loop, loop.CloseCatalogs
+}
+
+func (f *Factory) retainDiscoveryCatalogs(ctx context.Context) (context.Context, func()) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if loop, ok := ctx.Value(discoveryLoopKey{}).(*discovery.Loop); ok && loop != nil {
+		return ctx, func() {}
+	}
+	loop := &discovery.Loop{Host: factoryDiscoveryHost{f: f}, RetainCatalogs: true}
+	return context.WithValue(ctx, discoveryLoopKey{}, loop), loop.CloseCatalogs
+}
+
+func (f *Factory) investigationLoop(id string) *discovery.Loop {
+	if f == nil || id == "" {
+		return nil
+	}
+	f.investMu.Lock()
+	defer f.investMu.Unlock()
+	if f.investLoops == nil {
+		return nil
+	}
+	return f.investLoops[id]
+}
+
+func (f *Factory) dropInvestigationLoop(id string) {
+	if f == nil {
+		return
+	}
+	f.investMu.Lock()
+	defer f.investMu.Unlock()
+	delete(f.investLoops, id)
 }
 
 func discoveryRequest(req InvestigationRequest) discovery.Request {
 	return discovery.Request{
-		Question:    req.Question,
-		GroupBy:     append([]string{}, req.GroupBy...),
-		Measures:    append([]string{}, req.Measures...),
-		PartitionBy: append([]string{}, req.PartitionBy...),
+		Question:        req.Question,
+		GroupBy:         append([]string{}, req.GroupBy...),
+		Measures:        append([]string{}, req.Measures...),
+		PartitionBy:     append([]string{}, req.PartitionBy...),
+		MaxCostUSD:      req.MaxCostUSD,
+		MaxTokens:       req.MaxTokens,
+		InvestigationID: req.InvestigationID,
+		MemoryScope:     req.MemoryScope,
+		CleanMemory:     req.CleanMemory,
+		Budget:          req.Budget,
+		Temperature:     req.Temperature,
+		TemperatureSet:  req.Temperature != nil,
+		Seed:            req.ModelSeed,
 	}
 }
 
@@ -120,15 +182,27 @@ func (e *discoveryToolError) Error() string { return "unknown discovery tool " +
 // slice-level findings, and falls back to the pack detector only as a recorded
 // safety net. Invalid, empty, truncated, or nested plans stay inside the loop.
 func (f *Factory) RunDiscoverySpecialist(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, partition string) (DiscoveryQueryPlan, []detectedPattern, error) {
-	return f.discoveryLoop().RunDiscoverySpecialist(ctx, d, discoveryRequest(req), records, partition)
+	dreq := discoveryRequest(req)
+	dreq.UnitCosts = d.UnitCosts
+	dreq.Memory = f.loadDiscoveryMemory(d.ID, req)
+	dreq.Budget = f.bindDiscoveryBudget(d, req)
+	loop, done := f.discoveryLoopFrom(ctx)
+	defer done()
+	plan, found, err := loop.RunDiscoverySpecialist(ctx, d, dreq, records, partition)
+	f.persistDiscoveryOutcome(d, req, plan, found)
+	return plan, found, err
 }
 
 func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req InvestigationRequest, records []map[string]any) ([]detectedPattern, error) {
-	return f.discoveryLoop().ExecuteDiscoveryPlan(ctx, plan, d, discoveryRequest(req), records)
+	loop, done := f.discoveryLoopFrom(ctx)
+	defer done()
+	return loop.ExecuteDiscoveryPlan(ctx, plan, d, discoveryRequest(req), records)
 }
 
-func (f *Factory) replicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand detectedPattern, holdout []map[string]any, d model.Domain, req InvestigationRequest) (bool, detectedPattern, error) {
-	return f.discoveryLoop().ReplicateDiscoveryHoldout(plan, cand, holdout, d, discoveryRequest(req))
+func (f *Factory) replicateDiscoveryHoldout(ctx context.Context, plan DiscoveryQueryPlan, cand detectedPattern, holdout []map[string]any, d model.Domain, req InvestigationRequest) (bool, detectedPattern, error) {
+	loop, done := f.discoveryLoopFrom(ctx)
+	defer done()
+	return loop.ReplicateDiscoveryHoldout(obs.WithoutContent(ctx), plan, cand, holdout, d, discoveryRequest(req))
 }
 
 func detectCompared(records []map[string]any) []detectedPattern {
@@ -162,6 +236,12 @@ func sliceMatches(slice map[string]any, rec map[string]any) bool {
 }
 func holdoutSupportsSlice(cand detectedPattern, holdout []map[string]any) bool {
 	return discovery.HoldoutSupportsSlice(cand, holdout)
+}
+func meanDifferenceEffect(cand detectedPattern, records []map[string]any) float64 {
+	return discovery.MeanDifferenceEffect(cand, records)
+}
+func fillShiftLevels(cand *detectedPattern, records []map[string]any, measure string) {
+	discovery.FillShiftLevels(cand, records, measure)
 }
 func holdoutSupportsQuery(cand detectedPattern, found []detectedPattern, holdout []map[string]any) bool {
 	return discovery.HoldoutSupportsQuery(cand, found, holdout)

@@ -17,19 +17,13 @@ func wantsTurnStream(r *http.Request) bool {
 }
 
 func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, caseID, text string) {
-	flusher, ok := w.(http.Flusher)
+	stream, ok := openStream(w)
 	if !ok {
-		writeErr(w, fmt.Errorf("streaming is not supported"))
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-	writeSSE(w, flusher, "start", map[string]any{"case_id": caseID})
+	writeSSE(stream, "start", map[string]any{"case_id": caseID})
 	s.fac(r).SetTokenSink(caseID, func(delta string) {
-		writeSSE(w, flusher, "token", map[string]any{"case_id": caseID, "delta": delta})
+		writeSSE(stream, "token", map[string]any{"case_id": caseID, "delta": delta})
 	})
 	defer s.fac(r).SetTokenSink(caseID, nil)
 	result, err := s.fac(r).RunTurn(caseID, text)
@@ -43,14 +37,14 @@ func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, caseID, text
 			payload["resolve"] = paused.Resolve
 			payload["queued"] = false
 		}
-		writeSSE(w, flusher, "error", payload)
+		writeSSE(stream, "error", payload)
 		return
 	}
-	writeSSE(w, flusher, "done", result)
+	writeSSE(stream, "done", result)
 }
 
-func writeSSE(w http.ResponseWriter, flusher http.Flusher, event string, payload any) {
+func writeSSE(stream *liveStream, event string, payload any) {
 	raw, _ := json.Marshal(payload)
-	_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, raw)
-	flusher.Flush()
+	_, _ = fmt.Fprintf(stream, "event: %s\ndata: %s\n\n", event, raw)
+	stream.Flush()
 }

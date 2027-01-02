@@ -20,6 +20,7 @@ make build
 Contributors also run:
 
 ```bash
+make precheck   # same checks as required CI; paste the summary into the pull request
 go vet ./...
 go test -race ./...
 npm ci && npm run typecheck && npm run build   # in web/
@@ -54,7 +55,7 @@ A lesson is tested by replaying held-out cases with and without it. Activation n
 
 `proposed`, `pending_second_approval`, `authorized`, `void`, `sent`, `confirmed`, `did_not_happen`, `unknown`, `shadowed`, `undone`.
 
-A restart moves `sent` to `unknown`. An unknown result is never resent blindly. Practice mode records `shadowed` and sends nothing. Execution without a registered target is refused and keeps the approval.
+A restart moves `sent` to `unknown`. An unknown result is never resent blindly. Practice mode records `shadowed` and sends nothing. Execution without a registered target is refused and keeps the approval. HTTP action targets use the egress policy. Verification without a readback URL or state tool stays unconfirmed.
 
 ## Invariants
 
@@ -62,6 +63,7 @@ A restart moves `sent` to `unknown`. An unknown result is never resent blindly. 
 - Five boundaries are atomic: single-use authorizations, send intentions, configuration activation, one decision per proposal, and budget reservation.
 - PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a write lock.
 - Feedback, lessons, and model output cannot widen authority.
+- Live store writes use the current tenant. A JSON body `tenant_id` cannot retarget another tenant.
 - Explanations are read from the record.
 - The engine contains no names from any field of work.
 - Goal builds and improvements live in `internal/steward`. The engine still tries a design in throwaway factories and adopts the result.

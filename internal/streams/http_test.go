@@ -168,3 +168,72 @@ func TestHTTPFromEnvAndErrors(t *testing.T) {
 		t.Fatal("read error")
 	}
 }
+
+func TestHTTPWaitReportsErrorStatuses(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusNotFound, http.StatusInternalServerError} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`[{"kind":"not-a-message"}]`))
+		}))
+		got, err := NewHTTP(srv.URL, "").Wait(context.Background(), "x", "now", time.Second)
+		srv.Close()
+		if err == nil || len(got.Messages) != 0 {
+			t.Errorf("status %d: %#v, %v", status, got, err)
+		}
+	}
+}
+
+func TestHTTPReadsAreBounded(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		chunk := make([]byte, 1<<20)
+		for sent := 0; sent <= maxRemoteBody; sent += len(chunk) {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	client := NewHTTP(srv.URL, "")
+	if _, err := client.Read(context.Background(), "x", "-1", 1); err == nil {
+		t.Error("read accepted an oversized body")
+	}
+	if _, err := client.Wait(context.Background(), "x", "-1", 5*time.Second); err == nil {
+		t.Error("wait accepted an oversized body")
+	}
+}
+
+func TestHTTPStreamIDsCannotChangeTheURL(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.EscapedPath()+"|"+r.URL.RawQuery)
+	}))
+	defer srv.Close()
+	client := NewHTTP(srv.URL+"/v1", "")
+	ctx := context.Background()
+	for _, id := range []string{"", "..", "cases/../admin", "cases/./x", "cases//x", "cases/"} {
+		_, _, createErr := client.Create(ctx, id, "", false, nil)
+		_, headErr := client.Head(ctx, id)
+		_, appendErr := client.Append(ctx, id, nil, model.StreamAppend{})
+		_, readErr := client.Read(ctx, id, "", 1)
+		_, waitErr := client.Wait(ctx, id, "", time.Second)
+		for _, err := range []error{createErr, headErr, appendErr, readErr, waitErr} {
+			if err == nil || !strings.Contains(err.Error(), "invalid stream id") {
+				t.Errorf("%q was accepted: %v", id, err)
+			}
+		}
+	}
+	if len(paths) != 0 {
+		t.Fatalf("refused ids were sent: %v", paths)
+	}
+	for id, want := range map[string]string{
+		"cases/a?live=sse":  "/v1/cases/a%3Flive=sse|",
+		"cases/a#b":         "/v1/cases/a%23b|",
+		"cases/%2e%2e":      "/v1/cases/%252e%252e|",
+		"/domains/d/events": "/v1/domains/d/events|",
+	} {
+		paths = nil
+		if _, err := client.Head(ctx, id); err != nil || len(paths) != 1 || paths[0] != want {
+			t.Errorf("%q went to %v, want %s (%v)", id, paths, want, err)
+		}
+	}
+}

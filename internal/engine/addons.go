@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -212,9 +213,6 @@ func (f *Factory) refreshDomainRuntime(d model.Domain) error {
 		return err
 	}
 	d.PinnedAddons = runtime.PinnedAddons
-	if err := f.save("domain", d.ID, d); err != nil {
-		return err
-	}
 	var parent *model.Configuration
 	if d.CurrentConfigurationID != "" {
 		if cfg, cfgErr := f.getConfig(d.CurrentConfigurationID); cfgErr == nil {
@@ -223,18 +221,15 @@ func (f *Factory) refreshDomainRuntime(d model.Domain) error {
 	}
 	cfg := f.newConfiguration(runtime, parent, dActiveLessons(parent))
 	d.CurrentConfigurationID = cfg.ID
-	if err := f.save("configuration", cfg.ID, cfg); err != nil {
-		return err
-	}
-	if err := f.save("domain", d.ID, d); err != nil {
+	if err := f.putInForce(d, cfg); err != nil {
 		return err
 	}
 	f.mcpMu.Lock()
-	if sess := f.mcpSess[d.ID]; sess != nil {
+	if sess := f.mcpSess[f.mapKey(d.ID)]; sess != nil {
 		for _, client := range sess.clients {
 			_ = client.Close()
 		}
-		delete(f.mcpSess, d.ID)
+		delete(f.mcpSess, f.mapKey(d.ID))
 	}
 	f.mcpMu.Unlock()
 	return f.connectDomainMCP(runtime)
@@ -318,7 +313,7 @@ func (f *Factory) pinnedHTTPTools(d model.Domain) []registeredTool {
 	return out
 }
 
-func (f *Factory) callAddonHTTPTool(d model.Domain, name string, args map[string]any) (any, error) {
+func (f *Factory) callAddonHTTPTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, error) {
 	pins, _ := f.Store.ListAddonPins(d.ID)
 	for _, pin := range pins {
 		addon, err := f.Store.GetAddon(pin.AddonName, pin.Version)
@@ -332,13 +327,13 @@ func (f *Factory) callAddonHTTPTool(d model.Domain, name string, args map[string
 			if !tool.ReadOnly {
 				return nil, f.refuse("tool", "mutating add-on tools are blocked")
 			}
-			return f.invokeHTTPTool(tool, args)
+			return f.invokeHTTPTool(ctx, tool, args)
 		}
 	}
 	return nil, fmt.Errorf("unknown add-on tool %s", name)
 }
 
-func (f *Factory) invokeHTTPTool(tool model.AddonTool, args map[string]any) (any, error) {
+func (f *Factory) invokeHTTPTool(ctx context.Context, tool model.AddonTool, args map[string]any) (any, error) {
 	method := tool.Method
 	if method == "" {
 		method = http.MethodPost
@@ -348,25 +343,28 @@ func (f *Factory) invokeHTTPTool(tool model.AddonTool, args map[string]any) (any
 		raw, _ := json.Marshal(args)
 		body = bytes.NewReader(raw)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	ctx, span := obs.Start(ctx, "addon.http")
+	ctx, span := obs.Start(ctx, "addon.http", obs.WithKind(obs.KindClient), obs.WithAttrs("http.request.method", method))
 	defer span.End()
 	req, err := http.NewRequestWithContext(ctx, method, tool.URL, body)
 	if err != nil {
 		return nil, err
 	}
-	obs.InjectRequest(req)
+	obs.InjectRequestBaggage(req)
 	if method != http.MethodGet {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := f.EgressPolicy().Client(15 * time.Second).Do(req)
 	if err != nil {
+		span.FailErr(err)
 		return nil, err
 	}
+	span.Set("http.response.status_code", resp.StatusCode)
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
+		span.Fail(strconv.Itoa(resp.StatusCode), "the add-on refused the call")
 		return nil, fmt.Errorf("add-on tool %s returned %d", tool.Name, resp.StatusCode)
 	}
 	var parsed any

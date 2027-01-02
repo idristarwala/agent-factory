@@ -26,6 +26,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/quickstart"
 	"github.com/idristarwala/agent-factory/internal/reports"
+	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/store"
 	"github.com/idristarwala/agent-factory/internal/webui"
 	"github.com/idristarwala/agent-factory/internal/worker"
@@ -47,8 +48,11 @@ var (
 
 func main() {
 	obs.Setup(os.Stderr)
+	obs.SetVersion(version)
 	obs.ConfigureFromEnv()
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	code := run(os.Args[1:], os.Stdout, os.Stderr)
+	obs.Flush()
+	os.Exit(code)
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
@@ -220,7 +224,9 @@ commands:
   learning-curve       replay a chronological learning curve against a frozen copy [--dataset NAME] [--scenario NAME]
   triage               run a domain triage cascade over items [--domain ID] [--items FILE]
   intake-confirm       confirm clarify-first intake [--id ID] [--restatement TEXT]
-  mcp oauth            start interactive OAuth 2.1 PKCE for a domain MCP server [--domain ID] [--server NAME]
+  mcp oauth            sign in to a domain MCP server with OAuth 2.1 PKCE [--domain ID] [--server NAME]
+  mcp tools            compare the tools of MCP servers with the approved ones [--domain ID | --target NAME]
+  mcp approve          approve changed MCP tools [--domain ID --server NAME | --target NAME] --digest SHA256
   db backup            write an online database backup [--out FILE]
   db retain            archive expired events, work, sessions, and idempotency keys
   db rotate-keys       re-wrap stored secrets under the current master key or KMS key
@@ -235,6 +241,18 @@ commands:
   report               render a finding, scorecard, or run HTML report from structured data
   forecast             run a labeled forecasting tool [--tool NAME] [--input FILE]
 `
+}
+
+// ensureDatabaseDir creates the parent folder of a local SQLite file. A database
+// address is not a path: its parts can hold a password, so it never becomes a
+// folder name.
+func ensureDatabaseDir(dsn string) error {
+	path := strings.TrimPrefix(strings.TrimSpace(dsn), "sqlite:")
+	path, _, _ = strings.Cut(path, "?")
+	if path == "" || path == ":memory:" || strings.Contains(path, "://") || strings.HasPrefix(path, "file:") {
+		return nil
+	}
+	return os.MkdirAll(filepath.Dir(path), 0o755)
 }
 
 func dbPath() string {
@@ -271,11 +289,9 @@ func openFactory(stderr io.Writer) (*engine.Factory, int) {
 		return nil, 1
 	}
 	db := dbPath()
-	if path := strings.TrimPrefix(db, "sqlite:"); !strings.Contains(path, "://") && !strings.HasPrefix(path, "file:") {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			fmt.Fprintln(stderr, err)
-			return nil, 1
-		}
+	if err := ensureDatabaseDir(db); err != nil {
+		fmt.Fprintln(stderr, err)
+		return nil, 1
 	}
 	f, err := engine.Open(db, providers.SelectFromEnv(), nil)
 	if err != nil {
@@ -357,7 +373,10 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	_ = os.MkdirAll(filepath.Dir(db), 0o755)
+	if err := ensureDatabaseDir(db); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	f, err := engine.Open(db, providers.SelectFromEnv(), nil)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -369,7 +388,7 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		_ = f.Close()
 		return 1
 	}
-	if err := target.Register(specs, f.RegisterTarget); err != nil {
+	if err := target.RegisterWith(specs, f.TargetOptions(), f.RegisterTarget); err != nil {
 		fmt.Fprintln(stderr, err)
 		_ = f.Close()
 		return 1
@@ -397,7 +416,7 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		schedWG = f.StartScheduler(stopSched)
 	}
 	stopRetain := make(chan struct{})
-	go runRetentionLoop(f.Store, stopRetain)
+	retainWG := startRetention(f.Store, stopRetain)
 	token, issued, err := f.BootstrapAuth()
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -406,6 +425,7 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		if schedWG != nil {
 			schedWG.Wait()
 		}
+		retainWG.Wait()
 		if pool != nil {
 			pool.Stop()
 		}
@@ -429,76 +449,17 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 		if err != nil && err != http.ErrServerClosed {
 			slog.Error("http serve failed", "err", err)
 			fmt.Fprintln(stderr, err)
-			shutdownRuntime(srv, stopSched, stopRetain, schedWG, pool, f)
+			shutdownRuntime(srv, stopSched, stopRetain, schedWG, retainWG, pool, f)
 			return 1
 		}
 	case <-sigCtx.Done():
 		slog.Info("shutting down", "signal", "interrupt")
 	}
-	shutdownRuntime(srv, stopSched, stopRetain, schedWG, pool, f)
+	shutdownRuntime(srv, stopSched, stopRetain, schedWG, retainWG, pool, f)
 	return 0
 }
 
-func retainAllTenants(st *store.Store, policy store.RetentionPolicy, now time.Time) ([]store.ArchiveResult, error) {
-	tenants, err := st.DistinctTenants()
-	if err != nil {
-		return nil, err
-	}
-	var all []store.ArchiveResult
-	var firstErr error
-	for _, tid := range tenants {
-		ts := st.For(store.WithTenant(context.Background(), tid))
-		res, retainErr := ts.Retain(policy, now)
-		if retainErr != nil {
-			slog.Error("retention failed for tenant", "tenant_id", tid, "err", retainErr)
-			if firstErr == nil {
-				firstErr = retainErr
-			}
-			continue
-		}
-		all = append(all, res...)
-	}
-	return all, firstErr
-}
-
-func runRetentionLoop(st *store.Store, stop <-chan struct{}) {
-	runRetentionLoopWithConfig(st, stop, time.Hour, store.RetentionFromEnv, nil)
-}
-
-func runRetentionLoopWithConfig(st *store.Store, stop <-chan struct{}, interval time.Duration, policyFn func() store.RetentionPolicy, onTick func(error)) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	holder := fmt.Sprintf("retain-%d", os.Getpid())
-	fence := fmt.Sprintf("retain-%d-%d", os.Getpid(), time.Now().UnixNano())
-	defer func() { _ = st.ReleaseLease("retention", holder, fence) }()
-	for {
-		select {
-		case <-stop:
-			return
-		case <-ticker.C:
-			_, held, err := st.AcquireLease("retention", holder, fence, 2*time.Minute, time.Now().UTC())
-			if err != nil {
-				slog.Error("retention lease failed", "err", err)
-				if onTick != nil {
-					onTick(err)
-				}
-				continue
-			}
-			if !held {
-				continue
-			}
-			_, err = retainAllTenants(st, policyFn(), time.Now().UTC())
-			if err != nil {
-				slog.Error("retention failed", "err", err)
-			}
-			if onTick != nil {
-				onTick(err)
-			}
-		}
-	}
-}
-
-func shutdownRuntime(srv *http.Server, stopSched, stopRetain chan struct{}, schedWG interface{ Wait() }, pool *worker.Pool, f *engine.Factory) {
+func shutdownRuntime(srv *http.Server, stopSched, stopRetain chan struct{}, schedWG, retainWG interface{ Wait() }, pool *worker.Pool, f *engine.Factory) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
@@ -508,6 +469,9 @@ func shutdownRuntime(srv *http.Server, stopSched, stopRetain chan struct{}, sche
 	close(stopRetain)
 	if schedWG != nil {
 		schedWG.Wait()
+	}
+	if retainWG != nil {
+		retainWG.Wait()
 	}
 	if pool != nil {
 		pool.Stop()
@@ -900,7 +864,7 @@ func runInvestigate(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	domainID := fs.String("domain", "", "domain id")
 	question := fs.String("question", "", "dataset discovery question")
-	recordsPath := fs.String("records", "", "JSON array of records")
+	recordsPath := fs.String("records", "", "JSON, JSONL, or CSV records, or comma-separated table files")
 	measure := fs.String("measure", "", "target measure field")
 	groupBy := fs.String("group-by", "", "comma-separated group fields")
 	wait := fs.Bool("wait", true, "wait for the investigation to finish")
@@ -913,15 +877,13 @@ func runInvestigate(args []string, stdout, stderr io.Writer) int {
 	}
 	var records []map[string]any
 	if *recordsPath != "" {
-		raw, err := os.ReadFile(*recordsPath)
+		paths := strings.Split(*recordsPath, ",")
+		loaded, err := source.LoadTableFiles(paths)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		if err := json.Unmarshal(raw, &records); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
+		records = loaded
 	}
 	f, code := openFactory(stderr)
 	if f == nil {
@@ -1254,41 +1216,6 @@ func runChallengeIntake(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runMCP(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || isHelp(args[0]) {
-		fmt.Fprintln(stderr, "usage: agent-factory mcp oauth --domain ID [--server NAME] [--redirect URL]")
-		return 2
-	}
-	if args[0] != "oauth" {
-		fmt.Fprintln(stderr, "usage: agent-factory mcp oauth --domain ID [--server NAME] [--redirect URL]")
-		return 2
-	}
-	fs := flag.NewFlagSet("mcp oauth", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	domainID := fs.String("domain", "", "domain id")
-	server := fs.String("server", "", "MCP server name")
-	redirect := fs.String("redirect", "http://127.0.0.1:8766/oauth/callback", "OAuth redirect URL")
-	if err := fs.Parse(args[1:]); err != nil {
-		return 2
-	}
-	if strings.TrimSpace(*domainID) == "" {
-		fmt.Fprintln(stderr, "usage: agent-factory mcp oauth --domain ID [--server NAME] [--redirect URL]")
-		return 2
-	}
-	f, code := openFactory(stderr)
-	if f == nil {
-		return code
-	}
-	defer f.Close()
-	started, err := f.StartMCPOAuth(*domainID, *server, *redirect)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	fmt.Fprintf(stdout, "Open this URL to authorize MCP access:\n%s\n", started["authorization_url"])
-	return 0
-}
-
 func runDB(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || isHelp(args[0]) {
 		fmt.Fprintln(stderr, "usage: agent-factory db backup|retain|rotate-keys|migrate|status|rollback")
@@ -1461,8 +1388,16 @@ func runProveIt(args []string, stdout, stderr io.Writer) int {
 		domainID := fs.String("domain", "pattern-discovery", "domain id")
 		recordsPath := fs.String("records", "", "JSON records for discovery")
 		holdoutPath := fs.String("holdout", "", "JSON records for holdout")
+		seed := fs.Int64("seed", 0, "sampling seed for a reproducible discovery run")
+		temperature := fs.Float64("temperature", -1, "sampling temperature; omitted when negative")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
+		}
+		if *seed != 0 {
+			_ = os.Setenv("AGENT_FACTORY_DISCOVERY_SEED", fmt.Sprintf("%d", *seed))
+		}
+		if *temperature >= 0 {
+			_ = os.Setenv("AGENT_FACTORY_DISCOVERY_TEMPERATURE", fmt.Sprintf("%g", *temperature))
 		}
 		discovery, err := readJSONMaps(*recordsPath)
 		if err != nil {
@@ -1747,7 +1682,6 @@ func runGenerality(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	_ = os.MkdirAll(filepath.Dir(dbPath()), 0o755)
 	f, code := openFactory(stderr)
 	if f == nil {
 		return code
@@ -1767,15 +1701,14 @@ func runGenerality(args []string, stdout, stderr io.Writer) int {
 func runLearningCurve(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("learning-curve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	dataset := fs.String("dataset", "retail-inventory", "retail-inventory or energy-gefcom")
-	scenario := fs.String("scenario", "stable", "stable, regime, fade, seasonal, or noise")
-	months := fs.Int("months", 6, "simulated months")
-	seed := fs.Int64("seed", 13, "deterministic seed")
+	dataset := fs.String("dataset", "online-retail", "online-retail or household-power")
+	scenario := fs.String("scenario", "stable", "stable, regime, or recent: which stretch of the series to replay")
+	months := fs.Int("months", 6, "months of 28 days to replay")
+	seed := fs.Int64("seed", 13, "seed for the changed future in the leak check")
 	resume := fs.String("resume", "", "resume an interrupted run")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	_ = os.MkdirAll(filepath.Dir(dbPath()), 0o755)
 	f, code := openFactory(stderr)
 	if f == nil {
 		return code

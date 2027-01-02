@@ -10,7 +10,7 @@ import (
 )
 
 // CurrentSchemaVersion is the stamped schema_version.
-const CurrentSchemaVersion = "26"
+const CurrentSchemaVersion = "29"
 
 // Ping verifies database connectivity.
 func (s *Store) Ping(ctx context.Context) error {

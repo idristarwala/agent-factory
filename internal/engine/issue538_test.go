@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -98,10 +99,10 @@ func TestMCPResourceRefreshGatesAndAllowlistsURI(t *testing.T) {
 	if lists != firstLists {
 		t.Fatalf("refresh listed resources again without ResourcesChanged: %d -> %d", firstLists, lists)
 	}
-	if _, _, err := f.handleMCPResourceTool(d, toolReadMCPResource, map[string]any{"uri": "mcp://secret/other"}); err == nil {
+	if _, _, err := f.handleMCPResourceTool(context.Background(), d, toolReadMCPResource, map[string]any{"uri": "mcp://secret/other"}); err == nil {
 		t.Fatal("unadvertised URI should be refused")
 	}
-	got, handled, err := f.handleMCPResourceTool(d, toolReadMCPResource, map[string]any{"uri": "mcp://catalog/item"})
+	got, handled, err := f.handleMCPResourceTool(context.Background(), d, toolReadMCPResource, map[string]any{"uri": "mcp://catalog/item"})
 	if err != nil || !handled || got != "sku-9" {
 		t.Fatalf("advertised read %#v handled=%v err=%v", got, handled, err)
 	}

@@ -44,6 +44,10 @@ func (p *arbiterFake) Model() string {
 }
 
 func (p *arbiterFake) Complete(ctx context.Context, req providers.Request) (providers.Response, error) {
+	if req.Purpose == providers.PurposeActionCritic {
+		// The critic may share this model. It is not an arbiter call.
+		return providers.Response{Text: `{"objections":[]}`}, nil
+	}
 	p.calls++
 	p.lastReq = req
 	if p.wait {
@@ -93,7 +97,7 @@ func defineArbiterDomain(t *testing.T, f *Factory, policy string, arbiter model.
 }
 
 func sendTrace(f *Factory, d model.Domain, caseID string) model.ToolTrace {
-	return f.executeToolCall(liveContext(), model.Case{ID: caseID, DomainID: d.ID}, d, trustTools(), providers.ToolCall{
+	return f.executeToolCall(context.Background(), model.Case{ID: caseID, DomainID: d.ID}, d, trustTools(), providers.ToolCall{
 		ID: "t-send", Function: providers.ToolCallFunction{Name: "send", Arguments: `{"to":"ops"}`},
 	}, 1, nil, nil)
 }
@@ -143,6 +147,25 @@ func TestAutonomousDefaultDestructivePolicyDenies(t *testing.T) {
 	trace := sendTrace(f, d, "c-default-deny")
 	if !trace.IsError || !strings.Contains(fmt.Sprint(trace.Result), "denied") {
 		t.Fatalf("default policy did not deny: %#v", trace)
+	}
+}
+
+func TestConfigurationRecordsTheDomainArbiterModel(t *testing.T) {
+	f := openTrustFactory(t)
+	d, cfg, err := f.Define(DefineInput{
+		Goal: "Exercise autonomous arbiter", Examples: []map[string]any{{"id": "item-1"}},
+		Authorities:    map[string][]string{"owner": {"decide", "act", "policy"}},
+		People:         []model.Person{{ID: "owner-1", Name: "Owner", Authorities: []string{"owner", "decide", "act", "policy"}}},
+		AllowedAnswers: []string{"yes", "no"}, AllowedActions: []string{"send"},
+		CaseDefinition: "item", Risk: "low", SpendingLimit: 50,
+		GovernanceMode: model.GovernanceAutonomous,
+		Arbiter:        model.ArbiterConfig{Model: "domain-arbiter"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Models["arbiter"] != "domain-arbiter" {
+		t.Fatalf("domain %s recorded arbiter %v", d.ID, cfg.Models["arbiter"])
 	}
 }
 
@@ -379,7 +402,7 @@ func TestArbiterFailClosedOnEvidenceLoadAndBadVerdict(t *testing.T) {
 	approve := &arbiterFake{verdict: map[string]any{"verdict": "approve", "reason": "missing evidence", "confidence": 0.9}}
 	f.ArbiterProvider = approve
 	d := defineArbiterDomain(t, f, model.DestructivePolicyArbitrate, model.ArbiterConfig{})
-	trace := f.executeToolCall(liveContext(), model.Case{ID: "c-bad-snap", DomainID: d.ID, SnapshotID: "missing-snapshot"}, d, trustTools(), providers.ToolCall{
+	trace := f.executeToolCall(context.Background(), model.Case{ID: "c-bad-snap", DomainID: d.ID, SnapshotID: "missing-snapshot"}, d, trustTools(), providers.ToolCall{
 		ID: "t-send", Function: providers.ToolCallFunction{Name: "send", Arguments: `{"to":"ops"}`},
 	}, 1, nil, nil)
 	if !destructiveBlocked(trace) {

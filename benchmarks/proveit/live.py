@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -15,8 +14,11 @@ REPO = ROOT.parents[1]
 sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(REPO / "benchmarks" / "phase13"))
 
+from integrity.cases import run_packs  # noqa: E402
 from proveit.baselines.single_llm import SpendCapError, enforce_live_policy  # noqa: E402
 from proveit.runner import run_forecast_baselines  # noqa: E402
+
+DEFAULT_MODEL = "google/gemini-3.8-flash"
 
 
 def _cap(spend_cap: float | None) -> float:
@@ -34,7 +36,7 @@ def refuse_live(spend_cap: float | None, model: str = "") -> float:
         raise SystemExit("live sweep is refused in CI")
     cap = _cap(spend_cap)
     try:
-        enforce_live_policy(cap, model or os.environ.get("OPENAI_COMPATIBLE_MODEL", "google/gemini-3.8-flash"))
+        enforce_live_policy(cap, model or os.environ.get("OPENAI_COMPATIBLE_MODEL", DEFAULT_MODEL))
     except SpendCapError as exc:
         raise SystemExit(str(exc)) from exc
     if not os.environ.get("OPENAI_COMPATIBLE_API_KEY") and not os.environ.get("OPENROUTER_API_KEY"):
@@ -56,36 +58,22 @@ def run_live_sweep(spend_cap: float | None, model: str = "") -> dict[str, Any]:
     history = [40 + (i % 24) * 0.2 for i in range(72)]
     actual = [40 + (i % 24) * 0.2 for i in range(72, 80)]
     baselines = run_forecast_baselines(history, 8, actual, full=True)
-    binary = _binary()
-    env = os.environ.copy()
-    env["AGENT_FACTORY_PROVIDER"] = env.get("AGENT_FACTORY_PROVIDER") or "openai-compatible"
-    env.setdefault("OPENAI_COMPATIBLE_BASE_URL", env.get("OPENAI_COMPATIBLE_BASE_URL") or "https://openrouter.ai/api/v1")
-    if not env.get("OPENAI_COMPATIBLE_API_KEY") and env.get("OPENROUTER_API_KEY"):
-        env["OPENAI_COMPATIBLE_API_KEY"] = env["OPENROUTER_API_KEY"]
-    proc = subprocess.run(
-        [binary, "evaluate", "--live"],
-        cwd=str(REPO),
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-    payload: dict[str, Any] = {
-        "status": "recorded" if proc.returncode == 0 else "failed",
+    model = model or os.environ.get("OPENAI_COMPATIBLE_MODEL") or DEFAULT_MODEL
+    packs = sorted(path.parent for path in [*REPO.glob("examples/*/eval-cases.jsonl"), *REPO.glob("benchmarks/phase13/domains/*/eval-cases.jsonl")])
+    run = run_packs(_binary(), packs, model=model, spend_cap_usd=cap)
+    publishable = run["complete"] and run["integrity"]["publishable"]
+    return {
+        "status": "recorded" if publishable else "failed",
         "live": True,
         "spend_cap_usd": cap,
-        "model": model or env.get("OPENAI_COMPATIBLE_MODEL") or env.get("AGENT_FACTORY_WORKER_MODEL"),
+        "spent_usd": run["spent_usd"],
+        "model": model,
         "baselines": {name: {"status": row.get("status"), "metrics": row.get("metrics")} for name, row in baselines.items()},
-        "agent_factory_invoked": proc.returncode == 0,
-        "notes": "Live results are stored separately from offline fixtures.",
+        "agent_factory_invoked": True,
+        "notes": "Live results are stored separately from offline fixtures. Cases were answered in sealed runs and scored by id outside them.",
+        "metrics": {"packs": run["packs"]},
+        "integrity": run["integrity"],
     }
-    if proc.returncode != 0:
-        payload["error"] = (proc.stderr or proc.stdout or "live evaluate failed")[:2000]
-        payload["metrics"] = {}
-    else:
-        text = proc.stdout.strip()
-        start = text.find("{")
-        payload["metrics"] = json.loads(text[start:]) if start >= 0 else {"raw": text[:500]}
-    return payload
 
 
 def main() -> int:

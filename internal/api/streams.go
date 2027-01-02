@@ -225,6 +225,7 @@ func (s *Server) readStream(w http.ResponseWriter, r *http.Request, id string) {
 			writeErr(w, err)
 			return
 		}
+		traceConsume(r.Context(), id, got.Messages)
 		s.writeCatchup(w, got, true)
 		return
 	}
@@ -237,6 +238,7 @@ func (s *Server) readStream(w http.ResponseWriter, r *http.Request, id string) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "stream not found"})
 		return
 	}
+	traceConsume(r.Context(), id, got.Messages)
 	s.writeCatchup(w, got, false)
 }
 
@@ -271,24 +273,34 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "offset is required"})
 		return
 	}
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "streaming is not supported"})
+	// Fix "now" before the client sees the response and before the subscribe below,
+	// so every later append counts as new.
+	var headErr error
+	if strings.TrimSpace(offset) == "now" {
+		var head model.DurableStream
+		head, headErr = s.fac(r).StreamsBackend().Head(r.Context(), id)
+		if head.TailOffset != "" {
+			offset = head.TailOffset
+		}
+	}
+	stream, ok := openStream(w)
+	if !ok || headErr != nil {
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
 	deadline := time.Now().Add(55 * time.Second)
 	next := offset
+	// Subscribe before reading, so an append between a read and the wait below
+	// still wakes this loop.
+	wake, cancel := s.fac(r).StreamsBackend().Subscribe(id)
+	defer cancel()
 	for {
 		got, err := s.fac(r).StreamsBackend().Read(r.Context(), id, next, 1000)
 		if err != nil {
 			return
 		}
+		traceConsume(r.Context(), id, got.Messages)
 		if len(got.Body) > 0 {
-			fmt.Fprintf(w, "id: %s\nevent: data\ndata: %s\n\n", got.NextOffset, got.Body)
+			writeStreamEvent(stream, got.NextOffset, "data", got.Body)
 		}
 		control := map[string]any{"streamNextOffset": got.NextOffset}
 		if got.UpToDate {
@@ -301,8 +313,8 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 			control["streamCursor"] = got.Cursor
 		}
 		raw, _ := json.Marshal(control)
-		fmt.Fprintf(w, "id: %s\nevent: control\ndata: %s\n\n", got.NextOffset, raw)
-		flusher.Flush()
+		writeStreamEvent(stream, got.NextOffset, "control", raw)
+		stream.Flush()
 		next = got.NextOffset
 		if got.Closed {
 			return
@@ -313,23 +325,36 @@ func (s *Server) sseStream(w http.ResponseWriter, r *http.Request, id, offset st
 		if len(got.Messages) > 0 {
 			continue
 		}
-		ch, cancel := s.fac(r).StreamsBackend().Subscribe(id)
 		timer := time.NewTimer(time.Until(deadline))
 		select {
 		case <-r.Context().Done():
-			cancel()
 			timer.Stop()
 			return
-		case <-ch:
-			cancel()
+		case <-wake:
 			timer.Stop()
 		case <-timer.C:
-			cancel()
-			fmt.Fprintf(w, ": keepalive\n\n")
-			flusher.Flush()
+			fmt.Fprintf(stream, ": keepalive\n\n")
+			stream.Flush()
 			return
 		}
 	}
+}
+
+var (
+	sseLineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+	sseNoBreaks   = strings.NewReplacer("\r", "", "\n", "")
+)
+
+// writeStreamEvent writes one event. Every line of data gets its own data field, so a
+// line break in a payload cannot end the event or start a forged one.
+func writeStreamEvent(w io.Writer, id, event string, data []byte) {
+	var b strings.Builder
+	b.WriteString("id: " + sseNoBreaks.Replace(id) + "\nevent: " + event + "\n")
+	for _, line := range strings.Split(sseLineBreaks.Replace(string(data)), "\n") {
+		b.WriteString("data: " + line + "\n")
+	}
+	b.WriteString("\n")
+	_, _ = io.WriteString(w, b.String())
 }
 
 func producerOpts(r *http.Request) (model.StreamAppend, error) {

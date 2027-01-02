@@ -77,6 +77,8 @@ Live scoring is opt-in. It requires a spending cap and refuses the most expensiv
 python3 benchmarks/phase13/harness/live.py --spend-cap-usd 5 --model google/gemini-3.8-flash
 ```
 
+Each pack's cases are answered in a [sealed run](../proveit/METHODOLOGY.md#sealed-runs). The report is written to `eval-results/phase13-live-gate.json` with the audit result, and the command fails when the result may not be published. `--check-only` checks the cap, the model, and the key without calling a model.
+
 Report slice accuracy, mechanism accuracy, joint precision/recall/F1, false discoveries, abstentions, errors, latency, tokens, and cost per dataset and model. Baselines, sealed holdouts, and the false-discovery gate are part of the [release scorecard](../proveit/README.md).
 
 ## Domain packs
@@ -88,7 +90,7 @@ The non-retail packs are `incident-rca`, `energy-load`, `finance-anomaly`, and `
 ```bash
 python3 benchmarks/phase13/harness/generality.py
 python3 benchmarks/phase13/harness/pack_guard.py --binary ./agent-factory
-./agent-factory learning-curve --dataset retail-inventory --scenario stable --months 6
+./agent-factory learning-curve --dataset online-retail --scenario stable --months 6
 ```
 
 ```bash

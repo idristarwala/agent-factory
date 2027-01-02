@@ -1,0 +1,10 @@
+# Jaeger, with traces kept in memory.
+#   docker compose -f examples/tracing/jaeger.compose.yaml up -d
+# Open http://localhost:16686
+services:
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - 127.0.0.1:16686:16686
+      - 127.0.0.1:4317:4317
+      - 127.0.0.1:4318:4318

@@ -8,6 +8,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/governance"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
@@ -28,11 +29,11 @@ func (h factoryGovernanceHost) Clock() clock.Clock {
 }
 func (h factoryGovernanceHost) RuleMu() *sync.Mutex { return h.f.ruleMu }
 func (h factoryGovernanceHost) People() map[string]model.Person {
-	return h.f.People
+	return h.f.peopleSnapshot()
 }
 func (h factoryGovernanceHost) RememberPerson(person model.Person) {
 	h.f.mu.Lock()
-	h.f.People[person.ID] = person
+	h.f.People[h.f.mapKey(person.ID)] = person
 	h.f.mu.Unlock()
 }
 func (h factoryGovernanceHost) Provider() providers.Provider {
@@ -185,7 +186,7 @@ func (f *Factory) caseFacts(c model.Case) ([]model.Evidence, error) {
 	if c.SnapshotID == "" {
 		return nil, nil
 	}
-	return f.snapshotFacts(liveContext(), c.SnapshotID)
+	return f.snapshotFacts(f.live(c.ID), c.SnapshotID)
 }
 
 type BulkDecideItem = governance.BulkDecideItem
@@ -363,7 +364,9 @@ func (f *Factory) BulkPreview(actorID, groupKey string, proposalIDs []string) (m
 	return f.gov().BulkPreview(actorID, groupKey, proposalIDs)
 }
 func (f *Factory) BulkDecide(actorID, previewID, previewHash, verdict, comment, reason string, items []BulkDecideItem) (map[string]any, error) {
-	return f.gov().BulkDecide(actorID, previewID, previewHash, verdict, comment, reason, items)
+	return traced(f, "", "review.bulk_decide", func(span *obs.Span) (map[string]any, error) {
+		return f.gov().BulkDecide(actorID, previewID, previewHash, verdict, comment, reason, items)
+	})
 }
 
 func (f *Factory) AuthorizeSession(previewID, actorID string, hours float64, standingID, secondActor, sessionID string) (model.Authorization, error) {

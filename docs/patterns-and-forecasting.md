@@ -6,6 +6,16 @@ Most work in Agent Factory is one case at a time. These tools look at a whole da
 
 Pattern discovery is experimental. With live models it finds about three in four known patterns, and some findings are wrong, so treat a result as a lead to check. Measured results are in [Benchmarks](../benchmarks/README.md#pattern-discovery).
 
+The steward can also build an investigation swarm from a goal and named dataset tables, with no labeled cases:
+
+```bash
+./agent-factory build --goal "Find unusual store sales" --mode investigation --datasets tables.json
+```
+
+Those agents may run read-only SQL, sandboxed Starlark, and pattern tools. SQL writes, DDL, and `ATTACH` are refused. Each tool call counts against the budget.
+
+To use your own guidance and live systems, load a domain pack with `mode: investigation`, a `SKILL.md`, and read-only MCP tools, then name it with `--domain`. See [Pattern-finding domains](DOMAIN_AUTHORING.md#pattern-finding-domains).
+
 Load a domain that suits the data, then ask a question:
 
 ```bash
@@ -16,20 +26,23 @@ Load a domain that suits the data, then ask a question:
 ./agent-factory investigation --id <id> --results
 ```
 
+`--records` also accepts JSONL or CSV, or a comma-separated list of table files. `POST /api/investigations` accepts `records` or named `tables`.
+
 Name the numeric column to explain with `--measure`. Without it, the column that the question names is used. If the question does not settle it, the run fails and lists the columns to choose from.
 
-An investigation returns ranked patterns, an explicit "no pattern" result, or an execution error. Each pattern names the affected slice, such as a store or a version, and the likely mechanism.
+An investigation returns ranked patterns, an explicit "no pattern" result, or an execution error. Each pattern names the affected slice, such as a store or a version, and the likely mechanism. An open-ended investigation (`open_ended: true`) stores unverified findings, and a run that never gives a final answer ends as `incomplete`.
 
 ### How a pattern is confirmed
 
-1. The records are split. Agents search one part, and the other is held back.
+1. The records are split. When they have timestamps, later windows are held out. Otherwise whole entities are held out. Agents search one part, and the other is held back.
 2. Every idea an agent tests is counted, so trying many ideas raises the bar.
 3. Statistics are computed from the records by ordinary code, never taken from a model's answer.
 4. A pattern must hold on the held-back records, be large enough to matter, and pass a false-discovery correction.
+5. A finding is also checked against holiday, promo, and seasonal confounders, data-quality artifacts, and whether the query actually tests the stated claim. A novel mechanism is not dropped just because it is missing from the pack list.
 
 Confirmed patterns appear under **Advanced**, in **Patterns found**, for review. Approving one drafts a rule but does not activate it. Agent Factory checks confirmed patterns again over time and raises an alert when one stops holding.
 
-Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget.
+Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget. Later rounds search again. Holdout records stay sealed until those rounds finish, then confirmation corrects for every hypothesis in the ledger.
 
 Findings from other tools can be submitted with `POST /api/findings`. They go through the same confirmation.
 
@@ -45,7 +58,7 @@ Domains that declare `pattern_vocab` give agents these read-only tools. They are
 | `score_subsequences` | Find unusual stretches |
 | `slice_drilldown` | Compare one slice with the rest |
 | `localize_multidim_rca` | Find the smallest combination of dimensions behind a change |
-| `discover_causal_graph`, `estimate_causal_effect` | Suggest lagged causes and try to refute them |
+| `discover_causal_graph`, `estimate_causal_effect` | Suggest lagged causes and try to refute them. Pass `controls` to hold other series constant |
 | `correlate_logs_traces` | Line up logs and traces |
 
 ## Forecast a series
@@ -61,12 +74,20 @@ Agents call statistical tools for numbers and do not predict them directly.
 | `forecast_series` | Forecast one series. If `model` is omitted or `auto`, the tool backtests the go-fallback models on the series and uses the winner |
 | `backtest_forecast`, `select_forecast_model` | Compare models on past data and pick one |
 | `forecast_intermittent`, `classify_demand_pattern` | Handle demand with many zeros |
-| `impute_stockouts` | Estimate demand hidden by stockouts |
+| `impute_stockouts` | Estimate demand hidden by stockouts. `past_only` uses only the periods before each stockout |
 | `reconcile_hierarchy` | Make forecasts add up across a hierarchy |
 | `calibrate_intervals` | Produce prediction intervals |
-| `forecast_global_panel` | Fit one model across many series |
+| `forecast_global_panel` | Fit one model across many series, and forecast new series from similar ones |
 | `forecast_tsfm` | Use a time-series foundation model |
 | `detect_regime_shifts` | Find changes in behavior. Use the default method for seasonal series; `bocpd` reports level changes only |
+
+Promotions, price changes, and holidays that are already planned improve a forecast. For one series, pass `covariates` with a value for each past period and `future_covariates` with the plan for each step of the horizon. For a panel, pass the plan as `future` rows with a time `t`. A future row that holds an outcome is refused. If the plan leaves out something that mattered in the past, the result lists the assumption under `assumed`.
+
+To stock for a service level, ask for that share in `quantiles`, such as 0.95. The ranges come from how far off earlier forecasts of the same series were, so they can reach further up than down. `quantile_method` says what they were measured on. It is `normal_approximation` when the series is too short for that.
+
+A panel series with fewer than eight rows, or none, is forecast from the series that share the most `attributes` with it, given in `series`. The result lists it under `cold_start`.
+
+To forecast as of a past date, pass `as_of` with `timestamps`, one for each value, or pass `cutoff_index`. Later values are left out. `as_of` without readable timestamps is an error.
 
 Pass `inventory` with the series when stock is known. One stock level per period is the usual shape. Weekly flows with a level at each end of every period are also accepted: eight flows with nine levels uses the opening level of each week, and the last level is the close after the last week. `forecast_series`, `backtest_forecast`, and the other tools that fit the series use that same pairing. `backtest_forecast` fills stockouts only in each training fold, and it scores the observed holdout rather than an imputed one. To forecast those nine levels, pass them as `values` and omit `inventory`. Any other length is refused, and the error names the expected shape. Periods with no stock and no sales are filled in before fitting.
 
@@ -78,4 +99,4 @@ Gemini workers, including OpenRouter models named `google/gemini-…`, receive t
 
 ## Learn from outcomes
 
-Send actual values to `POST /api/outcomes`. They are matched with earlier predictions, and a sustained error drafts a rule for approval. `GET /api/calibration` shows forecast accuracy, and `POST /api/backtests` replays the past using only the data available at the time. With `outcome_autonomy.enabled`, those outcomes also score findings and actions, set per-type trust, apply the learned calibration scale, and roll back degrading changes. See `GET /api/outcome-autonomy` and `agent-factory outcome-loop`.
+Send actual values to `POST /api/outcomes`. They are matched with earlier predictions, and a sustained error drafts a rule for approval. `GET /api/calibration` shows forecast accuracy, and `POST /api/backtests` replays the past using only the data available at the time. In an `autonomous` domain, or with `outcome_autonomy.enabled`, those outcomes also score findings and actions, set per-type trust, apply the learned calibration scale, and roll back degrading changes. See `GET /api/outcome-autonomy` and `agent-factory outcome-loop`.

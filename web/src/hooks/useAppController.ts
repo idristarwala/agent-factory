@@ -3,7 +3,7 @@ import { asRows, deleteJSON, getJSON, pageMeta, postJSON, setUnauthorizedHandler
 import { loadNeeds, noNeeds, type Needs } from "../needs";
 import { buildPath, navigateTo, parseRoute } from "../route";
 import { type BuildRequest } from "../builds";
-import { subscribeStream } from "../streams";
+import { clearOffsets, subscribeStream } from "../streams";
 import { isOwner, menuForTab, ownerOrPolicy, pages, tabs, type TabId } from "../workspaces";
 import type {
   ActivationPreview,
@@ -34,7 +34,16 @@ import type {
 /** Screens in the simple layout. The rest open from Advanced. */
 export const plainPages = new Set<TabId>(["home", "needs-you", "agents", "start", "build", "rules", "advanced"]);
 
-export function useAppController() {
+export type VisitProps = {
+  /** True when the page just loaded, so a session may already be open. */
+  first: boolean;
+  /** What went wrong while the last visit ended. */
+  error: string;
+  /** Ends the visit. The app mounts again with nothing of this person in it. */
+  onEnd: (error: string) => void;
+};
+
+export function useAppController({ first, error: lastError, onEnd }: VisitProps) {
 
   const [tab, setTab] = useState<TabId>("home");
   const [focusAnswer, setFocusAnswer] = useState("");
@@ -46,17 +55,17 @@ export function useAppController() {
   const [version, setVersion] = useState(0);
   const [needs, setNeeds] = useState<Needs>(noNeeds);
   const [needsLoaded, setNeedsLoaded] = useState(false);
-  /** Goes up at each sign-out, so an answer to the previous person's request is dropped. */
-  const visit = useRef(0);
   const [status, setStatus] = useState<Row | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(lastError);
   const [notice, setNotice] = useState("");
   const [principal, setPrincipal] = useState<Principal | null>(null);
+  const signedIn = useRef(false);
+  signedIn.current = principal !== null;
   const lastStreamRefresh = useRef(0);
   const [streamReply, setStreamReply] = useState("");
   const [token, setToken] = useState("");
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(!first);
   const [proposalDetails, setProposalDetails] = useState<Record<string, ExplainView>>({});
   const [lessonDetails, setLessonDetails] = useState<Record<string, LessonExplain>>({});
   const [lessonPreviews, setLessonPreviews] = useState<Record<string, ActivationPreview>>({});
@@ -111,11 +120,7 @@ export function useAppController() {
   }
 
   async function refreshNeeds() {
-    const asked = visit.current;
     const loaded = await loadNeeds(ownerOrPolicy(principal?.authorities));
-    if (asked !== visit.current) {
-      return;
-    }
     setNeeds(loaded);
     setNeedsLoaded(true);
   }
@@ -271,35 +276,28 @@ export function useAppController() {
   }
 
   useEffect(() => {
-    void loadSession();
+    if (first) {
+      void loadSession();
+    }
   }, []);
 
-  /** Leaves nothing of this person's on screen for whoever signs in next. */
-  const forgetPerson = useCallback(() => {
-    visit.current += 1;
-    setPrincipal(null);
-    setStatus(null);
-    setRows([]);
-    setDomains([]);
-    setNeeds(noNeeds);
-    setNeedsLoaded(false);
-    setFocusAnswer("");
-    setFocusRule("");
-    setFocusAgent(null);
-    setFocusBuild("");
-    setFirstGoal("");
-    setBuildRequests({});
-    setProposalDetails({});
-    setLessonDetails({});
-    setLessonPreviews({});
-  }, []);
+  /** Leaves nothing of this person's for whoever signs in next. */
+  const forgetPerson = useCallback((problem = "") => {
+    clearOffsets();
+    onEnd(problem);
+  }, [onEnd]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      forgetPerson();
+      if (signedIn.current) {
+        forgetPerson();
+      } else {
+        // Nobody is on screen. A refused sign-in keeps its form and message.
+        clearOffsets();
+      }
     });
     return () => setUnauthorizedHandler(null);
-  }, []);
+  }, [forgetPerson]);
 
   useEffect(() => {
     if (principal) {
@@ -437,13 +435,15 @@ export function useAppController() {
   }
 
   async function signOut() {
-    setError("");
+    let problem = "";
     try {
       await postJSON("/api/auth/logout", {});
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      problem = err instanceof Error ? err.message : String(err);
     }
-    forgetPerson();
+    // The address can name a record, and the next person would open it.
+    window.history.replaceState({}, "", "/");
+    forgetPerson(problem);
   }
 
   async function openProposal(id: string) {

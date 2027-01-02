@@ -33,12 +33,16 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	rounds := fs.Int("rounds", 0, "designs the steward may try, default 3")
 	agents := fs.Int("max-agents", 0, "most agents the steward may create, default 4")
 	minSkill := fs.Float64("min-skill", 0, "how much lower a numeric design's error must be than repeating today's value, default 0.10")
+	timeField := fs.String("time-field", "", "column that says when a past case happened; without it, names such as timestamp and date are tried")
+	splitBy := fs.String("split-by", "", "column, such as store_id, whose values may not be both in practice and among the held-back cases")
 	limit := fs.Float64("spending-limit", 0, "USD the build and the new domain may spend; default AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD or 25")
 	tokens := fs.Int("max-tokens", 0, "tokens the build may use; default AGENT_FACTORY_DEFAULT_BUILD_TOKENS or 3000000, scaled up when the spending limit is above the factory default")
 	ask := fs.Bool("ask-me", false, "a person settles past answers that look wrong and approves rules; without it, agents do")
 	unlimited := fs.Bool("unlimited", false, "have no spending limit")
 	asJSON := fs.Bool("json", false, "print the full build record")
 	resume := fs.String("resume", "", "continue this build from its saved progress")
+	mode := fs.String("mode", "", "investigation builds a discovery swarm from a goal and datasets")
+	datasets := fs.String("datasets", "", "named dataset tables as JSON for an investigation build")
 	var rules, replies textList
 	fs.Var(&rules, "rule", "a rule you already know; repeat for more")
 	fs.Var(&replies, "reply", "\"question=answer\" for a question the steward asked; repeat for more")
@@ -46,7 +50,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if strings.TrimSpace(*resume) == "" && strings.TrimSpace(*goal) == "" {
-		fmt.Fprintln(stderr, "usage: agent-factory build --goal TEXT [--cases FILE] [--answer COLUMN] [--rule TEXT] [--min-skill N] [--spending-limit USD | --unlimited] [--max-tokens N] [--ask-me] [--json]")
+		fmt.Fprintln(stderr, "usage: agent-factory build --goal TEXT [--cases FILE] [--answer COLUMN] [--rule TEXT] [--min-skill N] [--time-field COLUMN] [--split-by COLUMN] [--spending-limit USD | --unlimited] [--max-tokens N] [--ask-me] [--json]")
 		fmt.Fprintln(stderr, "       agent-factory build --resume BUILD_ID --spending-limit USD [--json]")
 		return 2
 	}
@@ -71,7 +75,23 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	in := engine.BuildSwarmInput{Goal: *goal, Rules: rules, DomainID: *domain, ActorID: "local", MaxRounds: *rounds, MaxAgents: *agents, MaxTokens: *tokens, MinSkill: *minSkill, SpendingLimit: *limit, UnlimitedSpending: *unlimited}
+	in := engine.BuildSwarmInput{Goal: *goal, Rules: rules, DomainID: *domain, ActorID: "local", MaxRounds: *rounds, MaxAgents: *agents, MaxTokens: *tokens, MinSkill: *minSkill, TimeField: *timeField, SplitBy: *splitBy, SpendingLimit: *limit, UnlimitedSpending: *unlimited, Mode: *mode}
+	if strings.TrimSpace(*datasets) != "" {
+		raw, err := os.ReadFile(*datasets)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		var tables map[string][]map[string]any
+		if err := json.Unmarshal(raw, &tables); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		in.Datasets = tables
+		if in.Mode == "" {
+			in.Mode = "investigation"
+		}
+	}
 	if *unlimited {
 		fmt.Fprintln(stderr, noLimitWarning)
 	}

@@ -61,22 +61,22 @@ func (s *Server) caseBoardStream(w http.ResponseWriter, r *http.Request, caseID 
 		writeErr(w, err)
 		return
 	}
-	flusher, ok := w.(http.Flusher)
+	stream, ok := openStream(w)
 	if !ok {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "streaming is not supported"})
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	view, _ := s.fac(r).CaseBoardView(caseID)
-	for _, msg := range view.Messages {
-		raw, _ := json.Marshal(msg)
-		fmt.Fprintf(w, "event: board\ndata: %s\n\n", raw)
-	}
-	flusher.Flush()
+	// Subscribe before reading the board, so a message posted in between is not
+	// lost. It can then arrive twice, and the sequence number tells.
 	ch, cancel := s.fac(r).SubscribeBoard(caseID)
 	defer cancel()
+	sent := 0
+	view, _ := s.fac(r).CaseBoardView(caseID)
+	for _, msg := range view.Messages {
+		sent = max(sent, msg.Seq)
+		raw, _ := json.Marshal(msg)
+		fmt.Fprintf(stream, "event: board\ndata: %s\n\n", raw)
+	}
+	stream.Flush()
 	for {
 		select {
 		case <-r.Context().Done():
@@ -85,9 +85,12 @@ func (s *Server) caseBoardStream(w http.ResponseWriter, r *http.Request, caseID 
 			if !ok {
 				return
 			}
+			if msg.Seq > 0 && msg.Seq <= sent {
+				continue
+			}
 			raw, _ := json.Marshal(msg)
-			fmt.Fprintf(w, "event: board\ndata: %s\n\n", raw)
-			flusher.Flush()
+			fmt.Fprintf(stream, "event: board\ndata: %s\n\n", raw)
+			stream.Flush()
 		}
 	}
 }
@@ -181,7 +184,7 @@ func (s *Server) addonByID(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, pin, err)
 	case "remove":
 		if r.Method != http.MethodPost && r.Method != http.MethodDelete {
-			writeMethod(w, "POST /api/addons/{name}/remove")
+			writeMethod(w, "POST or DELETE /api/addons/{name}/remove")
 			return
 		}
 		var in struct {
@@ -242,7 +245,7 @@ func (s *Server) domainPipelines(w http.ResponseWriter, r *http.Request, domainI
 			links = in.DownstreamDomains
 		}
 		d, err := s.fac(r).SetPipelineLinks(domainID, actor(r).ID, links)
-		writeResult(w, d, err)
+		writeResult(w, d.Public(), err)
 	default:
 		writeMethod(w, "GET or POST /api/domains/{id}/pipelines")
 	}

@@ -4,12 +4,15 @@ import (
 	"context"
 	"os"
 	"strings"
+
+	"github.com/idristarwala/agent-factory/internal/redact"
 )
 
 const (
 	RoleWorker   = "worker"
 	RoleSteward  = "steward"
 	RoleJudge    = "judge"
+	RoleArbiter  = "arbiter"
 	RoleVerifier = "verifier"
 )
 
@@ -19,6 +22,7 @@ type RoleSet struct {
 	Worker   Provider
 	Steward  Provider
 	Judge    Provider
+	Arbiter  Provider
 	Verifier Provider
 }
 
@@ -32,7 +36,14 @@ func (r RoleSet) For(role string) Provider {
 		if r.Steward != nil {
 			return r.Steward
 		}
-	case RoleJudge, "assessor", "arbiter":
+	case RoleJudge, "assessor":
+		if r.Judge != nil {
+			return r.Judge
+		}
+	case RoleArbiter:
+		if r.Arbiter != nil {
+			return r.Arbiter
+		}
 		if r.Judge != nil {
 			return r.Judge
 		}
@@ -56,6 +67,7 @@ func BindRoles(base Provider) RoleSet {
 		Worker:   selectRole(RoleWorker, base),
 		Steward:  selectRole(RoleSteward, base),
 		Judge:    selectRole(RoleJudge, base),
+		Arbiter:  selectArbiter(selectRole(RoleJudge, base)),
 		Verifier: selectRole(RoleVerifier, base),
 	}
 }
@@ -69,6 +81,72 @@ func SelectNamed(kind, model, baseURL, apiKey, role string) Provider {
 		kind = "openai-compatible"
 	}
 	return buildNamed(kind, model, baseURL, apiKey, role)
+}
+
+// selectArbiter returns nil when the arbiter has no settings of its own, so the
+// judge route is used. A secondary setting alone keeps the judge's model and
+// applies only that setting.
+func selectArbiter(judge Provider) Provider {
+	route := false
+	for _, suffix := range []string{"PROVIDER", "MODEL", "BASE_URL", "API_KEY"} {
+		if _, ok := firstStringEnv("AGENT_FACTORY_ARBITER_" + suffix); ok {
+			route = true
+		}
+	}
+	if route {
+		return selectRole(RoleArbiter, judge)
+	}
+	secondary := false
+	for _, suffix := range []string{"MAX_TOKENS", "REASONING_EFFORT", "HEADERS", "MAX_TOKENS_FIELD", "USE_MAX_COMPLETION_TOKENS"} {
+		if _, ok := firstStringEnv("AGENT_FACTORY_ARBITER_" + suffix); ok {
+			secondary = true
+		}
+	}
+	if !secondary {
+		return nil
+	}
+	if h, ok := judge.(*httpProvider); ok {
+		return arbiterKeepingJudge(h)
+	}
+	return judge
+}
+
+// arbiterKeepingJudge copies the judge route and applies only the arbiter's
+// secondary settings. The judge's headers stay unless the arbiter sets its own.
+func arbiterKeepingJudge(judge *httpProvider) Provider {
+	cloned := *judge
+	cloned.extraHeaders = copyHeaders(judge.extraHeaders)
+	if n, ok, err := firstIntEnv("AGENT_FACTORY_ARBITER_MAX_TOKENS"); err != nil {
+		return &configErrorProvider{err: err}
+	} else if ok {
+		cloned.maxTokens = n
+	}
+	if v, ok := firstStringEnv("AGENT_FACTORY_ARBITER_REASONING_EFFORT"); ok {
+		if err := validateReasoningEffort(v); err != nil {
+			return &configErrorProvider{err: err}
+		}
+		cloned.reasoningEffort = v
+	}
+	headers, err := headersFromEnv("AGENT_FACTORY_ARBITER_HEADERS")
+	if err != nil {
+		return &configErrorProvider{err: err}
+	}
+	if len(headers) > 0 {
+		cloned.extraHeaders = mergeHeaders(cloned.extraHeaders, headers)
+		for _, value := range headers {
+			if strings.TrimSpace(value) != "" {
+				redact.Register(value)
+			}
+		}
+	}
+	field, err := maxTokensFieldFromEnv("AGENT_FACTORY_ARBITER_MAX_TOKENS_FIELD", "AGENT_FACTORY_ARBITER_USE_MAX_COMPLETION_TOKENS")
+	if err != nil {
+		return &configErrorProvider{err: err}
+	}
+	if field != "" {
+		cloned.maxTokensField = field
+	}
+	return &cloned
 }
 
 func selectRole(role string, fallback Provider) Provider {

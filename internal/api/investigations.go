@@ -22,7 +22,7 @@ func (s *Server) investigations(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		run, err := s.fac(r).StartInvestigation(in)
+		run, err := s.fac(r).StartInvestigationContext(r.Context(), in)
 		writeResult(w, run, err)
 	default:
 		writeMethod(w, "GET or POST /api/investigations")
@@ -95,6 +95,13 @@ func (s *Server) investigationByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rows, err := s.fac(r).ListInvestigationPartitions(id)
+		writeResult(w, rows, err)
+	case "traces":
+		if r.Method != http.MethodGet {
+			writeMethod(w, "GET /api/investigations/{id}/traces")
+			return
+		}
+		rows, err := s.fac(r).ListDiscoveryTraces(id)
 		writeResult(w, rows, err)
 	default:
 		if r.Method != http.MethodGet {

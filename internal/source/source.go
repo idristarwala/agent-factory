@@ -1,6 +1,10 @@
 package source
 
-import "github.com/idristarwala/agent-factory/internal/model"
+import (
+	"context"
+
+	"github.com/idristarwala/agent-factory/internal/model"
+)
 
 type Lookup struct {
 	Name        string
@@ -16,15 +20,26 @@ type Lookup struct {
 	NextCursor  string
 	Warning     string
 	PageSize    int
+	// Untrusted marks a value from an MCP server.
+	Untrusted bool
 }
 
 // Request is the case context a connector may template from.
 type Request struct {
+	// Context carries the trace of the case to the connector. It may be nil.
+	Context  context.Context `json:"-"`
 	CaseID   string
 	Members  []string
 	Fact     string
 	Input    map[string]any
 	Metadata map[string]any
+}
+
+func (r Request) context() context.Context {
+	if r.Context == nil {
+		return context.Background()
+	}
+	return r.Context
 }
 
 type Source interface {
@@ -39,17 +54,17 @@ type ContextualSource interface {
 
 // MCPCaller invokes a read-only MCP tool for a declarative source.
 type MCPCaller interface {
-	CallReadOnly(server, tool string, args map[string]any) (any, error)
+	CallReadOnly(ctx context.Context, server, tool string, args map[string]any) (any, error)
 }
 
 // MCPResourceReader reads a governed MCP resource snapshot.
 type MCPResourceReader interface {
-	ReadResource(server, uri string) (any, error)
+	ReadResource(ctx context.Context, server, uri string) (any, error)
 }
 
 // MCPPromptReader fetches a governed MCP prompt snapshot.
 type MCPPromptReader interface {
-	GetPrompt(server, name string, args map[string]any) (any, error)
+	GetPrompt(ctx context.Context, server, name string, args map[string]any) (any, error)
 }
 
 type Memory struct {

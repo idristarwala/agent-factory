@@ -629,6 +629,9 @@ func categoricalDist(records []Record, field string) map[string]int {
 	return out
 }
 
+// sliceSentence starts every description that mechanismText writes.
+const sliceSentence = "slice "
+
 func mechanismText(cand Candidate, measure string, opt Options) string {
 	parts := make([]string, 0, len(cand.Slice.Dimensions))
 	keys := make([]string, 0, len(cand.Slice.Dimensions))
@@ -641,12 +644,12 @@ func mechanismText(cand Candidate, measure string, opt Options) string {
 	}
 	slice := strings.Join(parts, ", ")
 	if cand.Rate != nil && cand.RestRate != nil {
-		return fmt.Sprintf("slice %s has %s rate %.3f versus %.3f elsewhere", slice, opt.Outcome, *cand.Rate, *cand.RestRate)
+		return fmt.Sprintf(sliceSentence+"%s has %s rate %.3f versus %.3f elsewhere", slice, opt.Outcome, *cand.Rate, *cand.RestRate)
 	}
 	if cand.MeasureMean != nil && cand.RestMean != nil {
-		return fmt.Sprintf("slice %s has mean %s %.3f versus %.3f elsewhere", slice, measure, *cand.MeasureMean, *cand.RestMean)
+		return fmt.Sprintf(sliceSentence+"%s has mean %s %.3f versus %.3f elsewhere", slice, measure, *cand.MeasureMean, *cand.RestMean)
 	}
-	return "slice " + slice
+	return sliceSentence + slice
 }
 
 func trendLabel(records []Record, timeField, measure string) string {

@@ -32,7 +32,8 @@ Claude, Grok, and Codex share this repository. Claude reviews Grok's pull reques
 
 **Handing over**
 
-- To ask for review, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
+- Before you ask for review, work through `.agents/skills/self-review/SKILL.md` on your full diff and write the result in the Handoff section. If you changed a benchmark, a fixture, or scoring, also follow `.agents/skills/benchmark-integrity/SKILL.md`.
+- To ask for review, run `make precheck` or `bash scripts/precheck.sh`, paste its summary, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
 - If you stop early, push your work, leave the pull request in draft, and update its Handoff section with what is done, what is left, and what failed. Then comment `Released by <agent>` on the issue.
 - Take over another agent's branch only after that release comment or when Idris says so. Read the Handoff section first.
 
@@ -50,12 +51,15 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 
 ## Invariants
 
+`docs/agents/invariants.md` names the check for each line. Run them with `go run scripts/check_deps.go` and `go test ./tools/invariantlint`.
+
 - Evidence states stay distinct: `present`, `absent`, `unknown`, `failed`. Never treat `unknown` or `failed` as `absent`.
 - Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
 - Five strict boundaries are atomic: single-use authorizations, durable send intentions, config activation, one decision per proposal, budget reservation.
 - PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a write lock.
 - An outside action with no proof is `Unknown`. Recovery never resends blindly.
 - Feedback, lessons, and model output cannot widen authority.
+- Live store writes use the current tenant. A `tenant_id` inside a JSON body cannot place a record, lesson-usage row, or event in another tenant.
 - Explain reads the record. It never asks a model to invent a reason.
 - The foundation contains no names from one field of work. New domains are folders under `examples/` or a copy of one.
 
@@ -67,6 +71,7 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 - Name Go files after the topic they implement. Do not name files after build waves or product versions. `scripts/check_agent_docs.py` enforces this.
 - Name pure-Go forecasting fallbacks `go-fallback`. Never report them as statsforecast, LightGBM, Chronos, or TimesFM.
 - Run `python3 scripts/check_agent_docs.py` after editing instruction files, and update `docs/agents/commands.md` when commands change.
+- Give every new agent step a trace span, and pass the caller's context to every call. `docs/agents/tracing.md` says how, and a test fails on a dropped context. Use OpenTelemetry only, with no vendor SDK.
 - Keep Mermaid diagrams in `docs/ARCHITECTURE.md` aligned with `internal/store/schema.go`, `internal/model/model.go`, and `internal/learning/learning.go`.
 - Open pull requests from branches in this repository. Merged branches are deleted automatically, and stale ones are swept weekly. `CONTRIBUTING.md` has the exact rules.
 
@@ -83,12 +88,13 @@ Agent Factory learns from plain-language corrections while people keep control o
 - `internal/runtime`: case advance, work leases, propose, the tool loop, deferred tools, and specialists
 - `internal/governance`: trust ladder, arbiter, approvals, rules, and related safeguards
 - `internal/steward`: BuildSwarm, ImproveSwarm, build budget, and unseen cases
+- `internal/investigate`: open-ended investigation tools and the dataset interface
 - `internal/scorecard`: Prove It scorecard build, verify, and publication checks
 - `internal/store`: SQLite and PostgreSQL
 - `internal/providers`: model providers
 - `internal/domains`, `examples/`: domain loader and starter domains
 - `internal/mcp`, `internal/codemode`: tool servers and sandboxed scripts
-- `internal/discovery`, `internal/eval`: detectors, profiling, the discovery loop, and evaluation
+- `internal/discovery`, `internal/eval`: detectors, profiling, typed multi-table discovery, the discovery loop, and evaluation
 - `web/`: React operator UI
 - `sdk/`, `pkg/`: client SDKs and public Go extension APIs
 - `benchmarks/`: Phase 13 and Prove It harnesses
@@ -100,6 +106,7 @@ Needs Go 1.26+ and Node 22+. PostgreSQL is optional. Set `DATABASE_URL` to use i
 
 ```bash
 make build                          # web UI, embedded assets, and the binary
+make precheck                       # same checks as required CI, plus a pasteable summary
 gofmt -l .
 go vet ./...
 go test -race ./...
@@ -127,8 +134,10 @@ Hashed UI bundles are not committed. Git keeps `internal/webui/dist/placeholder.
 | Review queues, decisions, outside actions | `docs/agents/review-and-actions.md` |
 | Specialists, swarms, verifiers | `docs/agents/specialists.md` |
 | Decision memory, virtual memory, wiki | `docs/agents/memory.md` |
+| Anything an invariant covers, or the linter itself | `docs/agents/invariants.md` |
 | Pattern discovery and findings | `docs/agents/discovery.md` |
 | Scoring, Prove It, forecasting, benchmarks | `docs/agents/evaluation.md` |
 | Workers, storage, streams, metrics | `docs/agents/operations.md` |
+| Traces, spans, scores on traces | `docs/agents/tracing.md` |
 
 Diagrams are in `docs/ARCHITECTURE.md`. Reasons behind design choices are in `DESIGN.md`. Release history is in `CHANGELOG.md`.

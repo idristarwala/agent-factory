@@ -558,7 +558,8 @@ func (s *Store) archiveFilteredRows(
 		if !keep {
 			continue
 		}
-		raw, err := redactArchiveItem(item)
+		item = redactArchiveItem(item)
+		raw, err := json.Marshal(item)
 		if err != nil {
 			_ = gz.Close()
 			return ArchiveResult{}, err
@@ -607,21 +608,6 @@ func jsonOrString(raw string) any {
 	return raw
 }
 
-func redactArchiveItem(item map[string]any) ([]byte, error) {
-	raw, err := json.Marshal(item)
-	if err != nil {
-		return nil, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var decoded any
-	if err := dec.Decode(&decoded); err != nil {
-		return []byte(redact.Text(string(raw))), nil
-	}
-	cleaned := redact.Value(decoded)
-	return json.Marshal(cleaned)
-}
-
 func sanitizeArchiveTenant(tenantID string) string {
 	if tenantID == "" {
 		return "default"
@@ -662,7 +648,8 @@ func (s *Store) archiveQuery(kind, query, cutoff string, policy RetentionPolicy,
 			_ = gz.Close()
 			return ArchiveResult{}, err
 		}
-		raw, err := redactArchiveItem(item)
+		item = redactArchiveItem(item)
+		raw, err := json.Marshal(item)
 		if err != nil {
 			_ = gz.Close()
 			return ArchiveResult{}, err
@@ -783,8 +770,12 @@ func postgresDatabaseName(s *Store) string {
 	return name
 }
 
-// RotateSecrets re-encrypts stored webhook and session secrets under the current KEK.
+// RotateSecrets wraps the stored data key under the current KEK, then re-encrypts
+// stored webhook, session, and connector secrets with it.
 func (s *Store) RotateSecrets() (int, error) {
+	if err := secrets.RotateProcessDEK(s); err != nil {
+		return 0, err
+	}
 	n := 0
 	rows, err := s.db.Query(`SELECT tenant_id, id, secret FROM inbound_triggers WHERE secret IS NOT NULL AND secret <> ''`)
 	if err != nil {
@@ -857,4 +848,27 @@ func (s *Store) ActiveEncryptionKey() (id, wrappedDEK, kekID string, err error) 
 
 func putS3(policy RetentionPolicy, key string, payload []byte) error {
 	return putS3Object(policy, key, payload)
+}
+
+func redactArchiveItem(item map[string]any) map[string]any {
+	if item == nil {
+		return item
+	}
+	for _, key := range []string{"body", "payload", "result"} {
+		switch raw := item[key].(type) {
+		case json.RawMessage:
+			if decoded, err := redact.DecodeJSON(raw); err == nil {
+				item[key] = decoded
+			}
+		case string:
+			if decoded, err := redact.DecodeJSON([]byte(raw)); err == nil {
+				item[key] = decoded
+			}
+		}
+	}
+	safe, _ := redact.PersonalValue(redact.Value(item)).(map[string]any)
+	if safe == nil {
+		return item
+	}
+	return safe
 }

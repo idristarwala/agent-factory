@@ -7,33 +7,40 @@ import (
 	"github.com/idristarwala/agent-factory/internal/ids"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/source"
 )
 
 // OutcomeInput is one realized actual submitted by an operator or pulled from a source.
 type OutcomeInput struct {
-	DomainID        string   `json:"domain_id"`
-	CaseID          string   `json:"case_id"`
-	PredictionID    string   `json:"prediction_id"`
-	TargetField     string   `json:"target_field"`
-	Actual          any      `json:"actual"`
-	Observed        any      `json:"observed"`
-	Censored        bool     `json:"censored"`
-	CensorReason    string   `json:"censor_reason"`
-	ObservedAt      string   `json:"observed_at"`
-	AvailableAt     string   `json:"available_at"`
-	IdempotencyKey  string   `json:"idempotency_key"`
-	Correction      bool     `json:"correction"`
-	Reason          string   `json:"reason"`
-	FindingID       string   `json:"finding_id"`
-	FindingType     string   `json:"finding_type"`
-	FindingClaim    string   `json:"finding_claim"`
-	ActionID        string   `json:"action_id"`
-	PreMetric       *float64 `json:"pre_metric"`
-	PostMetric      *float64 `json:"post_metric"`
-	HigherIsBetter  *bool    `json:"higher_is_better"`
-	ModelName       string   `json:"model_name"`
-	VerificationIDs []string `json:"verification_ids"`
+	DomainID       string   `json:"domain_id"`
+	CaseID         string   `json:"case_id"`
+	PredictionID   string   `json:"prediction_id"`
+	TargetField    string   `json:"target_field"`
+	Actual         any      `json:"actual"`
+	Observed       any      `json:"observed"`
+	Censored       bool     `json:"censored"`
+	CensorReason   string   `json:"censor_reason"`
+	ObservedAt     string   `json:"observed_at"`
+	AvailableAt    string   `json:"available_at"`
+	IdempotencyKey string   `json:"idempotency_key"`
+	Correction     bool     `json:"correction"`
+	Reason         string   `json:"reason"`
+	FindingID      string   `json:"finding_id"`
+	FindingType    string   `json:"finding_type"`
+	FindingClaim   string   `json:"finding_claim"`
+	ActionID       string   `json:"action_id"`
+	PreMetric      *float64 `json:"pre_metric"`
+	PostMetric     *float64 `json:"post_metric"`
+	HigherIsBetter *bool    `json:"higher_is_better"`
+	// The control group, or the counterfactual, separates the action's effect from
+	// a season or a trend that would have happened anyway.
+	ControlPre      *float64                 `json:"control_pre"`
+	ControlPost     *float64                 `json:"control_post"`
+	Counterfactual  *float64                 `json:"counterfactual"`
+	Guardrails      []model.GuardrailReading `json:"guardrails"`
+	ModelName       string                   `json:"model_name"`
+	VerificationIDs []string                 `json:"verification_ids"`
 }
 
 func (s *Service) RecordLivePrediction(d model.Domain, c model.Case, prop model.Proposal, raw any) {
@@ -88,6 +95,9 @@ func (s *Service) RecordOutcome(actorID string, in OutcomeInput) (model.LiveOutc
 	if err := s.RefuseForeignOutcomeLinks(in); err != nil {
 		return model.LiveOutcome{}, err
 	}
+	if why := badComparison(in); why != "" {
+		return model.LiveOutcome{}, s.Host.Refuse("Outcome", why)
+	}
 	if in.IdempotencyKey != "" {
 		if existing, ok := s.FindOutcomeByKey(in.DomainID, in.IdempotencyKey); ok && !in.Correction {
 			return existing, nil
@@ -104,6 +114,7 @@ func (s *Service) RecordOutcome(actorID string, in OutcomeInput) (model.LiveOutc
 		IdempotencyKey: in.IdempotencyKey, Revision: 1, ActorID: actorID, CreatedAt: now,
 		Unmatched: !matched, FindingID: in.FindingID, FindingType: in.FindingType, FindingClaim: in.FindingClaim,
 		ActionID: in.ActionID, PreMetric: in.PreMetric, PostMetric: in.PostMetric, HigherIsBetter: in.HigherIsBetter,
+		ControlPre: in.ControlPre, ControlPost: in.ControlPost, Counterfactual: in.Counterfactual, Guardrails: in.Guardrails,
 		ModelName: in.ModelName, VerificationIDs: append([]string{}, in.VerificationIDs...),
 	}
 	if pred.ExpectedObserveAt != "" && stampAfter(observedAt, pred.ExpectedObserveAt) {
@@ -141,7 +152,11 @@ func (s *Service) RecordOutcome(actorID string, in OutcomeInput) (model.LiveOutc
 		_, _ = s.MaybeCaptureOutcomeLesson(in.DomainID)
 	}
 	if d, err := s.Host.GetDomain(in.DomainID); err == nil {
-		s.CloseOutcomeAfterRecord(d, in, out, pred, matched)
+		if out.LoopErrors = s.CloseOutcomeAfterRecord(d, in, out, pred, matched); len(out.LoopErrors) > 0 {
+			if err := s.Host.Save("live_outcome", out.ID, out); err != nil {
+				return out, err
+			}
+		}
 	}
 	return out, nil
 }
@@ -509,7 +524,7 @@ func (s *Service) PullOutcomes(domainID, actorID string) ([]model.LiveOutcome, e
 			continue
 		}
 		for _, name := range d.OutcomePull.Sources {
-			lookup := s.Host.LookupSourceAsOf(liveContext(), src, source.Request{CaseID: c.ID, Members: c.Members, Fact: name, Input: c.Input, Metadata: c.Metadata})
+			lookup := s.Host.LookupSourceAsOf(obs.Detach(s.Host.CallContext(c.ID)), src, source.Request{CaseID: c.ID, Members: c.Members, Fact: name, Input: c.Input, Metadata: c.Metadata})
 			if lookup.Status != model.EvidencePresent {
 				continue
 			}

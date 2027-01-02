@@ -65,7 +65,11 @@ func (f *Factory) mcpHealth(ctx context.Context) (string, map[string]string) {
 	f.mcpMu.Lock()
 	sessions := make([]*mcpSession, 0, len(f.mcpSess))
 	ids := make([]string, 0, len(f.mcpSess))
-	for id, sess := range f.mcpSess {
+	for key, sess := range f.mcpSess {
+		if !f.ownsMapKey(key) {
+			continue
+		}
+		_, id := splitTenantMapKey(key)
 		ids = append(ids, id)
 		sessions = append(sessions, sess)
 	}

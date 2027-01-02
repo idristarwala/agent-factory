@@ -118,6 +118,9 @@ func ParseSpec(raw map[string]any) (Spec, error) {
 		if err := ReadOnlySQL(spec.Query); err != nil {
 			return Spec{}, fmt.Errorf("source %s: %w", spec.Name, err)
 		}
+		if _, err := sqlOrdering(SQLReadOptions{OrderBy: spec.OrderBy, CursorKeys: spec.CursorKeys}); err != nil {
+			return Spec{}, fmt.Errorf("source %s: %w", spec.Name, err)
+		}
 		if strings.TrimSpace(fmt.Sprint(zero(raw["dsn"]))) != "" {
 			return Spec{}, fmt.Errorf("source %s: inline dsn is refused; use dsn_env", spec.Name)
 		}

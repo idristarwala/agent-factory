@@ -146,6 +146,7 @@ func TestConfiguredHTTPTargetReceivesApprovedChange(t *testing.T) {
 	defer srv.Close()
 
 	f := openFactory(t)
+	t.Setenv("AGENT_FACTORY_EGRESS_ALLOWLIST", "127.0.0.1,localhost,::1")
 	httpTarget, err := publictarget.NewHTTP(publictarget.HTTPConfig{
 		Name: "warehouse", URL: srv.URL + "/apply", StateURL: srv.URL + "/state",
 	})

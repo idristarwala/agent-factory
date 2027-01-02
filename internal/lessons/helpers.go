@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -60,9 +61,6 @@ func reasoningObserved(provider providers.Provider, resp providers.Response) boo
 }
 func canonicalReport(row map[string]any) map[string]any { return runtime.CanonicalReport(row) }
 
-func hideCases(practice []steward.Case, hidden []int, from int) []int {
-	return steward.HideCases(practice, hidden, from)
-}
 func paidByBuild(ctx context.Context, provider providers.Provider, kind string) providers.Provider {
 	return steward.PaidByBuild(ctx, provider, kind)
 }
@@ -216,6 +214,9 @@ func factDocs(facts []model.Evidence) []any {
 		item := map[string]any{
 			"id": fact.ID, "name": fact.Name, "status": fact.Status, "value": fact.Value,
 			"source": fact.Source, "observed_at": fact.ObservedAt,
+		}
+		if fact.Untrusted {
+			item["untrusted"] = true
 		}
 		if fact.Truncated || fact.Warning != "" {
 			item["truncated"] = fact.Truncated
@@ -408,7 +409,7 @@ func correctionFields(values map[string]any) []any {
 func checkContext(prop model.Proposal, c model.Case, facts []model.Evidence) checks.Context {
 	evidence := map[string]any{}
 	for _, fact := range facts {
-		if fact.Status == model.EvidencePresent {
+		if fact.Status == model.EvidencePresent && fact.Sensitivity != model.SensitivitySecret {
 			evidence[fact.Name] = fact.Value
 		}
 	}
@@ -423,13 +424,14 @@ func checkContext(prop model.Proposal, c model.Case, facts []model.Evidence) che
 	}
 	predFacts := make([]predicate.Fact, 0, len(facts))
 	for _, fact := range facts {
-		predFacts = append(predFacts, predicate.Fact{Name: fact.Name, Status: string(fact.Status), Value: fact.Value, Secret: fact.Sensitivity == model.SensitivitySecret})
+		pf := predicate.Fact{Name: fact.Name, Status: string(fact.Status), Value: fact.Value}
+		if fact.Sensitivity == model.SensitivitySecret {
+			// A check may ask whether a secret is there, never what it is.
+			pf.Secret, pf.Value = true, nil
+		}
+		predFacts = append(predFacts, pf)
 	}
 	return checks.Context{Answer: prop.Answer, Fields: fieldMapFromProposal(prop), Input: input, Evidence: evidence, Facts: predFacts}
-}
-
-func liveContext() context.Context {
-	return context.Background()
 }
 
 func applyNumericLessonAdjustments(answer any, lessons []model.Lesson, applied []string) (any, []map[string]any) {
@@ -511,17 +513,39 @@ func harmCasesFromReplay(result map[string]any) []learning.HarmCase {
 		}
 		if mag := asFloat(row["harm_magnitude"]); mag > 0 {
 			cases[i].Magnitude = mag
+		} else if base, ok := meanReplayScore(row["baseline_scores"]); ok {
+			if cand, ok := meanReplayScore(row["candidate_scores"]); ok {
+				cases[i].Magnitude = math.Max(0, base-cand)
+			}
 		}
 		if critical, _ := row["critical"].(bool); critical {
 			cases[i].Critical = true
 		}
-		base := asFloat(row["baseline_score"])
-		cand := asFloat(row["candidate_score"])
-		if base > cand && base-cand > cases[i].Magnitude {
-			cases[i].Magnitude = base - cand
-		}
 	}
 	return cases
+}
+
+// meanReplayScore averages one case's replay scores. It reports false when a
+// score is missing or unreadable, so the case keeps its full harm.
+func meanReplayScore(v any) (float64, bool) {
+	var scores []any
+	switch list := v.(type) {
+	case []float64:
+		for _, score := range list {
+			scores = append(scores, score)
+		}
+	case []any:
+		scores = list
+	}
+	sum := 0.0
+	for _, raw := range scores {
+		score, ok := raw.(float64)
+		if !ok || math.IsNaN(score) || math.IsInf(score, 0) {
+			return 0, false
+		}
+		sum += score
+	}
+	return sum / math.Max(1, float64(len(scores))), len(scores) > 0
 }
 
 func appendUnique(in []string, v string) []string {
@@ -544,10 +568,6 @@ func excludedMissingEvidence(items []map[string]any) []map[string]any {
 }
 
 func caseInput(item steward.Case) map[string]any { return steward.CaseInput(item) }
-
-func extendSplit(practice, heldOut, cases []steward.Case) ([]steward.Case, []steward.Case) {
-	return steward.ExtendSplit(practice, heldOut, cases)
-}
 
 func providerImages(list []model.ImageEvidence) []providers.ImagePart {
 	out := make([]providers.ImagePart, 0, len(list))

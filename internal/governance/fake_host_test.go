@@ -174,7 +174,9 @@ func (h *fakeHost) SettleConflict(string, string, string, string) (map[string]an
 func (h *fakeHost) RecordLessonConflict(model.Lesson, model.Lesson) {}
 func (h *fakeHost) SessionSecret() (string, error)                  { return "secret", nil }
 func (h *fakeHost) Authorize(string, string, float64, string, string) (model.Authorization, error) {
-	return model.Authorization{ID: "auth-1", CreatedAt: h.clock.NowISO()}, nil
+	// The real host stores what it returns, and callers then change the stored one.
+	auth := model.Authorization{ID: "auth-1", CreatedAt: h.clock.NowISO()}
+	return auth, h.store.Put("authorization", auth.ID, auth)
 }
 func (h *fakeHost) Cosign(string, string) (model.Authorization, error) {
 	return model.Authorization{ID: "auth-1"}, nil

@@ -321,3 +321,79 @@ func TestDefaultEmptyTenantIsolatedFromNamedTenant(t *testing.T) {
 		_ = st.Close()
 	}
 }
+
+func TestBodyTenantIDCannotRetargetLiveWrites(t *testing.T) {
+	for _, dsn := range backends(t) {
+		st, err := store.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		suffix := t.Name() + "-" + filepath.Base(dsn) + "-" + fmt.Sprintf("%d", time.Now().UnixNano())
+		a := st.For(store.WithTenant(context.Background(), "tenant-a"))
+		b := st.For(store.WithTenant(context.Background(), "tenant-b"))
+		caseID := "c1-" + suffix
+		propID := "p1-" + suffix
+		lessonID := "les-" + suffix
+		eventMark := "evt-" + suffix
+
+		if err := b.Put("case", caseID, map[string]any{"id": caseID, "owner": "b"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Put("case", caseID, map[string]any{"id": caseID, "tenant_id": "tenant-b", "owner": "hijack"}); err == nil {
+			t.Fatalf("%s Put with a foreign body tenant_id succeeded", dsn)
+		}
+		kept, err := b.Get("case", caseID)
+		if err != nil || kept == nil || kept["owner"] != "b" {
+			t.Fatalf("%s tenant B record overwritten: %#v %v", dsn, kept, err)
+		}
+		leaked, err := a.Get("case", caseID)
+		if err != nil || leaked != nil {
+			t.Fatalf("%s tenant A created a foreign-tenant record: %#v %v", dsn, leaked, err)
+		}
+
+		if err := a.Put("proposal", propID, map[string]any{
+			"id": propID, "case_id": caseID, "tenant_id": "tenant-b", "lesson_ids": []string{lessonID},
+		}); err == nil {
+			t.Fatalf("%s Put proposal with a foreign body tenant_id succeeded", dsn)
+		}
+		usage, err := b.ListLessonUsage(lessonID)
+		if err != nil || len(usage) != 0 {
+			t.Fatalf("%s Put wrote tenant B lesson_usage: %#v %v", dsn, usage, err)
+		}
+
+		if err := a.Tx(func(tx *sql.Tx) error {
+			return a.PutTx(tx, "proposal", propID, map[string]any{
+				"id": propID, "case_id": caseID, "tenant_id": "tenant-b", "lesson_ids": []string{lessonID},
+			})
+		}); err == nil {
+			t.Fatalf("%s PutTx with a foreign body tenant_id succeeded", dsn)
+		}
+		usage, err = b.ListLessonUsage(lessonID)
+		if err != nil || len(usage) != 0 {
+			t.Fatalf("%s PutTx wrote tenant B lesson_usage: %#v %v", dsn, usage, err)
+		}
+		if got, err := b.Get("proposal", propID); err != nil || got != nil {
+			t.Fatalf("%s PutTx created tenant B proposal: %#v %v", dsn, got, err)
+		}
+
+		if err := a.AppendEvent("2026-01-01T00:00:00.000000000Z", "created", map[string]any{
+			"id": eventMark, "tenant_id": "tenant-b",
+		}); err == nil {
+			t.Fatalf("%s AppendEvent with a foreign body tenant_id succeeded", dsn)
+		}
+		events, err := b.Events()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range events {
+			if ev.Body["id"] == eventMark {
+				t.Fatalf("%s AppendEvent wrote tenant B event: %#v", dsn, ev)
+			}
+		}
+
+		if err := a.Put("case", caseID+"-ok", map[string]any{"id": caseID + "-ok", "tenant_id": "tenant-a", "owner": "a"}); err != nil {
+			t.Fatalf("%s matching body tenant_id refused: %v", dsn, err)
+		}
+		_ = st.Close()
+	}
+}

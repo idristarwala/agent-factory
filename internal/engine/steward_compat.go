@@ -6,6 +6,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 	"github.com/idristarwala/agent-factory/internal/steward"
 )
@@ -91,10 +92,6 @@ func CheckBuildTokenLimit(tokens int) error {
 	return steward.CheckBuildTokenLimit(tokens)
 }
 
-func hideCases(practice []LabeledCase, hidden []int, from int) []int {
-	return steward.HideCases(practice, hidden, from)
-}
-
 func addScores(parts ...model.SwarmScore) model.SwarmScore { return steward.AddScores(parts...) }
 
 func pastAnswerMatches(d model.Domain, got, want any) bool {
@@ -150,6 +147,7 @@ func (h factoryStewardHost) Person(id string) (model.Person, error) { return h.f
 func (h factoryStewardHost) StewardProvider() providers.Provider {
 	return h.f.ProviderFor(providers.RoleSteward)
 }
+func (h factoryStewardHost) TraceContext() context.Context             { return h.f.baseContext() }
 func (h factoryStewardHost) GetDomain(id string) (model.Domain, error) { return h.f.getDomain(id) }
 func (h factoryStewardHost) Save(kind, id string, value any) error     { return h.f.save(kind, id, value) }
 func (h factoryStewardHost) ClaimBuildLease(id, token string, ttl time.Duration) (bool, error) {
@@ -204,7 +202,15 @@ func (h factoryStewardHost) TryDefinition(ctx context.Context, def *domains.Doma
 	return h.f.tryDefinition(ctx, def)
 }
 func (h factoryStewardHost) ScoreDefinition(ctx context.Context, def *domains.Domain, rules []model.Lesson, cases []steward.Case, team bool) model.SwarmScore {
-	return h.f.scoreDefinition(ctx, def, rules, cases, team)
+	ctx, span := obs.Start(ctx, "steward.score", obs.WithAttrs("agent_factory.cases.count", len(cases), "agent_factory.team", team))
+	defer span.End()
+	score := h.f.scoreDefinition(ctx, def, rules, cases, team)
+	span.Set("agent_factory.cases.correct", score.Correct)
+	span.Set("agent_factory.cases.errors", score.Errors)
+	return score
+}
+func (h factoryStewardHost) PackTools(ctx context.Context, d model.Domain) ([]map[string]any, error) {
+	return h.f.packTools(ctx, d)
 }
 func (h factoryStewardHost) AdoptDefinition(in steward.BuildSwarmInput, def *domains.Domain, build model.SwarmBuild) (model.Domain, error) {
 	return h.f.adoptDefinition(in, def, build)
@@ -238,6 +244,9 @@ func (h factoryStewardHost) RequireRuleAuthority(actorID string, d model.Domain)
 }
 func (h factoryStewardHost) CallCost(usage providers.Usage, modelID string) float64 {
 	return usageCostModel(model.Domain{}, usage, 0, modelID)
+}
+func (h factoryStewardHost) StartDatasetInvestigation(ctx context.Context, domainID, question string, datasets map[string][]map[string]any) (model.InvestigationRun, error) {
+	return h.f.StartDatasetInvestigation(ctx, domainID, question, datasets)
 }
 
 // requireBuilder allows only an owner to build or change a team.

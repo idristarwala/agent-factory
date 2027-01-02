@@ -10,6 +10,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/llm"
 	"github.com/idristarwala/agent-factory/internal/mcp"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/source"
 )
 
@@ -24,7 +25,12 @@ func sourceLookup(src source.Source, req source.Request) source.Lookup {
 }
 
 func (f *Factory) lookupSourceAsOf(ctx context.Context, src source.Source, req source.Request) source.Lookup {
-	return f.guardSourceLookup(ctx, sourceLookup(src, req), req)
+	ctx, span := obs.Start(ctx, "source.lookup", obs.WithAttrs("agent_factory.source", req.Fact))
+	defer span.End()
+	req.Context = obs.Detach(ctx)
+	lookup := f.guardSourceLookup(ctx, sourceLookup(src, req), req)
+	span.Set("agent_factory.source.status", string(lookup.Status))
+	return lookup
 }
 
 func refuseHTTPSources(raw []map[string]any, servers []domains.MCPServer) error {
@@ -137,15 +143,16 @@ func (f *Factory) bindDeclarativeSources(loaded *domains.Domain, fromHTTP bool) 
 	decl.Policy = f.EgressPolicy()
 	decl.MCP = domainMCPCaller{factory: f, domainID: loaded.ID}
 	f.mu.Lock()
-	if prev := f.Declaratives[loaded.ID]; prev != nil {
+	key := f.mapKey(loaded.ID)
+	if prev := f.Declaratives[key]; prev != nil && !f.borrowed[prev] {
 		_ = prev.Close()
 	}
 	if f.Declaratives == nil {
 		f.Declaratives = map[string]*source.Declarative{}
 	}
-	f.Declaratives[loaded.ID] = decl
-	custom := f.CustomSources[loaded.ID]
-	f.Sources[loaded.ID] = source.Bind(custom, decl)
+	f.Declaratives[key] = decl
+	custom := f.CustomSources[key]
+	f.Sources[key] = source.Bind(custom, decl)
 	f.mu.Unlock()
 	_ = fromHTTP
 	return nil
@@ -155,7 +162,9 @@ func (f *Factory) closeDeclaratives() {
 	f.mu.Lock()
 	items := make([]*source.Declarative, 0, len(f.Declaratives))
 	for _, item := range f.Declaratives {
-		items = append(items, item)
+		if !f.borrowed[item] {
+			items = append(items, item)
+		}
 	}
 	f.Declaratives = map[string]*source.Declarative{}
 	f.mu.Unlock()
@@ -169,7 +178,7 @@ type domainMCPCaller struct {
 	domainID string
 }
 
-func (c domainMCPCaller) CallReadOnly(server, tool string, args map[string]any) (any, error) {
+func (c domainMCPCaller) CallReadOnly(ctx context.Context, server, tool string, args map[string]any) (any, error) {
 	d, err := c.factory.getDomain(c.domainID)
 	if err != nil {
 		return nil, err
@@ -181,8 +190,11 @@ func (c domainMCPCaller) CallReadOnly(server, tool string, args map[string]any) 
 	if sess == nil {
 		return nil, fmt.Errorf("mcp server %s is not connected", server)
 	}
+	if err := c.factory.refreshMCPTools(d, sess); err != nil {
+		return nil, err
+	}
 	loaded := c.factory.loadedDomain(d.ID)
-	for _, item := range sess.tools {
+	for _, item := range c.factory.mcpTools(sess) {
 		if item.Server != server {
 			continue
 		}
@@ -199,9 +211,12 @@ func (c domainMCPCaller) CallReadOnly(server, tool string, args map[string]any) 
 		if item.Client == nil {
 			return nil, fmt.Errorf("mcp tool %s has no client", tool)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, loaded))
+		ctx, cancel := context.WithTimeout(ctx, toolTimeout(d, loaded))
 		defer cancel()
 		return item.Client.CallTool(ctx, name, args)
+	}
+	if c.factory.mcpToolHeld(sess, server, tool) {
+		return nil, fmt.Errorf("mcp tool %s/%s changed and waits for approval", server, tool)
 	}
 	return nil, fmt.Errorf("unknown mcp tool %s/%s", server, tool)
 }
@@ -219,13 +234,8 @@ func (c domainMCPCaller) clientFor(server string) (*mcp.Client, model.Domain, Lo
 		return nil, d, LoadedDomain{}, fmt.Errorf("mcp server %s is not connected", server)
 	}
 	loaded := c.factory.loadedDomain(d.ID)
-	for _, item := range sess.tools {
-		if item.Server == server && item.Client != nil {
-			return item.Client, d, loaded, nil
-		}
-	}
-	for i, item := range loaded.MCP {
-		if item.Name == server && i < len(sess.clients) {
+	for i, item := range sess.servers {
+		if item.Name == server {
 			return sess.clients[i], d, loaded, nil
 		}
 	}
@@ -235,12 +245,12 @@ func (c domainMCPCaller) clientFor(server string) (*mcp.Client, model.Domain, Lo
 	return nil, d, loaded, fmt.Errorf("mcp server %s is not connected", server)
 }
 
-func (c domainMCPCaller) ReadResource(server, uri string) (any, error) {
+func (c domainMCPCaller) ReadResource(ctx context.Context, server, uri string) (any, error) {
 	client, d, loaded, err := c.clientFor(server)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, loaded))
+	ctx, cancel := context.WithTimeout(ctx, toolTimeout(d, loaded))
 	defer cancel()
 	contents, err := client.ReadResource(ctx, uri)
 	if err != nil {
@@ -257,12 +267,12 @@ func (c domainMCPCaller) ReadResource(server, uri string) (any, error) {
 	return text, nil
 }
 
-func (c domainMCPCaller) GetPrompt(server, name string, args map[string]any) (any, error) {
+func (c domainMCPCaller) GetPrompt(ctx context.Context, server, name string, args map[string]any) (any, error) {
 	client, d, loaded, err := c.clientFor(server)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout(d, loaded))
+	ctx, cancel := context.WithTimeout(ctx, toolTimeout(d, loaded))
 	defer cancel()
 	return client.GetPrompt(ctx, name, args)
 }
