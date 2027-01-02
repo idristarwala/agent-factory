@@ -23,6 +23,7 @@ from proveit.baselines.forecasting import (  # noqa: E402
     prophet_forecast,
 )
 from proveit.catalog import holdout_manifest  # noqa: E402
+from proveit.fdr import _binary as find_binary  # noqa: E402
 from proveit.fdr import clopper_pearson_interval  # noqa: E402
 from proveit.lift import compute_lift  # noqa: E402
 from proveit.runner import run_forecast_baselines, run_offline_suite  # noqa: E402
@@ -106,16 +107,54 @@ class SuiteHonestyTests(unittest.TestCase):
             self.assertNotEqual(lift.get("ci_low"), lift.get("ci_high"), method)
 
 
-class GeneralityHonestyTests(unittest.TestCase):
-    def test_empty_detector_does_not_use_oracle(self) -> None:
-        from harness import generality
+class ForecastHonestyTests(unittest.TestCase):
+    def test_cases_are_independent(self) -> None:
+        from proveit.runner import forecast_cases
 
-        pack = REPO / "benchmarks" / "phase13" / "domains" / "energy-load"
-        with mock.patch.object(generality, "detect_rows", return_value=[]):
-            result = generality.evaluate_pack(pack, binary=None)
-        self.assertNotEqual(result.get("detector"), "oracle_fixture")
-        self.assertFalse(result.get("runnable"))
-        self.assertTrue(result.get("error"))
+        cases = forecast_cases()
+        self.assertGreaterEqual(len(cases), 50)
+        self.assertEqual(len({tuple(case["history"]) for case in cases}), len(cases))
+        self.assertEqual(len({case["seed"] for case in cases}), len(cases))
+        # A shifted copy of another case would share its sorted values.
+        self.assertEqual(len({tuple(sorted(case["history"][:24])) for case in cases if case["shape"] != "intermittent"}), 50)
+
+    @unittest.skipUnless(find_binary(), "agent-factory binary is required")
+    def test_forecasts_come_from_the_engine_not_the_last_value(self) -> None:
+        from proveit.runner import forecast_cases, run_agent_factory_forecasts
+
+        cases = [case for case in forecast_cases() if case["shape"] in ("daily_cycle", "rising_cycle")]
+        result = run_agent_factory_forecasts(cases)
+        # The engine may choose the last value for a noisy series, but a replayed
+        # baseline would match it on every series.
+        differs = [
+            any(abs(value - case["history"][-1]) > 1e-6 for value in point)
+            for case, point in zip(cases, result["predictions"])
+        ]
+        self.assertGreater(sum(differs), len(cases) / 2)
+        naive = sum(sum(abs(case["history"][-1] - v) for v in case["actual"]) / len(case["actual"]) for case in cases) / len(cases)
+        self.assertLess(result["mae"], naive)
+
+
+class GateHonestyTests(unittest.TestCase):
+    def test_false_finds_on_planted_trials_fail_the_gate(self) -> None:
+        from proveit.fdr import evaluate_gate
+
+        trials = [{"domain_id": "d", "seed": i, "kind": "null", "confirmed": 0, "false_discoveries": 0} for i in range(60)]
+        planted = [{"domain_id": "d", "seed": i, "kind": "planted", "confirmed": 2, "false_discoveries": 1, "true_hits": 1, "planted": 1} for i in range(4)]
+        with mock.patch("proveit.fdr.missing_null_controls", return_value=[]):
+            report = evaluate_gate(trials + planted, ["d"])
+            clean = evaluate_gate(trials + [{**row, "confirmed": 1, "false_discoveries": 0} for row in planted], ["d"])
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["domains"]["d"]["null_fdr"], 0.0)
+        self.assertEqual(report["domains"]["d"]["planted_fdr"], 0.5)
+        self.assertIn("planted trials", report["domains"]["d"]["reason"])
+        self.assertTrue(clean["passed"])
+
+    def test_no_two_domains_share_planted_rows(self) -> None:
+        from proveit.fdr import offline_scenarios
+
+        scenarios = offline_scenarios([], [7])
+        self.assertEqual(len({json.dumps(row["visible"], sort_keys=True) for row in scenarios}), len(scenarios))
 
 
 if __name__ == "__main__":

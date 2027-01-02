@@ -33,7 +33,7 @@ An investigation returns ranked patterns, an explicit "no pattern" result, or an
 ### How a pattern is confirmed
 
 1. The records are split. When they have timestamps, later windows are held out. Otherwise whole entities are held out. Agents search one part, and the other is held back.
-2. Agents look at the data, form ideas, and test them over up to 15 turns. Every comparison is counted, so trying many ideas raises the bar.
+2. Agents look at the data, form ideas, and test them over up to 15 turns. Then they look for the cause of what they found, for up to three more. Every comparison is counted, so trying many ideas raises the bar.
 3. Statistics are computed from the records by ordinary code, never taken from a model's answer.
 4. A pattern must hold on the held-back records, be large enough to matter, and pass a false-discovery correction.
 5. A finding is also checked against holiday, promo, and seasonal confounders, data-quality artifacts, and whether the query actually tests the stated claim. A novel mechanism is not dropped just because it is missing from the pack list.
@@ -194,4 +194,4 @@ Gemini workers, including OpenRouter models named `google/gemini-…`, receive t
 
 ## Learn from outcomes
 
-Send actual values to `POST /api/outcomes`. They are matched with earlier predictions, and a sustained error drafts a rule for approval. `GET /api/calibration` shows forecast accuracy, and `POST /api/backtests` replays the past using only the data available at the time. With `outcome_autonomy.enabled`, those outcomes also score findings and actions, set per-type trust, apply the learned calibration scale, and roll back degrading changes. See `GET /api/outcome-autonomy` and `agent-factory outcome-loop`.
+Send actual values to `POST /api/outcomes`. They are matched with earlier predictions, and a sustained error drafts a rule for approval. `GET /api/calibration` shows forecast accuracy, and `POST /api/backtests` replays the past using only the data available at the time. In an `autonomous` domain, or with `outcome_autonomy.enabled`, those outcomes also score findings and actions, set per-type trust, apply the learned calibration scale, and roll back degrading changes. Outcomes with a `source` and a `method` also teach the swarm and decide which kinds of pattern discovery looks at first. See `GET /api/outcome-autonomy` and `agent-factory outcome-loop`.

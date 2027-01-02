@@ -11,6 +11,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/actions"
 	"github.com/idristarwala/agent-factory/internal/causal"
+	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/optimize"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -28,6 +29,8 @@ type rolloutShop struct {
 	// lift is what the change does to profit in each changed store and day.
 	lift      func(day int) float64
 	truncated bool
+	// discounts puts past discounts in the history, which each raised profit by 20.
+	discounts bool
 }
 
 // shakyTarget loses a reply or fails an undo on demand, and counts what it took.
@@ -99,7 +102,14 @@ func (s *rolloutShop) rows() ([]map[string]any, int) {
 				v += s.lift(day)
 			}
 			on = on || changed[fmt.Sprintf("%s/%d", name, day)]
-			out = append(out, map[string]any{"store": name, "day": s.start.AddDate(0, 0, day).Format("2006-01-02"), "profit": v})
+			row := map[string]any{"store": name, "day": s.start.AddDate(0, 0, day).Format("2006-01-02"), "profit": v}
+			if s.discounts {
+				row["discount"] = 0.0
+				if day < rolloutHistory && math.Sin(float64(31*store*day+17*day*day+5*store)) > 0.3 {
+					row["discount"], row["profit"] = 1.0, v+20
+				}
+			}
+			out = append(out, row)
 		}
 	}
 	return out, today
@@ -224,6 +234,10 @@ func TestARolloutGoesFromFindingToVerifiedOutcomeWithoutAPerson(t *testing.T) {
 	outcomes, err := s.f.ListOutcomes(s.d.ID)
 	if err != nil || len(outcomes) != 2 || outcomes[0].FindingID != "fnd-1" || outcomes[0].ActionID+outcomes[1].ActionID != r.Stages[0].ActionID+r.Stages[1].ActionID && outcomes[1].ActionID+outcomes[0].ActionID != r.Stages[0].ActionID+r.Stages[1].ActionID {
 		t.Fatalf("outcomes %+v %v", outcomes, err)
+	}
+	scores, err := s.f.listKind("outcome_score")
+	if err != nil || len(scores) != 2 || asString(scores[0]["method"]) != "counterfactual" || asString(scores[1]["method"]) != "counterfactual" {
+		t.Fatalf("scores %+v %v", scores, err)
 	}
 	// The stores are free for the next change.
 	if found, err := s.f.InterventionCoordinator().AcquireExperimentLock(actions.ExperimentLock{ID: "next", DomainID: s.d.ID, EntityDimension: "store", TreatmentIDs: r.Groups.Canary, ControlIDs: r.Groups.Control}); err != nil {
@@ -534,6 +548,50 @@ func TestAWithdrawnFindingStopsTheFullRollout(t *testing.T) {
 	}
 }
 
+// A discovery swarm stores what it confirmed as a pattern and not as a finding.
+func TestAPatternTheSwarmConfirmedCanBeActedOn(t *testing.T) {
+	s := newRolloutShop(t, model.GovernanceAutonomous, model.RolloutPolicy{})
+	for id, verdict := range map[string]string{"pat-1": "supports", "pat-2": "insufficient", "pat-3": "supports"} {
+		if err := s.f.save("pattern", id, PatternValidation{ID: id, DomainID: s.d.ID, Statement: "overpriced " + id, Mechanism: "overpriced", Verdict: verdict, AdjustedP: 0.01}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.f.ReviewPattern("pat-3", "owner-1", "withdraw", "a data error", ""); err != nil {
+		t.Fatal(err)
+	}
+	c := domainCatalog{f: s.f, domain: s.d, investigationID: "inv-1"}
+	listed, err := c.ProposeChange(context.Background(), map[string]any{}, nil)
+	if text := fmt.Sprint(listed); err != nil || !strings.Contains(text, "pat-1") || strings.Contains(text, "pat-2") || strings.Contains(text, "pat-3") {
+		t.Fatalf("%v %v", listed, err)
+	}
+	in := s.proposal()
+	for _, id := range []string{"pat-2", "pat-3", "pat-9"} {
+		in.FindingID = id
+		if r, err := s.f.ProposeRollout(context.Background(), "", in); err == nil {
+			t.Fatalf("%s is not verified: %+v", id, r)
+		}
+	}
+	in.FindingID = "pat-1"
+	r, err := s.f.ProposeRollout(context.Background(), "", in)
+	if err != nil || r.Status != rollout.Proposed {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if again, err := s.f.ProposeRollout(context.Background(), "", in); err != nil || again.ID != r.ID {
+		t.Fatalf("the same proposal made two rollouts: %v", err)
+	}
+	if r = s.tick(t); r.Status != rollout.Canary {
+		t.Fatalf("canary: %s %s", r.Status, r.Reason)
+	}
+	// Withdrawing the pattern stops the change, also now that a finding stands for it.
+	if _, err := s.f.ReviewPattern("pat-1", "owner-1", "withdraw", "a data error", ""); err != nil {
+		t.Fatal(err)
+	}
+	s.days(5)
+	if r = s.tick(t); r.Status != rollout.Refused || len(strings.Fields(s.stores(t))) != 4 {
+		t.Fatalf("%s %s", r.Status, r.Reason)
+	}
+}
+
 func TestAnAgentProposesAChange(t *testing.T) {
 	s := newRolloutShop(t, model.GovernanceAutonomous, model.RolloutPolicy{})
 	c := domainCatalog{f: s.f, domain: s.d, investigationID: "inv-1"}
@@ -601,4 +659,49 @@ func TestPracticeModeSendsNothing(t *testing.T) {
 	if r := s.tick(t); r.Status != rollout.Practice || s.stores(t) != "" {
 		t.Fatalf("%s %s", r.Status, r.Reason)
 	}
+}
+
+// ActOnAPattern takes a pattern the discovery swarm confirmed in a domain that
+// exists through causal evidence, a canary and the full change, without a person.
+func ActOnAPattern(t *testing.T, f *Factory, domainID string) Rollout {
+	t.Helper()
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Clock = clock.NewFrozen()
+	s := &rolloutShop{f: f, arbiter: &arbiterFake{verdict: map[string]any{"verdict": "approve", "reason": "test", "confidence": 0.9}}, lift: func(int) float64 { return 20 }, discounts: true}
+	s.start = f.Clock.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -rolloutHistory)
+	f.ArbiterProvider = s.arbiter
+	d.AllowedActions, d.Sources = append(d.AllowedActions, "prices"), append(d.Sources, map[string]any{"name": "daily_sales"})
+	d.TrustLadder.DestructivePolicy = model.DestructivePolicyArbitrate
+	s.d = d
+	if err := f.save("domain", d.ID, d); err != nil {
+		t.Fatal(err)
+	}
+	if s.d, err = f.SetExecutionMode(d.ID, "owner-1", "live"); err != nil {
+		t.Fatal(err)
+	}
+	if s.file, err = target.NewLocalFile(target.FileConfig{Name: "prices", Path: filepath.Join(t.TempDir(), "prices.json")}); err != nil {
+		t.Fatal(err)
+	}
+	f.RegisterTarget("prices", s.file)
+	f.RegisterSource(d.ID, s)
+	if err := f.save("pattern", "pat-1", PatternValidation{ID: "pat-1", DomainID: d.ID, Statement: "profit is low where nothing is discounted", Mechanism: "overpriced", Verdict: "supports", AdjustedP: 0.01}); err != nil {
+		t.Fatal(err)
+	}
+	in, worth := s.proposal(), 1.0
+	in.FindingID, in.Simulation, in.Dose, in.MetricWorthUSD = "pat-1", nil, 1, &worth
+	in.Treatment = &causal.TreatmentSpec{Outcome: "profit", Treatment: "discount", Hold: []string{"store"}, Unit: "store", Time: "day"}
+	r, err := f.ProposeRollout(context.Background(), "", in)
+	if err != nil || r.Status != rollout.Proposed || r.Evidence["treatment_effect"] == nil {
+		t.Fatalf("propose: %s %s %v", r.Status, r.Reason, err)
+	}
+	for _, want := range []string{rollout.Canary, rollout.Full, rollout.Complete} {
+		if r = s.tick(t); r.Status != want {
+			t.Fatalf("%s instead of %s: %s %+v", r.Status, want, r.Reason, r.Readings)
+		}
+		s.days(5)
+	}
+	return r
 }

@@ -58,7 +58,7 @@ func addDiscoverySchemas(components schemaDoc) {
 		"actor_id": text, "created_at": text, "updated_at": text,
 	})
 	components["ExperimentReadoutRequest"] = objectSchema([]string{"domain_id", "rows", "spec", "higher_is_better"}, schemaDoc{
-		"domain_id": text, "rows": list(free), "spec": ref("ReadoutSpec"), "ended_at": text, "reserved_from": text,
+		"domain_id": text, "rows": list(free), "spec": ref("ReadoutSpec"), "ended_at": text, "reserved_from": text, "source": text,
 		"finding_id": text, "finding_type": text, "finding_claim": text, "higher_is_better": yes,
 	})
 	components["ExperimentReadout"] = objectSchema([]string{"id", "domain_id", "spec", "readout", "verified", "created_at"}, schemaDoc{

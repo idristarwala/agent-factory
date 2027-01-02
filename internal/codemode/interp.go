@@ -43,6 +43,7 @@ type evalState struct {
 	maxRows         int
 	stepsCharged    int
 	maxChargedSteps int
+	regexes         map[string]compiledRegex
 	outOfMemory     bool
 	mu              sync.Mutex
 }
@@ -63,11 +64,11 @@ func EvalLimits(ctx context.Context, script string, allowed []string, host Host,
 	if len(script) > limits.MaxScript {
 		return Result{}, fmt.Errorf("code_mode script exceeds %d bytes", limits.MaxScript)
 	}
-	if looksLikeJSONBatch(script) {
-		return evalJSONBatch(script, allowed, host)
-	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if looksLikeJSONBatch(script) {
+		return evalJSONBatch(ctx, script, allowed, host, limits)
 	}
 	return evalStarlark(ctx, script, allowed, host, limits, nil)
 }
@@ -91,6 +92,8 @@ func Parse(script string) error {
 
 // EvalPure runs a Starlark script with caller-supplied globals and no tool host.
 // The interpreter exposes no filesystem, network, process, eval, or call APIs.
+// Every global the script set is returned, except functions it defined. When the
+// script sets result, a helper variable that is too large to copy out is left out.
 func EvalPure(ctx context.Context, script string, vars map[string]any, limits Limits) (Result, error) {
 	limits = limits.withDefaults()
 	script = strings.TrimSpace(script)
@@ -105,18 +108,55 @@ func EvalPure(ctx context.Context, script string, vars map[string]any, limits Li
 	}
 	ctx, cancel := context.WithTimeout(ctx, limits.Timeout)
 	defer cancel()
-	got, globals, raw, err := evalStarlarkGlobals(ctx, script, nil, nil, limits, vars)
+	got, state, globals, err := evalStarlarkGlobals(ctx, script, nil, nil, limits, vars)
 	if err != nil {
 		return Result{}, err
 	}
-	if raw != nil {
-		if v, ok := raw["__result__"]; ok {
-			got.Value = fromStarlark(v)
-			return got, nil
-		}
+	if _, ok := globals["__result__"]; ok {
+		return got, nil
 	}
-	got.Value = globals
+	// One converter for all globals, so many names for one large value cannot
+	// multiply past the memory cap.
+	conv := newConverter(state.maxAlloc)
+	exported := map[string]any{}
+	names := globals.Keys()
+	if _, ok := globals["result"]; ok {
+		names = append([]string{"result"}, names...)
+	}
+	for _, name := range names {
+		item := globals[name]
+		if _, done := exported[name]; done || hiddenGlobal(name, item) {
+			continue
+		}
+		value, err := conv.convert(item, 0)
+		if _, answered := exported["result"]; answered && errors.Is(err, errValueTooLarge) {
+			continue
+		}
+		if err != nil {
+			return Result{}, err
+		}
+		exported[name] = value
+	}
+	got.Value = exported
 	return got, nil
+}
+
+// RunWithVars is Run for a script that also receives caller-supplied globals.
+func RunWithVars(ctx context.Context, script string, vars map[string]any, tools []string, host Host, limits Limits) (Result, error) {
+	limits = limits.withDefaults()
+	script = strings.TrimSpace(script)
+	if script == "" {
+		return Result{}, fmt.Errorf("starlark script is required")
+	}
+	if len(script) > limits.MaxScript {
+		return Result{}, fmt.Errorf("starlark script exceeds %d bytes", limits.MaxScript)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, limits.Timeout)
+	defer cancel()
+	return evalStarlark(ctx, script, tools, host, limits, vars)
 }
 
 func looksLikeJSONBatch(script string) bool {
@@ -124,7 +164,8 @@ func looksLikeJSONBatch(script string) bool {
 	return strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[")
 }
 
-func evalJSONBatch(script string, allowed []string, host Host) (Result, error) {
+func evalJSONBatch(ctx context.Context, script string, allowed []string, host Host, limits Limits) (Result, error) {
+	state := &evalState{maxAlloc: limits.MemoryMB * 1024 * 1024}
 	allow := map[string]bool{}
 	for _, name := range allowed {
 		allow[name] = true
@@ -166,8 +207,17 @@ func evalJSONBatch(script string, allowed []string, host Host) (Result, error) {
 		if host == nil {
 			return Result{}, fmt.Errorf("code_mode host is required")
 		}
+		if ctx.Err() != nil {
+			return Result{}, fmt.Errorf("code_mode timeout: %w", ctx.Err())
+		}
 		value, err := host(tool, args)
 		if err != nil {
+			return Result{}, err
+		}
+		if ctx.Err() != nil {
+			return Result{}, fmt.Errorf("code_mode timeout: %w", ctx.Err())
+		}
+		if err := state.account(value); err != nil {
 			return Result{}, err
 		}
 		id := strings.TrimSpace(fmt.Sprint(item["id"]))
@@ -185,7 +235,7 @@ func evalStarlark(ctx context.Context, script string, allowed []string, host Hos
 	return got, err
 }
 
-func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, host Host, limits Limits, vars map[string]any) (result Result, exports map[string]any, raw starlark.StringDict, err error) {
+func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, host Host, limits Limits, vars map[string]any) (result Result, final *evalState, raw starlark.StringDict, err error) {
 	allow := map[string]bool{}
 	for _, name := range allowed {
 		allow[name] = true
@@ -235,6 +285,9 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 		"range":   starlark.NewBuiltin("range", boundedRange(DefaultMaxRange)),
 	}
 	predeclared["sum"] = starlark.NewBuiltin("sum", state.statSum)
+	for name, module := range pureModules(state) {
+		predeclared[name] = module
+	}
 	predeclared[codemodeMulName] = starlark.NewBuiltin(codemodeMulName, state.builtinMul)
 	predeclared[codemodeAddName] = starlark.NewBuiltin(codemodeAddName, state.builtinAdd)
 	predeclared[codemodeAppendName] = starlark.NewBuiltin(codemodeAppendName, state.builtinAppend)
@@ -259,7 +312,7 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 	predeclared["list"] = starlark.NewBuiltin("list", state.builtinList)
 	predeclared["tuple"] = starlark.NewBuiltin("tuple", state.builtinTuple)
 	predeclared["sorted"] = starlark.NewBuiltin("sorted", state.builtinSorted)
-	if vars == nil {
+	if host != nil && len(allowed) > 0 {
 		predeclared["call"] = starlark.NewBuiltin("call", state.builtinCall)
 	}
 	for name, value := range vars {
@@ -283,24 +336,19 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 		}
 		return Result{}, nil, nil, fmt.Errorf("code_mode: %w", err)
 	}
-	value := starlarkResult(globals)
+	value, err := state.starlarkResult(globals)
+	if err != nil {
+		return Result{}, nil, nil, err
+	}
 	if err := state.account(value); err != nil {
 		return Result{}, nil, nil, err
 	}
-	exported := map[string]any{}
-	for name, item := range globals {
-		if strings.HasPrefix(name, "_") {
-			continue
-		}
-		exported[name] = fromStarlark(item)
-	}
-	return Result{Value: value, Calls: state.calls, Steps: int(thread.ExecutionSteps())}, exported, globals, nil
+	return Result{Value: value, Calls: state.calls, Steps: int(thread.ExecutionSteps())}, state, globals, nil
 }
 
 func prepareStarlark(script string) string {
 	lines := strings.Split(script, "\n")
 	rewritten := make([]string, 0, len(lines)+3)
-	hasReturn := false
 	for _, line := range lines {
 		trim := strings.TrimSpace(line)
 		if strings.HasPrefix(trim, "let ") {
@@ -308,13 +356,11 @@ func prepareStarlark(script string) string {
 			trim = strings.TrimSpace(strings.TrimPrefix(trim, "let "))
 			line = indent + trim
 		}
-		if strings.HasPrefix(strings.TrimSpace(line), "return ") || strings.TrimSpace(line) == "return" {
-			hasReturn = true
-		}
 		rewritten = append(rewritten, line)
 	}
-	if !hasReturn {
-		return strings.Join(rewritten, "\n")
+	src := strings.Join(rewritten, "\n")
+	if !hasScriptReturn(src) {
+		return src
 	}
 	var b strings.Builder
 	b.WriteString("def __codemode():\n")
@@ -331,26 +377,58 @@ func prepareStarlark(script string) string {
 	return b.String()
 }
 
-func starlarkResult(globals starlark.StringDict) any {
-	if v, ok := globals["__result__"]; ok {
-		return fromStarlark(v)
+// hasScriptReturn reports whether a return belongs to the script itself. A
+// return inside a helper function does not count, while one inside a top-level
+// if or for block does.
+func hasScriptReturn(src string) bool {
+	file, err := starlarkFileOptions().Parse("code_mode.star", src, 0)
+	if err != nil {
+		// The same error is reported when the script runs.
+		return false
 	}
-	if v, ok := globals["result"]; ok {
-		return fromStarlark(v)
+	found := false
+	syntax.Walk(file, func(n syntax.Node) bool {
+		switch n.(type) {
+		case *syntax.DefStmt:
+			return false
+		case *syntax.ReturnStmt:
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// hiddenGlobal skips private names and helper functions, which are not results.
+func hiddenGlobal(name string, value starlark.Value) bool {
+	_, isFunc := value.(*starlark.Function)
+	return isFunc || strings.HasPrefix(name, "_")
+}
+
+func (s *evalState) starlarkResult(globals starlark.StringDict) (any, error) {
+	for _, name := range []string{"__result__", "result"} {
+		if v, ok := globals[name]; ok {
+			return s.fromStarlark(v)
+		}
 	}
+	conv := newConverter(s.maxAlloc)
 	out := map[string]any{}
-	for name, value := range globals {
-		if strings.HasPrefix(name, "_") {
+	for name, item := range globals {
+		if hiddenGlobal(name, item) {
 			continue
 		}
-		out[name] = fromStarlark(value)
+		value, err := conv.convert(item, 0)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = value
 	}
 	if len(out) == 1 {
 		for _, v := range out {
-			return v
+			return v, nil
 		}
 	}
-	return out
+	return out, nil
 }
 
 func (s *evalState) builtinCall(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -368,7 +446,10 @@ func (s *evalState) builtinCall(_ *starlark.Thread, _ *starlark.Builtin, args st
 	}
 	parsed := map[string]any{}
 	if rawArgs != nil && rawArgs != starlark.None {
-		converted := fromStarlark(rawArgs)
+		converted, err := s.fromStarlark(rawArgs)
+		if err != nil {
+			return nil, err
+		}
 		m, ok := converted.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("code_mode call args must be an object")
@@ -486,48 +567,5 @@ func toStarlark(v any) (starlark.Value, error) {
 			return starlark.String(string(raw)), nil
 		}
 		return toStarlark(decoded)
-	}
-}
-
-func fromStarlark(v starlark.Value) any {
-	if v == nil || v == starlark.None {
-		return nil
-	}
-	switch t := v.(type) {
-	case starlark.Bool:
-		return bool(t)
-	case starlark.String:
-		return string(t)
-	case starlark.Int:
-		if i, ok := t.Int64(); ok {
-			return i
-		}
-		return t.String()
-	case starlark.Float:
-		return float64(t)
-	case *starlark.List:
-		out := make([]any, 0, t.Len())
-		iter := t.Iterate()
-		defer iter.Done()
-		var item starlark.Value
-		for iter.Next(&item) {
-			out = append(out, fromStarlark(item))
-		}
-		return out
-	case starlark.Tuple:
-		out := make([]any, 0, t.Len())
-		for i := 0; i < t.Len(); i++ {
-			out = append(out, fromStarlark(t.Index(i)))
-		}
-		return out
-	case *starlark.Dict:
-		out := map[string]any{}
-		for _, item := range t.Items() {
-			key := fmt.Sprint(fromStarlark(item[0]))
-			out[key] = fromStarlark(item[1])
-		}
-		return out
-	default:
-		return v.String()
 	}
 }

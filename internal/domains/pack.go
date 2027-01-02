@@ -62,8 +62,8 @@ func readPack(dir string) (*packFiles, error) {
 		pack.Schema = schema
 		pack.HasSchema = true
 	}
-	if rules, err := readOptional(dir, "rules.yaml", "rules.json", "policies.yaml", "policies.json"); err == nil && rules != nil {
-		pack.Policies = rules
+	if pack.Policies, err = readPolicies(dir); err != nil {
+		return nil, err
 	}
 	promptsDir := filepath.Join(dir, "prompts")
 	if entries, err := os.ReadDir(promptsDir); err == nil {

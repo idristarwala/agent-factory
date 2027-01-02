@@ -54,6 +54,8 @@ type ArbiterReceipt struct {
 	CostUSD    float64        `json:"cost_usd"`
 	Usage      map[string]any `json:"usage,omitempty"`
 	Source     string         `json:"source"`
+	ToolCallID string         `json:"tool_call_id,omitempty"`
+	DeferredID string         `json:"deferred_id,omitempty"`
 	CreatedAt  string         `json:"created_at"`
 }
 
@@ -105,13 +107,15 @@ type CriticSource struct {
 
 // CriticObjection is one labeled argument against a proposed action.
 type CriticObjection struct {
-	ID       string        `json:"id,omitempty"`
-	Claim    string        `json:"claim"`
-	Label    string        `json:"label"`
-	Source   *CriticSource `json:"source,omitempty"`
-	Damage   float64       `json:"damage,omitempty"`
-	Guess    bool          `json:"guess,omitempty"`
-	Verified *bool         `json:"verified,omitempty"`
+	ID     string        `json:"id,omitempty"`
+	Claim  string        `json:"claim"`
+	Label  string        `json:"label"`
+	Source *CriticSource `json:"source,omitempty"`
+	// Quote is the value the critic read at Source. It is compared with the record.
+	Quote    any     `json:"quote,omitempty"`
+	Damage   float64 `json:"damage,omitempty"`
+	Guess    bool    `json:"guess,omitempty"`
+	Verified *bool   `json:"verified,omitempty"`
 }
 
 // CriticContext is the isolated input given to the critic. It never includes
@@ -132,11 +136,16 @@ type CriticFixture struct {
 
 // CriticReview is the persisted critic result for one costly or irreversible action.
 type CriticReview struct {
-	ID                 string            `json:"id"`
-	CaseID             string            `json:"case_id"`
-	DomainID           string            `json:"domain_id"`
-	ActionID           string            `json:"action_id,omitempty"`
-	ToolName           string            `json:"tool_name,omitempty"`
+	ID       string `json:"id"`
+	CaseID   string `json:"case_id"`
+	DomainID string `json:"domain_id"`
+	ActionID string `json:"action_id,omitempty"`
+	ToolName string `json:"tool_name,omitempty"`
+	// ActionHash covers the exact action and arguments. An approval holds only for them.
+	ActionHash string `json:"action_hash,omitempty"`
+	// Source is model, fixture, offline, or fail_closed.
+	Source             string            `json:"source,omitempty"`
+	Model              string            `json:"model,omitempty"`
 	Trigger            string            `json:"trigger"`
 	Context            CriticContext     `json:"context"`
 	Objections         []CriticObjection `json:"objections"`

@@ -70,10 +70,16 @@ type SwarmBuild struct {
 	GoalMet *bool `json:"goal_met,omitempty"`
 	// AnswerChecks are the past answers the evidence contradicts, and what became of them.
 	AnswerChecks []AnswerCheck `json:"answer_checks,omitempty"`
+	// OutcomeCases counts the cases whose right answer is a verified outcome
+	// instead of a person's decision. OutcomeSources lists the newest of them.
+	OutcomeCases   int                 `json:"outcome_cases,omitempty"`
+	OutcomeSources []OutcomeProvenance `json:"outcome_sources,omitempty"`
+	// TrackRecord is how earlier discovered problems and actions turned out.
+	TrackRecord []OutcomeTrack `json:"track_record,omitempty"`
 	// AnswersNote says why past answers were used as given although many looked wrong.
 	AnswersNote string `json:"answers_note,omitempty"`
-	// AsGiven is the result's score against the held-back answers as they were
-	// before this build's last checks. It is empty when those changed nothing.
+	// AsGiven is set only on older builds, whose checks could change held-back
+	// answers: the score against those answers as they were given.
 	AsGiven *SwarmScore `json:"as_given,omitempty"`
 	// Rules were supplied with the goal or are already on for the domain.
 	Rules      []RuleRef `json:"rules,omitempty"`

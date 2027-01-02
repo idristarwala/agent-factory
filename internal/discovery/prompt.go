@@ -185,11 +185,14 @@ func tableViews(tables []DiscoveryTable) [3][]map[string]any {
 
 // discoveryPlanSchema lists the keys an answer may have. A model fills in whatever
 // it is offered, so each part of a run is offered only what it is for.
-func discoveryPlanSchema(testing bool) map[string]any {
+func discoveryPlanSchema(testing, explaining bool) map[string]any {
 	object := map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
 	keys := map[string]any{"notes": map[string]any{"type": "string"}, "explore": object, "hypotheses": object, "dropped": object}
 	if testing {
 		keys["findings"], keys["tests"] = object, object
+	}
+	if explaining {
+		keys["causes"] = object
 	}
 	schema := map[string]any{"type": "object", "additionalProperties": false, "properties": keys}
 	if !testing {
@@ -212,14 +215,17 @@ func discoveryMechanisms(d model.Domain, packFits bool) []string {
 }
 
 func (x *exploration) instructions(turn int) string {
-	if x.testing {
+	switch {
+	case x.explaining:
+		return discoveryCausePrompt(x.req, turn, x.turnsEnd)
+	case x.testing:
 		return discoveryTestPrompt(x.req, x.keys, x.measure, turn, x.turns)
 	}
 	return discoveryLookPrompt(x.req, turn, x.turns)
 }
 
 const discoverySQLNotes = `SQL is one SELECT that may JOIN the named tables, or read the records union. A column whose name is a reserved word is also available under a safe alias, such as sql_table for table. Use that alias, or quote the original name.
-Starlark is not Python: no imports, classes, "is", "**", f-strings, try, or list.sort (use sorted). sum, min, max, len and the stats module work. Set result to what you want to see. Globals: records, tables, table_schemas, time_fields. Every row is in records, including a table column that names the source table. tables holds the same rows split by table name, with numbers, booleans, and dates kept as typed values.`
+Starlark is not Python: no imports, classes, "is", "**", f-strings, try, or list.sort (use sorted). sum, min, max, len and the stats, math, time, json and re modules work (math.log/exp/sqrt/pow/floor/ceil/round, time.parse_time/days_between/add_days/day_of_week/week_of_year, json.encode/decode, re.match/search/findall/sub). Set result to what you want to see. Globals: records, tables, table_schemas, time_fields. Every row is in records, including a table column that names the source table. tables holds the same rows split by table name, with numbers, booleans, and dates kept as typed values.`
 
 // discoveryLookPrompt is for the turns in which the agent finds its own way around
 // the data. It says nothing about tests, so that the agent thinks about the
@@ -234,6 +240,7 @@ What you have:
 - observations: what your queries returned. "recent" holds full results. "earlier" holds only the start of each. To see one in full again, run the same query again.
 - notes: what you wrote down last time.
 - ledger: "current" holds the problems you suspect. "settled" holds what was dropped or rejected.
+- track_record: how each kind of finding turned out later, when known. It proves nothing about this data.
 
 Return one JSON object with these keys. Nothing happens on a turn without "explore", so every answer has it until you have looked everywhere.
 - "explore": up to %d queries, as [{"sql": "..."}] or [{"starlark": "..."}]. You see up to %d rows of each on the next turn. Use all of them while there is something to look at.
@@ -260,6 +267,7 @@ Goal: %s
 
 What you have:
 - ledger: "current" holds the problems you suspect and the findings that passed. "settled" holds what was rejected, with the reasons, or dropped. Test every open problem. When a test was rejected because of how you measured it, test it again in a better way.
+- track_record: how each kind of finding turned out later, when known. It proves nothing about this data.
 - observations: what your queries returned. "recent" holds full results. "earlier" holds only the start of each. To see one in full again, run the same query again.
 - notes: what you wrote down last time. Return "notes" to replace them.
 - tables: every table with its columns. Suggested slice_keys are %v and the suggested measure is %q, but do not stop there.
@@ -287,4 +295,33 @@ Rules:
 - When every problem is settled and nothing is left to look at, return empty lists. If the data looks like noise, that is a good answer.
 
 %s`, turn, turns, clipDiscoveryText(req.Question, 4000), keys, measure, explorePerTurn, exploreMaxRows, discoverySQLNotes))
+}
+
+// discoveryCausePrompt is for the turns in which the agent explains what it found.
+func discoveryCausePrompt(req Request, turn, turns int) string {
+	return strings.TrimSpace(fmt.Sprintf(`You are an analyst with access to an organization's data. You found problems in it, and the engine confirmed that they are real. Now find out why each one happens. This is turn %d of %d.
+Goal: %s
+
+What you have:
+- ledger: under "current", the entries with the status "supported" are your confirmed findings, each with an id. Their slice and numbers are settled. Their cause may be missing, guessed, or only a symptom.
+- observations: what your queries returned. "recent" holds full results. "earlier" holds only the start of each.
+- notes: what you wrote down last time. Return "notes" to replace them.
+- tables: every table with its columns.
+- not_looked_at: what none of your queries has read yet. A cause can be there.
+
+How to find a cause:
+- Write down two or three different explanations for each finding, and for each one what the data would show if it were true. Then run the query that tells them apart.
+- Go through the other tables. What did the affected rows share that the rest did not: a supplier, a person, a machine, a product, a setting, a price, an earlier step that came late or went missing? What changed at the time the problem began? Compare the affected rows with the unaffected ones, before and after.
+- Ask why once more. If a value is off because another value is off, follow that one. Two findings can have one cause.
+- A part that holds the whole problem explains it better than the part you reported.
+
+Return JSON with these keys. Leave out what you do not need.
+- "explore": up to %d queries, as [{"sql": "..."}] or [{"starlark": "..."}]. You see up to %d rows of each on the next turn.
+- "causes": as [{"id", "statement", "query"}]. id is the finding. statement replaces its text: one or two sentences on what is wrong, where, since when, and what causes it, with the numbers. query is the query you ran that shows the cause, exactly as you ran it. Give a cause only when the data shows it. When nothing in the data explains a finding, leave it as it is.
+- "findings": the problem the cause itself is, when it lies in another slice or another value than the finding, as [{"mechanism", "slice", "measure", "statement", "compare_with", "values"}]. The engine tests it like every other. compare_with is "past" or "others". values is {"sql": "..."} with one row for each slice value and day (or record), for every slice and not only yours, with the slice's columns, the date, and the value in a column named like measure.
+- "notes": what you know so far about the causes.
+
+When every cause is settled, return an empty "explore" list.
+
+%s`, turn, turns, clipDiscoveryText(req.Question, 4000), explorePerTurn, exploreMaxRows, discoverySQLNotes))
 }

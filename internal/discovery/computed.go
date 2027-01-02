@@ -25,7 +25,9 @@ const (
 	burstSpread  = 2
 	// trimPeers is how many peers it takes to leave one with the same problem out, so
 	// that two such slices do not hide each other.
-	trimPeers = 7
+	trimPeers = 5
+	// trimMost is how many such peers are left out at most.
+	trimMost = 2
 	// fewPeersRatio is how many times higher or lower a slice has to be when there are
 	// too few others to show how much they usually differ.
 	// Otherwise the gap has to be this many times the usual movement.
@@ -584,6 +586,7 @@ func insideNormalSpread(hit Pattern, records []map[string]any, measure string) (
 // clearly on one column and at least somewhat on every other. If not, a slice such
 // as one lab and one test would pass only because that test is slow in every lab.
 func peerSpread(hit Pattern, records []map[string]any, measure string) ([]string, bool) {
+	hit.Slice = neededColumns(hit.Slice, records, measure)
 	compared, clear, all := []string{}, false, true
 	for _, col := range sortedColumns(hit.Slice) {
 		fixed := map[string]any{}
@@ -604,6 +607,11 @@ func peerSpread(hit Pattern, records []map[string]any, measure string) ([]string
 			}
 			groups[asString(value)] = append(groups[asString(value)], v)
 		}
+		for _, slice := range hit.alsoWrong {
+			if value, ok := slice[col]; ok && len(slice) == len(hit.Slice) && sliceContains(slice, fixed) && !sliceValueEqual(asString(value), hit.Slice[col]) {
+				delete(groups, asString(value))
+			}
+		}
 		mine, peers := []float64{}, [][]float64{}
 		for name, values := range groups {
 			switch {
@@ -617,7 +625,7 @@ func peerSpread(hit Pattern, records []map[string]any, measure string) ([]string
 			continue
 		}
 		if len(peers) < minPeers {
-			if hit.QueryKind != discoveryKindClaim {
+			if hit.QueryKind != discoveryKindClaim && hit.Mechanism != "slice_difference" {
 				continue
 			}
 			clear = clear || farFromFew(meanOf(mine), peers, 1)
@@ -651,6 +659,50 @@ func peerSpread(hit Pattern, records []map[string]any, measure string) ([]string
 		return compared, true
 	}
 	return compared, clear && all
+}
+
+// neededColumns leaves out the columns that the others already settle, such as the
+// store of a shelf that is in no other store. Holding one of those fixed would hide
+// most of the peers.
+func neededColumns(slice map[string]any, records []map[string]any, measure string) map[string]any {
+	needed := make(map[string]any, len(slice))
+	for col, value := range slice {
+		needed[col] = value
+	}
+	count := func(slice map[string]any) int {
+		n := 0
+		for _, rec := range records {
+			if _, ok := measureValue(rec, measure); ok && SliceMatches(slice, rec) {
+				n++
+			}
+		}
+		return n
+	}
+	// The column with the fewest values goes first, because it has the fewest peers.
+	cols := sortedColumns(slice)
+	values := map[string]int{}
+	for _, col := range cols {
+		seen := map[string]bool{}
+		for _, rec := range records {
+			if value, ok := recordField(rec, col); ok {
+				seen[asString(value)] = true
+			}
+		}
+		values[col] = len(seen)
+	}
+	sort.SliceStable(cols, func(i, j int) bool { return values[cols[i]] < values[cols[j]] })
+	rows := count(slice)
+	for _, col := range cols {
+		if len(needed) < 2 {
+			break
+		}
+		value := needed[col]
+		delete(needed, col)
+		if count(needed) != rows {
+			needed[col] = value
+		}
+	}
+	return needed
 }
 
 // onlyTogether asks whether the columns of a slice make a value together that none
@@ -784,7 +836,7 @@ func standsApart(value float64, others []float64) bool {
 // the number of slices it could have picked and by the three ways they are compared.
 func outlier(value float64, others []float64) bool {
 	tries := float64(len(others)+1) * 3
-	if len(others) >= trimPeers {
+	for cut := 0; cut < trimMost && len(others)-cut >= trimPeers; cut++ {
 		far := 0
 		for i, v := range others {
 			if (v > others[far]) == (value > medianOf(others)) {
@@ -792,9 +844,10 @@ func outlier(value float64, others []float64) bool {
 			}
 		}
 		rest := append(append([]float64{}, others[:far]...), others[far+1:]...)
-		if drawP(others[far], rest)*tries <= learning.DefaultAlpha {
-			others = rest
+		if drawP(others[far], rest)*tries > learning.DefaultAlpha {
+			break
 		}
+		others = rest
 	}
 	return drawP(value, others)*tries <= learning.DefaultAlpha
 }
@@ -872,6 +925,18 @@ func outsidePeers(hit Pattern, records []map[string]any, measure string) float64
 		best = math.Min(best, drawP(meanOf(mine), others))
 	}
 	return math.Min(1, best*math.Max(tries, 1))
+}
+
+// farOutside reports whether a computed value lies far outside what is usual for
+// it, with enough other slices to know. The effect size divides a gap by the
+// movement between single records, which is large for a share or a count, so it calls
+// a real gap small when the value is almost the same everywhere else.
+func farOutside(hit Pattern, records []map[string]any, measure string) bool {
+	if hit.Basis == nil || hit.LevelShift || hit.PValue > changeForOthers || outsidePeers(hit, records, measure) > learning.DefaultAlpha {
+		return false
+	}
+	_, apart := peerSpread(hit, records, measure)
+	return apart
 }
 
 func medianOf(values []float64) float64 {

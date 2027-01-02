@@ -33,7 +33,18 @@ func (l *Loop) RunDiscoverySpecialist(ctx context.Context, d model.Domain, req R
 		}
 		req.Budget = NewBudget(req.MaxCostUSD, tokens, firstUnitCosts(req.UnitCosts, d.UnitCosts))
 	}
-	return l.runDiscoveryHypothesisLoop(ctx, d, req, records, partition)
+	ctx, span := obs.Start(ctx, "invoke_agent discovery", obs.WithAttrs(
+		"gen_ai.operation.name", "invoke_agent", "gen_ai.agent.name", "discovery", "agent_factory.partition", partition))
+	plan, found, err := l.runDiscoveryHypothesisLoop(ctx, d, req, records, partition)
+	span.Set("agent_factory.turns", plan.Turns)
+	span.Set("agent_factory.discovery.path", plan.Path)
+	if plan.Fallback != "" {
+		span.Set("agent_factory.discovery.fallback", plan.Fallback)
+	}
+	span.Set("agent_factory.findings.count", len(found))
+	span.FailErr(err)
+	span.End()
+	return plan, found, err
 }
 
 func firstUnitCosts(asked, domain map[string]float64) map[string]float64 {
@@ -489,6 +500,12 @@ func scoreDiscoveryFindings(found []Pattern, records []map[string]any, plan Disc
 			panels[from] = newSeriesPanel(records, measure, plan.TimeFields)
 		}
 		hit.PValue = panelSlicePValue(panels[from], hit, records, measure, plan.TimeFields...)
+		if hit.Path == discoveryPathDetector && changeKind(hit.Mechanism) == "" {
+			// A pack check can name something that began in a slice, such as a shelf that
+			// stopped selling. Its own past is then the clearer evidence of the two.
+			change, _ := seriesChangeTest(hit, records, measure, plan.TimeFields...)
+			hit.PValue = math.Min(1, 2*math.Min(hit.PValue, change))
+		}
 		if hit.LevelShift {
 			fillShiftLevels(&hit, records, measure)
 		}
@@ -891,17 +908,17 @@ func restorediscoverySQLAliases(row map[string]any, aliases map[string]string) {
 	}
 }
 
-func (l *Loop) ReplicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand Pattern, holdout []map[string]any, d model.Domain, req Request) (bool, Pattern, error) {
+func (l *Loop) ReplicateDiscoveryHoldout(ctx context.Context, plan DiscoveryQueryPlan, cand Pattern, holdout []map[string]any, d model.Domain, req Request) (bool, Pattern, error) {
 	if len(holdout) == 0 {
 		return false, cand, nil
 	}
 	if cand.Basis != nil {
-		return l.basisHoldout(context.Background(), cand, d, req, holdout)
+		return l.basisHoldout(ctx, cand, d, req, holdout)
 	}
 	if !PlanHasQuery(plan) {
 		return HoldoutSupportsSlice(cand, holdout), cand, nil
 	}
-	found, err := l.ExecuteDiscoveryPlan(context.Background(), plan, d, req, holdout)
+	found, err := l.ExecuteDiscoveryPlan(ctx, plan, d, req, holdout)
 	if err != nil {
 		return false, cand, err
 	}

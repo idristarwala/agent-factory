@@ -99,7 +99,7 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 ### Destructive actions fail closed
 
-**Decision:** In autonomous mode an unset `destructive_policy` is `deny`. `allow` and `approve` are explicit operator grants and do not call a model. `approve` means the owner already approved that class of action for autonomous running. `arbitrate` asks the configured arbiter model for a structured verdict (`approve` or `reject`, with a reason and confidence) using the case, the proposed action, the domain rules, and the evidence. Any model error, timeout, budget exhaustion, unparseable verdict, or missing arbiter configuration rejects the action. `offline_verdict` is honored only when the arbiter provider is offline, for tests and fixtures.
+**Decision:** In autonomous mode an unset `destructive_policy` is `deny`. `allow` and `approve` are explicit operator grants and do not call a model. `approve` means the owner already approved that class of action for autonomous running. `arbitrate` asks the configured arbiter model for a structured verdict (`approve` or `reject`, with a reason and confidence) using the case, the proposed action, the domain rules, and the evidence. Any model error, timeout, budget exhaustion, unparseable verdict, or missing arbiter configuration rejects the action. `offline_verdict` is honored only when the arbiter provider is offline, for tests and fixtures. The same arbiter answers a tool call that is paused for a person, both in autonomous mode and when a hybrid pause times out with `auto_arbitrate`. A verdict written in the tool's own payload never counts.
 
 **Why:** An autonomous destructive action with no recorded decision is an unattended send, payment, or delete. A missing or failed arbiter must not become permission.
 
@@ -281,6 +281,12 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Emission-time checks cannot see what happened afterwards. Autonomy that does not shrink when results worsen is not safe to leave unattended. Feedback still cannot widen authority: promotion expands only within configured caps, and demotion or rollback only narrows.
 
+### Verified outcomes teach the swarm in autonomous mode
+
+**Decision:** In autonomous mode a verified outcome is a right answer, after a person's decision and before an answer the agents accepted themselves. Verified means it names its source and method, its time window has passed, and a claim other than observation points to a record that shows it. A new design still has to win on held-back cases. Results of earlier findings decide where discovery looks first, never what it confirms. Outcomes reserved for final scoring teach nothing.
+
+**Why:** Without people grading cases, a swarm that learns only from decisions learns from its own answers. What happened afterwards is the one source that can prove it wrong.
+
 ## Evaluation
 
 ### Keep coverage from sliding backward
@@ -386,3 +392,11 @@ This record explains the main choices in Agent Factory, why they were made, and 
 **Decision:** Git stores the TypeScript source and a tiny placeholder page. `make build`, CI, and the release workflow compile `web/` and copy the result into `internal/webui/dist` before `go build`. Hashed JavaScript and CSS bundles stay out of git. A plain `go build` or `go install` still succeeds without Node. `serve` refuses to start until the real UI is embedded. CI and the release workflow check that the binary serves the UI built from the current source. The app shell lives in `web/src/App.tsx`; shared state is in hooks, and each screen is a route or view component.
 
 **Why:** Committed hashed bundles conflict whenever two changes touch the UI. Building from source keeps the binary honest, and the placeholder keeps a Node-free Go toolchain able to compile.
+
+### Vendor-neutral agent tracing
+
+**Decision:** Each case is one trace, recorded with the official OpenTelemetry Go SDK and exported over OTLP. Model, tool, and agent spans follow the OpenTelemetry semantic conventions for generative AI, version 1.41.0. Names those conventions do not have start with `agent_factory.`. Langfuse, Jaeger, and Grafana Tempo are set up with the standard `OTEL_*` settings, and no vendor SDK is a dependency. Every agent step has a span, including a round that did no work and a review that never reached a model. The W3C trace context travels through queues, other workers, tools, MCP servers, and action targets. Prompts and replies are off by default, scored work never exports them, and each tenant can have its own backend. Verdicts and scores are events on the trace, and agents never read a trace. [Tracing](docs/tracing.md) lists the spans and settings.
+
+**Why:** A step that silently does nothing is hard to see in a final answer and easy to see in a trace. Backends change more often than the standard does, so a team can switch or combine them without a code change.
+
+**Trade-off:** The conventions for generative AI are still changing, so the version is pinned and moves in one place. A backend's own features, such as Langfuse's score charts, need a call to its API outside Agent Factory.

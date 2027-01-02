@@ -586,9 +586,14 @@ func (s *Service) MaybeTripPermissionBreaker(domainID, standingID string) error 
 }
 
 func (s *Service) PauseLessonAutomatic(lessonID, reason string) (map[string]any, error) {
+	return s.pauseLessonLocked(lessonID, circuitActor, reason)
+}
+
+// pauseLessonLocked is PauseLessonAs for callers that do not hold ruleMu.
+func (s *Service) pauseLessonLocked(lessonID, actor, reason string) (map[string]any, error) {
 	s.RuleMu().Lock()
 	defer s.RuleMu().Unlock()
-	return s.PauseLessonAs(lessonID, circuitActor, reason)
+	return s.PauseLessonAs(lessonID, actor, reason)
 }
 
 // pauseLessonAs needs ruleMu.
@@ -669,12 +674,8 @@ func (s *Service) FlagLessonWork(lessonID, reason string) ([]string, []string) {
 			if getErr != nil {
 				continue
 			}
-			if action.State == model.ActionProposed || action.State == model.ActionAuthorized {
-				action.Flagged = true
-				action.FlagReason = reason
-				if err := s.Host.Save("action", action.ID, action); err == nil {
-					flaggedActs = append(flaggedActs, action.ID)
-				}
+			if flagged, err := s.Host.Store().FlagUnsentAction(action.ID, reason); err == nil && flagged {
+				flaggedActs = append(flaggedActs, action.ID)
 			}
 		}
 	}

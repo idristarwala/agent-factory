@@ -6,17 +6,22 @@ import json
 import math
 import os
 import shutil
-import subprocess
-import tempfile
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 from .catalog import missing_null_controls, pattern_finding_domains
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from integrity.seal import Seal  # noqa: E402
+
 MAX_FDR = 0.05
 MIN_TRIALS = 60
 MIN_RECALL = 0.5
+# Results are reported on seeds that were not used while the detector was built.
+NULL_SEEDS = tuple(range(1000, 1060))
+PLANTED_SEEDS = tuple(range(2000, 2012))
 
 
 def _binom_cdf(k: int, n: int, p: float) -> float:
@@ -63,6 +68,8 @@ def clopper_pearson_interval(k: int, n: int, alpha: float = 0.05) -> tuple[float
                 hi = mid
         high = (lo + hi) / 2.0
     return low, high
+
+
 REPO = Path(__file__).resolve().parents[2]
 PHASE13 = REPO / "benchmarks" / "phase13"
 
@@ -92,26 +99,30 @@ def tables_to_records(tables: dict[str, list[dict[str, Any]]]) -> list[dict[str,
     return rows
 
 
-def confirm_with_agent_factory(domain_id: str, discovery: list[dict[str, Any]], holdout: list[dict[str, Any]]) -> dict[str, Any]:
+def sealed_engine(answers: Any) -> Seal:
+    """A sealed workspace with the binary and every pack, for many runs. The answers stay outside it."""
     binary = _binary()
     if not binary:
         raise RuntimeError("agent-factory binary is required to evaluate the discovery path")
-    with tempfile.TemporaryDirectory() as tmp:
-        disc_path = Path(tmp) / "discovery.json"
-        hold_path = Path(tmp) / "holdout.json"
-        disc_path.write_text(json.dumps(discovery), encoding="utf-8")
-        hold_path.write_text(json.dumps(holdout), encoding="utf-8")
-        env = os.environ.copy()
-        env["AGENT_FACTORY_DB"] = str(Path(tmp) / "proveit.db")
-        proc = subprocess.run(
-            [binary, "proveit", "discover", "--domain", domain_id, "--records", str(disc_path), "--holdout", str(hold_path)],
-            check=True,
-            capture_output=True,
-            text=True,
-            env=env,
-            cwd=tmp,
-        )
-        return json.loads(proc.stdout)
+    seal = Seal(binary, give=[PHASE13 / "domains"])
+    seal.hold(answers)
+    return seal
+
+
+def confirm_with_agent_factory(domain_id: str, discovery: list[dict[str, Any]], holdout: list[dict[str, Any]], seal: Seal | None = None) -> dict[str, Any]:
+    """Propose patterns from the discovery rows and confirm them on the held-out rows."""
+    if not holdout:
+        raise ValueError("held-out rows are required: nothing is confirmed without them")
+    if seal is None:
+        with sealed_engine(None) as own:
+            return confirm_with_agent_factory(domain_id, discovery, holdout, own)
+    proc = seal.run(
+        ["proveit", "discover", "--domain", domain_id, "--records", "{discovery.json}", "--holdout", "{confirm.json}"],
+        {"discovery.json": discovery, "confirm.json": holdout},
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"proveit discover failed for {domain_id}: {(proc.stderr or proc.stdout)[-500:]}")
+    return json.loads(proc.stdout)
 
 
 def trial_from_grade(domain_id: str, seed: int, kind: str, labels: dict[str, Any], confirmed: list[dict[str, Any]], candidates: int, hypotheses: int) -> dict[str, Any]:
@@ -144,13 +155,23 @@ def trial_from_grade(domain_id: str, seed: int, kind: str, labels: dict[str, Any
     }
 
 
-def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = None, min_recall: float = MIN_RECALL) -> dict[str, Any]:
+def _mean(values: list[float]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
+def _false_share(trial: dict[str, Any]) -> float:
+    confirmed = int(trial.get("confirmed") or 0)
+    return 0.0 if confirmed <= 0 else int(trial.get("false_discoveries") or 0) / confirmed
+
+
+def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = None, min_recall: float = MIN_RECALL, judge_planted: bool = True) -> dict[str, Any]:
     required = required or [row["id"] for row in pattern_finding_domains()]
     missing_null = missing_null_controls()
     domains: dict[str, Any] = {}
     errors: list[str] = []
     missing: list[str] = []
-    pooled: list[float] = []
+    pooled_null: list[float] = []
+    pooled_planted: list[float] = []
     general: list[float] = []
     planted_hits = planted_total = 0
     by_domain: dict[str, list[dict[str, Any]]] = {}
@@ -168,27 +189,27 @@ def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = Non
             missing.append(domain_id)
             domains[domain_id] = score
             continue
-        fdps = []
-        gens = []
         cand = conf = hyp = 0
-        for row in nulls:
-            confirmed = int(row.get("confirmed") or 0)
-            false = int(row.get("false_discoveries") or 0)
-            fdp = 0.0 if confirmed <= 0 else false / confirmed
-            fdps.append(fdp)
-            gens.append(false / max(1, confirmed))
+        null_fdps = [_false_share(row) for row in nulls]
+        planted_fdps = [_false_share(row) for row in planted]
+        for row in rows:
             cand += int(row.get("candidates") or 0)
-            conf += confirmed
+            conf += int(row.get("confirmed") or 0)
             hyp += int(row.get("hypotheses_tried") or 0)
-            pooled.append(fdp)
-            general.append(false / max(1, confirmed))
-        fdr = sum(fdps) / len(fdps)
-        false_trials = sum(1 for row in nulls if int(row.get("false_discoveries") or 0) > 0)
-        ci_low, ci_high = clopper_pearson_interval(false_trials, len(nulls))
+            general.append(int(row.get("false_discoveries") or 0) / max(1, int(row.get("confirmed") or 0)))
+        pooled_null.extend(null_fdps)
+        pooled_planted.extend(planted_fdps)
+        fdr = _mean(null_fdps + planted_fdps)
+        null_fdr = _mean(null_fdps)
+        planted_fdr = _mean(planted_fdps)
+        false_trials = sum(1 for row in rows if int(row.get("false_discoveries") or 0) > 0)
+        ci_low, ci_high = clopper_pearson_interval(false_trials, len(rows))
         score.update(
             {
                 "fdr": fdr,
-                "general_fdr": sum(gens) / len(gens),
+                "null_fdr": null_fdr,
+                "planted_fdr": planted_fdr,
+                "general_fdr": _mean(general[-len(rows):]),
                 "candidates": cand,
                 "confirmed": conf,
                 "hypotheses_tried": hyp,
@@ -203,8 +224,10 @@ def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = Non
         planted_total += total
         recall = (hits / total) if total else 0.0
         score["recall"] = recall
-        if fdr > MAX_FDR:
-            score["reason"] = f"FDR {fdr:.4f} exceeds {MAX_FDR:.2f}"
+        if null_fdr > MAX_FDR:
+            score["reason"] = f"FDR {null_fdr:.4f} on null trials exceeds {MAX_FDR:.2f}"
+        elif judge_planted and planted_fdr > MAX_FDR:
+            score["reason"] = f"FDR {planted_fdr:.4f} on planted trials exceeds {MAX_FDR:.2f}"
         elif not planted:
             score["reason"] = "missing planted recall trials"
             missing.append(domain_id + ":recall")
@@ -213,7 +236,9 @@ def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = Non
         else:
             score["passed"] = True
         domains[domain_id] = score
-    pooled_fdr = sum(pooled) / len(pooled) if pooled else 0.0
+    pooled_fdr = _mean(pooled_null + pooled_planted)
+    pooled_null_fdr = _mean(pooled_null)
+    pooled_planted_fdr = _mean(pooled_planted)
     pooled_recall = (planted_hits / planted_total) if planted_total else 0.0
     passed = True
     reason = "every domain and the pooled FDR are within 5% and planted recall holds"
@@ -226,9 +251,9 @@ def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = Non
     elif missing:
         passed = False
         reason = "missing domain results fail closed"
-    elif pooled_fdr > MAX_FDR:
+    elif max(pooled_null_fdr, pooled_planted_fdr if judge_planted else 0.0) > MAX_FDR:
         passed = False
-        reason = f"pooled FDR {pooled_fdr:.4f} exceeds {MAX_FDR:.2f}"
+        reason = f"pooled FDR {max(pooled_null_fdr, pooled_planted_fdr if judge_planted else 0.0):.4f} exceeds {MAX_FDR:.2f}"
     else:
         for domain_id in required:
             if not domains[domain_id].get("passed"):
@@ -244,7 +269,9 @@ def evaluate_gate(trials: list[dict[str, Any]], required: list[str] | None = Non
         "min_trials": MIN_TRIALS,
         "min_recall": min_recall,
         "pooled_fdr": pooled_fdr,
-        "pooled_general_fdr": (sum(general) / len(general) if general else 0.0),
+        "pooled_null_fdr": pooled_null_fdr,
+        "pooled_planted_fdr": pooled_planted_fdr,
+        "pooled_general_fdr": _mean(general),
         "pooled_recall": pooled_recall,
         "domains": domains,
         "missing": missing,
@@ -257,41 +284,53 @@ def evaluate_offline_gates(trials: dict[str, list[dict[str, Any]]]) -> dict[str,
     """Gate the pack detectors and the agents on their own.
 
     The detectors must keep their recall. Offline the agents have no model behind
-    them, so their recall is reported as it is and only their false discoveries
-    block a release.
+    them. They can point at a planted slice and cannot name what happened in it, which
+    the grader counts as false. So their numbers on planted data are reported as they
+    are, and only a finding in healthy data blocks a release.
     """
     gate = evaluate_gate(trials["detector_baseline"])
-    agents = evaluate_gate(trials["agents"], min_recall=0.0)
+    agents = evaluate_gate(trials["agents"], min_recall=0.0, judge_planted=False)
     if not agents["passed"]:
         agents["reason"] = f"agents: {agents['reason']}"
     return {"detector_baseline": gate, "agents": agents, "passed": gate["passed"] and agents["passed"]}
 
 
-def run_offline_trials(null_seeds: list[int], planted_seeds: list[int]) -> dict[str, list[dict[str, Any]]]:
+def offline_scenarios(null_seeds: list[int], planted_seeds: list[int]) -> list[dict[str, Any]]:
+    """Each domain's own scenarios. No two domains share rows, even for one seed."""
     import sys
 
     sys.path.insert(0, str(PHASE13))
-    from harness.generate import generate_domain_null, generate_scenario
+    from harness.domain_scenarios import generate_domain_scenario
 
-    jobs = []
+    out = []
     for domain in pattern_finding_domains():
-        domain_id = domain["id"]
-        for seed in null_seeds:
-            structured = seed % 2 == 0
-            scenario = generate_domain_null(domain_id, seed, structured=structured)
-            jobs.append((domain_id, seed, "structured_null" if structured else "null", scenario))
-        for seed in planted_seeds:
-            jobs.append((domain_id, seed, "planted", generate_scenario(seed, variety=True)))
+        out.extend(generate_domain_scenario(domain["id"], seed, null_control=True) for seed in null_seeds)
+        out.extend(generate_domain_scenario(domain["id"], seed) for seed in planted_seeds)
+    return out
 
-    def run(job: tuple[str, int, str, dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
-        domain_id, seed, kind, scenario = job
-        result = confirm_with_agent_factory(domain_id, tables_to_records(scenario["visible"]), tables_to_records(scenario["heldout"]))
+
+def run_sealed_trials(null_seeds: list[int] | None = None, planted_seeds: list[int] | None = None) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
+    """Run every trial out of reach of the labels. Returns the trials of the agents and of the pack detectors, and the audit."""
+    scenarios = offline_scenarios(list(null_seeds or NULL_SEEDS), list(planted_seeds or PLANTED_SEEDS))
+    with sealed_engine([{"domain": s["domain_id"], "seed": s["seed"], "labels": s["labels"]} for s in scenarios]) as seal:
+        return _run_trials(scenarios, seal), seal.audit()
+
+
+def run_offline_trials(null_seeds: list[int] | None = None, planted_seeds: list[int] | None = None) -> dict[str, list[dict[str, Any]]]:
+    return run_sealed_trials(null_seeds, planted_seeds)[0]
+
+
+def _run_trials(scenarios: list[dict[str, Any]], seal: Seal) -> dict[str, list[dict[str, Any]]]:
+
+    def run(scenario: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        domain_id, seed = scenario["domain_id"], scenario["seed"]
+        result = confirm_with_agent_factory(domain_id, tables_to_records(scenario["visible"]), tables_to_records(scenario["heldout"]), seal)
 
         def grade(part: dict[str, Any]) -> dict[str, Any]:
             return trial_from_grade(
                 domain_id,
                 seed,
-                kind,
+                scenario["kind"],
                 scenario["labels"],
                 list(part.get("confirmed") or []),
                 len(part.get("candidates") or []),
@@ -306,5 +345,5 @@ def run_offline_trials(null_seeds: list[int], planted_seeds: list[int]) -> dict[
     # Each trial is its own process with its own database. map keeps the order,
     # so the report does not depend on which trial finishes first.
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
-        graded = list(pool.map(run, jobs))
+        graded = list(pool.map(run, scenarios))
     return {"agents": [row[0] for row in graded], "detector_baseline": [row[1] for row in graded]}

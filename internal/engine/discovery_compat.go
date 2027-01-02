@@ -6,6 +6,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -176,12 +177,26 @@ type discoveryToolError struct{ name string }
 
 func (e *discoveryToolError) Error() string { return "unknown discovery tool " + e.name }
 
+// discoveryTrackRecord is how this domain's earlier findings turned out. A run
+// with clean memory starts without it, and so does a domain that is not saved.
+func (f *Factory) discoveryTrackRecord(domainID string, req InvestigationRequest) []model.OutcomeTrack {
+	if f == nil || f.Store == nil || req.CleanMemory {
+		return nil
+	}
+	tracks, err := f.lessons().OutcomeTrackRecord(domainID)
+	if err != nil {
+		return nil
+	}
+	return tracks
+}
+
 // RunDiscoverySpecialist lets an agent explore the records and returns the findings
 // that pass verification. The checks a pack ships with are not part of it.
 func (f *Factory) RunDiscoverySpecialist(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, partition string) (DiscoveryQueryPlan, []detectedPattern, error) {
 	dreq := discoveryRequest(req)
 	dreq.UnitCosts = d.UnitCosts
 	dreq.Memory = f.loadDiscoveryMemory(d.ID, req)
+	dreq.TrackRecord = f.discoveryTrackRecord(d.ID, req)
 	dreq.Budget = f.bindDiscoveryBudget(d, req)
 	loop, done := f.discoveryLoopFrom(ctx)
 	defer done()
@@ -199,7 +214,7 @@ func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryP
 func (f *Factory) replicateDiscoveryHoldout(ctx context.Context, plan DiscoveryQueryPlan, cand detectedPattern, holdout []map[string]any, d model.Domain, req InvestigationRequest) (bool, detectedPattern, error) {
 	loop, done := f.discoveryLoopFrom(ctx)
 	defer done()
-	return loop.ReplicateDiscoveryHoldout(plan, cand, holdout, d, discoveryRequest(req))
+	return loop.ReplicateDiscoveryHoldout(obs.WithoutContent(ctx), plan, cand, holdout, d, discoveryRequest(req))
 }
 
 func detectCompared(records []map[string]any) []detectedPattern {

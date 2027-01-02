@@ -635,7 +635,7 @@ func (s *Service) prepareDecision(proposalID, actorID, verdict, comment, standin
 	if verdict == "accept" {
 		automated := standingID != ""
 		if automated || !pin {
-			if err := s.refusePinOverwrite(c, d, dec.ConfirmedAnswer, prop.Fields, automated); err != nil {
+			if err := s.refusePinOverwrite(c, d, dec.ConfirmedAnswer, nil, automated); err != nil {
 				return preparedDecision{}, err
 			}
 		}
@@ -669,7 +669,7 @@ func (s *Service) decidePreparedTx(tx *sql.Tx, prepared preparedDecision) error 
 	if err := s.Host.Store().PutTx(tx, "decision", dec.ID, dec); err != nil {
 		return err
 	}
-	if _, err := s.Host.Store().ExecTx(tx, `DELETE FROM review_claims WHERE case_id = ?`, c.ID); err != nil {
+	if err := s.Host.Store().DeleteReviewClaimTx(tx, c.ID); err != nil {
 		return err
 	}
 	c.ClaimedBy = ""

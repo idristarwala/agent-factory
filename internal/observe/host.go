@@ -24,6 +24,7 @@ type Host interface {
 	GetDomain(id string) (model.Domain, error)
 	GetInvestigation(id string) (model.InvestigationRun, error)
 	SourceFor(domainID string) source.Source
+	CallContext(caseID string) context.Context
 	LookupSourceAsOf(ctx context.Context, src source.Source, req source.Request) source.Lookup
 	FilterEvidenceAsOf(ctx context.Context, facts []model.Evidence) []model.Evidence
 	EvidenceProvenance(ids []string) []map[string]any

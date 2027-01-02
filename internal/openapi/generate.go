@@ -27,6 +27,12 @@ func Generate(routes []Route) ([]byte, error) {
 		Error string `json:"error"`
 	}{}))
 	addStruct(components, "Case", reflect.TypeOf(model.Case{}))
+	if caseDoc, ok := components["Case"].(schemaDoc); ok {
+		// The server adds the link when it reads a case. It is never stored.
+		if properties, ok := caseDoc["properties"].(schemaDoc); ok {
+			properties["trace_url"] = schemaDoc{"type": "string"}
+		}
+	}
 	addStruct(components, "Proposal", reflect.TypeOf(model.Proposal{}))
 	addStruct(components, "Lesson", reflect.TypeOf(model.Lesson{}))
 	addStruct(components, "Person", reflect.TypeOf(model.Person{}))
@@ -64,6 +70,8 @@ func Generate(routes []Route) ([]byte, error) {
 		"max_rounds": schemaDoc{"type": "integer"}, "max_agents": schemaDoc{"type": "integer"},
 		"governance_mode":    schemaDoc{"type": "string"},
 		"min_skill":          schemaDoc{"type": "number", "description": "How much lower a numeric design's error must be than repeating today's value. Default 0.10."},
+		"time_field":         schemaDoc{"type": "string", "description": "Field that says when a past case happened. Practice is then the past, and the newest cases are held back. Omitted tries the usual names, such as timestamp and date."},
+		"split_by":           schemaDoc{"type": "string", "description": "Field, such as store_id, whose values may not be both in practice and among the held-back cases."},
 		"spending_limit":     schemaDoc{"type": "number", "exclusiveMinimum": 0, "description": "USD the build and the new domain may spend. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD, or 25."},
 		"unlimited_spending": schemaDoc{"type": "boolean", "description": "Have no spending limit. Send it without spending_limit. The token limit still applies."},
 		"max_tokens":         schemaDoc{"type": "integer", "exclusiveMinimum": 0, "description": "Tokens the build may use. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_TOKENS, or 3000000, scaled up when the spending limit is above the factory default. The spending limit remains the hard stop on money."},
@@ -87,7 +95,7 @@ func Generate(routes []Route) ([]byte, error) {
 	})
 	components["Investigation"] = objectSchema([]string{"id"}, schemaDoc{
 		"id": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"}, "question": schemaDoc{"type": "string"},
-		"status": schemaDoc{"type": "string"}, "created_at": schemaDoc{"type": "string"},
+		"status": schemaDoc{"type": "string"}, "created_at": schemaDoc{"type": "string"}, "trace_id": schemaDoc{"type": "string"},
 		"patterns": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
 		"warning":  schemaDoc{"type": "string"}, "cost_usd": schemaDoc{"type": "number"},
 	})

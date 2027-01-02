@@ -345,8 +345,10 @@ export type AnswerCheckView = {
   input?: Row;
   recorded?: unknown;
   suggested?: unknown;
-  /** "corrected" by agents, "waiting" for a person, "unsettled" when the checks disagreed, or "settled" by a person. */
+  /** "corrected" by agents, "waiting" for a person, "unsettled" when the checks disagreed, "suspected" for a test case that agents may not correct, or "settled" by a person. */
   status?: string;
+  /** A test case: its answer counts as given until a person settles it. */
+  held_out?: boolean;
   reason?: string;
   answer?: unknown;
 };
@@ -372,6 +374,9 @@ export type SwarmBuildView = {
   assumptions?: string[];
   rounds?: { round?: number; change?: string; error?: string; practice?: SwarmScoreView }[];
   held_out_cases?: number;
+  /** Cases whose right answer is what really happened, and where that was read. */
+  outcome_cases?: number;
+  outcome_sources?: { source?: string }[];
   agents?: AgentView[];
   team_kept?: boolean;
   team_required?: boolean;

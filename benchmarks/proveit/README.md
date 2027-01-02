@@ -11,7 +11,7 @@ python3 -m unittest discover -s benchmarks/proveit/tests
 python3 benchmarks/proveit/reproduce.py --offline
 ```
 
-Offline runs are deterministic, use no network, and make no model calls.
+Offline runs are deterministic, use no network, and make no model calls. They need Linux, because every run of Agent Factory is [sealed](METHODOLOGY.md#sealed-runs).
 
 ## Check a published scorecard
 
@@ -39,8 +39,9 @@ Install the pinned libraries in `requirements.txt` for a full run. Without them,
 ## Release gates
 
 - **Sealed holdouts.** `manifests/holdouts.json` lists each split and its commitment hash. The rows, labels, and private seeds are stored outside git, and pull requests cannot request them.
-- **False discoveries.** Each pattern-finding domain, and all of them together, must stay at or below 5% on data with no pattern, over at least 60 trials. They must also find at least half of the planted patterns.
+- **False discoveries.** Each pattern-finding domain, and all of them together, must stay at or below 5%, both on data with no pattern, over at least 60 trials, and on data with a planted pattern. They must also find at least half of the planted patterns.
+- **Sealed runs.** A scorecard is refused when a result has no record of a sealed run with a clean audit.
 
 ## Live runs
 
-`--live` calls real models. It needs a spending cap in `PHASE13_SPEND_CAP_USD` and is refused in CI. Live results are kept separate from offline ones.
+`--live` calls real models. It needs a spending cap in `PHASE13_SPEND_CAP_USD` and is refused in CI. Cases are answered in sealed runs and scored by id outside them. Live results are kept separate from offline ones.

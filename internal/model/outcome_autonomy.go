@@ -21,6 +21,9 @@ const (
 	ActionUnchanged = "unchanged"
 	ActionDegraded  = "degraded"
 
+	// RollbackPending is saved before the target is called, so a crash in between
+	// leaves a rollback to pick up.
+	RollbackPending   = "pending"
 	RollbackSucceeded = "succeeded"
 	RollbackFailed    = "failed"
 	RollbackUnknown   = "unknown"
@@ -34,7 +37,10 @@ const (
 // OutcomeAutonomyConfig holds the documented, operator-set limits for the
 // closed-loop outcome scorer. Zero values take the documented defaults.
 type OutcomeAutonomyConfig struct {
-	Enabled               bool    `json:"enabled,omitempty" yaml:"enabled"`
+	// Enabled turns the loop on. An autonomous domain has it on without this.
+	Enabled bool `json:"enabled,omitempty" yaml:"enabled"`
+	// Disabled keeps the loop off, also in an autonomous domain.
+	Disabled              bool    `json:"disabled,omitempty" yaml:"disabled"`
 	MinScoredOutcomes     int     `json:"min_scored_outcomes,omitempty" yaml:"min_scored_outcomes"`
 	PromoteScore          float64 `json:"promote_score,omitempty" yaml:"promote_score"`
 	DemoteScore           float64 `json:"demote_score,omitempty" yaml:"demote_score"`
@@ -53,6 +59,29 @@ type OutcomeAutonomyConfig struct {
 	MeasureAfterHours     int     `json:"measure_after_hours,omitempty" yaml:"measure_after_hours"`
 	MetricField           string  `json:"metric_field,omitempty" yaml:"metric_field"`
 	HigherIsBetter        *bool   `json:"higher_is_better,omitempty" yaml:"higher_is_better"`
+	// ControlField is the target's metric for a group the actions do not touch.
+	ControlField string `json:"control_field,omitempty" yaml:"control_field"`
+	// Guardrails are metrics that may not get worse while the main one improves.
+	Guardrails []GuardrailConfig `json:"guardrails,omitempty" yaml:"guardrails"`
+}
+
+// GuardrailConfig names a metric of the target and how much worse it may get.
+type GuardrailConfig struct {
+	Field          string `json:"field" yaml:"field"`
+	HigherIsBetter *bool  `json:"higher_is_better" yaml:"higher_is_better"`
+	// MaxDegrade is a share of the earlier value. Zero uses rollback_degrade.
+	MaxDegrade float64 `json:"max_degrade,omitempty" yaml:"max_degrade"`
+}
+
+// GuardrailReading is a guardrail metric before and after an action.
+type GuardrailReading struct {
+	Name           string   `json:"name"`
+	Pre            *float64 `json:"pre"`
+	Post           *float64 `json:"post"`
+	HigherIsBetter *bool    `json:"higher_is_better,omitempty"`
+	MaxDegrade     float64  `json:"max_degrade,omitempty"`
+	ControlPre     *float64 `json:"control_pre,omitempty"`
+	ControlPost    *float64 `json:"control_post,omitempty"`
 }
 
 // RolloutPolicy limits changes that are made because of a finding. Zero means the
@@ -69,26 +98,34 @@ type RolloutPolicy struct {
 
 // OutcomeScore is one realized comparison of a forecast, finding, or action.
 type OutcomeScore struct {
-	ID              string         `json:"id"`
-	DomainID        string         `json:"domain_id"`
-	FindingType     string         `json:"finding_type"`
-	Kind            string         `json:"kind"`
-	OutcomeID       string         `json:"outcome_id,omitempty"`
-	PredictionID    string         `json:"prediction_id,omitempty"`
-	FindingID       string         `json:"finding_id,omitempty"`
-	ActionID        string         `json:"action_id,omitempty"`
-	CaseID          string         `json:"case_id,omitempty"`
-	Score           float64        `json:"score"`
-	Held            bool           `json:"held"`
-	FindingResult   string         `json:"finding_result,omitempty"`
-	ActionResult    string         `json:"action_result,omitempty"`
-	PreMetric       *float64       `json:"pre_metric,omitempty"`
-	PostMetric      *float64       `json:"post_metric,omitempty"`
-	ModelName       string         `json:"model_name,omitempty"`
-	VerificationIDs []string       `json:"verification_ids,omitempty"`
-	Metrics         map[string]any `json:"metrics,omitempty"`
-	Seq             int            `json:"seq"`
-	CreatedAt       string         `json:"created_at"`
+	ID            string   `json:"id"`
+	DomainID      string   `json:"domain_id"`
+	FindingType   string   `json:"finding_type"`
+	Kind          string   `json:"kind"`
+	OutcomeID     string   `json:"outcome_id,omitempty"`
+	PredictionID  string   `json:"prediction_id,omitempty"`
+	FindingID     string   `json:"finding_id,omitempty"`
+	ActionID      string   `json:"action_id,omitempty"`
+	CaseID        string   `json:"case_id,omitempty"`
+	Score         float64  `json:"score"`
+	Held          bool     `json:"held"`
+	FindingResult string   `json:"finding_result,omitempty"`
+	ActionResult  string   `json:"action_result,omitempty"`
+	PreMetric     *float64 `json:"pre_metric,omitempty"`
+	PostMetric    *float64 `json:"post_metric,omitempty"`
+	// Method says what the action was compared with: counterfactual,
+	// difference_in_differences, or before_after. Expected is that value.
+	Method   string   `json:"method,omitempty"`
+	Expected *float64 `json:"expected,omitempty"`
+	// GuardrailsBreached got worse than allowed. GuardrailsUnknown could not be
+	// read, which is not the same as being fine. Both keep trust from growing.
+	GuardrailsBreached []string       `json:"guardrails_breached,omitempty"`
+	GuardrailsUnknown  []string       `json:"guardrails_unknown,omitempty"`
+	ModelName          string         `json:"model_name,omitempty"`
+	VerificationIDs    []string       `json:"verification_ids,omitempty"`
+	Metrics            map[string]any `json:"metrics,omitempty"`
+	Seq                int            `json:"seq"`
+	CreatedAt          string         `json:"created_at"`
 }
 
 // FindingTypeTrust is the current trust and autonomy for one finding type.
@@ -106,7 +143,9 @@ type FindingTypeTrust struct {
 	LiveActions     int     `json:"live_actions"`
 	SpentUSD        float64 `json:"spent_usd"`
 	ExpansionHalted bool    `json:"expansion_halted,omitempty"`
-	UpdatedAt       string  `json:"updated_at"`
+	// CanaryPaused says why no new action of this type may run.
+	CanaryPaused string `json:"canary_paused,omitempty"`
+	UpdatedAt    string `json:"updated_at"`
 }
 
 // OutcomePolicy is the live calibration, model choice, and verification floor.
@@ -119,7 +158,34 @@ type OutcomePolicy struct {
 	LastRetainedChange   string  `json:"last_retained_change,omitempty"`
 	LastDiscardedChange  string  `json:"last_discarded_change,omitempty"`
 	LoopSpentUSD         float64 `json:"loop_spent_usd,omitempty"`
-	UpdatedAt            string  `json:"updated_at"`
+	// Holdouts are the windows of outcomes that already judged a change. Each one
+	// judges once and is training data afterwards.
+	Holdouts  []OutcomeHoldout `json:"holdouts,omitempty"`
+	UpdatedAt string           `json:"updated_at"`
+}
+
+// OutcomeHoldout is a window of outcomes, by sequence number, that judged a
+// policy change.
+type OutcomeHoldout struct {
+	FromSeq    int    `json:"from_seq"`
+	ThroughSeq int    `json:"through_seq"`
+	Outcomes   int    `json:"outcomes"`
+	Result     string `json:"result"`
+	UsedAt     string `json:"used_at"`
+}
+
+// OutcomeAlert asks a person to look at the closed loop. It stays open until the
+// cause is gone.
+type OutcomeAlert struct {
+	ID          string `json:"id"`
+	DomainID    string `json:"domain_id"`
+	FindingType string `json:"finding_type,omitempty"`
+	ActionID    string `json:"action_id,omitempty"`
+	RollbackID  string `json:"rollback_id,omitempty"`
+	Kind        string `json:"kind"`
+	Message     string `json:"message"`
+	CreatedAt   string `json:"created_at"`
+	ResolvedAt  string `json:"resolved_at,omitempty"`
 }
 
 // OutcomeRollback records one automatic reverse of a degrading action.
@@ -133,6 +199,14 @@ type OutcomeRollback struct {
 	Reason    string `json:"reason"`
 	Proof     string `json:"proof,omitempty"`
 	CreatedAt string `json:"created_at"`
+	// FindingType has no new canaries while this rollback is open.
+	FindingType string `json:"finding_type,omitempty"`
+	Attempts    int    `json:"attempts,omitempty"`
+	// NextAttemptAt is when a failed or unknown rollback is looked at again.
+	NextAttemptAt string `json:"next_attempt_at,omitempty"`
+	// DeadLetter is set when the retries ran out and a person has to act.
+	DeadLetter bool   `json:"dead_letter,omitempty"`
+	UpdatedAt  string `json:"updated_at,omitempty"`
 }
 
 // OutcomeAuditEntry is one tamper-evident link in the outcome loop trail.
@@ -168,4 +242,7 @@ type OutcomeLoopReport struct {
 	Trust        []FindingTypeTrust `json:"trust,omitempty"`
 	Policy       OutcomePolicy      `json:"policy"`
 	AuditOK      bool               `json:"audit_ok"`
+	Alerts       []OutcomeAlert     `json:"alerts,omitempty"`
+	// Errors are steps of the loop that failed. Each is also in the audit trail.
+	Errors []string `json:"errors,omitempty"`
 }

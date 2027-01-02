@@ -102,6 +102,12 @@ type FDRTrial struct {
 	Errors           int     `json:"errors"`
 	HypothesesTried  int     `json:"hypotheses_tried"`
 	FDP              float64 `json:"false_discovery_proportion"`
+	// CaseIDs and InvestigationID name the work behind the trial. Its scores are
+	// written to the traces of that work.
+	CaseIDs         []string `json:"case_ids,omitempty"`
+	InvestigationID string   `json:"investigation_id,omitempty"`
+	TraceID         string   `json:"trace_id,omitempty"`
+	CostUSD         float64  `json:"cost_usd,omitempty"`
 }
 
 // FDRGateReport is the release-blocking false-discovery result.
@@ -111,6 +117,8 @@ type FDRGateReport struct {
 	MinTrials        int                       `json:"min_trials"`
 	MinRecall        float64                   `json:"min_recall"`
 	PooledFDR        float64                   `json:"pooled_fdr"`
+	PooledNullFDR    float64                   `json:"pooled_null_fdr"`
+	PooledPlantedFDR float64                   `json:"pooled_planted_fdr"`
 	PooledGeneralFDR float64                   `json:"pooled_general_fdr"`
 	PooledRecall     float64                   `json:"pooled_recall"`
 	Domains          map[string]FDRDomainScore `json:"domains"`
@@ -123,6 +131,8 @@ type FDRGateReport struct {
 type FDRDomainScore struct {
 	Trials          int     `json:"trials"`
 	FDR             float64 `json:"fdr"`
+	NullFDR         float64 `json:"null_fdr"`
+	PlantedFDR      float64 `json:"planted_fdr"`
 	GeneralFDR      float64 `json:"general_fdr"`
 	CILow           float64 `json:"ci_low"`
 	CIHigh          float64 `json:"ci_high"`
@@ -225,7 +235,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 		zero := 0.0
 		req.Temperature = &zero
 	}
-	ctx, closeCatalogs := f.retainDiscoveryCatalogs(context.Background())
+	ctx, closeCatalogs := f.retainDiscoveryCatalogs(f.gradedContext())
 	defer closeCatalogs()
 	plan, candidates, err := f.RunDiscoverySpecialist(ctx, d, req, discovery, "all")
 	if err != nil {
@@ -368,7 +378,7 @@ func (f *Factory) confirmCandidates(ctx context.Context, trial confirmTrial, pla
 			continue
 		}
 		subject := cand.Mechanism + "|" + fmt.Sprint(cand.Slice)
-		f.rememberReplicationHoldout(subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: trial.holdout, Vocab: trial.domain.PatternVocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: holdCand.Effect, LevelShift: cand.LevelShift || holdCand.BeforeLevel != holdCand.AfterLevel, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema, BeforeLevel: holdCand.BeforeLevel, AfterLevel: holdCand.AfterLevel, Finding: computedFinding(holdCand)})
+		f.rememberReplicationHoldout(domainID, subject, replicationEvidence{Slice: cand.Slice, Mechanism: cand.Mechanism, Holdout: trial.holdout, Vocab: trial.domain.PatternVocab, SliceKeys: plan.SliceKeys, Query: cand.Query, QueryKind: cand.QueryKind, Measure: cand.Measure, Effect: holdCand.Effect, LevelShift: cand.LevelShift || holdCand.BeforeLevel != holdCand.AfterLevel, EventOver: cand.EventOver, SQLSchema: cand.SQLSchema, BeforeLevel: holdCand.BeforeLevel, AfterLevel: holdCand.AfterLevel, Finding: computedFinding(holdCand)})
 		gate, gateErr := f.RunReplicationGate(domainID, "pattern", subject, 1, true)
 		row["replication"] = gate
 		if !check("replication", gateErr == nil && gate.Passed, replicationRefuseReason(gate)) {
@@ -611,7 +621,9 @@ func (r *detRand) Intn(n int) int {
 	return int(r.state % uint64(n))
 }
 
-// EvaluateFDRGate scores null and planted trials. Missing results fail closed.
+// EvaluateFDRGate scores null and planted trials. The limit applies to each kind on
+// its own, so quiet null trials cannot hide false finds beside a planted pattern.
+// Missing results fail closed.
 func EvaluateFDRGate(trials []FDRTrial, required []string, minTrials int, maxFDR, minRecall float64) FDRGateReport {
 	if minTrials <= 0 {
 		minTrials = ProveItMinNullTrials
@@ -638,7 +650,7 @@ func EvaluateFDRGate(trials []FDRTrial, required []string, minTrials int, maxFDR
 		}
 		byDomain[trial.DomainID] = append(byDomain[trial.DomainID], trial)
 	}
-	var pooledFDP, pooledGeneral []float64
+	var pooledNull, pooledPlanted, pooledGeneral []float64
 	plantedHits, plantedTotal := 0, 0
 	for _, domainID := range required {
 		rows := byDomain[domainID]
@@ -658,26 +670,29 @@ func EvaluateFDRGate(trials []FDRTrial, required []string, minTrials int, maxFDR
 			report.Domains[domainID] = score
 			continue
 		}
-		fdps := make([]float64, 0, len(nulls))
-		generals := make([]float64, 0, len(nulls))
-		for _, row := range nulls {
-			fdp := falseDiscoveryProportion(row)
-			fdps = append(fdps, fdp)
+		nullFDP, plantedFDP, generals := []float64{}, []float64{}, []float64{}
+		for _, row := range rows {
+			if row.Kind == "planted" {
+				plantedFDP = append(plantedFDP, falseDiscoveryProportion(row))
+			} else {
+				nullFDP = append(nullFDP, falseDiscoveryProportion(row))
+			}
 			generals = append(generals, generalFDR(row))
 			score.Candidates += row.Candidates
 			score.Confirmed += row.Confirmed
 			score.HypothesesTried += row.HypothesesTried
-			pooledFDP = append(pooledFDP, fdp)
-			pooledGeneral = append(pooledGeneral, generalFDR(row))
 		}
-		score.FDR = meanFloat(fdps)
+		pooledNull = append(pooledNull, nullFDP...)
+		pooledPlanted = append(pooledPlanted, plantedFDP...)
+		pooledGeneral = append(pooledGeneral, generals...)
+		all := append(append([]float64{}, nullFDP...), plantedFDP...)
+		score.NullFDR, score.PlantedFDR, score.FDR = meanFloat(nullFDP), meanFloat(plantedFDP), meanFloat(all)
 		score.GeneralFDR = meanFloat(generals)
-		score.CILow, score.CIHigh = wilsonOrBootstrap(fdps)
+		score.CILow, score.CIHigh = wilsonOrBootstrap(all)
 		hits, total := 0, 0
 		for _, row := range planted {
 			hits += row.TrueHits
 			total += row.Planted
-			score.HypothesesTried += row.HypothesesTried
 		}
 		plantedHits += hits
 		plantedTotal += total
@@ -685,8 +700,10 @@ func EvaluateFDRGate(trials []FDRTrial, required []string, minTrials int, maxFDR
 			score.Recall = float64(hits) / float64(total)
 		}
 		switch {
-		case score.FDR > maxFDR:
-			score.Reason = fmt.Sprintf("FDR %.4f exceeds %.2f", score.FDR, maxFDR)
+		case score.NullFDR > maxFDR:
+			score.Reason = fmt.Sprintf("FDR %.4f on null trials exceeds %.2f", score.NullFDR, maxFDR)
+		case score.PlantedFDR > maxFDR:
+			score.Reason = fmt.Sprintf("FDR %.4f on planted trials exceeds %.2f", score.PlantedFDR, maxFDR)
 		case len(planted) == 0:
 			score.Reason = "missing planted recall trials"
 			report.Missing = append(report.Missing, domainID+":recall")
@@ -697,7 +714,8 @@ func EvaluateFDRGate(trials []FDRTrial, required []string, minTrials int, maxFDR
 		}
 		report.Domains[domainID] = score
 	}
-	report.PooledFDR = meanFloat(pooledFDP)
+	report.PooledFDR = meanFloat(append(append([]float64{}, pooledNull...), pooledPlanted...))
+	report.PooledNullFDR, report.PooledPlantedFDR = meanFloat(pooledNull), meanFloat(pooledPlanted)
 	report.PooledGeneralFDR = meanFloat(pooledGeneral)
 	if plantedTotal > 0 {
 		report.PooledRecall = float64(plantedHits) / float64(plantedTotal)
@@ -707,8 +725,8 @@ func EvaluateFDRGate(trials []FDRTrial, required []string, minTrials int, maxFDR
 		report.Reason = "provider or detector errors fail closed"
 	case len(report.Missing) > 0:
 		report.Reason = "missing domain results fail closed"
-	case report.PooledFDR > maxFDR:
-		report.Reason = fmt.Sprintf("pooled FDR %.4f exceeds %.2f", report.PooledFDR, maxFDR)
+	case math.Max(report.PooledNullFDR, report.PooledPlantedFDR) > maxFDR:
+		report.Reason = fmt.Sprintf("pooled FDR %.4f exceeds %.2f", math.Max(report.PooledNullFDR, report.PooledPlantedFDR), maxFDR)
 	default:
 		report.Passed = true
 		for _, domainID := range required {
@@ -795,7 +813,11 @@ func FrozenConfigHash(parts map[string]any) string {
 
 // RecordBaselineRun persists a baseline comparison.
 func (f *Factory) RecordBaselineRun(body map[string]any) (store.ProveItRun, error) {
-	return f.putProveIt(ProveItKindBaseline, asString(body["domain_id"]), asString(body["status"]), body)
+	run, err := f.putProveIt(ProveItKindBaseline, asString(body["domain_id"]), asString(body["status"]), body)
+	if err == nil {
+		f.traceBaseline(run)
+	}
+	return run, err
 }
 
 // ListBaselineRuns returns stored baseline comparisons.
@@ -995,6 +1017,9 @@ func (f *Factory) RecordFDRGate(trials []FDRTrial) (FDRGateReport, store.ProveIt
 	}
 	body := map[string]any{"report": report, "trials": trials}
 	run, err := f.putProveIt(ProveItKindFDR, "", status, body)
+	if err == nil {
+		f.traceTrials(run, report, trials)
+	}
 	return report, run, err
 }
 

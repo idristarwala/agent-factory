@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/obs"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -57,10 +58,13 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 	readable := false
 	retried := false
 	turns := 0
+	var traced obs.Series
+	defer traced.End()
 	for turn := 0; turn < maxInvestigationTurns; turn++ {
 		if err := ctx.Err(); err != nil {
 			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost}, err
 		}
+		ctx := traced.Next(ctx, "investigation.turn", obs.WithAttrs("agent_factory.turn", turn+1))
 		if s.Budget.WouldExceedTokens(2000) {
 			return Result{Transcript: transcript, Calls: budgetCalls(s.Budget), Tokens: tokens, CostUSD: cost, Findings: findings}, fmt.Errorf("investigation token budget exhausted")
 		}
@@ -119,7 +123,7 @@ func (s *Session) Run(ctx context.Context, provider providers.Provider, question
 			if strings.TrimSpace(call.Function.Arguments) != "" {
 				_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 			}
-			raw, callErr := s.Call(ctx, call.Function.Name, args)
+			raw, callErr := s.tracedCall(ctx, call.Function.Name, args)
 			shown := PromptResult(raw)
 			entry := Call{Tool: call.Function.Name, Args: args, Result: shown}
 			if callErr != nil {

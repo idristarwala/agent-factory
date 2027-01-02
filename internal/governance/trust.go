@@ -318,21 +318,8 @@ func toolLooksDestructive(d model.Domain, toolName string, args map[string]any) 
 	return false
 }
 
-func actionCostUSD(action model.Action, content map[string]any) float64 {
-	for _, key := range []string{"cost", "cost_usd", "amount", "price", "usd"} {
-		if v, ok := content[key]; ok {
-			switch n := v.(type) {
-			case float64:
-				return n
-			case int:
-				return float64(n)
-			case int64:
-				return float64(n)
-			}
-		}
-	}
-	_ = action
-	return 0
+func actionCostUSD(content map[string]any) float64 {
+	return SpendAmount(content, "cost", "cost_usd", "amount", "price", "usd")
 }
 
 func (s *Service) RequireDestructiveApproval(ctx context.Context, c model.Case, d model.Domain, proposal destructiveProposal) error {

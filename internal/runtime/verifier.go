@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -39,6 +38,9 @@ type coldVerifierResult struct {
 	Answer  any
 	Notes   string
 	Usage   providers.Usage
+	// Unusable means the verifier gave no verdict, so there is no finding for
+	// the author to answer. The round still counts as a rejection.
+	Unusable bool
 }
 
 func (r *Runner) RunColdVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, lessons []string) (model.Proposal, error) {
@@ -80,6 +82,9 @@ func (r *Runner) RunColdVerifier(c model.Case, d model.Domain, prop model.Propos
 			}
 			return prop, nil
 		}
+		if result.Unusable {
+			continue
+		}
 		contested, contestErr := r.ContestColdVerifier(c, d, prop, facts, req, result)
 		if contestErr != nil {
 			return prop, contestErr
@@ -89,7 +94,7 @@ func (r *Runner) RunColdVerifier(c model.Case, d model.Domain, prop model.Propos
 	return prop, nil
 }
 
-func (r *Runner) InspectCold(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int, lessons []string) (coldVerifierResult, error) {
+func (r *Runner) inspectCold(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int, lessons []string) (coldVerifierResult, error) {
 	provider := r.ColdVerifierProvider(d)
 	if provider.Name() == "offline" {
 		verdict := "confirm"
@@ -118,7 +123,7 @@ func (r *Runner) InspectCold(c model.Case, d model.Domain, prop model.Proposal, 
 		Purpose: "cold_verify",
 		Instructions: r.host.WithRolePrompt(d.ID, "arbiter",
 			"You are an independent cold skeptical verifier. You receive raw case evidence, active policy, and the proposed decision. You do not receive the worker chain-of-thought. Confirm, correct, or reject every cited claim. Return JSON with keys verdict (confirm, correct, or reject), claims (array of {id, status, note} covering every cited evidence id), corrected_answer, notes."),
-		Snapshot: r.host.WithWebSources(c.ID, prop.CitedEvidence, map[string]any{
+		Snapshot: redactedSnapshot(r.host.WithWebSources(c.ID, prop.CitedEvidence, map[string]any{
 			"facts":           factDocs(facts),
 			"policy":          d.Skill,
 			"goal":            d.Goal,
@@ -129,7 +134,7 @@ func (r *Runner) InspectCold(c model.Case, d model.Domain, prop model.Proposal, 
 			"fields":          prop.Fields,
 			"lessons":         append([]string{}, lessons...),
 			"round":           round,
-		}),
+		})),
 		Lessons:        append([]string{}, lessons...),
 		AllowedAnswers: append([]string{}, d.AllowedAnswers...),
 		AnswerFields:   answerFieldDocs(d),
@@ -140,20 +145,30 @@ func (r *Runner) InspectCold(c model.Case, d model.Domain, prop model.Proposal, 
 	if err != nil {
 		return coldVerifierResult{}, err
 	}
-	parsed := resp.Parsed
-	if parsed == nil {
-		parsed = providers.ExtractJSONObject(resp.Text)
-	}
-	result := coldVerifierResult{Verdict: "confirm", Usage: resp.Usage, Answer: prop.Answer}
-	if parsed != nil {
-		if v := strings.ToLower(strings.TrimSpace(fmt.Sprint(parsed["verdict"]))); v == "reject" || v == "correct" || v == "confirm" {
-			result.Verdict = v
-		}
-		result.Notes = fmt.Sprint(parsed["notes"])
-		if parsed["corrected_answer"] != nil {
-			result.Answer = parsed["corrected_answer"]
-		}
+	// Anything short of a complete, readable "confirm" for every claim rejects.
+	result := coldVerifierResult{Verdict: "reject", Usage: resp.Usage, Answer: prop.Answer}
+	parsed, problem := verifierVerdict(resp, "cold verifier")
+	if problem == "" {
 		result.Claims = parseColdClaims(parsed["claims"])
+		result.Notes = verifierText(parsed["notes"])
+		switch v := strings.ToLower(verifierText(parsed["verdict"])); v {
+		case "confirm":
+			result.Verdict = v
+		case "correct":
+			if parsed["corrected_answer"] == nil {
+				problem = "cold verifier asked for a correction but gave no answer"
+				break
+			}
+			result.Verdict = v
+			result.Answer = parsed["corrected_answer"]
+		case "reject":
+		default:
+			problem = "cold verifier returned no usable verdict"
+		}
+	}
+	if problem != "" {
+		result.Notes = problem
+		result.Unusable = true
 	}
 	if missing := missingColdClaims(prop.CitedEvidence, result.Claims); len(missing) > 0 {
 		result.Verdict = "reject"
@@ -162,7 +177,71 @@ func (r *Runner) InspectCold(c model.Case, d model.Domain, prop model.Proposal, 
 			result.Claims = append(result.Claims, model.ColdClaim{ID: id, Status: "rejected", Note: "missing from verifier output"})
 		}
 	}
+	if result.Verdict == "reject" {
+		return result, nil
+	}
+	for _, claim := range result.Claims {
+		if !coldClaimHolds(claim.Status, result.Verdict) {
+			result.Verdict = "reject"
+			result.Notes = first(result.Notes, "cold verifier did not confirm claim "+claim.ID)
+			break
+		}
+	}
 	return result, nil
+}
+
+// coldClaimHolds reports whether a claim supports the verdict. A claim may be
+// corrected only when the verifier corrected the answer as well.
+func coldClaimHolds(status, verdict string) bool {
+	switch status {
+	case "confirm", "confirmed":
+		return true
+	case "correct", "corrected":
+		return verdict == "correct"
+	}
+	return false
+}
+
+// verifierVerdict returns the verifier's JSON, or the reason it cannot be used.
+func verifierVerdict(resp providers.Response, who string) (map[string]any, string) {
+	switch {
+	case resp.Failed:
+		return nil, who + " failed: " + first(resp.FailureReason, "no reason given")
+	case resp.Truncated:
+		return nil, who + " verdict was cut off"
+	}
+	parsed := resp.Parsed
+	if parsed == nil {
+		parsed = providers.ExtractJSONObject(resp.Text)
+	}
+	if parsed == nil {
+		return nil, who + " returned no readable verdict"
+	}
+	return parsed, ""
+}
+
+func verifierSchema() map[string]any {
+	return map[string]any{
+		"type": "object", "additionalProperties": false,
+		"required": []any{"verdict", "defects", "notes"},
+		"properties": map[string]any{
+			"verdict": map[string]any{"type": "string", "enum": []any{model.VerifierApprove, model.VerifierReject}},
+			"defects": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"notes":   map[string]any{"type": "string"},
+		},
+	}
+}
+
+func verifierText(v any) string {
+	if v == nil {
+		return ""
+	}
+	return strings.TrimSpace(fmt.Sprint(v))
+}
+
+func redactedSnapshot(snapshot map[string]any) map[string]any {
+	clean, _ := redact.Value(snapshot).(map[string]any)
+	return clean
 }
 
 func parseColdClaims(raw any) []model.ColdClaim {
@@ -300,6 +379,9 @@ type verifierResult struct {
 	Defects []string
 	Notes   string
 	Usage   providers.Usage
+	// Unusable means the verifier gave no verdict, so there is no finding for
+	// the author to answer. The round still counts as a rejection.
+	Unusable bool
 }
 
 func (r *Runner) RunAdversarialVerifier(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request) (model.Proposal, error) {
@@ -345,6 +427,9 @@ func (r *Runner) RunAdversarialVerifier(c model.Case, d model.Domain, prop model
 			}
 			return prop, nil
 		}
+		if result.Unusable {
+			continue
+		}
 		revised, revErr := r.ReviseAfterVerifier(c, d, prop, facts, req, result, author)
 		if revErr != nil {
 			return prop, revErr
@@ -380,7 +465,7 @@ func (r *Runner) ReviewProposal(caseID string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	facts, err := r.host.SnapshotFacts(context.Background(), c.SnapshotID)
+	facts, err := r.host.SnapshotFacts(r.live(c.ID), c.SnapshotID)
 	if err != nil {
 		return nil, err
 	}
@@ -400,7 +485,7 @@ func (r *Runner) ReviewProposal(caseID string) (map[string]any, error) {
 	}, nil
 }
 
-func (r *Runner) InspectProposal(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int) (verifierResult, error) {
+func (r *Runner) inspectProposal(c model.Case, d model.Domain, prop model.Proposal, facts []model.Evidence, req providers.Request, round int) (verifierResult, error) {
 	cfg := d.AdversarialVerifier
 	provider := r.VerifierProvider(d)
 	if provider.Name() == "offline" {
@@ -418,26 +503,35 @@ func (r *Runner) InspectProposal(c model.Case, d model.Domain, prop model.Propos
 	}
 	verifyReq := req
 	verifyReq.Purpose = "verify"
+	// The author's request carries the answer schema, which has no verdict.
+	verifyReq.JSONSchema, verifyReq.JSONSchemaName = verifierSchema(), "agent_factory_verifier_verdict"
 	verifyReq.Instructions = redact.Text(r.host.WithRolePrompt(d.ID, "verifier", req.Instructions+"\nYou are an independent adversarial verifier. Inspect the proposal, cited evidence, and tool traces. Return JSON with keys verdict (approve or reject), defects (array of citations), notes. Verifiers report; authors fix. Do not rewrite the answer."))
-	verifyReq.Snapshot = r.host.WithWebSources(c.ID, prop.CitedEvidence, map[string]any{
+	verifyReq.Snapshot = redactedSnapshot(r.host.WithWebSources(c.ID, prop.CitedEvidence, map[string]any{
 		"proposal": prop, "facts": factDocs(facts), "tool_traces": c.ToolTraces, "cited_evidence": prop.CitedEvidence,
-	})
+	}))
 	resp, err := r.CompleteProvider(r.host.CallContext(c.ID), d, c.ID, provider, verifyReq)
 	r.host.RecordModelCall(d.ID, "verifier", provider, resp)
 	if err != nil {
 		return verifierResult{}, err
 	}
-	parsed := resp.Parsed
-	if parsed == nil {
-		parsed = providers.ExtractJSONObject(resp.Text)
-	}
-	result := verifierResult{Verdict: model.VerifierApprove, Usage: resp.Usage}
-	if parsed != nil {
-		if v := strings.ToLower(strings.TrimSpace(fmt.Sprint(parsed["verdict"]))); v == model.VerifierReject || v == "challenge" {
-			result.Verdict = model.VerifierReject
-		}
+	// Only a complete, readable approval approves.
+	result := verifierResult{Verdict: model.VerifierReject, Usage: resp.Usage}
+	parsed, problem := verifierVerdict(resp, "verifier")
+	if problem == "" {
 		result.Defects = stringSlice(parsed["defects"])
-		result.Notes = fmt.Sprint(parsed["notes"])
+		result.Notes = verifierText(parsed["notes"])
+		switch strings.ToLower(verifierText(parsed["verdict"])) {
+		case model.VerifierApprove:
+			result.Verdict = model.VerifierApprove
+		case model.VerifierReject, "challenge":
+		default:
+			problem = "verifier returned no usable verdict"
+		}
+	}
+	if problem != "" {
+		result.Notes = problem
+		result.Defects = []string{problem}
+		result.Unusable = true
 	}
 	if result.Verdict == model.VerifierReject && len(result.Defects) == 0 {
 		result.Defects = []string{first(result.Notes, "verifier rejected the proposal")}
@@ -455,7 +549,7 @@ func (r *Runner) ReviseAfterVerifier(c model.Case, d model.Domain, prop model.Pr
 	if author.Name() == "offline" && (len(d.OfflineRules) > 0 || domainHasFields(d)) {
 		resp, err = r.host.Complete(d, reviseReq, facts, req.Lessons)
 	} else {
-		resp, err = author.Complete(context.Background(), reviseReq)
+		resp, err = author.Complete(r.host.CallContext(c.ID), reviseReq)
 		r.host.RecordModelCall(d.ID, "worker", author, resp)
 	}
 	if err != nil {

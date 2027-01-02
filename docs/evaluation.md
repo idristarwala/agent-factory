@@ -45,10 +45,12 @@ Every release includes a scorecard, called Prove It, that compares Agent Factory
 | --- | --- |
 | Baselines | Classical forecasting and anomaly methods, SQL slice search, and a single model, on the same data and graders |
 | Sealed holdouts | Data whose rows and labels stay outside the repository. Only commitment hashes are public |
-| False discoveries | Pattern discovery on data with no pattern. A release is blocked above a 5% rate |
+| False discoveries | Pattern discovery on each field's own data, with and without a planted pattern. A release is blocked above a 5% rate |
 | Generality | Domain packs from several fields, run on the same unmodified engine |
-| Learning curves | A copy that learns against a frozen copy over six simulated months |
+| Learning curves | A copy that learns against a frozen copy over six months of real daily data |
 | Business value | Modeled retail cost and analyst hours, from published assumptions |
+
+Agent Factory runs [sealed](../benchmarks/proveit/METHODOLOGY.md#sealed-runs): it cannot reach the answers, the repository, or any network address except the model. Every run is then checked for leaked answers, and a scorecard without a clean check is refused.
 
 ```mermaid
 flowchart LR
@@ -80,7 +82,15 @@ Store-inventory exceptions are derived by `benchmarks/exception-sensing/inventor
 
 The perpetual-inventory generator is `python3 benchmarks/exception-sensing/perpetual/generate.py --offline` and `python3 benchmarks/exception-sensing/perpetual/score.py --offline`. Agent ids do not name the scenario. Scoring takes predictions keyed by id, checks duplicate links, and reports false discoveries over everything flagged.
 
-Live outcomes are ingested with `POST /api/outcomes`. When a domain enables `outcome_autonomy`, those outcomes also score findings and actions, set per-type trust, apply learned calibration, and roll back degrading changes. Pass `higher_is_better` or set it on the domain before an action outcome can be scored. `GET /api/outcome-autonomy` and `agent-factory outcome-loop` show the closed loop.
+Live outcomes are ingested with `POST /api/outcomes`. In an `autonomous` domain, or one that enables `outcome_autonomy`, those outcomes also score findings and actions, set per-type trust, apply learned calibration, and roll back degrading changes. Pass `higher_is_better` or set it on the domain before an action outcome can be scored. `control_pre` and `control_post`, or `counterfactual`, separate the action's effect from a season, and `guardrails` lists metrics that must not get worse. `GET /api/outcome-autonomy` and `agent-factory outcome-loop` show the closed loop.
+
+In an `autonomous` domain the steward also improves the agents from these outcomes, with no decision from a person. Say where each one comes from, or it is scored but never used as a right answer:
+
+```json
+{"case_id": "cse_1", "actual": 42, "source": "sales ledger", "method": "observed", "window_start": "2026-11-01T00:00:00Z", "window_end": "2026-11-07T23:59:59Z"}
+```
+
+Outcomes from a configured `outcome_pull` source carry this by themselves. Set `reserved` to `true` on outcomes that you keep for a final score.
 
 - [Latest scorecard](../benchmarks/PROVEIT_SCORECARD.md)
 - [Methodology](../benchmarks/proveit/METHODOLOGY.md): metrics, intervals, and holdout rules

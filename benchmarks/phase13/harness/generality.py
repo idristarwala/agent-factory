@@ -3,17 +3,19 @@
 
 Formula, published before scoring:
 
-    runnable = non-retail packs that load, pass domain-declared tasks, stay
-               within the false-discovery limit, and need no engine change
+    runnable = non-retail packs that load, pass their domain test, reach the
+               minimum score, and stay within the false-discovery limit
     relative_i = min(1, score_i / max(best_baseline_i, epsilon))
     generality = (runnable / n_non_retail) * mean(relative_i)
 
-The worst-domain relative score is reported separately. A pack whose null
-control false-discovery rate exceeds 0.05 is counted as failing.
+The worst-domain relative score is reported separately. A pack whose
+false-discovery rate exceeds 0.05 on null or on planted scenarios fails.
 
-Offline CI scores each pack against the Wave 1 baseline runner on the same
-public development split. Sealed holdout and release-test rows stay hidden
-until confirmation. Live release sweeps reuse that same baseline machinery.
+Each pack is scored on scenarios in its own fields. The unmodified engine gets
+the pack's public vocabulary and the visible rows, and it confirms on held-out
+rows. Labels stay in this process. `score_i` is F1 over exact slice and
+mechanism. Baselines read the same visible rows and are scored against the same
+labels on the slice alone, because they cannot name a mechanism.
 """
 
 from __future__ import annotations
@@ -23,6 +25,8 @@ import math
 import os
 import subprocess
 import sys
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -31,16 +35,20 @@ REPO = ROOT.parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(REPO / "benchmarks"))
 
-from harness.adapters import cutoff_filter, leakage_guard, read_csv  # noqa: E402
-from harness.detect import detect_fixture, detect_rows  # noqa: E402
-from harness.grade import grade_predictions, load_labels  # noqa: E402
-from harness.schema import load_pack_vocab, vocab_from_labels  # noqa: E402
+from harness.domain_scenarios import generate_domain_scenario  # noqa: E402
+from harness.grade import grade_predictions  # noqa: E402
+from harness.schema import load_pack_vocab  # noqa: E402
 from proveit.baselines.slice_sql import slice_search  # noqa: E402
-from proveit.holdouts import chronological_split  # noqa: E402
-from proveit.runner import run_anomaly_baselines, run_forecast_baselines  # noqa: E402
+from integrity.seal import Seal, merge  # noqa: E402
+from proveit.fdr import confirm_with_agent_factory, sealed_engine  # noqa: E402
+from proveit.runner import run_anomaly_baselines  # noqa: E402
 
 FDR_LIMIT = 0.05
 EPSILON = 1e-9
+MIN_SCORE = 0.8
+# Seeds that were not used while the detector was built, and that the release gate does not use.
+PLANTED_SEEDS = tuple(range(4000, 4006))
+NULL_SEEDS = tuple(range(5000, 5020))
 FORMULA = (
     "generality = (runnable_non_retail / n_non_retail) * "
     "mean(min(1, score_i / max(best_baseline_i, epsilon))); "
@@ -68,137 +76,120 @@ def discover_packs(domains_dir: Path | None = None) -> list[Path]:
     return packs
 
 
-def _fixture_dir(vocab: dict[str, Any], pack: Path) -> Path | None:
-    declared = vocab.get("fixture")
-    if declared:
-        path = Path(declared)
-        if not path.is_absolute():
-            path = REPO / declared
-        if path.exists():
-            return path
-    guess = ROOT / "fixtures" / str(vocab.get("field") or pack.name)
-    if guess.exists():
-        return guess
-    return None
-
-
-def _labels_path(fixture: Path) -> Path | None:
-    for candidate in (fixture / "labels" / "ground_truth.json", fixture / "ground_truth.json"):
-        if candidate.exists():
-            return candidate
-    return None
-
-
-def _fixture_rows(fixture: Path) -> list[dict[str, str]]:
-    rows: list[dict[str, str]] = []
-    agent = fixture / "agent"
-    if agent.exists():
-        for path in sorted(agent.glob("*.csv")):
-            rows.extend(read_csv(path))
+def visible_rows(scenario: dict[str, Any], part: str) -> list[dict[str, Any]]:
+    """Rows as the engine receives them. Labels live beside the tables and stay here."""
+    rows = []
+    for table, items in scenario[part].items():
+        for item in items:
+            rows.append({**item, "table": table})
     return rows
 
 
-def _metric_series(rows: list[dict[str, str]], vocab: dict[str, Any]) -> list[float]:
-    metric = str((vocab.get("data_mappings") or {}).get("value") or "")
-    values = []
-    for row in rows:
-        raw = row.get(metric) if metric else None
-        if raw in (None, ""):
-            for key in ("load", "residual", "delay_hours", "error_count", "sales_qty"):
-                if row.get(key) not in (None, ""):
-                    raw = row[key]
-                    break
-        try:
-            values.append(float(raw))
-        except (TypeError, ValueError):
+def _share(report: dict[str, Any]) -> float:
+    confirmed = int(report.get("n_confirmed_predictions") or 0)
+    return int(report.get("false_discoveries") or 0) / confirmed if confirmed else 0.0
+
+
+def _mean(values: list[float]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
+def _f1(hits: int, predicted: int, planted: int) -> float:
+    return 2 * hits / (predicted + planted) if predicted + planted else 0.0
+
+
+def slice_f1(labels: dict[str, Any], slices: list[dict[str, Any]]) -> float:
+    """Score a baseline on where it points. Baselines cannot name a mechanism, so they are not asked to."""
+    gold = {tuple(sorted((str(k), str(v)) for k, v in p["slice"].items())) for p in labels.get("patterns") or []}
+    found = {tuple(sorted((str(k), str(v)) for k, v in item.items())) for item in slices}
+    return _f1(len(gold & found), len(found), len(gold))
+
+
+def _readings(rows: list[dict[str, Any]], vocab: dict[str, Any]) -> list[tuple[str, list[dict[str, Any]], list[list[str]]]]:
+    """Each declared metric in the data, with its rows and the slice columns to group by."""
+    metrics = [str(d.get("metric") or "") for d in vocab.get("detectors") or []]
+    metrics.append(str((vocab.get("data_mappings") or {}).get("value") or ""))
+    out = []
+    for metric in dict.fromkeys(name for name in metrics if name):
+        having = [row for row in rows if isinstance(row.get(metric), (int, float))]
+        keys = [key for key in vocab.get("slice_keys") or [] if having and key in having[0]]
+        if not keys:
             continue
-    return values
+        out.append((metric, having, [[key] for key in keys] + ([keys] if len(keys) > 1 else [])))
+    return out
 
 
-def _baseline_score(labels: dict[str, Any], vocab: dict[str, Any], development: list[dict[str, str]] | None = None) -> float:
-    planted = list(labels.get("patterns") or [])
-    if not planted:
-        return 1.0
-    scores = [float(grade_predictions(labels, [], vocab).get("joint_f1") or 0.0)]
-    rows = development or []
-    slice_keys = list(vocab.get("slice_keys") or [])
-    if rows and slice_keys:
-        try:
-            sql_hits = slice_search(rows, slice_keys)
-            scores.append(1.0 if sql_hits else 0.0)
-        except Exception:
-            scores.append(0.0)
-    series = _metric_series(rows, vocab)
-    if series and "forecasting" in (vocab.get("tasks") or []):
-        split = max(1, len(series) // 2)
-        history, actual = series[:split], series[split:]
-        if actual:
-            forecasts = run_forecast_baselines(history, len(actual), actual, full=False)
-            best = None
-            for row in forecasts.values():
-                mae = (row.get("metrics") or {}).get("mae")
-                if row.get("status") == "ok" and mae is not None:
-                    score = 1.0 / (1.0 + float(mae))
-                    best = score if best is None else max(best, score)
-            if best is not None:
-                scores.append(best)
-    if series and "anomaly" in (vocab.get("tasks") or []):
-        anomalies = run_anomaly_baselines(series, full=False)
-        if any(row.get("status") == "ok" for row in anomalies.values()):
-            scores.append(0.5)
+def sql_baseline(rows: list[dict[str, Any]], vocab: dict[str, Any]) -> list[dict[str, Any]]:
+    """GROUP BY search for slices where unusual readings of a metric are more common."""
+    found = []
+    for metric, having, groupings in _readings(rows, vocab):
+        values = [float(row[metric]) for row in having]
+        mean = _mean(values)
+        spread = math.sqrt(_mean([(value - mean) ** 2 for value in values]))
+        marked = [{**row, "outcome": int(abs(float(row[metric]) - mean) > spread)} for row in having]
+        for grouping in groupings:
+            found.extend(row["slice"] for row in slice_search(marked, grouping))
+    return found
+
+
+def anomaly_baselines(rows: list[dict[str, Any]], vocab: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Point the anomaly detectors at a metric and report the slices that hold most of the flags."""
+    found: dict[str, list[dict[str, Any]]] = {}
+    for metric, having, groupings in _readings(rows, vocab):
+        for name, result in run_anomaly_baselines([float(row[metric]) for row in having], full=False).items():
+            slices = found.setdefault(name, [])
+            flagged = [row for row, flag in zip(having, result.get("flags") or []) if flag]
+            if result.get("status") != "ok" or len(flagged) < 3:
+                continue
+            for grouping in groupings:
+                counts = Counter(tuple(str(row[key]) for key in grouping) for row in flagged)
+                levels = {tuple(str(row[key]) for key in grouping) for row in having}
+                top, hits = counts.most_common(1)[0]
+                if len(levels) > 1 and hits * 2 > len(flagged):
+                    slices.append(dict(zip(grouping, top)))
+    return found
+
+
+def best_baseline(labels: dict[str, Any], rows: list[dict[str, Any]], vocab: dict[str, Any]) -> float:
+    scores = [slice_f1(labels, sql_baseline(rows, vocab))]
+    scores.extend(slice_f1(labels, slices) for slices in anomaly_baselines(rows, vocab).values())
     return max(scores)
 
 
-def _holdout_ok(fixture: Path, vocab: dict[str, Any], labels: dict[str, Any]) -> dict[str, Any]:
-    cutoff = str(labels.get("evaluation_cutoff") or labels.get("forecast_origin") or labels.get("holdout_cutoff") or "")
-    agent = fixture / "agent"
-    heldout = fixture / "heldout"
-    if not cutoff or not agent.exists():
-        return {"enforced": False, "reason": "no cutoff or agent rows"}
-    history: list[dict[str, str]] = []
-    future: list[dict[str, str]] = []
-    time_fields = list(vocab.get("time_fields") or ["ts"])
-    for path in sorted(agent.glob("*.csv")):
-        history.extend(read_csv(path))
-    if heldout.exists():
-        for path in sorted(heldout.glob("*.csv")):
-            future.extend(read_csv(path))
-    visible = leakage_guard(history, future, cutoff, time_fields=time_fields) if future else cutoff_filter(history, cutoff, time_fields=time_fields)
-    leaked = False
-    for row in visible:
-        stamp = ""
-        for field in time_fields:
-            if row.get(field):
-                stamp = row[field]
-                break
-        if stamp and stamp > cutoff:
-            leaked = True
-            break
-    mutated = [dict(row) for row in future]
-    for row in mutated:
-        for key, value in list(row.items()):
-            try:
-                row[key] = str(float(value) + 999)
-            except (TypeError, ValueError):
-                continue
-    visible_after = leakage_guard(history, mutated, cutoff, time_fields=time_fields) if future else visible
-    return {
-        "enforced": (not leaked) and visible_after == visible,
-        "visible_rows": len(visible),
-        "cutoff": cutoff,
-        "future_mutation_stable": visible_after == visible,
+def discover(pack_id: str, scenario: dict[str, Any], seal: Seal | None = None) -> dict[str, Any]:
+    """Run the pack's own checks on the visible rows and confirm on the held-out rows.
+
+    The engine reports them apart from what its agents find. Offline the agents have
+    no model behind them, so the pack's checks are what this index can score.
+    """
+    result = confirm_with_agent_factory(pack_id, visible_rows(scenario, "visible"), visible_rows(scenario, "heldout"), seal)
+    checks = result.get("detector_baseline")
+    if not checks:
+        return result
+    if checks.get("error"):
+        raise RuntimeError(f"{pack_id}: the pack's checks failed: {checks['error']}")
+    return {**result, "candidates": checks.get("candidates") or [], "confirmed": checks.get("confirmed") or []}
+
+
+def future_stays_hidden(pack_id: str, scenario: dict[str, Any], before: dict[str, Any], seal: Seal | None = None) -> bool:
+    """Change every held-out number. What the engine proposes from the visible rows must not move."""
+    changed = {
+        name: [{k: v + 999 if isinstance(v, (int, float)) else v for k, v in row.items()} for row in rows]
+        for name, rows in scenario["heldout"].items()
     }
+    after = discover(pack_id, {**scenario, "heldout": changed}, seal)
+    keep = ("mechanism", "slice", "raw_p", "onset")
+    return [[c.get(k) for k in keep] for c in before.get("candidates") or []] == [[c.get(k) for k in keep] for c in after.get("candidates") or []]
 
 
 def evaluate_pack(pack: Path, binary: str | None = None) -> dict[str, Any]:
     vocab = load_pack_vocab(pack)
-    field = str(vocab.get("field") or pack.name)
-    retail = bool(vocab.get("retail"))
     result: dict[str, Any] = {
         "pack": pack.name,
-        "field": field,
-        "retail": retail,
+        "field": str(vocab.get("field") or pack.name),
+        "retail": bool(vocab.get("retail")),
         "tasks": list(vocab.get("tasks") or []),
+        "detector": "agent-factory proveit discover, pack checks",
         "runnable": False,
         "score": 0.0,
         "baseline": 0.0,
@@ -206,83 +197,48 @@ def evaluate_pack(pack: Path, binary: str | None = None) -> dict[str, Any]:
         "fdr": 0.0,
         "failed_fdr": False,
     }
-    if binary:
-        cmd = [binary, "domain", "test", str(pack), "--require-eval", "--min-exact-match", "0.8", "--min-check-pass", "0.8"]
-        proc = subprocess.run(cmd, cwd=str(REPO), capture_output=True, text=True)
-        result["domain_test"] = {"ok": proc.returncode == 0, "stdout": proc.stdout[-2000:], "stderr": proc.stderr[-2000:]}
-        if proc.returncode != 0:
-            result["error"] = "domain test failed"
-            return result
-    fixture = _fixture_dir(vocab, pack)
-    if fixture is None:
-        result["error"] = "missing fixture"
+    if not binary:
+        result["error"] = "agent-factory binary is required"
         return result
-    labels_path = _labels_path(fixture)
-    if labels_path is None:
-        result["error"] = "missing labels"
+    cmd = [binary, "domain", "test", str(pack), "--require-eval", "--min-exact-match", "0.8", "--min-check-pass", "0.8"]
+    proc = subprocess.run(cmd, cwd=str(REPO), capture_output=True, text=True)
+    result["domain_test"] = {"ok": proc.returncode == 0, "stdout": proc.stdout[-2000:], "stderr": proc.stderr[-2000:]}
+    if proc.returncode != 0:
+        result["error"] = "domain test failed"
         return result
-    labels = load_labels(labels_path)
-    vocab = vocab_from_labels(labels, vocab)
-    rows = _fixture_rows(fixture)
-    time_key = (vocab.get("time_fields") or ["ts"])[0]
-    split = chronological_split(rows, time_key=time_key) if rows else {"development": [], "holdout": [], "release_test": []}
-    result["sealed_holdout"] = {
-        "development_rows": len(split["development"]),
-        "holdout_rows": len(split["holdout"]),
-        "release_test_rows": len(split["release_test"]),
-        "release_test_sealed": True,
-    }
-    preds = detect_rows(split["development"], vocab) if split["development"] else []
-    if not preds:
-        result["detector"] = "none"
-        result["error"] = "detector returned no predictions"
-        result["runnable"] = False
-        result["score"] = 0.0
-        result["relative"] = 0.0
+    try:
+        planted = [generate_domain_scenario(pack.name, seed) for seed in PLANTED_SEEDS]
+        nulls = [generate_domain_scenario(pack.name, seed, null_control=True) for seed in NULL_SEEDS]
+        with sealed_engine([scenario["labels"] for scenario in planted + nulls]) as seal:
+            runs = [discover(pack.name, scenario, seal) for scenario in planted + nulls]
+            hidden = future_stays_hidden(pack.name, planted[0], runs[0], seal)
+            result["integrity"] = seal.audit()
+    except (ValueError, RuntimeError) as exc:
+        result["error"] = f"discovery failed: {exc}"[:500]
         return result
-    result["detector"] = "generic"
-    holdout_preds = detect_rows(split["holdout"], vocab) if split["holdout"] else []
-    confirmed = []
-    holdout_keys = {(str(p.get("mechanism")), tuple(sorted((p.get("slice") or {}).items()))) for p in holdout_preds}
-    for pred in preds:
-        key = (str(pred.get("mechanism")), tuple(sorted((pred.get("slice") or {}).items())))
-        if not holdout_preds or key in holdout_keys:
-            confirmed.append(pred)
-    planted = grade_predictions(labels, confirmed, vocab)
-    result["planted"] = planted
-    result["holdout_confirmation"] = grade_predictions(labels, holdout_preds or confirmed, vocab)
-    score = float(planted.get("joint_f1") or 0.0)
-    result["score"] = score
-    baseline = _baseline_score(labels, vocab, split["development"])
-    result["baseline"] = baseline
-    result["relative"] = min(1.0, score / max(baseline, EPSILON)) if baseline > 0 else min(1.0, score if score > 0 else 1.0)
-    if baseline == 0 and score > 0:
-        result["relative"] = min(1.0, score)
-    null_fixture = vocab.get("null_fixture")
-    null_report = {"false_discoveries": 0, "n_confirmed_predictions": 0, "passed": True}
-    if null_fixture:
-        null_path = Path(null_fixture)
-        if not null_path.is_absolute():
-            null_path = REPO / null_fixture
-        null_labels_path = _labels_path(null_path) if null_path.exists() else None
-        if null_labels_path:
-            null_labels = load_labels(null_labels_path)
-            null_preds = detect_fixture(null_path / "agent", vocab) if (null_path / "agent").exists() else []
-            null_report = grade_predictions(null_labels, null_preds, vocab_from_labels(null_labels, vocab))
-    n_pred = int(null_report.get("n_confirmed_predictions") or 0)
-    fd = int(null_report.get("false_discoveries") or 0)
-    fdr = (fd / n_pred) if n_pred else 0.0
-    result["null"] = null_report
-    result["fdr"] = round(fdr, 4)
-    result["failed_fdr"] = fdr > FDR_LIMIT
-    result["holdout"] = _holdout_ok(fixture, vocab, labels)
-    tasks_ok = True
-    if "discovery" in (vocab.get("tasks") or []) and not planted.get("passed") and score < 0.8:
-        tasks_ok = False
-    result["runnable"] = bool(tasks_ok and not result["failed_fdr"] and result["holdout"].get("enforced", True) and not result.get("error"))
-    if result["failed_fdr"]:
-        result["runnable"] = False
-        result["relative"] = 0.0
+    # Only what the engine confirmed on held-out rows is scored. Nothing confirmed scores zero.
+    reports = [grade_predictions(s["labels"], list(run.get("confirmed") or []), vocab) for s, run in zip(planted + nulls, runs)]
+    found, quiet = reports[: len(planted)], reports[len(planted):]
+    hits = sum(row["joint_hits"] for row in found)
+    predicted = sum(row["n_confirmed_predictions"] for row in found)
+    total = sum(row["n_gold"] for row in found)
+    score = _f1(hits, predicted, total)
+    baseline = _mean([best_baseline(s["labels"], visible_rows(s, "visible"), vocab) for s in planted])
+    null_fdr, planted_fdr = _mean([_share(row) for row in quiet]), _mean([_share(row) for row in found])
+    failed = max(null_fdr, planted_fdr) > FDR_LIMIT
+    result.update(
+        {
+            "score": round(score, 6),
+            "baseline": round(baseline, 6),
+            "relative": 0.0 if failed else round(min(1.0, score / max(baseline, EPSILON)), 6),
+            "planted": {"scenarios": len(found), "patterns": total, "joint_hits": hits, "confirmed": predicted, "fdr": round(planted_fdr, 6)},
+            "null": {"scenarios": len(quiet), "confirmed": sum(row["n_confirmed_predictions"] for row in quiet), "fdr": round(null_fdr, 6)},
+            "fdr": round(max(null_fdr, planted_fdr), 6),
+            "failed_fdr": failed,
+            "holdout": {"future_mutation_stable": hidden},
+            "runnable": score >= MIN_SCORE and not failed and hidden,
+        }
+    )
     return result
 
 
@@ -309,9 +265,11 @@ def generality_index(results: list[dict[str, Any]]) -> dict[str, Any]:
 
 def run(binary: str | None = None, out_dir: Path | None = None) -> dict[str, Any]:
     packs = discover_packs()
-    results = [evaluate_pack(pack, binary=binary) for pack in packs]
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        results = list(pool.map(lambda pack: evaluate_pack(pack, binary=binary), packs))
     summary = generality_index(results)
     summary["packs"] = results
+    summary["integrity"] = merge(*(row["integrity"] for row in results if "integrity" in row))
     summary["retail"] = [row for row in results if row.get("retail")]
     summary["non_retail"] = [row for row in results if not row.get("retail")]
     dest = out_dir or (REPO / "eval-results")
@@ -323,7 +281,7 @@ def run(binary: str | None = None, out_dir: Path | None = None) -> dict[str, Any
 def main() -> int:
     binary = os.environ.get("AGENT_FACTORY_BIN") or str(REPO / "agent-factory")
     if not Path(binary).exists():
-        binary = None
+        _fail("agent-factory binary is required; build it or set AGENT_FACTORY_BIN")
     summary = run(binary=binary)
     missing = [name for name in NON_RETAIL_PACKS if not (ROOT / "domains" / name).exists()]
     if missing:
