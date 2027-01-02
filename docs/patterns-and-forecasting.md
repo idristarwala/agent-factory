@@ -25,12 +25,14 @@ An investigation returns ranked patterns, an explicit "no pattern" result, or an
 ### How a pattern is confirmed
 
 1. The records are split. When they have timestamps, later windows are held out. Otherwise whole entities are held out. Agents search one part, and the other is held back.
-2. Every idea an agent tests is counted, so trying many ideas raises the bar.
+2. Agents look at the data, form ideas, and test them over up to 15 turns. Every comparison is counted, so trying many ideas raises the bar.
 3. Statistics are computed from the records by ordinary code, never taken from a model's answer.
 4. A pattern must hold on the held-back records, be large enough to matter, and pass a false-discovery correction.
 5. A finding is also checked against holiday, promo, and seasonal confounders, data-quality artifacts, and whether the query actually tests the stated claim. A novel mechanism is not dropped just because it is missing from the pack list.
 
 Confirmed patterns appear under **Advanced**, in **Patterns found**, for review. Approving one drafts a rule but does not activate it. Agent Factory checks confirmed patterns again over time and raises an alert when one stops holding.
+
+`max_cost_usd` and `max_tokens` limit what an investigation may spend, and `max_prompt_tokens` limits the size of each request to the model. Without a cost or token limit, an investigation stops at 1,000,000 tokens for each partition and round.
 
 Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget.
 

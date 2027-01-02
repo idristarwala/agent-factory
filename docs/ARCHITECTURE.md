@@ -19,7 +19,7 @@ Every entity, state, and transition named here exists in the code. For the reaso
 | Runtime | `internal/runtime` | Case advance, work leases, propose, the tool loop, deferred tools, and specialists |
 | Governance | `internal/governance` | Trust ladder, arbiter, approvals, rules, critic, and standing permissions |
 | Steward | `internal/steward` | BuildSwarm, ImproveSwarm, build budget, unseen cases |
-| Discovery | `internal/discovery` | Dataset comparison, detectors, profiling, and the bounded hypothesis loop |
+| Discovery | `internal/discovery` | Dataset comparison, profiling, the exploration loop, and the detector baseline |
 | Scorecard | `internal/scorecard` | Prove It scorecard build, verify, and publication checks |
 | Learning rules | `internal/learning` | Lesson transition table, conflict settlement, paired assessment |
 | Storage | `internal/store` | SQLite WAL by default; PostgreSQL when `DATABASE_URL` is a Postgres DSN |
@@ -991,7 +991,7 @@ Domains without MCP servers use a single model call. Messages, tool traces, and 
 
 ## Pattern discovery
 
-Detectors, profiling, and the bounded hypothesis loop run in `internal/discovery`. The engine stores the investigation, runs a swarm when asked, and supplies models and scan tools.
+Profiling and the exploration loop run in `internal/discovery`. An agent looks at the data, keeps a ledger of ideas, and tests them over up to 15 turns. The checks a pack declares as `detectors` are not part of it: they run on their own as a baseline to compare the agents with. The engine stores the investigation, runs a swarm when asked, and supplies models and scan tools.
 
 ```mermaid
 flowchart LR
@@ -1030,7 +1030,7 @@ flowchart TB
   Follow --> Stop{"converge max rounds budget cancel"}
 ```
 
-Round 1 specialists start independently. Later rounds read peer findings. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements. Each specialist runs a bounded hypothesis loop over registered scan tools, including labeled forecasting and regime tools when the domain enables them, then targeted Starlark or SQL. Empty, nested, truncated, or summary-only plans continue the loop or fall back to the pack detector and record `discovery_plan_recovered` with a reason. Each finding keeps its source, and reports score model-plan hits separately from pack-detector hits. Swarm confirmation needs Benjamini-Yekutieli, e-BH, and the effect-size floor to agree. Statistics are measured on the records, never taken from the model's answer. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
+Round 1 specialists start independently. Later rounds read peer findings. Execution errors stay off the refuted-hypothesis ledger. The Arbiter resolves Critic versus lead disagreements. Each specialist explores its partition with registered scan tools, including labeled forecasting and regime tools when the domain enables them, and with its own SQL or Starlark. Empty, nested, truncated, or summary-only answers go back to the specialist with the reason and record `discovery_plan_recovered`. Each finding keeps its source, its query, and the checks it passed. The false-discovery correction counts every comparison over all partitions and rounds. Swarm confirmation needs Benjamini-Yekutieli, e-BH, and the effect-size floor to agree. Statistics are measured on the records, never taken from the model's answer. A swarm run whose partitions all end in `execution_error` finishes as `failed` with `no_pattern: false`.
 
 ## Release evaluation
 
