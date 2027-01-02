@@ -44,7 +44,6 @@ type lease struct {
 	provider  string
 	scopes    []string
 	expires   time.Time
-	revoked   bool
 	hits      []time.Time
 	rateLimit int
 }
@@ -145,12 +144,13 @@ func (b *TokenBroker) Mint(provider string, scopes []string, ttl time.Duration) 
 	if b.closed {
 		return "", "", fmt.Errorf("token broker is closed")
 	}
+	b.sweepLocked(time.Now())
 	b.leases[id] = item
 	redact.Register(token)
 	return id, token, nil
 }
 
-// Revoke invalidates a lease immediately.
+// Revoke invalidates and forgets a lease immediately.
 func (b *TokenBroker) Revoke(id string) {
 	if b == nil {
 		return
@@ -158,8 +158,21 @@ func (b *TokenBroker) Revoke(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if item := b.leases[id]; item != nil {
-		item.revoked = true
-		redact.Unregister(item.token)
+		b.dropLocked(item)
+	}
+}
+
+func (b *TokenBroker) dropLocked(item *lease) {
+	delete(b.leases, item.id)
+	redact.Unregister(item.token)
+}
+
+// sweepLocked forgets expired leases so a long-running broker stays small.
+func (b *TokenBroker) sweepLocked(now time.Time) {
+	for _, item := range b.leases {
+		if now.After(item.expires) {
+			b.dropLocked(item)
+		}
 	}
 }
 
@@ -171,8 +184,7 @@ func (b *TokenBroker) Close() error {
 	b.mu.Lock()
 	b.closed = true
 	for _, item := range b.leases {
-		item.revoked = true
-		redact.Unregister(item.token)
+		b.dropLocked(item)
 	}
 	b.mu.Unlock()
 	var err error
@@ -243,6 +255,7 @@ func (b *TokenBroker) handleToken(w http.ResponseWriter, r *http.Request) {
 func (b *TokenBroker) authorize(token, provider string, scopes []string) (*lease, int, string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.sweepLocked(time.Now())
 	var matched *lease
 	for _, item := range b.leases {
 		if constantTimeEqual(item.token, token) {
@@ -250,7 +263,7 @@ func (b *TokenBroker) authorize(token, provider string, scopes []string) (*lease
 			break
 		}
 	}
-	if matched == nil || matched.revoked || time.Now().After(matched.expires) {
+	if matched == nil {
 		return nil, http.StatusUnauthorized, "lease is missing, expired, or revoked"
 	}
 	if !b.allowRate(matched) {

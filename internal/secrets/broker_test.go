@@ -93,3 +93,25 @@ func postToken(t *testing.T, base, token, provider string, scopes []string) *htt
 	}
 	return resp
 }
+
+func TestTokenBrokerForgetsRevokedAndExpiredLeases(t *testing.T) {
+	broker, err := StartBroker(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = broker.Close() })
+	_, expired, _ := broker.Mint("a", nil, time.Nanosecond)
+	time.Sleep(time.Millisecond)
+	id, revoked, _ := broker.Mint("b", nil, time.Minute)
+	broker.Revoke(id)
+	_, live, _ := broker.Mint("c", nil, time.Minute)
+	broker.mu.Lock()
+	n := len(broker.leases)
+	broker.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("broker holds %d leases, want 1", n)
+	}
+	if redact.Text(expired) != expired || redact.Text(revoked) != revoked || redact.Text(live) == live {
+		t.Fatal("only the live token should stay registered for redaction")
+	}
+}

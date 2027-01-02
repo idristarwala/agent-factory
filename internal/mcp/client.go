@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -24,6 +25,11 @@ import (
 const DefaultCallTimeout = 15 * time.Second
 
 const maxHTTPBody = 1 << 20
+
+// maxStdioLine bounds one JSON-RPC message from a stdio server.
+const maxStdioLine = 4 << 20
+
+var errStdioLineTooLong = fmt.Errorf("mcp stdio message is larger than %d bytes", maxStdioLine)
 
 const stderrRingSize = 8 << 10
 
@@ -211,9 +217,12 @@ func (c *Client) startStdio() error {
 }
 
 func (c *Client) Close() error {
-	if c != nil && c.Broker != nil && c.LeaseID != "" {
-		c.Broker.Revoke(c.LeaseID)
-		c.LeaseID = ""
+	c.mu.Lock()
+	broker, leaseID := c.Broker, c.LeaseID
+	c.LeaseID = ""
+	c.mu.Unlock()
+	if broker != nil && leaseID != "" {
+		broker.Revoke(leaseID)
 	}
 	c.deleteHTTPSession()
 	c.mu.Lock()
@@ -519,16 +528,6 @@ func (c *Client) markUnsupported(method string) {
 		c.unsupported = map[string]bool{}
 	}
 	c.unsupported[method] = true
-	if strings.HasPrefix(method, "resources/") {
-		c.unsupported["resources/list"] = true
-		c.unsupported["resources/read"] = true
-		c.unsupported["resources/subscribe"] = true
-		c.unsupported["resources/unsubscribe"] = true
-	}
-	if strings.HasPrefix(method, "prompts/") {
-		c.unsupported["prompts/list"] = true
-		c.unsupported["prompts/get"] = true
-	}
 	c.mu.Unlock()
 }
 
@@ -764,6 +763,34 @@ func (c *Client) callStdio(ctx context.Context, req map[string]any) (any, error)
 	}
 }
 
+// readStdioLine reads one message of at most maxStdioLine bytes.
+func readStdioLine(r *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(line)+len(chunk) > maxStdioLine {
+			if err == nil {
+				// The newline is already consumed, so there is no rest to skip.
+				_ = r.UnreadByte()
+			}
+			return nil, errStdioLineTooLong
+		}
+		line = append(line, chunk...)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, err
+		}
+	}
+}
+
+func discardLine(r *bufio.Reader) error {
+	for {
+		_, err := r.ReadSlice('\n')
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return err
+		}
+	}
+}
+
 func (c *Client) readStdout(gen uint64) {
 	for {
 		c.mu.Lock()
@@ -775,7 +802,19 @@ func (c *Client) readStdout(gen uint64) {
 		if stdout == nil || closed || current != gen {
 			return
 		}
-		line, err := stdout.ReadBytes('\n')
+		line, err := readStdioLine(stdout)
+		if errors.Is(err, errStdioLineTooLong) {
+			// The reply that was too long cannot be matched to a request.
+			c.mu.Lock()
+			if c.stdioGen == gen {
+				c.failPendingLocked(err)
+			}
+			c.mu.Unlock()
+			if err = discardLine(stdout); err == nil {
+				continue
+			}
+			line = nil
+		}
 		if err != nil && len(bytes.TrimSpace(line)) == 0 {
 			c.mu.Lock()
 			if !c.closed && c.stdioGen == gen {
