@@ -301,6 +301,10 @@ This record explains the main choices in Agent Factory, why they were made, and 
 
 **Why:** Beating an earlier version of itself does not show that a system is useful. Repeating today's value can already score high closeness, so that score alone is not enough.
 
+**Decision:** A separate live-domain proof builds from a goal and training cases on small public samples, then scores held-out cases the build never saw against one agent and a hand-written baseline. The live run is cost-capped. CI runs only the fake-provider dry-run.
+
+**Why:** One small internal test is not enough to claim that a goal and data give a working agent. The proof has to use diverse public tasks and keep the live spend small.
+
 ### Steward builds live in their own package
 
 **Decision:** `BuildSwarm`, `ImproveSwarm`, the build budget, unseen practice cases, and past-answer checks live in `internal/steward`. The engine still tries a design in throwaway factories, scores past cases, and adopts the result. Lesson changes still go through `ruleMu`, and money is still compared with `Domain.LimitUSD()`.

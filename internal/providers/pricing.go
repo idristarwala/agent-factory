@@ -81,6 +81,12 @@ var usdCatalog = map[string]ModelPrice{
 	"claude-sonnet-4-0":        {PromptUSDPerMillion: 3.00, CompletionUSDPerMillion: 15.00, CachedUSDPerMillion: 0.30},
 	"claude-opus-4-0":          {PromptUSDPerMillion: 15.00, CompletionUSDPerMillion: 75.00, CachedUSDPerMillion: 1.50},
 	"gemini-2.0-flash":         {PromptUSDPerMillion: 0.10, CompletionUSDPerMillion: 0.40},
+	// Many hosts serve these open models. These are the makers' own prices.
+	// DeepSeek charges half as much outside its peak hours.
+	"deepseek-v4.1-flash-1214": {PromptUSDPerMillion: 0.30, CompletionUSDPerMillion: 1.20},
+	"deepseek-v4-pro-0813":     {PromptUSDPerMillion: 1.32, CompletionUSDPerMillion: 3.96},
+	"kimi-k3.1-pro":            {PromptUSDPerMillion: 2.00, CompletionUSDPerMillion: 10.00},
+	"mistral-large-4-0":        {PromptUSDPerMillion: 0.70, CompletionUSDPerMillion: 2.10},
 	"grok-4.7":                 {PromptUSDPerMillion: 2.00, CompletionUSDPerMillion: 6.00, CachedUSDPerMillion: 0.50, Long: longGrok},
 	"grok-4.6":                 {PromptUSDPerMillion: 2.00, CompletionUSDPerMillion: 6.00, CachedUSDPerMillion: 0.50, Long: longGrok},
 	"grok-4.5":                 {PromptUSDPerMillion: 2.00, CompletionUSDPerMillion: 6.00, CachedUSDPerMillion: 0.30, Long: longGrok},

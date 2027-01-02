@@ -63,6 +63,7 @@ func TestCLICommandsCoverStatusQueueAndAdminPaths(t *testing.T) {
 		{"answer-question"}, {"worker", "--concurrency", "nope"}, {"mcp"}, {"pattern"},
 		{"forecast"}, {"report"}, {"business-value"}, {"benchmark-submit"}, {"challenge-intake"},
 		{"triage"}, {"intake-confirm"}, {"backtest-check"}, {"improve"}, {"run"},
+		{"disable-specialists"},
 	} {
 		runCode(2, "", args...)
 	}
@@ -80,6 +81,7 @@ func TestCLICommandsCoverStatusQueueAndAdminPaths(t *testing.T) {
 	runCode(2, "usage", "domain", "waits")
 	runCode(1, "", "domain", "waits", "no-such-domain")
 	runCode(1, "baseline gate", "promote-specialists", "--domain", "product-grouping")
+	runOK("disable-specialists", "--domain", "product-grouping")
 	runOK("diagnose", "--domain", "product-grouping")
 	runOK("drift", "--domain", "product-grouping")
 	runOK("learning-curve")

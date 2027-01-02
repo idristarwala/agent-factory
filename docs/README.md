@@ -22,6 +22,7 @@
 - [Design decisions](../DESIGN.md): what was chosen and why
 - [Safety properties](PROPERTIES.md): the refusal rules and the tests that prove them
 - [Evaluation](evaluation.md): how to score a domain and how releases are measured
+- [Live-domain proof](benchmarks/live-domain-proof.md): goal-plus-data builds on small public domains
 - [Benchmarks](../benchmarks/README.md): results and methodology
 
 ## Maintain it

@@ -10,13 +10,18 @@ import (
 )
 
 // stockDomain has one store that rose much more than its controls, so only the
-// scores decide whether a pattern about it is confirmed.
+// scores decide whether a pattern about it is confirmed. Case ids are random and
+// decide the holdout split, so there are enough controls for every split to get
+// the three it needs.
 func stockDomain(t *testing.T) (*Factory, model.Domain) {
 	t.Helper()
 	f := openWave1(t)
 	d := defineWave1(t, f)
-	for i := range 40 {
+	for i := range 160 {
 		for store, after := range map[string]float64{"store-a": 12, "store-b": 5.1} {
+			if store == "store-a" && i >= 40 {
+				continue
+			}
 			if _, err := f.AdmitCase(AdmitOptions{
 				DomainID: d.ID, ItemID: fmt.Sprintf("%s-%d", store, i), AutoAdvance: boolPtr(false),
 				Metadata: map[string]any{"store": store, "period": "w1", "category": "parts", "before": 5.0, "after": after + float64(i%3)/10},
