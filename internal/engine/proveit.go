@@ -269,6 +269,30 @@ type confirmTrial struct {
 	discovery, holdout []map[string]any
 }
 
+// DetectorsOnly runs a pack's fixed checks and nothing else. It calls no model. The
+// findings are what the checks report, before any holdout repeats them.
+func (f *Factory) DetectorsOnly(ctx context.Context, domainID string, records []map[string]any) ([]map[string]any, error) {
+	d, err := f.getDomain(domainID)
+	if err != nil {
+		return nil, err
+	}
+	if len(d.PatternVocab.Detectors) == 0 {
+		return nil, f.refuse("DetectorsOnly", "the domain declares no detectors")
+	}
+	loop, done := f.discoveryLoopFrom(ctx)
+	defer done()
+	req := InvestigationRequest{DomainID: domainID, GroupBy: d.PatternVocab.SliceKeys, CleanMemory: true}
+	_, found, err := loop.RunDetectorBaseline(ctx, d, discoveryRequest(req), records)
+	if err != nil {
+		return nil, err
+	}
+	out := []map[string]any{}
+	for _, p := range found {
+		out = append(out, map[string]any{"mechanism": p.Mechanism, "slice": p.Slice, "measure": p.Measure, "onset": p.Onset, "effect": p.Effect, "raw_p": patternRawP(p), "statement": p.Statement})
+	}
+	return out, nil
+}
+
 func (f *Factory) detectorBaseline(ctx context.Context, trial confirmTrial) *DetectorBaselineResult {
 	out := &DetectorBaselineResult{Detector: discoveryPathDetector, Candidates: []map[string]any{}, Confirmed: []map[string]any{}}
 	loop, done := f.discoveryLoopFrom(ctx)

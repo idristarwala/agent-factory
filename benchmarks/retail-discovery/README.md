@@ -3,7 +3,7 @@
 Can agents find what costs a retailer money when nobody tells them what to look for? Each dataset is one made-up business with 15 related tables over 18 weeks: sales, stock, orders, shipments, promotions, prices, returns, staff hours, and online orders. Six businesses hide three problems each. Two have nothing wrong, and two have nothing wrong but strong holidays. There are nine kinds of problem, and each one shows only when tables are joined.
 
 ```bash
-python3 benchmarks/retail-discovery/run.py --offline
+python3 benchmarks/retail-discovery/run.py --offline --binary ./agent-factory
 python3 -m unittest discover -s benchmarks/retail-discovery/tests
 ```
 
@@ -15,8 +15,8 @@ The offline run uses a public practice seed and a scripted stand-in for the mode
 | --- | --- |
 | `sql_agent` | One model with read-only SQL. No pack detectors and no labels |
 | `statistical` | No model: weekly measures for every store, region, category, supplier, and product |
-| `pack_detectors` | The fixed detectors. Reported as not run until they can run on their own |
-| `agent_factory` | The factory's own investigation. Reported as not run until it can read several tables |
+| `pack_detectors` | The fixed checks of the `inventory-anomaly` pack, alone and with no model, on sales and supplier lead times |
+| `agent_factory` | The factory itself. It gets the goal and the tables, builds its own swarm, and investigates. No fixed detectors and no labels |
 
 All methods go through the same scorer. A dataset where a method failed counts as all of its problems missed and fails the gate. It never counts as "found nothing".
 
@@ -34,7 +34,8 @@ All methods go through the same scorer. A dataset where a method failed counts a
 ## How the answers stay sealed
 
 - A live run draws a secret seed. Answers and seed go to a private folder that must be outside the repository and apart from the agents' data.
-- The agent's only tool is SQL on tables in memory. It cannot read files, attach databases, or reach any host except the model provider.
+- The plain agent's only tool is SQL on tables in memory. It cannot read files, attach databases, or reach any host except the model provider.
+- The factory runs in an empty folder without keys. Its only way out is a relay on the same machine that passes calls to the four models, holds the cap, and keeps every message for the audit.
 - Each answer file holds a canary. The agents' data is checked before the run, and every transcript after it, for canaries, the seed, problem names, and answer paths. A hit or a missing transcript fails the audit.
 - The scorecard has a SHA-256 of the answers, so they can be shown later and checked.
 
@@ -42,10 +43,10 @@ All methods go through the same scorer. A dataset where a method failed counts a
 
 ```bash
 RETAIL_DISCOVERY_SPEND_CAP_USD=5 OPENROUTER_API_KEY=... \
-  python3 benchmarks/retail-discovery/run.py --live --keep /path/outside/the/repo --out /path/for/the/scorecard
+  python3 benchmarks/retail-discovery/run.py --live --binary ./agent-factory --keep /path/outside/the/repo --out /path/for/the/scorecard
 ```
 
-`models.json` sets the models, temperature 0, and the seed. Before each call the run reserves its highest possible cost and stops when that would cross the cap. Steward, judge, and arbiter must come from three different makers. The plain agent uses only the worker model.
+`models.json` sets the models, temperature 0, and the seed. Before each call the run reserves its highest possible cost and stops when that would cross the cap. Steward, judge, and arbiter must come from three different makers. The plain agent uses only the worker model. Without `--binary`, the factory and the fixed checks are reported as not run.
 
 ## Limits
 

@@ -1392,12 +1392,39 @@ func runStats(args []string, stdout, stderr io.Writer) int {
 
 func runProveIt(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || isHelp(args[0]) {
-		fmt.Fprintln(stderr, "usage: agent-factory proveit catalog|discover|fdr-gate|holdouts|release-gate|scorecard")
+		fmt.Fprintln(stderr, "usage: agent-factory proveit catalog|detectors|discover|fdr-gate|holdouts|release-gate|scorecard")
 		return 2
 	}
 	switch args[0] {
 	case "catalog":
 		_ = json.NewEncoder(stdout).Encode(map[string]any{"domains": engine.ProveItCatalog(), "holdouts": engine.HoldoutManifest()})
+		return 0
+	case "detectors":
+		fs := flag.NewFlagSet("proveit detectors", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		domainID := fs.String("domain", "", "domain id")
+		recordsPath := fs.String("records", "", "JSON records")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		records, err := readJSONMaps(*recordsPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		f, code := openFactory(stderr)
+		if f == nil {
+			return code
+		}
+		defer f.Close()
+		found, err := f.DetectorsOnly(context.Background(), *domainID, records)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(map[string]any{"findings": found})
 		return 0
 	case "discover":
 		fs := flag.NewFlagSet("proveit discover", flag.ContinueOnError)

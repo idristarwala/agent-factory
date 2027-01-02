@@ -473,7 +473,7 @@ func TestInvestigationRunRecordsSQLScriptAndPatternTools(t *testing.T) {
 func TestInvestigationWithoutAFinalAnswerIsIncomplete(t *testing.T) {
 	data := sampleDataset(t)
 	session := &Session{Data: data, Budget: &Budget{MaxCalls: 32}, Limits: Limits{}}
-	turns := make([]providers.Response, 8)
+	turns := make([]providers.Response, maxInvestigationTurns)
 	for i := range turns {
 		turns[i] = providers.Response{ToolCalls: []providers.ToolCall{{
 			ID: "c", Function: providers.ToolCallFunction{Name: ToolListTables, Arguments: `{}`},
@@ -545,6 +545,38 @@ func TestImpactToolReadsOnlyTheTablesItMayRead(t *testing.T) {
 	} {
 		if _, err := call(nil, bad); err == nil {
 			t.Errorf("%v was accepted", bad)
+		}
+	}
+}
+
+// recordingProvider keeps calling a tool until it is told to finish.
+type recordingProvider struct {
+	scriptedProvider
+	asked []providers.Request
+}
+
+func (p *recordingProvider) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+	p.asked = append(p.asked, req)
+	if req.Messages[len(req.Messages)-1].Content == lastTurnNotice {
+		return providers.Response{Text: `{"findings":[{"statement":"late"}]}`}, nil
+	}
+	return providers.Response{ToolCalls: []providers.ToolCall{{ID: "c", Function: providers.ToolCallFunction{Name: ToolListTables, Arguments: `{}`}}}}, nil
+}
+
+func TestTheLastTurnAsksForAnAnswerAndSamplingIsFixed(t *testing.T) {
+	zero := 0.0
+	session := &Session{Data: sampleDataset(t), Budget: &Budget{}, Temperature: &zero, Seed: 7}
+	provider := &recordingProvider{}
+	got, err := session.Run(context.Background(), provider, "what stands out?", []string{ToolListTables})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Incomplete || len(got.Findings) != 1 || got.Turns != maxInvestigationTurns {
+		t.Fatalf("result %#v", got)
+	}
+	for _, req := range provider.asked {
+		if !req.TemperatureSet || req.Temperature == nil || *req.Temperature != 0 || req.Seed != 7 {
+			t.Fatalf("sampling was not fixed: %+v", req)
 		}
 	}
 }

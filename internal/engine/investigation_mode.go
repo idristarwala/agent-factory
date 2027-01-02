@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -63,6 +64,9 @@ func (f *Factory) handleInvestigationTool(ctx context.Context, c model.Case, d m
 	}
 	return investigate.PromptResult(got), true, nil
 }
+
+// openInvestigationWallMS is the longest an open investigation runs by default.
+const openInvestigationWallMS = 30 * 60 * 1000
 
 func (f *Factory) investigationSession(d model.Domain, caseID string) (*investigate.Session, error) {
 	raw, err := f.Store.Get("investigation_dataset", d.ID)
@@ -176,7 +180,13 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		maxTokens = d.SpecialistPolicy.MaxTotalTokens
 	}
 	if maxTokens <= 0 {
-		maxTokens = 60000
+		maxTokens = discovery.DefaultRunTokens
+	}
+	if seed := proveItSeed(); req.ModelSeed == 0 {
+		req.ModelSeed = seed
+	}
+	if temperature, ok := proveItTemperature(); ok && req.Temperature == nil {
+		req.Temperature = &temperature
 	}
 	spend := &investigationSpend{factory: f, domain: d, guard: guard, reserved: 0}
 	runBudget := &investigate.Budget{MaxCalls: 32 * max(1, len(d.Specialists)), MaxTokens: maxTokens}
@@ -205,17 +215,22 @@ func (f *Factory) runOpenInvestigation(ctx context.Context, run model.Investigat
 		session := &investigate.Session{
 			Data: data, Budget: runBudget,
 			Limits: investigate.Limits{}, Granted: granted, Canaries: req.Canaries, Spend: spend,
-			Catalog: domainCatalog{f: f, domain: d, investigationID: run.ID},
+			Catalog:     domainCatalog{f: f, domain: d, investigationID: run.ID},
+			Temperature: req.Temperature, Seed: req.ModelSeed,
 		}
 		provider := f.ProviderFor(first(agent.ModelTier, "worker"))
 		if provider == nil {
 			provider = f.workerProvider()
 		}
 		spend.provider = provider
+		if (req.Temperature != nil || req.ModelSeed != 0) && !providers.SamplingSupported(providers.ModelOf(provider), req.Temperature != nil, req.ModelSeed != 0) {
+			warning = strings.TrimSpace(warning + " sampling was not fixed for this model")
+		}
 		question := strings.TrimSpace(agent.Prompt + "\n" + first(req.Question, run.Question))
 		got, runErr := session.Run(ctx, provider, question, granted)
 		transcript = append(transcript, transcriptMaps(got.Transcript)...)
 		tokens += got.Tokens
+		run.Turns += got.Turns
 		cost += got.CostUSD
 		for _, finding := range got.Findings {
 			finding["verified"] = false

@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -80,9 +81,12 @@ class OpenRouter:
         self.key = os.environ.get("OPENROUTER_API_KEY", "")
         listing = self._call("GET", "/models")["data"]
         prices = {m["id"]: m["pricing"] for m in listing}
-        if models["worker"] not in prices:
-            raise Stopped(f"{models['worker']} is not offered")
-        self.price = {side: float(prices[models["worker"]][side]) for side in ("prompt", "completion")}
+        self.prices = {}
+        for role in ("worker", "steward", "judge", "arbiter"):
+            if models[role] not in prices:
+                raise Stopped(f"{models[role]} is not offered")
+            self.prices[models[role]] = {side: float(prices[models[role]][side]) for side in ("prompt", "completion")}
+        self.lock = threading.Lock()
 
     def _call(self, method: str, path: str, body: dict | None = None) -> dict:
         request = urllib.request.Request(
@@ -92,25 +96,36 @@ class OpenRouter:
         with urllib.request.urlopen(request, timeout=180) as response:
             return json.load(response)
 
-    def reply(self, messages: list[dict]) -> dict:
-        limit = self.models["max_output_tokens"]
-        worst = sum(len(m["content"]) for m in messages) / 2 * self.price["prompt"] + limit * self.price["completion"]
-        if self.spent + worst > self.cap:
-            raise Stopped("the spending cap would be crossed")
-        body = {
-            "model": self.models["worker"], "messages": messages, "max_tokens": limit,
-            "temperature": self.models["temperature"], "seed": self.models["seed"], "usage": {"include": True},
-        }
-        self.spent += worst  # Keep the worst case when the call fails, because it may still be billed.
+    def complete(self, body: dict) -> dict:
+        """Send one chat-completions request. The answer always says what it cost."""
+        price = self.prices[body["model"]]
+        limit = int(body.get("max_tokens") or body.get("max_completion_tokens") or self.models["max_output_tokens"])
+        body = {**body, "usage": {"include": True}}
+        if "max_completion_tokens" not in body:
+            body["max_tokens"] = limit
+        worst = len(json.dumps([body["messages"], body.get("tools")])) / 2 * price["prompt"] + limit * price["completion"]
+        with self.lock:
+            if self.spent + worst > self.cap:
+                raise Stopped("the spending cap would be crossed")
+            self.spent += worst  # Keep the worst case when the call fails, because it may still be billed.
         try:
             answer = self._call("POST", "/chat/completions", body)
-            text = answer["choices"][0]["message"]["content"] or ""
-        except (OSError, ValueError, KeyError, IndexError) as problem:
+            answer["choices"][0]["message"]
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as problem:
             raise Stopped(f"provider call failed: {type(problem).__name__}") from problem
-        cost = answer.get("usage", {}).get("cost")
-        cost = worst if cost is None else float(cost)
-        self.spent += cost - worst
-        return {"text": text, "cost_usd": cost}
+        usage = answer.get("usage") or {}
+        cost = worst if usage.get("cost") is None else float(usage["cost"])
+        with self.lock:
+            self.spent += cost - worst
+        answer["usage"] = {**usage, "cost": cost}
+        return answer
+
+    def reply(self, messages: list[dict]) -> dict:
+        answer = self.complete({
+            "model": self.models["worker"], "messages": messages, "max_tokens": self.models["max_output_tokens"],
+            "temperature": self.models["temperature"], "seed": self.models["seed"],
+        })
+        return {"text": answer["choices"][0]["message"].get("content") or "", "cost_usd": answer["usage"]["cost"]}
 
 
 def parse(text: str) -> dict:

@@ -22,16 +22,15 @@ sys.path.insert(0, str(HERE))
 
 import agent  # noqa: E402
 import audit  # noqa: E402
+import factory  # noqa: E402
 import generate  # noqa: E402
 import real_slice  # noqa: E402
 import score  # noqa: E402
 import statistical  # noqa: E402
 
 CAP = "RETAIL_DISCOVERY_SPEND_CAP_USD"
-NOT_RUN = {
-    "pack_detectors": "needs the separate detector baseline (issue 862)",
-    "agent_factory": "needs investigations over several tables (issues 859 and 860)",
-}
+NO_MODEL = "no model, no transcript"
+FACTORY_LIMIT_USD = 2.0  # for one dataset; the cap holds for the whole run
 
 
 def models(path: Path = HERE / "models.json") -> dict:
@@ -58,12 +57,17 @@ def run_agent(folders: dict[str, Path], provider: agent.Provider, max_turns: int
     return {dataset: agent.investigate(folder, provider, max_turns) for dataset, folder in folders.items()}
 
 
+def totals(answers: dict[str, dict]) -> tuple[float, int]:
+    return round(sum(a["cost_usd"] for a in answers.values()), 6), sum(a["turns"] for a in answers.values())
+
+
 def stripped(answers: dict[str, dict]) -> dict[str, dict]:
     """Only the findings or the error go to the scorer."""
     return {dataset: {key: answer[key] for key in ("findings", "error") if key in answer} for dataset, answer in answers.items()}
 
 
-def benchmark(work: Path, config: dict, provider: agent.Provider, live: bool, real_folder: Path = real_slice.SAMPLE) -> dict:
+def benchmark(work: Path, config: dict, provider: agent.Provider, live: bool, real_folder: Path = real_slice.SAMPLE,
+              binary: Path | None = None) -> dict:
     agent_dir, sealed_dir = work / "agent", work / "sealed"
     made = generate.generate(agent_dir, sealed_dir, None if live else generate.MANIFEST["practice_seed"])
     leaks = audit.audit_inputs(agent_dir, sealed_dir)
@@ -75,13 +79,26 @@ def benchmark(work: Path, config: dict, provider: agent.Provider, live: bool, re
     asked = run_agent(folders, provider, config["max_turns"])
     checked = audit.audit_transcripts({d: answer["transcript"] for d, answer in asked.items()}, sealed_dir)
     real_slice.write_agent_folder(work / "real", real_folder)
-    real = agent.investigate(work / "real", provider, config["max_turns"]) if live else None
-    spent, turns = round(sum(a["cost_usd"] for a in asked.values()), 6), sum(a["turns"] for a in asked.values())
+    real = {"sql_agent": agent.investigate(work / "real", provider, config["max_turns"])} if live else {}
+    spent, turns = totals(asked)
     methods = {
-        "statistical": {"audit": "no model, no transcript", **score.score_run(stripped(statistics), agent_dir, sealed_dir, 0.0, 0)},
+        "statistical": {"audit": NO_MODEL, **score.score_run(stripped(statistics), agent_dir, sealed_dir, 0.0, 0)},
         "sql_agent": {"audit": checked, **score.score_run(stripped(asked), agent_dir, sealed_dir, spent, turns)},
-        **{name: {"not_run": why} for name, why in NOT_RUN.items()},
     }
+    transcripts = {"sql_agent": {d: answer["transcript"] for d, answer in asked.items()}}
+    if binary is None:
+        methods.update({name: {"not_run": "no --binary was given"} for name in ("pack_detectors", "agent_factory")})
+    else:
+        relayed = provider if live else factory.StandIn()
+        with ThreadPoolExecutor(max_workers=1 if live else 4) as pool:
+            fixed = dict(zip(folders, pool.map(lambda folder: factory.pack_detectors(binary, folder), folders.values())))
+            built = dict(zip(folders, pool.map(lambda folder: factory.investigate(binary, folder, relayed, config, FACTORY_LIMIT_USD), folders.values())))
+        if live:
+            real["agent_factory"] = factory.investigate(binary, work / "real", relayed, config, FACTORY_LIMIT_USD)
+        transcripts["agent_factory"] = {d: answer["transcript"] for d, answer in built.items()}
+        methods["pack_detectors"] = {"audit": NO_MODEL, **score.score_run(stripped(fixed), agent_dir, sealed_dir, 0.0, 0)}
+        methods["agent_factory"] = {"audit": audit.audit_transcripts(transcripts["agent_factory"], sealed_dir), **score.score_run(stripped(built), agent_dir, sealed_dir, *totals(built))}
+    with_model = [method for name, method in methods.items() if name in transcripts]
     return {
         "benchmark": generate.MANIFEST["id"], "version": generate.MANIFEST["version"],
         "mode": "live" if live else "offline practice with a scripted stand-in, not a result",
@@ -89,10 +106,10 @@ def benchmark(work: Path, config: dict, provider: agent.Provider, live: bool, re
         "models": config if live else {**config, "worker": "scripted stand-in"},
         "agents_use_pack_detectors": False, "agents_use_labels": False,
         "methods": methods,
-        "real_data": real_slice.score({} if real is None else {"sql_agent": stripped({"real": real})["real"]}, real_folder),
-        "spend_usd": round(spent + (real["cost_usd"] if real else 0.0), 6),
-        "publishable": live and checked["passes"] and not methods["sql_agent"]["summary"]["failed"],
-        "transcripts": {d: answer["transcript"] for d, answer in asked.items()},
+        "real_data": real_slice.score(stripped(real), real_folder),
+        "spend_usd": round(sum(m["summary"]["cost"]["usd"] for m in with_model) + sum(answer["cost_usd"] for answer in real.values()), 6),
+        "publishable": live and binary is not None and all(m["audit"]["passes"] and not m["summary"]["failed"] for m in with_model),
+        "transcripts": transcripts,
     }
 
 
@@ -136,14 +153,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, help="folder for scorecard.json and SCORECARD.md")
     parser.add_argument("--keep", type=Path, help="keep the data, answers, and transcripts in this new folder outside the repository")
     parser.add_argument("--real-folder", type=Path, default=real_slice.SAMPLE, help="output of exception-sensing/dataco/prepare.py")
+    parser.add_argument("--binary", type=Path, help="the agent-factory command; runs the factory and the fixed checks of its retail pack")
     args = parser.parse_args(argv)
     config = models()
     if args.live and not args.keep:
         raise SystemExit("a live run needs --keep, so that its answers and transcripts can be checked later")
+    if args.live and not args.binary:
+        raise SystemExit("a live run needs --binary, so that the factory is compared with the baselines")
     provider = agent.OpenRouter(config, cap_from_env()) if args.live else agent.Scripted()
     work = args.keep or Path(tempfile.mkdtemp(prefix="retail-discovery-"))
     try:
-        card = benchmark(work, config, provider, args.live, args.real_folder)
+        card = benchmark(work, config, provider, args.live, args.real_folder, args.binary.resolve() if args.binary else None)
         if args.keep:
             (work / "transcripts.json").write_text(json.dumps(card["transcripts"], indent=1), encoding="utf-8")
     finally:
@@ -155,8 +175,8 @@ def main(argv: list[str] | None = None) -> int:
         (args.out / "scorecard.json").write_text(json.dumps(card, indent=1) + "\n", encoding="utf-8")
         (args.out / "SCORECARD.md").write_text(markdown(card), encoding="utf-8")
     print(markdown(card))
-    audited = card["methods"]["sql_agent"]["audit"]["passes"]
-    return 0 if audited else 1
+    audits = [method["audit"] for method in card["methods"].values() if isinstance(method.get("audit"), dict)]
+    return 0 if all(found["passes"] for found in audits) else 1
 
 
 if __name__ == "__main__":

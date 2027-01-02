@@ -6,6 +6,8 @@ import os
 import sys
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 from collections import Counter, defaultdict
 from pathlib import Path
 from unittest import mock
@@ -15,6 +17,7 @@ sys.path.insert(0, str(HERE))
 
 import agent  # noqa: E402
 import audit  # noqa: E402
+import factory  # noqa: E402
 import generate  # noqa: E402
 import real_slice  # noqa: E402
 import run  # noqa: E402
@@ -293,7 +296,7 @@ class MethodTest(Bench):
 
         def call(self, method, path, body=None):
             if path == "/models":
-                return {"data": [{"id": config["worker"], "pricing": {"prompt": "0.000001", "completion": "0.00001"}}]}
+                return {"data": [{"id": config[role], "pricing": {"prompt": "0.000001", "completion": "0.00001"}} for role in factory.ROLES]}
             sent.append(body)
             raise OSError("cut off")
 
@@ -333,6 +336,64 @@ class MethodTest(Bench):
         text = run.markdown(card)
         for words in ("False, holiday", "Impact order", "not run", "Temperature 0.0, seed 1"):
             self.assertIn(words, text)
+
+
+class FactoryTest(Bench):
+    def ask(self, url: str, body: dict) -> tuple[int, dict]:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        request = urllib.request.Request(url + "/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        try:
+            with opener.open(request, timeout=10) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as problem:
+            with problem:
+                return problem.code, json.load(problem)
+
+    def test_the_relay_passes_only_the_allowed_models_and_keeps_every_message(self):
+        config, seen = run.models(), []
+
+        class Provider:
+            def complete(self, body):
+                seen.append(body)
+                if len(seen) > 1:
+                    raise agent.Stopped("the spending cap would be crossed")
+                return {"choices": [{"message": {"content": "hi"}}], "usage": {"cost": 0.25}}
+
+        relay = factory.Relay(Provider(), config)
+        self.addCleanup(relay.close)
+        secret = next(iter(self.sealed.values()))["canary"]
+        body = {"model": config["worker"], "messages": [{"role": "user", "content": secret}]}
+        self.assertEqual(self.ask(relay.url, body)[0], 200)
+        self.assertEqual((seen[0]["temperature"], seen[0]["seed"]), (config["temperature"], config["seed"]))
+        self.assertEqual(self.ask(relay.url, {**body, "model": "other/model"})[0], 403)
+        self.assertEqual(self.ask(relay.url, body)[0], 402)
+        self.assertEqual((relay.cost, relay.calls, len(seen), relay.stopped), (0.25, 3, 2, "the spending cap would be crossed"))
+        found = audit.audit_transcripts({dataset: relay.messages for dataset in self.sealed}, self.sealed_dir)
+        self.assertFalse(found["passes"])
+
+    def test_the_factory_gets_no_keys_and_no_way_out(self):
+        with mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "secret", "HTTPS_PROXY": "http://proxy"}):
+            env = factory.environment(Path("/tmp/x"))
+        self.assertNotIn("secret", json.dumps(env))
+        self.assertEqual(env["HTTPS_PROXY"], "http://127.0.0.1:9")
+
+    def test_a_factory_that_breaks_is_an_error_and_not_an_empty_answer(self):
+        dataset = next(iter(self.sealed))
+        for binary in ("/bin/false", "/bin/echo"):
+            got = factory.investigate(Path(binary), self.agent_dir / dataset, factory.StandIn(), run.models(), 1.0)
+            self.assertNotIn("findings", got)
+            self.assertNotIn("findings", factory.pack_detectors(Path(binary), self.agent_dir / dataset))
+
+    @unittest.skipUnless(os.environ.get("AGENT_FACTORY_BINARY"), "set AGENT_FACTORY_BINARY to test the real command")
+    def test_the_real_command_investigates_and_its_pack_checks_run_alone(self):
+        binary = Path(os.environ["AGENT_FACTORY_BINARY"])
+        dataset, truth = next(self.planted("supplier_slows"))
+        got = factory.investigate(binary, self.agent_dir / dataset, factory.StandIn(), run.models(), 1.0)
+        self.assertNotIn("error", got)
+        self.assertTrue(audit.audit_transcripts({d: got["transcript"] for d in self.sealed}, self.sealed_dir)["passes"])
+        scored = score.score_dataset(got["findings"], self.sealed[dataset], score.Places(self.agent_dir / dataset))
+        self.assertIn("supplier_slows", scored["found"], truth)
+        self.assertNotIn("error", factory.pack_detectors(binary, self.agent_dir / dataset))
 
 
 class RealDataTest(unittest.TestCase):

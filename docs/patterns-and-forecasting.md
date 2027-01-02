@@ -54,7 +54,7 @@ The estimate reads prices, costs, margins, stock, waste, and working hours from 
 
 Roles are `units`, `unit_price`, `unit_cost`, `unit_margin`, `revenue`, `margin`, `margin_rate`, `cost_of_goods`, `unmet_units`, `stockout`, `on_hand`, `lost_units`, `returned_units`, `labor_hours`, `labor_minutes`, `hourly_wage`, `expense`, `annual_carrying_rate`, `holding_days`, and `stockout_penalty_per_event`.
 
-`max_cost_usd` and `max_tokens` limit what an investigation may spend, and `max_prompt_tokens` limits the size of each request to the model. Without a cost or token limit, an investigation stops at 1,000,000 tokens for each partition and round.
+`max_cost_usd` and `max_tokens` limit what an investigation may spend, and `max_prompt_tokens` limits the size of each request to the model. Without a cost or token limit, an investigation stops at 1,000,000 tokens for each partition and round. An investigation over several tables (`open_ended`) stops after 30 minutes unless you set `max_wall_ms`, and uses `temperature` and `model_seed` when the model accepts them.
 
 Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget. Later rounds search again. Holdout records stay sealed until those rounds finish, then confirmation corrects for every comparison the run made.
 

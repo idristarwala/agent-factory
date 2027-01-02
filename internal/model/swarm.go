@@ -21,7 +21,9 @@ const (
 type SwarmBuild struct {
 	ID       string `json:"id"`
 	DomainID string `json:"domain_id,omitempty"`
-	Goal     string `json:"goal"`
+	// InvestigationID is the first run of a build in investigation mode.
+	InvestigationID string `json:"investigation_id,omitempty"`
+	Goal            string `json:"goal"`
 	// Kind is "build" for a new domain and "improve" for a change to one.
 	Kind   string `json:"kind"`
 	Status string `json:"status"`

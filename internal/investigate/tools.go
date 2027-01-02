@@ -105,6 +105,9 @@ type Session struct {
 	Spend    Spend
 	// Catalog knows the sources beyond Data. Without one only the tables are listed.
 	Catalog Catalog
+	// Temperature and Seed fix the sampling, for runs that must be repeatable.
+	Temperature *float64
+	Seed        int64
 }
 
 // Spend reserves cost before a model call and records the actual cost after.

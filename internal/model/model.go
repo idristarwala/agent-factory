@@ -2083,6 +2083,7 @@ type InvestigationRun struct {
 	Budget          map[string]any   `json:"budget,omitempty"`
 	TokensUsed      int              `json:"tokens_used,omitempty"`
 	CostUSD         float64          `json:"cost_usd,omitempty"`
+	Turns           int              `json:"turns,omitempty"`
 	CostPerFinding  float64          `json:"cost_per_confirmed_finding,omitempty"`
 	CancelRequested bool             `json:"cancel_requested,omitempty"`
 	Error           string           `json:"error,omitempty"`

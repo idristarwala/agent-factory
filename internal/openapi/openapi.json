@@ -4222,6 +4222,9 @@
           "id": {
             "type": "string"
           },
+          "investigation_id": {
+            "type": "string"
+          },
           "kind": {
             "type": "string"
           },

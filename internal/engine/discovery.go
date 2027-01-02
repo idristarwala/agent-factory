@@ -200,6 +200,10 @@ func (f *Factory) investigate(ctx context.Context, id string, req InvestigationR
 	}
 	if req.MaxWallMS <= 0 {
 		req.MaxWallMS = 30000
+		if req.OpenEnded {
+			// Every step of an open investigation waits for a model.
+			req.MaxWallMS = openInvestigationWallMS
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(req.MaxWallMS)*time.Millisecond)
 	defer cancel()
