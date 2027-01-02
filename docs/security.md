@@ -39,6 +39,10 @@ A change moves through preview, authorize, execute, and settle.
 - Practice mode records what would have been sent and never contacts the target.
 - Targets can receive HMAC-SHA256 signatures and an `Idempotency-Key`.
 
+## Tenants
+
+SQLite and PostgreSQL isolate rows by tenant. The store tenant comes from the signed-in token or `AGENT_FACTORY_TENANT_ID`. A `tenant_id` written inside a JSON body cannot create, overwrite, or append another tenant's records, lesson usage, or events.
+
 ## Tools
 
 - While proposing an answer, an agent can call only tools the operator marked read-only.

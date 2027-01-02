@@ -367,7 +367,7 @@ Autonomous domains promote trust with no person. Hybrid and human-governed domai
 
 ## Storage model
 
-Physical tables are defined in `internal/store`, in `schema.go` and the migrations. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. The store keeps indexed hot columns `domain_id`, `state`, `case_id`, `created_at`, and `tenant_id` beside the body, plus `scheduler_leases` for multi-node background jobs. `lesson_usage` records which proposals and actions used each lesson so withdrawal and pause do not scan every record. Tenant filters are bound with typed helpers rather than SQL keyword slicing. Postgres keeps `records.body` as `JSONB` and hot `created_at` as `TIMESTAMPTZ`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
+Physical tables are defined in `internal/store`, in `schema.go` and the migrations. Logical entities are JSON documents in `records`, keyed by `(kind, id)`. The store keeps indexed hot columns `domain_id`, `state`, `case_id`, `created_at`, and `tenant_id` beside the body, plus `scheduler_leases` for multi-node background jobs. Live writes stamp `tenant_id` from the current store tenant and refuse a disagreeing body `tenant_id`. `lesson_usage` records which proposals and actions used each lesson so withdrawal and pause do not scan every record. Tenant filters are bound with typed helpers rather than SQL keyword slicing. Postgres keeps `records.body` as `JSONB` and hot `created_at` as `TIMESTAMPTZ`. Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
 
 ### Physical tables
 
