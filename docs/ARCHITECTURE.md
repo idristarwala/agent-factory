@@ -442,6 +442,8 @@ Physical tables are defined in `internal/store`, in `schema.go` and the migratio
 | `model_facts` | `(tenant_id, provider, model, capability)` | Request options that each model accepts or refuses |
 | `lesson_usage` | `(tenant_id, lesson_id, subject_kind, subject_id)` | Indexed links from a lesson to the proposals and actions that used it |
 | `outcome_audit` | `(tenant_id, seq)` | Append-only hash chain linking finding, verification, action, outcome, trust change, and rollback |
+| `discovery_memory` | `(tenant_id, id)` | Cross-run discovery memory of code-verified claims, quirks, failed hypotheses, and LLM synthesis |
+| `discovery_traces` | `(tenant_id, id)` | Per-hypothesis discovery traces: cost, tokens, latency, queries, and verdict |
 
 ### Logical `records.kind` values
 
@@ -741,6 +743,20 @@ erDiagram
     TEXT domain_id
     TEXT hash
     TEXT prev_hash
+  }
+  discovery_memory {
+    TEXT tenant_id PK
+    TEXT id PK
+    TEXT domain_id
+    TEXT kind
+    TEXT fingerprint
+    TEXT scope
+  }
+  discovery_traces {
+    TEXT tenant_id PK
+    TEXT id PK
+    TEXT domain_id
+    TEXT investigation_id
   }
 
   proveit_runs {

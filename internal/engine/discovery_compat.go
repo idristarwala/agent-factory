@@ -77,10 +77,19 @@ func (f *Factory) discoveryLoop() *discovery.Loop {
 
 func discoveryRequest(req InvestigationRequest) discovery.Request {
 	return discovery.Request{
-		Question:    req.Question,
-		GroupBy:     append([]string{}, req.GroupBy...),
-		Measures:    append([]string{}, req.Measures...),
-		PartitionBy: append([]string{}, req.PartitionBy...),
+		Question:        req.Question,
+		GroupBy:         append([]string{}, req.GroupBy...),
+		Measures:        append([]string{}, req.Measures...),
+		PartitionBy:     append([]string{}, req.PartitionBy...),
+		MaxCostUSD:      req.MaxCostUSD,
+		MaxTokens:       req.MaxTokens,
+		InvestigationID: req.InvestigationID,
+		MemoryScope:     req.MemoryScope,
+		CleanMemory:     req.CleanMemory,
+		Budget:          req.Budget,
+		Temperature:     req.Temperature,
+		TemperatureSet:  req.Temperature != nil,
+		Seed:            req.ModelSeed,
 	}
 }
 
@@ -120,7 +129,13 @@ func (e *discoveryToolError) Error() string { return "unknown discovery tool " +
 // slice-level findings, and falls back to the pack detector only as a recorded
 // safety net. Invalid, empty, truncated, or nested plans stay inside the loop.
 func (f *Factory) RunDiscoverySpecialist(ctx context.Context, d model.Domain, req InvestigationRequest, records []map[string]any, partition string) (DiscoveryQueryPlan, []detectedPattern, error) {
-	return f.discoveryLoop().RunDiscoverySpecialist(ctx, d, discoveryRequest(req), records, partition)
+	dreq := discoveryRequest(req)
+	dreq.UnitCosts = d.UnitCosts
+	dreq.Memory = f.loadDiscoveryMemory(d.ID, req)
+	dreq.Budget = f.bindDiscoveryBudget(d, req)
+	plan, found, err := f.discoveryLoop().RunDiscoverySpecialist(ctx, d, dreq, records, partition)
+	f.persistDiscoveryOutcome(d, req, plan, found)
+	return plan, found, err
 }
 
 func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req InvestigationRequest, records []map[string]any) ([]detectedPattern, error) {

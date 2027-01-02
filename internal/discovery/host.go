@@ -11,10 +11,21 @@ import (
 
 // Request is the discovery-loop view of an investigation request.
 type Request struct {
-	Question    string
-	GroupBy     []string
-	Measures    []string
-	PartitionBy []string
+	Question        string
+	GroupBy         []string
+	Measures        []string
+	PartitionBy     []string
+	MaxCostUSD      float64
+	MaxTokens       int
+	InvestigationID string
+	MemoryScope     string
+	CleanMemory     bool
+	UnitCosts       map[string]float64
+	Budget          *Budget
+	Memory          []MemoryEntry
+	Temperature     *float64
+	TemperatureSet  bool
+	Seed            int64
 }
 
 // Tool is one read-only scan tool the discovery loop may call.
