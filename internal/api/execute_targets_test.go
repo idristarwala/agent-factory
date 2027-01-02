@@ -113,6 +113,7 @@ func TestConfiguredWebhookTargetThroughAPI(t *testing.T) {
 			{"id": "owner-1", "name": "Owner", "authorities": []string{"owner", "expert"}},
 		},
 	})
+	t.Setenv("AGENT_FACTORY_EGRESS_ALLOWLIST", "127.0.0.1,localhost,::1")
 	httpTarget, err := publictarget.NewHTTP(publictarget.HTTPConfig{
 		Name: "warehouse", URL: webhook.URL + "/apply", StateURL: webhook.URL + "/state",
 	})

@@ -66,6 +66,12 @@ result = findings
 	}}
 	f.Provider = prov
 	f.Roles.Worker = prov
+	f.Roles.Steward = &recordingDiscoveryProvider{name: "steward-critic", handler: func(n int, req providers.Request) (providers.Response, error) {
+		if req.Purpose == "discovery_critic" {
+			return providers.Response{Parsed: map[string]any{"blocked": []any{map[string]any{"id": "invented_cause", "reason": "the signals contradict invented_cause"}}}}, nil
+		}
+		return prov.Complete(context.Background(), req)
+	}}
 	d := defineDiscoveryDomain(t, f, model.PatternVocab{SliceKeys: []string{"store_id", "sku"}, Mechanisms: []string{"phantom_inventory"}})
 	_, found, err := f.RunDiscoverySpecialist(context.Background(), d, engine.InvestigationRequest{Question: "critic", Measures: []string{"sales_qty"}}, discoveryStarlarkFixtureRecords(), "all")
 	if err != nil {

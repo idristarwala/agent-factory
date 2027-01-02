@@ -8,9 +8,11 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
+	"github.com/idristarwala/agent-factory/internal/answerkey"
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/engine"
@@ -31,6 +33,12 @@ var comments = map[string][]string{
 	"grouping": {"Different widths are different products"},
 	"support":  {"Damaged on arrival always goes to returns"},
 	"claims":   {"Supports normal sleep is fine"},
+}
+
+var liveGoals = map[string]string{
+	"grouping": "Decide whether catalog listings are the same product",
+	"support":  "Decide who handles a support request and how urgent it is",
+	"claims":   "Decide whether a wellness claim is supported by its evidence",
 }
 
 var unrelated = []string{"The sky in the fixture is blue"}
@@ -406,10 +414,6 @@ func gate(dbDir string, start int, kind, statement string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if kind == "too_wide" {
-		_, _ = f.HoldLesson(lesson.ID, "scope too wide")
-		return "held", nil
-	}
 	if (evidence["verdict"] == "supports" || evidence["verdict"] == "passed" || evidence["verdict"] == "passed_no_regressions") && asFloat(evidence["harm"]) <= 0.08 {
 		if _, err := f.PreviewActivation(lesson.ID, nil, nil, nil, nil, nil, nil); err != nil {
 			return "held", nil
@@ -489,6 +493,7 @@ func settlePlantedCase(f *engine.Factory, domainID, actorID, itemID string, list
 	if decID := fmt.Sprint(got["decision_id"]); decID != "" && decID != "<nil>" {
 		dec, _ := f.Store.Get("decision", decID)
 		dec["confirmed_answer"] = truth
+		//invariant:allow strictwrites -- evaluation data, and no other worker is running
 		_ = f.Store.Put("decision", decID, dec)
 	}
 	return c.ID
@@ -517,9 +522,16 @@ func RunLiveComparison(seed int64, outDir string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	provider := providers.SelectFromEnv()
+	var provider providers.Provider = providers.NewOffline()
+	if providers.ProviderConfigured() {
+		provider = providers.SelectFromEnv()
+	}
+	return compareLive(provider, data, seed, outDir)
+}
+
+func compareLive(provider providers.Provider, data map[string]any, seed int64, outDir string) (map[string]any, error) {
 	mode := "live"
-	if provider.Name() == "offline" || !providers.ProviderConfigured() {
+	if provider.Name() == "offline" {
 		mode = "offline_unavailable"
 	}
 	datasets := data["datasets"].(map[string]any)
@@ -540,7 +552,11 @@ func RunLiveComparison(seed int64, outDir string) (map[string]any, error) {
 	for _, domain := range []string{"grouping", "support", "claims"} {
 		cases := filterFinal(datasets[domain].([]map[string]any))
 		base[domain] = accuracy(runLiveBaseline(provider, domain, cases, comments[domain]))
-		factory[domain] = accuracy(runLiveFactory(provider, domain, cases, lessons[domain]))
+		rows, err := runLiveFactory(provider, domain, cases, lessons[domain])
+		if err != nil {
+			return nil, err
+		}
+		factory[domain] = accuracy(rows)
 	}
 	report["baseline"] = base
 	report["agent_factory"] = factory
@@ -552,41 +568,111 @@ func RunLiveComparison(seed int64, outDir string) (map[string]any, error) {
 }
 
 func runLiveBaseline(provider providers.Provider, domain string, cases []map[string]any, notes []string) []map[string]any {
-	return runLiveAnswers(provider, domain, cases, notes, "single-prompt baseline")
-}
-
-func runLiveFactory(provider providers.Provider, domain string, cases []map[string]any, notes []string) []map[string]any {
-	return runLiveAnswers(provider, domain, cases, notes, "agent-factory lessons")
-}
-
-func runLiveAnswers(provider providers.Provider, domain string, cases []map[string]any, notes []string, label string) []map[string]any {
 	var rows []map[string]any
 	for _, caze := range cases {
 		resp, err := provider.Complete(context.Background(), providers.Request{
-			Purpose: "evaluate", Instructions: label + ": " + joinNotes(notes),
-			Snapshot: caze, Lessons: notes, AllowedAnswers: allowedFor(domain),
+			Purpose: "evaluate", Instructions: "single-prompt baseline: " + joinNotes(notes),
+			Snapshot: visibleCase(caze), Lessons: notes, AllowedAnswers: allowedFor(domain),
 		})
-		row := map[string]any{"id": caze["id"], "family": caze["family"], "truth": caze["truth"]}
-		if err != nil {
-			row["error"] = err.Error()
-			row["answer"] = ""
-			row["score"] = 0.0
-			rows = append(rows, row)
-			continue
-		}
 		answer := ""
-		if resp.Parsed != nil && resp.Parsed["answer"] != nil {
+		if err == nil && resp.Parsed != nil && resp.Parsed["answer"] != nil {
 			answer = fmt.Sprint(resp.Parsed["answer"])
 		}
-		score := 0.0
-		if answer == caze["truth"] {
-			score = 1
-		}
-		row["answer"] = answer
-		row["score"] = score
-		rows = append(rows, row)
+		rows = append(rows, liveRow(caze, answer, err))
 	}
 	return rows
+}
+
+// runLiveFactory answers each case through the engine, with the lessons active,
+// in a throwaway factory.
+func runLiveFactory(provider providers.Provider, domain string, cases []map[string]any, notes []string) ([]map[string]any, error) {
+	dir, err := os.MkdirTemp("", "af-live-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	f, err := engine.Open(filepath.Join(dir, "live.db"), provider, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	d, _, err := f.Define(engine.DefineInput{
+		Goal: liveGoals[domain], CaseDefinition: "case", AllowedAnswers: allowedFor(domain),
+		Authorities: map[string][]string{"owner": {"decide", "act", "policy"}},
+		People:      []model.Person{{ID: "owner-1", Name: "Owner", Authorities: []string{"owner", "expert", "policy"}}},
+		Risk:        "low", SpendingLimit: 50, HMax: 0.08, ExpertTimeLimit: 40,
+		Checks: []map[string]any{{"name": "format"}, {"name": "allowed"}, {"name": "citations"}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, note := range notes {
+		lesson, err := f.CaptureLesson(d.ID, note, "owner", "", map[string]any{"kind": "all"}, model.LessonJudgment)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := f.PrepareActivation(lesson.ID, "owner-1", model.LessonJudgment); err != nil {
+			return nil, err
+		}
+		if _, err := f.AssessLesson(lesson.ID, nil, nil, nil, nil); err != nil {
+			return nil, err
+		}
+		if _, err := f.PreviewActivation(lesson.ID, nil, nil, nil, nil, nil, nil); err != nil {
+			return nil, err
+		}
+		if _, err := f.ActivateLessonForceReason(lesson.ID, "owner-1", nil, true, "live comparison runs with its lessons active"); err != nil {
+			return nil, err
+		}
+	}
+	var rows []map[string]any
+	for _, caze := range cases {
+		answer, err := factoryAnswer(f, d.ID, caze)
+		rows = append(rows, liveRow(caze, answer, err))
+	}
+	return rows, nil
+}
+
+func factoryAnswer(f *engine.Factory, domainID string, caze map[string]any) (string, error) {
+	facts, _ := visibleCase(caze)["facts"].(map[string]any)
+	names := make([]string, 0, len(facts))
+	for name := range facts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var evidence []engine.InlineEvidence
+	for _, name := range names {
+		evidence = append(evidence, engine.InlineEvidence{
+			Name: name, Status: model.EvidencePresent, Value: facts[name], Source: "evaluation", Sensitivity: model.SensitivityInternal,
+		})
+	}
+	off := false
+	c, err := f.AdmitCase(engine.AdmitOptions{
+		DomainID: domainID, ItemID: fmt.Sprint(caze["id"]), Evidence: evidence, AutoAdvance: &off, Intake: &off, Unattended: true,
+	})
+	if err != nil {
+		return "", err
+	}
+	prop, err := f.Propose(c.ID, "")
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprint(prop.Answer), nil
+}
+
+// visibleCase is the part of a case that an evaluated model may read. The split,
+// the family and the truth stay with the scorer.
+func visibleCase(caze map[string]any) map[string]any {
+	return map[string]any{"id": caze["id"], "facts": answerkey.Strip(caze["facts"])}
+}
+
+func liveRow(caze map[string]any, answer string, err error) map[string]any {
+	row := map[string]any{"id": caze["id"], "family": caze["family"], "truth": caze["truth"], "answer": answer, "score": 0.0}
+	if err != nil {
+		row["error"] = err.Error()
+	} else if answer == caze["truth"] {
+		row["score"] = 1.0
+	}
+	return row
 }
 
 func joinNotes(notes []string) string {

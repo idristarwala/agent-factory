@@ -680,7 +680,16 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "available_at": {
+                  "type": "string"
+                },
+                "event_at": {
+                  "type": "string"
+                },
                 "name": {
+                  "type": "string"
+                },
+                "observed_at": {
                   "type": "string"
                 },
                 "provenance": {
@@ -2962,6 +2971,9 @@
       "Investigation": {
         "additionalProperties": false,
         "properties": {
+          "cost_usd": {
+            "type": "number"
+          },
           "created_at": {
             "type": "string"
           },
@@ -2971,15 +2983,107 @@
           "id": {
             "type": "string"
           },
+          "patterns": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
           "question": {
             "type": "string"
           },
           "status": {
             "type": "string"
+          },
+          "warning": {
+            "type": "string"
           }
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "InvestigationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "canaries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "datasets": {
+            "additionalProperties": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          },
+          "domain_id": {
+            "type": "string"
+          },
+          "hidden_columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "max_cost_usd": {
+            "type": "number"
+          },
+          "max_tokens": {
+            "type": "integer"
+          },
+          "open_ended": {
+            "type": "boolean"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "question": {
+            "type": "string"
+          },
+          "records": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "swarm": {
+            "type": "boolean"
+          },
+          "tables": {
+            "additionalProperties": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          },
+          "wait": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "domain_id",
+          "question"
         ],
         "type": "object"
       },
@@ -3299,6 +3403,15 @@
           "name": {
             "type": "string"
           },
+          "oidc_authorities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "oidc_roles_recorded": {
+            "type": "boolean"
+          },
           "oidc_subject": {
             "type": "string"
           },
@@ -3312,7 +3425,8 @@
         "required": [
           "id",
           "name",
-          "authorities"
+          "authorities",
+          "oidc_roles_recorded"
         ],
         "type": "object"
       },
@@ -4051,6 +4165,9 @@
           "baseline_rate": {
             "type": "number"
           },
+          "can_resume": {
+            "type": "boolean"
+          },
           "cost_usd": {
             "type": "number"
           },
@@ -4322,6 +4439,16 @@
             },
             "type": "array"
           },
+          "datasets": {
+            "additionalProperties": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          },
           "domain_id": {
             "type": "string"
           },
@@ -4345,6 +4472,17 @@
           "min_skill": {
             "description": "How much lower a numeric design's error must be than repeating today's value. Default 0.10.",
             "type": "number"
+          },
+          "mode": {
+            "description": "investigation designs a discovery swarm from a goal and datasets, without labeled cases.",
+            "type": "string"
+          },
+          "records": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
           },
           "rules": {
             "items": {
@@ -5149,6 +5287,52 @@
       }
     },
     "/api/addons/{name}/remove": {
+      "delete": {
+        "operationId": "delete_api_addons_name_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JSONPayload"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "DELETE /api/addons/{name}/remove"
+      },
       "post": {
         "operationId": "post_api_addons_name_remove",
         "parameters": [
@@ -10900,6 +11084,145 @@
         "summary": "GET /api/domains/{id}/discovery-cases/{case}"
       }
     },
+    "/api/domains/{id}/discovery-memory": {
+      "get": {
+        "operationId": "get_api_domains_id_discovery_memory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Domain"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/domains/{id}/discovery-memory"
+      },
+      "post": {
+        "operationId": "post_api_domains_id_discovery_memory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Domain"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/domains/{id}/discovery-memory"
+      }
+    },
     "/api/domains/{id}/drift": {
       "get": {
         "operationId": "get_api_domains_id_drift",
@@ -14905,7 +15228,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Investigation"
+                "$ref": "#/components/schemas/InvestigationRequest"
               }
             }
           },
@@ -15639,6 +15962,89 @@
           }
         },
         "summary": "GET /api/investigations/{id}/rounds"
+      }
+    },
+    "/api/investigations/{id}/traces": {
+      "get": {
+        "operationId": "get_api_investigations_id_traces",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Investigation"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/investigations/{id}/traces"
       }
     },
     "/api/learning-curves": {
@@ -21783,6 +22189,62 @@
           }
         },
         "summary": "GET /api/shadow/{id}"
+      },
+      "post": {
+        "operationId": "post_api_shadow_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONPayload"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JSONPayload"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/shadow/{id}"
       }
     },
     "/api/specialists": {

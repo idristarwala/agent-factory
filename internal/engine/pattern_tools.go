@@ -12,6 +12,7 @@ import (
 	"github.com/idristarwala/agent-factory/internal/causal"
 	"github.com/idristarwala/agent-factory/internal/learning"
 	"github.com/idristarwala/agent-factory/internal/rca"
+	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/timeseries"
 )
 
@@ -26,7 +27,7 @@ const (
 	toolDiscoverCausal    = "discover_causal_graph"
 	toolEstimateCausal    = "estimate_causal_effect"
 	patternMaxPoints      = 4096
-	patternMaxRecords     = 20000
+	patternMaxRecords     = 100000
 	patternMaxOutputRows  = 64
 	patternDefaultPeriod  = 24
 	patternZThreshold     = 3.5
@@ -271,7 +272,7 @@ func scoreSubsequencesTool(args map[string]any) (map[string]any, error) {
 }
 
 func localizeMultidimRCA(args map[string]any) (map[string]any, error) {
-	records := rcaRecords(args["records"])
+	records := rcaRecords(typedToolRecords(args))
 	if len(records) > patternMaxRecords {
 		return nil, fmt.Errorf("localize_multidim_rca refuses more than %d records", patternMaxRecords)
 	}
@@ -323,7 +324,7 @@ func estimateCausalEffect(args map[string]any) (map[string]any, error) {
 }
 
 func sliceDrilldown(args map[string]any) (map[string]any, error) {
-	records := rowsFromValue(args["records"])
+	records := typedToolRecords(args)
 	if len(records) > patternMaxRecords {
 		return nil, fmt.Errorf("slice_drilldown refuses more than %d records", patternMaxRecords)
 	}
@@ -798,7 +799,7 @@ func seriesMap(args map[string]any) (map[string][]float64, error) {
 		}
 		return out, nil
 	}
-	rows := rowsFromValue(args["records"])
+	rows := typedToolRecords(args)
 	if len(rows) > patternMaxRecords {
 		return nil, fmt.Errorf("causal tools refuse more than %d records", patternMaxRecords)
 	}
@@ -827,6 +828,56 @@ func seriesMap(args map[string]any) (map[string][]float64, error) {
 		out[col] = series
 	}
 	return out, nil
+}
+
+func typedToolRecords(args map[string]any) []map[string]any {
+	rows := rowsFromValue(args["records"])
+	if tables, ok := args["tables"].(map[string]any); ok {
+		for name, raw := range tables {
+			for _, row := range rowsFromValue(raw) {
+				copied := map[string]any{}
+				for k, v := range row {
+					copied[k] = v
+				}
+				if strings.TrimSpace(fmt.Sprint(copied["table"])) == "" || fmt.Sprint(copied["table"]) == "<nil>" {
+					copied["table"] = name
+				}
+				rows = append(rows, copied)
+			}
+		}
+	}
+	catalog, err := source.InferCatalog(rows, nil)
+	if err != nil {
+		return rows
+	}
+	types := map[string]map[string]string{}
+	for _, table := range catalog.Tables {
+		colTypes := map[string]string{}
+		for _, col := range table.Columns {
+			colTypes[strings.ToLower(col.Name)] = col.Type
+		}
+		types[table.Name] = colTypes
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		copied := map[string]any{}
+		table := "records"
+		if name := strings.TrimSpace(fmt.Sprint(row["table"])); name != "" && name != "<nil>" {
+			table = name
+		}
+		colTypes := types[table]
+		for key, value := range row {
+			if typ := colTypes[strings.ToLower(key)]; typ != "" {
+				if converted, ok := source.ConvertTypedValue(value, typ); ok {
+					copied[key] = converted
+					continue
+				}
+			}
+			copied[key] = value
+		}
+		out = append(out, copied)
+	}
+	return out
 }
 
 func checkSeriesCount(n int) error {

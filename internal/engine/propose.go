@@ -59,6 +59,14 @@ func (f *Factory) failModelCall(c model.Case, d model.Domain, reason string) err
 }
 
 func (f *Factory) failModelCallErr(c model.Case, d model.Domain, reason string, cause error) error {
+	// A provider HTTP timeout is also DeadlineExceeded. Count it unless this
+	// case's bound job context is the one that ended.
+	if ctx := f.callContext(c.ID); ctx.Err() != nil {
+		if cause != nil {
+			return cause
+		}
+		return ctx.Err()
+	}
 	c.Attempts++
 	c.UpdatedAt = f.Clock.NowISO()
 	if err := f.saveCase(c); err != nil {

@@ -292,6 +292,7 @@ func storeTenantTables() []string {
 		"tool_trust_records", "tool_tier_changes", "critic_reviews",
 		"wiki_sources", "wiki_pages", "wiki_lint_results",
 		"connector_secrets", "observation_archive", "model_facts",
+		"discovery_memory", "discovery_traces",
 	}
 }
 

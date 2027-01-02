@@ -14,17 +14,19 @@ import (
 
 // fakeHost is a small in-memory host for steward tests that do not need a Factory.
 type fakeHost struct {
-	mu       sync.Mutex
-	provider providers.Provider
-	store    map[string]map[string]map[string]any
-	domains  map[string]model.Domain
-	designs  map[string]Design
-	people   map[string]model.Person
-	refuse   error
-	now      time.Time
-	ruleLog  []string
-	adoptErr error
-	callUSD  float64
+	mu          sync.Mutex
+	provider    providers.Provider
+	store       map[string]map[string]map[string]any
+	domains     map[string]model.Domain
+	designs     map[string]Design
+	people      map[string]model.Person
+	refuse      error
+	now         time.Time
+	ruleLog     []string
+	adoptErr    error
+	callUSD     float64
+	renewErr    error
+	investigate model.InvestigationRun
 }
 
 func newFakeHost(provider providers.Provider) *fakeHost {
@@ -109,6 +111,63 @@ func (h *fakeHost) Save(kind, id string, value any) error {
 	}
 	return nil
 }
+func (h *fakeHost) ClaimBuildLease(id, token string, ttl time.Duration) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	current := h.leaseLocked(id)
+	if current.Token != "" && current.Token != token && leaseUnexpired(current.ExpiresAt, h.now) {
+		return false, nil
+	}
+	return true, h.saveLeaseLocked(id, buildLease{Token: token, ExpiresAt: h.now.Add(ttl).Format(time.RFC3339)})
+}
+func (h *fakeHost) RenewBuildLease(id, token string, ttl time.Duration) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.renewErr != nil {
+		return false, h.renewErr
+	}
+	if h.leaseLocked(id).Token != token {
+		return false, nil
+	}
+	return true, h.saveLeaseLocked(id, buildLease{Token: token, ExpiresAt: h.now.Add(ttl).Format(time.RFC3339)})
+}
+func (h *fakeHost) ReleaseBuildLease(id, token string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.leaseLocked(id).Token != token {
+		return nil
+	}
+	return h.saveLeaseLocked(id, buildLease{})
+}
+func (h *fakeHost) leaseLocked(id string) buildLease {
+	if h.store["swarm_build_lease"] == nil {
+		return buildLease{}
+	}
+	row := h.store["swarm_build_lease"][id]
+	if row == nil {
+		return buildLease{}
+	}
+	lease, err := decode[buildLease](row)
+	if err != nil {
+		return buildLease{}
+	}
+	return lease
+}
+func (h *fakeHost) saveLeaseLocked(id string, lease buildLease) error {
+	raw, err := json.Marshal(lease)
+	if err != nil {
+		return err
+	}
+	var row map[string]any
+	if err := json.Unmarshal(raw, &row); err != nil {
+		return err
+	}
+	if h.store["swarm_build_lease"] == nil {
+		h.store["swarm_build_lease"] = map[string]map[string]any{}
+	}
+	h.store["swarm_build_lease"][id] = row
+	return nil
+}
 func (h *fakeHost) Get(kind, id string) (map[string]any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -172,8 +231,13 @@ func (h *fakeHost) DomainCases(domainID string) (Design, error) { return h.LoadD
 func (h *fakeHost) LockDesign()                                 {}
 func (h *fakeHost) UnlockDesign()                               {}
 func (h *fakeHost) ActiveRules(model.Domain) []model.Lesson     { return nil }
-func (h *fakeHost) GrantsFor(BuildSwarmInput) []string          { return []string{"forecast_series"} }
-func (h *fakeHost) StewardTools([]string) []map[string]any      { return nil }
+func (h *fakeHost) GrantsFor(in BuildSwarmInput) []string {
+	if in.Investigation() {
+		return []string{"query_sql", "run_script", "compare_records", "score_anomalies", "detect_changepoints", "discover_causal_graph", "estimate_causal_effect", "localize_multidim_rca"}
+	}
+	return []string{"forecast_series"}
+}
+func (h *fakeHost) StewardTools([]string) []map[string]any { return nil }
 func (h *fakeHost) StewardDomain(in BuildSwarmInput, draft Draft, answers []string, fields []model.AnswerField) (*domains.Domain, error) {
 	if draft.Skill == "" {
 		return nil, fmt.Errorf("the design has no skill")
@@ -242,6 +306,12 @@ func (h *fakeHost) AgentsCreatedDuringRuns(string, []model.SpecialistTemplate) [
 	return nil
 }
 func (h *fakeHost) RequireRuleAuthority(string, model.Domain) error { return nil }
+func (h *fakeHost) StartDatasetInvestigation(context.Context, string, string, map[string][]map[string]any) (model.InvestigationRun, error) {
+	if h.investigate.ID != "" {
+		return h.investigate, nil
+	}
+	return model.InvestigationRun{ID: "inv_test", Status: model.InvestigationCompleted}, nil
+}
 func (h *fakeHost) CallCost(usage providers.Usage, _ string) float64 {
 	if h.callUSD > 0 {
 		return h.callUSD

@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/idristarwala/agent-factory/internal/errs"
@@ -63,7 +64,7 @@ func (s *Service) VerifyDelivery(actionID string) (model.Action, error) {
 	if action.State == model.ActionUndone {
 		expected = action.PriorState
 	}
-	read := readTarget(tgt, action.Key, expected)
+	read := readTarget(s.Host.CallContext(action.CaseID), tgt, action.Key, expected)
 	verification := model.DeliveryVerification{
 		State: read.State, Observed: read.Observed, VerifiedAt: s.Host.Clock().NowISO(), Note: read.Note, Error: read.Err,
 	}
@@ -78,11 +79,14 @@ func (s *Service) VerifyDelivery(actionID string) (model.Action, error) {
 	return action, nil
 }
 
-func readTarget(tgt target.Target, key string, expected map[string]any) target.Readback {
+func readTarget(ctx context.Context, tgt target.Target, key string, expected map[string]any) target.Readback {
+	if v, ok := tgt.(target.ContextVerifier); ok {
+		return v.VerifyContext(ctx, key, expected)
+	}
 	if v, ok := tgt.(target.Verifier); ok {
 		return v.Verify(key, expected)
 	}
-	state, err := tgt.ReadState()
+	state, err := readTargetState(ctx, tgt)
 	if err != nil {
 		return target.Readback{State: model.VerifyStillWaiting, Note: "target state cannot be read", Err: err.Error()}
 	}
@@ -90,7 +94,7 @@ func readTarget(tgt target.Target, key string, expected map[string]any) target.R
 		return target.Readback{State: model.VerifyMatched, Observed: state, Note: "readback matches the delivered change"}
 	}
 	if tgt.Capabilities().CanLookup {
-		found := tgt.Lookup(key)
+		found := lookupTarget(ctx, tgt, key)
 		if found == nil || found.Applied == nil {
 			return target.Readback{State: model.VerifyStillWaiting, Observed: state, Note: "delivered key is not visible yet"}
 		}
@@ -161,7 +165,12 @@ func (s *Service) ReverseDelivery(actionID, actorID, reason string) (model.Actio
 		return model.Action{}, err
 	}
 	s.Host.Event("undo_intent", map[string]any{"action_id": action.ID, "actor_id": actorID, "reason": action.UndoReason})
-	result := undoer.Undo(action.Key, action.Content, action.PriorState)
+	var result target.SendResult
+	if undo, ok := tgt.(target.ContextUndoer); ok {
+		result = undo.UndoContext(s.Host.CallContext(action.CaseID), action.Key, action.Content, action.PriorState)
+	} else {
+		result = undoer.Undo(action.Key, action.Content, action.PriorState)
+	}
 	if result.LostReply || result.Applied == nil {
 		action.State = model.ActionUnknown
 		if err := s.Host.Save("action", action.ID, action); err != nil {

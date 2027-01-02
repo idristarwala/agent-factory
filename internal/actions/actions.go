@@ -21,6 +21,27 @@ func sendTarget(ctx context.Context, tgt target.Target, key string, content, rel
 	return tgt.Send(key, content, reliedOn)
 }
 
+func readTargetState(ctx context.Context, tgt target.Target) (map[string]any, error) {
+	if reader, ok := tgt.(target.ContextReader); ok {
+		return reader.ReadStateContext(ctx)
+	}
+	return tgt.ReadState()
+}
+
+func lookupTarget(ctx context.Context, tgt target.Target, key string) *target.SendResult {
+	if lookup, ok := tgt.(target.ContextLookup); ok {
+		return lookup.LookupContext(ctx, key)
+	}
+	return tgt.Lookup(key)
+}
+
+func targetRemembers(ctx context.Context, tgt target.Target, key string) bool {
+	if lookup, ok := tgt.(target.ContextLookup); ok {
+		return lookup.RemembersContext(ctx, key)
+	}
+	return tgt.Remembers(key)
+}
+
 func (s *Service) Preview(caseID, targetName string, content, reliedOn map[string]any, rev model.Reversibility, lessonIDs []string, undoOf string) (model.Action, model.Preview, error) {
 	c, err := s.Host.GetCase(caseID)
 	if err != nil {
@@ -45,7 +66,7 @@ func (s *Service) Preview(caseID, targetName string, content, reliedOn map[strin
 		return model.Action{}, model.Preview{}, s.Host.Refuse("Preview", "unknown target "+targetName)
 	}
 	warning := ""
-	if _, err := tgt.ReadState(); err != nil {
+	if _, err := readTargetState(s.Host.CallContext(c.ID), tgt); err != nil {
 		if d.RequireTargetStateForPreview {
 			return model.Action{}, model.Preview{}, s.Host.Refuse("Preview", "the target's current state cannot be read and the domain requires it")
 		}
@@ -108,6 +129,9 @@ func (s *Service) Authorize(previewID, actorID string, hours float64, standingID
 	if err != nil {
 		return model.Authorization{}, err
 	}
+	if err := authorizable(action); err != nil {
+		return model.Authorization{}, s.Host.Refuse("Authorize", err.Error())
+	}
 	c, err := s.Host.GetCase(action.CaseID)
 	if err != nil {
 		return model.Authorization{}, err
@@ -123,9 +147,6 @@ func (s *Service) Authorize(previewID, actorID string, hours float64, standingID
 	if err := s.Host.RefusePinOverwrite(c, d, dec.ConfirmedAnswer, nil, false); err != nil {
 		return model.Authorization{}, err
 	}
-	if action.Flagged {
-		return model.Authorization{}, s.Host.Refuse("Authorize", first(action.FlagReason, "action is flagged"))
-	}
 	needsSecond := action.Reversibility != model.RestoredExactly && d.HighRiskRequiresTwoPeople
 	if needsSecond && secondActor != "" {
 		return model.Authorization{}, s.Host.Refuse("Authorize", "a second actor must cosign; Authorize cannot accept an unverified second_actor")
@@ -138,7 +159,6 @@ func (s *Service) Authorize(previewID, actorID string, hours float64, standingID
 		if err := s.Host.AssertPermission(perm, d, c, "act", actionAmount(action.Content)); err != nil {
 			return model.Authorization{}, s.Host.Refuse("Authorize", err.Error())
 		}
-		action.StandingPermissionID = standingID
 	} else {
 		person, err := s.Host.Person(actorID)
 		if err != nil {
@@ -158,19 +178,67 @@ func (s *Service) Authorize(previewID, actorID string, hours float64, standingID
 	}
 	if needsSecond {
 		auth.Status = "pending_second_approval"
-		action.State = model.ActionPendingSecondApproval
-	} else {
-		action.State = model.ActionAuthorized
 	}
-	action.AuthorizationID = auth.ID
-	if err := s.Host.Save("authorization", auth.ID, auth); err != nil {
-		return model.Authorization{}, err
+	// The state is read again under a lock, so one action never gets two
+	// authorizations and a sent action never becomes sendable again.
+	var refused error
+	err = s.Host.Store().Tx(func(tx *sql.Tx) error {
+		refused = nil
+		fresh, err := s.Host.Store().LockAction(tx, action.ID)
+		if err != nil {
+			return err
+		}
+		if refused = authorizable(fresh); refused != nil {
+			return refused
+		}
+		fresh.State = model.ActionAuthorized
+		if needsSecond {
+			fresh.State = model.ActionPendingSecondApproval
+		}
+		fresh.AuthorizationID = auth.ID
+		if standingID != "" {
+			fresh.StandingPermissionID = standingID
+		}
+		if err := s.Host.Store().PutTx(tx, "authorization", auth.ID, auth); err != nil {
+			return err
+		}
+		return s.Host.Store().PutTx(tx, "action", fresh.ID, fresh)
+	})
+	if refused != nil {
+		return model.Authorization{}, s.Host.Refuse("Authorize", refused.Error())
 	}
-	if err := s.Host.Save("action", action.ID, action); err != nil {
+	if err != nil {
 		return model.Authorization{}, err
 	}
 	s.Host.Event("authorize", map[string]any{"authorization_id": auth.ID, "action_id": action.ID})
 	return auth, nil
+}
+
+// authorizable refuses an action that somebody flagged or that has already moved
+// past the proposal. Sending again takes a new preview.
+func authorizable(action model.Action) error {
+	if action.Flagged {
+		return fmt.Errorf("%s", first(action.FlagReason, "action is flagged"))
+	}
+	if action.State != model.ActionProposed {
+		return fmt.Errorf("only a proposed action can be authorized, and this one is %s; preview it again to send it", action.State)
+	}
+	return nil
+}
+
+// sendable refuses an action that is not waiting to be sent.
+func sendable(action model.Action) error {
+	switch action.State {
+	case model.ActionAuthorized:
+		if action.AuthorizationID != "" {
+			return nil
+		}
+		return fmt.Errorf("no authorization")
+	case model.ActionProposed, model.ActionPendingSecondApproval:
+		return fmt.Errorf("no authorization")
+	default:
+		return fmt.Errorf("authorization is void or already used; the action is %s", action.State)
+	}
 }
 
 func (s *Service) Cosign(authID, actorID string) (model.Authorization, error) {
@@ -209,13 +277,36 @@ func (s *Service) Cosign(authID, actorID string) (model.Authorization, error) {
 	if !hasAuthority(person, d, "act") && !hasAuthority(person, d, "decide") {
 		return model.Authorization{}, s.Host.Refuse("Authorize", "the person or standing permission does not cover it")
 	}
-	auth.SecondActorID = actorID
-	auth.Status = "authorized"
-	action.State = model.ActionAuthorized
-	if err := s.Host.Save("authorization", auth.ID, auth); err != nil {
-		return model.Authorization{}, err
+	var refused error
+	err = s.Host.Store().Tx(func(tx *sql.Tx) error {
+		refused = nil
+		fresh, err := s.Host.Store().LockAction(tx, action.ID)
+		if err != nil {
+			return err
+		}
+		current, err := s.Host.Store().GetTxForUpdate(tx, "authorization", auth.ID)
+		if err != nil {
+			return err
+		}
+		if auth, err = decode[model.Authorization](current); err != nil {
+			return err
+		}
+		if fresh.State != model.ActionPendingSecondApproval || fresh.AuthorizationID != auth.ID || auth.Void || auth.Used || auth.Status != "pending_second_approval" {
+			refused = fmt.Errorf("authorization is no longer pending")
+			return refused
+		}
+		auth.SecondActorID = actorID
+		auth.Status = "authorized"
+		fresh.State = model.ActionAuthorized
+		if err := s.Host.Store().PutTx(tx, "authorization", auth.ID, auth); err != nil {
+			return err
+		}
+		return s.Host.Store().PutTx(tx, "action", fresh.ID, fresh)
+	})
+	if refused != nil {
+		return model.Authorization{}, s.Host.Refuse("Authorize", refused.Error())
 	}
-	if err := s.Host.Save("action", action.ID, action); err != nil {
+	if err != nil {
 		return model.Authorization{}, err
 	}
 	s.Host.Event("authorize_cosign", map[string]any{"authorization_id": auth.ID, "action_id": action.ID, "actor_id": actorID})
@@ -226,6 +317,9 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 	action, err := s.Host.GetAction(actionID)
 	if err != nil {
 		return model.Receipt{}, err
+	}
+	if err := sendable(action); err != nil {
+		return model.Receipt{}, s.Host.Refuse("Execute", err.Error())
 	}
 	c, err := s.Host.GetCase(action.CaseID)
 	if err != nil {
@@ -246,7 +340,7 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 	if err := s.Host.RefusePinOverwrite(c, d, dec.ConfirmedAnswer, nil, true); err != nil {
 		return model.Receipt{}, err
 	}
-	if c.Tainted && d.TaintPolicy.RequireApproval && dec.ID == "" {
+	if c.Tainted && d.TaintPolicy.RequireApproval && dec.ActorKind != "person" {
 		return model.Receipt{}, s.Host.Refuse("Execute", "tainted run requires a recorded human approval")
 	}
 	if d.Arbiter.ColdVerifier && dec.ActorKind == "standing_permission" {
@@ -263,9 +357,6 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 	}
 	if err := s.Host.GateCriticForExecute(c, d, action, send); err != nil {
 		return model.Receipt{}, err
-	}
-	if action.AuthorizationID == "" || action.State == model.ActionPendingSecondApproval {
-		return model.Receipt{}, s.Host.Refuse("Execute", "no authorization")
 	}
 	raw, err := s.Host.Store().Get("authorization", action.AuthorizationID)
 	if err != nil {
@@ -296,7 +387,7 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 		tgt = missingPracticeTarget{name: action.Target}
 	}
 	current := map[string]any{}
-	if state, err := tgt.ReadState(); err == nil {
+	if state, err := readTargetState(s.Host.CallContext(c.ID), tgt); err == nil {
 		current = state
 	}
 	action.PriorState = cloneMap(current)
@@ -304,13 +395,7 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 	s.Host.RecordActionBaseline(d, &action)
 	for fact, expected := range action.ReliedOn {
 		if fmt.Sprint(current[fact]) != fmt.Sprint(expected) {
-			auth.Void = true
-			auth.VoidReason = "relied-on facts changed"
-			action.State = model.ActionVoid
-			if err := s.Host.Save("authorization", auth.ID, auth); err != nil {
-				return model.Receipt{}, err
-			}
-			if err := s.Host.Save("action", action.ID, action); err != nil {
+			if _, err := s.Host.Store().VoidUnsentAction(action.ID, "relied-on facts changed"); err != nil {
 				return model.Receipt{}, err
 			}
 			return model.Receipt{}, s.Host.Refuse("Execute", "relied-on facts differ from what was authorized")
@@ -320,11 +405,20 @@ func (s *Service) Execute(actionID string, content map[string]any) (model.Receip
 		return model.Receipt{}, err
 	}
 	err = s.Host.Store().Tx(func(tx *sql.Tx) error {
-		fresh, err := s.Host.Store().UseAuthorization(tx, auth.ID, hash, s.Host.Clock().NowISO())
+		fresh, err := s.Host.Store().LockAction(tx, action.ID)
 		if err != nil {
 			return err
 		}
-		_ = fresh
+		if err := sendable(fresh); err != nil {
+			return err
+		}
+		if fresh.AuthorizationID != auth.ID {
+			return fmt.Errorf("the action was authorized again")
+		}
+		action.Flagged, action.FlagReason = fresh.Flagged, fresh.FlagReason
+		if _, err := s.Host.Store().UseAuthorization(tx, auth.ID, hash, s.Host.Clock().NowISO()); err != nil {
+			return err
+		}
 		if action.StandingPermissionID != "" {
 			if _, err := s.Host.Store().ConsumeStanding(tx, action.StandingPermissionID, actionAmount(send), s.Host.Clock().NowISO()); err != nil {
 				return err
@@ -544,8 +638,9 @@ func (s *Service) settleAction(actorID, actionID string, personOutcome *model.Re
 	if tgt == nil {
 		return model.Receipt{}, s.Host.Refuse("Settle", "unknown target")
 	}
-	if tgt.Capabilities().RemembersKey && tgt.Remembers(action.Key) {
-		result := tgt.Send(action.Key, action.Content, action.ReliedOn)
+	ctx := s.Host.CallContext(action.CaseID)
+	if tgt.Capabilities().RemembersKey && targetRemembers(ctx, tgt, action.Key) {
+		result := sendTarget(ctx, tgt, action.Key, action.Content, action.ReliedOn)
 		if result.Applied != nil && *result.Applied {
 			return s.confirmSettled(action, result.Proof)
 		}
@@ -555,7 +650,7 @@ func (s *Service) settleAction(actorID, actionID string, personOutcome *model.Re
 		return s.latestReceipt(action.ID)
 	}
 	if tgt.Capabilities().CanLookup {
-		found := tgt.Lookup(action.Key)
+		found := lookupTarget(ctx, tgt, action.Key)
 		if found != nil && found.Applied != nil && *found.Applied {
 			return s.confirmSettled(action, found.Proof)
 		}
@@ -669,26 +764,11 @@ func (s *Service) WithdrawAction(actionID string) map[string]any {
 	if err != nil {
 		return map[string]any{"error": err.Error()}
 	}
-	if action.State == model.ActionProposed || action.State == model.ActionAuthorized {
-		action.State = model.ActionVoid
-		if action.AuthorizationID != "" {
-			if raw, err := s.Host.Store().Get("authorization", action.AuthorizationID); err != nil {
-				return map[string]any{"error": err.Error()}
-			} else if raw != nil {
-				auth, err := decode[model.Authorization](raw)
-				if err != nil {
-					return map[string]any{"error": err.Error()}
-				}
-				auth.Void = true
-				auth.VoidReason = "withdrawn before sending"
-				if err := s.Host.Save("authorization", auth.ID, auth); err != nil {
-					return map[string]any{"error": err.Error()}
-				}
-			}
-		}
-		if err := s.Host.Save("action", action.ID, action); err != nil {
-			return map[string]any{"error": err.Error()}
-		}
+	voided, err := s.Host.Store().VoidUnsentAction(action.ID, "withdrawn before sending")
+	if err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	if voided {
 		return map[string]any{"void": true, "too_late": false}
 	}
 	return map[string]any{"void": false, "too_late": true, "offer_undo": action.Reversibility != model.Irreversible, "reason": "withdrawal works until the moment of sending"}

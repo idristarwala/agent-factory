@@ -98,7 +98,9 @@ func postgresTests(dir string) ([]string, error) {
 	}
 	var names []string
 	for name := range reaches {
-		if strings.HasPrefix(name, "Test") && name != "TestMain" {
+		// A fuzz target also runs its seed inputs as an ordinary test.
+		test := strings.HasPrefix(name, "Test") && name != "TestMain"
+		if test || strings.HasPrefix(name, "Fuzz") {
 			names = append(names, name)
 		}
 	}

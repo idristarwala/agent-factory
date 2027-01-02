@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
@@ -191,7 +192,7 @@ func (s *Store) backfillRecordHotColumns() error {
 		return err
 	}
 	for _, item := range items {
-		hot := extractHotColumns(item.kind, item.id, []byte(item.body), s.currentTenantID())
+		hot := extractLegacyHotColumns(item.kind, item.id, []byte(item.body), s.currentTenantID())
 		if err := s.retryBusy(func() error {
 			_, err := s.db.Exec(s.q(`UPDATE records SET domain_id = ?, state = ?, case_id = ?, created_at = ?, tenant_id = COALESCE(NULLIF(tenant_id, ''), ?) WHERE kind = ? AND id = ?`),
 				emptyToNil(hot.DomainID), emptyToNil(hot.State), emptyToNil(hot.CaseID), emptyToNil(hot.CreatedAt), hot.TenantID, item.kind, item.id)
@@ -222,15 +223,44 @@ func extractHotColumns(kind, id string, raw []byte, tenant string) hotColumns {
 		hot.CaseID = id
 	}
 	hot.CreatedAt = stringField(decoded, "created_at")
-	if bodyTenant := stringField(decoded, "tenant_id"); bodyTenant != "" {
-		hot.TenantID = bodyTenant
-	}
 	if hot.CreatedAt != "" {
 		if parsed, err := clock.Parse(hot.CreatedAt); err == nil {
 			hot.CreatedAt = clock.Format(parsed)
 		}
 	}
 	return hot
+}
+
+// extractLegacyHotColumns is only for schema backfill of rows written before
+// tenant_id was a column. Live writes must not call it.
+func extractLegacyHotColumns(kind, id string, raw []byte, tenant string) hotColumns {
+	hot := extractHotColumns(kind, id, raw, tenant)
+	decoded := map[string]any{}
+	_ = json.Unmarshal(raw, &decoded)
+	if bodyTenant := stringField(decoded, "tenant_id"); bodyTenant != "" {
+		hot.TenantID = bodyTenant
+	}
+	return hot
+}
+
+func (s *Store) liveHotColumns(kind, id string, raw []byte) (hotColumns, error) {
+	tenant := s.currentTenantID()
+	hot := extractHotColumns(kind, id, raw, tenant)
+	if err := refuseDisagreeingBodyTenant(raw, tenant); err != nil {
+		return hotColumns{}, err
+	}
+	hot.TenantID = tenant
+	return hot, nil
+}
+
+func refuseDisagreeingBodyTenant(raw []byte, tenant string) error {
+	decoded := map[string]any{}
+	_ = json.Unmarshal(raw, &decoded)
+	bodyTenant := stringField(decoded, "tenant_id")
+	if bodyTenant != "" && bodyTenant != tenant {
+		return fmt.Errorf("tenant_id %q does not match store tenant %q", bodyTenant, tenant)
+	}
+	return nil
 }
 
 func stringField(body map[string]any, key string) string {

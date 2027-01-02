@@ -57,13 +57,14 @@ func (r *Runner) RunCodeMode(ctx context.Context, c model.Case, d model.Domain, 
 			ID: "codemode-" + name, Type: "function",
 			Function: providers.ToolCallFunction{Name: name, Arguments: string(raw)},
 		}, turn, lessons, rt)
+		r.refuseDeferred(c, &trace)
 		if trace.IsError {
 			return nil, fmt.Errorf("%v", trace.Result)
 		}
 		return trace.Result, nil
 	}
 	timeout := time.Duration(d.CodeMode.TimeoutMS) * time.Millisecond
-	result, err := codemode.Run(context.Background(), script, allowed, host, codemode.Limits{
+	result, err := codemode.Run(ctx, script, allowed, host, codemode.Limits{
 		Timeout: timeout, CPUSeconds: d.CodeMode.CPUSeconds, MemoryMB: d.CodeMode.MemoryMB,
 		MaxSteps: d.CodeMode.MaxSteps, MaxRows: d.CodeMode.MaxRows, Analytics: d.CodeMode.Analytics,
 	})

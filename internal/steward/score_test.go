@@ -87,9 +87,23 @@ func TestAnswersComparedAsTextAndNumbers(t *testing.T) {
 }
 
 func TestDraftKeepsOnlyGrantedTools(t *testing.T) {
-	draft := parseStewardDraft(map[string]any{"tools": []any{"forecast_tsfm"}, "agents": []any{
+	_, err := parseStewardDraft(map[string]any{"tools": []any{"forecast_tsfm"}, "agents": []any{
 		map[string]any{"id": "a", "role": "a", "prompt": "Forecast.", "tools": []any{"forecast_tsfm"}}}}, 3, []string{"forecast_series"})
-	if len(draft.Agents) != 1 || len(draft.Tools) > 0 || len(draft.Agents[0].Tools) > 0 {
-		t.Fatalf("the draft was granted %v and %+v", draft.Tools, draft.Agents)
+	if err == nil {
+		t.Fatal("a tool the steward may not grant should be refused")
+	}
+}
+
+func TestDraftKeepsInvestigationGrants(t *testing.T) {
+	grants := []string{"query_sql", "run_script", "compare_records", "score_anomalies", "detect_changepoints", "discover_causal_graph", "localize_multidim_rca"}
+	draft, err := parseStewardDraft(map[string]any{
+		"skill": "Investigate.", "tools": grants,
+		"agents": []any{map[string]any{"id": "scout", "role": "scout", "prompt": "Look.", "tools": grants}},
+	}, 3, grants)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(draft.Tools) != len(grants) || len(draft.Agents) != 1 || len(draft.Agents[0].Tools) != len(grants) {
+		t.Fatalf("investigation grants were lost: %+v", draft)
 	}
 }

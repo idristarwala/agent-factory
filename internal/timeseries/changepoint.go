@@ -32,28 +32,9 @@ func BOCPD(values []float64, hazard float64, threshold float64) []ChangePoint {
 		return nil
 	}
 	got := changepoint.BOCPD(values, changepoint.BOCPDOptions{Hazard: hazard, Threshold: threshold})
-	seen := map[int]bool{}
 	out := make([]ChangePoint, 0, len(got.ChangePoints))
-	add := func(idx int) {
-		if idx <= 0 || idx >= len(values) || seen[idx] {
-			return
-		}
-		seen[idx] = true
-		score := 0.0
-		if idx < len(got.PChange) {
-			score = got.PChange[idx]
-		}
-		out = append(out, ChangePoint{Index: idx, Score: round6(score), Kind: "run_length_reset", Method: "bocpd"})
-	}
-	for _, idx := range got.ChangePoints {
-		add(idx)
-	}
-	// The shared detector reports a MAP run-length reset even when the
-	// change posterior stays near the hazard. Use that reset as the online hit.
-	for t := 1; t < len(got.RunLength); t++ {
-		if got.RunLength[t] <= 2 && got.RunLength[t-1] >= 6 {
-			add(t)
-		}
+	for i, idx := range got.ChangePoints {
+		out = append(out, ChangePoint{Index: idx, Score: round6(got.Scores[i]), Kind: "run_length_reset", Method: "bocpd"})
 	}
 	return out
 }

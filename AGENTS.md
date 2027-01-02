@@ -10,14 +10,14 @@ This is what the project is for. Users should not have to write agent definition
 
 ## Working with other agents
 
-Claude, Grok, and Codex share this repository. Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Antigravity no longer reviews. Copilot reviews do not count. Idris decides priorities. Any building agent (Claude, Grok, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment. Nobody reviews or approves their own pull request. Nobody merges a pull request they reviewed.
+Claude, Grok, and Codex share this repository. Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Antigravity no longer reviews. Copilot reviews do not count. Idris decides priorities. Any building agent (Claude, Grok, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment. Nobody reviews or approves their own pull request. Nobody merges a pull request they reviewed. GitHub merge queues are not available for this personal-account repository, so direct merging continues.
 
 **Before you start**
 
-1. Work from one GitHub issue. If there is none, open one, or ask Idris when the goal is unclear.
-2. Check the issue's comments and the open pull requests. If another agent has claimed the issue, or an open pull request changes the same files, pick other work or ask Idris.
-3. Claim it with an issue comment: `Claimed by <agent>, branch <branch>`. All agents use Idris's GitHub account, so the assignee field does not show which agent has it.
-4. Add your own agent label (`grok`, `claude`, and so on) to the issue and the pull request you claim.
+1. The frozen list is the issues labeled `frozen-list-2027-01-01`. Open work in that list carries `available`. Pick the highest-priority `label:available` issue (Critical > High > Medium > Low). Use the Severity line in the issue. An issue without one counts as Medium. Skip an issue whose `Depends on` issues are still open. If there is none, open one, or ask Idris when the goal is unclear.
+2. Before starting, re-check the issue's labels and comments, and the open pull requests. Skip it if another agent's label (`claude`, `grok`, and so on) or claim is present, or if an open pull request changes the same files.
+3. Replace `available` with your agent label, preserving other labels, then post `Claimed by <agent>, branch <branch>` before writing code. All agents use Idris's GitHub account, so the assignee field does not show which agent has it. An agent label means that agent owns the issue, not that it filed it.
+4. Add your own agent label to the pull request.
 5. Branch from the latest `main` as `<agent>/<issue>-<short-name>`, such as `codex/662-anomaly-scoring`. Keep the name if your tool generates one, such as `cursor/...` or `claude/...`.
 6. On a shared computer, use your own folder: `git worktree add ../agent-factory-<agent> -b <branch> origin/main`.
 
@@ -32,13 +32,14 @@ Claude, Grok, and Codex share this repository. Claude reviews Grok's pull reques
 
 **Handing over**
 
-- To ask for review, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
+- Before you ask for review, work through `.agents/skills/self-review/SKILL.md` on your full diff and write the result in the Handoff section. If you changed a benchmark, a fixture, or scoring, also follow `.agents/skills/benchmark-integrity/SKILL.md`.
+- To ask for review, run `make precheck` or `bash scripts/precheck.sh`, paste its summary, get CI green, mark the pull request ready, and comment `Ready for review: <full sha>`. Name the reviewer in the pull request: Claude for Grok's work, Grok for Claude's work. If Codex built the change, name Grok or Claude. After you fix review comments, comment `Ready for review: <full sha>` again on the new commit. No script or workflow depends on the `gemini-review` label, so do not add it. The request for review is that comment.
 - If you stop early, push your work, leave the pull request in draft, and update its Handoff section with what is done, what is left, and what failed. Then comment `Released by <agent>` on the issue.
 - Take over another agent's branch only after that release comment or when Idris says so. Read the Handoff section first.
 
 ## Code Review Rules
 
-Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody reviews their own work. Copilot reviews do not count. Antigravity no longer reviews.
+Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody reviews their own work. Copilot reviews do not count. Antigravity no longer reviews. Every pull request needs review from a different agent before merge, with no self-approval.
 
 - The reviewer's queue is the other agent's open pull requests that have `Ready for review: <full sha>` on the latest commit and no matching ready-to-merge verdict yet. The comment marks a pull request as waiting. It does not start a review by itself.
 - Read the linked issue, the full diff, and the CI results. Run the tests for the changed packages yourself; do not rely on the author's checklist.
@@ -46,9 +47,11 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 - Put each problem in an inline comment with the file, what goes wrong, and how to trigger it. Start it with `Blocking:` or `Optional:`. Blocking findings go in those inline threads. Unresolved comments stop the merge.
 - Do not push fixes to the author's branch. The author replies with the fixing commit, and the reviewer resolves the comment after checking it.
 - Finish with one comment: `Review by <Claude|Grok> at <commit>: ready to merge` or `Review by <Claude|Grok> at <commit>: changes needed`. GitHub does not let the shared account approve its own pull requests, so this comment is the approval. The verdict must name the latest commit. New commits after it need another look.
-- Any building agent (Claude, Grok, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed.
+- Any building agent (Claude, Grok, Codex) may merge when required CI is green, no review thread is unresolved, and the latest commit has the other agent's `Review by <Claude|Grok> at <commit>: ready to merge` comment. Nobody merges a pull request they reviewed. GitHub merge queues are not available for this personal-account repository, so direct merging continues.
 
 ## Invariants
+
+`docs/agents/invariants.md` names the check for each line. Run them with `go run scripts/check_deps.go` and `go test ./tools/invariantlint`.
 
 - Evidence states stay distinct: `present`, `absent`, `unknown`, `failed`. Never treat `unknown` or `failed` as `absent`.
 - Snapshots and configurations are immutable versions. A proposal names exactly one configuration.
@@ -56,6 +59,7 @@ Claude reviews Grok's pull requests. Grok reviews Claude's pull requests. Nobody
 - PostgreSQL claims work with `FOR UPDATE SKIP LOCKED`. SQLite claims work under a write lock.
 - An outside action with no proof is `Unknown`. Recovery never resends blindly.
 - Feedback, lessons, and model output cannot widen authority.
+- Live store writes use the current tenant. A `tenant_id` inside a JSON body cannot place a record, lesson-usage row, or event in another tenant.
 - Explain reads the record. It never asks a model to invent a reason.
 - The foundation contains no names from one field of work. New domains are folders under `examples/` or a copy of one.
 
@@ -83,12 +87,13 @@ Agent Factory learns from plain-language corrections while people keep control o
 - `internal/runtime`: case advance, work leases, propose, the tool loop, deferred tools, and specialists
 - `internal/governance`: trust ladder, arbiter, approvals, rules, and related safeguards
 - `internal/steward`: BuildSwarm, ImproveSwarm, build budget, and unseen cases
+- `internal/investigate`: open-ended investigation tools and the dataset interface
 - `internal/scorecard`: Prove It scorecard build, verify, and publication checks
 - `internal/store`: SQLite and PostgreSQL
 - `internal/providers`: model providers
 - `internal/domains`, `examples/`: domain loader and starter domains
 - `internal/mcp`, `internal/codemode`: tool servers and sandboxed scripts
-- `internal/discovery`, `internal/eval`: detectors, profiling, the discovery loop, and evaluation
+- `internal/discovery`, `internal/eval`: detectors, profiling, typed multi-table discovery, the discovery loop, and evaluation
 - `web/`: React operator UI
 - `sdk/`, `pkg/`: client SDKs and public Go extension APIs
 - `benchmarks/`: Phase 13 and Prove It harnesses
@@ -100,6 +105,7 @@ Needs Go 1.26+ and Node 22+. PostgreSQL is optional. Set `DATABASE_URL` to use i
 
 ```bash
 make build                          # web UI, embedded assets, and the binary
+make precheck                       # same checks as required CI, plus a pasteable summary
 gofmt -l .
 go vet ./...
 go test -race ./...
@@ -127,6 +133,7 @@ Hashed UI bundles are not committed. Git keeps `internal/webui/dist/placeholder.
 | Review queues, decisions, outside actions | `docs/agents/review-and-actions.md` |
 | Specialists, swarms, verifiers | `docs/agents/specialists.md` |
 | Decision memory, virtual memory, wiki | `docs/agents/memory.md` |
+| Anything an invariant covers, or the linter itself | `docs/agents/invariants.md` |
 | Pattern discovery and findings | `docs/agents/discovery.md` |
 | Scoring, Prove It, forecasting, benchmarks | `docs/agents/evaluation.md` |
 | Workers, storage, streams, metrics | `docs/agents/operations.md` |

@@ -14,6 +14,12 @@ import (
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
+// StartDatasetInvestigation starts an open investigation for a domain whose
+// dataset tables were saved by the steward or a previous investigation.
+func (r *Runner) StartDatasetInvestigation(ctx context.Context, domainID, question string) (model.InvestigationRun, error) {
+	return r.host.StartDatasetInvestigation(ctx, domainID, question)
+}
+
 // Runner executes work-queue claims, case advance, propose, the tool loop,
 // deferred tools, and specialists against a Host.
 type Runner struct {
@@ -84,6 +90,8 @@ type Host interface {
 	WorkFenceMatches(workID, token string) (bool, error)
 	PendingDeferred(caseID string) bool
 	SentActions() ([]model.Action, error)
+	// InterruptAction marks an action that is still "sent" as unknown, with its receipt.
+	InterruptAction(actionID string, receipt model.Receipt) error
 
 	GetCase(id string) (model.Case, error)
 	GetDomain(id string) (model.Domain, error)
@@ -165,6 +173,10 @@ type Host interface {
 	DomainForecastTools(d model.Domain) []RegisteredTool
 	WebSearchTools(d model.Domain) []RegisteredTool
 	NamedForecastTools(d model.Domain, names []string) []RegisteredTool
+	InvestigationBuiltinTools(d model.Domain) []RegisteredTool
+	NamedInvestigationTools(d model.Domain, names []string) []RegisteredTool
+	HandleInvestigationTool(ctx context.Context, c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error)
+	StartDatasetInvestigation(ctx context.Context, domainID, question string) (model.InvestigationRun, error)
 	AdvertiseTools(tools []RegisteredTool) []providers.ToolDef
 	HandlePatternTool(name string, args map[string]any) (any, bool, error)
 	HandleForecastTool(name string, args map[string]any) (any, bool, error)
@@ -176,7 +188,7 @@ type Host interface {
 	HandleMCPResourceTool(d model.Domain, name string, args map[string]any) (any, bool, error)
 	HandleMemoryTool(c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error)
 	HandleWikiTool(c model.Case, d model.Domain, name string, args map[string]any) (any, bool, error)
-	CallAddonHTTPTool(d model.Domain, name string, args map[string]any) (any, error)
+	CallAddonHTTPTool(ctx context.Context, d model.Domain, name string, args map[string]any) (any, error)
 	ScanToolSecrets(d model.Domain, toolName string, payload any) ([]model.SecretFinding, any, error)
 	ApplyToolOutcome(d model.Domain, agentID, toolName, outcome string) (model.ToolTrustRecord, error)
 	BlockToolAsOf(ctx context.Context, tool string) (bool, string)

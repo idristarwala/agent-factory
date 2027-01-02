@@ -70,6 +70,16 @@ export function InvestigationsPanel() {
               </li>
             ))}
           </ul>
+          <h4>Patterns</h4>
+          {asRows(detail.patterns).length === 0 && <p>{detail.no_pattern ? "No pattern found." : "No patterns recorded."}</p>}
+          <ul>
+            {asRows(detail.patterns).map((item, index) => (
+              <li key={String(item.id ?? index)}>
+                {String(item.statement ?? item.id ?? "finding")}
+                {(item.verified === false || item.status === "unverified") && <span className="badge">Unverified</span>}
+              </li>
+            ))}
+          </ul>
           <h4>Blackboard findings</h4>
           {findings.length === 0 && <p>No findings recorded.</p>}
           <ul>

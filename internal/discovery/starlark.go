@@ -27,6 +27,11 @@ type DiscoveryQueryPlan struct {
 	// SQLSchema is the discovery SQL layout. Holdout runs reuse it so an alias
 	// chosen during discovery still exists when a later partition omits a column.
 	SQLSchema SQLSchema `json:"-"`
+	// StopReason is set when the loop ends early: budget_exhausted or diminishing_returns.
+	StopReason string            `json:"stop_reason,omitempty"`
+	CostUSD    float64           `json:"cost_usd,omitempty"`
+	TokensUsed int               `json:"tokens_used,omitempty"`
+	Traces     []HypothesisTrace `json:"traces,omitempty"`
 }
 
 const discoveryStarlarkTemplate = `

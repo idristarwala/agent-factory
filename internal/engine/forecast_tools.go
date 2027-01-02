@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/idristarwala/agent-factory/internal/forecast"
+	"github.com/idristarwala/agent-factory/internal/investigate"
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
@@ -255,20 +256,27 @@ func forecastToolsEnabled(d model.Domain) bool {
 }
 
 // stewardGrants are the calculating tools a steward may give its agents. They
-// read nothing, reach no network, and change nothing. grantsFor adds web search.
+// read nothing, reach no network, and change nothing. grantsFor adds web search
+// and the investigation tools.
 var stewardGrants = []string{
 	forecast.ToolForecastSeries, forecast.ToolBacktestForecast, forecast.ToolSelectForecastModel,
 	forecast.ToolClassifyDemand, forecast.ToolForecastIntermittent, forecast.ToolImputeStockouts,
 	forecast.ToolDetectRegimes,
 }
 
+// investigationGrants are the read-only investigation tools a steward may give.
+// They read only the dataset tables of the run, stay inside the sandbox, and
+// reach no network.
+var investigationGrants = investigate.ToolNames()
+
 // grantsFor lists the tools the steward may give in this build. Web search is one
 // when the worker model can search and the owner has not switched it off.
 func (f *Factory) grantsFor(in BuildSwarmInput) []string {
+	grants := append(slices.Clone(stewardGrants), investigationGrants...)
 	if (in.WebSearch() != nil && !*in.WebSearch()) || !providers.SupportsWebSearch(f.workerProvider()) {
-		return stewardGrants
+		return grants
 	}
-	return append(slices.Clone(stewardGrants), toolWebSearch)
+	return append(grants, toolWebSearch)
 }
 
 func grantable(names, grants []string) []string {
@@ -284,6 +292,11 @@ func grantable(names, grants []string) []string {
 func stewardTools(grants []string) []map[string]any {
 	var out []map[string]any
 	for _, tool := range append((&Factory{}).forecastBuiltinTools(), webSearchTool()) {
+		if contains(grants, tool.Name) {
+			out = append(out, map[string]any{"name": tool.Name, "purpose": tool.Description})
+		}
+	}
+	for _, tool := range investigate.Tools() {
 		if contains(grants, tool.Name) {
 			out = append(out, map[string]any{"name": tool.Name, "purpose": tool.Description})
 		}

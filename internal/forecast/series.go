@@ -50,6 +50,11 @@ func ParseSeries(raw any) ([]float64, []string, error) {
 		if len(v) > maxSeriesPoints {
 			return nil, nil, fmt.Errorf("series longer than %d", maxSeriesPoints)
 		}
+		for _, f := range v {
+			if _, err := toFloat(f); err != nil {
+				return nil, nil, err
+			}
+		}
 		return append([]float64{}, v...), nil, nil
 	case []any:
 		if len(v) > maxSeriesPoints {
@@ -159,7 +164,17 @@ func parseTime(raw string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("unparsed time")
 }
 
+// toFloat refuses NaN and infinity. They would pass through a model and come
+// out as "nothing found".
 func toFloat(v any) (float64, error) {
+	f, err := parseFloat(v)
+	if err == nil && (math.IsNaN(f) || math.IsInf(f, 0)) {
+		return 0, fmt.Errorf("values must be finite numbers")
+	}
+	return f, err
+}
+
+func parseFloat(v any) (float64, error) {
 	switch n := v.(type) {
 	case float64:
 		return n, nil

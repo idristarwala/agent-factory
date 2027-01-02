@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -248,6 +249,70 @@ func (s *Store) UseAuthorization(tx *sql.Tx, authID, contentHash, now string) (m
 	return auth, nil
 }
 
+// LockAction reads an action inside tx and keeps other writers away from it until
+// tx ends. Take it before the action's authorization, so locks never cross.
+func (s *Store) LockAction(tx *sql.Tx, id string) (model.Action, error) {
+	raw, err := s.GetTxForUpdate(tx, "action", id)
+	if err != nil {
+		return model.Action{}, err
+	}
+	if raw == nil {
+		return model.Action{}, fmt.Errorf("unknown action")
+	}
+	return Decode[model.Action](raw)
+}
+
+// VoidUnsentAction voids an action and its authorization. It reports false, and
+// changes nothing, when the action was already sent or is void.
+func (s *Store) VoidUnsentAction(id, reason string) (bool, error) {
+	changed := false
+	err := s.Tx(func(tx *sql.Tx) error {
+		changed = false
+		action, err := s.LockAction(tx, id)
+		if err != nil || !action.State.Unsent() {
+			return err
+		}
+		action.State = model.ActionVoid
+		if err := s.PutTx(tx, "action", action.ID, action); err != nil {
+			return err
+		}
+		changed = true
+		if action.AuthorizationID == "" {
+			return nil
+		}
+		raw, err := s.GetTxForUpdate(tx, "authorization", action.AuthorizationID)
+		if err != nil || raw == nil {
+			return err
+		}
+		auth, err := Decode[model.Authorization](raw)
+		if err != nil {
+			return err
+		}
+		auth.Void = true
+		auth.VoidReason = reason
+		return s.PutTx(tx, "authorization", auth.ID, auth)
+	})
+	return changed && err == nil, err
+}
+
+// FlagUnsentAction marks an action that waits, so nobody authorizes it unseen. It
+// reports false when the action was already sent or is void.
+func (s *Store) FlagUnsentAction(id, reason string) (bool, error) {
+	changed := false
+	err := s.Tx(func(tx *sql.Tx) error {
+		changed = false
+		action, err := s.LockAction(tx, id)
+		if err != nil || !action.State.Unsent() {
+			return err
+		}
+		action.Flagged = true
+		action.FlagReason = reason
+		changed = true
+		return s.PutTx(tx, "action", action.ID, action)
+	})
+	return changed && err == nil, err
+}
+
 func (s *Store) EnqueueWork(tx *sql.Tx, item model.WorkItem) error {
 	_, err := tx.Exec(s.q(`INSERT INTO work_queue(id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at, tenant_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -261,14 +326,19 @@ func (s *Store) EnqueueWork(tx *sql.Tx, item model.WorkItem) error {
 func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkItem, error) {
 	var claimed *model.WorkItem
 	err := s.Tx(func(tx *sql.Tx) error {
-		query := `SELECT id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at
+		query := `SELECT id, case_id, kind, status, fencing_token, worker_id, lease_until, attempts, next_attempt_at, created_at, COALESCE(tenant_id, '')
 			FROM work_queue
 			WHERE (status = 'ready' OR (status = 'leased' AND lease_until IS NOT NULL AND lease_until < ?))
 			AND (next_attempt_at IS NULL OR next_attempt_at <= ?)`
 		args := []any{now, now}
-		if clause, extra := s.tenantClause(""); clause != "" {
-			query += clause
-			args = append(args, extra...)
+		// A tenant-bound view, or a process with AGENT_FACTORY_TENANT_ID, claims
+		// only that tenant. An unbound process with no tenant env claims every
+		// tenant so the worker pool can dispatch WithTenant.
+		if s.tenantBound || s.currentTenantID() != "" {
+			if clause, extra := s.tenantClause(""); clause != "" {
+				query += clause
+				args = append(args, extra...)
+			}
 		}
 		query += `
 			ORDER BY created_at, id`
@@ -287,10 +357,14 @@ func (s *Store) ClaimWork(workerID, token, now, leaseUntil string) (*model.WorkI
 		item.LeaseUntil = leaseUntil
 		item.Attempts++
 		if _, err := tx.Exec(s.q(`UPDATE work_queue SET status = ?, worker_id = ?, fencing_token = ?, lease_until = ?, attempts = ? WHERE id = ? AND COALESCE(tenant_id, '') = ?`),
-			item.Status, item.WorkerID, item.FencingToken, item.LeaseUntil, item.Attempts, item.ID, s.currentTenantID()); err != nil {
+			item.Status, item.WorkerID, item.FencingToken, item.LeaseUntil, item.Attempts, item.ID, item.TenantID); err != nil {
 			return err
 		}
-		if err := s.PutTx(tx, "work", item.ID, item); err != nil {
+		writer := s
+		if !s.tenantBound {
+			writer = s.For(WithTenant(context.Background(), item.TenantID))
+		}
+		if err := writer.PutTx(tx, "work", item.ID, item); err != nil {
 			return err
 		}
 		claimed = &item
@@ -333,6 +407,40 @@ func (s *Store) CompleteWork(workID, token string, result map[string]any) (bool,
 		return nil
 	})
 	return ok, err
+}
+
+// RequeueWork returns a held job to ready immediately and undoes the claim
+// attempt. It is used when a worker shuts down before the job finishes.
+func (s *Store) RequeueWork(workID, token string) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		held, err := s.lockHeldWork(tx, workID, token, false)
+		if err != nil || !held {
+			return err
+		}
+		n, err := s.execFencedWork(tx, `UPDATE work_queue SET status = 'ready', fencing_token = NULL, worker_id = NULL, lease_until = NULL, next_attempt_at = NULL, attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END WHERE id = ? AND COALESCE(tenant_id, '') = ? AND fencing_token = ?`, workID, s.currentTenantID(), token)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return nil
+		}
+		raw, err := s.GetTx(tx, "work", workID)
+		if err != nil {
+			return err
+		}
+		if raw != nil {
+			raw["status"] = "ready"
+			raw["fencing_token"] = ""
+			raw["worker_id"] = ""
+			raw["lease_until"] = ""
+			raw["next_attempt_at"] = ""
+			if attempts, ok := raw["attempts"].(float64); ok && attempts > 0 {
+				raw["attempts"] = attempts - 1
+			}
+			return s.PutTx(tx, "work", workID, raw)
+		}
+		return nil
+	})
 }
 
 func (s *Store) FailWork(workID, token, nextAttempt string) error {
@@ -657,7 +765,7 @@ func (s *Store) execFencedWork(tx *sql.Tx, query string, args ...any) (int64, er
 func scanWork(row *sql.Row) (model.WorkItem, error) {
 	var item model.WorkItem
 	var fence, worker, lease, next sql.NullString
-	err := row.Scan(&item.ID, &item.CaseID, &item.Kind, &item.Status, &fence, &worker, &lease, &item.Attempts, &next, &item.CreatedAt)
+	err := row.Scan(&item.ID, &item.CaseID, &item.Kind, &item.Status, &fence, &worker, &lease, &item.Attempts, &next, &item.CreatedAt, &item.TenantID)
 	item.FencingToken = fence.String
 	item.WorkerID = worker.String
 	item.LeaseUntil = lease.String
@@ -684,10 +792,7 @@ func (s *Store) ActivateConfiguration(domain model.Domain, lesson model.Lesson, 
 		if err := s.PutTx(tx, "lesson", lesson.ID, lesson); err != nil {
 			return err
 		}
-		if err := s.PutTx(tx, "configuration", config.ID, config); err != nil {
-			return err
-		}
-		return s.PutTx(tx, "domain", domain.ID, domain)
+		return s.putInForceTx(tx, domain, config)
 	})
 }
 
