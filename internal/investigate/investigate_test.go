@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/codemode"
+	"github.com/idristarwala/agent-factory/internal/economics"
 	"github.com/idristarwala/agent-factory/internal/providers"
 )
 
@@ -506,5 +507,44 @@ func TestSQLTruncationIsExplicit(t *testing.T) {
 	}
 	if !got.Truncated || got.RowCount != 1 || got.Warning == "" {
 		t.Fatalf("expected explicit truncation, got %#v", got)
+	}
+}
+
+func TestImpactToolReadsOnlyTheTablesItMayRead(t *testing.T) {
+	tables := map[string][]map[string]any{"products": {{"item_id": "A", "unit_price": 5, "unit_cost": 3}}}
+	for day := range 40 {
+		for store, units := range map[string]int{"S1": 20, "S2": 14} {
+			tables["sales"] = append(tables["sales"], map[string]any{"store_id": store, "item_id": "A", "units": units + day%2})
+		}
+	}
+	args := map[string]any{"table": "sales", "measure": "units", "slice": map[string]any{"store_id": "S2"}}
+	call := func(hidden []string, args map[string]any) (*economics.Impact, error) {
+		data, err := OpenRecordsHidden(tables, hidden)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := &Session{Data: data, Budget: &Budget{MaxCalls: 8}, Granted: []string{ToolEstimateImpact}}
+		got, err := session.Call(context.Background(), ToolEstimateImpact, args)
+		impact, _ := got.(*economics.Impact)
+		return impact, err
+	}
+	got, err := call(nil, args)
+	if err != nil || !got.Known() || got.Amount.Expected != -480 {
+		t.Fatalf("impact = %+v, %v", got, err)
+	}
+	if got, err = call([]string{"unit_cost"}, args); err != nil || got.Known() || !strings.Contains(got.Reason, "unit_cost") {
+		t.Fatalf("a hidden cost was used: %+v, %v", got, err)
+	}
+	args["rates"] = map[string]any{"unit_margin": 1}
+	if got, err = call([]string{"unit_cost"}, args); err != nil || got.Amount.Expected != -240 || !strings.Contains(strings.Join(got.Inputs, ","), "given unit_margin") {
+		t.Fatalf("impact = %+v, %v", got, err)
+	}
+	for _, bad := range []map[string]any{
+		{"table": "sales"}, {"table": "sales", "measure": "units", "slice": map[string]any{"store_id": "S2"}, "rates": map[string]any{"unit_cost": "x"}},
+		{"table": "sales", "measure": "units", "slice": map[string]any{"store_id": "S2"}, "columns": map[string]any{"color": "x"}}, {"table": "none", "measure": "units"},
+	} {
+		if _, err := call(nil, bad); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
 	}
 }

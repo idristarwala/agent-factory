@@ -103,6 +103,12 @@ func Generate(routes []Route) ([]byte, error) {
 		"tables":  schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}}},
 		"sources": schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
 		"paths":   schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
+		"economics": objectSchema(nil, schemaDoc{
+			"currency":     schemaDoc{"type": "string"},
+			"columns":      schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "string"}},
+			"rates":        schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "number"}},
+			"min_material": schemaDoc{"type": "number"},
+		}),
 	})
 	components["Backtest"] = objectSchema([]string{"id"}, schemaDoc{
 		"id": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"}, "as_of": schemaDoc{"type": "string"},

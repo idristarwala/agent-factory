@@ -282,7 +282,15 @@ func (v *Valuer) Estimate(pool []map[string]any, measure string, slice map[strin
 			return Unknown(fmt.Sprintf("%d of %d rows lack an input", filled[at]-len(groups[at]), filled[at]), w.inputs...)
 		}
 	}
-	gain, spread := w.excess(w.values, groups, slice)
+	values := w.values
+	if other := otherProducts(pool, groups, slice); other != "" {
+		switch role {
+		case RoleUnitPrice, RoleUnitCost, RoleUnitMargin, RoleMarginRate:
+			return Unknown(fmt.Sprintf("the %s of another %s says nothing about this one; compare it with its own past", measure, other))
+		}
+		values = w.atOwnWorth(groups[SideAffected])
+	}
+	gain, spread := w.excess(values, groups, slice)
 	// Rows without every input are taken to be like the ones that have them.
 	grow := float64(filled[SideAffected]) / float64(len(groups[SideAffected]))
 	amount := Amount{Expected: gain * grow, Low: (gain - spread) * grow, High: (gain + spread) * grow}
@@ -303,6 +311,41 @@ func (v *Valuer) Estimate(pool []map[string]any, measure string, slice map[strin
 		out.UnprofitableLift = more > 0
 	}
 	amount.Expected, amount.Low, amount.High, amount.RiskAdjusted = round4(amount.Expected), round4(amount.Low), round4(amount.High), round4(amount.RiskAdjusted)
+	return out
+}
+
+// otherProducts names the column when the baseline is about other goods. A dear
+// product earns more than a cheap one on any day, and that is not an effect.
+func otherProducts(pool []map[string]any, groups map[Side][]int, slice map[string]any) string {
+	for _, col := range sortedKeys(slice) {
+		if !productLike(col) {
+			continue
+		}
+		own := text(pool[groups[SideAffected][0]][col])
+		for _, i := range groups[SideBaseline] {
+			if text(pool[i][col]) != own {
+				return col
+			}
+		}
+	}
+	return ""
+}
+
+// atOwnWorth values every row at what one unit of the affected goods is worth, so
+// that only the difference in quantity counts.
+func (w *worth) atOwnWorth(affected []int) []float64 {
+	var worth, units float64
+	for _, i := range affected {
+		worth, units = worth+w.values[i], units+w.measure[i]
+	}
+	each := 0.0
+	if units != 0 {
+		each = worth / units
+	}
+	out := make([]float64, len(w.measure))
+	for i, m := range w.measure {
+		out[i] = m * each
+	}
 	return out
 }
 
@@ -1016,6 +1059,17 @@ func keyLike(col string) bool {
 	switch words[len(words)-1] {
 	case "id", "sku", "upc", "item", "product", "store", "shop", "site", "location", "supplier", "vendor", "warehouse", "category", "department":
 		return true
+	}
+	return false
+}
+
+// productLike says whether a column tells goods apart, which have their own prices.
+func productLike(col string) bool {
+	for _, word := range nameWords(col) {
+		switch word {
+		case "sku", "upc", "item", "product", "category", "department", "brand", "article", "subcategory":
+			return true
+		}
 	}
 	return false
 }

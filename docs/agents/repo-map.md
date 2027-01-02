@@ -24,6 +24,7 @@ Read this when you need more than the short map in `AGENTS.md`.
 - `internal/source`, `internal/predicate`, `internal/discovery`, `internal/llm` — declarative evidence connectors, typed multi-table SQL catalogs, shared predicate algebra, dataset comparison, profiling, the discovery loop, the separate detector baseline, and source/authority provenance. Discovery model inputs are redacted and fenced.
 - `internal/answerkey` — removes answer fields from data before an evaluated model sees it
 - `internal/eval` — baselines A–F, planted-lesson gate, synthetic generator
+- `internal/economics` — the unit-economics formulas and the `Valuer` that puts a money value with an interval on a finding. Discovery, the investigation tools, and the grader in `internal/bizvalue` share them
 - `internal/timeseries`, `internal/rca`, `internal/causal` — MSTL residual anomaly scores, wrappers over shared `internal/changepoint` PELT/BOCPD detectors, multi-dimensional RCA, and lagged causal graphs with refuted effects
 - `internal/reports` — reusable HTML templates for findings, scorecards, and run reports
 - `internal/obs`, `internal/openapi`, `internal/supply`, `internal/domaintest` — slog/metrics/traces, embedded OpenAPI, signature verification, and domain-pack CI tests

@@ -42,6 +42,18 @@ Confirmed patterns appear under **Advanced**, in **Patterns found**, for review.
 
 Each pattern also carries what the agent said about it and the query behind its numbers. A pattern can rest on a value the agent computed, such as a return rate from two tables, and that value is computed again on the later data before the pattern is confirmed.
 
+### What a pattern is worth
+
+Patterns are ranked by money, not by how certain they are. Each one carries an `impact`: the change in profit over the affected rows, its 95% interval, the inputs it used, and a cautious `risk_adjusted` value, which is the end of the interval nearest to zero. A loss is negative. More sales at a lower margin can lose money, and such a pattern is marked `unprofitable_lift` and ranks below every lift that earns some.
+
+The estimate reads prices, costs, margins, stock, waste, and working hours from the same tables the agents see, and joins them by shared keys such as `item_id`. When an input is missing, the impact is reported as unknown with the name of what is missing. It is never reported as zero. Pass `economics` with the request to name a column the estimate could not recognize, or to give a value no table holds:
+
+```json
+{"economics": {"currency": "USD", "columns": {"units": "v1"}, "rates": {"annual_carrying_rate": 0.25, "holding_days": 7}, "min_material": 500}}
+```
+
+Roles are `units`, `unit_price`, `unit_cost`, `unit_margin`, `revenue`, `margin`, `margin_rate`, `cost_of_goods`, `unmet_units`, `stockout`, `on_hand`, `lost_units`, `returned_units`, `labor_hours`, `labor_minutes`, `hourly_wage`, `expense`, `annual_carrying_rate`, `holding_days`, and `stockout_penalty_per_event`.
+
 `max_cost_usd` and `max_tokens` limit what an investigation may spend, and `max_prompt_tokens` limits the size of each request to the model. Without a cost or token limit, an investigation stops at 1,000,000 tokens for each partition and round.
 
 Pass `"swarm": true` to `POST /api/investigations` to have several specialists share findings over multiple rounds within a fixed budget. Later rounds search again. Holdout records stay sealed until those rounds finish, then confirmation corrects for every comparison the run made.
@@ -61,6 +73,7 @@ Domains that declare `pattern_vocab` give agents these read-only tools. They are
 | `slice_drilldown` | Compare one slice with the rest |
 | `localize_multidim_rca` | Find the smallest combination of dimensions behind a change |
 | `discover_causal_graph`, `estimate_causal_effect` | Suggest lagged causes and try to refute them. Pass `controls` to hold other series constant |
+| `estimate_impact` | Say what a difference is worth in money, or which input is missing |
 | `correlate_logs_traces` | Line up logs and traces |
 
 ## Forecast a series

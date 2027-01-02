@@ -3027,6 +3027,30 @@
           "domain_id": {
             "type": "string"
           },
+          "economics": {
+            "additionalProperties": false,
+            "properties": {
+              "columns": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "currency": {
+                "type": "string"
+              },
+              "min_material": {
+                "type": "number"
+              },
+              "rates": {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
           "hidden_columns": {
             "items": {
               "type": "string"

@@ -27,7 +27,7 @@ var allowedImports = map[string]string{
 	"auth":        "",
 	"bizvalue":    "answerkey economics",
 	"canonical":   "",
-	"causal":      "",
+	"causal":      "learning",
 	"changepoint": "",
 	"checks":      "obs predicate",
 	"clock":       "",
