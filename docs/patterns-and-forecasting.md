@@ -6,6 +6,14 @@ Most work in Agent Factory is one case at a time. These tools look at a whole da
 
 Pattern discovery is experimental. With live models it finds about three in four known patterns, and some findings are wrong, so treat a result as a lead to check. Measured results are in [Benchmarks](../benchmarks/README.md#pattern-discovery).
 
+The steward can also build an investigation swarm from a goal and named dataset tables, with no labeled cases:
+
+```bash
+./agent-factory build --goal "Find unusual store sales" --mode investigation --datasets tables.json
+```
+
+Those agents may run read-only SQL, sandboxed Starlark, and pattern tools. SQL writes, DDL, and `ATTACH` are refused. Each tool call counts against the budget.
+
 Load a domain that suits the data, then ask a question:
 
 ```bash
@@ -20,7 +28,7 @@ Load a domain that suits the data, then ask a question:
 
 Name the numeric column to explain with `--measure`. Without it, the column that the question names is used. If the question does not settle it, the run fails and lists the columns to choose from.
 
-An investigation returns ranked patterns, an explicit "no pattern" result, or an execution error. Each pattern names the affected slice, such as a store or a version, and the likely mechanism.
+An investigation returns ranked patterns, an explicit "no pattern" result, or an execution error. Each pattern names the affected slice, such as a store or a version, and the likely mechanism. An open-ended investigation (`open_ended: true`) stores unverified findings, and a run that never gives a final answer ends as `incomplete`.
 
 ### How a pattern is confirmed
 

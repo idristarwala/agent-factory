@@ -2100,6 +2100,7 @@ type InvestigationRun struct {
 	IntakeStatus      string           `json:"intake_status,omitempty"`
 	PlanGoal          string           `json:"plan_goal,omitempty"`
 	IntakeRecords     []map[string]any `json:"intake_records,omitempty"`
+	Transcript        []map[string]any `json:"transcript,omitempty"`
 	CreatedAt         string           `json:"created_at"`
 	UpdatedAt         string           `json:"updated_at"`
 	FinishedAt        string           `json:"finished_at,omitempty"`

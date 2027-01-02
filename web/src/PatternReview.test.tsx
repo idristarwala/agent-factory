@@ -32,6 +32,14 @@ const pattern = {
 };
 
 describe("PatternReview", () => {
+  it("marks an unverified finding", () => {
+    const open = { ...pattern, verified: false, status: "unverified", validation_status: "inconclusive", verdict: "" };
+    render(
+      <PatternReview patterns={[open]} alerts={[]} loading={false} error="" canReview={false} onOpen={vi.fn()} onReview={vi.fn()} onAck={vi.fn()} selected={open} />,
+    );
+    expect(screen.getAllByText("Unverified").length).toBeGreaterThan(0);
+  });
+
   it("says when a pattern is a past event and why it was confirmed", () => {
     const past = { ...pattern, event_over: true, reason: "the event started and ended before the holdout" };
     render(

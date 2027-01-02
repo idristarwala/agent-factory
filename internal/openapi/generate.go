@@ -67,6 +67,9 @@ func Generate(routes []Route) ([]byte, error) {
 		"spending_limit":     schemaDoc{"type": "number", "exclusiveMinimum": 0, "description": "USD the build and the new domain may spend. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_LIMIT_USD, or 25."},
 		"unlimited_spending": schemaDoc{"type": "boolean", "description": "Have no spending limit. Send it without spending_limit. The token limit still applies."},
 		"max_tokens":         schemaDoc{"type": "integer", "exclusiveMinimum": 0, "description": "Tokens the build may use. Omitted uses AGENT_FACTORY_DEFAULT_BUILD_TOKENS, or 3000000, scaled up when the spending limit is above the factory default. The spending limit remains the hard stop on money."},
+		"mode":               schemaDoc{"type": "string", "description": "investigation designs a discovery swarm from a goal and datasets, without labeled cases."},
+		"datasets":           schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}}},
+		"records":            schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
 	})
 	components["IssueTokenRequest"] = objectSchema(nil, schemaDoc{
 		"actor_id": schemaDoc{"type": "string"}, "name": schemaDoc{"type": "string"},
@@ -85,7 +88,18 @@ func Generate(routes []Route) ([]byte, error) {
 	components["Investigation"] = objectSchema([]string{"id"}, schemaDoc{
 		"id": schemaDoc{"type": "string"}, "domain_id": schemaDoc{"type": "string"}, "question": schemaDoc{"type": "string"},
 		"status": schemaDoc{"type": "string"}, "created_at": schemaDoc{"type": "string"},
-		"records": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
+		"patterns": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
+		"warning":  schemaDoc{"type": "string"}, "cost_usd": schemaDoc{"type": "number"},
+	})
+	components["InvestigationRequest"] = objectSchema([]string{"domain_id", "question"}, schemaDoc{
+		"domain_id": schemaDoc{"type": "string"}, "question": schemaDoc{"type": "string"},
+		"records":    schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}},
+		"datasets":   schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}}},
+		"open_ended": schemaDoc{"type": "boolean"}, "swarm": schemaDoc{"type": "boolean"},
+		"hidden_columns": schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
+		"canaries":       schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
+		"max_tokens":     schemaDoc{"type": "integer"}, "max_cost_usd": schemaDoc{"type": "number"},
+		"wait":    schemaDoc{"type": "boolean"},
 		"tables":  schemaDoc{"type": "object", "additionalProperties": schemaDoc{"type": "array", "items": schemaDoc{"type": "object", "additionalProperties": true}}},
 		"sources": schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
 		"paths":   schemaDoc{"type": "array", "items": schemaDoc{"type": "string"}},
@@ -190,6 +204,8 @@ func requestSchema(route Route) schemaDoc {
 		return ref("SwarmBuildRequest")
 	case route.Path == "/api/actors":
 		return ref("Person")
+	case route.Path == "/api/investigations" && route.Method == "POST":
+		return ref("InvestigationRequest")
 	case route.Path == "/api/investigations":
 		return ref("Investigation")
 	case route.Path == "/api/backtests" || route.Path == "/api/backtests/rolling":
