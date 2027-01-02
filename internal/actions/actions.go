@@ -646,6 +646,9 @@ func (s *Service) correctReceipt(action model.Action, outcome model.ReceiptOutco
 	if err := s.Host.Save("action", action.ID, action); err != nil {
 		return model.Receipt{}, err
 	}
+	if outcome == model.ReceiptDidNotHappen {
+		_ = s.releaseInterventionProposal(action.ID)
+	}
 	s.Host.Event("settle", map[string]any{"action_id": action.ID, "outcome": outcome, "correction": true})
 	return receipt, nil
 }

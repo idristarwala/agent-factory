@@ -22,13 +22,24 @@ import (
 
 type stubInterventionArbiter struct {
 	verdict string
+	mu      sync.Mutex
+	lastReq providers.Request
 }
 
 func (s *stubInterventionArbiter) Name() string { return "stub-arbiter" }
-func (s *stubInterventionArbiter) Complete(_ context.Context, _ providers.Request) (providers.Response, error) {
+func (s *stubInterventionArbiter) Complete(_ context.Context, req providers.Request) (providers.Response, error) {
+	s.mu.Lock()
+	s.lastReq = req
+	s.mu.Unlock()
 	return providers.Response{
 		Text: `{"verdict":"` + s.verdict + `","reason":"checked finding context","confidence":0.9}`,
 	}, nil
+}
+
+func (s *stubInterventionArbiter) LastRequest() providers.Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastReq
 }
 
 func defineInterventionDomain(t *testing.T, f *engine.Factory, goal string, mode string, policy string, outcomeAutonomy model.OutcomeAutonomyConfig) model.Domain {
@@ -61,8 +72,12 @@ func seedFinding(t *testing.T, f *engine.Factory, domainID, findingID, patternTy
 		ID:        findingID,
 		DomainID:  domainID,
 		Mechanism: patternType,
-		Statement: "Finding " + findingID,
-		Status:    "confirmed",
+		Statement: "Finding " + findingID + " detected stockout drift",
+		Slice:     "store=Store-7",
+		Supporting: []model.FindingEvidence{
+			{Kind: "metric", Ref: "ev-" + findingID, Note: "stockout rate rose from 2% to 11%"},
+		},
+		Status: "confirmed",
 	}); err != nil {
 		t.Fatalf("seed finding %s: %v", findingID, err)
 	}
@@ -516,5 +531,310 @@ func TestCoordinatorConcurrentCommitSerialization(t *testing.T) {
 			ts := st.For(store.WithTenant(context.Background(), "pg-coord-"+t.Name()))
 			runConcurrent(t, ts)
 		})
+	}
+}
+
+func TestInterventionArbiterReceivesStoredFindingEvidenceAndRefusesEmpty(t *testing.T) {
+	f := openFactory(t)
+	d := defineInterventionDomain(t, f, "Arbiter evidence check", model.GovernanceAutonomous, model.DestructivePolicyArbitrate, model.OutcomeAutonomyConfig{})
+	arbiter := &stubInterventionArbiter{verdict: "approve"}
+	f.ArbiterProvider = arbiter
+
+	fileTarget, err := publictarget.NewLocalFile(publictarget.FileConfig{
+		Name: "policy_file",
+		Path: filepath.Join(t.TempDir(), "arbiter_ev_target.json"),
+	})
+	if err != nil {
+		t.Fatalf("new local file target: %v", err)
+	}
+	f.RegisterTarget("policy_file", fileTarget)
+
+	// 1. Finding with stored statement, slice, and supporting evidence: preview with nil Context
+	// still populates the arbiter snapshot with those fields.
+	seedFinding(t, f, d.ID, "fnd-rich", "stockout_pattern")
+	act, prev, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID:  d.ID,
+		FindingID: "fnd-rich",
+		Target:    "policy_file",
+		Content:   map[string]any{"safety_stock": 120},
+		Proposal: &actions.InterventionProposal{
+			Entities:      map[string][]string{"store": {"Store-7"}},
+			PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "inventory", Direction: "up"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("PreviewIntervention rich: %v", err)
+	}
+	if _, err := f.AuthorizeIntervention(prev.ID, "", 1, true); err != nil {
+		t.Fatalf("AuthorizeIntervention rich: %v", err)
+	}
+	if _, err := f.ExecuteIntervention(context.Background(), act.ID, nil, nil); err != nil {
+		t.Fatalf("ExecuteIntervention rich: %v", err)
+	}
+	snap := arbiter.LastRequest().Snapshot
+	findingMap, _ := snap["finding"].(map[string]any)
+	if findingMap["summary"] == "" || findingMap["scope"] == nil {
+		t.Fatalf("expected arbiter snapshot to contain stored finding summary and scope, got %+v", findingMap)
+	}
+	if evList, _ := snap["evidence"].([]any); len(evList) == 0 {
+		t.Fatalf("expected arbiter snapshot to contain stored finding evidence, got %+v", snap["evidence"])
+	}
+
+	// 2. Finding with no stored evidence and no materiality must be refused by arbiter.
+	if err := f.Store.Put("finding", "fnd-bare", model.FindingSubmission{
+		ID:        "fnd-bare",
+		DomainID:  d.ID,
+		Statement: "Bare finding without evidence",
+		Status:    "confirmed",
+	}); err != nil {
+		t.Fatalf("seed bare finding: %v", err)
+	}
+	bareAct, barePrev, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID:  d.ID,
+		FindingID: "fnd-bare",
+		Target:    "policy_file",
+		Content:   map[string]any{"safety_stock": 130},
+		Proposal: &actions.InterventionProposal{
+			Entities: map[string][]string{"store": {"Store-8"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("PreviewIntervention bare: %v", err)
+	}
+	if _, err := f.AuthorizeIntervention(barePrev.ID, "", 1, true); err != nil {
+		t.Fatalf("AuthorizeIntervention bare: %v", err)
+	}
+	if _, err := f.ExecuteIntervention(context.Background(), bareAct.ID, nil, nil); err == nil {
+		t.Fatalf("expected arbiter to refuse intervention with neither evidence nor materiality")
+	}
+}
+
+func TestInterventionDuplicateProposalIDAndEmptyEntitiesConflict(t *testing.T) {
+	f := openFactory(t)
+	d := defineInterventionDomain(t, f, "Conflict hardening", model.GovernanceAutonomous, model.DestructivePolicyArbitrate, model.OutcomeAutonomyConfig{})
+	f.ArbiterProvider = &stubInterventionArbiter{verdict: "approve"}
+	seedFinding(t, f, d.ID, "fnd-a", "pricing")
+	seedFinding(t, f, d.ID, "fnd-b", "pricing")
+
+	fileTarget, err := publictarget.NewLocalFile(publictarget.FileConfig{
+		Name: "policy_file",
+		Path: filepath.Join(t.TempDir(), "conflict_target.json"),
+	})
+	if err != nil {
+		t.Fatalf("new local file target: %v", err)
+	}
+	f.RegisterTarget("policy_file", fileTarget)
+
+	// 1. Two interventions both passing caller Proposal.ID="P1" on Store-1 with opposite directions:
+	// PreviewIntervention ignores caller's ID so the second is blocked instead of bypassing conflict check.
+	act1, prev1, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID:  d.ID,
+		FindingID: "fnd-a",
+		Target:    "policy_file",
+		Content:   map[string]any{"price": 10},
+		Proposal: &actions.InterventionProposal{
+			ID:            "P1",
+			Entities:      map[string][]string{"store": {"Store-1"}},
+			PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "price", Direction: "down"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("preview 1: %v", err)
+	}
+	if _, err := f.AuthorizeIntervention(prev1.ID, "", 1, true); err != nil {
+		t.Fatalf("authorize 1: %v", err)
+	}
+	if _, err := f.ExecuteIntervention(context.Background(), act1.ID, nil, nil); err != nil {
+		t.Fatalf("execute 1: %v", err)
+	}
+
+	if _, _, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID:  d.ID,
+		FindingID: "fnd-b",
+		Target:    "policy_file",
+		Content:   map[string]any{"price": 20},
+		Proposal: &actions.InterventionProposal{
+			ID:            "P1",
+			Entities:      map[string][]string{"store": {"Store-1"}},
+			PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "price", Direction: "up"}},
+		},
+	}); err == nil {
+		t.Fatalf("expected second intervention with duplicate caller Proposal.ID to be refused on conflict")
+	}
+
+	// 2. Direct Commit with a proposal ID belonging to another ActionID must be refused.
+	coord := f.InterventionCoordinator()
+	if _, err := coord.Commit(actions.InterventionProposal{
+		ID:            "fixed-id",
+		ActionID:      "act-first",
+		DomainID:      d.ID,
+		Entities:      map[string][]string{"store": {"Store-9"}},
+		PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "price", Direction: "down"}},
+	}); err != nil {
+		t.Fatalf("commit first fixed-id: %v", err)
+	}
+	if _, err := coord.Commit(actions.InterventionProposal{
+		ID:            "fixed-id",
+		ActionID:      "act-second",
+		DomainID:      d.ID,
+		Entities:      map[string][]string{"store": {"Store-9"}},
+		PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "price", Direction: "up"}},
+	}); err == nil {
+		t.Fatalf("expected Commit with existing proposal ID belonging to another ActionID to be refused")
+	}
+
+	// 3. Proposal with PolicyEffects and NO Entities applies to all entities and must conflict with Store-1's active "down".
+	if _, _, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID:  d.ID,
+		FindingID: "fnd-b",
+		Target:    "policy_file",
+		Content:   map[string]any{"global_price": 25},
+		Proposal: &actions.InterventionProposal{
+			PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "price", Direction: "up"}},
+		},
+	}); err == nil {
+		t.Fatalf("expected proposal with empty Entities and contradictory PolicyEffects to be refused")
+	}
+}
+
+func TestInterventionClaimReleasedOnUndoDeliveryAndDidNotHappenSettlement(t *testing.T) {
+	f := openFactory(t)
+	d := defineInterventionDomain(t, f, "Claim release paths", model.GovernanceAutonomous, model.DestructivePolicyArbitrate, model.OutcomeAutonomyConfig{})
+	f.ArbiterProvider = &stubInterventionArbiter{verdict: "approve"}
+	seedFinding(t, f, d.ID, "fnd-u1", "pricing")
+	seedFinding(t, f, d.ID, "fnd-u2", "pricing")
+
+	fileTarget, err := publictarget.NewLocalFile(publictarget.FileConfig{
+		Name: "policy_file",
+		Path: filepath.Join(t.TempDir(), "undo_release_target.json"),
+	})
+	if err != nil {
+		t.Fatalf("new local file target: %v", err)
+	}
+	f.RegisterTarget("policy_file", fileTarget)
+
+	// 1. Normal Factory.UndoDelivery must release the coordinator claim.
+	act1, prev1, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID:  d.ID,
+		FindingID: "fnd-u1",
+		Target:    "policy_file",
+		Content:   map[string]any{"price_s3": 10},
+		Proposal: &actions.InterventionProposal{
+			Entities:      map[string][]string{"store": {"Store-3"}},
+			PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "price", Direction: "down"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("preview store 3: %v", err)
+	}
+	if _, err := f.AuthorizeIntervention(prev1.ID, "", 1, true); err != nil {
+		t.Fatalf("authorize store 3: %v", err)
+	}
+	if _, err := f.ExecuteIntervention(context.Background(), act1.ID, nil, nil); err != nil {
+		t.Fatalf("execute store 3: %v", err)
+	}
+	if _, err := f.UndoDelivery(act1.ID, owner().ID, "normal undo"); err != nil {
+		t.Fatalf("UndoDelivery store 3: %v", err)
+	}
+	if _, _, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID:  d.ID,
+		FindingID: "fnd-u2",
+		Target:    "policy_file",
+		Content:   map[string]any{"price_s3": 20},
+		Proposal: &actions.InterventionProposal{
+			Entities:      map[string][]string{"store": {"Store-3"}},
+			PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "price", Direction: "up"}},
+		},
+	}); err != nil {
+		t.Fatalf("expected opposite change on Store-3 to succeed after UndoDelivery, got %v", err)
+	}
+
+	// 2. Lost reply settled as did_not_happen via Settle and LateProof must release the claim.
+	lostTarget := internaltarget.NewFake()
+	lostTarget.N = "ops_file"
+	lostTarget.Caps = internaltarget.Capabilities{
+		RemembersKey:       false,
+		CanLookup:          false,
+		ConditionalOnFacts: true,
+	}
+	lostTarget.State = map[string]any{"price_s4": 15}
+	lostTarget.LoseNextReply = true
+	f.RegisterTarget("ops_file", lostTarget)
+
+	act2, prev2, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID:  d.ID,
+		FindingID: "fnd-u1",
+		Target:    "ops_file",
+		Content:   map[string]any{"price_s4": 10},
+		Proposal: &actions.InterventionProposal{
+			Entities:      map[string][]string{"store": {"Store-4"}},
+			PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "price", Direction: "down"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("preview store 4: %v", err)
+	}
+	if _, err := f.AuthorizeIntervention(prev2.ID, "", 1, true); err != nil {
+		t.Fatalf("authorize store 4: %v", err)
+	}
+	rcp, err := f.ExecuteIntervention(context.Background(), act2.ID, nil, nil)
+	if err != nil {
+		t.Fatalf("execute store 4: %v", err)
+	}
+	if rcp.Outcome != model.ReceiptUnknown {
+		t.Fatalf("expected unknown receipt for lost reply, got %s", rcp.Outcome)
+	}
+	didNotHappen := model.ReceiptDidNotHappen
+	if _, err := f.Settle(act2.ID, &didNotHappen); err != nil {
+		t.Fatalf("Settle did_not_happen: %v", err)
+	}
+	if _, _, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID:  d.ID,
+		FindingID: "fnd-u2",
+		Target:    "ops_file",
+		Content:   map[string]any{"price_s4": 25},
+		Proposal: &actions.InterventionProposal{
+			Entities:      map[string][]string{"store": {"Store-4"}},
+			PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "price", Direction: "up"}},
+		},
+	}); err != nil {
+		t.Fatalf("expected opposite change on Store-4 to succeed after Settle(did_not_happen), got %v", err)
+	}
+
+	// Same via LateProof(did_not_happen) on Store-5.
+	lostTarget.LoseNextReply = true
+	act3, prev3, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID:  d.ID,
+		FindingID: "fnd-u1",
+		Target:    "ops_file",
+		Content:   map[string]any{"price_s5": 10},
+		Proposal: &actions.InterventionProposal{
+			Entities:      map[string][]string{"store": {"Store-5"}},
+			PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "price", Direction: "down"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("preview store 5: %v", err)
+	}
+	if _, err := f.AuthorizeIntervention(prev3.ID, "", 1, true); err != nil {
+		t.Fatalf("authorize store 5: %v", err)
+	}
+	if _, err := f.ExecuteIntervention(context.Background(), act3.ID, nil, nil); err != nil {
+		t.Fatalf("execute store 5: %v", err)
+	}
+	if _, err := f.LateProof(act3.ID, model.ReceiptDidNotHappen, "confirmed not applied"); err != nil {
+		t.Fatalf("LateProof did_not_happen: %v", err)
+	}
+	if _, _, err := f.PreviewIntervention(actions.InterventionRequest{
+		DomainID:  d.ID,
+		FindingID: "fnd-u2",
+		Target:    "ops_file",
+		Content:   map[string]any{"price_s5": 25},
+		Proposal: &actions.InterventionProposal{
+			Entities:      map[string][]string{"store": {"Store-5"}},
+			PolicyEffects: []actions.PolicyEffect{{ConflictGroup: "price", Direction: "up"}},
+		},
+	}); err != nil {
+		t.Fatalf("expected opposite change on Store-5 to succeed after LateProof(did_not_happen), got %v", err)
 	}
 }

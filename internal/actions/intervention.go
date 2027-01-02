@@ -45,21 +45,64 @@ func isUnpinnedMutatingMCPTarget(tgt target.Target, targetName string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(targetName)), "mcp:")
 }
 
-func (s *Service) lookupDomainFinding(domainID, findingID string) (string, string, error) {
+type storedFindingDetails struct {
+	ID       string
+	Kind     string
+	Summary  string
+	Scope    map[string]any
+	Evidence []map[string]any
+}
+
+func (s *Service) lookupDomainFinding(domainID, findingID string) (storedFindingDetails, error) {
 	// 1. Check submitted findings stored under records(kind='finding').
 	raw, err := s.Host.Store().Get("finding", findingID)
 	if err != nil {
-		return "", "", err
+		return storedFindingDetails{}, err
 	}
 	if raw != nil {
 		fnd, err := decode[model.FindingSubmission](raw)
 		if err != nil {
-			return "", "", err
+			return storedFindingDetails{}, err
 		}
 		if fnd.DomainID != domainID {
-			return "", "", s.Host.Refuse("Preview", "finding belongs to a different domain")
+			return storedFindingDetails{}, s.Host.Refuse("Preview", "finding belongs to a different domain")
 		}
-		return fnd.ID, first(fnd.Mechanism, fnd.Statement), nil
+		details := storedFindingDetails{
+			ID:      fnd.ID,
+			Kind:    first(fnd.Mechanism, fnd.Statement),
+			Summary: strings.TrimSpace(fnd.Statement),
+		}
+		if strings.TrimSpace(fnd.Slice) != "" {
+			details.Scope = map[string]any{"slice": fnd.Slice}
+		}
+		for _, ev := range fnd.Supporting {
+			item := map[string]any{}
+			if ev.Kind != "" {
+				item["kind"] = ev.Kind
+			}
+			if ev.Ref != "" {
+				item["ref"] = ev.Ref
+			}
+			if ev.CaseID != "" {
+				item["case_id"] = ev.CaseID
+			}
+			if ev.Note != "" {
+				item["note"] = ev.Note
+			}
+			if len(ev.Payload) > 0 {
+				item["payload"] = ev.Payload
+			}
+			if len(item) > 0 {
+				details.Evidence = append(details.Evidence, item)
+			}
+		}
+		if len(fnd.VerifiedStatistics) > 0 {
+			details.Evidence = append(details.Evidence, map[string]any{
+				"kind":       "verified_statistics",
+				"statistics": fnd.VerifiedStatistics,
+			})
+		}
+		return details, nil
 	}
 	// 2. Check investigation_findings table by id.
 	rows, err := s.Host.Store().ListFindings("")
@@ -67,13 +110,36 @@ func (s *Service) lookupDomainFinding(domainID, findingID string) (string, strin
 		for _, fnd := range rows {
 			if fnd.ID == findingID {
 				if fnd.DomainID != domainID {
-					return "", "", s.Host.Refuse("Preview", "finding belongs to a different domain")
+					return storedFindingDetails{}, s.Host.Refuse("Preview", "finding belongs to a different domain")
 				}
-				return fnd.ID, first(fnd.Kind, fnd.Hypothesis), nil
+				details := storedFindingDetails{
+					ID:      fnd.ID,
+					Kind:    first(fnd.Kind, fnd.Hypothesis),
+					Summary: first(strings.TrimSpace(fnd.Hypothesis), strings.TrimSpace(fnd.Body)),
+					Scope:   cloneMap(fnd.Slice),
+				}
+				for _, ref := range fnd.EvidenceRefs {
+					if trimmed := strings.TrimSpace(ref); trimmed != "" {
+						details.Evidence = append(details.Evidence, map[string]any{"ref": trimmed})
+					}
+				}
+				if len(fnd.Statistics) > 0 {
+					details.Evidence = append(details.Evidence, map[string]any{
+						"kind":       "statistics",
+						"statistics": fnd.Statistics,
+					})
+				}
+				if len(details.Evidence) == 0 && strings.TrimSpace(fnd.Body) != "" {
+					details.Evidence = append(details.Evidence, map[string]any{
+						"kind": "finding_body",
+						"body": strings.TrimSpace(fnd.Body),
+					})
+				}
+				return details, nil
 			}
 		}
 	}
-	return "", "", s.Host.Refuse("Preview", "unknown finding "+findingID)
+	return storedFindingDetails{}, s.Host.Refuse("Preview", "unknown finding "+findingID)
 }
 
 func hasProposalScope(p *InterventionProposal) bool {
@@ -96,7 +162,7 @@ func (s *Service) PreviewIntervention(req InterventionRequest) (model.Action, mo
 	if err != nil {
 		return model.Action{}, model.Preview{}, err
 	}
-	_, storedKind, err := s.lookupDomainFinding(d.ID, req.FindingID)
+	finding, err := s.lookupDomainFinding(d.ID, req.FindingID)
 	if err != nil {
 		return model.Action{}, model.Preview{}, err
 	}
@@ -119,9 +185,9 @@ func (s *Service) PreviewIntervention(req InterventionRequest) (model.Action, mo
 	}
 
 	prop := *req.Proposal
-	if strings.TrimSpace(prop.ID) == "" {
-		prop.ID = ids.New("intv")
-	}
+	// Always assign a fresh proposal ID so a caller cannot collide with an
+	// active proposal and bypass coordinator conflict checks.
+	prop.ID = ids.New("intv")
 	prop.DomainID = d.ID
 	prop.FindingID = req.FindingID
 	prop.Target = req.Target
@@ -174,7 +240,7 @@ func (s *Service) PreviewIntervention(req InterventionRequest) (model.Action, mo
 	if rev == "" {
 		rev = model.RestoredExactly
 	}
-	findingType := first(req.FindingType, storedKind)
+	findingType := first(req.FindingType, finding.Kind)
 	action := model.Action{
 		ID:            ids.New("act"),
 		CaseID:        "",
@@ -211,6 +277,15 @@ func (s *Service) PreviewIntervention(req InterventionRequest) (model.Action, mo
 	savedCtx["finding_id"] = req.FindingID
 	if findingType != "" {
 		savedCtx["finding_type"] = findingType
+	}
+	if s, _ := savedCtx["summary"].(string); strings.TrimSpace(s) == "" && finding.Summary != "" {
+		savedCtx["summary"] = finding.Summary
+	}
+	if savedCtx["scope"] == nil && len(finding.Scope) > 0 {
+		savedCtx["scope"] = finding.Scope
+	}
+	if savedCtx["evidence"] == nil && len(finding.Evidence) > 0 {
+		savedCtx["evidence"] = finding.Evidence
 	}
 
 	if err := s.Host.Save("action", action.ID, action); err != nil {
@@ -571,7 +646,7 @@ func (s *Service) ExecuteIntervention(actionID string, content map[string]any, c
 }
 
 // ReleaseInterventionProposal marks an action's committed coordinator proposal
-// completed (used when an intervention is undone or withdrawn).
+// completed (used when an intervention is undone, settled as did_not_happen, or withdrawn).
 func (s *Service) ReleaseInterventionProposal(actionID string, coord *Coordinator) error {
 	if coord == nil {
 		return nil
@@ -585,6 +660,13 @@ func (s *Service) ReleaseInterventionProposal(actionID string, coord *Coordinato
 		return err
 	}
 	return coord.Complete(prop.ID)
+}
+
+func (s *Service) releaseInterventionProposal(actionID string) error {
+	return s.ReleaseInterventionProposal(actionID, &Coordinator{
+		Store: s.Host.Store(),
+		Clock: s.Host.Clock(),
+	})
 }
 
 func (s *Service) recoverInterventionUnknown(action model.Action, reason string) (model.Receipt, error) {

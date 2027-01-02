@@ -259,6 +259,17 @@ func (c *Coordinator) CommitTx(tx *sql.Tx, prop *InterventionProposal) ([]Confli
 	if err := c.Store.LockTenantKeyTx(tx, coordinatorLockKind, coordinatorLockID); err != nil {
 		return nil, err
 	}
+	if existingRaw, err := c.Store.GetTxForUpdate(tx, "intervention_proposal", prop.ID); err != nil {
+		return nil, err
+	} else if existingRaw != nil {
+		existing, decErr := decode[InterventionProposal](existingRaw)
+		if decErr != nil {
+			return nil, fmt.Errorf("decode existing intervention_proposal %s: %w", prop.ID, decErr)
+		}
+		if existing.ActionID != prop.ActionID || (existing.ActionID == "" && existing.Status == "active") {
+			return nil, fmt.Errorf("intervention proposal id %s already belongs to another action (%s)", prop.ID, existing.ActionID)
+		}
+	}
 	activeProps, err := c.activeProposalsTx(tx)
 	if err != nil {
 		return nil, err
@@ -449,7 +460,7 @@ func (c *Coordinator) evaluateAgainst(prop InterventionProposal, activeProps []I
 }
 
 func (c *Coordinator) activeProposalsTx(tx *sql.Tx) ([]InterventionProposal, error) {
-	rows, err := c.Store.ListTx(tx, "intervention_proposal", 10000, 0)
+	rows, err := c.Store.FindTx(tx, "intervention_proposal", "status", "active")
 	if err != nil {
 		return nil, err
 	}
@@ -468,7 +479,7 @@ func (c *Coordinator) activeProposalsTx(tx *sql.Tx) ([]InterventionProposal, err
 }
 
 func (c *Coordinator) activeExperimentLocksTx(tx *sql.Tx) ([]ExperimentLock, error) {
-	rows, err := c.Store.ListTx(tx, "experiment_lock", 10000, 0)
+	rows, err := c.Store.ListTx(tx, "experiment_lock", 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -493,7 +504,7 @@ func (c *Coordinator) activeExperimentLocksTx(tx *sql.Tx) ([]ExperimentLock, err
 }
 
 func (c *Coordinator) resourcePoolsTx(tx *sql.Tx) (map[string]ResourcePool, error) {
-	rows, err := c.Store.ListTx(tx, "resource_pool", 10000, 0)
+	rows, err := c.Store.ListTx(tx, "resource_pool", 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -509,8 +520,9 @@ func (c *Coordinator) resourcePoolsTx(tx *sql.Tx) (map[string]ResourcePool, erro
 }
 
 func overlappingEntities(a, b map[string][]string) map[string][]string {
+	// An empty entity map means the proposal is unconstrained and applies to all entities.
 	if len(a) == 0 || len(b) == 0 {
-		return nil
+		return map[string][]string{"*": {"*"}}
 	}
 	sharedDims := 0
 	out := map[string][]string{}

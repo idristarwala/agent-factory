@@ -119,7 +119,11 @@ func TestGateInterventionAcrossGovernanceModes(t *testing.T) {
 		resp: providers.Response{Text: `{"verdict":"approve","reason":"ok","confidence":0.95}`},
 	}
 	svc, _ := newTestGovernanceService(t, approveProv)
-	iv := InterventionContext{FindingID: "fnd-202", Summary: "Adjust threshold"}
+	iv := InterventionContext{
+		FindingID:   "fnd-202",
+		Summary:     "Adjust threshold",
+		Materiality: map[string]any{"monthly_impact_usd": 2500.0},
+	}
 	params := map[string]any{"action": "send", "value": 10}
 
 	// 1. human_governed refuses without human approval, passes with human approval.
@@ -156,5 +160,11 @@ func TestGateInterventionAcrossGovernanceModes(t *testing.T) {
 	}
 	if err := svc.GateIntervention(context.Background(), autoDenyDom, iv, "send_email", params, nil, false); err == nil {
 		t.Fatalf("autonomous deny policy must refuse intervention")
+	}
+
+	// 4. ArbitrateIntervention refuses when neither Evidence nor Materiality is present.
+	emptyIV := InterventionContext{FindingID: "fnd-empty", Summary: "no evidence"}
+	if err := svc.ArbitrateIntervention(context.Background(), autoArbDom, emptyIV, "send_email", params, nil); err == nil {
+		t.Fatalf("expected ArbitrateIntervention to refuse when both Evidence and Materiality are empty")
 	}
 }

@@ -42,6 +42,11 @@ func (s *Service) ArbitrateIntervention(ctx context.Context, d model.Domain, iv 
 		Verdict:   model.ArbiterVerdictReject,
 		CreatedAt: s.clock().NowISO(),
 	}
+	if len(iv.Evidence) == 0 && len(iv.Materiality) == 0 {
+		receipt.Reason = "intervention arbiter requires supporting evidence or materiality"
+		receipt.Source = "fail_closed"
+		return s.finishArbiterReceipt(receipt, fmt.Errorf("arbiter rejected intervention %s: %s", subject, receipt.Reason))
+	}
 	provider, selectErr := s.destructiveArbiterProvider(d)
 	if provider != nil {
 		receipt.Provider = provider.Name()
