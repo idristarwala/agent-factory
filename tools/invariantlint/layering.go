@@ -75,7 +75,7 @@ var allowedImports = map[string]string{
 	"supply":      "",
 	"target":      "",
 	"timeseries":  "changepoint",
-	"untrusted":   "",
+	"untrusted":   "redact",
 	"webui":       "",
 	"worker":      "engine model obs store",
 }
