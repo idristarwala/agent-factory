@@ -317,33 +317,39 @@ func TestSwarmConcurrentWritesSQLite(t *testing.T) {
 	}
 }
 
-func seedDiscoveryTenantData(t *testing.T, ts *Store, prefix string, created time.Time) {
+func seedDiscoveryTenantData(t *testing.T, ts *Store, prefix string, created time.Time, status string) {
 	t.Helper()
 	tsStr := clock.Format(created)
 	secretVal := "sk-live-secret1234567890"
 	marker := "MARKED_SECRET_DISCOVERY_ARCHIVE"
+	runID := prefix + "-inv"
+	snapID := prefix + "-snap"
 
-	if err := ts.Put("dataset_snapshot", prefix+"-snap", map[string]any{
-		"id":         prefix + "-snap",
+	if err := ts.Put("dataset_snapshot", snapID, map[string]any{
+		"id":         snapID,
+		"run_id":     runID,
 		"domain_id":  "d1",
+		"record_id":  int64(1234567890123456781),
 		"api_key":    secretVal,
 		"note":       "contains " + marker,
 		"created_at": tsStr,
 	}); err != nil {
 		t.Fatalf("put dataset_snapshot: %v", err)
 	}
-	if err := ts.Put("investigation_run", prefix+"-run", map[string]any{
-		"id":         prefix + "-run",
-		"domain_id":  "d1",
-		"token":      secretVal,
-		"created_at": tsStr,
+	if err := ts.Put("investigation_run", runID, map[string]any{
+		"id":          runID,
+		"domain_id":   "d1",
+		"status":      status,
+		"snapshot_id": snapID,
+		"token":       secretVal,
+		"created_at":  tsStr,
 	}); err != nil {
 		t.Fatalf("put investigation_run: %v", err)
 	}
 	if _, _, err := ts.InsertHypothesis(model.HypothesisRecord{
 		ID:              prefix + "-hyp",
 		DomainID:        "d1",
-		InvestigationID: prefix + "-inv",
+		InvestigationID: runID,
 		Fingerprint:     prefix + "-fp",
 		SnapshotHash:    prefix + "-sh",
 		Status:          "tried",
@@ -355,7 +361,7 @@ func seedDiscoveryTenantData(t *testing.T, ts *Store, prefix string, created tim
 	}
 	if err := ts.PutFinding(model.InvestigationFinding{
 		ID:              prefix + "-fnd",
-		InvestigationID: prefix + "-inv",
+		InvestigationID: runID,
 		DomainID:        "d1",
 		Round:           1,
 		AuthorID:        "a1",
@@ -368,18 +374,22 @@ func seedDiscoveryTenantData(t *testing.T, ts *Store, prefix string, created tim
 	}
 	if err := ts.PutRound(model.InvestigationRound{
 		ID:              prefix + "-rnd",
-		InvestigationID: prefix + "-inv",
+		InvestigationID: runID,
 		Round:           1,
 		CriticReason:    marker,
 		CreatedAt:       tsStr,
 	}); err != nil {
 		t.Fatalf("put round: %v", err)
 	}
+	partStatus := "completed"
+	if status == model.InvestigationRunning {
+		partStatus = "running"
+	}
 	if err := ts.PutPartition(model.InvestigationPartition{
 		ID:              prefix + "-part",
-		InvestigationID: prefix + "-inv",
+		InvestigationID: runID,
 		PartitionKey:    prefix + "-pk",
-		Status:          "completed",
+		Status:          partStatus,
 		Error:           "password=" + secretVal,
 		CreatedAt:       tsStr,
 		UpdatedAt:       tsStr,
@@ -419,14 +429,15 @@ func TestRetainDiscoveryTablesTenantIsolatedAndRedacted(t *testing.T) {
 	defer st.Close()
 
 	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
-	oldTime := now.Add(-48 * time.Hour)
+	oldTime := now.Add(-72 * time.Hour)
 	freshTime := now.Add(-2 * time.Hour)
 
 	alpha := storeForTenant(st, "alpha")
 	beta := storeForTenant(st, "beta")
-	seedDiscoveryTenantData(t, alpha, "a-old", oldTime)
-	seedDiscoveryTenantData(t, alpha, "a-fresh", freshTime)
-	seedDiscoveryTenantData(t, beta, "b-old", oldTime)
+	seedDiscoveryTenantData(t, alpha, "a-done", oldTime, model.InvestigationCompleted)
+	seedDiscoveryTenantData(t, alpha, "a-running", oldTime, model.InvestigationRunning)
+	seedDiscoveryTenantData(t, alpha, "a-fresh", freshTime, model.InvestigationCompleted)
+	seedDiscoveryTenantData(t, beta, "b-done", oldTime, model.InvestigationCompleted)
 
 	archiveDir := t.TempDir()
 	policy := RetentionPolicy{
@@ -449,17 +460,16 @@ func TestRetainDiscoveryTablesTenantIsolatedAndRedacted(t *testing.T) {
 		"investigation_findings",
 		"investigation_rounds",
 		"investigation_partitions",
-		"observation_archive",
 	}
+	expectedDir := filepath.Join(archiveDir, sanitizeArchiveTenant("alpha"))
 	for _, kind := range expectedKinds {
 		res, ok := byKind[kind]
 		if !ok || res.Rows != 1 {
-			t.Fatalf("expected 1 archived row for %s, got %+v", kind, res)
+			t.Fatalf("expected 1 archived row for %s (finished expired run only), got %+v", kind, res)
 		}
 		if res.TenantID != "alpha" {
 			t.Fatalf("expected tenant alpha on %s result, got %q", kind, res.TenantID)
 		}
-		expectedDir := filepath.Join(archiveDir, "alpha")
 		if filepath.Dir(res.Destination) != expectedDir {
 			t.Fatalf("expected archive under %s, got %s", expectedDir, res.Destination)
 		}
@@ -470,28 +480,57 @@ func TestRetainDiscoveryTablesTenantIsolatedAndRedacted(t *testing.T) {
 		if !strings.Contains(content, "[redacted]") {
 			t.Fatalf("archive %s missing [redacted] marker: %s", kind, content)
 		}
+		if kind == "dataset_snapshot" && !strings.Contains(content, "1234567890123456781") {
+			t.Fatalf("archive dataset_snapshot corrupted 64-bit integer: %s", content)
+		}
+	}
+	// observation_archive is not tied to investigation status, so both 72h-old alpha rows archive.
+	if obsRes := byKind["observation_archive"]; obsRes.Rows != 2 {
+		t.Fatalf("expected 2 archived observation_archive rows for alpha, got %+v", obsRes)
 	}
 
-	// Verify alpha's old rows are gone and fresh rows remain.
-	if got, _ := alpha.Get("dataset_snapshot", "a-old-snap"); got != nil {
-		t.Fatalf("expected alpha old dataset_snapshot pruned")
+	// Verify alpha's finished expired run is pruned, while running 72h-old run and fresh run remain intact.
+	if got, _ := alpha.Get("dataset_snapshot", "a-done-snap"); got != nil {
+		t.Fatalf("expected alpha finished expired dataset_snapshot pruned")
+	}
+	if got, _ := alpha.Get("investigation_run", "a-done-inv"); got != nil {
+		t.Fatalf("expected alpha finished expired investigation_run pruned")
+	}
+	if got, _ := alpha.Get("dataset_snapshot", "a-running-snap"); got == nil {
+		t.Fatalf("expected alpha running investigation snapshot preserved")
+	}
+	if got, _ := alpha.Get("investigation_run", "a-running-inv"); got == nil {
+		t.Fatalf("expected alpha running investigation_run preserved")
+	}
+	if parts, _ := alpha.ListPartitions("a-running-inv"); len(parts) != 1 {
+		t.Fatalf("expected alpha running investigation partition preserved, got %+v", parts)
 	}
 	if got, _ := alpha.Get("dataset_snapshot", "a-fresh-snap"); got == nil {
 		t.Fatalf("expected alpha fresh dataset_snapshot preserved")
 	}
-	if hyps, _ := alpha.ListHypotheses("d1", ""); len(hyps) != 1 || hyps[0].ID != "a-fresh-hyp" {
-		t.Fatalf("expected only alpha fresh hypothesis preserved, got %+v", hyps)
+	if hyps, _ := alpha.ListHypotheses("d1", ""); len(hyps) != 2 {
+		t.Fatalf("expected alpha running + fresh hypotheses preserved, got %+v", hyps)
 	}
 
-	// Verify beta's old rows are completely untouched.
-	if got, _ := beta.Get("dataset_snapshot", "b-old-snap"); got == nil {
+	// Verify beta's finished expired rows are completely untouched.
+	if got, _ := beta.Get("dataset_snapshot", "b-done-snap"); got == nil {
 		t.Fatalf("beta dataset_snapshot should not be touched by alpha retention")
 	}
-	if hyps, _ := beta.ListHypotheses("d1", ""); len(hyps) != 1 || hyps[0].ID != "b-old-hyp" {
+	if hyps, _ := beta.ListHypotheses("d1", ""); len(hyps) != 1 || hyps[0].ID != "b-done-hyp" {
 		t.Fatalf("beta hypothesis_ledger should not be touched by alpha retention: %+v", hyps)
 	}
-	if fnds, _ := beta.ListFindings("b-old-inv"); len(fnds) != 1 {
+	if fnds, _ := beta.ListFindings("b-done-inv"); len(fnds) != 1 {
 		t.Fatalf("beta investigation_findings should not be touched: %+v", fnds)
+	}
+
+	// Verify sanitizeArchiveTenant gives distinct, case-safe folders for _a, a_, a, and A.
+	seenDirs := map[string]string{}
+	for _, tid := range []string{"_a", "a_", "a", "A"} {
+		dir := strings.ToLower(sanitizeArchiveTenant(tid))
+		if prev, dup := seenDirs[dir]; dup {
+			t.Fatalf("tenant %q and %q collided on archive folder %q", prev, tid, dir)
+		}
+		seenDirs[dir] = tid
 	}
 }
 
@@ -552,8 +591,9 @@ func TestPutS3ObjectEgressAndTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retain s3: %v", err)
 	}
-	if !strings.Contains(gotPath, "/archive-bucket/prod/acme/dataset_snapshot-") {
-		t.Fatalf("expected tenant-partitioned S3 key, got path %q (results=%+v)", gotPath, results)
+	expectedPrefix := "/archive-bucket/prod/" + sanitizeArchiveTenant("acme") + "/dataset_snapshot-"
+	if !strings.Contains(gotPath, expectedPrefix) {
+		t.Fatalf("expected tenant-partitioned S3 key containing %q, got path %q (results=%+v)", expectedPrefix, gotPath, results)
 	}
 	gz, err := gzip.NewReader(strings.NewReader(string(gotBody)))
 	if err != nil {

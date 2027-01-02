@@ -437,6 +437,28 @@ func runServeAddr(addr, db string, noWorkers bool, targetsConfig string, httpTar
 	return 0
 }
 
+func retainAllTenants(st *store.Store, policy store.RetentionPolicy, now time.Time) ([]store.ArchiveResult, error) {
+	tenants, err := st.DistinctTenants()
+	if err != nil {
+		return nil, err
+	}
+	var all []store.ArchiveResult
+	var firstErr error
+	for _, tid := range tenants {
+		ts := st.For(store.WithTenant(context.Background(), tid))
+		res, retainErr := ts.Retain(policy, now)
+		if retainErr != nil {
+			slog.Error("retention failed for tenant", "tenant_id", tid, "err", retainErr)
+			if firstErr == nil {
+				firstErr = retainErr
+			}
+			continue
+		}
+		all = append(all, res...)
+	}
+	return all, firstErr
+}
+
 func runRetentionLoop(st *store.Store, stop <-chan struct{}) {
 	runRetentionLoopWithConfig(st, stop, time.Hour, store.RetentionFromEnv, nil)
 }
@@ -463,7 +485,7 @@ func runRetentionLoopWithConfig(st *store.Store, stop <-chan struct{}, interval 
 			if !held {
 				continue
 			}
-			_, err = st.Retain(policyFn(), time.Now().UTC())
+			_, err = retainAllTenants(st, policyFn(), time.Now().UTC())
 			if err != nil {
 				slog.Error("retention failed", "err", err)
 			}
@@ -1336,7 +1358,7 @@ func runDB(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "backed up to %s\n", *out)
 		return 0
 	case "retain":
-		results, err := st.Retain(store.RetentionFromEnv(), time.Now().UTC())
+		results, err := retainAllTenants(st, store.RetentionFromEnv(), time.Now().UTC())
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
