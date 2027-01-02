@@ -121,7 +121,6 @@ def score(payload: dict[str, Any], cfg: dict[str, Any], scenario: str = "default
             excess = 0.0
         carrying += excess * float(rates["unit_cost"]) * float(rates["annual_carrying_rate"]) * (float(rates["holding_days"]) / 365.0)
     alerts = int(payload.get("alert_count") or len(payload.get("periods") or []))
-    manual = alerts * float(rates["manual_minutes_per_alert"]) / 60.0
     correct = false_disc = reviewed = 0
     if method != "no_action":
         for finding in payload.get("findings") or []:
@@ -133,7 +132,8 @@ def score(payload: dict[str, Any], cfg: dict[str, Any], scenario: str = "default
             else:
                 false_disc += 1
     review = reviewed * float(rates["review_minutes_per_finding"]) / 60.0 + false_disc * float(rates["false_discovery_minutes"]) / 60.0
-    saved = manual - review
+    # Only a correct finding spares an analyst the manual triage of one alert.
+    saved = min(correct, alerts) * float(rates["manual_minutes_per_alert"]) / 60.0 - review
     saved_usd = saved * float(rates["analyst_hourly_usd"])
     cost_per = None if correct == 0 else round(compute / correct, 4)
     total = stockout + carrying + compute - saved_usd

@@ -20,6 +20,16 @@ type Thresholds struct {
 	MinCheckPass  float64 `json:"min_check_pass" yaml:"min_check_pass"`
 }
 
+// set replaces the thresholds that are given. Zero means "not given".
+func (t *Thresholds) set(exactMatch, checkPass float64) {
+	if exactMatch > 0 {
+		t.MinExactMatch = exactMatch
+	}
+	if checkPass > 0 {
+		t.MinCheckPass = checkPass
+	}
+}
+
 // Report is the domain test result.
 type Report struct {
 	Dir            string         `json:"dir"`
@@ -45,12 +55,11 @@ type Options struct {
 // and optional eval-cases.jsonl accuracy inside an ephemeral database.
 func Run(dir string, opts Options) (Report, error) {
 	report := Report{Dir: dir, OK: true, Thresholds: Thresholds{MinExactMatch: 0.8, MinCheckPass: 0.8}}
-	if opts.MinExactMatch > 0 {
-		report.Thresholds.MinExactMatch = opts.MinExactMatch
+	if file, err := readThresholds(dir); err == nil {
+		report.Thresholds.set(file.MinExactMatch, file.MinCheckPass)
 	}
-	if opts.MinCheckPass > 0 {
-		report.Thresholds.MinCheckPass = opts.MinCheckPass
-	}
+	// The caller's thresholds come last, so a pack cannot lower them.
+	report.Thresholds.set(opts.MinExactMatch, opts.MinCheckPass)
 	loaded, err := domains.Load(dir)
 	if err != nil {
 		return fail(report, "manifest", err)
@@ -69,14 +78,6 @@ func Run(dir string, opts Options) (Report, error) {
 		return fail(report, "offline_rules", err)
 	}
 	report.Checks = append(report.Checks, "offline_rules")
-	if fileThresh, err := readThresholds(dir); err == nil {
-		if fileThresh.MinExactMatch > 0 {
-			report.Thresholds.MinExactMatch = fileThresh.MinExactMatch
-		}
-		if fileThresh.MinCheckPass > 0 {
-			report.Thresholds.MinCheckPass = fileThresh.MinCheckPass
-		}
-	}
 	casesPath := filepath.Join(dir, "eval-cases.jsonl")
 	if _, err := os.Stat(casesPath); err != nil {
 		if opts.RequireEval {

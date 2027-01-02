@@ -21,6 +21,7 @@ Read this when you need more than the short map in `AGENTS.md`.
 - `internal/forecast`, `internal/changepoint`, `tools/forecast_mcp` — labeled Go forecasting fallbacks, shared PELT/BOCPD change-point detectors, and an optional Python MCP sidecar for statsforecast, LightGBM, and TSFM adapters.
 - `tools/invariantlint` — `go vet` rules for the invariants in `AGENTS.md`, and a call-graph test. See `docs/agents/invariants.md`.
 - `internal/source`, `internal/predicate`, `internal/discovery`, `internal/llm` — declarative evidence connectors, shared predicate algebra, dataset comparison, detectors, profiling, the discovery loop, and source/authority provenance
+- `internal/answerkey` — removes answer fields from data before an evaluated model sees it
 - `internal/eval` — baselines A–F, planted-lesson gate, synthetic generator
 - `internal/timeseries`, `internal/rca`, `internal/causal` — MSTL residual anomaly scores, wrappers over shared `internal/changepoint` PELT/BOCPD detectors, multi-dimensional RCA, and lagged causal graphs with refuted effects
 - `internal/reports` — reusable HTML templates for findings, scorecards, and run reports
