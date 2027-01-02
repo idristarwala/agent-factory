@@ -669,12 +669,8 @@ func (s *Service) FlagLessonWork(lessonID, reason string) ([]string, []string) {
 			if getErr != nil {
 				continue
 			}
-			if action.State == model.ActionProposed || action.State == model.ActionAuthorized {
-				action.Flagged = true
-				action.FlagReason = reason
-				if err := s.Host.Save("action", action.ID, action); err == nil {
-					flaggedActs = append(flaggedActs, action.ID)
-				}
+			if flagged, err := s.Host.Store().FlagUnsentAction(action.ID, reason); err == nil && flagged {
+				flaggedActs = append(flaggedActs, action.ID)
 			}
 		}
 	}
