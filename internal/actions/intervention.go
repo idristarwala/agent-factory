@@ -410,15 +410,31 @@ func (s *Service) AuthorizeIntervention(previewID, actorID string, hours float64
 	}
 	if needsSecond {
 		auth.Status = "pending_second_approval"
-		action.State = model.ActionPendingSecondApproval
-	} else {
-		action.State = model.ActionAuthorized
 	}
-	action.AuthorizationID = auth.ID
-	if err := s.Host.Save("authorization", auth.ID, auth); err != nil {
-		return model.Authorization{}, err
+	var refused error
+	err = s.Host.Store().Tx(func(tx *sql.Tx) error {
+		refused = nil
+		fresh, err := s.Host.Store().LockAction(tx, action.ID)
+		if err != nil {
+			return err
+		}
+		if refused = authorizable(fresh); refused != nil {
+			return refused
+		}
+		fresh.State = model.ActionAuthorized
+		if needsSecond {
+			fresh.State = model.ActionPendingSecondApproval
+		}
+		fresh.AuthorizationID = auth.ID
+		if err := s.Host.Store().PutTx(tx, "authorization", auth.ID, auth); err != nil {
+			return err
+		}
+		return s.Host.Store().PutTx(tx, "action", fresh.ID, fresh)
+	})
+	if refused != nil {
+		return model.Authorization{}, s.Host.Refuse("Authorize", refused.Error())
 	}
-	if err := s.Host.Save("action", action.ID, action); err != nil {
+	if err != nil {
 		return model.Authorization{}, err
 	}
 	s.Host.Event("authorize_intervention", map[string]any{
@@ -538,13 +554,7 @@ func (s *Service) ExecuteIntervention(actionID string, content map[string]any, c
 	s.Host.RecordActionBaseline(d, &action)
 	for fact, expected := range action.ReliedOn {
 		if fmt.Sprint(current[fact]) != fmt.Sprint(expected) {
-			auth.Void = true
-			auth.VoidReason = "relied-on facts changed"
-			action.State = model.ActionVoid
-			if err := s.Host.Save("authorization", auth.ID, auth); err != nil {
-				return model.Receipt{}, err
-			}
-			if err := s.Host.Save("action", action.ID, action); err != nil {
+			if _, err := s.Host.Store().VoidUnsentAction(action.ID, "relied-on facts changed"); err != nil {
 				return model.Receipt{}, err
 			}
 			return model.Receipt{}, s.Host.Refuse("Execute", "relied-on facts differ from what was authorized")
