@@ -241,6 +241,8 @@ func evalStarlarkGlobals(ctx context.Context, script string, allowed []string, h
 	predeclared[codemodeInvokeName] = starlark.NewBuiltin(codemodeInvokeName, state.builtinInvoke)
 	predeclared[codemodeSliceName] = starlark.NewBuiltin(codemodeSliceName, state.builtinSlice)
 	predeclared[codemodeSetName] = starlark.NewBuiltin(codemodeSetName, state.builtinSet)
+	predeclared[codemodeStoredName] = starlark.NewBuiltin(codemodeStoredName, state.builtinStored)
+	predeclared[codemodeIndexName] = starlark.NewBuiltin(codemodeIndexName, state.builtinIndexUpdate)
 	predeclared["getattr"] = starlark.NewBuiltin("getattr", state.builtinGetattr)
 	predeclared["str"] = starlark.NewBuiltin("str", state.builtinStr)
 	predeclared["repr"] = starlark.NewBuiltin("repr", state.builtinRepr)

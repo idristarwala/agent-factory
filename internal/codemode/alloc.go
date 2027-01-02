@@ -26,11 +26,14 @@ const (
 	codemodeInvokeName  = "__codemode_invoke"
 	codemodeSliceName   = "__codemode_slice"
 	codemodeSetName     = "__codemode_set"
+	codemodeStoredName  = "__codemode_stored"
+	codemodeIndexName   = "__codemode_index"
 )
 
 var guardedStringMethods = map[string]bool{
 	"capitalize": true, "format": true, "join": true, "lower": true, "replace": true,
 	"title": true, "upper": true, "removeprefix": true, "removesuffix": true,
+	"split": true, "rsplit": true, "splitlines": true,
 }
 
 func execGuardedStarlark(opts *syntax.FileOptions, thread *starlark.Thread, src string, predeclared starlark.StringDict) (starlark.StringDict, error) {
@@ -64,6 +67,19 @@ func rewriteStmt(stmt syntax.Stmt) syntax.Stmt {
 	case *syntax.AssignStmt:
 		s.LHS = rewriteExpr(s.LHS)
 		s.RHS = rewriteExpr(s.RHS)
+		if index, ok := s.LHS.(*syntax.IndexExpr); ok {
+			if s.Op == syntax.EQ {
+				s.RHS = callBuiltinArgs(codemodeStoredName, []syntax.Expr{s.RHS}, s.OpPos)
+				return stmt
+			}
+			if s.Op == syntax.PLUS_EQ || s.Op == syntax.STAR_EQ {
+				op := &syntax.Literal{Token: syntax.STRING, Raw: `"+"`, Value: "+"}
+				if s.Op == syntax.STAR_EQ {
+					op = &syntax.Literal{Token: syntax.STRING, Raw: `"*"`, Value: "*"}
+				}
+				return &syntax.ExprStmt{X: callBuiltinArgs(codemodeIndexName, []syntax.Expr{index.X, index.Y, s.RHS, op}, s.OpPos)}
+			}
+		}
 		if s.Op == syntax.STAR_EQ {
 			s.RHS = callBuiltin(codemodeMulName, s.LHS, s.RHS, s.OpPos)
 			s.Op = syntax.EQ
@@ -71,9 +87,6 @@ func rewriteStmt(stmt syntax.Stmt) syntax.Stmt {
 		if s.Op == syntax.PLUS_EQ {
 			s.RHS = callBuiltin(codemodeIAddName, s.LHS, s.RHS, s.OpPos)
 			s.Op = syntax.EQ
-		}
-		if index, ok := s.LHS.(*syntax.IndexExpr); ok && s.Op == syntax.EQ {
-			s.RHS = callBuiltinArgs(codemodeSetName, []syntax.Expr{index.X, index.Y, s.RHS}, s.OpPos)
 		}
 	case *syntax.ExprStmt:
 		s.X = rewriteExpr(s.X)
@@ -357,6 +370,9 @@ func (s *evalState) builtinMethod(thread *starlark.Thread, _ *starlark.Builtin, 
 	if err := s.reserve(methodGrowth(args[0], name, args[2:], kwargs)); err != nil {
 		return nil, err
 	}
+	if err := s.reserveSplit(args[0], name, args[2:]); err != nil {
+		return nil, err
+	}
 	receiver, ok := args[0].(starlark.HasAttrs)
 	if !ok {
 		return nil, fmt.Errorf("code_mode method receiver has no attributes")
@@ -601,8 +617,14 @@ func starlarkBytesSeen(v starlark.Value, seen map[uintptr]bool, depth int) int {
 	}
 	switch t := v.(type) {
 	case starlark.String:
+		if depth > 0 {
+			return 32 + len(t)
+		}
 		return len(t)
 	case starlark.Bytes:
+		if depth > 0 {
+			return 32 + len(t)
+		}
 		return len(t)
 	case *starlark.List:
 		ptr := listPointer(t)
@@ -899,6 +921,53 @@ func (s *evalState) builtinSlice(_ *starlark.Thread, _ *starlark.Builtin, args s
 	return out, nil
 }
 
+func (s *evalState) builtinStored(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var value starlark.Value
+	if err := starlark.UnpackPositionalArgs(codemodeStoredName, args, kwargs, 1, &value); err != nil {
+		return nil, err
+	}
+	if err := s.charge(storedCharge(value)); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+func (s *evalState) builtinIndexUpdate(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var obj, key, value, op starlark.Value
+	if err := starlark.UnpackPositionalArgs(codemodeIndexName, args, kwargs, 4, &obj, &key, &value, &op); err != nil {
+		return nil, err
+	}
+	current, err := indexValue(obj, key)
+	if err != nil {
+		return nil, err
+	}
+	token := syntax.PLUS
+	if name, _ := starlark.AsString(op); name == "*" {
+		token = syntax.STAR
+		if err := s.reserveRepeat(current, value); err != nil {
+			return nil, err
+		}
+		if err := s.reserveRepeat(value, current); err != nil {
+			return nil, err
+		}
+	} else if err := s.reserveAdd(current, value); err != nil {
+		return nil, err
+	}
+	out, err := starlark.Binary(token, current, value)
+	if err != nil {
+		return nil, err
+	}
+	if growsMemory(out) {
+		if err := s.charge(starlarkBytes(out)); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.storeIndex(obj, key, out); err != nil {
+		return nil, err
+	}
+	return starlark.None, nil
+}
+
 func (s *evalState) builtinSet(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var obj, key, value starlark.Value
 	if err := starlark.UnpackPositionalArgs(codemodeSetName, args, kwargs, 3, &obj, &key, &value); err != nil {
@@ -907,28 +976,86 @@ func (s *evalState) builtinSet(_ *starlark.Thread, _ *starlark.Builtin, args sta
 	if err := s.charge(storedCharge(value)); err != nil {
 		return nil, err
 	}
+	if err := s.storeIndex(obj, key, value); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+func (s *evalState) storeIndex(obj, key, value starlark.Value) error {
 	switch target := obj.(type) {
 	case starlark.HasSetKey:
-		if err := target.SetKey(key, value); err != nil {
-			return nil, err
-		}
+		return target.SetKey(key, value)
 	case starlark.HasSetIndex:
 		i, err := starlark.AsInt32(key)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if i < 0 {
 			if seq, ok := obj.(starlark.Indexable); ok {
 				i += seq.Len()
 			}
 		}
-		if err := target.SetIndex(i, value); err != nil {
+		return target.SetIndex(i, value)
+	default:
+		return fmt.Errorf("code_mode cannot assign into %s", obj.Type())
+	}
+}
+
+func indexValue(obj, key starlark.Value) (starlark.Value, error) {
+	if mapping, ok := obj.(starlark.Mapping); ok {
+		value, found, err := mapping.Get(key)
+		if err != nil {
 			return nil, err
 		}
-	default:
-		return nil, fmt.Errorf("code_mode cannot assign into %s", obj.Type())
+		if !found {
+			return nil, fmt.Errorf("key %s not in %s", key.String(), obj.Type())
+		}
+		return value, nil
 	}
-	return value, nil
+	indexable, ok := obj.(starlark.Indexable)
+	if !ok {
+		return nil, fmt.Errorf("code_mode cannot index %s", obj.Type())
+	}
+	i, err := starlark.AsInt32(key)
+	if err != nil {
+		return nil, err
+	}
+	if i < 0 {
+		i += indexable.Len()
+	}
+	if i < 0 || i >= indexable.Len() {
+		return nil, fmt.Errorf("index %d out of range", i)
+	}
+	return indexable.Index(i), nil
+}
+
+func (s *evalState) reserveSplit(recv starlark.Value, name string, args starlark.Tuple) error {
+	text, ok := starlark.AsString(recv)
+	if !ok {
+		return nil
+	}
+	parts := 1
+	switch name {
+	case "split", "rsplit":
+		if len(args) == 0 || args[0] == starlark.None {
+			parts = len(strings.Fields(text))
+			if parts == 0 {
+				parts = 1
+			}
+		} else if sep, ok := starlark.AsString(args[0]); ok && sep != "" {
+			parts = strings.Count(text, sep) + 1
+		}
+	case "splitlines":
+		parts = strings.Count(text, "\n") + 1
+	default:
+		return nil
+	}
+	extra := mulCap(parts, 32)
+	if extra < 0 || len(text) > int(^uint(0)>>1)-extra {
+		return s.reserve(-1)
+	}
+	return s.reserve(len(text) + extra)
 }
 
 func sliceValue(x, lo, hi, stepValue starlark.Value) (starlark.Value, error) {

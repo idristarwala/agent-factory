@@ -110,7 +110,7 @@ func TestStarlarkBuiltinAndSliceCopiesRespectMemoryCap(t *testing.T) {
 		"a = [1] * 100000\nresult = [enumerate(a) for i in range(100)]",
 		"a = [1] * 100000\nresult = [zip(a, a) for i in range(100)]",
 		"a = [1] * 100000\nresult = [reversed(a) for i in range(100)]",
-		"s = 'x' * 100000\nresult = [s.split(',') for i in range(100)]",
+		"s = ',' * 400000\nresult = [s.split(',') for i in range(15)]",
 		"s = 'x' * 100000\nout = []\nfor i in range(1000):\n    b = s\n    b += 'y'\n    out.append(b)\nresult = len(out)",
 	}
 	for _, script := range cases {
@@ -118,6 +118,56 @@ func TestStarlarkBuiltinAndSliceCopiesRespectMemoryCap(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected memory cap for %q", script)
 		}
+	}
+}
+
+func TestStarlarkIndexAssignmentEvaluatesIndexOnce(t *testing.T) {
+	limits := codemode.Limits{Timeout: 2 * time.Second, MemoryMB: 8, MaxSteps: 10000}
+	got, err := codemode.EvalPure(context.Background(), `
+q = [1, 2, 3, 4]
+d = {}
+d[q.pop()] = 'a'
+result = [d, q]
+`, nil, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ := got.Value.(map[string]any)
+	items, _ := value["result"].([]any)
+	dict, _ := items[0].(map[string]any)
+	queue, _ := items[1].([]any)
+	if len(dict) != 1 || dict["4"] != "a" || len(queue) != 3 {
+		t.Fatalf("index assignment ran twice: %#v", got.Value)
+	}
+
+	got, err = codemode.EvalPure(context.Background(), `
+q = [1, 2]
+a = [10, 20, 30]
+a[q.pop()] += 5
+result = a
+`, nil, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ = got.Value.(map[string]any)
+	added, _ := value["result"].([]any)
+	if len(added) != 3 || fmtLen(added[2]) != 35 {
+		t.Fatalf("index += changed the wrong slot: %#v", got.Value)
+	}
+
+	got, err = codemode.EvalPure(context.Background(), `
+q = [1, 2]
+a = [10, 20, 30]
+a[q.pop()] *= 5
+result = a
+`, nil, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ = got.Value.(map[string]any)
+	scaled, _ := value["result"].([]any)
+	if len(scaled) != 3 || fmtLen(scaled[2]) != 150 {
+		t.Fatalf("index *= changed the wrong slot: %#v", got.Value)
 	}
 }
 

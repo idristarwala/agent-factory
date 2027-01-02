@@ -30,7 +30,7 @@ var identityWords = map[string]bool{
 var piiFollow = map[string]bool{
 	"address": true, "number": true, "id": true, "no": true, "num": true,
 	"addr": true, "line": true, "home": true, "work": true, "primary": true,
-	"secondary": true, "last": true, "last4": true,
+	"secondary": true, "last4": true,
 }
 
 var countPrefixes = map[string]bool{
@@ -69,6 +69,9 @@ func keyWords(key string) []string {
 
 func looksPIIKey(key string) bool {
 	words := keyWords(key)
+	if contactFollows(words, "last4") {
+		return true
+	}
 	words = stripKeyDigits(words)
 	if len(words) == 0 {
 		return false
@@ -105,6 +108,15 @@ func looksPIIKey(key string) bool {
 			case "customer", "guest", "cust", "passenger", "first", "last", "full", "contact", "buyer", "recipient", "person":
 				return true
 			}
+		}
+	}
+	return false
+}
+
+func contactFollows(words []string, next string) bool {
+	for i, word := range words {
+		if i+1 < len(words) && words[i+1] == next && (contactWords[word] || identityWords[word]) {
+			return true
 		}
 	}
 	return false

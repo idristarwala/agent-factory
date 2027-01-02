@@ -88,13 +88,15 @@ func TestPersonalValueMasksNamesAndKeepsChannelCounts(t *testing.T) {
 		"clicks_by_email":       9,
 		"orders_email":          5,
 		"sessions_mobile":       11,
+		"email_last_opened":     3,
+		"mobile_last_week":      6,
 	}).(map[string]any)
 	for _, key := range []string{"customerName", "Customer Fname", "Customer Lname", "Customer Street", "guest_name", "customer_phone_number", "emails", "loyalty_id", "cust_name", "passenger_name", "loyaltyid", "cardnumber", "phone_1", "phone2", "email_2", "phone_no", "mobile_no", "email_addr", "phone_home", "email_primary", "street_1", "street_line_1", "ssn_last4"} {
 		if got[key] != "[redacted]" {
 			t.Fatalf("%s=%#v", key, got[key])
 		}
 	}
-	for _, key := range []string{"email_open_rate", "mobile_sessions", "phone_orders", "email_sent", "email_campaign", "phone_model", "loyalty_tier", "street_count", "clicks_by_email", "orders_email", "sessions_mobile"} {
+	for _, key := range []string{"email_open_rate", "mobile_sessions", "phone_orders", "email_sent", "email_campaign", "phone_model", "loyalty_tier", "street_count", "clicks_by_email", "orders_email", "sessions_mobile", "email_last_opened", "mobile_last_week"} {
 		if got[key] == "[redacted]" {
 			t.Fatalf("business column %s was hidden: %#v", key, got[key])
 		}
