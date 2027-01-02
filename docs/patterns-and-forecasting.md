@@ -14,6 +14,8 @@ The steward can also build an investigation swarm from a goal and named dataset 
 
 Those agents may run read-only SQL, sandboxed Starlark, and pattern tools. SQL writes, DDL, and `ATTACH` are refused. Each tool call counts against the budget.
 
+To use your own guidance and live systems, load a domain pack with `mode: investigation`, a `SKILL.md`, and read-only MCP tools, then name it with `--domain`. See [Pattern-finding domains](DOMAIN_AUTHORING.md#pattern-finding-domains).
+
 Load a domain that suits the data, then ask a question:
 
 ```bash

@@ -47,7 +47,7 @@ var allowedImports = map[string]string{
 	"governance":  "auth canonical clock errs ids learning model obs providers redact store",
 	"ids":         "",
 	"images":      "egress ids model",
-	"investigate": "causal codemode discovery obs providers rca redact source timeseries",
+	"investigate": "causal codemode discovery obs providers rca redact source timeseries untrusted",
 	"learning":    "errs model predicate",
 	"lessons":     "checks clock discovery errs governance ids images learning model obs predicate providers redact replication runtime source steward store target",
 	"llm":         "",

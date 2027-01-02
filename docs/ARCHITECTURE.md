@@ -969,7 +969,7 @@ flowchart LR
   Schema --> Load
   Policies --> Load
   Skill --> Load
-  Load --> Validate["id goal case_definition allowed_answers positive h_max B T"]
+  Load --> Validate["id goal case_definition allowed_answers positive h_max B T; mode investigation fills the case fields"]
   Validate --> Define["Factory.Define configuration version 1"]
   Define --> Pin["Propose pins one configuration"]
 ```

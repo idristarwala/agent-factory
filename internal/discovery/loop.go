@@ -645,9 +645,11 @@ func (x *exploration) prompt(ctx context.Context, turn int) (providers.Response,
 	}
 	// The tools test one series at a time. They come with the tests, so that the
 	// agent first gets to know the data.
-	tools := []providers.ToolDef{}
-	if x.testing {
-		tools = x.loop.discoveryToolDefs(x.domain)
+	// The tools of an outside server are another place to look, so they are always there.
+	tools := x.loop.discoveryToolDefs(x.domain)
+	if !x.testing {
+		outside := outsideTools(x.loop.discoveryRegistryTools(x.domain))
+		tools = slices.DeleteFunc(tools, func(tool providers.ToolDef) bool { return !outside[tool.Function.Name] })
 	}
 	rules := x.loop.ruleStatements(x.domain.ID)
 	req, err := fitPrompt(x.req.MaxPromptTokens, func(view promptView) providers.Request {
@@ -699,7 +701,7 @@ func (x *exploration) prompt(ctx context.Context, turn int) (providers.Response,
 		}
 		return providers.Request{
 			Purpose:             discoveryLoopPurpose,
-			Instructions:        instructions,
+			Instructions:        WithGuidance(instructions, x.domain.Skill),
 			Snapshot:            snapshot,
 			Tools:               tools,
 			JSONSchema:          discoveryPlanSchema(x.testing, x.explaining),
@@ -1047,7 +1049,7 @@ func (l *Loop) scanDiscoveryTools(ctx context.Context, d model.Domain, req Reque
 		if called >= discoveryLoopMaxTools {
 			break
 		}
-		if skipDiscoveryForecastScan(tool.Name) {
+		if tool.Outside || skipDiscoveryForecastScan(tool.Name) {
 			continue
 		}
 		args := defaultDiscoveryToolArgs(tool, records, keys, measure, req)
@@ -1077,13 +1079,16 @@ func (l *Loop) executeDiscoveryToolCalls(ctx context.Context, d model.Domain, re
 	if limit > discoveryLoopMaxTools {
 		limit = discoveryLoopMaxTools
 	}
+	outside := outsideTools(l.discoveryRegistryTools(d))
 	for i := 0; i < limit; i++ {
 		call := calls[i]
 		args := map[string]any{}
 		if strings.TrimSpace(call.Function.Arguments) != "" {
 			_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 		}
-		args = mergeDiscoveryToolArgs(args, records, keys, measure, req)
+		if !outside[call.Function.Name] {
+			args = mergeDiscoveryToolArgs(args, records, keys, measure, req)
+		}
 		raw, err := l.callDiscoveryRegistryTool(ctx, d, call.Function.Name, args)
 		note := map[string]any{"tool": call.Function.Name, "ok": err == nil}
 		if err != nil {
@@ -1093,6 +1098,9 @@ func (l *Loop) executeDiscoveryToolCalls(ctx context.Context, d model.Domain, re
 		}
 		note["result"] = safeToolNoteResult(raw)
 		notes = append(notes, note)
+		if outside[call.Function.Name] {
+			continue
+		}
 		found = append(found, findingsFromToolResult(call.Function.Name, raw, DiscoveryQueryPlan{SliceKeys: keys, Measure: measure, Mechanism: "slice_difference"})...)
 		found = append(found, findingsFromForecastResult(call.Function.Name, raw, records, keys, measure, d.PatternVocab.TimeFields...)...)
 	}

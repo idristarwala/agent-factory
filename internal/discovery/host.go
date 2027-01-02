@@ -39,6 +39,9 @@ type Tool struct {
 	Name        string
 	Description string
 	InputSchema map[string]any
+	// Outside is set for a tool on an MCP server. It gets only the arguments the
+	// agent wrote, never the records, and its answer is text to read, not a finding.
+	Outside bool
 }
 
 // Host is the narrow engine surface the discovery loop needs: a worker model,
