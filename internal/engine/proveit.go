@@ -210,7 +210,9 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 		zero := 0.0
 		req.Temperature = &zero
 	}
-	plan, candidates, err := f.RunDiscoverySpecialist(context.Background(), d, req, discovery, "all")
+	ctx, closeCatalogs := f.retainDiscoveryCatalogs(context.Background())
+	defer closeCatalogs()
+	plan, candidates, err := f.RunDiscoverySpecialist(ctx, d, req, discovery, "all")
 	if err != nil {
 		return result, err
 	}
@@ -265,7 +267,7 @@ func (f *Factory) ConfirmDiscovery(domainID string, discovery, holdout []map[str
 			holdCand.Effect = meanDifferenceEffect(holdCand, discovery)
 		}
 		fillShiftLevels(&holdCand, discovery, first(holdCand.Measure, plan.Measure))
-		holdOK, _, holdErr := f.replicateDiscoveryHoldout(holdPlan, holdCand, holdoutRecords, d, req)
+		holdOK, _, holdErr := f.replicateDiscoveryHoldout(ctx, holdPlan, holdCand, holdoutRecords, d, req)
 		if holdErr != nil || !holdOK {
 			_ = f.markHypothesisBySlice(domainID, invID, snap, cand, "rejected", raw[i], adjusted[i])
 			continue

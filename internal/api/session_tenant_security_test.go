@@ -39,7 +39,7 @@ func TestDecideTokenLoginCannotGainOwnerActions(t *testing.T) {
 			if code := cookieStatus(t, srv.URL+"/api/actors", cookie); code != http.StatusForbidden {
 				t.Fatalf("decide session GET /api/actors -> %d, want 403", code)
 			}
-			if code := bearerStatus(t, srv.URL+"/api/actors", issued.Token); code != http.StatusForbidden {
+			if code := bearerGetStatus(t, srv.URL+"/api/actors", issued.Token); code != http.StatusForbidden {
 				t.Fatalf("decide bearer GET /api/actors -> %d, want 403", code)
 			}
 		})
@@ -143,10 +143,10 @@ func TestMetricsRefusesLowPrivilegeToken(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if code := bearerStatus(t, srv.URL+"/metrics", issued.Token); code != http.StatusForbidden {
+			if code := bearerGetStatus(t, srv.URL+"/metrics", issued.Token); code != http.StatusForbidden {
 				t.Fatalf("decide token GET /metrics -> %d, want 403", code)
 			}
-			if code := bearerStatus(t, srv.URL+"/metrics", owner); code != http.StatusOK {
+			if code := bearerGetStatus(t, srv.URL+"/metrics", owner); code != http.StatusOK {
 				t.Fatalf("owner GET /metrics -> %d", code)
 			}
 		})
@@ -281,7 +281,7 @@ func cookieStatus(t *testing.T, url string, cookie *http.Cookie) int {
 	return resp.StatusCode
 }
 
-func bearerStatus(t *testing.T, url, token string) int {
+func bearerGetStatus(t *testing.T, url, token string) int {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {

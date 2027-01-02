@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -49,6 +50,10 @@ type Host interface {
 // Loop runs detectors, profiling, and the bounded hypothesis loop.
 type Loop struct {
 	Host Host
+
+	catalogMu      sync.Mutex
+	catalogs       []cachedDiscoveryCatalog
+	RetainCatalogs bool
 }
 
 func (l *Loop) event(kind string, payload map[string]any) {

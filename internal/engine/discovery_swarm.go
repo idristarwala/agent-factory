@@ -241,7 +241,7 @@ func (f *Factory) runSwarmInvestigation(ctx context.Context, run model.Investiga
 			CriticWoke: criticWoke, CriticReason: criticReason, ArbiterVerdict: arbiter, CreatedAt: f.Clock.NowISO(),
 		}
 
-		verdicts := f.confirmSwarmPatternVerdicts(d, run, snapHash, merged, rawDiscovery, rawHoldout, snap)
+		verdicts := f.confirmSwarmPatternVerdicts(ctx, d, run, snapHash, merged, rawDiscovery, rawHoldout, snap)
 		confirmed := confirmedSwarmPatterns(verdicts)
 		lastVerdicts = verdicts
 		if len(confirmed) == 0 && len(run.ConfirmedPatterns) > 0 {
@@ -382,8 +382,8 @@ func (f *Factory) runPartitionSearch(ctx context.Context, run model.Investigatio
 	return found, nil
 }
 
-func (f *Factory) confirmSwarmPatterns(d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
-	return confirmedSwarmPatterns(f.confirmSwarmPatternVerdicts(d, run, snapHash, candidates, discovery, holdout, snap))
+func (f *Factory) confirmSwarmPatterns(ctx context.Context, d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
+	return confirmedSwarmPatterns(f.confirmSwarmPatternVerdicts(ctx, d, run, snapHash, candidates, discovery, holdout, snap))
 }
 
 func confirmedSwarmPatterns(verdicts []map[string]any) []map[string]any {
@@ -399,7 +399,7 @@ func confirmedSwarmPatterns(verdicts []map[string]any) []map[string]any {
 // confirmSwarmPatternVerdicts scores every candidate. Confirmed patterns,
 // holdout or harm rejections, and inconclusive checks stay distinct so memory
 // does not treat an undecided lead as a failed finding.
-func (f *Factory) confirmSwarmPatternVerdicts(d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
+func (f *Factory) confirmSwarmPatternVerdicts(ctx context.Context, d model.Domain, run model.InvestigationRun, snapHash string, candidates []detectedPattern, discovery, holdout []map[string]any, snap model.DatasetSnapshot) []map[string]any {
 	if snap.Truncated {
 		out := make([]map[string]any, 0, len(candidates))
 		for _, cand := range candidates {
@@ -443,7 +443,7 @@ func (f *Factory) confirmSwarmPatternVerdicts(d model.Domain, run model.Investig
 		holdFound, cached := holdoutCache[cacheKey]
 		if !cached && planHasQuery(plan) {
 			var holdErr error
-			holdFound, holdErr = f.executeDiscoveryPlan(context.Background(), plan, d, InvestigationRequest{Measures: []string{cand.Measure}, GroupBy: keys, PartitionBy: keys}, holdout)
+			holdFound, holdErr = f.executeDiscoveryPlan(context.WithoutCancel(ctx), plan, d, InvestigationRequest{Measures: []string{cand.Measure}, GroupBy: keys, PartitionBy: keys}, holdout)
 			if holdErr != nil {
 				holdFound = nil
 			}

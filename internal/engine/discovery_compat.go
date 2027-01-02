@@ -71,8 +71,48 @@ func (h factoryDiscoveryHost) RecordEvent(kind string, payload map[string]any) {
 	h.f.event(kind, payload)
 }
 
-func (f *Factory) discoveryLoop() *discovery.Loop {
-	return &discovery.Loop{Host: factoryDiscoveryHost{f: f}}
+type discoveryLoopKey struct{}
+
+func (f *Factory) discoveryLoopFrom(ctx context.Context) (*discovery.Loop, func()) {
+	if ctx != nil {
+		if loop, ok := ctx.Value(discoveryLoopKey{}).(*discovery.Loop); ok && loop != nil {
+			return loop, func() {}
+		}
+	}
+	loop := &discovery.Loop{Host: factoryDiscoveryHost{f: f}}
+	return loop, loop.CloseCatalogs
+}
+
+func (f *Factory) retainDiscoveryCatalogs(ctx context.Context) (context.Context, func()) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if loop, ok := ctx.Value(discoveryLoopKey{}).(*discovery.Loop); ok && loop != nil {
+		return ctx, func() {}
+	}
+	loop := &discovery.Loop{Host: factoryDiscoveryHost{f: f}, RetainCatalogs: true}
+	return context.WithValue(ctx, discoveryLoopKey{}, loop), loop.CloseCatalogs
+}
+
+func (f *Factory) investigationLoop(id string) *discovery.Loop {
+	if f == nil || id == "" {
+		return nil
+	}
+	f.investMu.Lock()
+	defer f.investMu.Unlock()
+	if f.investLoops == nil {
+		return nil
+	}
+	return f.investLoops[id]
+}
+
+func (f *Factory) dropInvestigationLoop(id string) {
+	if f == nil {
+		return
+	}
+	f.investMu.Lock()
+	defer f.investMu.Unlock()
+	delete(f.investLoops, id)
 }
 
 func discoveryRequest(req InvestigationRequest) discovery.Request {
@@ -133,17 +173,23 @@ func (f *Factory) RunDiscoverySpecialist(ctx context.Context, d model.Domain, re
 	dreq.UnitCosts = d.UnitCosts
 	dreq.Memory = f.loadDiscoveryMemory(d.ID, req)
 	dreq.Budget = f.bindDiscoveryBudget(d, req)
-	plan, found, err := f.discoveryLoop().RunDiscoverySpecialist(ctx, d, dreq, records, partition)
+	loop, done := f.discoveryLoopFrom(ctx)
+	defer done()
+	plan, found, err := loop.RunDiscoverySpecialist(ctx, d, dreq, records, partition)
 	f.persistDiscoveryOutcome(d, req, plan, found)
 	return plan, found, err
 }
 
 func (f *Factory) executeDiscoveryPlan(ctx context.Context, plan DiscoveryQueryPlan, d model.Domain, req InvestigationRequest, records []map[string]any) ([]detectedPattern, error) {
-	return f.discoveryLoop().ExecuteDiscoveryPlan(ctx, plan, d, discoveryRequest(req), records)
+	loop, done := f.discoveryLoopFrom(ctx)
+	defer done()
+	return loop.ExecuteDiscoveryPlan(ctx, plan, d, discoveryRequest(req), records)
 }
 
-func (f *Factory) replicateDiscoveryHoldout(plan DiscoveryQueryPlan, cand detectedPattern, holdout []map[string]any, d model.Domain, req InvestigationRequest) (bool, detectedPattern, error) {
-	return f.discoveryLoop().ReplicateDiscoveryHoldout(plan, cand, holdout, d, discoveryRequest(req))
+func (f *Factory) replicateDiscoveryHoldout(ctx context.Context, plan DiscoveryQueryPlan, cand detectedPattern, holdout []map[string]any, d model.Domain, req InvestigationRequest) (bool, detectedPattern, error) {
+	loop, done := f.discoveryLoopFrom(ctx)
+	defer done()
+	return loop.ReplicateDiscoveryHoldout(plan, cand, holdout, d, discoveryRequest(req))
 }
 
 func detectCompared(records []map[string]any) []detectedPattern {

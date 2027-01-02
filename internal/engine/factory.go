@@ -15,6 +15,7 @@ import (
 
 	"github.com/idristarwala/agent-factory/internal/checks"
 	"github.com/idristarwala/agent-factory/internal/clock"
+	"github.com/idristarwala/agent-factory/internal/discovery"
 	"github.com/idristarwala/agent-factory/internal/domains"
 	"github.com/idristarwala/agent-factory/internal/done"
 	"github.com/idristarwala/agent-factory/internal/egress"
@@ -88,6 +89,7 @@ type Factory struct {
 	loopMu             *sync.Mutex
 	investMu           *sync.Mutex
 	investCancel       map[string]context.CancelFunc
+	investLoops        map[string]*discovery.Loop
 	swarmMu            *sync.Mutex
 	ReplicationScorer  func(ReplicationRequest) model.ReplicationRun
 	lessonsMu          *sync.Mutex
@@ -272,6 +274,7 @@ func openWith(st *store.Store, provider providers.Provider, clk clock.Clock) (*F
 		mcpSess: map[string]*mcpSession{}, boardSubs: map[string][]chan model.CaseBoardMessage{},
 		tokenSinks: map[string]providers.TokenHandler{}, runtimeReady: map[string]bool{},
 		investCancel: map[string]context.CancelFunc{},
+		investLoops:  map[string]*discovery.Loop{},
 		ruleMu:       &sync.Mutex{}, designMu: &sync.Mutex{},
 		mcpMu: &sync.Mutex{}, mu: &sync.RWMutex{}, boardMu: &sync.Mutex{}, tokenMu: &sync.Mutex{}, loopMu: &sync.Mutex{},
 		lessonsMu: &sync.Mutex{}, lessonsState: lessons.NewState(),
@@ -332,6 +335,9 @@ func (f *Factory) shareRuntimeMaps() {
 		}
 		if f.CustomSources == nil {
 			f.CustomSources = map[string]source.Source{}
+		}
+		if f.investLoops == nil {
+			f.investLoops = map[string]*discovery.Loop{}
 		}
 		if f.Declaratives == nil {
 			f.Declaratives = map[string]*source.Declarative{}

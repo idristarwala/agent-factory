@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -21,7 +22,7 @@ func TestInconclusiveFindingIsNotRememberedAsFailed(t *testing.T) {
 	hit := gateHit("S2")
 	hit.QueryKind, hit.Effect, hit.Support, hit.PValue = "tool", 6, 30, 0.01
 	run := model.InvestigationRun{ID: "inv-inconclusive", DomainID: d.ID}
-	verdicts := f.confirmSwarmPatternVerdicts(d, run, "snap", []detectedPattern{hit}, discovery, holdout, model.DatasetSnapshot{})
+	verdicts := f.confirmSwarmPatternVerdicts(context.Background(), d, run, "snap", []detectedPattern{hit}, discovery, holdout, model.DatasetSnapshot{})
 	if len(verdicts) != 1 || verdicts[0]["confirmed"] == true || fmt.Sprint(verdicts[0]["validation_status"]) != "inconclusive" {
 		t.Fatalf("weak significance should stay inconclusive: %#v", verdicts)
 	}
@@ -66,7 +67,7 @@ func TestConfirmedMemoryKeepsMeasureAndClearsEarlierFailure(t *testing.T) {
 		"slice": failedHit.Slice, "mechanism": failedHit.Mechanism, "measure": failedHit.Measure,
 		"validation_status": "failed", "confirmed": false,
 	}})
-	verdicts := f.confirmSwarmPatternVerdicts(d, run, "snap", []detectedPattern{hit}, discovery, holdout, model.DatasetSnapshot{})
+	verdicts := f.confirmSwarmPatternVerdicts(context.Background(), d, run, "snap", []detectedPattern{hit}, discovery, holdout, model.DatasetSnapshot{})
 	if len(confirmedSwarmPatterns(verdicts)) != 1 {
 		t.Fatalf("clear shift must confirm: %#v", verdicts)
 	}
@@ -107,7 +108,7 @@ func TestHoldoutRejectionMemoryKeepsTheMeasure(t *testing.T) {
 	hit := gateHit("S2")
 	hit.QueryKind, hit.Effect, hit.Support, hit.PValue = "tool", 6, 30, 1e-9
 	run := model.InvestigationRun{ID: "inv-reject", DomainID: d.ID}
-	verdicts := f.confirmSwarmPatternVerdicts(d, run, "snap", []detectedPattern{hit}, discovery, holdout, model.DatasetSnapshot{})
+	verdicts := f.confirmSwarmPatternVerdicts(context.Background(), d, run, "snap", []detectedPattern{hit}, discovery, holdout, model.DatasetSnapshot{})
 	if len(verdicts) != 1 || fmt.Sprint(verdicts[0]["validation_status"]) != "failed" {
 		t.Fatalf("holdout with no shift should reject: %#v", verdicts)
 	}

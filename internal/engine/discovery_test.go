@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/idristarwala/agent-factory/internal/clock"
 	"github.com/idristarwala/agent-factory/internal/engine"
 	"github.com/idristarwala/agent-factory/internal/model"
+	"github.com/idristarwala/agent-factory/internal/source"
 	"github.com/idristarwala/agent-factory/internal/store"
 )
 
@@ -176,6 +178,77 @@ func TestProposeStillRequiresSnapshot(t *testing.T) {
 	}
 	if _, err := f.Propose(c.ID, ""); err == nil {
 		t.Fatal("single-case Propose must still require a snapshot")
+	}
+}
+
+func TestInvestigationLoadsNamedTablesAndRecordsSchema(t *testing.T) {
+	f := openFactory(t)
+	d := define(t, f)
+	run, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "do promoted sales differ?", Wait: true,
+		Tables: map[string][]map[string]any{
+			"sales": {
+				{"id": "s1", "store_id": "S1", "sku_id": "K1", "qty": 9, "sold_on": "2026-03-02"},
+				{"id": "s2", "store_id": "S1", "sku_id": "K1", "qty": 10, "sold_on": "2026-03-11"},
+			},
+			"promotions": {
+				{"id": "p1", "store_id": "S1", "sku_id": "K1", "start_on": "2026-03-01", "end_on": "2026-03-07"},
+			},
+		},
+		Measures: []string{"qty"}, GroupBy: []string{"store_id"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.SnapshotID == "" {
+		t.Fatal("missing snapshot")
+	}
+}
+
+func TestInvestigationLoadsPathAndSourceAboveBodyLimit(t *testing.T) {
+	f := openFactory(t)
+	d := define(t, f)
+	root := t.TempDir()
+	t.Setenv("AGENT_FACTORY_ALLOWED_ROOT", root)
+	path := filepath.Join(root, "sales.jsonl")
+	var b strings.Builder
+	rows := make([]map[string]any, 0, 30000)
+	for i := 0; i < 30000; i++ {
+		row := map[string]any{"id": fmt.Sprintf("r%d", i), "store_id": "S1", "qty": i, "note": strings.Repeat("x", 40)}
+		rows = append(rows, row)
+		raw, _ := json.Marshal(row)
+		b.Write(raw)
+		b.WriteByte('\n')
+	}
+	if b.Len() <= 2<<20 {
+		t.Fatalf("fixture is only %d bytes", b.Len())
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "how many sales rows?", Wait: true, Paths: []string{"sales.jsonl"},
+		Measures: []string{"qty"}, GroupBy: []string{"store_id"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.SnapshotID == "" {
+		t.Fatal("missing snapshot")
+	}
+
+	mem := source.NewMemory()
+	mem.Put("", source.Lookup{Name: "bulk", Status: model.EvidencePresent, Value: rows})
+	f.RegisterSource(d.ID, mem)
+	sourced, err := f.StartInvestigation(engine.InvestigationRequest{
+		DomainID: d.ID, Question: "how many sourced rows?", Wait: true, Sources: []string{"bulk"},
+		Measures: []string{"qty"}, GroupBy: []string{"store_id"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sourced.SnapshotID == "" {
+		t.Fatal("missing sourced snapshot")
 	}
 }
 
