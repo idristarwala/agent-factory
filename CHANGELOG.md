@@ -10,6 +10,10 @@
 - A seeded generator plants perpetual-inventory and shrink scenarios, including null controls and near misses. Train and held-out use different stores, SKUs, and quantities. Agent ids do not name the scenario. Scoring takes predictions keyed by id and reports detection, linked dedup, and root cause. Null controls stay under a 0.05 false-discovery limit. See #835.
 - One offline command scores detection and dedup, attribution, and routing across the Heizen, DataCo, store-inventory, and perpetual-inventory slices, and writes a scorecard. Heizen severity and resolution kind are reported next to a text baseline fitted on train descriptions. The per-code majority is labeled `oracle_code_majority` because it uses the held-out code. CI runs the harness with no network or paid calls. See #836.
 
+### Docs
+
+- README, DESIGN, the domain notes, and the language-model indexes describe the exception-sensing domain and its offline eval. Dataset sources, licenses, and which labels are derived are listed with the eval. See #838.
+
 ### Domains
 
 - `examples/exception-sensing` is a declarative exception-sensing domain. It uses the Heizen 24-type taxonomy (CC BY 4.0) and answers with detection, dedup, root cause, severity, owner role, and resolution kind. The same labeled cases run in autonomous, hybrid, and human-governed mode. See #831.
