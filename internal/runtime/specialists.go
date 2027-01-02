@@ -692,6 +692,7 @@ func (r *Runner) RunSpecialist(c model.Case, d model.Domain, req providers.Reque
 		tools = append(tools, r.host.WebSearchTools(d)...)
 	}
 	scoped := append(filterSpecialistTools(tools, spec.Tools), r.host.NamedForecastTools(d, spec.Tools)...)
+	scoped = append(scoped, r.host.NamedInvestigationTools(d, spec.Tools)...)
 	specialistReq := req
 	specialistReq.Purpose = "specialist"
 	boardCtx := r.BoardContextFor(c, spec)

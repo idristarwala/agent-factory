@@ -360,7 +360,7 @@ Agents get a `web_search` tool that uses the search of the worker model's provid
 - **Privacy:** the question goes to the provider and its search engine. Agents are told to leave out names and private details, and secrets are removed.
 - **Google's terms:** they limit how long results may be stored, forbid learning from them, and require the search suggestions to be shown with an answer. The review screens show them, and the API returns them in `web_suggestions`. With every provider, the factory does not learn from a case that searched the web: it never becomes a rule, a precedent, a memory, or a practice case, and rules are tested with web search off. What a person says about the answer can still become a rule. Read the [Gemini API terms](https://ai.google.dev/gemini-api/terms) before you turn this on.
 
-Web pages are untrusted, so a case that used them is marked `tainted`. Point-in-time backtests cannot search the web.
+Web pages are untrusted, so a case that used them is marked `tainted`. Point-in-time backtests cannot search the web. When `taint_policy.require_approval` is set, a tainted case waits for a person: a standing permission cannot decide it, and Execute refuses unless the stored decision was made by a person.
 
 ## Practice mode and specialist teams
 
@@ -703,7 +703,7 @@ Package shared checks and read-only HTTP/MCP tools in `addon.yaml` with `name`, 
 
 ## Pattern-finding domains
 
-A domain that looks for patterns across a dataset declares `pattern_vocab`, with its `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `tools`, and generic `detectors`. The available detectors are `mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, and `pelt_intermittency`. The task `forecasting` gives the agents the forecasting tools, and `tools` limits them to the ones it names.
+A domain that looks for patterns across a dataset declares `pattern_vocab`, with its `slice_keys`, `mechanisms`, `time_fields`, `data_mappings`, `tasks`, `tools`, and generic `detectors`. The available detectors are `mean_shift`, `zero_run`, `threshold_cross`, `cluster_count`, `residual_bias`, `pelt_level`, `pelt_slope`, `pelt_seasonality`, `pelt_variance`, and `pelt_intermittency`. The task `forecasting` gives the agents the forecasting tools, and `tools` limits them to the ones it names. The task `investigation` marks a discovery domain. It may omit `allowed_answers`, `case_definition`, `h_max`, and `expert_time_limit`, and `tools` may name investigation tools such as `query_sql`, `run_script`, `compare_records`, `score_anomalies`, `detect_changepoints`, `discover_causal_graph`, `estimate_causal_effect`, and `localize_multidim_rca`.
 
 These domains receive the [analysis tools](patterns-and-forecasting.md#analysis-tools). In a forecasting domain, tell the agent in `SKILL.md` to call `forecast_series` and related tools for numbers. Examples are in [`benchmarks/phase13/domains`](../benchmarks/phase13/domains).
 

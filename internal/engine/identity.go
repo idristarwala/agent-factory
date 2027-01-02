@@ -174,20 +174,42 @@ func (f *Factory) AuthenticateBearer(token string) (model.Person, model.APIToken
 		if named.ExpiresAt != "" && clock.After(f.Clock.NowISO(), named.ExpiresAt) {
 			return model.Person{}, model.APIToken{}, errs.Refuse("unauthenticated")
 		}
-		person, err := f.person(named.ActorID)
+		scoped := f.withTenantID(named.TenantID)
+		person, err := scoped.person(named.ActorID)
 		if err != nil {
 			return model.Person{}, model.APIToken{}, errs.Refuse("unauthenticated")
 		}
-		_ = f.Store.TouchAPIToken(named.ID, f.Clock.NowISO())
-		return person, publicToken(*named), nil
+		_ = scoped.Store.TouchAPIToken(named.ID, f.Clock.NowISO())
+		tok := publicToken(*named)
+		if tok.ID == "" {
+			return model.Person{}, model.APIToken{}, errs.Refuse("unauthenticated")
+		}
+		return person, tok, nil
 	}
 	person, err := f.AuthenticateToken(token)
-	return person, model.APIToken{}, err
+	if err != nil {
+		return model.Person{}, model.APIToken{}, err
+	}
+	return person, FullAuthorityToken(person.ID, f.currentTenant()), nil
+}
+
+func FullAuthorityToken(actorID, tenantID string) model.APIToken {
+	id := "legacy:" + actorID
+	if actorID == "" {
+		id = "legacy"
+	}
+	return model.APIToken{ID: id, ActorID: actorID, Scopes: []string{"*"}, TenantID: tenantID, FullAuthority: true}
 }
 
 func (f *Factory) TokenAllows(tok model.APIToken, scope string) bool {
-	if tok.ID == "" || len(tok.Scopes) == 0 {
+	if tok.FullAuthority {
 		return true
+	}
+	if tok.ID == "" {
+		return false
+	}
+	if len(tok.Scopes) == 0 {
+		return !strings.HasPrefix(tok.ID, "session:")
 	}
 	for _, item := range tok.Scopes {
 		if item == "*" || item == scope {
@@ -197,10 +219,18 @@ func (f *Factory) TokenAllows(tok model.APIToken, scope string) bool {
 	return false
 }
 
+func (f *Factory) withTenantID(tenantID string) *Factory {
+	if f == nil {
+		return nil
+	}
+	return f.WithTenant(store.WithTenant(nil, tenantID))
+}
+
 func publicToken(row store.APIToken) model.APIToken {
 	return model.APIToken{
 		ID: row.ID, ActorID: row.ActorID, Name: row.Name, Scopes: append([]string{}, row.Scopes...),
 		ExpiresAt: row.ExpiresAt, RevokedAt: row.RevokedAt, CreatedAt: row.CreatedAt, LastUsedAt: row.LastUsedAt, TenantID: row.TenantID,
+		FullAuthority: len(row.Scopes) == 0,
 	}
 }
 

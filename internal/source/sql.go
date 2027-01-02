@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 
 	"github.com/idristarwala/agent-factory/internal/obs"
@@ -23,6 +23,10 @@ const (
 	DefaultSQLMaxBytes = 8 << 20
 	hardSQLMaxRows     = 100000
 	hardSQLPageSize    = 5000
+	// CatalogSQLMaxRows is the explicit result cap for a loaded typed catalog.
+	// It is higher than the 20,000-row discovery scan that used to drop rows.
+	CatalogSQLMaxRows  = 100000
+	CatalogSQLMaxBytes = 64 << 20
 )
 
 // SQLMeta describes one bounded SQL read. Truncation is always explicit.
@@ -47,55 +51,6 @@ var forbiddenSQL = []string{
 	"insert", "update", "delete", "drop", "alter", "create", "attach", "detach",
 	"replace", "truncate", "grant", "revoke", "pragma", "vacuum", "reindex",
 	"comment", "merge", "call", "execute", "copy", "into",
-}
-
-// ReadOnlySQL refuses mutating or multi-statement queries.
-func ReadOnlySQL(query string) error {
-	trimmed := strings.TrimSpace(query)
-	if trimmed == "" {
-		return fmt.Errorf("query is required")
-	}
-	stripped := stripSQLComments(trimmed)
-	if strings.Contains(stripped, ";") {
-		rest := strings.TrimSpace(strings.TrimRight(stripped, ";"))
-		if strings.Contains(rest, ";") {
-			return fmt.Errorf("multiple SQL statements are refused")
-		}
-		stripped = rest
-	}
-	first := firstSQLKeyword(stripped)
-	if first != "select" && first != "with" {
-		return fmt.Errorf("SQL sources may only run SELECT or WITH queries")
-	}
-	lower := strings.ToLower(stripped)
-	for _, word := range forbiddenSQL {
-		if containsSQLWord(lower, word) {
-			return fmt.Errorf("SQL sources refuse %s", word)
-		}
-	}
-	return nil
-}
-
-func stripSQLComments(query string) string {
-	var b strings.Builder
-	for i := 0; i < len(query); i++ {
-		if i+1 < len(query) && query[i] == '-' && query[i+1] == '-' {
-			for i < len(query) && query[i] != '\n' {
-				i++
-			}
-			continue
-		}
-		if i+1 < len(query) && query[i] == '/' && query[i+1] == '*' {
-			i += 2
-			for i+1 < len(query) && !(query[i] == '*' && query[i+1] == '/') {
-				i++
-			}
-			i++
-			continue
-		}
-		b.WriteByte(query[i])
-	}
-	return b.String()
 }
 
 func firstSQLKeyword(query string) string {
@@ -127,6 +82,29 @@ func isSQLIdent(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
 }
 
+func readOnlySQLForDB(db *sql.DB, query string, dialect string) error {
+	if dialect == "" {
+		dialect = dialectFromOpen(db)
+	}
+	if dialect == "postgres" || dialect == "pgx" {
+		return ReadOnlySQLPostgres(query)
+	}
+	return ReadOnlySQL(query)
+}
+
+// dialectFromOpen uses the driver chosen when the connection was opened.
+func dialectFromOpen(db *sql.DB) string {
+	if db == nil {
+		return "sqlite"
+	}
+	switch db.Driver().(type) {
+	case *stdlib.Driver:
+		return "postgres"
+	default:
+		return "sqlite"
+	}
+}
+
 func sqlDriver(dsn string) string {
 	lower := strings.ToLower(strings.TrimSpace(dsn))
 	if strings.HasPrefix(lower, "postgres://") || strings.HasPrefix(lower, "postgresql://") || strings.Contains(lower, "dbname=") {
@@ -143,6 +121,99 @@ func querySQL(db *sql.DB, query string, args []any, timeout time.Duration) ([]ma
 	return page.Rows, nil
 }
 
+// QuerySQLDirect runs a read-only query as written. It does not wrap the query
+// in a paging subquery, so JOIN, GROUP BY, and the caller's own LIMIT stay intact.
+// Truncation is always reported in Meta.
+func QuerySQLDirect(ctx context.Context, db *sql.DB, query string, args []any, opt SQLReadOptions) (SQLPage, error) {
+	opt = opt.withCatalogDefaults()
+	if err := readOnlySQLForDB(db, query, opt.Dialect); err != nil {
+		return SQLPage{}, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, opt.Timeout)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return SQLPage{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.QueryContext(ctx, strings.TrimRight(strings.TrimSpace(query), ";"), args...)
+	if err != nil {
+		return SQLPage{}, err
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return SQLPage{}, err
+	}
+	out := make([]map[string]any, 0)
+	bytes := 0
+	truncated := false
+	warning := ""
+	for rows.Next() {
+		raw := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range raw {
+			ptrs[i] = &raw[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return SQLPage{}, err
+		}
+		row := map[string]any{}
+		for i, col := range cols {
+			row[col] = normalizeSQLValue(raw[i])
+		}
+		encoded, _ := json.Marshal(row)
+		if len(out) >= opt.MaxRows {
+			truncated = true
+			warning = fmt.Sprintf("SQL source truncated at max_rows=%d", opt.MaxRows)
+			break
+		}
+		if bytes+len(encoded) > opt.MaxBytes && len(out) > 0 {
+			truncated = true
+			warning = fmt.Sprintf("SQL source truncated at max_bytes=%d", opt.MaxBytes)
+			break
+		}
+		bytes += len(encoded)
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return SQLPage{}, err
+	}
+	if rows.NextResultSet() {
+		return SQLPage{}, fmt.Errorf("multiple SQL statements are refused")
+	}
+	return SQLPage{
+		Rows: out,
+		Meta: SQLMeta{
+			RowCount: len(out), Truncated: truncated, Complete: !truncated,
+			Warning: warning, PageSize: opt.PageSize, MaxRows: opt.MaxRows, Bytes: bytes,
+		},
+	}, nil
+}
+
+func (o SQLReadOptions) withCatalogDefaults() SQLReadOptions {
+	if o.Timeout <= 0 {
+		o.Timeout = 15 * time.Second
+	}
+	if o.PageSize <= 0 {
+		o.PageSize = DefaultSQLPageSize
+	}
+	if o.MaxRows <= 0 {
+		o.MaxRows = CatalogSQLMaxRows
+	}
+	if o.MaxRows > CatalogSQLMaxRows {
+		o.MaxRows = CatalogSQLMaxRows
+	}
+	if o.MaxBytes <= 0 {
+		o.MaxBytes = CatalogSQLMaxBytes
+	}
+	return o
+}
+
 // SQLReadOptions configures one read-only SQL source scan.
 type SQLReadOptions struct {
 	Timeout    time.Duration
@@ -153,6 +224,7 @@ type SQLReadOptions struct {
 	CursorKeys []string
 	OrderBy    []string
 	Paginate   bool
+	Dialect    string
 }
 
 func (o SQLReadOptions) withDefaults() SQLReadOptions {
@@ -183,7 +255,7 @@ func (o SQLReadOptions) withDefaults() SQLReadOptions {
 // QuerySQL reads a consistent snapshot, auto-paging until MaxRows or completion.
 func QuerySQL(ctx context.Context, db *sql.DB, query string, args []any, opt SQLReadOptions) (page SQLPage, err error) {
 	opt = opt.withDefaults()
-	if err := ReadOnlySQL(query); err != nil {
+	if err := readOnlySQLForDB(db, query, opt.Dialect); err != nil {
 		return SQLPage{}, err
 	}
 	if ctx == nil {

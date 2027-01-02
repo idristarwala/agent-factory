@@ -176,21 +176,25 @@ func (f *Factory) scratchEvalFactory(d model.Domain, mode string) (*Factory, fun
 		_ = scratch.save("lesson", lesson.ID, lesson)
 	}
 	f.mu.RLock()
-	for id, person := range f.People {
+	for key, person := range f.People {
+		if !f.ownsMapKey(key) {
+			continue
+		}
+		_, id := splitTenantMapKey(key)
 		_ = scratch.save("person", id, person)
-		scratch.People[id] = person
+		scratch.People[scratch.mapKey(id)] = person
 	}
-	if loaded, ok := f.Domains[d.ID]; ok {
-		scratch.Domains[d.ID] = loaded
+	if loaded, ok := f.Domains[f.mapKey(d.ID)]; ok {
+		scratch.Domains[scratch.mapKey(d.ID)] = loaded
 	}
-	if src, ok := f.Sources[d.ID]; ok {
-		scratch.Sources[d.ID] = src
+	if src, ok := f.Sources[f.mapKey(d.ID)]; ok {
+		scratch.Sources[scratch.mapKey(d.ID)] = src
 	}
-	if src, ok := f.CustomSources[d.ID]; ok {
-		scratch.CustomSources[d.ID] = src
+	if src, ok := f.CustomSources[f.mapKey(d.ID)]; ok {
+		scratch.CustomSources[scratch.mapKey(d.ID)] = src
 	}
-	if decl, ok := f.Declaratives[d.ID]; ok {
-		scratch.Declaratives[d.ID] = decl
+	if decl, ok := f.Declaratives[f.mapKey(d.ID)]; ok {
+		scratch.Declaratives[scratch.mapKey(d.ID)] = decl
 	}
 	f.mu.RUnlock()
 	if addons, err := f.Store.ListAddons(); err == nil {

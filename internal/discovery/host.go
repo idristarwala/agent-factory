@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/idristarwala/agent-factory/internal/model"
 	"github.com/idristarwala/agent-factory/internal/providers"
@@ -11,10 +12,21 @@ import (
 
 // Request is the discovery-loop view of an investigation request.
 type Request struct {
-	Question    string
-	GroupBy     []string
-	Measures    []string
-	PartitionBy []string
+	Question        string
+	GroupBy         []string
+	Measures        []string
+	PartitionBy     []string
+	MaxCostUSD      float64
+	MaxTokens       int
+	InvestigationID string
+	MemoryScope     string
+	CleanMemory     bool
+	UnitCosts       map[string]float64
+	Budget          *Budget
+	Memory          []MemoryEntry
+	Temperature     *float64
+	TemperatureSet  bool
+	Seed            int64
 }
 
 // Tool is one read-only scan tool the discovery loop may call.
@@ -38,6 +50,10 @@ type Host interface {
 // Loop runs detectors, profiling, and the bounded hypothesis loop.
 type Loop struct {
 	Host Host
+
+	catalogMu      sync.Mutex
+	catalogs       []cachedDiscoveryCatalog
+	RetainCatalogs bool
 }
 
 func (l *Loop) event(kind string, payload map[string]any) {
