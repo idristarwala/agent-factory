@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"strings"
 	"sync"
@@ -37,7 +38,10 @@ func (g *gatedModel) Complete(ctx context.Context, _ providers.Request) (provide
 	g.entered <- struct{}{}
 	select {
 	case <-g.gate:
-		return providers.Response{Text: "{}", Parsed: map[string]any{}}, nil
+		// The answer looks at the data. A run in which no query ran counts as failed.
+		look := map[string]any{"explore": []any{map[string]any{"sql": "SELECT site, cost FROM records"}}}
+		text, err := json.Marshal(look)
+		return providers.Response{Text: string(text), Parsed: look}, err
 	case <-ctx.Done():
 		return providers.Response{}, ctx.Err()
 	}
